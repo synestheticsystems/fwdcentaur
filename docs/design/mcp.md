@@ -19,11 +19,12 @@ Codex asks the person before each fwd tool call, as its approval policy says. Pr
 
 ## Who calls
 
-No tool takes an actor, and no argument names whom to act as. The transport supplies the caller, and the operations take the caller as given (`crates/fwd/src/mcp.rs`, `Operations::call`). That way a hosted endpoint can supply an authenticated caller later without changing the operations.
+No tool takes an actor, and no argument names whom to act as. The transport supplies the caller, and the operations take the caller as given (`crates/fwd/src/mcp.rs`, `Operations::call`), so the daemon's endpoint and a hosted one share the operations.
 
 - **Codex threads.** Every tool call a Codex model makes carries the calling thread's identity in `params._meta`: `threadId` and `sessionId`, plus `x-codex-turn-metadata`, whose `thread_id` and `session_id` must be the same two ids. `x-codex-turn-metadata` must be an object, the shape every model-made call had over stdio and over Streamable HTTP (`identity-report.md`, `http-identity-report.md`). A JSON string, the shape the app-server's direct `mcpServer/tool/call` forwards from its client, is refused. This is not a security boundary, since a forging process can send an object as easily, but no call a model makes takes the string shape. The caller's subject is `codex:<sessionId>/<threadId>` (`fwd_core::subject::codex`). The research behind this is in `/private/tmp/fwd-connections-active/identity-report.md`: a thread at the root of its session tree, a fork included, has its own id as its session, and a subagent shares its root's session. Values the model puts in its arguments never reach `_meta`.
 - **Refused.** A call is refused, and nothing runs, when its `_meta` lacks the ids or the turn metadata, or when the two disagree. The refusal is a tool error the model reads. Codex's app-server method `mcpServer/tool/call` sends only `threadId`, so the endpoint refuses it (checked against Codex 0.159.2).
 - **Not a security boundary.** A process running as the same user can send any metadata it likes. The check keeps the model, and accidental callers, from choosing whom they act as.
+- **Signed-in people, on a hosted endpoint.** A hosted server checks each request's OAuth access token itself and hands the operations a person (`mcp::caller::Person`): the id of their person record, their email and name. Each call reads only the projects the person's own context on the hosted node reads (`mcp::person::PersonHosting`), so the node's policy decides what a call reaches. The person acts as their own person principal in each project: the human principal whose `auth_subject` is their person record's id, made on their first write there with the handle of their email's local part, as the web app makes it. A read never makes it: before it exists, their tasks, inbox and working set there are empty, and the hosted catalog annotates every tool that only reads read-only, `task_next` without its `claim`.
 
 ### The principal a thread acts as
 
@@ -77,8 +78,8 @@ The texts the CLI writes for a person name CLI commands, such as a notification'
 
 ## Extension points
 
-- `mcp::Hosting`: what the endpoint needs of the daemon (data folder, port, hosted projects, and each open project's graph, which binds every read and write to that project). The daemon implements it on its state. A hosted server would implement its own.
-- `mcp::Caller`: the attested caller. `Caller::from_codex_meta` makes one at the local transport, and a hosted transport would make one from its authenticated session.
+- `mcp::Admission`: how the transport learns, for each call, who calls (`mcp::Caller`: a Codex thread from its metadata, or a signed-in person) and which projects the call works in (`mcp::Hosting`: the folder of the node's move lock, the web page's address, and each project's graph, which binds every read and write to that project). The daemon admits a thread to every project it hosts; a hosted server admits the person its token names to that person's projects, made for the one call.
+- `mcp::Endpoint`: whose endpoint the operations serve, the daemon's or a hosted one, which decides how the catalog describes the caller and which tools it annotates read-only.
 - `mcp::Seen`: called after every call that acted as a principal, with the project, the principal and the caller. This is where daemon-owned inbox registration and wake delivery go, which another task builds; the daemon passes `mcp::NoWake` for now.
 
 ## Tests
