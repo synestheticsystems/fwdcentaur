@@ -125,9 +125,9 @@ pub struct Person {
 
 impl Person {
     /// The handle the person's principal is made with in a project where they have none: their
-    /// email's local part (`super::person::person_handle`).
+    /// email's local part (`ops::person_handle`).
     pub fn handle(&self) -> String {
-        super::person::person_handle(&self.email)
+        fwd_core::ops::person_handle(&self.email)
     }
 
     /// The display name the person's principal is made with: their name, else their handle.

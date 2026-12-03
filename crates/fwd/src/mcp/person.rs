@@ -1,81 +1,13 @@
-//! A person signed in to a hosted endpoint: their principal in each of their projects, and the
-//! projects a call of theirs works in, read through the person's own context on the hosted node,
-//! so that the node's policy, not the endpoint, decides which records the person reaches.
+//! A person signed in to a hosted endpoint: the projects a call of theirs works in, read through the
+//! person's own context on the hosted node, so that the node's policy, not the endpoint, decides
+//! which records the person reaches. Their principal in each project is `ops::ensure_person`'s.
 
 use super::Hosting;
-use ankurah::{Context, EntityId};
-use anyhow::{bail, Result};
-use fwd_core::model::{Principal, PrincipalKind, PrincipalView};
+use ankurah::Context;
+use anyhow::Result;
 use fwd_core::project::{NamedProject, Paths};
 use fwd_core::project_graph::{NodeGraph, ProjectGraph};
-use fwd_core::query::with_strings;
 use uuid::Uuid;
-
-/// The handle a person's principal is made with in a project where they have none: their email's
-/// local part, lowercased, with every character but a letter, a digit or `-` made a `-`; `person`
-/// when that leaves nothing. The web app makes a person's principal with the same handle, so that
-/// whichever door a person comes in by first names them alike.
-pub fn person_handle(email: &str) -> String {
-    let local = email.rsplit_once('@').map_or(email, |(local, _)| local);
-    let handle: String = local
-        .chars()
-        .map(|c| c.to_ascii_lowercase())
-        .map(|c| if c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' { c } else { '-' })
-        .collect();
-    if handle.is_empty() {
-        "person".into()
-    } else {
-        handle
-    }
-}
-
-/// The person principal of the project whose `auth_subject` is `auth_subject`, the id of the
-/// person's record on the hosted node, when there is one. Two are refused, since a command acts as
-/// one.
-pub async fn person_principal(graph: &ProjectGraph, auth_subject: &str) -> Result<Option<PrincipalView>> {
-    let bound: Vec<PrincipalView> = graph.fetch(with_strings("auth_subject = ?", &[auth_subject])?).await?;
-    let mut people: Vec<PrincipalView> =
-        bound.into_iter().filter(|p| p.kind().is_ok_and(|k| k == PrincipalKind::Human)).collect();
-    if people.len() > 1 {
-        bail!("{} person principals of this project are the signed-in person, and a call acts as one", people.len());
-    }
-    Ok(people.pop())
-}
-
-/// The person principal of the project that `auth_subject` names ([`person_principal`]), made now
-/// when there is none, with `handle` and `display_name`, as `ops::ensure_principal` makes the CLI's
-/// person: active, with no role, and not yet belonging to the project, which a command that
-/// writes work there makes it (`ops::join`).
-pub async fn ensure_person(
-    graph: &ProjectGraph,
-    auth_subject: &str,
-    handle: &str,
-    display_name: &str,
-) -> Result<EntityId> {
-    if let Some(found) = person_principal(graph, auth_subject).await? {
-        return Ok(found.id());
-    }
-    let trx = graph.begin();
-    let id = trx
-        .create(&Principal {
-            project: graph.project(),
-            kind: PrincipalKind::Human,
-            handle: handle.to_string(),
-            display_name: display_name.to_string(),
-            auth_subject: Some(auth_subject.to_string()),
-            agent_role: None,
-            active: true,
-            member: Some(false),
-            subject: None,
-            succeeded_by: None,
-            serves: None,
-            last_active: None,
-        })
-        .await?
-        .id();
-    trx.commit().await?;
-    Ok(id)
-}
 
 /// The projects one call of a signed-in person works in: those the person's context reads on the
 /// hosted node, which its policy keeps to the projects the person owns, each by its graph over that
@@ -138,6 +70,7 @@ mod tests {
     use crate::mcp::{Endpoint, NoWake, Operations};
     use ankurah::policy::DEFAULT_CONTEXT;
     use ankurah_storage_sqlite::SqliteStorageEngine;
+    use fwd_core::ops::person_principal;
     use serde_json::{json, Map, Value};
     use std::sync::Arc;
 
@@ -221,14 +154,5 @@ mod tests {
         assert!(claim.result.unwrap_err().contains("claim a task with task_start"));
         assert!(person_principal(&graph, "ada-record").await?.is_none(), "no read made the person's principal");
         Ok(())
-    }
-
-    #[test]
-    fn a_persons_handle_is_their_emails_local_part_in_the_handles_letters() {
-        assert_eq!(person_handle("Ada.Lovelace@example.com"), "ada-lovelace");
-        assert_eq!(person_handle("ada+fwd@example.com"), "ada-fwd");
-        assert_eq!(person_handle("ÅSA@example.com"), "-sa");
-        assert_eq!(person_handle("@example.com"), "person");
-        assert_eq!(person_handle("no-at-sign"), "no-at-sign");
     }
 }

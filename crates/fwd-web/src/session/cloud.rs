@@ -14,10 +14,7 @@ use super::{
 use crate::cloud_api::{Api, ApiFailure};
 use ankurah_jwt_auth::{parse_claims_unverified, JwtAgent, JwtClaims, JwtContext};
 use fwd_core::daemon_socket;
-use fwd_core::model::{Principal, PrincipalKind, PrincipalView};
 use fwd_core::ops;
-use fwd_core::project_graph::ProjectGraph;
-use fwd_core::query::with_string;
 use leptos::prelude::*;
 use send_wrapper::SendWrapper;
 use std::sync::OnceLock;
@@ -84,11 +81,11 @@ pub async fn boot(api: Api, projects: Vec<HostedProject>) -> Result<(), BootFail
             Unopened::Unstarted(unstarted) => unstarted_sentence(unstarted),
         })
     })?;
-    let handle = person_handle(&claims.email);
+    let handle = ops::person_handle(&claims.email);
     let display_name =
         claims.name.as_deref().map(str::trim).filter(|name| !name.is_empty()).unwrap_or(&handle).to_string();
     let graph = super::graph();
-    let me = ensure_person(&graph, &claims.sub, &handle, &display_name).await.map_err(|e| {
+    let me = ops::ensure_person(&graph, &claims.sub, &handle, &display_name).await.map_err(|e| {
         BootFailure::Failed(format!("The page could not find or make your principal in this project: {e}"))
     })?;
     // The person owns the project, so they belong to it, and its pickers offer them, from the start.
@@ -183,81 +180,9 @@ fn socket_url(server: &Url, ticket: &str, project: &str) -> String {
     address.into()
 }
 
-/// The handle a person's principal takes from their email address: its local part (before the
-/// last `@`), lowercased, each character outside `a-z`, `0-9` and `-` turned to `-`, and `person`
-/// when nothing is left. The MCP endpoint names the person by the same rule.
-fn person_handle(email: &str) -> String {
-    let local = email.rsplit_once('@').map_or(email, |(local, _)| local);
-    let handle: String = local
-        .chars()
-        .map(|c| c.to_ascii_lowercase())
-        .map(|c| if c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' { c } else { '-' })
-        .collect();
-    if handle.is_empty() {
-        "person".to_string()
-    } else {
-        handle
-    }
-}
-
-/// The signed-in person's principal in `graph`'s project: the person whose `auth_subject` is
-/// `auth_subject`, the id of their person record on the server, made with `handle` and
-/// `display_name` when the project has none yet, as `ops::ensure_principal` makes one (outside the
-/// project until a write makes it belong). Two people with the same subject are refused.
-async fn ensure_person(
-    graph: &ProjectGraph,
-    auth_subject: &str,
-    handle: &str,
-    display_name: &str,
-) -> anyhow::Result<PrincipalView> {
-    let found: Vec<PrincipalView> = graph
-        .fetch::<PrincipalView>(with_string("auth_subject = ?", auth_subject)?)
-        .await?
-        .into_iter()
-        .filter(|p| p.kind().is_ok_and(|kind| kind == PrincipalKind::Human))
-        .collect();
-    match found.as_slice() {
-        [] => {}
-        [one] => return Ok(one.clone()),
-        several => anyhow::bail!("{} people of this project carry your sign-in", several.len()),
-    }
-    let trx = graph.begin();
-    let id = trx
-        .create(&Principal {
-            project: graph.project(),
-            kind: PrincipalKind::Human,
-            handle: handle.to_string(),
-            display_name: display_name.to_string(),
-            auth_subject: Some(auth_subject.to_string()),
-            agent_role: None,
-            active: true,
-            member: Some(false),
-            subject: None,
-            succeeded_by: None,
-            serves: None,
-            last_active: None,
-        })
-        .await?
-        .id();
-    trx.commit().await?;
-    Ok(graph.get::<PrincipalView>(id).await?)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_persons_handle_is_their_email_addresss_local_part_in_the_characters_a_handle_takes() {
-        assert_eq!(person_handle("Ada.Lovelace@example.com"), "ada-lovelace");
-        assert_eq!(person_handle("ada+fwd@example.com"), "ada-fwd");
-        assert_eq!(person_handle("\"a@b\"@example.com"), "-a-b-", "the local part ends at the last @");
-        assert_eq!(person_handle("Åsa@example.com"), "-sa");
-        assert_eq!(person_handle("no-address"), "no-address");
-        for nothing in ["@example.com", ""] {
-            assert_eq!(person_handle(nothing), "person", "{nothing:?}");
-        }
-    }
 
     #[test]
     fn a_projects_socket_is_behind_its_ticket_at_the_servers_origin_securely_when_the_server_is() {

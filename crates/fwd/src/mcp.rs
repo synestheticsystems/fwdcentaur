@@ -363,7 +363,7 @@ impl Operations {
     /// thread, an agent with the first of the thread's names no principal has
     /// ([`Thread::handles`]) and its default role ([`Thread::default_role`]), as `fwd principal add`
     /// makes one (`ops::add_principal`), bound to the thread's subject; for a person, their own
-    /// person principal ([`person::ensure_person`]). Made under [`Operations::attaching`], so that
+    /// person principal ([`ops::ensure_person`]). Made under [`Operations::attaching`], so that
     /// one caller's first calls arriving together make one principal.
     async fn attach(&self, graph: &ProjectGraph, caller: &Caller) -> Result<EntityId> {
         let _attaching = self.attaching.lock().await;
@@ -379,7 +379,7 @@ impl Operations {
                 Ok(id)
             }
             Caller::Person(person) => {
-                person::ensure_person(graph, &person.id, &person.handle(), &person.display_name()).await
+                Ok(ops::ensure_person(graph, &person.id, &person.handle(), &person.display_name()).await?.id())
             }
         }
     }
@@ -390,7 +390,7 @@ impl Operations {
 async fn principal_of(graph: &ProjectGraph, caller: &Caller) -> Result<Option<PrincipalView>> {
     match caller {
         Caller::Thread(thread) => subject::principal_of(graph, &thread.subject).await,
-        Caller::Person(person) => person::person_principal(graph, &person.id).await,
+        Caller::Person(person) => ops::person_principal(graph, &person.id).await,
     }
 }
 

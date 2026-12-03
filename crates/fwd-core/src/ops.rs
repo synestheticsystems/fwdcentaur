@@ -22,6 +22,9 @@ use ankurah_commons::git::RepositoryView;
 use anyhow::{anyhow, bail, Context as _, Result};
 use serde_json::{json, Value};
 
+mod person;
+pub use person::{ensure_person, person_handle, person_principal};
+
 fn now() -> i64 {
     crate::now_ms()
 }
