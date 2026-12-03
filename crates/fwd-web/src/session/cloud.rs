@@ -63,8 +63,6 @@ pub async fn boot(api: Api, projects: Vec<HostedProject>) -> Result<(), BootFail
             booted_against(health, build);
         }
     }
-    let claims = claims(api.token()).map_err(BootFailure::Failed)?;
-    let credential = JwtContext::from_claims(claims.clone(), api.token().to_string());
     project_list().set(projects.clone());
     let project =
         choose(&projects, query_param(fwd_core::route::PROJECT_PARAM).as_deref(), remembered().as_deref(), false)
@@ -73,6 +71,8 @@ pub async fn boot(api: Api, projects: Vec<HostedProject>) -> Result<(), BootFail
         failure if failure.refuses_credential() => BootFailure::SessionOver,
         failure => BootFailure::Failed(format!("The server did not let this page connect: {failure}")),
     })?;
+    let claims = claims(api.token()).map_err(BootFailure::Failed)?;
+    let credential = JwtContext::from_claims(claims.clone(), api.token().to_string());
     API.set(SendWrapper::new(api)).map_err(|_| BootFailure::Failed("the page booted twice".to_string()))?;
     open(project, JwtAgent::new_ephemeral(), &socket, credential, JOIN_TIMEOUT_MS).await.map_err(|why| {
         BootFailure::Failed(match why {
@@ -101,26 +101,28 @@ pub async fn boot(api: Api, projects: Vec<HostedProject>) -> Result<(), BootFail
 
 /// The wallboard's node, presenting `token`, the wallboard token its pairing gave it, on the
 /// project `project_id` names, at `server`, the server's origin as `/config.json` names it
-/// (`super::start_wallboard`). The token is read here only to make the node's credential: the
-/// server checks it, first when it gives the socket's ticket, and a token it refuses later opens
-/// no graph (`super::wallboard_graph`).
+/// (`super::start_wallboard`). The server checks the token first, when it gives the socket's
+/// ticket, so that a token it no longer accepts, however it came to be kept, is refused before the
+/// page reads it to make the node's credential; one it refuses later opens no graph
+/// (`super::wallboard_graph`).
 #[cfg(feature = "wallboard")]
 pub async fn wallboard_node_cloud(server: &str, token: &str, project_id: &str) -> Result<(), WallboardNodeError> {
     let server = Url::parse(server)
         .map_err(|e| WallboardNodeError::Failed(format!("The server's address `{server}` cannot be read: {e}")))?;
-    let credential = JwtContext::from_claims(claims(token).map_err(WallboardNodeError::Failed)?, token.to_string());
     let api = Api::new(server, token.to_string());
     let socket = socket_behind_ticket(&api, project_id).await.map_err(|failure| match failure {
         failure if failure.refuses_credential() => WallboardNodeError::Refused,
         failure => WallboardNodeError::Failed(format!("The server did not let the wallboard connect: {failure}")),
     })?;
+    let credential = JwtContext::from_claims(claims(token).map_err(WallboardNodeError::Failed)?, token.to_string());
     super::start_wallboard(project_id, JwtAgent::new_ephemeral(), &socket, credential)
         .await
         .map_err(|unstarted| WallboardNodeError::Failed(unstarted_sentence(unstarted)))
 }
 
-/// What the page says when its node did not start. The browser's own account stays out of the
-/// sentence, and out of the console: it may name the socket's address, which carries the ticket.
+/// What the page says when its node did not start. The browser's account of a socket it would not
+/// open stays out of the sentence and out of the console, since it may name the socket's address,
+/// which carries the ticket.
 fn unstarted_sentence(unstarted: Unstarted) -> String {
     match unstarted {
         Unstarted::NoStorage(e) => {
