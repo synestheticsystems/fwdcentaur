@@ -23,10 +23,13 @@ ankurah                = { git = "https://github.com/ankurah/ankurah", rev = "98
 ankurah-storage-sqlite = { git = "https://github.com/ankurah/ankurah", rev = "98627f862e0f913711ad2431077bcb8836bcbb00" }
 ankurah-websocket-server = { git = "https://github.com/ankurah/ankurah", rev = "98627f862e0f913711ad2431077bcb8836bcbb00" }
 ankurah-websocket-client = { git = "https://github.com/ankurah/ankurah", rev = "98627f862e0f913711ad2431077bcb8836bcbb00" }
+# The policy agent of a hosted server's node, which admits a person to the records that carry the
+# Commons' Ownership naming them: fwd-core's tests make owned records under it.
+ankurah-jwt-auth       = { git = "https://github.com/ankurah/ankurah", rev = "98627f862e0f913711ad2431077bcb8836bcbb00" }
 # The shared model definitions fwd's intentions are built on, at a commit that pins the same Ankurah
 # revision as the lines above: crates of two revisions would not share Ankurah's types. Each of its
 # components names its mint, which every durable node fwd opens installs first for those fwd uses
-# (`fwd_core::durable`). `no-ffi` keeps them Rust types under the page's `ankurah/wasm`, since
+# (`fwd_core::catalog`). `no-ffi` keeps them Rust types under the page's `ankurah/wasm`, since
 # `default-features = false` drops the Commons' default. `text` holds the quotation that says whose words an intention's description
 # holds; `git`, `graph`, `messaging` and `work` hold what fwd's own models move onto, one kind of
 # record at a time (D223), and the kinds of edge its relations are written as (`fwd_core::edge_kinds`).
@@ -34,6 +37,10 @@ ankurah-commons        = { git = "https://github.com/ankurah/commons", rev = "e8
 # The connection pool ankurah-storage-sqlite is built on, the same major: the CLI builds the pool
 # of its in-memory store itself (crates/fwd-core/src/daemon.rs, `ephemeral_store`).
 bb8                    = "0.9"
+# What Ankurah's transaction lends the records it makes from, at the version Ankurah uses: a
+# project's transaction lends the records it makes in an owned project from one too
+# (crates/fwd-core/src/project_graph/ownership.rs).
+append-only-vec        = "0.1"
 fs4                    = { version = "0.13", features = ["sync"] }
 libc                   = "0.2"
 uuid                   = { version = "1.10", features = ["v4", "serde"] }
@@ -69,3 +76,9 @@ rusqlite               = { version = "0.32", features = ["bundled", "backup"] }
 rmcp                   = { version = "3.5", default-features = false, features = ["server", "transport-streamable-http-server"] }
 wasm-bindgen           = "0.2"
 js-sys                 = "0.3"
+
+# The RSA key fwd-core's tests sign a person's token with takes about a minute to make unoptimized.
+[profile.dev.package.num-bigint-dig]
+opt-level = 3
+[profile.dev.package.rsa]
+opt-level = 3

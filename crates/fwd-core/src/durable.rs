@@ -1,48 +1,55 @@
-//! The durable nodes fwd opens: the daemon's over its store, and any other a tool or a test opens
-//! over a store of its own. Each installs the mint of every Commons component fwd uses as soon as
-//! its system root is ready: a Commons component names a mint, which Ankurah installs at the
-//! component's first use on a node, and a synchronous edit, which installs nothing, fails to bind a
-//! component not yet installed. [`open`] is the one place fwd makes a durable node, and it hands the
-//! node out only once those mints are installed, so the node holds the Commons' definitions, and the
-//! kinds of edge, before any client writes a record that carries them.
+//! The durable nodes fwd opens: the daemon's over its store, a hosted server's under the agent
+//! that enforces its access policy, and any other a tool or a test opens over a store of its own.
+//! [`open_with`] is the one place fwd makes a durable node. A node is bound to every model fwd uses
+//! ([`catalog::bind_all`]) before any client writes a record: the daemon's by [`open`] before it is
+//! handed out, a hosted server's by the server once its agent holds the policy, since only then
+//! does the agent admit a context.
 
-use ankurah::policy::DEFAULT_CONTEXT;
+use crate::catalog;
+use ankurah::error::NodeHaltReason;
+use ankurah::policy::{PolicyAgent, DEFAULT_CONTEXT};
 use ankurah::storage::StorageEngine;
 use ankurah::{Node, PermissiveAgent};
-use ankurah_commons::cognition::Intention;
-use ankurah_commons::git::Repository;
-use ankurah_commons::graph::EdgeKind;
-use ankurah_commons::records::{Attribution, Closed, Created, Edited};
-use ankurah_commons::text::Quotation;
-use anyhow::{anyhow, Context as _, Result};
+use anyhow::Context as _;
 use std::sync::Arc;
 
-/// A durable node over `storage`: its system root loaded, or created when the store holds none,
-/// then given the mint of every Commons component fwd uses. Installing a mint the store holds
-/// already changes nothing, so a store is given them at every start.
-pub async fn open<SE>(storage: SE) -> Result<Node<SE, PermissiveAgent>>
+/// Why a durable node did not open.
+#[derive(Debug, thiserror::Error)]
+pub enum OpenError {
+    /// The node halted while it loaded the store's Ankurah system or made it ready.
+    #[error("the node halted as it opened the store's Ankurah system: {0}")]
+    Halted(#[from] NodeHaltReason),
+    /// The store held no Ankurah system, and the node could not create one.
+    #[error("the node could not create an Ankurah system in the store: {0}")]
+    NotCreated(#[source] anyhow::Error),
+}
+
+/// A durable node over `storage` under `agent`, its system root loaded, or created when the store
+/// holds none, and ready. It binds no model.
+pub async fn open_with<SE, A>(storage: SE, agent: A) -> Result<Node<SE, A>, OpenError>
 where
     SE: StorageEngine + Send + Sync + 'static,
+    A: PolicyAgent + Send + Sync + 'static,
 {
-    let node = Node::new_durable(Arc::new(storage), PermissiveAgent::new());
+    let node = Node::new_durable(Arc::new(storage), agent);
     node.system.wait_loaded().await?;
     if node.system.root().is_none() {
         tracing::info!("creating the Ankurah system");
-        node.system.create().await?;
+        node.system.create().await.map_err(OpenError::NotCreated)?;
     }
-    node.system.wait_system_ready().await.map_err(|e| anyhow!("the Ankurah system did not become ready: {e}"))?;
+    node.system.wait_system_ready().await?;
+    Ok(node)
+}
+
+/// A durable node over `storage` that answers whatever a connected client asks, as the daemon's
+/// does, bound to every model fwd uses. Binding a model the store holds already changes nothing,
+/// so a store is bound at every start.
+pub async fn open<SE>(storage: SE) -> anyhow::Result<Node<SE, PermissiveAgent>>
+where
+    SE: StorageEngine + Send + Sync + 'static,
+{
+    let node = open_with(storage, PermissiveAgent::new()).await?;
     let ctx = node.context_async(DEFAULT_CONTEXT).await?;
-    let installed = async {
-        ctx.resolve_model_id::<Intention>().await?;
-        ctx.resolve_model_id::<Created>().await?;
-        ctx.resolve_model_id::<Edited>().await?;
-        ctx.resolve_model_id::<Closed>().await?;
-        ctx.resolve_model_id::<Attribution>().await?;
-        ctx.resolve_model_id::<Quotation>().await?;
-        ctx.resolve_model_id::<Repository>().await?;
-        ctx.resolve_model_id::<EdgeKind>().await?;
-        anyhow::Ok(())
-    };
-    installed.await.context("installing the mints of the Commons components fwd uses")?;
+    catalog::bind_all(&ctx).await.context("binding the models fwd uses")?;
     Ok(node)
 }
