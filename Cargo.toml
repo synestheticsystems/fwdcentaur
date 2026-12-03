@@ -29,7 +29,7 @@ ankurah-jwt-auth       = { git = "https://github.com/ankurah/ankurah", rev = "98
 # The shared model definitions fwd's intentions are built on, at a commit that pins the same Ankurah
 # revision as the lines above: crates of two revisions would not share Ankurah's types. Each of its
 # components names its mint, which every durable node fwd opens installs first for those fwd uses
-# (`fwd_core::durable`). `no-ffi` keeps them Rust types under the page's `ankurah/wasm`, since
+# (`fwd_core::catalog`). `no-ffi` keeps them Rust types under the page's `ankurah/wasm`, since
 # `default-features = false` drops the Commons' default. `text` holds the quotation that says whose words an intention's description
 # holds; `git`, `graph`, `messaging` and `work` hold what fwd's own models move onto, one kind of
 # record at a time (D223), and the kinds of edge its relations are written as (`fwd_core::edge_kinds`).
