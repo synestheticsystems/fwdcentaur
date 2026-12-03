@@ -1607,6 +1607,7 @@ dependencies = [
  "ankurah-storage-sqlite",
  "ankurah-websocket-client",
  "anyhow",
+ "append-only-vec",
  "bb8",
  "dirs",
  "fs4",

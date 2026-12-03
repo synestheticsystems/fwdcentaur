@@ -37,6 +37,10 @@ ankurah-commons        = { git = "https://github.com/ankurah/commons", rev = "e8
 # The connection pool ankurah-storage-sqlite is built on, the same major: the CLI builds the pool
 # of its in-memory store itself (crates/fwd-core/src/daemon.rs, `ephemeral_store`).
 bb8                    = "0.9"
+# What Ankurah's transaction lends the records it makes from, at the version Ankurah uses: a
+# project's transaction lends the records it makes in an owned project from one too
+# (crates/fwd-core/src/project_graph/ownership.rs).
+append-only-vec        = "0.1"
 fs4                    = { version = "0.13", features = ["sync"] }
 libc                   = "0.2"
 uuid                   = { version = "1.10", features = ["v4", "serde"] }

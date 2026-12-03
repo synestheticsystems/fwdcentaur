@@ -1,20 +1,24 @@
 //! Who owns a project's records on a node shared by several people, such as a hosted server's,
 //! whose access policy lets a person read and write only the records that carry the Commons'
-//! `Ownership` naming them. A project made for a person carries it ([`ProjectGraph::create_owned`]).
-//! A project with no owner, as every project of a daemon's store is, carries none.
+//! `Ownership` naming them. A project made for a person carries it ([`ProjectGraph::create_owned`]),
+//! and so does every record a transaction makes in the project: its owner is the project's, never
+//! the writer's, so what the server writes in a person's project for them, such as a
+//! notification, is theirs too. A project with no owner, as every project of a daemon's store is,
+//! gives its records none, and they are made as they always were.
 //!
 //! An owned record is begun as an `Ownership` and given its own components after it: a node under
 //! an access policy checks a record against the one component it is begun with, before any other is
 //! added, and in such a policy only `Ownership`'s rule admits a person's write.
 
-use super::{ProjectGraph, ProjectGraphError};
-use crate::model::Project;
+use super::{ProjectGraph, ProjectGraphError, ProjectTransaction};
+use crate::model::{Project, ProjectView};
 use ankurah::entity::LocalTrxEntity;
 use ankurah::error::RetrievalError;
-use ankurah::model::{Model, Mutable};
+use ankurah::model::{Model, Mutable, MutableBorrow};
 use ankurah::transaction::Transaction;
-use ankurah::{Context, EntityId, ModelId, Ref};
-use ankurah_commons::records::Ownership;
+use ankurah::{Context, EntityId, ModelId, Ref, View};
+use ankurah_commons::records::{Ownership, OwnershipView};
+use std::sync::{Arc, OnceLock};
 use uuid::Uuid;
 
 impl ProjectGraph {
@@ -33,7 +37,39 @@ impl ProjectGraph {
         let made = Project { uuid: uuid.to_string(), name: name.to_string() };
         let project = begin_owned(&trx, owner, &made, component).await?.id();
         trx.commit().await?;
-        Ok(Self::bound(ctx, project))
+        Ok(ProjectGraph { ctx, project, owner: Arc::new(OnceLock::from(Some(owner))) })
+    }
+}
+
+impl ProjectTransaction {
+    /// Makes a record of `model`, begun as the `Ownership` of the project's owner when it has one.
+    pub(super) async fn create_record<'rec, 'trx: 'rec, M: Model>(
+        &'trx self,
+        model: &M,
+    ) -> Result<MutableBorrow<'rec, M::Mutable>, ProjectGraphError> {
+        let Some(owner) = self.owner().await? else { return Ok(self.trx.create(model).await?) };
+        let component = self.ctx.resolve_model_id::<M>().await.map_err(RetrievalError::from)?;
+        let lent = self.owned.push(begin_owned(&self.trx, owner, model, component).await?);
+        Ok(MutableBorrow::new(&self.owned[lent])?)
+    }
+
+    /// The project's owner, none for a project with no owner: read from the project's record the
+    /// first time one of its graph's transactions makes a record, and kept for the graph's later
+    /// ones, since a project's owner does not change. A project's record the context cannot read
+    /// is refused, never taken for one with no owner.
+    async fn owner(&self) -> Result<Option<EntityId>, ProjectGraphError> {
+        if let Some(known) = self.owner.get() {
+            return Ok(*known);
+        }
+        // Bound before the project's record is read through it.
+        self.ctx.resolve_model_id::<Ownership>().await.map_err(RetrievalError::from)?;
+        let project: ProjectView = self.ctx.get(self.project).await?;
+        let read = match OwnershipView::from_entity(project.entity().clone()) {
+            Ok(ownership) => Some(*ownership.owner()?),
+            Err(RetrievalError::MissingComponent { .. }) => None,
+            Err(e) => return Err(e.into()),
+        };
+        Ok(*self.owner.get_or_init(|| read))
     }
 }
 

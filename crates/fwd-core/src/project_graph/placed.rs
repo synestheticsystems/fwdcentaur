@@ -110,9 +110,10 @@ impl ProjectGraph {
 }
 
 impl ProjectTransaction {
-    /// Makes a record of `model` placed in the transaction's project. Its other components are
-    /// added with [`ProjectTransaction::add`] before its id is first asked for, so that the event
-    /// that makes the record carries them all.
+    /// Makes a record of `model` placed in the transaction's project, owned by the project's owner
+    /// when it has one (`ownership`). Its other components are added with
+    /// [`ProjectTransaction::add`] before its id is first asked for, so that the event that makes
+    /// the record carries them all.
     pub async fn create_placed<'rec, 'trx: 'rec, M: Model>(
         &'trx self,
         model: &M,
@@ -120,7 +121,7 @@ impl ProjectTransaction {
         // Bound before the record is made, so that nothing that can fail comes between making the
         // record and placing it.
         let placement = self.ctx.resolve_model_id::<Placement>().await.map_err(RetrievalError::from)?;
-        let made = self.trx.create(model).await?;
+        let made = self.create_record(model).await?;
         let record = ankurah::model::Mutable::entity(&*made);
         Placement { project: self.project() }.initialize_new_entity(record, placement, record.system_epoch())?;
         Ok(made)
