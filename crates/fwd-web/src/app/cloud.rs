@@ -42,37 +42,63 @@ pub async fn start() {
     }
 }
 
-/// The person's session: the one the sign-in under way on the callback page finishes, else the one
-/// kept from an earlier sign-in. None when no one is signed in, once the page offering a sign-in
-/// is up.
-async fn take_up_session(config: &Config) -> Option<PersonSession> {
-    if path() == CALLBACK_PATH {
-        // The provider's answer is for the sign-in this tab started, whoever another tab has since
-        // signed in; with none under way the callback's address was opened again, from the history
-        // or a bookmark, and the kept session holds, or finishing says why there is nothing to.
-        let kept = PersonSession::load().filter(|_| !sign_in::is_under_way());
-        if let Some(kept) = kept {
-            replace("/");
-            return Some(kept);
+/// How the page takes up a session as it starts.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Opening {
+    /// Finishing the sign-in that the identity provider has sent the browser back from.
+    FinishSignIn,
+    /// Taking up the session kept from an earlier sign-in.
+    Resume(PersonSession),
+    /// No session is kept, so no one is signed in.
+    SignedOut,
+}
+
+impl Opening {
+    /// The sign-in's callback page finishes the sign-in that this tab has under way, whoever another
+    /// tab has since signed in. With none under way, its address was opened again, from the history
+    /// or a bookmark, so the page takes up the kept session as any other page does; with no session
+    /// kept either, finishing says why there is nothing to finish.
+    fn choose(on_callback: bool, sign_in_under_way: bool, kept: Option<PersonSession>) -> Opening {
+        match (on_callback, kept) {
+            (true, Some(session)) if !sign_in_under_way => Opening::Resume(session),
+            (true, _) => Opening::FinishSignIn,
+            (false, Some(session)) => Opening::Resume(session),
+            (false, None) => Opening::SignedOut,
         }
-        let query = web_sys::window().and_then(|w| w.location().search().ok()).unwrap_or_default();
-        return match sign_in::finish(config, &query).await {
-            Ok((session, return_to)) => {
-                replace(&return_to);
-                Some(session)
-            }
-            Err(failure) => {
+    }
+}
+
+/// The person's session, as `Opening::choose` takes it up. None when no one is signed in, once the
+/// page offering a sign-in is up.
+async fn take_up_session(config: &Config) -> Option<PersonSession> {
+    let on_callback = path() == CALLBACK_PATH;
+    match Opening::choose(on_callback, sign_in::is_under_way(), PersonSession::load()) {
+        Opening::Resume(session) => {
+            // The callback's address, opened again, has no sign-in to finish.
+            if on_callback {
                 replace("/");
-                signed_out(config.clone(), Some(failure.to_string()));
-                None
             }
-        };
+            Some(session)
+        }
+        Opening::FinishSignIn => {
+            let query = web_sys::window().and_then(|w| w.location().search().ok()).unwrap_or_default();
+            match sign_in::finish(config, &query).await {
+                Ok((session, return_to)) => {
+                    replace(&return_to);
+                    Some(session)
+                }
+                Err(failure) => {
+                    replace("/");
+                    signed_out(config.clone(), Some(failure.to_string()));
+                    None
+                }
+            }
+        }
+        Opening::SignedOut => {
+            signed_out(config.clone(), take_notice());
+            None
+        }
     }
-    let kept = PersonSession::load();
-    if kept.is_none() {
-        signed_out(config.clone(), take_notice());
-    }
-    kept
 }
 
 /// Lists the person's projects, and opens the shell on one of them; with none yet, the form for
@@ -245,5 +271,40 @@ fn replace(address: &str) {
     if let Some(history) = web_sys::window().and_then(|w| w.history().ok()) {
         // Refused only for an address of another origin, which no sign-in of this page returns to.
         let _ = history.replace_state_with_url(&wasm_bindgen::JsValue::NULL, "", Some(address));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn kept() -> PersonSession {
+        let answer =
+            r#"{"token":"eyJ.eyJ.c2ln","expires_ms":1794643200000,"person":{"id":"cGVyc29u","name":"Ada Lovelace"}}"#;
+        serde_json::from_str(answer).unwrap()
+    }
+
+    // The callback's address opened again, from the history or a bookmark, leaves the person signed
+    // in, rather than tell them there is no sign-in to finish.
+    #[test]
+    fn the_callback_with_no_sign_in_under_way_takes_up_the_kept_session() {
+        assert_eq!(Opening::choose(true, false, Some(kept())), Opening::Resume(kept()));
+    }
+
+    #[test]
+    fn the_callback_finishes_the_sign_in_under_way_even_with_a_session_kept() {
+        assert_eq!(Opening::choose(true, true, Some(kept())), Opening::FinishSignIn);
+        assert_eq!(Opening::choose(true, true, None), Opening::FinishSignIn);
+    }
+
+    #[test]
+    fn the_callback_with_neither_a_sign_in_nor_a_session_finishes_to_say_why_it_cannot() {
+        assert_eq!(Opening::choose(true, false, None), Opening::FinishSignIn);
+    }
+
+    #[test]
+    fn any_other_page_takes_up_the_kept_session_or_has_no_one_signed_in() {
+        assert_eq!(Opening::choose(false, true, Some(kept())), Opening::Resume(kept()));
+        assert_eq!(Opening::choose(false, false, None), Opening::SignedOut);
     }
 }
