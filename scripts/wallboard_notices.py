@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """What the wallboard's bundle says of who made it and of what others made in it: the notice
-scripts/build-wallboard.sh writes into the bundle as dist/NOTICE.txt. It names fwd's copyright and
+scripts/build-wallboard.sh writes into the bundle as dist/NOTICE.txt, and scripts/build-wallboard-cloud.sh
+into the hosted bundle. It names fwd's copyright and
 license and where the bundle's source is, then every third-party work in the bundle, SunCalc and each
 crate compiled into its WebAssembly, with the license texts each ships. For a crate whose package
 ships none, it takes the crate under Apache-2.0 when its license offers that, and otherwise carries
@@ -50,11 +51,12 @@ class Uncovered(Exception):
     choice, and for which no text is vendored."""
 
 
-def metadata(repo):
-    """Cargo's account of the wallboard's build in the checkout at `repo`: wasm32, with the feature."""
+def metadata(repo, features='wallboard'):
+    """Cargo's account of the wallboard's build in the checkout at `repo`: wasm32, with `features`, the
+    launcher bundle's `wallboard` unless the hosted bundle's are given."""
     return json.loads(subprocess.run(
         ['cargo', 'metadata', '--format-version', '1', '--locked', '--filter-platform', 'wasm32-unknown-unknown',
-         '--features', 'wallboard', '--manifest-path', str(repo / 'crates/fwd-web/Cargo.toml')],
+         '--features', features, '--manifest-path', str(repo / 'crates/fwd-web/Cargo.toml')],
         cwd=repo, check=True, capture_output=True, text=True).stdout)
 
 
@@ -138,9 +140,10 @@ def notice(repo, found):
 
 
 def main():
-    repo, out = Path(sys.argv[1]), Path(sys.argv[2])
+    repo, out, *features = sys.argv[1:]
+    repo, out = Path(repo), Path(out)
     try:
-        out.write_text(notice(repo, metadata(repo)))
+        out.write_text(notice(repo, metadata(repo, *features)))
     except Uncovered as error:
         sys.exit(f'wallboard_notices.py: {error}')
 

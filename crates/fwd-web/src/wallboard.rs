@@ -1,5 +1,7 @@
 //! The wallboard: a dedicated display of one configured project's graph, with no routes, actions or
-//! editors (docs/design/wallboard.md).
+//! editors (docs/design/wallboard.md). Built with `cloud` as well, it is the hosted wallboard, which
+//! the hosted server serves under `/wallboard/`: no launcher configures its project, so it pairs for
+//! one (`pairing.rs`) and reads it with the token pairing gave it.
 // main.rs lets what only the app uses go unused in the wallboard's build; the wallboard's own code may not.
 #![warn(dead_code)]
 
@@ -9,10 +11,19 @@ use ankurah::EntityId;
 use fwd_core::model::TaskStatus;
 use fwd_core::rules::{self, NotReadyReason, Readiness, TaskSnapshot};
 use leptos::prelude::*;
+#[cfg(not(feature = "cloud"))]
 use wasm_bindgen::JsCast;
-use wasm_bindgen_futures::{spawn_local, JsFuture};
+use wasm_bindgen_futures::spawn_local;
+#[cfg(not(feature = "cloud"))]
+use wasm_bindgen_futures::JsFuture;
 
+#[cfg(feature = "cloud")]
+mod hosted;
+#[cfg(feature = "cloud")]
+mod pairing;
 mod settings;
+#[cfg(feature = "cloud")]
+use hosted::load_configuration;
 pub use settings::{Presentation, Settings, TaskSelection};
 
 /// What the wallboard reads beside its tasks and their relations: the scopes, the assignees' handles
@@ -77,6 +88,7 @@ impl Availability {
 /// Loads the project's id and the settings that the wallboard's own server generates from its
 /// wallboard.json. Loading them never reaches the daemon, so a cold start gets this far while no
 /// daemon answers.
+#[cfg(not(feature = "cloud"))]
 async fn load_configuration() -> Result<(String, Settings), String> {
     let window = web_sys::window().ok_or("No browser window")?;
     let response = JsFuture::from(window.fetch_with_str("/wallboard-config.json"))
@@ -117,9 +129,12 @@ pub fn Wallboard() -> impl IntoView {
     let opened = RwSignal::new(None::<TaskSelection>);
     let error = RwSignal::new(None::<String>);
     let presentation = RwSignal::new(Presentation::default());
+    #[cfg(feature = "cloud")]
+    let screen = pairing::Screen::default();
     spawn_local(async move {
         mark_boot("mounted");
-        let (project_id, settings) = loop {
+        // The project's id for the local launcher's page; the server's address for the hosted page.
+        let (source, settings) = loop {
             match load_configuration().await {
                 Ok(configuration) => break configuration,
                 Err(why) => {
@@ -132,8 +147,20 @@ pub fn Wallboard() -> impl IntoView {
         configure_theme(&settings.json().to_string());
         presentation.set(settings.presentation);
         error.set(None);
-        if let Err(why) = session::wallboard_node(&project_id).await {
+        #[cfg(not(feature = "cloud"))]
+        let node = session::wallboard_node(&source).await;
+        // A token the server refuses ends the pairing: the page forgets it and loads again, which
+        // pairs anew.
+        #[cfg(feature = "cloud")]
+        let node = match hosted::start_paired(&source, screen, error).await {
+            Ok(()) => Ok(()),
+            Err(session::WallboardNodeError::Refused) => return hosted::pair_again(),
+            Err(session::WallboardNodeError::Failed(why)) => Err(why),
+        };
+        if let Err(why) = node {
             error.set(Some(why));
+            #[cfg(feature = "cloud")]
+            hosted::retry_later().await;
             return;
         }
         mark_boot("node");
@@ -143,6 +170,8 @@ pub fn Wallboard() -> impl IntoView {
             session::wallboard_graph().await.and_then(|_| store::open_with(store::Tasks::Selected(predicate), &READS))
         {
             error.set(Some(why));
+            #[cfg(feature = "cloud")]
+            hosted::retry_later().await;
             return;
         }
         mark_boot("context");
@@ -150,15 +179,23 @@ pub fn Wallboard() -> impl IntoView {
     });
     let ready = move || opened.with(Option::is_some);
     let connected = move || started.get() && session::client().connection_state().get().to_string() == "Connected";
+    #[cfg(feature = "cloud")]
+    hosted::reload_after_reconnect(connected, ready);
+    #[cfg(feature = "cloud")]
+    let (pairing, pairing_view) =
+        (move || screen.showing(), view! { <pairing::PairingScreen screen=screen trouble=error/> });
+    #[cfg(not(feature = "cloud"))]
+    let (pairing, pairing_view) = (|| false, ());
     view! {
         <main class="wallboard" data-theme="dark-aubergine" data-ready=move || ready().to_string()>
             {move || opened.get().map(|selection| view! {
                 <graph::WallboardGraph presentation=presentation selection=selection/>
             })}
-            {move || (!ready()).then(|| view! {
+            {pairing_view}
+            {move || (!ready() && !pairing()).then(|| view! {
                 <p class="wallboard-wait">{move || error.get().unwrap_or_else(|| "Waiting for graph…".into())}</p>
             })}
-            <span class="wallboard-connection" class:offline=move || !connected()
+            <span class="wallboard-connection" hidden=pairing class:offline=move || !connected()
                 role="status" aria-live="polite" data-connected=move || connected().to_string()>
                 {move || if connected() { "Live" } else if ready() { "Offline · retrying" } else { "Connecting…" }}
             </span>

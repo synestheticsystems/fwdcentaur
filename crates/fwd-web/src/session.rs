@@ -299,6 +299,23 @@ pub async fn wallboard_graph() -> Result<(), String> {
     GRAPH.set(graph).map_err(|_| "The wallboard graph already opened".to_string())
 }
 
+/// A stand-in with the signature of the hosted wallboard's node, which the web package provides: it
+/// starts nothing and fails.
+#[cfg(all(feature = "cloud", feature = "wallboard"))]
+pub async fn wallboard_node_cloud(server: &str, token: &str, project_id: &str) -> Result<(), WallboardNodeError> {
+    let _ = (server, token, project_id);
+    Err(WallboardNodeError::Failed("This build's hosted wallboard node is a stand-in".into()))
+}
+
+/// A stand-in for the web package's account of why the hosted wallboard's node did not start.
+#[cfg(all(feature = "cloud", feature = "wallboard"))]
+pub enum WallboardNodeError {
+    /// The server answered 401 to the display's token: the pairing is over.
+    Refused,
+    /// Anything else: the server out of reach, or an answer that cannot be read.
+    Failed(String),
+}
+
 /// The UUID a project's id names, as the daemon's project list and the wallboard's configuration
 /// give it.
 fn project_uuid(id: &str) -> Result<uuid::Uuid, String> {

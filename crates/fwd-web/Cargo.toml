@@ -16,6 +16,8 @@ publish = false
 # wallboard.html by scripts/build-wallboard.sh in place of the app. The page the daemon embeds is
 # built without it.
 wallboard = ["dep:serde", "dep:unicode-width"]
+# The web app and the wallboard as the hosted server serves them: signed in, with no daemon.
+cloud = ["dep:qrcode", "web-sys/RequestInit"]
 
 [dependencies]
 fwd-core = { path = "../fwd-core", default-features = false, features = ["wasm"] }
@@ -52,6 +54,8 @@ serde = { version = "1", features = ["derive"], optional = true }
 # The wallboard reckons the columns a character takes by its East Asian Width; the CJK tables, which
 # count ambiguous characters wide, it never reads.
 unicode-width = { version = "0.2", default-features = false, optional = true }
+# The hosted wallboard's pairing screen draws the address a person opens to approve it as a QR code, in SVG.
+qrcode = { version = "0.14", default-features = false, features = ["svg"], optional = true }
 serde_json = "1"
 anyhow = "1"
 tracing = "0.1"
