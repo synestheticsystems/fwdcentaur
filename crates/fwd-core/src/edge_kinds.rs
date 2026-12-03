@@ -1,7 +1,7 @@
 //! fwd's relation words on the kinds of edge the Commons mints (`ankurah_commons::graph`), in one
 //! place: the kind an edge is written as for each word, and the word an edge of a minted kind reads
 //! as. A kind is a record every node holds the same, installed with `EdgeKind`'s mint
-//! (`crate::durable`), so fwd names it by the id it was minted with and never looks it up by name.
+//! (`crate::catalog`), so fwd names it by the id it was minted with and never looks it up by name.
 
 use crate::model::RelationKind;
 use ankurah::property::Ref;
