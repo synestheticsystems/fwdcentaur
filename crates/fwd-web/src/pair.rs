@@ -177,10 +177,7 @@ fn Decide(api: Api, pending: PendingPairing, projects: Vec<HostedProject>, step:
     let (allow, deny) = (answer.clone(), answer);
     let minutes = pending.expires_in.div_ceil(60);
     view! {
-        <p><strong>
-            "Allow lets the display showing this code read everything you own in fwd, in every one of your projects, for thirty days. "
-            "It shows the project you pick below, but it could read your other projects too. It cannot change anything."
-        </strong></p>
+        <p><strong>{WHAT_ALLOW_GIVES}</strong></p>
         <p>"Allow only a display you can see in front of you, showing this same code:"</p>
         <p style="font-family: ui-monospace, monospace; font-size: 2rem; letter-spacing: .12em; margin: 8px 0">{pending.user_code.clone()}</p>
         <p>"If someone sent you this link or read this code to you, choose Deny: Allow would let them read all of your projects."</p>
@@ -205,6 +202,11 @@ fn Decide(api: Api, pending: PendingPairing, projects: Vec<HostedProject>, step:
     .into_any()
 }
 
+/// What Allow gives the display, said first and whole: the display's token reads everything the
+/// person owns, whichever project it shows.
+const WHAT_ALLOW_GIVES: &str = "Allow gives the display showing this code read access to everything you own in fwd, \
+    in every one of your projects, for thirty days. It shows the project you pick below.";
+
 /// The code the page's address carries, as a person typing it would give it.
 fn query_code() -> Option<String> {
     let search = web_sys::window()?.location().search().ok()?;
@@ -219,7 +221,14 @@ fn typed_code(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::typed_code;
+    use super::{typed_code, WHAT_ALLOW_GIVES};
+
+    #[test]
+    fn the_page_says_allow_gives_read_access_to_everything_the_person_owns_for_thirty_days() {
+        assert!(WHAT_ALLOW_GIVES.contains("read access to everything you own"));
+        assert!(WHAT_ALLOW_GIVES.contains("for thirty days"));
+        assert!(!WHAT_ALLOW_GIVES.contains("cannot change"), "it says what Allow gives, not what it withholds");
+    }
 
     #[test]
     fn a_typed_code_is_trimmed_and_in_capitals() {
