@@ -33,6 +33,7 @@ fwd answers in JSON where its output is no terminal, as in your Bash tool. Give 
 In a session of your own, the hooks put new notifications into your context between your steps and mark them read as they do, and the Stop hook keeps you working while any are unread. As a subagent, read yours with `fwd inbox pop` between steps, and before you finish: the session's hooks act for the agent whose hook fired, and Claude Code runs the Stop hook for the session's own thread alone, so nothing keeps you working while yours are unread. For each one:
 
 - It concerns your work: act, then `fwd reply <notification id> "<what you did>"`, which answers inside the thread of the message behind it, where `fwd comment` would start a thread of its own.
+- It says an intention you hold was reworded, withdrawn, fulfilled or taken off you: reply to it before going on, with an account of the work that rested on it: what you did for it, what is under way, and what you will now stop, change or keep.
 - It is someone else's to answer: `fwd forward <notification id> --note "<why>"` hands it to no one in particular, which the triage agent of the scope it concerns hears (`--to <name>` for someone in particular).
 - `review_requested`: you do not review. Ask the project or Daniel (`fwd ask --about <task id> "Review requested: <title>"`), then dismiss it.
 - Nothing to do: `fwd dismiss <notification id>`.

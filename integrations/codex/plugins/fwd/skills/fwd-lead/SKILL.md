@@ -27,6 +27,8 @@ When a plan asks your person to rule, file each ruling it needs as a proposal (`
 
 Read them with `inbox pop` when you start, between steps and before you end your turn. Act on each by the notification's id, not its message's: `reply <notification id> '<answer>'` answers in its thread, `forward <notification id> --to <name> --note '<why>'` hands it on, and both settle it as they post; `dismiss <notification id>` settles one with nothing to answer.
 
+When a notification says an intention you hold was reworded, withdrawn, fulfilled or taken off you, reply to it before going on, with an account of the work that rested on it: what you did for it, what is under way, and what you will now stop, change or keep.
+
 Delivery is not acknowledgement: whatever brings a notification to your attention, it stays unread in the graph until you pop, reply to, forward or dismiss it. A lead receives its notifications through a watcher that sets itself up, with no watch to arm or re-arm and no model turns while nothing arrives (D140, "A lead receives inbox notifications through an automatically established watcher"). For Codex that watcher is not available yet: fwd does not yet wake an idle Codex thread, so you see notifications when you read them, and the person wakes you. Never poll, loop or sleep to stand in for it, and do not run `fwd watch`: nothing in Codex is woken by its exit.
 
 ## Keep a triage agent

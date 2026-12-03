@@ -38,6 +38,7 @@ A user of your own exists so that the graph says which agent wrote what and rout
 Read yours with `inbox pop` when you start, between steps and before you end your turn; it marks them read. For each:
 
 - It concerns your work: act, then `reply <notification id> "<what you did>"`, which answers inside the thread of the message behind it.
+- It says an intention you hold was reworded, withdrawn, fulfilled or taken off you: reply to it before going on, with an account of the work that rested on it: what you did for it, what is under way, and what you will now stop, change or keep.
 - It is someone else's to answer: `forward <notification id> --note "<why>"` (no one in particular, which the triage agent hears) or `--to <name>`.
 - `review_requested`: you do not review. Ask the project or its person (`ask --about <task id> "Review requested: <title>"`), then dismiss it.
 - Nothing to do: `dismiss <notification id>`.
