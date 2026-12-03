@@ -67,13 +67,16 @@ use crate::model::*;
 use crate::ops::{ASKS_KEY, ASKS_PROJECT};
 use crate::query::{with_id, with_ids, with_string};
 use ankurah::ankql::ast::{ComparisonOperator, Expr, Parsed, PathExpr, Predicate, Selection};
+use ankurah::entity::LocalTrxEntity;
 use ankurah::error::{MutationError, RetrievalError};
 use ankurah::model::MutableBorrow;
 use ankurah::property::PropertyError;
 use ankurah::transaction::Transaction;
 use ankurah::{Context, EntityId, LiveQuery, MatchArgs, Model, Ref, Value, View};
 use ankurah_commons::cognition::IntentionView;
+use append_only_vec::AppendOnlyVec;
 use std::collections::BTreeSet;
+use std::sync::{Arc, OnceLock};
 use uuid::Uuid;
 
 mod catalog;
@@ -312,11 +315,14 @@ fn absent<T>(read: Result<T, RetrievalError>) -> Result<Option<T>, RetrievalErro
 pub struct ProjectGraph {
     ctx: Context,
     project: EntityId,
+    /// The project's owner, none for a project with no owner, once one of the graph's
+    /// transactions has read it from the project's record (`ownership`).
+    owner: Arc<OnceLock<Option<EntityId>>>,
 }
 
 impl ProjectGraph {
     fn bound(ctx: Context, project: EntityId) -> ProjectGraph {
-        ProjectGraph { ctx, project }
+        ProjectGraph { ctx, project, owner: Arc::default() }
     }
 
     /// The records of the project `uuid` names, of which there is one once the daemon hosts it.
@@ -711,7 +717,13 @@ impl ProjectGraph {
 
     /// A transaction that makes and edits the project's records alone.
     pub fn begin(&self) -> ProjectTransaction {
-        ProjectTransaction { trx: self.ctx.begin(), ctx: self.ctx.clone(), project: self.project }
+        ProjectTransaction {
+            trx: self.ctx.begin(),
+            ctx: self.ctx.clone(),
+            project: self.project,
+            owner: self.owner.clone(),
+            owned: AppendOnlyVec::new(),
+        }
     }
 }
 
@@ -963,6 +975,12 @@ pub struct ProjectTransaction {
     /// given ([`ProjectTransaction::add`]).
     ctx: Context,
     project: EntityId,
+    /// The graph's `owner`.
+    owner: Arc<OnceLock<Option<EntityId>>>,
+    /// The records the transaction makes in an owned project, which it lends to its caller as
+    /// Ankurah's transaction lends the records it makes: Ankurah lends such a record as the
+    /// `Ownership` it is begun as (`ownership`).
+    owned: AppendOnlyVec<LocalTrxEntity>,
 }
 
 impl ProjectTransaction {
@@ -971,7 +989,8 @@ impl ProjectTransaction {
         Ref::new(self.project)
     }
 
-    /// Makes `model`, which must name the transaction's project.
+    /// Makes `model`, which must name the transaction's project, owned by the project's owner
+    /// when it has one (`ownership`).
     pub async fn create<'rec, 'trx: 'rec, M: InProject>(
         &'trx self,
         model: &M,
@@ -980,7 +999,7 @@ impl ProjectTransaction {
         if named != self.project {
             return Err(ProjectGraphError::OtherProject { named, bound: self.project });
         }
-        Ok(self.trx.create(model).await?)
+        self.create_record(model).await
     }
 
     /// Takes the record `view` shows into the transaction's project, from whichever project it is
