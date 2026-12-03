@@ -54,6 +54,9 @@
 //! - On a node shared by several people, a project made for one of them carries the Commons'
 //!   `Ownership` naming them, by which the node's access policy admits them (`ownership`).
 //!
+//! - A graph's writes may be held to a connection, as a page's are, whose node keeps nothing
+//!   durable of its own (`write_gate`).
+//!
 //! - A record changes project in one write alone, [`ProjectTransaction::take_in`], which a task's
 //!   move to another project makes (`task_move`); every other write of a project's graph makes and
 //!   changes that project's records alone.
@@ -78,10 +81,12 @@ use append_only_vec::AppendOnlyVec;
 use std::collections::BTreeSet;
 use std::sync::{Arc, OnceLock};
 use uuid::Uuid;
+use write_gate::WriteGate;
 
 mod catalog;
 mod ownership;
 mod placed;
+mod write_gate;
 
 /// A model whose records each name their project: the nine models of a project's work,
 /// [`FormerId`], and [`Placement`], which places a record built on the Commons' models.
@@ -183,6 +188,15 @@ pub enum ProjectGraphError {
     /// ([`ProjectTransaction::add`]).
     #[error("the record carries `{label}` already")]
     AlreadyCarried { label: &'static str },
+    /// The graph's writes are held to a connection to the node that keeps its records
+    /// ([`ProjectGraph::with_write_gate`]), and the client was not connected: nothing was written.
+    #[error("not connected to the node that keeps the project's records: nothing was written")]
+    NotConnected,
+    /// The connection to the node that keeps the project's records fell while a change was
+    /// committed ([`ProjectGraph::with_write_gate`]): the client's node holds the change, which may
+    /// not have reached that node.
+    #[error("the connection fell as the change was committed: it may not have reached the node that keeps the project's records")]
+    MayNotHaveReached,
     #[error(transparent)]
     Retrieval(Box<RetrievalError>),
     #[error(transparent)]
@@ -318,11 +332,18 @@ pub struct ProjectGraph {
     /// The project's owner, none for a project with no owner, once one of the graph's
     /// transactions has read it from the project's record (`ownership`).
     owner: Arc<OnceLock<Option<EntityId>>>,
+    /// What the graph's writes are held to, when they are (`write_gate`).
+    gate: Option<WriteGate>,
 }
 
 impl ProjectGraph {
     fn bound(ctx: Context, project: EntityId) -> ProjectGraph {
-        ProjectGraph { ctx, project, owner: Arc::default() }
+        ProjectGraph { ctx, project, owner: Arc::default(), gate: None }
+    }
+
+    /// The graph of `project` on this graph's context, its writes held to this graph's gate.
+    fn beside(&self, project: EntityId) -> ProjectGraph {
+        ProjectGraph { ctx: self.ctx.clone(), project, owner: Arc::default(), gate: self.gate.clone() }
     }
 
     /// The records of the project `uuid` names, of which there is one once the daemon hosts it.
@@ -378,7 +399,7 @@ impl ProjectGraph {
         let record: ProjectView = self.ctx.get(self.project).await?;
         let trx = self.ctx.begin();
         record.edit(&trx)?.name()?.set(&name.to_string())?;
-        Ok(trx.commit().await?)
+        write_gate::commit(self.gate.as_ref(), trx).await
     }
 
     /// `args` narrowed to the project's records.
@@ -492,7 +513,7 @@ impl ProjectGraph {
     /// scope a task is worked in, is read among that record's project's principals, and what tells
     /// a principal of another project is written in that project, where its inbox lists it.
     pub fn graph_of<V: InProjectView>(&self, record: &V) -> Result<ProjectGraph, PropertyError> {
-        Ok(Self::bound(self.ctx.clone(), record.project_id()?))
+        Ok(self.beside(record.project_id()?))
     }
 
     /// Whether `record` is one of this project's, which this graph's transactions change.
@@ -519,7 +540,7 @@ impl ProjectGraph {
 
     /// The graph of the project `project` is the record of, which a record moved there joins.
     pub fn graph_of_project(&self, project: &ProjectRecord) -> ProjectGraph {
-        Self::bound(self.ctx.clone(), project.record)
+        self.beside(project.record)
     }
 
     /// The record of this graph's project, as [`ProjectGraph::projects`] lists it.
@@ -723,6 +744,7 @@ impl ProjectGraph {
             project: self.project,
             owner: self.owner.clone(),
             owned: AppendOnlyVec::new(),
+            gate: self.gate.clone(),
         }
     }
 }
@@ -981,6 +1003,8 @@ pub struct ProjectTransaction {
     /// Ankurah's transaction lends the records it makes: Ankurah lends such a record as the
     /// `Ownership` it is begun as (`ownership`).
     owned: AppendOnlyVec<LocalTrxEntity>,
+    /// The graph's `gate`.
+    gate: Option<WriteGate>,
 }
 
 impl ProjectTransaction {
@@ -1030,8 +1054,9 @@ impl ProjectTransaction {
         }
     }
 
+    /// Commits the transaction, held to the graph's write gate when it has one (`write_gate`).
     pub async fn commit(self) -> Result<(), ProjectGraphError> {
-        Ok(self.trx.commit().await?)
+        write_gate::commit(self.gate.as_ref(), self.trx).await
     }
 }
 

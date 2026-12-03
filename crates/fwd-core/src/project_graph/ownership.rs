@@ -37,7 +37,7 @@ impl ProjectGraph {
         let made = Project { uuid: uuid.to_string(), name: name.to_string() };
         let project = begin_owned(&trx, owner, &made, component).await?.id();
         trx.commit().await?;
-        Ok(ProjectGraph { ctx, project, owner: Arc::new(OnceLock::from(Some(owner))) })
+        Ok(ProjectGraph { ctx, project, owner: Arc::new(OnceLock::from(Some(owner))), gate: None })
     }
 }
 
