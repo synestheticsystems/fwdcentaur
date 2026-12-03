@@ -242,6 +242,8 @@ async fn open(
     let node = Node::new(Arc::new(storage), agent);
     let client = WebsocketClient::new(node.clone(), socket).map_err(|e| Unstarted::NoSocket(e.to_string()))?;
     let graph = join(&node, credential, &project.id, within_ms).await?;
+    #[cfg(feature = "cloud")]
+    let graph = graph.with_write_gate(connected(&client));
     if let Some(session) = window().and_then(|w| w.session_storage().ok().flatten()) {
         let _ = session.set_item(CHOSEN, &project.id);
     }
@@ -251,6 +253,17 @@ async fn open(
     PROJECT.set(project).map_err(|_| Unstarted::Twice)?;
     CurrentObserver::set(ReactiveGraphObserver::new());
     Ok(())
+}
+
+/// Whether the page's socket is up now, which a cloud page's graph holds its writes to
+/// (`ProjectGraph::with_write_gate`). The page's node keeps nothing durable, and the server, not a
+/// daemon on this machine, keeps the records: a change committed while the socket is down would live
+/// in the page's memory alone, and go with it.
+#[cfg(feature = "cloud")]
+fn connected(client: &WebsocketClient) -> Arc<dyn Fn() -> bool + Send + Sync> {
+    use ankurah::signals::Peek;
+    let state = client.connection_state();
+    Arc::new(move || state.peek().to_string() == "Connected")
 }
 
 /// The wallboard's node: one ephemeral browser node for the page's whole life, on the project
