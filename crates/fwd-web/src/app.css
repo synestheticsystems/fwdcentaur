@@ -799,7 +799,6 @@ details[open] > summary .open-title { display: block; }
    edited, the box takes the title's place, and the title's line is out of sight. */
 .intention-row.ended .closed-title, .intention-row.removed .closed-title { color: var(--muted); text-decoration: line-through; }
 summary.record-head[hidden] { display: none; }
-.intention-note { margin: 9px 0 0; color: var(--muted); font-size: calc(12rem / 14); }
 .keyboard-hint { margin: 5px 0 0; color: var(--muted); font-size: calc(11rem / 14); }
 .intention-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-top: 12px; }
 .intention-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; }
@@ -818,7 +817,8 @@ summary.record-head[hidden] { display: none; }
 .crossout-form { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
 .crossout-form fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
 .crossout-form legend { padding: 0 0 8px; font-size: calc(13rem / 14); font-weight: 500; }
-.crossout-option { display: flex; align-items: flex-start; gap: 9px; padding: 8px 0; cursor: pointer; }
+.crossout-option { display: flex; align-items: flex-start; gap: 9px; padding: 8px 0; }
+.crossout-option input, .crossout-option label { cursor: pointer; }
 .crossout-option input { flex-shrink: 0; width: 15px; height: 15px; margin: 4px 0 0; accent-color: var(--accent); }
 .crossout-option small { display: block; margin-top: 2px; color: var(--muted); font-size: calc(12rem / 14); }
 .crossout-form .answer-form { margin-top: 8px; }

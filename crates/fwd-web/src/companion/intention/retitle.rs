@@ -6,9 +6,11 @@
 //! principal in the intention's project, with the comment that tells its holders
 //! (`fwd_core::intentions::reword`), unless the title changed while they edited it: then nothing is
 //! written, their words stay in the box, and the box says what the title became, so that they save
-//! again knowing what they put theirs in place of.
+//! again knowing what they put theirs in place of. Where the row stops offering to edit the title
+//! while the box is open, as when the intention ends meanwhile, the box stays with the person's
+//! words, saves nothing and says why, until they cancel.
 
-use super::{placed, sent_to, stamp};
+use super::{placed, sent_to, stamp, Offer};
 use crate::companion::Connected;
 use crate::keys;
 use crate::session;
@@ -44,18 +46,33 @@ impl TitleEdit {
     }
 }
 
-/// The box that edits the title of the intention `intention`, as `by`, the person's principal in its
-/// project, where its row's title stands, the session's principals that hold it being `holders`.
-/// Once a new title is saved, `said` says so; `close` puts the row's title back.
+/// What the box says where the row no longer offers to edit the title, `ended` saying whether the
+/// intention has ended meanwhile; nothing while it does, `offered`.
+fn no_longer_offered(offered: bool, ended: bool) -> Option<&'static str> {
+    match (offered, ended) {
+        (true, _) => None,
+        (false, true) => Some("This intention has ended meanwhile, so its title can no longer be changed."),
+        (false, false) => Some("Its title can no longer be changed from here."),
+    }
+}
+
+/// The box that edits the title of the intention `intention`, where its row's title stands, as
+/// `offer`, the document's action, labels it and names the principal it acts as, while the row
+/// still `offered` it and the intention has not `ended`, the session's principals that hold it being
+/// `holders`. Once a new title is saved, `said` says so; `close` puts the row's title back.
 #[component]
 pub fn Retitle(
     intention: EntityId,
-    by: EntityId,
+    offer: Offer,
+    offered: Signal<bool>,
+    ended: Signal<bool>,
     holders: Signal<Vec<String>>,
     said: RwSignal<Option<String>>,
     close: Callback<()>,
 ) -> impl IntoView {
+    let Offer { by, prompt, .. } = offer;
     let Connected(connected) = expect_context::<Connected>();
+    let held = Memo::new(move |_| no_longer_offered(offered.get(), ended.get()));
     // None until the record is read.
     let edit = RwSignal::new(None::<TitleEdit>);
     let saving = RwSignal::new(false);
@@ -80,7 +97,11 @@ pub fn Retitle(
         }
     });
     let save = move || {
-        if saving.get_untracked() || edit.with_untracked(Option::is_none) || !connected.get_untracked() {
+        if saving.get_untracked()
+            || edit.with_untracked(Option::is_none)
+            || held.with_untracked(Option::is_some)
+            || !connected.get_untracked()
+        {
             return;
         }
         saving.set(true);
@@ -127,7 +148,7 @@ pub fn Retitle(
             ev.prevent_default();
             save();
         }>
-            <label for=id.clone()>"Title"</label>
+            <label for=id.clone()>{prompt}</label>
             <textarea id=id node_ref=field rows=2 aria-describedby=keys_hint.clone()
                 disabled=move || edit.with(Option::is_none)
                 prop:value=move || edit.with(|e| e.as_ref().map(|e| e.draft.clone()).unwrap_or_default())
@@ -154,7 +175,7 @@ pub fn Retitle(
             <div class="record-footer">
                 <div class="intention-buttons">
                     <button type="submit" class="btn primary"
-                        disabled=move || saving.get() || edit.with(Option::is_none) || !connected.get()>
+                        disabled=move || saving.get() || edit.with(Option::is_none) || held.with(Option::is_some) || !connected.get()>
                         {move || if saving.get() { "Saving…" } else { "Save" }}
                     </button>
                     <button type="button" class="btn subtle" disabled=move || saving.get() on:click=move |_| close.run(())>
@@ -163,6 +184,7 @@ pub fn Retitle(
                 </div>
                 <span class="keyboard-hint" id=keys_hint>"Enter saves · Esc cancels"</span>
             </div>
+            {move || held.get().map(|held| view! { <p class="action-status" role="status">{held}</p> })}
             {move || why.get().map(|why| view! { <p class="action-status error" role="status">{why}</p> })}
         </form>
     }
@@ -197,5 +219,14 @@ mod tests {
         assert_eq!(edit.draft, "Readers find the list where they left it");
         assert_eq!(edit.save("Readers keep their places").as_deref(), Some("Readers find the list where they left it"));
         assert_eq!(edit.save("Readers keep their place, again"), None, "and again");
+    }
+
+    /// The box says nothing while the row offers to edit the title; once it no longer does, it says
+    /// why, that the intention has ended where it has, so that the person's words stay with a reason.
+    #[test]
+    fn a_box_the_row_no_longer_offers_says_why_it_saves_nothing() {
+        assert_eq!(no_longer_offered(true, false), None);
+        assert!(no_longer_offered(false, true).is_some_and(|said| said.contains("has ended meanwhile")));
+        assert!(no_longer_offered(false, false).is_some());
     }
 }
