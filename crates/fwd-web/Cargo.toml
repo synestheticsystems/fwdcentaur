@@ -16,6 +16,16 @@ publish = false
 # wallboard.html by scripts/build-wallboard.sh in place of the app. The page the daemon embeds is
 # built without it.
 wallboard = ["dep:serde", "dep:unicode-width"]
+# The cloud-hosted fwd: the page is served by fwdcentaur-server, which hosts each signed-in
+# person's projects and shows them only to that person. The page signs the person in with OpenID
+# Connect, and its node presents their session's token to the server's JwtAgent with every request,
+# where the local daemon admits whoever reaches it. Built alone it is the web app, with `wallboard`
+# the paired wallboard.
+cloud = [
+    "dep:ankurah-jwt-auth", "dep:base64", "dep:getrandom", "dep:serde", "dep:sha2", "dep:thiserror",
+    "dep:tracing-subscriber", "dep:url",
+    "web-sys/Headers", "web-sys/History", "web-sys/Request", "web-sys/RequestCache", "web-sys/RequestInit",
+]
 
 [dependencies]
 fwd-core = { path = "../fwd-core", default-features = false, features = ["wasm"] }
@@ -53,9 +63,25 @@ serde = { version = "1", features = ["derive"], optional = true }
 # count ambiguous characters wide, it never reads.
 unicode-width = { version = "0.2", default-features = false, optional = true }
 serde_json = "1"
+# The cloud build's node: an ephemeral JwtAgent, which takes the server's policy and sends the
+# session's token with each request.
+ankurah-jwt-auth = { git = "https://github.com/ankurah/ankurah", rev = "98627f862e0f913711ad2431077bcb8836bcbb00", optional = true }
+# A sign-in's PKCE verifier, state and nonce: the browser's random bytes as base64url, and the
+# verifier's SHA-256 challenge. getrandom 0.2 draws on the browser only when told to.
+base64 = { version = "0.22", optional = true }
+getrandom = { version = "0.2", features = ["js"], optional = true }
+sha2 = { version = "0.10", optional = true }
+# The sign-in's typed failures, each a sentence for the person.
+thiserror = { version = "2", optional = true }
+# The identity provider's addresses: its discovery document's endpoints and the authorization
+# request's query.
+url = { version = "2", optional = true }
 anyhow = "1"
 tracing = "0.1"
 tracing-wasm = "0.2"
+# The cloud page keeps Ankurah's websocket client out of the console, since the address it logs
+# carries the server's socket ticket; tracing-wasm already builds on this version.
+tracing-subscriber = { version = "0.3", default-features = false, features = ["registry", "std"], optional = true }
 
 [profile.release]
 opt-level = "s"
