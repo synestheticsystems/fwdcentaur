@@ -299,7 +299,7 @@ async fn the_active_intentions_are_those_assigned_to_the_sessions_own_thread() -
     intentions::assign(&t.beta, t.their_lead, &ours, t.their_lead).await?;
     intentions::assign(&t.beta, t.their_lead, &betas, t.their_lead).await?;
     intentions::assign(&t.alpha, t.subagent, &subagents, t.subagent).await?;
-    intentions::close(&t.alpha, ines, &done, intentions::Outcome::Fulfilled, None, None).await?;
+    intentions::fulfil(&t.alpha, ines, &done, None, None, None).await?;
 
     let json = view(&t.alpha, Reader::Identity("tester")).await?;
     let section = &json["sections"][0];

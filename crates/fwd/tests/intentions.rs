@@ -1,8 +1,9 @@
 //! `fwd intention` through the CLI, against a scratch daemon of the test's own that hosts two
 //! projects, alpha and beta, made by the person `tester`: an agent records what the person wants,
 //! in their words read whole from standard input; an intention of another project is shown with
-//! its project; the list holds its project's intentions; and an agent assigns itself one and
-//! unassigns it, and lists those assigned to any of its principals, past one it cannot read.
+//! its project; the list holds its project's intentions; an agent assigns itself one and
+//! unassigns it, and lists those assigned to any of its principals, past one it cannot read; and
+//! each change writes a comment saying what it was, with the caller's note.
 
 use ankurah::model::Mutable;
 use ankurah::EntityId;
@@ -219,5 +220,38 @@ fn an_agent_assigns_itself_an_intention_of_another_project_and_unassigns_it_once
     assert_eq!(s.json(&s.alpha, Some("main"), &["intention", "list", "--active"])?, serde_json::json!([]));
     let unassigned = s.json(&s.alpha, Some("main"), &["intention", "unassign", &theirs])?;
     assert_eq!(unassigned["retracted"], 1);
+    Ok(())
+}
+
+/// The person takes an intention off the agent's principals of two projects, naming them by their
+/// ids, and retitles it, each with `--note`: each change writes a comment on the intention, where
+/// it is placed, saying what it was, the note after it, which tells whoever holds it.
+#[test]
+fn each_change_with_a_note_writes_a_comment_saying_what_it_was_and_the_note_after_it() -> Result<()> {
+    let s = Scratch::new()?;
+    let mut sam = Vec::new();
+    for dir in [&s.alpha, &s.beta] {
+        let added = s.json(dir, Some("main"), &["principal", "add", "impl-sam", "--role", "implementer"])?;
+        sam.push(added["id"].as_str().ok_or_else(|| anyhow!("no id in {added}"))?.to_string());
+    }
+    let it = s.made(&s.alpha, None, &["intention", "create", "Readers keep their place", "--words", ""], "")?;
+    for dir in [&s.alpha, &s.beta] {
+        s.json(dir, Some("main"), &["intention", "assign", &it])?;
+    }
+    let off = ["intention", "unassign", &it, "--to", &sam[0], "--to", &sam[1], "--note", "Not for this session."];
+    assert_eq!(s.json(&s.alpha, None, &off)?["retracted"], 2);
+    let retitle = ["intention", "reword", &it, "--title", "Readers keep their places", "--note", "Shorter."];
+    s.json(&s.alpha, None, &retitle)?;
+
+    let messages = s.json(&s.alpha, None, &["message", "list"])?;
+    let mut said: Vec<&str> = messages.as_array().into_iter().flatten().filter_map(|m| m["content"].as_str()).collect();
+    said.sort();
+    assert_eq!(
+        said,
+        [
+            "Retitled from “Readers keep their place” to “Readers keep their places”.\n\nShorter.",
+            "Taken off @impl-sam and @impl-sam in beta.\n\nNot for this session."
+        ]
+    );
     Ok(())
 }

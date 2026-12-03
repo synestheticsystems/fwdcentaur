@@ -381,6 +381,7 @@ mod tests {
     use ankurah::policy::DEFAULT_CONTEXT;
     use ankurah_storage_sqlite::SqliteStorageEngine;
     use fwd_core::durable;
+    use fwd_core::intentions;
     use fwd_core::ops::{self, CreateDecision, CreateTask, MessageContext};
     use fwd_core::rules::{DecisionMove, Verb};
 
@@ -646,6 +647,29 @@ mod tests {
         assert_eq!(inbox.len(), 1, "{inbox:?}");
         let batch = routing::batch_of(&inbox[0].originator()?.into()).expect("it lists what it holds");
         assert_eq!((batch.task, batch.steps(), batch.comments()), (review, 1, 1));
+        Ok(())
+    }
+
+    /// An intention withdrawn by the person whose words it is in reaches the agent it is assigned
+    /// to as an unread notice, through the comment the withdrawal wrote, which the hook gives the
+    /// agent before its next step; the person, who withdrew it, hears nothing of it.
+    #[tokio::test]
+    async fn a_withdrawn_intention_is_an_unread_notice_for_the_agent_it_is_assigned_to() -> Result<()> {
+        let (node, graph) = project().await?;
+        let daniel = ops::ensure_principal(&graph, "dnorman", "Daniel", PrincipalKind::Human, None).await?;
+        let alice =
+            ops::ensure_principal(&graph, "impl-alice", "Alice", PrincipalKind::Agent, Some(AgentRole::Implementer))
+                .await?;
+        let words = "The list stays where I left it.".to_string();
+        let it = intentions::create(&graph, alice, "Readers keep their place", words, Some(daniel)).await?;
+        intentions::assign(&graph, alice, &it, alice).await?;
+        intentions::withdraw(&graph, daniel, &it, "not my intention", None, None).await?;
+        let comment = graph.all::<MessageView>().await?.pop().expect("the withdrawal's comment");
+        route(&node, vec![Event::Message(comment)]).await?;
+        let unread = ops::inbox(&graph, alice, true).await?;
+        assert_eq!(unread.len(), 1);
+        assert_eq!(unread[0].notification_type()?, NotificationType::IntentionCommented);
+        assert!(ops::inbox(&graph, daniel, false).await?.is_empty(), "the person withdrew it");
         Ok(())
     }
 

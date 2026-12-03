@@ -7,7 +7,7 @@ use ankurah_commons::records::{ClosedView, EditedView};
 use anyhow::{bail, Result};
 use clap::Subcommand;
 use fwd_core::decision_log::date;
-use fwd_core::intentions::{self, Outcome, Parts};
+use fwd_core::intentions::{self, Parts};
 use fwd_core::model::{PlacementView, RelationView};
 use fwd_core::ops::{self, Kind};
 use fwd_core::project_graph::{Followed, InProjectView, ProjectGraph, Whose};
@@ -44,7 +44,8 @@ pub(crate) enum IntentionCommand {
         id: String,
     },
     /// Give an intention a new title, new words, or both, as its speaker, or writing down what the
-    /// speaker says (--said-by).
+    /// speaker says (--said-by). A comment on it says what changed, which reaches whoever it is
+    /// assigned to and whoever's words it is in.
     Reword {
         #[arg(allow_hyphen_values = true)]
         id: String,
@@ -55,8 +56,12 @@ pub(crate) enum IntentionCommand {
         words: Option<String>,
         #[arg(long)]
         said_by: Option<String>,
+        /// Words of yours the comment carries after what changed.
+        #[arg(long, allow_hyphen_values = true)]
+        note: Option<String>,
     },
-    /// Mark an intention fulfilled; --reason may say how.
+    /// Mark an intention fulfilled; --reason may say how. A comment on it says so, which reaches
+    /// whoever it is assigned to and whoever's words it is in.
     Fulfil {
         #[arg(allow_hyphen_values = true)]
         id: String,
@@ -64,15 +69,22 @@ pub(crate) enum IntentionCommand {
         reason: Option<String>,
         #[arg(long)]
         said_by: Option<String>,
+        /// Words of yours the comment carries after how it ended.
+        #[arg(long, allow_hyphen_values = true)]
+        note: Option<String>,
     },
-    /// Withdraw an intention, saying why.
+    /// Withdraw an intention, saying why. A comment on it says so, which reaches whoever it is
+    /// assigned to and whoever's words it is in.
     Withdraw {
         #[arg(allow_hyphen_values = true)]
         id: String,
         #[arg(long, allow_hyphen_values = true)]
-        reason: Option<String>,
+        reason: String,
         #[arg(long)]
         said_by: Option<String>,
+        /// Words of yours the comment carries after why it was withdrawn.
+        #[arg(long, allow_hyphen_values = true)]
+        note: Option<String>,
     },
     /// Assign an intention of any project to yourself: it is one of your active intentions until
     /// it ends or is unassigned.
@@ -83,13 +95,18 @@ pub(crate) enum IntentionCommand {
         #[arg(long)]
         to: Option<String>,
     },
-    /// Take an intention off yourself, or, as a person, off the principal --to names.
+    /// Take an intention off yourself, or, as a person, off the principals --to names. A comment on
+    /// it says whom it was taken off, which reaches them, whoever it is still assigned to and
+    /// whoever's words it is in.
     Unassign {
         #[arg(allow_hyphen_values = true)]
         id: String,
-        /// Whom to take it off: yourself, or, for a person, anyone.
+        /// Whom to take it off: yourself, or, for a person, anyone; once for each.
         #[arg(long)]
-        to: Option<String>,
+        to: Vec<String>,
+        /// Words of yours the comment carries after whom it was taken off.
+        #[arg(long, allow_hyphen_values = true)]
+        note: Option<String>,
     },
 }
 
@@ -143,16 +160,25 @@ pub(crate) async fn intention(app: &App, command: IntentionCommand) -> Result<()
             let id = app.id(&id, INTENTION).await?;
             print_intention(app, &graph.get_placed::<Parts>(id).await?).await
         }
-        IntentionCommand::Reword { id, title, words, said_by } => {
+        IntentionCommand::Reword { id, title, words, said_by, note } => {
             let record = graph.get_placed::<Parts>(app.id(&id, INTENTION).await?).await?;
             let words = words.map(|w| given_text(app, w)).transpose()?;
             let said_by = speaker_named(app, said_by).await?;
-            intentions::reword(graph, app.me, &record, title.as_deref(), words.as_deref(), said_by).await?;
+            let (title, words, note) = (title.as_deref(), words.as_deref(), note.as_deref());
+            intentions::reword(graph, app.me, &record, title, words, said_by, note).await?;
             print_intention(app, &record).await
         }
-        IntentionCommand::Fulfil { id, reason, said_by } => close(app, &id, Outcome::Fulfilled, reason, said_by).await,
-        IntentionCommand::Withdraw { id, reason, said_by } => {
-            close(app, &id, Outcome::Withdrawn, reason, said_by).await
+        IntentionCommand::Fulfil { id, reason, said_by, note } => {
+            let record = graph.get_placed::<Parts>(app.id(&id, INTENTION).await?).await?;
+            let said_by = speaker_named(app, said_by).await?;
+            intentions::fulfil(graph, app.me, &record, reason.as_deref(), said_by, note.as_deref()).await?;
+            print_intention(app, &record).await
+        }
+        IntentionCommand::Withdraw { id, reason, said_by, note } => {
+            let record = graph.get_placed::<Parts>(app.id(&id, INTENTION).await?).await?;
+            let said_by = speaker_named(app, said_by).await?;
+            intentions::withdraw(graph, app.me, &record, &reason, said_by, note.as_deref()).await?;
+            print_intention(app, &record).await
         }
         IntentionCommand::Assign { id, to } => {
             let record = followed_intention(app, &id).await?;
@@ -160,15 +186,25 @@ pub(crate) async fn intention(app: &App, command: IntentionCommand) -> Result<()
             let assignment = intentions::assign(graph, app.me, &record, to).await?;
             print_assignment(app, &record, &assignment).await
         }
-        IntentionCommand::Unassign { id, to } => {
+        IntentionCommand::Unassign { id, to, note } => {
             let record = followed_intention(app, &id).await?;
-            let to = principal_for(app, to.as_deref().map(|t| t.trim_start_matches('@'))).await?;
-            let retracted = intentions::unassign(graph, app.me, &record, to).await?;
+            // No --to names the caller.
+            let mut from = Vec::with_capacity(to.len().max(1));
+            for named in &to {
+                from.push(principal_anywhere(app, named).await?);
+            }
+            if to.is_empty() {
+                from.push(principal_for(app, None).await?);
+            }
+            let retracted = intentions::unassign_from(graph, app.me, &record, &from, note.as_deref()).await?;
             match app.format {
                 Format::Text => {
                     let still = if retracted == 0 { "not" } else { "no longer" };
-                    let whom = ops::handle_of(graph, to).await?;
-                    println!("{}: {still} assigned to @{whom}", heading(graph, &record).await?);
+                    let mut whom = Vec::with_capacity(from.len());
+                    for principal in &from {
+                        whom.push(format!("@{}", ops::handle_of(graph, *principal).await?));
+                    }
+                    println!("{}: {still} assigned to {}", heading(graph, &record).await?, whom.join(", "));
                     Ok(())
                 }
                 _ => app.print(json!({"retracted": retracted})),
@@ -207,22 +243,22 @@ async fn heading(graph: &ProjectGraph, (placement, (intention, _)): &(PlacementV
     Ok(format!("{} {}{}", short_id(&placement.id()), intention.title()?, elsewhere(graph, placement).await?))
 }
 
-/// The person `--said-by` names: by name, one of this project's principals; by id, whole or its
-/// start, one of any project's.
+/// The person `--said-by` names, by [`principal_anywhere`]'s rule.
 async fn speaker_named(app: &App, said_by: Option<String>) -> Result<Option<EntityId>> {
     let Some(named) = said_by else { return Ok(None) };
-    match principal_for(app, Some(&named)).await {
-        Ok(here) => Ok(Some(here)),
-        Err(_) if ops::may_start_an_id(&named) => Ok(Some(app.id(&named, &[Kind::Principal]).await?)),
-        Err(none) => Err(none),
-    }
+    Ok(Some(principal_anywhere(app, &named).await?))
 }
 
-async fn close(app: &App, id: &str, ending: Outcome, reason: Option<String>, said_by: Option<String>) -> Result<()> {
-    let record = app.graph().get_placed::<Parts>(app.id(id, INTENTION).await?).await?;
-    let said_by = speaker_named(app, said_by).await?;
-    intentions::close(app.graph(), app.me, &record, ending, reason, said_by).await?;
-    print_intention(app, &record).await
+/// The principal `named` names, as `--said-by` and `unassign --to` take one: by name, one of this
+/// project's principals; by id, whole or its start, one of any project's, since an intention is
+/// in the words of, and assigned to, principals of any project.
+async fn principal_anywhere(app: &App, named: &str) -> Result<EntityId> {
+    let named = named.trim_start_matches('@');
+    match principal_for(app, Some(named)).await {
+        Ok(here) => Ok(here),
+        Err(_) if ops::may_start_an_id(named) => app.id(named, &[Kind::Principal]).await,
+        Err(none) => Err(none),
+    }
 }
 
 async fn print_intention(app: &App, record: &(PlacementView, Parts)) -> Result<()> {

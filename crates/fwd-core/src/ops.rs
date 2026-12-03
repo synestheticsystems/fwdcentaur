@@ -1127,7 +1127,7 @@ pub async fn serving_words(graph: &ProjectGraph, serving: &Serving) -> String {
 }
 
 /// `items` joined for a sentence: `a`, `a and b`, `a, b and c`.
-fn and_list(items: &[String]) -> String {
+pub(crate) fn and_list(items: &[String]) -> String {
     match items.split_last() {
         Some((last, [])) => last.clone(),
         Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
@@ -3223,6 +3223,11 @@ pub const FIRST_OF_STEP_KEY: &str = "first_of_step";
 /// is a record of the Commons' models, which no typed field of a message names. A reply in its
 /// thread names it too. Absent on every other message.
 pub const INTENTION_KEY: &str = "intention";
+/// The key in the `context` of the comment that records an intention taken off principals
+/// ([`intention_comment`]) that lists them, by their ids, so that routing tells them too: by the
+/// time it reads the comment, their assignments are retracted. Absent on every other message, and
+/// never carried on to a reply.
+pub const TAKEN_OFF_KEY: &str = "taken_off";
 
 /// Where a message points. Subjects are typed fields on the model, but for the intention a comment
 /// is on; that and whom it asks live in `context`.
@@ -3517,6 +3522,50 @@ impl Post {
         write_mentions(trx, author, id, &named, WrittenBy::Post, t).await?;
         Ok(id)
     }
+}
+
+/// Records what was done to an intention, in the transaction `trx` that does it, so that the two
+/// land together or not at all: the comment on `intention` by `author`, its text `content`, naming
+/// the principals the act took the intention off (`taken_off`, [`TAKEN_OFF_KEY`]) when it took it
+/// off any, and, as a post writes a message's ([`write_mentions`]), a `mention` relation from the
+/// comment to each thing the note in it names (`named`).
+pub(crate) async fn intention_comment(
+    trx: &ProjectTransaction,
+    author: EntityId,
+    intention: EntityId,
+    content: String,
+    named: &[EntityId],
+    taken_off: &[EntityId],
+) -> Result<EntityId> {
+    let mut context = json!({ INTENTION_KEY: intention.to_base64() });
+    if !taken_off.is_empty() {
+        context[TAKEN_OFF_KEY] = taken_off.iter().map(|p| json!(p.to_base64())).collect();
+    }
+    let t = now();
+    let id = trx
+        .create(&Message {
+            project: trx.project(),
+            author: Ref::new(author),
+            created: t,
+            content,
+            priority: Priority::Next,
+            status: MessageStatus::Active,
+            task: None,
+            anchor: None,
+            scope: None,
+            decision: None,
+            reply_to: None,
+            thread: None,
+            context: Json::new(context),
+            resolved_by: None,
+            resolved: None,
+            edited: None,
+            edited_by: None,
+        })
+        .await?
+        .id();
+    write_mentions(trx, author, id, named, WrittenBy::Post, t).await?;
+    Ok(id)
 }
 
 /// The key in a `mention` relation's `via` that says an edit of the message wrote it, rather than

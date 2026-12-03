@@ -6,26 +6,30 @@
 //! with its placement, `(PlacementView, Parts)`, and the other components are read through
 //! `ProjectGraph::component_of`. An intention is assigned to a principal, or to several, by an
 //! `assigned_to` relation for each, which lives with the intention in its project (D218, D219).
+//! What is done to an intention that whoever works by it must hear of, a response to it, its
+//! rewording, its end and its being taken off principals, is in `acts`, each change written with a
+//! comment that says what it was.
 
+mod acts;
 mod conversion;
 mod quotation;
 
+pub use acts::{fulfil, respond, reword, unassign_from, withdraw};
 pub use conversion::{before_d229, convert, Converted};
 pub use quotation::{joined_to, quotation_of, speaker, whose_words, whose_words_among, Quoted};
 
 use crate::model::{PlacementView, PrincipalKind, PrincipalView, RelationKind, RelationStatus, RelationView};
 use crate::now_ms;
 use crate::ops;
-use crate::project_graph::{Followed, ProjectGraph, ProjectTransaction};
+use crate::project_graph::{Followed, ProjectGraph};
 use crate::rules;
-use ankurah::entity::LocalTrxEntity;
 use ankurah::model::{ComponentViews, Mutable};
 use ankurah::property::{PropertyError, Ref};
 use ankurah::EntityId;
 use ankurah_commons::cognition::{Intention, IntentionView};
 use ankurah_commons::identity::Principal as CommonsPrincipal;
 use ankurah_commons::property::Timestamp;
-use ankurah_commons::records::{Closed, ClosedView, Created, CreatedView, Edited, EditedView};
+use ankurah_commons::records::{ClosedView, Created, CreatedView};
 use anyhow::{bail, Result};
 use serde_json::json;
 use std::collections::HashSet;
@@ -114,126 +118,6 @@ pub async fn create(
     Ok(views)
 }
 
-/// Refuses a change to the intention `placement` is on unless it is written in its speaker's words
-/// ([`rules::can_change_words`]): `by`'s own, or those of the person `said_by` names. An intention
-/// no quotation names a speaker for is refused, since no one is known to change its words. Whose
-/// words the change records.
-async fn in_speakers_words(
-    graph: &ProjectGraph,
-    placement: &PlacementView,
-    by: EntityId,
-    said_by: Option<EntityId>,
-) -> Result<EntityId> {
-    let written_for = rules::speaker_of(by, followed_principal(graph, said_by).await?)?;
-    let Some((Some(speaker), _)) = whose_words(graph, placement.id()).await? else {
-        bail!("no quotation says whose words the intention holds, so no one is known to change them");
-    };
-    rules::can_change_words(speaker, written_for)?;
-    Ok(written_for)
-}
-
-/// Gives the intention a new title, new words, or both, as `by` rewords it, in its speaker's
-/// words ([`in_speakers_words`]): new words are quoted as theirs, beside the quotations of the words
-/// before. One fulfilled or withdrawn is not reworded. Whatever is given as it stands changes
-/// nothing, and nothing at all is written when nothing changes. True when it changed.
-pub async fn reword(
-    graph: &ProjectGraph,
-    by: EntityId,
-    (placement, (intention, _)): &(PlacementView, Parts),
-    title: Option<&str>,
-    words: Option<&str>,
-    said_by: Option<EntityId>,
-) -> Result<bool> {
-    if let Some(ended) = outcome(graph.component_of::<ClosedView>(placement).await?.as_ref())? {
-        bail!("the intention is {ended}, and is not reworded");
-    }
-    let written_for = in_speakers_words(graph, placement, by, said_by).await?;
-    let title = title.map(str::trim);
-    if title.is_some_and(str::is_empty) {
-        bail!("an intention's title cannot be blank");
-    }
-    let (now_title, now_words) = (intention.title()?, intention.description()?);
-    let new_title = title.filter(|t| *t != now_title);
-    let new_words = words.filter(|w| *w != now_words);
-    if new_title.is_none() && new_words.is_none() {
-        return Ok(false);
-    }
-    let now = now_ms();
-    let trx = graph.begin();
-    let m = trx.edit_placed::<Intention>(placement)?;
-    if let Some(t) = new_title {
-        m.title()?.set(&t.to_string())?;
-    }
-    if let Some(w) = new_words {
-        m.description()?.set(&w.to_string())?;
-        quotation::quote_given(&trx, placement.id(), w.to_string(), written_for, by, now).await?;
-    }
-    record_edit(graph, &trx, placement, Mutable::entity(&*m), by, now).await?;
-    trx.commit().await?;
-    Ok(true)
-}
-
-/// Closes the intention as fulfilled or withdrawn, as `by` closes it in its speaker's words, as
-/// [`reword`] takes them, with why: a withdrawal says why, as a task's cancellation does. One
-/// reopened carries its `Closed` still, every field cleared, as the Commons reopen a record, so
-/// closing it again fills that in.
-pub async fn close(
-    graph: &ProjectGraph,
-    by: EntityId,
-    (placement, _): &(PlacementView, Parts),
-    ending: Outcome,
-    reason: Option<String>,
-    said_by: Option<EntityId>,
-) -> Result<()> {
-    if ending == Outcome::Withdrawn && reason.as_deref().is_none_or(|r| r.trim().is_empty()) {
-        bail!("an intention is withdrawn with a reason: give --reason");
-    }
-    let carried = graph.component_of::<ClosedView>(placement).await?;
-    if let Some(ended) = outcome(carried.as_ref())? {
-        bail!("the intention is {ended} already");
-    }
-    in_speakers_words(graph, placement, by, said_by).await?;
-    let trx = graph.begin();
-    let closed =
-        Closed { closed: Some(at(now_ms())), by: Some(principal_ref(by)), outcome: Some(ending.to_string()), reason };
-    match carried {
-        Some(_) => {
-            let m = trx.edit_placed::<Closed>(placement)?;
-            m.closed()?.set(&closed.closed)?;
-            m.by()?.set(&closed.by)?;
-            m.outcome()?.set(&closed.outcome)?;
-            m.reason()?.set(&closed.reason)?;
-        }
-        None => {
-            let m = trx.edit_placed::<Intention>(placement)?;
-            trx.add(Mutable::entity(&*m), &closed).await?;
-        }
-    }
-    Ok(trx.commit().await?)
-}
-
-/// Records in `trx` that `by` changed the words of the placed record `placement` is on at `now`,
-/// which `record` changes in it: its `Edited`, added at its first edit.
-async fn record_edit(
-    graph: &ProjectGraph,
-    trx: &ProjectTransaction,
-    placement: &PlacementView,
-    record: &LocalTrxEntity,
-    by: EntityId,
-    now: i64,
-) -> Result<()> {
-    let edit = Edited { edited: at(now), by: Some(principal_ref(by)) };
-    match graph.component_of::<EditedView>(placement).await? {
-        Some(_) => {
-            let m = trx.edit_placed::<Edited>(placement)?;
-            m.edited()?.set(&edit.edited)?;
-            m.by()?.set(&edit.by)?;
-        }
-        None => trx.add(record, &edit).await?,
-    }
-    Ok(())
-}
-
 /// Assigns the intention to the principal `to`, as `by` does: an accepted `assigned_to` relation
 /// from the intention to the principal, made in the intention's project, where it lives,
 /// whichever project the command runs in. One that holds already is the answer, so that assigning
@@ -263,37 +147,6 @@ pub async fn assign(
     let made = trx.create(&relation).await?.read()?;
     trx.commit().await?;
     Ok(made)
-}
-
-/// Takes the intention off the principal `to`, as `by` does: retracts each accepted `assigned_to`
-/// from the intention to the principal, in the intention's project, where they live.
-/// Anyone takes an intention off themselves and a person takes one off anyone, but an agent taking
-/// one off another principal is refused. How many it retracted, none when the intention was not
-/// assigned to them.
-pub async fn unassign(
-    graph: &ProjectGraph,
-    by: EntityId,
-    (placement, _): &(PlacementView, Parts),
-    to: EntityId,
-) -> Result<usize> {
-    if to != by && graph.get::<PrincipalView>(by).await?.kind()? != PrincipalKind::Human {
-        bail!(
-            "refused: an agent takes an intention off itself alone, since whether one stays assigned to another principal is for that principal or a person to decide; leave out --to"
-        );
-    }
-    let holding = assignments(graph, placement.id(), to).await?;
-    if holding.is_empty() {
-        return Ok(0);
-    }
-    let trx = graph.graph_of(placement)?.begin();
-    for r in &holding {
-        let m = trx.edit(r)?;
-        m.status()?.set(&RelationStatus::Retracted)?;
-        m.closed_by()?.set(&Some(Ref::new(by)))?;
-        m.closed()?.set(&Some(now_ms()))?;
-    }
-    trx.commit().await?;
-    Ok(holding.len())
 }
 
 /// The accepted `assigned_to` relations from the intention `intention` to the principal `to`.

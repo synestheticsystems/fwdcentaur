@@ -6429,20 +6429,26 @@ mod tests {
             ("intention show".into(), vec![A], vec![("id", id(A))]),
             (
                 "intention reword".into(),
-                vec![A, "--title", "- in short", "--words", "-"],
-                vec![("id", id(A)), ("title", some("- in short")), ("words", some("-"))],
+                vec![A, "--title", "- in short", "--words", "-", "--note", "- as asked"],
+                vec![("id", id(A)), ("title", some("- in short")), ("words", some("-")), ("note", some("- as asked"))],
+            ),
+            (
+                "intention fulfil".into(),
+                vec![A, "--reason", "- why", "--note", "- as asked"],
+                vec![("id", id(A)), ("reason", some("- why")), ("note", some("- as asked"))],
+            ),
+            (
+                "intention withdraw".into(),
+                vec![A, "--reason", "- why", "--note", "- as asked"],
+                vec![("id", id(A)), ("reason", id("- why")), ("note", some("- as asked"))],
+            ),
+            ("intention assign".into(), vec![A], vec![("id", id(A))]),
+            (
+                "intention unassign".into(),
+                vec![A, "--note", "- as asked"],
+                vec![("id", id(A)), ("note", some("- as asked"))],
             ),
         ]);
-        for verb in ["fulfil", "withdraw"] {
-            rows.push((
-                format!("intention {verb}"),
-                vec![A, "--reason", "- why"],
-                vec![("id", id(A)), ("reason", some("- why"))],
-            ));
-        }
-        for verb in ["assign", "unassign"] {
-            rows.push((format!("intention {verb}"), vec![A], vec![("id", id(A))]));
-        }
         for verb in ["accept", "reject", "repeal"] {
             rows.push((
                 format!("decision {verb}"),

@@ -94,19 +94,19 @@ async fn only_the_speaker_or_someone_writing_down_their_words_rewords_or_closes_
     let theirs = intention(&w, w.tide, "Readers keep their place", Some(w.ines)).await?;
     let (placement, (it, _)) = &theirs;
     let (title, words) = (it.title()?, it.description()?);
-    let same = intentions::reword(&w.alpha, w.ines, &theirs, Some(&title), Some(&words), None).await?;
+    let same = intentions::reword(&w.alpha, w.ines, &theirs, Some(&title), Some(&words), None, None).await?;
     assert!(!same, "nothing changed");
     assert!(w.alpha.component_of::<EditedView>(placement).await?.is_none(), "and nothing was written");
 
     let new_words = Some("the list stays where I left it");
-    let by_tide = intentions::reword(&w.alpha, w.tide, &theirs, None, new_words, None).await;
+    let by_tide = intentions::reword(&w.alpha, w.tide, &theirs, None, new_words, None, None).await;
     assert!(refusal(by_tide).contains("only they change"));
-    assert!(intentions::reword(&w.alpha, w.tide, &theirs, None, new_words, Some(w.ines)).await?, "in her words");
+    assert!(intentions::reword(&w.alpha, w.tide, &theirs, None, new_words, Some(w.ines), None).await?, "in her words");
     assert_eq!(it.description()?, "the list stays where I left it", "the view handed in reads the change");
     let edit = w.alpha.component_of::<EditedView>(placement).await?.expect("reworded");
     assert_eq!(edit.by()?.map(|by| *by), Some(w.tide), "who wrote the change down");
 
-    let by_omar = intentions::close(&w.alpha, w.omar, &theirs, Outcome::Fulfilled, None, None).await;
+    let by_omar = intentions::fulfil(&w.alpha, w.omar, &theirs, None, None, None).await;
     assert!(refusal(by_omar).contains("only they change"));
     Ok(())
 }
@@ -136,9 +136,9 @@ async fn latest(w: &World, (placement, _): &(PlacementView, Parts)) -> Result<i6
 async fn its_latest_quotation_says_whose_words_it_holds_and_the_earlier_ones_stay() -> Result<()> {
     let w = world().await?;
     let it = intention(&w, w.ines, "Readers keep their place", None).await?;
-    intentions::reword(&w.alpha, w.ines, &it, Some("Readers keep their places"), None, None).await?;
+    intentions::reword(&w.alpha, w.ines, &it, Some("Readers keep their places"), None, None, None).await?;
     assert_eq!(quoted(&w, &it).await?.len(), 1, "a title is not quoted");
-    intentions::reword(&w.alpha, w.ines, &it, None, Some("the list stays where I left it"), None).await?;
+    intentions::reword(&w.alpha, w.ines, &it, None, Some("the list stays where I left it"), None, None).await?;
     let quotations = quoted(&w, &it).await?;
     let [(_, (first, _)), (_, (reworded, _))] = &quotations[..] else { panic!("two quotations") };
 
@@ -154,18 +154,18 @@ async fn its_latest_quotation_says_whose_words_it_holds_and_the_earlier_ones_sta
 async fn an_ended_intention_is_neither_reworded_nor_ended_again_and_a_withdrawal_says_why() -> Result<()> {
     let w = world().await?;
     let it = intention(&w, w.ines, "Readers keep their place", None).await?;
-    let withdrawn = intentions::close(&w.alpha, w.ines, &it, Outcome::Withdrawn, None, None).await;
-    assert!(refusal(withdrawn).contains("--reason"));
+    let withdrawn = intentions::withdraw(&w.alpha, w.ines, &it, " ", None, None).await;
+    assert!(refusal(withdrawn).contains("withdrawn with a reason"));
 
-    intentions::close(&w.alpha, w.ines, &it, Outcome::Fulfilled, Some("shipped".into()), None).await?;
+    intentions::fulfil(&w.alpha, w.ines, &it, Some("shipped"), None, None).await?;
     let closed = w.alpha.component_of::<ClosedView>(&it.0).await?.expect("closed");
     assert_eq!(
         (intentions::outcome(Some(&closed))?, closed.outcome()?, closed.reason()?),
         (Some(Outcome::Fulfilled), Some("fulfilled".into()), Some("shipped".into()))
     );
-    let again = intentions::close(&w.alpha, w.ines, &it, Outcome::Withdrawn, Some("no".into()), None).await;
+    let again = intentions::withdraw(&w.alpha, w.ines, &it, "no", None, None).await;
     assert!(refusal(again).contains("fulfilled already"));
-    let reworded = intentions::reword(&w.alpha, w.ines, &it, None, Some("more"), None).await;
+    let reworded = intentions::reword(&w.alpha, w.ines, &it, None, Some("more"), None, None).await;
     assert!(refusal(reworded).contains("not reworded"));
     Ok(())
 }
@@ -189,11 +189,11 @@ async fn reopen(w: &World, (placement, _): &(PlacementView, Parts)) -> Result<()
 async fn an_intention_reopened_through_the_commons_is_closed_again() -> Result<()> {
     let w = world().await?;
     let it = intention(&w, w.ines, "Readers keep their place", None).await?;
-    intentions::close(&w.alpha, w.ines, &it, Outcome::Fulfilled, Some("shipped".into()), None).await?;
+    intentions::fulfil(&w.alpha, w.ines, &it, Some("shipped"), None, None).await?;
     reopen(&w, &it).await?;
     assert_eq!(intentions::outcome(w.alpha.component_of::<ClosedView>(&it.0).await?.as_ref())?, None);
 
-    intentions::close(&w.alpha, w.ines, &it, Outcome::Withdrawn, Some("no longer wanted".into()), None).await?;
+    intentions::withdraw(&w.alpha, w.ines, &it, "no longer wanted", None, None).await?;
     let closed = w.alpha.component_of::<ClosedView>(&it.0).await?.expect("closed");
     assert_eq!(
         (intentions::outcome(Some(&closed))?, closed.by()?.map(|by| *by), closed.reason()?),
@@ -217,9 +217,9 @@ async fn an_intention_assigned_twice_is_assigned_once_and_unassigning_it_takes_i
     assert_eq!(again.id(), first.id(), "assigning twice keeps one");
     assert_eq!(ids(&intentions::assigned_to(&w.alpha, w.tide).await?), vec![it.0.id()]);
 
-    assert_eq!(intentions::unassign(&w.alpha, w.tide, &it, w.tide).await?, 1);
+    assert_eq!(intentions::unassign_from(&w.alpha, w.tide, &it, &[w.tide], None).await?, 1);
     assert!(intentions::assigned_to(&w.alpha, w.tide).await?.is_empty(), "taken off");
-    assert_eq!(intentions::unassign(&w.alpha, w.tide, &it, w.tide).await?, 0, "assigned no more");
+    assert_eq!(intentions::unassign_from(&w.alpha, w.tide, &it, &[w.tide], None).await?, 0, "assigned no more");
     Ok(())
 }
 
@@ -241,13 +241,17 @@ async fn an_agent_takes_an_intention_off_itself_alone_and_a_person_off_anyone() 
     let it = intention(&w, w.ines, "Readers keep their place", None).await?;
     intentions::assign(&w.alpha, w.tide, &it, w.tide).await?;
     intentions::assign(&w.alpha, w.omar, &it, w.omar).await?;
-    let by_tide = intentions::unassign(&w.alpha, w.tide, &it, w.omar).await;
+    let by_tide = intentions::unassign_from(&w.alpha, w.tide, &it, &[w.omar], None).await;
     assert!(refusal(by_tide).contains("is for that principal or a person to decide"));
     let unlinked = ops::unlink(&w.alpha, w.omar, RelationKind::AssignedTo, it.0.id(), w.tide, "done").await;
     assert!(refusal(unlinked).contains("taken off with `fwd intention unassign <intention>`, not linked or unlinked"));
     assert_eq!(ids(&intentions::assigned_to(&w.alpha, w.omar).await?), vec![it.0.id()], "still Omar's");
 
-    assert_eq!(intentions::unassign(&w.alpha, w.ines, &it, w.tide).await?, 1, "a person takes it off an agent");
+    assert_eq!(
+        intentions::unassign_from(&w.alpha, w.ines, &it, &[w.tide], None).await?,
+        1,
+        "a person takes it off an agent"
+    );
     assert!(intentions::assigned_to(&w.alpha, w.tide).await?.is_empty());
     Ok(())
 }
@@ -266,7 +270,7 @@ async fn an_intention_of_another_project_is_assigned_where_it_lives_and_read_bac
         }
         other => panic!("beta's intention, read from alpha: {other:?}"),
     }
-    assert_eq!(intentions::unassign(&w.alpha, w.tide, &theirs, w.tide).await?, 1, "taken off in beta");
+    assert_eq!(intentions::unassign_from(&w.alpha, w.tide, &theirs, &[w.tide], None).await?, 1, "taken off in beta");
     Ok(())
 }
 
@@ -309,8 +313,8 @@ async fn the_intentions_assigned_to_a_principal_come_once_each_the_first_assigne
     assigned_at(&w, first.0.id(), w.tide, 30).await?;
     assigned_at(&w, omars.0.id(), w.omar, 5).await?;
     intentions::assign(&w.alpha, w.tide, &dropped, w.tide).await?;
-    intentions::unassign(&w.alpha, w.tide, &dropped, w.tide).await?;
-    intentions::close(&w.alpha, w.ines, &second, Outcome::Fulfilled, None, None).await?;
+    intentions::unassign_from(&w.alpha, w.tide, &dropped, &[w.tide], None).await?;
+    intentions::fulfil(&w.alpha, w.ines, &second, None, None, None).await?;
 
     assert_eq!(ids(&intentions::assigned_to(&w.alpha, w.tide).await?), vec![second.0.id(), first.0.id()]);
     Ok(())
