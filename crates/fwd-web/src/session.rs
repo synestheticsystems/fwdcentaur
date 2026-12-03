@@ -64,8 +64,9 @@ static PROJECT: OnceLock<HostedProject> = OnceLock::new();
 static PROJECTS: OnceLock<ArcRwSignal<Vec<HostedProject>>> = OnceLock::new();
 static LOCKED: OnceLock<bool> = OnceLock::new();
 static ACTING: OnceLock<ArcRwSignal<Option<PrincipalView>>> = OnceLock::new();
-/// What the node presents for the page's whole life: set with the node, and read by the wallboard
-/// when it opens the graph once the host answers.
+/// What the wallboard's node presents for the page's whole life: set with the node, and read when
+/// the wallboard opens the graph once the host answers.
+#[cfg(feature = "wallboard")]
 static CREDENTIAL: OnceLock<SendWrapper<Credential>> = OnceLock::new();
 
 /// The project this tab last opened, so a page opened without `?p=` returns to it. Written only
@@ -240,14 +241,13 @@ async fn open(
         .map_err(|e| Unstarted::NoStorage(e.to_string()))?;
     let node = Node::new(Arc::new(storage), agent);
     let client = WebsocketClient::new(node.clone(), socket).map_err(|e| Unstarted::NoSocket(e.to_string()))?;
-    let graph = join(&node, Credential::clone(&credential), &project.id, within_ms).await?;
+    let graph = join(&node, credential, &project.id, within_ms).await?;
     if let Some(session) = window().and_then(|w| w.session_storage().ok().flatten()) {
         let _ = session.set_item(CHOSEN, &project.id);
     }
     NODE.set(node).map_err(|_| Unstarted::Twice)?;
     GRAPH.set(graph).map_err(|_| Unstarted::Twice)?;
     CLIENT.set(SendWrapper::new(client)).map_err(|_| Unstarted::Twice)?;
-    CREDENTIAL.set(SendWrapper::new(credential)).map_err(|_| Unstarted::Twice)?;
     PROJECT.set(project).map_err(|_| Unstarted::Twice)?;
     CurrentObserver::set(ReactiveGraphObserver::new());
     Ok(())
