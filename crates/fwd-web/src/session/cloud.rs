@@ -53,8 +53,10 @@ pub enum WallboardNodeError {
 /// projects the server lists for them (the one `?p=` names, else the one this tab last opened,
 /// else the first), and makes that person's principal in the project the one acting.
 pub async fn boot(api: Api, projects: Vec<HostedProject>) -> Result<(), BootFailure> {
-    // A server whose health check names no build in JSON is never offered as newer.
-    let health = api.server().join("/health").expect("a path joins any server origin").to_string();
+    // The build that matters is the one this page came from, so the page asks its own origin's
+    // health check: a request no cross-origin rule refuses when the server's origin is another. A
+    // health check that names no build in JSON is never offered as newer.
+    let health = "/health".to_string();
     if let Some(answer) = get(&health).await.filter(web_sys::Response::ok) {
         if let Ok(build) = named_build(answer).await {
             booted_against(health, build);
