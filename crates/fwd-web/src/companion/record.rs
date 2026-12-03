@@ -261,6 +261,7 @@ fn shown_tags(kind: ListKind, row: &Row) -> Vec<Shown> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fwd_core::session_view::Action;
 
     fn tag(text: &str, tone: Option<Tone>, at: Option<&str>) -> Tag {
         Tag { text: text.into(), tone, at: at.map(str::to_string) }
@@ -303,5 +304,24 @@ mod tests {
         assert_eq!(shown_tags(ListKind::Holds, &from), [shown(Some("from lead-sam"), Some(AT))]);
         let to = row(RowKind::Ask, vec![tag("to no one in particular", None, Some(AT))]);
         assert_eq!(shown_tags(ListKind::WaitsOnOthers, &to), [shown(Some("to no one in particular"), Some(AT))]);
+    }
+
+    /// A row's Answer is the document's action to answer it, whatever else on it asks for words:
+    /// an intention's Respond asks for them too, and is no Answer.
+    #[test]
+    fn only_the_documents_answer_is_a_rows_answer() {
+        let asking = |act, label: &str| Action {
+            label: label.into(),
+            args: Vec::new(),
+            input: Some(Input { prompt: String::new(), multiline: true, default: None }),
+            act,
+            by: EntityId::from_bytes([2; 32]),
+        };
+        let mut question = row(RowKind::Ask, Vec::new());
+        question.actions = vec![asking(Act::Answer, "Answer")];
+        assert_eq!(answer_of(&question).map(|(label, _)| label.as_str()), Some("Answer"));
+        let mut intention = row(RowKind::Intention, Vec::new());
+        intention.actions = vec![asking(Act::Respond, "Respond")];
+        assert_eq!(answer_of(&intention), None);
     }
 }
