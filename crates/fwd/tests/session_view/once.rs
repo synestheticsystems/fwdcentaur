@@ -158,9 +158,10 @@ fn answer_replies_in_the_persons_words_and_a_failed_press_says_why_in_one_line()
 
 /// Each action on an active intention runs as the pane runs it, as the person's principal where
 /// the intention is placed, in the words they type, saying nothing when it succeeds: Respond
-/// comments on it, which reaches the agent that holds it at once; Retitle gives it a new title; Not
-/// my intention withdraws it, giving the default the action names as why when the person types
-/// nothing; and Not for this session takes it off the session's principals in alpha and beta, so
+/// comments on it, which reaches the agent that holds it at once; Edit title gives it a new title;
+/// This is not my intention withdraws it, giving the default the action names as why when the person
+/// types nothing, which its row then says, with that it stays until the session's principals take
+/// it off; and Not for this session takes it off the session's principals in alpha and beta, so
 /// that it leaves the view. An action pressed once it no longer applies says why in one line and
 /// writes nothing.
 #[test]
@@ -199,7 +200,7 @@ fn each_action_on_an_intention_runs_as_the_pane_runs_it() -> Result<()> {
     };
     let offered = actions(&row(&s.view()?))?;
     let labels: Vec<&str> = offered.iter().map(|(label, ..)| label.as_str()).collect();
-    assert_eq!(labels, ["Respond", "Retitle", "Not my intention", "Not for this session"]);
+    assert_eq!(labels, ["Respond", "Edit title", "This is not my intention", "Not for this session"]);
     let (person, alpha) = (s.person_id(&s.alpha)?, s.project_id(&s.alpha)?);
     assert!(offered.iter().all(|(_, args, _)| args[..4] == ["--project", &alpha, "--as", &person]), "{offered:?}");
 
@@ -213,6 +214,9 @@ fn each_action_on_an_intention_runs_as_the_pane_runs_it() -> Result<()> {
     pressed(withdraw, why)?;
     let withdrawn = row(&s.view()?);
     assert_eq!(withdrawn["tags"], json!([{"text": "withdrawn", "tone": "ended", "at": null}]));
+    let ended: Vec<&str> = withdrawn["lines"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    assert!(ended[1].starts_with("withdrawn on ") && ended[1].ends_with(": not my intention"), "{ended:?}");
+    assert_eq!(ended[2], "It stays on this session until lead-sam takes it off.");
     let left: Vec<String> = actions(&withdrawn)?.into_iter().map(|(label, ..)| label).collect();
     assert_eq!(left, ["Respond", "Not for this session"]);
 

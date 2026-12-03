@@ -278,9 +278,10 @@ async fn a_cited_record_is_named_and_linked_and_no_id_shows() -> Result<()> {
 /// project, each once, however many of them hold it, one its principal of beta alone holds among
 /// them: each titled by its title, its description alone its line, one with no description with no
 /// line, and attributed apart from it to the speaker its quotation names, by name, on the day the
-/// words were written down; another project's name a tag, and one since fulfilled saying so in a
-/// line after its description and a tag; no path. What is assigned to its subagent is not among
-/// them. What the person can do with each is tested beside the document
+/// words were written down; another project's name a tag; one since fulfilled or withdrawn saying
+/// so, when and why its closing says, in a line after its description, and in the next that it stays
+/// until the session's principals that hold it take it off, each name once, and a tag; no path.
+/// What is assigned to its subagent is not among them. What the person can do with each is tested beside the document
 /// (`a_row_acts_as_the_persons_principal_where_the_intention_is_placed`, below).
 #[tokio::test]
 async fn the_active_intentions_are_those_assigned_to_the_sessions_own_thread() -> Result<()> {
@@ -294,17 +295,21 @@ async fn the_active_intentions_are_those_assigned_to_the_sessions_own_thread() -
     let done = intentions::create(&t.alpha, ines, "Name the page", "A short name.".into(), None).await?;
     let subagents = intentions::create(&t.alpha, ines, "Draw the panel", String::new(), None).await?;
     let betas = intentions::create(&t.beta, t.their_tester, "Logs name their run", String::new(), None).await?;
-    for it in [&ours, &theirs, &done] {
+    let dropped = intentions::create(&t.alpha, ines, "Keep a reading list", String::new(), None).await?;
+    for it in [&ours, &theirs, &done, &dropped] {
         intentions::assign(&t.alpha, t.lead, it, t.lead).await?;
     }
-    intentions::assign(&t.beta, t.their_lead, &ours, t.their_lead).await?;
+    for it in [&ours, &dropped] {
+        intentions::assign(&t.beta, t.their_lead, it, t.their_lead).await?;
+    }
     intentions::assign(&t.beta, t.their_lead, &betas, t.their_lead).await?;
     intentions::assign(&t.alpha, t.subagent, &subagents, t.subagent).await?;
     intentions::fulfil(&t.alpha, ines, &done, None, None, None).await?;
+    intentions::withdraw(&t.alpha, ines, &dropped, "the search team owns it", None, None).await?;
 
     let json = view(&t.alpha, Reader::Identity("tester")).await?;
     let section = &json["sections"][0];
-    assert_eq!((&section["section"], &section["of"]), (&json!("active_intentions"), &json!(4)), "{json}");
+    assert_eq!((&section["section"], &section["of"]), (&json!("active_intentions"), &json!(5)), "{json}");
     let row = |record: &(PlacementView, intentions::Parts)| -> Value {
         let id = json!(record.0.id().to_base64());
         section["records"].as_array().into_iter().flatten().find(|r| r["id"] == id).cloned().unwrap_or(Value::Null)
@@ -328,8 +333,13 @@ async fn the_active_intentions_are_those_assigned_to_the_sessions_own_thread() -
     assert_eq!((&row(&betas)["title"], &row(&betas)["tags"]), (&json!("Logs name their run"), &json!([])));
     let closure = t.alpha.component_of::<ClosedView>(&done.0).await?.expect("closed");
     let closed = date(closure.closed()?.expect("when it closed").unix_millis());
-    assert_eq!(row(&done)["lines"][1], format!("fulfilled on {closed}"));
+    let still = "It stays on this session until lead-sam takes it off.";
+    assert_eq!(row(&done)["lines"], json!(["A short name.", format!("fulfilled on {closed}"), still]));
     assert_eq!(row(&done)["tags"], json!([{"text": "fulfilled", "tone": "ended", "at": null}]));
+    let closure = t.alpha.component_of::<ClosedView>(&dropped.0).await?.expect("closed");
+    let closed = date(closure.closed()?.expect("when it closed").unix_millis());
+    let why = format!("withdrawn on {closed}: the search team owns it");
+    assert_eq!(row(&dropped)["lines"], json!([why, still]), "lead-sam of alpha and of beta, named once");
     assert_eq!(row(&subagents), Value::Null, "the subagent's is not the session's");
     Ok(())
 }
@@ -371,7 +381,8 @@ async fn a_row_acts_as_the_persons_principal_where_the_intention_is_placed() -> 
     let holders = json!({"unassign": {"from": [t.lead.to_base64(), t.their_lead.to_base64()]}});
 
     let in_beta = row(&theirs);
-    assert_eq!(labels(&in_beta), ["Respond", "Retitle", "Not my intention", "Not for this session"], "{in_beta}");
+    let all = ["Respond", "Edit title", "This is not my intention", "Not for this session"];
+    assert_eq!(labels(&in_beta), all, "{in_beta}");
     assert!(by(&in_beta).iter().all(|p| *p == json!(t.their_tester.to_base64())), "{in_beta}");
     assert_eq!(in_beta["actions"][3]["act"], holders);
 

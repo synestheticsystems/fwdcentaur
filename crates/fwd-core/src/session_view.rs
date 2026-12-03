@@ -208,8 +208,8 @@ pub enum Tone {
 /// What the person can do from a row: run the program `fwd` with `args`, no shell, from any
 /// directory, with no session in its environment. The arguments name the project and the person's
 /// principal there by its id, so the command acts as the principal the view checked; text the
-/// person types goes to its standard input. A reader that makes fwd's acts itself, as the page
-/// does, makes `act` as `by` instead, the same principal, without reading the arguments.
+/// person types goes to its standard input. `act` names the act the arguments make and `by` the
+/// principal they make it as, so that a reader that makes the act itself need not read them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Action {
     pub label: String,
@@ -320,7 +320,7 @@ pub async fn read(graph: &ProjectGraph, session: &str, reader: Reader<'_>) -> Re
     let (mut assigned, mut quoted) = (Vec::new(), Vec::new());
     for held in intention::held_by_own_thread(graph, &holdings).await? {
         assigned.push(held.id);
-        match held.row(&person, &mut quoted).await {
+        match held.row(&person, &names, &mut quoted).await {
             Some(row) => intentions.push(row),
             // Said by count in the section, as a list says what of it could not be read.
             None => unreadable_intentions += 1,

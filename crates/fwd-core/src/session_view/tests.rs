@@ -258,7 +258,7 @@ fn an_intention_offers_what_its_rules_let_the_person_do_and_says_why_not_the_res
     let me = person(&[]);
     let (it, holding) = (id(40), [id(20), id(21)]);
     let labels = |actions: &[Action]| actions.iter().map(|a| a.label.clone()).collect::<Vec<_>>();
-    let all = ["Respond", "Retitle", "Not my intention", "Not for this session"];
+    let all = ["Respond", "Edit title", "This is not my intention", "Not for this session"];
     let without_changes = ["Respond", "Not for this session"];
 
     let (own, line) = intention::intention_actions(&me, it, &project(1), true, Some((id(2), "tester")), &holding);
@@ -276,9 +276,20 @@ fn an_intention_offers_what_its_rules_let_the_person_do_and_says_why_not_the_res
     let off = Act::Unassign { from: holding.to_vec() };
     assert_eq!(acts, [&Act::Respond, &Act::Retitle, &Act::Withdraw, &off]);
     assert!(own.iter().all(|a| a.by == id(2)), "as the person's principal in beta, where it is placed");
-    let inputs: Vec<(bool, Option<&str>)> =
-        own.iter().map(|a| a.input.as_ref().map(|i| (i.multiline, i.default.as_deref())).unwrap()).collect();
-    assert_eq!(inputs, [(true, None), (false, None), (true, Some("not my intention")), (true, None)]);
+    let inputs: Vec<(&str, bool, Option<&str>)> = own
+        .iter()
+        .map(|a| a.input.as_ref().map(|i| (i.prompt.as_str(), i.multiline, i.default.as_deref())).unwrap())
+        .collect();
+    assert_eq!(
+        inputs,
+        [
+            ("Your response", true, None),
+            ("Title", false, None),
+            ("Why it is not your intention (optional)", true, Some("not my intention")),
+            ("Why it is not for this session (optional)", true, None)
+        ],
+        "each prompt labels the box the person types in"
+    );
 
     let (theirs, line) = intention::intention_actions(&me, it, &project(1), true, Some((id(30), "Ines")), &holding);
     assert_eq!(labels(&theirs), without_changes.map(String::from));

@@ -8,12 +8,14 @@ use super::{pane_action, Act, Action, Byline, Input, Person, Row, RowKind, Tag, 
 use crate::decision_log::date;
 use crate::intentions::{self, Parts};
 use crate::model::{PlacementView, PrincipalKind, PrincipalView};
+use crate::ops::and_list;
 use crate::project_graph::{Followed, ProjectGraph, ProjectRecord, Whose};
 use crate::subject;
 use crate::working_set::Holding;
 use ankurah::EntityId;
 use ankurah_commons::records::ClosedView;
 use anyhow::Result;
+use std::collections::HashMap;
 
 /// An intention assigned to principals of the session's own thread, with every one of them that
 /// holds it, whom its row's "Not for this session" takes it off: read, as the first of them to hold
@@ -54,17 +56,24 @@ impl HeldIntention {
     /// The intention's row, for `person`: titled by its title; its description its line, attributed
     /// to the speaker its latest quotation names, by name, and the day those words were written down
     /// (`intentions::whose_words_among`); for one since fulfilled or withdrawn, a line after them
-    /// saying so and when, and a tag saying how it ended, of the tone that marks it ended
-    /// ([`Tone::Ended`]); its project's name as a tag when that is not its principal's, and for one
+    /// saying so, when and why, and a tag saying how it ended, of the tone that marks it ended
+    /// ([`Tone::Ended`]), and a line saying it stays on the session until the principals that hold
+    /// it, by their `names`, take it off; its project's name as a tag when that is not its
+    /// principal's, and for one
     /// in an agent's words a tag saying whose, so that the list shows which intentions no person
     /// stated; no path, since the page has none for an intention yet; and what the person can do
     /// with it, with the line saying why they can do no more where that is so
     /// ([`intention_actions`]). The records joined to it go to `quoted` as soon as they are read,
     /// so that the view follows its quotations even when the row cannot be made. None when the
     /// intention cannot be followed or read, which its section says by count.
-    pub(super) async fn row(&self, person: &Person, quoted: &mut Vec<EntityId>) -> Option<Row> {
+    pub(super) async fn row(
+        &self,
+        person: &Person,
+        names: &HashMap<EntityId, String>,
+        quoted: &mut Vec<EntityId>,
+    ) -> Option<Row> {
         match &self.followed {
-            Followed::Held { project, found, .. } => self.read_row(project, found, person, quoted).await.ok(),
+            Followed::Held { project, found, .. } => self.read_row(project, found, person, names, quoted).await.ok(),
             Followed::NotHeld => None,
         }
     }
@@ -76,6 +85,7 @@ impl HeldIntention {
         project: &Whose,
         record: &(PlacementView, Parts),
         person: &Person,
+        names: &HashMap<EntityId, String>,
         quoted: &mut Vec<EntityId>,
     ) -> Result<Row> {
         let (there, (placement, (intention, _))) = (&self.there, record);
@@ -107,7 +117,9 @@ impl HeldIntention {
         let ended = intentions::outcome(closed.as_ref())?;
         if let (Some(ended), Some(closed)) = (ended, &closed) {
             let on = closed.closed()?.map(|at| format!(" on {}", date(at.unix_millis()))).unwrap_or_default();
-            lines.push(format!("{ended}{on}"));
+            let why = closed.reason()?.filter(|why| !why.trim().is_empty()).map(|why| format!(": {why}"));
+            lines.extend(unpaged_block(&format!("{ended}{on}{}", why.unwrap_or_default())));
+            lines.push(self.still_held(names));
             tags.push(Tag { tone: Some(Tone::Ended), ..Tag::plain(&ended.to_string()) });
         }
         let speaking = speaker.zip(attribution.as_ref().map(|a| a.by.as_str()));
@@ -125,6 +137,25 @@ impl HeldIntention {
             path: None,
             actions,
         })
+    }
+
+    /// What the row of an intention that has ended says of it, since it stays among the session's
+    /// active intentions until whoever holds it takes it off: that it stays until the principals of
+    /// the session's own thread that hold it, by their `names`, each name once, take it off; until
+    /// its agent does where none of them is named.
+    fn still_held(&self, names: &HashMap<EntityId, String>) -> String {
+        let mut named: Vec<String> = Vec::new();
+        for name in self.holding.iter().filter_map(|p| names.get(p)) {
+            if !named.contains(name) {
+                named.push(name.clone());
+            }
+        }
+        let said = match named.as_slice() {
+            [] => "It stays on this session until its agent takes it off.".to_string(),
+            [one] => format!("It stays on this session until {one} takes it off."),
+            several => format!("It stays on this session until {} take it off.", and_list(several)),
+        };
+        plain(&said, LINE_LIMIT)
     }
 }
 
@@ -157,13 +188,18 @@ pub(super) fn intention_actions(
         pane_action(act, label, placed_in, me, &command, input)
     };
     let typed = |prompt: &str, multiline: bool| Input { prompt: prompt.into(), multiline, default: None };
+    // Each label names the act wherever it is drawn, a pane's button or a page's choice, and each
+    // prompt labels the box the person types its text in.
     let mut actions = vec![action(Act::Respond, "Respond", "respond", &["-"], typed("Your response", true))];
     let mut line = None;
     match speaker {
         Some((said_by, _)) if open && said_by == me => {
-            actions.push(action(Act::Retitle, "Retitle", "reword", &["--title", "-"], typed("Its new title", false)));
-            let why = Input { default: Some(NOT_MY_INTENTION.into()), ..typed("Why, if you want to say", true) };
-            actions.push(action(Act::Withdraw, "Not my intention", "withdraw", &["--reason", "-"], why));
+            actions.push(action(Act::Retitle, "Edit title", "reword", &["--title", "-"], typed("Title", false)));
+            let why = Input {
+                default: Some(NOT_MY_INTENTION.into()),
+                ..typed("Why it is not your intention (optional)", true)
+            };
+            actions.push(action(Act::Withdraw, "This is not my intention", "withdraw", &["--reason", "-"], why));
         }
         Some((_, name)) if open => {
             line = Some(format!("In the words of {name}, who alone can retitle or withdraw it."))
@@ -176,7 +212,7 @@ pub(super) fn intention_actions(
     let named: Vec<String> = holding.iter().map(EntityId::to_base64).collect();
     let mut rest: Vec<&str> = named.iter().flat_map(|p| ["--to", p.as_str()]).collect();
     rest.extend(["--note", "-"]);
-    let note = typed("A note, if you want to add one", true);
+    let note = typed("Why it is not for this session (optional)", true);
     actions.push(action(Act::Unassign { from: holding.to_vec() }, "Not for this session", "unassign", &rest, note));
     (actions, line.map(|line| plain(&line, LINE_LIMIT)))
 }
