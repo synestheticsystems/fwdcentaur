@@ -607,7 +607,8 @@ string_enum_property!(MessageStatus);
 /// reopen or a rejustify: `ops::transition`), which every such move writes and routing reads so that
 /// no one hears of a repeal or a supersession twice (docs/design/agents-and-inbox.md, rules 11 and 12; docs/DECISIONS.md,
 /// D34, "Decision records live in the graph, with statuses, an area, links to what they govern,
-/// and a page listing them all").
+/// and a page listing them all"); and `intention` (`ops::INTENTION_KEY`) on a comment on an
+/// intention, which routing reads to tell whoever holds the intention, and which no query reads.
 /// Its author, or an agent that succeeded its author, may edit its text later
 /// (`ops::edit_message`), which changes nothing else about it but saying when and by whom.
 #[derive(Model, Debug, Clone, Serialize, Deserialize)]
@@ -707,6 +708,10 @@ pub enum NotificationType {
     /// Someone added a step to a task you created or are assigned. Their next steps and comments
     /// on the task join it while it stays unread, and it becomes a `Digest`.
     StepAdded,
+    /// Someone commented on an intention assigned to you, so that you do not go on working by an
+    /// intention its person has since answered. A build from before 2026-12-03 cannot read a
+    /// notification of this type.
+    IntentionCommented,
 }
 string_enum_property!(NotificationType);
 

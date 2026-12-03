@@ -8,6 +8,7 @@ use ankurah::{policy::DEFAULT_CONTEXT, EntityId};
 use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::Result;
 use fwd_core::durable;
+use fwd_core::intentions;
 use fwd_core::model::*;
 use fwd_core::ops::{self, CreateDecision, CreateScope, CreateTask, MessageContext};
 use fwd_core::project_graph::ProjectGraph;
@@ -202,5 +203,92 @@ async fn a_step_added_to_another_projects_task_tells_its_creator_and_assignee_th
         assert_eq!(inbox(&b.graph, who).await?, vec![NotificationType::StepAdded], "in beta's inbox");
     }
     assert!(a.graph.all::<NotificationView>().await?.is_empty(), "nothing in alpha's");
+    Ok(())
+}
+
+/// An intention of alpha's in the person's words, which impl-alice wrote down for them and which is
+/// assigned to impl-alice in alpha and in beta.
+async fn held_in_both(a: &People, b: &People) -> Result<EntityId> {
+    let words = "The list stays where I left it.".to_string();
+    let it = intentions::create(&a.graph, a.alice, "Readers keep their place", words, Some(a.daniel)).await?;
+    intentions::assign(&a.graph, a.alice, &it, a.alice).await?;
+    intentions::assign(&b.graph, b.alice, &it, b.alice).await?;
+    Ok(it.0.id())
+}
+
+/// `by`'s message in `graph`, about what `about` says, and what routing plans for it.
+async fn comment_on(
+    graph: &ProjectGraph,
+    by: EntityId,
+    text: &str,
+    about: MessageContext,
+) -> Result<(EntityId, Vec<Planned>)> {
+    let posted = ops::post_message(graph, by, text, Priority::Next, about).await?;
+    Ok((posted, routing::plan_for_message(graph, &graph.get(posted).await?).await?))
+}
+
+/// A comment on an intention of alpha's reaches each principal it is assigned to, in whichever
+/// project each is, in that project's inbox, saying it is assigned to them; and whoever's words it
+/// is in, so that the person hears what an agent says of their intention; never its author.
+#[tokio::test]
+async fn a_comment_on_an_intention_reaches_its_holders_where_they_are_and_its_speaker() -> Result<()> {
+    let (a, b) = two().await?;
+    let it = held_in_both(&a, &b).await?;
+    let on = MessageContext { intention_id: Some(it), ..Default::default() };
+    let (_, planned) = comment_on(&a.graph, a.daniel, "Only on the list page.", on.clone()).await?;
+    let mut holders =
+        vec![(a.alice, NotificationType::IntentionCommented), (b.alice, NotificationType::IntentionCommented)];
+    holders.sort();
+    assert_eq!(told(&planned), holders, "the person, its speaker, wrote it");
+    assert!(planned.iter().all(|p| p.originator["why"] == "intention_holder"), "{planned:?}");
+    routing::apply(&a.graph, &planned).await?;
+    let held = ops::inbox(&b.graph, b.alice, false).await?;
+    assert_eq!(held.len(), 1, "in beta's inbox");
+    let said = reason::plain(&reason::gather(&b.graph, &held[0], Some(b.alice)).await?);
+    let short: String = held[0].id().to_base64().chars().take(8).collect();
+    assert_eq!(
+        said,
+        format!("dnorman in alpha commented on the intention Readers keep their place in alpha, which is assigned to you; reply with fwd reply {short}")
+    );
+
+    let (_, planned) = comment_on(&a.graph, a.alice, "Scrolled lists too?", on).await?;
+    let mut expected =
+        vec![(a.daniel, NotificationType::IntentionCommented), (b.alice, NotificationType::IntentionCommented)];
+    expected.sort();
+    assert_eq!(told(&planned), expected, "not impl-alice in alpha, who wrote it");
+    let to_daniel = planned.iter().find(|p| p.recipient == a.daniel).expect("the person is told");
+    assert_eq!(to_daniel.originator["why"], "speaker");
+    routing::apply(&a.graph, &planned).await?;
+    let held = ops::inbox(&a.graph, a.daniel, false).await?;
+    let said = reason::plain(&reason::gather(&a.graph, &held[0], None).await?);
+    assert_eq!(said, "impl-alice commented on the intention Readers keep their place, which is in your words");
+    Ok(())
+}
+
+/// A comment on an intention addressed to someone reaches its addressee alone, as any question
+/// does; and an agent's reply to the person's comment, which names the intention as its thread
+/// does, reaches the person as a reply, and the intention's other holder as a reply on it.
+#[tokio::test]
+async fn an_addressed_comment_on_an_intention_reaches_its_addressee_alone_and_a_reply_the_person_as_one() -> Result<()>
+{
+    let (a, b) = two().await?;
+    let it = held_in_both(&a, &b).await?;
+    let asking = MessageContext { intention_id: Some(it), to: Some(b.alice.to_base64()), ..Default::default() };
+    let (_, planned) = comment_on(&a.graph, a.daniel, "Does beta keep its place too?", asking).await?;
+    assert_eq!(told(&planned), vec![(b.alice, NotificationType::QuestionAsked)]);
+
+    let on = MessageContext { intention_id: Some(it), ..Default::default() };
+    let (comment, _) = comment_on(&a.graph, a.daniel, "Only on the list page.", on).await?;
+    let answering = MessageContext { reply_to: Some(comment), ..Default::default() };
+    let (reply, planned) = comment_on(&a.graph, a.alice, "Then the search page keeps its own.", answering).await?;
+    let replied: MessageView = a.graph.get(reply).await?;
+    assert_eq!(ops::MessageContext::from_view(&replied)?.intention_id, Some(it), "it names its thread's intention");
+    let mut expected = vec![(a.daniel, NotificationType::Replied), (b.alice, NotificationType::IntentionCommented)];
+    expected.sort();
+    assert_eq!(told(&planned), expected);
+    routing::apply(&a.graph, &planned).await?;
+    let held = ops::inbox(&b.graph, b.alice, false).await?;
+    let said = reason::plain(&reason::gather(&b.graph, &held[0], None).await?);
+    assert!(said.starts_with("impl-alice in alpha replied on the intention Readers keep their place"), "{said}");
     Ok(())
 }

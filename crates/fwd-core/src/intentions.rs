@@ -307,6 +307,19 @@ async fn assignments(graph: &ProjectGraph, intention: EntityId, to: EntityId) ->
     Ok(holding)
 }
 
+/// The principals the intention `intention` is assigned to, by its accepted `assigned_to`
+/// relations, each once: those a comment on it reaches.
+pub async fn holders(graph: &ProjectGraph, intention: EntityId) -> Result<Vec<EntityId>> {
+    let mut holders = Vec::new();
+    for r in graph.relations_from(intention, Some(RelationKind::AssignedTo)).await? {
+        let holder = r.to_id()?;
+        if rules::holds(RelationKind::AssignedTo, r.status()?) && !holders.contains(&holder) {
+            holders.push(holder);
+        }
+    }
+    Ok(holders)
+}
+
 /// The intentions assigned to `principal`, of any project: the intention each of its accepted
 /// `assigned_to` relations names, by that id, followed wherever it is, the first assigned first,
 /// and each once however many relations assign it. Those since fulfilled or withdrawn are among

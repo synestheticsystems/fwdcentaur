@@ -790,7 +790,9 @@ fn fold(settled: Vec<&Note>) -> Vec<Fold> {
 fn noun(t: Option<NotificationType>) -> (&'static str, &'static str) {
     use NotificationType as T;
     match t {
-        Some(T::TaskCommented | T::CodeCommented | T::DecisionCommented) => ("comment", "comments"),
+        Some(T::TaskCommented | T::CodeCommented | T::DecisionCommented | T::IntentionCommented) => {
+            ("comment", "comments")
+        }
         Some(T::Replied) => ("reply", "replies"),
         Some(T::Mentioned) => ("mention", "mentions"),
         Some(T::QuestionAsked) => ("question", "questions"),

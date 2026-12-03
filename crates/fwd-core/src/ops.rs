@@ -3218,14 +3218,22 @@ pub const WRITTEN_IN_KEY: &str = "written_in";
 /// where the times the step and the message were made with, each from its writer's clock, decide
 /// nothing. Absent on every other message.
 pub const FIRST_OF_STEP_KEY: &str = "first_of_step";
+/// The key in a message's `context` that names the intention it is a comment on, so that routing
+/// tells each principal the intention is assigned to (`routing::plan_for_message`): an intention
+/// is a record of the Commons' models, which no typed field of a message names. A reply in its
+/// thread names it too. Absent on every other message.
+pub const INTENTION_KEY: &str = "intention";
 
-/// Where a message points. Subjects are typed fields on the model; whom it asks lives in `context`.
+/// Where a message points. Subjects are typed fields on the model, but for the intention a comment
+/// is on; that and whom it asks live in `context`.
 #[derive(Debug, Clone, Default)]
 pub struct MessageContext {
     pub task_id: Option<EntityId>,
     pub anchor_id: Option<EntityId>,
     pub scope_id: Option<EntityId>,
     pub decision_id: Option<EntityId>,
+    /// The intention it is a comment on ([`INTENTION_KEY`]).
+    pub intention_id: Option<EntityId>,
     /// The id of the one principal the message asks (a handle no other principal of the project has
     /// is read too: `routing::plan_for_message`). A message from before
     /// 2026-09-29 may hold `supervisor`, the role it asked, until `fwd admin migrate` makes it a
@@ -3255,6 +3263,7 @@ impl MessageContext {
             anchor_id: m.anchor()?.map(EntityId::from),
             scope_id: m.scope()?.map(EntityId::from),
             decision_id: m.decision()?.map(EntityId::from),
+            intention_id: id_at(INTENTION_KEY),
             to: context.get("to").and_then(Value::as_str).map(str::to_string),
             asks_project: context.get(ASKS_KEY).and_then(Value::as_str) == Some(ASKS_PROJECT),
             asks_scope: id_at(ASKS_SCOPE_KEY),
@@ -3434,6 +3443,7 @@ impl Post {
             mc.anchor_id = mc.anchor_id.or(parent_mc.anchor_id);
             mc.scope_id = mc.scope_id.or(parent_mc.scope_id);
             mc.decision_id = mc.decision_id.or(parent_mc.decision_id);
+            mc.intention_id = mc.intention_id.or(parent_mc.intention_id);
         }
         if mc.to.is_some() && mc.asks_project {
             bail!("a message asks one principal or the project, not both");
@@ -3462,6 +3472,9 @@ impl Post {
         }
         if let Some(step) = mc.first_of_step {
             context[FIRST_OF_STEP_KEY] = json!(step.to_base64());
+        }
+        if let Some(intention) = mc.intention_id {
+            context[INTENTION_KEY] = json!(intention.to_base64());
         }
         Ok(Post { made_in, author, stored, named, priority, mc, thread, context })
     }

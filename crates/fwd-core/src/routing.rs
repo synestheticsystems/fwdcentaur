@@ -38,6 +38,7 @@
 //! What would reach a principal a successor took over (`fwd principal succeed`; D114) reaches the
 //! last of its successors instead, and says whom it was for ([`reached`]).
 
+use crate::intentions;
 use crate::model::*;
 use crate::naming;
 use crate::ops;
@@ -145,6 +146,10 @@ pub enum Why {
     /// The recipient made something that cites the decision that was repealed or superseded
     /// (`citing_id` names it).
     CitingAuthor,
+    /// The intention commented on is assigned to the recipient.
+    IntentionHolder,
+    /// The intention commented on is in the recipient's words, as its latest quotation says.
+    Speaker,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -366,6 +371,7 @@ fn precedence(t: NotificationType) -> u8 {
         CodeCommented => 11,
         DecisionCommented => 12,
         TaskCommented => 13,
+        IntentionCommented => 14,
         StepAdded => 15,
         Digest => 16,
     }
@@ -530,6 +536,9 @@ fn message_originator(msg: &MessageView, mc: &ops::MessageContext) -> Result<Val
     if let Some(d) = mc.decision_id {
         originator["decision_id"] = json!(d.to_base64());
     }
+    if let Some(i) = mc.intention_id {
+        originator["intention_id"] = json!(i.to_base64());
+    }
     Ok(originator)
 }
 
@@ -686,7 +695,8 @@ fn for_front_line(p: Planned, f: ops::FrontLine) -> Planned {
     }
 }
 
-/// Rules 1 to 6, and the rule for a comment on a highlight that is a step, for a new message.
+/// Rules 1 to 6, the rule for a comment on a highlight that is a step, and the rule for a comment
+/// on an intention, for a new message.
 pub async fn plan_for_message(graph: &ProjectGraph, msg: &MessageView) -> Result<Vec<Planned>> {
     let author: EntityId = msg.author()?.into();
     let priority = msg.priority()?;
@@ -813,6 +823,18 @@ pub async fn plan_for_message(graph: &ProjectGraph, msg: &MessageView) -> Result
             if let Some(decider) = d.decided_by()? {
                 planned.push(note(decider.into(), NotificationType::DecisionCommented, about, Why::Decider));
             }
+        }
+    }
+    // A comment on an intention: each principal it is assigned to, so that none goes on working
+    // by an intention its person has since answered, and whoever's words it is in, so that the
+    // person hears when an agent changes an intention of theirs.
+    if let Some(intention) = mc.intention_id {
+        let about = target("Intention", intention);
+        for holder in intentions::holders(graph, intention).await? {
+            planned.push(note(holder, NotificationType::IntentionCommented, about.clone(), Why::IntentionHolder));
+        }
+        if let Some((Some(speaker), _)) = intentions::whose_words(graph, intention).await? {
+            planned.push(note(speaker, NotificationType::IntentionCommented, about, Why::Speaker));
         }
     }
     // What would reach a principal a successor took over reaches the successor (D114), before the
