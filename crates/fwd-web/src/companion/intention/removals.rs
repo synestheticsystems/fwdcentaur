@@ -6,7 +6,9 @@
 //! session, and the reason the person gave, so that they see what they did. A removal the
 //! connection's drop left unconfirmed may have gone to the page's own store alone, which the page's
 //! next read takes for the daemon's, so the row goes then too: what the person wrote and why the
-//! daemon has not confirmed it stay in the row's place, as `replies.rs` keeps a reply.
+//! daemon has not confirmed it stay in the row's place, as `replies.rs` keeps a reply. A removal the
+//! daemon has is done with once its row, having left the document, is back in it, as when the
+//! intention is assigned to the session again, so that it never hides the live row.
 
 use crate::companion::section::SectionAt;
 use ankurah::EntityId;
@@ -32,6 +34,8 @@ pub struct Removal {
     /// The reason the person gave, as the note on the removal, when they gave one.
     reason: Option<String>,
     pub standing: Standing,
+    /// Whether the row has left the document since the daemon had the removal.
+    left: bool,
 }
 
 /// Where a row stands: in which section, and at which place in the rows that section draws.
@@ -59,7 +63,7 @@ impl Removals {
         if self.0.get(&intention).is_some_and(|r| matches!(r.standing, Standing::Sending)) {
             return false;
         }
-        self.0.insert(intention, Removal { place, title, reason, standing: Standing::Sending });
+        self.0.insert(intention, Removal { place, title, reason, standing: Standing::Sending, left: false });
         true
     }
 
@@ -83,12 +87,38 @@ impl Removals {
         self.0.get(&intention)
     }
 
+    /// Whether the daemon has the removal of `intention`, while one is kept.
+    pub fn made(&self, intention: EntityId) -> bool {
+        self.get(intention).is_some_and(|r| matches!(r.standing, Standing::Made))
+    }
+
     /// Whether the removal of `intention` is drawn in place of its row, given whether the
-    /// document still `lists` the row: once the daemon has it, before the view is read again; and
-    /// once the row is gone, whatever became of it. Until then the row shows the removal under way
-    /// or why it failed.
+    /// document `lists` the row: once the daemon has it, before the view is read again; and once
+    /// the row is gone, whatever became of it. Until then the row shows the removal under way or why
+    /// it failed, and once the row is back, the row shows.
     pub fn stands_for(&self, intention: EntityId, lists: bool) -> bool {
-        self.get(intention).is_some_and(|r| matches!(r.standing, Standing::Made) || !lists)
+        self.get(intention).is_some_and(|r| !lists || (matches!(r.standing, Standing::Made) && !r.left))
+    }
+
+    /// The document `lists` the row of `intention` or not, as the view reads it: a removal the
+    /// daemon has notes that its row has left, and once that row is back, it is done with. Whether
+    /// anything changed.
+    pub fn saw(&mut self, intention: EntityId, lists: bool) -> bool {
+        let Some(removal) = self.0.get_mut(&intention) else { return false };
+        if !matches!(removal.standing, Standing::Made) {
+            return false;
+        }
+        match (lists, removal.left) {
+            (false, false) => {
+                removal.left = true;
+                true
+            }
+            (true, true) => {
+                self.0.remove(&intention);
+                true
+            }
+            _ => false,
+        }
     }
 
     /// The rows the section `at` draws, `listed` being those the document lists: each removal from
@@ -225,6 +255,27 @@ mod tests {
             matches!(&kept.standing, Standing::Failed(why) if why.to_string() == "it may or may not have reached the daemon")
         );
         assert!(removals.start(removed, place, TITLE.into(), None), "sent again");
+    }
+
+    /// A removal the daemon has stands for its row until the view is read again, and where its
+    /// row was, until the row is back in the document, as when the intention is assigned to the
+    /// session again: then it is done with, and the live row shows.
+    #[test]
+    fn a_removal_is_done_with_once_its_row_is_back_in_the_document() {
+        let (removed, other) = (id(1), id(2));
+        let mut removals = Removals::default();
+        let place = removals.place_of(intentions(), vec![removed, other], removed);
+        removals.start(removed, place, TITLE.into(), None);
+        assert!(!removals.saw(removed, false), "being sent, it notes nothing");
+        removals.end(removed, Ok(()));
+        assert!(!removals.saw(removed, true), "not read again yet");
+        assert!(removals.stands_for(removed, true));
+        assert!(removals.saw(removed, false), "its row has left");
+        assert!(removals.stands_for(removed, false));
+        assert!(!removals.stands_for(removed, true), "the row back shows, not the removal");
+        assert!(removals.saw(removed, true), "and the removal is done with");
+        assert!(removals.get(removed).is_none());
+        assert_eq!(removals.in_place(intentions(), vec![removed, other]), [removed, other]);
     }
 
     /// Rows removed one after another each go back where they stood, however many left before

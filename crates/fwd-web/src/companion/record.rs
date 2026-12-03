@@ -8,9 +8,8 @@
 //! the record opens, so that nothing is said twice (Daniel: "we need to be extremely efficient
 //! with layout, ergonomics, and non-repetition"), and no tag says again what the heading above it
 //! says ([`shown_tags`]). Every record opens, so that its short id, which copies its whole id,
-//! shows in the opened record and never in the list (Daniel: "ideally we'd show the entity id
-//! prefix for tasks and all the other things (expanded view only)"), for the person to name the
-//! record to an agent or to the CLI.
+//! shows in the opened record and never in the list, which stays titles alone, for the person to
+//! name the record to an agent or to the CLI.
 
 use super::answer::Answer;
 use super::intention::{Intention, RemovalReceipt, Removals};
@@ -38,6 +37,14 @@ pub fn Record(doc: Signal<Option<Document>>, at: SectionAt, id: EntityId, opened
     let row = Memo::new(move |_| doc.with(|d| d.as_ref().and_then(|d| at.row(d, id)).cloned()));
     let kind = Memo::new(move |_| row.with(|r| r.as_ref().map(|r| r.kind)));
     let removed = Memo::new(move |_| removals.with(|r| r.stands_for(id, kind.with(Option::is_some))));
+    // A removal the daemon has learns when its row leaves the document and when it is back.
+    let made = Memo::new(move |_| removals.with(|r| r.made(id)));
+    Effect::new(move |_| {
+        let lists = kind.with(Option::is_some);
+        if made.get() {
+            removals.maybe_update(|r| r.saw(id, lists));
+        }
+    });
     move || match (removed.get(), kind.get()) {
         (true, _) => view! { <RemovalReceipt intention=id/> }.into_any(),
         (false, Some(RowKind::Intention)) => {
