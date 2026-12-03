@@ -5,10 +5,10 @@
 //! is denied or expires is replaced by a new one. The token and the project it reads are kept in local
 //! storage, so that a reloaded or restarted display shows the project again without pairing.
 
+use crate::http;
 use leptos::prelude::*;
 use serde::Deserialize;
-use wasm_bindgen::{JsCast, JsValue};
-use wasm_bindgen_futures::JsFuture;
+use wasm_bindgen::JsValue;
 
 const TOKEN: &str = "fwd.wallboard.token";
 const PROJECT: &str = "fwd.wallboard.project";
@@ -228,22 +228,12 @@ async fn poll(server: &str, device_code: &str) -> Result<Poll, String> {
 
 /// `POST url` with `form` as its form-encoded body, and the answer's status and body.
 async fn post(url: &str, form: &web_sys::UrlSearchParams) -> Result<(u16, String), String> {
-    let unreachable = || "The wallboard cannot reach the server".to_string();
-    let init = web_sys::RequestInit::new();
-    init.set_method("POST");
-    init.set_body(form);
-    let window = web_sys::window().ok_or_else(unreachable)?;
-    let response: web_sys::Response = JsFuture::from(window.fetch_with_str_and_init(url, &init))
+    let text = String::from(form.to_string());
+    let body = http::Body { content_type: "application/x-www-form-urlencoded", text: &text };
+    let answer = http::send(http::Method::Post, url, None, Some(body))
         .await
-        .map_err(|_| unreachable())?
-        .dyn_into()
-        .map_err(|_| unreachable())?;
-    let body = JsFuture::from(response.text().map_err(|_| unreachable())?)
-        .await
-        .ok()
-        .and_then(|text| text.as_string())
-        .ok_or_else(|| format!("The server's answer (HTTP {}) could not be read", response.status()))?;
-    Ok((response.status(), body))
+        .map_err(|why| format!("The wallboard cannot reach the server: {why}"))?;
+    Ok((answer.status, answer.body))
 }
 
 /// The pairing screen: the QR code of the address that approves the code, the code in large letters

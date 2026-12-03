@@ -4,39 +4,32 @@
 //! node, once started, lives as long as the page.
 
 use super::{pairing, Settings};
+use crate::cloud_api::Config;
+use crate::http::{self, Method};
 use crate::session;
 use leptos::prelude::*;
-use wasm_bindgen::JsCast;
-use wasm_bindgen_futures::JsFuture;
 
 /// How long a hosted page that could not start shows why before it loads again.
 const RETRY_MS: i32 = 10_000;
+/// The presentation settings the hosted bundle carries beside its page.
+const SETTINGS_PATH: &str = "/wallboard/wallboard-config.json";
 
 /// Loads the hosted server's address, which it gives every page at `/config.json`, and the
 /// presentation settings the hosted bundle carries. The project comes from pairing, not from
 /// configuration.
 pub async fn load_configuration() -> Result<(String, Settings), String> {
-    let configuration = fetch_json("/config.json").await?;
-    let server = configuration["server"].as_str().filter(|s| !s.is_empty()).ok_or("/config.json names no server")?;
-    let settings = Settings::parse(&fetch_json("/wallboard/wallboard-config.json").await?)?;
-    Ok((server.trim_end_matches('/').into(), settings))
+    let configuration = Config::fetch().await.map_err(|failure| failure.to_string())?;
+    let settings = Settings::parse(&fetch_json(SETTINGS_PATH).await?)?;
+    Ok((configuration.server.as_str().trim_end_matches('/').into(), settings))
 }
 
 /// The JSON the page's own origin serves at `path`.
 async fn fetch_json(path: &str) -> Result<serde_json::Value, String> {
-    let waiting = || format!("Waiting for {path}");
-    let window = web_sys::window().ok_or("No browser window")?;
-    let response: web_sys::Response =
-        JsFuture::from(window.fetch_with_str(path)).await.map_err(|_| waiting())?.dyn_into().map_err(|_| waiting())?;
-    if !response.ok() {
-        return Err(format!("{path} answered HTTP {}", response.status()));
+    let answer = http::send(Method::Get, path, None, None).await.map_err(|why| format!("Waiting for {path}: {why}"))?;
+    if answer.status != 200 {
+        return Err(format!("{path} answered HTTP {}", answer.status));
     }
-    let text = JsFuture::from(response.text().map_err(|_| waiting())?)
-        .await
-        .ok()
-        .and_then(|text| text.as_string())
-        .ok_or_else(|| format!("Unreadable {path}"))?;
-    serde_json::from_str(&text).map_err(|e| format!("Invalid {path}: {e}"))
+    serde_json::from_str(&answer.body).map_err(|e| format!("Invalid {path}: {e}"))
 }
 
 /// Starts the page's node on the project its kept pairing names, pairing first when it keeps none.
