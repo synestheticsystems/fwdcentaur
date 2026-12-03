@@ -43,6 +43,15 @@ enum Step {
 
 #[component]
 pub fn Pair(api: Api) -> impl IntoView {
+    if framed() {
+        return view! {
+            <div class="boot-error">
+                <h1>"Pair a wallboard"</h1>
+                <p>"This page pairs a wallboard only in a tab of its own, not inside another page. Open the wallboard's address in a new tab."</p>
+            </div>
+        }
+        .into_any();
+    }
     let step = RwSignal::new(Step::AskCode);
     let check = {
         let api = api.clone();
@@ -73,6 +82,18 @@ pub fn Pair(api: Api) -> impl IntoView {
                 Step::Failed(why) => view! { <p>{why}</p> }.into_any(),
             }}
         </div>
+    }
+    .into_any()
+}
+
+/// Whether the page shows inside another page's frame. There a site could lay its own content over
+/// Allow and have the person click it unawares, approving the site's own display, so the page then
+/// offers no answer at all. A window whose top cannot be read is taken as framed.
+fn framed() -> bool {
+    let Some(window) = web_sys::window() else { return true };
+    match window.top() {
+        Ok(Some(top)) => !js_sys::Object::is(&top, &window),
+        Ok(None) | Err(_) => true,
     }
 }
 
