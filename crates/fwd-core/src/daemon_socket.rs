@@ -25,7 +25,12 @@
 /// client of an earlier build reads repositories by fwd's own model, which a moved repository keeps
 /// beside the new one but this build no longer writes, so it misses every repository registered
 /// since and registers each again in the old shape, which this build does not read.
-pub const GENERATION: u32 = 3;
+///
+/// Generation 4: the Commons' components are on their December mint (ankurah/commons e8f86e6),
+/// with new ids and labels under `org.ankurah.commons.`. A client of an earlier build binds them to
+/// the definitions of the earlier kept mint, so it misses every intention, quotation and repository
+/// written on the new ones and writes its own on the old, which this build does not read.
+pub const GENERATION: u32 = 4;
 
 /// The base path a client hands Ankurah's WebSocket connector for `project`'s socket into the
 /// daemon's one store; the connector appends `/ws` to it.

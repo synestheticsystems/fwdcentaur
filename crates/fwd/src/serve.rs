@@ -221,9 +221,9 @@ struct DaemonNode {
 
 impl DaemonNode {
     /// Opens the node over `store` (made on first use), with its Ankurah system (created on first
-    /// use) and the Commons' kept mint (`fwd_core::durable`), starts the routing service over every
-    /// project's records in it, and readies the socket clients join it through. Runs under the
-    /// lifetime lock.
+    /// use) and the mints of the Commons components fwd uses (`fwd_core::durable`), starts the
+    /// routing service over every project's records in it, and readies the socket clients join it
+    /// through. Runs under the lifetime lock.
     async fn open(store: SqliteStorageEngine) -> Result<DaemonNode> {
         let node = durable::open(store).await?;
         let ctx = node.context_async(DEFAULT_CONTEXT).await?;
@@ -780,11 +780,18 @@ enum OlderClient {
     /// Built for the one store before its repositories moved onto the Commons' models, the second
     /// generation.
     BeforeCommonsRepositories,
+    /// Built for the one store before the Commons' components moved onto their December mint, the
+    /// third generation.
+    BeforeTheDecemberMint,
 }
 
 impl OlderClient {
-    const ALL: [OlderClient; 3] =
-        [OlderClient::PerProjectStores, OlderClient::BeforeTheKeptMint, OlderClient::BeforeCommonsRepositories];
+    const ALL: [OlderClient; 4] = [
+        OlderClient::PerProjectStores,
+        OlderClient::BeforeTheKeptMint,
+        OlderClient::BeforeCommonsRepositories,
+        OlderClient::BeforeTheDecemberMint,
+    ];
 
     /// The route at which such a client asks for its socket.
     fn path(self) -> &'static str {
@@ -792,6 +799,7 @@ impl OlderClient {
             OlderClient::PerProjectStores => "/p/{project}/ws",
             OlderClient::BeforeTheKeptMint => "/p/{project}/one-store/ws",
             OlderClient::BeforeCommonsRepositories => "/p/{project}/one-store/2/ws",
+            OlderClient::BeforeTheDecemberMint => "/p/{project}/one-store/3/ws",
         }
     }
 
@@ -801,6 +809,7 @@ impl OlderClient {
             OlderClient::PerProjectStores => "This fwd daemon keeps every project in one store, and this client's build of fwd is older than the daemon's: restart it, or reload this page, from the build the daemon runs.\n",
             OlderClient::BeforeTheKeptMint => "This fwd daemon's store holds the Commons' kept mint, and this client's build of fwd is older than the daemon's: restart it, or reload this page, from the build the daemon runs.\n",
             OlderClient::BeforeCommonsRepositories => "This fwd daemon's store keeps its repositories on the Commons' models, and this client's build of fwd is older than the daemon's: restart it, or reload this page, from the build the daemon runs.\n",
+            OlderClient::BeforeTheDecemberMint => "This fwd daemon's store keeps the Commons' components on their December mint, and this client's build of fwd is older than the daemon's: restart it, or reload this page, from the build the daemon runs.\n",
         }
     }
 
@@ -1241,6 +1250,7 @@ mod tests {
             ("/p/{project}/ws", "This fwd daemon keeps every project in one store, and this client's build of fwd is older than the daemon's: restart it, or reload this page, from the build the daemon runs.\n"),
             ("/p/{project}/one-store/ws", "This fwd daemon's store holds the Commons' kept mint, and this client's build of fwd is older than the daemon's: restart it, or reload this page, from the build the daemon runs.\n"),
             ("/p/{project}/one-store/2/ws", "This fwd daemon's store keeps its repositories on the Commons' models, and this client's build of fwd is older than the daemon's: restart it, or reload this page, from the build the daemon runs.\n"),
+            ("/p/{project}/one-store/3/ws", "This fwd daemon's store keeps the Commons' components on their December mint, and this client's build of fwd is older than the daemon's: restart it, or reload this page, from the build the daemon runs.\n"),
         ];
         for (path, refusal) in refused {
             for named in [project.id, Uuid::nil()] {
