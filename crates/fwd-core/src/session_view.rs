@@ -697,7 +697,7 @@ fn pane_action(
 
 /// The reason a withdrawal records when the person gives none: the choice they made, in plain
 /// words, since an intention is withdrawn with a reason.
-const NOT_MINE: &str = "not my intention";
+const NOT_MY_INTENTION: &str = "not my intention";
 
 /// What the person can do from the row of the intention `intention`, placed in `placed_in`, and
 /// the line that says why they can do no more, where that is so. Where they have a principal of
@@ -729,10 +729,12 @@ fn intention_actions(
     match speaker {
         Some((said_by, _)) if open && said_by == me => {
             actions.push(action(Act::Retitle, "Retitle", "reword", &["--title", "-"], typed("Its new title", false)));
-            let why = Input { default: Some(NOT_MINE.into()), ..typed("Why, if you want to say", true) };
+            let why = Input { default: Some(NOT_MY_INTENTION.into()), ..typed("Why, if you want to say", true) };
             actions.push(action(Act::Withdraw, "Not my intention", "withdraw", &["--reason", "-"], why));
         }
-        Some((_, name)) if open => line = Some(format!("In {name}'s words, so only they can retitle or withdraw it.")),
+        Some((_, name)) if open => {
+            line = Some(format!("In the words of {name}, who alone can retitle or withdraw it."))
+        }
         None if open => {
             line = Some("No quotation says whose words it is in, so no one can retitle or withdraw it.".into())
         }

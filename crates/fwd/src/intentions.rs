@@ -186,7 +186,7 @@ pub(crate) async fn intention(app: &App, command: IntentionCommand) -> Result<()
             app.print_made(made_json(message_json(graph, &m).await?), to_text)
         }
         IntentionCommand::Reword { id, title, words, said_by, note } => {
-            let [title, words, note] = typed(app, [title, words, note])?;
+            let [title, words, note] = given_texts(app, [title, words, note])?;
             let record = graph.get_placed::<Parts>(app.id(&id, INTENTION).await?).await?;
             let said_by = speaker_named(app, said_by).await?;
             let (title, words, note) = (title.as_deref(), words.as_deref(), note.as_deref());
@@ -194,14 +194,14 @@ pub(crate) async fn intention(app: &App, command: IntentionCommand) -> Result<()
             print_intention(app, &record).await
         }
         IntentionCommand::Fulfil { id, reason, said_by, note } => {
-            let [reason, note] = typed(app, [reason, note])?;
+            let [reason, note] = given_texts(app, [reason, note])?;
             let record = graph.get_placed::<Parts>(app.id(&id, INTENTION).await?).await?;
             let said_by = speaker_named(app, said_by).await?;
             intentions::fulfil(graph, app.me, &record, reason.as_deref(), said_by, note.as_deref()).await?;
             print_intention(app, &record).await
         }
         IntentionCommand::Withdraw { id, reason, said_by, note } => {
-            let [reason, note] = typed(app, [Some(reason), note])?;
+            let [reason, note] = given_texts(app, [Some(reason), note])?;
             let record = graph.get_placed::<Parts>(app.id(&id, INTENTION).await?).await?;
             let said_by = speaker_named(app, said_by).await?;
             let reason = reason.unwrap_or_default();
@@ -215,7 +215,7 @@ pub(crate) async fn intention(app: &App, command: IntentionCommand) -> Result<()
             print_assignment(app, &record, &assignment).await
         }
         IntentionCommand::Unassign { id, to, note } => {
-            let [note] = typed(app, [note])?;
+            let [note] = given_texts(app, [note])?;
             let record = followed_intention(app, &id).await?;
             // No --to names the caller.
             let mut from = Vec::with_capacity(to.len().max(1));
@@ -294,7 +294,7 @@ async fn principal_anywhere(app: &App, named: &str) -> Result<EntityId> {
 /// The texts a command was given, each as typed, or for the one given as `-` standard input whole
 /// ([`given_text`]). Standard input is read once, so two given as `-` are refused rather than the
 /// second read as nothing.
-fn typed<const N: usize>(app: &App, mut texts: [Option<String>; N]) -> Result<[Option<String>; N]> {
+fn given_texts<const N: usize>(app: &App, mut texts: [Option<String>; N]) -> Result<[Option<String>; N]> {
     if texts.iter().filter(|t| t.as_deref() == Some("-")).count() > 1 {
         bail!("standard input is read once, so give `-` to one of the texts alone");
     }

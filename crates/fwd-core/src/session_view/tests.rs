@@ -282,7 +282,7 @@ fn an_intention_offers_what_its_rules_let_the_person_do_and_says_why_not_the_res
 
     let (theirs, line) = intention_actions(&me, it, &project(1), true, Some((id(30), "Ines")), &holding);
     assert_eq!(labels(&theirs), without_changes.map(String::from));
-    assert_eq!(line.as_deref(), Some("In Ines's words, so only they can retitle or withdraw it."));
+    assert_eq!(line.as_deref(), Some("In the words of Ines, who alone can retitle or withdraw it."));
     let (no_ones, line) = intention_actions(&me, it, &project(1), true, None, &holding);
     assert_eq!(labels(&no_ones), without_changes.map(String::from));
     assert_eq!(line.as_deref(), Some("No quotation says whose words it is in, so no one can retitle or withdraw it."));

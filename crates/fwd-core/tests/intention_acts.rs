@@ -15,10 +15,11 @@ use fwd_core::ops::{self, MessageContext};
 use fwd_core::project_graph::{InProjectView, ProjectGraph};
 use fwd_core::routing;
 use serde_json::Value;
+use std::cell::RefCell;
 
 /// alpha's people, Ines and Omar, and its agent impl-tide; beta's agent impl-reef. Ines said what
 /// impl-tide wrote down as the intention `it`, in alpha, which is assigned to impl-tide and
-/// impl-reef.
+/// impl-reef. `seen` holds the comments on it a test has read ([`latest`]).
 struct World {
     alpha: ProjectGraph,
     beta: ProjectGraph,
@@ -27,6 +28,7 @@ struct World {
     tide: EntityId,
     reef: EntityId,
     it: (PlacementView, Parts),
+    seen: RefCell<Vec<EntityId>>,
 }
 
 async fn world() -> Result<World> {
@@ -42,10 +44,10 @@ async fn world() -> Result<World> {
     let it = intentions::create(&alpha, tide, "Readers keep their place", words, Some(ines)).await?;
     intentions::assign(&alpha, tide, &it, tide).await?;
     intentions::assign(&beta, reef, &it, reef).await?;
-    Ok(World { alpha, beta, ines, omar, tide, reef, it })
+    Ok(World { alpha, beta, ines, omar, tide, reef, it, seen: RefCell::new(Vec::new()) })
 }
 
-/// The comments on the intention `it`, in alpha, where it is placed, oldest first.
+/// The comments on the intention `it`, in alpha, where it is placed.
 async fn comments(w: &World) -> Result<Vec<MessageView>> {
     let mut on = Vec::new();
     for m in w.alpha.all::<MessageView>().await? {
@@ -53,21 +55,29 @@ async fn comments(w: &World) -> Result<Vec<MessageView>> {
             on.push(m);
         }
     }
-    on.sort_by_key(|m| m.created().unwrap_or(0));
     Ok(on)
 }
 
-/// The text of the latest comment on `it`, and who wrote it.
-async fn latest(w: &World) -> Result<(String, EntityId)> {
+/// The one comment on `it` written since the test last read one: each act writes one, and two
+/// written in the same millisecond are told apart by which was read before.
+async fn latest(w: &World) -> Result<MessageView> {
     let on = comments(w).await?;
-    let m = on.last().expect("a comment on the intention");
-    Ok((ops::text(m.content())?, m.author()?.into()))
+    let mut seen = w.seen.borrow_mut();
+    let mut new: Vec<MessageView> = on.into_iter().filter(|m| !seen.contains(&m.id())).collect();
+    assert_eq!(new.len(), 1, "one comment since the last read");
+    let comment = new.remove(0);
+    seen.push(comment.id());
+    Ok(comment)
 }
 
-/// Whom routing tells of the latest comment on `it`, and why, sorted.
-async fn told(w: &World) -> Result<Vec<(EntityId, String)>> {
-    let on = comments(w).await?;
-    let planned = routing::plan_for_message(&w.alpha, on.last().expect("a comment")).await?;
+/// What `comment` says, and who wrote it.
+fn said(comment: &MessageView) -> Result<(String, EntityId)> {
+    Ok((ops::text(comment.content())?, comment.author()?.into()))
+}
+
+/// Whom routing tells of `comment`, and why, sorted.
+async fn told(w: &World, comment: &MessageView) -> Result<Vec<(EntityId, String)>> {
+    let planned = routing::plan_for_message(&w.alpha, comment).await?;
     let mut told: Vec<(EntityId, String)> = planned
         .iter()
         .inspect(|p| assert_eq!(p.notification_type, NotificationType::IntentionCommented))
@@ -95,11 +105,13 @@ async fn a_response_is_a_comment_on_the_intention_where_it_is_placed_that_its_ho
     let w = world().await?;
     let text = "Only on the list page.\n\nNot the search page.\n";
     let made = intentions::respond(&w.beta, w.ines, &w.it, text).await?;
-    let response: MessageView = w.alpha.get(made).await?;
+    let response = latest(&w).await?;
+    assert_eq!(response.id(), made);
     assert_eq!(response.project_id()?, w.alpha.record(), "in alpha, where the intention is");
     assert_eq!(ops::text(response.content())?, text, "as given");
     assert_eq!(MessageContext::from_view(&response)?.intention_id, Some(w.it.0.id()));
-    assert_eq!(told(&w).await?, sorted(vec![(w.tide, "intention_holder"), (w.reef, "intention_holder")]));
+    let holders = sorted(vec![(w.tide, "intention_holder"), (w.reef, "intention_holder")]);
+    assert_eq!(told(&w, &response).await?, holders);
     Ok(())
 }
 
@@ -114,8 +126,9 @@ async fn each_change_is_written_with_a_comment_saying_what_it_was_and_the_note_a
     let changed =
         intentions::reword(&w.alpha, w.ines, &w.it, Some("Readers keep their places"), None, None, note).await?;
     assert!(changed);
+    let retitled = latest(&w).await?;
     assert_eq!(
-        latest(&w).await?,
+        said(&retitled)?,
         (
             format!(
                 "Retitled from “Readers keep their place” to “Readers keep their places”.\n\nAs agreed with [[{}]].",
@@ -125,20 +138,21 @@ async fn each_change_is_written_with_a_comment_saying_what_it_was_and_the_note_a
         )
     );
     assert_eq!(w.it.1 .0.title()?, "Readers keep their places");
-    let mention = &w.alpha.relations_from(comments(&w).await?[0].id(), Some(RelationKind::Mention)).await?;
+    let mention = &w.alpha.relations_from(retitled.id(), Some(RelationKind::Mention)).await?;
     assert_eq!(mention.iter().map(|r| r.to_id()).collect::<Result<Vec<_>, _>>()?, vec![w.omar], "the note names Omar");
 
     let words = "The list stays where I left it,\nand so does the search.";
     intentions::reword(&w.alpha, w.tide, &w.it, None, Some(words), Some(w.ines), None).await?;
     assert_eq!(
-        latest(&w).await?,
+        said(&latest(&w).await?)?,
         ("Its words are now:\n\n> The list stays where I left it,\n> and so does the search.".into(), w.tide),
         "impl-tide wrote down Ines's new words"
     );
 
     intentions::withdraw(&w.alpha, w.ines, &w.it, "  not my intention\n", None, Some("It was the search team's."))
         .await?;
-    assert_eq!(latest(&w).await?, ("Withdrawn: not my intention\n\nIt was the search team's.".into(), w.ines));
+    let withdrawn = said(&latest(&w).await?)?;
+    assert_eq!(withdrawn, ("Withdrawn: not my intention\n\nIt was the search team's.".into(), w.ines));
     let closed = w.alpha.component_of::<ClosedView>(&w.it.0).await?.expect("withdrawn");
     assert_eq!(closed.reason()?, Some("not my intention".into()), "the reason, trimmed");
 
@@ -168,19 +182,21 @@ async fn taking_an_intention_off_principals_names_them_and_tells_them_its_holder
         intentions::unassign_from(&w.alpha, w.ines, &w.it, &[w.tide, w.reef], Some("Not for these sessions.")).await?;
     assert_eq!(retracted, 2);
     assert_eq!(intentions::holders(&w.alpha, w.it.0.id()).await?, vec![w.omar]);
+    let taken_off = latest(&w).await?;
     assert_eq!(
-        latest(&w).await?,
+        said(&taken_off)?,
         ("Taken off @impl-tide and @impl-reef in beta.\n\nNot for these sessions.".into(), w.ines)
     );
     assert_eq!(
-        told(&w).await?,
+        told(&w, &taken_off).await?,
         sorted(vec![(w.tide, "taken_off"), (w.reef, "taken_off"), (w.omar, "intention_holder")])
     );
 
     intentions::assign(&w.alpha, w.tide, &w.it, w.tide).await?;
     intentions::unassign_from(&w.alpha, w.tide, &w.it, &[w.tide], None).await?;
-    assert_eq!(latest(&w).await?, ("Taken off @impl-tide.".into(), w.tide));
-    assert_eq!(told(&w).await?, sorted(vec![(w.omar, "intention_holder"), (w.ines, "speaker")]));
+    let off_itself = latest(&w).await?;
+    assert_eq!(said(&off_itself)?, ("Taken off @impl-tide.".into(), w.tide));
+    assert_eq!(told(&w, &off_itself).await?, sorted(vec![(w.omar, "intention_holder"), (w.ines, "speaker")]));
     Ok(())
 }
 
@@ -228,7 +244,7 @@ async fn a_refused_act_writes_neither_its_change_nor_its_comment() -> Result<()>
 async fn only_the_comment_that_takes_an_intention_off_principals_names_them() -> Result<()> {
     let w = world().await?;
     intentions::unassign_from(&w.alpha, w.ines, &w.it, &[w.tide], None).await?;
-    let comment = comments(&w).await?.pop().expect("the comment");
+    let comment = latest(&w).await?;
     let context: Value = comment.context()?.into();
     assert_eq!(context[ops::TAKEN_OFF_KEY], serde_json::json!([w.tide.to_base64()]));
     let answering = MessageContext { reply_to: Some(comment.id()), ..Default::default() };

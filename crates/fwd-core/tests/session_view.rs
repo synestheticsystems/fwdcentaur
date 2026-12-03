@@ -317,7 +317,7 @@ async fn the_active_intentions_are_those_assigned_to_the_sessions_own_thread() -
         json!({
             "id": ours.0.id().to_base64(), "kind": "intention", "title": "Readers keep their place",
             "title_is_cut": false, "tags": [],
-            "lines": ["The list stays where I left it.", "In Ines Moreau (design)'s words, so only they can retitle or withdraw it."],
+            "lines": ["The list stays where I left it.", "In the words of Ines Moreau (design), who alone can retitle or withdraw it."],
             "attribution": {"by": "Ines Moreau (design)", "at": day}, "path": null, "actions": [],
         })
     );
@@ -380,7 +380,7 @@ async fn a_row_acts_as_the_persons_principal_where_the_intention_is_placed() -> 
     assert!(by(&in_alpha).iter().all(|p| *p == json!(t.tester.to_base64())), "{in_alpha}");
     assert_eq!(in_alpha["actions"][1]["act"], holders, "the subagent's assignment stays");
     assert_eq!(in_alpha["tags"], json!([{"text": "in lead-sam's words", "tone": null, "at": null}]));
-    assert_eq!(in_alpha["lines"], json!(["In lead-sam's words, so only they can retitle or withdraw it."]));
+    assert_eq!(in_alpha["lines"], json!(["In the words of lead-sam, who alone can retitle or withdraw it."]));
     Ok(())
 }
 
