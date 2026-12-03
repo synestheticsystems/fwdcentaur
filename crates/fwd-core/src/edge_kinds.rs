@@ -1,6 +1,6 @@
 //! fwd's relation words on the kinds of edge the Commons mints (`ankurah_commons::graph`), in one
 //! place: the kind an edge is written as for each word, and the word an edge of a minted kind reads
-//! as. A kind is a record every node holds the same, imported with the kept mint
+//! as. A kind is a record every node holds the same, installed with `EdgeKind`'s mint
 //! (`crate::durable`), so fwd names it by the id it was minted with and never looks it up by name.
 
 use crate::model::RelationKind;
@@ -26,22 +26,23 @@ impl RelationKind {
         RelationKind::iter().find(|word| *word != RelationKind::MotivatedBy && word.minted() == kind)
     }
 
-    /// The id of the kind's record, as the Commons' kept mint states it (`graph/edge_kind.akev`).
+    /// The id of the kind's record, as the Commons' mint states it
+    /// (`component/graph/edge_kind.evpack`).
     fn minted(self) -> &'static str {
         match self {
-            RelationKind::DependsOn => "ojLY_tMxG-XheeqJcGK1uLJWXF8xFSj5yB0QAsQOKrE",
-            RelationKind::SubtaskOf => "9Cg3XfJI5BoUGhITE-p9lUmsQzZENchWxvyDdryWHK4",
-            RelationKind::MotivatedBy | RelationKind::DiscoveredFrom => "2g2bJsqzY0dAakt7PjVJIJV8-SHCGQU2UAqZlDJsSpU",
-            RelationKind::RelatesTo => "AAM6muCKBpgKoEvHX9ZKSaorAy1tsCXwRcwYmPJXLMk",
-            RelationKind::Supersedes => "htF5z9cM-MQvvSr5nCWRnEZphnBJQHWAW7zB3cN46e0",
-            RelationKind::Duplicates => "vf0JMZ9adSehvrGs4IPacjSrGjS9_sNHHLsjjUIMiiA",
-            RelationKind::AnchoredAt => "MsvhH49dAXxkNpUlyzW7YTck5xLpwO57ZBcgIS07TAY",
-            RelationKind::AssignedTo => "t9ADjEj7Ry3aYfv-JlBD0k0RPyw_Cn7gPJQotxEGGPU",
-            RelationKind::Concerns => "6E9NIZjDMxGCRVJV7F09BV01cR5O7ynQ9a39Seop5_w",
-            RelationKind::Cites => "dl64nCiSj1AjPWFLgHMH6uDHtf8WYqrlDCFUsLJnOWw",
-            RelationKind::WorkedIn => "Y6v74d6BVSnFWPZNSXedeeA47ES_a6h8rosrJ-ZvJ5Q",
-            RelationKind::StepOf => "pfK-1IsFqYxYI_ZKDDAmCpewRWevY-0Amrh7hrkX9mQ",
-            RelationKind::Mention => "TfjrIGux_mWdDDvFYVPDq-lqzg-7Lw65wT6AoYqa_h0",
+            RelationKind::DependsOn => "wGROWxks7zYMEQvhGYpmxnwr7JT0IjYVeQgEtHEMfu8",
+            RelationKind::SubtaskOf => "BBaq6087raEkk8ABMnFv4nExflCD5Yg7ibnZIysLRl0",
+            RelationKind::MotivatedBy | RelationKind::DiscoveredFrom => "aCoJ8DpVM_N6qrAh0Kxs2NQM06v9hz6z2VgUfblZUsE",
+            RelationKind::RelatesTo => "jYyIs7AGcF6OiJAIfOF-oHG6fj2M5TRtaIphg2-lcX4",
+            RelationKind::Supersedes => "DuOw5tlxK7y0-QBlMw6n17MM323yMvDLfL8Ja-J5_Qc",
+            RelationKind::Duplicates => "Kls4ElQ1gDnx9edW_W_pn9bLIsNC4wSLUv7KmYRFalQ",
+            RelationKind::AnchoredAt => "tXd1151lINeVyH7qkHo2uD_nX1pDvsz1Yn32LWdxzr8",
+            RelationKind::AssignedTo => "arOeXcm3Dhy0xPv7TbsL_XviXDtizr4lWcXiT2Mwr4A",
+            RelationKind::Concerns => "7mV6n7UwnkKT2PH1AZFRbsE5ykwY8QTqYMzvND-yPd8",
+            RelationKind::Cites => "OlzaEJvM9QzAuFLqhCUpIUpgahuByfo1x8PGm5JjoY4",
+            RelationKind::WorkedIn => "9I_i63_oKX0M7SFtlHKkoGXqnkZ4ZKjsvgDxupYN64I",
+            RelationKind::StepOf => "LhpyYjbGv7n-3mf4dw8SkSAokXH6-amHAR9eq7oQQgg",
+            RelationKind::Mention => "-T0XxberxaUe7NjyIKZKpIYkrig5EjVTFsMQZt19V0E",
         }
     }
 }
@@ -53,7 +54,7 @@ mod tests {
     use ankurah_commons::graph::{EdgeKindView, EDGE_KINDS};
     use ankurah_storage_sqlite::SqliteStorageEngine;
 
-    /// On a node seeded with the kept mint, each word's kind is the record of a kind the Commons
+    /// On a node fwd opens, each word's kind is the record of a kind the Commons
     /// lists, named as the word but for `motivated_by`, and an edge of each kind fwd writes for a
     /// word of its own reads as that word again.
     #[tokio::test]
@@ -63,7 +64,7 @@ mod tests {
         for word in RelationKind::iter() {
             let kind: EdgeKindView = ctx.get(*word.edge_kind()).await?;
             let name = kind.name()?;
-            assert!(EDGE_KINDS.iter().any(|(listed, _)| *listed == name), "{word} is written as {name}");
+            assert!(EDGE_KINDS.iter().any(|listed| listed.name == name), "{word} is written as {name}");
             match word {
                 RelationKind::MotivatedBy => assert_eq!(name, "discovered_from"),
                 _ => {

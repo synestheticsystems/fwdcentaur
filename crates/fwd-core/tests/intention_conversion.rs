@@ -1,20 +1,17 @@
 //! `fwd admin migrate`'s move of intentions written on the Commons' models of 84ea084 onto the
-//! Commons' kept mint (`fwd_core::intentions::convert`), on a store the build before the mint wrote,
-//! on a node never seeded, then opened as fwd opens one (`fwd_core::durable`): each intention keeps
-//! its id, its old components, its title, its words as its description, its status as `Closed`, its
-//! speaker on a quotation, and its assignments, all on the mint's definitions, whichever side of the
-//! mint's the node's own definition of `records.attribution` sorts; a second run changes nothing;
-//! and an intention that would lose part of what it holds stops the run before anything is written.
+//! Commons' mint (`fwd_core::intentions::convert`), on a store the build before the mint wrote,
+//! on a node that never installed the mint, then opened as fwd opens one (`fwd_core::durable`): each
+//! intention keeps its id, its old components, its title, its words as its description, its status
+//! as `Closed`, its speaker on a quotation, and its assignments, all on the mint's definitions; a
+//! second run changes nothing; and an intention that would lose part of what it holds stops the run
+//! before anything is written.
 
 use ankurah::core::schema::ModelStructDescriptor;
 use ankurah::model::Mutable;
 use ankurah::property::{Json, Ref};
-use ankurah::proto::{Attested, Event};
 use ankurah::{policy::DEFAULT_CONTEXT, EntityId, Model, ModelId, Node, PermissiveAgent, View};
-use ankurah_commons::akev::Genesis;
 use ankurah_commons::cognition::{Intention, IntentionView};
 use ankurah_commons::records::{Attribution, ClosedView, CreatedView, EditedView};
-use ankurah_commons::registration;
 use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::Result;
 use fwd_core::durable;
@@ -33,53 +30,23 @@ const FULFILLED: i64 = WRITTEN + 7_200_000;
 
 /// What the build before the kept mint declared by its label alone, beside `before_d229`.
 mod old {
-    use ankurah::{Model, Ref};
+    use ankurah::{Component, Ref};
     use ankurah_commons::identity::Principal;
     use serde::{Deserialize, Serialize};
 
-    /// Whose words a record holds, declared by its label alone, so that a node never seeded mints a
-    /// definition of its own for it.
-    #[derive(Model, Debug, Clone, Serialize, Deserialize)]
-    #[model(label = "records.attribution")]
-    #[model(no_ffi)]
+    /// Whose words a record holds, declared by its label alone, so that a node that never installed
+    /// the mint registers a definition of its own for it.
+    #[derive(Component, Debug, Clone, Serialize, Deserialize)]
+    #[component(label = "records.attribution")]
+    #[component(no_ffi)]
     pub struct Attribution {
         pub speaker: Ref<Principal>,
     }
 }
 
-/// Which side of the kept mint's definition of `records.attribution` the node's own sorts.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Side {
-    Below,
-    Above,
-}
-
-/// The id the kept mint gives the model `descriptor` declares.
+/// The id the mint gives the component `descriptor` declares.
 fn minted(descriptor: &ModelStructDescriptor) -> EntityId {
-    EntityId::from_base64(descriptor.explicit_id.expect("a model of the Commons declares its minted id")).unwrap()
-}
-
-/// The node's own definition of `records.attribution`, as the build before the kept mint minted it
-/// when it first bound `old::Attribution`, made as the Commons make their mint, with a nonce that
-/// puts its id `side` of the mint's: its id, and its creation events for a store to import before
-/// anything binds. An id is the hash of its creation event, so a node minting its own puts it below
-/// the mint's only about one time in eighteen.
-fn own_attribution(side: Side) -> Result<(EntityId, Vec<Attested<Event>>)> {
-    // `CoHr…` below the mint's `DfGh…`, and `GFp8…` above it.
-    let nonce = match side {
-        Side::Below => [3; 32],
-        Side::Above => [0; 32],
-    };
-    let geneses = registration::definitions(old::Attribution::descriptor(), |_, _| (nonce, WRITTEN as u64))?;
-    let events = geneses.iter().map(Genesis::event).collect::<Result<Vec<_>, _>>()?;
-    let own = events[0].entity_id;
-    assert_eq!(
-        own < minted(Attribution::descriptor()),
-        side == Side::Below,
-        "{} sorts {side:?} the mint's",
-        own.to_base64()
-    );
-    Ok((own, events.into_iter().map(Attested::from).collect()))
+    EntityId::from_base64(descriptor.explicit_id.expect("a component of the Commons declares its minted id")).unwrap()
 }
 
 /// A store the build before the kept mint wrote, with alpha's person Ines and its agent impl-tide.
@@ -93,20 +60,17 @@ struct Store {
 
 impl Store {
     /// A new store, as the build before the kept mint wrote one, and alpha's graph on its node,
-    /// which was never seeded and holds a definition of `records.attribution` of its own whose id
-    /// sorts `side` of the mint's ([`own_attribution`]).
-    async fn before_the_mint(side: Side) -> Result<(Store, ProjectGraph)> {
+    /// which never installed the mint and holds a definition of `records.attribution` of its own.
+    async fn before_the_mint() -> Result<(Store, ProjectGraph)> {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("fwd.sqlite");
         let node = Node::new_durable(Arc::new(SqliteStorageEngine::open(&path).await?), PermissiveAgent::new());
         node.system.create().await?;
         let ctx = node.context_async(DEFAULT_CONTEXT).await?;
-        let (own, definitions) = own_attribution(side)?;
-        node.import_events(&definitions).await?;
-        assert_eq!(
+        assert_ne!(
             ctx.resolve_model_id::<old::Attribution>().await?,
-            ModelId::EntityId(own),
-            "bound to it, not minted"
+            ModelId::EntityId(minted(Attribution::descriptor())),
+            "its own, not the mint's"
         );
         let project = uuid::Uuid::new_v4();
         let alpha = ProjectGraph::ensure(ctx, project, "alpha").await?;
@@ -115,7 +79,7 @@ impl Store {
         Ok((Store { _dir: dir, path, project, ines, tide }, alpha))
     }
 
-    /// alpha's graph on the store opened as fwd opens one, seeded with the kept mint.
+    /// alpha's graph on the store opened as fwd opens one, which installs the mint.
     async fn opened(&self) -> Result<ProjectGraph> {
         let node = durable::open(SqliteStorageEngine::open(&self.path).await?).await?;
         Ok(ProjectGraph::open(node.context_async(DEFAULT_CONTEXT).await?, self.project).await?)
@@ -197,8 +161,9 @@ async fn moved(alpha: &ProjectGraph, id: EntityId) -> Result<(PlacementView, Par
 /// own words that she fulfilled. Each comes through with what it held, on the mint's definitions, its
 /// speaker on a quotation recorded by whoever last wrote its words down, when they did, and still
 /// assigned.
-async fn each_intention_moves_whole(side: Side) -> Result<()> {
-    let (store, before) = Store::before_the_mint(side).await?;
+#[tokio::test]
+async fn each_intention_moves_whole() -> Result<()> {
+    let (store, before) = Store::before_the_mint().await?;
     let (ines, tide) = (store.ines, store.tide);
     let for_ines = written(&before, tide, Old { speaker: Some(ines), ..old("Readers keep their place", "open", tide) });
     let for_ines = for_ines.await?;
@@ -218,15 +183,21 @@ async fn each_intention_moves_whole(side: Side) -> Result<()> {
     let fulfilled = fulfilled.await?;
     drop(before);
     let alpha = store.opened().await?;
-    assert_eq!(alpha.models_labelled("records.attribution").await?.len(), 2, "the node's own beside the mint's");
+    assert_eq!(
+        alpha.models_labelled("records.attribution").await?.len(),
+        1,
+        "the node's own; the mint's is relabelled"
+    );
 
     let converted = intentions::convert(&alpha, ines).await?;
     let mut added: Vec<(EntityId, Vec<&str>)> = converted.iter().map(|c| (c.intention, c.added.clone())).collect();
     added.sort();
+    let (intention, created) = ("org.ankurah.commons.cognition.intention", "org.ankurah.commons.records.created");
+    let (edited, closed) = ("org.ankurah.commons.records.edited", "org.ankurah.commons.records.closed");
     let mut expected = vec![
-        (for_ines, vec!["cognition.intention", "records.created"]),
-        (reworded, vec!["cognition.intention", "records.created", "records.edited"]),
-        (fulfilled, vec!["cognition.intention", "records.created", "records.closed"]),
+        (for_ines, vec![intention, created]),
+        (reworded, vec![intention, created, edited]),
+        (fulfilled, vec![intention, created, closed]),
     ];
     expected.sort();
     assert_eq!(added, expected);
@@ -274,22 +245,12 @@ async fn each_intention_moves_whole(side: Side) -> Result<()> {
     Ok(())
 }
 
-#[tokio::test]
-async fn each_intention_moves_whole_where_the_nodes_own_attribution_definition_sorts_below_the_mints() -> Result<()> {
-    each_intention_moves_whole(Side::Below).await
-}
-
-#[tokio::test]
-async fn each_intention_moves_whole_where_the_nodes_own_attribution_definition_sorts_above_the_mints() -> Result<()> {
-    each_intention_moves_whole(Side::Above).await
-}
-
 /// A closure that names the message giving its reason has no place in `Closed`, whether its
 /// intention ended or is open with nothing else of a closing recorded, so the run stops naming each
 /// such intention, and the other, which would move whole, does not move either.
 #[tokio::test]
 async fn an_intention_that_would_lose_part_of_what_it_holds_stops_the_run_before_anything_is_written() -> Result<()> {
-    let (store, before) = Store::before_the_mint(Side::Below).await?;
+    let (store, before) = Store::before_the_mint().await?;
     let whole = written(&before, store.tide, old("Readers keep their place", "open", store.ines)).await?;
     let message = Some(EntityId::from_bytes([7; 32]));
     let closure = before_d229::Closure {

@@ -65,11 +65,11 @@ fn told(planned: &[routing::Planned]) -> Vec<(EntityId, NotificationType, String
 /// it names. It is the same collection as `fwd_core::model::Principal`, so what it writes is what
 /// an older graph holds.
 mod before {
-    use ankurah::{Context, Model, Ref};
+    use ankurah::{Component, Context, Ref};
     use fwd_core::model::Project;
     use serde::{Deserialize, Serialize};
 
-    #[derive(Model, Debug, Clone, Serialize, Deserialize)]
+    #[derive(Component, Debug, Clone, Serialize, Deserialize)]
     pub struct Principal {
         pub project: Ref<Project>,
         #[active_type(LWW)]

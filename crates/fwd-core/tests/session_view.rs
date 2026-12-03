@@ -418,13 +418,13 @@ async fn a_change_to_an_active_intentions_quotation_or_its_relation_alone_wakes_
 /// is read by, with fewer properties.
 mod sparse {
     use ankurah::property::{Json, Ref};
-    use ankurah::{EntityId, Model};
+    use ankurah::{Component, EntityId};
     use fwd_core::model::{Principal, Project, RelationKind, RelationStatus};
     use serde::{Deserialize, Serialize};
 
     /// A relation with no creation time.
-    #[derive(Model, Debug, Clone, Serialize, Deserialize)]
-    #[model(no_ffi)]
+    #[derive(Component, Debug, Clone, Serialize, Deserialize)]
+    #[component(no_ffi)]
     pub struct Relation {
         pub project: Ref<Project>,
         #[active_type(LWW)]

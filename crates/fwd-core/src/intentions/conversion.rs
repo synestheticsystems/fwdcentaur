@@ -10,7 +10,7 @@ use crate::project_graph::ProjectGraph;
 use ankurah::model::Mutable;
 use ankurah::{EntityId, Model, ModelId, PropertyId, Value, View};
 use ankurah_commons::cognition::{Intention, IntentionView};
-use ankurah_commons::records::{Attribution, Closed, ClosedView, Created, CreatedView, Edited, EditedView};
+use ankurah_commons::records::{Closed, ClosedView, Created, CreatedView, Edited, EditedView};
 use ankurah_commons::text::Quotation;
 use anyhow::{bail, Result};
 
@@ -21,15 +21,15 @@ use anyhow::{bail, Result};
 /// definition it minted, the only one of its label. Whose words they held is not declared here:
 /// the kept mint has a definition of that label too ([`old_speakers`]).
 pub mod before_d229 {
-    use ankurah::{EntityId, Model, Ref};
+    use ankurah::{Component, EntityId, Ref};
     use ankurah_commons::identity::Principal;
     use serde::{Deserialize, Serialize};
 
     /// A title, the words of whoever wanted it and a status: `open`, `fulfilled` or `withdrawn`,
     /// read as the word it was stored as.
-    #[derive(Model, Debug, Clone, Serialize, Deserialize)]
-    #[model(label = "intention-graph.intention")]
-    #[model(no_ffi)]
+    #[derive(Component, Debug, Clone, Serialize, Deserialize)]
+    #[component(label = "intention-graph.intention")]
+    #[component(no_ffi)]
     pub struct Intention {
         #[active_type(LWW)]
         pub title: String,
@@ -40,18 +40,18 @@ pub mod before_d229 {
     }
 
     /// Who wrote the record down, and when.
-    #[derive(Model, Debug, Clone, Serialize, Deserialize)]
-    #[model(label = "records.creation")]
-    #[model(no_ffi)]
+    #[derive(Component, Debug, Clone, Serialize, Deserialize)]
+    #[component(label = "records.creation")]
+    #[component(no_ffi)]
     pub struct Creation {
         pub created_by: Ref<Principal>,
         pub created: i64,
     }
 
     /// When the words last changed, and by whom.
-    #[derive(Model, Debug, Clone, Serialize, Deserialize)]
-    #[model(label = "records.last_edit")]
-    #[model(no_ffi)]
+    #[derive(Component, Debug, Clone, Serialize, Deserialize)]
+    #[component(label = "records.last_edit")]
+    #[component(no_ffi)]
     pub struct LastEdit {
         #[active_type(LWW)]
         pub edited: i64,
@@ -59,9 +59,9 @@ pub mod before_d229 {
     }
 
     /// When, by whom and why the record was closed, and the message that said why at more length.
-    #[derive(Model, Debug, Clone, Serialize, Deserialize)]
-    #[model(label = "records.closure")]
-    #[model(no_ffi)]
+    #[derive(Component, Debug, Clone, Serialize, Deserialize)]
+    #[component(label = "records.closure")]
+    #[component(no_ffi)]
     pub struct Closure {
         #[active_type(LWW)]
         pub closed: Option<i64>,
@@ -142,21 +142,19 @@ pub async fn convert(graph: &ProjectGraph, by: EntityId) -> Result<Vec<Converted
     Ok(converted)
 }
 
+/// The label 84ea084 gave whose words a record held. The Commons' `Attribution` is labelled
+/// `org.ankurah.commons.records.attribution` since its December mint, so it binds to none of the
+/// definitions of this label.
+const OLD_ATTRIBUTION: &str = "records.attribution";
+
 /// The definitions of `records.attribution` the node minted for itself, by which a record of
-/// 84ea084 said whose words it held, each with its property `speaker`. The kept mint has a
-/// definition of that label too, to which the Commons' `Attribution` binds, and a model bound by its
-/// label reaches whichever of the two has the lower id, which differs from store to store; so the
-/// node's own are read from the catalog, as those of the label that are not the mint's.
+/// 84ea084 said whose words it held, each with its property `speaker`, read from the catalog: a
+/// model bound by its label would reach only the one with the lowest id.
 async fn old_speakers(graph: &ProjectGraph) -> Result<Vec<(ModelId, PropertyId)>> {
-    let descriptor = Attribution::descriptor();
-    let minted = descriptor.explicit_id.map(EntityId::from_base64).transpose()?;
     let mut found = Vec::new();
-    for model in graph.models_labelled(descriptor.label).await? {
-        if Some(model) == minted {
-            continue;
-        }
+    for model in graph.models_labelled(OLD_ATTRIBUTION).await? {
         let Some(speaker) = graph.property_named(model, "speaker").await? else {
-            bail!("the node's definition {} of `{}` has no property `speaker`", model.to_base64(), descriptor.label);
+            bail!("the node's definition {} of `{OLD_ATTRIBUTION}` has no property `speaker`", model.to_base64());
         };
         found.push((ModelId::EntityId(model), PropertyId::EntityId(speaker)));
     }

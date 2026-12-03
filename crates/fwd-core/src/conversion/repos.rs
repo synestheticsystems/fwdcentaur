@@ -16,12 +16,12 @@ use anyhow::Result;
 pub mod before_d261 {
     use crate::model::Project;
     use ankurah::property::Json;
-    use ankurah::{Model, Ref};
+    use ankurah::{Component, Ref};
     use serde::{Deserialize, Serialize};
 
     /// A registered repository, keyed by its upstream (`remote_urls`).
-    #[derive(Model, Debug, Clone, Serialize, Deserialize)]
-    #[model(no_ffi)]
+    #[derive(Component, Debug, Clone, Serialize, Deserialize)]
+    #[component(no_ffi)]
     pub struct Repo {
         pub project: Ref<Project>,
         #[active_type(LWW)]
