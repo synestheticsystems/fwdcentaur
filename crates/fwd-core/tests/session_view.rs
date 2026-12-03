@@ -279,8 +279,9 @@ async fn a_cited_record_is_named_and_linked_and_no_id_shows() -> Result<()> {
 /// them: each titled by its title, its description alone its line, one with no description with no
 /// line, and attributed apart from it to the speaker its quotation names, by name, on the day the
 /// words were written down; another project's name a tag, and one since fulfilled saying so in a
-/// line after its description and a tag; no path and no action. What is assigned to its subagent is
-/// not among them.
+/// line after its description and a tag; no path. What is assigned to its subagent is not among
+/// them. What the person can do with each is tested beside the document
+/// (`a_row_acts_as_the_persons_principal_where_the_intention_is_placed`, below).
 #[tokio::test]
 async fn the_active_intentions_are_those_assigned_to_the_sessions_own_thread() -> Result<()> {
     let t = two().await?;
@@ -309,11 +310,14 @@ async fn the_active_intentions_are_those_assigned_to_the_sessions_own_thread() -
         section["records"].as_array().into_iter().flatten().find(|r| r["id"] == id).cloned().unwrap_or(Value::Null)
     };
     let day = date(ours.1 .1.created()?.unix_millis());
+    let mut shown = row(&ours);
+    shown["actions"] = json!([]);
     assert_eq!(
-        row(&ours),
+        shown,
         json!({
             "id": ours.0.id().to_base64(), "kind": "intention", "title": "Readers keep their place",
-            "title_is_cut": false, "tags": [], "lines": ["The list stays where I left it."],
+            "title_is_cut": false, "tags": [],
+            "lines": ["The list stays where I left it.", "In Ines Moreau (design)'s words, so only they can retitle or withdraw it."],
             "attribution": {"by": "Ines Moreau (design)", "at": day}, "path": null, "actions": [],
         })
     );
@@ -327,6 +331,56 @@ async fn the_active_intentions_are_those_assigned_to_the_sessions_own_thread() -
     assert_eq!(row(&done)["lines"][1], format!("fulfilled on {closed}"));
     assert_eq!(row(&done)["tags"], json!([{"text": "fulfilled", "tone": null, "at": null}]));
     assert_eq!(row(&subagents), Value::Null, "the subagent's is not the session's");
+    Ok(())
+}
+
+/// Each action on an intention acts as the person's principal in the project the intention is
+/// placed in, whichever principal of the session holds it: beta's intention as their principal of
+/// beta, and alpha's as their principal of alpha. Its "Not for this session" takes it off every
+/// principal of the session's own thread that holds it, of any project, and not the subagent's. One
+/// in the person's own words, open, can be retitled and withdrawn; one in an agent's words says so
+/// in a tag, so that the list shows which intentions the person never stated.
+#[tokio::test]
+async fn a_row_acts_as_the_persons_principal_where_the_intention_is_placed() -> Result<()> {
+    let t = two().await?;
+    let theirs = intentions::create(&t.beta, t.their_tester, "Builds stay under a minute", String::new(), None).await?;
+    let inferred = intentions::create(&t.alpha, t.lead, "Logs name their run", String::new(), None).await?;
+    for it in [&theirs, &inferred] {
+        intentions::assign(&t.alpha, t.lead, it, t.lead).await?;
+        intentions::assign(&t.beta, t.their_lead, it, t.their_lead).await?;
+    }
+    intentions::assign(&t.alpha, t.subagent, &inferred, t.subagent).await?;
+
+    let json = view(&t.alpha, Reader::Identity("tester")).await?;
+    let row = |record: &(PlacementView, intentions::Parts)| -> Value {
+        let id = json!(record.0.id().to_base64());
+        let rows = json["sections"][0]["records"].as_array().into_iter().flatten();
+        rows.clone().find(|r| r["id"] == id).cloned().unwrap_or(Value::Null)
+    };
+    let labels = |row: &Value| -> Vec<String> {
+        row["actions"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|a| a["label"].as_str().map(str::to_string))
+            .collect()
+    };
+    let by = |row: &Value| -> Vec<Value> {
+        row["actions"].as_array().into_iter().flatten().map(|a| a["by"].clone()).collect()
+    };
+    let holders = json!({"unassign": {"from": [t.lead.to_base64(), t.their_lead.to_base64()]}});
+
+    let in_beta = row(&theirs);
+    assert_eq!(labels(&in_beta), ["Respond", "Retitle", "Not my intention", "Not for this session"], "{in_beta}");
+    assert!(by(&in_beta).iter().all(|p| *p == json!(t.their_tester.to_base64())), "{in_beta}");
+    assert_eq!(in_beta["actions"][3]["act"], holders);
+
+    let in_alpha = row(&inferred);
+    assert_eq!(labels(&in_alpha), ["Respond", "Not for this session"], "{in_alpha}");
+    assert!(by(&in_alpha).iter().all(|p| *p == json!(t.tester.to_base64())), "{in_alpha}");
+    assert_eq!(in_alpha["actions"][1]["act"], holders, "the subagent's assignment stays");
+    assert_eq!(in_alpha["tags"], json!([{"text": "in lead-sam's words", "tone": null, "at": null}]));
+    assert_eq!(in_alpha["lines"], json!(["In lead-sam's words, so only they can retitle or withdraw it."]));
     Ok(())
 }
 

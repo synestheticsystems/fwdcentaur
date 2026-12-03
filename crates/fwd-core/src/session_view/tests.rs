@@ -188,7 +188,9 @@ fn each_record_stands_in_the_list_of_whom_it_waits_on() {
         json!([{
             "label": "Answer",
             "args": ["--project", project(1).uuid.to_string(), "--as", id(2).to_base64(), "--format", "pane", "reply", id(12).to_base64(), "-"],
-            "input": {"prompt": "Your answer", "multiline": true},
+            "input": {"prompt": "Your answer", "multiline": true, "default": null},
+            "act": "answer",
+            "by": id(2).to_base64(),
         }]),
         "the answer runs in the question's project, as the person's principal there"
     );
@@ -242,6 +244,62 @@ fn the_sessions_active_intentions_stand_first_and_say_so_when_there_are_none() {
         unread["sections"][0]["lines"],
         json!(["fwd could not read 1 of the intentions assigned to this session."])
     );
+}
+
+/// What the person can do with an intention, acting as their principal in its project, wherever
+/// the row stands. In their own words and open: respond, retitle, withdraw, giving "not my
+/// intention" as why when they type nothing, and take it off the session's principals that hold
+/// it. In another's words, or no one's, a line says whose and why it cannot be retitled or
+/// withdrawn, and the rest stays; once it ended, nothing says so and it is still answered and taken
+/// off. Where they have no principal of their own, nothing, and a line says why; a reader who names
+/// no person is told nothing on the row.
+#[test]
+fn an_intention_offers_what_its_rules_let_the_person_do_and_says_why_not_the_rest() {
+    let me = person(&[]);
+    let (it, holding) = (id(40), [id(20), id(21)]);
+    let labels = |actions: &[Action]| actions.iter().map(|a| a.label.clone()).collect::<Vec<_>>();
+    let all = ["Respond", "Retitle", "Not my intention", "Not for this session"];
+    let without_changes = ["Respond", "Not for this session"];
+
+    let (own, line) = intention_actions(&me, it, &project(1), true, Some((id(2), "tester")), &holding);
+    assert_eq!((labels(&own), line), (all.map(String::from).to_vec(), None));
+    let args = |a: &Action| a.args.iter().map(String::as_str).collect::<Vec<_>>().join(" ");
+    let (beta, mine) = (project(1).uuid.to_string(), id(2).to_base64());
+    let start = format!("--project {beta} --as {mine} --format pane intention");
+    let it64 = it.to_base64();
+    assert_eq!(args(&own[0]), format!("{start} respond {it64} -"));
+    assert_eq!(args(&own[1]), format!("{start} reword {it64} --title -"));
+    assert_eq!(args(&own[2]), format!("{start} withdraw {it64} --reason -"));
+    let (twenty, twenty_one) = (id(20).to_base64(), id(21).to_base64());
+    assert_eq!(args(&own[3]), format!("{start} unassign {it64} --to {twenty} --to {twenty_one} --note -"));
+    let acts: Vec<&Act> = own.iter().map(|a| &a.act).collect();
+    let off = Act::Unassign { from: holding.to_vec() };
+    assert_eq!(acts, [&Act::Respond, &Act::Retitle, &Act::Withdraw, &off]);
+    assert!(own.iter().all(|a| a.by == id(2)), "as the person's principal in beta, where it is placed");
+    let inputs: Vec<(bool, Option<&str>)> =
+        own.iter().map(|a| a.input.as_ref().map(|i| (i.multiline, i.default.as_deref())).unwrap()).collect();
+    assert_eq!(inputs, [(true, None), (false, None), (true, Some("not my intention")), (true, None)]);
+
+    let (theirs, line) = intention_actions(&me, it, &project(1), true, Some((id(30), "Ines")), &holding);
+    assert_eq!(labels(&theirs), without_changes.map(String::from));
+    assert_eq!(line.as_deref(), Some("In Ines's words, so only they can retitle or withdraw it."));
+    let (no_ones, line) = intention_actions(&me, it, &project(1), true, None, &holding);
+    assert_eq!(labels(&no_ones), without_changes.map(String::from));
+    assert_eq!(line.as_deref(), Some("No quotation says whose words it is in, so no one can retitle or withdraw it."));
+    for speaker in [Some((id(2), "tester")), Some((id(30), "Ines")), None] {
+        let (ended, line) = intention_actions(&me, it, &project(1), false, speaker, &holding);
+        assert_eq!((labels(&ended), line), (without_changes.map(String::from).to_vec(), None));
+    }
+
+    let (elsewhere, line) = intention_actions(&me, it, &project(2), true, Some((id(2), "tester")), &holding);
+    assert!(elsewhere.is_empty());
+    assert_eq!(
+        line.as_deref(),
+        Some("You have no principal in gamma, where this intention is, so nothing can be done with it here.")
+    );
+    let no_person = Person { handle: None, said: Some("an agent".into()), ..person(&[]) };
+    let no_person = Person { principals: BTreeMap::new(), ..no_person };
+    assert_eq!(intention_actions(&no_person, it, &project(1), true, None, &holding), (Vec::new(), None));
 }
 
 /// A question asked of the person, now in a project where they have no principal of their own,
@@ -434,8 +492,8 @@ fn the_document_has_the_contracts_keys_and_no_control_characters() {
         expect(&["id", "kind", "title", "title_is_cut", "tags", "lines", "attribution", "path", "actions"])
     );
     assert_eq!(keys(&row["tags"][0]), expect(&["text", "tone", "at"]));
-    assert_eq!(keys(&row["actions"][0]), expect(&["label", "args", "input"]));
-    assert_eq!(keys(&row["actions"][0]["input"]), expect(&["prompt", "multiline"]));
+    assert_eq!(keys(&row["actions"][0]), expect(&["label", "args", "input", "act", "by"]));
+    assert_eq!(keys(&row["actions"][0]["input"]), expect(&["prompt", "multiline", "default"]));
 
     fn strings<'a>(v: &'a Value, key: &str, out: &mut Vec<(String, &'a str)>) {
         match v {

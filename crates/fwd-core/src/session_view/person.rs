@@ -131,14 +131,29 @@ impl Person {
     /// Why `question`, which asks them, cannot be answered from the view, when it cannot: they have
     /// no principal of their own where it now is.
     pub fn cannot_answer(&self, question: &Record) -> Option<String> {
-        if self.principal_in(question.project.record).is_some() {
+        self.none_of_theirs(&question.project, "this question now is", "it cannot be answered here")
+    }
+
+    /// Why nothing can be done from the view with an intention placed in `project`, when nothing
+    /// can: they have no principal of their own there. Nothing is said for a reader who names no
+    /// person, which the document says once.
+    pub fn cannot_act_on(&self, project: &ProjectRecord) -> Option<String> {
+        self.handle.as_ref()?;
+        self.none_of_theirs(project, "this intention is", "nothing can be done with it here")
+    }
+
+    /// Why a record of `project`, which is `where_it_is` there, cannot be acted on, saying what
+    /// follows (`so`), when they have no principal of their own there: none, or several sharing
+    /// their name.
+    fn none_of_theirs(&self, project: &ProjectRecord, where_it_is: &str, so: &str) -> Option<String> {
+        if self.principal_in(project.record).is_some() {
             return None;
         }
-        let project = &question.project.name;
-        let why = if self.shared.iter().any(|p| p.record == question.project.record) {
-            format!("More than one person shares your name in {project}, where this question now is, so it cannot be answered here.")
+        let name = &project.name;
+        let why = if self.shared.iter().any(|p| p.record == project.record) {
+            format!("More than one person shares your name in {name}, where {where_it_is}, so {so}.")
         } else {
-            format!("You have no principal in {project}, where this question now is, so it cannot be answered here.")
+            format!("You have no principal in {name}, where {where_it_is}, so {so}.")
         };
         Some(plain(&why, LINE_LIMIT))
     }

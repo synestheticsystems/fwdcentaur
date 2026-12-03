@@ -143,7 +143,7 @@ enum Format {
     /// nothing when the command succeeds, since the view shows what changed, and when it fails one
     /// plain line on standard error saying why. Exit 0: the daemon acknowledged the write; 7: the
     /// daemon went away while it was made, so it may or may not exist; any other: nothing was
-    /// written. Only `reply` takes it.
+    /// written. Only the commands the view's actions run take it ([`pane_runs`]).
     Pane,
 }
 
@@ -2258,6 +2258,7 @@ const JOINING: &[(&str, Writes)] = &[
     ("intention create", Writes::Yes),
     ("intention list", Writes::No),
     ("intention show", Writes::No),
+    ("intention respond", Writes::Yes),
     ("intention reword", Writes::Yes),
     ("intention fulfil", Writes::Yes),
     ("intention withdraw", Writes::Yes),
@@ -2310,10 +2311,8 @@ async fn main() -> Result<()> {
     let pane = parsed.as_ref().is_some_and(|cli| cli.format == Some(Format::Pane));
     // A pane runs only the commands the view's actions name, and the others print outside it; so
     // it is refused before anything runs, a hook's command and a deadline's included.
-    if parsed.is_some_and(|cli| pane && !matches!(cli.command, Command::Reply { .. })) {
-        fail_in_one_line(anyhow!(
-            "--format pane is for the commands a session view's actions run, `reply` alone; leave it off"
-        ))
+    if parsed.is_some_and(|cli| pane && !pane_runs(&cli.command)) {
+        fail_in_one_line(anyhow!(PANE_ONLY))
     }
     if let Some(deadline) = prime::deadline() {
         prime::within(deadline, run_cli()).await
@@ -2328,6 +2327,22 @@ async fn main() -> Result<()> {
         Err(error) if error.is::<daemon::Lost>() => fail(error, 7),
         ran => ran,
     }
+}
+
+/// Why `--format pane` is refused on a command no action of the session view runs.
+const PANE_ONLY: &str = "--format pane is for the commands a session view's actions run, `reply` and `intention respond`, `reword`, `withdraw` and `unassign` alone; leave it off";
+
+/// Whether `command` is one that an action of `fwd session view` runs, which alone take `--format
+/// pane` (`session_view::Action`): an answer to a question, and the acts on an intention.
+fn pane_runs(command: &Command) -> bool {
+    use intentions::IntentionCommand as I;
+    matches!(
+        command,
+        Command::Reply { .. }
+            | Command::Intention {
+                command: I::Respond { .. } | I::Reword { .. } | I::Withdraw { .. } | I::Unassign { .. }
+            }
+    )
 }
 
 /// Ends `fwd session view --follow` as it ended by itself ([`session_view::Ended`]), with exit 0
@@ -2830,10 +2845,10 @@ async fn run_cli() -> Result<()> {
             // The watch ends the process itself, after its last line or an error (`watch::run`).
             match watch::run(app, who, timeout.map(Duration::from_secs), count).await {}
         }
-        if let (Format::Pane, Command::Reply { id, text }) = (app.format, &cli.command) {
-            return pressed(&app, id, text.clone(), joining, stamping).await;
-        }
         let command = cli.command;
+        if app.format == Format::Pane {
+            return pressed(&app, command, joining, stamping).await;
+        }
         let body = run_as_caller(&app, command, joining, stamping);
         // A command whose daemon goes away while it runs ends within a bound and says so, rather than
         // with Ankurah's words for a read that found no daemon (`Client::while_connected`). One that
@@ -2862,24 +2877,35 @@ async fn run_cli() -> Result<()> {
     ran.map_err(|error| ran_in.failure(error))
 }
 
-/// `fwd reply` pressed in a pane (`--format pane`), whose exit status tells the pane whether the
-/// reply was written. A failure before the post wrote nothing, and ends with exit 1. The post is
-/// the one write whose fate can be unknown: a daemon that goes away while it is made fails it as
-/// `Lost::Unconfirmed` (`Client::while_writing`), exit 7. Once the daemon has acknowledged it, the
-/// command succeeds: what follows, making the writer belong to the project and stamping when it
-/// last wrote, can neither fail it nor print. Nothing is read back or printed, since the view shows
-/// the reply.
-async fn pressed(app: &App, id: &str, text: String, joining: bool, stamping: bool) -> Result<()> {
+/// A command an action of the session view runs ([`pane_runs`]), pressed in a pane (`--format
+/// pane`), whose exit status tells the pane whether its write was made. A failure before the write
+/// wrote nothing, and ends with exit 1. The write is the one whose fate can be unknown: a daemon
+/// that goes away while it is made fails it as `Lost::Unconfirmed` (`Client::while_writing`), exit
+/// 7. Once the daemon has acknowledged it, the command succeeds: what follows, making the writer
+/// belong to the project and stamping when it last wrote, can neither fail it nor print. Nothing
+/// is read back or printed, since the view shows what changed. A reply reads the message it
+/// answers first, as a read; an act on an intention is made whole as a write, its reads included,
+/// so that a daemon gone while it read says it may or may not have been made, which is true.
+async fn pressed(app: &App, command: Command, joining: bool, stamping: bool) -> Result<()> {
     let client = app.client.as_ref().expect("the CLI connected through its client");
-    let text = given_text(app, text)?;
     if joining {
         refuse_without_role(app.graph(), app.me).await?;
     }
-    let (reply_to, notification) = client.while_connected(message_behind(app, id, true)).await?;
-    let reply = MessageContext { reply_to: Some(reply_to), ..Default::default() };
-    let post = ops::post_settling(app.graph(), app.me, &text, Priority::Next, reply, notification);
     let files_in = app.checkout_root().ok().map(Path::to_path_buf);
-    client.while_writing(fwd_core::file_mention::reading_files_in(files_in, post)).await?;
+    match command {
+        Command::Reply { id, text } => {
+            let text = given_text(app, text)?;
+            let (reply_to, notification) = client.while_connected(message_behind(app, &id, true)).await?;
+            let reply = MessageContext { reply_to: Some(reply_to), ..Default::default() };
+            let post = ops::post_settling(app.graph(), app.me, &text, Priority::Next, reply, notification);
+            client.while_writing(fwd_core::file_mention::reading_files_in(files_in, post)).await?;
+        }
+        Command::Intention { command } => {
+            let act = intentions::intention(app, command);
+            client.while_writing(fwd_core::file_mention::reading_files_in(files_in, act)).await?;
+        }
+        _ => bail!(PANE_ONLY),
+    }
     let recorded = async {
         if joining {
             ops::join(app.graph(), app.me).await?;
@@ -6427,6 +6453,7 @@ mod tests {
                 vec![("title", id("- in short")), ("words", id("- first, the list"))],
             ),
             ("intention show".into(), vec![A], vec![("id", id(A))]),
+            ("intention respond".into(), vec![A, "- only this"], vec![("id", id(A)), ("text", id("- only this"))]),
             (
                 "intention reword".into(),
                 vec![A, "--title", "- in short", "--words", "-", "--note", "- as asked"],

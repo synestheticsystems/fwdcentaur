@@ -1188,9 +1188,9 @@ mod tests {
     /// A notification about a message that its recipient answers inside the message's thread ends
     /// with how, naming the notification by the first eight characters of its id: a question asked
     /// of them, a reply, a mention, and a comment on their task, on a scope they triage, on code, on
-    /// a decision or on an intention (task 2guE1WsN). Read aloud it does not, nor shown to a reader who is not its
-    /// recipient, nor does a task filed from their message, a digest, or a notification with no
-    /// message behind it, which `fwd reply` refuses.
+    /// a decision or on an intention (task 2guE1WsN). Read aloud it does not, nor shown to a reader
+    /// who is not its recipient, nor does a task filed from their message, a digest, or a
+    /// notification with no message behind it, which `fwd reply` refuses.
     #[test]
     fn a_message_to_answer_ends_with_fwd_reply_and_the_notifications_id() {
         use NotificationType::*;

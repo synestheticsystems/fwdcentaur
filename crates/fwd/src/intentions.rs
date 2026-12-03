@@ -1,14 +1,14 @@
 //! `fwd intention`: intentions, through `fwd_core::intentions` (docs/design/cli.md, "Intentions").
 //! Each answer is built from the intention's views, as JSON or as text for people.
 
-use crate::{given_text, made_json, principal_for, App, Format};
+use crate::{given_text, made_json, message_json, principal_for, to_text, App, Format};
 use ankurah::EntityId;
 use ankurah_commons::records::{ClosedView, EditedView};
 use anyhow::{bail, Result};
 use clap::Subcommand;
 use fwd_core::decision_log::date;
 use fwd_core::intentions::{self, Parts};
-use fwd_core::model::{PlacementView, RelationView};
+use fwd_core::model::{MessageView, PlacementView, RelationView};
 use fwd_core::ops::{self, Kind};
 use fwd_core::project_graph::{Followed, InProjectView, ProjectGraph, Whose};
 use fwd_core::rules::short_id;
@@ -43,12 +43,22 @@ pub(crate) enum IntentionCommand {
         #[arg(allow_hyphen_values = true)]
         id: String,
     },
+    /// Respond to an intention of any project: a comment on it, made where it is placed, which
+    /// reaches whoever it is assigned to and whoever's words it is in.
+    Respond {
+        #[arg(allow_hyphen_values = true)]
+        id: String,
+        /// `-` reads it from standard input.
+        #[arg(allow_hyphen_values = true)]
+        text: String,
+    },
     /// Give an intention a new title, new words, or both, as its speaker, or writing down what the
     /// speaker says (--said-by). A comment on it says what changed, which reaches whoever it is
     /// assigned to and whoever's words it is in.
     Reword {
         #[arg(allow_hyphen_values = true)]
         id: String,
+        /// `-` reads it from standard input.
         #[arg(long, allow_hyphen_values = true)]
         title: Option<String>,
         /// `-` reads them from standard input.
@@ -56,7 +66,8 @@ pub(crate) enum IntentionCommand {
         words: Option<String>,
         #[arg(long)]
         said_by: Option<String>,
-        /// Words of yours the comment carries after what changed.
+        /// Words of yours the comment carries after what changed; `-` reads them from standard
+        /// input.
         #[arg(long, allow_hyphen_values = true)]
         note: Option<String>,
     },
@@ -65,11 +76,13 @@ pub(crate) enum IntentionCommand {
     Fulfil {
         #[arg(allow_hyphen_values = true)]
         id: String,
+        /// `-` reads it from standard input.
         #[arg(long, allow_hyphen_values = true)]
         reason: Option<String>,
         #[arg(long)]
         said_by: Option<String>,
-        /// Words of yours the comment carries after how it ended.
+        /// Words of yours the comment carries after how it ended; `-` reads them from standard
+        /// input.
         #[arg(long, allow_hyphen_values = true)]
         note: Option<String>,
     },
@@ -78,11 +91,13 @@ pub(crate) enum IntentionCommand {
     Withdraw {
         #[arg(allow_hyphen_values = true)]
         id: String,
+        /// `-` reads it from standard input.
         #[arg(long, allow_hyphen_values = true)]
         reason: String,
         #[arg(long)]
         said_by: Option<String>,
-        /// Words of yours the comment carries after why it was withdrawn.
+        /// Words of yours the comment carries after why it was withdrawn; `-` reads them from
+        /// standard input.
         #[arg(long, allow_hyphen_values = true)]
         note: Option<String>,
     },
@@ -104,7 +119,8 @@ pub(crate) enum IntentionCommand {
         /// Whom to take it off: yourself, or, for a person, anyone; once for each.
         #[arg(long)]
         to: Vec<String>,
-        /// Words of yours the comment carries after whom it was taken off.
+        /// Words of yours the comment carries after whom it was taken off; `-` reads them from
+        /// standard input.
         #[arg(long, allow_hyphen_values = true)]
         note: Option<String>,
     },
@@ -160,23 +176,35 @@ pub(crate) async fn intention(app: &App, command: IntentionCommand) -> Result<()
             let id = app.id(&id, INTENTION).await?;
             print_intention(app, &graph.get_placed::<Parts>(id).await?).await
         }
+        IntentionCommand::Respond { id, text } => {
+            let record = followed_intention(app, &id).await?;
+            let made = intentions::respond(graph, app.me, &record, &given_text(app, text)?).await?;
+            if app.format == Format::Pane {
+                return Ok(());
+            }
+            let m: MessageView = graph.graph_of(&record.0)?.get(made).await?;
+            app.print_made(made_json(message_json(graph, &m).await?), to_text)
+        }
         IntentionCommand::Reword { id, title, words, said_by, note } => {
+            let [title, words, note] = typed(app, [title, words, note])?;
             let record = graph.get_placed::<Parts>(app.id(&id, INTENTION).await?).await?;
-            let words = words.map(|w| given_text(app, w)).transpose()?;
             let said_by = speaker_named(app, said_by).await?;
             let (title, words, note) = (title.as_deref(), words.as_deref(), note.as_deref());
             intentions::reword(graph, app.me, &record, title, words, said_by, note).await?;
             print_intention(app, &record).await
         }
         IntentionCommand::Fulfil { id, reason, said_by, note } => {
+            let [reason, note] = typed(app, [reason, note])?;
             let record = graph.get_placed::<Parts>(app.id(&id, INTENTION).await?).await?;
             let said_by = speaker_named(app, said_by).await?;
             intentions::fulfil(graph, app.me, &record, reason.as_deref(), said_by, note.as_deref()).await?;
             print_intention(app, &record).await
         }
         IntentionCommand::Withdraw { id, reason, said_by, note } => {
+            let [reason, note] = typed(app, [Some(reason), note])?;
             let record = graph.get_placed::<Parts>(app.id(&id, INTENTION).await?).await?;
             let said_by = speaker_named(app, said_by).await?;
+            let reason = reason.unwrap_or_default();
             intentions::withdraw(graph, app.me, &record, &reason, said_by, note.as_deref()).await?;
             print_intention(app, &record).await
         }
@@ -187,6 +215,7 @@ pub(crate) async fn intention(app: &App, command: IntentionCommand) -> Result<()
             print_assignment(app, &record, &assignment).await
         }
         IntentionCommand::Unassign { id, to, note } => {
+            let [note] = typed(app, [note])?;
             let record = followed_intention(app, &id).await?;
             // No --to names the caller.
             let mut from = Vec::with_capacity(to.len().max(1));
@@ -198,6 +227,7 @@ pub(crate) async fn intention(app: &App, command: IntentionCommand) -> Result<()
             }
             let retracted = intentions::unassign_from(graph, app.me, &record, &from, note.as_deref()).await?;
             match app.format {
+                Format::Pane => Ok(()),
                 Format::Text => {
                     let still = if retracted == 0 { "not" } else { "no longer" };
                     let mut whom = Vec::with_capacity(from.len());
@@ -213,8 +243,8 @@ pub(crate) async fn intention(app: &App, command: IntentionCommand) -> Result<()
     }
 }
 
-/// The intention `typed` names, of any project, wherever it is: one is assigned from whichever
-/// project the command runs in, to a principal of that project.
+/// The intention `typed` names, of any project, wherever it is: one is assigned, answered and
+/// taken off from whichever project the command runs in, by a principal of that project.
 async fn followed_intention(app: &App, typed: &str) -> Result<(PlacementView, Parts)> {
     let id = app.id(typed, INTENTION).await?;
     match app.graph().follow_placed::<Parts>(id).await? {
@@ -261,8 +291,27 @@ async fn principal_anywhere(app: &App, named: &str) -> Result<EntityId> {
     }
 }
 
+/// The texts a command was given, each as typed, or for the one given as `-` standard input whole
+/// ([`given_text`]). Standard input is read once, so two given as `-` are refused rather than the
+/// second read as nothing.
+fn typed<const N: usize>(app: &App, mut texts: [Option<String>; N]) -> Result<[Option<String>; N]> {
+    if texts.iter().filter(|t| t.as_deref() == Some("-")).count() > 1 {
+        bail!("standard input is read once, so give `-` to one of the texts alone");
+    }
+    for text in texts.iter_mut() {
+        if let Some(typed) = text.take() {
+            *text = Some(given_text(app, typed)?);
+        }
+    }
+    Ok(texts)
+}
+
+/// What a change to the intention `record` answers: the intention as it stands, as JSON or as text
+/// for people; nothing when a pane pressed it, whose view shows the change, so that nothing read
+/// after the change can fail it.
 async fn print_intention(app: &App, record: &(PlacementView, Parts)) -> Result<()> {
     match app.format {
+        Format::Pane => Ok(()),
         Format::Text => {
             println!("{}", intention_text(app.graph(), record).await?);
             Ok(())

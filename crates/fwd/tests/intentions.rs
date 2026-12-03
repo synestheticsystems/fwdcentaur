@@ -255,3 +255,25 @@ fn each_change_with_a_note_writes_a_comment_saying_what_it_was_and_the_note_afte
     );
     Ok(())
 }
+
+/// An agent's response to an intention of another project is a comment on it, made where the
+/// intention is placed, as the agent's principal of the project the command runs in, in words read
+/// whole from standard input; a title, a
+/// reason or a note is read from it the same way, one of them alone, since it is read once.
+#[test]
+fn a_response_is_made_where_the_intention_is_and_a_text_of_an_act_is_read_from_standard_input() -> Result<()> {
+    let s = Scratch::new()?;
+    s.json(&s.alpha, Some("main"), &["principal", "add", "impl-sam", "--role", "implementer"])?;
+    let theirs = s.made(&s.beta, None, &["intention", "create", "Builds stay under a minute", "--words", ""], "")?;
+    let text = "- only the release builds\n\nThe debug ones may take longer.\n";
+    let responded = s.json_in(&s.alpha, Some("main"), &["intention", "respond", &theirs, "-"], text)?;
+    assert_eq!((&responded["record"]["content"], &responded["record"]["project"]), (&text.into(), &"beta".into()));
+
+    let both = s.run(&s.beta, None, &["intention", "reword", &theirs, "--title", "-", "--note", "-"], "Builds")?;
+    let said = String::from_utf8_lossy(&both.stderr);
+    assert!(!both.status.success() && said.contains("standard input is read once"), "{said}");
+    let reason = "- not ours to promise\n";
+    let withdrawn = s.json_in(&s.beta, None, &["intention", "withdraw", &theirs, "--reason", "-"], reason)?;
+    assert_eq!(withdrawn["closed_reason"], "- not ours to promise");
+    Ok(())
+}
