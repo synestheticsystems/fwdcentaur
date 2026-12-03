@@ -234,7 +234,7 @@ async fn withdraw_everywhere(intention: EntityId, by: EntityId, why: &str) -> an
 async fn take_off(intention: EntityId, by: EntityId, from: &[EntityId], note: &str) -> anyhow::Result<()> {
     let (there, record) = placed(intention).await?;
     let taken_off = session::while_writing(intentions::unassign_from(&there, by, &record, from, Some(note))).await?;
-    if taken_off > 0 {
+    if !taken_off.is_empty() {
         stamp(there, by);
     }
     Ok(())

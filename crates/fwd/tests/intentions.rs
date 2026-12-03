@@ -225,7 +225,8 @@ fn an_agent_assigns_itself_an_intention_of_another_project_and_unassigns_it_once
 
 /// The person takes an intention off the agent's principals of two projects, naming them by their
 /// ids, and retitles it, each with `--note`: each change writes a comment on the intention, where
-/// it is placed, saying what it was, the note after it, which tells whoever holds it.
+/// it is placed, saying what it was, the note after it, which tells whoever holds it. Taken off one
+/// of two principals named, the command and its comment name that one alone.
 #[test]
 fn each_change_with_a_note_writes_a_comment_saying_what_it_was_and_the_note_after_it() -> Result<()> {
     let s = Scratch::new()?;
@@ -242,6 +243,11 @@ fn each_change_with_a_note_writes_a_comment_saying_what_it_was_and_the_note_afte
     assert_eq!(s.json(&s.alpha, None, &off)?["retracted"], 2);
     let retitle = ["intention", "reword", &it, "--title", "Readers keep their places", "--note", "Shorter."];
     s.json(&s.alpha, None, &retitle)?;
+    // Taken off one of the two it is asked to take it off, it names that one alone.
+    s.json(&s.alpha, Some("main"), &["intention", "assign", &it])?;
+    let off_one = ["--format", "text", "intention", "unassign", &it, "--to", &sam[0], "--to", &sam[1]];
+    let said = String::from_utf8(s.run(&s.alpha, None, &off_one, "")?.stdout)?;
+    assert!(said.ends_with(": no longer assigned to @impl-sam\n"), "{said}");
 
     let messages = s.json(&s.alpha, None, &["message", "list"])?;
     let mut said: Vec<&str> = messages.as_array().into_iter().flatten().filter_map(|m| m["content"].as_str()).collect();
@@ -250,7 +256,8 @@ fn each_change_with_a_note_writes_a_comment_saying_what_it_was_and_the_note_afte
         said,
         [
             "Retitled from “Readers keep their place” to “Readers keep their places”.\n\nShorter.",
-            "Taken off @impl-sam and @impl-sam in beta.\n\nNot for this session."
+            format!("Taken off [[{}]] and [[{}]].\n\nNot for this session.", sam[0], sam[1]).as_str(),
+            format!("Taken off [[{}]].", sam[0]).as_str()
         ]
     );
     Ok(())

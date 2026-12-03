@@ -414,8 +414,8 @@ pub fn sentence(
             s.intention_or(about);
             match why {
                 Some(Why::IntentionHolder) => s.text(", which is assigned to you"),
-                Some(Why::TakenOff) => s.text(", which was taken off you"),
-                Some(Why::Speaker) => s.text(", which is in your words"),
+                Some(Why::IntentionTakenOff) => s.text(", which was taken off you"),
+                Some(Why::IntentionSpeaker) => s.text(", which is in your words"),
                 _ => {}
             }
         }

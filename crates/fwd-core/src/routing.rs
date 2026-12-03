@@ -150,9 +150,9 @@ pub enum Why {
     IntentionHolder,
     /// The intention commented on was assigned to the recipient until the act the comment records
     /// took it off them.
-    TakenOff,
+    IntentionTakenOff,
     /// The intention commented on is in the recipient's words, as its latest quotation says.
-    Speaker,
+    IntentionSpeaker,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -522,6 +522,28 @@ async fn mentioned(graph: &ProjectGraph, message: EntityId) -> Result<Vec<Entity
     Ok(out)
 }
 
+/// The intentions a message is a comment on, each once: those its accepted `concerns` relations
+/// join it to, and for a reply those of its thread's first message, as a reply carries on what that
+/// message is about (docs/DECISIONS.md, D274). A message linked to an intention after it was written
+/// (`fwd link <message> concerns <intention>`) joins its thread to the intention the same way.
+async fn intentions_concerned(graph: &ProjectGraph, msg: &MessageView) -> Result<Vec<EntityId>> {
+    let mut on = Vec::new();
+    let root = msg.thread()?.map(EntityId::from);
+    for message in std::iter::once(msg.id()).chain(root) {
+        for rel in ops::relations_from(graph, message, Some(RelationKind::Concerns)).await? {
+            if !crate::rules::holds(RelationKind::Concerns, rel.status()?) {
+                continue;
+            }
+            if let Followed::Held { record, .. } = graph.follow_placed::<intentions::Parts>(rel.to_id()?).await? {
+                if !on.contains(&record) {
+                    on.push(record);
+                }
+            }
+        }
+    }
+    Ok(on)
+}
+
 /// What a notification caused by a message records of it: the message, its author as the actor,
 /// and what it is about.
 fn message_originator(msg: &MessageView, mc: &ops::MessageContext) -> Result<Value> {
@@ -538,9 +560,6 @@ fn message_originator(msg: &MessageView, mc: &ops::MessageContext) -> Result<Val
     }
     if let Some(d) = mc.decision_id {
         originator["decision_id"] = json!(d.to_base64());
-    }
-    if let Some(i) = mc.intention_id {
-        originator["intention_id"] = json!(i.to_base64());
     }
     Ok(originator)
 }
@@ -832,16 +851,16 @@ pub async fn plan_for_message(graph: &ProjectGraph, msg: &MessageView) -> Result
     // by an intention its person has since answered; those the act it records took it off, whose
     // assignments are retracted by now; and whoever's words it is in, so that the person hears when
     // an agent changes an intention of theirs.
-    if let Some(intention) = mc.intention_id {
+    for intention in intentions_concerned(graph, msg).await? {
         let about = target("Intention", intention);
         for holder in intentions::holders(graph, intention).await? {
             planned.push(note(holder, NotificationType::IntentionCommented, about.clone(), Why::IntentionHolder));
         }
-        for principal in taken_off(msg) {
-            planned.push(note(principal, NotificationType::IntentionCommented, about.clone(), Why::TakenOff));
+        for &principal in &mc.taken_off {
+            planned.push(note(principal, NotificationType::IntentionCommented, about.clone(), Why::IntentionTakenOff));
         }
         if let Some((Some(speaker), _)) = intentions::whose_words(graph, intention).await? {
-            planned.push(note(speaker, NotificationType::IntentionCommented, about, Why::Speaker));
+            planned.push(note(speaker, NotificationType::IntentionCommented, about, Why::IntentionSpeaker));
         }
     }
     // What would reach a principal a successor took over reaches the successor (D114), before the
@@ -1007,14 +1026,6 @@ async fn asked_already(graph: &ProjectGraph, recipient: EntityId, message: Entit
         let originator: Value = n.originator().map(Into::into).unwrap_or(Value::Null);
         id_at(&originator, "message_id") == Some(message)
     }))
-}
-
-/// The principals the comment on an intention says its act took the intention off
-/// (`ops::TAKEN_OFF_KEY`); none on any other message.
-fn taken_off(msg: &MessageView) -> Vec<EntityId> {
-    let context: Value = msg.context().map(Into::into).unwrap_or(Value::Null);
-    let listed = context.get(ops::TAKEN_OFF_KEY).and_then(Value::as_array).into_iter().flatten();
-    listed.filter_map(|p| p.as_str()?.parse().ok()).collect()
 }
 
 /// Whether a message is the reason a decision was repealed or superseded: the comment the move

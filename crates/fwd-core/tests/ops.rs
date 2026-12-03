@@ -4500,13 +4500,16 @@ async fn step_of_joins_anything_to_a_task() -> Result<()> {
     joins_only(&graph, &e, RelationKind::StepOf, "anything to a task", &wrong, &right).await
 }
 
+/// `concerns` joins a message to what it is about, an intention among them, which every comment on
+/// one is joined to as it is written and anyone may link a message to later.
 #[tokio::test]
-async fn concerns_joins_a_message_to_a_task_a_relation_or_a_scope() -> Result<()> {
+async fn concerns_joins_a_message_to_a_task_a_relation_a_scope_or_an_intention() -> Result<()> {
     let graph = project().await?;
     let e = ends(&graph).await?;
+    let intention = intentions::create(&graph, e.by, "Readers keep their place", String::new(), None).await?.0.id();
     let wrong = [(e.message, e.decision, "a message to a decision"), (e.task, e.other_task, "a task to a task")];
-    let right = [(e.message, e.task), (e.message, e.relation), (e.message, e.scope)];
-    let joins = "a message to a task, a relation or a scope";
+    let right = [(e.message, e.task), (e.message, e.relation), (e.message, e.scope), (e.message, intention)];
+    let joins = "a message to a task, a relation, a scope or an intention";
     joins_only(&graph, &e, RelationKind::Concerns, joins, &wrong, &right).await
 }
 

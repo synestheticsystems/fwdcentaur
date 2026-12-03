@@ -1397,7 +1397,9 @@ pub fn joins(kind: RelationKind) -> &'static [Join] {
         RelationKind::WorkedIn => &[Join { from: TASK, to: OneOf(&[Kind::Scope]) }],
         RelationKind::AssignedTo => &[Join { from: OneOf(&[Kind::Intention]), to: OneOf(&[Kind::Principal]) }],
         RelationKind::StepOf => &[Join { from: Anything, to: TASK }],
-        RelationKind::Concerns => &[Join { from: MESSAGE, to: OneOf(&[Kind::Task, Kind::Relation, Kind::Scope]) }],
+        RelationKind::Concerns => {
+            &[Join { from: MESSAGE, to: OneOf(&[Kind::Task, Kind::Relation, Kind::Scope, Kind::Intention]) }]
+        }
         RelationKind::Cites => &[
             Join { from: OneOf(&[Kind::Task, Kind::Message, Kind::Decision]), to: DECISION },
             Join { from: DECISION, to: TASK_OR_MESSAGE },
@@ -3218,27 +3220,24 @@ pub const WRITTEN_IN_KEY: &str = "written_in";
 /// where the times the step and the message were made with, each from its writer's clock, decide
 /// nothing. Absent on every other message.
 pub const FIRST_OF_STEP_KEY: &str = "first_of_step";
-/// The key in a message's `context` that names the intention it is a comment on, so that routing
-/// tells each principal the intention is assigned to (`routing::plan_for_message`): an intention
-/// is a record of the Commons' models, which no typed field of a message names. A reply in its
-/// thread names it too. Absent on every other message.
-pub const INTENTION_KEY: &str = "intention";
 /// The key in the `context` of the comment that records an intention taken off principals
-/// ([`intention_comment`]) that lists them, by their ids, so that routing tells them too: by the
-/// time it reads the comment, their assignments are retracted. Absent on every other message, and
-/// never carried on to a reply.
+/// (`intentions::unassign_from`) that lists them, by their ids, so that routing tells them too: by
+/// the time it reads the comment, their assignments are retracted. Absent on every other message,
+/// and never carried on to a reply.
 pub const TAKEN_OFF_KEY: &str = "taken_off";
 
-/// Where a message points. Subjects are typed fields on the model, but for the intention a comment
-/// is on; that and whom it asks live in `context`.
+/// Where a message points. Subjects are typed fields on the model; whom it asks, and whom an act on
+/// an intention took it off, live in `context`. The intention a comment is on is neither: a
+/// `concerns` relation joins the comment to it ([`Post::concerning`]; docs/DECISIONS.md, D274).
 #[derive(Debug, Clone, Default)]
 pub struct MessageContext {
     pub task_id: Option<EntityId>,
     pub anchor_id: Option<EntityId>,
     pub scope_id: Option<EntityId>,
     pub decision_id: Option<EntityId>,
-    /// The intention it is a comment on ([`INTENTION_KEY`]).
-    pub intention_id: Option<EntityId>,
+    /// On the comment that records an intention taken off principals, those principals
+    /// ([`TAKEN_OFF_KEY`]); none on every other message.
+    pub taken_off: Vec<EntityId>,
     /// The id of the one principal the message asks (a handle no other principal of the project has
     /// is read too: `routing::plan_for_message`). A message from before
     /// 2026-09-29 may hold `supervisor`, the role it asked, until `fwd admin migrate` makes it a
@@ -3268,7 +3267,10 @@ impl MessageContext {
             anchor_id: m.anchor()?.map(EntityId::from),
             scope_id: m.scope()?.map(EntityId::from),
             decision_id: m.decision()?.map(EntityId::from),
-            intention_id: id_at(INTENTION_KEY),
+            taken_off: match context.get(TAKEN_OFF_KEY) {
+                Some(listed) => principals_listed(m.id(), listed)?,
+                None => Vec::new(),
+            },
             to: context.get("to").and_then(Value::as_str).map(str::to_string),
             asks_project: context.get(ASKS_KEY).and_then(Value::as_str) == Some(ASKS_PROJECT),
             asks_scope: id_at(ASKS_SCOPE_KEY),
@@ -3277,6 +3279,14 @@ impl MessageContext {
             reply_to: m.reply_to()?.map(EntityId::from),
         })
     }
+}
+
+/// The principals the message `message` lists under [`TAKEN_OFF_KEY`], `listed`, by their ids;
+/// refused, naming the message, when it lists anything else, since only fwd writes the key.
+fn principals_listed(message: EntityId, listed: &Value) -> Result<Vec<EntityId>> {
+    let refused = || anyhow!("the message {message} lists under `{TAKEN_OFF_KEY}` what is no principal's id: {listed}");
+    let ids = listed.as_array().ok_or_else(refused)?;
+    ids.iter().map(|id| id.as_str().and_then(|id| id.parse().ok()).ok_or_else(refused)).collect()
 }
 
 /// Posts a message, the one path the CLI, the page and the extension all post through. Its inline
@@ -3403,10 +3413,11 @@ pub enum Settling {
 
 /// A message [`post_message`] has checked and not yet written: its text with every reference
 /// resolved, what it names, what it is about and whom it asks. A command that writes something
-/// with the message, a new highlight it is on (`post_on_highlight`) or the step that highlight
-/// becomes (`add_highlight_step`), prepares it first, so that a text refused for naming nothing
-/// leaves nothing behind, and then writes it in the transaction of the rest.
-struct Post {
+/// with the message, a new highlight it is on (`post_on_highlight`), the step that highlight
+/// becomes (`add_highlight_step`) or a change to an intention (`intentions::reword` and the other
+/// acts), prepares it first, so that a text refused for naming nothing leaves nothing behind, and
+/// then writes it in the transaction of the rest.
+pub(crate) struct Post {
     /// The graph of the project the message is made in: its thread's, for a reply, else the one
     /// it was prepared in.
     made_in: ProjectGraph,
@@ -3417,12 +3428,14 @@ struct Post {
     mc: MessageContext,
     thread: Option<EntityId>,
     context: Value,
+    /// The record a `concerns` relation joins the message to as it is written ([`Post::concerning`]).
+    concerns: Option<EntityId>,
 }
 
 impl Post {
     /// Resolves the references in `content` and what the message is about, refusing it as
     /// [`post_message`] does, and writes nothing.
-    async fn prepare(
+    pub(crate) async fn prepare(
         graph: &ProjectGraph,
         author: EntityId,
         content: &str,
@@ -3448,7 +3461,6 @@ impl Post {
             mc.anchor_id = mc.anchor_id.or(parent_mc.anchor_id);
             mc.scope_id = mc.scope_id.or(parent_mc.scope_id);
             mc.decision_id = mc.decision_id.or(parent_mc.decision_id);
-            mc.intention_id = mc.intention_id.or(parent_mc.intention_id);
         }
         if mc.to.is_some() && mc.asks_project {
             bail!("a message asks one principal or the project, not both");
@@ -3478,10 +3490,10 @@ impl Post {
         if let Some(step) = mc.first_of_step {
             context[FIRST_OF_STEP_KEY] = json!(step.to_base64());
         }
-        if let Some(intention) = mc.intention_id {
-            context[INTENTION_KEY] = json!(intention.to_base64());
+        if !mc.taken_off.is_empty() {
+            context[TAKEN_OFF_KEY] = mc.taken_off.iter().map(|p| json!(p.to_base64())).collect();
         }
-        Ok(Post { made_in, author, stored, named, priority, mc, thread, context })
+        Ok(Post { made_in, author, stored, named, priority, mc, thread, context, concerns: None })
     }
 
     /// Marks the message as the first comment of the step whose relation is `edge`
@@ -3493,9 +3505,34 @@ impl Post {
         self.context[FIRST_OF_STEP_KEY] = json!(edge.to_base64());
     }
 
-    /// Writes the message in `trx`, with a `mention` relation to each thing it names.
-    async fn write(self, trx: &ProjectTransaction) -> Result<EntityId> {
-        let Post { made_in: _, author, stored, named, priority, mc, thread, context } = self;
+    /// The message opening with `preface`, stored as it is given, a paragraph before the text it was
+    /// prepared from: what an act did, which the act words itself, its references stored already,
+    /// ahead of the words its writer added, which alone are read as a message's text is.
+    pub(crate) fn prefaced(mut self, preface: &str) -> Post {
+        self.stored = match self.stored.as_str() {
+            "" => preface.to_string(),
+            added => format!("{preface}\n\n{added}"),
+        };
+        self
+    }
+
+    /// The message joined, as it is written, to `record`, what it is a comment on, by an accepted
+    /// `concerns` relation from it, the one statement of what it concerns where no typed field of a
+    /// message names such a record: an intention (docs/DECISIONS.md, D274). A reply in its thread
+    /// concerns it through the thread's first message, as routing reads it.
+    pub(crate) fn concerning(mut self, record: EntityId) -> Post {
+        self.concerns = Some(record);
+        self
+    }
+
+    /// Writes the message in `trx`, with a `mention` relation to each thing it names and the
+    /// `concerns` relation [`Post::concerning`] gave it. Principals taken off an intention are named
+    /// only on a comment on it.
+    pub(crate) async fn write(self, trx: &ProjectTransaction) -> Result<EntityId> {
+        let Post { made_in: _, author, stored, named, priority, mc, thread, context, concerns } = self;
+        if !mc.taken_off.is_empty() && concerns.is_none() {
+            bail!("a message names the principals an intention was taken off only as a comment on that intention");
+        }
         let t = now();
         let id = trx
             .create(&Message {
@@ -3520,52 +3557,26 @@ impl Post {
             .await?
             .id();
         write_mentions(trx, author, id, &named, WrittenBy::Post, t).await?;
+        if let Some(about) = concerns {
+            trx.create(&Relation {
+                project: trx.project(),
+                kind: RelationKind::Concerns,
+                from_id: id,
+                to_id: about,
+                status: RelationStatus::Accepted,
+                created_by: Ref::new(author),
+                created: t,
+                via: Json::new(json!({"actor_id": author.to_base64()})),
+                note: None,
+                position: None,
+                closed_by: None,
+                closed: None,
+                closed_reason: None,
+            })
+            .await?;
+        }
         Ok(id)
     }
-}
-
-/// Records what was done to an intention, in the transaction `trx` that does it, so that the two
-/// land together or not at all: the comment on `intention` by `author`, its text `content`, naming
-/// the principals the act took the intention off (`taken_off`, [`TAKEN_OFF_KEY`]) when it took it
-/// off any, and, as a post writes a message's ([`write_mentions`]), a `mention` relation from the
-/// comment to each thing the note in it names (`named`).
-pub(crate) async fn intention_comment(
-    trx: &ProjectTransaction,
-    author: EntityId,
-    intention: EntityId,
-    content: String,
-    named: &[EntityId],
-    taken_off: &[EntityId],
-) -> Result<EntityId> {
-    let mut context = json!({ INTENTION_KEY: intention.to_base64() });
-    if !taken_off.is_empty() {
-        context[TAKEN_OFF_KEY] = taken_off.iter().map(|p| json!(p.to_base64())).collect();
-    }
-    let t = now();
-    let id = trx
-        .create(&Message {
-            project: trx.project(),
-            author: Ref::new(author),
-            created: t,
-            content,
-            priority: Priority::Next,
-            status: MessageStatus::Active,
-            task: None,
-            anchor: None,
-            scope: None,
-            decision: None,
-            reply_to: None,
-            thread: None,
-            context: Json::new(context),
-            resolved_by: None,
-            resolved: None,
-            edited: None,
-            edited_by: None,
-        })
-        .await?
-        .id();
-    write_mentions(trx, author, id, named, WrittenBy::Post, t).await?;
-    Ok(id)
 }
 
 /// The key in a `mention` relation's `via` that says an edit of the message wrote it, rather than

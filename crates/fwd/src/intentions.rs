@@ -225,19 +225,21 @@ pub(crate) async fn intention(app: &App, command: IntentionCommand) -> Result<()
             if to.is_empty() {
                 from.push(principal_for(app, None).await?);
             }
-            let retracted = intentions::unassign_from(graph, app.me, &record, &from, note.as_deref()).await?;
+            let off = intentions::unassign_from(graph, app.me, &record, &from, note.as_deref()).await?;
             match app.format {
                 Format::Pane => Ok(()),
                 Format::Text => {
-                    let still = if retracted == 0 { "not" } else { "no longer" };
-                    let mut whom = Vec::with_capacity(from.len());
-                    for principal in &from {
+                    // Those it was taken off, else those it was asked to take it off, none of which
+                    // held it.
+                    let (still, named) = if off.is_empty() { ("not", &from) } else { ("no longer", &off) };
+                    let mut whom = Vec::with_capacity(named.len());
+                    for principal in named {
                         whom.push(format!("@{}", ops::handle_of(graph, *principal).await?));
                     }
                     println!("{}: {still} assigned to {}", heading(graph, &record).await?, whom.join(", "));
                     Ok(())
                 }
-                _ => app.print(json!({"retracted": retracted})),
+                _ => app.print(json!({"retracted": off.len()})),
             }
         }
     }

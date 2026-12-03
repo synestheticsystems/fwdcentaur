@@ -217,9 +217,9 @@ async fn an_intention_assigned_twice_is_assigned_once_and_unassigning_it_takes_i
     assert_eq!(again.id(), first.id(), "assigning twice keeps one");
     assert_eq!(ids(&intentions::assigned_to(&w.alpha, w.tide).await?), vec![it.0.id()]);
 
-    assert_eq!(intentions::unassign_from(&w.alpha, w.tide, &it, &[w.tide], None).await?, 1);
+    assert_eq!(intentions::unassign_from(&w.alpha, w.tide, &it, &[w.tide], None).await?, [w.tide]);
     assert!(intentions::assigned_to(&w.alpha, w.tide).await?.is_empty(), "taken off");
-    assert_eq!(intentions::unassign_from(&w.alpha, w.tide, &it, &[w.tide], None).await?, 0, "assigned no more");
+    assert!(intentions::unassign_from(&w.alpha, w.tide, &it, &[w.tide], None).await?.is_empty(), "assigned no more");
     Ok(())
 }
 
@@ -249,7 +249,7 @@ async fn an_agent_takes_an_intention_off_itself_alone_and_a_person_off_anyone() 
 
     assert_eq!(
         intentions::unassign_from(&w.alpha, w.ines, &it, &[w.tide], None).await?,
-        1,
+        [w.tide],
         "a person takes it off an agent"
     );
     assert!(intentions::assigned_to(&w.alpha, w.tide).await?.is_empty());
@@ -270,7 +270,11 @@ async fn an_intention_of_another_project_is_assigned_where_it_lives_and_read_bac
         }
         other => panic!("beta's intention, read from alpha: {other:?}"),
     }
-    assert_eq!(intentions::unassign_from(&w.alpha, w.tide, &theirs, &[w.tide], None).await?, 1, "taken off in beta");
+    assert_eq!(
+        intentions::unassign_from(&w.alpha, w.tide, &theirs, &[w.tide], None).await?,
+        [w.tide],
+        "taken off in beta"
+    );
     Ok(())
 }
 

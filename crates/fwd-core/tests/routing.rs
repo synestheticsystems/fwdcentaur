@@ -208,23 +208,34 @@ async fn a_step_added_to_another_projects_task_tells_its_creator_and_assignee_th
 
 /// An intention of alpha's in the person's words, which impl-alice wrote down for them and which is
 /// assigned to impl-alice in alpha and in beta.
-async fn held_in_both(a: &People, b: &People) -> Result<EntityId> {
+async fn held_in_both(a: &People, b: &People) -> Result<(PlacementView, intentions::Parts)> {
     let words = "The list stays where I left it.".to_string();
     let it = intentions::create(&a.graph, a.alice, "Readers keep their place", words, Some(a.daniel)).await?;
     intentions::assign(&a.graph, a.alice, &it, a.alice).await?;
     intentions::assign(&b.graph, b.alice, &it, b.alice).await?;
-    Ok(it.0.id())
+    Ok(it)
 }
 
-/// `by`'s message in `graph`, about what `about` says, and what routing plans for it.
-async fn comment_on(
-    graph: &ProjectGraph,
+/// What routing plans for the message `id`, of `graph`'s project.
+async fn plan(graph: &ProjectGraph, id: EntityId) -> Result<Vec<Planned>> {
+    routing::plan_for_message(graph, &graph.get(id).await?).await
+}
+
+/// `by`'s response to the intention `it`, a comment on it in alpha, where it is placed, and what
+/// routing plans for it.
+async fn respond(
+    a: &People,
     by: EntityId,
+    it: &(PlacementView, intentions::Parts),
     text: &str,
-    about: MessageContext,
 ) -> Result<(EntityId, Vec<Planned>)> {
-    let posted = ops::post_message(graph, by, text, Priority::Next, about).await?;
-    Ok((posted, routing::plan_for_message(graph, &graph.get(posted).await?).await?))
+    let made = intentions::respond(&a.graph, by, it, text).await?;
+    Ok((made, plan(&a.graph, made).await?))
+}
+
+/// `by`'s message in `graph`, about what `about` says.
+async fn post(graph: &ProjectGraph, by: EntityId, text: &str, about: MessageContext) -> Result<EntityId> {
+    ops::post_message(graph, by, text, Priority::Next, about).await
 }
 
 /// A comment on an intention of alpha's reaches each principal it is assigned to, in whichever
@@ -234,8 +245,7 @@ async fn comment_on(
 async fn a_comment_on_an_intention_reaches_its_holders_where_they_are_and_its_speaker() -> Result<()> {
     let (a, b) = two().await?;
     let it = held_in_both(&a, &b).await?;
-    let on = MessageContext { intention_id: Some(it), ..Default::default() };
-    let (_, planned) = comment_on(&a.graph, a.daniel, "Only on the list page.", on.clone()).await?;
+    let (_, planned) = respond(&a, a.daniel, &it, "Only on the list page.").await?;
     let mut holders =
         vec![(a.alice, NotificationType::IntentionCommented), (b.alice, NotificationType::IntentionCommented)];
     holders.sort();
@@ -251,13 +261,13 @@ async fn a_comment_on_an_intention_reaches_its_holders_where_they_are_and_its_sp
         format!("dnorman in alpha commented on the intention Readers keep their place in alpha, which is assigned to you; reply with fwd reply {short}")
     );
 
-    let (_, planned) = comment_on(&a.graph, a.alice, "Scrolled lists too?", on).await?;
+    let (_, planned) = respond(&a, a.alice, &it, "Scrolled lists too?").await?;
     let mut expected =
         vec![(a.daniel, NotificationType::IntentionCommented), (b.alice, NotificationType::IntentionCommented)];
     expected.sort();
     assert_eq!(told(&planned), expected, "not impl-alice in alpha, who wrote it");
     let to_daniel = planned.iter().find(|p| p.recipient == a.daniel).expect("the person is told");
-    assert_eq!(to_daniel.originator["why"], "speaker");
+    assert_eq!(to_daniel.originator["why"], "intention_speaker");
     routing::apply(&a.graph, &planned).await?;
     let held = ops::inbox(&a.graph, a.daniel, false).await?;
     let said = reason::plain(&reason::gather(&a.graph, &held[0], None).await?);
@@ -265,30 +275,67 @@ async fn a_comment_on_an_intention_reaches_its_holders_where_they_are_and_its_sp
     Ok(())
 }
 
-/// A comment on an intention addressed to someone reaches its addressee alone, as any question
-/// does; and an agent's reply to the person's comment, which names the intention as its thread
-/// does, reaches the person as a reply, and the intention's other holder as a reply on it.
+/// A comment is joined to its intention by an accepted `concerns` relation, written with it by its
+/// author at the moment it was written, which tells no one: each holder hears of the comment once,
+/// through the comment. A reply in its thread carries no relation of its own and is routed through
+/// the thread's first message: it reaches the person whose comment it answers as a reply, and the
+/// intention's other holder as a reply on it, once each.
 #[tokio::test]
-async fn an_addressed_comment_on_an_intention_reaches_its_addressee_alone_and_a_reply_the_person_as_one() -> Result<()>
+async fn a_comment_is_joined_to_its_intention_by_a_relation_that_tells_no_one_and_its_thread_follows_it() -> Result<()>
 {
     let (a, b) = two().await?;
     let it = held_in_both(&a, &b).await?;
-    let asking = MessageContext { intention_id: Some(it), to: Some(b.alice.to_base64()), ..Default::default() };
-    let (_, planned) = comment_on(&a.graph, a.daniel, "Does beta keep its place too?", asking).await?;
-    assert_eq!(told(&planned), vec![(b.alice, NotificationType::QuestionAsked)]);
+    let (comment, _) = respond(&a, a.daniel, &it, "Only on the list page.").await?;
+    let [joined] = &ops::relations_from(&a.graph, comment, Some(RelationKind::Concerns)).await?[..] else {
+        panic!("one relation joins the comment to its intention")
+    };
+    let written: MessageView = a.graph.get(comment).await?;
+    assert_eq!(
+        (joined.to_id()?, joined.status()?, EntityId::from(joined.created_by()?), joined.created()?),
+        (it.0.id(), RelationStatus::Accepted, a.daniel, written.created()?),
+        "written with the comment, by its author"
+    );
+    assert!(routing::plan_for_relation(&a.graph, joined).await?.is_empty(), "the relation tells no one");
 
-    let on = MessageContext { intention_id: Some(it), ..Default::default() };
-    let (comment, _) = comment_on(&a.graph, a.daniel, "Only on the list page.", on).await?;
     let answering = MessageContext { reply_to: Some(comment), ..Default::default() };
-    let (reply, planned) = comment_on(&a.graph, a.alice, "Then the search page keeps its own.", answering).await?;
-    let replied: MessageView = a.graph.get(reply).await?;
-    assert_eq!(ops::MessageContext::from_view(&replied)?.intention_id, Some(it), "it names its thread's intention");
+    let reply = post(&a.graph, a.alice, "Then the search page keeps its own.", answering).await?;
+    assert!(ops::relations_from(&a.graph, reply, Some(RelationKind::Concerns)).await?.is_empty());
+    let planned = plan(&a.graph, reply).await?;
     let mut expected = vec![(a.daniel, NotificationType::Replied), (b.alice, NotificationType::IntentionCommented)];
     expected.sort();
-    assert_eq!(told(&planned), expected);
+    assert_eq!(told(&planned), expected, "once each");
     routing::apply(&a.graph, &planned).await?;
     let held = ops::inbox(&b.graph, b.alice, false).await?;
     let said = reason::plain(&reason::gather(&b.graph, &held[0], None).await?);
     assert!(said.starts_with("impl-alice in alpha replied on the intention Readers keep their place"), "{said}");
+    Ok(())
+}
+
+/// A comment on an intention addressed to someone reaches its addressee alone, as any question
+/// does; and a message linked to an intention after it was written (`fwd link <message> concerns
+/// <intention>`) joins its thread to the intention, so a reply in it reaches the intention's
+/// holders.
+#[tokio::test]
+async fn an_addressed_comment_on_an_intention_reaches_its_addressee_alone_and_a_linked_thread_its_holders() -> Result<()>
+{
+    let (a, b) = two().await?;
+    let it = held_in_both(&a, &b).await?;
+    let link = |message: EntityId| {
+        let graph = a.graph.clone();
+        let (by, intention) = (a.daniel, it.0.id());
+        async move { ops::link(&graph, by, RelationKind::Concerns, message, intention, None, false, json!({})).await }
+    };
+    let asking = MessageContext { to: Some(b.alice.to_base64()), ..Default::default() };
+    let question = post(&a.graph, a.daniel, "Does beta keep its place too?", asking).await?;
+    link(question).await?;
+    assert_eq!(told(&plan(&a.graph, question).await?), vec![(b.alice, NotificationType::QuestionAsked)]);
+
+    let note = post(&a.graph, a.daniel, "The list page first.", MessageContext::default()).await?;
+    link(note).await?;
+    let answering = MessageContext { reply_to: Some(note), ..Default::default() };
+    let reply = post(&a.graph, a.alice, "Started on it.", answering).await?;
+    let mut expected = vec![(a.daniel, NotificationType::Replied), (b.alice, NotificationType::IntentionCommented)];
+    expected.sort();
+    assert_eq!(told(&plan(&a.graph, reply).await?), expected);
     Ok(())
 }

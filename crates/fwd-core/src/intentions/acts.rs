@@ -1,17 +1,18 @@
 //! What is done to an intention that whoever works by it must hear of at once: a response to it,
 //! a new title or new words, its fulfilment or its withdrawal, and its being taken off principals.
 //! Each act that changes the intention writes its change and a comment saying in plain words what
-//! it did, with the note its writer adds, in one transaction ([`ops::intention_comment`]), whoever
-//! makes it, so that routing tells each principal the intention is assigned to, those the act took
-//! it off and whoever's words it is in exactly what changed (docs/design/agents-and-inbox.md, rule
-//! 15), and a refused act writes neither. The intention is changed in its own project, where it is
-//! placed, whichever project's graph an act is given.
+//! it did, with the note its writer adds, in one transaction ([`prepare_comment`]), whoever makes
+//! it, so that routing tells each principal the intention is assigned to, those the act took it off
+//! and whoever's words it is in exactly what changed (docs/design/agents-and-inbox.md, rule 15), and
+//! a refused act writes neither. The intention is changed in its own project, where it is placed,
+//! whichever project's graph an act is given.
 
 use super::{assignments, at, followed_principal, outcome, principal_ref, quotation, whose_words, Outcome, Parts};
 use crate::model::{PlacementView, PrincipalKind, PrincipalView, Priority, RelationStatus};
 use crate::now_ms;
-use crate::ops::{self, MessageContext, Reason};
+use crate::ops::{self, MessageContext, Post};
 use crate::project_graph::{ProjectGraph, ProjectTransaction};
+use crate::references;
 use crate::rules;
 use ankurah::entity::LocalTrxEntity;
 use ankurah::model::Mutable;
@@ -22,15 +23,20 @@ use ankurah_commons::records::{Closed, ClosedView, Edited, EditedView};
 use anyhow::{bail, Result};
 
 /// Responds to the intention as `by`: a comment on it, `text` as given, its references resolved as
-/// any message's are ([`ops::post_message`]), made in the intention's project. The comment's id.
+/// any message's are ([`ops::post_message`]), made in the intention's project and joined to the
+/// intention there by a `concerns` relation, in one transaction. The comment's id.
 pub async fn respond(
     graph: &ProjectGraph,
     by: EntityId,
     (placement, _): &(PlacementView, Parts),
     text: &str,
 ) -> Result<EntityId> {
-    let on = MessageContext { intention_id: Some(placement.id()), ..Default::default() };
-    ops::post_message(&graph.graph_of(placement)?, by, text, Priority::Next, on).await
+    let there = graph.graph_of(placement)?;
+    let comment = Post::prepare(&there, by, text, Priority::Next, MessageContext::default()).await?;
+    let trx = there.begin();
+    let made = comment.concerning(placement.id()).write(&trx).await?;
+    trx.commit().await?;
+    Ok(made)
 }
 
 /// Gives the intention a new title, new words, or both, as `by` rewords it in its speaker's words
@@ -67,7 +73,6 @@ pub async fn reword(
         }
         return Ok(false);
     }
-    let note = read_note(graph, by, note).await?;
     let mut said = Vec::new();
     if let Some(t) = new_title {
         said.push(format!("Retitled from “{now_title}” to “{t}”."));
@@ -75,6 +80,7 @@ pub async fn reword(
     if let Some(w) = new_words {
         said.push(words_now(w));
     }
+    let comment = prepare_comment(graph, by, placement.id(), &said, note, &[]).await?;
     let now = now_ms();
     let there = graph.graph_of(placement)?;
     let trx = there.begin();
@@ -87,7 +93,7 @@ pub async fn reword(
         quotation::quote_given(&trx, placement.id(), w.to_string(), written_for, by, now).await?;
     }
     record_edit(&there, &trx, placement, Mutable::entity(&*m), by, now).await?;
-    comment(&trx, by, placement.id(), said, note, &[]).await?;
+    comment.write(&trx).await?;
     trx.commit().await?;
     Ok(true)
 }
@@ -149,7 +155,6 @@ async fn close(
         bail!("the intention is {ended} already");
     }
     in_speakers_words(graph, placement, by, said_by).await?;
-    let note = read_note(graph, by, note).await?;
     let reason = given(reason).map(str::to_string);
     let ended = match ending {
         Outcome::Fulfilled => "Fulfilled",
@@ -159,6 +164,7 @@ async fn close(
         Some(why) => format!("{ended}: {why}"),
         None => format!("{ended}."),
     };
+    let comment = prepare_comment(graph, by, placement.id(), &[said], note, &[]).await?;
     let there = graph.graph_of(placement)?;
     let trx = there.begin();
     let closed =
@@ -176,23 +182,23 @@ async fn close(
             trx.add(Mutable::entity(&*m), &closed).await?;
         }
     }
-    comment(&trx, by, placement.id(), vec![said], note, &[]).await?;
+    comment.write(&trx).await?;
     Ok(trx.commit().await?)
 }
 
 /// Takes the intention off each principal of `from`, as `by` does: retracts each accepted
 /// `assigned_to` from the intention to them, in the intention's project, where they live, with a
 /// comment naming whom it was taken off, then `note`. Anyone takes an intention off themselves and
-/// a person takes one off anyone, but an agent taking one off another principal is refused. How
-/// many assignments it retracted: none when the intention was assigned to none of them, when
-/// nothing is written and a note given is refused rather than dropped.
+/// a person takes one off anyone, but an agent taking one off another principal is refused. Those
+/// of `from` it was taken off, each once: none when the intention was assigned to none of them,
+/// when nothing is written and a note given is refused rather than dropped.
 pub async fn unassign_from(
     graph: &ProjectGraph,
     by: EntityId,
     (placement, _): &(PlacementView, Parts),
     from: &[EntityId],
     note: Option<&str>,
-) -> Result<usize> {
+) -> Result<Vec<EntityId>> {
     if from.is_empty() {
         bail!("no principal was named to take the intention off");
     }
@@ -216,25 +222,23 @@ pub async fn unassign_from(
         if given(note).is_some() {
             bail!("the intention is assigned to none of them, so nothing was taken off and the note was not written");
         }
-        return Ok(0);
+        return Ok(off);
     }
-    let note = read_note(graph, by, note).await?;
-    let there = graph.graph_of(placement)?;
-    let mut whom = Vec::with_capacity(off.len());
-    for principal in &off {
-        whom.push(format!("@{}", ops::handle_of(&there, *principal).await?));
-    }
+    // Each named by a stored reference, as a message's text names one, so that every reader names
+    // it as it is named when read.
+    let whom: Vec<String> = off.iter().map(|principal| references::Named::entity(*principal).stored()).collect();
     let said = format!("Taken off {}.", ops::and_list(&whom));
-    let trx = there.begin();
+    let comment = prepare_comment(graph, by, placement.id(), &[said], note, &off).await?;
+    let trx = graph.graph_of(placement)?.begin();
     for r in &holding {
         let m = trx.edit(r)?;
         m.status()?.set(&RelationStatus::Retracted)?;
         m.closed_by()?.set(&Some(Ref::new(by)))?;
         m.closed()?.set(&Some(now_ms()))?;
     }
-    comment(&trx, by, placement.id(), vec![said], note, &off).await?;
+    comment.write(&trx).await?;
     trx.commit().await?;
-    Ok(holding.len())
+    Ok(off)
 }
 
 /// Refuses a change to the intention `placement` is on unless it is written in its speaker's words
@@ -282,31 +286,20 @@ fn given(text: Option<&str>) -> Option<&str> {
     text.map(str::trim).filter(|t| !t.is_empty())
 }
 
-/// The note a writer adds to an act's comment, read as a message's text is ([`ops::read_reason`]),
-/// so that what it names is named and told; none when it says nothing.
-async fn read_note(graph: &ProjectGraph, by: EntityId, note: Option<&str>) -> Result<Option<Reason>> {
-    match given(note) {
-        Some(note) => Ok(Some(ops::read_reason(graph, by, note).await?)),
-        None => Ok(None),
-    }
-}
-
-/// Writes in `trx` the comment on the intention `intention` by `by` that says what was done,
-/// `said`, a paragraph each, then `note`, naming the principals the act took the intention off.
-async fn comment(
-    trx: &ProjectTransaction,
+/// The comment on the intention `intention` that says what `by` did, `said`, a paragraph each,
+/// then `note`, read as a message's text is, so that what it names is named and told; joined to
+/// the intention by a `concerns` relation, and naming the principals the act took the intention
+/// off, `taken_off`. Prepared before the act's transaction, so that a note that names nothing
+/// refuses the act before anything is written.
+async fn prepare_comment(
+    graph: &ProjectGraph,
     by: EntityId,
     intention: EntityId,
-    mut said: Vec<String>,
-    note: Option<Reason>,
+    said: &[String],
+    note: Option<&str>,
     taken_off: &[EntityId],
-) -> Result<EntityId> {
-    let named = match note {
-        Some(note) => {
-            said.push(note.text);
-            note.named
-        }
-        None => Vec::new(),
-    };
-    ops::intention_comment(trx, by, intention, said.join("\n\n"), &named, taken_off).await
+) -> Result<Post> {
+    let on = MessageContext { taken_off: taken_off.to_vec(), ..Default::default() };
+    let added = Post::prepare(graph, by, given(note).unwrap_or_default(), Priority::Next, on).await?;
+    Ok(added.prefaced(&said.join("\n\n")).concerning(intention))
 }

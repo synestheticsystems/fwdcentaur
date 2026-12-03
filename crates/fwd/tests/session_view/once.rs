@@ -220,6 +220,7 @@ fn each_action_on_an_intention_runs_as_the_pane_runs_it() -> Result<()> {
     let said = String::from_utf8(again.stderr)?;
     assert_eq!((again.status.code(), said.lines().count()), (Some(1), 1), "{said}");
     assert!(said.contains("is withdrawn, and is not reworded"), "{said}");
+    let leads: Vec<String> = serde_json::from_value(withdrawn["actions"][1]["act"]["unassign"]["from"].clone())?;
     pressed(&actions(&withdrawn)?[1].1, "")?;
     assert_eq!(s.view()?["sections"][0]["records"], json!([]), "taken off the session's principals");
 
@@ -231,7 +232,7 @@ fn each_action_on_an_intention_runs_as_the_pane_runs_it() -> Result<()> {
         [
             response,
             "Retitled from “Readers keep their place” to “Readers keep their places”.",
-            "Taken off @lead-sam and @lead-sam in beta.",
+            format!("Taken off [[{}]] and [[{}]].", leads[0], leads[1]).as_str(),
             "Withdrawn: not my intention",
         ]
     );
