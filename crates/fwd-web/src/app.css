@@ -755,12 +755,10 @@ a.section-lines { color: var(--accent); }
 .companion .records { list-style: none; margin: 0; padding: 0; }
 .companion-section:not(.primary) .records > li + li { border-top: 1px solid var(--line); }
 /* A record's line: the caret, the title, which opens it, and its tags at the right of the title's
-   last line; a record that does not open keeps the caret's room. Its title's words can be selected
-   without opening or closing it. */
+   last line. Its title's words can be selected without opening or closing it. */
 .record { min-width: 0; }
 .record-head { display: grid; grid-template-columns: 12px minmax(0, 1fr) auto; column-gap: 7px; padding: 6px 4px; border-radius: 4px; }
 .companion-section:not(.primary) .record-head { padding-block: 8px; }
-a.record-title { color: inherit; }
 summary.record-head { list-style: none; cursor: pointer; -webkit-user-select: text; user-select: text; }
 summary.record-head::-webkit-details-marker { display: none; }
 summary.record-head::marker { content: ""; }
@@ -777,7 +775,8 @@ details[open] > summary .open-title { display: block; }
 .row-tags { max-width: 16em; }
 .row-tags:empty { display: none; }
 /* An opened record: its lines, an intention's attribution at the right, smaller and quieter,
-   beneath its words in a narrow pane and beside them from 600 px, and the link to its page. */
+   beneath its words in a narrow pane and beside them from 600 px, then its short id and the link
+   to its page at the right of its footer. */
 .record-body { margin: 1px 4px 9px 23px; overflow-wrap: anywhere; }
 .companion-section.primary .record-body { margin-top: 2px; margin-bottom: 10px; padding-left: 10px; border-left: 2px solid var(--line); }
 .attribution { margin: 7px 0 0; color: var(--muted); font-size: calc(11rem / 14); text-align: right; }

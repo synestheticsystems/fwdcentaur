@@ -6,14 +6,16 @@
 //! where it has one. A title cut from the text the first line holds gives way to that line when
 //! the record opens, so that nothing is said twice (Daniel: "we need to be extremely efficient
 //! with layout, ergonomics, and non-repetition"), and no tag says again what the heading above it
-//! says ([`shown_tags`]). A record with no line and no action does not open, and its title leads
-//! to its page. No id shows: the record is reached through its page.
+//! says ([`shown_tags`]). Every record opens, so that its short id, which copies its whole id,
+//! shows in the opened record and never in the list (Daniel: "ideally we'd show the entity id
+//! prefix for tasks and all the other things (expanded view only)"), for the person to name the
+//! record to an agent or to the CLI.
 
 use super::answer::Answer;
 use super::markdown;
 use super::section::SectionAt;
 use super::Minute;
-use crate::fmt;
+use crate::fmt::{self, CopyId};
 use ankurah::EntityId;
 use fwd_core::model::TaskStatus;
 use fwd_core::session_view::{status_words, Byline, Document, Input, ListKind, Row, RowKind, Tag, Tone};
@@ -30,84 +32,63 @@ const OPEN: &str = "open";
 pub fn Record(doc: Signal<Option<Document>>, at: SectionAt, id: EntityId, opened: bool) -> impl IntoView {
     let row = Memo::new(move |_| doc.with(|d| d.as_ref().and_then(|d| at.row(d, id)).cloned()));
     let page = Memo::new(move |_| doc.with(|d| d.as_ref().and_then(|d| d.page.clone())));
-    let opens =
-        Memo::new(move |_| row.with(|r| r.as_ref().is_some_and(|r| !r.lines.is_empty() || !r.actions.is_empty())));
     let title = Memo::new(move |_| row.with(|r| r.as_ref().map(|r| r.title.clone()).unwrap_or_default()));
     let tags = Memo::new(move |_| row.with(|r| r.as_ref().map(|r| shown_tags(at.kind, r)).unwrap_or_default()));
     let link = Memo::new(move |_| {
         let path = row.with(|r| r.as_ref().and_then(|r| r.path.clone()))?;
         page.get().map(|page| format!("{page}{path}"))
     });
-    move || {
-        if !opens.get() {
-            // Nothing to open: its title leads to its page, where it has one.
-            let title = move || match link.get() {
-                Some(href) => view! {
-                    <a class="record-title" href=href target="_blank" rel="noopener noreferrer">{title}</a>
-                }
-                .into_any(),
-                None => view! { <span class="record-title">{title}</span> }.into_any(),
-            };
-            return view! {
-                <li class="record">
-                    <div class="record-head">
-                        // The caret's room, so that the title stands where the others' do.
-                        <span aria-hidden="true"></span>
-                        {title}
-                        <Tags tags=tags.into()/>
-                    </div>
-                </li>
-            }
-            .into_any();
-        }
-        let cut = Memo::new(move |_| row.with(|r| r.as_ref().is_some_and(|r| r.title_is_cut)));
-        // The first line takes the title's place once the record opens, where the title is cut from it.
-        let full = Memo::new(move |_| {
-            row.with(|r| r.as_ref().filter(|r| r.title_is_cut).and_then(|r| r.lines.first()).map(|l| markdown::html(l)))
-        });
-        let lines = Memo::new(move |_| {
-            row.with(|r| {
-                r.as_ref()
-                    .map(|r| {
-                        r.lines.iter().skip(usize::from(r.title_is_cut)).map(|l| markdown::html(l)).collect::<Vec<_>>()
-                    })
-                    .unwrap_or_default()
-            })
-        });
-        let byline = Memo::new(move |_| row.with(|r| r.as_ref().and_then(|r| r.attribution.clone())));
-        let answer = Memo::new(move |_| {
-            row.with(|r| r.as_ref().and_then(answer_of).map(|(label, input)| (label.clone(), input.clone())))
-        });
-        view! {
-            <li class="record">
-                <details open=opened>
-                    <summary class="record-head" on:click=keep_selection>
-                        <span class="chevron" aria-hidden="true"></span>
-                        <span class="record-title">
-                            <span class="closed-title" class:cut=cut>{title}</span>
-                            {move || full.get().map(|html| view! { <span class="open-title md" inner_html=html></span> })}
-                        </span>
-                        <Tags tags=tags.into()/>
-                    </summary>
-                    <div class="record-body">
-                        <div class="record-words" class:attributed=move || byline.with(Option::is_some)>
-                            <div class="record-lines">
-                                {move || lines.get().into_iter().map(|html| view! { <div class="md" inner_html=html></div> }).collect::<Vec<_>>()}
-                            </div>
-                            {move || byline.get().map(|byline| view! { <Attribution byline=byline/> })}
+    let cut = Memo::new(move |_| row.with(|r| r.as_ref().is_some_and(|r| r.title_is_cut)));
+    // The first line takes the title's place once the record opens, where the title is cut from it.
+    let full = Memo::new(move |_| {
+        row.with(|r| r.as_ref().filter(|r| r.title_is_cut).and_then(|r| r.lines.first()).map(|l| markdown::html(l)))
+    });
+    let lines = Memo::new(move |_| {
+        row.with(|r| {
+            r.as_ref()
+                .map(|r| {
+                    r.lines.iter().skip(usize::from(r.title_is_cut)).map(|l| markdown::html(l)).collect::<Vec<_>>()
+                })
+                .unwrap_or_default()
+        })
+    });
+    let byline = Memo::new(move |_| row.with(|r| r.as_ref().and_then(|r| r.attribution.clone())));
+    let answer = Memo::new(move |_| {
+        row.with(|r| r.as_ref().and_then(answer_of).map(|(label, input)| (label.clone(), input.clone())))
+    });
+    view! {
+        <li class="record">
+            <details open=opened>
+                <summary class="record-head" on:click=keep_selection>
+                    <span class="chevron" aria-hidden="true"></span>
+                    <span class="record-title">
+                        <span class="closed-title" class:cut=cut>{title}</span>
+                        {move || full.get().map(|html| view! { <span class="open-title md" inner_html=html></span> })}
+                    </span>
+                    <Tags tags=tags.into()/>
+                </summary>
+                <div class="record-body">
+                    <div class="record-words" class:attributed=move || byline.with(Option::is_some)>
+                        <div class="record-lines">
+                            {move || lines.get().into_iter().map(|html| view! { <div class="md" inner_html=html></div> }).collect::<Vec<_>>()}
                         </div>
-                        {move || match answer.get() {
-                            Some((label, input)) => view! {
-                                <Answer question=id title=title.into() label=label input=input writing=opened link=link.into()/>
-                            }
-                            .into_any(),
-                            None => view! { <div class="record-footer"><PageLink link=link.into()/></div> }.into_any(),
-                        }}
+                        {move || byline.get().map(|byline| view! { <Attribution byline=byline/> })}
                     </div>
-                </details>
-            </li>
-        }
-        .into_any()
+                    {move || match answer.get() {
+                        // The Answer's own footer holds the link to the question's page.
+                        Some((label, input)) => view! {
+                            <Answer question=id title=title.into() label=label input=input writing=opened link=link.into()/>
+                            <div class="record-footer"><CopyId id=id/></div>
+                        }
+                        .into_any(),
+                        None => view! {
+                            <div class="record-footer"><CopyId id=id/><PageLink link=link.into()/></div>
+                        }
+                        .into_any(),
+                    }}
+                </div>
+            </details>
+        </li>
     }
 }
 
