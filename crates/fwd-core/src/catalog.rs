@@ -20,6 +20,10 @@ use ankurah_commons::text::Quotation;
 /// Binds the node `ctx` is a context on to every model fwd uses, its own and the Commons', and
 /// installs the mints of the Commons' among them, the kinds of edge included. Binding a model the
 /// node holds already changes nothing.
+#[expect(
+    clippy::result_large_err,
+    reason = "Ankurah's own error, returned once while a node opens, where its size costs nothing"
+)]
 pub async fn bind_all(ctx: &Context) -> Result<(), RegistrationError> {
     // The scope's fields before D108 (`model::before_d108`) are left out: only `fwd admin migrate`
     // declares them, to clear them from stores written before then.
