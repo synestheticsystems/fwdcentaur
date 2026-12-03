@@ -16,8 +16,8 @@
 //! cannot attribute is refused. The first call that needs an actor in a project, a write or a read
 //! of the caller's own inbox or tasks, makes the agent bound to the thread there, once, however many
 //! such calls arrive together ([`Operations::attach`]); a thread that names itself first with
-//! `principal_add` is made as it says. A person acts as their own principal, made alike on their
-//! first such call. Calls that discover projects (`project_list`) or say who calls (`whoami`) make
+//! `principal_add` is made as it says. A person acts as their own principal, made on their first
+//! write in the project; their reads make no one. Calls that discover projects (`project_list`) or say who calls (`whoami`) make
 //! no one.
 
 pub mod caller;
@@ -221,6 +221,11 @@ impl Operations {
         out: &mut Captured,
     ) -> Result<()> {
         let (started_in, start) = project_named(hosting, args.get(tools::PROJECT).unwrap_or(&Value::Null))?;
+        if let Some(argument) = left_out_for_people(spec.words).filter(|_| self.endpoint == Endpoint::Hosted) {
+            if args.contains_key(argument) {
+                bail!("`{}` takes no `{argument}` here, where it only reads; claim a task with task_start", spec.name);
+            }
+        }
         let argv = spec.argv(args).map_err(|e| anyhow!(e))?;
         // The CLI's grammar with no argument read from the environment: the daemon's FWD_AS,
         // FWD_PROJECT or FWD_SCOPE, inherited from whichever command started it, mean nothing to a
@@ -281,7 +286,13 @@ impl Operations {
                     command,
                     Command::Principal { command: PrincipalCommand::Add { .. } | PrincipalCommand::Succeed { .. } }
                 );
-            let needs_actor = (writes && !names_itself) || crate::reads_about_caller(&command);
+            let needs_actor = match caller {
+                Caller::Thread(_) => (writes && !names_itself) || crate::reads_about_caller(&command),
+                // A person's principal is made by their first write in the project. Until then
+                // nothing is assigned to them or waits for them there, so a read of their own tasks
+                // or inbox acts as no one and finds nothing, and every read stays a read.
+                Caller::Person(_) => writes,
+            };
             let bound = principal_of(&graph, caller).await?.map(|p| p.id());
             // Two first `principal_add`s of one thread arriving together make one principal: the
             // second runs once the first has bound it, and is refused as a second name.
@@ -309,9 +320,11 @@ impl Operations {
                 page: hosting.page(),
                 out: Output::Captured(Default::default()),
                 // A call that acts as no principal (a read about the graph alone, by a caller with no
-                // principal here yet) has no one to attribute anything to; the CLI would put the
-                // person here, but the endpoint makes no principal for such a read, so it puts an id
-                // no principal has, which fails loudly wherever a command would read it. The CLI's refusals keep every
+                // principal here yet, or a person's read of their own tasks or inbox before their
+                // first write) has no one to attribute anything to; the CLI would put the person
+                // here, but the endpoint makes no principal for a read, so it puts an id no
+                // principal has: a read about it finds nothing, and a command that would attribute
+                // to it fails loudly. The CLI's refusals keep every
                 // command that would from running ([`crate::refuse_by_identity`]).
                 me: acting.unwrap_or_else(EntityId::random),
                 me_handle,
@@ -459,6 +472,16 @@ fn help(args: &Map<String, Value>) -> Result<Value> {
 /// make the caller's principal on a thread's first call: `task list` with `mine`, the rest always.
 const CALLER_READS: &[&str] = &["inbox", "inbox pop", "prime", "task next", "task list"];
 
+/// The commands that write only when given an argument, which the hosted endpoint leaves out, so
+/// that there they only read and are annotated so: a tool is annotated one way, and a person
+/// claims a task with `task_start` instead of `task_next`'s `claim`.
+const READS_ONLY_FOR_PEOPLE: &[(&str, &str)] = &[("task next", "claim")];
+
+/// The argument the hosted endpoint leaves out of the command `words`, when it leaves one out.
+fn left_out_for_people(words: &str) -> Option<&'static str> {
+    READS_ONLY_FOR_PEOPLE.iter().find(|(command, _)| *command == words).map(|(_, argument)| *argument)
+}
+
 /// Refuses a call from a thread that a principal is bound to under another session than the one
 /// this call carries: Codex keeps a thread's session across resumes in the build tested, and should
 /// another build or path report another, the thread would otherwise get a second principal, its
@@ -505,7 +528,7 @@ pub fn catalog(specs: &[tools::Spec], endpoint: Endpoint) -> Vec<Tool> {
         ),
         Endpoint::Hosted => (
             "Your projects in fwd, by name and id. Every other tool but whoami and help takes one as `project`, and an optional `scope` (a scope's id or its first six characters or more; none without it). Makes no principal.",
-            "Who you are to fwd: the signed-in person, and given a project your principal there, or the one your first call there that writes or reads your own inbox or tasks would make. Every call acts as you, from the sign-in; no tool takes an actor. Makes no principal.",
+            "Who you are to fwd: the signed-in person, and given a project your principal there, or the one your first write there would make. Every call acts as you, from the sign-in; no tool takes an actor. Makes no principal.",
         ),
     };
     let mut out = vec![
@@ -537,12 +560,23 @@ pub fn catalog(specs: &[tools::Spec], endpoint: Endpoint) -> Vec<Tool> {
         .with_annotations(ToolAnnotations::new().read_only(true)),
     ];
     for spec in specs {
-        // A read of the caller's own inbox or tasks makes the caller's principal on its first
-        // call, so it is not read-only either. Only a read-only tool is annotated, which is all
-        // the annotation says: a write keeps MCP's defaults (not read-only, possibly destructive),
-        // claiming nothing it cannot keep.
-        let writes = writes(spec.words) || CALLER_READS.contains(&spec.words);
-        let tool = Tool::new(spec.name.clone(), spec.description.clone(), object(Value::Object(spec.schema.clone())));
+        // On the daemon's endpoint a read of the caller's own inbox or tasks makes the caller's
+        // principal on its first call, so it is not read-only either; on the hosted endpoint it
+        // makes no one, and a command that writes only when given an argument is offered without
+        // it. Only a read-only tool is annotated, which is all the annotation says: a write keeps
+        // MCP's defaults (not read-only, possibly destructive), claiming nothing it cannot keep.
+        let mut schema = spec.schema.clone();
+        let writes = match (endpoint, left_out_for_people(spec.words)) {
+            (Endpoint::Daemon, _) => writes(spec.words) || CALLER_READS.contains(&spec.words),
+            (Endpoint::Hosted, Some(argument)) => {
+                if let Some(Value::Object(properties)) = schema.get_mut("properties") {
+                    properties.remove(argument);
+                }
+                false
+            }
+            (Endpoint::Hosted, None) => writes(spec.words),
+        };
+        let tool = Tool::new(spec.name.clone(), spec.description.clone(), object(Value::Object(schema)));
         out.push(if writes { tool } else { tool.with_annotations(ToolAnnotations::new().read_only(true)) });
     }
     out
@@ -734,6 +768,24 @@ mod tests {
         }
         fn open(&self, _: Uuid) -> Option<(NamedProject, ProjectGraph)> {
             None
+        }
+    }
+
+    #[test]
+    fn the_hosted_endpoint_annotates_a_persons_reads_of_their_own_work_read_only_and_the_daemons_does_not() {
+        let annotated = |endpoint: Endpoint, name: &str| {
+            let tool = catalog(&tools::specs(), endpoint).into_iter().find(|t| t.name == name).expect("offered");
+            let read_only = tool.annotations.as_ref().and_then(|a| a.read_only_hint) == Some(true);
+            (read_only, tool.input_schema["properties"].as_object().unwrap().contains_key("claim"))
+        };
+        for name in ["task_list", "task_next", "inbox", "prime"] {
+            assert!(annotated(Endpoint::Hosted, name).0, "{name} only reads for a person");
+            assert!(!annotated(Endpoint::Daemon, name).0, "{name} makes a thread's principal");
+        }
+        assert_eq!(annotated(Endpoint::Hosted, "task_next"), (true, false), "offered without its claim");
+        assert_eq!(annotated(Endpoint::Daemon, "task_next"), (false, true));
+        for name in ["inbox_pop", "task_create", "task_start", "read"] {
+            assert!(!annotated(Endpoint::Hosted, name).0, "{name} writes");
         }
     }
 

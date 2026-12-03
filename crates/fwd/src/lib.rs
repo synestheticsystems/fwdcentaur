@@ -6065,7 +6065,13 @@ async fn run(app: &App, command: Command) -> Result<()> {
         },
         Command::Inbox { command, unread, for_handle } => {
             let who = principal_for(app, for_handle.as_deref()).await?;
-            let guidance = lead_guidance(graph, who, app.scope).await?;
+            // A caller that acts as no principal (a person on a hosted endpoint before their first
+            // write in the project) reads its own inbox, which holds nothing, and has no role to
+            // be guided in.
+            let guidance = match app.acting {
+                None if who == app.me => None,
+                _ => lead_guidance(graph, who, app.scope).await?,
+            };
             match command {
                 None => {
                     if let Some(guidance) = guidance {

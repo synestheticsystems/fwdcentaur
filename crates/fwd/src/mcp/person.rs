@@ -190,6 +190,39 @@ mod tests {
         Ok(())
     }
 
+    #[tokio::test]
+    async fn a_person_with_no_principal_in_a_project_reads_it_and_still_has_none() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let node = fwd_core::durable::open(SqliteStorageEngine::open_in_memory().await?).await?;
+        let ctx = node.context_async(DEFAULT_CONTEXT).await?;
+        let graph = ProjectGraph::ensure(ctx.clone(), Uuid::new_v4(), "garden").await?;
+        let paths = Paths { runtime_dir: dir.path().join("run"), data_dir: dir.path().join("data") };
+        let hosting = PersonHosting::open(ctx, paths, "https://web.example.com/".into()).await?;
+        let ops = Operations::new(Endpoint::Hosted, Arc::new(NoWake));
+        let (ada, bo) = (person("ada-record", "ada@example.com", None), person("bo-record", "bo@example.com", None));
+        let made =
+            ops.call(&hosting, &bo, "task_create", &args(json!({"project": "garden", "title": "Plant beans"}))).await;
+        assert!(made.result.is_ok(), "{:?}", made.result);
+
+        let listed = ops.call(&hosting, &ada, "task_list", &args(json!({"project": "garden"}))).await.result.unwrap();
+        assert_eq!(listed.as_array().map(Vec::len), Some(1), "the project's task: {listed}");
+        assert!(listed.to_string().contains("Plant beans"));
+        let mine = ops.call(&hosting, &ada, "task_list", &args(json!({"project": "garden", "mine": true}))).await;
+        assert_eq!(mine.result.unwrap(), json!([]), "nothing is assigned to a person with no principal");
+        for (tool, call) in [("inbox", json!({})), ("task_next", json!({})), ("prime", json!({}))] {
+            let mut call = call;
+            call["project"] = json!("garden");
+            let read = ops.call(&hosting, &ada, tool, &args(call)).await;
+            assert!(read.result.is_ok(), "{tool}: {:?}", read.result);
+        }
+        let inbox = ops.call(&hosting, &ada, "inbox", &args(json!({"project": "garden"}))).await;
+        assert_eq!(inbox.result.unwrap(), json!([]), "nothing waits for a person with no principal");
+        let claim = ops.call(&hosting, &ada, "task_next", &args(json!({"project": "garden", "claim": true}))).await;
+        assert!(claim.result.unwrap_err().contains("claim a task with task_start"));
+        assert!(person_principal(&graph, "ada-record").await?.is_none(), "no read made the person's principal");
+        Ok(())
+    }
+
     #[test]
     fn a_persons_handle_is_their_emails_local_part_in_the_handles_letters() {
         assert_eq!(person_handle("Ada.Lovelace@example.com"), "ada-lovelace");

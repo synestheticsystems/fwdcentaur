@@ -130,8 +130,15 @@ pub(crate) async fn for_agent(
 /// thread an MCP call comes from, which is an agent and is read as one.
 pub(crate) async fn for_app(app: &App, max_chars: Option<usize>, include: &[Section]) -> Result<()> {
     let graph = app.graph();
-    let holdings = working_set::read(graph, app.holder(), &extent(include, Some(graph.record()))).await?;
-    let notices = Notices::to(graph, app.me, app.scope).await?;
+    // A caller that acts as no principal (a person on a hosted endpoint before their first write
+    // in the project) holds nothing there, and has no role to be told of.
+    let (holdings, notices) = match app.acting {
+        Some(_) => (
+            working_set::read(graph, app.holder(), &extent(include, Some(graph.record()))).await?,
+            Notices::to(graph, app.me, app.scope).await?,
+        ),
+        None => (Vec::new(), Notices::default()),
+    };
     // An MCP call runs in the daemon, whose directory is no caller's.
     let directory = match app.out {
         Output::Captured(_) => None,
