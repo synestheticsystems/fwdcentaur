@@ -23,6 +23,9 @@ ankurah                = { git = "https://github.com/ankurah/ankurah", rev = "98
 ankurah-storage-sqlite = { git = "https://github.com/ankurah/ankurah", rev = "98627f862e0f913711ad2431077bcb8836bcbb00" }
 ankurah-websocket-server = { git = "https://github.com/ankurah/ankurah", rev = "98627f862e0f913711ad2431077bcb8836bcbb00" }
 ankurah-websocket-client = { git = "https://github.com/ankurah/ankurah", rev = "98627f862e0f913711ad2431077bcb8836bcbb00" }
+# The policy agent of a hosted server's node, which admits a person to the records that carry the
+# Commons' Ownership naming them: fwd-core's tests make owned records under it.
+ankurah-jwt-auth       = { git = "https://github.com/ankurah/ankurah", rev = "98627f862e0f913711ad2431077bcb8836bcbb00" }
 # The shared model definitions fwd's intentions are built on, at a commit that pins the same Ankurah
 # revision as the lines above: crates of two revisions would not share Ankurah's types. Each of its
 # components names its mint, which every durable node fwd opens installs first for those fwd uses
@@ -69,3 +72,9 @@ rusqlite               = { version = "0.32", features = ["bundled", "backup"] }
 rmcp                   = { version = "3.5", default-features = false, features = ["server", "transport-streamable-http-server"] }
 wasm-bindgen           = "0.2"
 js-sys                 = "0.3"
+
+# The RSA key fwd-core's tests sign a person's token with takes about a minute to make unoptimized.
+[profile.dev.package.num-bigint-dig]
+opt-level = 3
+[profile.dev.package.rsa]
+opt-level = 3

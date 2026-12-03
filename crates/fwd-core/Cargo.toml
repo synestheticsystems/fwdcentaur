@@ -77,4 +77,5 @@ getrandom04 = { package = "getrandom", version = "0.4", features = ["wasm_js"], 
 uniffi = { version = "0.29", features = ["tokio"], optional = true }
 
 [dev-dependencies]
+ankurah-jwt-auth = { workspace = true }
 tempfile = { workspace = true }
