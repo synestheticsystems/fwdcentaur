@@ -1651,8 +1651,12 @@ struct App {
     /// The CLI's connection to the daemon; none where the daemon runs the command itself, which has
     /// no daemon to ask for the checkouts it has seen ([`App::client`]).
     client: Option<Client>,
-    /// The port the daemon listens on, which `fwd whoami` prints.
-    daemon_port: u16,
+    /// The port the daemon listens on, which `fwd whoami` prints; none where an MCP endpoint runs
+    /// the command, which `whoami` is not offered to.
+    daemon_port: Option<u16>,
+    /// The address of the web page where a person sees the project's graph, which `fwd prime`
+    /// names: the daemon's own page, or a hosted server's web app ([`mcp::Hosting::page`]).
+    page: String,
     /// Where the command's answer goes ([`Output`]).
     out: Output,
     /// The principal the command's writes are attributed to and its reads are about: the one it acts
@@ -3032,7 +3036,8 @@ async fn connect(
         checkout,
         root,
         graph: client.graph.clone(),
-        daemon_port: client.port,
+        daemon_port: Some(client.port),
+        page: format!("http://127.0.0.1:{}/", client.port),
         client: Some(client),
         out: Output::Stdout,
         me,

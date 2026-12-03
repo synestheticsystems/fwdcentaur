@@ -104,7 +104,8 @@ pub(crate) async fn for_agent(
         };
         let project = resolved.as_ref().map(|r| (r.project.id, r.project.name.as_str()));
         let rest = prime_command(project, directory, typed_as, session);
-        let primer = Primer::new(graph, format, holdings, Some(agent), directory, scope, client.port, rest).await?;
+        let page = format!("http://127.0.0.1:{}/", client.port);
+        let primer = Primer::new(graph, format, holdings, Some(agent), directory, scope, page, rest).await?;
         anyhow::Ok((primer, notices))
     };
     let (primer, notices) = client.while_connected(read).await?;
@@ -137,7 +138,7 @@ pub(crate) async fn for_app(app: &App, max_chars: Option<usize>, include: &[Sect
         Output::Stdout => directory_project(&app.paths),
     };
     let rest = prime_command(Some((app.project.id, &app.project.name)), directory, app.typed_as.as_deref(), None);
-    let primer = Primer::new(graph, app.format, holdings, None, directory, app.scope, app.daemon_port, rest).await?;
+    let primer = Primer::new(graph, app.format, holdings, None, directory, app.scope, app.page.clone(), rest).await?;
     match (primer.answer(max_chars, &notices.lines()), &app.out) {
         (Answer::Text(text), _) => write_answer(&text)?,
         (Answer::Json(value, cut), Output::Captured(_)) => {
@@ -295,7 +296,7 @@ impl Primer {
         agent: Option<&str>,
         directory: Option<Uuid>,
         scope: Option<EntityId>,
-        port: u16,
+        page: String,
         rest_of_prime: String,
     ) -> Result<Primer> {
         let scope = match scope {
@@ -314,7 +315,7 @@ impl Primer {
             agent: agent.map(str::to_string),
             directory,
             scope,
-            page: format!("http://127.0.0.1:{port}/"),
+            page,
             rest_of_prime,
         })
     }

@@ -1,9 +1,9 @@
-//! Who calls a tool of the daemon's MCP endpoint, as the transport attests it, so that what a
-//! thread writes is attributed to that thread and never to the person, to its lead, or to whatever
-//! actor the model would name. The operation layer (`super::Operations`) takes a [`Caller`] and
-//! never reads a transport: the local endpoint makes one from the metadata the Codex host attaches
-//! to every tool call ([`Caller::from_codex_meta`]), and a hosted endpoint can make one from an
-//! authenticated session later, without touching the operations.
+//! Who calls a tool of fwd's MCP endpoint, as the transport attests it, so that what a call
+//! writes is attributed to whoever made it and never to whatever actor the model would name. The
+//! operation layer (`super::Operations`) takes a [`Caller`] and never reads a transport: the
+//! daemon's endpoint makes a [`Thread`] from the metadata the Codex host attaches to every tool
+//! call ([`Thread::from_codex_meta`]), and a hosted endpoint makes a [`Person`] from the token it
+//! checked.
 //!
 //! Local metadata is attribution under local trust, not a security boundary: a process running as
 //! the same user can send any metadata it likes, as it can run `fwd --as` (docs/design/daemon.md).
@@ -25,7 +25,17 @@ pub const TURN_METADATA: &str = "x-codex-turn-metadata";
 
 /// The caller of a tool, as the transport attests it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Caller {
+pub enum Caller {
+    /// A Codex thread, which acts as the agent principal bound to its subject in each project.
+    Thread(Thread),
+    /// A person signed in to a hosted endpoint, who acts as their own person principal in each
+    /// project.
+    Person(Person),
+}
+
+/// A Codex thread that calls the daemon's endpoint, as the metadata Codex attaches names it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Thread {
     /// The subject the principal acting for this caller is bound to (`fwd_core::subject`):
     /// `codex:<session>/<thread>` for a Codex thread.
     pub subject: String,
@@ -38,14 +48,14 @@ pub struct Caller {
     pub parent: Option<String>,
 }
 
-impl Caller {
-    /// The caller of a tool call whose request carries `meta`, its `_meta`, as Codex attaches it to
+impl Thread {
+    /// The thread that makes a tool call whose request carries `meta`, its `_meta`, as Codex attaches it to
     /// every call the model makes (task jDv1EY7K; the identity research in
     /// /private/tmp/fwd-connections-active/identity-report.md): `threadId` and `sessionId`, and the
     /// turn's metadata, whose `thread_id` and `session_id` must be the same two ids. Refused when
     /// any of them is missing, blank or not an id, or when the two disagree, saying which; a call
     /// fwd cannot attribute is never run as anyone.
-    pub fn from_codex_meta(meta: &Map<String, Value>) -> Result<Caller> {
+    pub fn from_codex_meta(meta: &Map<String, Value>) -> Result<Thread> {
         let field = |key: &str| meta.get(key).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty());
         let (Some(thread), Some(session)) = (field("threadId"), field("sessionId")) else {
             bail!(unattributed("the request's _meta names no threadId and sessionId"));
@@ -65,7 +75,7 @@ impl Caller {
         }
         let subject = subject::codex(session, thread)?;
         let parent = turn_field("parent_thread_id").filter(|p| !p.is_empty()).map(str::to_string);
-        Ok(Caller { subject, thread: thread.to_string(), session: session.to_string(), parent })
+        Ok(Thread { subject, thread: thread.to_string(), session: session.to_string(), parent })
     }
 
     /// Whether the caller is the thread at the root of its session tree, which coordinates the
@@ -102,6 +112,33 @@ impl Caller {
     }
 }
 
+/// A person signed in to a hosted endpoint, as the token the endpoint checked names them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Person {
+    /// The id of the person's record on the hosted node, the `sub` of every token the server
+    /// mints for them, which their principal in each project holds as its `auth_subject`.
+    pub id: String,
+    pub email: String,
+    /// What the person is called, when their sign-in said.
+    pub name: Option<String>,
+}
+
+impl Person {
+    /// The handle the person's principal is made with in a project where they have none: their
+    /// email's local part (`super::person::person_handle`).
+    pub fn handle(&self) -> String {
+        super::person::person_handle(&self.email)
+    }
+
+    /// The display name the person's principal is made with: their name, else their handle.
+    pub fn display_name(&self) -> String {
+        match self.name.as_deref().map(str::trim).filter(|n| !n.is_empty()) {
+            Some(name) => name.to_string(),
+            None => self.handle(),
+        }
+    }
+}
+
 /// The refusal of a call fwd cannot attribute to a thread.
 fn unattributed(why: &str) -> String {
     format!(
@@ -124,12 +161,12 @@ mod tests {
             "threadId": "019a-child", "sessionId": "019a-root", "progressToken": 1,
             TURN_METADATA: {"thread_id": "019a-child", "session_id": "019a-root", "parent_thread_id": "019a-root", "turn_id": "t1"},
         }));
-        let caller = Caller::from_codex_meta(&m).expect("attributed");
+        let caller = Thread::from_codex_meta(&m).expect("attributed");
         assert_eq!(caller.subject, "codex:019a-root/019a-child");
         assert_eq!(caller.parent.as_deref(), Some("019a-root"));
         assert!(!caller.main_thread());
         assert_eq!(caller.default_role(), AgentRole::Implementer);
-        let caller = Caller::from_codex_meta(&meta(
+        let caller = Thread::from_codex_meta(&meta(
             json!({"threadId": "s1", "sessionId": "s1", TURN_METADATA: {"thread_id": "s1", "session_id": "s1"}}),
         ))
         .unwrap();
@@ -153,14 +190,14 @@ mod tests {
                 "not a Codex thread id",
             ),
         ] {
-            let refused = Caller::from_codex_meta(&meta(m.clone())).expect_err("refused").to_string();
+            let refused = Thread::from_codex_meta(&meta(m.clone())).expect_err("refused").to_string();
             assert!(refused.contains(why), "{m}: {refused}");
         }
     }
 
     #[test]
     fn a_threads_name_is_the_end_of_its_id_and_longer_on_a_clash() {
-        let caller = Caller {
+        let caller = Thread {
             subject: "codex:x/x".into(),
             thread: "019A3B2C-7D4E-7F00-8A1B-C2D3E4F5A6B7".into(),
             session: "x".into(),
