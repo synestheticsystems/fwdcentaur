@@ -185,26 +185,25 @@ pub(crate) async fn intention(app: &App, command: IntentionCommand) -> Result<()
             let m: MessageView = graph.graph_of(&record.0)?.get(made).await?;
             app.print_made(made_json(message_json(graph, &m).await?), to_text)
         }
-        IntentionCommand::Reword { id, title, words, said_by, note } => {
-            let [title, words, note] = given_texts(app, [title, words, note])?;
+        IntentionCommand::Reword { id, mut title, mut words, said_by, mut note } => {
+            given_texts(app, [title.as_mut(), words.as_mut(), note.as_mut()])?;
             let record = graph.get_placed::<Parts>(app.id(&id, INTENTION).await?).await?;
             let said_by = speaker_named(app, said_by).await?;
             let (title, words, note) = (title.as_deref(), words.as_deref(), note.as_deref());
             intentions::reword(graph, app.me, &record, title, words, said_by, note).await?;
             print_intention(app, &record).await
         }
-        IntentionCommand::Fulfil { id, reason, said_by, note } => {
-            let [reason, note] = given_texts(app, [reason, note])?;
+        IntentionCommand::Fulfil { id, mut reason, said_by, mut note } => {
+            given_texts(app, [reason.as_mut(), note.as_mut()])?;
             let record = graph.get_placed::<Parts>(app.id(&id, INTENTION).await?).await?;
             let said_by = speaker_named(app, said_by).await?;
             intentions::fulfil(graph, app.me, &record, reason.as_deref(), said_by, note.as_deref()).await?;
             print_intention(app, &record).await
         }
-        IntentionCommand::Withdraw { id, reason, said_by, note } => {
-            let [reason, note] = given_texts(app, [Some(reason), note])?;
+        IntentionCommand::Withdraw { id, mut reason, said_by, mut note } => {
+            given_texts(app, [Some(&mut reason), note.as_mut()])?;
             let record = graph.get_placed::<Parts>(app.id(&id, INTENTION).await?).await?;
             let said_by = speaker_named(app, said_by).await?;
-            let reason = reason.unwrap_or_default();
             intentions::withdraw(graph, app.me, &record, &reason, said_by, note.as_deref()).await?;
             print_intention(app, &record).await
         }
@@ -214,8 +213,8 @@ pub(crate) async fn intention(app: &App, command: IntentionCommand) -> Result<()
             let assignment = intentions::assign(graph, app.me, &record, to).await?;
             print_assignment(app, &record, &assignment).await
         }
-        IntentionCommand::Unassign { id, to, note } => {
-            let [note] = given_texts(app, [note])?;
+        IntentionCommand::Unassign { id, to, mut note } => {
+            given_texts(app, [note.as_mut()])?;
             let record = followed_intention(app, &id).await?;
             // No --to names the caller.
             let mut from = Vec::with_capacity(to.len().max(1));
@@ -293,19 +292,18 @@ async fn principal_anywhere(app: &App, named: &str) -> Result<EntityId> {
     }
 }
 
-/// The texts a command was given, each as typed, or for the one given as `-` standard input whole
-/// ([`given_text`]). Standard input is read once, so two given as `-` are refused rather than the
-/// second read as nothing.
-fn given_texts<const N: usize>(app: &App, mut texts: [Option<String>; N]) -> Result<[Option<String>; N]> {
-    if texts.iter().filter(|t| t.as_deref() == Some("-")).count() > 1 {
+/// Reads standard input whole into the one of the texts a command was given as `-` ([`given_text`]),
+/// leaving each other as typed. Standard input is read once, so two given as `-` are refused rather
+/// than the second read as nothing.
+fn given_texts<const N: usize>(app: &App, texts: [Option<&mut String>; N]) -> Result<()> {
+    let mut texts: Vec<&mut String> = texts.into_iter().flatten().collect();
+    if texts.iter().filter(|t| t.as_str() == "-").count() > 1 {
         bail!("standard input is read once, so give `-` to one of the texts alone");
     }
-    for text in texts.iter_mut() {
-        if let Some(typed) = text.take() {
-            *text = Some(given_text(app, typed)?);
-        }
+    for text in &mut texts {
+        **text = given_text(app, std::mem::take(*text))?;
     }
-    Ok(texts)
+    Ok(())
 }
 
 /// What a change to the intention `record` answers: the intention as it stands, as JSON or as text
