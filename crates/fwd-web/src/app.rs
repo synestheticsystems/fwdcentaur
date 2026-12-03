@@ -369,7 +369,7 @@ fn ProjectPicker() -> impl IntoView {
 fn new_project_link() -> impl IntoView {
     #[cfg(feature = "cloud")]
     {
-        view! { <a class="navlink" href=cloud::NEW_PROJECT_PATH>"New project"</a> }
+        view! { <a class="navlink" href=crate::new_project::NEW_PROJECT_PATH>"New project"</a> }
     }
     #[cfg(not(feature = "cloud"))]
     {}

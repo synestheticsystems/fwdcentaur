@@ -7,8 +7,9 @@
 //!
 //! The page boots no node: it asks the server's API alone.
 
-use crate::app::cloud::{session_over, NEW_PROJECT_PATH};
+use crate::app::cloud::session_over;
 use crate::cloud_api::{Api, ApiFailure, PendingPairing};
+use crate::new_project::NEW_PROJECT_PATH;
 use crate::session::HostedProject;
 use leptos::prelude::*;
 use wasm_bindgen_futures::spawn_local;

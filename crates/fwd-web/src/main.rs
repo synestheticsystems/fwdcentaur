@@ -47,6 +47,8 @@ mod mentions;
 mod message_row;
 mod modes;
 mod navigation;
+#[cfg(feature = "cloud")]
+mod new_project;
 mod new_task;
 mod notification_card;
 mod page_state;
