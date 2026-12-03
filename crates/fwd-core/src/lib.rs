@@ -17,6 +17,7 @@ pub mod anchoring;
 #[cfg(feature = "native")]
 pub mod backup;
 mod calendar;
+pub mod catalog;
 pub mod conversion;
 #[cfg(feature = "native")]
 pub mod daemon;
