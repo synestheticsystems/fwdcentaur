@@ -51,6 +51,9 @@
 //!
 //! - The node's catalog of model definitions is no project's, and is read whole (`catalog`).
 //!
+//! - On a node shared by several people, a project made for one of them carries the Commons'
+//!   `Ownership` naming them, by which the node's access policy admits them (`ownership`).
+//!
 //! - A record changes project in one write alone, [`ProjectTransaction::take_in`], which a task's
 //!   move to another project makes (`task_move`); every other write of a project's graph makes and
 //!   changes that project's records alone.
@@ -74,6 +77,7 @@ use std::collections::BTreeSet;
 use uuid::Uuid;
 
 mod catalog;
+mod ownership;
 mod placed;
 
 /// A model whose records each name their project: the nine models of a project's work,
