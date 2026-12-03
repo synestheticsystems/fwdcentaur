@@ -155,16 +155,13 @@ fn Decide(api: Api, pending: PendingPairing, projects: Vec<HostedProject>, step:
     let (allow, deny) = (answer.clone(), answer);
     let minutes = pending.expires_in.div_ceil(60);
     view! {
-        <p>"The wallboard asking shows this code. Check that it is the same:"</p>
-        <p style="font-family: ui-monospace, monospace; font-size: 2rem; letter-spacing: .12em; margin: 8px 0">{pending.user_code.clone()}</p>
         <p><strong>
             "Allow lets the display showing this code read everything you own in fwd, in every one of your projects, for thirty days. "
             "It shows the project you pick below, but it could read your other projects too. It cannot change anything."
         </strong></p>
-        <p>
-            "Allow only a display you can see in front of you, showing this same code. If someone sent you this link or read this code "
-            "to you, choose Deny: Allow would let them read all of your projects."
-        </p>
+        <p>"Allow only a display you can see in front of you, showing this same code:"</p>
+        <p style="font-family: ui-monospace, monospace; font-size: 2rem; letter-spacing: .12em; margin: 8px 0">{pending.user_code.clone()}</p>
+        <p>"If someone sent you this link or read this code to you, choose Deny: Allow would let them read all of your projects."</p>
         <p>
             <label>
                 "Show "

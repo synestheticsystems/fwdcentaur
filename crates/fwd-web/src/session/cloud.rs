@@ -15,6 +15,7 @@ use crate::cloud_api::{Api, ApiFailure};
 use ankurah_jwt_auth::{parse_claims_unverified, JwtAgent, JwtClaims, JwtContext};
 use fwd_core::daemon_socket;
 use fwd_core::model::{Principal, PrincipalKind, PrincipalView};
+use fwd_core::ops;
 use fwd_core::project_graph::ProjectGraph;
 use fwd_core::query::with_string;
 use leptos::prelude::*;
@@ -55,9 +56,12 @@ pub enum WallboardNodeError {
 /// projects the server lists for them (the one `?p=` names, else the one this tab last opened,
 /// else the first), and makes that person's principal in the project the one acting.
 pub async fn boot(api: Api, projects: Vec<HostedProject>) -> Result<(), BootFailure> {
+    // A server whose health check names no build in JSON is never offered as newer.
     let health = api.server().join("/health").expect("a path joins any server origin").to_string();
     if let Some(answer) = get(&health).await.filter(web_sys::Response::ok) {
-        booted_against(health, named_build(answer).await);
+        if let Ok(build) = named_build(answer).await {
+            booted_against(health, build);
+        }
     }
     let claims = claims(api.token()).map_err(BootFailure::Failed)?;
     let credential = JwtContext::from_claims(claims.clone(), api.token().to_string());
@@ -83,9 +87,14 @@ pub async fn boot(api: Api, projects: Vec<HostedProject>) -> Result<(), BootFail
     let handle = person_handle(&claims.email);
     let display_name =
         claims.name.as_deref().map(str::trim).filter(|name| !name.is_empty()).unwrap_or(&handle).to_string();
-    let me = ensure_person(&super::graph(), &claims.sub, &handle, &display_name).await.map_err(|e| {
+    let graph = super::graph();
+    let me = ensure_person(&graph, &claims.sub, &handle, &display_name).await.map_err(|e| {
         BootFailure::Failed(format!("The page could not find or make your principal in this project: {e}"))
     })?;
+    // The person owns the project, so they belong to it, and its pickers offer them, from the start.
+    ops::join(&graph, me.id())
+        .await
+        .map_err(|e| BootFailure::Failed(format!("The page could not record that you belong to this project: {e}")))?;
     acting().set(Some(me));
     Ok(())
 }

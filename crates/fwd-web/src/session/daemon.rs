@@ -80,7 +80,10 @@ pub async fn boot() -> Result<(), String> {
     let booted_twice = || "the page booted twice".to_string();
     project_list().set(projects.clone());
     LOCKED.set(locked).map_err(|_| booted_twice())?;
-    booted_against(health_address, build);
+    match build {
+        Ok(build) => booted_against(health_address, build),
+        Err(why) => tracing::warn!("{why}; the page cannot tell when the daemon restarts on another build"),
+    }
     let project =
         choose(&projects, query_param(fwd_core::route::PROJECT_PARAM).as_deref(), remembered().as_deref(), locked)?;
     if let Some(error) = &project.error {

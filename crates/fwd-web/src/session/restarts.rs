@@ -41,15 +41,10 @@ pub(super) async fn named_build(health: web_sys::Response) -> Result<Option<Stri
     Ok(health["build"].as_str().map(str::to_string))
 }
 
-/// Notes the build the host at `health`, its `/health` address, named as the page booted, or why it
-/// could not be read, in which case the page never offers another.
-pub(super) fn booted_against(health: String, build: Result<Option<String>, String>) {
-    match build {
-        Ok(build) => {
-            let _ = BOOTED_ON.set((health, build));
-        }
-        Err(why) => tracing::warn!("{why}; the page cannot tell when its host restarts on another build"),
-    }
+/// Notes the build the host at `health`, its `/health` address, named as the page booted. A page
+/// that never notes one never offers another.
+pub(super) fn booted_against(health: String, build: Option<String>) {
+    let _ = BOOTED_ON.set((health, build));
 }
 
 /// The build the page booted against, as the host named it, for the bar that offers a newer one
