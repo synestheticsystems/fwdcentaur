@@ -403,7 +403,7 @@ async fn a_reply_through_a_notification_kept_after_its_task_moved_is_made_where_
 }
 
 /// What a running `fwd task move` says on standard error while another move holds the node's move
-/// lock (`MOVE_WAITS` in crates/fwd/src/main.rs).
+/// lock (`MOVE_WAITS` in crates/fwd/src/lib.rs).
 const WAITS: &str = "fwd: another task move is running on this node; this one waits for it to end";
 
 /// A `fwd task move` left running ([`Daemon::start`]): the process, the file its standard output
