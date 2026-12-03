@@ -212,7 +212,7 @@ fn each_action_on_an_intention_runs_as_the_pane_runs_it() -> Result<()> {
     assert_eq!(why, "not my intention", "what the pane gives when the person types nothing");
     pressed(withdraw, why)?;
     let withdrawn = row(&s.view()?);
-    assert_eq!(withdrawn["tags"], json!([{"text": "withdrawn", "tone": null, "at": null}]));
+    assert_eq!(withdrawn["tags"], json!([{"text": "withdrawn", "tone": "ended", "at": null}]));
     let left: Vec<String> = actions(&withdrawn)?.into_iter().map(|(label, ..)| label).collect();
     assert_eq!(left, ["Respond", "Not for this session"]);
 

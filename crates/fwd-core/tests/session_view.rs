@@ -329,7 +329,7 @@ async fn the_active_intentions_are_those_assigned_to_the_sessions_own_thread() -
     let closure = t.alpha.component_of::<ClosedView>(&done.0).await?.expect("closed");
     let closed = date(closure.closed()?.expect("when it closed").unix_millis());
     assert_eq!(row(&done)["lines"][1], format!("fulfilled on {closed}"));
-    assert_eq!(row(&done)["tags"], json!([{"text": "fulfilled", "tone": null, "at": null}]));
+    assert_eq!(row(&done)["tags"], json!([{"text": "fulfilled", "tone": "ended", "at": null}]));
     assert_eq!(row(&subagents), Value::Null, "the subagent's is not the session's");
     Ok(())
 }

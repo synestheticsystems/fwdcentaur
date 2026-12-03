@@ -202,6 +202,9 @@ pub struct Tag {
 pub enum Tone {
     /// It waits on the person.
     Attention,
+    /// The record has ended: an intention fulfilled or withdrawn, which stays on the session until
+    /// whoever holds it takes it off, so that a reader can show it apart from those still open.
+    Ended,
 }
 
 /// What the person can do from a row: run the program `fwd` with `args`, no shell, from any
@@ -373,7 +376,8 @@ struct Assignment {
 /// The intention `assigned` found, read in its `there`, where `project` says whose it is, as a row:
 /// titled by its title; its description its line, attributed to the speaker its latest quotation
 /// names, by name, and the day those words were written down (`intentions::whose_words_among`); for
-/// one since fulfilled or withdrawn, a line after them saying so and when, and a tag; its project's
+/// one since fulfilled or withdrawn, a line after them saying so and when, and a tag saying how it
+/// ended, of the tone that marks it ended ([`Tone::Ended`]); its project's
 /// name as a tag when that is not its principal's, and for one in an agent's words a tag saying
 /// whose, so that the list shows which intentions no person stated; no path, since the page has
 /// none for an intention yet; and what the person can do with it, with the line saying why they
@@ -417,7 +421,7 @@ async fn intention_row(
     if let (Some(ended), Some(closed)) = (ended, &closed) {
         let on = closed.closed()?.map(|at| format!(" on {}", date(at.unix_millis()))).unwrap_or_default();
         lines.push(format!("{ended}{on}"));
-        tags.push(Tag::plain(&ended.to_string()));
+        tags.push(Tag { tone: Some(Tone::Ended), ..Tag::plain(&ended.to_string()) });
     }
     let speaking = speaker.zip(attribution.as_ref().map(|a| a.by.as_str()));
     let (actions, why_not) =

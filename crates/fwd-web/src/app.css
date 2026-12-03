@@ -792,6 +792,50 @@ details[open] > summary .open-title { display: block; }
 .answer-form input { min-height: 34px; }
 .answer-form textarea:focus, .answer-form input:focus { border-color: var(--accent); outline: none; }
 .answer-form .error { margin: 7px 0 0; font-size: calc(12rem / 14); }
+/* An intention's row (companion/intention.rs). Opened: its words; Respond, the main act; then a
+   quiet line of what else the person can do, Edit title and Cross out…, with its short id at the
+   right; what an act did, or why it failed, small beneath it. The title of one that has ended, or
+   that the person removed from this session, is struck through and quiet. While the title is
+   edited, the box takes the title's place, and the title's line is out of sight. */
+.intention-row.ended .closed-title, .intention-row.removed .closed-title { color: var(--muted); text-decoration: line-through; }
+summary.record-head[hidden] { display: none; }
+.intention-note { margin: 9px 0 0; color: var(--muted); font-size: calc(12rem / 14); }
+.keyboard-hint { margin: 5px 0 0; color: var(--muted); font-size: calc(11rem / 14); }
+.intention-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-top: 12px; }
+.intention-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; }
+.intention-tools > .copy-id { margin-left: auto; }
+.action-status { margin: 9px 0 0; color: var(--muted); font-size: calc(12rem / 14); }
+.action-status.error { color: var(--danger); }
+.response-receipt { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
+.response-receipt .response-words { margin: 0; }
+.title-editor { margin: 0 4px 10px 23px; }
+.title-editor label { display: block; margin-bottom: 5px; color: var(--muted); font-size: calc(12rem / 14); }
+.title-editor textarea { display: block; width: 100%; min-height: 64px; padding: 7px 9px; font: inherit; font-weight: 500; color: var(--ink); background: var(--panel); border: 1px solid var(--accent); border-radius: 6px; resize: vertical; }
+.title-editor .record-footer { justify-content: space-between; }
+.title-editor .keyboard-hint { margin: 0; }
+/* Cross out…: the two things it can mean, each a choice saying what it does, an optional reason,
+   and one button named for the choice made, quietly red once there is one. */
+.crossout-form { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
+.crossout-form fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+.crossout-form legend { padding: 0 0 8px; font-size: calc(13rem / 14); font-weight: 500; }
+.crossout-option { display: flex; align-items: flex-start; gap: 9px; padding: 8px 0; cursor: pointer; }
+.crossout-option input { flex-shrink: 0; width: 15px; height: 15px; margin: 4px 0 0; accent-color: var(--accent); }
+.crossout-option small { display: block; margin-top: 2px; color: var(--muted); font-size: calc(12rem / 14); }
+.crossout-form .answer-form { margin-top: 8px; }
+.crossout-form textarea { min-height: 62px; }
+.crossout-form .record-footer { justify-content: flex-start; }
+.crossout-submit:not(:disabled) { color: var(--danger); border-color: var(--danger); }
+/* An intention the person removed from this session (companion/intention/removals.rs), where its
+   row stood: its title on a line that keeps the caret's room, what became of the removal, and the
+   reason they gave. */
+.removal-receipt p { margin: 0; }
+.removal-receipt .removal-reason { margin-top: 7px; }
+/* The controls of the view take a touch: nothing waits on a hover, and on a screen with no pointer
+   that hovers each is a finger's height. */
+.companion .btn:focus-visible, .companion .copy-id:focus-visible, .crossout-option input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+@media (hover: none) {
+  .companion .btn, .companion .copy-id, .companion .record-head { min-height: 44px; }
+}
 /* A reply the daemon has not confirmed whose question's row is gone (companion/replies.rs): under
    the title, above what the view shows, with its words as sent, why, and what the person can do. */
 .replies-apart { padding: 10px 16px; background: var(--bg); border-bottom: 1px solid var(--line); }

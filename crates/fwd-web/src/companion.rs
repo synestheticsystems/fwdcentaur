@@ -14,10 +14,12 @@
 //! more than one. Each part of the page takes the id of what it draws and looks it up in the
 //! document as the document changes, so that a record is drawn again only when it changes itself,
 //! and stays open or closed as the person left it. A reply the person sent that the daemon has not
-//! confirmed is the page's, not its row's (`replies.rs`).
+//! confirmed is the page's, not its row's (`replies.rs`), and so is an intention they removed from
+//! the session, whose row leaves the document (`intention/removals.rs`).
 
 mod answer;
 mod follow;
+mod intention;
 mod markdown;
 mod record;
 mod replies;
@@ -67,6 +69,7 @@ pub fn Companion(session: String) -> impl IntoView {
     });
     on_cleanup(move || follow.stop());
     provide_context(RwSignal::new(Replies::default()));
+    provide_context(RwSignal::new(intention::Removals::default()));
     keep_ages();
     let title = Memo::new(move |_| doc.with(|d| d.as_ref().map_or_else(|| TITLE.to_string(), |d| d.title.clone())));
     // The tab says what the page shows, and the app's name again once the page shows the app.

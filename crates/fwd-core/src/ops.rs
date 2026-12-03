@@ -1127,7 +1127,7 @@ pub async fn serving_words(graph: &ProjectGraph, serving: &Serving) -> String {
 }
 
 /// `items` joined for a sentence: `a`, `a and b`, `a, b and c`.
-pub(crate) fn and_list(items: &[String]) -> String {
+pub fn and_list(items: &[String]) -> String {
     match items.split_last() {
         Some((last, [])) => last.clone(),
         Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
