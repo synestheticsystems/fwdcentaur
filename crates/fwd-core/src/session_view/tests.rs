@@ -261,7 +261,7 @@ fn an_intention_offers_what_its_rules_let_the_person_do_and_says_why_not_the_res
     let all = ["Respond", "Retitle", "Not my intention", "Not for this session"];
     let without_changes = ["Respond", "Not for this session"];
 
-    let (own, line) = intention_actions(&me, it, &project(1), true, Some((id(2), "tester")), &holding);
+    let (own, line) = intention::intention_actions(&me, it, &project(1), true, Some((id(2), "tester")), &holding);
     assert_eq!((labels(&own), line), (all.map(String::from).to_vec(), None));
     let args = |a: &Action| a.args.iter().map(String::as_str).collect::<Vec<_>>().join(" ");
     let (beta, mine) = (project(1).uuid.to_string(), id(2).to_base64());
@@ -280,18 +280,18 @@ fn an_intention_offers_what_its_rules_let_the_person_do_and_says_why_not_the_res
         own.iter().map(|a| a.input.as_ref().map(|i| (i.multiline, i.default.as_deref())).unwrap()).collect();
     assert_eq!(inputs, [(true, None), (false, None), (true, Some("not my intention")), (true, None)]);
 
-    let (theirs, line) = intention_actions(&me, it, &project(1), true, Some((id(30), "Ines")), &holding);
+    let (theirs, line) = intention::intention_actions(&me, it, &project(1), true, Some((id(30), "Ines")), &holding);
     assert_eq!(labels(&theirs), without_changes.map(String::from));
     assert_eq!(line.as_deref(), Some("In the words of Ines, who alone can retitle or withdraw it."));
-    let (no_ones, line) = intention_actions(&me, it, &project(1), true, None, &holding);
+    let (no_ones, line) = intention::intention_actions(&me, it, &project(1), true, None, &holding);
     assert_eq!(labels(&no_ones), without_changes.map(String::from));
     assert_eq!(line.as_deref(), Some("No quotation says whose words it is in, so no one can retitle or withdraw it."));
     for speaker in [Some((id(2), "tester")), Some((id(30), "Ines")), None] {
-        let (ended, line) = intention_actions(&me, it, &project(1), false, speaker, &holding);
+        let (ended, line) = intention::intention_actions(&me, it, &project(1), false, speaker, &holding);
         assert_eq!((labels(&ended), line), (without_changes.map(String::from).to_vec(), None));
     }
 
-    let (elsewhere, line) = intention_actions(&me, it, &project(2), true, Some((id(2), "tester")), &holding);
+    let (elsewhere, line) = intention::intention_actions(&me, it, &project(2), true, Some((id(2), "tester")), &holding);
     assert!(elsewhere.is_empty());
     assert_eq!(
         line.as_deref(),
@@ -299,7 +299,7 @@ fn an_intention_offers_what_its_rules_let_the_person_do_and_says_why_not_the_res
     );
     let no_person = Person { handle: None, said: Some("an agent".into()), ..person(&[]) };
     let no_person = Person { principals: BTreeMap::new(), ..no_person };
-    assert_eq!(intention_actions(&no_person, it, &project(1), true, None, &holding), (Vec::new(), None));
+    assert_eq!(intention::intention_actions(&no_person, it, &project(1), true, None, &holding), (Vec::new(), None));
 }
 
 /// A question asked of the person, now in a project where they have no principal of their own,

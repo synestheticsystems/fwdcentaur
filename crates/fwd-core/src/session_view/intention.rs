@@ -1,0 +1,182 @@
+//! The session's active intentions as the view shows them: each intention assigned to the
+//! principals of the session's own thread, once, with every one of them that holds it, as a row
+//! that says what it holds and whose words they are, and offers what the person can do with it, so
+//! that they can answer an intention, correct it or cross it out where they read it.
+
+use super::text::{plain, unpaged_block, LINE_LIMIT, TITLE_LIMIT};
+use super::{pane_action, Act, Action, Byline, Input, Person, Row, RowKind, Tag, Tone, NOT_FOUND};
+use crate::decision_log::date;
+use crate::intentions::{self, Parts};
+use crate::model::{PlacementView, PrincipalKind, PrincipalView};
+use crate::project_graph::{Followed, ProjectGraph, ProjectRecord, Whose};
+use crate::subject;
+use crate::working_set::Holding;
+use ankurah::EntityId;
+use ankurah_commons::records::ClosedView;
+use anyhow::Result;
+
+/// An intention assigned to principals of the session's own thread, with every one of them that
+/// holds it, whom its row's "Not for this session" takes it off: read, as the first of them to hold
+/// it reads it, in `there`, the graph of that one's project, `read_in`.
+pub(super) struct HeldIntention {
+    pub(super) id: EntityId,
+    there: ProjectGraph,
+    read_in: ProjectRecord,
+    followed: Followed<(PlacementView, Parts)>,
+    holding: Vec<EntityId>,
+}
+
+/// The intentions assigned to the principals of the session's own thread among `holdings`, of any
+/// project, each once, the first principal's first and each principal's in the order they were
+/// assigned (`intentions::assigned_to`), read through `graph`, any project's graph of the node.
+pub(super) async fn held_by_own_thread(graph: &ProjectGraph, holdings: &[Holding]) -> Result<Vec<HeldIntention>> {
+    let mut held: Vec<HeldIntention> = Vec::new();
+    let own_thread = holdings.iter().filter(|h| h.subject.as_deref().is_some_and(subject::is_main_thread));
+    for h in own_thread {
+        let there = graph.graph_of_project(&h.project);
+        for (id, followed) in intentions::assigned_to(&there, h.principal).await? {
+            match held.iter_mut().find(|i| i.id == id) {
+                Some(i) => i.holding.push(h.principal),
+                None => held.push(HeldIntention {
+                    id,
+                    there: there.clone(),
+                    read_in: h.project.clone(),
+                    followed,
+                    holding: vec![h.principal],
+                }),
+            }
+        }
+    }
+    Ok(held)
+}
+
+impl HeldIntention {
+    /// The intention's row, for `person`: titled by its title; its description its line, attributed
+    /// to the speaker its latest quotation names, by name, and the day those words were written down
+    /// (`intentions::whose_words_among`); for one since fulfilled or withdrawn, a line after them
+    /// saying so and when, and a tag saying how it ended, of the tone that marks it ended
+    /// ([`Tone::Ended`]); its project's name as a tag when that is not its principal's, and for one
+    /// in an agent's words a tag saying whose, so that the list shows which intentions no person
+    /// stated; no path, since the page has none for an intention yet; and what the person can do
+    /// with it, with the line saying why they can do no more where that is so
+    /// ([`intention_actions`]). The records joined to it go to `quoted` as soon as they are read,
+    /// so that the view follows its quotations even when the row cannot be made. None when the
+    /// intention cannot be followed or read, which its section says by count.
+    pub(super) async fn row(&self, person: &Person, quoted: &mut Vec<EntityId>) -> Option<Row> {
+        match &self.followed {
+            Followed::Held { project, found, .. } => self.read_row(project, found, person, quoted).await.ok(),
+            Followed::NotHeld => None,
+        }
+    }
+
+    /// [`HeldIntention::row`] of the intention it followed, `record`, where `project` says whose it
+    /// is.
+    async fn read_row(
+        &self,
+        project: &Whose,
+        record: &(PlacementView, Parts),
+        person: &Person,
+        quoted: &mut Vec<EntityId>,
+    ) -> Result<Row> {
+        let (there, (placement, (intention, _))) = (&self.there, record);
+        let placed_in = match project {
+            Whose::This => &self.read_in,
+            Whose::Other(p) => p,
+        };
+        let joined = intentions::joined_to(there, placement.id()).await?;
+        quoted.extend(&joined);
+        let mut tags = Vec::new();
+        if let Whose::Other(p) = project {
+            tags.push(Tag::plain(&p.name));
+        }
+        let (mut attribution, mut speaker) = (None, None);
+        if let Some((Some(said_by), recorded)) = intentions::whose_words_among(there, &joined).await? {
+            let (name, kind) = match there.follow::<PrincipalView>(said_by).await? {
+                Followed::Held { found, .. } => (found.display_name()?, Some(found.kind()?)),
+                Followed::NotHeld => (NOT_FOUND.into(), None),
+            };
+            let name = plain(&name, TITLE_LIMIT);
+            if kind == Some(PrincipalKind::Agent) {
+                tags.push(Tag::plain(&format!("in {name}'s words")));
+            }
+            attribution = Some(Byline { by: name, at: date(recorded.created()?.unix_millis()) });
+            speaker = Some(said_by);
+        }
+        let mut lines: Vec<String> = unpaged_block(&intention.description()?).into_iter().collect();
+        let closed = there.component_of::<ClosedView>(placement).await?;
+        let ended = intentions::outcome(closed.as_ref())?;
+        if let (Some(ended), Some(closed)) = (ended, &closed) {
+            let on = closed.closed()?.map(|at| format!(" on {}", date(at.unix_millis()))).unwrap_or_default();
+            lines.push(format!("{ended}{on}"));
+            tags.push(Tag { tone: Some(Tone::Ended), ..Tag::plain(&ended.to_string()) });
+        }
+        let speaking = speaker.zip(attribution.as_ref().map(|a| a.by.as_str()));
+        let (actions, why_not) =
+            intention_actions(person, placement.id(), placed_in, ended.is_none(), speaking, &self.holding);
+        lines.extend(why_not);
+        Ok(Row {
+            id: placement.id(),
+            kind: RowKind::Intention,
+            title: plain(&intention.title()?, TITLE_LIMIT),
+            title_is_cut: false,
+            tags,
+            lines,
+            attribution,
+            path: None,
+            actions,
+        })
+    }
+}
+
+/// The reason a withdrawal records when the person gives none: the choice they made, in plain
+/// words, since an intention is withdrawn with a reason.
+const NOT_MY_INTENTION: &str = "not my intention";
+
+/// What the person can do from the row of the intention `intention`, placed in `placed_in`, and
+/// the line that says why they can do no more, where that is so. Where they have a principal of
+/// their own in its project, acting as that one: respond to it, and take it off `holding`, the
+/// principals of the session's own thread that hold it; and while it is `open` and its `speaker`
+/// is that very principal, retitle it and withdraw it, since only an intention's speaker changes
+/// it (`intentions::reword`), so that a line says whose words it is in where they are another's,
+/// or no one's. Where they have none, nothing, and a line saying why.
+pub(super) fn intention_actions(
+    person: &Person,
+    intention: EntityId,
+    placed_in: &ProjectRecord,
+    open: bool,
+    speaker: Option<(EntityId, &str)>,
+    holding: &[EntityId],
+) -> (Vec<Action>, Option<String>) {
+    let Some(me) = person.principal_in(placed_in.record) else {
+        return (Vec::new(), person.cannot_act_on(placed_in));
+    };
+    let id = intention.to_base64();
+    // `fwd intention <verb> <the intention> <rest>`, as `me` in its project.
+    let action = |act, label: &str, verb: &str, rest: &[&str], input| {
+        let command: Vec<String> = ["intention", verb, &id].iter().chain(rest).map(|w| w.to_string()).collect();
+        pane_action(act, label, placed_in, me, &command, input)
+    };
+    let typed = |prompt: &str, multiline: bool| Input { prompt: prompt.into(), multiline, default: None };
+    let mut actions = vec![action(Act::Respond, "Respond", "respond", &["-"], typed("Your response", true))];
+    let mut line = None;
+    match speaker {
+        Some((said_by, _)) if open && said_by == me => {
+            actions.push(action(Act::Retitle, "Retitle", "reword", &["--title", "-"], typed("Its new title", false)));
+            let why = Input { default: Some(NOT_MY_INTENTION.into()), ..typed("Why, if you want to say", true) };
+            actions.push(action(Act::Withdraw, "Not my intention", "withdraw", &["--reason", "-"], why));
+        }
+        Some((_, name)) if open => {
+            line = Some(format!("In the words of {name}, who alone can retitle or withdraw it."))
+        }
+        None if open => {
+            line = Some("No quotation says whose words it is in, so no one can retitle or withdraw it.".into())
+        }
+        _ => {}
+    }
+    let named: Vec<String> = holding.iter().map(EntityId::to_base64).collect();
+    let mut rest: Vec<&str> = named.iter().flat_map(|p| ["--to", p.as_str()]).collect();
+    rest.extend(["--note", "-"]);
+    let note = typed("A note, if you want to add one", true);
+    actions.push(action(Act::Unassign { from: holding.to_vec() }, "Not for this session", "unassign", &rest, note));
+    (actions, line.map(|line| plain(&line, LINE_LIMIT)))
+}
