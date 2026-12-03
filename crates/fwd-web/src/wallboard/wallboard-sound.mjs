@@ -1,9 +1,10 @@
-// Original synthesized clips, bundled with the wallboard and loaded from its own server.
+// Original synthesized clips, bundled with the wallboard and loaded from its own server, beside the
+// page: at the root of the launcher's server, under /wallboard/ on the hosted one.
 import { reasonOf } from './wallboard-diagnostics.mjs';
 
 export async function loadSounds(context) {
   return Object.fromEntries(await Promise.all(['arrival', 'departure', 'edit'].map(async kind => {
-    const response = await fetch(`/sounds/${kind}.wav`, { signal: AbortSignal.timeout(5000) });
+    const response = await fetch(`sounds/${kind}.wav`, { signal: AbortSignal.timeout(5000) });
     if (!response.ok) throw Error('Wallboard sound unavailable');
     return [kind, await context.decodeAudioData(await response.arrayBuffer())];
   })));

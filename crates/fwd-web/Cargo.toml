@@ -22,8 +22,8 @@ wallboard = ["dep:serde", "dep:unicode-width"]
 # where the local daemon admits whoever reaches it. Built alone it is the web app, with `wallboard`
 # the paired wallboard.
 cloud = [
-    "dep:ankurah-jwt-auth", "dep:base64", "dep:getrandom", "dep:serde", "dep:sha2", "dep:thiserror",
-    "dep:tracing-subscriber", "dep:url",
+    "dep:ankurah-jwt-auth", "dep:base64", "dep:getrandom", "dep:qrcode", "dep:serde", "dep:sha2",
+    "dep:thiserror", "dep:tracing-subscriber", "dep:url",
     "web-sys/Headers", "web-sys/History", "web-sys/Request", "web-sys/RequestCache", "web-sys/RequestInit",
 ]
 
@@ -62,6 +62,8 @@ serde = { version = "1", features = ["derive"], optional = true }
 # The wallboard reckons the columns a character takes by its East Asian Width; the CJK tables, which
 # count ambiguous characters wide, it never reads.
 unicode-width = { version = "0.2", default-features = false, optional = true }
+# The hosted wallboard's pairing screen draws the address a person opens to approve it as a QR code, in SVG.
+qrcode = { version = "0.14", default-features = false, features = ["svg"], optional = true }
 serde_json = "1"
 # The cloud build's node: an ephemeral JwtAgent, which takes the server's policy and sends the
 # session's token with each request.
