@@ -56,14 +56,16 @@ impl ProjectTransaction {
     /// The project's owner, none for a project with no owner: read from the project's record the
     /// first time one of its graph's transactions makes a record, and kept for the graph's later
     /// ones, since a project's owner does not change. A project's record the context cannot read
-    /// is refused, never taken for one with no owner.
+    /// is refused, never taken for one with no owner. A client's node that has lost the node that
+    /// keeps the records reads the copy it holds, so that it writes while it is away as it always
+    /// has.
     async fn owner(&self) -> Result<Option<EntityId>, ProjectGraphError> {
         if let Some(known) = self.owner.get() {
             return Ok(*known);
         }
         // Bound before the project's record is read through it.
         self.ctx.resolve_model_id::<Ownership>().await.map_err(RetrievalError::from)?;
-        let project: ProjectView = self.ctx.get(self.project).await?;
+        let project: ProjectView = self.ctx.get_cached(self.project).await?;
         let read = match OwnershipView::from_entity(project.entity().clone()) {
             Ok(ownership) => Some(*ownership.owner()?),
             Err(RetrievalError::MissingComponent { .. }) => None,
