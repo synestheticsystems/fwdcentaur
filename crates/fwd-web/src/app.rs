@@ -4,14 +4,18 @@
 //! the acting principal, the acting principal, the voice messages are read aloud in, the
 //! connection state), above it the bar that offers a newer page once the daemon has restarted on a
 //! newer build, the page the route selects, and the one preview every lozenge on the page shows
-//! (`lozenges.rs`).
+//! (`lozenges.rs`). On a cloud page (`cloud.rs`) the header names the signed-in person in place of
+//! the acting principal's picker.
+
+#[cfg(feature = "cloud")]
+pub mod cloud;
 
 use crate::cards::Notifications;
 use crate::route::{self, Route};
 use crate::scope_filter::{self, HeaderScope, ScopeChoice};
 use crate::session::{self, graph};
 use crate::{anchors, companion, decisions, graph, inbox, lozenges, questions, scopes, tasks};
-use crate::{clock, fmt, speech, store, waiting};
+use crate::{clock, speech, store, waiting};
 use ankurah::signals::Get as AnkurahGet;
 use ankurah::EntityId;
 use fwd_core::model::NotificationView;
@@ -158,11 +162,24 @@ fn Header(scope: Memo<Option<ScopeChoice>>) -> impl IntoView {
                 <NavLink to=Route::Scopes(None) label="Scopes" scope=scope/>
             </nav>
             <div class="topbar-right">
-                <ActingPicker/>
+                {who_acts()}
                 <VoicePicker/>
                 <Connection/>
             </div>
         </header>
+    }
+}
+
+/// Who the page acts as: the principal the local daemon's page picks, or the person signed in to a
+/// cloud page, who acts as no one else.
+fn who_acts() -> impl IntoView {
+    #[cfg(not(feature = "cloud"))]
+    {
+        view! { <ActingPicker/> }
+    }
+    #[cfg(feature = "cloud")]
+    {
+        view! { <cloud::SignedInAs/> }
     }
 }
 
@@ -280,8 +297,20 @@ pub fn BootError(reason: String) -> impl IntoView {
                         </p>
                     }
                 })}
+            {sign_out()}
         </div>
     }
+}
+
+/// On a cloud page, the way out of a card that shows no project: a person whose sign-in the server
+/// refuses, or who signed in as someone else, signs out here.
+fn sign_out() -> impl IntoView {
+    #[cfg(feature = "cloud")]
+    {
+        view! { <p><button class="btn" on:click=|_| cloud::sign_out()>"Sign out"</button></p> }
+    }
+    #[cfg(not(feature = "cloud"))]
+    {}
 }
 
 /// Which project the page shows, among every project the daemon hosts. Choosing another reloads
@@ -331,8 +360,19 @@ fn ProjectPicker() -> impl IntoView {
         <select class="project" title="project" on:change=on_change on:focus=move |_| refresh() on:mousedown=move |_| refresh()>
             {options}
         </select>
+        {new_project_link()}
     }
     .into_any()
+}
+
+/// On a cloud page, where a person makes their projects themselves, the way to the form for a new one.
+fn new_project_link() -> impl IntoView {
+    #[cfg(feature = "cloud")]
+    {
+        view! { <a class="navlink" href=crate::new_project::NEW_PROJECT_PATH>"New project"</a> }
+    }
+    #[cfg(not(feature = "cloud"))]
+    {}
 }
 
 /// Who the page acts as, as the CLI's `--as` says whom a command acts as: the person by default, or
@@ -345,6 +385,7 @@ fn ProjectPicker() -> impl IntoView {
 /// stored on them, the dormant agents last under a heading of their own), show the bare handle, with
 /// the scopes each one's work is in beside a handle two or more principals share
 /// (`store::principal_groups`), and carry the principal's id as their value.
+#[cfg(not(feature = "cloud"))]
 #[component]
 fn ActingPicker() -> impl IntoView {
     let acting = session::acting();
@@ -366,7 +407,7 @@ fn ActingPicker() -> impl IntoView {
             <select on:change=on_change>
                 {move || {
                     let current = acting.get().map(|p| p.id());
-                    fmt::principal_options(groups.get(), current)
+                    crate::fmt::principal_options(groups.get(), current)
                 }}
             </select>
         </label>
