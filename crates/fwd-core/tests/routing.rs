@@ -312,12 +312,12 @@ async fn a_comment_is_joined_to_its_intention_by_a_relation_that_tells_no_one_an
 }
 
 /// A comment on an intention addressed to someone reaches its addressee alone, as any question
-/// does; and a message linked to an intention after it was written (`fwd link <message> concerns
-/// <intention>`) joins its thread to the intention, so a reply in it reaches the intention's
-/// holders.
+/// does; and a thread's first message linked to an intention after it was written (`fwd link
+/// <message> concerns <intention>`) joins its thread to the intention, so a reply in it reaches the
+/// intention's holders, while a reply linked to one concerns that reply alone: a later reply that
+/// answers it reaches no holder who is not told for another reason.
 #[tokio::test]
-async fn an_addressed_comment_on_an_intention_reaches_its_addressee_alone_and_a_linked_thread_its_holders() -> Result<()>
-{
+async fn an_addressed_comment_tells_its_addressee_alone_and_a_link_joins_a_thread_at_its_first_message() -> Result<()> {
     let (a, b) = two().await?;
     let it = held_in_both(&a, &b).await?;
     let link = |message: EntityId| {
@@ -337,5 +337,17 @@ async fn an_addressed_comment_on_an_intention_reaches_its_addressee_alone_and_a_
     let mut expected = vec![(a.daniel, NotificationType::Replied), (b.alice, NotificationType::IntentionCommented)];
     expected.sort();
     assert_eq!(told(&plan(&a.graph, reply).await?), expected);
+
+    let root = post(&a.graph, a.daniel, "The search page next.", MessageContext::default()).await?;
+    let answering = MessageContext { reply_to: Some(root), ..Default::default() };
+    let linked_reply = post(&a.graph, a.alice, "It keeps its place as the list does.", answering).await?;
+    link(linked_reply).await?;
+    let answering = MessageContext { reply_to: Some(linked_reply), ..Default::default() };
+    let later = post(&a.graph, a.daniel, "Good.", answering).await?;
+    assert_eq!(
+        told(&plan(&a.graph, later).await?),
+        vec![(a.alice, NotificationType::Replied)],
+        "impl-alice in alpha as the writer of the message it answers, and impl-alice in beta not at all"
+    );
     Ok(())
 }

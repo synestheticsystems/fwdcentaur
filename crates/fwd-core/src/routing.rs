@@ -524,8 +524,11 @@ async fn mentioned(graph: &ProjectGraph, message: EntityId) -> Result<Vec<Entity
 
 /// The intentions a message is a comment on, each once: those its accepted `concerns` relations
 /// join it to, and for a reply those of its thread's first message, as a reply carries on what that
-/// message is about (docs/DECISIONS.md, D274). A message linked to an intention after it was written
-/// (`fwd link <message> concerns <intention>`) joins its thread to the intention the same way.
+/// message is about (docs/DECISIONS.md, D274). A `concerns` link made later on a thread's first
+/// message (`fwd link <message> concerns <intention>`) joins the replies made in that thread
+/// afterwards to the intention the same way; one made on a reply concerns that reply alone, and no
+/// later reply is joined to the intention by it, even one that answers it, since the relations of
+/// the replies between a message and its thread's first message are not read.
 async fn intentions_concerned(graph: &ProjectGraph, msg: &MessageView) -> Result<Vec<EntityId>> {
     let mut on = Vec::new();
     let root = msg.thread()?.map(EntityId::from);
