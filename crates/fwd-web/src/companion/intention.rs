@@ -9,11 +9,13 @@
 //! ([`Offers`]), so that the page restates neither the rules that decide them nor their wording.
 //! Each act is fwd's own (`fwd_core::intentions`), made as the document's principal in the
 //! intention's project, through the app's write path (`session::while_writing`), and each writes a
-//! comment that tells the agents holding the intention what was done. An intention that has ended is
-//! struck through, its document's lines saying how and that it stays on the session until taken
-//! off; one the person removed from this session leaves the document, and the page keeps the removal
-//! where its row stood (`removals.rs`). A control the person opened stays open, with what they wrote,
-//! when the intention changes meanwhile, and says what it can no longer do.
+//! comment that tells the agents holding the intention what was done; where what the person is told
+//! differs for a write the connection's drop left unconfirmed and one refused, [`write`] tells the
+//! two apart. An intention that has ended is struck through, its document's lines saying how and
+//! that it stays on the session until taken off; one the person removed from this session leaves
+//! the document, and the page keeps the removal where its row stood (`removals.rs`). A control the
+//! person opened stays open, with what they wrote, when the intention changes meanwhile, and says
+//! what it can no longer do.
 
 mod cross_out;
 mod removals;
@@ -25,7 +27,7 @@ pub use removals::{RemovalReceipt, Removals};
 use super::record::{Head, Words};
 use super::section::SectionAt;
 use crate::fmt::CopyId;
-use crate::session::graph;
+use crate::session::{self, graph};
 use ankurah::EntityId;
 use anyhow::bail;
 use cross_out::CrossOut;
@@ -37,6 +39,7 @@ use fwd_core::session_view::{Act, Action, Document, Row, Tone};
 use leptos::prelude::*;
 use respond::Respond;
 use retitle::Retitle;
+use std::future::Future;
 use wasm_bindgen_futures::spawn_local;
 
 /// What the person can do with an intention from its row, as the actions the document lists for it
@@ -228,6 +231,46 @@ async fn placed(id: EntityId) -> anyhow::Result<(ProjectGraph, (PlacementView, P
     }
 }
 
+/// How an act on an intention, written through the app's write path, ended.
+#[derive(Debug)]
+enum Written<T> {
+    /// The daemon has it: what the act answered.
+    Confirmed(T),
+    /// The connection to the daemon dropped while it was written, so the daemon may have it or not,
+    /// whether the act was made in the page's own store or failed there.
+    Unconfirmed,
+    /// Nothing was written, for this reason: the act was refused, or the connection was lost before
+    /// it began.
+    Failed(anyhow::Error),
+}
+
+/// Writes `act`, an act on an intention, through the app's write path (`session::while_writing`),
+/// telling a write the connection's drop left unconfirmed from one refused ([`written`]).
+async fn write<T>(act: impl Future<Output = anyhow::Result<T>>) -> Written<T> {
+    let mut made = None;
+    let done = session::while_writing(async {
+        let done = act.await;
+        made = Some(done.as_ref().map(|_| ()).map_err(|why| format!("{why:#}")));
+        done
+    })
+    .await;
+    written(made, done)
+}
+
+/// How a write ended, from what the act itself answered, `made`, none where the write never began,
+/// and what the write as a whole answered, `done`, which says otherwise only when the connection to
+/// the daemon dropped while it ran, a reason the write path keeps to itself: confirmed; unconfirmed,
+/// where the act was made, or failed with the connection gone, since the daemon may have it all the
+/// same; else failed, as the act or the write said.
+fn written<T>(made: Option<Result<(), String>>, done: anyhow::Result<T>) -> Written<T> {
+    match (made, done) {
+        (_, Ok(answered)) => Written::Confirmed(answered),
+        (Some(Ok(())), Err(_)) => Written::Unconfirmed,
+        (Some(Err(own)), Err(why)) if own != format!("{why:#}") => Written::Unconfirmed,
+        (_, Err(why)) => Written::Failed(why),
+    }
+}
+
 /// Records that `by` wrote just now, as `session::wrote` records it, for a principal of another
 /// project than the page's: `by` is the person's principal in the intention's project, and
 /// `session::wrote` looks the principal up in the page's own project, where it finds none, so the
@@ -244,6 +287,7 @@ fn stamp(there: ProjectGraph, by: EntityId) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use anyhow::anyhow;
     use fwd_core::session_view::{Group, Input, TITLE};
 
     fn id(n: u8) -> EntityId {
@@ -336,5 +380,25 @@ mod tests {
         assert!(line.ends_with("and whoever else holds it."), "the holders it names are not all it reached: {line}");
         let unnamed = sent_to("Recorded here", &[]);
         assert_eq!(unnamed, "Recorded here · sent to whoever holds it.");
+    }
+
+    /// A write is confirmed once the write path says so; where the connection dropped while it ran,
+    /// whether the act was made or failed, it is unconfirmed, never a refusal; a refusal, and a
+    /// write that never began, fail as the act or the write said.
+    #[test]
+    fn a_write_the_connections_drop_left_unconfirmed_is_no_refusal() {
+        let refused = "the intention is withdrawn already";
+        let dropped = "the connection to the daemon dropped while this was being sent";
+        let failed = |written: Written<()>| match written {
+            Written::Failed(why) => format!("{why:#}"),
+            other => panic!("{other:?} is no failure"),
+        };
+        assert!(matches!(written(Some(Ok(())), Ok(7)), Written::Confirmed(7)));
+        assert!(matches!(written::<()>(Some(Ok(())), Err(anyhow!(dropped))), Written::Unconfirmed));
+        let failed_as_it_dropped = Err(anyhow!(refused).context(dropped));
+        assert!(matches!(written::<()>(Some(Err(refused.into())), failed_as_it_dropped), Written::Unconfirmed));
+        assert_eq!(failed(written(Some(Err(refused.into())), Err(anyhow!(refused)))), refused);
+        let lost = "the connection to the daemon is lost, so nothing was sent";
+        assert_eq!(failed(written(None, Err(anyhow!(lost)))), lost);
     }
 }
