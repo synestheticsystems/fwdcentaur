@@ -1,8 +1,9 @@
 //! What is done to an intention that whoever works by it must hear of (`fwd_core::intentions`'s
 //! acts), on one store in memory holding two projects, alpha and beta: a response is a comment on
-//! the intention, made where it is placed; each change is written with a comment that says what it
-//! was, the note its writer adds after it; a refused act writes neither; and routing tells the
-//! intention's holders, those an act took it off and whoever's words it is in, never its writer.
+//! the intention, made where it is placed, that names what the project it is written from names;
+//! each change is written with a comment that says what it was, the note its writer adds after it;
+//! a refused act writes neither; and routing tells the intention's holders, those an act took it
+//! off and whoever's words it is in, never its writer.
 
 use ankurah::property::{Json, Ref};
 use ankurah::{policy::DEFAULT_CONTEXT, EntityId};
@@ -132,6 +133,39 @@ async fn a_response_is_a_comment_on_the_intention_where_it_is_placed_that_its_ho
     );
     let holders = sorted(vec![(w.tide, "intention_holder"), (w.reef, "intention_holder")]);
     assert_eq!(told(&w, &response).await?, holders);
+    Ok(())
+}
+
+/// A response from another project than the intention's names what its writer's project names,
+/// though it is made where the intention is placed, as a reply to a message of another project
+/// does: a handle each project gives its own principal names the writer's, and a handle only the
+/// writer's project has is no refusal.
+#[tokio::test]
+async fn a_response_names_what_the_project_it_is_written_from_names() -> Result<()> {
+    let w = world().await?;
+    let person = |graph, handle| ops::ensure_principal(graph, handle, handle, PrincipalKind::Human, None);
+    let (alphas_reviewer, betas_reviewer) = (person(&w.alpha, "reviewer").await?, person(&w.beta, "reviewer").await?);
+    let lena = person(&w.beta, "lena").await?;
+    let made = intentions::respond(&w.beta, w.reef, &w.it, "Ask @reviewer and @lena.").await?;
+    let response = latest(&w).await?;
+    assert_eq!(response.project_id()?, w.alpha.record(), "in alpha, where the intention is");
+    assert_ne!(alphas_reviewer, betas_reviewer);
+    assert_eq!(
+        ops::text(response.content())?,
+        format!("Ask {} and {}.", stored(betas_reviewer), stored(lena)),
+        "beta's reviewer, and Lena, whom alpha has not"
+    );
+    let mut named: Vec<EntityId> = w
+        .alpha
+        .relations_from(made, Some(RelationKind::Mention))
+        .await?
+        .iter()
+        .map(|r| r.to_id())
+        .collect::<Result<_, _>>()?;
+    named.sort();
+    let mut both = vec![betas_reviewer, lena];
+    both.sort();
+    assert_eq!(named, both);
     Ok(())
 }
 

@@ -4,8 +4,9 @@
 //! it did, with the note its writer adds, in one transaction ([`prepare_comment`]), whoever makes
 //! it, so that routing tells each principal the intention is assigned to, those the act took it off
 //! and whoever's words it is in exactly what changed (docs/design/agents-and-inbox.md, rule 15), and
-//! a refused act writes neither. The intention is changed in its own project, where it is placed,
-//! whichever project's graph an act is given.
+//! a refused act writes neither. The intention is changed, and its comment written, in its own
+//! project, where it is placed, whichever project's graph an act is given; what the comment's text
+//! names is read in the graph the act is given, the project its writer names things in.
 
 use super::{assignments, at, followed_principal, outcome, principal_ref, quotation, whose_words, Outcome, Parts};
 use crate::model::{PlacementView, PrincipalKind, PrincipalView, Priority, RelationStatus};
@@ -22,18 +23,18 @@ use ankurah_commons::cognition::Intention;
 use ankurah_commons::records::{Closed, ClosedView, Edited, EditedView};
 use anyhow::{bail, Result};
 
-/// Responds to the intention as `by`: a comment on it, `text` as given, its references resolved as
-/// any message's are ([`ops::post_message`]), made in the intention's project and joined to the
-/// intention there by a `concerns` relation, in one transaction. The comment's id.
+/// Responds to the intention as `by`: a comment on it, `text` as given, its references resolved in
+/// `graph`'s project as any message's are ([`ops::post_message`]), since that is the project its
+/// writer names things in, made in the intention's project and joined to the intention there by a
+/// `concerns` relation, in one transaction. The comment's id.
 pub async fn respond(
     graph: &ProjectGraph,
     by: EntityId,
     (placement, _): &(PlacementView, Parts),
     text: &str,
 ) -> Result<EntityId> {
-    let there = graph.graph_of(placement)?;
-    let comment = Post::prepare(&there, by, text, Priority::Next, MessageContext::default()).await?;
-    let trx = there.begin();
+    let comment = Post::prepare(graph, by, text, Priority::Next, MessageContext::default()).await?;
+    let trx = graph.graph_of(placement)?.begin();
     let made = comment.concerning(placement.id()).write(&trx).await?;
     trx.commit().await?;
     Ok(made)
