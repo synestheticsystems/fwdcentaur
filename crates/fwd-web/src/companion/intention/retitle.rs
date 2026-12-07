@@ -6,13 +6,15 @@
 //! principal in the intention's project, with the comment that tells its holders
 //! (`fwd_core::intentions::reword`), unless the title changed while they edited it: then nothing is
 //! written, their words stay in the box, and the box says what the title became, so that they save
-//! again knowing what they put theirs in place of. A save the connection's drop left unconfirmed
-//! may have changed the title in the page's own store alone, so the box remembers the title it sent
-//! until a save the daemon confirms writes one: the record reading as that title is no change made
-//! meanwhile, and a save that then has nothing to write never closes as saved, but says that the
-//! daemon did not confirm the title this page shows. Where the row stops offering to edit the title
-//! while the box is open, as when the intention ends meanwhile, the box stays with the person's
-//! words, saves nothing and says why, until they cancel.
+//! again knowing what they put theirs in place of. What they type while a save runs stays: once the
+//! daemon has the title, the box closes only where it still holds what was saved, and otherwise
+//! keeps their newer words and says which title was saved. A save the connection's drop left
+//! unconfirmed may have changed the title in the page's own store alone, so the box remembers the
+//! title it sent until a save the daemon confirms writes one: the record reading as that title is
+//! no change made meanwhile, and a save that then has nothing to write never closes as saved, but
+//! says that the daemon did not confirm the title this page shows. Where the row stops offering to
+//! edit the title while the box is open, as when the intention ends meanwhile, the box stays with
+//! the person's words, saves nothing and says why, until they cancel.
 
 use super::{placed, sent_to, stamp, write, Offer, Written};
 use crate::companion::Connected;
@@ -57,25 +59,31 @@ impl TitleEdit {
     }
 
     /// What the box does once the save that sent `sent`, the record's title being `now`, ended as
-    /// `written` says. One the daemon confirmed closes the box, and one confirmed that wrote a title
-    /// forgets any the daemon did not confirm. One left unconfirmed is remembered, and one that then
-    /// has nothing to write, the record reading as that title, closes nothing, since the title may
-    /// be in the page's own store alone.
+    /// `written` says. One the daemon confirmed closes the box where the person's words are still
+    /// what it sent, and otherwise keeps their newer words, the title it saved now the one they were
+    /// shown; one confirmed that wrote a title forgets any the daemon did not confirm. One left
+    /// unconfirmed is remembered, and one that then has nothing to write, the record reading as that
+    /// title, closes nothing, since the title may be in the page's own store alone.
     fn ended(&mut self, sent: String, now: &str, written: Written<bool>) -> After {
         match written {
-            Written::Failed(why) => After::Stays(format!("{why:#}")),
+            Written::Failed(why) => After::Stays(Some(Status::Error(format!("{why:#}")))),
             Written::Unconfirmed => {
                 self.unconfirmed = Some(sent);
-                After::Stays(UNCONFIRMED.into())
+                After::Stays(Some(Status::Error(UNCONFIRMED.into())))
             }
-            Written::Confirmed(false) if self.unconfirmed.as_deref() == Some(now) => After::Stays(format!(
-                "This page already shows “{now}” as its title, but the daemon did not confirm it, and may still hold the old one."
-            )),
+            Written::Confirmed(false) if self.unconfirmed.as_deref() == Some(now) => After::Stays(Some(Status::Error(
+                format!("This page already shows “{now}” as its title, but the daemon did not confirm it, and may still hold the old one."),
+            ))),
             Written::Confirmed(changed) => {
                 if changed {
                     self.unconfirmed = None;
                 }
-                After::Closes { changed }
+                if self.draft.trim() == sent {
+                    return After::Closes { changed };
+                }
+                let line = changed.then(|| Status::Note(format!("“{sent}” is saved; what you wrote since is not.")));
+                self.from = sent;
+                After::Stays(line)
             }
         }
     }
@@ -86,8 +94,15 @@ impl TitleEdit {
 enum After {
     /// It closes: the title is what the person wrote, which the save `changed` or found it was.
     Closes { changed: bool },
-    /// It stays open with what the person wrote, saying why it did not do what was asked.
-    Stays(String),
+    /// It stays open with what the person wrote, saying this where there is anything to say.
+    Stays(Option<Status>),
+}
+
+/// What the box says beneath it: what a save did, or why it did not do what was asked.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Status {
+    Note(String),
+    Error(String),
 }
 
 /// What the box says where the row no longer offers to edit the title, `ended` saying whether the
@@ -120,7 +135,7 @@ pub fn Retitle(
     // None until the record is read.
     let edit = RwSignal::new(None::<TitleEdit>);
     let saving = RwSignal::new(false);
-    let why = RwSignal::new(None::<String>);
+    let status = RwSignal::new(None::<Status>);
     let field = NodeRef::<leptos::html::Textarea>::new();
     spawn_local(async move {
         let read = async { Ok::<_, anyhow::Error>(title_of(&placed(intention).await?.1)?) };
@@ -136,7 +151,7 @@ pub fn Retitle(
                 });
             }
             Err(e) => {
-                why.try_set(Some(format!("its title could not be read: {e:#}")));
+                status.try_set(Some(Status::Error(format!("its title could not be read: {e:#}"))));
             }
         }
     });
@@ -149,7 +164,7 @@ pub fn Retitle(
             return;
         }
         saving.set(true);
-        why.set(None);
+        status.set(None);
         spawn_local(async move {
             let saved = async {
                 let (there, record) = placed(intention).await?;
@@ -169,10 +184,10 @@ pub fn Retitle(
                 Ok(Saved::Sent { title, now, written }) => {
                     edit.try_update(|e| e.as_mut().map(|e| e.ended(title, &now, written))).flatten()
                 }
-                Ok(Saved::ChangedMeanwhile(now)) => Some(After::Stays(format!(
+                Ok(Saved::ChangedMeanwhile(now)) => Some(After::Stays(Some(Status::Error(format!(
                     "While you edited it, its title became “{now}”. Save again to put yours in its place."
-                ))),
-                Err(e) => Some(After::Stays(format!("{e:#}"))),
+                ))))),
+                Err(e) => Some(After::Stays(Some(Status::Error(format!("{e:#}"))))),
             };
             match after {
                 Some(After::Closes { changed }) => {
@@ -182,7 +197,7 @@ pub fn Retitle(
                     close.try_run(());
                 }
                 Some(After::Stays(line)) => {
-                    why.try_set(Some(line));
+                    status.try_set(line);
                 }
                 None => {}
             }
@@ -232,7 +247,13 @@ pub fn Retitle(
                 <span class="keyboard-hint" id=keys_hint>"Enter saves · Esc cancels"</span>
             </div>
             {move || held.get().map(|held| view! { <p class="action-status" role="status">{held}</p> })}
-            {move || why.get().map(|why| view! { <p class="action-status error" role="status">{why}</p> })}
+            {move || status.get().map(|status| {
+                let (said, error) = match status {
+                    Status::Note(said) => (said, false),
+                    Status::Error(why) => (why, true),
+                };
+                view! { <p class="action-status" class:error=error role="status">{said}</p> }
+            })}
         </form>
     }
 }
@@ -268,6 +289,27 @@ mod tests {
         assert_eq!(edit.save("Readers keep their place, again"), None, "and again");
     }
 
+    /// Once the daemon has a save, the box closes where the person's words are what it sent; where
+    /// they typed more while it ran, their words stay, with the title it saved as the one they were
+    /// shown, and the box says which title that is.
+    #[test]
+    fn words_typed_while_a_save_runs_stay_and_the_box_says_which_title_was_saved() {
+        let shown = "Readers keep their place";
+        let mut edit = TitleEdit::new(shown.into());
+        edit.draft = "Readers find the list ".into();
+        let sent = edit.save(shown).expect("written");
+        assert_eq!(sent, "Readers find the list", "trimmed, as fwd keeps a title");
+        assert_eq!(edit.clone().ended(sent.clone(), shown, Written::Confirmed(true)), After::Closes { changed: true });
+
+        edit.draft.push_str("where they left it");
+        let after = edit.ended(sent, shown, Written::Confirmed(true));
+        let said = "“Readers find the list” is saved; what you wrote since is not.";
+        assert_eq!(after, After::Stays(Some(Status::Note(said.into()))));
+        assert_eq!(edit.draft, "Readers find the list where they left it");
+        let again = edit.save("Readers find the list");
+        assert_eq!(again.as_deref(), Some("Readers find the list where they left it"), "no change meanwhile");
+    }
+
     /// A save the connection's drop left unconfirmed is remembered: the record then reading as the
     /// title it sent, as the page's own store may, is no change made meanwhile, and a save that has
     /// nothing to write never closes as saved but says the daemon did not confirm it, until a save
@@ -278,7 +320,7 @@ mod tests {
         let mut edit = TitleEdit::new(old.into());
         edit.draft = new.into();
         let sent = edit.save(old).expect("written");
-        assert_eq!(edit.ended(sent, old, Written::Unconfirmed), After::Stays(UNCONFIRMED.into()));
+        assert_eq!(edit.ended(sent, old, Written::Unconfirmed), After::Stays(Some(Status::Error(UNCONFIRMED.into()))));
 
         for _ in 0..2 {
             let sent = edit.save(new).expect("the title it sent is no change made meanwhile");
@@ -286,7 +328,7 @@ mod tests {
             let said = format!(
                 "This page already shows “{new}” as its title, but the daemon did not confirm it, and may still hold the old one."
             );
-            assert_eq!(after, After::Stays(said), "never closed as saved");
+            assert_eq!(after, After::Stays(Some(Status::Error(said))), "never closed as saved");
         }
 
         edit.draft = "Readers keep their places".into();
@@ -306,7 +348,7 @@ mod tests {
         let sent = edit.save("Readers keep their place").expect("written");
         let refused = Written::Failed(anyhow::anyhow!("an intention's title cannot be blank"));
         let after = edit.ended(sent, "Readers keep their place", refused);
-        assert_eq!(after, After::Stays("an intention's title cannot be blank".into()));
+        assert_eq!(after, After::Stays(Some(Status::Error("an intention's title cannot be blank".into()))));
         assert_eq!(edit.draft, "Readers find the list");
     }
 
