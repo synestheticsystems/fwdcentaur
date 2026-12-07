@@ -117,7 +117,7 @@ pub(crate) enum IntentionCommand {
         #[arg(allow_hyphen_values = true)]
         id: String,
         /// Whom to take it off: yourself, or, for a person, anyone; once for each.
-        #[arg(long)]
+        #[arg(long, allow_hyphen_values = true)]
         to: Vec<String>,
         /// Words of yours the comment carries after whom it was taken off; `-` reads them from
         /// standard input.

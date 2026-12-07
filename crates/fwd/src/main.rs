@@ -6470,10 +6470,11 @@ mod tests {
                 vec![("id", id(A)), ("reason", id("- why")), ("note", some("- as asked"))],
             ),
             ("intention assign".into(), vec![A], vec![("id", id(A))]),
+            // The session view's "Not for this session" names each principal by its id after --to.
             (
                 "intention unassign".into(),
-                vec![A, "--note", "- as asked"],
-                vec![("id", id(A)), ("note", some("- as asked"))],
+                vec![A, "--to", B, "--to", A, "--note", "- as asked"],
+                vec![("id", id(A)), ("to", format!("{:?}", [B, A])), ("note", some("- as asked"))],
             ),
         ]);
         for verb in ["accept", "reject", "repeal"] {
