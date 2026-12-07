@@ -38,6 +38,7 @@
 //! What would reach a principal a successor took over (`fwd principal succeed`; D114) reaches the
 //! last of its successors instead, and says whom it was for ([`reached`]).
 
+use crate::intentions;
 use crate::model::*;
 use crate::naming;
 use crate::ops;
@@ -145,6 +146,13 @@ pub enum Why {
     /// The recipient made something that cites the decision that was repealed or superseded
     /// (`citing_id` names it).
     CitingAuthor,
+    /// The intention commented on is assigned to the recipient.
+    IntentionHolder,
+    /// The intention commented on was assigned to the recipient until the act the comment records
+    /// took it off them.
+    IntentionTakenOff,
+    /// The intention commented on is in the recipient's words, as its latest quotation says.
+    IntentionSpeaker,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -366,6 +374,7 @@ fn precedence(t: NotificationType) -> u8 {
         CodeCommented => 11,
         DecisionCommented => 12,
         TaskCommented => 13,
+        IntentionCommented => 14,
         StepAdded => 15,
         Digest => 16,
     }
@@ -511,6 +520,31 @@ async fn mentioned(graph: &ProjectGraph, message: EntityId) -> Result<Vec<Entity
         }
     }
     Ok(out)
+}
+
+/// The intentions a message is a comment on, each once: those its accepted `concerns` relations
+/// join it to, and for a reply those of its thread's first message, as a reply carries on what that
+/// message is about (docs/DECISIONS.md, D274). A `concerns` link made later on a thread's first
+/// message (`fwd link <message> concerns <intention>`) joins the replies made in that thread
+/// afterwards to the intention the same way; one made on a reply concerns that reply alone, and no
+/// later reply is joined to the intention by it, even one that answers it, since the relations of
+/// the replies between a message and its thread's first message are not read.
+async fn intentions_concerned(graph: &ProjectGraph, msg: &MessageView) -> Result<Vec<EntityId>> {
+    let mut on = Vec::new();
+    let root = msg.thread()?.map(EntityId::from);
+    for message in std::iter::once(msg.id()).chain(root) {
+        for rel in ops::relations_from(graph, message, Some(RelationKind::Concerns)).await? {
+            if !crate::rules::holds(RelationKind::Concerns, rel.status()?) {
+                continue;
+            }
+            if let Followed::Held { record, .. } = graph.follow_placed::<intentions::Parts>(rel.to_id()?).await? {
+                if !on.contains(&record) {
+                    on.push(record);
+                }
+            }
+        }
+    }
+    Ok(on)
 }
 
 /// What a notification caused by a message records of it: the message, its author as the actor,
@@ -686,7 +720,8 @@ fn for_front_line(p: Planned, f: ops::FrontLine) -> Planned {
     }
 }
 
-/// Rules 1 to 6, and the rule for a comment on a highlight that is a step, for a new message.
+/// Rules 1 to 6, the rule for a comment on a highlight that is a step, and the rule for a comment
+/// on an intention, for a new message.
 pub async fn plan_for_message(graph: &ProjectGraph, msg: &MessageView) -> Result<Vec<Planned>> {
     let author: EntityId = msg.author()?.into();
     let priority = msg.priority()?;
@@ -813,6 +848,22 @@ pub async fn plan_for_message(graph: &ProjectGraph, msg: &MessageView) -> Result
             if let Some(decider) = d.decided_by()? {
                 planned.push(note(decider.into(), NotificationType::DecisionCommented, about, Why::Decider));
             }
+        }
+    }
+    // A comment on an intention: each principal it is assigned to, so that none goes on working
+    // by an intention its person has since answered; those the act it records took it off, whose
+    // assignments are retracted by now; and whoever's words it is in, so that the person hears when
+    // an agent changes an intention of theirs.
+    for intention in intentions_concerned(graph, msg).await? {
+        let about = target("Intention", intention);
+        for holder in intentions::holders(graph, intention).await? {
+            planned.push(note(holder, NotificationType::IntentionCommented, about.clone(), Why::IntentionHolder));
+        }
+        for &principal in &mc.taken_off {
+            planned.push(note(principal, NotificationType::IntentionCommented, about.clone(), Why::IntentionTakenOff));
+        }
+        if let Some((Some(speaker), _)) = intentions::whose_words(graph, intention).await? {
+            planned.push(note(speaker, NotificationType::IntentionCommented, about, Why::IntentionSpeaker));
         }
     }
     // What would reach a principal a successor took over reaches the successor (D114), before the

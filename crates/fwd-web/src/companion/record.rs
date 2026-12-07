@@ -1,22 +1,26 @@
 //! One record of the companion view: its title, which opens it, with its tags at the right of the
 //! title's last line, smaller; opened, its lines, an intention's attribution at the right, smaller
 //! and quieter (Daniel, D227: "the Name and the date of any citations should be to the right side,
-//! smaller, subtler. Attribution is secondary to the context, not primary"), a question's Answer
-//! where the document offers one (`answer.rs`), and a link to its page in the app, in a new tab,
-//! where it has one. A title cut from the text the first line holds gives way to that line when
+//! smaller, subtler. Attribution is secondary to the context, not primary"), then what the person
+//! can do with it: with an intention, what `intention.rs` offers; with a question, its Answer where
+//! the document offers one (`answer.rs`); and a link to its page in the app, in a new tab, where it
+//! has one. A title cut from the text the first line holds gives way to that line when
 //! the record opens, so that nothing is said twice (Daniel: "we need to be extremely efficient
 //! with layout, ergonomics, and non-repetition"), and no tag says again what the heading above it
-//! says ([`shown_tags`]). A record with no line and no action does not open, and its title leads
-//! to its page. No id shows: the record is reached through its page.
+//! says ([`shown_tags`]). Every record opens, so that its short id, which copies its whole id,
+//! shows in the opened record and never in the list, which stays titles alone, for the person to
+//! name the record to an agent or to the CLI.
 
 use super::answer::Answer;
+use super::follow::ReadCount;
+use super::intention::{Intention, RemovalReceipt, Removals};
 use super::markdown;
 use super::section::SectionAt;
 use super::Minute;
-use crate::fmt;
+use crate::fmt::{self, CopyId};
 use ankurah::EntityId;
 use fwd_core::model::TaskStatus;
-use fwd_core::session_view::{status_words, Byline, Document, Input, ListKind, Row, RowKind, Tag, Tone};
+use fwd_core::session_view::{status_words, Act, Byline, Document, Input, ListKind, Row, RowKind, Tag, Tone};
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 
@@ -25,89 +29,126 @@ use wasm_bindgen::JsCast;
 const OPEN: &str = "open";
 
 /// The record `id` of the section `at` of the document `doc` shows, open from the start when
-/// `opened`.
+/// `opened`: an intention with what the person can do with it (`intention.rs`), a question or a
+/// task with its Answer or the link to its page, or, where the person removed an intention from
+/// this session, the removal, in the row's place (`intention/removals.rs`).
 #[component]
 pub fn Record(doc: Signal<Option<Document>>, at: SectionAt, id: EntityId, opened: bool) -> impl IntoView {
+    let removals = expect_context::<RwSignal<Removals>>();
+    let count = expect_context::<Signal<ReadCount>>();
     let row = Memo::new(move |_| doc.with(|d| d.as_ref().and_then(|d| at.row(d, id)).cloned()));
+    let kind = Memo::new(move |_| row.with(|r| r.as_ref().map(|r| r.kind)));
+    // The read that gave the document the row is looked up in.
+    let read = Memo::new(move |_| count.with(|c| c.shown));
+    let removed = Memo::new(move |_| removals.with(|r| r.stands_for(id, kind.with(Option::is_some), read.get())));
+    // A removal the daemon has learns whether a read since lists its row.
+    let made = Memo::new(move |_| removals.with(|r| r.made(id)));
+    Effect::new(move |_| {
+        let lists = kind.with(Option::is_some);
+        if made.get() {
+            removals.maybe_update(|r| r.saw(id, lists, read.get()));
+        }
+    });
+    move || match (removed.get(), kind.get()) {
+        (true, _) => view! { <RemovalReceipt intention=id/> }.into_any(),
+        (false, Some(RowKind::Intention)) => {
+            view! { <Intention doc=doc at=at id=id row=row opened=opened/> }.into_any()
+        }
+        (false, Some(RowKind::Ask | RowKind::Task)) => {
+            view! { <QuestionOrTask doc=doc at=at id=id row=row opened=opened/> }.into_any()
+        }
+        // Gone from the document, and no removal keeps its place.
+        (false, None) => ().into_any(),
+    }
+}
+
+/// The record `id`, a question or a task, as `row` says it: opened, its words, then a question's
+/// Answer where the document offers one, its short id, and the link to its page where it has one.
+#[component]
+fn QuestionOrTask(
+    doc: Signal<Option<Document>>,
+    at: SectionAt,
+    id: EntityId,
+    row: Memo<Option<Row>>,
+    opened: bool,
+) -> impl IntoView {
     let page = Memo::new(move |_| doc.with(|d| d.as_ref().and_then(|d| d.page.clone())));
-    let opens =
-        Memo::new(move |_| row.with(|r| r.as_ref().is_some_and(|r| !r.lines.is_empty() || !r.actions.is_empty())));
     let title = Memo::new(move |_| row.with(|r| r.as_ref().map(|r| r.title.clone()).unwrap_or_default()));
-    let tags = Memo::new(move |_| row.with(|r| r.as_ref().map(|r| shown_tags(at.kind, r)).unwrap_or_default()));
     let link = Memo::new(move |_| {
         let path = row.with(|r| r.as_ref().and_then(|r| r.path.clone()))?;
         page.get().map(|page| format!("{page}{path}"))
     });
-    move || {
-        if !opens.get() {
-            // Nothing to open: its title leads to its page, where it has one.
-            let title = move || match link.get() {
-                Some(href) => view! {
-                    <a class="record-title" href=href target="_blank" rel="noopener noreferrer">{title}</a>
-                }
-                .into_any(),
-                None => view! { <span class="record-title">{title}</span> }.into_any(),
-            };
-            return view! {
-                <li class="record">
-                    <div class="record-head">
-                        // The caret's room, so that the title stands where the others' do.
-                        <span aria-hidden="true"></span>
-                        {title}
-                        <Tags tags=tags.into()/>
-                    </div>
-                </li>
-            }
-            .into_any();
-        }
-        let cut = Memo::new(move |_| row.with(|r| r.as_ref().is_some_and(|r| r.title_is_cut)));
-        // The first line takes the title's place once the record opens, where the title is cut from it.
-        let full = Memo::new(move |_| {
-            row.with(|r| r.as_ref().filter(|r| r.title_is_cut).and_then(|r| r.lines.first()).map(|l| markdown::html(l)))
-        });
-        let lines = Memo::new(move |_| {
-            row.with(|r| {
-                r.as_ref()
-                    .map(|r| {
-                        r.lines.iter().skip(usize::from(r.title_is_cut)).map(|l| markdown::html(l)).collect::<Vec<_>>()
-                    })
-                    .unwrap_or_default()
-            })
-        });
-        let byline = Memo::new(move |_| row.with(|r| r.as_ref().and_then(|r| r.attribution.clone())));
-        let answer = Memo::new(move |_| {
-            row.with(|r| r.as_ref().and_then(answer_of).map(|(label, input)| (label.clone(), input.clone())))
-        });
-        view! {
-            <li class="record">
-                <details open=opened>
-                    <summary class="record-head" on:click=keep_selection>
-                        <span class="chevron" aria-hidden="true"></span>
-                        <span class="record-title">
-                            <span class="closed-title" class:cut=cut>{title}</span>
-                            {move || full.get().map(|html| view! { <span class="open-title md" inner_html=html></span> })}
-                        </span>
-                        <Tags tags=tags.into()/>
-                    </summary>
-                    <div class="record-body">
-                        <div class="record-words" class:attributed=move || byline.with(Option::is_some)>
-                            <div class="record-lines">
-                                {move || lines.get().into_iter().map(|html| view! { <div class="md" inner_html=html></div> }).collect::<Vec<_>>()}
-                            </div>
-                            {move || byline.get().map(|byline| view! { <Attribution byline=byline/> })}
-                        </div>
-                        {move || match answer.get() {
-                            Some((label, input)) => view! {
-                                <Answer question=id title=title.into() label=label input=input writing=opened link=link.into()/>
-                            }
-                            .into_any(),
-                            None => view! { <div class="record-footer"><PageLink link=link.into()/></div> }.into_any(),
-                        }}
-                    </div>
-                </details>
-            </li>
-        }
-        .into_any()
+    let answer = Memo::new(move |_| {
+        row.with(|r| r.as_ref().and_then(answer_of).map(|(label, input)| (label.clone(), input.clone())))
+    });
+    view! {
+        <li class="record">
+            <details open=opened>
+                <Head row=row at=at hidden=false/>
+                <div class="record-body">
+                    <Words row=row/>
+                    {move || match answer.get() {
+                        // The Answer's own footer holds the link to the question's page.
+                        Some((label, input)) => view! {
+                            <Answer question=id title=title.into() label=label input=input writing=opened link=link.into()/>
+                            <div class="record-footer"><CopyId id=id/></div>
+                        }
+                        .into_any(),
+                        None => view! {
+                            <div class="record-footer"><CopyId id=id/><PageLink link=link.into()/></div>
+                        }
+                        .into_any(),
+                    }}
+                </div>
+            </details>
+        </li>
+    }
+}
+
+/// A record's line, which opens and closes it: its caret, its title, and its tags, in the section
+/// `at`, as `row` says them; out of sight while something takes its place, as `hidden` says.
+#[component]
+pub(super) fn Head(row: Memo<Option<Row>>, at: SectionAt, #[prop(into)] hidden: Signal<bool>) -> impl IntoView {
+    let title = Memo::new(move |_| row.with(|r| r.as_ref().map(|r| r.title.clone()).unwrap_or_default()));
+    let tags = Memo::new(move |_| row.with(|r| r.as_ref().map(|r| shown_tags(at.kind, r)).unwrap_or_default()));
+    let cut = Memo::new(move |_| row.with(|r| r.as_ref().is_some_and(|r| r.title_is_cut)));
+    // The first line takes the title's place once the record opens, where the title is cut from it.
+    let full = Memo::new(move |_| {
+        row.with(|r| r.as_ref().filter(|r| r.title_is_cut).and_then(|r| r.lines.first()).map(|l| markdown::html(l)))
+    });
+    view! {
+        <summary class="record-head" hidden=move || hidden.get() on:click=keep_selection>
+            <span class="chevron" aria-hidden="true"></span>
+            <span class="record-title">
+                <span class="closed-title" class:cut=cut>{title}</span>
+                {move || full.get().map(|html| view! { <span class="open-title md" inner_html=html></span> })}
+            </span>
+            <Tags tags=tags.into()/>
+        </summary>
+    }
+}
+
+/// A record's words, as `row` says them: its lines, less one its title gave way to, and an
+/// intention's attribution at the right.
+#[component]
+pub(super) fn Words(row: Memo<Option<Row>>) -> impl IntoView {
+    let lines = Memo::new(move |_| {
+        row.with(|r| {
+            r.as_ref()
+                .map(|r| {
+                    r.lines.iter().skip(usize::from(r.title_is_cut)).map(|l| markdown::html(l)).collect::<Vec<_>>()
+                })
+                .unwrap_or_default()
+        })
+    });
+    let byline = Memo::new(move |_| row.with(|r| r.as_ref().and_then(|r| r.attribution.clone())));
+    view! {
+        <div class="record-words" class:attributed=move || byline.with(Option::is_some)>
+            <div class="record-lines">
+                {move || lines.get().into_iter().map(|html| view! { <div class="md" inner_html=html></div> }).collect::<Vec<_>>()}
+            </div>
+            {move || byline.get().map(|byline| view! { <Attribution byline=byline/> })}
+        </div>
     }
 }
 
@@ -161,13 +202,11 @@ fn Attribution(byline: Byline) -> impl IntoView {
     }
 }
 
-/// The document's Answer on `row`, a question it offers to answer: the label of the action that asks
-/// for words, and what it asks for.
+/// The document's Answer on `row`, a question it offers to answer: the label of its action, and the
+/// words it asks for.
 pub(super) fn answer_of(row: &Row) -> Option<(&String, &Input)> {
-    if row.kind != RowKind::Ask {
-        return None;
-    }
-    row.actions.iter().find_map(|a| Some((&a.label, a.input.as_ref()?)))
+    let answer = row.actions.iter().find(|a| a.act == Act::Answer)?;
+    Some((&answer.label, answer.input.as_ref()?))
 }
 
 /// The link to a record's page, in a new tab, so that the view stays beside the chat.
@@ -233,6 +272,7 @@ fn shown_tags(kind: ListKind, row: &Row) -> Vec<Shown> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fwd_core::session_view::Action;
 
     fn tag(text: &str, tone: Option<Tone>, at: Option<&str>) -> Tag {
         Tag { text: text.into(), tone, at: at.map(str::to_string) }
@@ -275,5 +315,24 @@ mod tests {
         assert_eq!(shown_tags(ListKind::Holds, &from), [shown(Some("from lead-sam"), Some(AT))]);
         let to = row(RowKind::Ask, vec![tag("to no one in particular", None, Some(AT))]);
         assert_eq!(shown_tags(ListKind::WaitsOnOthers, &to), [shown(Some("to no one in particular"), Some(AT))]);
+    }
+
+    /// A row's Answer is the document's action to answer it, whatever else on it asks for words:
+    /// an intention's Respond asks for them too, and is no Answer.
+    #[test]
+    fn only_the_documents_answer_is_a_rows_answer() {
+        let asking = |act, label: &str| Action {
+            label: label.into(),
+            args: Vec::new(),
+            input: Some(Input { prompt: String::new(), multiline: true, default: None }),
+            act,
+            by: EntityId::from_bytes([2; 32]),
+        };
+        let mut question = row(RowKind::Ask, Vec::new());
+        question.actions = vec![asking(Act::Answer, "Answer")];
+        assert_eq!(answer_of(&question).map(|(label, _)| label.as_str()), Some("Answer"));
+        let mut intention = row(RowKind::Intention, Vec::new());
+        intention.actions = vec![asking(Act::Respond, "Respond")];
+        assert_eq!(answer_of(&intention), None);
     }
 }

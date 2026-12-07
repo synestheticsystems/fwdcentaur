@@ -14,10 +14,12 @@
 //! more than one. Each part of the page takes the id of what it draws and looks it up in the
 //! document as the document changes, so that a record is drawn again only when it changes itself,
 //! and stays open or closed as the person left it. A reply the person sent that the daemon has not
-//! confirmed is the page's, not its row's (`replies.rs`).
+//! confirmed is the page's, not its row's (`replies.rs`), and so is an intention they removed from
+//! the session, whose row leaves the document (`intention/removals.rs`).
 
 mod answer;
 mod follow;
+mod intention;
 mod markdown;
 mod record;
 mod replies;
@@ -27,7 +29,7 @@ use crate::app::NewerBuild;
 use crate::{empty, session};
 use ankurah::signals::Get as AnkurahGet;
 use ankurah::EntityId;
-use follow::Follow;
+use follow::{Follow, ReadCount};
 use fwd_core::session_view::{Document, Group, ListKind, OUT_OF_REACH, TITLE};
 use leptos::prelude::*;
 use replies::{Replies, RepliesApart};
@@ -48,6 +50,8 @@ pub struct Minute(pub ArcTrigger);
 pub fn Companion(session: String) -> impl IntoView {
     let follow = Follow::start(session);
     let doc: Signal<Option<Document>> = follow.shown().into();
+    // Which read gave what the page shows, for a removal to know when a read since shows its row.
+    provide_context(Signal::<ReadCount>::from(follow.count()));
     let follow = SendWrapper::new(follow);
     // While the connection to the daemon is lost the page keeps what it shows, says so, and lets
     // nothing be sent; drafts stay where they are written.
@@ -67,6 +71,7 @@ pub fn Companion(session: String) -> impl IntoView {
     });
     on_cleanup(move || follow.stop());
     provide_context(RwSignal::new(Replies::default()));
+    provide_context(RwSignal::new(intention::Removals::default()));
     keep_ages();
     let title = Memo::new(move |_| doc.with(|d| d.as_ref().map_or_else(|| TITLE.to_string(), |d| d.title.clone())));
     // The tab says what the page shows, and the app's name again once the page shows the app.

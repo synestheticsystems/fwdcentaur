@@ -9,7 +9,9 @@
 //! session").
 //!
 //! First, at its root, the session's active intentions: those assigned to the principals bound to
-//! its own thread, of any project, read as `fwd prime` reads them (`intentions::assigned_to`). Then
+//! its own thread, of any project, read as `fwd prime` reads them (`intentions::assigned_to`), each
+//! with what the person can do with it, so that they can answer an intention, correct it or cross
+//! it out where they read it, and the agents that hold it hear at once. Then
 //! the principals bound to the session's own thread, in every project, then those bound to its
 //! subagents, each by project name, then by name, read by the one working-set read `fwd prime`
 //! makes (`working_set`), so that the two cannot disagree about what a session holds. For each
@@ -23,6 +25,7 @@
 
 mod cited;
 mod fit;
+mod intention;
 mod markdown;
 mod person;
 mod text;
@@ -30,24 +33,21 @@ mod text;
 pub use person::{Person, Reader};
 pub use text::one_line;
 
-use crate::decision_log::date;
-use crate::intentions::{self, Parts};
 use crate::live_read::LiveRead;
-use crate::model::{PlacementView, PrincipalKind, PrincipalView, TaskStatus};
+use crate::model::{PrincipalKind, TaskStatus};
 use crate::naming;
-use crate::project_graph::{Followed, ProjectGraph, ProjectGraphError, ProjectRecord, Whose};
+use crate::project_graph::{ProjectGraph, ProjectGraphError, ProjectRecord};
 use crate::reason;
 use crate::route::{page_path, Route};
 use crate::subject;
 use crate::working_set::{self, Addressee, Extent, Holding, Known, Party, Record, SectionKind};
 use ankurah::property::PropertyError;
 use ankurah::EntityId;
-use ankurah_commons::records::ClosedView;
 use anyhow::{anyhow, Result};
 use cited::Cited;
 use serde::Serialize;
 use std::collections::{BTreeSet, HashMap};
-use text::{block, plain, unpaged_block, LINE_LIMIT, TAG_LIMIT, TITLE_LIMIT};
+use text::{block, plain, LINE_LIMIT, TAG_LIMIT, TITLE_LIMIT};
 
 /// The document's title, the same in every state.
 pub const TITLE: &str = "fwd Current Session";
@@ -200,17 +200,43 @@ pub struct Tag {
 pub enum Tone {
     /// It waits on the person.
     Attention,
+    /// The record has ended: an intention fulfilled or withdrawn, which stays on the session until
+    /// whoever holds it takes it off, so that a reader can show it apart from those still open.
+    Ended,
 }
 
 /// What the person can do from a row: run the program `fwd` with `args`, no shell, from any
 /// directory, with no session in its environment. The arguments name the project and the person's
 /// principal there by its id, so the command acts as the principal the view checked; text the
-/// person types goes to its standard input.
+/// person types goes to its standard input. `act` names the act the arguments make and `by` the
+/// principal they make it as, so that a reader that makes the act itself need not read them.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Action {
     pub label: String,
     pub args: Vec<String>,
     pub input: Option<Input>,
+    pub act: Act,
+    /// The person's principal in the record's project, written as its base64, which `args` name
+    /// after `--as`.
+    pub by: EntityId,
+}
+
+/// Which act an action makes, of the record its row shows, with what `args` give it beyond the
+/// person's text.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Act {
+    /// A reply to the question, in its thread (`fwd reply`).
+    Answer,
+    /// A comment on the intention (`intentions::respond`).
+    Respond,
+    /// A new title for the intention, the text the title (`intentions::reword`, given a title alone).
+    Retitle,
+    /// The intention withdrawn, the text why (`intentions::withdraw`).
+    Withdraw,
+    /// The intention taken off `from`, the principals of the session's own thread that hold it,
+    /// written as their base64, the text a note (`intentions::unassign_from`).
+    Unassign { from: Vec<EntityId> },
 }
 
 /// The text an action asks the person for, which goes to the command's standard input whole.
@@ -218,6 +244,9 @@ pub struct Action {
 pub struct Input {
     pub prompt: String,
     pub multiline: bool,
+    /// What goes to standard input in place of the person's text when they type none, where the
+    /// act needs some: none where the command takes no text as it is.
+    pub default: Option<String>,
 }
 
 /// What the view is drawn from: the session's active intentions, the working set of every
@@ -240,11 +269,11 @@ pub struct Held {
     /// them; then how many assigned intentions could not be read.
     intentions: Vec<Row>,
     unreadable_intentions: usize,
-    /// The ids [`intentions::assigned_to`] gives for the principals of the session's own thread,
+    /// The ids `intentions::assigned_to` gives for the principals of the session's own thread,
     /// read or not, whose changes the view listens to.
     assigned: Vec<EntityId>,
     /// The records joined to those intentions, their quotations, which say whose words each holds,
-    /// whose changes the view listens to ([`intentions::joined_to`]).
+    /// whose changes the view listens to (`intentions::joined_to`).
     quoted: Vec<EntityId>,
 }
 
@@ -289,25 +318,12 @@ pub async fn read(graph: &ProjectGraph, session: &str, reader: Reader<'_>) -> Re
     let projects = known.projects.into_iter().map(|(project, _)| project).collect();
     let (mut intentions, mut unreadable_intentions) = (Vec::new(), 0);
     let (mut assigned, mut quoted) = (Vec::new(), Vec::new());
-    let own_thread = holdings.iter().filter(|h| h.subject.as_deref().is_some_and(subject::is_main_thread));
-    for h in own_thread {
-        let there = graph.graph_of_project(&h.project);
-        for (id, followed) in intentions::assigned_to(&there, h.principal).await? {
-            if assigned.contains(&id) {
-                continue;
-            }
-            assigned.push(id);
-            let row = match followed {
-                Followed::Held { project, found, .. } => {
-                    intention_row(&there, &project, &found, &mut quoted).await.ok()
-                }
-                Followed::NotHeld => None,
-            };
-            match row {
-                Some(row) => intentions.push(row),
-                // Said by count in the section, as a list says what of it could not be read.
-                None => unreadable_intentions += 1,
-            }
+    for held in intention::held_by_own_thread(graph, &holdings).await? {
+        assigned.push(held.id);
+        match held.row(&person, &names, &mut quoted).await {
+            Some(row) => intentions.push(row),
+            // Said by count in the section, as a list says what of it could not be read.
+            None => unreadable_intentions += 1,
         }
     }
     Ok(Held {
@@ -321,57 +337,6 @@ pub async fn read(graph: &ProjectGraph, session: &str, reader: Reader<'_>) -> Re
         unreadable_intentions,
         assigned,
         quoted,
-    })
-}
-
-/// An intention assigned to a principal of the session's own thread, read in `there`, that
-/// principal's project's graph, where `project` says whose it is, as a row: titled by its title;
-/// its description its line, attributed to the speaker its latest quotation names, by name, and the
-/// day those words were written down (`intentions::whose_words_among`); for one since fulfilled or
-/// withdrawn, a line after them saying so and when, and a tag; its project's name as a tag when that
-/// is not its principal's; no path, since the page has none for an intention yet, and no action.
-/// The records joined to it go to `quoted` as soon as they are read, so that the view follows its
-/// quotations even when the row cannot be made.
-async fn intention_row(
-    there: &ProjectGraph,
-    project: &Whose,
-    record: &(PlacementView, Parts),
-    quoted: &mut Vec<EntityId>,
-) -> Result<Row> {
-    let (placement, (intention, _)) = record;
-    let joined = intentions::joined_to(there, placement.id()).await?;
-    quoted.extend(&joined);
-    let attribution = match intentions::whose_words_among(there, &joined).await? {
-        Some((Some(speaker), recorded)) => {
-            let name = match there.follow::<PrincipalView>(speaker).await? {
-                Followed::Held { found, .. } => found.display_name()?,
-                Followed::NotHeld => NOT_FOUND.into(),
-            };
-            Some(Byline { by: plain(&name, TITLE_LIMIT), at: date(recorded.created()?.unix_millis()) })
-        }
-        Some((None, _)) | None => None,
-    };
-    let mut lines: Vec<String> = unpaged_block(&intention.description()?).into_iter().collect();
-    let mut tags = Vec::new();
-    if let Whose::Other(p) = project {
-        tags.push(Tag::plain(&p.name));
-    }
-    let closed = there.component_of::<ClosedView>(placement).await?;
-    if let (Some(ended), Some(closed)) = (intentions::outcome(closed.as_ref())?, &closed) {
-        let on = closed.closed()?.map(|at| format!(" on {}", date(at.unix_millis()))).unwrap_or_default();
-        lines.push(format!("{ended}{on}"));
-        tags.push(Tag::plain(&ended.to_string()));
-    }
-    Ok(Row {
-        id: placement.id(),
-        kind: RowKind::Intention,
-        title: plain(&intention.title()?, TITLE_LIMIT),
-        title_is_cut: false,
-        tags,
-        lines,
-        attribution,
-        path: None,
-        actions: Vec::new(),
     })
 }
 
@@ -608,26 +573,30 @@ impl Held {
 }
 
 /// Answer, on a question asked of the person: a reply in its thread, in the person's words on
-/// standard input (the text `-`), made as `me`, the person's principal in the question's project,
-/// in that project, which says nothing when it succeeds and one line on standard error when it
-/// fails (`--format pane`).
+/// standard input (the text `-`), made as `me`, the person's principal in the question's project.
 fn answer(question: &Record, me: EntityId) -> Action {
-    let args = [
-        "--project",
-        &question.project.uuid.to_string(),
-        "--as",
-        &me.to_base64(),
-        "--format",
-        "pane",
-        "reply",
-        &question.id.to_base64(),
-        "-",
-    ];
-    Action {
-        label: "Answer".into(),
-        args: args.into_iter().map(str::to_string).collect(),
-        input: Some(Input { prompt: "Your answer".into(), multiline: true }),
-    }
+    let words = Input { prompt: "Your answer".into(), multiline: true, default: None };
+    let reply = ["reply".to_string(), question.id.to_base64(), "-".into()];
+    pane_action(Act::Answer, "Answer", &question.project, me, &reply, words)
+}
+
+/// The action `act`, labelled `label`, that runs `command` in `project` as `by`, the person's
+/// principal there, saying nothing when it succeeds and one line on standard error when it fails
+/// (`--format pane`), with the text `input` asks for on standard input.
+fn pane_action(
+    act: Act,
+    label: &str,
+    project: &ProjectRecord,
+    by: EntityId,
+    command: &[String],
+    input: Input,
+) -> Action {
+    let mut args: Vec<String> = ["--project", &project.uuid.to_string(), "--as", &by.to_base64(), "--format", "pane"]
+        .into_iter()
+        .map(str::to_string)
+        .collect();
+    args.extend(command.iter().cloned());
+    Action { label: label.into(), args, input: Some(input), act, by }
 }
 
 impl ListKind {

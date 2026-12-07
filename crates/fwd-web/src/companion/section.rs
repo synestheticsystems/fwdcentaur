@@ -3,6 +3,7 @@
 //! are one plain list, and its other sections lists whose records stand apart, as the document's
 //! prominence says.
 
+use super::intention::Removals;
 use super::markdown;
 use super::record::Record;
 use ankurah::EntityId;
@@ -61,13 +62,16 @@ pub fn Section(doc: Signal<Option<Document>>, at: SectionAt, first: Signal<Optio
             Some((section.lines.clone(), more))
         })
     });
+    let removals = expect_context::<RwSignal<Removals>>();
+    // Its records, and an intention the person removed from it where its row stood.
     let ids = Memo::new(move |_| {
-        doc.with(|d| {
+        let listed = doc.with(|d| {
             d.as_ref()
                 .and_then(|d| at.find(d))
                 .map(|s| s.records.iter().map(|r| r.id).collect::<Vec<_>>())
                 .unwrap_or_default()
-        })
+        });
+        removals.with(|r| r.in_place(at, listed))
     });
     let primary = move || head.with(|h| h.as_ref().is_some_and(|(_, primary)| *primary));
     view! {

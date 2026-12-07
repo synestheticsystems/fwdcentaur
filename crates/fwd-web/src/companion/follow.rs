@@ -9,6 +9,7 @@
 //! doubling up to 30 s, as the CLI tries it ([`Reads`]). While the connection to the daemon is
 //! lost nothing is read, and the view keeps what it showed; once it is back, the live queries
 //! Ankurah gave up on are opened again and the view is read at once, for what changed meanwhile.
+//! The reads are counted as they start, and the view says which of them it shows ([`ReadCount`]).
 
 use crate::session::{self, graph};
 use fwd_core::live_read::{Listening, LiveRead};
@@ -40,7 +41,18 @@ struct State {
     page: String,
     /// What the view shows: none until the first read has answered.
     shown: ArcRwSignal<Option<Document>>,
+    /// Which read gave it, and how many have started.
+    count: ArcRwSignal<ReadCount>,
     inner: RefCell<Inner>,
+}
+
+/// How many reads of the view have started, and which of them, by that count, gave the document the
+/// view shows, 0 before any has: so that a part of the page tells a document read after something it
+/// did from one read before, which may not show it yet.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ReadCount {
+    pub started: u64,
+    pub shown: u64,
 }
 
 struct Inner {
@@ -59,6 +71,7 @@ impl Follow {
             reader,
             page: session::page_address(),
             shown: ArcRwSignal::new(None),
+            count: ArcRwSignal::new(ReadCount::default()),
             inner: RefCell::new(Inner { reads: Reads::default(), listening: BTreeMap::new(), stopped: false }),
         };
         let follow = Follow(Rc::new(state));
@@ -69,6 +82,11 @@ impl Follow {
     /// What the view shows, as it changes: none until the first read has answered.
     pub fn shown(&self) -> ArcRwSignal<Option<Document>> {
         self.0.shown.clone()
+    }
+
+    /// How many reads have started, and which of them gave what the view shows, as it changes.
+    pub fn count(&self) -> ArcRwSignal<ReadCount> {
+        self.0.count.clone()
     }
 
     /// Drops every live query, and reads no more.
@@ -107,6 +125,11 @@ impl Follow {
     /// that failed, for the wait before trying it again.
     async fn reading(self) {
         loop {
+            // Reads run one at a time, so this one's number is the count of those started.
+            let number = self.0.count.update_untracked(|count| {
+                count.started += 1;
+                count.started
+            });
             let read = session_view::read(&graph(), &self.0.session, Reader::Named(&self.0.reader)).await;
             if self.0.inner.borrow().stopped {
                 return;
@@ -114,13 +137,14 @@ impl Follow {
             let read = read.and_then(|held| self.listen(held));
             let next = self.0.inner.borrow_mut().reads.finished(read.is_ok());
             match (read, &next) {
-                (Ok(document), _) => self.show(document),
+                (Ok(document), _) => self.show(document, number),
                 // The page says the daemon is out of reach, and reads again once it is back.
                 (Err(_), Next::Lost) => {}
                 (Err(error), _) => {
                     tracing::warn!("the view of the session could not be read: {error:#}");
                     let last = self.0.shown.get_untracked().unwrap_or_else(Document::never_read);
-                    self.show(last.unreadable(&error));
+                    // It keeps the records of the read that gave them.
+                    self.show(last.unreadable(&error), self.0.count.with_untracked(|count| count.shown));
                 }
             }
             match next {
@@ -164,8 +188,12 @@ impl Follow {
         })
     }
 
-    /// Shows `document`, unless it is what the view shows already.
-    fn show(&self, document: Document) {
+    /// Shows `document`, which the read numbered `number` gave, unless it is what the view shows
+    /// already; either way the view now shows that read's, which found the session as it shows it.
+    fn show(&self, document: Document, number: u64) {
+        if self.0.count.with_untracked(|count| count.shown != number) {
+            self.0.count.update(|count| count.shown = number);
+        }
         if self.0.shown.with_untracked(|shown| shown.as_ref() != Some(&document)) {
             self.0.shown.set(Some(document));
         }

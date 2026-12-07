@@ -333,7 +333,9 @@ pub enum RelationKind {
     /// 2026-09-28 the name was a task's link to a scope, now `worked_in`, so a store from before
     /// then needs `fwd admin migrate` before this build reads it.
     AssignedTo,
-    /// Message -> Task, Relation or Scope: a comment linked to what it concerns.
+    /// Message -> Task, Relation, Scope or Intention: a comment linked to what it concerns. A comment
+    /// on an intention is joined to it by one as it is written (`ops::Post::concerning`), which
+    /// routing reads to tell whoever holds the intention (docs/DECISIONS.md, D274).
     Concerns,
     /// Task, Message or Decision -> Decision: `from` rests on the ruling, so it needs
     /// re-justifying when the ruling is repealed or superseded. Decision -> Task or Message: the
@@ -607,7 +609,9 @@ string_enum_property!(MessageStatus);
 /// reopen or a rejustify: `ops::transition`), which every such move writes and routing reads so that
 /// no one hears of a repeal or a supersession twice (docs/design/agents-and-inbox.md, rules 11 and 12; docs/DECISIONS.md,
 /// D34, "Decision records live in the graph, with statuses, an area, links to what they govern,
-/// and a page listing them all").
+/// and a page listing them all"); and on the comment that records an intention taken off
+/// principals, those principals (`ops::TAKEN_OFF_KEY`), which routing alone reads. A comment on an
+/// intention is joined to it by a `concerns` relation, not by a field (docs/DECISIONS.md, D274).
 /// Its author, or an agent that succeeded its author, may edit its text later
 /// (`ops::edit_message`), which changes nothing else about it but saying when and by whom.
 #[derive(Model, Debug, Clone, Serialize, Deserialize)]
@@ -707,6 +711,10 @@ pub enum NotificationType {
     /// Someone added a step to a task you created or are assigned. Their next steps and comments
     /// on the task join it while it stays unread, and it becomes a `Digest`.
     StepAdded,
+    /// Someone commented on an intention assigned to you, so that you do not go on working by an
+    /// intention its person has since answered. A build from before 2026-12-03 cannot read a
+    /// notification of this type.
+    IntentionCommented,
 }
 string_enum_property!(NotificationType);
 

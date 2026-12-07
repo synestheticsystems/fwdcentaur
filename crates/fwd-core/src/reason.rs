@@ -148,6 +148,11 @@ pub trait Names {
     fn anchor(&self, id: EntityId) -> Option<(String, Option<(i64, i64)>)>;
     fn message(&self, id: EntityId) -> Option<MessageFacts>;
     fn relation(&self, id: EntityId) -> Option<RelationFacts>;
+    /// An intention's title. None unless a lookup holds intentions, so that one that holds none
+    /// names an intention as "an intention".
+    fn intention_title(&self, _id: EntityId) -> Option<String> {
+        None
+    }
 }
 
 /// How long ago the time `ms` (milliseconds since the epoch) was: "just now", "5m ago", "3h ago",
@@ -402,6 +407,18 @@ pub fn sentence(
                 _ => {}
             }
         }
+        IntentionCommented => {
+            s.actor(actor);
+            let reply = message.as_ref().is_some_and(|(_, m)| m.reply_to.is_some());
+            s.text(if reply { " replied on " } else { " commented on " });
+            s.intention_or(about);
+            match why {
+                Some(Why::IntentionHolder) => s.text(", which is assigned to you"),
+                Some(Why::IntentionTakenOff) => s.text(", which was taken off you"),
+                Some(Why::IntentionSpeaker) => s.text(", which is in your words"),
+                _ => {}
+            }
+        }
         DecisionRepealed | DecisionSuperseded => {
             s.decision_or(about);
             s.text(if t == DecisionRepealed { " was repealed" } else { " was superseded" });
@@ -431,13 +448,23 @@ pub fn sentence(
 /// found nothing naming `fwd reply` in the notification or in `fwd comment --help`, and answered
 /// with a comment on the task (task 2guE1WsN). So a question asked of the recipient, a reply, a
 /// mention, a comment on their task, on a scope they triage (which routing types as a comment on a
-/// task), on code or on a decision, and a step added to their task with the one thread already on
-/// its lines, which routing names as its message only when it lists one
+/// task), on code, on a decision or on an intention, and a step added to their task with the one
+/// thread already on its lines, which routing names as its message only when it lists one
 /// (`routing::Batch::message_behind`); a task filed from their message is no such message, and a
 /// digest holds several comments, of which a reply given its id answers only the latest.
 fn answered_in_its_thread(t: NotificationType) -> bool {
     use NotificationType::*;
-    matches!(t, QuestionAsked | Replied | Mentioned | TaskCommented | CodeCommented | DecisionCommented | StepAdded)
+    matches!(
+        t,
+        QuestionAsked
+            | Replied
+            | Mentioned
+            | TaskCommented
+            | CodeCommented
+            | DecisionCommented
+            | IntentionCommented
+            | StepAdded
+    )
 }
 
 /// The id a notification's sentence ends with ([`sentence`]): the notification's, when `reader`,
@@ -639,6 +666,16 @@ impl Builder<'_> {
         match id {
             Some(id) => self.decision(id),
             None => self.text("a decision"),
+        }
+    }
+
+    /// An intention by its title, as text rather than a name, since the page has no page of its
+    /// own for one to link to: "the intention Readers keep their place", or "an intention" while its
+    /// title is not known.
+    fn intention_or(&mut self, id: Option<EntityId>) {
+        match id.and_then(|id| self.names.intention_title(id)) {
+            Some(title) => self.text(&format!("the intention {title}")),
+            None => self.text("an intention"),
         }
     }
 
@@ -853,6 +890,7 @@ pub struct Fetched {
     anchors: HashMap<EntityId, (String, Option<(i64, i64)>)>,
     messages: HashMap<EntityId, MessageFacts>,
     relations: HashMap<EntityId, RelationFacts>,
+    intentions: HashMap<EntityId, String>,
     wanted: RefCell<BTreeSet<(Want, EntityId)>>,
 }
 
@@ -865,6 +903,7 @@ enum Want {
     Anchor,
     Message,
     Relation,
+    Intention,
 }
 
 impl Fetched {
@@ -898,6 +937,9 @@ impl Names for Fetched {
     }
     fn relation(&self, id: EntityId) -> Option<RelationFacts> {
         self.held(&self.relations, Want::Relation, id)
+    }
+    fn intention_title(&self, id: EntityId) -> Option<String> {
+        self.held(&self.intentions, Want::Intention, id)
     }
 }
 
@@ -981,6 +1023,13 @@ async fn fetch(graph: &ProjectGraph, f: &mut Fetched, want: Want, id: EntityId) 
             ) => {}
             Err(e) => return Err(e.into()),
         },
+        Want::Intention => {
+            if let Held { project, found: (_, (intention, _)), .. } =
+                graph.follow_placed::<crate::intentions::Parts>(id).await?
+            {
+                f.intentions.insert(id, in_project(intention.title()?, &project));
+            }
+        }
     }
     Ok(())
 }
@@ -1138,10 +1187,10 @@ mod tests {
 
     /// A notification about a message that its recipient answers inside the message's thread ends
     /// with how, naming the notification by the first eight characters of its id: a question asked
-    /// of them, a reply, a mention, and a comment on their task, on a scope they triage, on code or
-    /// on a decision (task 2guE1WsN). Read aloud it does not, nor shown to a reader who is not its
-    /// recipient, nor does a task filed from their message, a digest, or a notification with no
-    /// message behind it, which `fwd reply` refuses.
+    /// of them, a reply, a mention, and a comment on their task, on a scope they triage, on code, on
+    /// a decision or on an intention (task 2guE1WsN). Read aloud it does not, nor shown to a reader
+    /// who is not its recipient, nor does a task filed from their message, a digest, or a
+    /// notification with no message behind it, which `fwd reply` refuses.
     #[test]
     fn a_message_to_answer_ends_with_fwd_reply_and_the_notifications_id() {
         use NotificationType::*;
@@ -1165,6 +1214,7 @@ mod tests {
             (TaskCommented, on("Scope")),
             (CodeCommented, on("CodeAnchor")),
             (DecisionCommented, on("Decision")),
+            (IntentionCommented, on("Intention")),
         ] {
             let said = g.say_of(n, daniel, t, target, o.clone());
             assert!(said.ends_with(&reply), "{t}: {said}");

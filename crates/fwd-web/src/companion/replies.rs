@@ -176,7 +176,9 @@ mod tests {
         let answer = Action {
             label: "Answer".into(),
             args: Vec::new(),
-            input: Some(Input { prompt: "Your answer".into(), multiline: true }),
+            input: Some(Input { prompt: "Your answer".into(), multiline: true, default: None }),
+            act: fwd_core::session_view::Act::Answer,
+            by: id(1),
         };
         let row = |n: &u8| Row {
             id: id(*n),

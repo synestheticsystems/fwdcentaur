@@ -23,6 +23,8 @@ No rule routes to you for your role: you hear what is addressed to you (`fwd ask
 
 Act on each by the notification's id, not its message's: `fwd reply <notification id> '<answer>'` answers in its thread, and `fwd forward <notification id> --to <name> --note '<why>'` hands it on. Both mark the notification read as they post and print its id as `settled`, so a watch you arm next (`fwd watch --count 1`, which marks nothing read) does not print it again. `fwd dismiss <notification id>` settles one with nothing to answer, and it stays dismissed when a reply or a forward names it later.
 
+When a notification says an intention you hold was reworded, withdrawn, fulfilled or taken off you, reply to it before going on, with an account of the work that rested on it: what you did for it, what is under way, and what you will now stop, change or keep.
+
 D140 rules that a lead's notifications reach it through a watcher set up automatically, which the daemon's delivery work builds; until it reaches Claude Code, a lead waits as before. A watch you arm while you wait on an answer runs as a background command, which your harness ends within two hours: arm it as `fwd watch --count 1 --timeout 7100`, with the command's own timeout at 7,200,000 ms, so that the watch ends itself a little before with a `timeout` event, and arm it again after that event; the new watch prints first whatever arrived meanwhile, so nothing is missed. Your triage agent arms its watch the same way after each pass, which costs it one short turn every two hours.
 
 ## Keep a triage agent

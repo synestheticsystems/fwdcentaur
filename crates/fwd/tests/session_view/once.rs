@@ -109,7 +109,8 @@ fn answer_replies_in_the_persons_words_and_a_failed_press_says_why_in_one_line()
     let row = &list(&view["principals"][0], "waits_on_you").expect("waits on you")["records"][0];
     let answer = &row["actions"][0];
     assert_eq!(answer["label"], "Answer");
-    assert_eq!(answer["input"], json!({"prompt": "Your answer", "multiline": true}));
+    assert_eq!(answer["input"], json!({"prompt": "Your answer", "multiline": true, "default": null}));
+    assert_eq!((&answer["act"], &answer["by"]), (&json!("answer"), &json!(s.person_id(&s.alpha)?)));
     let args: Vec<String> = serde_json::from_value(answer["args"].clone())?;
     assert_eq!(
         args,
@@ -155,6 +156,93 @@ fn answer_replies_in_the_persons_words_and_a_failed_press_says_why_in_one_line()
     Ok(())
 }
 
+/// Each action on an active intention runs as the pane runs it, as the person's principal where
+/// the intention is placed, in the words they type, saying nothing when it succeeds: Respond
+/// comments on it, which reaches the agent that holds it at once; Edit title gives it a new title;
+/// This is not my intention withdraws it, giving the default the action names as why when the person
+/// types nothing, which its row then says, with that it stays until the session's principals take
+/// it off; and Not for this session takes it off the session's principals in alpha and beta, so
+/// that it leaves the view. An action pressed once it no longer applies says why in one line and
+/// writes nothing.
+#[test]
+fn each_action_on_an_intention_runs_as_the_pane_runs_it() -> Result<()> {
+    let s = Scratch::new()?;
+    for dir in [&s.alpha, &s.beta] {
+        s.json(dir, Some("main"), &["principal", "add", "lead-sam", "--role", "lead"])?;
+    }
+    let words = "The list stays where I left it.";
+    let it = s.made(&s.alpha, None, &["intention", "create", "Readers keep their place", "--words", words])?;
+    for dir in [&s.alpha, &s.beta] {
+        s.json(dir, Some("main"), &["intention", "assign", &it])?;
+    }
+    let row = |view: &Value| view["sections"][0]["records"][0].clone();
+    let actions = |row: &Value| -> Result<Vec<(String, Vec<String>, String)>> {
+        let mut found = Vec::new();
+        for a in row["actions"].as_array().into_iter().flatten() {
+            let typed = a["input"]["default"].as_str().unwrap_or_default().to_string();
+            found.push((
+                a["label"].as_str().unwrap_or_default().to_string(),
+                serde_json::from_value(a["args"].clone())?,
+                typed,
+            ));
+        }
+        Ok(found)
+    };
+    let pressed = |args: &[String], typed: &str| -> Result<()> {
+        let out = s.press(args, typed)?;
+        assert_eq!(
+            (out.status.code(), out.stdout.as_slice(), out.stderr.as_slice()),
+            (Some(0), &b""[..], &b""[..]),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        Ok(())
+    };
+    let offered = actions(&row(&s.view()?))?;
+    let labels: Vec<&str> = offered.iter().map(|(label, ..)| label.as_str()).collect();
+    assert_eq!(labels, ["Respond", "Edit title", "This is not my intention", "Not for this session"]);
+    let (person, alpha) = (s.person_id(&s.alpha)?, s.project_id(&s.alpha)?);
+    assert!(offered.iter().all(|(_, args, _)| args[..4] == ["--project", &alpha, "--as", &person]), "{offered:?}");
+
+    let response = "-- only the list page.\n\nNot the search page.\n";
+    pressed(&offered[0].1, response)?;
+    s.told(&s.alpha, "main", 1)?;
+    pressed(&offered[1].1, "Readers keep their places\n")?;
+    assert_eq!(row(&s.view()?)["title"], "Readers keep their places");
+    let (_, withdraw, why) = &offered[2];
+    assert_eq!(why, "not my intention", "what the pane gives when the person types nothing");
+    pressed(withdraw, why)?;
+    let withdrawn = row(&s.view()?);
+    assert_eq!(withdrawn["tags"], json!([{"text": "withdrawn", "tone": "ended", "at": null}]));
+    let ended: Vec<&str> = withdrawn["lines"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    assert!(ended[1].starts_with("withdrawn on ") && ended[1].ends_with(": not my intention"), "{ended:?}");
+    assert_eq!(ended[2], "It stays on this session until lead-sam takes it off.");
+    let left: Vec<String> = actions(&withdrawn)?.into_iter().map(|(label, ..)| label).collect();
+    assert_eq!(left, ["Respond", "Not for this session"]);
+
+    let again = s.press(&offered[1].1, "Readers keep their place")?;
+    let said = String::from_utf8(again.stderr)?;
+    assert_eq!((again.status.code(), said.lines().count()), (Some(1), 1), "{said}");
+    assert!(said.contains("is withdrawn, and is not reworded"), "{said}");
+    let leads: Vec<String> = serde_json::from_value(withdrawn["actions"][1]["act"]["unassign"]["from"].clone())?;
+    pressed(&actions(&withdrawn)?[1].1, "")?;
+    assert_eq!(s.view()?["sections"][0]["records"], json!([]), "taken off the session's principals");
+
+    let messages = s.json(&s.alpha, None, &["message", "list"])?;
+    let mut said: Vec<&str> = messages.as_array().into_iter().flatten().filter_map(|m| m["content"].as_str()).collect();
+    said.sort();
+    assert_eq!(
+        said,
+        [
+            response,
+            "Retitled from “Readers keep their place” to “Readers keep their places”.",
+            format!("Taken off [[{}]] and [[{}]].", leads[0], leads[1]).as_str(),
+            "Withdrawn: not my intention",
+        ]
+    );
+    Ok(())
+}
+
 /// `fwd reply` given `-` takes its text from standard input whole, even when it holds nothing;
 /// `--format pane` says nothing of a reply that ran in another project than the one named, and is
 /// for the commands the view's actions run alone.
@@ -191,7 +279,7 @@ fn a_reply_takes_its_text_from_standard_input_whole_and_pane_is_for_actions_alon
             (
                 Some(1),
                 &b""[..],
-                "--format pane is for the commands a session view's actions run, `reply` alone; leave it off\n"
+                "--format pane is for the commands a session view's actions run, `reply` and `intention respond`, `reword`, `withdraw` and `unassign` alone; leave it off\n"
             ),
             "{command:?}"
         );

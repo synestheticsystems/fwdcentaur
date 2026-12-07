@@ -1,8 +1,9 @@
 //! `fwd intention` through the CLI, against a scratch daemon of the test's own that hosts two
 //! projects, alpha and beta, made by the person `tester`: an agent records what the person wants,
 //! in their words read whole from standard input; an intention of another project is shown with
-//! its project; the list holds its project's intentions; and an agent assigns itself one and
-//! unassigns it, and lists those assigned to any of its principals, past one it cannot read.
+//! its project; the list holds its project's intentions; an agent assigns itself one and
+//! unassigns it, and lists those assigned to any of its principals, past one it cannot read; and
+//! each change writes a comment saying what it was, with the caller's note.
 
 use ankurah::model::Mutable;
 use ankurah::EntityId;
@@ -219,5 +220,67 @@ fn an_agent_assigns_itself_an_intention_of_another_project_and_unassigns_it_once
     assert_eq!(s.json(&s.alpha, Some("main"), &["intention", "list", "--active"])?, serde_json::json!([]));
     let unassigned = s.json(&s.alpha, Some("main"), &["intention", "unassign", &theirs])?;
     assert_eq!(unassigned["retracted"], 1);
+    Ok(())
+}
+
+/// The person takes an intention off the agent's principals of two projects, naming them by their
+/// ids, and retitles it, each with `--note`: each change writes a comment on the intention, where
+/// it is placed, saying what it was, the note after it, which tells whoever holds it. Taken off one
+/// of two principals named, the command and its comment name that one alone.
+#[test]
+fn each_change_with_a_note_writes_a_comment_saying_what_it_was_and_the_note_after_it() -> Result<()> {
+    let s = Scratch::new()?;
+    let mut sam = Vec::new();
+    for dir in [&s.alpha, &s.beta] {
+        let added = s.json(dir, Some("main"), &["principal", "add", "impl-sam", "--role", "implementer"])?;
+        sam.push(added["id"].as_str().ok_or_else(|| anyhow!("no id in {added}"))?.to_string());
+    }
+    let it = s.made(&s.alpha, None, &["intention", "create", "Readers keep their place", "--words", ""], "")?;
+    for dir in [&s.alpha, &s.beta] {
+        s.json(dir, Some("main"), &["intention", "assign", &it])?;
+    }
+    let off = ["intention", "unassign", &it, "--to", &sam[0], "--to", &sam[1], "--note", "Not for this session."];
+    assert_eq!(s.json(&s.alpha, None, &off)?["retracted"], 2);
+    let retitle = ["intention", "reword", &it, "--title", "Readers keep their places", "--note", "Shorter."];
+    s.json(&s.alpha, None, &retitle)?;
+    // Taken off one of the two it is asked to take it off, it names that one alone.
+    s.json(&s.alpha, Some("main"), &["intention", "assign", &it])?;
+    let off_one = ["--format", "text", "intention", "unassign", &it, "--to", &sam[0], "--to", &sam[1]];
+    let said = String::from_utf8(s.run(&s.alpha, None, &off_one, "")?.stdout)?;
+    assert!(said.ends_with(": no longer assigned to @impl-sam\n"), "{said}");
+
+    let messages = s.json(&s.alpha, None, &["message", "list"])?;
+    let mut said: Vec<&str> = messages.as_array().into_iter().flatten().filter_map(|m| m["content"].as_str()).collect();
+    said.sort();
+    assert_eq!(
+        said,
+        [
+            "Retitled from “Readers keep their place” to “Readers keep their places”.\n\nShorter.",
+            format!("Taken off [[{}]] and [[{}]].\n\nNot for this session.", sam[0], sam[1]).as_str(),
+            format!("Taken off [[{}]].", sam[0]).as_str()
+        ]
+    );
+    Ok(())
+}
+
+/// An agent's response to an intention of another project is a comment on it, made where the
+/// intention is placed, as the agent's principal of the project the command runs in, in words read
+/// whole from standard input; a title, a
+/// reason or a note is read from it the same way, one of them alone, since it is read once.
+#[test]
+fn a_response_is_made_where_the_intention_is_and_a_text_of_an_act_is_read_from_standard_input() -> Result<()> {
+    let s = Scratch::new()?;
+    s.json(&s.alpha, Some("main"), &["principal", "add", "impl-sam", "--role", "implementer"])?;
+    let theirs = s.made(&s.beta, None, &["intention", "create", "Builds stay under a minute", "--words", ""], "")?;
+    let text = "- only the release builds\n\nThe debug ones may take longer.\n";
+    let responded = s.json_in(&s.alpha, Some("main"), &["intention", "respond", &theirs, "-"], text)?;
+    assert_eq!((&responded["record"]["content"], &responded["record"]["project"]), (&text.into(), &"beta".into()));
+
+    let both = s.run(&s.beta, None, &["intention", "reword", &theirs, "--title", "-", "--note", "-"], "Builds")?;
+    let said = String::from_utf8_lossy(&both.stderr);
+    assert!(!both.status.success() && said.contains("standard input is read once"), "{said}");
+    let reason = "- not ours to promise\n";
+    let withdrawn = s.json_in(&s.beta, None, &["intention", "withdraw", &theirs, "--reason", "-"], reason)?;
+    assert_eq!(withdrawn["closed_reason"], "- not ours to promise");
     Ok(())
 }
