@@ -29,7 +29,7 @@ use crate::app::NewerBuild;
 use crate::{empty, session};
 use ankurah::signals::Get as AnkurahGet;
 use ankurah::EntityId;
-use follow::Follow;
+use follow::{Follow, ReadCount};
 use fwd_core::session_view::{Document, Group, ListKind, OUT_OF_REACH, TITLE};
 use leptos::prelude::*;
 use replies::{Replies, RepliesApart};
@@ -50,6 +50,8 @@ pub struct Minute(pub ArcTrigger);
 pub fn Companion(session: String) -> impl IntoView {
     let follow = Follow::start(session);
     let doc: Signal<Option<Document>> = follow.shown().into();
+    // Which read gave what the page shows, for a removal to know when a read since shows its row.
+    provide_context(Signal::<ReadCount>::from(follow.count()));
     let follow = SendWrapper::new(follow);
     // While the connection to the daemon is lost the page keeps what it shows, says so, and lets
     // nothing be sent; drafts stay where they are written.

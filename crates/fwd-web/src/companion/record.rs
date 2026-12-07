@@ -12,6 +12,7 @@
 //! name the record to an agent or to the CLI.
 
 use super::answer::Answer;
+use super::follow::ReadCount;
 use super::intention::{Intention, RemovalReceipt, Removals};
 use super::markdown;
 use super::section::SectionAt;
@@ -34,15 +35,18 @@ const OPEN: &str = "open";
 #[component]
 pub fn Record(doc: Signal<Option<Document>>, at: SectionAt, id: EntityId, opened: bool) -> impl IntoView {
     let removals = expect_context::<RwSignal<Removals>>();
+    let count = expect_context::<Signal<ReadCount>>();
     let row = Memo::new(move |_| doc.with(|d| d.as_ref().and_then(|d| at.row(d, id)).cloned()));
     let kind = Memo::new(move |_| row.with(|r| r.as_ref().map(|r| r.kind)));
-    let removed = Memo::new(move |_| removals.with(|r| r.stands_for(id, kind.with(Option::is_some))));
-    // A removal the daemon has learns when its row leaves the document and when it is back.
+    // The read that gave the document the row is looked up in.
+    let read = Memo::new(move |_| count.with(|c| c.shown));
+    let removed = Memo::new(move |_| removals.with(|r| r.stands_for(id, kind.with(Option::is_some), read.get())));
+    // A removal the daemon has learns whether a read since lists its row.
     let made = Memo::new(move |_| removals.with(|r| r.made(id)));
     Effect::new(move |_| {
         let lists = kind.with(Option::is_some);
         if made.get() {
-            removals.maybe_update(|r| r.saw(id, lists));
+            removals.maybe_update(|r| r.saw(id, lists, read.get()));
         }
     });
     move || match (removed.get(), kind.get()) {

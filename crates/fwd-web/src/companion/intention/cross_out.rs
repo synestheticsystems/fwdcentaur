@@ -15,6 +15,7 @@
 
 use super::removals::{Removals, Standing};
 use super::{placed, stamp, Offer, Unassign, Withdraw};
+use crate::companion::follow::ReadCount;
 use crate::companion::section::SectionAt;
 use crate::companion::Connected;
 use crate::session;
@@ -169,6 +170,7 @@ pub fn CrossOut(
     close: Callback<()>,
 ) -> impl IntoView {
     let removals = expect_context::<RwSignal<Removals>>();
+    let count = expect_context::<Signal<ReadCount>>();
     let Connected(connected) = expect_context::<Connected>();
     let offers = Memo::new(move |_| withdraw.with(|w| unassign.with(|u| offered(w.as_ref(), u.as_ref()))));
     let form = RwSignal::new(Form::opened(&offers.get_untracked()));
@@ -177,7 +179,7 @@ pub fn CrossOut(
         removals.with(|r| match r.get(intention).map(|r| &r.standing) {
             Some(Standing::Sending) => Removing { sending: true, failed: None },
             Some(Standing::Failed(why)) => Removing { sending: false, failed: Some(format!("{why:#}")) },
-            Some(Standing::Made) | None => Removing::default(),
+            Some(Standing::Made { .. }) | None => Removing::default(),
         })
     });
     let shown = Memo::new(move |_| form.with(|f| offers.with(|o| removing.with(|r| f.shown(o, r)))));
@@ -231,7 +233,9 @@ pub fn CrossOut(
                 }
                 spawn_local(async move {
                     let outcome = take_off(intention, offer.by, &from, &note).await;
-                    removals.try_update(|r| r.end(intention, outcome));
+                    // A read begun from here on shows the session as the removal left it.
+                    let Some(started) = count.try_with_untracked(|c| c.started) else { return };
+                    removals.try_update(|r| r.end(intention, outcome, started));
                 });
             }
             None => {}
