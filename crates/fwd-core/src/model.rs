@@ -152,11 +152,12 @@ pub struct Principal {
     #[active_type(LWW)]
     pub member: Option<bool>,
     /// The Claude Code agent whose commands act as this principal, `claude-code:<key>/<agent>`, the
-    /// key its session's (`fwd_core::subject`), so that what an agent writes is attributed to that
-    /// agent (docs/design/agents-and-inbox.md, "An agent's identity"): set as an agent names itself
-    /// from a command the fwd plugin stamped (`fwd principal add`), or takes over a principal from
-    /// before the plugin, once (`fwd principal bind`). None for a person, for an agent no agent is
-    /// bound to, and on a principal recorded before the field existed (2026-09-29).
+    /// key the agent's principal session's (`fwd_core::subject`), so that what an agent writes is
+    /// attributed to that agent (docs/design/agents-and-inbox.md, "An agent's identity"): set as an
+    /// agent names itself from a command the fwd plugin stamped (`fwd principal add`), or takes
+    /// over a principal from before the plugin, once (`fwd principal bind`). None for a person, for
+    /// an agent no agent is bound to, and on a principal recorded before the field existed
+    /// (2026-09-29).
     #[active_type(LWW)]
     pub subject: Option<String>,
     /// The principal that took over this one's job when an agent was relaunched to carry it on
@@ -982,19 +983,20 @@ pub struct FormerId {
 // ---------------------------------------------------------------------------------------------
 // SessionConversation
 
-/// A conversation of a Claude Code session, recorded so that the session outlives it
-/// (docs/DECISIONS.md, D276, D277 and D278): the Claude desktop app starts a new conversation, with
-/// an id of its own, inside the same session when the person goes back to an earlier message and
-/// carries on from there, and at a `/clear`, while an agent's principal is found by its session's
-/// key (`crate::subject`), which is the app's own id for the session wherever the app vouches for
-/// the conversation. Whatever names a conversation finds its session's key through these: a hook's
-/// input, `fwd prime --session`, the session view and its address. The first command that carries a
-/// conversation's id and the key together, where the app's record of the session lists the
-/// conversation, makes one for it and one for each other conversation that record lists and no
-/// command has recorded (`crate::session_key`); two such commands at once may each make one, which
-/// name the same session. fwd never infers one, so a session forked from another never takes its
-/// principals. Read in every project, whichever one it was made in, since a session's agents act in
-/// several.
+/// A Claude Code conversation of a principal session, recorded so that the session outlives it
+/// (docs/DECISIONS.md, D276, D277 and D278). A principal session is the session an agent's identity
+/// stays with across its conversations (D280), in the Claude desktop app a row in the app's
+/// sidebar, inside which the app starts a new conversation, with an id of its own, when the person
+/// goes back to an earlier message and carries on from there, and at a `/clear`, while an agent's
+/// principal is found by its session's key (`crate::subject`), which is the app's own id for the
+/// session wherever the app vouches for the conversation. Whatever names a conversation finds its
+/// session's key through these: a hook's input, `fwd prime --session`, the session view and its
+/// address. The first command that carries a conversation's id and the key together, where the
+/// app's record of the session lists the conversation, makes one for it and one for each other
+/// conversation that record lists and no command has recorded (`crate::session_key`); two such
+/// commands at once may each make one, which name the same session. fwd never infers one, so a
+/// session forked from another never takes its principals. Read in every project, whichever one it
+/// was made in, since a session's agents act in several.
 #[derive(Model, Debug, Clone, Serialize, Deserialize)]
 #[model(no_ffi)]
 pub struct SessionConversation {
@@ -1002,7 +1004,7 @@ pub struct SessionConversation {
     pub project: Ref<Project>,
     /// The conversation's id, which Claude Code calls the session's id (`CLAUDE_CODE_SESSION_ID`).
     pub conversation: String,
-    /// The key of the session the conversation belongs to.
+    /// The key of the principal session the conversation belongs to.
     pub session: String,
     /// When the first command that carried the conversation recorded it, in milliseconds since the
     /// epoch by that command's clock, so that the graph knows which of a session's conversations is

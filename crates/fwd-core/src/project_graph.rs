@@ -37,7 +37,7 @@
 //!   its thread ([`ProjectGraph::answers_to`]), wherever they were written (`session_view`). Each
 //!   has a live form that follows the same rule. No read takes a caller's selection across
 //!   projects.
-//! - Which Claude Code session a conversation belongs to is read wherever it was recorded
+//! - Which principal session a Claude Code conversation belongs to is read wherever it was recorded
 //!   ([`ProjectGraph::sessions_of_conversation`], `conversations`), since a session's agents act in
 //!   several projects and the record names only the one its command ran in.
 //!

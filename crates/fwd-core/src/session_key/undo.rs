@@ -28,7 +28,7 @@ pub struct Undone {
     pub moved: Vec<(String, String, String)>,
 }
 
-/// Puts every principal bound under a Claude Code session's key, retired or not, back under the id
+/// Puts every principal bound under a principal session's key, retired or not, back under the id
 /// of the session's latest recorded conversation (the one the latest first command carried,
 /// `model::SessionConversation::first_carried`), in every project, then undoes every record of the
 /// session. Each project's principals move in a transaction of their own, and each record is undone

@@ -1,8 +1,9 @@
-//! The records of which Claude Code session a conversation belongs to (`model::SessionConversation`),
-//! read in every project, whichever one recorded them: a session's agents act in several projects,
-//! and a command run in any of them names the session by one of its conversations
-//! (`crate::session_key`). Each read builds its own selection, as the reads of what an agent holds
-//! do; none takes a caller's. They give undone records too, which `session_key` passes over.
+//! The records of which principal session a Claude Code conversation belongs to
+//! (`model::SessionConversation`), read in every project, whichever one recorded them: a session's
+//! agents act in several projects, and a command run in any of them names the session by one of
+//! its conversations (`crate::session_key`). Each read builds its own selection, as the reads of
+//! what an agent holds do; none takes a caller's. They give undone records too, which `session_key`
+//! passes over.
 
 use super::{equals, selecting, ProjectGraph};
 use crate::model::SessionConversationView;
