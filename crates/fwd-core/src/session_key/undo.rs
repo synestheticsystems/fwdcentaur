@@ -1,9 +1,13 @@
 //! The back-out of the session key, for a build from before it: such a build keys a session by its
 //! conversation's id, and finds no principal bound under the desktop app's id, so that every agent
 //! of every desktop session would act as no one and be told to name itself. Undone, each principal
-//! is bound as that build bound it, under its session's latest conversation, and the session's
-//! records are passed over from then on, so that a build with the key finds the session anew at its
-//! next command, and moves the principals again.
+//! is bound as that build binds it, under its session's latest conversation, and that holds
+//! whichever build runs next: a conversation whose record is undone, and that has no other, stays
+//! keyed by its own id for a build with the key too ([`super::Origin::Undone`]), so that the
+//! session's hooks, which run at every stop and every batch of tool calls, do not key it again
+//! before the older build is installed. A build with the key keys the session again at its next
+//! conversation, whose first command records it, and records anew the conversations the app's
+//! record lists with it, moving their principals as at any first contact.
 
 use super::moving;
 use crate::model::SessionConversationView;

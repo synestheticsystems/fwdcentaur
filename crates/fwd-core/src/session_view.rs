@@ -254,8 +254,8 @@ pub struct Input {
 /// principal bound to the session, the person it is for, and the names it shows in place of ids.
 #[derive(Debug, Clone)]
 pub struct Held {
-    /// The conversation the view was asked for, while no command has recorded it for a session:
-    /// the view listens for its record. None where the view was asked for by a session's key or by
+    /// The conversation the view was asked for, while no live record names its session: the view
+    /// listens for its record. None where the view was asked for by a session's key or by
     /// a recorded conversation.
     pub unrecorded: Option<String>,
     /// The Claude Code session's key.
@@ -299,8 +299,8 @@ fn extent() -> Extent {
 /// it is given. The projects and their principals are read once.
 pub async fn read(graph: &ProjectGraph, named: &str, reader: Reader<'_>) -> Result<Held> {
     let key = session_key::named(graph, named).await?;
-    // Named by a conversation no command has recorded, the view listens for its record.
-    let unrecorded = (key.origin == session_key::Origin::Conversation).then(|| named.to_string());
+    // Named by a conversation no live record names, the view listens for its record.
+    let unrecorded = (key.origin != session_key::Origin::App).then(|| named.to_string());
     let session = key.id;
     let known = Known::read(graph).await?;
     let mut person = Person::resolve(&known, reader);

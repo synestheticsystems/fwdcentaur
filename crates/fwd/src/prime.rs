@@ -118,21 +118,21 @@ pub(crate) async fn for_agent(
     // names, so that whichever of its ids named it, the same is printed. An agent's own command
     // first moves to its subject a principal of the project it runs in left under a conversation of
     // its session (`bound_here`); one that names a session only reads.
-    let (read_for, session) = match primed {
+    let (agent, key, session) = match primed {
         Primed::Agent(ids) => {
             let (subject, key) = subject_of(&client, &ids).await?;
             if resolved.is_some() {
                 bound_here(&client, &subject, true).await?;
             }
-            (ReadFor { subject, origin: key.origin }, None)
+            (subject, key, None)
         }
         Primed::Session(named) => {
             let key = client.while_connected(session_key::named(&client.graph, &named)).await?;
-            let subject = subject::claude_code(&key.id, subject::MAIN)?;
-            (ReadFor { subject, origin: key.origin }, Some(key.id))
+            (subject::claude_code(&key.id, subject::MAIN)?, key.clone(), Some(key.id))
         }
     };
-    let (agent, session) = (read_for.subject.as_str(), session.as_deref());
+    let read_for = ReadFor { subject: agent.clone(), origin: key.origin };
+    let (agent, session) = (agent.as_str(), session.as_deref());
     let read = async {
         let graph = &client.graph;
         let here = resolved.as_ref().map(|_| graph.record());
@@ -674,7 +674,9 @@ impl Primer {
             Some(Origin::App) => WayIn::NameItself,
             Some(Origin::NotVouched { app_session, why, known: true }) => WayIn::AwaitTheApp { app_session, why: *why },
             Some(Origin::NotVouched { why: NotVouched::NotListed, known: false, .. }) => WayIn::NameItself,
-            Some(Origin::NotVouched { .. } | Origin::Conversation) | None => WayIn::NameOrSucceed,
+            Some(Origin::NotVouched { .. } | Origin::Conversation | Origin::Undone { .. }) | None => {
+                WayIn::NameOrSucceed
+            }
         }
     }
 

@@ -1008,7 +1008,8 @@ pub struct SessionConversation {
     /// epoch by that command's clock, so that the graph knows which of a session's conversations is
     /// its latest, which `crate::session_key::catch_up` reads first and the back-out puts the
     /// session's principals back under (`crate::session_key::undo`). None for a conversation
-    /// recorded because the app's record of the session listed it, which no command had carried.
+    /// recorded because the app's record of the session listed it, until a command carries it.
+    #[active_type(LWW)]
     pub first_carried: Option<i64>,
     /// When the back-out undid the record (`fwd admin undo-session-keys`): an undone record names no
     /// session, and every read passes it over as if it were not there, since Ankurah keeps no way to

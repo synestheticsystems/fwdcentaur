@@ -99,6 +99,15 @@ fn under(key: &str, agent: &str) -> String {
     subject::claude_code(key, agent).expect("a subject")
 }
 
+/// Moves to `subject` what the catch-up finds for it in `graph`'s project, as a command that found
+/// no principal under it does: whether it moved one.
+async fn catch_up(graph: &ProjectGraph, subject: &str) -> Result<bool> {
+    let found = session_key::catch_up(graph, subject, &ops::principals(graph).await?).await?;
+    let moved = found.moves();
+    found.commit(graph).await?;
+    Ok(moved)
+}
+
 #[tokio::test]
 async fn the_key_is_the_apps_id_where_its_record_lists_the_conversation_and_says_why_not_elsewhere() -> Result<()> {
     let t = two().await?;
@@ -197,7 +206,7 @@ async fn a_principal_under_an_earlier_listed_conversation_moves_at_first_contact
     let lead = name(&t.alpha, &under(C1, MAIN), "lead-sam", AgentRole::Lead).await?;
     assert_eq!(command(&t.alpha, C2, Some(X), lists(&[C2, C1])).await?, (app_key(), Vec::new()));
     assert_eq!(bound_subject(&t.alpha, lead).await?, Some(under(X, MAIN)));
-    assert_eq!(recorded_key(&t.alpha, C1, None).await?, app_key(), "the earlier conversation is recorded too");
+    assert_eq!(session_key::named(&t.alpha, C1).await?, app_key(), "the earlier conversation is recorded too");
     command(&t.beta, NESTED, Some(Y), lists(&[NESTED])).await?;
     command(&t.alpha, C3, Some(X), lists(&[C3, NESTED])).await?;
     assert_eq!(recorded_key(&t.alpha, NESTED, None).await?, Key { id: Y.into(), origin: Origin::App });
@@ -355,13 +364,14 @@ async fn a_straggler_bound_after_its_conversation_was_recorded_is_moved_by_the_a
     let t = two().await?;
     command(&t.alpha, C1, Some(X), lists(&[C1])).await?;
     let late = name(&t.alpha, &under(C1, MAIN), "lead-late", AgentRole::Lead).await?;
-    let caught = session_key::catch_up(&t.alpha, &under(X, MAIN)).await?;
-    assert!(caught.moved && caught.left.is_empty());
+    assert!(catch_up(&t.alpha, &under(X, MAIN)).await?);
     assert_eq!(acting(&t.alpha, &under(X, MAIN)).await?, Some(late));
-    assert!(!session_key::catch_up(&t.alpha, &under(X, MAIN)).await?.moved);
+    assert!(!catch_up(&t.alpha, &under(X, MAIN)).await?);
     let sub = name(&t.alpha, &under(C1, "a1"), "impl-late", AgentRole::Implementer).await?;
-    assert!(!session_key::catch_up(&t.alpha, &under(X, MAIN)).await?.moved);
+    assert!(!catch_up(&t.alpha, &under(X, MAIN)).await?);
     assert_eq!(bound_subject(&t.alpha, sub).await?, Some(under(C1, "a1")));
+    // A subagent that never named itself has no principal of its id anywhere: nothing to move.
+    assert!(!catch_up(&t.alpha, &under(X, "a2")).await?);
     Ok(())
 }
 
@@ -432,9 +442,49 @@ async fn the_back_out_puts_every_principal_under_its_sessions_latest_conversatio
     assert_eq!(undone[0].moved.len(), 2);
     assert_eq!(bound_subject(&t.alpha, lead).await?, Some(under(C2, MAIN)));
     assert_eq!(bound_subject(&t.beta, their_sub).await?, Some(under(C2, "a1")));
-    assert_eq!(recorded_key(&t.alpha, C2, None).await?, Key { id: C2.into(), origin: Origin::Conversation });
+    let undone =
+        |app: Option<&str>| Key { id: C2.into(), origin: Origin::Undone { app_session: app.map(str::to_string) } };
+    assert_eq!(recorded_key(&t.alpha, C2, None).await?, undone(None));
     assert!(session_key::undo(&t.alpha).await?.is_empty(), "a second back-out finds nothing");
-    assert_eq!(command(&t.alpha, C2, Some(X), lists(&[C2, C1])).await?.0, app_key());
-    assert_eq!(bound_subject(&t.alpha, lead).await?, Some(under(X, MAIN)), "a build with the key moves it back");
+    // It holds for a build with the key too, whose hooks run at once: the conversation keeps its own
+    // id, and the app's record is not read for it.
+    assert_eq!(recorded_key(&t.alpha, C2, Some(X)).await?, undone(Some(X)));
+    assert_eq!(acting(&t.alpha, &under(C2, MAIN)).await?, Some(lead));
+    Ok(())
+}
+
+/// After a back-out, a session that a build with the key meets in its next conversation is keyed
+/// again at that conversation's first command: the conversations the app's record lists with it are
+/// recorded anew, and the principals the back-out put under the latest of them move to the key.
+#[tokio::test]
+async fn a_session_rewound_after_a_back_out_is_keyed_again_with_its_principals() -> Result<()> {
+    let t = two().await?;
+    command(&t.alpha, C1, Some(X), lists(&[C1])).await?;
+    let lead = name(&t.alpha, &under(X, MAIN), "lead-sam", AgentRole::Lead).await?;
+    session_key::undo(&t.alpha).await?;
+    assert_eq!(bound_subject(&t.alpha, lead).await?, Some(under(C1, MAIN)));
+    assert_eq!(command(&t.alpha, C2, Some(X), lists(&[C2, C1])).await?, (app_key(), Vec::new()));
+    assert_eq!(bound_subject(&t.alpha, lead).await?, Some(under(X, MAIN)));
+    assert_eq!(session_key::named(&t.alpha, C1).await?, app_key(), "recorded anew beside its undone record");
+    Ok(())
+}
+
+/// A conversation recorded from the app's list is dated by the first command that carries it, as
+/// after resuming an earlier conversation, so that the graph knows it is the latest: the back-out
+/// puts the session's principals under it.
+#[tokio::test]
+async fn a_listed_conversation_a_command_carries_later_becomes_the_latest() -> Result<()> {
+    let t = two().await?;
+    command(&t.alpha, C2, Some(X), lists(&[C2, C1])).await?;
+    let lead = name(&t.alpha, &under(X, MAIN), "lead-sam", AgentRole::Lead).await?;
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    let found = session_key::find(&t.alpha, C1, Some(X), |app| panic!("the app's record of {app} was read")).await?;
+    assert_eq!(found.key, app_key());
+    found.recording.expect("the date to write").write(&t.alpha).await?;
+    let again = session_key::find(&t.alpha, C1, Some(X), |app| panic!("the app's record of {app} was read")).await?;
+    assert!(again.recording.is_none(), "dated once");
+    let undone = session_key::undo(&t.alpha).await?;
+    assert_eq!(undone[0].conversation, C1);
+    assert_eq!(bound_subject(&t.alpha, lead).await?, Some(under(C1, MAIN)));
     Ok(())
 }

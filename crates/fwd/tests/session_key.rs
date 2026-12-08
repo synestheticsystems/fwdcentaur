@@ -130,10 +130,16 @@ impl Scratch {
     /// What `fwd <args>` prints, run as Claude Code runs a hook: `input`, the hook's JSON, on its
     /// standard input, with the ids Claude Code sets in every process of the session.
     fn hook(&self, input: &Value, args: &[&str]) -> Result<String> {
+        self.hook_with(input, &[], args)
+    }
+
+    /// What `fwd <args>` prints, run as a hook as [`Scratch::hook`] runs it, with `env` besides, as
+    /// a settings file's `env` block gives it.
+    fn hook_with(&self, input: &Value, env: &[(&str, &str)], args: &[&str]) -> Result<String> {
         let conversation = input["session_id"].as_str().ok_or_else(|| anyhow!("no session_id in {input}"))?;
-        let env = [("CLAUDE_CODE_SESSION_ID", conversation), ("CLAUDE_CODE_HOST_SESSION_ID", X)];
+        let ids = [("CLAUDE_CODE_SESSION_ID", conversation), ("CLAUDE_CODE_HOST_SESSION_ID", X)];
         let mut child = self
-            .command(&self.alpha, &env, args)
+            .command(&self.alpha, &[&ids[..], env].concat(), args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -402,6 +408,16 @@ fn the_back_out_leaves_each_principal_where_a_build_from_before_the_key_finds_it
     assert_eq!(s.principal("lead-sam")?["subject"], format!("claude-code:{C2}/main"));
     let before_the_key = [("FWD_CLAUDE_SESSION", C2), ("FWD_CLAUDE_AGENT", "main")];
     assert_eq!(s.json(&s.alpha, &before_the_key, &["whoami"])?["principal"]["handle"], "lead-sam");
+    // It holds while this build is still installed, whose hooks run at once.
+    let held = s.json(&s.alpha, &stamped(C2, "main"), &["whoami"])?;
+    assert_eq!(held["principal"]["handle"], "lead-sam", "{held}");
+    let why = "`fwd admin undo-session-keys` undid this conversation's record";
+    assert_eq!(held["session"], json!({"key": C2, "keyed_by": "conversation", "app_session": X, "why": why}));
+    // The session's next conversation keys it again, with its principal.
+    s.app_lists(C3, &[C1, C2])?;
+    let again = s.json(&s.alpha, &stamped(C3, "main"), &["whoami"])?;
+    assert_eq!(again["principal"]["handle"], "lead-sam", "{again}");
+    assert_eq!(again["session"]["keyed_by"], "app");
     Ok(())
 }
 

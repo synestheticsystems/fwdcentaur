@@ -546,9 +546,10 @@ enum AdminCommand {
     /// from before it: such a build keys a session by its conversation's id, and would find no
     /// principal of any desktop session. Every principal bound under a session's key, in every
     /// project, is bound again under the session's latest recorded conversation, as that build
-    /// binds it, and the session's records are undone; prints each principal it moved. A build with
-    /// the key that runs afterwards finds each session anew at its next command, and moves its
-    /// principals back. Run by the person in a terminal: a command a Claude Code agent runs is refused.
+    /// binds it, and the session's records are undone; prints each principal it moved. It holds
+    /// whichever build runs next: a conversation whose record is undone stays keyed by its own id
+    /// for this build too, until the session's next conversation, whose first command keys the
+    /// session again. Run by the person in a terminal: a command a Claude Code agent runs is refused.
     UndoSessionKeys,
     /// Copy every project's graph, with the files beside it in the data folder, into a new dated
     /// folder while the daemon runs, and remove the oldest backups beyond --keep.
@@ -3271,6 +3272,11 @@ fn session_json(key: &Key) -> Value {
             Some(app_session.as_str()),
             Some(format!("the desktop app's record of the session {app_session} {}", why.words())),
         ),
+        Origin::Undone { app_session } => (
+            "conversation",
+            app_session.as_deref(),
+            Some("`fwd admin undo-session-keys` undid this conversation's record".to_string()),
+        ),
     };
     json!({"key": key.id, "keyed_by": keyed_by, "app_session": app_session, "why": why})
 }
@@ -3278,19 +3284,29 @@ fn session_json(key: &Key) -> Value {
 /// The principal of the project of `client`'s graph bound to `subject` (`subject::principal_of`),
 /// after moving to it, where none that is not retired is and `catching_up`, one bound to the same
 /// agent under a conversation recorded for its session (`session_key::catch_up`), saying what that
-/// left behind: a command that finds its principal reads nothing more.
+/// leaves behind. The finding reads the project's principals once, as finding the agent's own
+/// always did, and more only where a principal of the same agent id is bound elsewhere; only a move
+/// runs as a write.
 pub(crate) async fn bound_here(client: &Client, subject: &str, catching_up: bool) -> Result<Option<PrincipalView>> {
     let graph = &client.graph;
-    let found = subject::principal_of(graph, subject).await?;
-    if !catching_up || found.as_ref().is_some_and(|p| p.active().unwrap_or(false)) {
+    let finding = async {
+        let principals = ops::principals(graph).await?;
+        let found = subject::principal_among(&principals, subject)?;
+        let missing = catching_up && !found.as_ref().is_some_and(|p| p.active().unwrap_or(false));
+        let catch_up = match missing {
+            true => Some(session_key::catch_up(graph, subject, &principals).await?),
+            false => None,
+        };
+        anyhow::Ok((found, catch_up))
+    };
+    let (found, catch_up) = client.while_connected(finding).await?;
+    let Some(catch_up) = catch_up else { return Ok(found) };
+    say_left_behind(&catch_up.left);
+    if !catch_up.moves() {
         return Ok(found);
     }
-    let caught = client.while_finishing(session_key::catch_up(graph, subject)).await?;
-    say_left_behind(&caught.left);
-    match caught.moved {
-        true => Ok(subject::principal_of(graph, subject).await?),
-        false => Ok(found),
-    }
+    client.while_finishing(catch_up.commit(graph)).await?;
+    client.while_connected(subject::principal_of(graph, subject)).await
 }
 
 /// Whom the hook of a session's own thread (`thread_hook`) acts for while no principal of the
