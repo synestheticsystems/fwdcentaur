@@ -314,11 +314,18 @@ fn absent<T>(read: Result<T, RetrievalError>) -> Result<Option<T>, RetrievalErro
 pub struct ProjectGraph {
     ctx: Context,
     project: EntityId,
+    conversations_held: conversations::ConversationsHeld,
 }
 
 impl ProjectGraph {
     fn bound(ctx: Context, project: EntityId) -> ProjectGraph {
-        ProjectGraph { ctx, project }
+        ProjectGraph { ctx, project, conversations_held: Default::default() }
+    }
+
+    /// The graph of the project `project` is the record of, made from this one: it shares what
+    /// this one knows of the node ([`conversations::ConversationsHeld`]).
+    fn sibling(&self, project: EntityId) -> ProjectGraph {
+        ProjectGraph { ctx: self.ctx.clone(), project, conversations_held: self.conversations_held.clone() }
     }
 
     /// The records of the project `uuid` names, of which there is one once the daemon hosts it.
@@ -488,7 +495,7 @@ impl ProjectGraph {
     /// scope a task is worked in, is read among that record's project's principals, and what tells
     /// a principal of another project is written in that project, where its inbox lists it.
     pub fn graph_of<V: InProjectView>(&self, record: &V) -> Result<ProjectGraph, PropertyError> {
-        Ok(Self::bound(self.ctx.clone(), record.project_id()?))
+        Ok(self.sibling(record.project_id()?))
     }
 
     /// Whether `record` is one of this project's, which this graph's transactions change.
@@ -515,7 +522,7 @@ impl ProjectGraph {
 
     /// The graph of the project `project` is the record of, which a record moved there joins.
     pub fn graph_of_project(&self, project: &ProjectRecord) -> ProjectGraph {
-        Self::bound(self.ctx.clone(), project.record)
+        self.sibling(project.record)
     }
 
     /// The record of this graph's project, as [`ProjectGraph::projects`] lists it.

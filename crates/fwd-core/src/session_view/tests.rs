@@ -100,7 +100,7 @@ fn held(holdings: Vec<Holding>, person: Person) -> Held {
         (id(30), "impl-sam".to_string()),
     ]);
     Held {
-        unrecorded: Some("c1".into()),
+        awaiting_record: Some(LiveRead::AnySessionConversation),
         session: "s1".into(),
         holdings,
         person,
@@ -547,8 +547,8 @@ fn every_string_is_capped_and_the_whole_document_stays_within_the_budget() {
     assert!(group.sections[0].records[0].title.chars().count() <= TITLE_LIMIT);
 }
 
-/// What the view listens to: the projects, the records of the conversation the view was asked
-/// for while no command has recorded it, every project's principals of the session, each
+/// What the view listens to: the projects, what tells of the record of the conversation the view
+/// was asked for while no command has recorded it, every project's principals of the session, each
 /// principal's working set, the thread of each question that asks the person, answered or not, the
 /// intentions assigned to the principal of the session's own thread, each of those intentions, one
 /// that could not be read included, with the relations that join its quotations to it, and each
@@ -563,7 +563,7 @@ fn the_live_reads_cover_what_the_document_is_made_from() {
     let session = |n| LiveRead::SessionPrincipals { project: project(n), session: "s1".into() };
     let expected = BTreeSet::from([
         LiveRead::Projects,
-        LiveRead::SessionOfConversation("c1".into()),
+        LiveRead::AnySessionConversation,
         session(0),
         session(1),
         session(2),
@@ -581,8 +581,10 @@ fn the_live_reads_cover_what_the_document_is_made_from() {
         LiveRead::Quotation(id(60)),
     ]);
     assert_eq!(view.live_reads(), expected);
-    view.unrecorded = None;
-    assert!(!view.live_reads().iter().any(|read| matches!(read, LiveRead::SessionOfConversation(_))));
+    view.awaiting_record = None;
+    let awaiting =
+        |read: &LiveRead| matches!(read, LiveRead::SessionOfConversation(_) | LiveRead::AnySessionConversation);
+    assert!(!view.live_reads().iter().any(awaiting));
 }
 
 /// A row's lines never repeat its title: a short question, whose title is its whole text, opens

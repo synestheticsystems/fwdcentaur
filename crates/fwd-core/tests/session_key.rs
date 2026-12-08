@@ -3,9 +3,10 @@
 //! conversation acts as the same principal in the next, whatever names a conversation finds its
 //! session, principals bound under the ids of the conversations the app's record lists move to the
 //! key by the rules that bind a principal, what stays is said, nothing joins a session the app's
-//! record of it does not list, and the back-out puts every principal back under its session's
-//! latest conversation. Two projects share one store in memory, as the daemon keeps every project;
-//! what the app's record lists is given to each call, as the CLI reads it.
+//! record of it does not list, the back-out puts every principal back under its session's latest
+//! conversation, and each of these answers on a store too large to read whole that holds no record
+//! of a conversation yet. Two projects share one store in memory, as the daemon keeps every
+//! project; what the app's record lists is given to each call, as the CLI reads it.
 
 use ankurah::policy::DEFAULT_CONTEXT;
 use ankurah::EntityId;
@@ -18,6 +19,8 @@ use fwd_core::project_graph::ProjectGraph;
 use fwd_core::session_key::{self, AppRecord, Key, LeftBehind, NotVouched, Origin, SessionsDisagree, Why};
 use fwd_core::subject::{self, MAIN};
 
+mod common;
+
 /// The app's id for the session the tests' agents run in.
 const X: &str = "local_0a0a0a0a-0a0a-4a0a-8a0a-0a0a0a0a0a0a";
 /// The app's id for another session.
@@ -29,18 +32,35 @@ const C2: &str = "22222222-2222-4222-8222-222222222222";
 const C3: &str = "33333333-3333-4333-8333-333333333333";
 const NESTED: &str = "99999999-9999-4999-8999-999999999999";
 
-/// alpha and beta over one store in memory.
+/// alpha and beta over one store.
 struct Two {
     alpha: ProjectGraph,
     beta: ProjectGraph,
 }
 
+/// alpha and beta over one store in memory.
 async fn two() -> Result<Two> {
-    let node = durable::open(SqliteStorageEngine::open_in_memory().await?).await?;
+    two_over(SqliteStorageEngine::open_in_memory().await?).await
+}
+
+/// alpha and beta over `store`.
+async fn two_over(store: SqliteStorageEngine) -> Result<Two> {
+    let node = durable::open(store).await?;
     let ctx = node.context_async(DEFAULT_CONTEXT).await?;
     let alpha = ProjectGraph::ensure(ctx.clone(), uuid::Uuid::new_v4(), "alpha").await?;
     let beta = ProjectGraph::ensure(ctx, uuid::Uuid::new_v4(), "beta").await?;
     Ok(Two { alpha, beta })
+}
+
+/// alpha and beta over one store in memory that holds more records than SQLite takes values in one
+/// statement, and no record of a conversation (`common`): `before` makes what the store holds of
+/// the models fwd had before the key, then the cap is lowered. Gives what `before` gives.
+async fn two_over_the_cap<T>(before: impl AsyncFnOnce(&Two) -> Result<T>) -> Result<(Two, T)> {
+    let (store, cap) = common::store_to_cap().await?;
+    let t = two_over(store).await?;
+    let made = before(&t).await?;
+    cap.lower().await?;
+    Ok((t, made))
 }
 
 /// What the app's record lists, the latest first.
@@ -486,5 +506,36 @@ async fn a_listed_conversation_a_command_carries_later_becomes_the_latest() -> R
     let undone = session_key::undo(&t.alpha).await?;
     assert_eq!(undone[0].conversation, C1);
     assert_eq!(bound_subject(&t.alpha, lead).await?, Some(under(C1, MAIN)));
+    Ok(())
+}
+
+/// A store that holds more records than SQLite takes values in one statement, and no record of a
+/// conversation, its lead bound under its conversation's id: a command in a terminal, one that
+/// carries an app id whose record does not list its conversation, an address and an agent's
+/// catch-up each find their session; the first command in the app records its conversation and
+/// moves the lead to the key, the next finds the session by that record, and the back-out and a
+/// command after it answer. A read that loaded every record of the store in one statement would
+/// fail on it.
+#[tokio::test]
+async fn every_finding_answers_on_a_store_too_large_to_read_whole_before_and_after_its_first_record() -> Result<()> {
+    let (t, lead) =
+        two_over_the_cap(async |t| name(&t.alpha, &under(C1, MAIN), "lead-sam", AgentRole::Lead).await).await?;
+    let own = |conversation: &str| Key { id: conversation.into(), origin: Origin::Conversation };
+    assert_eq!(recorded_key(&t.alpha, C3, None).await?, own(C3));
+    let not_listed = Origin::NotVouched { app_session: X.into(), why: NotVouched::NotListed, known: false };
+    let nested = Key { id: NESTED.into(), origin: not_listed };
+    assert_eq!(command(&t.alpha, NESTED, Some(X), lists(&[C1])).await?, (nested, Vec::new()));
+    assert_eq!(session_key::named(&t.alpha, C1).await?, own(C1));
+    assert!(!catch_up(&t.alpha, &under(X, MAIN)).await?, "no conversation is recorded to catch up from");
+
+    assert_eq!(command(&t.alpha, C1, Some(X), lists(&[C1])).await?, (app_key(), Vec::new()));
+    assert_eq!(bound_subject(&t.alpha, lead).await?, Some(under(X, MAIN)));
+    assert_eq!(recorded_key(&t.alpha, C1, None).await?, app_key());
+    assert_eq!(recorded_key(&t.alpha, C3, None).await?, own(C3));
+    assert_eq!(session_key::named(&t.alpha, X).await?, app_key());
+
+    assert_eq!(session_key::undo(&t.alpha).await?.len(), 1);
+    let undone = Key { id: C1.into(), origin: Origin::Undone { app_session: Some(X.into()) } };
+    assert_eq!(recorded_key(&t.alpha, C1, Some(X)).await?, undone);
     Ok(())
 }
