@@ -5,7 +5,12 @@
 //! never by a sleep. One limit: a first document is no barrier for the first results of every live
 //! read the stream opens, so a late first result can read the view again after a change a test
 //! made and stand in for a live read that did not hear it; each test that follows a part of the
-//! view changes it alone, by a writer whose writes reach no other live read.
+//! view changes it alone, by a writer whose writes reach no other live read, wherever it can. A
+//! write that tells a principal of the session cannot: routing makes the notification after the
+//! write, and the notification adds to the principal's unread count, a second change, which the
+//! read of its notifications hears. The stream prints the two as one document when one read finds
+//! both, and as two when a read falls between them, so a test of such a write waits for the
+//! document that shows both.
 
 use super::*;
 use std::io::{BufRead, BufReader, Read};
@@ -55,6 +60,25 @@ impl Stream {
             if !line.is_empty() {
                 return Ok(serde_json::from_str(&line)?);
             }
+        }
+    }
+
+    /// The next document the stream prints that `shows` the whole of a change, within `limit`, past
+    /// those that show only part of it, as a write that tells a principal of the session can print
+    /// as two; failing, it gives the last document it read past.
+    fn document_showing(&self, limit: Duration, shows: impl Fn(&Value) -> bool) -> Result<Value> {
+        let until = std::time::Instant::now() + limit;
+        let mut last = None;
+        loop {
+            let left = until.saturating_duration_since(std::time::Instant::now());
+            let document = self.document(left).map_err(|why| match &last {
+                Some(last) => anyhow!("no document within {}s showed it ({why}); the last: {last}", limit.as_secs()),
+                None => why,
+            })?;
+            if shows(&document) {
+                return Ok(document);
+            }
+            last = Some(document);
         }
     }
 
@@ -237,10 +261,12 @@ fn each_part_of_what_the_view_is_made_from_is_followed() -> Result<()> {
 /// The session's active intentions are followed: one its agent assigns itself shows; the person's
 /// rewording of it, and fulfilling it, which adds a component of its own, reach the stream through
 /// the intention's own live read, and the person taking it off the agent through the read of what
-/// is assigned to it, neither writer stamping a principal of the session. The intention's read
-/// opens once the assignment shows, and its first result may stand in for the first rewording,
-/// which the stream shows by the time it shows it; so the second rewording is the first change only
-/// that read can bring.
+/// is assigned to it, no writer stamping a principal of the session. Each of the person's acts also
+/// tells the agent, and the notification, counted unread on the agent's group, reaches the stream
+/// through the read of its notifications once routing has made it, so each step waits for the
+/// document that shows the act and the count. That notification has the view read again whichever
+/// read heard the act, so the steps show that the stream follows the intention, not that the
+/// intention's own read alone hears it.
 #[test]
 fn the_active_intentions_are_followed_as_they_are_assigned_reworded_and_taken_off() -> Result<()> {
     let s = Scratch::new()?;
@@ -249,6 +275,7 @@ fn the_active_intentions_are_followed_as_they_are_assigned_reworded_and_taken_of
         s.made(&s.alpha, None, &["intention", "create", "Readers keep their place", "--words", "the list stays"])?;
     let stream = Stream::start(&s)?;
     let records = |document: &Value| document["sections"][0]["records"].clone();
+    let unread = |document: &Value| document["principals"][0]["tags"][2]["text"].clone();
     assert_eq!(records(&stream.document(SOON)?), json!([]));
 
     s.json(&s.alpha, Some("main"), &["intention", "assign", &it])?;
@@ -256,16 +283,20 @@ fn the_active_intentions_are_followed_as_they_are_assigned_reworded_and_taken_of
     assert_eq!(records(&assigned)[0]["title"], "Readers keep their place", "{assigned}");
 
     s.json(&s.alpha, None, &["intention", "reword", &it, "--title", "Readers keep their places"])?;
-    assert_eq!(records(&stream.document(SOON)?)[0]["title"], "Readers keep their places");
+    stream.document_showing(SOON, |document| {
+        records(document)[0]["title"] == "Readers keep their places" && unread(document) == "1 unread"
+    })?;
     s.json(&s.alpha, None, &["intention", "reword", &it, "--words", "the list stays where I left it"])?;
-    let reworded = stream.document(SOON)?;
-    assert_eq!(records(&reworded)[0]["lines"], json!(["the list stays where I left it"]), "{reworded}");
+    stream.document_showing(SOON, |document| {
+        records(document)[0]["lines"] == json!(["the list stays where I left it"]) && unread(document) == "2 unread"
+    })?;
     s.json(&s.alpha, None, &["intention", "fulfil", &it])?;
-    let fulfilled = stream.document(SOON)?;
-    assert_eq!(records(&fulfilled)[0]["tags"][0]["text"], "fulfilled", "{fulfilled}");
+    stream.document_showing(SOON, |document| {
+        records(document)[0]["tags"][0]["text"] == "fulfilled" && unread(document) == "3 unread"
+    })?;
 
     s.json(&s.alpha, None, &["intention", "unassign", &it, "--to", "lead-sam"])?;
-    assert_eq!(records(&stream.document(SOON)?), json!([]));
+    stream.document_showing(SOON, |document| records(document) == json!([]) && unread(document) == "4 unread")?;
     Ok(())
 }
 
