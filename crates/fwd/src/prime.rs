@@ -7,8 +7,8 @@
 //! intention, and says what it left out.
 
 use crate::{
-    autostart, format_of, lead_guidance, project_here, runs_in, scope_for_checkout, subject_of, thread_hook_stand_in,
-    unbound_notice, App, Cli, Command, Format, Output,
+    autostart, bound_here, format_of, lead_guidance, project_here, runs_in, scope_for_checkout, subject_of,
+    thread_hook_stand_in, unbound_notice, App, Cli, Command, Format, Output,
 };
 use ankurah::EntityId;
 use ankurah_commons::records::ClosedView;
@@ -21,7 +21,7 @@ use fwd_core::project::{self, NamedProject, Paths};
 use fwd_core::project_graph::{Followed, InProjectView, ProjectGraph, Whose};
 use fwd_core::route::page_path;
 use fwd_core::rules::{short_id, ScopeHere};
-use fwd_core::session_key;
+use fwd_core::session_key::{self, NotVouched, Origin};
 use fwd_core::subject::{self, AgentIds};
 use fwd_core::working_set::{self, Addressee, Asking, Extent, Holder, Holding, Record, RecordKind, SectionKind};
 use serde_json::{json, Value};
@@ -44,7 +44,7 @@ const PRIMED_UNREAD: usize = 20;
 const HOOK_CHARS: usize = 10_000;
 
 /// The two ways an agent no principal is bound to comes to hold something, the second told only to
-/// an agent whose session fwd does not keep across its conversations ([`ReadFor`]).
+/// an agent whose session fwd may not know ([`WayIn`]).
 const NAME_YOURSELF: &str = "fwd principal add <name> --role <role>";
 const SUCCEED: &str = "fwd principal add <name> --succeeds <old name>";
 
@@ -56,17 +56,31 @@ pub(crate) enum Primed {
     Session(String),
 }
 
-/// The agent `fwd prime` reads for, by its subject, and whether fwd keeps its session across its
-/// conversations: whether its key is the desktop app's id rather than the id of the conversation
-/// the command named it by (`session_key`). In a session kept so, a rewind or a `/clear` kept what
-/// its principals hold, and an agent bound to none is new to fwd, so it is told to name itself and
-/// never to succeed another (docs/DECISIONS.md, D277, which stops recommending succession where fwd
-/// knows the session); one keyed by its conversation, as in a terminal, may be relaunched to carry
-/// on another's work, and is told both.
+/// The agent `fwd prime` reads for, by its subject, and where its session's key comes from, by
+/// which the line for an agent no principal is bound to says how it comes to hold work ([`WayIn`]).
 #[derive(Debug, Clone)]
 struct ReadFor {
     subject: String,
-    kept_across_conversations: bool,
+    origin: Origin,
+}
+
+/// How an agent no principal is bound to comes to hold work, by what fwd knows of its session.
+#[derive(Debug, PartialEq, Eq)]
+enum WayIn<'a> {
+    /// It names itself. Its session is keyed by the desktop app's id, so a rewind or a `/clear` kept
+    /// the session's principals and an agent bound to none is new to fwd; or it carries an app id
+    /// whose record lists other conversations, as an engine started from inside a session does.
+    /// Never succession, which the design ends where fwd knows the session (docs/DECISIONS.md,
+    /// D277).
+    NameItself,
+    /// It names itself, or succeeds the agent whose work it carries on: keyed by its conversation, as
+    /// in a terminal, it may be one relaunched, and fwd cannot tell.
+    NameOrSucceed,
+    /// It names nothing yet: it runs inside the desktop session `app_session`, whose agents fwd knows,
+    /// while the app's record of that session does not list its conversation (`why`), as in the
+    /// moments after a rewind or a `/clear` before the app writes the new conversation down, or as for
+    /// an engine started from inside the session, which is an agent of its own.
+    AwaitTheApp { app_session: &'a str, why: NotVouched },
 }
 
 /// `fwd prime` for the agent `primed` names. It runs from any directory, joining the daemon through
@@ -101,17 +115,21 @@ pub(crate) async fn for_agent(
         }
     };
     // The agent, and for a session named the session's key, which the command that prints the rest
-    // names, so that whichever of its ids named it, the same is printed.
+    // names, so that whichever of its ids named it, the same is printed. An agent's own command
+    // first moves to its subject a principal of the project it runs in left under a conversation of
+    // its session (`bound_here`); one that names a session only reads.
     let (read_for, session) = match primed {
         Primed::Agent(ids) => {
-            let subject = subject_of(&client, &ids).await?;
-            let kept = subject::session_of(&subject) != Some(ids.conversation.as_str());
-            (ReadFor { subject, kept_across_conversations: kept }, None)
+            let (subject, key) = subject_of(&client, &ids).await?;
+            if resolved.is_some() {
+                bound_here(&client, &subject, true).await?;
+            }
+            (ReadFor { subject, origin: key.origin }, None)
         }
         Primed::Session(named) => {
             let key = client.while_connected(session_key::named(&client.graph, &named)).await?;
-            let subject = subject::claude_code(&key, subject::MAIN)?;
-            (ReadFor { subject, kept_across_conversations: key != named }, Some(key))
+            let subject = subject::claude_code(&key.id, subject::MAIN)?;
+            (ReadFor { subject, origin: key.origin }, Some(key.id))
         }
     };
     let (agent, session) = (read_for.subject.as_str(), session.as_deref());
@@ -585,9 +603,13 @@ impl Primer {
     /// than the principal's, its project.
     fn json(&self, shown: &Shown, words: usize) -> Value {
         if self.holdings.is_empty() {
-            let fix = match self.tells_succession() {
-                true => format!("{NAME_YOURSELF}, or {SUCCEED} when this session carries on another's work"),
-                false => NAME_YOURSELF.to_string(),
+            let fix = match self.way_in() {
+                WayIn::NameItself => NAME_YOURSELF.to_string(),
+                WayIn::NameOrSucceed => format!("{NAME_YOURSELF}, or {SUCCEED} when this session carries on another's work"),
+                WayIn::AwaitTheApp { app_session, why } => format!(
+                    "this conversation runs inside the desktop session {app_session}, whose agents fwd knows, and the desktop app's record of that session {}: after going back to an earlier message or a /clear, the session's own agents run the command again shortly, once the app has written the conversation down, and name nothing; an engine started from inside the session is an agent of its own, and names itself with {NAME_YOURSELF}",
+                    why.words()
+                ),
             };
             return json!({"state": "unbound", "page": self.page, "fix": fix});
         }
@@ -631,19 +653,29 @@ impl Primer {
     /// The one line for an agent no principal is bound to, which says how it comes to hold work.
     fn unbound_line(&self) -> String {
         let whom = self.agent.as_ref().map_or_else(|| "this agent".to_string(), |a| subject::words(&a.subject));
-        let succession = match self.tells_succession() {
-            true => format!(", or `{SUCCEED}` when this session carries on another's work"),
-            false => String::new(),
-        };
-        format!(
-            "fwd: nothing to show: no principal is bound to {whom} in any project; name yourself with `{NAME_YOURSELF}`{succession}"
-        )
+        let unbound = format!("fwd: nothing to show: no principal is bound to {whom} in any project");
+        match self.way_in() {
+            WayIn::NameItself => format!("{unbound}; name yourself with `{NAME_YOURSELF}`"),
+            WayIn::NameOrSucceed => format!(
+                "{unbound}; name yourself with `{NAME_YOURSELF}`, or `{SUCCEED}` when this session carries on another's work"
+            ),
+            WayIn::AwaitTheApp { app_session, why } => format!(
+                "{unbound}. This conversation runs inside the desktop session {app_session}, whose agents fwd knows, but the desktop app's record of that session {}, so fwd acts as none of them here: after going back to an earlier message or a /clear, the session's own agents run the command again shortly, once the app has written the conversation down, and name nothing; an engine started from inside the session is an agent of its own, and names itself with `{NAME_YOURSELF}`",
+                why.words()
+            ),
+        }
     }
 
-    /// Whether an agent no principal is bound to is told it may carry on another's work as its
-    /// successor: not where fwd keeps its session across its conversations ([`ReadFor`]).
-    fn tells_succession(&self) -> bool {
-        self.agent.as_ref().is_none_or(|a| !a.kept_across_conversations)
+    /// How an agent no principal is bound to comes to hold work, by where its session's key comes
+    /// from ([`WayIn`]): never by succession where the command carries an app id whose record lists
+    /// anything, and never by naming itself inside a desktop session fwd knows.
+    fn way_in(&self) -> WayIn<'_> {
+        match self.agent.as_ref().map(|a| &a.origin) {
+            Some(Origin::App) => WayIn::NameItself,
+            Some(Origin::NotVouched { app_session, why, known: true }) => WayIn::AwaitTheApp { app_session, why: *why },
+            Some(Origin::NotVouched { why: NotVouched::NotListed, known: false, .. }) => WayIn::NameItself,
+            Some(Origin::NotVouched { .. } | Origin::Conversation) | None => WayIn::NameOrSucceed,
+        }
     }
 
     /// The last line: the active intentions whose words were left out, and each section with
@@ -1134,7 +1166,7 @@ mod tests {
         );
 
         // The one line for an agent no principal is bound to says so too.
-        let agent = Some(ReadFor { subject: "claude-code:s1/main".into(), kept_across_conversations: false });
+        let agent = Some(ReadFor { subject: "claude-code:s1/main".into(), origin: Origin::Conversation });
         let unbound = Primer { holdings: Vec::new(), agent, ..primer(Vec::new()) };
         let Answer::Text(text) = unbound.answer(Some(30), &[]) else { panic!("text") };
         let length = text.chars().count() + 1;
@@ -1150,39 +1182,60 @@ mod tests {
         );
     }
 
-    /// An agent no principal is bound to is told to name itself, and told it may succeed another
-    /// only where fwd does not keep its session across its conversations: a session keyed by the
-    /// desktop app's id kept its principals through a rewind or a `/clear`, so an agent of it bound
-    /// to none is new to fwd (docs/DECISIONS.md, D277).
+    /// An agent no principal is bound to is told how it comes to hold work by what fwd knows of its
+    /// session: one keyed by its conversation, as in a terminal, to name itself or succeed another;
+    /// one whose session the desktop app keys, or whose app id's record lists other conversations,
+    /// to name itself, never to succeed (docs/DECISIONS.md, D277); and one inside a desktop session
+    /// fwd knows, whose record does not list its conversation yet, to run the command again shortly,
+    /// and to name itself only as an engine started from inside the session.
     #[test]
-    fn succession_is_told_only_where_the_session_is_keyed_by_its_conversation() {
-        let unbound = |subject: &str, kept: bool, format: Format| {
-            let agent = Some(ReadFor { subject: subject.into(), kept_across_conversations: kept });
+    fn an_unbound_agent_is_told_how_it_comes_to_hold_work_by_what_fwd_knows_of_its_session() {
+        let unbound = |subject: &str, origin: Origin, format: Format| {
+            let agent = Some(ReadFor { subject: subject.into(), origin });
             Primer { holdings: Vec::new(), agent, format, ..primer(Vec::new()) }
         };
-        let in_a_terminal = unbound("claude-code:c1/main", false, Format::Text);
-        let Answer::Text(text) = in_a_terminal.answer(None, &[]) else { panic!("text") };
-        assert_eq!(
-            text,
-            "fwd: nothing to show: no principal is bound to the Claude Code agent claude-code:c1/main in any project; name yourself with `fwd principal add <name> --role <role>`, or `fwd principal add <name> --succeeds <old name>` when this session carries on another's work"
-        );
-        let kept = unbound("claude-code:local_x/main", true, Format::Text);
-        let Answer::Text(text) = kept.answer(None, &[]) else { panic!("text") };
-        assert_eq!(
-            text,
-            "fwd: nothing to show: no principal is bound to the Claude Code agent claude-code:local_x/main in any project; name yourself with `fwd principal add <name> --role <role>`"
-        );
-        let Answer::Json(json, _) = unbound("claude-code:local_x/main", true, Format::Json).answer(None, &[]) else {
-            panic!("JSON")
+        let text = |primer: Primer| match primer.answer(None, &[]) {
+            Answer::Text(text) => text,
+            Answer::Json(..) => panic!("text"),
         };
-        assert_eq!(json["fix"], "fwd principal add <name> --role <role>");
-        let Answer::Json(json, _) = unbound("claude-code:c1/main", false, Format::Json).answer(None, &[]) else {
-            panic!("JSON")
+        let fix = |primer: Primer| match primer.answer(None, &[]) {
+            Answer::Json(json, _) => json["fix"].as_str().expect("a fix").to_string(),
+            Answer::Text(_) => panic!("JSON"),
         };
+        let unbound_to = |key: &str| {
+            format!("fwd: nothing to show: no principal is bound to the Claude Code agent claude-code:{key}/main in any project")
+        };
+        let name_or_succeed = "name yourself with `fwd principal add <name> --role <role>`, or `fwd principal add <name> --succeeds <old name>` when this session carries on another's work";
+        let in_a_terminal = || unbound("claude-code:c1/main", Origin::Conversation, Format::Text);
+        assert_eq!(text(in_a_terminal()), format!("{}; {name_or_succeed}", unbound_to("c1")));
+        let json = unbound("claude-code:c1/main", Origin::Conversation, Format::Json);
         assert_eq!(
-            json["fix"],
+            fix(json),
             "fwd principal add <name> --role <role>, or fwd principal add <name> --succeeds <old name> when this session carries on another's work"
         );
+        let kept = unbound("claude-code:local_x/main", Origin::App, Format::Text);
+        assert_eq!(
+            text(kept),
+            format!("{}; name yourself with `fwd principal add <name> --role <role>`", unbound_to("local_x"))
+        );
+        assert_eq!(
+            fix(unbound("claude-code:local_x/main", Origin::App, Format::Json)),
+            "fwd principal add <name> --role <role>"
+        );
+        let nested = |known| Origin::NotVouched { app_session: "local_x".into(), why: NotVouched::NotListed, known };
+        let new_to_fwd = unbound("claude-code:c9/main", nested(false), Format::Text);
+        assert!(!text(new_to_fwd).contains("--succeeds"), "the app's record lists the session's conversations");
+        let unread = Origin::NotVouched { app_session: "local_x".into(), why: NotVouched::Unread, known: false };
+        assert!(text(unbound("claude-code:c9/main", unread, Format::Text)).contains("--succeeds"));
+        let awaiting = text(unbound("claude-code:c9/main", nested(true), Format::Text));
+        assert_eq!(
+            awaiting,
+            format!("{}. This conversation runs inside the desktop session local_x, whose agents fwd knows, but the desktop app's record of that session does not list this conversation, so fwd acts as none of them here: after going back to an earlier message or a /clear, the session's own agents run the command again shortly, once the app has written the conversation down, and name nothing; an engine started from inside the session is an agent of its own, and names itself with `fwd principal add <name> --role <role>`", unbound_to("c9"))
+        );
+        let fix_awaiting = fix(unbound("claude-code:c9/main", nested(true), Format::Json));
+        assert!(fix_awaiting
+            .starts_with("this conversation runs inside the desktop session local_x, whose agents fwd knows"));
+        assert!(!fix_awaiting.contains("--succeeds"));
     }
 
     /// The `n`th intention assigned to the agent, with `words`, active or since fulfilled, as it

@@ -1,94 +1,131 @@
-//! The Claude desktop app's own record of a session it hosts, read for one thing: whether the app
-//! vouches that a conversation is the session's, its current one or an earlier one, so that fwd
-//! keys the session by the app's id (`fwd_core::session_key`; docs/DECISIONS.md, D277). The app's id
-//! alone is not enough: an engine that an agent starts from inside a session (`claude -p` from a
-//! Bash command) inherits the session's app id, and nothing it exposes tells it from the session's
-//! own engine, while the app's record lists only the session's own conversations. The record is the
-//! app's, kept for itself and documented nowhere: wherever its place or its shape differs from what
-//! is read here, nothing is vouched for and the session is keyed by its conversation's id, as it was
+//! The Claude desktop app's own record of a session it hosts, read for one thing: which
+//! conversations the app lists as the session's, its current one and its earlier ones, so that fwd
+//! keys the session by the app's id for those alone (`fwd_core::session_key`; docs/DECISIONS.md,
+//! D277). The app's id alone is not enough: an engine that an agent starts from inside a session
+//! (`claude -p` from a Bash command) inherits the session's app id, and nothing it exposes tells it
+//! from the session's own engine, while the app's record lists only the session's own
+//! conversations. The record is the app's, kept for itself and documented nowhere: what is read here
+//! is what was measured on 2026-12-07 of 216 sessions' records, and wherever the record's place or
+//! shape differs, it lists nothing and the session is keyed by its conversation's id, as it was
 //! before the app's id was read, so a change on the app's side costs the session its continuity and
-//! corrupts nothing. The rule is [`vouches`] alone, so that a later experiment changes it in one
-//! place.
+//! corrupts nothing. The rule is [`read`] alone, so that a later experiment changes it in one place.
 
+use fwd_core::session_key::AppRecord;
 use serde::Deserialize;
+use std::cmp::Reverse;
 use std::path::{Path, PathBuf};
 
 /// Where the app keeps its records of the sessions it hosts: under the home directory, as the app
-/// keeps it on macOS. On any other system nothing is there, and nothing is vouched for.
+/// keeps it on macOS. On any other system nothing is there, and nothing is listed.
 pub fn folder() -> Option<PathBuf> {
     dirs::home_dir().map(|home| home.join("Library/Application Support/Claude/claude-code-sessions"))
 }
 
-/// What a folder whose copy of a record is left aside holds in its name: the app keeps a link to
-/// another folder of records under it, whose copies would be read twice.
+/// What a folder whose copy of a record is left aside holds in its name: the app keeps there a link
+/// to another folder of records, whose copies would be read twice.
 const BACKUP: &str = ".symlink-backup";
 
-/// The fields of a record read here, of the many it holds.
+/// The fields of a copy of a record read here, of the many it holds. The app leaves out the earlier
+/// conversations of a session that has had one, and the current one of some records over 170 days
+/// old.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Record {
+struct Copy {
     /// The app's id for the session.
     session_id: String,
     /// The session's current conversation.
-    cli_session_id: String,
-    /// The session's earlier conversations.
-    prior_cli_session_ids: Vec<String>,
-    /// When the session was last active, in milliseconds since the epoch.
-    last_activity_at: i64,
+    cli_session_id: Option<String>,
+    /// The session's earlier conversations, the earliest first.
+    prior_cli_session_ids: Option<Vec<String>>,
+    /// When the session was last active, in milliseconds since the epoch: the live copy is the one
+    /// with the latest.
+    last_activity_at: Option<i64>,
 }
 
-/// Whether the app's record of the session whose app id is `app_session`, among the records in
-/// `folder` ([`folder`] on this machine), lists `conversation` as the session's current conversation
-/// or an earlier one. The record is `<app_session>.json` in a folder two levels down, of which the
-/// app may keep several copies: the one with the latest activity is read, and a copy under a folder
-/// whose name holds [`BACKUP`] is left aside. Anything that goes wrong is no vouching: no copy, a
-/// folder or a copy that cannot be read, a copy that is no such record or lacks one of its fields,
-/// and a record of another session.
-pub fn vouches(folder: &Path, app_session: &str, conversation: &str) -> bool {
-    let Ok(copies) = copies(folder, &format!("{app_session}.json")) else { return false };
-    let mut latest: Option<Record> = None;
-    for copy in copies {
-        let Some(record) = read(&copy) else { return false };
-        if latest.as_ref().is_none_or(|l| record.last_activity_at > l.last_activity_at) {
-            latest = Some(record);
+impl Copy {
+    /// The conversations the copy lists, the latest first: its current one, then its earlier ones
+    /// from the latest; none without a current one.
+    fn latest_first(self) -> Vec<String> {
+        let Some(current) = self.cli_session_id else { return Vec::new() };
+        std::iter::once(current).chain(self.prior_cli_session_ids.unwrap_or_default().into_iter().rev()).collect()
+    }
+}
+
+/// What the app's record of the session whose app id is `app_session`, among the records in
+/// `folder` ([`folder`] on this machine), lists: the conversations every readable copy lists, the
+/// live copy's first, the latest first. The record is `<app_session>.json` in a folder two levels
+/// down, of which the app keeps a copy wherever it kept its folders over time; a copy under a folder
+/// whose name holds [`BACKUP`] is left aside. A session's list of conversations only grows, so a
+/// stale copy that lists a conversation is still true evidence that it is the session's, and no
+/// copy vetoes another: one that cannot be read, or names another session, is passed over. Only
+/// where no copy could be read does it say so ([`AppRecord::Unread`]). What it passed over, and why,
+/// it logs at debug level.
+pub fn read(folder: &Path, app_session: &str) -> AppRecord {
+    let file = format!("{app_session}.json");
+    let mut copies: Vec<Copy> = copies(folder, &file).iter().filter_map(|path| copy(path, app_session)).collect();
+    if copies.is_empty() {
+        tracing::debug!("no copy of the desktop app's record {file} could be read under {}", folder.display());
+        return AppRecord::Unread;
+    }
+    copies.sort_by_key(|c| Reverse(c.last_activity_at));
+    let mut listed: Vec<String> = Vec::new();
+    for conversation in copies.into_iter().flat_map(Copy::latest_first) {
+        if !listed.contains(&conversation) {
+            listed.push(conversation);
         }
     }
-    latest.is_some_and(|record| {
-        record.session_id == app_session
-            && (record.cli_session_id == conversation || record.prior_cli_session_ids.iter().any(|c| c == conversation))
-    })
+    AppRecord::Lists(listed)
 }
 
-/// Every copy of the record `file` two folders down in `folder`, but those under a backup's folder.
-fn copies(folder: &Path, file: &str) -> std::io::Result<Vec<PathBuf>> {
+/// Every copy of the record `file` two folders down in `folder`, but those under a backup's folder;
+/// a folder that cannot be read is passed over.
+fn copies(folder: &Path, file: &str) -> Vec<PathBuf> {
     let mut found = Vec::new();
-    for outer in kept(folder)? {
-        for inner in kept(&outer)? {
+    for outer in kept(folder) {
+        for inner in kept(&outer) {
             let copy = inner.join(file);
             if copy.is_file() {
                 found.push(copy);
             }
         }
     }
-    Ok(found)
+    found
 }
 
-/// The folders in `folder`, links to folders included, but those whose name holds [`BACKUP`].
-fn kept(folder: &Path) -> std::io::Result<Vec<PathBuf>> {
+/// The folders in `folder`, links to folders included, but those whose name holds [`BACKUP`]; none
+/// where it cannot be read.
+fn kept(folder: &Path) -> Vec<PathBuf> {
+    let entries = match std::fs::read_dir(folder) {
+        Ok(entries) => entries,
+        Err(error) => {
+            tracing::debug!("{} could not be read: {error}", folder.display());
+            return Vec::new();
+        }
+    };
     let mut kept = Vec::new();
-    for entry in std::fs::read_dir(folder)? {
-        let path = entry?.path();
+    for path in entries.filter_map(|entry| entry.ok().map(|entry| entry.path())) {
         let backup = path.file_name().and_then(|name| name.to_str()).is_some_and(|name| name.contains(BACKUP));
         if !backup && path.is_dir() {
             kept.push(path);
         }
     }
-    Ok(kept)
+    kept
 }
 
-/// The record a copy holds, none when it cannot be read as one.
-fn read(copy: &Path) -> Option<Record> {
-    serde_json::from_slice(&std::fs::read(copy).ok()?).ok()
+/// The copy at `path`, when it can be read as a record of the session `app_session`.
+fn copy(path: &Path, app_session: &str) -> Option<Copy> {
+    let read = std::fs::read(path).map_err(|e| e.to_string());
+    match read.and_then(|bytes| serde_json::from_slice::<Copy>(&bytes).map_err(|e| e.to_string())) {
+        Ok(copy) if copy.session_id == app_session => Some(copy),
+        Ok(copy) => {
+            tracing::debug!("{} names the session {}, not {app_session}", path.display(), copy.session_id);
+            None
+        }
+        Err(error) => {
+            tracing::debug!("{} could not be read as a record of the desktop app: {error}", path.display());
+            None
+        }
+    }
 }
 
 #[cfg(test)]
@@ -97,20 +134,19 @@ mod tests {
     use serde_json::{json, Value};
 
     const APP: &str = "local_2b5d1f5a-66c8-4826-b823-26ed94dd90a3";
+    const FIRST: &str = "0f3c2b1a-1111-4111-8111-111111111111";
+    const SECOND: &str = "5a3cc15d-2222-4222-8222-222222222222";
     const NOW: &str = "6a2dce9d-d911-43b7-989a-e858600c1a8e";
-    const BEFORE: &str = "0f3c2b1a-1111-4111-8111-111111111111";
-    /// The conversation of an engine started from inside the session, which inherits its app id.
-    const NESTED: &str = "9e9e9e9e-2222-4222-8222-222222222222";
 
-    /// A record of the session as the app writes one, with fields read here and one that is not.
+    /// A record of the session as the app writes one: its current conversation, its earlier ones
+    /// only where it has had any, as the app leaves the key out otherwise, and a field not read here.
     fn record(current: &str, prior: &[&str], active: i64) -> Value {
-        json!({
-            "sessionId": APP,
-            "cliSessionId": current,
-            "priorCliSessionIds": prior,
-            "lastActivityAt": active,
-            "title": "a session",
-        })
+        let mut record =
+            json!({"sessionId": APP, "cliSessionId": current, "lastActivityAt": active, "title": "a session"});
+        if !prior.is_empty() {
+            record["priorCliSessionIds"] = json!(prior);
+        }
+        record
     }
 
     /// Writes `record` as the copy in `folder`/`outer`/`inner`.
@@ -120,51 +156,51 @@ mod tests {
         std::fs::write(dir.join(format!("{APP}.json")), record.to_string()).unwrap();
     }
 
-    #[test]
-    fn the_record_vouches_for_the_current_and_earlier_conversations_and_no_other() {
-        let folder = tempfile::tempdir().unwrap();
-        write(folder.path(), "account", "org", &record(NOW, &[BEFORE], 2));
-        assert!(vouches(folder.path(), APP, NOW));
-        assert!(vouches(folder.path(), APP, BEFORE));
-        assert!(!vouches(folder.path(), APP, NESTED), "an engine started from the session is not listed");
-        assert!(!vouches(folder.path(), "local_another", NOW), "another session has no record here");
+    fn lists(conversations: &[&str]) -> AppRecord {
+        AppRecord::Lists(conversations.iter().map(|c| c.to_string()).collect())
     }
 
-    /// Of several copies the one with the latest activity is read, and a backup's is left aside
-    /// however recent it is.
+    /// A session that has had one conversation, whose record has no earlier ones, lists that one;
+    /// one that has had several lists them the latest first.
     #[test]
-    fn the_latest_copy_is_read_and_a_backups_is_left_aside() {
+    fn a_record_lists_its_current_conversation_and_its_earlier_ones_the_latest_first() {
         let folder = tempfile::tempdir().unwrap();
-        write(folder.path(), "account", "old-org", &record(BEFORE, &[], 1));
-        write(folder.path(), "account", "org", &record(NOW, &[], 2));
-        assert!(vouches(folder.path(), APP, NOW));
-        assert!(!vouches(folder.path(), APP, BEFORE), "the older copy is not read");
-        write(folder.path(), "account", "org.symlink-backup.20260705173011", &record(NESTED, &[], 3));
-        write(folder.path(), "other.symlink-backup.1", "org", &record(NESTED, &[], 4));
-        assert!(vouches(folder.path(), APP, NOW));
-        assert!(!vouches(folder.path(), APP, NESTED));
+        write(folder.path(), "account", "org", &record(FIRST, &[], 1));
+        assert_eq!(read(folder.path(), APP), lists(&[FIRST]));
+        write(folder.path(), "account", "org", &record(NOW, &[FIRST, SECOND], 2));
+        assert_eq!(read(folder.path(), APP), lists(&[NOW, SECOND, FIRST]));
+        assert_eq!(read(folder.path(), "local_another"), AppRecord::Unread, "another session has no record here");
     }
 
-    /// Anything that goes wrong is no vouching: no folder, a copy that is not JSON, one that lacks a
-    /// field, and one that names another session.
+    /// The copies of a record list together, the live copy's first, and a backup's is left aside.
     #[test]
-    fn whatever_goes_wrong_vouches_for_nothing() {
+    fn every_readable_copy_lists_and_a_backups_is_left_aside() {
         let folder = tempfile::tempdir().unwrap();
-        assert!(!vouches(&folder.path().join("absent"), APP, NOW));
-        write(folder.path(), "account", "org", &record(NOW, &[], 2));
+        write(folder.path(), "old-account", "org", &record(FIRST, &[], 1));
+        write(folder.path(), "account", "org", &record(NOW, &[SECOND], 3));
+        write(folder.path(), "account", "org.symlink-backup.20260705173011", &record("backup-only", &[], 4));
+        write(folder.path(), "other.symlink-backup.1", "org", &record("backup-only", &[], 5));
+        assert_eq!(read(folder.path(), APP), lists(&[NOW, SECOND, FIRST]));
+    }
+
+    /// No copy vetoes: one that is no JSON, one without a current conversation, and one that names
+    /// another session are passed over, and only where no copy can be read does the record say so.
+    #[test]
+    fn a_copy_that_cannot_be_read_is_passed_over() {
+        let folder = tempfile::tempdir().unwrap();
+        assert_eq!(read(&folder.path().join("absent"), APP), AppRecord::Unread);
         let dir = folder.path().join("account/broken");
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join(format!("{APP}.json")), "{\"sessionId\": ").unwrap();
-        assert!(!vouches(folder.path(), APP, NOW), "an unreadable copy");
-        std::fs::remove_dir_all(&dir).unwrap();
-        let mut lacking = record(NOW, &[], 3);
-        lacking.as_object_mut().unwrap().remove("priorCliSessionIds");
-        write(folder.path(), "account", "lacking", &lacking);
-        assert!(!vouches(folder.path(), APP, NOW), "a copy without a field");
-        std::fs::remove_dir_all(folder.path().join("account/lacking")).unwrap();
-        let mut another = record(NOW, &[], 3);
+        assert_eq!(read(folder.path(), APP), AppRecord::Unread, "the one copy is no record");
+        let mut no_current = record(NOW, &[], 9);
+        no_current.as_object_mut().unwrap().remove("cliSessionId");
+        write(folder.path(), "account", "old", &no_current);
+        assert_eq!(read(folder.path(), APP), lists(&[]), "a record over 170 days old can list nothing");
+        let mut another = record(SECOND, &[], 8);
         another["sessionId"] = json!("local_another");
         write(folder.path(), "account", "another", &another);
-        assert!(!vouches(folder.path(), APP, NOW), "the latest copy names another session");
+        write(folder.path(), "account", "org", &record(NOW, &[], 2));
+        assert_eq!(read(folder.path(), APP), lists(&[NOW]));
     }
 }

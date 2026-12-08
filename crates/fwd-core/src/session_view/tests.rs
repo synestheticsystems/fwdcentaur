@@ -100,7 +100,7 @@ fn held(holdings: Vec<Holding>, person: Person) -> Held {
         (id(30), "impl-sam".to_string()),
     ]);
     Held {
-        named: "c1".into(),
+        unrecorded: Some("c1".into()),
         session: "s1".into(),
         holdings,
         person,
@@ -548,10 +548,11 @@ fn every_string_is_capped_and_the_whole_document_stays_within_the_budget() {
 }
 
 /// What the view listens to: the projects, the records of the conversation the view was asked
-/// for, every project's principals of the session, each principal's working set, the thread of each question that asks the person, answered or not, the
+/// for while no command has recorded it, every project's principals of the session, each
+/// principal's working set, the thread of each question that asks the person, answered or not, the
 /// intentions assigned to the principal of the session's own thread, each of those intentions, one
 /// that could not be read included, with the relations that join its quotations to it, and each
-/// record they join.
+/// record they join. Asked for by the session's key, it does not listen for a record.
 #[test]
 fn the_live_reads_cover_what_the_document_is_made_from() {
     let asked = vec![ask(10, by(to(1)), 0), ask(11, by(to(30)), 0)];
@@ -580,6 +581,8 @@ fn the_live_reads_cover_what_the_document_is_made_from() {
         LiveRead::Quotation(id(60)),
     ]);
     assert_eq!(view.live_reads(), expected);
+    view.unrecorded = None;
+    assert!(!view.live_reads().iter().any(|read| matches!(read, LiveRead::SessionOfConversation(_))));
 }
 
 /// A row's lines never repeat its title: a short question, whose title is its whole text, opens

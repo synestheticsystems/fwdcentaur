@@ -180,6 +180,15 @@ pub fn under_key(subject: &str, key: &str) -> Result<Option<String>> {
     }
 }
 
+/// The agent a subject of a Claude Code agent names: a subagent's id, or [`MAIN`]; none for any
+/// other subject.
+pub fn agent_of(subject: &str) -> Option<&str> {
+    match parts(subject) {
+        Some(("Claude Code", _, agent)) => Some(agent),
+        _ => None,
+    }
+}
+
 /// The session a subject names, when it is a Claude Code agent's or a Codex thread's.
 pub fn session_of(subject: &str) -> Option<&str> {
     parts(subject).map(|(_, session, _)| session)
@@ -279,7 +288,17 @@ pub fn principal_among(principals: &[PrincipalView], subject: &str) -> Result<Op
 /// one that names another principal, or any `--as` while the agent has not named itself, is refused
 /// with the sentence saying so. `fwd principal bind` reads its `--as` itself.
 pub async fn caller(graph: &ProjectGraph, subject: &str, typed_as: Option<&str>) -> Result<Option<EntityId>> {
-    let bound = principal_of(graph, subject).await?;
+    caller_bound(graph, principal_of(graph, subject).await?, subject, typed_as).await
+}
+
+/// Whom a command that carries `subject` acts as, as [`caller`] finds it, given `bound`, the
+/// principal bound to the subject ([`principal_of`]), for a reader that read it already.
+pub async fn caller_bound(
+    graph: &ProjectGraph,
+    bound: Option<PrincipalView>,
+    subject: &str,
+    typed_as: Option<&str>,
+) -> Result<Option<EntityId>> {
     if let Some(typed) = typed_as {
         let named = naming::principal_named(graph, naming::bare(typed), None).await?;
         match (&bound, named) {

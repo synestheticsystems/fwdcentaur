@@ -4,7 +4,7 @@
 //! (docs/design/agents-and-inbox.md, "An agent's identity"; docs/DECISIONS.md, D112 and D118). The
 //! stamp carries the id of the session's conversation, the agent's id and, where the Claude desktop
 //! app hosts the session, the app's id for it, by which fwd keeps the session across its
-//! conversations where the app's own record vouches for the conversation ([`app_record`];
+//! conversations where the app's own record lists the conversation ([`app_record`];
 //! `fwd_core::session_key`; D276 and D277).
 //!
 //! Claude Code applies a PreToolUse hook's change to a command only when the hook also approves the
@@ -27,6 +27,7 @@
 pub(crate) mod app_record;
 
 use anyhow::{anyhow, Result};
+use fwd_core::session_key::AppRecord;
 use fwd_core::subject::{self, AgentIds};
 use serde_json::{json, Value};
 
@@ -58,8 +59,8 @@ const LEAVES_THE_SANDBOX: &str = "dangerouslyDisableSandbox";
 /// ids are ones a subject holds (`subject::valid_id`); otherwise none, and the hook prints nothing.
 /// `agent_id`, which Claude Code gives only inside a subagent, is `main` without one. The stamp
 /// runs before every Bash command of every session, so it reads nothing but its input and its
-/// environment: whether the app vouches for the conversation is read by the fwd command it stamps,
-/// until a command records the conversation ([`app_vouches`]).
+/// environment: the app's record of the session is read by the fwd command it stamps, where the
+/// graph cannot say which session the conversation is ([`app_record_here`]).
 ///
 /// Claude Code runs the call with `updatedInput` as its whole input, not as a change to it
 /// (code.claude.com/docs/en/hooks, "PreToolUse decision control"), so `updatedInput` is the
@@ -129,13 +130,15 @@ fn agent_id(v: &Value) -> Option<&str> {
     }
 }
 
-/// Whether the Claude desktop app vouches that `conversation` is a conversation of the session whose
-/// app id is `app_session`, by the record the app keeps of the session on this machine
-/// ([`app_record::vouches`]): what `fwd_core::session_key` asks before it keys a session by the app's
-/// id, for a conversation no command has recorded yet, so that a conversation the app vouches for is
-/// read once, and one it does not, as an engine started from inside a session has, at each command.
-pub fn app_vouches(app_session: &str, conversation: &str) -> bool {
-    app_record::folder().is_some_and(|folder| app_record::vouches(&folder, app_session, conversation))
+/// What the Claude desktop app's record of the session whose app id is `app_session` lists, as this
+/// machine keeps it ([`app_record::read`]): what `fwd_core::session_key` reads where the graph cannot
+/// say which session a conversation is, as for a conversation no command has recorded yet, at each
+/// command until one does.
+pub fn app_record_here(app_session: &str) -> AppRecord {
+    match app_record::folder() {
+        Some(folder) => app_record::read(&folder, app_session),
+        None => AppRecord::Unread,
+    }
 }
 
 /// Whether the hook stamps and approves `command`: each command in it is `fwd` (the bare word, not a
@@ -741,7 +744,6 @@ mod tests {
         let stop = json!({"session_id": session, "transcript_path": "/tmp/t.jsonl", "cwd": "/tmp", "hook_event_name": "Stop", "stop_hook_active": false});
         assert_eq!(ids(&stop, None), AgentIds::new(session, subject::MAIN, None).unwrap());
         assert_eq!(ids(&stop, Some(app)), AgentIds::new(session, subject::MAIN, Some(app)).unwrap());
-        assert_eq!(ids(&stop, Some(app)).app_session.as_deref(), Some(app));
         let batch = json!({"session_id": session, "hook_event_name": "PostToolBatch", "agent_id": "a7b8a42", "agent_type": "general-purpose", "tool_calls": []});
         assert_eq!(ids(&batch, None).agent, "a7b8a42");
         let null = json!({"session_id": session, "hook_event_name": "Stop", "agent_id": null});

@@ -27,4 +27,12 @@ impl ProjectGraph {
     ) -> Result<LiveQuery<SessionConversationView>, RetrievalError> {
         self.ctx.query(selecting(equals("conversation", Value::String(conversation.to_string()))))
     }
+
+    /// The records of the conversations of the session whose key is `session`, of every project.
+    pub async fn conversations_of_session(
+        &self,
+        session: &str,
+    ) -> Result<Vec<SessionConversationView>, RetrievalError> {
+        self.ctx.fetch(selecting(equals("session", Value::String(session.to_string())))).await
+    }
 }

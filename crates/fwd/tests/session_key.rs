@@ -49,17 +49,15 @@ impl Scratch {
     }
 
     /// Writes the app's record of the session `X` as the app keeps it: its current conversation
-    /// `current` and its earlier ones `prior`, with fields fwd does not read.
+    /// `current` and, only where it has had any, as the app leaves the key out otherwise, its earlier
+    /// ones `prior`, the earliest first, with a field fwd does not read.
     fn app_lists(&self, current: &str, prior: &[&str]) -> Result<()> {
         let folder = self.dir.path().join("home/Library/Application Support/Claude/claude-code-sessions/account/org");
         std::fs::create_dir_all(&folder)?;
-        let record = json!({
-            "sessionId": X,
-            "cliSessionId": current,
-            "priorCliSessionIds": prior,
-            "lastActivityAt": 1_796_690_607_163_i64,
-            "title": "a session",
-        });
+        let mut record = json!({"sessionId": X, "cliSessionId": current, "lastActivityAt": 1_796_690_607_163_i64, "title": "a session"});
+        if !prior.is_empty() {
+            record["priorCliSessionIds"] = json!(prior);
+        }
         Ok(std::fs::write(folder.join(format!("{X}.json")), record.to_string())?)
     }
 
@@ -104,6 +102,16 @@ impl Scratch {
     /// The JSON `fwd --format json <args>` prints, which must succeed.
     fn json(&self, dir: &Path, env: &[(&str, &str)], args: &[&str]) -> Result<Value> {
         Ok(serde_json::from_str(&self.text(dir, env, &[&["--format", "json"][..], args].concat())?)?)
+    }
+
+    /// The JSON `fwd --format json <args>` prints, which must succeed, and what it says on standard
+    /// error beside it.
+    fn json_saying(&self, dir: &Path, env: &[(&str, &str)], args: &[&str]) -> Result<(Value, String)> {
+        let out = self.command(dir, env, &[&["--format", "json"][..], args].concat()).output()?;
+        if !out.status.success() {
+            return Err(anyhow!("fwd {} failed: {}", args.join(" "), String::from_utf8_lossy(&out.stderr)));
+        }
+        Ok((serde_json::from_slice(&out.stdout)?, String::from_utf8(out.stderr)?))
     }
 
     /// The standard error of `fwd <args>`, which must fail.
@@ -154,9 +162,10 @@ fn stamped<'a>(conversation: &'a str, agent: &'a str) -> [(&'static str, &'a str
     [("FWD_CLAUDE_SESSION", conversation), ("FWD_CLAUDE_AGENT", agent), ("FWD_CLAUDE_APP_SESSION", X)]
 }
 
-/// The rewind: the lead and a subagent named in the first conversation act as themselves in the
-/// next, and `fwd prime --session` and the session view print the same whichever of the session's
-/// conversations or its key they are given, as a skill or a pane names the session.
+/// The rewind: the lead and a subagent named in the session's first and only conversation, whose
+/// record in the app lists no earlier one, act as themselves in the next, and `fwd prime --session`
+/// and the session view print the same whichever of the session's conversations or its key they
+/// are given, as a skill or a pane names the session.
 #[test]
 fn a_session_keeps_its_principals_across_a_rewind_and_reads_the_same_by_any_of_its_ids() -> Result<()> {
     let s = Scratch::new()?;
@@ -262,18 +271,101 @@ fn an_engine_started_from_inside_the_session_is_not_the_session() -> Result<()> 
     Ok(())
 }
 
-/// An agent of a session fwd keeps across its conversations that no principal is bound to yet is
-/// new to fwd, since a rewind or a `/clear` kept its session's principals: `fwd prime` tells it to
-/// name itself, and never to succeed another, which an agent keyed by its own conversation is still
-/// told, as a relaunch in a terminal may need.
+/// An agent no principal is bound to is told how it comes to hold work by what fwd knows of its
+/// session: in a session the app keys, to name itself and never to succeed another; inside a
+/// desktop session fwd knows, whose record does not list the conversation yet, to run the command
+/// again shortly, in text and in JSON; keyed by its own conversation, as in a terminal, either.
 #[test]
-fn an_unbound_agent_of_a_kept_session_is_not_told_to_succeed_another() -> Result<()> {
+fn an_unbound_agent_is_told_what_fwd_knows_of_its_session() -> Result<()> {
     let s = Scratch::new()?;
     s.app_lists(C1, &[])?;
     let kept = s.text(&s.alpha, &stamped(C1, "main"), &["prime", "--format", "text"])?;
     assert!(kept.contains(&format!("claude-code:{X}/main")) && kept.contains("name yourself"), "{kept}");
     assert!(!kept.contains("--succeeds"), "{kept}");
-    let own = s.text(&s.alpha, &stamped(NESTED, "main"), &["prime", "--format", "text"])?;
+    let awaiting = s.text(&s.alpha, &stamped(C2, "main"), &["prime", "--format", "text"])?;
+    let notice = format!("This conversation runs inside the desktop session {X}, whose agents fwd knows, but the desktop app's record of that session does not list this conversation");
+    assert!(awaiting.contains(&notice) && !awaiting.contains("--succeeds"), "{awaiting}");
+    let fix = s.json(&s.alpha, &stamped(C2, "main"), &["prime"])?["fix"].as_str().unwrap_or_default().to_string();
+    assert!(fix.starts_with(&format!("this conversation runs inside the desktop session {X}")), "{fix}");
+    let terminal = [("FWD_CLAUDE_SESSION", NESTED), ("FWD_CLAUDE_AGENT", "main")];
+    let own = s.text(&s.alpha, &terminal, &["prime", "--format", "text"])?;
     assert!(own.contains(&format!("claude-code:{NESTED}/main")) && own.contains("--succeeds"), "{own}");
+    Ok(())
+}
+
+/// `fwd prime --session` says the same of a session no principal is bound to whether it is named by
+/// its key or by one of its conversations: the key says where it comes from, which the strings named
+/// by do not.
+#[test]
+fn an_unbound_session_reads_the_same_by_its_key_and_by_its_conversation() -> Result<()> {
+    let s = Scratch::new()?;
+    s.app_lists(C1, &[])?;
+    s.json(&s.alpha, &stamped(C1, "main"), &["whoami"])?;
+    for format in ["text", "json"] {
+        let by_key = s.text(&s.alpha, &[], &["prime", "--session", X, "--format", format])?;
+        let by_conversation = s.text(&s.alpha, &[], &["prime", "--session", C1, "--format", format])?;
+        assert_eq!(by_key, by_conversation, "{format}");
+        assert!(!by_key.contains("--succeeds"), "{by_key}");
+    }
+    Ok(())
+}
+
+/// The window after a rewind before the app writes the new conversation down: the agent, told to
+/// wait, named itself anyway beside the session's lead. Once the app lists the conversation, the
+/// command that records it says that the new principal stays where it is, naming both, and that the
+/// agent acts as the lead.
+#[test]
+fn a_principal_left_beside_the_sessions_own_is_named_when_its_conversation_is_recorded() -> Result<()> {
+    let s = Scratch::new()?;
+    s.app_lists(C1, &[])?;
+    s.json(&s.alpha, &stamped(C1, "main"), &["principal", "add", "lead-sam", "--role", "lead"])?;
+    s.json(&s.alpha, &stamped(C2, "main"), &["principal", "add", "impl-early", "--role", "implementer"])?;
+    s.app_lists(C2, &[C1])?;
+    let (now, said) = s.json_saying(&s.alpha, &stamped(C2, "main"), &["whoami"])?;
+    assert_eq!(now["principal"]["handle"], "lead-sam", "{now}");
+    let expected = format!("fwd: in project alpha, @impl-early stays bound to claude-code:{C2}/main, since @lead-sam is bound to the same agent under its session's key and is not retired: the agent acts as @lead-sam from now on");
+    assert!(said.contains(&expected), "{said}");
+    Ok(())
+}
+
+/// `fwd whoami` says what the session is keyed by, and where the command carried the app's id and
+/// it is not the key, why: the app's record does not list the conversation, or none could be read.
+#[test]
+fn whoami_says_what_the_session_is_keyed_by_and_why() -> Result<()> {
+    let s = Scratch::new()?;
+    let unread = s.json(&s.alpha, &stamped(C1, "main"), &["whoami"])?;
+    let why = format!("the desktop app's record of the session {X} could not be read");
+    assert_eq!(unread["session"], json!({"key": C1, "keyed_by": "conversation", "app_session": X, "why": why}));
+    s.app_lists(C1, &[])?;
+    let keyed = s.json(&s.alpha, &stamped(C1, "main"), &["whoami"])?;
+    assert_eq!(keyed["session"], json!({"key": X, "keyed_by": "app", "app_session": X, "why": null}));
+    let nested = s.json(&s.alpha, &stamped(NESTED, "main"), &["whoami"])?;
+    assert_eq!(
+        nested["session"]["why"],
+        format!("the desktop app's record of the session {X} does not list this conversation")
+    );
+    let text = s.text(&s.alpha, &stamped(NESTED, "main"), &["whoami", "--format", "text"])?;
+    assert!(text.contains("does not list this conversation"), "{text}");
+    let terminal = s.json(&s.alpha, &[("FWD_CLAUDE_SESSION", C3), ("FWD_CLAUDE_AGENT", "main")], &["whoami"])?;
+    assert_eq!(terminal["session"], json!({"key": C3, "keyed_by": "conversation", "app_session": null, "why": null}));
+    Ok(())
+}
+
+/// A command the plugin did not stamp in a bound session reads, and `fwd whoami` says on standard
+/// error that it acts as no one there, naming the session by its key.
+#[test]
+fn an_unstamped_whoami_in_a_bound_session_names_the_session_by_its_key() -> Result<()> {
+    let s = Scratch::new()?;
+    s.app_lists(C1, &[])?;
+    s.json(&s.alpha, &stamped(C1, "main"), &["principal", "add", "lead-sam", "--role", "lead"])?;
+    let unstamped = [("CLAUDE_CODE_SESSION_ID", C1), ("CLAUDE_CODE_HOST_SESSION_ID", X)];
+    let (whoami, said) = s.json_saying(&s.alpha, &unstamped, &["whoami"])?;
+    assert_eq!(whoami["principal"], Value::Null);
+    assert!(
+        said.contains(&format!(
+            "fwd: this command runs in the Claude Code session {X}, whose agents act as themselves (@lead-sam"
+        )),
+        "{said}"
+    );
     Ok(())
 }

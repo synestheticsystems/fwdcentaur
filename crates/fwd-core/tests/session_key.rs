@@ -1,10 +1,10 @@
 //! A Claude Code session keyed by the desktop app's id for it, so that it outlives its
 //! conversations (docs/DECISIONS.md, D276 and D277; `session_key`): an agent named in one
 //! conversation acts as the same principal in the next, whatever names a conversation finds its
-//! session, a principal bound under a conversation's id moves to the key once, and nothing joins a
-//! session that no command carried with it, whatever the app's id says. Two projects share one
-//! store in memory, as the daemon keeps every project; whether the app vouches for a conversation
-//! is given to each call, as the CLI reads it from the app's record.
+//! session, principals bound under the ids of the conversations the app's record lists move to the
+//! key by the rules that bind a principal, what stays is said, and nothing joins a session the
+//! app's record of it does not list. Two projects share one store in memory, as the daemon keeps
+//! every project; what the app's record lists is given to each call, as the CLI reads it.
 
 use ankurah::policy::DEFAULT_CONTEXT;
 use ankurah::EntityId;
@@ -14,16 +14,19 @@ use fwd_core::durable;
 use fwd_core::model::*;
 use fwd_core::ops;
 use fwd_core::project_graph::ProjectGraph;
-use fwd_core::session_key::{self, RecordedForSeveral};
-use fwd_core::subject::{self, AgentIds, MAIN};
+use fwd_core::session_key::{self, AppRecord, Key, LeftBehind, NotVouched, Origin, SessionsDisagree, Why};
+use fwd_core::subject::{self, MAIN};
 
 /// The app's id for the session the tests' agents run in.
 const X: &str = "local_2b5d1f5a-66c8-4826-b823-26ed94dd90a3";
-/// The app's id for another session, as an engine started from another session carries it.
+/// The app's id for another session.
 const Y: &str = "local_99999999-0000-4000-8000-000000000000";
-/// The session's first conversation, and the one a rewind started.
+/// The session's first conversation, the one a rewind started, a later one, and one an engine
+/// started from inside it runs in.
 const C1: &str = "11111111-1111-4111-8111-111111111111";
 const C2: &str = "22222222-2222-4222-8222-222222222222";
+const C3: &str = "33333333-3333-4333-8333-333333333333";
+const NESTED: &str = "99999999-9999-4999-8999-999999999999";
 
 /// alpha and beta over one store in memory.
 struct Two {
@@ -39,29 +42,37 @@ async fn two() -> Result<Two> {
     Ok(Two { alpha, beta })
 }
 
-/// The app vouches for every conversation, as its record would list each of them.
-fn vouched(_: &str, _: &str) -> bool {
-    true
+/// What the app's record lists, the latest first.
+fn lists(conversations: &[&str]) -> AppRecord {
+    AppRecord::Lists(conversations.iter().map(|c| c.to_string()).collect())
 }
 
-/// The app's record lists no conversation of the session, or cannot be read.
-fn not_vouched(_: &str, _: &str) -> bool {
-    false
+/// The key of the session a command runs in that carries `conversation` and the app's id `app`, the
+/// app's record listing what `record` says, and what recording it left behind, as the CLI finds and
+/// writes it.
+async fn command(
+    graph: &ProjectGraph,
+    conversation: &str,
+    app: Option<&str>,
+    record: AppRecord,
+) -> Result<(Key, Vec<LeftBehind>)> {
+    let found = session_key::find(graph, conversation, app, |_| record).await?;
+    let left = match found.recording {
+        Some(recording) => recording.write(graph).await?,
+        None => Vec::new(),
+    };
+    Ok((found.key, left))
 }
 
-/// A call that must not ask the app: the conversation is recorded already.
-fn never_asked(app: &str, conversation: &str) -> bool {
-    panic!("the app's record was read for {conversation} of {app}, which the graph records already")
+/// The key a command finds where the graph answers alone: reading the app's record would fail it.
+async fn recorded_key(graph: &ProjectGraph, conversation: &str, app: Option<&str>) -> Result<Key> {
+    let found = session_key::find(graph, conversation, app, |app| panic!("the app's record of {app} was read")).await?;
+    assert!(found.recording.is_none(), "nothing to record");
+    Ok(found.key)
 }
 
-/// The ids a command of `agent` carries, in the conversation `conversation`, with the app's id `app`.
-fn ids(conversation: &str, agent: &str, app: Option<&str>) -> AgentIds {
-    AgentIds::new(conversation, agent, app).expect("valid ids")
-}
-
-/// The subject a command carrying `ids` runs as, the app vouching as `vouches` says.
-async fn subject_of(graph: &ProjectGraph, ids: &AgentIds, vouches: fn(&str, &str) -> bool) -> Result<String> {
-    session_key::subject_of(graph, ids, vouches).await
+fn app_key() -> Key {
+    Key { id: X.into(), origin: Origin::App }
 }
 
 /// Names the agent `subject` runs as `name` in `graph`'s project, with `role`.
@@ -74,50 +85,49 @@ async fn acting(graph: &ProjectGraph, subject: &str) -> Result<Option<EntityId>>
     subject::caller(graph, subject, None).await
 }
 
+async fn bound_subject(graph: &ProjectGraph, principal: EntityId) -> Result<Option<String>> {
+    Ok(graph.get::<PrincipalView>(principal).await?.subject()?)
+}
+
 /// How many conversations the node records, in every project.
 async fn records(t: &Two) -> Result<usize> {
     Ok(t.alpha.all::<SessionConversationView>().await?.len() + t.beta.all::<SessionConversationView>().await?.len())
 }
 
-async fn bound_subject(graph: &ProjectGraph, principal: EntityId) -> Result<Option<String>> {
-    Ok(graph.get::<PrincipalView>(principal).await?.subject()?)
+fn under(key: &str, agent: &str) -> String {
+    subject::claude_code(key, agent).expect("a subject")
 }
 
 #[tokio::test]
-async fn the_key_is_the_apps_id_where_the_app_vouches_and_the_conversations_where_it_does_not() -> Result<()> {
+async fn the_key_is_the_apps_id_where_its_record_lists_the_conversation_and_says_why_not_elsewhere() -> Result<()> {
     let t = two().await?;
-    let in_app = ids(C1, MAIN, Some(X));
-    assert_eq!(subject_of(&t.alpha, &in_app, vouched).await?, format!("claude-code:{X}/main"));
-    // An engine started from inside the session carries the session's app id, which the app's
-    // record does not vouch for with its own conversation: it is keyed by its conversation.
-    let nested = ids(C2, MAIN, Some(X));
-    assert_eq!(subject_of(&t.alpha, &nested, not_vouched).await?, format!("claude-code:{C2}/main"));
-    // A session in a terminal carries no app id, and keeps its conversation's id as its key.
-    let terminal = ids("33333333-3333-4333-8333-333333333333", MAIN, None);
-    assert_eq!(
-        subject_of(&t.alpha, &terminal, never_asked).await?,
-        "claude-code:33333333-3333-4333-8333-333333333333/main"
-    );
-    assert_eq!(records(&t).await?, 1, "only the vouched conversation is recorded");
+    assert_eq!(command(&t.alpha, C1, Some(X), lists(&[C1])).await?.0, app_key());
+    let not_listed = Origin::NotVouched { app_session: X.into(), why: NotVouched::NotListed, known: true };
+    let nested = command(&t.alpha, NESTED, Some(X), lists(&[C1])).await?.0;
+    assert_eq!(nested, Key { id: NESTED.into(), origin: not_listed });
+    let unread = Origin::NotVouched { app_session: Y.into(), why: NotVouched::Unread, known: false };
+    assert_eq!(command(&t.alpha, C2, Some(Y), AppRecord::Unread).await?.0, Key { id: C2.into(), origin: unread });
+    let in_a_terminal = recorded_key(&t.alpha, C3, None).await?;
+    assert_eq!(in_a_terminal, Key { id: C3.into(), origin: Origin::Conversation });
+    assert_eq!(records(&t).await?, 1, "only the conversation the record lists is recorded");
     Ok(())
 }
 
-/// The rewind: an agent named in the first conversation acts as the same principal in the second,
-/// the second is recorded once and the app's record is not read for it again, and whatever names
-/// either conversation or the key finds the same session.
+/// The rewind: an agent named in the first conversation acts as the same principal in the next, the
+/// next is recorded once and the app's record is not read for it again, and whatever names either
+/// conversation or the key finds the same session, kept across its conversations.
 #[tokio::test]
 async fn an_agent_named_in_one_conversation_acts_as_itself_in_the_next() -> Result<()> {
     let t = two().await?;
-    let first = subject_of(&t.alpha, &ids(C1, MAIN, Some(X)), vouched).await?;
-    let lead = name(&t.alpha, &first, "lead-sam", AgentRole::Lead).await?;
-    let second = subject_of(&t.alpha, &ids(C2, MAIN, Some(X)), vouched).await?;
-    assert_eq!(second, first);
-    assert_eq!(acting(&t.alpha, &second).await?, Some(lead));
+    command(&t.alpha, C1, Some(X), lists(&[C1])).await?;
+    let lead = name(&t.alpha, &under(X, MAIN), "lead-sam", AgentRole::Lead).await?;
+    assert_eq!(command(&t.alpha, C2, Some(X), lists(&[C2, C1])).await?.0, app_key());
+    assert_eq!(acting(&t.alpha, &under(X, MAIN)).await?, Some(lead));
     assert_eq!(records(&t).await?, 2);
-    assert_eq!(subject_of(&t.alpha, &ids(C2, MAIN, Some(X)), never_asked).await?, first);
+    assert_eq!(recorded_key(&t.alpha, C2, Some(X)).await?, app_key());
     assert_eq!(records(&t).await?, 2, "a conversation is recorded once");
     for named in [C1, C2, X] {
-        assert_eq!(session_key::named(&t.alpha, named).await?, X, "{named}");
+        assert_eq!(session_key::named(&t.alpha, named).await?, app_key(), "{named}");
     }
     Ok(())
 }
@@ -127,130 +137,171 @@ async fn an_agent_named_in_one_conversation_acts_as_itself_in_the_next() -> Resu
 #[tokio::test]
 async fn a_subagent_named_in_one_conversation_acts_as_itself_in_the_next() -> Result<()> {
     let t = two().await?;
-    let first = subject_of(&t.alpha, &ids(C1, "a7b8a42", Some(X)), vouched).await?;
-    let sub = name(&t.alpha, &first, "impl-ana", AgentRole::Implementer).await?;
-    let second = subject_of(&t.alpha, &ids(C2, "a7b8a42", Some(X)), vouched).await?;
-    assert_eq!(acting(&t.alpha, &second).await?, Some(sub));
-    let own_thread = subject_of(&t.alpha, &ids(C2, MAIN, Some(X)), vouched).await?;
-    assert_eq!(acting(&t.alpha, &own_thread).await?, None);
+    command(&t.alpha, C1, Some(X), lists(&[C1])).await?;
+    let sub = name(&t.alpha, &under(X, "a7b8a42"), "impl-ana", AgentRole::Implementer).await?;
+    command(&t.alpha, C2, Some(X), lists(&[C2, C1])).await?;
+    assert_eq!(acting(&t.alpha, &under(X, "a7b8a42")).await?, Some(sub));
+    assert_eq!(acting(&t.alpha, &under(X, MAIN)).await?, None);
     Ok(())
 }
 
-/// A conversation recorded for the session is the session's for a command that carries no app id,
-/// as a hook's address or an older stamp has none; one no command recorded keeps its own id.
+/// A recorded conversation is the session's for a command that carries no app id, as an older
+/// stamp does; one no command recorded keeps its own id, as an address naming it does.
 #[tokio::test]
 async fn a_recorded_conversation_without_the_apps_id_is_the_sessions_and_an_unknown_one_is_its_own() -> Result<()> {
     let t = two().await?;
-    subject_of(&t.alpha, &ids(C1, MAIN, Some(X)), vouched).await?;
-    assert_eq!(session_key::of_command(&t.alpha, C1, None, never_asked).await?, X);
-    let unknown = "99999999-9999-4999-8999-999999999999";
-    assert_eq!(session_key::of_command(&t.alpha, unknown, None, never_asked).await?, unknown);
-    assert_eq!(session_key::named(&t.alpha, unknown).await?, unknown);
+    command(&t.alpha, C1, Some(X), lists(&[C1])).await?;
+    assert_eq!(recorded_key(&t.alpha, C1, None).await?, app_key());
+    let unknown = Key { id: NESTED.into(), origin: Origin::Conversation };
+    assert_eq!(recorded_key(&t.alpha, NESTED, None).await?, unknown);
+    assert_eq!(session_key::named(&t.alpha, NESTED).await?, unknown);
     Ok(())
 }
 
-/// The principals bound under a conversation's id, as every principal was bound before the app's
-/// id was read, move to the key once, in every project, as the first command that carries the
-/// conversation with the key records it; a second command finds the conversation recorded, asks
-/// the app nothing and writes nothing.
+/// Principals bound under a conversation's id, as every principal was before the app's id was read,
+/// move to the key once, in every project, as the first command that carries the conversation with
+/// the key records it; a second command reads the graph alone and writes nothing. A retired
+/// principal stays, and a Codex thread's subject is no Claude Code agent's.
 #[tokio::test]
 async fn principals_bound_under_a_conversations_id_move_to_the_key_once_in_every_project() -> Result<()> {
     let t = two().await?;
-    let old = |agent| subject::claude_code(C1, agent).expect("a subject");
-    let lead = name(&t.alpha, &old(MAIN), "lead-sam", AgentRole::Lead).await?;
-    let sub = name(&t.alpha, &old("a7b8a42"), "impl-ana", AgentRole::Implementer).await?;
-    let their_lead = name(&t.beta, &old(MAIN), "lead-sam", AgentRole::Lead).await?;
-    // A Codex thread whose ids look alike is no Claude Code agent's, and stays.
+    let lead = name(&t.alpha, &under(C1, MAIN), "lead-sam", AgentRole::Lead).await?;
+    let sub = name(&t.alpha, &under(C1, "a7b8a42"), "impl-ana", AgentRole::Implementer).await?;
+    let gone = name(&t.alpha, &under(C1, "a0ld"), "impl-gone", AgentRole::Implementer).await?;
+    ops::retire_principal(&t.alpha, "impl-gone").await?;
+    let their_lead = name(&t.beta, &under(C1, MAIN), "lead-sam", AgentRole::Lead).await?;
     let codex = name(&t.alpha, &format!("codex:{C1}/{C1}"), "lead-codex", AgentRole::Lead).await?;
 
-    let key = session_key::of_command(&t.alpha, C1, Some(X), vouched).await?;
-    assert_eq!(key, X);
-    let new = |agent| subject::claude_code(X, agent).expect("a subject");
-    assert_eq!(bound_subject(&t.alpha, lead).await?, Some(new(MAIN)));
-    assert_eq!(bound_subject(&t.alpha, sub).await?, Some(new("a7b8a42")));
-    assert_eq!(bound_subject(&t.beta, their_lead).await?, Some(new(MAIN)), "in the other project too");
+    assert_eq!(command(&t.alpha, C1, Some(X), lists(&[C1])).await?, (app_key(), Vec::new()));
+    assert_eq!(bound_subject(&t.alpha, lead).await?, Some(under(X, MAIN)));
+    assert_eq!(bound_subject(&t.alpha, sub).await?, Some(under(X, "a7b8a42")));
+    assert_eq!(bound_subject(&t.beta, their_lead).await?, Some(under(X, MAIN)), "in the other project too");
+    assert_eq!(bound_subject(&t.alpha, gone).await?, Some(under(C1, "a0ld")), "a retired principal stays");
     assert_eq!(bound_subject(&t.alpha, codex).await?, Some(format!("codex:{C1}/{C1}")));
-    assert_eq!(acting(&t.alpha, &new(MAIN)).await?, Some(lead));
-    assert_eq!(acting(&t.beta, &new(MAIN)).await?, Some(their_lead));
     assert_eq!(records(&t).await?, 1);
 
-    assert_eq!(session_key::of_command(&t.alpha, C1, Some(X), never_asked).await?, X);
-    assert_eq!(session_key::of_command(&t.beta, C1, Some(X), never_asked).await?, X);
+    assert_eq!(recorded_key(&t.alpha, C1, Some(X)).await?, app_key());
+    assert_eq!(recorded_key(&t.beta, C1, Some(X)).await?, app_key());
     assert_eq!(records(&t).await?, 1, "nothing was recorded again");
-    assert_eq!(bound_subject(&t.alpha, lead).await?, Some(new(MAIN)));
     Ok(())
 }
 
-/// A principal bound under the conversation's id stays where a principal of its project is bound
-/// to the same agent under the key already: two bound to one agent would refuse its commands.
+/// A session that met this build only after a rewind: its agent was named in the earlier
+/// conversation, which the app's record lists and no command carried with the key. The first
+/// command records it with its own conversation and moves its principal; a listed conversation
+/// recorded for another session is left alone.
 #[tokio::test]
-async fn nothing_moves_onto_an_agent_bound_under_the_key_already() -> Result<()> {
+async fn a_principal_under_an_earlier_listed_conversation_moves_at_first_contact() -> Result<()> {
     let t = two().await?;
-    let under_key = name(&t.alpha, &subject::claude_code(X, MAIN)?, "lead-sam", AgentRole::Lead).await?;
-    let old = subject::claude_code(C1, MAIN)?;
-    let under_conversation = name(&t.alpha, &old, "lead-old", AgentRole::Implementer).await?;
-    session_key::of_command(&t.alpha, C1, Some(X), vouched).await?;
-    assert_eq!(bound_subject(&t.alpha, under_conversation).await?, Some(old));
-    assert_eq!(acting(&t.alpha, &subject::claude_code(X, MAIN)?).await?, Some(under_key));
+    let lead = name(&t.alpha, &under(C1, MAIN), "lead-sam", AgentRole::Lead).await?;
+    assert_eq!(command(&t.alpha, C2, Some(X), lists(&[C2, C1])).await?, (app_key(), Vec::new()));
+    assert_eq!(bound_subject(&t.alpha, lead).await?, Some(under(X, MAIN)));
+    assert_eq!(recorded_key(&t.alpha, C1, None).await?, app_key(), "the earlier conversation is recorded too");
+    command(&t.beta, NESTED, Some(Y), lists(&[NESTED])).await?;
+    command(&t.alpha, C3, Some(X), lists(&[C3, NESTED])).await?;
+    assert_eq!(recorded_key(&t.alpha, NESTED, None).await?, Key { id: Y.into(), origin: Origin::App });
     Ok(())
 }
 
-/// Nothing joins a session that no command carried with it: another session's app id finds no
-/// principal through a conversation recorded for this one; the key with a conversation no command
-/// recorded moves nothing of it; and an app id the app does not vouch for is not the key.
+/// Where a principal that is not retired holds the agent's place under the key, the one under the
+/// conversation stays, and what stays is said: naming both, and that the agent acts as the one
+/// under the key from now on.
 #[tokio::test]
-async fn no_session_takes_another_sessions_principals() -> Result<()> {
+async fn a_principal_beside_an_active_one_under_the_key_stays_and_is_said() -> Result<()> {
     let t = two().await?;
-    let lead =
-        name(&t.alpha, &subject_of(&t.alpha, &ids(C1, MAIN, Some(X)), vouched).await?, "lead-sam", AgentRole::Lead)
-            .await?;
-    // Another session's engine carrying the recorded conversation, vouched for by its own app
-    // record or not, is not this session.
-    for vouches in [vouched as fn(&str, &str) -> bool, not_vouched] {
-        let stranger = subject_of(&t.alpha, &ids(C1, MAIN, Some(Y)), vouches).await?;
-        assert_eq!(acting(&t.alpha, &stranger).await?, None, "{stranger}");
-    }
-    assert_eq!(acting(&t.alpha, &subject::claude_code(X, MAIN)?).await?, Some(lead));
-
-    // A principal bound under a conversation no command carried with the key stays where it is.
-    let earlier = "44444444-4444-4444-8444-444444444444";
-    let left = name(&t.alpha, &subject::claude_code(earlier, "a1")?, "impl-left", AgentRole::Implementer).await?;
-    subject_of(&t.alpha, &ids(C2, "a1", Some(X)), vouched).await?;
-    assert_eq!(bound_subject(&t.alpha, left).await?, Some(subject::claude_code(earlier, "a1")?));
-    assert_eq!(session_key::named(&t.alpha, earlier).await?, earlier);
-
-    // The app's id with a conversation the app does not vouch for is no key, and records nothing.
-    let unvouched = "55555555-5555-4555-8555-555555555555";
+    let sam = name(&t.alpha, &under(X, MAIN), "lead-sam", AgentRole::Lead).await?;
+    let other = name(&t.alpha, &under(C2, MAIN), "impl-other", AgentRole::Implementer).await?;
+    let (_, left) = command(&t.alpha, C2, Some(X), lists(&[C2])).await?;
+    let expected = LeftBehind {
+        project: "alpha".into(),
+        principal: "impl-other".into(),
+        subject: under(C2, MAIN),
+        held_by: "lead-sam".into(),
+        why: Why::AgentTaken,
+    };
+    assert_eq!(left, vec![expected.clone()]);
     assert_eq!(
-        subject_of(&t.alpha, &ids(unvouched, MAIN, Some(X)), not_vouched).await?,
-        format!("claude-code:{unvouched}/main")
+        expected.to_string(),
+        format!("in project alpha, @impl-other stays bound to {}, since @lead-sam is bound to the same agent under its session's key and is not retired: the agent acts as @lead-sam from now on", under(C2, MAIN))
     );
-    assert_eq!(session_key::named(&t.alpha, unvouched).await?, unvouched);
+    assert_eq!(bound_subject(&t.alpha, other).await?, Some(under(C2, MAIN)));
+    assert_eq!(acting(&t.alpha, &under(X, MAIN)).await?, Some(sam));
     Ok(())
 }
 
-/// A session has one lead (D119), whichever conversation its agents name themselves in.
+/// The window before the app writes a new conversation down: the agent, keyed by the conversation,
+/// named itself as its principal's successor, which retired that one. A retired principal holds no
+/// place, so once the app lists the conversation the successor moves to the key and the agent acts
+/// as it, not as the one it retired.
 #[tokio::test]
-async fn a_second_lead_in_a_later_conversation_of_the_session_is_refused() -> Result<()> {
+async fn a_successor_named_before_the_app_listed_its_conversation_is_the_one_the_agent_acts_as() -> Result<()> {
     let t = two().await?;
-    name(&t.alpha, &subject_of(&t.alpha, &ids(C1, MAIN, Some(X)), vouched).await?, "lead-sam", AgentRole::Lead).await?;
-    let sub = subject_of(&t.alpha, &ids(C2, "a2", Some(X)), vouched).await?;
-    let refused = name(&t.alpha, &sub, "lead-two", AgentRole::Lead).await.expect_err("a second lead");
+    command(&t.alpha, C1, Some(X), lists(&[C1])).await?;
+    name(&t.alpha, &under(X, MAIN), "lead-sam", AgentRole::Lead).await?;
+    let (early, _) = command(&t.alpha, C2, Some(X), lists(&[C1])).await?;
+    assert_eq!(early.id, C2, "not listed yet");
+    let done =
+        ops::add_successor(&t.alpha, "lead-sam2", None, None, None, None, Some(&under(C2, MAIN)), "lead-sam").await?;
+    assert_eq!(command(&t.alpha, C2, Some(X), lists(&[C2, C1])).await?, (app_key(), Vec::new()));
+    assert_eq!(acting(&t.alpha, &under(X, MAIN)).await?, Some(done.successor));
+    Ok(())
+}
+
+/// A session has one lead (D119): a lead bound under a conversation's id stays there when another
+/// lead of the session is bound under the key, and what stays is said; a second lead named in a
+/// later conversation is refused as before.
+#[tokio::test]
+async fn no_move_and_no_naming_gives_a_session_a_second_lead() -> Result<()> {
+    let t = two().await?;
+    name(&t.alpha, &under(X, MAIN), "lead-sam", AgentRole::Lead).await?;
+    let other = name(&t.alpha, &under(C2, "a1"), "lead-other", AgentRole::Lead).await?;
+    let (_, left) = command(&t.alpha, C2, Some(X), lists(&[C2])).await?;
+    assert_eq!(left.len(), 1);
+    let first = &left[0];
+    assert_eq!(
+        (first.principal.as_str(), first.held_by.as_str(), first.why),
+        ("lead-other", "lead-sam", Why::SecondLead)
+    );
+    assert!(first.to_string().contains("since it holds lead and its session has a lead already, @lead-sam"));
+    assert_eq!(bound_subject(&t.alpha, other).await?, Some(under(C2, "a1")));
+    let refused = name(&t.alpha, &under(X, "a2"), "lead-two", AgentRole::Lead).await.expect_err("a second lead");
     assert!(format!("{refused:#}").contains("has a lead already, @lead-sam"), "{refused:#}");
     Ok(())
 }
 
-/// A conversation recorded in one project finds the session in every other: what a command
-/// records where it runs is read wherever the session's agents act.
+/// A conversation recorded for one session that the app's record of another lists is refused,
+/// naming both; one that record does not list keeps its own id, the recorded session's principal
+/// out of reach; and a principal under a conversation the record does not list stays.
+#[tokio::test]
+async fn no_session_takes_another_sessions_principals() -> Result<()> {
+    let t = two().await?;
+    command(&t.alpha, C1, Some(X), lists(&[C1])).await?;
+    let lead = name(&t.alpha, &under(X, MAIN), "lead-sam", AgentRole::Lead).await?;
+    let refused = command(&t.alpha, C1, Some(Y), lists(&[C1])).await.expect_err("two sessions");
+    let disagree = refused.downcast_ref::<SessionsDisagree>().expect("the typed refusal");
+    assert_eq!(disagree.sessions.len(), 2);
+    assert!(refused.to_string().contains(X) && refused.to_string().contains(Y), "{refused}");
+    let (stranger, _) = command(&t.alpha, C1, Some(Y), lists(&[NESTED])).await?;
+    let not_listed = Origin::NotVouched { app_session: Y.into(), why: NotVouched::NotListed, known: false };
+    assert_eq!(stranger, Key { id: C1.into(), origin: not_listed });
+    assert_eq!(acting(&t.alpha, &under(&stranger.id, MAIN)).await?, None);
+    assert_eq!(acting(&t.alpha, &under(X, MAIN)).await?, Some(lead));
+    let left = name(&t.alpha, &under(NESTED, "a1"), "impl-left", AgentRole::Implementer).await?;
+    command(&t.alpha, C2, Some(X), lists(&[C2, C1])).await?;
+    assert_eq!(bound_subject(&t.alpha, left).await?, Some(under(NESTED, "a1")));
+    Ok(())
+}
+
+/// A conversation recorded in one project finds the session in every other.
 #[tokio::test]
 async fn a_conversation_recorded_in_one_project_finds_the_sessions_principal_in_another() -> Result<()> {
     let t = two().await?;
-    let in_beta = subject_of(&t.beta, &ids(C1, MAIN, Some(X)), vouched).await?;
-    let their_lead = name(&t.beta, &in_beta, "lead-sam", AgentRole::Lead).await?;
-    subject_of(&t.alpha, &ids(C2, MAIN, Some(X)), vouched).await?;
+    command(&t.beta, C1, Some(X), lists(&[C1])).await?;
+    let their_lead = name(&t.beta, &under(X, MAIN), "lead-sam", AgentRole::Lead).await?;
+    command(&t.alpha, C2, Some(X), lists(&[C2, C1])).await?;
     assert_eq!(t.alpha.all::<SessionConversationView>().await?.len(), 1, "C2 was recorded in alpha");
-    let hook = session_key::of_command(&t.beta, C2, None, never_asked).await?;
-    assert_eq!(acting(&t.beta, &subject::claude_code(&hook, MAIN)?).await?, Some(their_lead));
+    let hook = recorded_key(&t.beta, C2, None).await?;
+    assert_eq!(acting(&t.beta, &under(&hook.id, MAIN)).await?, Some(their_lead));
     Ok(())
 }
 
@@ -261,13 +312,86 @@ async fn a_conversation_recorded_for_two_sessions_is_refused_naming_both() -> Re
     let t = two().await?;
     for (graph, session) in [(&t.alpha, X), (&t.beta, Y)] {
         let trx = graph.begin();
-        trx.create(&SessionConversation { project: graph.project(), conversation: C1.into(), session: session.into() })
-            .await?;
+        let record = SessionConversation {
+            project: graph.project(),
+            conversation: C1.into(),
+            session: session.into(),
+            first_carried: Some(1),
+        };
+        trx.create(&record).await?;
         trx.commit().await?;
     }
     let refused = session_key::named(&t.alpha, C1).await.expect_err("refused");
-    let several = refused.downcast_ref::<RecordedForSeveral>().expect("the typed refusal");
-    assert_eq!(several.sessions.iter().map(String::as_str).collect::<Vec<_>>(), vec![X, Y]);
-    assert!(refused.to_string().contains(&format!("{X} and {Y}")), "{refused}");
+    let several = refused.downcast_ref::<SessionsDisagree>().expect("the typed refusal");
+    assert_eq!(several.sessions.len(), 2);
+    assert!(refused.to_string().contains(&format!("{X}, for which fwd records it and {Y}")), "{refused}");
+    Ok(())
+}
+
+/// A principal bound under a recorded conversation's id after the conversation was recorded, by an
+/// older build or in the window before the app listed it, is moved by the agent's next command that
+/// finds no principal under the key, in the project it runs in; another agent's straggler is its own
+/// agent's to catch up.
+#[tokio::test]
+async fn a_straggler_bound_after_its_conversation_was_recorded_is_moved_by_the_agents_next_command() -> Result<()> {
+    let t = two().await?;
+    command(&t.alpha, C1, Some(X), lists(&[C1])).await?;
+    let late = name(&t.alpha, &under(C1, MAIN), "lead-late", AgentRole::Lead).await?;
+    let caught = session_key::catch_up(&t.alpha, &under(X, MAIN)).await?;
+    assert!(caught.moved && caught.left.is_empty());
+    assert_eq!(acting(&t.alpha, &under(X, MAIN)).await?, Some(late));
+    assert!(!session_key::catch_up(&t.alpha, &under(X, MAIN)).await?.moved);
+    let sub = name(&t.alpha, &under(C1, "a1"), "impl-late", AgentRole::Implementer).await?;
+    assert!(!session_key::catch_up(&t.alpha, &under(X, MAIN)).await?.moved);
+    assert_eq!(bound_subject(&t.alpha, sub).await?, Some(under(C1, "a1")));
+    Ok(())
+}
+
+/// A recording cut off part-way, its other project moved and its own not yet, leaves the
+/// conversation unrecorded, and the next command that carries it finishes the move.
+#[tokio::test]
+async fn a_recording_cut_off_part_way_is_finished_by_the_next_command() -> Result<()> {
+    let t = two().await?;
+    let lead = name(&t.alpha, &under(C1, MAIN), "lead-sam", AgentRole::Lead).await?;
+    let their_lead = name(&t.beta, &under(C1, MAIN), "lead-sam", AgentRole::Lead).await?;
+    // What the first command wrote before it was cut off: beta's move, in its own transaction.
+    let trx = t.beta.begin();
+    let theirs = t.beta.get::<PrincipalView>(their_lead).await?;
+    trx.edit(&theirs)?.subject()?.set(&Some(under(X, MAIN)))?;
+    trx.commit().await?;
+    assert_eq!(records(&t).await?, 0);
+    assert_eq!(command(&t.alpha, C1, Some(X), lists(&[C1])).await?, (app_key(), Vec::new()));
+    assert_eq!(bound_subject(&t.alpha, lead).await?, Some(under(X, MAIN)));
+    assert_eq!(bound_subject(&t.beta, their_lead).await?, Some(under(X, MAIN)));
+    assert_eq!(records(&t).await?, 1);
+    Ok(())
+}
+
+/// Two first commands of a conversation at once both find it unrecorded, and both may record it
+/// where neither sees the other's record before it commits: the duplicates name one session, and
+/// every later reader finds it and the principal they moved.
+#[tokio::test]
+async fn two_first_commands_at_once_leave_harmless_duplicates() -> Result<()> {
+    let t = two().await?;
+    let lead = name(&t.alpha, &under(C1, MAIN), "lead-sam", AgentRole::Lead).await?;
+    let first = session_key::find(&t.alpha, C1, Some(X), |_| lists(&[C1])).await?;
+    let second = session_key::find(&t.beta, C1, Some(X), |_| lists(&[C1])).await?;
+    let (a, b) = (first.recording.expect("to record"), second.recording.expect("to record"));
+    let (left_a, left_b) = tokio::join!(a.write(&t.alpha), b.write(&t.beta));
+    assert!(left_a?.is_empty() && left_b?.is_empty());
+    // Where both committed before either saw the other, as two daemons' clients can: a duplicate.
+    let trx = t.beta.begin();
+    let duplicate = SessionConversation {
+        project: t.beta.project(),
+        conversation: C1.into(),
+        session: X.into(),
+        first_carried: Some(2),
+    };
+    trx.create(&duplicate).await?;
+    trx.commit().await?;
+    assert!(records(&t).await? >= 2);
+    assert_eq!(recorded_key(&t.alpha, C1, None).await?, app_key());
+    assert_eq!(session_key::named(&t.beta, C1).await?, app_key());
+    assert_eq!(acting(&t.alpha, &under(X, MAIN)).await?, Some(lead));
     Ok(())
 }

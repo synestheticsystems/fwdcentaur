@@ -988,11 +988,13 @@ pub struct FormerId {
 /// on from there, and at a `/clear`, while an agent's principal is found by its session's key
 /// (`crate::subject`), which is the app's own id for the session wherever the app vouches for the
 /// conversation. Whatever names a conversation finds its session's key through these: a hook's
-/// input, `fwd prime --session`, the session view and its address. One is made once, by the first
-/// command that carries the conversation's id and the key together where the app's record of the
-/// session lists the conversation (`crate::session_key`); fwd never infers one, so a session forked
-/// from another never takes its principals. Read in every project, whichever one it was made in,
-/// since a session's agents act in several.
+/// input, `fwd prime --session`, the session view and its address. The first command that carries
+/// a conversation's id and the key together, where the app's record of the session lists the
+/// conversation, makes one for it and one for each other conversation that record lists and no
+/// command has recorded (`crate::session_key`); two such commands at once may each make one, which
+/// name the same session. fwd never infers one, so a session forked from another never takes its
+/// principals. Read in every project, whichever one it was made in, since a session's agents act in
+/// several.
 #[derive(Model, Debug, Clone, Serialize, Deserialize)]
 #[model(no_ffi)]
 pub struct SessionConversation {
@@ -1002,4 +1004,9 @@ pub struct SessionConversation {
     pub conversation: String,
     /// The key of the session the conversation belongs to.
     pub session: String,
+    /// When the first command that carried the conversation recorded it, in milliseconds since the
+    /// epoch by that command's clock, so that the graph knows which of a session's conversations is
+    /// its latest (`crate::session_key::catch_up` reads them so). None for a conversation recorded
+    /// because the app's record of the session listed it, which no command had carried.
+    pub first_carried: Option<i64>,
 }

@@ -254,8 +254,10 @@ pub struct Input {
 /// principal bound to the session, the person it is for, and the names it shows in place of ids.
 #[derive(Debug, Clone)]
 pub struct Held {
-    /// What the view was asked for: the session's key, or the id of one of its conversations.
-    pub named: String,
+    /// The conversation the view was asked for, while no command has recorded it for a session:
+    /// the view listens for its record. None where the view was asked for by a session's key or by
+    /// a recorded conversation.
+    pub unrecorded: Option<String>,
     /// The Claude Code session's key.
     pub session: String,
     /// Those of the session's own thread first, then its subagents'
@@ -296,7 +298,10 @@ fn extent() -> Extent {
 /// the id of any of its conversations (`session_key::named`), so that the view is the same whichever
 /// it is given. The projects and their principals are read once.
 pub async fn read(graph: &ProjectGraph, named: &str, reader: Reader<'_>) -> Result<Held> {
-    let session = session_key::named(graph, named).await?;
+    let key = session_key::named(graph, named).await?;
+    // Named by a conversation no command has recorded, the view listens for its record.
+    let unrecorded = (key.origin == session_key::Origin::Conversation).then(|| named.to_string());
+    let session = key.id;
     let known = Known::read(graph).await?;
     let mut person = Person::resolve(&known, reader);
     let holdings = working_set::read_session(graph, &known, &session, &extent()).await?;
@@ -332,7 +337,7 @@ pub async fn read(graph: &ProjectGraph, named: &str, reader: Reader<'_>) -> Resu
         }
     }
     Ok(Held {
-        named: named.to_string(),
+        unrecorded,
         session,
         holdings,
         person,
@@ -359,13 +364,14 @@ enum Asked<'a> {
 
 impl Held {
     /// The live queries whose changes can change the view: the projects, the records of the
-    /// conversation the view was asked for, which say the session it belongs to once a command
-    /// records it, each project's principals bound to the session, each principal's working set, the
-    /// threads of the questions asked of the person, the intentions assigned to the principals of
-    /// the session's own thread, each of those intentions with the relations that join its
-    /// quotations to it, and each record they join.
+    /// conversation the view was asked for while no command has recorded it, which say the session
+    /// it belongs to once one does, each project's principals bound to the session, each
+    /// principal's working set, the threads of the questions asked of the person, the intentions
+    /// assigned to the principals of the session's own thread, each of those intentions with the
+    /// relations that join its quotations to it, and each record they join.
     pub fn live_reads(&self) -> BTreeSet<LiveRead> {
-        let mut reads = BTreeSet::from([LiveRead::Projects, LiveRead::SessionOfConversation(self.named.clone())]);
+        let mut reads = BTreeSet::from([LiveRead::Projects]);
+        reads.extend(self.unrecorded.iter().map(|named| LiveRead::SessionOfConversation(named.clone())));
         let session = |project: &ProjectRecord| LiveRead::SessionPrincipals {
             project: project.clone(),
             session: self.session.clone(),
