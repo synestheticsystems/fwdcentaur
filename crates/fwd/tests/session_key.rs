@@ -8,6 +8,10 @@
 
 use anyhow::{anyhow, Result};
 use fwd_core::anchoring::git;
+use fwd_core::daemon::{self, Autostart, Client};
+use fwd_core::model::AgentRole;
+use fwd_core::ops;
+use fwd_core::project::{NamedProject, Paths};
 use serde_json::{json, Value};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -140,6 +144,18 @@ impl Scratch {
             return Err(anyhow!("fwd {} failed: {}", args.join(" "), String::from_utf8_lossy(&out.stderr)));
         }
         Ok(String::from_utf8(out.stdout)?)
+    }
+
+    /// A client of alpha, holding its graph, for what the CLI of this build cannot make: a principal
+    /// bound under a conversation recorded for a session, as an older build binds one.
+    async fn client(&self) -> Result<Client> {
+        let shown = self.json(&self.alpha, &[], &["project", "show"])?;
+        let project = NamedProject {
+            id: shown["id"].as_str().ok_or_else(|| anyhow!("no id in {shown}"))?.parse()?,
+            name: shown["name"].as_str().unwrap_or_default().to_string(),
+        };
+        let paths = Paths { runtime_dir: self.dir.path().join("run"), data_dir: self.dir.path().join("data") };
+        daemon::ensure_daemon(&paths, &project, Autostart::Never).await
     }
 
     /// The principal whose name is `handle` in alpha, as `fwd principal list` gives it.
@@ -386,5 +402,27 @@ fn the_back_out_leaves_each_principal_where_a_build_from_before_the_key_finds_it
     assert_eq!(s.principal("lead-sam")?["subject"], format!("claude-code:{C2}/main"));
     let before_the_key = [("FWD_CLAUDE_SESSION", C2), ("FWD_CLAUDE_AGENT", "main")];
     assert_eq!(s.json(&s.alpha, &before_the_key, &["whoami"])?["principal"]["handle"], "lead-sam");
+    Ok(())
+}
+
+/// A principal bound under a conversation of the session after fwd recorded it, as an older build
+/// binds one, is moved to the key by the agent's next command, which finds no principal there, and
+/// the agent acts as it.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_agents_next_command_moves_a_principal_bound_since_under_its_conversation() -> Result<()> {
+    let s = Scratch::new()?;
+    s.app_lists(C1, &[])?;
+    s.json(&s.alpha, &stamped(C1, "main"), &["whoami"])?;
+    let client = s.client().await?;
+    let older_build = format!("claude-code:{C1}/main");
+    client
+        .while_writing(async {
+            ops::add_principal(&client.graph, "lead-late", Some(AgentRole::Lead), None, None, None, Some(&older_build))
+                .await
+        })
+        .await?;
+    let now = s.json(&s.alpha, &stamped(C1, "main"), &["whoami"])?;
+    assert_eq!(now["principal"]["handle"], "lead-late", "{now}");
+    assert_eq!(s.principal("lead-late")?["subject"], format!("claude-code:{X}/main"));
     Ok(())
 }
