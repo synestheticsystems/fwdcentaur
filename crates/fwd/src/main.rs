@@ -544,12 +544,19 @@ enum AdminCommand {
     },
     /// Undo the keying of Claude Code sessions by the desktop app's id, before going back to a build
     /// from before it: such a build keys a session by its conversation's id, and would find no
-    /// principal of any desktop session. Every principal bound under a session's key, in every
-    /// project, is bound again under the session's latest recorded conversation, as that build
-    /// binds it, and the session's records are undone; prints each principal it moved. It holds
-    /// whichever build runs next: a conversation whose record is undone stays keyed by its own id
-    /// for this build too, until the session's next conversation, whose first command keys the
-    /// session again. Run by the person in a terminal: a command a Claude Code agent runs is refused.
+    /// principal of any desktop session. The principals bound under a session's key, in every
+    /// project, are bound again under the session's latest recorded conversation, as that build
+    /// binds them, and the session's records are undone. A principal goes back only where the
+    /// rules that bind one allow it: one that is not retired stays under the key where another that
+    /// is not retired holds its agent's place under that conversation, or, holding lead, where
+    /// another leads there, and a retired one stays where any principal holds the place. Prints
+    /// each principal it moved and each that is not retired that it left under the key, and says
+    /// of each of those, on standard error, who holds its place: a build from before the key does
+    /// not find a principal left under the key, and this build finds it again at the session's next
+    /// conversation. It holds whichever build runs next: a conversation whose record is undone stays
+    /// keyed by its own id for this build too, until the session's next conversation, whose first
+    /// command keys the session again. Run by the person in a terminal: a command a Claude Code
+    /// agent runs is refused.
     UndoSessionKeys,
     /// Copy every project's graph, with the files beside it in the data folder, into a new dated
     /// folder while the daemon runs, and remove the oldest backups beyond --keep.
@@ -5690,9 +5697,27 @@ async fn run(app: &App, command: Command) -> Result<()> {
                         .iter()
                         .map(|(project, handle, to)| json!({"project": project, "principal": handle, "subject": to}))
                         .collect();
-                    json!({"session": u.session, "conversation": u.conversation, "moved": moved})
+                    let left: Vec<Value> = u
+                        .left
+                        .iter()
+                        .map(|l| {
+                            json!({
+                                "project": l.project,
+                                "principal": l.principal,
+                                "subject": l.subject,
+                                "held_by": l.held_by,
+                                "why": l.why.to_string(),
+                            })
+                        })
+                        .collect();
+                    json!({"session": u.session, "conversation": u.conversation, "moved": moved, "left_under_key": left})
                 })
                 .collect();
+            // Each principal that stays under its session's key is said, as one a move to the key
+            // leaves behind is ([`say_left_behind`]).
+            for left in undone.iter().flat_map(|u| &u.left) {
+                app.note(format!("fwd: {left}"));
+            }
             app.print(Value::Array(sessions))
         }
         Command::Admin { command: AdminCommand::Migrate } => {

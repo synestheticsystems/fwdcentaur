@@ -24,6 +24,7 @@ use crate::{naming, ops};
 use ankurah::ankql::ast::{Parsed, Selection};
 use ankurah::EntityId;
 use anyhow::{bail, Result};
+use std::cmp::Reverse;
 
 /// The variable a stamped command carries the id of the session's conversation in, which Claude
 /// Code calls the session's id.
@@ -255,7 +256,7 @@ pub fn of_same_session<'a>(principals: &'a [PrincipalView], subject: &str) -> Ve
 /// several, the command acts as:
 ///
 /// - the one that is not retired, where exactly one is;
-/// - the one that wrote last, where every one is retired ([`principal_among`] says why);
+/// - the one that wrote last, where every one is retired (`wrote_last_first` says why);
 /// - none of them, where two or more are not retired: fwd does not guess which the agent is, and
 ///   refuses the command, listing every principal bound to the subject by id. Every command that
 ///   carries the subject is refused so before it runs, `fwd principal retire` among them, so it
@@ -281,24 +282,16 @@ pub fn principal_among(principals: &[PrincipalView], subject: &str) -> Result<Op
         // and to be able to come back, so the command acts as one of them: refusing it, as two that
         // are not retired are refused, would refuse the agent every command, `fwd principal add`
         // among them, and name a remedy, retiring one, that changes nothing where all are retired.
-        // Nothing recorded says which of them the agent is, so which one is a choice: the one that
-        // wrote last, which is the principal the agent last wrote as. One that never wrote counts
-        // lowest, and between two that wrote at the same moment the greater id decides, so that
-        // every command gives the same answer. A retired principal writes nothing, so the choice
-        // attributes nothing: it decides whose name `fwd whoami` gives the agent, whose inbox and
-        // tasks the agent's reads show, and which principal `fwd principal add <its name>`, run as
-        // it, brings back. The others stay bound and count for nothing, as a retired principal left
-        // under an earlier conversation of the session does (`crate::session_key`).
-        [] => {
-            let mut last_writes = Vec::with_capacity(bound.len());
-            for p in &bound {
-                last_writes.push(((p.last_active()?, p.id()), *p));
-            }
-            match last_writes.into_iter().max_by_key(|(last_write, _)| *last_write) {
-                Some((_, wrote_last)) => wrote_last,
-                None => return Ok(None),
-            }
-        }
+        // It acts as the first of them in the order of [`wrote_last_first`], the one that wrote
+        // last. A retired principal writes nothing, so the choice attributes nothing: it decides
+        // whose name `fwd whoami` gives the agent, whose inbox and tasks the agent's reads show,
+        // and which principal `fwd principal add <its name>`, run as it, brings back. The others
+        // stay bound and count for nothing, as a retired principal left under an earlier
+        // conversation of the session does (`crate::session_key`).
+        [] => match wrote_last_first(bound.iter().copied())?.first() {
+            Some(wrote_last) => *wrote_last,
+            None => return Ok(None),
+        },
         _ => {
             let mut listed: Vec<String> = bound
                 .iter()
@@ -314,6 +307,25 @@ pub fn principal_among(principals: &[PrincipalView], subject: &str) -> Result<Op
         }
     };
     Ok(Some(one.clone()))
+}
+
+/// `retired`, retired principals, the one that wrote last first: the order that says which of
+/// several retired principals bound to one subject the agent is. Nothing recorded says which, so
+/// the order is a choice: the one that wrote last is the principal the agent last wrote as. One
+/// that never wrote counts lowest, and of two that wrote at the same moment the one with the
+/// greater id comes first, so that the order is the same in whatever order the principals are
+/// read. A command that carries the subject acts as the first ([`principal_among`]), and of
+/// several bound to one subject a move between a session's key and one of its conversations takes
+/// the first (`crate::session_key`), so that the one that moves is the one the agent acts as.
+pub(crate) fn wrote_last_first<'a>(
+    retired: impl IntoIterator<Item = &'a PrincipalView>,
+) -> Result<Vec<&'a PrincipalView>> {
+    let mut last_writes = Vec::new();
+    for p in retired {
+        last_writes.push(((p.last_active()?, p.id()), p));
+    }
+    last_writes.sort_by_key(|(last_write, _)| Reverse(*last_write));
+    Ok(last_writes.into_iter().map(|(_, p)| p).collect())
 }
 
 /// Whom a command that carries `subject` acts as, given the `--as` typed on its command line, when

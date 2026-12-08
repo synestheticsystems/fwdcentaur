@@ -26,14 +26,14 @@
 //! command that only reads, `fwd whoami` or `fwd prime` among them, may write both. fwd never infers
 //! that a conversation belongs to a session: it joins one only where the app's record of that
 //! session lists it, so a session forked from another never takes its principals. The back-out
-//! ([`undo`]) puts every principal back under its session's latest conversation, for a build from
-//! before the key.
+//! ([`undo`]) puts a session's principals back under its latest conversation, by the move's own
+//! rules, for a build from before the key.
 
 mod moving;
 mod undo;
 
 pub use moving::{LeftBehind, Why};
-pub use undo::{undo, Undone};
+pub use undo::{undo, LeftUnderKey, Undone};
 
 use crate::model::{PrincipalView, SessionConversation, SessionConversationView};
 use crate::ops;

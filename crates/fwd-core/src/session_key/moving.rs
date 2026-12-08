@@ -1,22 +1,26 @@
 //! The move of a session's principals to its key: which principals bound under a conversation's id
 //! move, and which stay, so that an agent acts under the key as a build from before the key had it
 //! act in a conversation of its session, retired or not, by the rules that bind a principal to an
-//! agent. An agent acts as the one principal bound to it, or, where several are, the one that is
-//! not retired, and where every one is retired the one that wrote last
-//! (`subject::principal_among`). So a retired principal holds no place against one that is not: a
-//! session's own thread can have a retired principal under each earlier conversation beside one
-//! that is not, its lead succeeded after each rewind. The principals that are not retired move
-//! first, each only to a place no other that is not retired holds, and one that holds lead only
-//! where no other leads the session, since a session has one lead (`ops::lead_of_session`). Then a
-//! retired one moves only to a place no principal holds. Beside one that is not retired it would
-//! take no place. Beside a retired one, its agent would act as whichever of the two wrote last,
-//! which need not be the one the move reaches first in the order it is given the conversations
-//! ([`plan`]): at a conversation's first command, the one under the conversation the command
-//! carries, then the one under the latest, so that the agent acts as the principal a build from
-//! before the key had it act as in the conversation it runs in. A principal that is not retired and
-//! stays is never left silently: the command that moves says so, naming it and the one that holds
-//! its place ([`LeftBehind`]). A retired one that stays is not said: it writes nothing, and its
-//! agent acts as the one that holds the place.
+//! agent. The back-out runs the same move the other way, from the key to the session's latest
+//! conversation (`super::undo`), so that it binds a principal nowhere these rules forbid. An agent
+//! acts as the one principal bound to it, or, where several are, the one that is not retired, and
+//! where every one is retired the one that wrote last (`subject::principal_among`). So a retired
+//! principal holds no place against one that is not: a session's own thread can have a retired
+//! principal under each earlier conversation beside one that is not, its lead succeeded after each
+//! rewind. The principals that are not retired move first, each only to a place no other that is
+//! not retired holds, and one that holds lead only where no other leads the session, since a
+//! session has one lead (`ops::lead_of_session`). Then a retired one moves only to a place no
+//! principal holds. Beside one that is not retired it would take no place. Beside a retired one,
+//! its agent would act as whichever of the two wrote last, which need not be the one the move
+//! reaches first in the order it is given the conversations ([`plan`]): at a conversation's first
+//! command, the one under the conversation the command carries, then the one under the latest, so
+//! that the agent acts as the principal a build from before the key had it act as in the
+//! conversation it runs in. Of several retired principals bound to one subject, the move reaches
+//! first the one the agent acts as there, the one that wrote last. A principal that is not retired
+//! and stays is never left silently: the command that moves says so, naming it and the one that
+//! holds its place ([`LeftBehind`]; the back-out says its own sentence, `undo::LeftUnderKey`). A
+//! retired one that stays is not said: it writes nothing, and its agent acts as the one that holds
+//! the place.
 
 use crate::model::{AgentRole, PrincipalView};
 use crate::ops;
@@ -28,7 +32,8 @@ use std::collections::HashMap;
 
 /// A principal that is not retired and stays bound under its conversation's id, which the move to
 /// its session's key would have bound where the rules forbid it, with the principal that holds the
-/// place.
+/// place. It is what `plan` gives of each principal it leaves, whichever way it runs; of one the
+/// back-out leaves under the key, the back-out says its own sentence (`undo::LeftUnderKey`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LeftBehind {
     /// The project it is a principal of, by name.
@@ -42,14 +47,16 @@ pub struct LeftBehind {
     pub why: Why,
 }
 
-/// Why a principal stays.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Why a principal stays, and the word a command's JSON gives for it (`agent_taken`,
+/// `second_lead`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::Display)]
+#[strum(serialize_all = "snake_case")]
 pub enum Why {
-    /// Another principal that is not retired is bound to the same agent under the key: the agent
-    /// acts as that one.
+    /// Another principal that is not retired is bound to the same agent where it would move: the
+    /// agent acts as that one there.
     AgentTaken,
-    /// It holds lead, and another principal that is not retired leads the session: its agent acts
-    /// as no principal of the project.
+    /// It holds lead, and another principal that is not retired leads the session it would move
+    /// to: its agent acts as no principal of the project there that is not retired.
     SecondLead,
 }
 
@@ -69,25 +76,30 @@ impl std::fmt::Display for LeftBehind {
     }
 }
 
-/// What a move does in one project: the principals it binds to new subjects, and those it leaves.
+/// What a move does in one project: the principals it binds to new subjects, and those that are
+/// not retired that it leaves.
 #[derive(Debug, Default)]
 pub(super) struct Plan {
     pub moves: Vec<(PrincipalView, String)>,
     pub left: Vec<LeftBehind>,
 }
 
-/// The move to the key `key` of the principals of the project named `project`, `principals`, bound
-/// under the ids of the conversations `from`, in that order, and to the agent `agent` alone where
-/// one is given: first each that is not retired moves to the same agent under the key, unless
-/// another that is not retired holds that place, or, holding lead, unless another that is not
-/// retired leads the session, either as bound now or as the move binds it ([`kept_out`]), those it
-/// leaves behind; then each retired one moves there where no principal is bound, as bound now or as
-/// the move binds it, so that of an agent's retired principals, where none that is not retired
-/// moves, the one under the first conversation in `from`'s order that holds one moves.
+/// The move of the principals of the project named `project`, `principals`, bound to agents of a
+/// session under the ids `from`, taken in that order, to the same agents under the id `to`, and of
+/// those bound to the agent `agent` alone where one is given. The move to a session's key runs it
+/// from the ids of the session's conversations to the key, and the back-out from the key to the id
+/// of the session's latest conversation. First each that is not retired moves to its agent's place
+/// under `to`, unless another that is not retired holds that place, or, holding lead, unless
+/// another that is not retired leads the session `to` names, either as bound now or as the move
+/// binds it ([`kept_out`]); one so kept out stays where it is, and is given as left. Then each
+/// retired one moves there where no principal is bound, as bound now or as the move binds it. So of
+/// an agent's retired principals, where none that is not retired moves, the one under the first id
+/// of `from` that holds one moves, and of several bound to one subject the one the agent acts as
+/// there (`subject::wrote_last_first`).
 pub(super) fn plan(
     principals: &[PrincipalView],
     from: &[String],
-    key: &str,
+    to: &str,
     agent: Option<&str>,
     project: &str,
 ) -> Result<Plan> {
@@ -96,49 +108,53 @@ pub(super) fn plan(
         principals.iter().filter_map(|p| Some((p.id(), p.subject().ok().flatten()?))).collect();
     let mut plan = Plan::default();
     for retired in [false, true] {
-        for conversation in from {
-            let mut movers: Vec<&PrincipalView> = subject::of_session(principals, conversation)
+        for session in from {
+            let mut movers: Vec<&PrincipalView> = subject::of_session(principals, session)
                 .into_iter()
                 .filter(|p| p.active().unwrap_or(false) != retired)
                 .collect();
-            movers.sort_by_key(|p| (p.handle().ok(), p.id()));
+            if retired {
+                movers = subject::wrote_last_first(movers)?;
+            } else {
+                movers.sort_by_key(|p| (p.handle().ok(), p.id()));
+            }
             for p in movers {
                 let Some(was) = bound.get(&p.id()).cloned() else { continue };
                 if agent.is_some_and(|agent| subject::agent_of(&was) != Some(agent)) {
                     continue;
                 }
-                let Some(to) = subject::under_key(&was, key)? else { continue };
+                let Some(place) = subject::under_key(&was, to)? else { continue };
                 if retired {
                     // Beside one that is not retired it would take no place, and beside a retired one
                     // its agent would act as whichever of the two wrote last, which need not be the
                     // one `from`'s order reaches first, so it stays, unsaid.
-                    if principals.iter().any(|q| q.id() != p.id() && bound.get(&q.id()) == Some(&to)) {
+                    if principals.iter().any(|q| q.id() != p.id() && bound.get(&q.id()) == Some(&place)) {
                         continue;
                     }
-                } else if let Some((held_by, why)) = kept_out(principals, &bound, p, &to) {
+                } else if let Some((held_by, why)) = kept_out(principals, &bound, p, &place) {
                     let (principal, held_by) = (p.handle()?, held_by.handle()?);
                     plan.left.push(LeftBehind { project: project.to_string(), principal, subject: was, held_by, why });
                     continue;
                 }
-                bound.insert(p.id(), to.clone());
-                plan.moves.push((p.clone(), to));
+                bound.insert(p.id(), place.clone());
+                plan.moves.push((p.clone(), place));
             }
         }
     }
     Ok(plan)
 }
 
-/// What keeps `p`, a principal that is not retired, out of the place `to` under the key, each
-/// principal of `principals` bound as `bound` holds it: another that is not retired bound there,
-/// or, `p` holding lead, another that is not retired leading the session.
+/// What keeps `p`, a principal that is not retired, out of the place `place`, each principal of
+/// `principals` bound as `bound` holds it: another that is not retired bound there, or, `p`
+/// holding lead, another that is not retired leading the session `place` is of.
 fn kept_out<'a>(
     principals: &'a [PrincipalView],
     bound: &HashMap<EntityId, String>,
     p: &PrincipalView,
-    to: &str,
+    place: &str,
 ) -> Option<(&'a PrincipalView, Why)> {
     let holds_place = |q: &&PrincipalView| {
-        q.id() != p.id() && q.active().unwrap_or(false) && bound.get(&q.id()).is_some_and(|s| s == to)
+        q.id() != p.id() && q.active().unwrap_or(false) && bound.get(&q.id()).is_some_and(|s| s == place)
     };
     if let Some(holder) = principals.iter().find(holds_place) {
         return Some((holder, Why::AgentTaken));
@@ -147,7 +163,7 @@ fn kept_out<'a>(
         return None;
     }
     let as_bound = principals.iter().filter_map(|q| Some((q, bound.get(&q.id())?.clone())));
-    ops::lead_of_session(as_bound, to, &[p.id()]).map(|lead| (lead, Why::SecondLead))
+    ops::lead_of_session(as_bound, place, &[p.id()]).map(|lead| (lead, Why::SecondLead))
 }
 
 /// Binds each principal of `moves` to its new subject, in `trx`.

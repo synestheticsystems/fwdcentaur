@@ -438,6 +438,8 @@ fn the_back_out_leaves_each_principal_where_a_build_from_before_the_key_finds_it
     let undone = s.json(&s.alpha, &[], &["admin", "undo-session-keys"])?;
     assert_eq!(undone[0]["session"], X, "{undone}");
     assert_eq!(undone[0]["conversation"], C2, "{undone}");
+    let back = json!({"project": "alpha", "principal": "lead-sam", "subject": format!("claude-code:{C2}/main")});
+    assert_eq!((&undone[0]["moved"], &undone[0]["left_under_key"]), (&json!([back]), &json!([])), "{undone}");
     assert_eq!(s.principal("lead-sam")?["subject"], format!("claude-code:{C2}/main"));
     let before_the_key = [("FWD_CLAUDE_SESSION", C2), ("FWD_CLAUDE_AGENT", "main")];
     assert_eq!(s.json(&s.alpha, &before_the_key, &["whoami"])?["principal"]["handle"], "lead-sam");
@@ -451,6 +453,42 @@ fn the_back_out_leaves_each_principal_where_a_build_from_before_the_key_finds_it
     let again = s.json(&s.alpha, &stamped(C3, "main"), &["whoami"])?;
     assert_eq!(again["principal"]["handle"], "lead-sam", "{again}");
     assert_eq!(again["session"]["keyed_by"], "app");
+    Ok(())
+}
+
+/// The back-out where another principal holds the place of the session's lead under the session's
+/// latest conversation: the thread, told to wait after a rewind, named itself anyway, and the move
+/// left that principal behind there. The back-out leaves the lead under the key, prints it as left
+/// there and not as moved, and says on standard error who holds its place. A command that carries
+/// the conversation alone, as a build from before the key stamps it, acts as the one that holds the
+/// place, and at the session's next conversation, which keys it again, the thread acts as the lead
+/// once more.
+#[test]
+fn the_back_out_says_which_principal_it_left_under_the_key_and_who_holds_its_place() -> Result<()> {
+    let s = Scratch::new()?;
+    s.app_lists(C1, &[])?;
+    s.json(&s.alpha, &stamped(C1, "main"), &["principal", "add", "lead-sam", "--role", "lead"])?;
+    s.json(&s.alpha, &stamped(C2, "main"), &["principal", "add", "impl-early", "--role", "implementer"])?;
+    s.app_lists(C2, &[C1])?;
+    assert_eq!(s.json(&s.alpha, &stamped(C2, "main"), &["whoami"])?["principal"]["handle"], "lead-sam");
+
+    let (undone, said) = s.json_saying(&s.alpha, &[], &["admin", "undo-session-keys"])?;
+    let under_key = format!("claude-code:{X}/main");
+    let left = json!({
+        "project": "alpha",
+        "principal": "lead-sam",
+        "subject": under_key,
+        "held_by": "impl-early",
+        "why": "agent_taken",
+    });
+    assert_eq!(undone, json!([{"session": X, "conversation": C2, "moved": [], "left_under_key": [left]}]));
+    let expected = format!("fwd: in project alpha, @lead-sam stays bound to {under_key}, under its session's key, since @impl-early is bound to the same agent under the session's latest conversation and is not retired: a build from before the key has the agent act as @impl-early, and a build with the key has that agent act as @lead-sam again from the session's next conversation");
+    assert!(said.contains(&expected), "{said}");
+    let before_the_key = [("FWD_CLAUDE_SESSION", C2), ("FWD_CLAUDE_AGENT", "main")];
+    assert_eq!(s.json(&s.alpha, &before_the_key, &["whoami"])?["principal"]["handle"], "impl-early");
+    s.app_lists(C3, &[C1, C2])?;
+    let again = s.json(&s.alpha, &stamped(C3, "main"), &["whoami"])?;
+    assert_eq!(again["principal"]["handle"], "lead-sam", "{again}");
     Ok(())
 }
 
