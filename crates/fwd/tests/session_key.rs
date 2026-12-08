@@ -261,3 +261,19 @@ fn an_engine_started_from_inside_the_session_is_not_the_session() -> Result<()> 
     assert!(primed.contains(&format!("claude-code:{NESTED}/main")) && !primed.contains("lead-sam"), "{primed}");
     Ok(())
 }
+
+/// An agent of a session fwd keeps across its conversations that no principal is bound to yet is
+/// new to fwd, since a rewind or a `/clear` kept its session's principals: `fwd prime` tells it to
+/// name itself, and never to succeed another, which an agent keyed by its own conversation is still
+/// told, as a relaunch in a terminal may need.
+#[test]
+fn an_unbound_agent_of_a_kept_session_is_not_told_to_succeed_another() -> Result<()> {
+    let s = Scratch::new()?;
+    s.app_lists(C1, &[])?;
+    let kept = s.text(&s.alpha, &stamped(C1, "main"), &["prime", "--format", "text"])?;
+    assert!(kept.contains(&format!("claude-code:{X}/main")) && kept.contains("name yourself"), "{kept}");
+    assert!(!kept.contains("--succeeds"), "{kept}");
+    let own = s.text(&s.alpha, &stamped(NESTED, "main"), &["prime", "--format", "text"])?;
+    assert!(own.contains(&format!("claude-code:{NESTED}/main")) && own.contains("--succeeds"), "{own}");
+    Ok(())
+}
