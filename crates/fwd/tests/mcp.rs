@@ -54,7 +54,9 @@ impl Scratch {
             "FWD_HANDLE",
             "FWD_CLAUDE_SESSION",
             "FWD_CLAUDE_AGENT",
+            "FWD_CLAUDE_HOST_SESSION",
             "CLAUDE_CODE_SESSION_ID",
+            "CLAUDE_CODE_HOST_SESSION_ID",
         ] {
             command.env_remove(name);
         }
@@ -594,8 +596,9 @@ async fn a_thread_seen_under_another_session_is_refused_not_split() -> Result<()
 }
 
 /// The daemon's own environment, inherited from whichever command started it, means nothing to a
-/// call: an `FWD_SCOPE`, `FWD_AS` or `CLAUDE_CODE_SESSION_ID` there neither puts a call in a scope,
-/// nor makes it act as anyone, nor refuses it.
+/// call: an `FWD_SCOPE`, `FWD_AS`, `CLAUDE_CODE_SESSION_ID`, or the Claude desktop app's id for a
+/// session (`CLAUDE_CODE_HOST_SESSION_ID`, and the stamp's copy of it) there neither puts a call in a
+/// scope, nor makes it act as anyone, nor refuses it, and the Codex thread acts as itself.
 #[tokio::test(flavor = "multi_thread")]
 async fn the_daemons_environment_means_nothing_to_a_call() -> Result<()> {
     let s = Scratch::new()?;
@@ -607,6 +610,8 @@ async fn the_daemons_environment_means_nothing_to_a_call() -> Result<()> {
         ("FWD_AS", "tester"),
         ("FWD_PROJECT", "elsewhere"),
         ("CLAUDE_CODE_SESSION_ID", "s-inherited"),
+        ("CLAUDE_CODE_HOST_SESSION_ID", "local_inherited"),
+        ("FWD_CLAUDE_HOST_SESSION", "local_inherited"),
     ];
     s.output_with(&["daemon", "start"], &inherited)?.map_err(|e| anyhow!(e))?;
     let client = s.client().await?;

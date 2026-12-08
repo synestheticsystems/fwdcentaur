@@ -2,9 +2,13 @@
 //! to that agent and not to its lead, the person or an agent before it (Daniel, 2026-09-29:
 //! "ideally there would be one user per agent, and each agent would name itself";
 //! docs/DECISIONS.md, D112 and D118; docs/design/agents-and-inbox.md, "An agent's identity"). The
-//! fwd plugin's hook (integrations/claude-code) puts the ids Claude Code gives the session and the
-//! agent into each command it stamps, as [`SESSION_VAR`] and [`AGENT_VAR`], and fwd reads the two
-//! as the subject `claude-code:<session>/<agent>`.
+//! fwd plugin's hook (integrations/claude-code) puts into each command it stamps the id of the
+//! session's conversation, the agent's id and, where the Claude desktop app hosts the session, the
+//! app's id for it, as [`SESSION_VAR`], [`AGENT_VAR`] and [`APP_SESSION_VAR`] ([`AgentIds`]). The
+//! subject is `claude-code:<key>/<agent>`, where the key is the session's: the app's id where the
+//! app vouches for the conversation, which stays the same as the person rewinds or clears the
+//! conversation, and otherwise the conversation's id (docs/DECISIONS.md, D276 and D277;
+//! `crate::session_key` finds it).
 //!
 //! A Codex thread that calls the daemon's MCP endpoint is a subject too, `codex:<session>/<thread>`
 //! ([`codex`]): the ids Codex attaches to each tool call the model makes (the thread's own id, and
@@ -21,18 +25,31 @@ use ankurah::ankql::ast::{Parsed, Selection};
 use ankurah::EntityId;
 use anyhow::{bail, Result};
 
-/// The variable a stamped command carries the Claude Code session's id in.
+/// The variable a stamped command carries the id of the session's conversation in, which Claude
+/// Code calls the session's id.
 pub const SESSION_VAR: &str = "FWD_CLAUDE_SESSION";
 
 /// The variable a stamped command carries the agent's id in: a subagent's own, or [`MAIN`].
 pub const AGENT_VAR: &str = "FWD_CLAUDE_AGENT";
 
+/// The variable a stamped command carries the Claude desktop app's id for the session in, where the
+/// app hosts it: the stamp copies it from [`CLAUDE_CODE_HOST_SESSION_VAR`] in its own environment,
+/// so that a stamped command carries the three ids its stamp saw together.
+pub const APP_SESSION_VAR: &str = "FWD_CLAUDE_HOST_SESSION";
+
 /// What [`AGENT_VAR`] holds for the session's own thread, to which Claude Code gives no agent id.
 pub const MAIN: &str = "main";
 
-/// The variable Claude Code itself sets in every command it runs, stamped or not: the session's
-/// id, the same for a session's subagents.
+/// The variable Claude Code itself sets in every command it runs, stamped or not: the id of the
+/// session's conversation, the same for a session's subagents.
 pub const CLAUDE_CODE_SESSION_VAR: &str = "CLAUDE_CODE_SESSION_ID";
+
+/// The variable Claude Code sets in every process of a session the Claude desktop app hosts, its
+/// hooks and its commands, stamped or not: the app's id for the session (`local_<uuid>`), the same
+/// across the session's conversations. An engine an agent starts from inside the session inherits
+/// it, which is why the app's id is the key only where the app vouches for the conversation
+/// (`crate::session_key`).
+pub const CLAUDE_CODE_HOST_SESSION_VAR: &str = "CLAUDE_CODE_HOST_SESSION_ID";
 
 /// What every subject of a Claude Code agent starts with.
 const CLAUDE_CODE: &str = "claude-code:";
@@ -48,7 +65,7 @@ pub fn valid_id(id: &str) -> bool {
 }
 
 /// The subject of a command that `agent` (a subagent's id, or [`MAIN`]) of the Claude Code session
-/// `session` runs, refused for an id [`valid_id`] refuses.
+/// whose key is `session` runs, refused for an id [`valid_id`] refuses.
 pub fn claude_code(session: &str, agent: &str) -> Result<String> {
     for (what, id) in [("session", session), ("agent", agent)] {
         if !valid_id(id) {
@@ -102,16 +119,64 @@ pub fn session_words(subject: &str) -> String {
     }
 }
 
-/// The subject a command's environment names, given the values of [`SESSION_VAR`] and
-/// [`AGENT_VAR`] (an empty value counts as unset): none when neither is set, and refused when only
-/// one is, since the plugin's stamp always sets both, and no command should act as half an agent.
-pub fn from_env(session: Option<&str>, agent: Option<&str>) -> Result<Option<String>> {
-    match (session.filter(|s| !s.is_empty()), agent.filter(|a| !a.is_empty())) {
+/// What a command carries of the Claude Code agent that runs it, from which its subject is found
+/// against the graph (`crate::session_key`): the id of the session's conversation, the agent's id
+/// ([`MAIN`] for the session's own thread), and the Claude desktop app's id for the session where
+/// the app hosts it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentIds {
+    pub conversation: String,
+    pub agent: String,
+    pub app_session: Option<String>,
+}
+
+impl AgentIds {
+    /// The ids of `agent` of the conversation `conversation`, refused for an id [`valid_id`]
+    /// refuses, with the app's id `app_session` where it is one ([`app_session`]).
+    pub fn new(conversation: &str, agent: &str, app_session: Option<&str>) -> Result<AgentIds> {
+        claude_code(conversation, agent)?;
+        Ok(AgentIds {
+            conversation: conversation.to_string(),
+            agent: agent.to_string(),
+            app_session: self::app_session(app_session).map(str::to_string),
+        })
+    }
+
+    /// Whether the agent is the session's own thread, not a subagent.
+    pub fn is_main_thread(&self) -> bool {
+        self.agent == MAIN
+    }
+}
+
+/// The Claude desktop app's id for a session, as an environment variable gives it: none for an
+/// empty value or one [`valid_id`] refuses, which no key can be, so that the session is keyed by
+/// its conversation's id, as it is outside the app. The app's ids (`local_<uuid>`) are valid.
+pub fn app_session(value: Option<&str>) -> Option<&str> {
+    value.filter(|id| valid_id(id))
+}
+
+/// What a command's environment carries of the agent that runs it, given the values of
+/// [`SESSION_VAR`], [`AGENT_VAR`] and [`APP_SESSION_VAR`] (an empty value counts as unset): none
+/// when neither of the first two is set, whatever the third holds, and refused when only one is,
+/// since the plugin's stamp always sets both, and no command should act as half an agent.
+pub fn from_env(conversation: Option<&str>, agent: Option<&str>, app: Option<&str>) -> Result<Option<AgentIds>> {
+    match (conversation.filter(|s| !s.is_empty()), agent.filter(|a| !a.is_empty())) {
         (None, None) => Ok(None),
-        (Some(session), Some(agent)) => claude_code(session, agent).map(Some),
+        (Some(conversation), Some(agent)) => AgentIds::new(conversation, agent, app).map(Some),
         _ => bail!(
             "{SESSION_VAR} and {AGENT_VAR} name the Claude Code agent that runs a command, and the fwd plugin's stamp sets both: set both, or neither"
         ),
+    }
+}
+
+/// The subject of the agent `subject` names, of a Claude Code session, under its session's key
+/// `key`: what a principal bound under a conversation's id is bound to once its session is keyed by
+/// the app's id (`crate::session_key`). None for a subject of no Claude Code agent; refused for a
+/// key [`valid_id`] refuses.
+pub fn under_key(subject: &str, key: &str) -> Result<Option<String>> {
+    match parts(subject) {
+        Some(("Claude Code", _, agent)) => claude_code(key, agent).map(Some),
+        _ => Ok(None),
     }
 }
 
@@ -302,11 +367,38 @@ mod tests {
     }
 
     #[test]
-    fn the_environment_names_a_subject_with_both_variables_or_none() {
-        assert_eq!(from_env(None, None).unwrap(), None);
-        assert_eq!(from_env(Some(""), Some("")).unwrap(), None, "empty counts as unset");
-        assert_eq!(from_env(Some("s1"), Some("main")).unwrap().as_deref(), Some("claude-code:s1/main"));
-        assert!(from_env(Some("s1"), None).is_err(), "half an agent is refused");
-        assert!(from_env(None, Some("a1")).is_err());
+    fn the_environment_names_an_agent_with_both_variables_or_none() {
+        assert_eq!(from_env(None, None, None).unwrap(), None);
+        assert_eq!(from_env(Some(""), Some(""), None).unwrap(), None, "empty counts as unset");
+        let ids = from_env(Some("c1"), Some("main"), None).unwrap().expect("an agent");
+        assert_eq!(ids, AgentIds { conversation: "c1".into(), agent: MAIN.into(), app_session: None });
+        assert!(ids.is_main_thread());
+        assert!(from_env(Some("c1"), None, None).is_err(), "half an agent is refused");
+        assert!(from_env(None, Some("a1"), None).is_err());
+        assert!(from_env(Some("c 1"), Some("a1"), None).is_err(), "an id no subject can hold is refused");
+    }
+
+    /// The app's id rides with an agent's ids, and alone names no agent: an unstamped command in
+    /// the app carries it and is no agent's. One no key can be is no app's id.
+    #[test]
+    fn the_apps_id_names_no_agent_alone_and_none_that_no_key_can_be() {
+        assert_eq!(from_env(None, None, Some("local_x")).unwrap(), None);
+        let ids = from_env(Some("c1"), Some("a1"), Some("local_x")).unwrap().expect("an agent");
+        assert_eq!(ids.app_session.as_deref(), Some("local_x"));
+        assert!(!ids.is_main_thread());
+        for not_a_key in ["", "local x", "local/x", "'; rm -rf ~"] {
+            let ids = from_env(Some("c1"), Some("a1"), Some(not_a_key)).unwrap().expect("an agent");
+            assert_eq!(ids.app_session, None, "{not_a_key:?}");
+        }
+    }
+
+    #[test]
+    fn a_subject_under_another_key_keeps_its_agent_and_a_codex_one_has_none() {
+        let under = |subject, key| under_key(subject, key).unwrap();
+        assert_eq!(under("claude-code:c1/main", "local_x").as_deref(), Some("claude-code:local_x/main"));
+        assert_eq!(under("claude-code:c1/a7b8", "local_x").as_deref(), Some("claude-code:local_x/a7b8"));
+        assert_eq!(under("codex:s1/t1", "local_x"), None);
+        assert_eq!(under("github:1", "local_x"), None);
+        assert!(under_key("claude-code:c1/main", "local x").is_err(), "no subject holds that key");
     }
 }

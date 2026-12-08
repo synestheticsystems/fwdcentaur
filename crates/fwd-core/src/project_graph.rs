@@ -37,6 +37,9 @@
 //!   its thread ([`ProjectGraph::answers_to`]), wherever they were written (`session_view`). Each
 //!   has a live form that follows the same rule. No read takes a caller's selection across
 //!   projects.
+//! - Which Claude Code session a conversation belongs to is read wherever it was recorded
+//!   ([`ProjectGraph::sessions_of_conversation`], `sessions`), since a session's agents act in
+//!   several projects and the record names only the one its command ran in.
 //!
 //! - A page shows one project's lists from live queries that carry the project, and names what
 //!   their records hold the ids of through live reads that carry none ([`ProjectGraph::follow_live`],
@@ -75,9 +78,11 @@ use uuid::Uuid;
 
 mod catalog;
 mod placed;
+mod sessions;
 
 /// A model whose records each name their project: the nine models of a project's work,
-/// [`FormerId`], and [`Placement`], which places a record built on the Commons' models.
+/// [`FormerId`], [`SessionConversation`], and [`Placement`], which places a record built on the
+/// Commons' models.
 pub trait InProject: Model {
     /// The project the record names.
     fn project_id(&self) -> EntityId;
@@ -126,6 +131,7 @@ in_project!(
     Scope => ScopeView,
     Decision => DecisionView,
     FormerId => FormerIdView,
+    SessionConversation => SessionConversationView,
     Placement => PlacementView,
 );
 

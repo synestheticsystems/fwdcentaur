@@ -46,6 +46,7 @@ pub mod references;
 pub mod route;
 pub mod routing;
 pub mod rules;
+pub mod session_key;
 pub mod session_view;
 #[cfg(feature = "native")]
 pub mod sidecar;

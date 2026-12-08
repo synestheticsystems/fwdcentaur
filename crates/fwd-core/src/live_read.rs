@@ -22,6 +22,9 @@ use anyhow::Result;
 pub enum LiveRead {
     /// Every project of the node, which a project made joins.
     Projects,
+    /// The records of a Claude Code conversation, of every project: the one the first command that
+    /// carries the conversation with its session's key makes (`session_key`).
+    SessionOfConversation(String),
     /// The principals of a project bound to an agent of a Claude Code session: one that names
     /// itself, retires, is renamed or selects another role ([`subject::of_session_selection`]).
     SessionPrincipals { project: ProjectRecord, session: String },
@@ -75,6 +78,9 @@ impl LiveRead {
     pub fn listen(&self, graph: &ProjectGraph, listener: Listener) -> Result<Listening> {
         Ok(match self {
             LiveRead::Projects => listening(graph.query_projects()?, listener),
+            LiveRead::SessionOfConversation(conversation) => {
+                listening(graph.query_sessions_of_conversation(conversation)?, listener)
+            }
             LiveRead::SessionPrincipals { project, session } => {
                 let bound = subject::of_session_selection(session)?;
                 listening(graph.graph_of_project(project).query::<PrincipalView>(bound)?, listener)

@@ -1,0 +1,30 @@
+//! The records of which Claude Code session a conversation belongs to (`model::SessionConversation`),
+//! read in every project, whichever one recorded them: a session's agents act in several projects,
+//! and a command run in any of them names the session by one of its conversations
+//! (`crate::session_key`). Each read builds its own selection, as the reads of what an agent holds
+//! do; none takes a caller's.
+
+use super::{equals, selecting, ProjectGraph};
+use crate::model::SessionConversationView;
+use ankurah::error::RetrievalError;
+use ankurah::{LiveQuery, Value};
+
+impl ProjectGraph {
+    /// The records of the conversation `conversation`, of every project: the session it belongs
+    /// to, once per command that recorded it.
+    pub async fn sessions_of_conversation(
+        &self,
+        conversation: &str,
+    ) -> Result<Vec<SessionConversationView>, RetrievalError> {
+        self.ctx.fetch(selecting(equals("conversation", Value::String(conversation.to_string())))).await
+    }
+
+    /// A live query on what [`ProjectGraph::sessions_of_conversation`] reads: the record a
+    /// conversation gains as the first command that carries it with its session's key records it.
+    pub fn query_sessions_of_conversation(
+        &self,
+        conversation: &str,
+    ) -> Result<LiveQuery<SessionConversationView>, RetrievalError> {
+        self.ctx.query(selecting(equals("conversation", Value::String(conversation.to_string()))))
+    }
+}

@@ -100,6 +100,7 @@ fn held(holdings: Vec<Holding>, person: Person) -> Held {
         (id(30), "impl-sam".to_string()),
     ]);
     Held {
+        named: "c1".into(),
         session: "s1".into(),
         holdings,
         person,
@@ -546,8 +547,8 @@ fn every_string_is_capped_and_the_whole_document_stays_within_the_budget() {
     assert!(group.sections[0].records[0].title.chars().count() <= TITLE_LIMIT);
 }
 
-/// What the view listens to: the projects, every project's principals of the session, each
-/// principal's working set, the thread of each question that asks the person, answered or not, the
+/// What the view listens to: the projects, the records of the conversation the view was asked
+/// for, every project's principals of the session, each principal's working set, the thread of each question that asks the person, answered or not, the
 /// intentions assigned to the principal of the session's own thread, each of those intentions, one
 /// that could not be read included, with the relations that join its quotations to it, and each
 /// record they join.
@@ -561,6 +562,7 @@ fn the_live_reads_cover_what_the_document_is_made_from() {
     let session = |n| LiveRead::SessionPrincipals { project: project(n), session: "s1".into() };
     let expected = BTreeSet::from([
         LiveRead::Projects,
+        LiveRead::SessionOfConversation("c1".into()),
         session(0),
         session(1),
         session(2),

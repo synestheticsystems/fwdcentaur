@@ -7,7 +7,7 @@
 //! intention, and says what it left out.
 
 use crate::{
-    autostart, format_of, lead_guidance, project_here, runs_in, scope_for_checkout, thread_hook_stand_in,
+    autostart, format_of, lead_guidance, project_here, runs_in, scope_for_checkout, subject_of, thread_hook_stand_in,
     unbound_notice, App, Cli, Command, Format, Output,
 };
 use ankurah::EntityId;
@@ -21,7 +21,8 @@ use fwd_core::project::{self, NamedProject, Paths};
 use fwd_core::project_graph::{Followed, InProjectView, ProjectGraph, Whose};
 use fwd_core::route::page_path;
 use fwd_core::rules::{short_id, ScopeHere};
-use fwd_core::subject;
+use fwd_core::session_key;
+use fwd_core::subject::{self, AgentIds};
 use fwd_core::working_set::{self, Addressee, Asking, Extent, Holder, Holding, Record, RecordKind, SectionKind};
 use serde_json::{json, Value};
 use std::collections::HashSet;
@@ -46,25 +47,34 @@ const HOOK_CHARS: usize = 10_000;
 const NAME_YOURSELF: &str = "fwd principal add <name> --role <role>";
 const SUCCEED: &str = "fwd principal add <name> --succeeds <old name>";
 
-/// `fwd prime` for the agent `agent`, a command's subject: the stamp's, the hook's, or the own
-/// thread of the session `--session` names (`session`). It runs from any directory, joining the
-/// daemon through the directory's project, else through any project the daemon hosts, since every
-/// project is in its one node, and it reads the ready tasks of the project the command runs in
-/// alone. While no principal of that project is bound to the agent, the hook of a session's own
-/// thread (`thread_hook`) reads for the principal `--as` or FWD_AS names, as every hook of that
-/// thread acts.
+/// Whose working set `fwd prime` reads where no principal is named: an agent's, by the ids its
+/// command carries, the stamp's or the hook's; or the own thread's of the session `--session` names,
+/// by the session's key or the id of any of its conversations (`session_key::named`).
+pub(crate) enum Primed {
+    Agent(AgentIds),
+    Session(String),
+}
+
+/// `fwd prime` for the agent `primed` names. It runs from any directory, joining the daemon through
+/// the directory's project, else through any project the daemon hosts, since every project is in
+/// its one node, and it reads the ready tasks of the project the command runs in alone. While no
+/// principal of that project is bound to the agent, the hook of a session's own thread
+/// (`thread_hook`) reads for the principal `--as` or FWD_AS names, as every hook of that thread
+/// acts.
 pub(crate) async fn for_agent(
     cli: &Cli,
     paths: Paths,
     format: Format,
-    agent: &str,
-    session: Option<&str>,
+    primed: Primed,
     thread_hook: bool,
     typed_as: Option<&str>,
 ) -> Result<()> {
     let Command::Prime { max_chars, include, timeout, .. } = &cli.command else {
         unreachable!("run for fwd prime alone")
     };
+    if let Primed::Session(named) = &primed {
+        subject::claude_code(named, subject::MAIN)?;
+    }
     let resolved = project_here(cli, &paths)?;
     let directory = directory_project(&paths);
     let client = match &resolved {
@@ -76,6 +86,16 @@ pub(crate) async fn for_agent(
             daemon::ensure_daemon(&paths, &NamedProject { id: hosted.id, name: hosted.name }, autostart(cli)?).await?
         }
     };
+    // The agent, and for a session named the session's key, which the command that prints the rest
+    // names, so that whichever of its ids named it, the same is printed.
+    let (agent, session) = match primed {
+        Primed::Agent(ids) => (subject_of(&client, &ids).await?, None),
+        Primed::Session(named) => {
+            let key = client.while_connected(session_key::named(&client.graph, &named)).await?;
+            (subject::claude_code(&key, subject::MAIN)?, Some(key))
+        }
+    };
+    let (agent, session) = (agent.as_str(), session.as_deref());
     let read = async {
         let graph = &client.graph;
         let here = resolved.as_ref().map(|_| graph.record());

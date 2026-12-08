@@ -53,9 +53,16 @@ fn hook_input(command: &str, agent: Option<&str>) -> String {
 /// (whether it does depends on which of the two gets there first, and failed on Linux on CI, run
 /// 36699690439): that is the script's answer, not an error, so only its exit and its output count.
 fn run_hook(input: &str, path: &str) -> (i32, String) {
+    run_hook_with(input, path, &[])
+}
+
+/// Runs the plugin's hook script as [`run_hook`] does, with `env` in its environment besides, as
+/// Claude Code sets the ids of the session in every process of it.
+fn run_hook_with(input: &str, path: &str, env: &[(&str, &str)]) -> (i32, String) {
     let mut child = Command::new(plugin().join("hooks/stamp"))
         .env_clear()
         .env("PATH", path)
+        .envs(env.iter().copied())
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -100,6 +107,22 @@ fn the_hook_stamps_a_command_of_fwd_alone_with_the_session_and_the_agent_and_app
     assert_eq!(
         answer["hookSpecificOutput"]["updatedInput"]["command"],
         "export FWD_CLAUDE_SESSION='56693b92-71ca-49ec-8ab4-aee1de36a4d3' FWD_CLAUDE_AGENT='main'; fwd whoami"
+    );
+}
+
+/// In a session the Claude desktop app hosts, Claude Code gives the hook the app's id for the
+/// session in its environment, and the stamp exports it beside the conversation's and the agent's,
+/// so that the command carries the three ids together (docs/DECISIONS.md, D277).
+#[test]
+fn in_the_desktop_app_the_hook_stamps_the_apps_id_for_the_session_too() {
+    let app = "local_2b5d1f5a-66c8-4826-b823-26ed94dd90a3";
+    let (code, out) =
+        run_hook_with(&hook_input("fwd whoami", None), &path_with_fwd(), &[("CLAUDE_CODE_HOST_SESSION_ID", app)]);
+    assert_eq!(code, 0);
+    let answer: Value = serde_json::from_str(out.trim()).expect("JSON");
+    assert_eq!(
+        answer["hookSpecificOutput"]["updatedInput"]["command"],
+        format!("export FWD_CLAUDE_SESSION='56693b92-71ca-49ec-8ab4-aee1de36a4d3' FWD_CLAUDE_AGENT='main' FWD_CLAUDE_HOST_SESSION='{app}'; fwd whoami")
     );
 }
 
@@ -193,7 +216,9 @@ impl Scratch {
             "FWD_HANDLE",
             "FWD_CLAUDE_SESSION",
             "FWD_CLAUDE_AGENT",
+            "FWD_CLAUDE_HOST_SESSION",
             "CLAUDE_CODE_SESSION_ID",
+            "CLAUDE_CODE_HOST_SESSION_ID",
         ] {
             command.env_remove(name);
         }

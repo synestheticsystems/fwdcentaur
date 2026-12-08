@@ -1,7 +1,11 @@
 //! The fwd plugin's hook for Claude Code (`integrations/claude-code/hooks`): which Bash commands it
 //! stamps with the ids of the session and the agent that run them, and the stamp. It exists so that
 //! an agent's fwd commands act as that agent's own principal, with no `--as`
-//! (docs/design/agents-and-inbox.md, "An agent's identity"; docs/DECISIONS.md, D112 and D118).
+//! (docs/design/agents-and-inbox.md, "An agent's identity"; docs/DECISIONS.md, D112 and D118). The
+//! stamp carries the id of the session's conversation, the agent's id and, where the Claude desktop
+//! app hosts the session, the app's id for it, by which fwd keeps the session across its
+//! conversations where the app's own record vouches for the conversation ([`app_record`];
+//! `fwd_core::session_key`; D276 and D277).
 //!
 //! Claude Code applies a PreToolUse hook's change to a command only when the hook also approves the
 //! command (`permissionDecision: "allow"`), which skips the permission prompt and, in auto mode, the
@@ -17,11 +21,13 @@
 //! The inbox hooks, which Claude Code runs itself, are not Bash commands and carry no stamp, but
 //! Claude Code hands them the same JSON on standard input, naming the session and, inside a
 //! subagent, the agent whose hook fired: a command given `--format hook` reads it and acts for that
-//! agent's principal ([`hook_subject`]), or, on a session's own thread that has none yet, for the
+//! agent's principal ([`hook_ids`]), or, on a session's own thread that has none yet, for the
 //! one FWD_AS names, as the hooks did before, so that no subagent reads or marks its lead's inbox.
 
+pub(crate) mod app_record;
+
 use anyhow::{anyhow, Result};
-use fwd_core::subject;
+use fwd_core::subject::{self, AgentIds};
 use serde_json::{json, Value};
 
 /// fwd's commands the hook never approves: they act for the machine or its person, not for an
@@ -46,10 +52,14 @@ const LEAVES_THE_SANDBOX: &str = "dangerouslyDisableSandbox";
 
 /// What the hook prints for the PreToolUse input `input`, the JSON Claude Code hands it on standard
 /// input: the JSON that approves the Bash command with `FWD_CLAUDE_SESSION` and `FWD_CLAUDE_AGENT`
-/// exported before it, when [`stampable`] accepts the command, the call does not ask to run outside
-/// the sandbox ([`LEAVES_THE_SANDBOX`]) and the ids are ones a subject holds (`subject::valid_id`);
-/// otherwise none, and the hook prints nothing. `agent_id`, which Claude Code gives only inside a
-/// subagent, is `main` without one.
+/// exported before it, and `FWD_CLAUDE_HOST_SESSION` where `app_session`, the hook's own
+/// CLAUDE_CODE_HOST_SESSION_ID, is an app's id (`subject::app_session`), when [`stampable`] accepts
+/// the command, the call does not ask to run outside the sandbox ([`LEAVES_THE_SANDBOX`]) and the
+/// ids are ones a subject holds (`subject::valid_id`); otherwise none, and the hook prints nothing.
+/// `agent_id`, which Claude Code gives only inside a subagent, is `main` without one. The stamp
+/// runs before every Bash command of every session, so it reads nothing but its input and its
+/// environment: whether the app vouches for the conversation is read by the fwd command it stamps,
+/// until a command records the conversation ([`app_vouches`]).
 ///
 /// Claude Code runs the call with `updatedInput` as its whole input, not as a change to it
 /// (code.claude.com/docs/en/hooks, "PreToolUse decision control"), so `updatedInput` is the
@@ -57,7 +67,7 @@ const LEAVES_THE_SANDBOX: &str = "dangerouslyDisableSandbox";
 /// `description` and any other argument, named here or not, go back as given. Without them, a
 /// `fwd watch` the agent ran in the background would run in the foreground and hold the agent's
 /// turn until the default timeout moved it to the background.
-pub fn stamp(input: &str) -> Option<String> {
+pub fn stamp(input: &str, app_session: Option<&str>) -> Option<String> {
     let v: Value = serde_json::from_str(input).ok()?;
     if v.get("hook_event_name").and_then(Value::as_str).is_some_and(|event| event != "PreToolUse") {
         return None;
@@ -76,7 +86,11 @@ pub fn stamp(input: &str) -> Option<String> {
     if !subject::valid_id(session) || !subject::valid_id(agent) || !stampable(command) {
         return None;
     }
-    let stamped = format!("export {}='{session}' {}='{agent}'; {command}", subject::SESSION_VAR, subject::AGENT_VAR);
+    let mut exported = format!("{}='{session}' {}='{agent}'", subject::SESSION_VAR, subject::AGENT_VAR);
+    if let Some(app) = subject::app_session(app_session) {
+        exported.push_str(&format!(" {}='{app}'", subject::APP_SESSION_VAR));
+    }
+    let stamped = format!("export {exported}; {command}");
     let mut updated = tool_input.clone();
     updated.insert("command".to_string(), Value::String(stamped));
     let out = json!({
@@ -90,16 +104,17 @@ pub fn stamp(input: &str) -> Option<String> {
 }
 
 /// The agent whose hook runs a command given `--format hook`, from `input`, the JSON Claude Code
-/// hands every hook on standard input, as it hands the stamp its own: the subject
-/// `claude-code:<session_id>/<agent_id>`, whose principal the command acts for, the agent id being
-/// `main` without one, as in the stamp. None when `input` is no hook's JSON, no JSON object with a
-/// `session_id`, as when a person or a script runs the command, which then reads `--as` and
+/// hands every hook on standard input, as it hands the stamp its own, and `app_session`, the hook's
+/// CLAUDE_CODE_HOST_SESSION_ID: the conversation `session_id`, the agent `agent_id`, `main` without
+/// one, as in the stamp, and the app's id, from which the subject whose principal the command acts
+/// for is found (`fwd_core::session_key`). None when `input` is no hook's JSON, no JSON object with
+/// a `session_id`, as when a person or a script runs the command, which then reads `--as` and
 /// `FWD_AS`; refused for ids a subject cannot hold (`subject::claude_code`).
-pub fn hook_subject(input: &str) -> Option<Result<String>> {
+pub fn hook_ids(input: &str, app_session: Option<&str>) -> Option<Result<AgentIds>> {
     let v: Value = serde_json::from_str(input).ok()?;
     let session = v.get("session_id")?.as_str()?;
     Some(match agent_id(&v) {
-        Some(agent) => subject::claude_code(session, agent),
+        Some(agent) => AgentIds::new(session, agent, app_session),
         None => Err(anyhow!("the hook's `agent_id` is not a string, as the id Claude Code gives a subagent is")),
     })
 }
@@ -112,6 +127,15 @@ fn agent_id(v: &Value) -> Option<&str> {
         None | Some(Value::Null) => Some(subject::MAIN),
         Some(id) => id.as_str(),
     }
+}
+
+/// Whether the Claude desktop app vouches that `conversation` is a conversation of the session whose
+/// app id is `app_session`, by the record the app keeps of the session on this machine
+/// ([`app_record::vouches`]): what `fwd_core::session_key` asks before it keys a session by the app's
+/// id, for a conversation no command has recorded yet, so that a conversation the app vouches for is
+/// read once, and one it does not, as an engine started from inside a session has, at each command.
+pub fn app_vouches(app_session: &str, conversation: &str) -> bool {
+    app_record::folder().is_some_and(|folder| app_record::vouches(&folder, app_session, conversation))
 }
 
 /// Whether the hook stamps and approves `command`: each command in it is `fwd` (the bare word, not a
@@ -638,7 +662,7 @@ mod tests {
     #[test]
     fn a_command_of_fwd_alone_is_stamped_with_the_session_and_the_agent_and_approved() {
         let out: Value =
-            serde_json::from_str(&stamp(&input("fwd task show LK12MGks", Some("a7b8a42"))).unwrap()).unwrap();
+            serde_json::from_str(&stamp(&input("fwd task show LK12MGks", Some("a7b8a42")), None).unwrap()).unwrap();
         assert_eq!(
             out,
             json!({"hookSpecificOutput": {
@@ -653,7 +677,7 @@ mod tests {
             }})
         );
         // The session's own thread has no agent id: it is `main`.
-        let out: Value = serde_json::from_str(&stamp(&input("fwd whoami", None)).unwrap()).unwrap();
+        let out: Value = serde_json::from_str(&stamp(&input("fwd whoami", None), None).unwrap()).unwrap();
         assert_eq!(
             out["hookSpecificOutput"]["updatedInput"]["command"],
             "export FWD_CLAUDE_SESSION='56693b92-71ca-49ec-8ab4-aee1de36a4d3' FWD_CLAUDE_AGENT='main'; fwd whoami"
@@ -668,14 +692,14 @@ mod tests {
     fn a_stamped_call_keeps_its_other_arguments_as_they_came() {
         let mut v: Value = serde_json::from_str(&input("fwd --format json watch --count 1", Some("a1"))).unwrap();
         v["tool_input"]["an_argument_of_a_later_claude_code"] = json!({"kept": [1, "two"]});
-        let out: Value = serde_json::from_str(&stamp(&v.to_string()).unwrap()).unwrap();
+        let out: Value = serde_json::from_str(&stamp(&v.to_string(), None).unwrap()).unwrap();
         let mut expected = v["tool_input"].clone();
         expected["command"] = json!(
             "export FWD_CLAUDE_SESSION='56693b92-71ca-49ec-8ab4-aee1de36a4d3' FWD_CLAUDE_AGENT='a1'; fwd --format json watch --count 1"
         );
         assert_eq!(out["hookSpecificOutput"]["updatedInput"], expected);
         v["tool_input"]["command"] = json!("cargo test");
-        assert_eq!(stamp(&v.to_string()), None);
+        assert_eq!(stamp(&v.to_string(), None), None);
     }
 
     /// A call that asks to run outside the sandbox is left alone even when its command is fwd alone,
@@ -686,11 +710,11 @@ mod tests {
         let mut v: Value = serde_json::from_str(&input("fwd whoami", Some("a1"))).unwrap();
         for leaves in [json!(true), json!("true"), json!(1)] {
             v["tool_input"]["dangerouslyDisableSandbox"] = leaves.clone();
-            assert_eq!(stamp(&v.to_string()), None, "{leaves}");
+            assert_eq!(stamp(&v.to_string(), None), None, "{leaves}");
         }
         for stays in [json!(false), Value::Null] {
             v["tool_input"]["dangerouslyDisableSandbox"] = stays.clone();
-            let out: Value = serde_json::from_str(&stamp(&v.to_string()).expect("stamped")).unwrap();
+            let out: Value = serde_json::from_str(&stamp(&v.to_string(), None).expect("stamped")).unwrap();
             assert_eq!(out["hookSpecificOutput"]["updatedInput"]["dangerouslyDisableSandbox"], stays);
         }
     }
@@ -698,28 +722,33 @@ mod tests {
     #[test]
     fn nothing_is_printed_for_another_tool_another_event_or_ids_a_subject_cannot_hold() {
         let edit = input("fwd whoami", None).replace("\"Bash\"", "\"Edit\"");
-        assert_eq!(stamp(&edit), None);
+        assert_eq!(stamp(&edit, None), None);
         let after = input("fwd whoami", None).replace("\"PreToolUse\"", "\"PostToolUse\"");
-        assert_eq!(stamp(&after), None);
-        assert_eq!(stamp(&input("fwd whoami", Some("a'; rm -rf ~; '"))), None);
-        assert_eq!(stamp("not json"), None);
-        assert_eq!(stamp("{}"), None);
+        assert_eq!(stamp(&after, None), None);
+        assert_eq!(stamp(&input("fwd whoami", Some("a'; rm -rf ~; '")), None), None);
+        assert_eq!(stamp("not json", None), None);
+        assert_eq!(stamp("{}", None), None);
     }
 
     /// The inbox hooks' input: the Stop hook's in the session's own thread, a PostToolBatch hook's
-    /// in a subagent (`agent_id` and `agent_type` beside the common fields).
+    /// in a subagent (`agent_id` and `agent_type` beside the common fields), with the app's id from
+    /// the hook's own environment where the desktop app hosts the session.
     #[test]
     fn a_hooks_input_names_the_agent_whose_hook_fired() {
         let session = "56693b92-71ca-49ec-8ab4-aee1de36a4d3";
+        let app = "local_2b5d1f5a-66c8-4826-b823-26ed94dd90a3";
+        let ids = |input: &Value, app: Option<&str>| hook_ids(&input.to_string(), app).unwrap().unwrap();
         let stop = json!({"session_id": session, "transcript_path": "/tmp/t.jsonl", "cwd": "/tmp", "hook_event_name": "Stop", "stop_hook_active": false});
-        assert_eq!(hook_subject(&stop.to_string()).unwrap().unwrap(), format!("claude-code:{session}/main"));
+        assert_eq!(ids(&stop, None), AgentIds::new(session, subject::MAIN, None).unwrap());
+        assert_eq!(ids(&stop, Some(app)), AgentIds::new(session, subject::MAIN, Some(app)).unwrap());
+        assert_eq!(ids(&stop, Some(app)).app_session.as_deref(), Some(app));
         let batch = json!({"session_id": session, "hook_event_name": "PostToolBatch", "agent_id": "a7b8a42", "agent_type": "general-purpose", "tool_calls": []});
-        assert_eq!(hook_subject(&batch.to_string()).unwrap().unwrap(), format!("claude-code:{session}/a7b8a42"));
+        assert_eq!(ids(&batch, None).agent, "a7b8a42");
         let null = json!({"session_id": session, "hook_event_name": "Stop", "agent_id": null});
-        assert_eq!(hook_subject(&null.to_string()).unwrap().unwrap(), format!("claude-code:{session}/main"));
-        // No hook's JSON: the command reads --as and FWD_AS.
+        assert!(ids(&null, None).is_main_thread());
+        // No hook's JSON: the command reads --as and FWD_AS, whatever the environment holds.
         for input in ["", "not json", "{}", "[]", r#"{"session_id": 7}"#] {
-            assert!(hook_subject(input).is_none(), "{input}");
+            assert!(hook_ids(input, Some(app)).is_none(), "{input}");
         }
         // A hook's JSON naming ids a subject cannot hold is refused, never read as no hook's.
         for input in [
@@ -727,7 +756,28 @@ mod tests {
             json!({"session_id": session, "agent_id": "a/b"}),
             json!({"session_id": session, "agent_id": 7}),
         ] {
-            assert!(hook_subject(&input.to_string()).unwrap().is_err(), "{input}");
+            assert!(hook_ids(&input.to_string(), None).unwrap().is_err(), "{input}");
+        }
+    }
+
+    /// Where the desktop app hosts the session, the stamp exports the app's id from its own
+    /// environment beside the conversation's and the agent's, so that the command carries the three
+    /// together; without one, or with a value no key can be, it stamps as it did before.
+    #[test]
+    fn the_stamp_exports_the_apps_id_where_its_environment_has_one() {
+        let app = "local_2b5d1f5a-66c8-4826-b823-26ed94dd90a3";
+        let command = |app: Option<&str>| {
+            let out: Value = serde_json::from_str(&stamp(&input("fwd whoami", None), app).unwrap()).unwrap();
+            out["hookSpecificOutput"]["updatedInput"]["command"].as_str().unwrap().to_string()
+        };
+        assert_eq!(
+            command(Some(app)),
+            format!("export FWD_CLAUDE_SESSION='56693b92-71ca-49ec-8ab4-aee1de36a4d3' FWD_CLAUDE_AGENT='main' FWD_CLAUDE_HOST_SESSION='{app}'; fwd whoami")
+        );
+        let without =
+            "export FWD_CLAUDE_SESSION='56693b92-71ca-49ec-8ab4-aee1de36a4d3' FWD_CLAUDE_AGENT='main'; fwd whoami";
+        for no_key in [None, Some(""), Some("local x"), Some("x'; rm -rf ~; '")] {
+            assert_eq!(command(no_key), without, "{no_key:?}");
         }
     }
 
@@ -845,7 +895,7 @@ mod tests {
     #[test]
     fn a_stamped_command_carries_the_command_it_was_given_after_the_stamp() {
         let command = "cd /tmp/work && fwd comment X 'a note' | head -1";
-        let out: Value = serde_json::from_str(&stamp(&input(command, Some("a1"))).unwrap()).unwrap();
+        let out: Value = serde_json::from_str(&stamp(&input(command, Some("a1")), None).unwrap()).unwrap();
         let stamped = out["hookSpecificOutput"]["updatedInput"]["command"].as_str().unwrap();
         assert_eq!(stamped.split_once("; ").unwrap().1, command);
     }

@@ -978,3 +978,28 @@ pub struct FormerId {
     /// re-points it.
     pub record: EntityId,
 }
+
+// ---------------------------------------------------------------------------------------------
+// SessionConversation
+
+/// A conversation of a Claude Code session, recorded so that the session outlives it
+/// (docs/DECISIONS.md, D276 and D277): the Claude desktop app starts a new conversation, with an id
+/// of its own, inside the same session when the person goes back to an earlier message and carries
+/// on from there, and at a `/clear`, while an agent's principal is found by its session's key
+/// (`crate::subject`), which is the app's own id for the session wherever the app vouches for the
+/// conversation. Whatever names a conversation finds its session's key through these: a hook's
+/// input, `fwd prime --session`, the session view and its address. One is made once, by the first
+/// command that carries the conversation's id and the key together where the app's record of the
+/// session lists the conversation (`crate::session_key`); fwd never infers one, so a session forked
+/// from another never takes its principals. Read in every project, whichever one it was made in,
+/// since a session's agents act in several.
+#[derive(Model, Debug, Clone, Serialize, Deserialize)]
+#[model(no_ffi)]
+pub struct SessionConversation {
+    /// The project the command that recorded it ran in, which groups it and decides nothing.
+    pub project: Ref<Project>,
+    /// The conversation's id, which Claude Code calls the session's id (`CLAUDE_CODE_SESSION_ID`).
+    pub conversation: String,
+    /// The key of the session the conversation belongs to.
+    pub session: String,
+}
