@@ -64,7 +64,7 @@ impl Scratch {
             "FWD_HANDLE",
             "FWD_CLAUDE_SESSION",
             "FWD_CLAUDE_AGENT",
-            "FWD_CLAUDE_HOST_SESSION",
+            "FWD_CLAUDE_APP_SESSION",
             "CLAUDE_CODE_SESSION_ID",
             "CLAUDE_CODE_HOST_SESSION_ID",
         ] {
@@ -524,7 +524,7 @@ fn with_a_deadline_nothing_outlasts_it_and_a_reader_gone_costs_no_failure() -> R
             "FWD_DAEMON_BIN",
             "FWD_CLAUDE_SESSION",
             "FWD_CLAUDE_AGENT",
-            "FWD_CLAUDE_HOST_SESSION",
+            "FWD_CLAUDE_APP_SESSION",
             "CLAUDE_CODE_HOST_SESSION_ID",
         ] {
             command.env_remove(name);

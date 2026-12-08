@@ -82,7 +82,7 @@ impl Scratch {
             "FWD_HANDLE",
             "FWD_CLAUDE_SESSION",
             "FWD_CLAUDE_AGENT",
-            "FWD_CLAUDE_HOST_SESSION",
+            "FWD_CLAUDE_APP_SESSION",
             "CLAUDE_CODE_SESSION_ID",
             "CLAUDE_CODE_HOST_SESSION_ID",
         ] {
@@ -151,7 +151,7 @@ impl Drop for Scratch {
 /// The environment of a command the plugin stamped in the conversation `conversation`, run by the
 /// agent `agent`, in the session the app's id `X` names.
 fn stamped<'a>(conversation: &'a str, agent: &'a str) -> [(&'static str, &'a str); 3] {
-    [("FWD_CLAUDE_SESSION", conversation), ("FWD_CLAUDE_AGENT", agent), ("FWD_CLAUDE_HOST_SESSION", X)]
+    [("FWD_CLAUDE_SESSION", conversation), ("FWD_CLAUDE_AGENT", agent), ("FWD_CLAUDE_APP_SESSION", X)]
 }
 
 /// The rewind: the lead and a subagent named in the first conversation act as themselves in the

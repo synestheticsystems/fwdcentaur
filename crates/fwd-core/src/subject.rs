@@ -35,7 +35,7 @@ pub const AGENT_VAR: &str = "FWD_CLAUDE_AGENT";
 /// The variable a stamped command carries the Claude desktop app's id for the session in, where the
 /// app hosts it: the stamp copies it from [`CLAUDE_CODE_HOST_SESSION_VAR`] in its own environment,
 /// so that a stamped command carries the three ids its stamp saw together.
-pub const APP_SESSION_VAR: &str = "FWD_CLAUDE_HOST_SESSION";
+pub const APP_SESSION_VAR: &str = "FWD_CLAUDE_APP_SESSION";
 
 /// What [`AGENT_VAR`] holds for the session's own thread, to which Claude Code gives no agent id.
 pub const MAIN: &str = "main";

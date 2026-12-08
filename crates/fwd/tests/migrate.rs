@@ -67,7 +67,7 @@ impl Daemon {
             "FWD_SCOPE",
             "FWD_CLAUDE_SESSION",
             "FWD_CLAUDE_AGENT",
-            "FWD_CLAUDE_HOST_SESSION",
+            "FWD_CLAUDE_APP_SESSION",
             "CLAUDE_CODE_SESSION_ID",
             "CLAUDE_CODE_HOST_SESSION_ID",
         ] {

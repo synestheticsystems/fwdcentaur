@@ -38,7 +38,7 @@
 //!   has a live form that follows the same rule. No read takes a caller's selection across
 //!   projects.
 //! - Which Claude Code session a conversation belongs to is read wherever it was recorded
-//!   ([`ProjectGraph::sessions_of_conversation`], `sessions`), since a session's agents act in
+//!   ([`ProjectGraph::sessions_of_conversation`], `conversations`), since a session's agents act in
 //!   several projects and the record names only the one its command ran in.
 //!
 //! - A page shows one project's lists from live queries that carry the project, and names what
@@ -77,8 +77,8 @@ use std::collections::BTreeSet;
 use uuid::Uuid;
 
 mod catalog;
+mod conversations;
 mod placed;
-mod sessions;
 
 /// A model whose records each name their project: the nine models of a project's work,
 /// [`FormerId`], [`SessionConversation`], and [`Placement`], which places a record built on the

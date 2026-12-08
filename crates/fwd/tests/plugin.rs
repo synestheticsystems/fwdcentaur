@@ -122,7 +122,7 @@ fn in_the_desktop_app_the_hook_stamps_the_apps_id_for_the_session_too() {
     let answer: Value = serde_json::from_str(out.trim()).expect("JSON");
     assert_eq!(
         answer["hookSpecificOutput"]["updatedInput"]["command"],
-        format!("export FWD_CLAUDE_SESSION='56693b92-71ca-49ec-8ab4-aee1de36a4d3' FWD_CLAUDE_AGENT='main' FWD_CLAUDE_HOST_SESSION='{app}'; fwd whoami")
+        format!("export FWD_CLAUDE_SESSION='56693b92-71ca-49ec-8ab4-aee1de36a4d3' FWD_CLAUDE_AGENT='main' FWD_CLAUDE_APP_SESSION='{app}'; fwd whoami")
     );
 }
 
@@ -216,7 +216,7 @@ impl Scratch {
             "FWD_HANDLE",
             "FWD_CLAUDE_SESSION",
             "FWD_CLAUDE_AGENT",
-            "FWD_CLAUDE_HOST_SESSION",
+            "FWD_CLAUDE_APP_SESSION",
             "CLAUDE_CODE_SESSION_ID",
             "CLAUDE_CODE_HOST_SESSION_ID",
         ] {

@@ -52,7 +52,7 @@ const LEAVES_THE_SANDBOX: &str = "dangerouslyDisableSandbox";
 
 /// What the hook prints for the PreToolUse input `input`, the JSON Claude Code hands it on standard
 /// input: the JSON that approves the Bash command with `FWD_CLAUDE_SESSION` and `FWD_CLAUDE_AGENT`
-/// exported before it, and `FWD_CLAUDE_HOST_SESSION` where `app_session`, the hook's own
+/// exported before it, and `FWD_CLAUDE_APP_SESSION` where `app_session`, the hook's own
 /// CLAUDE_CODE_HOST_SESSION_ID, is an app's id (`subject::app_session`), when [`stampable`] accepts
 /// the command, the call does not ask to run outside the sandbox ([`LEAVES_THE_SANDBOX`]) and the
 /// ids are ones a subject holds (`subject::valid_id`); otherwise none, and the hook prints nothing.
@@ -772,7 +772,7 @@ mod tests {
         };
         assert_eq!(
             command(Some(app)),
-            format!("export FWD_CLAUDE_SESSION='56693b92-71ca-49ec-8ab4-aee1de36a4d3' FWD_CLAUDE_AGENT='main' FWD_CLAUDE_HOST_SESSION='{app}'; fwd whoami")
+            format!("export FWD_CLAUDE_SESSION='56693b92-71ca-49ec-8ab4-aee1de36a4d3' FWD_CLAUDE_AGENT='main' FWD_CLAUDE_APP_SESSION='{app}'; fwd whoami")
         );
         let without =
             "export FWD_CLAUDE_SESSION='56693b92-71ca-49ec-8ab4-aee1de36a4d3' FWD_CLAUDE_AGENT='main'; fwd whoami";

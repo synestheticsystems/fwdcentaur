@@ -54,7 +54,7 @@ impl Scratch {
             "FWD_HANDLE",
             "FWD_CLAUDE_SESSION",
             "FWD_CLAUDE_AGENT",
-            "FWD_CLAUDE_HOST_SESSION",
+            "FWD_CLAUDE_APP_SESSION",
             "CLAUDE_CODE_SESSION_ID",
             "CLAUDE_CODE_HOST_SESSION_ID",
         ] {
@@ -611,7 +611,7 @@ async fn the_daemons_environment_means_nothing_to_a_call() -> Result<()> {
         ("FWD_PROJECT", "elsewhere"),
         ("CLAUDE_CODE_SESSION_ID", "s-inherited"),
         ("CLAUDE_CODE_HOST_SESSION_ID", "local_inherited"),
-        ("FWD_CLAUDE_HOST_SESSION", "local_inherited"),
+        ("FWD_CLAUDE_APP_SESSION", "local_inherited"),
     ];
     s.output_with(&["daemon", "start"], &inherited)?.map_err(|e| anyhow!(e))?;
     let client = s.client().await?;

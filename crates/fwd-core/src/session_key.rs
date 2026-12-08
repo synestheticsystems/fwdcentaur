@@ -69,7 +69,8 @@ pub async fn subject_of(
 ///   vouches for it, as a session forked from the recorded one would be, and never the recorded
 ///   one's; otherwise the key is the conversation's id.
 /// - One recorded for no session is the app's session's where the app vouches for it, and the
-///   command records it for that session, moving the principals bound under its id ([`join`]);
+///   command records it for that session, moving the principals bound under its id
+///   ([`record_conversation`]);
 ///   otherwise the key is the conversation's id, as for a command outside the app.
 pub async fn of_command(
     graph: &ProjectGraph,
@@ -88,7 +89,7 @@ pub async fn of_command(
         return Ok(conversation.to_string());
     }
     if recorded.is_none() {
-        join(graph, conversation, app).await?;
+        record_conversation(graph, conversation, app).await?;
     }
     Ok(app.to_string())
 }
@@ -109,7 +110,7 @@ async fn recorded(graph: &ProjectGraph, conversation: &str) -> Result<Option<Str
 /// the principal it had: the other projects' first, each in a transaction of its own, then those of
 /// the project the command runs in, in one transaction with the record. A command that fails on the
 /// way leaves the conversation unrecorded, and the next command that carries it finishes the move.
-async fn join(graph: &ProjectGraph, conversation: &str, key: &str) -> Result<()> {
+async fn record_conversation(graph: &ProjectGraph, conversation: &str, key: &str) -> Result<()> {
     for project in graph.projects().await? {
         if project.record == graph.record() {
             continue;

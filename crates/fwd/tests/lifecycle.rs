@@ -861,7 +861,7 @@ fn fwd(dir: &Path, paths: &Paths, args: &[&str]) -> tokio::process::Command {
         .env_remove("FWD_DAEMON_BIN")
         .env_remove("FWD_CLAUDE_SESSION")
         .env_remove("FWD_CLAUDE_AGENT")
-        .env_remove("FWD_CLAUDE_HOST_SESSION")
+        .env_remove("FWD_CLAUDE_APP_SESSION")
         .env_remove("CLAUDE_CODE_SESSION_ID")
         .env_remove("CLAUDE_CODE_HOST_SESSION_ID")
         // The CLI's own log filter applies only without RUST_LOG.

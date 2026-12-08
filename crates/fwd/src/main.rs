@@ -3002,7 +3002,7 @@ fn load_identity(paths: &Paths) -> Result<Identity> {
 }
 
 /// The Claude Code agent the fwd plugin stamped this command with, from FWD_CLAUDE_SESSION,
-/// FWD_CLAUDE_AGENT and FWD_CLAUDE_HOST_SESSION (`fwd_core::subject`): none without the first two,
+/// FWD_CLAUDE_AGENT and FWD_CLAUDE_APP_SESSION (`fwd_core::subject`): none without the first two,
 /// refused with one alone.
 fn stamped_here() -> Result<Option<AgentIds>> {
     let var = |name: &str| std::env::var(name).ok();

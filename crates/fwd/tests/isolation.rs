@@ -87,7 +87,7 @@ impl Daemon {
             "FWD_HANDLE",
             "FWD_CLAUDE_SESSION",
             "FWD_CLAUDE_AGENT",
-            "FWD_CLAUDE_HOST_SESSION",
+            "FWD_CLAUDE_APP_SESSION",
             "CLAUDE_CODE_SESSION_ID",
             "CLAUDE_CODE_HOST_SESSION_ID",
         ] {
@@ -942,7 +942,7 @@ async fn a_watch_held_open_in_one_project_hears_nothing_written_in_the_other() -
             .env_remove("FWD_AS")
             .env_remove("FWD_CLAUDE_SESSION")
             .env_remove("FWD_CLAUDE_AGENT")
-            .env_remove("FWD_CLAUDE_HOST_SESSION")
+            .env_remove("FWD_CLAUDE_APP_SESSION")
             .env_remove("CLAUDE_CODE_SESSION_ID")
             .env_remove("CLAUDE_CODE_HOST_SESSION_ID")
             .stdout(std::process::Stdio::piped());
