@@ -19,7 +19,7 @@ use fwd_core::session_key::{self, AppRecord, Key, LeftBehind, NotVouched, Origin
 use fwd_core::subject::{self, MAIN};
 
 /// The app's id for the session the tests' agents run in.
-const X: &str = "local_2b5d1f5a-66c8-4826-b823-26ed94dd90a3";
+const X: &str = "local_0a0a0a0a-0a0a-4a0a-8a0a-0a0a0a0a0a0a";
 /// The app's id for another session.
 const Y: &str = "local_99999999-0000-4000-8000-000000000000";
 /// The session's first conversation, the one a rewind started, a later one, and one an engine

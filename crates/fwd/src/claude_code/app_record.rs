@@ -133,10 +133,10 @@ mod tests {
     use super::*;
     use serde_json::{json, Value};
 
-    const APP: &str = "local_2b5d1f5a-66c8-4826-b823-26ed94dd90a3";
-    const FIRST: &str = "0f3c2b1a-1111-4111-8111-111111111111";
-    const SECOND: &str = "5a3cc15d-2222-4222-8222-222222222222";
-    const NOW: &str = "6a2dce9d-d911-43b7-989a-e858600c1a8e";
+    const APP: &str = "local_0a0a0a0a-0a0a-4a0a-8a0a-0a0a0a0a0a0a";
+    const FIRST: &str = "44444444-4444-4444-8444-444444444444";
+    const SECOND: &str = "55555555-5555-4555-8555-555555555555";
+    const NOW: &str = "66666666-6666-4666-8666-666666666666";
 
     /// A record of the session as the app writes one: its current conversation, its earlier ones
     /// only where it has had any, as the app leaves the key out otherwise, and a field not read here.

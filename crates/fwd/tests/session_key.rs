@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 /// The app's id for the session.
-const X: &str = "local_2b5d1f5a-66c8-4826-b823-26ed94dd90a3";
+const X: &str = "local_0a0a0a0a-0a0a-4a0a-8a0a-0a0a0a0a0a0a";
 /// The session's first conversation, the one a rewind started, and the one a `/clear` started.
 const C1: &str = "11111111-1111-4111-8111-111111111111";
 const C2: &str = "22222222-2222-4222-8222-222222222222";

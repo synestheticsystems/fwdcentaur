@@ -115,7 +115,7 @@ fn the_hook_stamps_a_command_of_fwd_alone_with_the_session_and_the_agent_and_app
 /// so that the command carries the three ids together (docs/DECISIONS.md, D277).
 #[test]
 fn in_the_desktop_app_the_hook_stamps_the_apps_id_for_the_session_too() {
-    let app = "local_2b5d1f5a-66c8-4826-b823-26ed94dd90a3";
+    let app = "local_0a0a0a0a-0a0a-4a0a-8a0a-0a0a0a0a0a0a";
     let (code, out) =
         run_hook_with(&hook_input("fwd whoami", None), &path_with_fwd(), &[("CLAUDE_CODE_HOST_SESSION_ID", app)]);
     assert_eq!(code, 0);

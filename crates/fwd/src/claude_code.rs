@@ -739,7 +739,7 @@ mod tests {
     #[test]
     fn a_hooks_input_names_the_agent_whose_hook_fired() {
         let session = "56693b92-71ca-49ec-8ab4-aee1de36a4d3";
-        let app = "local_2b5d1f5a-66c8-4826-b823-26ed94dd90a3";
+        let app = "local_0a0a0a0a-0a0a-4a0a-8a0a-0a0a0a0a0a0a";
         let ids = |input: &Value, app: Option<&str>| hook_ids(&input.to_string(), app).unwrap().unwrap();
         let stop = json!({"session_id": session, "transcript_path": "/tmp/t.jsonl", "cwd": "/tmp", "hook_event_name": "Stop", "stop_hook_active": false});
         assert_eq!(ids(&stop, None), AgentIds::new(session, subject::MAIN, None).unwrap());
@@ -767,7 +767,7 @@ mod tests {
     /// together; without one, or with a value no key can be, it stamps as it did before.
     #[test]
     fn the_stamp_exports_the_apps_id_where_its_environment_has_one() {
-        let app = "local_2b5d1f5a-66c8-4826-b823-26ed94dd90a3";
+        let app = "local_0a0a0a0a-0a0a-4a0a-8a0a-0a0a0a0a0a0a";
         let command = |app: Option<&str>| {
             let out: Value = serde_json::from_str(&stamp(&input("fwd whoami", None), app).unwrap()).unwrap();
             out["hookSpecificOutput"]["updatedInput"]["command"].as_str().unwrap().to_string()
