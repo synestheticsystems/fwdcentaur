@@ -27,13 +27,15 @@ const BACKUP: &str = ".symlink-backup";
 
 /// The fields of a copy of a record read here, of the many it holds. The app leaves out the earlier
 /// conversations of a session that has had one, and the current one of some records over 170 days
-/// old.
+/// old; at a `/clear` it writes the current one as null, the one cleared moved to the earlier ones,
+/// until the next message starts the new conversation and the app writes its id, tens of
+/// milliseconds later (measured 2026-12-08).
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Copy {
     /// The app's id for the session.
     session_id: String,
-    /// The session's current conversation.
+    /// The session's current conversation, none from a `/clear` until the next message.
     cli_session_id: Option<String>,
     /// The session's earlier conversations, the earliest first.
     prior_cli_session_ids: Option<Vec<String>>,
@@ -43,11 +45,11 @@ struct Copy {
 }
 
 impl Copy {
-    /// The conversations the copy lists, the latest first: its current one, then its earlier ones
-    /// from the latest; none without a current one.
+    /// The conversations the copy lists, the latest first: its current one, where it has one, then
+    /// its earlier ones from the latest, which are still the session's after a `/clear`.
     fn latest_first(self) -> Vec<String> {
-        let Some(current) = self.cli_session_id else { return Vec::new() };
-        std::iter::once(current).chain(self.prior_cli_session_ids.unwrap_or_default().into_iter().rev()).collect()
+        let earlier = self.prior_cli_session_ids.unwrap_or_default().into_iter().rev();
+        self.cli_session_id.into_iter().chain(earlier).collect()
     }
 }
 
@@ -172,6 +174,22 @@ mod tests {
         assert_eq!(read(folder.path(), "local_another"), AppRecord::Unread, "another session has no record here");
     }
 
+    /// From a `/clear` until the next message the app's record has no current conversation, the one
+    /// cleared among the earlier ones, as the app leaves it: those are still the session's.
+    #[test]
+    fn a_record_after_a_clear_lists_its_earlier_conversations() {
+        let folder = tempfile::tempdir().unwrap();
+        let cleared = json!({
+            "sessionId": APP,
+            "cliSessionId": null,
+            "priorCliSessionIds": [FIRST],
+            "priorCliSessionLeftAt": 3,
+            "lastActivityAt": 3,
+        });
+        write(folder.path(), "account", "org", &cleared);
+        assert_eq!(read(folder.path(), APP), lists(&[FIRST]));
+    }
+
     /// The copies of a record list together, the live copy's first, and a backup's is left aside.
     #[test]
     fn every_readable_copy_lists_and_a_backups_is_left_aside() {
@@ -183,7 +201,7 @@ mod tests {
         assert_eq!(read(folder.path(), APP), lists(&[NOW, SECOND, FIRST]));
     }
 
-    /// No copy vetoes: one that is no JSON, one without a current conversation, and one that names
+    /// No copy vetoes: one that is no JSON, one that lists no conversation, and one that names
     /// another session are passed over, and only where no copy can be read does the record say so.
     #[test]
     fn a_copy_that_cannot_be_read_is_passed_over() {
