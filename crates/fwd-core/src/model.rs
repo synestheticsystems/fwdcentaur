@@ -151,12 +151,12 @@ pub struct Principal {
     /// until `fwd admin migrate` records whether it does (`ops::belongs`).
     #[active_type(LWW)]
     pub member: Option<bool>,
-    /// The Claude Code agent whose commands act as this principal, `claude-code:<session>/<agent>`
-    /// (`fwd_core::subject`), so that what an agent writes is attributed to that agent
-    /// (docs/design/agents-and-inbox.md, "An agent's identity"): set as an agent names itself from
-    /// a command the fwd plugin stamped (`fwd principal add`), or takes over a principal from before
-    /// the plugin, once (`fwd principal bind`). None for a person, for an agent no agent is bound
-    /// to, and on a principal recorded before the field existed (2026-09-29).
+    /// The Claude Code agent whose commands act as this principal, `claude-code:<key>/<agent>`, the
+    /// key its session's (`fwd_core::subject`), so that what an agent writes is attributed to that
+    /// agent (docs/design/agents-and-inbox.md, "An agent's identity"): set as an agent names itself
+    /// from a command the fwd plugin stamped (`fwd principal add`), or takes over a principal from
+    /// before the plugin, once (`fwd principal bind`). None for a person, for an agent no agent is
+    /// bound to, and on a principal recorded before the field existed (2026-09-29).
     #[active_type(LWW)]
     pub subject: Option<String>,
     /// The principal that took over this one's job when an agent was relaunched to carry it on

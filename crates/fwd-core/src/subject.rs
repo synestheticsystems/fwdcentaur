@@ -101,8 +101,8 @@ fn parts(subject: &str) -> Option<(&'static str, &str, &str)> {
     Some((harness, session, agent))
 }
 
-/// A subject as the sentences name it: `the Claude Code agent claude-code:<session>/<agent>`, or
-/// `the Codex thread codex:<session>/<thread>`.
+/// A subject as the sentences name it: `the Claude Code agent claude-code:<key>/<agent>`, or `the
+/// Codex thread codex:<session>/<thread>`.
 pub fn words(subject: &str) -> String {
     match parts(subject) {
         Some(("Codex", ..)) => format!("the Codex thread {subject}"),
@@ -218,8 +218,8 @@ pub fn bound_to<'a>(principals: &'a [PrincipalView], subject: &str) -> Vec<&'a P
     principals.iter().filter(|p| p.subject().ok().flatten().as_deref() == Some(subject)).collect()
 }
 
-/// The principals of `principals` bound to an agent of the Claude Code session `session`, its own
-/// thread's or a subagent's.
+/// The principals of `principals` bound to an agent of the Claude Code session whose key is
+/// `session`, its own thread's or a subagent's.
 pub fn of_session<'a>(principals: &'a [PrincipalView], session: &str) -> Vec<&'a PrincipalView> {
     principals
         .iter()
@@ -229,12 +229,13 @@ pub fn of_session<'a>(principals: &'a [PrincipalView], session: &str) -> Vec<&'a
         .collect()
 }
 
-/// A selection of the principals bound to an agent of the Claude Code session `session`, as
-/// [`of_session`] finds them among a list: every subject that starts with the session's, as one
-/// range of the text the store compares by its bytes, the subjects `claude-code:<session>/` up to,
-/// not including, `claude-code:<session>0`, `0` being the character after `/`. What a view of the
-/// session listens to for an agent of it naming itself, retiring or being renamed (`live_read`),
-/// rather than to every principal, which every write changes as it stamps its author.
+/// A selection of the principals bound to an agent of the Claude Code session whose key is
+/// `session`, as [`of_session`] finds them among a list: every subject that starts with the
+/// session's, as one range of the text the store compares by its bytes, the subjects
+/// `claude-code:<session>/` up to, not including, `claude-code:<session>0`, `0` being the character
+/// after `/`. What a view of the session listens to for an agent of it naming itself, retiring or
+/// being renamed (`live_read`), rather than to every principal, which every write changes as it
+/// stamps its author.
 pub fn of_session_selection(session: &str) -> Result<Selection<Parsed>> {
     let from = format!("{CLAUDE_CODE}{session}/");
     let before = format!("{CLAUDE_CODE}{session}0");
