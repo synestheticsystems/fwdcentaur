@@ -22,11 +22,14 @@
 //! since under a recorded conversation's id ([`catch_up`]). So a command that only reads, `fwd
 //! whoami` or `fwd prime` among them, may write both. fwd never infers that a conversation belongs
 //! to a session: it joins one only where the app's record of that session lists it, so a session
-//! forked from another never takes its principals.
+//! forked from another never takes its principals. The back-out ([`undo`]) puts every principal
+//! back under its session's latest conversation, for a build from before the key.
 
 mod moving;
+mod undo;
 
 pub use moving::{LeftBehind, Why};
+pub use undo::{undo, Undone};
 
 use crate::model::{SessionConversation, SessionConversationView};
 use crate::ops;
@@ -255,6 +258,7 @@ impl Recording {
                 conversation: conversation.clone(),
                 session: session.clone(),
                 first_carried: (*conversation == carried).then(crate::now_ms),
+                undone: None,
             };
             trx.create(&record).await?;
         }
@@ -309,11 +313,17 @@ struct Live {
     first_carried: Option<i64>,
 }
 
-/// The records of `views`.
+/// The records of `views` that are not undone.
 fn live(views: Vec<SessionConversationView>) -> Result<Vec<Live>> {
     let mut kept = Vec::new();
     for v in views {
-        kept.push(Live { conversation: v.conversation()?, session: v.session()?, first_carried: v.first_carried()? });
+        if v.undone()?.is_none() {
+            kept.push(Live {
+                conversation: v.conversation()?,
+                session: v.session()?,
+                first_carried: v.first_carried()?,
+            });
+        }
     }
     Ok(kept)
 }

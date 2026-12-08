@@ -2,9 +2,10 @@
 //! conversations (docs/DECISIONS.md, D276 and D277; `session_key`): an agent named in one
 //! conversation acts as the same principal in the next, whatever names a conversation finds its
 //! session, principals bound under the ids of the conversations the app's record lists move to the
-//! key by the rules that bind a principal, what stays is said, and nothing joins a session the
-//! app's record of it does not list. Two projects share one store in memory, as the daemon keeps
-//! every project; what the app's record lists is given to each call, as the CLI reads it.
+//! key by the rules that bind a principal, what stays is said, nothing joins a session the app's
+//! record of it does not list, and the back-out puts every principal back under its session's
+//! latest conversation. Two projects share one store in memory, as the daemon keeps every project;
+//! what the app's record lists is given to each call, as the CLI reads it.
 
 use ankurah::policy::DEFAULT_CONTEXT;
 use ankurah::EntityId;
@@ -89,7 +90,7 @@ async fn bound_subject(graph: &ProjectGraph, principal: EntityId) -> Result<Opti
     Ok(graph.get::<PrincipalView>(principal).await?.subject()?)
 }
 
-/// How many conversations the node records, in every project.
+/// How many conversations the node records, in every project, undone or not.
 async fn records(t: &Two) -> Result<usize> {
     Ok(t.alpha.all::<SessionConversationView>().await?.len() + t.beta.all::<SessionConversationView>().await?.len())
 }
@@ -317,6 +318,7 @@ async fn a_conversation_recorded_for_two_sessions_is_refused_naming_both() -> Re
             conversation: C1.into(),
             session: session.into(),
             first_carried: Some(1),
+            undone: None,
         };
         trx.create(&record).await?;
         trx.commit().await?;
@@ -386,6 +388,7 @@ async fn two_first_commands_at_once_leave_harmless_duplicates() -> Result<()> {
         conversation: C1.into(),
         session: X.into(),
         first_carried: Some(2),
+        undone: None,
     };
     trx.create(&duplicate).await?;
     trx.commit().await?;
@@ -393,5 +396,29 @@ async fn two_first_commands_at_once_leave_harmless_duplicates() -> Result<()> {
     assert_eq!(recorded_key(&t.alpha, C1, None).await?, app_key());
     assert_eq!(session_key::named(&t.beta, C1).await?, app_key());
     assert_eq!(acting(&t.alpha, &under(X, MAIN)).await?, Some(lead));
+    Ok(())
+}
+
+/// The back-out: every principal of a keyed session goes back under its latest conversation, as a
+/// build from before the key computes its subject, in every project; the records are undone, so
+/// that the conversation names no session; and a build with the key finds the session anew.
+#[tokio::test]
+async fn the_back_out_puts_every_principal_under_its_sessions_latest_conversation() -> Result<()> {
+    let t = two().await?;
+    command(&t.alpha, C1, Some(X), lists(&[C1])).await?;
+    let lead = name(&t.alpha, &under(X, MAIN), "lead-sam", AgentRole::Lead).await?;
+    let their_sub = name(&t.beta, &under(X, "a1"), "impl-ana", AgentRole::Implementer).await?;
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    command(&t.alpha, C2, Some(X), lists(&[C2, C1])).await?;
+    let undone = session_key::undo(&t.alpha).await?;
+    assert_eq!(undone.len(), 1);
+    assert_eq!((undone[0].session.as_str(), undone[0].conversation.as_str()), (X, C2));
+    assert_eq!(undone[0].moved.len(), 2);
+    assert_eq!(bound_subject(&t.alpha, lead).await?, Some(under(C2, MAIN)));
+    assert_eq!(bound_subject(&t.beta, their_sub).await?, Some(under(C2, "a1")));
+    assert_eq!(recorded_key(&t.alpha, C2, None).await?, Key { id: C2.into(), origin: Origin::Conversation });
+    assert!(session_key::undo(&t.alpha).await?.is_empty(), "a second back-out finds nothing");
+    assert_eq!(command(&t.alpha, C2, Some(X), lists(&[C2, C1])).await?.0, app_key());
+    assert_eq!(bound_subject(&t.alpha, lead).await?, Some(under(X, MAIN)), "a build with the key moves it back");
     Ok(())
 }

@@ -542,6 +542,14 @@ enum AdminCommand {
         #[arg(long)]
         subject: String,
     },
+    /// Undo the keying of Claude Code sessions by the desktop app's id, before going back to a build
+    /// from before it: such a build keys a session by its conversation's id, and would find no
+    /// principal of any desktop session. Every principal bound under a session's key, in every
+    /// project, is bound again under the session's latest recorded conversation, as that build
+    /// binds it, and the session's records are undone; prints each principal it moved. A build with
+    /// the key that runs afterwards finds each session anew at its next command, and moves its
+    /// principals back. Run by the person in a terminal: a command a Claude Code agent runs is refused.
+    UndoSessionKeys,
     /// Copy every project's graph, with the files beside it in the data folder, into a new dated
     /// folder while the daemon runs, and remove the oldest backups beyond --keep.
     ///
@@ -2289,6 +2297,7 @@ const JOINING: &[(&str, Writes)] = &[
     ("session view", Writes::No),
     ("admin migrate", Writes::No),
     ("admin bind", Writes::No),
+    ("admin undo-session-keys", Writes::No),
     ("admin backup", Writes::No),
     ("admin restore", Writes::No),
 ];
@@ -3329,6 +3338,8 @@ const WRITES_TOO: &[&str] = &[
     "admin migrate",
     // It binds a principal to a thread, which writes the principal, but is the person's upkeep.
     "admin bind",
+    // It binds principals to conversations again, as `admin bind` binds one to a thread.
+    "admin undo-session-keys",
 ];
 
 /// Whether a command, once it has run, records that the principal it acts as wrote just now
@@ -5627,6 +5638,27 @@ async fn run(app: &App, command: Command) -> Result<()> {
             }
             let id = ops::admin_bind(graph, &handle, &subject).await?;
             print_principal(app, id).await
+        }
+        Command::Admin { command: AdminCommand::UndoSessionKeys } => {
+            if let Some(agent) = &app.subject {
+                bail!(
+                    "`fwd admin undo-session-keys` is the person's, run in a terminal, and this command runs as {}",
+                    subject::words(agent)
+                );
+            }
+            let undone = session_key::undo(graph).await?;
+            let sessions: Vec<Value> = undone
+                .iter()
+                .map(|u| {
+                    let moved: Vec<Value> = u
+                        .moved
+                        .iter()
+                        .map(|(project, handle, to)| json!({"project": project, "principal": handle, "subject": to}))
+                        .collect();
+                    json!({"session": u.session, "conversation": u.conversation, "moved": moved})
+                })
+                .collect();
+            app.print(Value::Array(sessions))
         }
         Command::Admin { command: AdminCommand::Migrate } => {
             let done = ops::migrate_assignments(graph).await?;

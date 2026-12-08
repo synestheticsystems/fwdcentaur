@@ -369,3 +369,22 @@ fn an_unstamped_whoami_in_a_bound_session_names_the_session_by_its_key() -> Resu
     );
     Ok(())
 }
+
+/// The back-out, before going back to a build from before the key: a session keyed and then
+/// rewound has its principals put back under its latest conversation, where a command that carries
+/// that conversation alone, as such a build's stamp does, finds them.
+#[test]
+fn the_back_out_leaves_each_principal_where_a_build_from_before_the_key_finds_it() -> Result<()> {
+    let s = Scratch::new()?;
+    s.app_lists(C1, &[])?;
+    s.json(&s.alpha, &stamped(C1, "main"), &["principal", "add", "lead-sam", "--role", "lead"])?;
+    s.app_lists(C2, &[C1])?;
+    s.json(&s.alpha, &stamped(C2, "main"), &["whoami"])?;
+    let undone = s.json(&s.alpha, &[], &["admin", "undo-session-keys"])?;
+    assert_eq!(undone[0]["session"], X, "{undone}");
+    assert_eq!(undone[0]["conversation"], C2, "{undone}");
+    assert_eq!(s.principal("lead-sam")?["subject"], format!("claude-code:{C2}/main"));
+    let before_the_key = [("FWD_CLAUDE_SESSION", C2), ("FWD_CLAUDE_AGENT", "main")];
+    assert_eq!(s.json(&s.alpha, &before_the_key, &["whoami"])?["principal"]["handle"], "lead-sam");
+    Ok(())
+}
