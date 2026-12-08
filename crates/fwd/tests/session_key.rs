@@ -514,6 +514,54 @@ async fn the_agents_next_command_moves_a_principal_bound_since_under_its_convers
     Ok(())
 }
 
+/// Two principals that are not retired bound to one agent, as two first commands at once that carry
+/// different conversations of a session can leave them: every stamped command of the agent is
+/// refused before it runs, `fwd principal retire` too, with a sentence that lists the two and says
+/// who retires one. What it says the agent itself can do runs: a command the plugin did not stamp,
+/// with `--as` naming the one it is, retires the other, and the agent acts as the one it named.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_agent_two_principals_that_are_not_retired_are_bound_to_is_told_who_retires_one() -> Result<()> {
+    let s = Scratch::new()?;
+    s.app_lists(C1, &[])?;
+    s.json(&s.alpha, &stamped(C1, "a1"), &["principal", "add", "impl-one", "--role", "implementer"])?;
+    let client = s.client().await?;
+    let subject = format!("claude-code:{X}/a1");
+    client
+        .while_writing(async {
+            ops::add_principal(
+                &client.graph,
+                "impl-two",
+                Some(AgentRole::Implementer),
+                None,
+                None,
+                None,
+                Some(&subject),
+            )
+            .await
+        })
+        .await?;
+    let id = |handle: &str| -> Result<String> {
+        let id = s.principal(handle)?["id"].as_str().ok_or_else(|| anyhow!("no id for {handle}"))?.to_string();
+        Ok(id[..8].to_string())
+    };
+    let (one, two) = (id("impl-one")?, id("impl-two")?);
+
+    let refused = s.refusal(&s.alpha, &stamped(C1, "a1"), &["principal", "retire", &two])?;
+    assert!(
+        refused.contains(&format!("2 principals of this project that are not retired are bound to the Claude Code agent {subject}"))
+            && refused.contains("or the agent itself does in a command the fwd plugin does not stamp, with `--as` naming the one it is (`fwd --as <its id> principal retire <the other's id>`)")
+            && refused.contains(&format!("{one} (implementer)"))
+            && refused.contains(&format!("{two} (implementer)")),
+        "{refused}"
+    );
+    assert_eq!(s.principal("impl-two")?["active"], true, "the refused command retired no one");
+    let unstamped = [("CLAUDE_CODE_SESSION_ID", C1), ("CLAUDE_CODE_HOST_SESSION_ID", X)];
+    s.json(&s.alpha, &unstamped, &["--as", &one, "principal", "retire", &two])?;
+    let now = s.json(&s.alpha, &stamped(C1, "a1"), &["whoami"])?;
+    assert_eq!(now["principal"]["handle"], "impl-one", "{now}");
+    Ok(())
+}
+
 /// While a new conversation of a desktop session fwd knows is not listed by the app's record yet,
 /// the hook of the session's own thread acts for no one, not for the principal FWD_AS names, as a
 /// thread's hooks did before agents named themselves: its inbox hook leaves the person's

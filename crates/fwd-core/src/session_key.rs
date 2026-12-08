@@ -370,30 +370,36 @@ impl CatchUp {
 /// command read to find its own, unless a principal is bound to the same agent id under another
 /// subject: one that is not retired, or, while no principal is bound to `subject`, a retired one.
 /// Whether that subject names a conversation of this session it cannot tell without reading, so it
-/// then reads the conversations recorded for the session and, where some are, the node's projects.
-/// A subagent's id is its own, so a subagent that never named itself pays nothing more. A session's
-/// own thread has the same id in every session ([`subject::MAIN`]), so one that acts as no
-/// principal that is not retired pays those reads at each of its commands, wherever such a
-/// principal is bound to another session's own thread in the project. It writes nothing.
+/// then reads the conversations recorded for the session. Only where the subject names one of them
+/// does it read the node's projects, for the name a principal left behind is said with, and plan
+/// the move. A subagent's id is its own, so a subagent that never named itself pays nothing more. A
+/// session's own thread has the same id in every session ([`subject::MAIN`]), so one that acts as
+/// no principal that is not retired pays the read of its session's conversations at each of its
+/// commands, wherever such a principal is bound to another session's own thread in the project. It
+/// writes nothing.
 pub async fn catch_up(graph: &ProjectGraph, subject: &str, principals: &[PrincipalView]) -> Result<CatchUp> {
     let (Some(key), Some(agent)) = (subject::session_of(subject), subject::agent_of(subject)) else {
         return Ok(CatchUp::default());
     };
     let vacant = subject::bound_to(principals, subject).is_empty();
-    let elsewhere = |p: &PrincipalView| {
-        let bound = p.subject().ok().flatten();
-        (vacant || p.active().unwrap_or(false))
-            && bound.is_some_and(|bound| bound != subject && subject::agent_of(&bound) == Some(agent))
-    };
-    if !principals.iter().any(elsewhere) {
+    // The ids under which a principal that could move is bound to this agent's id, each the session
+    // part of its subject, whichever session's it is.
+    let mut elsewhere = BTreeSet::new();
+    for p in principals {
+        let Some(bound) = p.subject().ok().flatten() else { continue };
+        if bound != subject && subject::agent_of(&bound) == Some(agent) && (vacant || p.active().unwrap_or(false)) {
+            elsewhere.extend(subject::session_of(&bound).map(str::to_string));
+        }
+    }
+    if elsewhere.is_empty() {
         return Ok(CatchUp::default());
     }
     let mut records = live(graph.conversations_of_session(key).await?)?;
-    if records.is_empty() {
-        return Ok(CatchUp::default());
-    }
     records.sort_by_key(|r| Reverse(r.first_carried));
     let sources: Vec<String> = records.into_iter().map(|r| r.conversation).collect();
+    if !sources.iter().any(|conversation| elsewhere.contains(conversation)) {
+        return Ok(CatchUp::default());
+    }
     let here = project_name(&graph.projects().await?, graph);
     let plan = moving::plan(principals, &sources, key, Some(agent), &here)?;
     Ok(CatchUp { moves: plan.moves, left: plan.left })

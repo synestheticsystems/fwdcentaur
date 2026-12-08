@@ -258,11 +258,11 @@ pub fn of_same_session<'a>(principals: &'a [PrincipalView], subject: &str) -> Ve
 /// - the one that is not retired, where exactly one is;
 /// - the one that wrote last, where every one is retired (`wrote_last_first` says why);
 /// - none of them, where two or more are not retired: fwd does not guess which the agent is, and
-///   refuses the command, listing every principal bound to the subject by id. Every command that
-///   carries the subject is refused so before it runs, `fwd principal retire` among them, so it
-///   takes one that does not carry it to retire all but one of them (`fwd principal retire <id>`):
-///   the person's, another agent's, or one a Claude Code agent runs itself that the plugin did not
-///   stamp, with `--as` typed.
+///   refuses the command, listing the ones that are not retired by id. Every command that carries
+///   the subject is refused so before it runs, `fwd principal retire` among them, so it takes one
+///   that does not carry it to retire all but one of them (`fwd principal retire <id>`), and the
+///   refusal says whose: the person's, another agent's, or one a Claude Code agent runs itself
+///   that the plugin did not stamp, with `--as` naming the one it is.
 pub async fn principal_of(graph: &ProjectGraph, subject: &str) -> Result<Option<PrincipalView>> {
     principal_among(&ops::principals(graph).await?, subject)
 }
@@ -274,39 +274,50 @@ pub async fn principal_of(graph: &ProjectGraph, subject: &str) -> Result<Option<
 pub fn principal_among(principals: &[PrincipalView], subject: &str) -> Result<Option<PrincipalView>> {
     let bound = bound_to(principals, subject);
     let active: Vec<&PrincipalView> = bound.iter().copied().filter(|p| p.active().unwrap_or(false)).collect();
-    let one = match active.as_slice() {
-        [one] => *one,
-        // Here no principal that is not retired is bound to the subject. Where none at all is
-        // bound, the agent has not named itself, and where one retired principal is, the agent is
-        // that one. Where several retired principals are bound, the agent still has to be named,
-        // and to be able to come back, so the command acts as one of them: refusing it, as two that
-        // are not retired are refused, would refuse the agent every command, `fwd principal add`
-        // among them, and name a remedy, retiring one, that changes nothing where all are retired.
-        // It acts as the first of them in the order of [`wrote_last_first`], the one that wrote
-        // last. A retired principal writes nothing, so the choice attributes nothing: it decides
-        // whose name `fwd whoami` gives the agent, whose inbox and tasks the agent's reads show,
-        // and which principal `fwd principal add <its name>`, run as it, brings back. The others
-        // stay bound and count for nothing, as a retired principal left under an earlier
-        // conversation of the session does (`crate::session_key`).
-        [] => match wrote_last_first(bound.iter().copied())?.first() {
-            Some(wrote_last) => *wrote_last,
-            None => return Ok(None),
-        },
-        _ => {
-            let mut listed: Vec<String> = bound
-                .iter()
-                .map(|p| format!("{} ({})", p.id().to_base64().chars().take(8).collect::<String>(), naming::what(p)))
-                .collect();
-            listed.sort();
-            bail!(
-                "{} principals of this project are bound to {}, and a command acts as one: retire the one it is not (`fwd principal retire <id>`): {}",
-                bound.len(),
-                words(subject),
-                listed.join(", ")
-            )
-        }
+    let one = match (bound.as_slice(), active.as_slice()) {
+        // The one principal bound to the subject, retired or not, and of several the one that is
+        // not retired. Neither answer turns on when a principal last wrote, so that is not read.
+        ([one], _) | (_, [one]) => Some(*one),
+        // No principal that is not retired is bound to the subject, and not one retired principal
+        // alone. Where none at all is bound, the agent has not named itself. Where several retired
+        // principals are bound, the agent still has to be named, and to be able to come back, so
+        // the command acts as one of them: refusing it, as two that are not retired are refused,
+        // would refuse the agent every command, `fwd principal add` among them, with no principal
+        // left to retire. It acts as the first of them in the order of [`wrote_last_first`], the
+        // one that wrote last. A retired principal writes nothing, so the choice attributes
+        // nothing: it decides whose name `fwd whoami` gives the agent, whose inbox and tasks the
+        // agent's reads show, and which principal `fwd principal add <its name>`, run as it, brings
+        // back. The others stay bound and count for nothing, as a retired principal left under an
+        // earlier conversation of the session does (`crate::session_key`).
+        (retired, []) => wrote_last_first(retired.iter().copied())?.first().copied(),
+        (_, not_retired) => bail!(several_not_retired(subject, not_retired)),
     };
-    Ok(Some(one.clone()))
+    Ok(one.cloned())
+}
+
+/// The refusal of a command that carries `subject` while `not_retired`, two or more principals of
+/// the project that are not retired, are bound to it, so that fwd would have to guess which of them
+/// the agent is. It lists them, and says who retires all but one, since no command that carries
+/// the subject can: each is refused so before it runs, `fwd principal retire` among them. The
+/// person can, and another agent; a Claude Code agent can itself, in a command the plugin does not
+/// stamp, with `--as` naming the one it is, since a typed `--as` writes in a session whose agents
+/// are bound (docs/DECISIONS.md, D120).
+fn several_not_retired(subject: &str, not_retired: &[&PrincipalView]) -> String {
+    let mut listed: Vec<String> = not_retired
+        .iter()
+        .map(|p| format!("{} ({})", p.id().to_base64().chars().take(8).collect::<String>(), naming::what(p)))
+        .collect();
+    listed.sort();
+    let itself = match parts(subject) {
+        Some(("Claude Code", ..)) => ", or the agent itself does in a command the fwd plugin does not stamp, with `--as` naming the one it is (`fwd --as <its id> principal retire <the other's id>`)",
+        _ => "",
+    };
+    format!(
+        "{} principals of this project that are not retired are bound to {}, and a command acts as one, so each of its commands is refused, `fwd principal retire` too, until all but one of them are retired: the person or another agent retires the ones it is not (`fwd principal retire <id>`){itself}: {}",
+        not_retired.len(),
+        words(subject),
+        listed.join(", ")
+    )
 }
 
 /// `retired`, retired principals, the one that wrote last first: the order that says which of
