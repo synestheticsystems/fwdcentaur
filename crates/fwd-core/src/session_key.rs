@@ -67,6 +67,16 @@ pub enum Origin {
     Undone { app_session: Option<String> },
 }
 
+impl Origin {
+    /// Whether the key is a conversation's own id inside a desktop session fwd knows, while the app's
+    /// record of that session does not list the conversation: as in the moments after a rewind or a
+    /// `/clear` before the app writes the new conversation down, when the session's own agents are
+    /// about to find their principals again and act for no one meanwhile.
+    pub fn awaits_the_app(&self) -> bool {
+        matches!(self, Origin::NotVouched { known: true, .. })
+    }
+}
+
 /// Why the app's id a command carried is not its session's key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NotVouched {

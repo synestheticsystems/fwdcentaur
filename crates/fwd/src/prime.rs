@@ -131,15 +131,15 @@ pub(crate) async fn for_agent(
             (subject::claude_code(&key.id, subject::MAIN)?, key.clone(), Some(key.id))
         }
     };
-    let read_for = ReadFor { subject: agent.clone(), origin: key.origin };
-    let (agent, session) = (agent.as_str(), session.as_deref());
+    let read_for = ReadFor { subject: agent.clone(), origin: key.origin.clone() };
+    let (agent, key, session) = (agent.as_str(), Some(&key), session.as_deref());
     let read = async {
         let graph = &client.graph;
         let here = resolved.as_ref().map(|_| graph.record());
         let extent = extent(include, here);
         let mut holdings = working_set::read(graph, Holder::Agent(agent), &extent).await?;
         if let (true, Some(_)) = (holdings.is_empty(), here) {
-            if let Some(Some(stand_in)) = thread_hook_stand_in(cli, graph, agent, thread_hook).await? {
+            if let Some(Some(stand_in)) = thread_hook_stand_in(cli, graph, agent, key, thread_hook).await? {
                 // A retired principal acts for no one, as every hook of it does.
                 if graph.get::<PrincipalView>(stand_in).await?.active()? {
                     holdings = working_set::read(graph, Holder::Principal(stand_in), &extent).await?;

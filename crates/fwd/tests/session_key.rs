@@ -442,3 +442,24 @@ async fn the_agents_next_command_moves_a_principal_bound_since_under_its_convers
     assert_eq!(s.principal("lead-late")?["subject"], format!("claude-code:{X}/main"));
     Ok(())
 }
+
+/// While a new conversation of a desktop session fwd knows is not listed by the app's record yet,
+/// the hook of the session's own thread acts for no one, not for the principal FWD_AS names, as a
+/// thread's hooks did before agents named themselves: its inbox hook leaves the person's
+/// notification unread, rather than putting it into this agent's context.
+#[test]
+fn a_threads_hook_awaiting_the_app_acts_for_no_one() -> Result<()> {
+    let s = Scratch::new()?;
+    s.app_lists(C1, &[])?;
+    s.json(&s.alpha, &stamped(C1, "main"), &["principal", "add", "lead-sam", "--role", "lead"])?;
+    s.json(&s.alpha, &[], &["--as", "lead-sam", "ask", "--to", "tester", "Is the list kept?"])?;
+    let person = [("FWD_AS", "tester")];
+    s.text(&s.alpha, &person, &["--format", "json", "watch", "--count", "1", "--timeout", "60"])?;
+    let batch = json!({"session_id": C2, "hook_event_name": "PostToolBatch", "tool_calls": []});
+    let popped =
+        s.hook_with(&batch, &person, &["inbox", "pop", "--format", "hook", "--hook-event", "PostToolBatch"])?;
+    assert_eq!(popped, "", "the hook acts for no one");
+    let unread = s.json(&s.alpha, &person, &["inbox", "--unread"])?;
+    assert_eq!(unread.as_array().map(Vec::len), Some(1), "{unread}");
+    Ok(())
+}

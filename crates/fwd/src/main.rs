@@ -3200,7 +3200,9 @@ async fn caller(
             let found = bound_here(client, subject, !binds).await?;
             let bound = if binds {
                 found.map(|p| p.id())
-            } else if let Some(stand_in) = thread_hook_stand_in(cli, graph, subject, thread_hook).await? {
+            } else if let Some(stand_in) =
+                thread_hook_stand_in(cli, graph, subject, calling.session_key.as_ref(), thread_hook).await?
+            {
                 stand_in
             } else {
                 subject::caller_bound(graph, found, subject, typed_as).await?
@@ -3311,18 +3313,25 @@ pub(crate) async fn bound_here(client: &Client, subject: &str, catching_up: bool
 
 /// Whom the hook of a session's own thread (`thread_hook`) acts for while no principal of the
 /// project, retired or not, is bound to its agent `subject`: the principal `--as` or FWD_AS names, as
-/// the hooks did before agents named themselves, or no one without either. None for any other
-/// command, and while a principal is bound, which the command then acts as, or, retired, acts for
-/// no one. A principal bound to the thread in another project does not count: the thread acts in
-/// this project, as every other hook of it does, through the stand-in.
+/// the hooks did before agents named themselves, or no one without either; and no one where the
+/// session's key `key` awaits the app (`session_key::Origin::awaits_the_app`), inside a desktop
+/// session fwd knows whose record does not list the conversation yet, whose own agents are about to
+/// find their principals again, so that no stand-in's notifications are popped into its context and
+/// marked read. None for any other command, and while a principal is bound, which the command then
+/// acts as, or, retired, acts for no one. A principal bound to the thread in another project does
+/// not count: the thread acts in this project, as every other hook of it does, through the stand-in.
 async fn thread_hook_stand_in(
     cli: &Cli,
     graph: &ProjectGraph,
     subject: &str,
+    key: Option<&Key>,
     thread_hook: bool,
 ) -> Result<Option<Option<EntityId>>> {
     if !thread_hook || subject::principal_of(graph, subject).await?.is_some() {
         return Ok(None);
+    }
+    if key.is_some_and(|key| key.origin.awaits_the_app()) {
+        return Ok(Some(None));
     }
     Ok(Some(match cli.act_as.as_deref() {
         Some(name) => Some(act_as(graph, name).await?),
