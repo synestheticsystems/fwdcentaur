@@ -271,10 +271,14 @@ impl Recording {
     /// first, each in a transaction of its own, then the project `graph` is of, in one transaction
     /// with the records, so that a command that fails on the way leaves the carried conversation
     /// unrecorded, and the next command that carries it finishes the move. Two first commands at
-    /// once may both record, and the duplicates name one session, which is harmless; two that move
-    /// different principals onto one agent leave both bound to it, which the agent's next command
-    /// refuses, listing them for it to retire one, as two `fwd principal add`s at once always could.
-    /// It gives what it left behind, for the command to say.
+    /// once may both record, and the duplicates name one session, which is harmless. Two that carry
+    /// different conversations of the session may each move to one agent the principal bound under
+    /// the conversation it carries, and leave both bound to that agent. Where both are retired, the
+    /// agent acts as the one that wrote last. Where neither is, every command that carries the
+    /// agent's subject is refused from then on, listing them, as after two `fwd principal add`s at
+    /// once, until one that does not carry it retires one of them: the person's, another agent's,
+    /// or one of the agent's own that the plugin did not stamp, with `--as` typed
+    /// (`subject::principal_of`). It gives what it left behind, for the command to say.
     pub async fn write(self, graph: &ProjectGraph) -> Result<Vec<LeftBehind>> {
         let (session, carried, listed) = match self {
             Recording::Conversations { session, carried, listed } => (session, carried, listed),
@@ -363,9 +367,14 @@ impl CatchUp {
 /// app's record did not list its conversation yet, is; the latest conversation's first, and a
 /// retired one only where no principal is bound to `subject` and none that is not retired moves, as
 /// at first contact (`moving`). It reads nothing beyond `principals`, the project's, which the
-/// command read to find its own, unless one that could move is bound to the same agent id under
-/// another subject: a subagent's id is its own, so an agent that never named itself pays nothing
-/// more. It writes nothing.
+/// command read to find its own, unless a principal is bound to the same agent id under another
+/// subject: one that is not retired, or, while no principal is bound to `subject`, a retired one.
+/// Whether that subject names a conversation of this session it cannot tell without reading, so it
+/// then reads the conversations recorded for the session and, where some are, the node's projects.
+/// A subagent's id is its own, so a subagent that never named itself pays nothing more. A session's
+/// own thread has the same id in every session ([`subject::MAIN`]), so one that acts as no
+/// principal that is not retired pays those reads at each of its commands, wherever such a
+/// principal is bound to another session's own thread in the project. It writes nothing.
 pub async fn catch_up(graph: &ProjectGraph, subject: &str, principals: &[PrincipalView]) -> Result<CatchUp> {
     let (Some(key), Some(agent)) = (subject::session_of(subject), subject::agent_of(subject)) else {
         return Ok(CatchUp::default());

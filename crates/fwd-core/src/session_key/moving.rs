@@ -2,16 +2,21 @@
 //! move, and which stay, so that an agent acts under the key as a build from before the key had it
 //! act in a conversation of its session, retired or not, by the rules that bind a principal to an
 //! agent. An agent acts as the one principal bound to it, or, where several are, the one that is
-//! not retired (`subject::principal_among`), so a retired principal holds no place against one that
-//! is not: a session's own thread can have a retired principal under each earlier conversation
-//! beside one that is not, its lead succeeded after each rewind. So the principals that are not
-//! retired move first, each only to a place no other that is not retired holds, and one that holds
-//! lead only where no other leads the session, since a session has one lead
-//! (`ops::lead_of_session`); then a retired one moves only to a place no principal holds, since an
-//! agent two retired principals are bound to is refused every command. A principal that is not
-//! retired and stays is never left silently: the command that moves says so, naming it and the one
-//! that holds its place ([`LeftBehind`]). A retired one that stays is not said: it writes nothing,
-//! and its agent acts as the one that holds the place.
+//! not retired, and where every one is retired the one that wrote last
+//! (`subject::principal_among`). So a retired principal holds no place against one that is not: a
+//! session's own thread can have a retired principal under each earlier conversation beside one
+//! that is not, its lead succeeded after each rewind. The principals that are not retired move
+//! first, each only to a place no other that is not retired holds, and one that holds lead only
+//! where no other leads the session, since a session has one lead (`ops::lead_of_session`). Then a
+//! retired one moves only to a place no principal holds. Beside one that is not retired it would
+//! take no place. Beside a retired one, its agent would act as whichever of the two wrote last,
+//! which need not be the one the move reaches first in the order it is given the conversations
+//! ([`plan`]): at a conversation's first command, the one under the conversation the command
+//! carries, then the one under the latest, so that the agent acts as the principal a build from
+//! before the key had it act as in the conversation it runs in. A principal that is not retired and
+//! stays is never left silently: the command that moves says so, naming it and the one that holds
+//! its place ([`LeftBehind`]). A retired one that stays is not said: it writes nothing, and its
+//! agent acts as the one that holds the place.
 
 use crate::model::{AgentRole, PrincipalView};
 use crate::ops;
@@ -105,7 +110,8 @@ pub(super) fn plan(
                 let Some(to) = subject::under_key(&was, key)? else { continue };
                 if retired {
                     // Beside one that is not retired it would take no place, and beside a retired one
-                    // its agent would be refused every command, so it stays, unsaid.
+                    // its agent would act as whichever of the two wrote last, which need not be the
+                    // one `from`'s order reaches first, so it stays, unsaid.
                     if principals.iter().any(|q| q.id() != p.id() && bound.get(&q.id()) == Some(&to)) {
                         continue;
                     }

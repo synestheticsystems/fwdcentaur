@@ -223,6 +223,55 @@ async fn a_sessions_bound_agents_are_found_by_the_session() -> Result<()> {
     Ok(())
 }
 
+/// An implementer of `graph`'s project named `handle` and bound to `subject`, made whatever is
+/// bound to the subject already, as two commands at once, or a move to a session's key, leave one
+/// principal beside another: retired unless `active`, and having last written at `last_active`.
+async fn bound_beside(
+    graph: &ProjectGraph,
+    handle: &str,
+    subject: &str,
+    active: bool,
+    last_active: Option<i64>,
+) -> Result<EntityId> {
+    let trx = graph.begin();
+    let made = trx
+        .create(&Principal {
+            project: graph.project(),
+            kind: PrincipalKind::Agent,
+            handle: handle.into(),
+            display_name: handle.into(),
+            auth_subject: None,
+            agent_role: Some(AgentRole::Implementer),
+            active,
+            member: Some(true),
+            subject: Some(subject.into()),
+            succeeded_by: None,
+            serves: None,
+            last_active,
+        })
+        .await?
+        .id();
+    trx.commit().await?;
+    Ok(made)
+}
+
+/// Records that `principal` last wrote at `at`.
+async fn wrote_at(graph: &ProjectGraph, principal: EntityId, at: i64) -> Result<()> {
+    let trx = graph.begin();
+    trx.edit(&graph.get::<PrincipalView>(principal).await?)?.last_active()?.set(&Some(at))?;
+    Ok(trx.commit().await?)
+}
+
+/// The principal a command that carries `subject` acts as (`subject::principal_among`), which must
+/// be the same whichever way round the project's principals are read.
+async fn acts_as(graph: &ProjectGraph, subject: &str) -> Result<Option<EntityId>> {
+    let mut principals = ops::principals(graph).await?;
+    let found = subject::principal_among(&principals, subject)?.map(|p| p.id());
+    principals.reverse();
+    assert_eq!(subject::principal_among(&principals, subject)?.map(|p| p.id()), found, "read the other way round");
+    Ok(found)
+}
+
 /// Two principals bound to one subject (two `add`s of one agent at once): the one that is not
 /// retired acts; two that are not are refused, listed by id, never guessed.
 #[tokio::test]
@@ -232,25 +281,7 @@ async fn a_subject_two_principals_carry_is_the_active_ones_or_refused() -> Resul
     let first =
         ops::add_principal(&graph, "impl-one", Some(AgentRole::Implementer), None, None, None, Some(&a1)).await?;
     // The race: a second made as though the first were not there yet.
-    let trx = graph.begin();
-    let second = trx
-        .create(&Principal {
-            project: graph.project(),
-            kind: PrincipalKind::Agent,
-            handle: "impl-two".into(),
-            display_name: "impl-two".into(),
-            auth_subject: None,
-            agent_role: Some(AgentRole::Implementer),
-            active: true,
-            member: Some(true),
-            subject: Some(a1.clone()),
-            succeeded_by: None,
-            serves: None,
-            last_active: Some(fwd_core::now_ms()),
-        })
-        .await?
-        .id();
-    trx.commit().await?;
+    let second = bound_beside(&graph, "impl-two", &a1, true, Some(fwd_core::now_ms())).await?;
     let both = refusal(subject::caller(&graph, &a1, None).await);
     assert!(
         both.starts_with("2 principals of this project are bound to the Claude Code agent claude-code:s1/a1")
@@ -260,6 +291,47 @@ async fn a_subject_two_principals_carry_is_the_active_ones_or_refused() -> Resul
     );
     ops::retire_principal(&graph, &second.to_base64()).await?;
     assert_eq!(subject::caller(&graph, &a1, None).await?, Some(first));
+    Ok(())
+}
+
+/// Several principals bound to one subject and every one of them retired, as a principal moved to
+/// its session's key beside a retired one, and retired in its turn, leaves them: the command acts
+/// as the one that wrote last. One that never wrote counts lowest, and between two that wrote at
+/// the same moment, or never, the greater id decides, so that the answer does not turn on the order
+/// they are read in. One of them brought back is the one the command acts as, whatever the others
+/// wrote, and a second brought back beside it is refused, as two that are not retired always are.
+#[tokio::test]
+async fn a_subject_only_retired_principals_carry_is_the_one_that_wrote_last() -> Result<()> {
+    let graph = project().await?;
+    let a1 = agent("a1");
+    let mut bound = Vec::new();
+    for handle in ["impl-one", "impl-two", "impl-three"] {
+        bound.push(bound_beside(&graph, handle, &a1, false, None).await?);
+    }
+    bound.sort();
+    let (least, middle, greatest) = (bound[0], bound[1], bound[2]);
+    assert_eq!(acts_as(&graph, &a1).await?, Some(greatest), "none ever wrote: the greatest id");
+    // The one that wrote last has the least id, and the one that never wrote the greatest, so that
+    // the ids alone would give another answer.
+    wrote_at(&graph, least, 2_000).await?;
+    wrote_at(&graph, middle, 1_000).await?;
+    assert_eq!(acts_as(&graph, &a1).await?, Some(least), "the one that wrote last");
+    wrote_at(&graph, middle, 2_000).await?;
+    assert_eq!(acts_as(&graph, &a1).await?, Some(middle), "two wrote at the same moment: the greater id");
+
+    // Brought back as a person brings one back, naming it with `--as`.
+    let bring_back =
+        async |id: EntityId| ops::add_principal(&graph, &id.to_base64(), None, None, None, Some(id), None).await;
+    bring_back(greatest).await?;
+    assert_eq!(acts_as(&graph, &a1).await?, Some(greatest), "the one that is not retired, though it never wrote");
+    bring_back(least).await?;
+    let two = refusal(subject::principal_of(&graph, &a1).await);
+    assert!(
+        two.contains("are bound to the Claude Code agent claude-code:s1/a1, and a command acts as one")
+            && two.contains(&greatest.to_base64()[..8])
+            && two.contains(&least.to_base64()[..8]),
+        "{two}"
+    );
     Ok(())
 }
 
