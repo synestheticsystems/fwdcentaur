@@ -277,6 +277,39 @@ fn a_principal_bound_under_its_conversations_id_moves_to_the_key() -> Result<()>
     Ok(())
 }
 
+/// A subagent named itself before fwd read the app's id, and retired itself when its job ended, as
+/// the skills tell it to; the session's lead is bound beside it. Resumed after a rewind, as the
+/// skills tell every resumed subagent, it is named by `fwd whoami` as its retired principal, is
+/// refused a write with the way back, and comes back with `fwd principal add <its name> --role
+/// <role>`, bound under the key from then on; the lead is the lead throughout.
+#[test]
+fn a_resumed_subagents_retired_principal_is_named_refused_and_comes_back_under_the_key() -> Result<()> {
+    let s = Scratch::new()?;
+    let before = |agent| [("FWD_CLAUDE_SESSION", C1), ("FWD_CLAUDE_AGENT", agent)];
+    s.json(&s.alpha, &before("main"), &["principal", "add", "lead-old", "--role", "lead"])?;
+    s.json(&s.alpha, &before("a1"), &["principal", "add", "impl-done", "--role", "implementer"])?;
+    s.json(&s.alpha, &before("a1"), &["principal", "retire", "impl-done"])?;
+    s.app_lists(C2, &[C1])?;
+    let lead = s.json(&s.alpha, &stamped(C2, "main"), &["whoami"])?;
+    assert_eq!(lead["principal"]["handle"], "lead-old", "{lead}");
+
+    let named = s.json(&s.alpha, &stamped(C2, "a1"), &["whoami"])?;
+    assert_eq!(named["principal"]["handle"], "impl-done", "{named}");
+    assert_eq!(named["principal"]["active"], false, "{named}");
+    assert_eq!(named["session"]["keyed_by"], "app", "{named}");
+    let refused = s.refusal(&s.alpha, &stamped(C2, "a1"), &["task", "create", "More work"])?;
+    let way_back = "`@impl-done` is retired, and a retired principal writes nothing, since no picker offers it: to write again, bring it back first with `fwd principal add impl-done --role implementer`, run as it";
+    assert!(refused.contains(way_back), "{refused}");
+    s.json(&s.alpha, &stamped(C2, "a1"), &["principal", "add", "impl-done", "--role", "implementer"])?;
+    let back = s.json(&s.alpha, &stamped(C2, "a1"), &["whoami"])?;
+    assert_eq!((&back["principal"]["handle"], &back["principal"]["active"]), (&json!("impl-done"), &json!(true)));
+    assert_eq!(back["session"]["keyed_by"], "app", "{back}");
+    assert_eq!(s.principal("impl-done")?["subject"], format!("claude-code:{X}/a1"));
+    let lead = s.json(&s.alpha, &stamped(C2, "main"), &["whoami"])?;
+    assert_eq!(lead["principal"]["handle"], "lead-old", "{lead}");
+    Ok(())
+}
+
 /// An engine an agent starts from inside the session inherits its app id, with a conversation of
 /// its own the app's record does not list: it is not the session, and is keyed by its own
 /// conversation, as an unknown conversation named to `fwd prime --session` is.

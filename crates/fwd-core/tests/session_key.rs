@@ -106,6 +106,13 @@ async fn acting(graph: &ProjectGraph, subject: &str) -> Result<Option<EntityId>>
     subject::caller(graph, subject, None).await
 }
 
+/// `fwd principal add <name>`, with `role` where one is given, as the agent `subject` runs it in
+/// `graph`'s project, acting as the principal bound to it: how a retired principal comes back.
+async fn add_as(graph: &ProjectGraph, subject: &str, name: &str, role: Option<AgentRole>) -> Result<EntityId> {
+    let acting = acting(graph, subject).await?;
+    ops::add_principal(graph, name, role, None, None, acting, Some(subject)).await
+}
+
 async fn bound_subject(graph: &ProjectGraph, principal: EntityId) -> Result<Option<String>> {
     Ok(graph.get::<PrincipalView>(principal).await?.subject()?)
 }
@@ -191,7 +198,7 @@ async fn a_recorded_conversation_without_the_apps_id_is_the_sessions_and_an_unkn
 /// Principals bound under a conversation's id, as every principal was before the app's id was read,
 /// move to the key once, in every project, as the first command that carries the conversation with
 /// the key records it; a second command reads the graph alone and writes nothing. A retired
-/// principal stays, and a Codex thread's subject is no Claude Code agent's.
+/// principal moves too, and a Codex thread's subject is no Claude Code agent's.
 #[tokio::test]
 async fn principals_bound_under_a_conversations_id_move_to_the_key_once_in_every_project() -> Result<()> {
     let t = two().await?;
@@ -206,7 +213,7 @@ async fn principals_bound_under_a_conversations_id_move_to_the_key_once_in_every
     assert_eq!(bound_subject(&t.alpha, lead).await?, Some(under(X, MAIN)));
     assert_eq!(bound_subject(&t.alpha, sub).await?, Some(under(X, "a7b8a42")));
     assert_eq!(bound_subject(&t.beta, their_lead).await?, Some(under(X, MAIN)), "in the other project too");
-    assert_eq!(bound_subject(&t.alpha, gone).await?, Some(under(C1, "a0ld")), "a retired principal stays");
+    assert_eq!(bound_subject(&t.alpha, gone).await?, Some(under(X, "a0ld")), "a retired principal moves too");
     assert_eq!(bound_subject(&t.alpha, codex).await?, Some(format!("codex:{C1}/{C1}")));
     assert_eq!(records(&t).await?, 1);
 
@@ -315,6 +322,92 @@ async fn no_move_and_no_naming_gives_a_session_a_second_lead() -> Result<()> {
     Ok(())
 }
 
+/// A subagent retired its principal when its job ended, in the conversation it was named in; the
+/// session met this build after a rewind. The first command moves the retired principal to the key,
+/// so that the subagent, resumed in the later conversation, acts as it, retired, as a build from
+/// before the key has it act in its own conversation, and `fwd principal add`, run as it, brings it
+/// back there, bound under the key.
+#[tokio::test]
+async fn a_subagents_retired_principal_moves_to_the_key_and_comes_back_there() -> Result<()> {
+    let t = two().await?;
+    let done = name(&t.alpha, &under(C1, "a1"), "impl-done", AgentRole::Implementer).await?;
+    ops::retire_principal(&t.alpha, "impl-done").await?;
+    assert_eq!(command(&t.alpha, C2, Some(X), lists(&[C2, C1])).await?, (app_key(), Vec::new()));
+    assert_eq!(bound_subject(&t.alpha, done).await?, Some(under(X, "a1")));
+    assert_eq!(acting(&t.alpha, &under(X, "a1")).await?, Some(done));
+    assert_eq!(add_as(&t.alpha, &under(X, "a1"), "impl-done", Some(AgentRole::Implementer)).await?, done);
+    let back = t.alpha.get::<PrincipalView>(done).await?;
+    assert!(back.active()?, "brought back");
+    assert_eq!(back.subject()?, Some(under(X, "a1")));
+    Ok(())
+}
+
+/// A retired principal holds no agent's place against one that is not retired. An agent with a
+/// retired principal under the conversation the command carries and one that is not retired under
+/// another listed conversation acts as the one that is not retired, which moves to the key, while
+/// the retired one stays where it is, unsaid. Nor does a retired principal move where any principal,
+/// retired or not, is bound to its agent under the key. A retired one with no rival moves.
+#[tokio::test]
+async fn a_retired_principal_never_takes_the_place_of_one_that_is_not_retired() -> Result<()> {
+    let t = two().await?;
+    let gone = name(&t.alpha, &under(C1, "a1"), "impl-gone", AgentRole::Implementer).await?;
+    ops::retire_principal(&t.alpha, "impl-gone").await?;
+    let here = name(&t.alpha, &under(C2, "a1"), "impl-here", AgentRole::Implementer).await?;
+    let held = name(&t.alpha, &under(X, "a2"), "impl-held", AgentRole::Implementer).await?;
+    ops::retire_principal(&t.alpha, "impl-held").await?;
+    let stale = name(&t.alpha, &under(C2, "a2"), "impl-stale", AgentRole::Implementer).await?;
+    ops::retire_principal(&t.alpha, "impl-stale").await?;
+    let alone = name(&t.alpha, &under(C1, "a3"), "impl-alone", AgentRole::Implementer).await?;
+    ops::retire_principal(&t.alpha, "impl-alone").await?;
+
+    // The command carries C1, an earlier conversation resumed, so the retired one is reached first.
+    assert_eq!(command(&t.alpha, C1, Some(X), lists(&[C2, C1])).await?, (app_key(), Vec::new()));
+    assert_eq!(bound_subject(&t.alpha, here).await?, Some(under(X, "a1")));
+    assert_eq!(bound_subject(&t.alpha, gone).await?, Some(under(C1, "a1")));
+    assert_eq!(acting(&t.alpha, &under(X, "a1")).await?, Some(here));
+    assert_eq!(bound_subject(&t.alpha, stale).await?, Some(under(C2, "a2")));
+    assert_eq!(acting(&t.alpha, &under(X, "a2")).await?, Some(held));
+    assert_eq!(bound_subject(&t.alpha, alone).await?, Some(under(X, "a3")));
+    Ok(())
+}
+
+/// A session's own thread whose lead was succeeded after a rewind, and whose successor retired in
+/// turn, has a retired principal under each of its earlier conversations and none that is not
+/// retired. The one under the latest conversation the app's record lists moves to the key, and the
+/// thread acts as it, as a build from before the key had it act in that conversation; the earlier
+/// one stays where it is, unsaid.
+#[tokio::test]
+async fn an_own_thread_with_only_retired_principals_acts_as_the_one_under_its_latest_conversation() -> Result<()> {
+    let t = two().await?;
+    let first = name(&t.alpha, &under(C1, MAIN), "lead-one", AgentRole::Lead).await?;
+    let second =
+        ops::add_successor(&t.alpha, "lead-two", None, None, None, None, Some(&under(C2, MAIN)), "lead-one").await?;
+    ops::retire_principal(&t.alpha, "lead-two").await?;
+    assert_eq!(command(&t.alpha, C3, Some(X), lists(&[C3, C2, C1])).await?, (app_key(), Vec::new()));
+    assert_eq!(bound_subject(&t.alpha, second.successor).await?, Some(under(X, MAIN)));
+    assert_eq!(bound_subject(&t.alpha, first).await?, Some(under(C1, MAIN)));
+    assert_eq!(acting(&t.alpha, &under(X, MAIN)).await?, Some(second.successor));
+    Ok(())
+}
+
+/// A session has one lead (D119), and a retired lead leads nothing: moved to the key beside the
+/// session's lead, a retired lead gives the session no second one, and brought back it holds lead
+/// again only where the session has no other, as any principal coming back does; it comes back with
+/// another role.
+#[tokio::test]
+async fn a_retired_lead_moved_to_the_key_comes_back_as_lead_only_where_its_session_has_none() -> Result<()> {
+    let t = two().await?;
+    let old = name(&t.alpha, &under(C1, MAIN), "lead-old", AgentRole::Lead).await?;
+    ops::retire_principal(&t.alpha, "lead-old").await?;
+    name(&t.alpha, &under(C2, "a1"), "lead-sub", AgentRole::Lead).await?;
+    assert_eq!(command(&t.alpha, C2, Some(X), lists(&[C2, C1])).await?, (app_key(), Vec::new()));
+    assert_eq!(acting(&t.alpha, &under(X, MAIN)).await?, Some(old));
+    let refused = add_as(&t.alpha, &under(X, MAIN), "lead-old", None).await.expect_err("a second lead");
+    assert!(format!("{refused:#}").contains("has a lead already, @lead-sub"), "{refused:#}");
+    assert_eq!(add_as(&t.alpha, &under(X, MAIN), "lead-old", Some(AgentRole::Implementer)).await?, old);
+    Ok(())
+}
+
 /// A conversation recorded for one session that the app's record of another lists is refused,
 /// naming both; one that record does not list keeps its own id, the recorded session's principal
 /// out of reach; and a principal under a conversation the record does not list stays.
@@ -392,6 +485,28 @@ async fn a_straggler_bound_after_its_conversation_was_recorded_is_moved_by_the_a
     assert_eq!(bound_subject(&t.alpha, sub).await?, Some(under(C1, "a1")));
     // A subagent that never named itself has no principal of its id anywhere: nothing to move.
     assert!(!catch_up(&t.alpha, &under(X, "a2")).await?);
+    Ok(())
+}
+
+/// A principal an older build bound under a recorded conversation's id, after the conversation was
+/// recorded, and retired there is moved by its agent's next command that finds no principal under
+/// the key, as one that is not retired is; where a principal, retired or not, is bound to the agent
+/// under the key, the retired one stays.
+#[tokio::test]
+async fn a_retired_straggler_is_moved_by_its_agents_next_command_where_nothing_holds_its_place() -> Result<()> {
+    let t = two().await?;
+    command(&t.alpha, C1, Some(X), lists(&[C1])).await?;
+    let late = name(&t.alpha, &under(C1, "a1"), "impl-late", AgentRole::Implementer).await?;
+    ops::retire_principal(&t.alpha, "impl-late").await?;
+    assert!(catch_up(&t.alpha, &under(X, "a1")).await?);
+    assert_eq!(acting(&t.alpha, &under(X, "a1")).await?, Some(late));
+    let held = name(&t.alpha, &under(X, "a2"), "impl-held", AgentRole::Implementer).await?;
+    ops::retire_principal(&t.alpha, "impl-held").await?;
+    let stale = name(&t.alpha, &under(C1, "a2"), "impl-stale", AgentRole::Implementer).await?;
+    ops::retire_principal(&t.alpha, "impl-stale").await?;
+    assert!(!catch_up(&t.alpha, &under(X, "a2")).await?);
+    assert_eq!(bound_subject(&t.alpha, stale).await?, Some(under(C1, "a2")));
+    assert_eq!(acting(&t.alpha, &under(X, "a2")).await?, Some(held));
     Ok(())
 }
 
@@ -486,6 +601,32 @@ async fn a_session_rewound_after_a_back_out_is_keyed_again_with_its_principals()
     assert_eq!(command(&t.alpha, C2, Some(X), lists(&[C2, C1])).await?, (app_key(), Vec::new()));
     assert_eq!(bound_subject(&t.alpha, lead).await?, Some(under(X, MAIN)));
     assert_eq!(session_key::named(&t.alpha, C1).await?, app_key(), "recorded anew beside its undone record");
+    Ok(())
+}
+
+/// The back-out after retired principals moved: the session's lead was succeeded after a rewind and
+/// its successor retired, and a subagent retired its principal, then came back under the key. Each
+/// principal under the key, retired or not, goes back under the session's latest conversation,
+/// where a build from before the key finds it for the agent bound to it; the retired lead the move
+/// left under an earlier conversation stays there, where that build found it before.
+#[tokio::test]
+async fn the_back_out_puts_moved_retired_principals_where_a_build_from_before_the_key_finds_them() -> Result<()> {
+    let t = two().await?;
+    let first = name(&t.alpha, &under(C1, MAIN), "lead-one", AgentRole::Lead).await?;
+    let second =
+        ops::add_successor(&t.alpha, "lead-two", None, None, None, None, Some(&under(C2, MAIN)), "lead-one").await?;
+    ops::retire_principal(&t.alpha, "lead-two").await?;
+    let done = name(&t.alpha, &under(C1, "a1"), "impl-done", AgentRole::Implementer).await?;
+    ops::retire_principal(&t.alpha, "impl-done").await?;
+    command(&t.alpha, C3, Some(X), lists(&[C3, C2, C1])).await?;
+    add_as(&t.alpha, &under(X, "a1"), "impl-done", None).await?;
+
+    let undone = session_key::undo(&t.alpha).await?;
+    assert_eq!(undone[0].conversation, C3);
+    assert_eq!(acting(&t.alpha, &under(C3, MAIN)).await?, Some(second.successor));
+    assert_eq!(acting(&t.alpha, &under(C1, MAIN)).await?, Some(first));
+    assert_eq!(acting(&t.alpha, &under(C3, "a1")).await?, Some(done));
+    assert!(t.alpha.get::<PrincipalView>(done).await?.active()?, "it stays back");
     Ok(())
 }
 

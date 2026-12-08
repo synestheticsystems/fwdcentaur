@@ -21,12 +21,13 @@
 //! conversation the app's record lists for the session that no command has recorded; every later
 //! command, hook or address that names one of them finds the session through its record. As it
 //! records them it moves to the key the principals bound under their ids, as every principal was
-//! bound before (`moving`), and a command that finds no principal under the key moves one bound
-//! since under a recorded conversation's id ([`catch_up`]). So a command that only reads, `fwd
-//! whoami` or `fwd prime` among them, may write both. fwd never infers that a conversation belongs
-//! to a session: it joins one only where the app's record of that session lists it, so a session
-//! forked from another never takes its principals. The back-out ([`undo`]) puts every principal
-//! back under its session's latest conversation, for a build from before the key.
+//! bound before, retired ones included (`moving`), and a command that finds none under the key that
+//! is not retired moves one bound since under a recorded conversation's id ([`catch_up`]). So a
+//! command that only reads, `fwd whoami` or `fwd prime` among them, may write both. fwd never infers
+//! that a conversation belongs to a session: it joins one only where the app's record of that
+//! session lists it, so a session forked from another never takes its principals. The back-out
+//! ([`undo`]) puts every principal back under its session's latest conversation, for a build from
+//! before the key.
 
 mod moving;
 mod undo;
@@ -265,7 +266,7 @@ impl Recording {
     /// Dates the records of a conversation a command carries for the first time; or records for the
     /// session the carried conversation, and each conversation the app's record lists that has no
     /// record but one the back-out undid (one recorded for another session is left alone), and
-    /// moves to the key the active principals bound under their ids, in every project, the carried
+    /// moves to the key the principals bound under their ids, in every project, the carried
     /// conversation's first, then the others', latest first (`moving`). The other projects move
     /// first, each in a transaction of its own, then the project `graph` is of, in one transaction
     /// with the records, so that a command that fails on the way leaves the carried conversation
@@ -359,17 +360,20 @@ impl CatchUp {
 /// Where no principal of `graph`'s project that is not retired is bound to `subject`, an agent's
 /// under its session's key, finds the one to move to it: bound to the same agent under a
 /// conversation recorded for the session, as one an older build bound there, or one bound while the
-/// app's record did not list its conversation yet, is; the latest conversation's first. It reads
-/// nothing beyond `principals`, the project's, which the command read to find its own, unless one
-/// that is not retired is bound to the same agent id under another subject: a subagent's id is its
-/// own, so an agent that never named itself pays nothing more. It writes nothing.
+/// app's record did not list its conversation yet, is; the latest conversation's first, and a
+/// retired one only where no principal is bound to `subject` and none that is not retired moves, as
+/// at first contact (`moving`). It reads nothing beyond `principals`, the project's, which the
+/// command read to find its own, unless one that could move is bound to the same agent id under
+/// another subject: a subagent's id is its own, so an agent that never named itself pays nothing
+/// more. It writes nothing.
 pub async fn catch_up(graph: &ProjectGraph, subject: &str, principals: &[PrincipalView]) -> Result<CatchUp> {
     let (Some(key), Some(agent)) = (subject::session_of(subject), subject::agent_of(subject)) else {
         return Ok(CatchUp::default());
     };
+    let vacant = subject::bound_to(principals, subject).is_empty();
     let elsewhere = |p: &PrincipalView| {
         let bound = p.subject().ok().flatten();
-        p.active().unwrap_or(false)
+        (vacant || p.active().unwrap_or(false))
             && bound.is_some_and(|bound| bound != subject && subject::agent_of(&bound) == Some(agent))
     };
     if !principals.iter().any(elsewhere) {
