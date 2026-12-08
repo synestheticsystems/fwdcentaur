@@ -3404,8 +3404,10 @@ fn reads_about_caller(command: &Command) -> bool {
 /// unless `--as` is typed on its command line, and acting as no one there, without `--as` or
 /// FWD_AS ([`caller`]), its reads of its own inbox and tasks ([`refuse_unstamped`]); a hook's
 /// command carries the subject of the agent whose hook fired, in the hook's JSON
-/// ([`hook_ids_here`]). A retired principal writes nothing but `principal add`, which, run as
-/// it, brings it back ([`refuse_retired`]), and reads as before.
+/// ([`hook_ids_here`]). Inside a desktop session fwd knows whose record in the app does not list
+/// the agent's conversation yet, the refusal says what `fwd prime` says then, that the session's
+/// own agents wait (`session_key::Origin::awaiting_the_app`). A retired principal writes nothing
+/// but `principal add`, which, run as it, brings it back ([`refuse_retired`]), and reads as before.
 pub(crate) async fn refuse_by_identity(app: &App, command: &Command, writes: bool) -> Result<()> {
     match &app.subject {
         Some(subject) if app.acting.is_none() => {
@@ -3414,7 +3416,15 @@ pub(crate) async fn refuse_by_identity(app: &App, command: &Command, writes: boo
                 Command::Principal { command: PrincipalCommand::Add { .. } | PrincipalCommand::Bind { .. } }
             );
             if (writes && !names_itself) || reads_about_caller(command) {
-                bail!(subject::unnamed(subject));
+                // Inside a desktop session fwd knows whose record does not list the conversation yet,
+                // the agent waits rather than naming itself, as `fwd prime` tells it.
+                match app.session_key.as_ref().and_then(|key| key.origin.awaiting_the_app()) {
+                    Some(words) => bail!(
+                        "this command runs as {}, which acts as no principal yet: {words}",
+                        subject::words(subject)
+                    ),
+                    None => bail!(subject::unnamed(subject)),
+                }
             }
         }
         Some(_) => {}

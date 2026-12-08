@@ -305,7 +305,7 @@ fn an_unbound_agent_is_told_what_fwd_knows_of_its_session() -> Result<()> {
     assert!(kept.contains(&format!("claude-code:{X}/main")) && kept.contains("name yourself"), "{kept}");
     assert!(!kept.contains("--succeeds"), "{kept}");
     let awaiting = s.text(&s.alpha, &stamped(C2, "main"), &["prime", "--format", "text"])?;
-    let notice = format!("This conversation runs inside the desktop session {X}, whose agents fwd knows, but the desktop app's record of that session does not list this conversation");
+    let notice = format!("this conversation runs inside the desktop session {X}, whose agents fwd knows, but the desktop app's record of that session does not list this conversation");
     assert!(awaiting.contains(&notice) && !awaiting.contains("--succeeds"), "{awaiting}");
     let fix = s.json(&s.alpha, &stamped(C2, "main"), &["prime"])?["fix"].as_str().unwrap_or_default().to_string();
     assert!(fix.starts_with(&format!("this conversation runs inside the desktop session {X}")), "{fix}");
@@ -461,5 +461,27 @@ fn a_threads_hook_awaiting_the_app_acts_for_no_one() -> Result<()> {
     assert_eq!(popped, "", "the hook acts for no one");
     let unread = s.json(&s.alpha, &person, &["inbox", "--unread"])?;
     assert_eq!(unread.as_array().map(Vec::len), Some(1), "{unread}");
+    Ok(())
+}
+
+/// An agent waiting for the app to write its new conversation down is refused a write with what
+/// `fwd prime` tells it then, not with the advice to name itself or take a principal over.
+#[test]
+fn a_write_awaiting_the_app_is_refused_with_what_prime_says() -> Result<()> {
+    let s = Scratch::new()?;
+    s.app_lists(C1, &[])?;
+    s.json(&s.alpha, &stamped(C1, "main"), &["principal", "add", "lead-sam", "--role", "lead"])?;
+    let refused = s.refusal(&s.alpha, &stamped(C2, "main"), &["task", "create", "Too early"])?;
+    let prefix =
+        format!("this command runs as the Claude Code agent claude-code:{C2}/main, which acts as no principal yet: ");
+    let words = refused.trim().split_once(&prefix).map(|(_, words)| words.to_string());
+    let words = words.unwrap_or_else(|| panic!("{refused}"));
+    assert!(
+        words.starts_with(&format!("this conversation runs inside the desktop session {X}, whose agents fwd knows")),
+        "{words}"
+    );
+    assert!(!refused.contains("principal bind") && !refused.contains("take over"), "{refused}");
+    let primed = s.text(&s.alpha, &stamped(C2, "main"), &["prime", "--format", "text"])?;
+    assert!(primed.trim().ends_with(&format!("; {words}")), "prime says the same: {primed}");
     Ok(())
 }

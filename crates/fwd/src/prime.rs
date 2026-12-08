@@ -66,7 +66,7 @@ struct ReadFor {
 
 /// How an agent no principal is bound to comes to hold work, by what fwd knows of its session.
 #[derive(Debug, PartialEq, Eq)]
-enum WayIn<'a> {
+enum WayIn {
     /// It names itself. Its session is keyed by the desktop app's id, so a rewind or a `/clear` kept
     /// the session's principals and an agent bound to none is new to fwd; or it carries an app id
     /// whose record lists other conversations, as an engine started from inside a session does.
@@ -76,11 +76,12 @@ enum WayIn<'a> {
     /// It names itself, or succeeds the agent whose work it carries on: keyed by its conversation, as
     /// in a terminal, it may be one relaunched, and fwd cannot tell.
     NameOrSucceed,
-    /// It names nothing yet: it runs inside the desktop session `app_session`, whose agents fwd knows,
-    /// while the app's record of that session does not list its conversation (`why`), as in the
-    /// moments after a rewind or a `/clear` before the app writes the new conversation down, or as for
-    /// an engine started from inside the session, which is an agent of its own.
-    AwaitTheApp { app_session: &'a str, why: NotVouched },
+    /// It names nothing yet: it runs inside a desktop session fwd knows, whose record in the app does
+    /// not list its conversation, as in the moments after a rewind or a `/clear` before the app writes
+    /// the new conversation down, or as for an engine started from inside the session, which is an
+    /// agent of its own; with what it is told then (`session_key::Origin::awaiting_the_app`), which a
+    /// refused write tells it too.
+    AwaitTheApp(String),
 }
 
 /// `fwd prime` for the agent `primed` names. It runs from any directory, joining the daemon through
@@ -605,11 +606,10 @@ impl Primer {
         if self.holdings.is_empty() {
             let fix = match self.way_in() {
                 WayIn::NameItself => NAME_YOURSELF.to_string(),
-                WayIn::NameOrSucceed => format!("{NAME_YOURSELF}, or {SUCCEED} when this session carries on another's work"),
-                WayIn::AwaitTheApp { app_session, why } => format!(
-                    "this conversation runs inside the desktop session {app_session}, whose agents fwd knows, and the desktop app's record of that session {}: after going back to an earlier message or a /clear, the session's own agents run the command again shortly, once the app has written the conversation down, and name nothing; an engine started from inside the session is an agent of its own, and names itself with {NAME_YOURSELF}",
-                    why.words()
-                ),
+                WayIn::NameOrSucceed => {
+                    format!("{NAME_YOURSELF}, or {SUCCEED} when this session carries on another's work")
+                }
+                WayIn::AwaitTheApp(words) => words,
             };
             return json!({"state": "unbound", "page": self.page, "fix": fix});
         }
@@ -659,20 +659,20 @@ impl Primer {
             WayIn::NameOrSucceed => format!(
                 "{unbound}; name yourself with `{NAME_YOURSELF}`, or `{SUCCEED}` when this session carries on another's work"
             ),
-            WayIn::AwaitTheApp { app_session, why } => format!(
-                "{unbound}. This conversation runs inside the desktop session {app_session}, whose agents fwd knows, but the desktop app's record of that session {}, so fwd acts as none of them here: after going back to an earlier message or a /clear, the session's own agents run the command again shortly, once the app has written the conversation down, and name nothing; an engine started from inside the session is an agent of its own, and names itself with `{NAME_YOURSELF}`",
-                why.words()
-            ),
+            WayIn::AwaitTheApp(words) => format!("{unbound}; {words}"),
         }
     }
 
     /// How an agent no principal is bound to comes to hold work, by where its session's key comes
     /// from ([`WayIn`]): never by succession where the command carries an app id whose record lists
     /// anything, and never by naming itself inside a desktop session fwd knows.
-    fn way_in(&self) -> WayIn<'_> {
-        match self.agent.as_ref().map(|a| &a.origin) {
+    fn way_in(&self) -> WayIn {
+        let origin = self.agent.as_ref().map(|a| &a.origin);
+        if let Some(words) = origin.and_then(Origin::awaiting_the_app) {
+            return WayIn::AwaitTheApp(words);
+        }
+        match origin {
             Some(Origin::App) => WayIn::NameItself,
-            Some(Origin::NotVouched { app_session, why, known: true }) => WayIn::AwaitTheApp { app_session, why: *why },
             Some(Origin::NotVouched { why: NotVouched::NotListed, known: false, .. }) => WayIn::NameItself,
             Some(Origin::NotVouched { .. } | Origin::Conversation | Origin::Undone { .. }) | None => {
                 WayIn::NameOrSucceed
@@ -1230,14 +1230,9 @@ mod tests {
         let unread = Origin::NotVouched { app_session: "local_x".into(), why: NotVouched::Unread, known: false };
         assert!(text(unbound("claude-code:c9/main", unread, Format::Text)).contains("--succeeds"));
         let awaiting = text(unbound("claude-code:c9/main", nested(true), Format::Text));
-        assert_eq!(
-            awaiting,
-            format!("{}. This conversation runs inside the desktop session local_x, whose agents fwd knows, but the desktop app's record of that session does not list this conversation, so fwd acts as none of them here: after going back to an earlier message or a /clear, the session's own agents run the command again shortly, once the app has written the conversation down, and name nothing; an engine started from inside the session is an agent of its own, and names itself with `fwd principal add <name> --role <role>`", unbound_to("c9"))
-        );
-        let fix_awaiting = fix(unbound("claude-code:c9/main", nested(true), Format::Json));
-        assert!(fix_awaiting
-            .starts_with("this conversation runs inside the desktop session local_x, whose agents fwd knows"));
-        assert!(!fix_awaiting.contains("--succeeds"));
+        let words = "this conversation runs inside the desktop session local_x, whose agents fwd knows, but the desktop app's record of that session does not list this conversation, so fwd acts as none of them here: after going back to an earlier message or a /clear, the session's own agents run the command again shortly, once the app has written the conversation down, and name nothing; an engine started from inside the session is an agent of its own, and names itself with `fwd principal add <name> --role <role>`";
+        assert_eq!(awaiting, format!("{}; {words}", unbound_to("c9")));
+        assert_eq!(fix(unbound("claude-code:c9/main", nested(true), Format::Json)), words);
     }
 
     /// The `n`th intention assigned to the agent, with `words`, active or since fulfilled, as it

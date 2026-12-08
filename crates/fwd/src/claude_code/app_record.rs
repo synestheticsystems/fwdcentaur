@@ -183,7 +183,7 @@ mod tests {
             "sessionId": APP,
             "cliSessionId": null,
             "priorCliSessionIds": [FIRST],
-            "priorCliSessionLeftAt": 3,
+            "priorCliSessionLeftAt": {FIRST: 3},
             "lastActivityAt": 3,
         });
         write(folder.path(), "account", "org", &cleared);

@@ -73,7 +73,20 @@ impl Origin {
     /// `/clear` before the app writes the new conversation down, when the session's own agents are
     /// about to find their principals again and act for no one meanwhile.
     pub fn awaits_the_app(&self) -> bool {
-        matches!(self, Origin::NotVouched { known: true, .. })
+        self.awaiting_the_app().is_some()
+    }
+
+    /// What an agent whose key awaits the app ([`Origin::awaits_the_app`]) is told, where it holds
+    /// nothing (`fwd prime`) and where it is refused a write or a read of its own inbox or tasks:
+    /// that its conversation is one of a desktop session whose agents fwd knows, that the app has not
+    /// written it down, and that the session's own agents wait while an engine started from inside
+    /// the session names itself. One sentence, without a capital, for each reader to place.
+    pub fn awaiting_the_app(&self) -> Option<String> {
+        let Origin::NotVouched { app_session, why, known: true } = self else { return None };
+        Some(format!(
+            "this conversation runs inside the desktop session {app_session}, whose agents fwd knows, but the desktop app's record of that session {}, so fwd acts as none of them here: after going back to an earlier message or a /clear, the session's own agents run the command again shortly, once the app has written the conversation down, and name nothing; an engine started from inside the session is an agent of its own, and names itself with `fwd principal add <name> --role <role>`",
+            why.words()
+        ))
     }
 }
 
