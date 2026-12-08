@@ -64,7 +64,9 @@ impl Scratch {
             "FWD_HANDLE",
             "FWD_CLAUDE_SESSION",
             "FWD_CLAUDE_AGENT",
+            "FWD_CLAUDE_HOST_SESSION",
             "CLAUDE_CODE_SESSION_ID",
+            "CLAUDE_CODE_HOST_SESSION_ID",
         ] {
             command.env_remove(name);
         }
@@ -515,7 +517,16 @@ fn with_a_deadline_nothing_outlasts_it_and_a_reader_gone_costs_no_failure() -> R
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .args(args);
-        for name in ["FWD_PROJECT", "FWD_AS", "FWD_SCOPE", "FWD_DAEMON_BIN", "FWD_CLAUDE_SESSION", "FWD_CLAUDE_AGENT"] {
+        for name in [
+            "FWD_PROJECT",
+            "FWD_AS",
+            "FWD_SCOPE",
+            "FWD_DAEMON_BIN",
+            "FWD_CLAUDE_SESSION",
+            "FWD_CLAUDE_AGENT",
+            "FWD_CLAUDE_HOST_SESSION",
+            "CLAUDE_CODE_HOST_SESSION_ID",
+        ] {
             command.env_remove(name);
         }
         command
