@@ -7,7 +7,7 @@
 //! app's id for it, as [`SESSION_VAR`], [`AGENT_VAR`] and [`APP_SESSION_VAR`] ([`AgentIds`]). The
 //! subject is `claude-code:<key>/<agent>`, where the key is the session's: the app's id where the
 //! app vouches for the conversation, which stays the same as the person rewinds or clears the
-//! conversation, and otherwise the conversation's id (docs/DECISIONS.md, D276 and D277;
+//! conversation, and otherwise the conversation's id (docs/DECISIONS.md, D276, D277 and D278;
 //! `crate::session_key` finds it).
 //!
 //! A Codex thread that calls the daemon's MCP endpoint is a subject too, `codex:<session>/<thread>`

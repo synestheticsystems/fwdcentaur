@@ -5,7 +5,7 @@
 //! stamp carries the id of the session's conversation, the agent's id and, where the Claude desktop
 //! app hosts the session, the app's id for it, by which fwd keeps the session across its
 //! conversations where the app's own record lists the conversation ([`app_record`];
-//! `fwd_core::session_key`; D276 and D277).
+//! `fwd_core::session_key`; D276, D277 and D278).
 //!
 //! Claude Code applies a PreToolUse hook's change to a command only when the hook also approves the
 //! command (`permissionDecision: "allow"`), which skips the permission prompt and, in auto mode, the

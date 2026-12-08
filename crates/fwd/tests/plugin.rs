@@ -112,7 +112,7 @@ fn the_hook_stamps_a_command_of_fwd_alone_with_the_session_and_the_agent_and_app
 
 /// In a session the Claude desktop app hosts, Claude Code gives the hook the app's id for the
 /// session in its environment, and the stamp exports it beside the conversation's and the agent's,
-/// so that the command carries the three ids together (docs/DECISIONS.md, D277).
+/// so that the command carries the three ids together (docs/DECISIONS.md, D277 and D278).
 #[test]
 fn in_the_desktop_app_the_hook_stamps_the_apps_id_for_the_session_too() {
     let app = "local_0a0a0a0a-0a0a-4a0a-8a0a-0a0a0a0a0a0a";

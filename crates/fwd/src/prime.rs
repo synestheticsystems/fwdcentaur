@@ -71,7 +71,7 @@ enum WayIn {
     /// the session's principals and an agent bound to none is new to fwd; or it carries an app id
     /// whose record lists other conversations, as an engine started from inside a session does.
     /// Never succession, which the design ends where fwd knows the session (docs/DECISIONS.md,
-    /// D277).
+    /// D277 and D278).
     NameItself,
     /// It names itself, or succeeds the agent whose work it carries on: keyed by its conversation, as
     /// in a terminal, it may be one relaunched, and fwd cannot tell.
@@ -1187,9 +1187,9 @@ mod tests {
     /// An agent no principal is bound to is told how it comes to hold work by what fwd knows of its
     /// session: one keyed by its conversation, as in a terminal, to name itself or succeed another;
     /// one whose session the desktop app keys, or whose app id's record lists other conversations,
-    /// to name itself, never to succeed (docs/DECISIONS.md, D277); and one inside a desktop session
-    /// fwd knows, whose record does not list its conversation yet, to run the command again shortly,
-    /// and to name itself only as an engine started from inside the session.
+    /// to name itself, never to succeed (docs/DECISIONS.md, D277 and D278); and one inside a
+    /// desktop session fwd knows, whose record does not list its conversation yet, to run the
+    /// command again shortly, and to name itself only as an engine started from inside the session.
     #[test]
     fn an_unbound_agent_is_told_how_it_comes_to_hold_work_by_what_fwd_knows_of_its_session() {
         let unbound = |subject: &str, origin: Origin, format: Format| {

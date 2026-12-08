@@ -1,10 +1,10 @@
 //! A Claude Code session the desktop app hosts keeps its agents' principals across its
-//! conversations (docs/DECISIONS.md, D276 and D277; `fwd_core::session_key`): the CLI reads the
-//! app's id for the session beside the conversation's id, from the plugin's stamp, from a hook's
-//! environment or from an unstamped command's, and keys the session by it where the app's own record
-//! of the session lists the conversation, which these tests write where the app keeps it, under a
-//! scratch home folder. Each test runs the CLI against a scratch daemon of its own, which hosts two
-//! projects, alpha and beta, that the person `tester` made.
+//! conversations (docs/DECISIONS.md, D276, D277 and D278; `fwd_core::session_key`): the CLI reads
+//! the app's id for the session beside the conversation's id, from the plugin's stamp, from a
+//! hook's environment or from an unstamped command's, and keys the session by it where the app's
+//! own record of the session lists the conversation, which these tests write where the app keeps
+//! it, under a scratch home folder. Each test runs the CLI against a scratch daemon of its own,
+//! which hosts two projects, alpha and beta, that the person `tester` made.
 
 use anyhow::{anyhow, Result};
 use fwd_core::anchoring::git;

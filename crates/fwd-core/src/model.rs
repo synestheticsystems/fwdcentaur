@@ -983,13 +983,13 @@ pub struct FormerId {
 // SessionConversation
 
 /// A conversation of a Claude Code session, recorded so that the session outlives it
-/// (docs/DECISIONS.md, D276 and D277): the Claude desktop app starts a new conversation, with an id
-/// of its own, inside the same session when the person goes back to an earlier message and carries
-/// on from there, and at a `/clear`, while an agent's principal is found by its session's key
-/// (`crate::subject`), which is the app's own id for the session wherever the app vouches for the
-/// conversation. Whatever names a conversation finds its session's key through these: a hook's
-/// input, `fwd prime --session`, the session view and its address. The first command that carries
-/// a conversation's id and the key together, where the app's record of the session lists the
+/// (docs/DECISIONS.md, D276, D277 and D278): the Claude desktop app starts a new conversation, with
+/// an id of its own, inside the same session when the person goes back to an earlier message and
+/// carries on from there, and at a `/clear`, while an agent's principal is found by its session's
+/// key (`crate::subject`), which is the app's own id for the session wherever the app vouches for
+/// the conversation. Whatever names a conversation finds its session's key through these: a hook's
+/// input, `fwd prime --session`, the session view and its address. The first command that carries a
+/// conversation's id and the key together, where the app's record of the session lists the
 /// conversation, makes one for it and one for each other conversation that record lists and no
 /// command has recorded (`crate::session_key`); two such commands at once may each make one, which
 /// name the same session. fwd never infers one, so a session forked from another never takes its

@@ -1,5 +1,5 @@
 //! A Claude Code session keyed by the desktop app's id for it, so that it outlives its
-//! conversations (docs/DECISIONS.md, D276 and D277; `session_key`): an agent named in one
+//! conversations (docs/DECISIONS.md, D276, D277 and D278; `session_key`): an agent named in one
 //! conversation acts as the same principal in the next, whatever names a conversation finds its
 //! session, principals bound under the ids of the conversations the app's record lists move to the
 //! key by the rules that bind a principal, what stays is said, nothing joins a session the app's

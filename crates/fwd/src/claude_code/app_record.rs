@@ -1,14 +1,15 @@
 //! The Claude desktop app's own record of a session it hosts, read for one thing: which
 //! conversations the app lists as the session's, its current one and its earlier ones, so that fwd
 //! keys the session by the app's id for those alone (`fwd_core::session_key`; docs/DECISIONS.md,
-//! D277). The app's id alone is not enough: an engine that an agent starts from inside a session
-//! (`claude -p` from a Bash command) inherits the session's app id, and nothing it exposes tells it
-//! from the session's own engine, while the app's record lists only the session's own
-//! conversations. The record is the app's, kept for itself and documented nowhere: what is read here
-//! is what was measured on 2026-12-07 of 216 sessions' records, and wherever the record's place or
-//! shape differs, it lists nothing and the session is keyed by its conversation's id, as it was
-//! before the app's id was read, so a change on the app's side costs the session its continuity and
-//! corrupts nothing. The rule is [`read`] alone, so that a later experiment changes it in one place.
+//! D277 and D278). The app's id alone is not enough: an engine that an agent starts from inside a
+//! session (`claude -p` from a Bash command) inherits the session's app id, and nothing it exposes
+//! tells it from the session's own engine, while the app's record lists only the session's own
+//! conversations. The record is the app's, kept for itself and documented nowhere: what is read
+//! here is what was measured on 2026-12-07 of 216 sessions' records, and wherever the record's
+//! place or shape differs, it lists nothing and the session is keyed by its conversation's id, as
+//! it was before the app's id was read, so a change on the app's side costs the session its
+//! continuity and corrupts nothing. The rule is [`read`] alone, so that a later experiment changes
+//! it in one place.
 
 use fwd_core::session_key::AppRecord;
 use serde::Deserialize;

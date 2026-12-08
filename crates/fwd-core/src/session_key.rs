@@ -1,11 +1,12 @@
 //! The key of a Claude Code session, which every subject of its agents holds
 //! (`subject::claude_code`), so that a session outlives its conversations (docs/DECISIONS.md, D276:
-//! "a session is the unit of work that outlives a conversation"; D277). The Claude desktop app
-//! gives a session one id for as long as the session lasts, and starts a new conversation, with a
-//! new id, inside it when the person goes back to an earlier message and carries on from there, and
-//! at a `/clear`. A session's key is the app's id where a command carries it and the app vouches for
-//! the command's conversation, else the conversation's id, as every key was before the app's id was
-//! read, and as a session in a terminal keeps it. [`Key`] says which it is, and why.
+//! "a session is the unit of work that outlives a conversation"; D277, and D278, which amends it).
+//! The Claude desktop app gives a session one id for as long as the session lasts, and starts a new
+//! conversation, with a new id, inside it when the person goes back to an earlier message and
+//! carries on from there, and at a `/clear`. A session's key is the app's id where a command
+//! carries it and the app vouches for the command's conversation, else the conversation's id, as
+//! every key was before the app's id was read, and as a session in a terminal keeps it. [`Key`]
+//! says which it is, and why.
 //!
 //! The app's id alone is not trusted: an engine that an agent starts from inside a session (`claude
 //! -p` from a Bash command) inherits the session's app id, and nothing it exposes tells it from the
