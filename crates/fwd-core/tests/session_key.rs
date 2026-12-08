@@ -201,6 +201,22 @@ async fn a_principal_under_an_earlier_listed_conversation_moves_at_first_contact
     command(&t.beta, NESTED, Some(Y), lists(&[NESTED])).await?;
     command(&t.alpha, C3, Some(X), lists(&[C3, NESTED])).await?;
     assert_eq!(recorded_key(&t.alpha, NESTED, None).await?, Key { id: Y.into(), origin: Origin::App });
+    // So is one two other sessions claim, whose refusal is for a command that carries it.
+    let claimed = "55555555-5555-4555-8555-555555555555";
+    for (graph, session) in [(&t.alpha, Y), (&t.beta, "local_third")] {
+        let trx = graph.begin();
+        let record = SessionConversation {
+            project: graph.project(),
+            conversation: claimed.into(),
+            session: session.into(),
+            first_carried: Some(1),
+            undone: None,
+        };
+        trx.create(&record).await?;
+        trx.commit().await?;
+    }
+    let later = "66666666-6666-4666-8666-666666666666";
+    assert_eq!(command(&t.alpha, later, Some(X), lists(&[later, claimed])).await?.0, app_key());
     Ok(())
 }
 

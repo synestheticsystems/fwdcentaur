@@ -232,7 +232,14 @@ impl Recording {
         let Recording { session, carried, listed } = self;
         let mut sources = Vec::new();
         for conversation in std::iter::once(&carried).chain(listed.iter().filter(|c| **c != carried)) {
-            if recorded(graph, conversation).await?.is_none() {
+            let unrecorded = match recorded(graph, conversation).await {
+                Ok(session) => session.is_none(),
+                // A listed conversation two sessions claim is left alone, as one another claims is;
+                // the carried one's refusal stands.
+                Err(error) if *conversation != carried && error.is::<SessionsDisagree>() => false,
+                Err(error) => return Err(error),
+            };
+            if unrecorded {
                 sources.push(conversation.clone());
             }
         }
