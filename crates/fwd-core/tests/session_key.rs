@@ -4,10 +4,11 @@
 //! session, principals bound under the ids of the conversations the app's record lists move to the
 //! key by the rules that bind a principal, what stays is said, nothing joins a session the app's
 //! record of it does not list, the back-out puts a session's principals back under its latest
-//! conversation by the same rules and says what stays under the key, and each of these answers on a
-//! store too large to read whole that holds no record of a conversation yet. Two projects share one
-//! store in memory, as the daemon keeps every project; what the app's record lists is given to each
-//! call, as the CLI reads it.
+//! conversation by the same rules and says what stays under the key, beside the commands of a
+//! running session and after a run that was cut off too, and each of these answers on a store too
+//! large to read whole that holds no record of a conversation yet. Two projects share one store, in
+//! memory but where a test runs a command beside the back-out, as the daemon keeps every project;
+//! what the app's record lists is given to each call, as the CLI reads it.
 
 use ankurah::policy::DEFAULT_CONTEXT;
 use ankurah::EntityId;
@@ -19,9 +20,12 @@ use fwd_core::model::*;
 use fwd_core::ops;
 use fwd_core::project_graph::ProjectGraph;
 use fwd_core::session_key::{
-    self, AppRecord, Key, LeftBehind, LeftUnderKey, NotVouched, Origin, SessionsDisagree, Why,
+    self, AppRecord, Key, LeftBehind, LeftUnderKey, NotVouched, Origin, SessionsDisagree, Undone, Why,
 };
 use fwd_core::subject::{self, MAIN};
+use std::future::Future;
+use std::pin::Pin;
+use std::task::Poll;
 
 mod common;
 
@@ -54,6 +58,13 @@ async fn two_over(store: SqliteStorageEngine) -> Result<Two> {
     let alpha = ProjectGraph::ensure(ctx.clone(), uuid::Uuid::new_v4(), "alpha").await?;
     let beta = ProjectGraph::ensure(ctx, uuid::Uuid::new_v4(), "beta").await?;
     Ok(Two { alpha, beta })
+}
+
+/// alpha and beta over one store in a file in `folder`, which gives out several connections at
+/// once, as the daemon's store does: a command gets one while a back-out that a test has paused
+/// holds another, where a store in memory has the one.
+async fn two_in(folder: &tempfile::TempDir) -> Result<Two> {
+    two_over(SqliteStorageEngine::open(folder.path().join("store.sqlite")).await?).await
 }
 
 /// alpha and beta over one store in memory that holds more records than SQLite takes values in one
@@ -121,6 +132,23 @@ async fn bound_subject(graph: &ProjectGraph, principal: EntityId) -> Result<Opti
     Ok(graph.get::<PrincipalView>(principal).await?.subject()?)
 }
 
+/// Binds `principal`, of `graph`'s project, to `subject`, as a move does.
+async fn bind(graph: &ProjectGraph, principal: EntityId, subject: &str) -> Result<()> {
+    let trx = graph.begin();
+    trx.edit(&graph.get::<PrincipalView>(principal).await?)?.subject()?.set(&Some(subject.to_string()))?;
+    Ok(trx.commit().await?)
+}
+
+/// Undoes each record of `conversation`, as the back-out undoes one.
+async fn undo_records(graph: &ProjectGraph, conversation: &str) -> Result<()> {
+    for record in graph.sessions_of_conversation(conversation).await? {
+        let trx = graph.graph_of(&record)?.begin();
+        trx.edit(&record)?.undone()?.set(&Some(fwd_core::now_ms()))?;
+        trx.commit().await?;
+    }
+    Ok(())
+}
+
 /// The principals of `graph`'s project bound to `subject`, in id order.
 async fn bound_to(graph: &ProjectGraph, subject: &str) -> Result<Vec<EntityId>> {
     let principals = ops::principals(graph).await?;
@@ -145,6 +173,15 @@ async fn catch_up(graph: &ProjectGraph, subject: &str) -> Result<bool> {
     let moved = found.moves();
     found.commit(graph).await?;
     Ok(moved)
+}
+
+/// Runs `task` as far as its next pause, so that a test runs a command of a session beside it, as
+/// a hook of a running session runs beside the back-out: its answer, once it has ended.
+async fn step<T>(task: &mut Pin<&mut impl Future<Output = T>>) -> Option<T> {
+    match std::future::poll_fn(|cx| Poll::Ready(task.as_mut().poll(cx))).await {
+        Poll::Ready(answer) => Some(answer),
+        Poll::Pending => None,
+    }
 }
 
 /// Waits a few milliseconds, the unit a conversation's first command and a principal's last write
@@ -606,10 +643,7 @@ async fn a_recording_cut_off_part_way_is_finished_by_the_next_command() -> Resul
     let lead = name(&t.alpha, &under(C1, MAIN), "lead-sam", AgentRole::Lead).await?;
     let their_lead = name(&t.beta, &under(C1, MAIN), "lead-sam", AgentRole::Lead).await?;
     // What the first command wrote before it was cut off: beta's move, in its own transaction.
-    let trx = t.beta.begin();
-    let theirs = t.beta.get::<PrincipalView>(their_lead).await?;
-    trx.edit(&theirs)?.subject()?.set(&Some(under(X, MAIN)))?;
-    trx.commit().await?;
+    bind(&t.beta, their_lead, &under(X, MAIN)).await?;
     assert_eq!(records(&t).await?, 0);
     assert_eq!(command(&t.alpha, C1, Some(X), lists(&[C1])).await?, (app_key(), Vec::new()));
     assert_eq!(bound_subject(&t.alpha, lead).await?, Some(under(X, MAIN)));
@@ -738,7 +772,8 @@ async fn a_principal_left_behind_under_the_latest_conversation(t: &Two) -> Resul
 /// The back-out where the move left a principal that is not retired behind under the session's
 /// latest conversation: the session's lead stays bound under the key, since the other holds its
 /// agent's place under that conversation, and the back-out says so, naming both. The conversation's
-/// subject holds the one principal, as which a build from before the key has the thread act.
+/// subject holds the one principal, as which a build from before the key has the thread act. A
+/// later run finds the lead under the key still, moves nothing, and says the same again.
 #[tokio::test]
 async fn the_back_out_leaves_under_the_key_a_principal_whose_place_another_holds() -> Result<()> {
     let t = two().await?;
@@ -761,6 +796,8 @@ async fn the_back_out_leaves_under_the_key_a_principal_whose_place_another_holds
     assert_eq!(bound_subject(&t.alpha, sam).await?, Some(under(X, MAIN)));
     assert_eq!(bound_to(&t.alpha, &under(C2, MAIN)).await?, vec![early]);
     assert_eq!(acting(&t.alpha, &under(C2, MAIN)).await?, Some(early));
+    let later_run = Undone { session: X.into(), conversation: C2.into(), moved: Vec::new(), left: vec![stays] };
+    assert_eq!(session_key::undo(&t.alpha).await?, vec![later_run]);
     Ok(())
 }
 
@@ -853,6 +890,136 @@ async fn the_back_out_gives_the_latest_conversation_no_second_lead() -> Result<(
     assert_eq!(bound_subject(&t.alpha, sam).await?, Some(under(X, MAIN)));
     assert_eq!(bound_subject(&t.alpha, other).await?, Some(under(C2, "a1")));
     assert!(bound_to(&t.alpha, &under(C2, MAIN)).await?.is_empty());
+    Ok(())
+}
+
+/// The lead bound under the key of a session whose records are all undone, where a build from
+/// before the key finds the thread unnamed. A command of the session leaves the lead so when it
+/// runs between a back-out's move of the lead and its undoing of the session's records, and moves
+/// the lead to the key again; this test binds it there by hand. A run of the back-out puts the lead
+/// back under the session's latest conversation and gives it as put back, and the run after that
+/// finds nothing to do.
+#[tokio::test]
+async fn the_back_out_puts_back_a_principal_bound_under_the_key_of_a_session_undone_before() -> Result<()> {
+    let t = two().await?;
+    command(&t.alpha, C1, Some(X), lists(&[C1])).await?;
+    let lead = name(&t.alpha, &under(X, MAIN), "lead-sam", AgentRole::Lead).await?;
+    later().await;
+    command(&t.alpha, C2, Some(X), lists(&[C2, C1])).await?;
+    session_key::undo(&t.alpha).await?;
+    bind(&t.alpha, lead, &under(X, MAIN)).await?;
+    assert_eq!(acting(&t.alpha, &under(C2, MAIN)).await?, None);
+
+    let put_back = Undone {
+        session: X.into(),
+        conversation: C2.into(),
+        moved: vec![("alpha".into(), "lead-sam".into(), under(C2, MAIN))],
+        left: Vec::new(),
+    };
+    assert_eq!(session_key::undo(&t.alpha).await?, vec![put_back]);
+    assert_eq!(acting(&t.alpha, &under(C2, MAIN)).await?, Some(lead));
+    assert!(session_key::undo(&t.alpha).await?.is_empty(), "nothing is left to do");
+    Ok(())
+}
+
+/// A command of a running session beside the back-out, which this test runs a step at a time. Once
+/// the back-out has put a project's lead back under the session's conversation, and while that
+/// conversation's record is live, the session's own thread runs a command: keyed by the session
+/// still, it finds no principal under the key and moves the lead to the key again. The same run of
+/// the back-out, once it has undone the session's records, puts that lead back, and gives it once
+/// among the principals it put back.
+#[tokio::test]
+async fn a_command_of_a_running_session_beside_the_back_out_does_not_undo_it() -> Result<()> {
+    let folder = tempfile::tempdir()?;
+    let t = two_in(&folder).await?;
+    command(&t.alpha, C1, Some(X), lists(&[C1])).await?;
+    let lead = name(&t.alpha, &under(X, MAIN), "lead-sam", AgentRole::Lead).await?;
+    let their_lead = name(&t.beta, &under(X, MAIN), "lead-sam", AgentRole::Lead).await?;
+    let mut undo = std::pin::pin!(session_key::undo(&t.alpha));
+    let mut ran_beside = false;
+    let undone = loop {
+        if let Some(undone) = step(&mut undo).await {
+            break undone?;
+        }
+        for (graph, lead) in [(&t.alpha, lead), (&t.beta, their_lead)] {
+            let put_back = bound_subject(graph, lead).await? == Some(under(C1, MAIN));
+            if !ran_beside && put_back && recorded_key(graph, C1, Some(X)).await? == app_key() {
+                assert!(catch_up(graph, &under(X, MAIN)).await?, "the command moves the lead to the key again");
+                ran_beside = true;
+            }
+        }
+        tokio::task::yield_now().await;
+    };
+    assert!(ran_beside, "the back-out never paused between putting a lead back and undoing the session's record");
+    assert_eq!(bound_subject(&t.alpha, lead).await?, Some(under(C1, MAIN)));
+    assert_eq!(bound_subject(&t.beta, their_lead).await?, Some(under(C1, MAIN)));
+    let mut moved = undone[0].moved.clone();
+    moved.sort();
+    let back = |project: &str| (project.to_string(), "lead-sam".to_string(), under(C1, MAIN));
+    assert_eq!((moved, &undone[0].left), (vec![back("alpha"), back("beta")], &Vec::new()));
+    Ok(())
+}
+
+/// The back-out undoes the record of a session's latest conversation before the record of an
+/// earlier one: a command of the session moves a principal the back-out has put back to the key
+/// again only while the record of the latest conversation, which the principal is under, is live.
+/// Run a step at a time, the back-out is found with the latest conversation's record undone and
+/// the earlier one's live, and never the other way round.
+#[tokio::test]
+async fn the_back_out_undoes_the_record_of_a_sessions_latest_conversation_first() -> Result<()> {
+    let folder = tempfile::tempdir()?;
+    let t = two_in(&folder).await?;
+    command(&t.alpha, C1, Some(X), lists(&[C1])).await?;
+    later().await;
+    command(&t.alpha, C2, Some(X), lists(&[C2, C1])).await?;
+    let live = async |conversation| anyhow::Ok(recorded_key(&t.alpha, conversation, Some(X)).await? == app_key());
+    let mut undo = std::pin::pin!(session_key::undo(&t.alpha));
+    let mut latest_first = false;
+    while step(&mut undo).await.transpose()?.is_none() {
+        let (earlier, latest) = (live(C1).await?, live(C2).await?);
+        assert!(earlier || !latest, "the earlier conversation's record is undone and the latest's is live");
+        latest_first |= earlier && !latest;
+        tokio::task::yield_now().await;
+    }
+    assert!(latest_first, "the back-out never paused between undoing the two records");
+    Ok(())
+}
+
+/// A back-out cut off once it had put a session's principals back and undone the record of the
+/// session's latest conversation, the record of its earlier one still live, and run again: it ends
+/// as a back-out that ran through ends. The subagent the first run put back stays under the latest
+/// conversation, and the lead the first run left under the key, since another principal holds the
+/// thread's place under that conversation, is left there again and said, not bound under the
+/// earlier conversation, whose record is the one still live.
+#[tokio::test]
+async fn a_back_out_cut_off_and_run_again_ends_as_one_that_ran_through() -> Result<()> {
+    let keyed = async || {
+        let t = two().await?;
+        let (sam, early) = a_principal_left_behind_under_the_latest_conversation(&t).await?;
+        let ana = name(&t.alpha, &under(X, "a1"), "impl-ana", AgentRole::Implementer).await?;
+        anyhow::Ok((t, [sam, early, ana]))
+    };
+    let (through, principals) = keyed().await?;
+    let ran_through = session_key::undo(&through.alpha).await?;
+    let mut ends = Vec::new();
+    for principal in principals {
+        ends.push(bound_subject(&through.alpha, principal).await?);
+    }
+    assert_eq!(ends, [Some(under(X, MAIN)), Some(under(C2, MAIN)), Some(under(C2, "a1"))]);
+
+    let (cut, principals) = keyed().await?;
+    // What a run wrote before it was cut off: the subagent put back, and the latest conversation's
+    // record undone.
+    bind(&cut.alpha, principals[2], &under(C2, "a1")).await?;
+    undo_records(&cut.alpha, C2).await?;
+    let again = session_key::undo(&cut.alpha).await?;
+    for (principal, end) in principals.into_iter().zip(&ends) {
+        assert_eq!(&bound_subject(&cut.alpha, principal).await?, end);
+    }
+    assert_eq!((again[0].conversation.as_str(), &again[0].left), (C2, &ran_through[0].left));
+    assert!(again[0].moved.is_empty(), "the run that was cut off had put impl-ana back");
+    let undone = Key { id: C1.into(), origin: Origin::Undone { app_session: None } };
+    assert_eq!(recorded_key(&cut.alpha, C1, None).await?, undone, "the earlier conversation's record is undone too");
     Ok(())
 }
 

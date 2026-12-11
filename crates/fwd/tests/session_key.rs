@@ -441,6 +441,9 @@ fn the_back_out_leaves_each_principal_where_a_build_from_before_the_key_finds_it
     let back = json!({"project": "alpha", "principal": "lead-sam", "subject": format!("claude-code:{C2}/main")});
     assert_eq!((&undone[0]["moved"], &undone[0]["left_under_key"]), (&json!([back]), &json!([])), "{undone}");
     assert_eq!(s.principal("lead-sam")?["subject"], format!("claude-code:{C2}/main"));
+    // Nothing is left to do: a second run prints nothing as text, and no session as JSON.
+    assert_eq!(s.text(&s.alpha, &[], &["--format", "text", "admin", "undo-session-keys"])?.trim(), "");
+    assert_eq!(s.json(&s.alpha, &[], &["admin", "undo-session-keys"])?, json!([]));
     let before_the_key = [("FWD_CLAUDE_SESSION", C2), ("FWD_CLAUDE_AGENT", "main")];
     assert_eq!(s.json(&s.alpha, &before_the_key, &["whoami"])?["principal"]["handle"], "lead-sam");
     // It holds while this build is still installed, whose hooks run at once.
@@ -459,10 +462,11 @@ fn the_back_out_leaves_each_principal_where_a_build_from_before_the_key_finds_it
 /// The back-out where another principal holds the place of the session's lead under the session's
 /// latest conversation: the thread, told to wait after a rewind, named itself anyway, and the move
 /// left that principal behind there. The back-out leaves the lead under the key, prints it as left
-/// there and not as moved, and says on standard error who holds its place. A command that carries
-/// the conversation alone, as a build from before the key stamps it, acts as the one that holds the
-/// place, and at the session's next conversation, which keys it again, the thread acts as the lead
-/// once more.
+/// there and not as moved, and says on standard error who holds its place; a later run, which
+/// moves nothing, prints and says the same again, since the lead is there still. A command that
+/// carries the conversation alone, as a build from before the key stamps it, acts as the one that
+/// holds the place, and at the session's next conversation, which keys it again, the thread acts as
+/// the lead once more.
 #[test]
 fn the_back_out_says_which_principal_it_left_under_the_key_and_who_holds_its_place() -> Result<()> {
     let s = Scratch::new()?;
@@ -484,11 +488,50 @@ fn the_back_out_says_which_principal_it_left_under_the_key_and_who_holds_its_pla
     assert_eq!(undone, json!([{"session": X, "conversation": C2, "moved": [], "left_under_key": [left]}]));
     let expected = format!("fwd: in project alpha, @lead-sam stays bound to {under_key}, under its session's key, since @impl-early is bound to the same agent under the session's latest conversation and is not retired: a build from before the key has the agent act as @impl-early, and a build with the key has that agent act as @lead-sam again from the session's next conversation");
     assert!(said.contains(&expected), "{said}");
+    let (later, said_later) = s.json_saying(&s.alpha, &[], &["admin", "undo-session-keys"])?;
+    assert_eq!(later, undone);
+    assert!(said_later.contains(&expected), "{said_later}");
     let before_the_key = [("FWD_CLAUDE_SESSION", C2), ("FWD_CLAUDE_AGENT", "main")];
     assert_eq!(s.json(&s.alpha, &before_the_key, &["whoami"])?["principal"]["handle"], "impl-early");
     s.app_lists(C3, &[C1, C2])?;
     let again = s.json(&s.alpha, &stamped(C3, "main"), &["whoami"])?;
     assert_eq!(again["principal"]["handle"], "lead-sam", "{again}");
+    Ok(())
+}
+
+/// The back-out run where the lead is bound under the key of a session whose records are all
+/// undone, so that a command stamped as a build from before the key stamps it acts as no one. A
+/// command of a running session leaves its principal so when it runs between a back-out's move of
+/// the principal and its undoing of the session's record, and moves the principal to the key
+/// again; this test binds the lead there through a client, since no command of this build does it
+/// alone. The next run of the back-out puts the lead back and prints it, the command stamped as
+/// the older build stamps it acts as the lead, and the run after prints no session.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_later_back_out_puts_back_a_principal_bound_under_the_key_of_a_session_undone_before() -> Result<()> {
+    let s = Scratch::new()?;
+    s.app_lists(C1, &[])?;
+    s.json(&s.alpha, &stamped(C1, "main"), &["principal", "add", "lead-sam", "--role", "lead"])?;
+    s.json(&s.alpha, &[], &["admin", "undo-session-keys"])?;
+    let client = s.client().await?;
+    client
+        .while_writing(async {
+            let principals = ops::principals(&client.graph).await?;
+            let lead = principals.iter().find(|p| p.handle().is_ok_and(|handle| handle == "lead-sam"));
+            let trx = client.graph.begin();
+            trx.edit(lead.ok_or_else(|| anyhow!("no lead-sam"))?)?
+                .subject()?
+                .set(&Some(format!("claude-code:{X}/main")))?;
+            anyhow::Ok(trx.commit().await?)
+        })
+        .await?;
+    let before_the_key = [("FWD_CLAUDE_SESSION", C1), ("FWD_CLAUDE_AGENT", "main")];
+    assert_eq!(s.json(&s.alpha, &before_the_key, &["whoami"])?["principal"], Value::Null);
+
+    let back = json!({"project": "alpha", "principal": "lead-sam", "subject": format!("claude-code:{C1}/main")});
+    let put_back = json!([{"session": X, "conversation": C1, "moved": [back], "left_under_key": []}]);
+    assert_eq!(s.json(&s.alpha, &[], &["admin", "undo-session-keys"])?, put_back);
+    assert_eq!(s.json(&s.alpha, &before_the_key, &["whoami"])?["principal"]["handle"], "lead-sam");
+    assert_eq!(s.json(&s.alpha, &[], &["admin", "undo-session-keys"])?, json!([]));
     Ok(())
 }
 
