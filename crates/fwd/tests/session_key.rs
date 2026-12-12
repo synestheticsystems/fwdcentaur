@@ -527,7 +527,7 @@ fn the_back_out_says_which_principal_it_left_under_the_key_and_who_holds_its_pla
         "project": "alpha",
         "principal": "lead-sam",
         "subject": under_key,
-        "held_by": "impl-early",
+        "kept_out_by": "impl-early",
         "why": "agent_taken",
     });
     assert_eq!(undone, json!([{"session": X, "conversation": C2, "moved": [], "left_under_key": [left]}]));

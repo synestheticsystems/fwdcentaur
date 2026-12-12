@@ -330,7 +330,7 @@ async fn a_principal_beside_an_active_one_under_the_key_stays_and_is_said() -> R
         project: "alpha".into(),
         principal: "impl-other".into(),
         subject: under(C2, MAIN),
-        held_by: "lead-sam".into(),
+        kept_out_by: "lead-sam".into(),
         why: Why::AgentTaken,
     };
     assert_eq!(left, vec![expected.clone()]);
@@ -357,7 +357,7 @@ async fn a_principal_left_behind_moves_once_the_one_that_kept_it_out_is_retired_
     let old = name(&t.alpha, &under(C1, MAIN), "impl-old", AgentRole::Implementer).await?;
     let sam = name(&t.alpha, &under(C2, MAIN), "lead-sam", AgentRole::Lead).await?;
     let (_, left) = command(&t.alpha, C2, Some(X), lists(&[C2, C1])).await?;
-    let said: Vec<(&str, &str)> = left.iter().map(|l| (l.principal.as_str(), l.held_by.as_str())).collect();
+    let said: Vec<(&str, &str)> = left.iter().map(|l| (l.principal.as_str(), l.kept_out_by.as_str())).collect();
     assert_eq!(said, vec![("impl-old", "lead-sam")]);
     assert_eq!(acting(&t.alpha, &under(X, MAIN)).await?, Some(sam));
 
@@ -412,7 +412,7 @@ async fn no_move_and_no_naming_gives_a_session_a_second_lead() -> Result<()> {
     assert_eq!(left.len(), 1);
     let first = &left[0];
     assert_eq!(
-        (first.principal.as_str(), first.held_by.as_str(), first.why),
+        (first.principal.as_str(), first.kept_out_by.as_str(), first.why),
         ("lead-other", "lead-sam", Why::SecondLead)
     );
     assert_eq!(
@@ -793,7 +793,7 @@ async fn the_catch_up_takes_a_conversation_that_has_two_records_once() -> Result
         project: "alpha".into(),
         principal: "lead-other".into(),
         subject: under(C1, "a2"),
-        held_by: "lead-sam".into(),
+        kept_out_by: "lead-sam".into(),
         why: Why::SecondLead,
     };
     let found = session_key::catch_up(&t.alpha, &under(X, "a2"), &ops::principals(&t.alpha).await?).await?;
@@ -903,7 +903,7 @@ async fn the_back_out_leaves_under_the_key_a_principal_whose_place_another_holds
         project: "alpha".into(),
         principal: "lead-sam".into(),
         subject: under(X, MAIN),
-        held_by: "impl-early".into(),
+        kept_out_by: "impl-early".into(),
         why: Why::AgentTaken,
     };
     assert_eq!(undone.len(), 1);
@@ -942,7 +942,7 @@ async fn a_principal_the_back_out_left_under_the_key_is_its_agents_again_at_the_
     assert_eq!(acting(&t.alpha, &under(C2, MAIN)).await?, Some(early), "until the next conversation");
     let (key, left) = command(&t.alpha, C3, Some(X), lists(&[C3, C2, C1])).await?;
     assert_eq!(key, app_key());
-    let said: Vec<(&str, &str)> = left.iter().map(|l| (l.principal.as_str(), l.held_by.as_str())).collect();
+    let said: Vec<(&str, &str)> = left.iter().map(|l| (l.principal.as_str(), l.kept_out_by.as_str())).collect();
     assert_eq!(said, vec![("impl-early", "lead-sam")]);
     assert_eq!(acting(&t.alpha, &under(X, MAIN)).await?, Some(sam));
     assert_eq!(bound_subject(&t.alpha, early).await?, Some(under(C2, MAIN)));
@@ -1008,7 +1008,7 @@ async fn the_back_out_gives_the_latest_conversation_no_second_lead() -> Result<(
     let stays = &undone[0].left;
     assert_eq!(stays.len(), 1);
     assert_eq!(
-        (stays[0].principal.as_str(), stays[0].held_by.as_str(), stays[0].why),
+        (stays[0].principal.as_str(), stays[0].kept_out_by.as_str(), stays[0].why),
         ("lead-sam", "lead-other", Why::SecondLead)
     );
     assert_eq!(

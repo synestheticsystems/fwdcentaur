@@ -107,25 +107,25 @@ pub struct LeftUnderKey {
     pub subject: String,
     /// The name of the principal that keeps it out: the one that holds its agent's place under the
     /// session's latest conversation, or the one that leads there, as `why` says.
-    pub held_by: String,
+    pub kept_out_by: String,
     pub why: Why,
 }
 
 impl From<LeftBehind> for LeftUnderKey {
-    fn from(LeftBehind { project, principal, subject, held_by, why }: LeftBehind) -> LeftUnderKey {
-        LeftUnderKey { project, principal, subject, held_by, why }
+    fn from(LeftBehind { project, principal, subject, kept_out_by, why }: LeftBehind) -> LeftUnderKey {
+        LeftUnderKey { project, principal, subject, kept_out_by, why }
     }
 }
 
 impl std::fmt::Display for LeftUnderKey {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let LeftUnderKey { project, principal, subject, held_by, why } = self;
+        let LeftUnderKey { project, principal, subject, kept_out_by, why } = self;
         let since = match why {
             Why::AgentTaken => format!(
-                "@{held_by} is bound to the same agent under the session's latest conversation and is not retired: a build from before the key has the agent act as @{held_by}, and no agent as @{principal}"
+                "@{kept_out_by} is bound to the same agent under the session's latest conversation and is not retired: a build from before the key has the agent act as @{kept_out_by}, and no agent as @{principal}"
             ),
             Why::SecondLead => format!(
-                "it holds lead and the session's latest conversation has a lead already, @{held_by}, and a session has one lead: a build from before the key has no agent act as @{principal}"
+                "it holds lead and the session's latest conversation has a lead already, @{kept_out_by}, and a session has one lead: a build from before the key has no agent act as @{principal}"
             ),
         };
         write!(f, "in project {project}, @{principal} stays bound to {subject}, under its session's key, since {since}")

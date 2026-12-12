@@ -45,7 +45,7 @@ pub struct LeftBehind {
     pub subject: String,
     /// The name of the principal that keeps it out: the one that holds its agent's place where it
     /// would move, or the one that leads the session it would move to, as `why` says.
-    pub held_by: String,
+    pub kept_out_by: String,
     pub why: Why,
 }
 
@@ -64,15 +64,15 @@ pub enum Why {
 
 impl std::fmt::Display for LeftBehind {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let LeftBehind { project, principal, subject, held_by, why } = self;
+        let LeftBehind { project, principal, subject, kept_out_by, why } = self;
         match why {
             Why::AgentTaken => write!(
                 f,
-                "in project {project}, @{principal} stays bound to {subject}, since @{held_by} is bound to the same agent under its session's key and is not retired: the agent acts as @{held_by}"
+                "in project {project}, @{principal} stays bound to {subject}, since @{kept_out_by} is bound to the same agent under its session's key and is not retired: the agent acts as @{kept_out_by}"
             ),
             Why::SecondLead => write!(
                 f,
-                "in project {project}, @{principal} stays bound to {subject}, since it holds lead and its session has a lead already, @{held_by}, and a session has one lead: its agent does not act as @{principal} under the session's key"
+                "in project {project}, @{principal} stays bound to {subject}, since it holds lead and its session has a lead already, @{kept_out_by}, and a session has one lead: its agent does not act as @{principal} under the session's key"
             ),
         }
     }
@@ -135,9 +135,15 @@ pub(super) fn plan(
                     if principals.iter().any(|q| q.id() != p.id() && bound.get(&q.id()) == Some(&place)) {
                         continue;
                     }
-                } else if let Some((held_by, why)) = kept_out(principals, &bound, p, &place) {
-                    let (principal, held_by) = (p.handle()?, held_by.handle()?);
-                    plan.left.push(LeftBehind { project: project.to_string(), principal, subject: was, held_by, why });
+                } else if let Some((kept_out_by, why)) = kept_out(principals, &bound, p, &place) {
+                    let (principal, kept_out_by) = (p.handle()?, kept_out_by.handle()?);
+                    plan.left.push(LeftBehind {
+                        project: project.to_string(),
+                        principal,
+                        subject: was,
+                        kept_out_by,
+                        why,
+                    });
                     continue;
                 }
                 bound.insert(p.id(), place.clone());

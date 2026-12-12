@@ -5717,7 +5717,7 @@ async fn run(app: &App, command: Command) -> Result<()> {
                                 "project": l.project,
                                 "principal": l.principal,
                                 "subject": l.subject,
-                                "held_by": l.held_by,
+                                "kept_out_by": l.kept_out_by,
                                 "why": l.why.to_string(),
                             })
                         })
