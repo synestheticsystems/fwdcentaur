@@ -66,11 +66,11 @@ impl std::fmt::Display for LeftBehind {
         match why {
             Why::AgentTaken => write!(
                 f,
-                "in project {project}, @{principal} stays bound to {subject}, since @{held_by} is bound to the same agent under its session's key and is not retired: the agent acts as @{held_by} from now on"
+                "in project {project}, @{principal} stays bound to {subject}, since @{held_by} is bound to the same agent under its session's key and is not retired: the agent acts as @{held_by}"
             ),
             Why::SecondLead => write!(
                 f,
-                "in project {project}, @{principal} stays bound to {subject}, since it holds lead and its session has a lead already, @{held_by}, and a session has one lead: its agent acts as no principal of the project from now on"
+                "in project {project}, @{principal} stays bound to {subject}, since it holds lead and its session has a lead already, @{held_by}, and a session has one lead: its agent does not act as @{principal} under the session's key"
             ),
         }
     }

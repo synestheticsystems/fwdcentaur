@@ -20,7 +20,7 @@ use fwd_core::model::*;
 use fwd_core::ops;
 use fwd_core::project_graph::ProjectGraph;
 use fwd_core::session_key::{
-    self, AppRecord, Key, LeftBehind, LeftUnderKey, NotVouched, Origin, SessionsDisagree, Undone, Why,
+    self, AppRecord, CaughtUp, Key, LeftBehind, LeftUnderKey, NotVouched, Origin, SessionsDisagree, Undone, Why,
 };
 use fwd_core::subject::{self, MAIN};
 use std::future::Future;
@@ -175,6 +175,12 @@ async fn catch_up(graph: &ProjectGraph, subject: &str) -> Result<bool> {
     Ok(moved)
 }
 
+/// What the command says whose catch-up moves to `subject` what it finds for it in `graph`'s
+/// project, once it has moved it.
+async fn catch_up_says(graph: &ProjectGraph, subject: &str) -> Result<Vec<CaughtUp>> {
+    session_key::catch_up(graph, subject, &ops::principals(graph).await?).await?.commit(graph).await
+}
+
 /// Runs `task` as far as its next pause, so that a test runs a command of a session beside it, as
 /// a hook of a running session runs beside the back-out: its answer, once it has ended.
 async fn step<T>(task: &mut Pin<&mut impl Future<Output = T>>) -> Option<T> {
@@ -313,7 +319,7 @@ async fn a_principal_under_an_earlier_listed_conversation_moves_at_first_contact
 
 /// Where a principal that is not retired holds the agent's place under the key, the one under the
 /// conversation stays, and what stays is said: naming both, and that the agent acts as the one
-/// under the key from now on.
+/// under the key.
 #[tokio::test]
 async fn a_principal_beside_an_active_one_under_the_key_stays_and_is_said() -> Result<()> {
     let t = two().await?;
@@ -330,10 +336,44 @@ async fn a_principal_beside_an_active_one_under_the_key_stays_and_is_said() -> R
     assert_eq!(left, vec![expected.clone()]);
     assert_eq!(
         expected.to_string(),
-        format!("in project alpha, @impl-other stays bound to {}, since @lead-sam is bound to the same agent under its session's key and is not retired: the agent acts as @lead-sam from now on", under(C2, MAIN))
+        format!("in project alpha, @impl-other stays bound to {}, since @lead-sam is bound to the same agent under its session's key and is not retired: the agent acts as @lead-sam", under(C2, MAIN))
     );
     assert_eq!(bound_subject(&t.alpha, other).await?, Some(under(C2, MAIN)));
     assert_eq!(acting(&t.alpha, &under(X, MAIN)).await?, Some(sam));
+    Ok(())
+}
+
+/// A principal the move to the key left behind is its agent's again once the one that kept it out
+/// is retired, and the command that moves it says so. The thread named itself before the key, was
+/// rewound, and named itself anew without succeeding the first: the first command of the later
+/// conversation moved the later principal to the key and left the earlier one behind, saying that
+/// the thread acts as the later. The thread retires the later one. Its next command moves the
+/// earlier one to the key, and says which principal, the conversation it was bound under, and that
+/// the thread acts as it now.
+#[tokio::test]
+async fn a_principal_left_behind_moves_once_the_one_that_kept_it_out_is_retired_and_the_command_says_so() -> Result<()>
+{
+    let t = two().await?;
+    let old = name(&t.alpha, &under(C1, MAIN), "impl-old", AgentRole::Implementer).await?;
+    let sam = name(&t.alpha, &under(C2, MAIN), "lead-sam", AgentRole::Lead).await?;
+    let (_, left) = command(&t.alpha, C2, Some(X), lists(&[C2, C1])).await?;
+    let said: Vec<(&str, &str)> = left.iter().map(|l| (l.principal.as_str(), l.held_by.as_str())).collect();
+    assert_eq!(said, vec![("impl-old", "lead-sam")]);
+    assert_eq!(acting(&t.alpha, &under(X, MAIN)).await?, Some(sam));
+
+    ops::retire_principal(&t.alpha, "lead-sam").await?;
+    let moved = CaughtUp {
+        project: "alpha".into(),
+        principal: "impl-old".into(),
+        conversation: C1.into(),
+        subject: under(X, MAIN),
+    };
+    assert_eq!(catch_up_says(&t.alpha, &under(X, MAIN)).await?, vec![moved.clone()]);
+    assert_eq!(
+        moved.to_string(),
+        format!("in project alpha, @impl-old was bound under the conversation {C1} of its session, and is bound to {} now, the same agent under the session's key, where no principal that is not retired was bound: the agent acts as @impl-old now", under(X, MAIN))
+    );
+    assert_eq!(acting(&t.alpha, &under(X, MAIN)).await?, Some(old));
     Ok(())
 }
 
@@ -375,7 +415,10 @@ async fn no_move_and_no_naming_gives_a_session_a_second_lead() -> Result<()> {
         (first.principal.as_str(), first.held_by.as_str(), first.why),
         ("lead-other", "lead-sam", Why::SecondLead)
     );
-    assert!(first.to_string().contains("since it holds lead and its session has a lead already, @lead-sam"));
+    assert_eq!(
+        first.to_string(),
+        format!("in project alpha, @lead-other stays bound to {}, since it holds lead and its session has a lead already, @lead-sam, and a session has one lead: its agent does not act as @lead-other under the session's key", under(C2, "a1"))
+    );
     assert_eq!(bound_subject(&t.alpha, other).await?, Some(under(C2, "a1")));
     let refused = name(&t.alpha, &under(X, "a2"), "lead-two", AgentRole::Lead).await.expect_err("a second lead");
     assert!(format!("{refused:#}").contains("has a lead already, @lead-sam"), "{refused:#}");
@@ -588,16 +631,17 @@ async fn a_straggler_bound_after_its_conversation_was_recorded_is_moved_by_the_a
 
 /// A principal an older build bound under a recorded conversation's id, after the conversation was
 /// recorded, and retired there is moved by its agent's next command that finds no principal under
-/// the key, as one that is not retired is. Where a retired principal is bound to the agent under
-/// the key already, the command moves nothing: the one under the conversation stays, and the agent
-/// acts as the one under the key.
+/// the key, as one that is not retired is, and the command says nothing of it. Where a retired
+/// principal is bound to the agent under the key already, the command moves nothing: the one under
+/// the conversation stays, and the agent acts as the one under the key.
 #[tokio::test]
 async fn a_retired_straggler_is_moved_by_its_agents_next_command_where_nothing_holds_its_place() -> Result<()> {
     let t = two().await?;
     command(&t.alpha, C1, Some(X), lists(&[C1])).await?;
     let late = name(&t.alpha, &under(C1, "a1"), "impl-late", AgentRole::Implementer).await?;
     ops::retire_principal(&t.alpha, "impl-late").await?;
-    assert!(catch_up(&t.alpha, &under(X, "a1")).await?);
+    assert_eq!(catch_up_says(&t.alpha, &under(X, "a1")).await?, Vec::new());
+    assert_eq!(bound_subject(&t.alpha, late).await?, Some(under(X, "a1")));
     assert_eq!(acting(&t.alpha, &under(X, "a1")).await?, Some(late));
     let held = name(&t.alpha, &under(X, "a2"), "impl-held", AgentRole::Implementer).await?;
     ops::retire_principal(&t.alpha, "impl-held").await?;
@@ -791,7 +835,7 @@ async fn the_back_out_leaves_under_the_key_a_principal_whose_place_another_holds
     assert_eq!((&undone[0].moved, &undone[0].left), (&Vec::new(), &vec![stays.clone()]));
     assert_eq!(
         stays.to_string(),
-        format!("in project alpha, @lead-sam stays bound to {}, under its session's key, since @impl-early is bound to the same agent under the session's latest conversation and is not retired: a build from before the key has the agent act as @impl-early, and a build with the key has that agent act as @lead-sam again from the session's next conversation", under(X, MAIN))
+        format!("in project alpha, @lead-sam stays bound to {}, under its session's key, since @impl-early is bound to the same agent under the session's latest conversation and is not retired: a build from before the key has the agent act as @impl-early, and no agent as @lead-sam", under(X, MAIN))
     );
     assert_eq!(bound_subject(&t.alpha, sam).await?, Some(under(X, MAIN)));
     assert_eq!(bound_to(&t.alpha, &under(C2, MAIN)).await?, vec![early]);
@@ -882,10 +926,9 @@ async fn the_back_out_gives_the_latest_conversation_no_second_lead() -> Result<(
         (stays[0].principal.as_str(), stays[0].held_by.as_str(), stays[0].why),
         ("lead-sam", "lead-other", Why::SecondLead)
     );
-    let said = stays[0].to_string();
-    assert!(
-        said.contains("since it holds lead and the session's latest conversation has a lead already, @lead-other, and a session has one lead: a build from before the key has its agent act as no principal of the project that is not retired"),
-        "{said}"
+    assert_eq!(
+        stays[0].to_string(),
+        format!("in project alpha, @lead-sam stays bound to {}, under its session's key, since it holds lead and the session's latest conversation has a lead already, @lead-other, and a session has one lead: a build from before the key has no agent act as @lead-sam", under(X, MAIN))
     );
     assert_eq!(bound_subject(&t.alpha, sam).await?, Some(under(X, MAIN)));
     assert_eq!(bound_subject(&t.alpha, other).await?, Some(under(C2, "a1")));

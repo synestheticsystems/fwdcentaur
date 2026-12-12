@@ -378,8 +378,36 @@ fn a_principal_left_beside_the_sessions_own_is_named_when_its_conversation_is_re
     s.app_lists(C2, &[C1])?;
     let (now, said) = s.json_saying(&s.alpha, &stamped(C2, "main"), &["whoami"])?;
     assert_eq!(now["principal"]["handle"], "lead-sam", "{now}");
-    let expected = format!("fwd: in project alpha, @impl-early stays bound to claude-code:{C2}/main, since @lead-sam is bound to the same agent under its session's key and is not retired: the agent acts as @lead-sam from now on");
+    let expected = format!("fwd: in project alpha, @impl-early stays bound to claude-code:{C2}/main, since @lead-sam is bound to the same agent under its session's key and is not retired: the agent acts as @lead-sam\n");
     assert!(said.contains(&expected), "{said}");
+    Ok(())
+}
+
+/// A thread that named itself before fwd read the app's id, was rewound, and named itself anew
+/// without succeeding the first. The first command that keys the session moves the later principal
+/// to the key and says that the earlier one stays, the thread acting as the later. The thread
+/// retires the later one. Its next command moves the earlier principal to the key and says so on
+/// standard error, naming it and the conversation it was bound under, and the thread acts as it;
+/// the command after that moves nothing, and says nothing of it.
+#[test]
+fn a_principal_left_behind_is_its_agents_once_the_other_is_retired_and_the_command_says_so() -> Result<()> {
+    let s = Scratch::new()?;
+    let before = |conversation| [("FWD_CLAUDE_SESSION", conversation), ("FWD_CLAUDE_AGENT", "main")];
+    s.json(&s.alpha, &before(C1), &["principal", "add", "impl-old", "--role", "implementer"])?;
+    s.json(&s.alpha, &before(C2), &["principal", "add", "lead-sam", "--role", "lead"])?;
+    s.app_lists(C2, &[C1])?;
+    let (first, said) = s.json_saying(&s.alpha, &stamped(C2, "main"), &["whoami"])?;
+    assert_eq!(first["principal"]["handle"], "lead-sam", "{first}");
+    assert!(said.contains("@impl-old stays bound to") && said.contains("the agent acts as @lead-sam\n"), "{said}");
+
+    s.json(&s.alpha, &stamped(C2, "main"), &["principal", "retire", "lead-sam"])?;
+    let (now, said) = s.json_saying(&s.alpha, &stamped(C2, "main"), &["whoami"])?;
+    let expected = format!("fwd: in project alpha, @impl-old was bound under the conversation {C1} of its session, and is bound to claude-code:{X}/main now, the same agent under the session's key, where no principal that is not retired was bound: the agent acts as @impl-old now\n");
+    assert!(said.contains(&expected), "{said}");
+    assert_eq!(now["principal"]["handle"], "impl-old", "{now}");
+    let (again, said) = s.json_saying(&s.alpha, &stamped(C2, "main"), &["whoami"])?;
+    assert_eq!(again["principal"]["handle"], "impl-old", "{again}");
+    assert!(!said.contains("was bound under the conversation"), "{said}");
     Ok(())
 }
 
@@ -486,7 +514,7 @@ fn the_back_out_says_which_principal_it_left_under_the_key_and_who_holds_its_pla
         "why": "agent_taken",
     });
     assert_eq!(undone, json!([{"session": X, "conversation": C2, "moved": [], "left_under_key": [left]}]));
-    let expected = format!("fwd: in project alpha, @lead-sam stays bound to {under_key}, under its session's key, since @impl-early is bound to the same agent under the session's latest conversation and is not retired: a build from before the key has the agent act as @impl-early, and a build with the key has that agent act as @lead-sam again from the session's next conversation");
+    let expected = format!("fwd: in project alpha, @lead-sam stays bound to {under_key}, under its session's key, since @impl-early is bound to the same agent under the session's latest conversation and is not retired: a build from before the key has the agent act as @impl-early, and no agent as @lead-sam\n");
     assert!(said.contains(&expected), "{said}");
     let (later, said_later) = s.json_saying(&s.alpha, &[], &["admin", "undo-session-keys"])?;
     assert_eq!(later, undone);

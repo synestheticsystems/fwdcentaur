@@ -22,12 +22,13 @@
 //! command, hook or address that names one of them finds the session through its record. As it
 //! records them it moves to the key the principals bound under their ids, as every principal was
 //! bound before, retired ones included (`moving`), and a command that finds none under the key that
-//! is not retired moves one bound since under a recorded conversation's id ([`catch_up`]). So a
-//! command that only reads, `fwd whoami` or `fwd prime` among them, may write both. fwd never infers
-//! that a conversation belongs to a session: it joins one only where the app's record of that
-//! session lists it, so a session forked from another never takes its principals. The back-out
-//! ([`undo`]) puts a session's principals back under its latest conversation, by the move's own
-//! rules, for a build from before the key.
+//! is not retired moves one bound to its agent under a recorded conversation's id, and says so
+//! ([`catch_up`]): one bound there since, or one the move left behind, once the principal that
+//! kept it out is retired. So a command that only reads, `fwd whoami` or `fwd prime` among them,
+//! may write both. fwd never infers that a conversation belongs to a session: it joins one only
+//! where the app's record of that session lists it, so a session forked from another never takes
+//! its principals. The back-out ([`undo`]) puts a session's principals back under its latest
+//! conversation, by the move's own rules, for a build from before the key.
 
 mod moving;
 mod undo;
@@ -341,6 +342,9 @@ impl Recording {
 #[derive(Debug, Default)]
 pub struct CatchUp {
     moves: Vec<(PrincipalView, String)>,
+    /// Each principal that is not retired among those it moves, for the command to say once it has
+    /// moved them.
+    caught_up: Vec<CaughtUp>,
     pub left: Vec<LeftBehind>,
 }
 
@@ -350,33 +354,65 @@ impl CatchUp {
         !self.moves.is_empty()
     }
 
-    /// Binds what it moves to the agent's subject, in one transaction.
-    pub async fn commit(self, graph: &ProjectGraph) -> Result<()> {
+    /// Binds what it moves to the agent's subject, in one transaction, and gives each principal
+    /// that is not retired among them, for the command to say that its agent acts as it now. A
+    /// retired one it moves is not said, as one that stays is not: it writes nothing.
+    pub async fn commit(self, graph: &ProjectGraph) -> Result<Vec<CaughtUp>> {
         if self.moves.is_empty() {
-            return Ok(());
+            return Ok(Vec::new());
         }
         let trx = graph.begin();
         moving::rebind(&trx, &self.moves)?;
-        Ok(trx.commit().await?)
+        trx.commit().await?;
+        Ok(self.caught_up)
+    }
+}
+
+/// A principal that is not retired that [`catch_up`] moves to its agent's subject under its
+/// session's key, for the command that moves it to say. The agent acts as that principal from the
+/// command on, and nothing else tells it so: the principal may be one the move to the key left
+/// behind, of which the agent was told that it acts as another.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CaughtUp {
+    /// The project it is a principal of, by name.
+    pub project: String,
+    /// Its name.
+    pub principal: String,
+    /// The conversation of the session whose id it was bound under.
+    pub conversation: String,
+    /// The subject it is bound to now, its agent's under the session's key.
+    pub subject: String,
+}
+
+impl std::fmt::Display for CaughtUp {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let CaughtUp { project, principal, conversation, subject } = self;
+        write!(
+            f,
+            "in project {project}, @{principal} was bound under the conversation {conversation} of its session, and is bound to {subject} now, the same agent under the session's key, where no principal that is not retired was bound: the agent acts as @{principal} now"
+        )
     }
 }
 
 /// Where no principal of `graph`'s project that is not retired is bound to `subject`, an agent's
-/// under its session's key, finds the one to move to it: bound to the same agent under a
-/// conversation recorded for the session, as one an older build bound there, or one bound while the
-/// app's record did not list its conversation yet, is; the latest conversation's first, and a
-/// retired one only where no principal is bound to `subject` and none that is not retired moves, as
-/// at first contact (`moving`). It reads nothing beyond `principals`, the project's, which the
-/// command read to find its own, unless a principal is bound to the same agent id under another
-/// subject: one that is not retired, or, while no principal is bound to `subject`, a retired one.
-/// Whether that subject names a conversation of this session it cannot tell without reading, so it
-/// then reads the conversations recorded for the session. Only where the subject names one of them
-/// does it read the node's projects, for the name a principal left behind is said with, and plan
-/// the move. A subagent's id is its own, so a subagent that never named itself pays nothing more. A
-/// session's own thread has the same id in every session ([`subject::MAIN`]), so one that acts as
-/// no principal that is not retired pays the read of its session's conversations at each of its
-/// commands, wherever such a principal is bound to another session's own thread in the project. It
-/// writes nothing.
+/// under its session's key, finds the one to move to it: one bound to the same agent under a
+/// conversation recorded for the session. An older build bound one there, an agent named itself
+/// there while the app's record did not list its conversation yet, or the move to the key left one
+/// behind, which moves once the principal that kept it out is retired. The latest conversation's
+/// comes first, and a retired one moves only where no principal is bound to `subject` and none
+/// that is not retired moves, as at first contact (`moving`). What it moves that is not retired is
+/// the command's to say once it has moved it ([`CaughtUp`]). It writes nothing.
+///
+/// It reads nothing beyond `principals`, the project's, which the command read to find its own,
+/// unless a principal is bound to the same agent id under another subject: one that is not retired,
+/// or, while no principal is bound to `subject`, a retired one. Whether that subject names a
+/// conversation of this session it cannot tell without reading, so it then reads the conversations
+/// recorded for the session. Only where the subject names one of them does it read the node's
+/// projects, for the project's name in what the command says, and plan the move. A subagent's id
+/// is its own, so a subagent that never named itself pays nothing more. A session's own thread has
+/// the same id in every session ([`subject::MAIN`]), so one that acts as no principal that is not
+/// retired pays the read of its session's conversations at each of its commands, wherever such a
+/// principal is bound to another session's own thread in the project.
 pub async fn catch_up(graph: &ProjectGraph, subject: &str, principals: &[PrincipalView]) -> Result<CatchUp> {
     let (Some(key), Some(agent)) = (subject::session_of(subject), subject::agent_of(subject)) else {
         return Ok(CatchUp::default());
@@ -402,7 +438,19 @@ pub async fn catch_up(graph: &ProjectGraph, subject: &str, principals: &[Princip
     }
     let here = project_name(&graph.projects().await?, graph);
     let plan = moving::plan(principals, &sources, key, Some(agent), &here)?;
-    Ok(CatchUp { moves: plan.moves, left: plan.left })
+    let mut caught_up = Vec::new();
+    for (p, to) in &plan.moves {
+        let conversation = p.subject()?.as_deref().and_then(subject::session_of).map(str::to_string);
+        if let (true, Some(conversation)) = (p.active()?, conversation) {
+            caught_up.push(CaughtUp {
+                project: here.clone(),
+                principal: p.handle()?,
+                conversation,
+                subject: to.clone(),
+            });
+        }
+    }
+    Ok(CatchUp { moves: plan.moves, caught_up, left: plan.left })
 }
 
 /// The name of the project `graph` is of, among `projects`, as a sentence names it.

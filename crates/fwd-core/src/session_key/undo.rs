@@ -102,16 +102,13 @@ impl std::fmt::Display for LeftUnderKey {
         let LeftUnderKey { project, principal, subject, held_by, why } = self;
         let since = match why {
             Why::AgentTaken => format!(
-                "@{held_by} is bound to the same agent under the session's latest conversation and is not retired: a build from before the key has the agent act as @{held_by}"
+                "@{held_by} is bound to the same agent under the session's latest conversation and is not retired: a build from before the key has the agent act as @{held_by}, and no agent as @{principal}"
             ),
             Why::SecondLead => format!(
-                "it holds lead and the session's latest conversation has a lead already, @{held_by}, and a session has one lead: a build from before the key has its agent act as no principal of the project that is not retired"
+                "it holds lead and the session's latest conversation has a lead already, @{held_by}, and a session has one lead: a build from before the key has no agent act as @{principal}"
             ),
         };
-        write!(
-            f,
-            "in project {project}, @{principal} stays bound to {subject}, under its session's key, since {since}, and a build with the key has that agent act as @{principal} again from the session's next conversation"
-        )
+        write!(f, "in project {project}, @{principal} stays bound to {subject}, under its session's key, since {since}")
     }
 }
 

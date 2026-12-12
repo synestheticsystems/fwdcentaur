@@ -3296,9 +3296,9 @@ fn session_json(key: &Key) -> Value {
 /// The principal of the project of `client`'s graph bound to `subject` (`subject::principal_of`),
 /// after moving to it, where none that is not retired is and `catching_up`, one bound to the same
 /// agent under a conversation recorded for its session (`session_key::catch_up`), saying what that
-/// leaves behind. The finding reads the project's principals once, as finding the agent's own
-/// always did, and more only where a principal of the same agent id is bound elsewhere; only a move
-/// runs as a write.
+/// leaves behind and, once it has moved one that is not retired, that the agent acts as it now. The
+/// finding reads the project's principals once, as finding the agent's own always did, and more
+/// only where a principal of the same agent id is bound elsewhere; only a move runs as a write.
 pub(crate) async fn bound_here(client: &Client, subject: &str, catching_up: bool) -> Result<Option<PrincipalView>> {
     let graph = &client.graph;
     let finding = async {
@@ -3317,7 +3317,9 @@ pub(crate) async fn bound_here(client: &Client, subject: &str, catching_up: bool
     if !catch_up.moves() {
         return Ok(found);
     }
-    client.while_finishing(catch_up.commit(graph)).await?;
+    for caught_up in client.while_finishing(catch_up.commit(graph)).await? {
+        eprintln!("fwd: {caught_up}");
+    }
     client.while_connected(subject::principal_of(graph, subject)).await
 }
 
