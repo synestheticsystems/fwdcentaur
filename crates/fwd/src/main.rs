@@ -553,13 +553,19 @@ enum AdminCommand {
     /// each principal it moved and each that is not retired that it left under the key, and says
     /// of each of those, on standard error, who holds its place: a build from before the key does
     /// not find a principal left under the key, and this build finds it again at the session's next
-    /// conversation. The sessions may be running: a principal that a command of one moves to its
-    /// key again while this runs is put back before it ends. A run that was cut off is finished by
-    /// running it again, and a later run prints and says again each principal that is still left
-    /// under a key. The back-out holds whichever build runs next: a conversation whose record is
-    /// undone stays keyed by its own id for this build too, until the session's next conversation,
-    /// whose first command keys the session again. Run by the person in a terminal: a command a
-    /// Claude Code agent runs is refused.
+    /// conversation. The sessions may be running: until the records of a session's latest
+    /// conversation are undone, a command of the session moves a principal that was put back to
+    /// its key again, so the back-out ends by putting back once more what is bound under the key
+    /// of every session whose records are all undone. No command that starts once they are undone
+    /// moves a principal to such a key before the session's next conversation, and a later run
+    /// puts back what a command that was running still moved there. A run that was cut off is
+    /// finished by running it again. A later run plans each session undone before anew against
+    /// its latest recorded conversation: a principal left under a key goes back once the one that
+    /// kept it out is retired, and is printed and said again until then. The back-out holds
+    /// whichever build runs next: a conversation whose record is undone stays keyed by its own id
+    /// for this build too, until the session's next conversation, whose first command keys the
+    /// session again. Run by the person in a terminal: a command a Claude Code agent runs is
+    /// refused.
     UndoSessionKeys,
     /// Copy every project's graph, with the files beside it in the data folder, into a new dated
     /// folder while the daemon runs, and remove the oldest backups beyond --keep.

@@ -817,7 +817,8 @@ async fn a_principal_left_behind_under_the_latest_conversation(t: &Two) -> Resul
 /// latest conversation: the session's lead stays bound under the key, since the other holds its
 /// agent's place under that conversation, and the back-out says so, naming both. The conversation's
 /// subject holds the one principal, as which a build from before the key has the thread act. A
-/// later run finds the lead under the key still, moves nothing, and says the same again.
+/// later run finds the lead under the key still, moves nothing, and says the same again; once the
+/// principal that kept the lead out is retired, a run puts the lead back beside it.
 #[tokio::test]
 async fn the_back_out_leaves_under_the_key_a_principal_whose_place_another_holds() -> Result<()> {
     let t = two().await?;
@@ -842,6 +843,15 @@ async fn the_back_out_leaves_under_the_key_a_principal_whose_place_another_holds
     assert_eq!(acting(&t.alpha, &under(C2, MAIN)).await?, Some(early));
     let later_run = Undone { session: X.into(), conversation: C2.into(), moved: Vec::new(), left: vec![stays] };
     assert_eq!(session_key::undo(&t.alpha).await?, vec![later_run]);
+    ops::retire_principal(&t.alpha, "impl-early").await?;
+    let put_back = Undone {
+        session: X.into(),
+        conversation: C2.into(),
+        moved: vec![("alpha".into(), "lead-sam".into(), under(C2, MAIN))],
+        left: Vec::new(),
+    };
+    assert_eq!(session_key::undo(&t.alpha).await?, vec![put_back]);
+    assert_eq!(acting(&t.alpha, &under(C2, MAIN)).await?, Some(sam));
     Ok(())
 }
 
@@ -1000,6 +1010,44 @@ async fn a_command_of_a_running_session_beside_the_back_out_does_not_undo_it() -
     moved.sort();
     let back = |project: &str| (project.to_string(), "lead-sam".to_string(), under(C1, MAIN));
     assert_eq!((moved, &undone[0].left), (vec![back("alpha"), back("beta")], &Vec::new()));
+    Ok(())
+}
+
+/// A session that starts a new conversation while the back-out runs, before the back-out comes to
+/// it. The back-out reads a session's records at the session's turn, so it puts the session's lead
+/// back under the new conversation, where a build from before the key finds the thread named, and
+/// undoes the new conversation's record with the others. This test runs the back-out a step at a
+/// time, and the other session's first command in its new conversation once the back-out has put
+/// back the lead of the session whose key sorts first.
+#[tokio::test]
+async fn the_back_out_puts_a_lead_under_a_conversation_its_session_started_before_its_turn() -> Result<()> {
+    let folder = tempfile::tempdir()?;
+    let t = two_in(&folder).await?;
+    command(&t.alpha, C1, Some(X), lists(&[C1])).await?;
+    let first_lead = name(&t.alpha, &under(X, MAIN), "lead-first", AgentRole::Lead).await?;
+    command(&t.alpha, C2, Some(Y), lists(&[C2])).await?;
+    let lead = name(&t.alpha, &under(Y, MAIN), "lead-sam", AgentRole::Lead).await?;
+    later().await;
+    let mut undo = std::pin::pin!(session_key::undo(&t.alpha));
+    let mut started = false;
+    let undone = loop {
+        if let Some(undone) = step(&mut undo).await {
+            break undone?;
+        }
+        if !started && bound_subject(&t.alpha, first_lead).await? == Some(under(C1, MAIN)) {
+            let keyed = Key { id: Y.into(), origin: Origin::App };
+            assert_eq!(command(&t.alpha, C3, Some(Y), lists(&[C3, C2])).await?, (keyed, Vec::new()));
+            started = true;
+        }
+        tokio::task::yield_now().await;
+    };
+    assert!(started, "the back-out never paused at the first session, its lead put back");
+    assert_eq!(bound_subject(&t.alpha, lead).await?, Some(under(C3, MAIN)));
+    let unkeyed = Key { id: C3.into(), origin: Origin::Undone { app_session: Some(Y.into()) } };
+    assert_eq!(recorded_key(&t.alpha, C3, Some(Y)).await?, unkeyed);
+    assert_eq!(acting(&t.alpha, &under(C3, MAIN)).await?, Some(lead));
+    let given: Vec<(&str, &str)> = undone.iter().map(|u| (u.session.as_str(), u.conversation.as_str())).collect();
+    assert_eq!(given, vec![(X, C1), (Y, C3)]);
     Ok(())
 }
 

@@ -29,18 +29,37 @@
 //! session is keyed by the session still, finds no principal under the key once the back-out has
 //! put it back, and moves it to the key again, as it moves any principal bound under a recorded
 //! conversation (`super::catch_up`). So the back-out puts principals back twice. First, for each
-//! session a record of which is live, it puts the principals back and undoes the records, those of
-//! the latest conversation first, after which no command moves a principal from under that
-//! conversation to the key. Then, for every session whose records are all undone, by this run or an
-//! earlier one, it puts back once more what is bound under the key: no command that starts once
-//! they are undone keys such a session, or moves anything to its key, until the session's next
-//! conversation, so what this last pass binds stays, and what it leaves under the key is what the
-//! back-out leaves there. A command that was keyed by the session before, and is running still,
-//! may yet move a principal to the key behind the last pass, which a later run puts back. A run
-//! that was cut off is finished by running the back-out again: the latest conversation is found
-//! from all of a session's records, undone or not, so the second run puts the principals back under
-//! the same conversation as the first. A session that a new conversation keys again while the
-//! back-out runs has live records once more, and is the next run's to undo.
+//! session a record of which is live, it reads the session's records, puts the principals back
+//! under the latest conversation they name, and undoes the records, the latest conversation's
+//! before the earlier ones', since a command of the session moves a principal from under that
+//! conversation to the key again while a record of it is live. Then, for every session whose
+//! records are all undone, by this run or an earlier one, it puts back once more what is bound
+//! under the key: no command that starts once they are undone keys such a session, or moves
+//! anything to its key, until the session's next conversation, so what this last pass binds stays,
+//! and what it leaves under the key is what the back-out leaves there. A run that was cut off is
+//! finished by running the back-out again: the latest conversation is found from all of a
+//! session's records, undone or not, so the second run puts the principals back under the same
+//! conversation as the first. A later run plans every session undone before anew against its
+//! latest conversation, so a principal left under a key goes back once the principal that kept it
+//! out is retired.
+//!
+//! What a running session can still do beside the back-out is narrow:
+//!
+//! - A new conversation keys a session again once its records are undone. The session has live
+//!   records once more, its principals under the key, and is the next run's to undo.
+//! - A command that was keyed by the session before its records were undone, and is running
+//!   still, moves a principal to the key behind the last pass. A later run puts it back.
+//! - An agent whose principal a command moved to the key acts as no one from the undoing of its
+//!   session's records to the last pass, and names itself anew meanwhile. The last pass reads a
+//!   project's principals again just before it plans a session, so it leaves the first principal
+//!   under the key and says so. Only where the agent names itself between that reading and the
+//!   binding are both bound to the agent, neither retired, and its commands refused until one is
+//!   retired (`subject::principal_among`).
+//! - A session starts a conversation between the reading of its records, at its turn, and the
+//!   binding of its principals. The new conversation's record stays live, and the principals are
+//!   under the conversation before, whose record is undone: no later run moves them, and a build
+//!   from before the key finds them as after any rewind, under a conversation the session has
+//!   left.
 //!
 //! The back-out holds whichever build runs next: a conversation whose record is undone, and that
 //! has no other, stays keyed by its own id for a build with the key too
@@ -57,7 +76,7 @@ use crate::project_graph::{ProjectGraph, ProjectRecord};
 use crate::subject;
 use ankurah::EntityId;
 use anyhow::Result;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// A session the back-out undid, or one an earlier run undid of which this run put a principal
 /// back or left one that is not retired under the key, and what became of the principals bound
@@ -129,29 +148,38 @@ struct PutBack {
 /// from the key to that conversation), and undoes every record of the session. Then, for every
 /// session whose records are all undone, by this run or an earlier one, it puts back once more what
 /// is bound under the key, which a command of the session may have moved there meanwhile and none
-/// that starts once the records are undone can. It gives each session it undid whose records are
-/// all undone still, and each an earlier run undid of which it put a principal back or left one
-/// that is not retired under the key: the principals this run put back that are still where it
-/// bound them, and those that are not retired and stay under the key, as the last pass found them.
-/// Each project's principals move in a transaction of their own, and each record is undone in its
-/// own project's, so that a back-out cut off on the way is finished by running it again.
+/// that starts once the records are undone can before the session's next conversation. It gives
+/// each session it undid whose records are all undone still, and each an earlier run undid of
+/// which it put a principal back or left one that is not retired under the key: the principals
+/// this run put back that are still where it bound them, and those that are not retired and stay
+/// under the key, as the last pass found them. Each project's principals move in a transaction of
+/// their own, and each record is undone in its own project's, so that a back-out cut off on the
+/// way is finished by running it again.
 pub async fn undo(graph: &ProjectGraph) -> Result<Vec<Undone>> {
     let projects = graph.projects().await?;
     let put_back = undo_keyed_sessions(graph, &projects).await?;
     put_back_once_more(graph, &projects, put_back).await
 }
 
-/// The back-out's first pass. For each session a record of which is live, it puts the session's
-/// principals back under its latest conversation, in each of `projects`, then undoes its live
-/// records, those of the latest conversation first: a command of the session moves a principal
-/// from under that conversation to the key again only while a record of it is live. It gives what
-/// it put back, by the session's key.
+/// The back-out's first pass. For each session a record of which is live, it reads the session's
+/// records at its turn, since the session may have started a conversation since the back-out
+/// began, puts the session's principals back under its latest conversation, in each of `projects`,
+/// then undoes its live records, those of the latest conversation first, since while a record of
+/// that conversation is live a command of the session moves a principal from under it to the key
+/// again. It gives what it put back, by the session's key.
 async fn undo_keyed_sessions(
     graph: &ProjectGraph,
     projects: &[ProjectRecord],
 ) -> Result<BTreeMap<String, Vec<PutBack>>> {
+    let mut keyed = BTreeSet::new();
+    for record in graph.every_session_conversation().await? {
+        if record.undone()?.is_none() {
+            keyed.insert(record.session()?);
+        }
+    }
     let mut put_back = BTreeMap::new();
-    for (session, records) in by_session(graph).await? {
+    for session in keyed {
+        let records = graph.conversations_of_session(&session).await?;
         let mut live = Vec::new();
         for record in &records {
             if record.undone()?.is_none() {
@@ -182,15 +210,19 @@ async fn undo_keyed_sessions(
 /// The back-out's last pass. For every session whose records are all undone, by the first pass of
 /// this run, which put `first` back, or by an earlier run, it puts back once more, in each of
 /// `projects`, what is bound under the session's key, and gives the sessions as [`undo`] gives
-/// them. Each project's principals are read once for all the sessions, and again only after a
-/// move.
+/// them. Each project's principals are read once, to tell which of the sessions have a principal
+/// bound under their key there, and again just before each of those sessions is planned.
 async fn put_back_once_more(
     graph: &ProjectGraph,
     projects: &[ProjectRecord],
     mut first: BTreeMap<String, Vec<PutBack>>,
 ) -> Result<Vec<Undone>> {
+    let mut by_session: BTreeMap<String, Vec<SessionConversationView>> = BTreeMap::new();
+    for record in graph.every_session_conversation().await? {
+        by_session.entry(record.session()?).or_default().push(record);
+    }
     let mut sessions = Vec::new();
-    for (session, records) in by_session(graph).await? {
+    for (session, records) in by_session {
         let mut all_undone = true;
         for record in &records {
             all_undone &= record.undone()?.is_some();
@@ -203,19 +235,30 @@ async fn put_back_once_more(
     }
     for project in projects {
         let there = graph.graph_of_project(project);
-        let mut principals = ops::principals(&there).await?;
+        let read_once = ops::principals(&there).await?;
         for (undone, put_back_first) in &mut sessions {
-            // What the first pass put back here counts where no command has moved it since.
+            // A session with a principal bound under its key here is planned from a reading made
+            // just before the plan. An agent whose principal a command moved to the key acts as no
+            // one until this pass, and may have named itself anew under the conversation since the
+            // project's principals were read: the plan then leaves the first principal under the
+            // key, where one made from the earlier reading binds it beside the new one.
+            let read_again = match subject::of_session(&read_once, &undone.session).is_empty() {
+                true => None,
+                false => Some(ops::principals(&there).await?),
+            };
+            let principals = read_again.as_ref().unwrap_or(&read_once);
+            // What the first pass put back here counts where no command has moved it since, by the
+            // reading the plan is made from, so that a principal the plan moves is given once.
             for put_back in put_back_first.iter().flatten().filter(|put_back| put_back.project == project.record) {
                 let (.., to) = &put_back.moved;
-                if subject::bound_to(&principals, to).iter().any(|p| p.id() == put_back.id) {
+                if subject::bound_to(principals, to).iter().any(|p| p.id() == put_back.id) {
                     undone.moved.push(put_back.moved.clone());
                 }
             }
-            let plan = bind(&there, &principals, &undone.session, &undone.conversation, &project.name).await?;
-            if !plan.moves.is_empty() {
-                principals = ops::principals(&there).await?;
+            if read_again.is_none() {
+                continue;
             }
+            let plan = bind(&there, principals, &undone.session, &undone.conversation, &project.name).await?;
             for (p, to) in plan.moves {
                 undone.moved.push((project.name.clone(), p.handle()?, to));
             }
@@ -227,15 +270,6 @@ async fn put_back_once_more(
         put_back_first.is_some() || !undone.moved.is_empty() || !undone.left.is_empty()
     };
     Ok(sessions.into_iter().filter(given).map(|(undone, _)| undone).collect())
-}
-
-/// Every record of a conversation of a session, undone or not, by the session's key.
-async fn by_session(graph: &ProjectGraph) -> Result<BTreeMap<String, Vec<SessionConversationView>>> {
-    let mut sessions: BTreeMap<String, Vec<SessionConversationView>> = BTreeMap::new();
-    for record in graph.every_session_conversation().await? {
-        sessions.entry(record.session()?).or_default().push(record);
-    }
-    Ok(sessions)
 }
 
 /// The latest conversation among `records`, a session's: the one the latest first command carried.
