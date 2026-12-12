@@ -551,11 +551,12 @@ enum AdminCommand {
     /// is not retired holds its agent's place under that conversation, or, holding lead, where
     /// another leads there, and a retired one stays where any principal holds the place. Prints
     /// each principal it moved and each that is not retired that it left under the key, and says
-    /// of each of those, on standard error, who holds its place: a build from before the key does
-    /// not find a principal left under the key, and this build finds it again at the session's next
-    /// conversation. The sessions may be running: until the records of a session's latest
-    /// conversation are undone, a command of the session moves a principal that was put back to
-    /// its key again, so the back-out ends by putting back once more what is bound under the key
+    /// of each of those, on standard error, which principal keeps it out, the one that holds its
+    /// agent's place under that conversation or the one that leads there: a build from before the
+    /// key does not find a principal left under the key, and this build finds it again at the
+    /// session's next conversation. The sessions may be running: until the records of a session's
+    /// latest conversation are undone, a command of the session moves a principal that was put back
+    /// to its key again, so the back-out ends by putting back once more what is bound under the key
     /// of every session whose records are all undone. No command that starts once they are undone
     /// moves a principal to such a key before the session's next conversation, and a later run
     /// puts back what a command that was running still moved there. A run that was cut off is
@@ -3084,7 +3085,7 @@ async fn key_here(client: &Client, conversation: &str, app_session: Option<&str>
 }
 
 /// Says, on standard error, each principal a move to its session's key left behind, naming the one
-/// that holds its place (`session_key::LeftBehind`).
+/// that keeps it out (`session_key::LeftBehind`).
 fn say_left_behind(left: &[session_key::LeftBehind]) {
     for behind in left {
         eprintln!("fwd: {behind}");

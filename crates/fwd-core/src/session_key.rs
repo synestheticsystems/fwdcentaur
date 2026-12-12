@@ -41,7 +41,6 @@ use crate::ops;
 use crate::project_graph::ProjectGraph;
 use crate::subject;
 use anyhow::Result;
-use std::cmp::Reverse;
 use std::collections::BTreeSet;
 
 /// The key of a principal session, and where it comes from.
@@ -398,10 +397,13 @@ impl std::fmt::Display for CaughtUp {
 /// under its session's key, finds the one to move to it: one bound to the same agent under a
 /// conversation recorded for the session. An older build bound one there, an agent named itself
 /// there while the app's record did not list its conversation yet, or the move to the key left one
-/// behind, which moves once the principal that kept it out is retired. The latest conversation's
-/// comes first, and a retired one moves only where no principal is bound to `subject` and none
-/// that is not retired moves, as at first contact (`moving`). What it moves that is not retired is
-/// the command's to say once it has moved it ([`CaughtUp`]). It writes nothing.
+/// behind, which moves once the principal that kept it out is retired. The one under the latest
+/// conversation comes first: the conversations are taken by the time a first command carried each,
+/// the latest first and those no command has carried last, then by id, the greater first, as the
+/// back-out finds a session's latest (`undo`), so that the order is the same in whatever order
+/// their records are read. A retired one moves only where no principal is bound to `subject` and
+/// none that is not retired moves, as at first contact (`moving`). What it moves that is not
+/// retired is the command's to say once it has moved it ([`CaughtUp`]). It writes nothing.
 ///
 /// It reads nothing beyond `principals`, the project's, which the command read to find its own,
 /// unless a principal is bound to the same agent id under another subject: one that is not retired,
@@ -411,8 +413,9 @@ impl std::fmt::Display for CaughtUp {
 /// projects, for the project's name in what the command says, and plan the move. A subagent's id
 /// is its own, so a subagent that never named itself pays nothing more. A session's own thread has
 /// the same id in every session ([`subject::MAIN`]), so one that acts as no principal that is not
-/// retired pays the read of its session's conversations at each of its commands, wherever such a
-/// principal is bound to another session's own thread in the project.
+/// retired pays the read of its session's conversations at each of its commands wherever a
+/// principal that is not retired is bound to another session's own thread in the project, and,
+/// while no principal is bound to its own subject, wherever a retired one is.
 pub async fn catch_up(graph: &ProjectGraph, subject: &str, principals: &[PrincipalView]) -> Result<CatchUp> {
     let (Some(key), Some(agent)) = (subject::session_of(subject), subject::agent_of(subject)) else {
         return Ok(CatchUp::default());
@@ -431,7 +434,9 @@ pub async fn catch_up(graph: &ProjectGraph, subject: &str, principals: &[Princip
         return Ok(CatchUp::default());
     }
     let mut records = live(graph.conversations_of_session(key).await?)?;
-    records.sort_by_key(|r| Reverse(r.first_carried));
+    // The latest first, and by id where no time tells two apart, as for those no command has
+    // carried, which would else fall in the order their records are read in.
+    records.sort_by(|a, b| (b.first_carried, &b.conversation).cmp(&(a.first_carried, &a.conversation)));
     let sources: Vec<String> = records.into_iter().map(|r| r.conversation).collect();
     if !sources.iter().any(|conversation| elsewhere.contains(conversation)) {
         return Ok(CatchUp::default());

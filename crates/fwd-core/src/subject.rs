@@ -170,13 +170,14 @@ pub fn from_env(conversation: Option<&str>, agent: Option<&str>, app: Option<&st
     }
 }
 
-/// The subject of the agent `subject` names, of a Claude Code session, under its session's key
-/// `key`: what a principal bound under a conversation's id is bound to once its session is keyed by
-/// the app's id (`crate::session_key`). None for a subject of no Claude Code agent; refused for a
-/// key [`valid_id`] refuses.
-pub fn under_key(subject: &str, key: &str) -> Result<Option<String>> {
+/// The subject of the agent `subject` names, of a Claude Code session, under `id`, its session's
+/// key or the id of one of the session's conversations: what a move binds a principal to, so that
+/// the principal stays the same agent's, under the key as the session is keyed by the app's id and
+/// back under a conversation at the back-out (`crate::session_key`). None for a subject of no
+/// Claude Code agent; refused for an id [`valid_id`] refuses.
+pub fn same_agent_under(subject: &str, id: &str) -> Result<Option<String>> {
     match parts(subject) {
-        Some(("Claude Code", _, agent)) => claude_code(key, agent).map(Some),
+        Some(("Claude Code", _, agent)) => claude_code(id, agent).map(Some),
         _ => Ok(None),
     }
 }
@@ -290,7 +291,7 @@ pub fn principal_among(principals: &[PrincipalView], subject: &str) -> Result<Op
         // back. The others stay bound and count for nothing, as a retired principal left under an
         // earlier conversation of the session does (`crate::session_key`).
         (retired, []) => wrote_last_first(retired.iter().copied())?.first().copied(),
-        (_, not_retired) => bail!(several_not_retired(subject, not_retired)),
+        (_, not_retired) => bail!(refusal_of_several_not_retired(subject, not_retired)),
     };
     Ok(one.cloned())
 }
@@ -304,7 +305,7 @@ pub fn principal_among(principals: &[PrincipalView], subject: &str) -> Result<Op
 /// are bound (docs/DECISIONS.md, D120). The command the sentence gives the agent starts with
 /// `env`, which the plugin's hook leaves alone (crates/fwd/src/claude_code.rs, `stampable`): the
 /// same command without it is stamped, carries the subject, and is refused in its turn.
-fn several_not_retired(subject: &str, not_retired: &[&PrincipalView]) -> String {
+fn refusal_of_several_not_retired(subject: &str, not_retired: &[&PrincipalView]) -> String {
     let mut listed: Vec<String> = not_retired
         .iter()
         .map(|p| format!("{} ({})", p.id().to_base64().chars().take(8).collect::<String>(), naming::what(p)))
@@ -472,12 +473,13 @@ mod tests {
     }
 
     #[test]
-    fn a_subject_under_another_key_keeps_its_agent_and_a_codex_one_has_none() {
-        let under = |subject, key| under_key(subject, key).unwrap();
+    fn a_subject_under_a_key_or_a_conversation_keeps_its_agent_and_a_codex_one_has_none() {
+        let under = |subject, id| same_agent_under(subject, id).unwrap();
         assert_eq!(under("claude-code:c1/main", "local_x").as_deref(), Some("claude-code:local_x/main"));
         assert_eq!(under("claude-code:c1/a7b8", "local_x").as_deref(), Some("claude-code:local_x/a7b8"));
+        assert_eq!(under("claude-code:local_x/a7b8", "c2").as_deref(), Some("claude-code:c2/a7b8"));
         assert_eq!(under("codex:s1/t1", "local_x"), None);
         assert_eq!(under("github:1", "local_x"), None);
-        assert!(under_key("claude-code:c1/main", "local x").is_err(), "no subject holds that key");
+        assert!(same_agent_under("claude-code:c1/main", "local x").is_err(), "no subject holds that id");
     }
 }

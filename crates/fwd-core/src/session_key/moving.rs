@@ -18,7 +18,7 @@
 //! conversation it runs in. Of several retired principals bound to one subject, the move reaches
 //! first the one the agent acts as there, the one that wrote last. A principal that is not retired
 //! and stays is never left silently: the command that moves says so, naming it and the one that
-//! holds its place ([`LeftBehind`]; the back-out says its own sentence, `undo::LeftUnderKey`). A
+//! keeps it out ([`LeftBehind`]; the back-out says its own sentence, `undo::LeftUnderKey`). A
 //! retired one that stays is not said: it writes nothing, and its agent acts as the one that holds
 //! the place.
 
@@ -30,10 +30,11 @@ use ankurah::EntityId;
 use anyhow::Result;
 use std::collections::HashMap;
 
-/// A principal that is not retired and stays bound under its conversation's id, which the move to
-/// its session's key would have bound where the rules forbid it, with the principal that holds the
-/// place. It is what `plan` gives of each principal it leaves, whichever way it runs; of one the
-/// back-out leaves under the key, the back-out says its own sentence (`undo::LeftUnderKey`).
+/// A principal that is not retired that a move leaves bound where it is, with the principal that
+/// keeps it out of where the rules forbid binding it, so that the command says so and none is left
+/// silently. `plan` gives one of each such principal, whichever way the move runs. Displayed, it
+/// is what the move to a session's key says of one it leaves under its conversation's id; of one
+/// the back-out leaves under the key, the back-out says its own sentence (`undo::LeftUnderKey`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LeftBehind {
     /// The project it is a principal of, by name.
@@ -42,7 +43,8 @@ pub struct LeftBehind {
     pub principal: String,
     /// The subject it stays bound to.
     pub subject: String,
-    /// The name of the principal that holds the place.
+    /// The name of the principal that keeps it out: the one that holds its agent's place where it
+    /// would move, or the one that leads the session it would move to, as `why` says.
     pub held_by: String,
     pub why: Why,
 }
@@ -56,7 +58,7 @@ pub enum Why {
     /// agent acts as that one there.
     AgentTaken,
     /// It holds lead, and another principal that is not retired leads the session it would move
-    /// to: its agent acts as no principal of the project there that is not retired.
+    /// to, which has one lead: its agent does not act as it there.
     SecondLead,
 }
 
@@ -108,8 +110,8 @@ pub(super) fn plan(
         principals.iter().filter_map(|p| Some((p.id(), p.subject().ok().flatten()?))).collect();
     let mut plan = Plan::default();
     for retired in [false, true] {
-        for session in from {
-            let mut movers: Vec<&PrincipalView> = subject::of_session(principals, session)
+        for id in from {
+            let mut movers: Vec<&PrincipalView> = subject::of_session(principals, id)
                 .into_iter()
                 .filter(|p| p.active().unwrap_or(false) != retired)
                 .collect();
@@ -123,11 +125,13 @@ pub(super) fn plan(
                 if agent.is_some_and(|agent| subject::agent_of(&was) != Some(agent)) {
                     continue;
                 }
-                let Some(place) = subject::under_key(&was, to)? else { continue };
+                let Some(place) = subject::same_agent_under(&was, to)? else { continue };
                 if retired {
-                    // Beside one that is not retired it would take no place, and beside a retired one
-                    // its agent would act as whichever of the two wrote last, which need not be the
-                    // one `from`'s order reaches first, so it stays, unsaid.
+                    // Beside one that is not retired it would take no place. Beside a retired one,
+                    // under the key, its agent would act as whichever of the two wrote last, which
+                    // need not be the one `from`'s order reaches first; under a conversation, a
+                    // build from before the key refuses every command of an agent two retired
+                    // principals are bound to. So it stays, unsaid.
                     if principals.iter().any(|q| q.id() != p.id() && bound.get(&q.id()) == Some(&place)) {
                         continue;
                     }

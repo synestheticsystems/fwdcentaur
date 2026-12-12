@@ -629,6 +629,31 @@ async fn a_straggler_bound_after_its_conversation_was_recorded_is_moved_by_the_a
     Ok(())
 }
 
+/// The catch-up takes those of a session's conversations that no command has carried, which
+/// nothing dates, by their ids, the greater first, in whatever order their records are read. An
+/// older build bound a principal to one subagent under each of five such conversations, recorded
+/// in neither order of their ids. The subagent's next command moves the principal under the
+/// conversation with the greatest id, and leaves the other four behind in the order it came to
+/// them, their conversations' ids descending: an answer that only one of the 120 orders five
+/// records can be read in gives.
+#[tokio::test]
+async fn the_catch_up_takes_conversations_no_command_carried_by_their_ids() -> Result<()> {
+    let t = two().await?;
+    let (fourth, fifth) = ("44444444-4444-4444-8444-444444444444", "55555555-5555-4555-8555-555555555555");
+    let carried = "66666666-6666-4666-8666-666666666666";
+    command(&t.alpha, carried, Some(X), lists(&[carried, C3, C1, fifth, C2, fourth])).await?;
+    let under_each = [(C1, "impl-1"), (C2, "impl-2"), (C3, "impl-3"), (fourth, "impl-4"), (fifth, "impl-5")];
+    for (conversation, handle) in under_each {
+        name(&t.alpha, &under(conversation, "a1"), handle, AgentRole::Implementer).await?;
+    }
+    let found = session_key::catch_up(&t.alpha, &under(X, "a1"), &ops::principals(&t.alpha).await?).await?;
+    let left: Vec<&str> = found.left.iter().map(|behind| behind.principal.as_str()).collect();
+    assert_eq!(left, ["impl-4", "impl-3", "impl-2", "impl-1"]);
+    let moved: Vec<String> = found.commit(&t.alpha).await?.into_iter().map(|moved| moved.principal).collect();
+    assert_eq!(moved, ["impl-5"]);
+    Ok(())
+}
+
 /// A principal an older build bound under a recorded conversation's id, after the conversation was
 /// recorded, and retired there is moved by its agent's next command that finds no principal under
 /// the key, as one that is not retired is, and the command says nothing of it. Where a retired

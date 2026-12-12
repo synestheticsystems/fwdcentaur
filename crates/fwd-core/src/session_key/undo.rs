@@ -14,7 +14,7 @@
 //! A principal that does not go back stays bound under the key. A build from before the key never
 //! carries that subject, so the principal is bound to no agent such a build knows, and its name
 //! stays its own; a build with the key finds it again once the session is keyed again, at its next
-//! conversation. One that is not retired and stays is said, naming the one that holds its place
+//! conversation. One that is not retired and stays is said, naming the one that keeps it out
 //! ([`LeftUnderKey`]); a retired one is not. A principal that is not retired goes back beside a
 //! retired one that holds the place already, as at the move, where only one that is not retired
 //! keeps it out: a build from before the key has the agent act as the one that is not retired, and
@@ -96,7 +96,7 @@ pub struct Undone {
 
 /// A principal that is not retired and stays bound under its session's key, which the back-out
 /// would have bound under the session's latest conversation where the rules forbid it, with the
-/// principal that holds its place there.
+/// principal that keeps it out there.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LeftUnderKey {
     /// The project it is a principal of, by name.
@@ -105,7 +105,8 @@ pub struct LeftUnderKey {
     pub principal: String,
     /// The subject it stays bound to, its agent's under the session's key.
     pub subject: String,
-    /// The name of the principal that holds its place under the session's latest conversation.
+    /// The name of the principal that keeps it out: the one that holds its agent's place under the
+    /// session's latest conversation, or the one that leads there, as `why` says.
     pub held_by: String,
     pub why: Why,
 }
