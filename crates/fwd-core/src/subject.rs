@@ -301,7 +301,9 @@ pub fn principal_among(principals: &[PrincipalView], subject: &str) -> Result<Op
 /// the subject can: each is refused so before it runs, `fwd principal retire` among them. The
 /// person can, and another agent; a Claude Code agent can itself, in a command the plugin does not
 /// stamp, with `--as` naming the one it is, since a typed `--as` writes in a session whose agents
-/// are bound (docs/DECISIONS.md, D120).
+/// are bound (docs/DECISIONS.md, D120). The command the sentence gives the agent starts with
+/// `env`, which the plugin's hook leaves alone (crates/fwd/src/claude_code.rs, `stampable`): the
+/// same command without it is stamped, carries the subject, and is refused in its turn.
 fn several_not_retired(subject: &str, not_retired: &[&PrincipalView]) -> String {
     let mut listed: Vec<String> = not_retired
         .iter()
@@ -309,7 +311,7 @@ fn several_not_retired(subject: &str, not_retired: &[&PrincipalView]) -> String 
         .collect();
     listed.sort();
     let itself = match parts(subject) {
-        Some(("Claude Code", ..)) => ", or the agent itself does in a command the fwd plugin does not stamp, with `--as` naming the one it is (`fwd --as <its id> principal retire <the other's id>`)",
+        Some(("Claude Code", ..)) => ", or the agent itself does in a command the fwd plugin does not stamp, as one that starts with `env` is not, with `--as` naming the one it is (`env fwd --as <its id> principal retire <the other's id>`)",
         _ => "",
     };
     format!(

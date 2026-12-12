@@ -69,7 +69,24 @@ impl Scratch {
     /// with none of the caller's settings that would choose another project, principal, agent or
     /// session, and `env` besides.
     fn command(&self, dir: &Path, env: &[(&str, &str)], args: &[&str]) -> Command {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_fwd"));
+        self.program(env!("CARGO_BIN_EXE_fwd"), dir, env, args)
+    }
+
+    /// `line`, a command line as an agent types it, which names fwd by its bare word, run in `dir`
+    /// as [`Scratch::command`] runs fwd, with this build's fwd first on the PATH: what Claude Code
+    /// runs where the plugin's hook left the command alone.
+    fn typed(&self, dir: &Path, env: &[(&str, &str)], line: &str) -> Result<Command> {
+        let mut words = line.split_whitespace();
+        let program = words.next().ok_or_else(|| anyhow!("no command in `{line}`"))?;
+        let fwd = Path::new(env!("CARGO_BIN_EXE_fwd")).parent().ok_or_else(|| anyhow!("fwd is in no folder"))?;
+        let mut command = self.program(program, dir, env, &words.collect::<Vec<_>>());
+        command.env("PATH", format!("{}:/usr/bin:/bin", fwd.display()));
+        Ok(command)
+    }
+
+    /// `program <args>` in `dir`, as [`Scratch::command`] runs fwd.
+    fn program(&self, program: &str, dir: &Path, env: &[(&str, &str)], args: &[&str]) -> Command {
+        let mut command = Command::new(program);
         command
             .current_dir(dir)
             .env("HOME", self.dir.path().join("home"))
@@ -588,8 +605,10 @@ async fn the_agents_next_command_moves_a_principal_bound_since_under_its_convers
 /// Two principals that are not retired bound to one agent, as two first commands at once that carry
 /// different conversations of a session can leave them: every stamped command of the agent is
 /// refused before it runs, `fwd principal retire` too, with a sentence that lists the two and says
-/// who retires one. What it says the agent itself can do runs: a command the plugin did not stamp,
-/// with `--as` naming the one it is, retires the other, and the agent acts as the one it named.
+/// who retires one. The command the sentence gives the agent itself, taken from the sentence with
+/// the two ids put in, is one the plugin's hook leaves alone, where it stamps the same command
+/// without `env`; run as the agent types it, with `--as` naming the one it is, it retires the
+/// other, and the agent acts as the one it named.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_agent_two_principals_that_are_not_retired_are_bound_to_is_told_who_retires_one() -> Result<()> {
     let s = Scratch::new()?;
@@ -620,14 +639,35 @@ async fn an_agent_two_principals_that_are_not_retired_are_bound_to_is_told_who_r
     let refused = s.refusal(&s.alpha, &stamped(C1, "a1"), &["principal", "retire", &two])?;
     assert!(
         refused.contains(&format!("2 principals of this project that are not retired are bound to the Claude Code agent {subject}"))
-            && refused.contains("or the agent itself does in a command the fwd plugin does not stamp, with `--as` naming the one it is (`fwd --as <its id> principal retire <the other's id>`)")
+            && refused.contains("or the agent itself does in a command the fwd plugin does not stamp, as one that starts with `env` is not, with `--as` naming the one it is")
             && refused.contains(&format!("{one} (implementer)"))
             && refused.contains(&format!("{two} (implementer)")),
         "{refused}"
     );
     assert_eq!(s.principal("impl-two")?["active"], true, "the refused command retired no one");
+
+    let given = refused.split('`').find(|quoted| quoted.starts_with("env fwd "));
+    let given = given.ok_or_else(|| anyhow!("the sentence gives the agent no command: {refused}"))?;
+    assert!(given.contains("<its id>") && given.contains("<the other's id>"), "{given}");
+    let typed = given.replace("<its id>", &one).replace("<the other's id>", &two);
+    let bash = |command: &str| {
+        json!({
+            "session_id": C1,
+            "agent_id": "a1",
+            "hook_event_name": "PreToolUse",
+            "tool_name": "Bash",
+            "tool_input": {"command": command},
+        })
+    };
+    assert_eq!(s.hook(&bash(&typed), &["session", "stamp"])?, "", "the hook leaves `{typed}` alone");
+    let without_env = typed.strip_prefix("env ").ok_or_else(|| anyhow!("`{typed}` does not start with env"))?;
+    let stamped_so: Value = serde_json::from_str(&s.hook(&bash(without_env), &["session", "stamp"])?)?;
+    assert_eq!(stamped_so["hookSpecificOutput"]["permissionDecision"], "allow", "{stamped_so}");
+
     let unstamped = [("CLAUDE_CODE_SESSION_ID", C1), ("CLAUDE_CODE_HOST_SESSION_ID", X)];
-    s.json(&s.alpha, &unstamped, &["--as", &one, "principal", "retire", &two])?;
+    let ran = s.typed(&s.alpha, &unstamped, &typed)?.output()?;
+    assert!(ran.status.success(), "`{typed}` failed: {}", String::from_utf8_lossy(&ran.stderr));
+    assert_eq!(s.principal("impl-two")?["active"], false, "`{typed}` retired the other");
     let now = s.json(&s.alpha, &stamped(C1, "a1"), &["whoami"])?;
     assert_eq!(now["principal"]["handle"], "impl-one", "{now}");
     Ok(())

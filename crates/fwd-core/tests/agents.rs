@@ -289,7 +289,7 @@ async fn a_subject_two_principals_carry_is_the_active_ones_or_refused() -> Resul
     let listed = listed.join(", ");
     assert_eq!(
         refusal(subject::caller(&graph, &a1, None).await),
-        format!("2 principals of this project that are not retired are bound to the Claude Code agent claude-code:s1/a1, and a command acts as one, so each of its commands is refused, `fwd principal retire` too, until all but one of them are retired: the person or another agent retires the ones it is not (`fwd principal retire <id>`), or the agent itself does in a command the fwd plugin does not stamp, with `--as` naming the one it is (`fwd --as <its id> principal retire <the other's id>`): {listed}")
+        format!("2 principals of this project that are not retired are bound to the Claude Code agent claude-code:s1/a1, and a command acts as one, so each of its commands is refused, `fwd principal retire` too, until all but one of them are retired: the person or another agent retires the ones it is not (`fwd principal retire <id>`), or the agent itself does in a command the fwd plugin does not stamp, as one that starts with `env` is not, with `--as` naming the one it is (`env fwd --as <its id> principal retire <the other's id>`): {listed}")
     );
     ops::retire_principal(&graph, &second.to_base64()).await?;
     assert_eq!(subject::caller(&graph, &a1, None).await?, Some(first));
