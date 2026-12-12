@@ -401,9 +401,11 @@ impl std::fmt::Display for CaughtUp {
 /// conversation comes first: the conversations are taken by the time a first command carried each,
 /// the latest first and those no command has carried last, then by id, the greater first, as the
 /// back-out finds a session's latest (`undo`), so that the order is the same in whatever order
-/// their records are read. A retired one moves only where no principal is bound to `subject` and
-/// none that is not retired moves, as at first contact (`moving`). What it moves that is not
-/// retired is the command's to say once it has moved it ([`CaughtUp`]). It writes nothing.
+/// their records are read; a conversation that has several records, as two first commands at once
+/// leave one ([`Recording::write`]), is taken once, by the latest of them. A retired one moves
+/// only where no principal is bound to `subject` and none that is not retired moves, as at first
+/// contact (`moving`). What it moves that is not retired is the command's to say once it has moved
+/// it ([`CaughtUp`]). It writes nothing.
 ///
 /// It reads nothing beyond `principals`, the project's, which the command read to find its own,
 /// unless a principal is bound to the same agent id under another subject: one that is not retired,
@@ -437,6 +439,12 @@ pub async fn catch_up(graph: &ProjectGraph, subject: &str, principals: &[Princip
     // The latest first, and by id where no time tells two apart, as for those no command has
     // carried, which would else fall in the order their records are read in.
     records.sort_by(|a, b| (b.first_carried, &b.conversation).cmp(&(a.first_carried, &a.conversation)));
+    // A conversation that two first commands recorded at once has a record from each
+    // (`Recording::write`), and is taken once, where the latest of them comes: taken at each, the
+    // plan would come twice to the principals bound under it, and give twice each one it moves
+    // or leaves behind.
+    let mut taken = BTreeSet::new();
+    records.retain(|record| taken.insert(record.conversation.clone()));
     let sources: Vec<String> = records.into_iter().map(|r| r.conversation).collect();
     if !sources.iter().any(|conversation| elsewhere.contains(conversation)) {
         return Ok(CatchUp::default());

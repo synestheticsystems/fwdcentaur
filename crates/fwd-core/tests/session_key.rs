@@ -751,6 +751,56 @@ async fn two_first_commands_at_once_leave_harmless_duplicates() -> Result<()> {
     Ok(())
 }
 
+/// The catch-up takes a conversation that has two records once, and gives once each principal
+/// bound under it that it moves or leaves behind. The first command of the session's second
+/// conversation recorded the first one too, from the app's list, undated, and a first command
+/// that carried the first conversation at once with it recorded it as well, dated a moment later.
+/// So in the catch-up's order, the latest first and the undated last, the second conversation's
+/// record lies between the first one's two. An older build then bound a principal to each of two
+/// subagents under the first conversation, a lead to one of them, while the session's own thread
+/// leads it under the key. The first subagent's next command moves its principal to the key and
+/// says so once. The other's leaves the lead behind, since a session has one lead, and gives it
+/// once.
+#[tokio::test]
+async fn the_catch_up_takes_a_conversation_that_has_two_records_once() -> Result<()> {
+    let t = two().await?;
+    command(&t.alpha, C2, Some(X), lists(&[C2, C1])).await?;
+    name(&t.alpha, &under(X, MAIN), "lead-sam", AgentRole::Lead).await?;
+    // The other first command's record of the first conversation, dated after the second one's.
+    later().await;
+    let trx = t.beta.begin();
+    let duplicate = SessionConversation {
+        project: t.beta.project(),
+        conversation: C1.into(),
+        session: X.into(),
+        first_carried: Some(fwd_core::now_ms()),
+        undone: None,
+    };
+    trx.create(&duplicate).await?;
+    trx.commit().await?;
+    let late = name(&t.alpha, &under(C1, "a1"), "impl-late", AgentRole::Implementer).await?;
+    name(&t.alpha, &under(C1, "a2"), "lead-other", AgentRole::Lead).await?;
+
+    let moved = CaughtUp {
+        project: "alpha".into(),
+        principal: "impl-late".into(),
+        conversation: C1.into(),
+        subject: under(X, "a1"),
+    };
+    assert_eq!(catch_up_says(&t.alpha, &under(X, "a1")).await?, vec![moved]);
+    assert_eq!(acting(&t.alpha, &under(X, "a1")).await?, Some(late));
+    let behind = LeftBehind {
+        project: "alpha".into(),
+        principal: "lead-other".into(),
+        subject: under(C1, "a2"),
+        held_by: "lead-sam".into(),
+        why: Why::SecondLead,
+    };
+    let found = session_key::catch_up(&t.alpha, &under(X, "a2"), &ops::principals(&t.alpha).await?).await?;
+    assert_eq!(found.left, vec![behind]);
+    Ok(())
+}
+
 /// The back-out: the principals of a keyed session, none of whose places another holds, go back
 /// under its latest conversation, as a build from before the key computes its subject, in every
 /// project, and none stays under the key; the records are undone, so that the conversation names no
