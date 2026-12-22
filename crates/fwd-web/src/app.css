@@ -114,7 +114,9 @@ p { margin: 0 0 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .pill.status-done { color: var(--ok); border-color: var(--ok); }
 .pill.status-proposed { border-style: dashed; }
 .pill.status-cancelled, .pill.status-rejected { text-decoration: line-through; }
-.pill.hold, .pill.status-on_hold { color: var(--danger); border-color: var(--danger); }
+/* On hold is a calm state, stop working on it, and no error: its pill takes the muted colour for
+   its words and its outline, which stays solid and so tells it from the dashed proposed. */
+.pill.hold, .pill.status-on_hold { color: var(--muted); border-color: var(--muted); }
 .pill.scope-active { color: var(--ok); border-color: var(--ok); }
 
 /* The lists of tasks, decisions and scopes: one line each, a click opens what it names. */
