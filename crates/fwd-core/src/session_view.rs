@@ -636,10 +636,12 @@ impl Held {
     /// a cut of its text where that is longer. It carries the task it was asked about, where it was
     /// asked about one, and it is answerable where it asks the person and they have a principal of
     /// their own where it is. It is dated by when it was last touched, the later of its asking and
-    /// the last edit of its text, an edit being a touch (D289, a question is edited freely, and
-    /// trimmed when part of it is answered). While it stands as it was asked, the tag that says
-    /// whom it asks gives that time; once its text was edited, that tag gives none, so that no
-    /// asking is dated by an edit, and the row's last tag says when it was edited ([`TOUCHED`]).
+    /// the last edit of its text: an edit of a question's text amends the same record, so it is a
+    /// touch of it (D289, "A record is amended when its detail, nuance or framing changes, and
+    /// superseded only when its identity changes; supersession is never a way to keep history").
+    /// While it stands as it was asked, the tag that says whom it asks gives that time; once its
+    /// text was edited, that tag gives none, so that no asking is dated by an edit, and the row's
+    /// last tag says when it was edited ([`TOUCHED`]).
     fn ask_row(&self, h: &Holding, r: &Record, asked: Asked<'_>, page: &str) -> Row {
         let first_line = r
             .text
