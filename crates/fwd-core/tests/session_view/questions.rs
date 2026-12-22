@@ -1,6 +1,7 @@
 //! A question's row: one the person answered waits on them no more; when it was last touched, its
-//! asking or its last edit; the task it is about, as the row carries it and as the view follows it
-//! where that task alone changes; and the records its text cites, named and never shown by id.
+//! asking or its last edit; the task it is about, as the row carries it and as a view that stands
+//! follows it through each of its changes; and the records its text cites, named and never shown
+//! by id.
 
 use super::*;
 use fwd_core::ops::Amend;
@@ -86,30 +87,30 @@ async fn a_question_about_a_task_carries_the_task_it_is_about() -> Result<()> {
 }
 
 /// The task a question is about is listened to wherever it is, so that its lozenge is drawn again
-/// when the task alone changes. Renamed, the task changes and nothing else does: the view wakes
-/// through the task's own live read, the only one that calls, and its next read names the task
-/// anew. Moved to another project, the task keeps its id, and the view listens to it there: renamed
-/// in that project, and then finished there, it wakes the view each time, and the lozenge leads
-/// to that project's page and says that the task has ended.
+/// when the task changes, and one view that stands hears each of its changes, from the first to
+/// the last. Renamed, the task changes and nothing else does: the view wakes through the task's
+/// own live read, the only one that calls, and its next read names the task anew. Moved to another
+/// project, the task keeps its id, and the move itself wakes the view that listened already: first
+/// through the question, which goes with the task it is about, then through the task's own read,
+/// at the move's last write, and the lozenge leads to that project's page. Renamed in that
+/// project, and then finished there, the task wakes the same view each time, and the lozenge says
+/// that it has ended.
 #[tokio::test]
-async fn a_change_to_the_task_a_question_is_about_alone_wakes_the_view() -> Result<()> {
+async fn each_change_to_the_task_a_question_is_about_wakes_a_view_that_stands_its_move_among_them() -> Result<()> {
     let t = two().await?;
     let spec = CreateTask { title: "Retry on disconnect".into(), ..Default::default() };
     let task = ops::create_task(&t.alpha, t.tester, spec).await?;
     let about = MessageContext { task_id: Some(task), ..asking(t.tester) };
     ops::post_message(&t.alpha, t.lead, "Should this task cover the page too?", Priority::Now, about).await?;
-    let about_task = LiveRead::AboutTask(task);
+    let (about_task, asked_by_lead) = (LiveRead::AboutTask(task), LiveRead::QuestionsBy(t.lead));
     // The view's live reads, opened as a follower that has just read the view opens them, each
-    // past its first results.
-    let following = || async {
-        let reads = session_view::read(&t.alpha, "s1", Reader::Identity("tester")).await?.live_reads();
-        assert!(reads.contains(&about_task), "the view does not listen to the task its question is about: {reads:?}");
-        let mut following = Following::open(&t.alpha, reads.clone())?;
-        for read in &reads {
-            following.until(read, 1).await;
-        }
-        anyhow::Ok(following)
-    };
+    // past its first results: the one watcher of the test, which nothing below opens again.
+    let reads = session_view::read(&t.alpha, "s1", Reader::Identity("tester")).await?.live_reads();
+    assert!(reads.contains(&about_task), "the view does not listen to the task its question is about: {reads:?}");
+    let mut following = Following::open(&t.alpha, reads.clone())?;
+    for read in &reads {
+        following.until(read, 1).await;
+    }
     // The lozenge on the question's row, as the view read again shows it.
     let lozenge = || async {
         let json = view(&t.alpha, Reader::Identity("tester")).await?;
@@ -120,11 +121,9 @@ async fn a_change_to_the_task_a_question_is_about_alone_wakes_the_view() -> Resu
     let projects = t.alpha.projects().await?;
     let project = |name: &str| projects.iter().find(|p| p.name == name).expect("a project of the node");
 
-    let mut first = following().await?;
     ops::amend(&t.alpha, task, titled("Retry twice")).await?;
-    assert_eq!(first.next().await, Some(about_task.clone()), "the task alone changed");
+    assert_eq!(following.next().await, Some(about_task.clone()), "the task alone changed");
     assert_eq!(lozenge().await?, json!({"title": "Retry twice", "tone": null, "path": page_of(project("alpha"))}));
-    drop(first);
 
     let folders = tempfile::tempdir()?;
     let paths = Paths { runtime_dir: folders.path().join("run"), data_dir: folders.path().join("data") };
@@ -132,13 +131,14 @@ async fn a_change_to_the_task_a_question_is_about_alone_wakes_the_view() -> Resu
     let lock = MoveLock::take(&paths, || panic!("no other move holds the lock")).await?;
     let to_beta = Destination::named(&t.alpha, "beta", None).await?;
     task_move::place(&t.alpha, &[task], to_beta, lock).await?.make(&t.alpha, t.tester, None).await?;
+    assert_eq!(following.next().await, Some(asked_by_lead), "the question about the task went with it, first");
+    assert_eq!(following.next().await, Some(about_task.clone()), "the move reached the view that listened already");
     assert_eq!(lozenge().await?["path"], page_of(project("beta")));
 
-    let mut second = following().await?;
     ops::amend(&t.beta, task, titled("Retry three times")).await?;
-    assert_eq!(second.next().await, Some(about_task.clone()), "the task alone changed, in beta");
+    assert_eq!(following.next().await, Some(about_task.clone()), "the task alone changed, in beta");
     ops::transition(&t.beta, t.their_tester, task, Verb::Done, None).await?;
-    second.until(&about_task, 3).await;
+    following.until(&about_task, 5).await;
     assert_eq!(
         lozenge().await?,
         json!({"title": "Retry three times", "tone": "ended", "path": page_of(project("beta"))})
