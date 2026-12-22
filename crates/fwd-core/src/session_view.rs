@@ -14,11 +14,15 @@
 //! it out where they read it, and the agents that hold it hear at once. Then
 //! the principals bound to the session's own thread, in every project, then those bound to its
 //! subagents, each by project name, then by name, read by the one working-set read `fwd prime`
-//! makes (`working_set`), so that the two cannot disagree about what a session holds. For each
+//! makes (`working_set`), so that the two cannot disagree about what a session holds. The view is
+//! the agent's status panel (D284, "The session view is the agent's status panel: Active Tasks, On
+//! Hold, and under Waiting On You what its agents actually wait on the person for"), so for each
 //! principal, in this order: what waits on the person, the open questions it asked them that they
-//! have not answered in the question's thread, as the page's Waiting on you counts a question; what
-//! it is working on, the questions asked of it and then the tasks assigned to it; and what waits on
-//! others, the open questions it asked of anyone else or of no one in particular. Its unread
+//! have not answered in the question's thread, as the page's Waiting on you counts a question; its
+//! active tasks, the questions asked of it and then the tasks assigned to it that it works on now;
+//! its backlog, the tasks assigned to it that are next up; its tasks on hold; and what waits on
+//! others, the open questions it asked of anyone else or of no one in particular. Which of the
+//! three a task stands in is `fwd prime`'s rule too (`ShownStatus::listed_as`). Its unread
 //! notifications are counted on its group, and the ready tasks are not in the view. No string of
 //! the document holds an id: a text's references are named (`cited`), and a principal is named by
 //! its name.
@@ -39,7 +43,7 @@ use crate::naming;
 use crate::project_graph::{ProjectGraph, ProjectGraphError, ProjectRecord};
 use crate::reason;
 use crate::route::{page_path, Route};
-use crate::rules::ShownStatus;
+use crate::rules::{ListedAs, ShownStatus};
 use crate::session_key;
 use crate::subject;
 use crate::working_set::{self, Addressee, Extent, Holding, Known, Party, Record, SectionKind};
@@ -126,8 +130,13 @@ pub enum ListKind {
     ActiveIntentions,
     /// The open questions the principal asked the person that the person has not answered.
     WaitsOnYou,
-    /// The questions asked of the principal, then the tasks assigned to it.
-    Holds,
+    /// The questions asked of the principal, then the tasks assigned to it that it works on now: in
+    /// progress, or in review.
+    ActiveTasks,
+    /// The tasks assigned to it that are next up: open, or proposed.
+    Backlog,
+    /// The tasks assigned to it that are on hold, each with the reason of its hold.
+    OnHold,
     /// The open questions it asked of anyone else, or of no one in particular.
     WaitsOnOthers,
 }
@@ -139,6 +148,9 @@ pub enum Prominence {
     /// Above everything else: the session's active intentions.
     Primary,
     Secondary,
+    /// A heading with the count of what the section holds, collapsed until the person expands it:
+    /// the backlog and the tasks on hold, which are not what the agent works on now.
+    Collapsed,
 }
 
 /// A record, as a row that opens into its lines and its actions.
@@ -156,8 +168,9 @@ pub struct Row {
     pub tags: Vec<Tag>,
     /// The record's own text as one Markdown block, cut where it is long, its references named;
     /// none for a task with no what, and none where the title holds the whole text, which `lines`
-    /// never repeats. Then why it cannot be answered, where it cannot. An intention's is its
-    /// description, and for one since fulfilled or withdrawn a line saying so.
+    /// never repeats. Before it, for a task on hold, a line that gives the reason of its hold;
+    /// after it, why it cannot be answered, where it cannot. An intention's is its description,
+    /// and for one since fulfilled or withdrawn a line saying so.
     pub lines: Vec<String>,
     /// Whose words an intention's `lines` hold and when they were written down, as its latest
     /// quotation says, kept apart from the words so that a reader can show it beside them, less
@@ -335,7 +348,7 @@ pub async fn read(graph: &ProjectGraph, named: &str, reader: Reader<'_>) -> Resu
         .map(|(project, _)| project.uuid)
         .ok_or_else(|| anyhow!("the node holds no record of the project the view joined through"))?;
     let records = holdings.iter().flat_map(|h| h.sections.iter().flat_map(|s| &s.records));
-    let texts = records.flat_map(|r| [Some(r.title.as_str()), r.text.as_deref()]).flatten();
+    let texts = records.flat_map(|r| [Some(r.title.as_str()), r.text.as_deref(), r.hold_reason()]).flatten();
     let cited = Cited::read(graph, here, texts).await?;
     let names =
         known.projects.iter().flat_map(|(_, all)| all).filter_map(|p| Some((p.id(), p.handle().ok()?))).collect();
@@ -468,8 +481,18 @@ impl Held {
                 waits_on_others.push(self.ask_row(h, r, Asked::To(to), page));
             }
         }
-        let mut holds: Vec<Row> = h.asked_of().map(|(r, from)| self.ask_row(h, r, Asked::From(from), page)).collect();
-        holds.extend(h.assigned().map(|(r, status)| self.task_row(h, r, status, page)));
+        let mut active: Vec<Row> = h.asked_of().map(|(r, from)| self.ask_row(h, r, Asked::From(from), page)).collect();
+        let (mut backlog, mut on_hold) = (Vec::new(), Vec::new());
+        for (r, status) in h.assigned() {
+            let list = match status.listed_as() {
+                Some(ListedAs::Active) => &mut active,
+                Some(ListedAs::Backlog) => &mut backlog,
+                Some(ListedAs::OnHold) => &mut on_hold,
+                // No finished task is among those assigned.
+                None => continue,
+            };
+            list.push(self.task_row(h, r, status, page));
+        }
         let unreadable = |kind, noun| {
             section(kind)
                 .map(|s| s.unreadable.len())
@@ -478,9 +501,11 @@ impl Held {
         };
         let lists = [
             (ListKind::WaitsOnYou, waits_on_you, Vec::new()),
+            // A task that could not be read is in none of the three lists of tasks, and is said
+            // under the first of them.
             (
-                ListKind::Holds,
-                holds,
+                ListKind::ActiveTasks,
+                active,
                 [
                     unreadable(SectionKind::AskedOfYou, "of the questions asked of it"),
                     unreadable(SectionKind::Assigned, "of the tasks assigned to it"),
@@ -489,6 +514,8 @@ impl Held {
                 .flatten()
                 .collect(),
             ),
+            (ListKind::Backlog, backlog, Vec::new()),
+            (ListKind::OnHold, on_hold, Vec::new()),
             (
                 ListKind::WaitsOnOthers,
                 waits_on_others,
@@ -562,9 +589,27 @@ impl Held {
         row
     }
 
-    /// `r`, a task assigned to `h`'s principal, as a row tagged by the status it is shown with.
+    /// `r`, a task assigned to `h`'s principal, as a row tagged by the status it is shown with. One
+    /// on hold stands under a heading that says so, and is tagged in its place by the first words
+    /// of the reason of its hold, which a line before its own text gives whole; a hold an earlier
+    /// build stored with a blank reason has neither.
     fn task_row(&self, h: &Holding, r: &Record, status: ShownStatus, page: &str) -> Row {
-        self.row(h, r, RowKind::Task, &self.cited.plain(&r.title), vec![Tag::plain(&status_words(status))], page)
+        let reason = match status {
+            ShownStatus::OnHold => r.hold_reason().map(str::trim).filter(|reason| !reason.is_empty()),
+            _ => None,
+        };
+        let tags = match (status, reason) {
+            (ShownStatus::OnHold, reason) => {
+                reason.map(|reason| Tag::plain(&self.cited.plain(reason))).into_iter().collect()
+            }
+            (status, _) => vec![Tag::plain(&status_words(status))],
+        };
+        let mut row = self.row(h, r, RowKind::Task, &self.cited.plain(&r.title), tags, page);
+        let why = reason.and_then(|reason| block(&self.cited.markdown(&format!("On hold: {reason}"), page)));
+        if let Some(why) = why {
+            row.lines.insert(0, why);
+        }
+        row
     }
 
     /// A row of `r`, of `h`'s, with `title` and `tags`: the record's project named when it is not
@@ -631,7 +676,9 @@ impl ListKind {
         match self {
             ListKind::ActiveIntentions => "Active Intentions",
             ListKind::WaitsOnYou => "Waiting On You",
-            ListKind::Holds => "Working On",
+            ListKind::ActiveTasks => "Active Tasks",
+            ListKind::Backlog => "Backlog",
+            ListKind::OnHold => "On Hold",
             ListKind::WaitsOnOthers => "Waiting On Others",
         }
     }
@@ -639,7 +686,8 @@ impl ListKind {
     fn prominence(self) -> Prominence {
         match self {
             ListKind::ActiveIntentions => Prominence::Primary,
-            ListKind::WaitsOnYou | ListKind::Holds | ListKind::WaitsOnOthers => Prominence::Secondary,
+            ListKind::WaitsOnYou | ListKind::ActiveTasks | ListKind::WaitsOnOthers => Prominence::Secondary,
+            ListKind::Backlog | ListKind::OnHold => Prominence::Collapsed,
         }
     }
 

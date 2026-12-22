@@ -188,6 +188,16 @@ pub struct Record {
     pub route: Option<Route>,
 }
 
+impl Record {
+    /// The reason of its hold, for a task on hold.
+    pub fn hold_reason(&self) -> Option<&str> {
+        match &self.kind {
+            RecordKind::Task { hold_reason, .. } => hold_reason.as_deref(),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, strum::Display)]
 #[strum(serialize_all = "snake_case")]
 pub enum RecordKind {

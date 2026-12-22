@@ -70,6 +70,12 @@ fn task(n: u8, status: ShownStatus, what: &str, in_project: u8) -> Record {
     }
 }
 
+/// The task `id(n)`, on hold for `reason`, its what `what`.
+fn on_hold(n: u8, reason: &str, what: &str) -> Record {
+    let kind = RecordKind::Task { status: Some(ShownStatus::OnHold), hold_reason: Some(reason.into()) };
+    Record { kind, ..task(n, ShownStatus::OnHold, what, 0) }
+}
+
 fn section(kind: SectionKind, records: Vec<Record>) -> Section {
     Section { kind, total: records.len(), records, listed_elsewhere: 0, unreadable: Vec::new() }
 }
@@ -121,7 +127,8 @@ fn printed(document: &Document) -> Value {
 
 /// A question the principal asked the person waits on them, by the person's principal in any
 /// project or by their name, unless they answered it in its thread; one it asked anyone else, or no
-/// one in particular, waits on others; what it holds is the questions asked of it, then its tasks.
+/// one in particular, waits on others; its active tasks are the questions asked of it, then the
+/// tasks it works on now, and a task it has yet to start is in its backlog, which is collapsed.
 /// Each row carries its own text, its tags and its path, other parties named by their names, and no
 /// attribution, which an intention's row alone carries; only what waits on the person can be
 /// answered, as the person's principal in the question's project, by its id, in the person's words
@@ -166,7 +173,8 @@ fn each_record_stands_in_the_list_of_whom_it_waits_on() {
                 "waits_on_you",
                 vec!["Question 10? The whole of it.", "Question 11? The whole of it.", "Question 12? The whole of it."]
             ),
-            ("holds", vec!["Question 16? The whole of it.", "Task 17", "Task 18"]),
+            ("active_tasks", vec!["Question 16? The whole of it.", "Task 17"]),
+            ("backlog", vec!["Task 18"]),
             ("waits_on_others", vec!["Question 13? The whole of it.", "Question 14? The whole of it."]),
         ],
         "the question the person answered is in no list: {json}"
@@ -195,13 +203,14 @@ fn each_record_stands_in_the_list_of_whom_it_waits_on() {
         }]),
         "the answer runs in the question's project, as the person's principal there"
     );
-    let holds = &group["sections"][1]["records"];
-    assert_eq!(holds[0]["tags"][0]["text"], "from tester");
-    assert_eq!(holds[1]["tags"], json!([{"text": "in progress", "tone": null, "at": null}]));
-    assert_eq!(holds[1]["lines"], json!(["Retry once the daemon answers."]));
-    assert_eq!(holds[2]["lines"], json!([]), "a task with no what has no line");
-    assert_eq!(holds[2]["tags"][1]["text"], "in beta");
-    let others = &group["sections"][2];
+    let active = &group["sections"][1]["records"];
+    assert_eq!(active[0]["tags"][0]["text"], "from tester");
+    assert_eq!(active[1]["tags"], json!([{"text": "in progress", "tone": null, "at": null}]));
+    assert_eq!(active[1]["lines"], json!(["Retry once the daemon answers."]));
+    let next_up = &group["sections"][2]["records"][0];
+    assert_eq!(next_up["lines"], json!([]), "a task with no what has no line");
+    assert_eq!((&next_up["tags"][0]["text"], &next_up["tags"][1]["text"]), (&json!("open"), &json!("in beta")));
+    let others = &group["sections"][3];
     let tags: Vec<&Value> = others["records"].as_array().unwrap().iter().map(|r| &r["tags"][0]["text"]).collect();
     assert_eq!(tags, [&json!("to impl-sam"), &json!("to no one in particular")]);
     for list in group["sections"].as_array().unwrap() {
@@ -213,15 +222,74 @@ fn each_record_stands_in_the_list_of_whom_it_waits_on() {
     }
     let headed: Vec<(&Value, &Value)> =
         group["sections"].as_array().unwrap().iter().map(|s| (&s["title"], &s["prominence"])).collect();
-    let secondary = json!("secondary");
+    let (secondary, collapsed) = (json!("secondary"), json!("collapsed"));
     assert_eq!(
         headed,
         [
             (&json!("Waiting On You"), &secondary),
-            (&json!("Working On"), &secondary),
+            (&json!("Active Tasks"), &secondary),
+            (&json!("Backlog"), &collapsed),
             (&json!("Waiting On Others"), &secondary)
         ]
     );
+}
+
+/// A task assigned to the principal stands in one of three sections by the status it is shown
+/// with, as `fwd prime` lists it: among its active tasks while in progress or in review; in its
+/// backlog while open or proposed; and on hold. Each is tagged by its status, but one on hold,
+/// whose heading says so: it is tagged by the first words of the reason of its hold, as many as a
+/// tag takes, and its first line gives the reason whole, before its own text. A hold an earlier
+/// build stored with a blank reason has neither. The backlog and the tasks on hold are collapsed,
+/// each saying how many it holds, and a section with no task is not in the document.
+#[test]
+fn a_task_stands_among_the_active_tasks_in_the_backlog_or_on_hold_by_its_shown_status() {
+    let long = format!("waits for the merge of pull request 12, {}", "which waits for its review ".repeat(4));
+    let assigned = vec![
+        task(40, ShownStatus::InProgress, "", 0),
+        task(41, ShownStatus::Open, "", 0),
+        task(42, ShownStatus::InReview, "", 0),
+        task(43, ShownStatus::Proposed, "", 0),
+        on_hold(44, "waits for the merge of pull request 12", "Retry once the daemon answers."),
+        on_hold(45, &long, ""),
+        on_hold(46, " ", ""),
+    ];
+    let lead = holding(20, "lead-sam", "main", vec![section(SectionKind::Assigned, assigned)], 0);
+    let parked = vec![section(SectionKind::Assigned, vec![on_hold(47, "parked", "")])];
+    let json = printed(&held(vec![lead, holding(21, "impl-sam", "a1", parked, 0)], person(&[])).document(PAGE));
+    let sections = |g: usize| -> Vec<(&Value, &Value, &Value, &Value)> {
+        let sections = json["principals"][g]["sections"].as_array().unwrap().iter();
+        sections.map(|s| (&s["section"], &s["title"], &s["prominence"], &s["of"])).collect()
+    };
+    let (secondary, collapsed) = (json!("secondary"), json!("collapsed"));
+    assert_eq!(
+        sections(0),
+        [
+            (&json!("active_tasks"), &json!("Active Tasks"), &secondary, &json!(2)),
+            (&json!("backlog"), &json!("Backlog"), &collapsed, &json!(2)),
+            (&json!("on_hold"), &json!("On Hold"), &collapsed, &json!(3)),
+        ]
+    );
+    assert_eq!(sections(1), [(&json!("on_hold"), &json!("On Hold"), &collapsed, &json!(1))], "no task, no section");
+    let rows = |section: usize| -> Vec<(&Value, &Value)> {
+        let rows = json["principals"][0]["sections"][section]["records"].as_array().unwrap().iter();
+        rows.map(|r| (&r["title"], &r["tags"][0]["text"])).collect()
+    };
+    assert_eq!(rows(0), [(&json!("Task 40"), &json!("in progress")), (&json!("Task 42"), &json!("in review"))]);
+    assert_eq!(rows(1), [(&json!("Task 41"), &json!("open")), (&json!("Task 43"), &json!("proposed"))]);
+    let parked = &json["principals"][0]["sections"][2]["records"];
+    assert_eq!(
+        parked[0]["tags"],
+        json!([{"text": "waits for the merge of pull request 12", "tone": null, "at": null}])
+    );
+    assert_eq!(
+        parked[0]["lines"],
+        json!(["On hold: waits for the merge of pull request 12", "Retry once the daemon answers."])
+    );
+    let cut = parked[1]["tags"][0]["text"].as_str().unwrap();
+    assert!(cut.chars().count() <= TAG_LIMIT && long.chars().count() > TAG_LIMIT, "{cut}");
+    assert!(cut.starts_with("waits for the merge of pull request 12, which waits") && cut.ends_with('…'), "{cut}");
+    assert_eq!(parked[1]["lines"], json!([format!("On hold: {}", long.trim())]), "the whole reason");
+    assert_eq!((&parked[2]["tags"], &parked[2]["lines"]), (&json!([]), &json!([])), "a blank reason says nothing");
 }
 
 /// The session's active intentions stand at the document's root, before its principals, above
@@ -378,7 +446,7 @@ fn the_own_threads_group_comes_first_and_a_subagents_says_what_it_is_doing() {
         .iter()
         .map(|g| (&g["title"], g["sections"].as_array().unwrap().len()))
         .collect();
-    assert_eq!(groups, [(&json!("lead-sam"), 1), (&json!("impl-quiet"), 1), (&json!("impl-asking"), 1)]);
+    assert_eq!(groups, [(&json!("lead-sam"), 1), (&json!("impl-quiet"), 3), (&json!("impl-asking"), 1)]);
     assert_eq!(
         json["principals"][1]["tags"],
         json!([
@@ -528,9 +596,8 @@ fn the_document_has_the_contracts_keys_and_no_control_characters() {
         (&row["title"], &group["title"]),
         (&json!("First second line and more words than a…"), &json!("lead-sam"))
     );
-    let holds = &group["sections"][1]["records"];
-    assert_eq!(holds[0]["tags"][0]["text"], "from someone fwd cannot find");
-    assert_eq!(holds[1]["lines"], json!(["Its text could not be read."]));
+    assert_eq!(group["sections"][1]["records"][0]["tags"][0]["text"], "from someone fwd cannot find");
+    assert_eq!(group["sections"][2]["records"][0]["lines"], json!(["Its text could not be read."]));
 }
 
 /// Titles, tags and lines are capped, so that a principal with an enormous name and a task with an
@@ -656,8 +723,9 @@ fn only_a_title_cut_from_the_text_its_first_line_holds_says_it_is_cut() {
 }
 
 /// Records that could not be read are said in the list they would stand in, by count, with no id:
-/// the questions asked of the principal and its tasks in what it holds, and the questions it asked,
-/// whose addressee is not known, in what waits on others, which then stands with no rows.
+/// the questions asked of the principal and its tasks among its active tasks, the first of the
+/// three lists a task whose status is not known could stand in, which then stands with no rows;
+/// and the questions it asked, whose addressee is not known, in what waits on others.
 #[test]
 fn records_that_could_not_be_read_are_said_in_their_list() {
     let mut asked_of = section(SectionKind::AskedOfYou, Vec::new());
@@ -674,12 +742,13 @@ fn records_that_could_not_be_read_are_said_in_their_list() {
         lists,
         [
             (
-                &json!("holds"),
+                &json!("active_tasks"),
                 &json!([
                     "fwd could not read 2 of the questions asked of it.",
                     "fwd could not read 1 of the tasks assigned to it."
                 ])
             ),
+            (&json!("backlog"), &json!([])),
             (
                 &json!("waits_on_others"),
                 &json!(["fwd could not read 1 of the questions it asked, so whom they ask is not known."])

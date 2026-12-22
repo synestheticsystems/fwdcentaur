@@ -220,7 +220,7 @@ mod tests {
         assert!(removals.stands_for(removed, true, 1), "made, before the view is read again");
         assert_eq!(removals.in_place(intentions(), vec![first, last]), [first, removed, last], "where its row stood");
         assert_eq!(
-            removals.in_place(SectionAt::root(ListKind::Holds), vec![first]),
+            removals.in_place(SectionAt::root(ListKind::ActiveTasks), vec![first]),
             [first],
             "in its own section alone"
         );

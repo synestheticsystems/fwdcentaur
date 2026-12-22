@@ -1,11 +1,12 @@
 //! Reading the person's view of a session from a node (`session_view::read`), over two projects of
 //! one store in memory: whose groups it holds and in what order whichever project it is read
 //! through, the person it is for resolved once and strictly in each project, the questions they
-//! answered, what a subagent is doing while a task of its is on hold, the records a text cites
-//! named, never shown by id, and the session's active intentions, with what the view's live reads
-//! follow of whose words each holds, and the view of a conversation no command has recorded,
-//! followed on a store too large to read whole, and of a recorded one, followed through the undoing
-//! of its record. How a read becomes a document is tested beside it (src/session_view/tests.rs).
+//! answered, which of an agent's sections each of its tasks stands in, what a subagent is doing
+//! while a task of its is on hold, the records a text cites named, never shown by id, and the
+//! session's active intentions, with what the view's live reads follow of whose words each holds,
+//! and the view of a conversation no command has recorded, followed on a store too large to read
+//! whole, and of a recorded one, followed through the undoing of its record. How a read becomes a
+//! document is tested beside it (src/session_view/tests.rs).
 
 use ankurah::property::{Json, Ref};
 use ankurah::{policy::DEFAULT_CONTEXT, Context, EntityId};
@@ -19,6 +20,7 @@ use fwd_core::live_read::{Listening, LiveRead};
 use fwd_core::model::*;
 use fwd_core::ops::{self, CreateTask, MessageContext};
 use fwd_core::project_graph::ProjectGraph;
+use fwd_core::rules::Verb;
 use fwd_core::session_key::{self, AppRecord};
 use fwd_core::session_view::{self, Document, Held, Reader};
 use serde_json::{json, Value};
@@ -75,6 +77,17 @@ async fn two_over(store: SqliteStorageEngine) -> Result<Two> {
     )
     .await?;
     Ok(Two { node: ctx, alpha, beta, tester, their_tester, lead, their_lead, subagent })
+}
+
+impl Two {
+    /// A task of alpha titled `title` that the person files, proposed or open, needing review or
+    /// not, and assigns to the lead.
+    async fn assigned(&self, title: &str, propose: bool, needs_review: bool) -> Result<EntityId> {
+        let spec = CreateTask { title: title.into(), propose, needs_review, ..Default::default() };
+        let task = ops::create_task(&self.alpha, self.tester, spec).await?;
+        ops::assign(&self.alpha, self.tester, task, Some(self.lead)).await?;
+        Ok(task)
+    }
 }
 
 /// The view of `s1` for `reader`, read through `graph`, as JSON.
@@ -201,6 +214,54 @@ async fn a_question_the_person_answered_waits_on_them_no_more() -> Result<()> {
     let json = view(&t.alpha, Reader::Identity("tester")).await?;
     let waiting: Vec<&Value> = rows(&json, 0, "waits_on_you").into_iter().map(|r| &r["id"]).collect();
     assert_eq!(waiting, [&json!(theirs.to_base64())], "{json}");
+    Ok(())
+}
+
+/// The tasks assigned to an agent stand in three sections of its group, by the status each is shown
+/// with (D287, "Active Tasks lists only what is being worked on now; what is next up for the
+/// session is its backlog, shown as a count"; D281, "A task on hold has the status on hold: it is
+/// in progress nowhere"): one it started, and one it submitted for review, among its active tasks;
+/// one it has yet to start, and one only proposed, in its backlog; and one it put on hold on hold,
+/// tagged by the reason, until a release puts it back among the active tasks.
+#[tokio::test]
+async fn an_agents_tasks_stand_among_its_active_tasks_in_its_backlog_or_on_hold() -> Result<()> {
+    let t = two().await?;
+    let (started, submitted, parked) = (
+        t.assigned("Retry on disconnect", false, false).await?,
+        t.assigned("Cap the backoff", false, true).await?,
+        t.assigned("Draw the panel", false, false).await?,
+    );
+    t.assigned("Log each retry", false, false).await?;
+    t.assigned("Name the page", true, false).await?;
+    for task in [started, submitted, parked] {
+        ops::start(&t.alpha, t.lead, task, None).await?;
+    }
+    ops::transition(&t.alpha, t.lead, submitted, Verb::Submit, Some("commit 61d5e13, its tests")).await?;
+    let reason = "waits for the merge of pull request 12";
+    ops::hold(&t.alpha, parked, reason).await?;
+
+    // Each section of the tasks of the lead's group in alpha, the first: its rows' titles and tags.
+    let sections = || async {
+        let json = view(&t.alpha, Reader::Identity("tester")).await?;
+        let listed = |section: &str| -> Vec<(String, String)> {
+            let tagged = |row: &&Value| {
+                let text = |value: &Value| value.as_str().unwrap_or_default().to_string();
+                (text(&row["title"]), text(&row["tags"][0]["text"]))
+            };
+            rows(&json, 0, section).iter().map(tagged).collect()
+        };
+        anyhow::Ok((listed("active_tasks"), listed("backlog"), listed("on_hold")))
+    };
+    let pair = |title: &str, tag: &str| (title.to_string(), tag.to_string());
+    let (active, backlog, on_hold) = sections().await?;
+    assert_eq!(active, [pair("Retry on disconnect", "in progress"), pair("Cap the backoff", "in review")]);
+    assert_eq!(backlog, [pair("Log each retry", "open"), pair("Name the page", "proposed")]);
+    assert_eq!(on_hold, [pair("Draw the panel", reason)]);
+
+    ops::release(&t.alpha, parked).await?;
+    let (active, _, on_hold) = sections().await?;
+    assert_eq!(active.len(), 3, "released, it is worked on again: {active:?}");
+    assert!(active.contains(&pair("Draw the panel", "in progress")) && on_hold.is_empty(), "{active:?}");
     Ok(())
 }
 

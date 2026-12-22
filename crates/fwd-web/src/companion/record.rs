@@ -254,10 +254,11 @@ struct Shown {
 }
 
 /// The tags `row` shows in the section `kind`, less what the section's heading says already: under
-/// Waiting On You, that a question waits on the person, whose time stays; under Working On, a task's
-/// usual state there, in progress.
+/// Waiting On You, that a question waits on the person, whose time stays; under Active Tasks, a
+/// task's usual state there, in progress.
 fn shown_tags(kind: ListKind, row: &Row) -> Vec<Shown> {
-    let usual = (kind == ListKind::Holds && row.kind == RowKind::Task).then(|| status_words(ShownStatus::InProgress));
+    let usual =
+        (kind == ListKind::ActiveTasks && row.kind == RowKind::Task).then(|| status_words(ShownStatus::InProgress));
     row.tags
         .iter()
         .filter(|tag| usual.as_ref() != Some(&tag.text) || tag.at.is_some())
@@ -299,20 +300,20 @@ mod tests {
     const AT: &str = "2026-11-13T21:52:49Z";
 
     /// A question waiting on the person keeps its time and loses "asked", which its heading says; a
-    /// task in progress under Working On says nothing of its state, and one in another state says it;
-    /// every other tag stands as it is.
+    /// task in progress under Active Tasks says nothing of its state, and one in another state says
+    /// it; every other tag stands as it is.
     #[test]
     fn no_tag_says_again_what_its_heading_says() {
         let asked = row(RowKind::Ask, vec![tag("asked", Some(Tone::Attention), Some(AT)), tag("in beta", None, None)]);
         assert_eq!(shown_tags(ListKind::WaitsOnYou, &asked), [shown(None, Some(AT)), shown(Some("in beta"), None)]);
         let task = |state| row(RowKind::Task, vec![tag(state, None, None), tag("in beta", None, None)]);
-        assert_eq!(shown_tags(ListKind::Holds, &task("in progress")), [shown(Some("in beta"), None)]);
+        assert_eq!(shown_tags(ListKind::ActiveTasks, &task("in progress")), [shown(Some("in beta"), None)]);
         assert_eq!(
-            shown_tags(ListKind::Holds, &task("in review")),
+            shown_tags(ListKind::ActiveTasks, &task("in review")),
             [shown(Some("in review"), None), shown(Some("in beta"), None)]
         );
         let from = row(RowKind::Ask, vec![tag("from lead-sam", None, Some(AT))]);
-        assert_eq!(shown_tags(ListKind::Holds, &from), [shown(Some("from lead-sam"), Some(AT))]);
+        assert_eq!(shown_tags(ListKind::ActiveTasks, &from), [shown(Some("from lead-sam"), Some(AT))]);
         let to = row(RowKind::Ask, vec![tag("to no one in particular", None, Some(AT))]);
         assert_eq!(shown_tags(ListKind::WaitsOnOthers, &to), [shown(Some("to no one in particular"), Some(AT))]);
     }

@@ -252,7 +252,7 @@ mod tests {
     /// whatever else stands before it; with none waiting, nothing opens.
     #[test]
     fn the_question_opened_at_the_first_draw_is_the_first_that_waits_on_the_person() {
-        let quiet = principal(20, vec![section(ListKind::Holds, &[1])]);
+        let quiet = principal(20, vec![section(ListKind::ActiveTasks, &[1])]);
         let asking =
             principal(21, vec![section(ListKind::WaitsOnYou, &[2, 3]), section(ListKind::WaitsOnOthers, &[4])]);
         let document = |principals| Document {
