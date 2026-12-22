@@ -1317,6 +1317,24 @@ mod tests {
         assert_eq!((s.waiting(), s.unread()), (1, 0));
     }
 
+    /// A task assigned to the reader waits on them while it is open, which a task on hold is not
+    /// (D281, "A task on hold has the status on hold: it is in progress nowhere"): put on hold, its
+    /// assignment is no row of Waiting on you, and unread it folds under what settled before the
+    /// reader looked; released, the task is open again and its assignment is a row.
+    #[test]
+    fn an_assignment_of_a_task_on_hold_is_no_row_of_waiting_on_you_until_the_task_is_released() {
+        let assigned = [request(2, Kind::Assignment, 20, 10, 5, true), request(3, Kind::Assignment, 21, 11, 5, true)];
+        let open = || open_task(Some(READER), true);
+        let on_hold = sorted(&assigned, &[(20, task(ShownStatus::OnHold)), (21, open())], &[], None);
+        assert_eq!(layout(&on_hold), vec![(Kind::Assignment, vec![id(21)])], "the open one alone waits");
+        assert_eq!(on_hold.folds.iter().map(|f| f.members.clone()).collect::<Vec<_>>(), vec![ids(&[2])]);
+        let released = sorted(&assigned, &[(20, open()), (21, open())], &[], None);
+        let mut rows: Vec<EntityId> = layout(&released).into_iter().flat_map(|(_, rows)| rows).collect();
+        rows.sort();
+        assert_eq!(rows, ids(&[20, 21]));
+        assert!(released.folds.is_empty());
+    }
+
     #[test]
     fn a_request_whose_subject_stopped_waiting_is_not_a_row_and_settled_before_you_looked_when_unread() {
         let notes = [
