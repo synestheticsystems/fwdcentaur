@@ -161,7 +161,9 @@ fn prime_counts_every_ready_task_and_lists_ten() -> Result<()> {
     assert_eq!(said, "", "the hook's text says it instead");
     let lines: Vec<&str> = primed.lines().collect();
     let at = lines.iter().position(|line| *line == "Ready to start (12):").ok_or_else(|| anyhow!("{primed}"))?;
-    assert_eq!(lines[at + 1..lines.len() - 2].len(), 10, "{primed}");
+    // After the ready tasks come the line on keeping the lists true, the one on how to go on and
+    // the one that says what was cut.
+    assert_eq!(lines[at + 1..lines.len() - 3].len(), 10, "{primed}");
     assert_eq!(lines.last(), Some(&cut), "{primed}");
     Ok(())
 }

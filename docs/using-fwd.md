@@ -120,13 +120,14 @@ Start an implementer's session inside the project's checkout (or set `FWD_PROJEC
 
 In the agent's own checkout, once it has named itself ("Who is acting", above), so that its hooks act for it:
 
-1. `fwd prime` shows what the agent holds in every project of the daemon, the project it runs in first: who it is there, the questions asked of it and those it asked, the tasks assigned to it and its unread notifications, then the ready tasks of the project it runs in, each record on one line by its short id (`design/cli.md`, "Sessions"). The session-start hook runs it as `fwd prime --format hook --timeout 10`:
+1. `fwd prime` shows what the agent holds in every project of the daemon, the project it runs in first: who it is there, the questions asked of it and those it asked, its active tasks (those assigned to it that are neither finished nor on hold) with a count of those on hold, and its unread notifications, then the ready tasks of the project it runs in, each record on one line by its short id, and after them a line on keeping these lists true as it works (`design/cli.md`, "Sessions"). The session-start hook runs it as `fwd prime --format hook --timeout 10`:
    ```text
    fwdcentaur context for impl-alice (implementer) in widgets, in the scope Replication.
-   Assigned to you (1):
+   Active tasks (1):
    gA3lqGfs Retry on disconnect [in_progress]
    Ready to start (1):
    x7PbN2Qe Cap the backoff
+   Keep these lists true as you work, not at the end: `fwd task hold <id> --reason <why>` when you stop working on a task, `fwd task release <id>` when you go on, `fwd task submit <id> --evidence <what shows it>` once it is merged or finished; `fwd message resolve <id>` when a question you asked is answered, `fwd ask` for a new one; `fwd intention unassign <id>` when an intention no longer guides the work. The person reads them beside your chat as what is current.
    Use `fwd task next --claim` to take work, `fwd inbox pop` to read notifications.
    ```
    `fwd task show <task id>` prints one task with its checklist; `--include messages` adds its comments and questions, each thread under its first message, and `--include relations` what it points at and what points at it.

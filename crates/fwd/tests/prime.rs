@@ -123,6 +123,10 @@ impl Drop for Scratch {
     }
 }
 
+/// What prime tells an agent of keeping its lists true, where its tasks and its questions are both
+/// among them.
+const UPKEEP: &str = "Keep these lists true as you work, not at the end: `fwd task hold <id> --reason <why>` when you stop working on a task, `fwd task release <id>` when you go on, `fwd task submit <id> --evidence <what shows it>` once it is merged or finished; `fwd message resolve <id>` when a question you asked is answered, `fwd ask` for a new one; `fwd intention unassign <id>` when an intention no longer guides the work. The person reads them beside your chat as what is current.";
+
 /// What alpha holds for the session's own thread, `impl-sam`, once [`one_of_each`] has run.
 struct Held {
     asked_of_it: String,
@@ -250,9 +254,10 @@ fn a_session_named_on_the_command_reads_as_its_own_thread_whoever_runs_it_and_wr
 }
 
 /// What the agent holds comes first, most important first, one line per record by its short id:
-/// the question asked of it, the one it asked, the task it started and the one it is to start,
-/// its unread notifications, then the ready task it could start, whose title on two lines is
-/// printed on one; the task assigned to it is not listed again as ready.
+/// the question asked of it, the one it asked, its active tasks, the one it started and the one
+/// it is to start, its unread notifications, then the ready task it could start, whose title on
+/// two lines is printed on one; the task assigned to it is not listed again as ready. After the
+/// lists it is told to keep them true as it works, and how to go on.
 #[test]
 fn what_the_agent_holds_is_listed_most_important_first_one_line_each() -> Result<()> {
     let s = Scratch::new()?;
@@ -270,7 +275,7 @@ fn what_the_agent_holds_is_listed_most_important_first_one_line_each() -> Result
         format!("{} from @tester: does the retry cover the page too?", short(&held.asked_of_it)?),
         "Questions you asked (1):".into(),
         format!("{} to @tester: should the primer name the page?", short(&held.it_asked)?),
-        "Assigned to you (2):".into(),
+        "Active tasks (2):".into(),
         format!("{} Retry on disconnect [in_progress]", short(&held.started)?),
         format!("{} Log each retry [open]", short(&held.to_start)?),
         "Unread notifications (3):".into(),
@@ -285,10 +290,53 @@ fn what_the_agent_holds_is_listed_most_important_first_one_line_each() -> Result
         [
             "Ready to start (1):".to_string(),
             format!("{} Cap the backoff", short(&held.ready)?),
+            UPKEEP.into(),
             "Use `fwd task next --claim` to take work, `fwd inbox pop` to read notifications.".into(),
         ],
         "{primed}"
     );
+    Ok(())
+}
+
+/// A task on hold is not among the agent's active tasks (D281, "A task on hold has the status on
+/// hold: it is in progress nowhere"): prime lists the tasks assigned to it that are neither
+/// finished nor on hold, and says of those on hold only how many they are, in the text and in the
+/// JSON. Released, the task is listed again, and no count is given.
+#[test]
+fn a_task_on_hold_is_counted_and_not_listed_among_the_active_tasks() -> Result<()> {
+    let s = Scratch::new()?;
+    let held = one_of_each(&s)?;
+    let short = |id: &str| -> Result<String> { Ok(short_id(&id.parse::<EntityId>()?)) };
+    let (started, to_start) = (
+        format!("{} Retry on disconnect [in_progress]", short(&held.started)?),
+        format!("{} Log each retry [open]", short(&held.to_start)?),
+    );
+    // The lines after the one saying who the agent is, and the agent's principal in the JSON.
+    let primed = || -> Result<(Vec<String>, Value)> {
+        let text = s.text(&s.alpha, Some("main"), &["prime", "--format", "text", "--include", "assigned"])?;
+        let json = s.json(&s.alpha, Some("main"), &["prime", "--include", "assigned"])?;
+        Ok((text.lines().skip(1).map(str::to_string).collect(), json["principals"][0].clone()))
+    };
+    let told = UPKEEP
+        .replace("; `fwd message resolve <id>` when a question you asked is answered, `fwd ask` for a new one", "");
+
+    let reason = "waits for the merge of pull request 12";
+    s.json(&s.alpha, Some("main"), &["task", "hold", &held.started, "--reason", reason])?;
+    let (lines, principal) = primed()?;
+    assert_eq!(lines, ["Active tasks (1):", to_start.as_str(), "On hold: 1", told.as_str()]);
+    assert_eq!(ids(&principal, "assigned"), [held.to_start.as_str()], "{principal}");
+    let section = &principal["sections"][0];
+    assert_eq!(
+        (&section["section"], &section["shown"], &section["of"], &section["on_hold"]),
+        (&json!("assigned"), &json!(1), &json!(1), &json!(1)),
+        "{principal}"
+    );
+
+    s.json(&s.alpha, Some("main"), &["task", "release", &held.started])?;
+    let (lines, principal) = primed()?;
+    assert_eq!(lines, ["Active tasks (2):", started.as_str(), to_start.as_str(), told.as_str()]);
+    let section = &principal["sections"][0];
+    assert_eq!((&section["of"], &section["on_hold"]), (&json!(2), &json!(0)), "{principal}");
     Ok(())
 }
 
@@ -394,7 +442,9 @@ fn the_json_holds_the_records_the_text_lists() -> Result<()> {
     }
     let text_lines: Vec<&str> = text
         .lines()
-        .filter(|line| !line.ends_with(':') && !line.starts_with("fwdcentaur ") && !line.starts_with("Use "))
+        .filter(|line| {
+            !line.ends_with(':') && !["fwdcentaur ", "Keep ", "Use "].iter().any(|said| line.starts_with(said))
+        })
         .collect();
     assert_eq!(as_lines, text_lines, "{json}\n{text}");
     let sections: Vec<(&str, u64, u64)> = principal["sections"]
@@ -719,7 +769,7 @@ fn the_command_that_prints_the_rest_reads_the_same_working_set() -> Result<()> {
     )?;
     let last = text.lines().last().unwrap_or_default();
     assert!(
-        last.contains("0 of 3 tasks assigned to you")
+        last.contains("0 of 3 active tasks")
             && last.contains("`fwd --project 'beta' --as 'lead-b' prime --format text`"),
         "{text}"
     );
