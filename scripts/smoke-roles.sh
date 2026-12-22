@@ -2,9 +2,6 @@
 # Walk the fixed roles, an implementer, the project's leads and its triage agents (one per scope,
 # and one for the whole project), through the CLI against a scratch project, with who belongs to it,
 # and check each expected effect. Usage: scripts/smoke-roles.sh [path-to-fwd]   (default: target/debug/fwd)
-# With a build from before the fixed roles at hand (FWD_SMOKE_BEFORE names one, or
-# target/fwd-before holds it: its section says how to make it), it also carries a graph that
-# build wrote over to them; without one it says it skips that.
 # FWD_SMOKE_LAN=1 also moves the scratch daemon onto the LAN and back (it listens on every
 # interface for a moment) and checks what a phone on the same network may and may not do.
 set -euo pipefail
@@ -12,7 +9,7 @@ set -euo pipefail
 # their own session and agent ids ("an agent of its own", below).
 unset FWD_CLAUDE_SESSION FWD_CLAUDE_AGENT FWD_CLAUDE_APP_SESSION CLAUDE_CODE_SESSION_ID CLAUDE_CODE_HOST_SESSION_ID
 F=${1:-$PWD/target/debug/fwd}
-REPO=$(cd "$(dirname "$0")/.." && pwd)   # this checkout of fwdcentaur, which builds the fwd from before the fixed roles
+REPO=$(cd "$(dirname "$0")/.." && pwd)   # this checkout of fwdcentaur, whose plugin's hook stamps a command below
 T=$(mktemp -d)
 export FWD_RUNTIME_DIR=$T/run FWD_DATA_DIR=$T/data FWD_DEV_RUNNER_DIR=$T/dev-runner
 mkdir -p "$T/repo" && cd "$T/repo"
@@ -532,61 +529,6 @@ check "and the agent is told on each of its commands, on standard error" "$("$F"
 check "and in the hook's context at its session's start" "$("$F" --as triage-store prime --format hook | grep -c '^@triage-store holds triage and serves no scope')" "1"
 check "principal list says what each triage agent serves" "$("$F" principal list --format text | grep '(triage' | sort | tr '\n' ',')" "triage-bot (triage, serving the whole project),triage-repl-2 (triage, serving Replication),triage-store (triage, serving nothing),"
 for who in triage-repl-2 triage-store; do "$F" principal retire "$who" >/dev/null 2>&1; done   # their work here is done
-
-echo "== a graph from before the fixed roles, carried over =="
-# The build before the fixed roles writes the graph, as it wrote the graphs people hold: main at
-# 4347c8f, where --as made the principal it named, a supervisor when the handle started with
-# supervisor and an implementer otherwise. The section runs only where such a build is at hand,
-# FWD_SMOKE_BEFORE naming one or target/fwd-before holding it, since the native test
-# crates/fwd-core/tests/principals.rs covers the carry-over and building that commit on every run
-# costs more than a path taken once per graph is worth; CI runs without it. To make
-# target/fwd-before, from this checkout's root (on macOS, `cp -Rc target/debug
-# target/fwd-before/debug` first reuses its compiled dependencies, about a minute in all):
-#   mkdir -p target/fwd-before/src && git archive 4347c8f Cargo.toml Cargo.lock rust-toolchain.toml .cargo crates/fwd crates/fwd-core | tar -x -C target/fwd-before/src
-#   (cd target/fwd-before/src && cargo build -p fwd --target-dir ..)
-OLDF=${FWD_SMOKE_BEFORE:-$REPO/target/fwd-before/debug/fwd}
-if [ -z "${FWD_SMOKE_BEFORE:-}" ] && [ ! -x "$OLDF" ]; then
-    echo "   skipped: no fwd from before the fixed roles at hand (FWD_SMOKE_BEFORE unset, no target/fwd-before/debug/fwd); crates/fwd-core/tests/principals.rs covers the carry-over"
-else
-    before() { FWD_DATA_DIR=$T/before FWD_RUNTIME_DIR=$T/run-before FWD_DEV_RUNNER_DIR=$T/dev-runner-before "$@"; }   # a fwd with a daemon of its own on the graph from before
-    mkdir -p "$T/before-repo" && cd "$T/before-repo"
-    git init -q -b main && git config user.email t@e.com && git config user.name t && git remote add origin git@example.com:t/before.git && git commit -q --allow-empty -m init
-    before "$OLDF" init --name before --handle dnorman --display-name Daniel >/dev/null
-    TB=$(before "$OLDF" --as supervisor task create "Groom the backlog" --propose --format json | j "d['id']")   # the first supervisor did work here
-    QB=$(before "$OLDF" ask --to supervisor "who cuts the release?" --format json | j "d['id']")   # a question to the role
-    TC=$(before "$OLDF" --as claude task create "Cut the release" --format json | j "d['id']")   # an implementer, as every other handle was
-    before "$OLDF" --as supervisor-2 comment "$TC" "looked at it" >/dev/null   # a second supervisor, the last to write
-    before "$OLDF" --as chatty comment "$TC" "hello" >/dev/null   # an agent that only wrote a message
-    SB=$(before "$OLDF" --as claude scope create "Release work" --format json | j "d['id']")   # a scope with an owner and a heartbeat
-    before "$OLDF" daemon stop >/dev/null
-    check "before the migration, an agent whose old role this build does not read is refused a write, with the command that carries the graph over" "$(before "$F" --as supervisor comment "$TC" "still here" 2>&1 | grep -c "^Error: \`@supervisor\` holds no role, and an agent selects one before it writes (this project's graph is from before the fixed roles of 2026-09-29: \`fwd admin migrate\`, after \`fwd admin backup\`, carries it over): \`fwd principal role supervisor lead|triage|implementer|reviewer\`$")" "1"
-    MIGRATED=$(before "$F" admin migrate --format text)
-    check "the migration gives triage to the supervisor that wrote most recently, serving no scope until its lead binds or endorses it" "$(echo "$MIGRATED" | grep -c '^triage: @supervisor-2, of the principals that held the supervisor role the one that wrote most recently, serving no scope until its lead binds it (fwd principal scope add <scope id> --for supervisor-2) or endorses it for the whole project (fwd principal scope project-wide --for supervisor-2)$')" "1"
-    check "and names the other for a person to retire" "$(echo "$MIGRATED" | grep -c '^supervisor role cleared, holding no role now, for a person to retire (fwd principal retire <handle>): @supervisor$')" "1"
-    check "and the agent that only wrote a message, for a person to retire or add" "$(echo "$MIGRATED" | grep -c ': @chatty (1 message)$')" "1"
-    check "the question to the role is asked of the project now" "$(echo "$MIGRATED" | grep -c '^questions to the supervisor role, asked of the project now: 1$') $(before "$F" message show "$QB" --format json | j "d['context']")" "1 {'asks': 'project'}"
-    # The agents of a graph from before 2026-09-30 have recorded no write, so they read as dormant
-    # until their next (docs/DECISIONS.md, D123).
-    check "it translates the words only: the implementer stays one, the other supervisor holds no role" "$(before "$F" principal list --all --format text | tr '\n' ',')" "dnorman (person),supervisor-2 (triage, serving nothing, dormant),chatty (implementer, dormant, does not belong here),claude (implementer, dormant),supervisor (agent, dormant),"
-    check "an agent with no role is refused a write, with the command that selects one" "$(before "$F" --as supervisor comment "$TC" "still here" 2>&1 | grep -c '^Error: `@supervisor` holds no role, and an agent selects one before it writes: `fwd principal role supervisor lead|triage|implementer|reviewer`$')" "1"
-    check "and its reads still work" "$(before "$F" --as supervisor task show "$TB" --format json | j "d['title']") $(before "$F" --as supervisor inbox --format json >/dev/null && echo read)" "Groom the backlog read"
-    before "$F" --as claude ask "who cuts the release now?" >/dev/null
-    check "a dormant agent that writes is active again, listed above the dormant ones" "$(before "$F" principal list --all --format text | tr '\n' ',')" "dnorman (person),claude (implementer),supervisor-2 (triage, serving nothing, dormant),chatty (implementer, dormant, does not belong here),supervisor (agent, dormant),"
-    release() { before "$F" --as supervisor-2 inbox --unread --format json 2>/dev/null | j "','.join(n['type'] for n in d if (n.get('message') or {}).get('content') == 'who cuts the release now?')"; }
-    sleep 1
-    check "the triage agent the migration made serves nothing, so the next question asked of the project waits" "$(release)" ""
-    check "and each of its commands says why, naming the two commands its lead runs" "$(before "$F" --as supervisor-2 inbox --format json 2>&1 >/dev/null | grep -c '^fwd: @supervisor-2 holds triage and serves no scope, so nothing reaches it for its role: bind it to the scope it triages, `fwd principal scope add <scope id> --for supervisor-2`, or, in a small project with small scopes only, endorse it for the whole project, `fwd principal scope project-wide --for supervisor-2`.$')" "1"
-    before "$F" principal scope project-wide --for supervisor-2 >/dev/null   # its lead endorses it, the project being small
-    for _ in $(seq 1 50); do [ "$(release)" = "question_asked" ] && break; sleep 0.1; done
-    check "endorsed for the whole project, it hears the question that waited" "$(release)" "question_asked"
-    check "and its commands say nothing more of it" "$(before "$F" --as supervisor-2 inbox --format json 2>&1 >/dev/null | grep -c 'serves no scope')" "0"
-    check "the migration clears the scope's owner and heartbeat" "$(echo "$MIGRATED" | grep -c "^scopes whose owner and heartbeat were cleared, a scope having neither since 2026-09-29: Release work (${SB:0:8})$")" "1"
-    CLAUDE_B=$(before "$F" principal list --all --format json | j "[p['id'] for p in d if p['handle'] == 'claude'][0]")
-    check "and nothing else about it: its name, its status and who made it" "$(before "$F" scope show "$SB" --format json | j "d['title'] + ' ' + d['status'] + ' ' + str(d['created_by'] == '$CLAUDE_B')")" "Release work active True"
-    check "a second run changes nothing" "$(before "$F" admin migrate --format text | grep -c -E ': (none|0)$|^triage: given to no one ')" "8"
-    before "$F" daemon stop >/dev/null
-    cd "$T/repo"
-fi
 
 echo "== names =="
 "$F" --as impl-alice scope rename "$S1" "Reconnects that survive NAT drops" >/dev/null

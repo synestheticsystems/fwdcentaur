@@ -482,8 +482,7 @@ enum Command {
         #[command(subcommand)]
         command: SessionCommand,
     },
-    /// Maintenance of this machine's data folder, not everyday work: back it up, restore a backup,
-    /// carry a project's graph over to a new layout.
+    /// Maintenance of this machine's data folder, not everyday work: back it up, restore a backup.
     #[command(hide = true)]
     Admin {
         #[command(subcommand)]
@@ -493,35 +492,6 @@ enum Command {
 
 #[derive(Subcommand, Debug)]
 enum AdminCommand {
-    /// Carry the project's graph over to this build: from assignment as a relation to the assignee
-    /// field (2026-09-28); from the supervisor role to the fixed roles, with who belongs to the
-    /// project recorded, and to scopes without an owner or a heartbeat (2026-09-29); to tasks
-    /// placed in a scope by their `worked_in` alone (2026-10-03); to intentions on the Commons' kept
-    /// mint (2026-11-16); and to repositories on the Commons' `git.Repository` (2026-11-17). Prints
-    /// what it changed; a second run changes nothing.
-    ///
-    /// Each task with an accepted `assigned_to` to a scope and no assignee gets whoever made that
-    /// scope (its owner, until scopes lost their owner), and every `assigned_to` from a task to a
-    /// scope is renamed `worked_in`, all kept, a task being worked in any number of scopes; an
-    /// intention's `assigned_to` is left as it is. Each task whose record names the scope it
-    /// was made in (`scope_id`, written until 2026-10-03) and which has no `worked_in` at all comes
-    /// to be worked in that scope; one whose `worked_in` was taken off stays in none. Of
-    /// the principals that held the role word `supervisor`, the one that wrote most recently holds
-    /// triage, under its own handle, serving no scope until its lead binds it to one or endorses it
-    /// for the whole project (`fwd principal scope`); the others hold no role and are named for a
-    /// person to retire (where an agent holds triage already, none is given it). `implementer` stays as it is, and
-    /// no other role is given: an agent without one selects its own. Every question to the role is
-    /// asked of the project instead. Then each principal is recorded as belonging or not: people
-    /// and the triage agent belong, and an agent does when it did work here; an agent that only
-    /// wrote messages here is listed as having acted here without belonging, for a person to
-    /// retire. Then each scope's owner and heartbeat are cleared, and nothing else about it
-    /// changes. Then each intention gets the Commons' new components beside its old ones, keeping
-    /// its id, and a quotation of its words naming their speaker. Last, each repository gets the
-    /// Commons' `git.Repository` and a `Placement` beside fwd's old model, keeping its id. An
-    /// intention that would lose part of what it holds, or a repository placed already, stops the
-    /// command, naming each, before its part writes anything: the parts before it have run, and
-    /// the parts after it run once it is resolved.
-    Migrate,
     /// Bind the lead from before automatic attachment, which worked by `--as` and is bound to no
     /// thread, to the Codex thread that now does its job, so that the thread's calls to the daemon's
     /// MCP endpoint act as that lead, keeping its name, history and inbox: the person's deliberate
@@ -687,8 +657,8 @@ enum PrincipalCommand {
     /// role). An agent that has written nothing for twelve hours is dormant: it comes last, marked
     /// so, as the pickers list it below the others, and it is still addressable, still writes, and
     /// is back among the others at its next write. With --all, the others too, each saying why it
-    /// does not belong: retired, or not belonging here (it has only read here, or `fwd admin
-    /// migrate` found it only wrote messages here).
+    /// does not belong: retired, or not belonging here (it has only read here, or only wrote
+    /// messages here).
     List {
         #[arg(long)]
         all: bool,
@@ -2104,9 +2074,9 @@ fn listing_rank(p: &PrincipalView) -> u8 {
 /// `triage, serving the whole project`, `triage, serving nothing`), `dormant` for an agent that
 /// `fwd principal list` found has written nothing for twelve hours (`dormant` true: `dormancy`),
 /// and for one that does not belong to the project, why: `retired` (with `succeeded by @<handle>`
-/// when a successor took over its job), or `does not belong here` for one that has only read here
-/// or that the migration found only wrote messages here. A handle two or more principals of the
-/// project share (`scopes` holding a list) also says the first eight characters of the id, which
+/// when a successor took over its job), or `does not belong here` for one that has only
+/// read here, or only wrote messages here. A handle two or more principals of the project
+/// share (`scopes` holding a list) also says the first eight characters of the id, which
 /// name the principal where the handle does not, and the scopes its work is in
 /// (docs/design/agents-and-inbox.md, "A principal's name").
 fn principal_line(p: &Value) -> String {
@@ -2183,7 +2153,7 @@ enum Writes {
 /// `joins` applies, kept as data so that the list reads as the design says it, and a test fails
 /// when a command is added without a line here. `init` makes the person who runs it belong,
 /// whether it creates the project or joins it. `principal add`, `role` and `retire` say who else belongs,
-/// and make no one belong for running them; `admin migrate` records who belongs, for everyone.
+/// and make no one belong for running them.
 const JOINING: &[(&str, Writes)] = &[
     ("init", Writes::Yes),
     ("capabilities", Writes::No),
@@ -2294,7 +2264,6 @@ const JOINING: &[(&str, Writes)] = &[
     ("session stop-check", Writes::No),
     ("session stamp", Writes::No),
     ("session view", Writes::No),
-    ("admin migrate", Writes::No),
     ("admin bind", Writes::No),
     ("admin backup", Writes::No),
     ("admin restore", Writes::No),
@@ -3334,8 +3303,8 @@ async fn thread_hook_stand_in(
 }
 
 /// The commands that write, beside those [`JOINING`] says write work into the project: the
-/// principal commands, which say who belongs, marking one's own notifications, and the migration.
-/// With `JOINING`'s, they are what an agent that has not named itself, a command in a Claude Code
+/// principal commands, which say who belongs, and marking one's own notifications. With
+/// `JOINING`'s, they are what an agent that has not named itself, a command in a Claude Code
 /// session whose agents are bound that carries no agent's stamp and no typed `--as`, and a retired
 /// principal, `principal add` apart, may not run ([`refuse_by_identity`]), and, `inbox pop` apart,
 /// what ends with an error when its socket to the daemon closed while it ran (`run_cli` says why).
@@ -3352,9 +3321,6 @@ const WRITES_TOO: &[&str] = &[
     "inbox pop",
     "read",
     "dismiss",
-    // It writes assignments, roles and scopes, but makes no one belong, so `JOINING` says it writes
-    // no work into the project, and until 2026-09-30 no list said it writes at all (task NRrogFlb).
-    "admin migrate",
     // It binds a principal to a thread, which writes the principal, but is the person's upkeep.
     "admin bind",
 ];
@@ -3363,10 +3329,9 @@ const WRITES_TOO: &[&str] = &[
 /// (`dormancy::wrote`), so that the pickers never list an agent at work as dormant
 /// (docs/DECISIONS.md, D123): a command that writes work into the project (`joining`, [`JOINING`]),
 /// or one of the principal commands of [`WRITES_TOO`], which change a principal. Marking one's
-/// notifications (`inbox pop`, `read`, `dismiss`) and `admin migrate` stamp no one: task bWI438nh
-/// counts a message, a task change, a relation, a decision and a principal change as an agent's
-/// activity, where D123 says only that each write stamps, and the migration is the person's upkeep
-/// of the graph.
+/// notifications (`inbox pop`, `read`, `dismiss`) stamps no one: task bWI438nh counts a
+/// message, a task change, a relation, a decision and a principal change as an agent's
+/// activity, where D123 says only that each write stamps.
 fn stamps(joining: bool, words: &str) -> bool {
     joining || (words.starts_with("principal ") && WRITES_TOO.contains(&words))
 }
@@ -3870,8 +3835,7 @@ fn unread_back_note(what: &str, message: EntityId, why: &anyhow::Error) -> Strin
 /// role is one of lead, triage, implementer or reviewer"), which the pilot sessions' scripts still pass to
 /// `--to`: this build reads it there as a question asked of no one in particular, which the triage
 /// agent of the scope it concerns answers, saying so on standard error ([`OLD_TO_SENTENCE`]), and the next
-/// build refuses it. In `--as`, `--for` and `task assign` it is a name like any other, which the
-/// principal `fwd admin migrate` carried over from the role keeps.
+/// build refuses it. In `--as`, `--for` and `task assign` it is a name like any other.
 const OLD_ROLE_WORD: &str = "supervisor";
 
 /// What `fwd inbox pop --heartbeat` is refused with, before the command connects. The flag
@@ -3910,23 +3874,14 @@ async fn act_as(graph: &ProjectGraph, name: &str) -> Result<EntityId> {
 
 /// Refuses a command that writes work into the project when `principal` is an agent that holds no
 /// role, which reads as before and writes nothing until it selects one (docs/design/cli.md, "Global
-/// flags"): the sentence names the command that selects one, and for a principal whose stored role
-/// is the old word `supervisor`, the migration too.
+/// flags"): the sentence names the command that selects one.
 async fn refuse_without_role(graph: &ProjectGraph, principal: EntityId) -> Result<()> {
     let p: PrincipalView = graph.get(principal).await?;
     if !ops::lacks_role(&p)? {
         return Ok(());
     }
     let handle = p.handle()?;
-    let before = if p.agent_role().is_err() {
-        " (this project's graph is from before the fixed roles of 2026-09-29: `fwd admin migrate`, after `fwd admin backup`, carries it over)"
-    } else {
-        ""
-    };
-    bail!(
-        "`@{handle}` holds no role, and an agent selects one before it writes{before}: {}",
-        ops::select_role_command(&handle)
-    )
+    bail!("`@{handle}` holds no role, and an agent selects one before it writes: {}", ops::select_role_command(&handle))
 }
 
 /// Refuses a write by `principal` while it is retired (task Wbkkwpyq): a principal retires when its
@@ -4899,140 +4854,6 @@ async fn print_message_moved(app: &App, message: EntityId, moved: &rules::Change
     }
 }
 
-/// What `fwd admin migrate` changed, for people.
-fn migration_text(v: &Value) -> String {
-    let list = |key: &str| v[key].as_array().cloned().unwrap_or_default();
-    let (assigned, renamed) = (list("assigned"), list("renamed"));
-    let mut lines = Vec::new();
-    if assigned.is_empty() && renamed.is_empty() {
-        lines.push("assignments: nothing to migrate, no task has an assigned_to relation left".to_string());
-    } else {
-        lines.extend(assignments_text(&assigned, &renamed));
-    }
-    lines.extend(roles_text(v));
-    let cleared: Vec<String> = v["scopes_cleared"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|s| format!("{} ({})", s["title"].as_str().unwrap_or(""), short_id(s["id"].as_str().unwrap_or(""))))
-        .collect();
-    lines.push(format!(
-        "scopes whose owner and heartbeat were cleared, a scope having neither since 2026-09-29: {}",
-        if cleared.is_empty() { "none".to_string() } else { cleared.join(", ") }
-    ));
-    let placed: Vec<String> = list("placed_in_recorded_scope")
-        .iter()
-        .map(|p| {
-            format!(
-                "{} {} in {}",
-                short_id(p["task"].as_str().unwrap_or("")),
-                p["title"].as_str().unwrap_or(""),
-                p["scope_title"].as_str().map_or_else(|| short_id(p["scope"].as_str().unwrap_or("")), str::to_string)
-            )
-        })
-        .collect();
-    lines.push(format!(
-        "tasks made in a scope that only their record named, now worked in it: {}",
-        if placed.is_empty() { "none".to_string() } else { placed.join("; ") }
-    ));
-    let moved: Vec<String> = list("intentions_moved")
-        .iter()
-        .map(|i| {
-            format!(
-                "{} {}, its words quoted as {}",
-                short_id(i["id"].as_str().unwrap_or("")),
-                i["title"].as_str().unwrap_or(""),
-                short_id(i["quotation"].as_str().unwrap_or(""))
-            )
-        })
-        .collect();
-    lines.push(format!(
-        "intentions moved onto the Commons' kept mint, each keeping its id: {}",
-        if moved.is_empty() { "none".to_string() } else { moved.join("; ") }
-    ));
-    let moved: Vec<String> = list("repositories_moved")
-        .iter()
-        .map(|r| format!("{} {}", short_id(r["id"].as_str().unwrap_or("")), r["name"].as_str().unwrap_or("")))
-        .collect();
-    lines.push(format!(
-        "repositories moved onto the Commons' git.Repository, each keeping its id: {}",
-        if moved.is_empty() { "none".to_string() } else { moved.join("; ") }
-    ));
-    lines.join("\n")
-}
-
-/// What the role part of `fwd admin migrate` did, for people ([`migration_text`]): the principal
-/// given triage, those whose old role was cleared, for a person to retire, the questions asked of
-/// the project now, and who belongs: the principals recorded as belonging, those that acted here
-/// without belonging, for a person to retire, and those that only read here.
-fn roles_text(v: &Value) -> Vec<String> {
-    let handles = |key: &str| {
-        let list: Vec<String> = v[key]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter_map(|p| p["handle"].as_str())
-            .map(|h| format!("@{h}"))
-            .collect();
-        if list.is_empty() {
-            "none".to_string()
-        } else {
-            list.join(", ")
-        }
-    };
-    let mut lines = vec![match v["triage"]["handle"].as_str() {
-        Some(handle) => format!(
-            "triage: @{handle}, of the principals that held the supervisor role the one that wrote most recently, serving no scope until its lead binds it (fwd principal scope add <scope id> --for {handle}) or endorses it for the whole project (fwd principal scope project-wide --for {handle})"
-        ),
-        None => "triage: given to no one (no principal held the supervisor role, or an agent holds triage already)"
-            .to_string(),
-    }];
-    lines.push(format!(
-        "supervisor role cleared, holding no role now, for a person to retire (fwd principal retire <handle>): {}",
-        handles("roles_cleared")
-    ));
-    lines.push(format!(
-        "questions to the supervisor role, asked of the project now: {}",
-        v["readdressed"].as_array().map_or(0, Vec::len)
-    ));
-    lines.push(format!("recorded as belonging: {}", handles("members")));
-    let visitors: Vec<String> = v["visitors"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|p| {
-            let written = p["messages"].as_u64().unwrap_or(0);
-            let noun = if written == 1 { "message" } else { "messages" };
-            format!("@{} ({written} {noun})", p["handle"].as_str().unwrap_or(""))
-        })
-        .collect();
-    lines.push(format!(
-        "acted here without belonging, only writing messages, for a person to retire (fwd principal retire <handle>) or add (fwd --as <handle> principal add <handle>): {}",
-        if visitors.is_empty() { "none".to_string() } else { visitors.join(", ") }
-    ));
-    lines.push(format!("only read here, not belonging: {}", handles("readers")));
-    lines
-}
-
-/// What the assignment part of `fwd admin migrate` changed, for people ([`migration_text`]).
-fn assignments_text(assigned: &[Value], renamed: &[Value]) -> Vec<String> {
-    let mut lines = Vec::new();
-    for a in assigned {
-        lines.push(format!(
-            "task {} {}: assignee @{}, who made the scope {} it was assigned to",
-            short_id(a["task"].as_str().unwrap_or("")),
-            a["title"].as_str().unwrap_or(""),
-            a["assignee_handle"].as_str().unwrap_or(""),
-            a["scope_title"].as_str().unwrap_or("")
-        ));
-    }
-    for r in renamed {
-        lines.push(format!("relation {}: assigned_to renamed worked_in", short_id(r.as_str().unwrap_or(""))));
-    }
-    lines.push(format!("{} task(s) given an assignee, {} relation(s) renamed", assigned.len(), renamed.len()));
-    lines
-}
-
 /// What `fwd admin backup` did, for people: where it wrote, what the backup holds, and which
 /// backups its folder keeps.
 fn backup_text(taken: &backup::Taken) -> String {
@@ -5667,99 +5488,6 @@ async fn run(app: &App, command: Command) -> Result<()> {
             }
             let id = ops::admin_bind(graph, &handle, &subject).await?;
             print_principal(app, id).await
-        }
-        Command::Admin { command: AdminCommand::Migrate } => {
-            let done = ops::migrate_assignments(graph).await?;
-            let mut assigned = Vec::new();
-            for (task, who, scope) in &done.assigned {
-                assigned.push(json!({
-                    "task": task.to_base64(),
-                    "title": graph.get::<TaskView>(*task).await.ok().and_then(|t| t.title().ok()),
-                    "assignee": who.to_base64(),
-                    "assignee_handle": ops::handle_of(graph, *who).await?,
-                    "scope": scope.to_base64(),
-                    "scope_title": graph.get::<ScopeView>(*scope).await.ok().and_then(|s| s.title().ok()),
-                }));
-            }
-            let ids = |list: &[EntityId]| list.iter().map(|id| json!(id.to_base64())).collect::<Vec<_>>();
-            let roles = ops::migrate_roles(graph).await?;
-            // A principal by its id, with its handle to read it by.
-            let named = |id: EntityId| async move {
-                anyhow::Ok(json!({"id": id.to_base64(), "handle": ops::handle_of(graph, id).await?}))
-            };
-            let mut principals = serde_json::Map::new();
-            for (key, list) in
-                [("roles_cleared", &roles.roles_cleared), ("members", &roles.members), ("readers", &roles.readers)]
-            {
-                let mut out = Vec::new();
-                for id in list {
-                    out.push(named(*id).await?);
-                }
-                principals.insert(key.to_string(), Value::Array(out));
-            }
-            let mut visitors = Vec::new();
-            for (id, written) in &roles.visitors {
-                let mut v = named(*id).await?;
-                v["messages"] = json!(written);
-                visitors.push(v);
-            }
-            let triage = match roles.triage {
-                Some(id) => named(id).await?,
-                None => Value::Null,
-            };
-            let scopes = ops::migrate_scopes(graph).await?;
-            let mut cleared = Vec::new();
-            for id in &scopes.cleared {
-                let title = graph.get::<ScopeView>(*id).await.ok().and_then(|s| s.title().ok());
-                cleared.push(json!({"id": id.to_base64(), "title": title}));
-            }
-            let mut placed = Vec::new();
-            for (task, scope) in ops::migrate_recorded_scopes(graph, app.me).await? {
-                placed.push(json!({
-                    "task": task.to_base64(),
-                    "title": graph.get::<TaskView>(task).await.ok().and_then(|t| t.title().ok()),
-                    "scope": scope.to_base64(),
-                    "scope_title": scope_title(graph, Some(scope)).await?,
-                }));
-            }
-            let intentions: Vec<Value> = fwd_core::intentions::convert(graph, app.me)
-                .await?
-                .into_iter()
-                .map(|c| {
-                    json!({
-                        "id": c.intention.to_base64(),
-                        "title": c.title,
-                        "added": c.added,
-                        "quotation": c.quotation.to_base64(),
-                    })
-                })
-                .collect();
-            let repositories: Vec<Value> = fwd_core::conversion::repos::convert(graph)
-                .await?
-                .into_iter()
-                .map(|c| json!({"id": c.repository.to_base64(), "name": c.name}))
-                .collect();
-            let mut v = json!({
-                "assigned": assigned,
-                "renamed": ids(&done.renamed),
-                "triage": triage,
-                "readdressed": ids(&roles.readdressed),
-                "visitors": visitors,
-                "scopes_cleared": cleared,
-                "placed_in_recorded_scope": placed,
-                "intentions_moved": intentions,
-                "repositories_moved": repositories,
-            });
-            for (key, list) in principals {
-                v[key] = list;
-            }
-            match app.format {
-                Format::Text => {
-                    println!("{}", migration_text(&v));
-                    Ok(())
-                }
-                _ => app.print(v),
-            }
         }
         Command::Link { from, kind, to, note, propose } => {
             let id = ops::link(
@@ -6828,50 +6556,6 @@ mod tests {
         );
     }
 
-    /// `fwd admin migrate --format text` says which principal holds triage now, and lists those
-    /// whose old role it cleared and who acted in the project without belonging, for a person to
-    /// retire, then the scopes whose owner and heartbeat it cleared, then the tasks it placed in the
-    /// scope only their record named, then the intentions and the repositories it moved onto the
-    /// Commons' new models.
-    #[test]
-    fn the_migration_says_who_holds_triage_and_who_to_retire() {
-        let who = |handle: &str| json!({"id": "x", "handle": handle});
-        let v = json!({
-            "assigned": [], "renamed": [],
-            "triage": {"id": "x", "handle": "supervisor"},
-            "roles_cleared": [who("supervisor-replication")],
-            "readdressed": ["m1", "m2"],
-            "members": [who("dnorman"), who("claude")],
-            "visitors": [{"id": "x", "handle": "impl-xms", "messages": 6}, {"id": "y", "handle": "impl-once", "messages": 1}],
-            "readers": [],
-            "scopes_cleared": [{"id": "x_M0XLwro97Jr1o60r5imJKZZVTUyq7uvUwkLvv3plY", "title": "Initial implementation"}],
-            "placed_in_recorded_scope": [
-                {"task": "LM-OrKvYabc", "title": "Guard the manifest", "scope": "c2F-rHGyxyz", "scope_title": "UI enhancements"},
-                {"task": "hGcyWpR0abc", "title": "Keep the badges", "scope": "gone12345678", "scope_title": null},
-            ],
-            "intentions_moved": [
-                {"id": "q9TrWl2xabc", "title": "Readers keep their place", "added": ["cognition.intention"], "quotation": "Zk3vQe7Labc"},
-            ],
-            "repositories_moved": [{"id": "Rp4mWq8Kabc", "name": "simulator"}],
-        });
-        assert_eq!(
-            migration_text(&v).lines().collect::<Vec<_>>(),
-            vec![
-                "assignments: nothing to migrate, no task has an assigned_to relation left",
-                "triage: @supervisor, of the principals that held the supervisor role the one that wrote most recently, serving no scope until its lead binds it (fwd principal scope add <scope id> --for supervisor) or endorses it for the whole project (fwd principal scope project-wide --for supervisor)",
-                "supervisor role cleared, holding no role now, for a person to retire (fwd principal retire <handle>): @supervisor-replication",
-                "questions to the supervisor role, asked of the project now: 2",
-                "recorded as belonging: @dnorman, @claude",
-                "acted here without belonging, only writing messages, for a person to retire (fwd principal retire <handle>) or add (fwd --as <handle> principal add <handle>): @impl-xms (6 messages), @impl-once (1 message)",
-                "only read here, not belonging: none",
-                "scopes whose owner and heartbeat were cleared, a scope having neither since 2026-09-29: Initial implementation (x_M0XLwr)",
-                "tasks made in a scope that only their record named, now worked in it: LM-OrKvY Guard the manifest in UI enhancements; hGcyWpR0 Keep the badges in gone1234",
-                "intentions moved onto the Commons' kept mint, each keeping its id: q9TrWl2x Readers keep their place, its words quoted as Zk3vQe7L",
-                "repositories moved onto the Commons' git.Repository, each keeping its id: Rp4mWq8K simulator",
-            ]
-        );
-    }
-
     /// `fwd principal list --format text` says what each principal is, and why one that does not
     /// belong is left out of the pickers.
     #[test]
@@ -6992,7 +6676,7 @@ mod tests {
             &["whoami"],
             &["graph"],
             &["principal", "add", "impl-bob"],
-            &["admin", "migrate"],
+            &["admin", "bind", "lead-ana", "--subject", "codex:s1/t1"],
         ] {
             assert!(!joins_for(reads), "{reads:?} writes no work into the project");
         }
@@ -7004,8 +6688,8 @@ mod tests {
 
     /// A command that writes work into the project or changes a principal records that the
     /// principal it acts as wrote just now, which keeps an agent at work off the pickers' dormant
-    /// list; marking notifications, the migration and reading stamp no one (docs/DECISIONS.md,
-    /// D123).
+    /// list; marking notifications, the person's bind of a lead to its thread and reading stamp no
+    /// one (docs/DECISIONS.md, D123).
     #[test]
     fn a_write_of_work_or_of_a_principal_stamps_its_principal_and_nothing_else_does() {
         let stamps_for = |argv: &[&str]| {
@@ -7034,7 +6718,7 @@ mod tests {
             &["inbox", "pop"][..],
             &["read", "N1"],
             &["dismiss", "N1"],
-            &["admin", "migrate"],
+            &["admin", "bind", "lead-ana", "--subject", "codex:s1/t1"],
             &["principal", "list"],
             &["task", "list"],
             &["task", "next"],

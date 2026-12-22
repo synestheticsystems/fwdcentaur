@@ -38,8 +38,8 @@ fn quiet(kind: Option<PrincipalKind>, active: bool, last_active: Option<i64>, no
 /// `last_active`, which is what keeps an agent at work out of the dormant list and brings a dormant
 /// one back at its next write. Every client runs it after each of its writes succeeds but those
 /// that mark notifications read or dismissed: the CLI after every command that writes work into the
-/// project or changes a principal (not after marking notifications, nor after `fwd admin migrate`),
-/// and the page and the extension after each of their other writes.
+/// project or changes a principal (not after marking notifications), and the page and the extension
+/// after each of their other writes.
 pub async fn wrote(graph: &ProjectGraph, principal: EntityId) -> Result<()> {
     let p: PrincipalView = graph.get(principal).await?;
     let trx = graph.begin();

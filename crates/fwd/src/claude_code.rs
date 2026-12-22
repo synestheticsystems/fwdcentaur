@@ -850,7 +850,6 @@ mod tests {
             "fwd task list 3>/dev/null",
             "fwd task list <(fwd graph)",
             // fwd's commands that act for the machine or its person.
-            "fwd admin migrate",
             "fwd admin restore backup",
             "fwd --no-autostart daemon stop",
             "fwd --project x daemon start --lan",

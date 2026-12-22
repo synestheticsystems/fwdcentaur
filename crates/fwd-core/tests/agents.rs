@@ -760,9 +760,9 @@ async fn an_agent_names_itself_as_its_predecessors_successor_in_one_step() -> Re
 }
 
 /// Succession moves a triage agent's scopes onto the successor besides those the successor served
-/// as a triage agent itself; the successor of a triage agent that serves nothing, as the migration
-/// leaves those from before 2026-09-30, serves nothing too, and is not refused; one that takes
-/// triage anew by `--role`, from a predecessor that held none, serves the scope its command gives
+/// as a triage agent itself; the successor of a triage agent that serves nothing, as those
+/// from before 2026-09-30 do, serves nothing too, and is not refused; one that takes triage
+/// anew by `--role`, from a predecessor that held none, serves the scope its command gives
 /// and is refused with none.
 #[tokio::test]
 async fn succession_moves_a_triage_agents_scopes() -> Result<()> {

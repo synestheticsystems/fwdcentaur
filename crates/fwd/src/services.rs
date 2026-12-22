@@ -186,10 +186,9 @@ pub async fn start(node: NodeGraph) -> Result<Routing> {
 }
 
 /// The records `cs` adds to a standing query that its change made, which routing tells of. A record
-/// that comes to match a query in an update is added too: one of fwd's records does when
-/// `fwd admin migrate` gives it the components of the Commons' models a query reads, and telling of
-/// it would tell everyone again of every record converted. A record made carries its creation in
-/// the events that add it.
+/// that comes to match a query in an update is added too: one does when an update gives it the
+/// components a query reads, and telling of it would tell everyone of a record made long since. A
+/// record made carries its creation in the events that add it.
 fn made<R: ComponentViews + Clone>(cs: &ChangeSet<R>) -> Vec<R> {
     cs.changes
         .iter()
@@ -275,7 +274,7 @@ fn carried<S>(status: Option<S>) -> Result<S> {
 /// the change carried differs from the last one routing saw for the task (none for a task it has
 /// not seen), and never to whoever made the change. While the view already shows a later
 /// assignee the change is left to the event that carries that one, as for statuses. An assignee
-/// carried over by `fwd admin migrate` from an `assigned_to` relation is no news: its assignee
+/// carried over from an `assigned_to` relation (`ops::MIGRATED`) is no news: its assignee
 /// heard of the assignment when the relation was made.
 async fn assignment(
     graph: &ProjectGraph,
@@ -530,8 +529,8 @@ mod tests {
     }
 
     /// Rule 7: a task's new assignee is told once, whoever else changes the task after; an
-    /// assignment that existed when routing started, one its assignee made, an unassignment, and one
-    /// the migration carried over tell no one.
+    /// assignment that existed when routing started, one its assignee made, an unassignment, and
+    /// one carried over from an `assigned_to` relation tell no one.
     #[tokio::test]
     async fn a_new_assignee_is_told_once_and_an_old_assignment_never() -> Result<()> {
         let (node, graph) = project().await?;
@@ -597,9 +596,9 @@ mod tests {
             .await?;
         assert_eq!(told(&graph, alice, NotificationType::TaskAssigned).await?, 2);
 
-        // Carried over by the migration: no one hears.
-        let migrated = new_task("Claimed before the field existed").await?;
-        let view: TaskView = graph.get(migrated).await?;
+        // Carried over from an `assigned_to` relation: no one hears.
+        let claimed = new_task("Claimed before the field existed").await?;
+        let view: TaskView = graph.get(claimed).await?;
         handle(&node, Event::TaskAdded(view.clone(), Some(TaskStatus::Open), Assigned::of(&view)), &mut statuses)
             .await?;
         let carried = Assigned { assignee: Some(Some(bob)), by: Some(ops::MIGRATED.into()) };
@@ -1075,9 +1074,9 @@ mod tests {
         Ok(())
     }
 
-    /// A task whose own entity an update gives the Commons' task and a `Placement`, as `fwd admin
-    /// migrate` moves a record, comes to match a standing query over those components, and the
-    /// change set adds it as it adds a task made with them; routing takes only the task made.
+    /// A task whose own entity an update gives the Commons' task and a `Placement` comes to match a
+    /// standing query over those components, and the change set adds it as it adds a task made with
+    /// them; routing takes only the task made.
     #[tokio::test]
     async fn a_record_that_an_update_gives_a_querys_components_is_added_but_only_a_record_made_is_routed() -> Result<()>
     {

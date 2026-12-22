@@ -997,9 +997,8 @@ pub async fn plan_for_waiting_questions(graph: &ProjectGraph) -> Result<Vec<Plan
 /// told to the triage agent it succeeded counts; a triage agent retired with no successor reads
 /// nothing more, so a question it left unread counts as heard by no one, and reaches the next. A
 /// `QuestionAsked` with no `why` was routed before routing recorded it (2026-09-26), when a
-/// question to the supervisor role, asked of the project since `fwd admin migrate`, reached the
-/// supervisors, and counts as one with `why` triage, as the inbox's sentence reads it
-/// (`reason.rs`).
+/// question to the supervisor role reached the supervisors, and counts as one with `why` triage, as
+/// the inbox's sentence reads it (`reason.rs`).
 async fn heard_by_triage(projects: &[ProjectGraph]) -> Result<HashSet<EntityId>> {
     let questions = format!("notification_type = '{}'", NotificationType::QuestionAsked);
     let mut heard = HashSet::new();

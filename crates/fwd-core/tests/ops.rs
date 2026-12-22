@@ -753,13 +753,13 @@ async fn the_questions_that_waited_reach_the_agent_that_comes_to_answer_for_thei
     ops::post_message(&graph, daniel, "retries back off", Priority::Next, on_task).await?;
     let settled = ops::post_message(&graph, bob, "does it build?", Priority::Next, of_project.clone()).await?;
     ops::resolve_message(&graph, daniel, settled).await?;
-    // Nor does a question to the supervisor role, asked of the project since `fwd admin migrate`,
-    // that reached a supervisor, still active, before routing recorded why.
-    let migrated = ops::post_message(&graph, bob, "who owns the relay?", Priority::Next, of_project).await?;
+    // Nor does a question that reached a supervisor, still active, before routing recorded why, as
+    // one to the supervisor role did then.
+    let to_the_role = ops::post_message(&graph, bob, "who owns the relay?", Priority::Next, of_project).await?;
     let supervisor =
         ops::add_principal(&graph, "supervisor-1", Some(AgentRole::Reviewer), None, None, None, None).await?;
-    let before_why = serde_json::json!({"message_id": migrated.to_base64(), "actor_id": bob.to_base64()});
-    let reached = question(migrated);
+    let before_why = serde_json::json!({"message_id": to_the_role.to_base64(), "actor_id": bob.to_base64()});
+    let reached = question(to_the_role);
     ops::create_notification(&graph, supervisor, NotificationType::QuestionAsked, Priority::Next, reached, before_why)
         .await?;
     assert!(routing::plan_for_waiting_questions(&graph).await?.is_empty(), "no triage agent answers for any of them");
@@ -3005,15 +3005,17 @@ async fn a_task_is_assigned_started_and_worked_in_its_scopes() -> Result<()> {
     assert_eq!(assignee(graph.clone(), b).await?, None);
     assert!(ops::assign(&graph, c.daniel, b, Some(a)).await.is_err(), "only a principal is an assignee");
 
-    // Several scopes: a second `worked_in` adds a scope; linking a scope the task is worked in
-    // already answers the relation there; and `assigned_to` is never linked. (Which of two scopes
-    // linked within one millisecond comes first is their relations' ids' to say, so the order is
-    // left to the migration's test, whose relations are made at times apart.)
+    // Several scopes: a second `worked_in` adds a scope, after the first, a task's scopes standing
+    // in the order it came to be worked in them; linking a scope the task is worked in already
+    // answers the relation there; and `assigned_to` is never linked. The second is linked a moment
+    // after the first: which of two scopes linked within one millisecond comes first is their
+    // relations' ids' to say.
     let other = ops::create_scope(&graph, c.daniel, named_scope("Daniel by hand")).await?;
+    moment().await;
     let second_link =
         ops::link(&graph, c.daniel, RelationKind::WorkedIn, a, other, None, false, serde_json::json!({})).await?;
-    let both = sorted(vec![c.scope, other]);
-    assert_eq!(sorted(ops::worked_in(&graph, a).await?), both);
+    let both = vec![c.scope, other];
+    assert_eq!(ops::worked_in(&graph, a).await?, both);
     for scope in [c.scope, other] {
         let edges = ops::relations_from(&graph, a, Some(RelationKind::WorkedIn)).await?;
         let again =
@@ -3055,7 +3057,7 @@ async fn a_task_is_assigned_started_and_worked_in_its_scopes() -> Result<()> {
 
     // A scope taken off (`fwd unlink`) is one the task is worked in no more; with its last taken
     // off it is worked in none.
-    assert_eq!(sorted(order), both);
+    assert_eq!(order, both);
     ops::unlink(&graph, c.daniel, RelationKind::WorkedIn, a, c.scope, "the work moved").await?;
     assert_eq!(ops::worked_in(&graph, a).await?, vec![other]);
     ops::unlink(&graph, c.daniel, RelationKind::WorkedIn, a, other, "no scope fits").await?;
@@ -3219,8 +3221,7 @@ async fn a_task_worked_in_another_scope_is_started_only_from_that_scope() -> Res
 /// made, so that it is found there and started only there (task cToJvD22); one made in no scope is
 /// worked in none until it is started. Making it records nothing of the scope in its context
 /// (`scope_id`, until 2026-10-03), and a task made in a scope before 2026-09-30, when making it
-/// wrote no `worked_in`, is in no scope until `fwd admin migrate` gives it the scope its context
-/// records (`ops::migrate_recorded_scopes`), since nothing else reads that record any more
+/// wrote no `worked_in`, is in no scope, since nothing reads that record any more
 /// (docs/DECISIONS.md, D136, "A task may be worked in several scopes").
 #[tokio::test]
 async fn a_task_made_in_a_scope_is_worked_in_it_from_the_start() -> Result<()> {
@@ -3244,177 +3245,13 @@ async fn a_task_made_in_a_scope_is_worked_in_it_from_the_start() -> Result<()> {
     assert_eq!(ops::worked_in(&graph, nowhere).await?, Vec::<EntityId>::new());
 
     // Made in the scope before 2026-09-30: its context alone records the scope, which places it in
-    // no scope now, until the migration gives it that scope. One whose `worked_in` was taken off
-    // stays in none, as does one whose record names no scope the graph holds.
-    let recorded = |scope: EntityId| serde_json::json!({"scope_id": scope.to_base64()});
-    let made_before = |title: &'static str, record: serde_json::Value| {
-        let graph = graph.clone();
-        async move {
-            let t = ops::create_task(&graph, c.daniel, task(title)).await?;
-            let trx = graph.begin();
-            trx.edit(&graph.get::<TaskView>(t).await?)?.context()?.set(&ankurah::property::Json::new(record))?;
-            trx.commit().await?;
-            anyhow::Ok(t)
-        }
-    };
-    let older = made_before("Write the primer", recorded(c.scope)).await?;
+    // no scope.
+    let older = ops::create_task(&graph, c.daniel, task("Write the primer")).await?;
+    let recorded = serde_json::json!({"scope_id": c.scope.to_base64()});
+    let trx = graph.begin();
+    trx.edit(&graph.get::<TaskView>(older).await?)?.context()?.set(&ankurah::property::Json::new(recorded))?;
+    trx.commit().await?;
     assert_eq!(ops::worked_in(&graph, older).await?, Vec::<EntityId>::new());
-    let taken_off = made_before("Write the guide", recorded(c.scope)).await?;
-    ops::link(&graph, c.daniel, RelationKind::WorkedIn, taken_off, hosting, None, false, serde_json::json!({})).await?;
-    ops::unlink(&graph, c.daniel, RelationKind::WorkedIn, taken_off, hosting, "not hosting work").await?;
-    let unheld = made_before("Write the site", recorded(EntityId::random())).await?;
-    assert_eq!(ops::migrate_recorded_scopes(&graph, c.daniel).await?, vec![(older, c.scope)]);
-    assert_eq!(ops::worked_in(&graph, older).await?, vec![c.scope]);
-    let placed = ops::relations_from(&graph, older, Some(RelationKind::WorkedIn)).await?;
-    assert_eq!(EntityId::from(placed[0].created_by()?), c.daniel, "made by whoever ran the migration");
-    for left in [taken_off, unheld] {
-        assert_eq!(ops::worked_in(&graph, left).await?, Vec::<EntityId>::new());
-    }
-    assert!(ops::migrate_recorded_scopes(&graph, c.daniel).await?.is_empty(), "a second run finds nothing to do");
-    Ok(())
-}
-
-/// `fwd admin migrate` on scopes written before D108 ("A scope has no owner: scopes are not
-/// assigned to principals"): each scope that holds an owner or a heartbeat has them cleared and
-/// nothing else about it changes; a scope made since, which holds neither, is left alone; a
-/// second run changes nothing.
-#[tokio::test]
-async fn the_migration_clears_the_owner_and_heartbeat_scopes_had_before_d108() -> Result<()> {
-    let graph = project().await?;
-    let c = cast(&graph).await?;
-    let hosting = ops::create_scope(&graph, c.daniel, named_scope("Cloud Hosting")).await?;
-    // What a build from before scopes lost their owner stored on its scopes, written through the
-    // fields it declared.
-    for (scope, owner) in [(c.scope, c.implementer), (hosting, c.daniel)] {
-        let before: before_d108::ScopeView = graph.get(scope).await?;
-        let trx = graph.begin();
-        let m = trx.edit(&before)?;
-        m.owner()?.set(&Some(ankurah::property::Ref::new(owner)))?;
-        m.last_heartbeat()?.set(&Some(1_790_000_000_000))?;
-        m.heartbeat_ttl_s()?.set(&Some(600))?;
-        trx.commit().await?;
-    }
-    let open_core = ops::create_scope(&graph, c.daniel, named_scope("Open Core")).await?;
-    let shown =
-        |graph: ProjectGraph, id: EntityId| async move { ops::json_of_scope(&graph.get::<ScopeView>(id).await?) };
-    let before = shown(graph.clone(), c.scope).await?;
-
-    let done = ops::migrate_scopes(&graph).await?;
-    let mut cleared = done.cleared.clone();
-    cleared.sort();
-    let mut expected = vec![c.scope, hosting];
-    expected.sort();
-    assert_eq!(cleared, expected, "the scope made since holds neither, and is left alone");
-    for id in [c.scope, hosting, open_core] {
-        let after: before_d108::ScopeView = graph.get(id).await?;
-        let owner = after.owner()?.map(EntityId::from);
-        assert_eq!((owner, after.last_heartbeat()?, after.heartbeat_ttl_s()?), (None, None, None));
-    }
-    assert_eq!(shown(graph.clone(), c.scope).await?, before, "nothing else about a scope changes");
-    let scope: ScopeView = graph.get(c.scope).await?;
-    assert_eq!(EntityId::from(scope.created_by()?), c.implementer, "who made it is still recorded");
-    assert_eq!(ops::migrate_scopes(&graph).await?, ops::ScopeMigration::default(), "a second run changes nothing");
-    Ok(())
-}
-
-/// `fwd admin migrate` on a graph from the days of assignment as a relation: each task with an
-/// accepted `assigned_to` and no assignee gets whoever made that scope (its owner, until scopes
-/// lost their owner; of several, the newest), marked as carried over so no one is told; every
-/// `assigned_to` becomes `worked_in`, each kept, a task being worked in any number of scopes
-/// (docs/DECISIONS.md, D136; until 2026-10-03 a task kept the newest accepted one alone); a second
-/// run changes nothing.
-#[tokio::test]
-async fn the_migration_carries_assignment_edges_over_to_the_field_once() -> Result<()> {
-    let graph = project().await?;
-    let c = cast(&graph).await?;
-    let bob =
-        ops::ensure_principal(&graph, "impl-bob", "Bob", PrincipalKind::Agent, Some(AgentRole::Implementer)).await?;
-    let bobs = ops::create_scope(&graph, bob, named_scope("Bob's")).await?;
-    let legacy = |graph: ProjectGraph, task: EntityId, scope: EntityId, status: RelationStatus, created: i64| async move {
-        let trx = graph.begin();
-        let id = trx
-            .create(&Relation {
-                project: graph.project(),
-                kind: RelationKind::AssignedTo,
-                from_id: task,
-                to_id: scope,
-                status,
-                created_by: ankurah::property::Ref::new(c.daniel),
-                created,
-                via: ankurah::property::Json::new(serde_json::json!({})),
-                note: None,
-                position: None,
-                closed_by: None,
-                closed: None,
-                closed_reason: None,
-            })
-            .await?
-            .id();
-        trx.commit().await?;
-        anyhow::Ok(id)
-    };
-    // Claimed the old way; one whose claim was retracted; one already assigned; one claimed twice
-    // (the newer claim names the assignee, and both scopes are kept); one worked in a scope
-    // already, which gains the scope it was claimed in and no assignee.
-    let claimed = ops::create_task(&graph, c.daniel, task("Claimed")).await?;
-    let e1 = legacy(graph.clone(), claimed, c.scope, RelationStatus::Accepted, 10).await?;
-    let released = ops::create_task(&graph, c.daniel, task("Released")).await?;
-    let e2 = legacy(graph.clone(), released, c.scope, RelationStatus::Retracted, 10).await?;
-    let assigned = ops::create_task(&graph, c.daniel, task("Assigned already")).await?;
-    ops::assign(&graph, c.daniel, assigned, Some(c.daniel)).await?;
-    let e3 = legacy(graph.clone(), assigned, c.scope, RelationStatus::Accepted, 10).await?;
-    let twice = ops::create_task(&graph, c.daniel, task("Claimed twice")).await?;
-    let older = legacy(graph.clone(), twice, c.scope, RelationStatus::Accepted, 10).await?;
-    let newer = legacy(graph.clone(), twice, bobs, RelationStatus::Accepted, 20).await?;
-    let moved = ops::create_task(&graph, c.daniel, task("Worked in a scope already")).await?;
-    ops::link(&graph, c.daniel, RelationKind::WorkedIn, moved, bobs, None, false, serde_json::json!({})).await?;
-    let e5 = legacy(graph.clone(), moved, c.scope, RelationStatus::Accepted, 10).await?;
-
-    let done = ops::migrate_assignments(&graph).await?;
-    let mut assigned_now = done.assigned.clone();
-    assigned_now.sort();
-    let mut expected = vec![(claimed, c.implementer, c.scope), (twice, bob, bobs)];
-    expected.sort();
-    assert_eq!(assigned_now, expected);
-    let mut renamed = done.renamed.clone();
-    renamed.sort();
-    let mut all = vec![e1, e2, e3, older, newer, e5];
-    all.sort();
-    assert_eq!(renamed, all);
-    for kept in [e1, e3, older, newer, e5] {
-        assert_eq!(graph.get::<RelationView>(kept).await?.status()?, RelationStatus::Accepted, "none is retracted");
-    }
-
-    let who = |graph: ProjectGraph, t: EntityId| async move { ops::assignee_of(&graph.get::<TaskView>(t).await?) };
-    assert_eq!(who(graph.clone(), claimed).await?, Some(c.implementer));
-    assert_eq!(who(graph.clone(), released).await?, None, "a retracted claim assigns no one");
-    assert_eq!(who(graph.clone(), assigned).await?, Some(c.daniel), "an assignee is never replaced");
-    assert_eq!(who(graph.clone(), twice).await?, Some(bob));
-    assert_eq!(who(graph.clone(), moved).await?, None);
-    let carried = serde_json::Value::from(graph.get::<TaskView>(claimed).await?.context()?);
-    assert_eq!(carried[ops::ASSIGNED_BY_KEY], ops::MIGRATED);
-    assert!(graph.fetch::<RelationView>("kind = 'assigned_to'").await?.is_empty());
-    // Each in the order the task came to be worked in its scopes: the old claims first.
-    assert_eq!(ops::worked_in(&graph, twice).await?, vec![c.scope, bobs]);
-    assert_eq!(ops::worked_in(&graph, moved).await?, vec![c.scope, bobs]);
-    assert_eq!(graph.get::<RelationView>(e2).await?.status()?, RelationStatus::Retracted);
-
-    assert!(ops::migrate_assignments(&graph).await?.is_empty(), "a second run changes nothing");
-    Ok(())
-}
-
-/// `fwd admin migrate` carries over a task's `assigned_to` to a scope alone: an intention's
-/// assignment to a principal, what the kind means since, comes out of a run as it went in.
-#[tokio::test]
-async fn the_migration_leaves_an_intentions_assignment_as_it_is() -> Result<()> {
-    let graph = project().await?;
-    let c = cast(&graph).await?;
-    let it = intentions::create(&graph, c.implementer, "Readers keep their place", String::new(), None).await?;
-    let assigned = intentions::assign(&graph, c.implementer, &it, c.implementer).await?;
-
-    assert!(ops::migrate_assignments(&graph).await?.is_empty(), "nothing to carry over");
-    let after: RelationView = graph.get(assigned.id()).await?;
-    assert_eq!((after.kind()?, after.status()?), (RelationKind::AssignedTo, RelationStatus::Accepted));
     Ok(())
 }
 

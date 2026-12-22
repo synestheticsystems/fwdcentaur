@@ -7,7 +7,7 @@
 //! the quotations of its words before, and its latest says whose words it holds now.
 
 use super::{at, principal_ref};
-use crate::model::{Migrated, PlacementView, RelationKind, RelationStatus};
+use crate::model::{PlacementView, RelationKind, RelationStatus};
 use crate::ops;
 use crate::project_graph::{Followed, ProjectGraph, ProjectTransaction};
 use crate::rules;
@@ -23,8 +23,10 @@ use serde_json::json;
 pub type Quoted = (QuotationView, CreatedView);
 
 /// Records in `trx` that `words`, an intention's description as given, are `speaker`'s, written
-/// down by `by` at `now` ([`quote`]). When they were said is known only where `by` gives its own
-/// words.
+/// down by `by` at `now`: a quotation placed in `trx`'s project, with an `Attribution` naming
+/// `speaker` when the words are not those of whoever recorded them, joined to the intention
+/// `intention` by an accepted `relates_to` relation that `by` makes. When they were said is known
+/// only where `by` gives its own words. The quotation's id.
 pub(super) async fn quote_given(
     trx: &ProjectTransaction,
     intention: EntityId,
@@ -34,37 +36,14 @@ pub(super) async fn quote_given(
     now: i64,
 ) -> Result<EntityId> {
     let said = (speaker == by).then(|| at(now));
-    let quotation = Quotation { text: words, said, source: None };
-    let created = Created { created: at(now), by: principal_ref(by) };
-    quote(trx, intention, &quotation, &created, Some(speaker), by, None).await
-}
-
-/// Places `quotation` in `trx`'s project, recorded as `created` says, with an `Attribution` naming
-/// `speaker` when the words are not those of whoever recorded them (`None` for a speaker no one
-/// knows), and joins it to the intention `intention` by an accepted `relates_to` relation that
-/// `by` makes. A part of `fwd admin migrate` that makes it names itself in `migration`, which marks
-/// the quotation (`Migrated`) and says in the relation's `via` what caused it. The quotation's id.
-pub(super) async fn quote(
-    trx: &ProjectTransaction,
-    intention: EntityId,
-    quotation: &Quotation,
-    created: &Created,
-    speaker: Option<EntityId>,
-    by: EntityId,
-    migration: Option<&str>,
-) -> Result<EntityId> {
-    let made = trx.create_placed(quotation).await?;
+    let made = trx.create_placed(&Quotation { text: words, said, source: None }).await?;
     let record = Mutable::entity(&*made);
-    trx.add(record, created).await?;
-    if speaker != Some(*created.by) {
-        trx.add(record, &Attribution { speaker: speaker.map(principal_ref) }).await?;
-    }
-    let mut via = json!({"actor_id": by.to_base64()});
-    if let Some(migration) = migration {
-        trx.add(record, &Migrated { migration: migration.into() }).await?;
-        via["migrated"] = json!(migration);
+    trx.add(record, &Created { created: at(now), by: principal_ref(by) }).await?;
+    if speaker != by {
+        trx.add(record, &Attribution { speaker: Some(principal_ref(speaker)) }).await?;
     }
     let quoted = record.id();
+    let via = json!({"actor_id": by.to_base64()});
     let ends = (quoted, intention);
     let relation =
         ops::new_relation(trx.project(), by, RelationKind::RelatesTo, ends, RelationStatus::Accepted, via, None, None);

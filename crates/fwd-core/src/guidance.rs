@@ -31,9 +31,9 @@ pub fn triage_subagent(scope: Option<(&str, &str)>) -> String {
 
 /// The one line fwd prints on every command of the triage agent named `handle` while it serves
 /// nothing, as the triage agents of before 2026-09-30 do until their leads bind or endorse them
-/// (docs/DECISIONS.md, D122: the migration binds nothing), so that it learns why nothing reaches it
-/// for its role, and can tell its lead, which the two commands the line names are for. Nothing
-/// records that it was told: the line stands while the condition holds, as the guidance does.
+/// (docs/DECISIONS.md, D122), so that it learns why nothing reaches it for its role, and can tell
+/// its lead, which the two commands the line names are for. Nothing records that it was told: the
+/// line stands while the condition holds, as the guidance does.
 pub fn unbound(handle: &str) -> String {
     format!(
         "@{handle} holds triage and serves no scope, so nothing reaches it for its role: bind it to the scope it triages, `fwd principal scope add <scope id> --for {handle}`, or, in a small project with small scopes only, endorse it for the whole project, `fwd principal scope project-wide --for {handle}`."

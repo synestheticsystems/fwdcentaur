@@ -280,15 +280,14 @@ pub async fn principals(graph: &ProjectGraph) -> Result<Vec<PrincipalView>> {
 }
 
 /// Whether a picker offers `p`: it is active (not retired) and belongs to the project, or was
-/// recorded before membership was (2026-09-29), which belongs while it is active until `fwd admin
-/// migrate` records whether it does (docs/design/agents-and-inbox.md, "Who belongs to a project").
+/// recorded before membership was (2026-09-29), which belongs while it is active
+/// (docs/design/agents-and-inbox.md, "Who belongs to a project").
 pub fn belongs(p: &PrincipalView) -> bool {
     p.active().unwrap_or(false) && p.member().ok().flatten() != Some(false)
 }
 
 /// The role `p` holds, when it holds one this build reads: none for a person, for an agent that has
-/// not selected one, and for a stored word outside the set (`supervisor`, before `fwd admin
-/// migrate`).
+/// not selected one, and for a stored word outside the set.
 pub fn role_of(p: &PrincipalView) -> Option<AgentRole> {
     p.agent_role().ok().flatten()
 }
@@ -2248,8 +2247,7 @@ pub async fn tasks_shown_as(graph: &ProjectGraph, status: ShownStatus) -> Result
 /// ready while nobody holds it (D122). None for a task worked in no scope, for which the triage
 /// agent that serves the whole project answers. Until 2026-10-03 a task had one scope, and routing
 /// read, for a task worked in none, the scope its context recorded it was made in (`scope_id`),
-/// which nothing reads now: `fwd admin migrate` gave the tasks made in a scope before 2026-09-30,
-/// which only their context placed there, a `worked_in` to it ([`migrate_recorded_scopes`]).
+/// which nothing reads now.
 pub async fn worked_in(graph: &ProjectGraph, task: EntityId) -> Result<Vec<EntityId>> {
     Ok(scopes_in(task, &relations_from(graph, task, Some(RelationKind::WorkedIn)).await?))
 }
@@ -2285,12 +2283,13 @@ pub fn assignee_of(task: &TaskView) -> Result<Option<EntityId>> {
 }
 
 /// The key in a task's `context` naming who last set its assignee (a principal id), so routing
-/// can leave them out of the notification the assignment causes. `fwd admin migrate` writes
-/// [`MIGRATED`] there instead, for an assignee it carried over from an `assigned_to` relation.
+/// can leave them out of the notification the assignment causes. It holds [`MIGRATED`] instead
+/// for an assignee carried over from an `assigned_to` relation, as an assignment was recorded
+/// until 2026-09-28.
 pub const ASSIGNED_BY_KEY: &str = "assigned_by";
 
-/// What [`ASSIGNED_BY_KEY`] holds for an assignment the migration carried over, which is no news
-/// to anyone: the assignee heard of it when the relation was made.
+/// What [`ASSIGNED_BY_KEY`] holds for an assignee carried over from an `assigned_to` relation,
+/// which is no news to anyone: the assignee heard of it when the relation was made.
 pub const MIGRATED: &str = "migration";
 
 /// The frontier: ready tasks, highest priority first, those assigned to `me` before unassigned
@@ -2435,327 +2434,6 @@ pub async fn assign(graph: &ProjectGraph, by: EntityId, task: EntityId, assignee
     m.updated()?.set(&now())?;
     trx.commit().await?;
     Ok(())
-}
-
-/// What `fwd admin migrate` changed: the tasks it gave an assignee (with the scope whose maker that
-/// assignee is), and the relations it renamed from `assigned_to` to `worked_in`. Until 2026-10-03
-/// it also retracted every accepted one but the newest, a task being worked in one scope at a time
-/// then (docs/DECISIONS.md, D136, "A task may be worked in several scopes").
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Migration {
-    /// (task, assignee, scope)
-    pub assigned: Vec<(EntityId, EntityId, EntityId)>,
-    pub renamed: Vec<EntityId>,
-}
-
-impl Migration {
-    pub fn is_empty(&self) -> bool {
-        self.assigned.is_empty() && self.renamed.is_empty()
-    }
-}
-
-/// Carries a graph from the days of assignment as a relation over to the assignee field
-/// (docs/DECISIONS.md, "Assignment is an optional field on the task, never an edge", 2026-09-28):
-/// every `assigned_to` relation from a task to a scope, whatever its status, is renamed
-/// `worked_in`, which is what it meant, so that a task is worked in each scope it was assigned to,
-/// as it may be in several
-/// (D136, "A task may be worked in several scopes"; until 2026-10-03 the run kept the newest
-/// accepted one and retracted the others). A task with an accepted `assigned_to`, no accepted
-/// `worked_in` already and no assignee gets whoever made the scope of the newest of them as its
-/// assignee (its owner, which was always whoever made it, until scopes lost their owner: D108).
-/// One transaction per task, so a run that stops halfway leaves each task whole; a second run finds
-/// nothing to do. The assignee it sets names [`MIGRATED`] as who assigned it, so routing tells no
-/// one of it. Any other `assigned_to`, an intention's assignment to a principal
-/// (`intentions::assign`), is what the kind means now, and is left as it is.
-pub async fn migrate_assignments(graph: &ProjectGraph) -> Result<Migration> {
-    let assigned: Vec<RelationView> = graph.fetch("kind = 'assigned_to'").await?;
-    let mut by_task: Vec<(EntityId, Vec<RelationView>)> = Vec::new();
-    for r in assigned {
-        let task = r.from_id()?;
-        let to_a_scope = matches!(graph.follow::<ScopeView>(r.to_id()?).await?, Followed::Held { .. });
-        if !to_a_scope || !matches!(graph.follow::<TaskView>(task).await?, Followed::Held { .. }) {
-            continue;
-        }
-        match by_task.iter_mut().find(|(t, _)| *t == task) {
-            Some((_, rels)) => rels.push(r),
-            None => by_task.push((task, vec![r])),
-        }
-    }
-    let mut done = Migration::default();
-    for (task, mut rels) in by_task {
-        // Newest first: the newest accepted relation names the scope whose maker becomes the
-        // assignee.
-        rels.sort_by_key(|r| std::cmp::Reverse((r.created().unwrap_or(0), r.id())));
-        let already = relations_from(graph, task, Some(RelationKind::WorkedIn))
-            .await?
-            .iter()
-            .any(|r| r.status().ok() == Some(RelationStatus::Accepted));
-        let newest =
-            if already { None } else { rels.iter().find(|r| r.status().ok() == Some(RelationStatus::Accepted)) };
-        let view = graph.get::<TaskView>(task).await.ok();
-        let maker = match (&view, newest) {
-            (Some(v), Some(r)) if assignee_of(v)?.is_none() => {
-                let scope = r.to_id()?;
-                graph
-                    .get::<ScopeView>(scope)
-                    .await
-                    .ok()
-                    .and_then(|s| s.created_by().ok())
-                    .map(|by| (EntityId::from(by), scope))
-            }
-            _ => None,
-        };
-        let trx = graph.begin();
-        for r in &rels {
-            trx.edit(r)?.kind()?.set(&RelationKind::WorkedIn)?;
-            done.renamed.push(r.id());
-        }
-        if let (Some(v), Some((maker, scope))) = (&view, maker) {
-            let m = trx.edit(v)?;
-            m.assignee()?.set(&Some(Ref::new(maker)))?;
-            let mut context: Value = v.context()?.into();
-            context[ASSIGNED_BY_KEY] = json!(MIGRATED);
-            m.context()?.set(&Json::new(context))?;
-            done.assigned.push((task, maker, scope));
-        }
-        trx.commit().await?;
-    }
-    Ok(done)
-}
-
-/// The key a task's `context` named the scope it was made or started in by, until 2026-10-03:
-/// what [`migrate_recorded_scopes`] reads, and nothing else.
-const RECORDED_SCOPE_KEY: &str = "scope_id";
-
-/// `fwd admin migrate`, the part that gives a task made in a scope before 2026-09-30, and never
-/// started, the `worked_in` its making did not write: until then making a task recorded the scope
-/// only in the task's context (`scope_id`), which routing read for a task worked in no scope until
-/// 2026-10-03, when it stopped (docs/DECISIONS.md, D136, "A task may be worked in several scopes";
-/// [`worked_in`]). Each task whose context names a scope the graph holds and which has no
-/// `worked_in` relation of any status comes to be worked in that scope, by an accepted relation
-/// that `by` makes, its `via` naming the migration; a task with a `worked_in` relation, even one
-/// taken off since, keeps the scopes it has, so a scope someone took off stays off. Returns each
-/// task with the scope it now is worked in. One transaction per task; a second run finds nothing
-/// to do. An accepted `worked_in` tells no one (`routing::plan_for_relation`).
-pub async fn migrate_recorded_scopes(graph: &ProjectGraph, by: EntityId) -> Result<Vec<(EntityId, EntityId)>> {
-    let mut placed = Vec::new();
-    for task in graph.all::<TaskView>().await? {
-        let context: Value = task.context()?.into();
-        let recorded = context.get(RECORDED_SCOPE_KEY).and_then(Value::as_str).and_then(|s| s.parse().ok());
-        let Some(scope) = recorded else { continue };
-        if graph.get::<ScopeView>(scope).await.is_err()
-            || !relations_from(graph, task.id(), Some(RelationKind::WorkedIn)).await?.is_empty()
-        {
-            continue;
-        }
-        let via = json!({"actor_id": by.to_base64(), "migrated": RECORDED_SCOPE_KEY});
-        let relation = new_relation(
-            graph.project(),
-            by,
-            RelationKind::WorkedIn,
-            (task.id(), scope),
-            RelationStatus::Accepted,
-            via,
-            None,
-            None,
-        );
-        let trx = graph.begin();
-        trx.create(&relation).await?;
-        trx.commit().await?;
-        placed.push((task.id(), scope));
-    }
-    Ok(placed)
-}
-
-/// The word the role triage was stored as until 2026-09-29, `supervisor` (docs/DECISIONS.md, D106):
-/// what [`migrate_roles`] carries over, and what a question addressed to that role held in `to`.
-const OLD_ROLE_WORD: &str = "supervisor";
-
-/// What `fwd admin migrate` did to carry a project's graph over from the supervisor role to the
-/// fixed roles, and to record who belongs to the project ([`migrate_roles`]).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct RoleMigration {
-    /// The principal that held `supervisor` and holds triage now: of those that held it, the one
-    /// that wrote most recently. None when no principal held it, or when an agent held triage
-    /// already.
-    pub triage: Option<EntityId>,
-    /// The other principals that held `supervisor`: they hold no role now, and are named for a
-    /// person to retire, since each is refused its next write until it selects a role.
-    pub roles_cleared: Vec<EntityId>,
-    /// The questions addressed to the supervisor role (`to` holding `supervisor`), asked of the
-    /// project now (`asks`).
-    pub readdressed: Vec<EntityId>,
-    /// The principals the run recorded as belonging to the project.
-    pub members: Vec<EntityId>,
-    /// The agents whose only things in the graph are messages (with the mentions and the
-    /// highlights their messages made), with how many messages each wrote: they acted in the
-    /// project without belonging to it, and the run records them as not belonging, for a person to
-    /// retire, so that a later message of theirs does not make them belong, or to add.
-    pub visitors: Vec<(EntityId, usize)>,
-    /// The agents with nothing of theirs in the graph: they only read it, and the run records them
-    /// as not belonging.
-    pub readers: Vec<EntityId>,
-}
-
-/// `fwd admin migrate`, the part that carries a graph over from the supervisor role to the fixed
-/// roles and records who belongs to the project (docs/design/agents-and-inbox.md, "Roles" and "Who
-/// belongs to a project"; docs/design/cli.md, "Maintenance"). It translates the stored role word
-/// and gives no other role: an agent without one selects its own. In order:
-///
-/// - Of the principals whose stored role is `supervisor`, the one that wrote most recently holds
-///   triage: the same principal under its own handle, so its history and its inbox stay its own.
-///   It serves nothing, as every triage agent from before 2026-09-30 does, so nothing reaches it
-///   for its role until its lead binds it to a scope or endorses it for the whole project
-///   (docs/DECISIONS.md, D122; [`serve`]). The others hold no role, and are named for retirement.
-///   Where an agent holds triage already, every one of them holds no role. `implementer` is left
-///   as it is.
-/// - Every question addressed to the role (`to` holding `supervisor`) is asked of the project
-///   instead (`asks`), one transaction each.
-/// - Each principal that does not say whether it belongs is recorded: a person belongs, the
-///   principal given triage belongs, an agent belongs when it did work in the project (a task it
-///   made or holds, a relation it made that is not a mention, a decision it filed or ruled on, a
-///   scope it made), and an agent does not when its only things there are messages or when it has
-///   none.
-///
-/// Nothing is recorded twice, so a second run changes nothing.
-pub async fn migrate_roles(graph: &ProjectGraph) -> Result<RoleMigration> {
-    let mut done = RoleMigration::default();
-    // The stored role word, which this build's `AgentRole` does not read.
-    let held: Vec<PrincipalView> = graph.fetch(format!("agent_role = '{OLD_ROLE_WORD}'").as_str()).await?;
-    let mut latest: Option<(i64, EntityId)> = None;
-    let triage_held = holding(graph, AgentRole::Triage).await?.iter().any(|p| holds(p, AgentRole::Triage));
-    if !triage_held {
-        for p in &held {
-            let at = (last_wrote(graph, p.id()).await?, p.id());
-            if latest.is_none_or(|l| at > l) {
-                latest = Some(at);
-            }
-        }
-    }
-    for p in &held {
-        let trx = graph.begin();
-        let m = trx.edit(p)?;
-        if Some(p.id()) == latest.map(|(_, id)| id) {
-            m.agent_role()?.set(&Some(AgentRole::Triage))?;
-            done.triage = Some(p.id());
-        } else {
-            m.agent_role()?.set(&None)?;
-            done.roles_cleared.push(p.id());
-        }
-        trx.commit().await?;
-    }
-    let messages: Vec<MessageView> = graph.all().await?;
-    for m in messages {
-        let context: Value = m.context()?.into();
-        if context.get("to").and_then(Value::as_str) != Some(OLD_ROLE_WORD) {
-            continue;
-        }
-        let mut asked = context.clone();
-        if let Some(fields) = asked.as_object_mut() {
-            fields.remove("to");
-            fields.insert(ASKS_KEY.to_string(), json!(ASKS_PROJECT));
-        }
-        let trx = graph.begin();
-        let edit = trx.edit(&m)?;
-        edit.context()?.set(&Json::new(asked))?;
-        trx.commit().await?;
-        done.readdressed.push(m.id());
-    }
-    for p in principals(graph).await? {
-        if p.member()?.is_some() {
-            continue;
-        }
-        let id = p.id();
-        let belongs = p.kind()? == PrincipalKind::Human || Some(id) == done.triage || did_work(graph, id).await?;
-        let trx = graph.begin();
-        let m = trx.edit(&p)?;
-        m.member()?.set(&Some(belongs))?;
-        trx.commit().await?;
-        if belongs {
-            done.members.push(id);
-        } else {
-            match graph.fetch::<MessageView>(with_id("author = ?", id)?).await?.len() {
-                0 => done.readers.push(id),
-                written => done.visitors.push((id, written)),
-            }
-        }
-    }
-    Ok(done)
-}
-
-/// What `fwd admin migrate` took off the scopes ([`migrate_scopes`]).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ScopeMigration {
-    /// The scopes that held an owner or a heartbeat, which the run cleared.
-    pub cleared: Vec<EntityId>,
-}
-
-/// `fwd admin migrate`, the part that takes off each scope the owner and the heartbeat it had until
-/// 2026-09-29, when scopes lost their owner (docs/DECISIONS.md, D108, "A scope has no owner: scopes
-/// are not assigned to principals"; docs/design/data-model.md, Scope): `owner`, `last_heartbeat`
-/// and `heartbeat_ttl_s`, which [`Scope`] no longer declares, so that no stored value still says
-/// whose a scope was. Nothing else about a scope changes, and its `created_by` still says who made
-/// it. The fields are written through [`before_d108::Scope`], which declares them still, each
-/// optional so that it can be set to none; registering it marks them optional in the project's
-/// schema catalog too, where the scope's owner and time to live were required. One transaction
-/// per scope; a scope that holds none of the three is left alone, so a second run changes nothing.
-pub async fn migrate_scopes(graph: &ProjectGraph) -> Result<ScopeMigration> {
-    let mut done = ScopeMigration::default();
-    let scopes: Vec<ScopeView> = graph.all().await?;
-    for scope in scopes {
-        let before: before_d108::ScopeView = graph.get(scope.id()).await?;
-        let held =
-            before.owner()?.is_some() || before.last_heartbeat()?.is_some() || before.heartbeat_ttl_s()?.is_some();
-        if !held {
-            continue;
-        }
-        let trx = graph.begin();
-        let m = trx.edit(&before)?;
-        m.owner()?.set(&None)?;
-        m.last_heartbeat()?.set(&None)?;
-        m.heartbeat_ttl_s()?.set(&None)?;
-        trx.commit().await?;
-        done.cleared.push(scope.id());
-    }
-    Ok(done)
-}
-
-/// When `principal` last wrote in the project, for [`migrate_roles`]: the latest time among the
-/// messages it wrote and the tasks, relations, decisions and scopes it made; 0 when it wrote
-/// nothing.
-async fn last_wrote(graph: &ProjectGraph, principal: EntityId) -> Result<i64> {
-    let said: Vec<MessageView> = graph.fetch(with_id("author = ?", principal)?).await?;
-    let made: Vec<TaskView> = graph.fetch(with_id("created_by = ?", principal)?).await?;
-    let related: Vec<RelationView> = graph.fetch(with_id("created_by = ?", principal)?).await?;
-    let filed: Vec<DecisionView> = graph.fetch(with_id("author = ?", principal)?).await?;
-    let scoped: Vec<ScopeView> = graph.fetch(with_id("created_by = ?", principal)?).await?;
-    let times = said
-        .iter()
-        .filter_map(|m| m.created().ok())
-        .chain(made.iter().filter_map(|t| t.created().ok()))
-        .chain(related.iter().filter_map(|r| r.created().ok()))
-        .chain(filed.iter().filter_map(|d| d.created().ok()))
-        .chain(scoped.iter().filter_map(|s| s.created().ok()));
-    Ok(times.max().unwrap_or(0))
-}
-
-/// Whether `principal` did work in the project, for [`migrate_roles`]: it made a task or holds one,
-/// made a relation that is not a mention (a mention comes with a message), filed or ruled on a
-/// decision, or made a scope.
-async fn did_work(graph: &ProjectGraph, principal: EntityId) -> Result<bool> {
-    let made: Vec<TaskView> = graph.fetch(with_id("created_by = ?", principal)?).await?;
-    let holds: Vec<TaskView> = graph.fetch(with_id("assignee = ?", principal)?).await?;
-    if !made.is_empty() || !holds.is_empty() {
-        return Ok(true);
-    }
-    let related: Vec<RelationView> = graph.fetch(with_id("created_by = ?", principal)?).await?;
-    if related.iter().any(|r| r.kind().ok() != Some(RelationKind::Mention)) {
-        return Ok(true);
-    }
-    let filed: Vec<DecisionView> = graph.fetch(with_id("author = ?", principal)?).await?;
-    let ruled: Vec<DecisionView> = graph.fetch(with_id("decided_by = ?", principal)?).await?;
-    let made_scopes: Vec<ScopeView> = graph.fetch(with_id("created_by = ?", principal)?).await?;
-    Ok(!filed.is_empty() || !ruled.is_empty() || !made_scopes.is_empty())
 }
 
 /// Applies a status verb. `note` is the evidence for submit, the reason for reject, return,
@@ -3330,9 +3008,7 @@ pub struct MessageContext {
     /// ([`TAKEN_OFF_KEY`]); none on every other message.
     pub taken_off: Vec<EntityId>,
     /// The id of the one principal the message asks (a handle no other principal of the project has
-    /// is read too: `routing::plan_for_message`). A message from before
-    /// 2026-09-29 may hold `supervisor`, the role it asked, until `fwd admin migrate` makes it a
-    /// question asked of the project (`migrate_roles`).
+    /// is read too: `routing::plan_for_message`).
     pub to: Option<String>,
     /// A question asked of no one in particular, whose triage agent answers it (`"asks": "project"`
     /// in `context`). Never with a `to`.
@@ -4904,8 +4580,7 @@ pub fn json_of_principal(p: &PrincipalView) -> Result<Value> {
         "kind": p.kind()?.to_string(),
         "handle": p.handle()?,
         "display_name": p.display_name()?,
-        // A role this build does not know, such as `supervisor` on a principal `fwd admin migrate`
-        // has not carried over yet, reads as none.
+        // A role this build does not know reads as none.
         "agent_role": p.agent_role().ok().flatten().map(|r| r.to_string()),
         "active": p.active()?,
         "member": p.member()?,
@@ -5369,9 +5044,7 @@ pub fn may_start_an_id(s: &str) -> bool {
 /// project: keyed by the upstream remote (`origin`), so every clone and every worktree of one
 /// repository share one record (Daniel, 2026-09-25: repositories are identified by their upstream,
 /// never by a worktree or a directory). A repository with no remote has no identity yet and is
-/// refused. Created on first use; the name is the directory that first registered it. A project
-/// holding a repository `fwd admin migrate` has not moved registers none that is not found: no read
-/// finds the old one, and a record made beside it would stay a second one for its upstream.
+/// refused. Created on first use; the name is the directory that first registered it.
 #[cfg(feature = "native")]
 pub async fn ensure_repo(graph: &ProjectGraph, root: &std::path::Path) -> Result<EntityId> {
     let name = root.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or("repo".into());
@@ -5392,13 +5065,6 @@ pub async fn ensure_repo(graph: &ProjectGraph, root: &std::path::Path) -> Result
         if repo_upstreams(&r)?.contains(&key) {
             return Ok(placement.id());
         }
-    }
-    if crate::conversion::repos::any_unmoved(graph).await? {
-        let project = graph.projects().await?.into_iter().find(|p| p.record == graph.record());
-        let name = project.map_or_else(|| graph.record().to_base64(), |p| p.name);
-        bail!(
-            "the project {name} holds repositories that `fwd admin migrate` has not moved onto the Commons' models yet, and registers none until it has: a repository registered now would be a second record of one it holds already. Run `fwd admin migrate --project \"{name}\"`, then this again"
-        );
     }
     let default_branch = crate::anchoring::git(root, &["symbolic-ref", "--short", "HEAD"])
         .ok()

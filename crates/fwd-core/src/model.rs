@@ -4,7 +4,7 @@
 //! per-recipient notifications with Json `target` and `originator` refs; Json `context` maps).
 //!
 //! A daemon keeps every project it hosts in one node and one store (docs/DECISIONS.md, D135), so
-//! every record of the nine models a project's work is made of names its [`Project`] in a
+//! every record of the eight models a project's work is made of names its [`Project`] in a
 //! `project` field, set when the record is made; only a task's move to another project
 //! (`crate::task_move`) changes it, for the task and what belongs to it. That field groups a
 //! project's records: the project's graph
@@ -88,8 +88,7 @@ string_enum_property!(PrincipalKind);
 /// scope has at most one triage agent and a project one that serves it whole (docs/DECISIONS.md,
 /// D122; [`Principal::serves`]), and a project has as many leads as sessions coordinate its work,
 /// one per Claude Code session where fwd can tell the sessions apart (`ops::add_principal`,
-/// `ops::set_role`). A principal whose stored role is a word outside the set, as `supervisor` is
-/// until `fwd admin migrate` carries it over (`ops::migrate_roles`), reads as having none.
+/// `ops::set_role`). A principal whose stored role is a word outside the set reads as having none.
 #[cfg_attr(feature = "wasm", ::wasm_bindgen::prelude::wasm_bindgen)]
 #[cfg_attr(feature = "uniffi", derive(::uniffi::Enum))]
 #[derive(
@@ -146,9 +145,8 @@ pub struct Principal {
     /// person from `fwd init`, for an agent from `fwd principal add`, by which it names itself, and
     /// for any principal from its first command that writes work into the project; false for the
     /// person a command that only reads brought into a project they never joined, and for an agent
-    /// `fwd admin migrate` found had only read, or only written messages, there. None on a
-    /// principal recorded before the field existed (2026-09-29), which belongs while it is active
-    /// until `fwd admin migrate` records whether it does (`ops::belongs`).
+    /// recorded as having only read, or only written messages, there. None on a principal recorded
+    /// before the field existed (2026-09-29), which belongs while it is active (`ops::belongs`).
     #[active_type(LWW)]
     pub member: Option<bool>,
     /// The Claude Code agent whose commands act as this principal, `claude-code:<key>/<agent>`, the
@@ -276,17 +274,17 @@ pub struct Task {
     pub labels: Json,
     /// Who moved the task, kept so that later moves and routing can act on it, and read in Rust,
     /// never queried (docs/design/data-model.md, "Json fields"): who last set its assignee
-    /// (`assigned_by`, or `"migration"` for one `fwd admin migrate` carried over), whom routing
-    /// leaves out of the notification the assignment causes; who submitted it (`submitted_by`),
-    /// whom accepting refuses, and the evidence they gave (`evidence`), which the page shows; who
-    /// approved it (`approved_by`), whom a review goes to when no triage agent can take it; and who
-    /// accepted it (`accepted_by`). It also records the parent it was made under (`parent_id`),
+    /// (`assigned_by`, or `"migration"` for one carried over from an `assigned_to`
+    /// relation), whom routing leaves out of the notification the assignment causes;
+    /// who submitted it (`submitted_by`), whom accepting refuses, and the evidence
+    /// they gave (`evidence`), which the page shows; who approved it (`approved_by`),
+    /// whom a review goes to when no triage agent can take it; and who accepted it
+    /// (`accepted_by`). It also records the parent it was made under (`parent_id`),
     /// which its `subtask_of` relation says too. Its `worked_in` relations say where it is worked
     /// (docs/DECISIONS.md, D45, "Assignment is an optional field on the task, never an edge; the
     /// scope edge means where the work happens"). Until 2026-10-03 the context also recorded the
     /// scope the task was made or started in (`scope_id`), which routing read for a task worked in
-    /// no scope; nothing writes or reads it now but `fwd admin migrate`, which gives a task that
-    /// records one and has no `worked_in` that scope (`ops::migrate_recorded_scopes`).
+    /// no scope; nothing writes or reads it now.
     pub context: Json,
     pub created_by: Ref<Principal>,
     pub created: i64,
@@ -338,8 +336,7 @@ pub enum RelationKind {
     AnchoredAt,
     /// Intention -> Principal: the intention is assigned to the principal, one of the principals it
     /// is assigned to, each by a relation of its own (`crate::intentions::assign`). Until
-    /// 2026-09-28 the name was a task's link to a scope, now `worked_in`, so a store from before
-    /// then needs `fwd admin migrate` before this build reads it.
+    /// 2026-09-28 the name was a task's link to a scope, now `worked_in`.
     AssignedTo,
     /// Message -> Task, Relation, Scope or Intention: a comment linked to what it concerns. A comment
     /// on an intention is joined to it by one as it is written (`ops::Post::concerning`), which
@@ -610,9 +607,8 @@ string_enum_property!(MessageStatus);
 /// queries work over the wire; `context` keeps the rest: on a message that asks something, either
 /// `to`, the id of the one principal it asks, or `asks` set to `"project"` (`ops::ASKS_KEY`), a
 /// question asked of no one in particular, which the triage agent of the scope `asks_scope` names
-/// answers (`ops::ASKS_SCOPE_KEY`), else the one that serves the whole project (until 2026-09-29
-/// `to` could hold `"supervisor"`, the role, which `fwd admin migrate` replaces with `asks`); the
-/// scope its author wrote it in, `written_in` (`ops::WRITTEN_IN_KEY`); and `move` (`ops::MOVE_KEY`)
+/// answers (`ops::ASKS_SCOPE_KEY`), else the one that serves the whole project; the scope its
+/// author wrote it in, `written_in` (`ops::WRITTEN_IN_KEY`); and `move` (`ops::MOVE_KEY`)
 /// on the comment that records why a decision moved, or a task (a return, a reject, a cancel, a
 /// reopen or a rejustify: `ops::transition`), which every such move writes and routing reads so that
 /// no one hears of a repeal or a supersession twice (docs/design/agents-and-inbox.md, rules 11 and 12; docs/DECISIONS.md,
@@ -793,9 +789,7 @@ string_enum_property!(ScopeStatus);
 /// An area of work, which anyone may work in and several people and agents share
 /// (docs/DECISIONS.md, D108, "A scope has no owner: scopes are not assigned to principals"). Tasks
 /// attach through `worked_in` relations; who does a task is its `assignee`. Local-only fields
-/// (working directory, worktree, attached sessions) live in the daemon, not here. Until 2026-09-29
-/// a scope also had an owner and a heartbeat, which [`before_d108::Scope`] still declares so that
-/// `fwd admin migrate` can clear them.
+/// (working directory, worktree, attached sessions) live in the daemon, not here.
 #[derive(Model, Debug, Clone, Serialize, Deserialize)]
 pub struct Scope {
     /// The project the record belongs to, set when it is made; only a move to another project
@@ -823,34 +817,6 @@ pub struct Scope {
     /// Who made it: a record, which decides nothing about who works in it.
     pub created_by: Ref<Principal>,
     pub created: i64,
-}
-
-/// The fields a [`Scope`] had until 2026-09-29, when scopes lost their owner (docs/DECISIONS.md,
-/// D108, "A scope has no owner: scopes are not assigned to principals"): declared here, under the
-/// scope collection's own name, only so that `ops::migrate_scopes` can clear them from the scopes
-/// written before, since a field no model declares cannot be written. Nothing else reads or writes
-/// them.
-pub mod before_d108 {
-    use super::{Principal, Project};
-    use ankurah::{Model, Ref};
-    use serde::{Deserialize, Serialize};
-
-    /// The scope as it was stored before scopes lost their owner, less the fields [`super::Scope`]
-    /// still has but its project, by which the project's graph finds it. Each field it had then is
-    /// optional here, so that the migration can set it to none: `owner`, whoever made the scope,
-    /// which decided who could work in it and who heard comments on its code; and its heartbeat,
-    /// `last_heartbeat` and `heartbeat_ttl_s` (600), which the implementer's hook recorded. The
-    /// struct takes the model's name, `Scope`, since a model is registered by its name as well as
-    /// its collection, and `no_ffi`, since no binding needs it.
-    #[derive(Model, Debug, Clone, Serialize, Deserialize)]
-    #[model(no_ffi)]
-    pub struct Scope {
-        pub project: Ref<Project>,
-        pub owner: Option<Ref<Principal>>,
-        #[active_type(LWW)]
-        pub last_heartbeat: Option<i64>,
-        pub heartbeat_ttl_s: Option<i64>,
-    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -952,14 +918,14 @@ pub struct Placement {
 // ---------------------------------------------------------------------------------------------
 // Migrated
 
-/// The part of `fwd admin migrate` that made the record, as a component on the record's own entity.
-/// What a move onto the Commons' models makes, such as a quotation of an intention's words, states
-/// what the move read in records people wrote, and the mark tells it from a record someone made. A
-/// migration is no record of its own, so it is named by text.
+/// The migration that made the record, as a component on the record's own entity. What a migration
+/// makes from records people wrote, such as a quotation of the words an intention once held itself,
+/// states what it read in them, and the mark tells it from a record someone made. A migration is no
+/// record of its own, so it is named by text. No command of fwd makes a record that carries one.
 #[derive(Model, Debug, Clone, Serialize, Deserialize)]
 #[model(no_ffi)]
 pub struct Migrated {
-    /// The move's name, such as `intention_words`.
+    /// The migration's name, such as `intention_words`.
     #[active_type(LWW)]
     pub migration: String,
 }

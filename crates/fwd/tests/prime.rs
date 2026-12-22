@@ -784,7 +784,7 @@ fn the_command_that_prints_the_rest_reads_the_same_working_set() -> Result<()> {
 }
 
 /// Records stored without fields an older build or another writer left out, as models of the same
-/// names and fewer properties make them (`fwd_core::model::before_d108` is one such model).
+/// names and fewer properties make them.
 mod sparse {
     use ankurah::property::{Json, Ref};
     use ankurah::{EntityId, Model};

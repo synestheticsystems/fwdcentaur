@@ -352,9 +352,7 @@ impl Recipient {
 
     /// Whether a question whose `to` holds `to` asks them, read as the routing service reads it when
     /// it notifies (`fwd_core::routing::plan_for_message`): a `to` names one principal, by id or else
-    /// by a handle no other principal of the project has. (A question from before 2026-09-29 to the
-    /// supervisor role holds the word `supervisor`, which `fwd admin migrate` makes a question asked
-    /// of the project; until then it asks the principal whose handle it is, as routing reads it.)
+    /// by a handle no other principal of the project has.
     fn is_asked(&self, to: &str) -> bool {
         match to.parse::<EntityId>() {
             Ok(id) => id == self.id,

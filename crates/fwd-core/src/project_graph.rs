@@ -56,8 +56,6 @@
 //!   list reads its components with its `Placement` in one selection that carries the project, and
 //!   a record read by its id is the project's or followed into its own.
 //!
-//! - The node's catalog of model definitions is no project's, and is read whole (`catalog`).
-//!
 //! - A record changes project in one write alone, [`ProjectTransaction::take_in`], which a task's
 //!   move to another project makes (`task_move`), and a record of another project is changed
 //!   where it is in one other, [`ProjectTransaction::rebind_of_any_project`], which the move of a
@@ -82,11 +80,10 @@ use ankurah_commons::cognition::IntentionView;
 use std::collections::BTreeSet;
 use uuid::Uuid;
 
-mod catalog;
 mod conversations;
 mod placed;
 
-/// A model whose records each name their project: the nine models of a project's work,
+/// A model whose records each name their project: the eight models of a project's work,
 /// [`FormerId`], [`SessionConversation`], and [`Placement`], which places a record built on the
 /// Commons' models.
 pub trait InProject: Model {
@@ -128,7 +125,6 @@ macro_rules! in_project {
 
 in_project!(
     Principal => PrincipalView,
-    crate::conversion::repos::before_d261::Repo => crate::conversion::repos::before_d261::RepoView,
     Task => TaskView,
     Relation => RelationView,
     CodeAnchor => CodeAnchorView,
@@ -140,17 +136,6 @@ in_project!(
     SessionConversation => SessionConversationView,
     Placement => PlacementView,
 );
-
-/// The scope as `fwd admin migrate` reads and clears what it held before D108, which no one makes.
-impl InProjectView for before_d108::ScopeView {
-    fn project_id(&self) -> Result<EntityId, PropertyError> {
-        Ok(*self.project()?)
-    }
-
-    fn name_project(record: &before_d108::ScopeMut, project: &Ref<Project>) -> Result<(), PropertyError> {
-        record.project()?.set(project)
-    }
-}
 
 /// Why a project's graph could not be opened, or refused a write.
 #[derive(Debug, thiserror::Error)]

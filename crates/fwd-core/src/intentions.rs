@@ -11,11 +11,9 @@
 //! comment that says what it was.
 
 mod acts;
-mod conversion;
 mod quotation;
 
 pub use acts::{fulfil, respond, reword, unassign_from, withdraw};
-pub use conversion::{before_d229, convert, Converted};
 pub use quotation::{joined_to, quotation_of, speaker, whose_words, whose_words_among, Quoted};
 
 use crate::model::{PlacementView, PrincipalKind, PrincipalView, RelationKind, RelationStatus, RelationView};
