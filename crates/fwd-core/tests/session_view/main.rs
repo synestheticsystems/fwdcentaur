@@ -1,14 +1,14 @@
 //! Reading the person's view of a session from a node (`session_view::read`), over two projects of
 //! one store in memory: whose groups it holds and in what order whichever project it is read
-//! through, the person it is for resolved once and strictly in each project, the questions they
-//! answered, when a question was last touched, which of an agent's sections each of its tasks
-//! stands in, what a subagent is doing while a task of its is on hold, what an agent that retired
-//! left on hold, the task a question is about, followed where it alone changes, the records a text
-//! cites named, never shown by id, and the session's active intentions, with when each was last
-//! touched and what the view's live reads follow of whose words each holds, and the view of a
-//! conversation no command has recorded, followed on a store too large to read whole, and of a
-//! recorded one, followed through the undoing of its record. How a read becomes a document is
-//! tested beside it (src/session_view/tests.rs).
+//! through, what it says of a session whose agents have all retired, the person it is for resolved
+//! once and strictly in each project, the questions they answered, when a question was last
+//! touched, which of an agent's sections each of its tasks stands in, what a subagent is doing
+//! while a task of its is on hold, what an agent that retired left on hold, the task a question is
+//! about, followed where it alone changes, the records a text cites named, never shown by id, and
+//! the session's active intentions, with when each was last touched and what the view's live reads
+//! follow of whose words each holds, and the view of a conversation no command has recorded,
+//! followed on a store too large to read whole, and of a recorded one, followed through the undoing
+//! of its record. How a read becomes a document is tested beside it (src/session_view/tests.rs).
 
 mod active_intentions;
 mod conversations;

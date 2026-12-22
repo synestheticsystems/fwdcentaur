@@ -75,6 +75,13 @@ pub const OUT_OF_REACH: &str =
 /// How a principal the view cannot find is named, without its id.
 const NOT_FOUND: &str = "someone fwd cannot find";
 
+/// What the view says of a session no principal was ever bound to, with how its agent names itself.
+const NEVER_BOUND: &str = "No fwd principal is bound to this session yet. Its agent names itself with `fwd principal add <name> --role <role>`.";
+
+/// What the view says of a session whose principals have all retired. It has had agents, so
+/// nothing tells it how one names itself.
+const ALL_RETIRED: &str = "Every fwd principal bound to this session has retired.";
+
 /// What the tag that dates a task's or an intention's row says: when the row was last touched, the
 /// later of the record's own last change and the moment it came to the session. A question's row is
 /// dated by the tag that says when it was asked, and by this one once its text was edited after
@@ -91,9 +98,9 @@ pub struct Document {
     /// The address of this session's companion view, the page's route for it after `page`; none
     /// while the daemon is out of reach.
     pub companion: Option<String>,
-    /// What is said of the whole view: that no principal is bound to the session yet, that the
-    /// daemon is out of reach or a read failed, what keeps the reader from answering, and groups
-    /// left out.
+    /// What is said of the whole view: that no principal is bound to the session yet, or that
+    /// those bound to it have all retired, that the daemon is out of reach or a read failed, what
+    /// keeps the reader from answering, and groups left out.
     pub lines: Vec<String>,
     /// The session's own sections, before its principals: its active intentions.
     pub sections: Vec<List>,
@@ -319,8 +326,8 @@ pub struct Held {
     /// What each retired principal of the session left on hold, in the same order
     /// ([`SessionHoldings::left_on_hold`]).
     left_on_hold: Vec<Holding>,
-    /// Every retired principal of the session, whose tasks the view listens to
-    /// ([`SessionHoldings::retired`]).
+    /// Every retired principal of the session ([`SessionHoldings::retired`]): the view listens to
+    /// their tasks, and a session that has one has had agents, whatever it has now.
     retired: BTreeSet<EntityId>,
     pub person: Person,
     /// Every project of the node.
@@ -473,11 +480,14 @@ impl Held {
 
     /// The document, its rows' paths following `page`, the page's address: a group for each active
     /// principal, then one for each retired principal that left tasks on hold, which holds those.
+    /// With no active principal, its first line says which the session is: one no principal was
+    /// ever bound to, which is told how its agent names itself, or one whose principals have all
+    /// retired, which has had agents and is told nothing of naming one.
     pub fn document(&self, page: &str) -> Document {
         let mut lines = self.person.lines();
         if self.holdings.is_empty() {
-            let unbound = "No fwd principal is bound to this session yet. Its agent names itself with `fwd principal add <name> --role <role>`.";
-            lines.insert(0, unbound.into());
+            let which = if self.retired.is_empty() { NEVER_BOUND } else { ALL_RETIRED };
+            lines.insert(0, which.into());
         }
         let sections = vec![self.active_intentions()];
         let companion = Some(format!("{page}{}", Route::Session(self.session.clone()).hash()));

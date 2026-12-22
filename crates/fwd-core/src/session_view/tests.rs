@@ -489,8 +489,7 @@ fn the_own_threads_group_comes_first_and_a_subagents_says_what_it_is_doing() {
 
 /// What a retired principal left on hold stands in a group of its own after the groups of the
 /// active principals, drawn as any group is: its name, what it is and its project, and under On
-/// Hold the tasks, each with the reason of its hold. With no active principal bound to the
-/// session, the document says so and keeps that group all the same.
+/// Hold the tasks, each with the reason of its hold.
 #[test]
 fn what_a_retired_principal_left_on_hold_stands_in_a_group_of_its_own_after_the_others() {
     let waits = "waits for the merge of pull request 12";
@@ -512,11 +511,29 @@ fn what_a_retired_principal_left_on_hold_stands_in_a_group_of_its_own_after_the_
     let row = &group["sections"][0]["records"][0];
     assert_eq!((&row["title"], &row["tags"][0]["text"]), (&json!("Task 50"), &json!(waits)));
     assert_eq!(row["lines"], json!([format!("On hold: {waits}")]));
+}
 
-    view.holdings.clear();
-    let unbound = view.document(PAGE);
-    assert!(unbound.lines[0].starts_with("No fwd principal is bound to this session yet."), "{:?}", unbound.lines);
-    assert_eq!(unbound.principals.iter().map(|g| g.title.as_str()).collect::<Vec<_>>(), ["impl-done"]);
+/// A session with no active principal says which of two it is. One whose principals have all
+/// retired has had agents: it says that they have retired and nothing of how an agent names
+/// itself, and keeps the group of what one of them left on hold, where one did. One no principal
+/// was ever bound to is the one that is told how its agent names itself.
+#[test]
+fn a_session_whose_principals_have_all_retired_says_so_and_is_not_told_how_an_agent_names_itself() {
+    let mut view = held(Vec::new(), person(&[]));
+    view.retired = BTreeSet::from([id(20), id(22)]);
+    let left = vec![section(SectionKind::Assigned, vec![on_hold(50, "waits for the merge of pull request 12", "")])];
+    view.left_on_hold = vec![Holding { sections: left, ..holding(22, "impl-done", "a2", Vec::new(), 0) }];
+    let all_retired = view.document(PAGE);
+    assert_eq!(all_retired.lines, ["Every fwd principal bound to this session has retired."]);
+    assert_eq!(all_retired.principals.iter().map(|g| g.title.as_str()).collect::<Vec<_>>(), ["impl-done"]);
+    view.left_on_hold.clear();
+    let nothing_left = view.document(PAGE);
+    assert_eq!((&nothing_left.lines, nothing_left.principals.len()), (&all_retired.lines, 0));
+
+    view.retired.clear();
+    let never_bound = view.document(PAGE);
+    let told = "Its agent names itself with `fwd principal add <name> --role <role>`.";
+    assert!(matches!(&never_bound.lines[..], [line] if line.ends_with(told)), "{:?}", never_bound.lines);
 }
 
 /// The document gives the address of the session's companion view, the page's own route for the

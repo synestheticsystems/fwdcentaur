@@ -1,6 +1,7 @@
 //! Whose groups the view holds and whom it is for: the groups of the session's own thread before
-//! its subagents', in one order whichever project the view is read through, and the person resolved
-//! once and strictly in each project.
+//! its subagents', in one order whichever project the view is read through, what the view says of
+//! a session whose agents have all retired, and the person resolved once and strictly in each
+//! project.
 
 use super::*;
 
@@ -19,6 +20,32 @@ async fn the_groups_stand_in_one_order_whichever_project_the_view_is_read_throug
             .collect();
         assert_eq!(groups, ["lead-sam alpha", "lead-sam beta", "impl-sam alpha"], "{json}");
     }
+    Ok(())
+}
+
+/// A session whose agents have all retired is not a session nobody ever named themselves in. An
+/// implementer puts its task on hold for a merge and retires, and then the session's own agent
+/// retires, in each project: the view says that every principal bound to the session has retired,
+/// nothing of how an agent names itself, and keeps the group of the task left on hold. The view of
+/// a session no principal was ever bound to is the one that says how its agent names itself.
+#[tokio::test]
+async fn a_session_whose_agents_have_all_retired_is_not_told_how_an_agent_names_itself() -> Result<()> {
+    let t = two().await?;
+    let spec = CreateTask { title: "Draw the panel".into(), ..Default::default() };
+    let parked = ops::create_task(&t.alpha, t.tester, spec).await?;
+    ops::start(&t.alpha, t.subagent, parked, None).await?;
+    ops::hold(&t.alpha, parked, "waits for the merge of pull request 12").await?;
+    for (graph, name) in [(&t.alpha, "impl-sam"), (&t.alpha, "lead-sam"), (&t.beta, "lead-sam")] {
+        ops::retire_principal(graph, name).await?;
+    }
+    let json = view(&t.alpha, Reader::Identity("tester")).await?;
+    assert_eq!(json["lines"], json!(["Every fwd principal bound to this session has retired."]));
+    let groups: Vec<&Value> = json["principals"].as_array().into_iter().flatten().map(|g| &g["title"]).collect();
+    assert_eq!(groups, [&json!("impl-sam")], "what it left on hold stays in view: {json}");
+
+    let never_bound = session_view::read(&t.alpha, "s2", Reader::Identity("tester")).await?.document(PAGE);
+    let told = "Its agent names itself with `fwd principal add <name> --role <role>`.";
+    assert!(matches!(&never_bound.lines[..], [line] if line.ends_with(told)), "{:?}", never_bound.lines);
     Ok(())
 }
 
