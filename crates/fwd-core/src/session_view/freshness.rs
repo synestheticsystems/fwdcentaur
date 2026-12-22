@@ -5,9 +5,10 @@
 //! the step is no field of it: whoever draws a row asks here, with the time the row's tag gives,
 //! and all of them agree.
 //!
-//! The measure is the clock. D288 (a row shows its freshness by a subtle colour, measured in the
-//! session's active hours) wants the hours the session was at work, which fwd does not count yet:
-//! the measure is taken here alone, so that it changes in one place.
+//! The measure is the clock. A row's freshness is to be measured in the session's active hours
+//! (D288, "A row on the Current Session page shows how fresh it is, by a small age and a subtle
+//! colour, measured in the session's active hours"), which fwd does not count yet: the measure is
+//! taken here alone, so that it changes in one place.
 
 use crate::calendar::DAY_MS;
 
