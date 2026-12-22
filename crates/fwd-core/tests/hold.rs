@@ -1,7 +1,8 @@
 //! A task on hold, through the operations on an in-process durable node (D281, "A task on hold has
 //! the status on hold: it is in progress nowhere"): which tasks are put on hold, what ends a hold
-//! and what a hold leaves of a task's readiness. The rules are tested beside them (src/rules.rs),
-//! and the commands in crates/fwd/tests/task_hold.rs.
+//! and what a hold leaves of a task's readiness; then what a task on hold is shown as, where it is
+//! listed, and what the read of what a principal is assigned gives of it. The rules are tested
+//! beside them (src/rules.rs), and the commands in crates/fwd/tests/task_hold.rs.
 
 use ankurah::policy::DEFAULT_CONTEXT;
 use ankurah::EntityId;
@@ -11,7 +12,8 @@ use fwd_core::durable;
 use fwd_core::model::*;
 use fwd_core::ops::{self, CreateTask};
 use fwd_core::project_graph::ProjectGraph;
-use fwd_core::rules::{NotReadyReason, Readiness, RuleError, Verb};
+use fwd_core::rules::{NotReadyReason, Readiness, RuleError, ShownStatus, Verb};
+use fwd_core::working_set::{self, Extent, Holder, RecordKind, SectionKind};
 use std::time::Duration;
 
 /// Why the tasks here are put on hold.
@@ -63,6 +65,14 @@ impl Project {
         Ok(task)
     }
 
+    /// A task the person files, proposed or open, and assigns to the agent.
+    async fn assigned(&self, title: &str, propose: bool, priority: Option<i64>) -> Result<EntityId> {
+        let spec = CreateTask { title: title.into(), propose, priority, ..Default::default() };
+        let task = ops::create_task(&self.graph, self.person, spec).await?;
+        ops::assign(&self.graph, self.person, task, Some(self.agent)).await?;
+        Ok(task)
+    }
+
     /// Moves `task` by `verb` as `by`, with the note the moves that want one are refused without:
     /// the status the move leads to.
     async fn moved(&self, task: EntityId, by: EntityId, verb: Verb) -> Result<TaskStatus> {
@@ -88,6 +98,20 @@ impl Project {
         trx.commit().await?;
         Ok(())
     }
+
+    /// The ids of the project's tasks shown with `status`, in one order whatever order they were
+    /// read in.
+    async fn shown_as(&self, status: ShownStatus) -> Result<Vec<EntityId>> {
+        let mut ids: Vec<EntityId> = ops::tasks_shown_as(&self.graph, status).await?.iter().map(|t| t.id()).collect();
+        ids.sort();
+        Ok(ids)
+    }
+}
+
+/// `ids` in the order [`Project::shown_as`] gives them.
+fn sorted<const N: usize>(mut ids: [EntityId; N]) -> Vec<EntityId> {
+    ids.sort();
+    ids.to_vec()
 }
 
 /// The statuses a hold applies to no task of.
@@ -221,5 +245,95 @@ async fn a_start_ends_the_hold_of_an_open_task_and_is_refused_on_one_in_progress
     let refused = ops::start(&p.graph, p.agent, task, None).await.unwrap_err();
     assert_eq!(refused.downcast_ref(), Some(&RuleError::OnHoldInProgress), "{refused:#}");
     assert_eq!(p.stored(task).await?, (TaskStatus::InProgress, Some(REASON.to_string())), "it stays on hold");
+    Ok(())
+}
+
+/// A task on hold is shown as on hold and is in progress nowhere: its JSON gives `on_hold` as its
+/// status and keeps the reason, and the list of the tasks on hold holds it, while the lists of the
+/// open tasks and of those in progress leave it out. Released, it is listed as what it was.
+#[tokio::test]
+async fn a_task_on_hold_is_listed_as_on_hold_and_among_neither_the_open_nor_those_in_progress() -> Result<()> {
+    let p = project().await?;
+    let (open, started) = (p.task(TaskStatus::Open, false).await?, p.task(TaskStatus::InProgress, false).await?);
+    let (held_open, held_started) =
+        (p.task(TaskStatus::Open, false).await?, p.task(TaskStatus::InProgress, false).await?);
+    for task in [held_open, held_started] {
+        ops::hold(&p.graph, task, REASON).await?;
+        let view = p.view(task).await?;
+        assert_eq!(ops::shown_status(&view)?, ShownStatus::OnHold);
+        let json = ops::json_of_task(&view, None)?;
+        assert_eq!((&json["status"], &json["hold"]), (&"on_hold".into(), &REASON.into()), "{json}");
+    }
+    assert_eq!(p.shown_as(ShownStatus::OnHold).await?, sorted([held_open, held_started]));
+    assert_eq!(p.shown_as(ShownStatus::Open).await?, [open]);
+    assert_eq!(p.shown_as(ShownStatus::InProgress).await?, [started]);
+
+    ops::release(&p.graph, held_started).await?;
+    assert_eq!(p.shown_as(ShownStatus::OnHold).await?, [held_open]);
+    assert_eq!(p.shown_as(ShownStatus::InProgress).await?, sorted([started, held_started]));
+    assert_eq!(ops::json_of_task(&p.view(held_started).await?, None)?["status"], "in_progress");
+    Ok(())
+}
+
+/// A hold that a build from before D281 left on a task that is neither open nor in progress shows
+/// nowhere: the task is shown and listed with the status it stores, and its JSON keeps the hold,
+/// so that whoever reads it can release it.
+#[tokio::test]
+async fn a_hold_left_on_a_task_that_is_neither_open_nor_in_progress_shows_nowhere() -> Result<()> {
+    let p = project().await?;
+    for status in NEITHER_OPEN_NOR_IN_PROGRESS {
+        let task = p.task(status, status == TaskStatus::InReview).await?;
+        p.held_unchecked(task).await?;
+        let view = p.view(task).await?;
+        assert_eq!(ops::shown_status(&view)?, ShownStatus::from(status));
+        let json = ops::json_of_task(&view, None)?;
+        assert_eq!((&json["status"], &json["hold"]), (&status.to_string().into(), &REASON.into()), "{json}");
+        assert_eq!(p.shown_as(ShownStatus::from(status)).await?, [task], "listed among the tasks that are {status}");
+    }
+    assert!(p.shown_as(ShownStatus::OnHold).await?.is_empty());
+    Ok(())
+}
+
+/// What a principal is assigned gives each task with the status it is shown with, and the reason
+/// of its hold for a task on hold alone: the tasks on hold come last, after the started ones, those
+/// to start and those proposed, by priority among themselves whatever they store of their status,
+/// and a hold that shows nowhere is not given.
+#[tokio::test]
+async fn what_a_principal_is_assigned_gives_the_tasks_on_hold_last_each_with_the_reason_of_its_hold() -> Result<()> {
+    let p = project().await?;
+    // Filed in another order than they are listed in.
+    let held_started = p.assigned("On hold, in progress underneath", false, Some(2)).await?;
+    let held_open = p.assigned("On hold, open underneath", false, Some(1)).await?;
+    let proposed = p.assigned("Proposed, with a hold from before D281", true, None).await?;
+    p.assigned("To start", false, None).await?;
+    let started = p.assigned("Started", false, None).await?;
+    for task in [started, held_started] {
+        ops::start(&p.graph, p.agent, task, None).await?;
+    }
+    for task in [held_started, held_open] {
+        ops::hold(&p.graph, task, REASON).await?;
+    }
+    p.held_unchecked(proposed).await?;
+
+    let extent = Extent { sections: vec![SectionKind::Assigned], ready_in: None, ready: 0, unread: 0 };
+    let holdings = working_set::read(&p.graph, Holder::Principal(p.agent), &extent).await?;
+    let listed: Vec<(&str, Option<ShownStatus>, Option<&str>)> = holdings[0].sections[0]
+        .records
+        .iter()
+        .map(|r| match &r.kind {
+            RecordKind::Task { status, hold_reason } => (r.title.as_str(), *status, hold_reason.as_deref()),
+            other => panic!("{other:?} among the tasks assigned"),
+        })
+        .collect();
+    assert_eq!(
+        listed,
+        [
+            ("Started", Some(ShownStatus::InProgress), None),
+            ("To start", Some(ShownStatus::Open), None),
+            ("Proposed, with a hold from before D281", Some(ShownStatus::Proposed), None),
+            ("On hold, open underneath", Some(ShownStatus::OnHold), Some(REASON)),
+            ("On hold, in progress underneath", Some(ShownStatus::OnHold), Some(REASON)),
+        ]
+    );
     Ok(())
 }

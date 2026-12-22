@@ -1,9 +1,10 @@
-//! The rules: readiness, which tasks are put on hold, cycles, the scope a checkout finds, starting
-//! a task, steps and the threads of their highlights, who takes a step off a checklist and what
-//! retiring a highlight moves, acceptance, task transitions, decision moves and who edits a
-//! message. Pure functions over small snapshots, so the same code runs as a pre-check in the CLI
-//! (to explain a refusal before committing) and in the daemon's validation service (to catch races
-//! and misbehaving clients after the fact). See docs/design/data-model.md, "Rules".
+//! The rules: readiness, the status a task is shown with and which tasks are put on hold, cycles,
+//! the scope a checkout finds, starting a task, steps and the threads of their highlights, who
+//! takes a step off a checklist and what retiring a highlight moves, acceptance, task transitions,
+//! decision moves and who edits a message. Pure functions over small snapshots, so the same code
+//! runs as a pre-check in the CLI (to explain a refusal before committing) and in the daemon's
+//! validation service (to catch races and misbehaving clients after the fact). See
+//! docs/design/data-model.md, "Rules".
 
 use crate::model::{
     DecisionStatus, MessageStatus, PrincipalKind, RelationKind, RelationStatus, ScopeStatus, TaskStatus,
@@ -208,10 +209,84 @@ pub fn readiness(task: &TaskSnapshot, deps: &[Dependency], now: i64) -> Readines
     }
 }
 
+/// The status a task is shown with, so that a task on hold reads as on hold wherever a task's
+/// status is printed, listed or filtered by, and as in progress nowhere (D281, "A task on hold has
+/// the status on hold: it is in progress nowhere"): on hold, or the status the task stores
+/// ([`shown_status`]). The store keeps a hold as a reason beside the status the task had
+/// (`Task::hold`, [`TaskStatus`]) and never stores this status: a build from before D281 fails a
+/// whole read on a status word it does not know, and a release returns the task to where it was,
+/// which a stored `on_hold` would have forgotten. So it is worked out as a task is read, by the
+/// one rule here. Its other words are [`TaskStatus`]'s, and its order is the order of a task's
+/// life.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::Display, strum::EnumString, strum::EnumIter)]
+#[strum(serialize_all = "snake_case")]
+pub enum ShownStatus {
+    Proposed,
+    Open,
+    InProgress,
+    /// Parked for a reason while open or in progress, until it is released or moved.
+    OnHold,
+    InReview,
+    Done,
+    Cancelled,
+    Rejected,
+}
+
+impl From<TaskStatus> for ShownStatus {
+    /// The status a task with no hold is shown with: the one it stores.
+    fn from(stored: TaskStatus) -> ShownStatus {
+        match stored {
+            TaskStatus::Proposed => ShownStatus::Proposed,
+            TaskStatus::Open => ShownStatus::Open,
+            TaskStatus::InProgress => ShownStatus::InProgress,
+            TaskStatus::InReview => ShownStatus::InReview,
+            TaskStatus::Done => ShownStatus::Done,
+            TaskStatus::Cancelled => ShownStatus::Cancelled,
+            TaskStatus::Rejected => ShownStatus::Rejected,
+        }
+    }
+}
+
+impl ShownStatus {
+    /// Every status a task is shown with, in the order of a task's life.
+    pub fn all() -> impl Iterator<Item = ShownStatus> {
+        <ShownStatus as strum::IntoEnumIterator>::iter()
+    }
+
+    /// The stored statuses a task shown with this one may have: what a list by shown status reads
+    /// from the store, which holds no `on_hold`, before it keeps the tasks [`shown_status`] shows
+    /// so.
+    pub fn stored(self) -> &'static [TaskStatus] {
+        match self {
+            ShownStatus::Proposed => &[TaskStatus::Proposed],
+            ShownStatus::Open => &[TaskStatus::Open],
+            ShownStatus::InProgress => &[TaskStatus::InProgress],
+            ShownStatus::OnHold => &HOLDABLE,
+            ShownStatus::InReview => &[TaskStatus::InReview],
+            ShownStatus::Done => &[TaskStatus::Done],
+            ShownStatus::Cancelled => &[TaskStatus::Cancelled],
+            ShownStatus::Rejected => &[TaskStatus::Rejected],
+        }
+    }
+}
+
 /// The stored statuses a hold applies to: work that is sanctioned and not handed on, which someone
 /// could start or go on with but for the hold. A proposed task waits for its approval, one in
 /// review for its reviewer and a closed one for nothing, so a hold parks none of them.
 const HOLDABLE: [TaskStatus; 2] = [TaskStatus::Open, TaskStatus::InProgress];
+
+/// The status a task is shown with: on hold while it has a hold and stores a status a hold applies
+/// to ([`HOLDABLE`]), else the status it stores. A hold that a build from before D281 left on a
+/// proposed, in-review or closed task, where nothing checked it, shows nowhere: such a task is
+/// shown with its stored status. Whatever prints, lists or filters a task's status goes by this,
+/// as whatever judges a date goes by [`not_yet_due`], so that they agree.
+pub fn shown_status(status: TaskStatus, hold: Option<&str>) -> ShownStatus {
+    if hold.is_some() && HOLDABLE.contains(&status) {
+        ShownStatus::OnHold
+    } else {
+        status.into()
+    }
+}
 
 /// A hold parks work someone could otherwise start or go on with, so only an open task or one in
 /// progress is put on hold ([`HOLDABLE`]); any other is refused, saying what its status is.
@@ -1046,6 +1121,57 @@ mod tests {
         TaskStatus::Cancelled,
         TaskStatus::Rejected,
     ];
+
+    #[test]
+    fn a_task_is_shown_on_hold_only_while_it_has_a_hold_and_is_open_or_in_progress() {
+        for status in [TaskStatus::Open, TaskStatus::InProgress] {
+            assert_eq!(shown_status(status, Some("waits for the merge")), ShownStatus::OnHold, "{status}, held");
+            assert_eq!(shown_status(status, Some("")), ShownStatus::OnHold, "{status}, held for no reason given");
+        }
+        for status in
+            [TaskStatus::Proposed, TaskStatus::InReview, TaskStatus::Done, TaskStatus::Cancelled, TaskStatus::Rejected]
+        {
+            let stale = shown_status(status, Some("left by a build that checked nothing"));
+            assert_eq!(stale, ShownStatus::from(status), "a hold shows nowhere on a task that is {status}");
+        }
+        for status in STORED {
+            assert_eq!(shown_status(status, None), ShownStatus::from(status), "{status}, with no hold");
+        }
+    }
+
+    #[test]
+    fn the_shown_statuses_are_the_stored_ones_by_their_words_and_on_hold() {
+        let words: Vec<String> = ShownStatus::all().map(|shown| shown.to_string()).collect();
+        assert_eq!(words, ["proposed", "open", "in_progress", "on_hold", "in_review", "done", "cancelled", "rejected"]);
+        for shown in ShownStatus::all() {
+            assert_eq!(shown.to_string().parse(), Ok(shown), "its word reads back as it");
+        }
+        for status in STORED {
+            assert_eq!(ShownStatus::from(status).to_string(), status.to_string());
+        }
+    }
+
+    /// A list by shown status reads the store by [`ShownStatus::stored`], so that must name every
+    /// stored status a task shown so may have, or the list would miss tasks; and none it cannot
+    /// have, which the list would read for nothing.
+    #[test]
+    fn a_shown_status_names_exactly_the_stored_statuses_a_task_shown_so_may_have() {
+        let holds = [None, Some("waits for the merge")];
+        for status in STORED {
+            for hold in holds {
+                let shown = shown_status(status, hold);
+                assert!(shown.stored().contains(&status), "{shown} leaves out {status}, held: {}", hold.is_some());
+            }
+        }
+        for shown in ShownStatus::all() {
+            for status in shown.stored() {
+                assert!(
+                    holds.iter().any(|hold| shown_status(*status, *hold) == shown),
+                    "no task that is {status} is shown as {shown}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn only_an_open_task_or_one_in_progress_is_put_on_hold() {

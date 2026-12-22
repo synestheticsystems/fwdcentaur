@@ -19,7 +19,7 @@ use super::section::SectionAt;
 use super::Minute;
 use crate::fmt::{self, CopyId};
 use ankurah::EntityId;
-use fwd_core::model::TaskStatus;
+use fwd_core::rules::ShownStatus;
 use fwd_core::session_view::{status_words, Act, Byline, Document, Input, ListKind, Row, RowKind, Tag, Tone};
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
@@ -257,7 +257,7 @@ struct Shown {
 /// Waiting On You, that a question waits on the person, whose time stays; under Working On, a task's
 /// usual state there, in progress.
 fn shown_tags(kind: ListKind, row: &Row) -> Vec<Shown> {
-    let usual = (kind == ListKind::Holds && row.kind == RowKind::Task).then(|| status_words(TaskStatus::InProgress));
+    let usual = (kind == ListKind::Holds && row.kind == RowKind::Task).then(|| status_words(ShownStatus::InProgress));
     row.tags
         .iter()
         .filter(|tag| usual.as_ref() != Some(&tag.text) || tag.at.is_some())

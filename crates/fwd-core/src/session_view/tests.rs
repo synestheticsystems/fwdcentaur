@@ -58,10 +58,10 @@ fn to(n: u8) -> Addressee {
     Addressee::Principal(Party { id: id(n), handle: format!("handle-of-{n}") })
 }
 
-fn task(n: u8, status: TaskStatus, what: &str, in_project: u8) -> Record {
+fn task(n: u8, status: ShownStatus, what: &str, in_project: u8) -> Record {
     Record {
         id: id(n),
-        kind: RecordKind::Task { status: Some(status) },
+        kind: RecordKind::Task { status: Some(status), hold_reason: None },
         title: format!("Task {n}"),
         text: Some(what.into()),
         created: Some(0),
@@ -141,8 +141,8 @@ fn each_record_stands_in_the_list_of_whom_it_waits_on() {
         section(
             SectionKind::Assigned,
             vec![
-                task(17, TaskStatus::InProgress, "Retry once the daemon answers.", 0),
-                task(18, TaskStatus::Open, "", 1),
+                task(17, ShownStatus::InProgress, "Retry once the daemon answers.", 0),
+                task(18, ShownStatus::Open, "", 1),
             ],
         ),
     ];
@@ -348,16 +348,18 @@ fn a_question_where_the_person_has_no_principal_of_their_own_has_no_answer_and_s
 }
 
 /// The session's own thread comes first; a subagent's group says what it is doing, the first task
-/// it has in progress; each group names the principal, its role and its project, and how many
-/// unread notifications it has; a list with nothing in it is not in the document.
+/// it has in progress, which neither an open task nor one on hold is; each group names the
+/// principal, its role and its project, and how many unread notifications it has; a list with
+/// nothing in it is not in the document.
 #[test]
 fn the_own_threads_group_comes_first_and_a_subagents_says_what_it_is_doing() {
     let doing = section(
         SectionKind::Assigned,
         vec![
-            task(17, TaskStatus::Open, "", 0),
-            task(18, TaskStatus::InProgress, "", 0),
-            task(19, TaskStatus::InProgress, "", 0),
+            task(16, ShownStatus::OnHold, "", 0),
+            task(17, ShownStatus::Open, "", 0),
+            task(18, ShownStatus::InProgress, "", 0),
+            task(19, ShownStatus::InProgress, "", 0),
         ],
     );
     let quiet = holding(21, "impl-quiet", "a1", vec![doing], 3);
@@ -366,7 +368,7 @@ fn the_own_threads_group_comes_first_and_a_subagents_says_what_it_is_doing() {
         20,
         "lead-sam",
         "main",
-        vec![section(SectionKind::Assigned, vec![task(23, TaskStatus::InProgress, "", 0)])],
+        vec![section(SectionKind::Assigned, vec![task(23, ShownStatus::InProgress, "", 0)])],
         0,
     );
     let json = printed(&held(vec![main, quiet, asking], person(&[])).document(PAGE));
@@ -473,7 +475,7 @@ fn the_documents_other_states_say_what_they_are_and_keep_the_last_principals() {
 fn the_document_has_the_contracts_keys_and_no_control_characters() {
     let mut tricky = ask(10, by(to(1)), 0);
     tricky.text = Some("First\r\nsecond\tline\u{0} and more words than a title\u{202E}".into());
-    let mut unread = task(17, TaskStatus::Open, "", 0);
+    let mut unread = task(17, ShownStatus::Open, "", 0);
     unread.text = None;
     let sections = vec![
         section(SectionKind::YouAsked, vec![tricky]),
@@ -536,7 +538,7 @@ fn the_document_has_the_contracts_keys_and_no_control_characters() {
 #[test]
 fn every_string_is_capped_and_the_whole_document_stays_within_the_budget() {
     let enormous = "x".repeat(100_001);
-    let mut long = task(17, TaskStatus::InProgress, "", 0);
+    let mut long = task(17, ShownStatus::InProgress, "", 0);
     long.title = "word ".repeat(1000);
     let subagent = holding(21, &enormous, "a1", vec![section(SectionKind::Assigned, vec![long])], 0);
     let document = held(vec![subagent], person(&[])).document(PAGE);
@@ -622,7 +624,7 @@ fn only_a_title_cut_from_the_text_its_first_line_holds_says_it_is_cut() {
     short.text = Some("May I cap the backoff?".into());
     let mut unread = ask(12, by(to(1)), 0);
     unread.text = None;
-    let mut retry = task(17, TaskStatus::Open, "Retry on disconnect once the daemon answers, at most twice.", 0);
+    let mut retry = task(17, ShownStatus::Open, "Retry on disconnect once the daemon answers, at most twice.", 0);
     retry.title = "Retry on disconnect".into();
     let sections =
         vec![section(SectionKind::YouAsked, vec![long, short, unread]), section(SectionKind::Assigned, vec![retry])];
@@ -660,7 +662,7 @@ fn only_a_title_cut_from_the_text_its_first_line_holds_says_it_is_cut() {
 fn records_that_could_not_be_read_are_said_in_their_list() {
     let mut asked_of = section(SectionKind::AskedOfYou, Vec::new());
     asked_of.unreadable = vec![id(40), id(41)];
-    let mut assigned = section(SectionKind::Assigned, vec![task(17, TaskStatus::Open, "", 0)]);
+    let mut assigned = section(SectionKind::Assigned, vec![task(17, ShownStatus::Open, "", 0)]);
     assigned.unreadable = vec![id(42)];
     let mut asked = section(SectionKind::YouAsked, Vec::new());
     asked.unreadable = vec![id(43)];

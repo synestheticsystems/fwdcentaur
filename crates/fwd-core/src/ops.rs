@@ -11,7 +11,7 @@ use crate::naming;
 use crate::project_graph::{Followed, InProjectView, ProjectGraph, ProjectTransaction, Referent, Whose};
 use crate::query::{with_id, with_ids, with_string};
 use crate::references::Named;
-use crate::rules::{self, DecisionMove, Edge, Readiness, TaskSnapshot, Verb};
+use crate::rules::{self, DecisionMove, Edge, Readiness, ShownStatus, TaskSnapshot, Verb};
 use crate::subject;
 use ankurah::property::{Json, Ref};
 use ankurah::EntityId;
@@ -2213,6 +2213,31 @@ pub async fn readiness(graph: &ProjectGraph, task: &TaskView) -> Result<Readines
     let snapshot =
         TaskSnapshot { id: task.id(), status: task.status()?, hold: task.hold()?, not_before: task.not_before()? };
     Ok(rules::readiness(&snapshot, &deps, now()))
+}
+
+/// The status `task` is shown with (`rules::shown_status`), from the status and the hold it
+/// stores: what a reader that prints, lists or filters a task's status reads, in place of the
+/// stored status, which says of a task on hold only what it was before the hold.
+pub fn shown_status(task: &TaskView) -> Result<ShownStatus> {
+    Ok(rules::shown_status(task.status()?, task.hold()?.as_deref()))
+}
+
+/// The project's tasks shown with `status`, in no order. The store holds no `on_hold`, so they are
+/// read by the stored statuses such a task may have (`ShownStatus::stored`) and kept by the rule
+/// ([`shown_status`]), which leaves a task on hold out of the open ones and of those in progress.
+/// The rule keeps them, rather than a selection that compares `hold`, so that it is written once,
+/// and because the browser's store fails a whole fetch on a row that lacks a property its
+/// selection compares (docs/design/web-ui.md, "Ankurah's IndexedDB gap").
+pub async fn tasks_shown_as(graph: &ProjectGraph, status: ShownStatus) -> Result<Vec<TaskView>> {
+    let stored: Vec<String> = status.stored().iter().map(|stored| format!("status = '{stored}'")).collect();
+    let read: Vec<TaskView> = graph.fetch(stored.join(" OR ").as_str()).await?;
+    let mut shown = Vec::with_capacity(read.len());
+    for task in read {
+        if shown_status(&task)? == status {
+            shown.push(task);
+        }
+    }
+    Ok(shown)
 }
 
 /// The scopes a task is worked in: the targets of its accepted `worked_in` relations, any number of
@@ -4768,11 +4793,13 @@ pub async fn author_of(graph: &ProjectGraph, id: EntityId) -> Result<Option<Enti
 // ---------------------------------------------------------------------------------------------
 // JSON projections for the CLI
 
+/// A task as the CLI prints it: `status` is the status it is shown with ([`shown_status`]),
+/// `on_hold` for a task on hold, and `hold` the reason its record holds, of whatever status.
 pub fn json_of_task(t: &TaskView, readiness: Option<&Readiness>) -> Result<Value> {
     Ok(json!({
         "id": t.id().to_base64(),
         "title": t.title()?,
-        "status": t.status()?.to_string(),
+        "status": shown_status(t)?.to_string(),
         "what": text(t.what())?,
         "why": text(t.why())?,
         "done_when": text(t.done_when())?,

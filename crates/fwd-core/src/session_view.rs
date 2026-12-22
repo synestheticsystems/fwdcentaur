@@ -34,11 +34,12 @@ pub use person::{Person, Reader};
 pub use text::one_line;
 
 use crate::live_read::LiveRead;
-use crate::model::{PrincipalKind, TaskStatus};
+use crate::model::PrincipalKind;
 use crate::naming;
 use crate::project_graph::{ProjectGraph, ProjectGraphError, ProjectRecord};
 use crate::reason;
 use crate::route::{page_path, Route};
+use crate::rules::ShownStatus;
 use crate::session_key;
 use crate::subject;
 use crate::working_set::{self, Addressee, Extent, Holding, Known, Party, Record, SectionKind};
@@ -512,7 +513,7 @@ impl Held {
     }
 
     /// A group's tags: what the principal is, its project, for a subagent what it is doing (the
-    /// first task it has in progress), and its unread notifications.
+    /// first task it has in progress, which a task on hold is not), and its unread notifications.
     fn group_tags(&self, h: &Holding, own_thread: bool) -> Vec<Tag> {
         let what = match (h.kind, h.role) {
             (PrincipalKind::Human, _) => "person".to_string(),
@@ -521,7 +522,7 @@ impl Held {
         };
         let mut tags = vec![Tag::plain(&what), Tag::plain(&h.project.name)];
         if !own_thread {
-            let doing = h.assigned().find(|(_, status)| *status == TaskStatus::InProgress);
+            let doing = h.assigned().find(|(_, status)| *status == ShownStatus::InProgress);
             tags.extend(doing.map(|(r, _)| Tag::plain(&self.cited.plain(&r.title))));
         }
         let unread = h.sections.iter().find(|s| s.kind == SectionKind::Unread).map_or(0, |s| s.total);
@@ -561,8 +562,8 @@ impl Held {
         row
     }
 
-    /// `r`, a task assigned to `h`'s principal, as a row tagged by its status.
-    fn task_row(&self, h: &Holding, r: &Record, status: TaskStatus, page: &str) -> Row {
+    /// `r`, a task assigned to `h`'s principal, as a row tagged by the status it is shown with.
+    fn task_row(&self, h: &Holding, r: &Record, status: ShownStatus, page: &str) -> Row {
         self.row(h, r, RowKind::Task, &self.cited.plain(&r.title), vec![Tag::plain(&status_words(status))], page)
     }
 
@@ -667,9 +668,9 @@ impl Tag {
     }
 }
 
-/// A task's status as a person reads it, as a task's row is tagged by it: `in progress`, not
-/// `in_progress`.
-pub fn status_words(status: TaskStatus) -> String {
+/// The status a task is shown with as a person reads it, as a task's row is tagged by it:
+/// `in progress`, not `in_progress`.
+pub fn status_words(status: ShownStatus) -> String {
     status.to_string().replace('_', " ")
 }
 

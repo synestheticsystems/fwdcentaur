@@ -1,11 +1,11 @@
 //! Reading the person's view of a session from a node (`session_view::read`), over two projects of
 //! one store in memory: whose groups it holds and in what order whichever project it is read
 //! through, the person it is for resolved once and strictly in each project, the questions they
-//! answered, the records a text cites named, never shown by id, and the session's active
-//! intentions, with what the view's live reads follow of whose words each holds, and the view of a
-//! conversation no command has recorded, followed on a store too large to read whole, and of a
-//! recorded one, followed through the undoing of its record. How a read becomes a document is
-//! tested beside it (src/session_view/tests.rs).
+//! answered, what a subagent is doing while a task of its is on hold, the records a text cites
+//! named, never shown by id, and the session's active intentions, with what the view's live reads
+//! follow of whose words each holds, and the view of a conversation no command has recorded,
+//! followed on a store too large to read whole, and of a recorded one, followed through the undoing
+//! of its record. How a read becomes a document is tested beside it (src/session_view/tests.rs).
 
 use ankurah::property::{Json, Ref};
 use ankurah::{policy::DEFAULT_CONTEXT, Context, EntityId};
@@ -201,6 +201,30 @@ async fn a_question_the_person_answered_waits_on_them_no_more() -> Result<()> {
     let json = view(&t.alpha, Reader::Identity("tester")).await?;
     let waiting: Vec<&Value> = rows(&json, 0, "waits_on_you").into_iter().map(|r| &r["id"]).collect();
     assert_eq!(waiting, [&json!(theirs.to_base64())], "{json}");
+    Ok(())
+}
+
+/// A subagent's group says what it is doing, the first task it has in progress, and a task on hold
+/// is in progress nowhere (D281, "A task on hold has the status on hold: it is in progress
+/// nowhere"): put on hold, the task the subagent started is not what it is doing, and released, it
+/// is again.
+#[tokio::test]
+async fn a_subagent_is_not_doing_a_task_on_hold() -> Result<()> {
+    let t = two().await?;
+    let spec = CreateTask { title: "Retry on disconnect".into(), ..Default::default() };
+    let task = ops::create_task(&t.alpha, t.tester, spec).await?;
+    ops::start(&t.alpha, t.subagent, task, None).await?;
+    // The tags of the subagent's group, the third: its role, its project, then what it is doing.
+    let tags = || async {
+        let json = view(&t.alpha, Reader::Identity("tester")).await?;
+        let tags = json["principals"][2]["tags"].as_array().cloned().unwrap_or_default();
+        anyhow::Ok(tags.iter().filter_map(|tag| tag["text"].as_str().map(str::to_string)).collect::<Vec<_>>())
+    };
+    assert_eq!(tags().await?, ["implementer", "alpha", "Retry on disconnect"]);
+    ops::hold(&t.alpha, task, "waits for the merge of pull request 12").await?;
+    assert_eq!(tags().await?, ["implementer", "alpha"]);
+    ops::release(&t.alpha, task).await?;
+    assert_eq!(tags().await?, ["implementer", "alpha", "Retry on disconnect"]);
     Ok(())
 }
 

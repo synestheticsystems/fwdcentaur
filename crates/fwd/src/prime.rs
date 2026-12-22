@@ -863,16 +863,19 @@ fn record_json(h: &Holding, kind: SectionKind, r: &Record) -> Value {
 
 /// What a record's line says of it after its id, in the section `kind`: a question asked of the
 /// agent by whom it is from, one it asked by whom it asks, each before its first words; a task
-/// assigned to it with its status in brackets, and a ready task by its title alone; a notification
-/// by its sentence. Its whitespace is collapsed once it is composed, so that a name or a text that
-/// holds newlines, or no text at all, makes one line with no space left at its end.
+/// assigned to it with the status it is shown with in brackets, and a ready task by its title
+/// alone; a notification by its sentence. Its whitespace is collapsed once it is composed, so that
+/// a name or a text that holds newlines, or no text at all, makes one line with no space left at
+/// its end.
 fn primed_title(kind: SectionKind, r: &Record) -> String {
     let line = match &r.kind {
         RecordKind::Ask(Asking::Of { from }) => format!("from @{}: {}", from.handle, r.title),
         RecordKind::Ask(Asking::By { to: Addressee::Principal(to) }) => format!("to @{}: {}", to.handle, r.title),
         RecordKind::Ask(Asking::By { to: Addressee::Name(name) }) => format!("to @{name}: {}", r.title),
         RecordKind::Ask(Asking::By { to: Addressee::NoOne }) => format!("to no one in particular: {}", r.title),
-        RecordKind::Task { status: Some(status) } if kind == SectionKind::Assigned => format!("{} [{status}]", r.title),
+        RecordKind::Task { status: Some(status), .. } if kind == SectionKind::Assigned => {
+            format!("{} [{status}]", r.title)
+        }
         RecordKind::Task { .. } | RecordKind::Notification => r.title.clone(),
     };
     line.split_whitespace().collect::<Vec<_>>().join(" ")
@@ -1020,6 +1023,7 @@ mod tests {
     use super::*;
     use fwd_core::project_graph::ProjectRecord;
     use fwd_core::route::Route;
+    use fwd_core::rules::ShownStatus;
     use fwd_core::working_set::Section;
 
     fn project(n: u8) -> ProjectRecord {
@@ -1040,7 +1044,7 @@ mod tests {
                 records: (0..records)
                     .map(|i| Record {
                         id: EntityId::from_bytes([i as u8; 32]),
-                        kind: RecordKind::Task { status: Some(TaskStatus::Open) },
+                        kind: RecordKind::Task { status: Some(ShownStatus::Open), hold_reason: None },
                         title: format!("{kind} {i}"),
                         text: None,
                         created: None,

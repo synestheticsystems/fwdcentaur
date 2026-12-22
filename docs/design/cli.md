@@ -91,7 +91,7 @@ fwd task create "Retry on websocket disconnect" \
     --not-before 2026-12-01          # not actionable before this: a day here, or an RFC 3339 instant
     [--propose] [--needs-review]
 fwd task show T72 [--include relations,messages]   # the fields, the assignee and the scopes it is worked in, its labels, then the checklist: "steps: 3 of 8 checked"; --include relations adds what it points at and what points at it, messages its comments, each thread under its first message (anchors and history are designed, not built)
-fwd task list [--ready|--mine|--label X|--status open|--status proposed] [--limit N]   # --mine: assigned to you; --label bug: the tasks with that label; --limit: 50 unless given, and a list it cuts says so (--blocked and a list's own --scope S3 are designed, not built: the global --scope is the scope the session works in, which the list does not read)
+fwd task list [--ready|--mine|--label X|--status open|--status on_hold] [--limit N]   # --mine: assigned to you; --label bug: the tasks with that label; --status: the tasks shown with that status, one on hold as on_hold alone (below); --limit: 50 unless given, and a list it cuts says so (--blocked and a list's own --scope S3 are designed, not built: the global --scope is the scope the session works in, which the list does not read)
 fwd task next [--claim]             # the highest-priority ready task for you (yours first, then unassigned ones) that you can start where you work, started with --claim
 fwd task assign T72 @alice | fwd task unassign T72   # the assignee (a field, never an edge); the new one is told
 fwd task approve T80 | reject T80 --reason "..."   # Proposed -> Open | Rejected
@@ -127,6 +127,8 @@ Error: task is on hold, and in progress underneath; release it to resume it (`fw
 ```
 
 A task on hold is not ready, with `Held` and its reason among its readiness reasons, so `task next`, `task list --ready` and the ready tasks of `prime` leave it out. A hold and a release tell no one.
+
+A task on hold has the status on hold, and is in progress nowhere (D281, "A task on hold has the status on hold: it is in progress nowhere"; `data-model.md`, Task, "On hold"). Every command that prints a task's status gives `on_hold` for it, as JSON and in its line for people (`Retry on disconnect [on_hold] (not_ready)`), whether it is open or in progress underneath: `task show`, `task explain`, `task list`, `graph` and `scope show`, the answers of `task hold` and `task amend`, a checklist that holds the task as a step, a decision the task cites, and the MCP tools, which are these commands (`mcp.md`). The JSON keeps the reason under `hold`, which `task show` prints for people as `held: <reason>`. `task list --status` keeps the tasks shown with that status: `--status on_hold` lists the tasks on hold, and `--status open` and `--status in_progress` leave them out, so that a task stands in one of the three. `fwd capabilities` lists `on_hold` among its `task_statuses`. A proposed, in-review or closed task may have a hold that a build from before D281 wrote: it is given with the status it stores, and `task release` clears its hold.
 
 The texts of the `intention` commands (`--words`, `--title`, `--reason`, `--note`, and what `respond` says) and the text of `fwd reply` take `-` for standard input, so that agents never shell-escape multi-line text (Intentions, below); `@file`, and standard input for a task's prose fields, are designed, not built.
 
