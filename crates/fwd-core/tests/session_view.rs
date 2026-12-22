@@ -3,11 +3,11 @@
 //! through, the person it is for resolved once and strictly in each project, the questions they
 //! answered, when a question was last touched, which of an agent's sections each of its tasks
 //! stands in, what a subagent is doing while a task of its is on hold, the task a question is
-//! about, the records a text cites named, never shown by id, and the session's active intentions,
-//! with when each was last touched and what the view's live reads follow of whose words each holds,
-//! and the view of a conversation no command has recorded, followed on a store too large to read
-//! whole, and of a recorded one, followed through the undoing of its record. How a read becomes a
-//! document is tested beside it (src/session_view/tests.rs).
+//! about, followed where it alone changes, the records a text cites named, never shown by id, and
+//! the session's active intentions, with when each was last touched and what the view's live reads
+//! follow of whose words each holds, and the view of a conversation no command has recorded,
+//! followed on a store too large to read whole, and of a recorded one, followed through the undoing
+//! of its record. How a read becomes a document is tested beside it (src/session_view/tests.rs).
 
 use ankurah::property::{Json, Ref};
 use ankurah::{policy::DEFAULT_CONTEXT, Context, EntityId};
@@ -19,11 +19,13 @@ use fwd_core::durable;
 use fwd_core::intentions;
 use fwd_core::live_read::{Listening, LiveRead};
 use fwd_core::model::*;
-use fwd_core::ops::{self, CreateTask, MessageContext};
-use fwd_core::project_graph::ProjectGraph;
+use fwd_core::ops::{self, Amend, CreateTask, MessageContext};
+use fwd_core::project::Paths;
+use fwd_core::project_graph::{ProjectGraph, ProjectRecord};
 use fwd_core::rules::Verb;
 use fwd_core::session_key::{self, AppRecord};
 use fwd_core::session_view::{self, Document, Freshness, Held, Reader};
+use fwd_core::task_move::{self, Destination, MoveLock};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -650,6 +652,67 @@ async fn a_change_to_an_active_intentions_quotation_or_its_relation_alone_wakes_
     trx.commit().await?;
     following.until(&joined, 2).await;
     assert_eq!(byline(&t.alpha).await?, Value::Null, "no quotation supports it");
+    Ok(())
+}
+
+/// The task a question is about is listened to wherever it is, so that its lozenge is drawn again
+/// when the task alone changes. Renamed, the task changes and nothing else does: the view wakes
+/// through the task's own live read, the only one that calls, and its next read names the task
+/// anew. Moved to another project, the task keeps its id, and the view listens to it there: renamed
+/// in that project, and then finished there, it wakes the view each time, and the lozenge leads
+/// to that project's page and says that the task has ended.
+#[tokio::test]
+async fn a_change_to_the_task_a_question_is_about_alone_wakes_the_view() -> Result<()> {
+    let t = two().await?;
+    let spec = CreateTask { title: "Retry on disconnect".into(), ..Default::default() };
+    let task = ops::create_task(&t.alpha, t.tester, spec).await?;
+    let about = MessageContext { task_id: Some(task), ..asking(t.tester) };
+    ops::post_message(&t.alpha, t.lead, "Should this task cover the page too?", Priority::Now, about).await?;
+    let about_task = LiveRead::AboutTask(task);
+    // The view's live reads, opened as a follower that has just read the view opens them, each
+    // past its first results.
+    let following = || async {
+        let reads = session_view::read(&t.alpha, "s1", Reader::Identity("tester")).await?.live_reads();
+        assert!(reads.contains(&about_task), "the view does not listen to the task its question is about: {reads:?}");
+        let mut following = Following::open(&t.alpha, reads.clone())?;
+        for read in &reads {
+            following.until(read, 1).await;
+        }
+        anyhow::Ok(following)
+    };
+    // The lozenge on the question's row, as the view read again shows it.
+    let lozenge = || async {
+        let json = view(&t.alpha, Reader::Identity("tester")).await?;
+        anyhow::Ok(rows(&json, 0, "waits_on_you")[0]["about"].clone())
+    };
+    let titled = |title: &str| Amend { title: Some(title.into()), ..Default::default() };
+    let page_of = |project: &ProjectRecord| format!("?p={}#/tasks/{}", project.uuid, task.to_base64());
+    let projects = t.alpha.projects().await?;
+    let project = |name: &str| projects.iter().find(|p| p.name == name).expect("a project of the node");
+
+    let mut first = following().await?;
+    ops::amend(&t.alpha, task, titled("Retry twice")).await?;
+    assert_eq!(first.next().await, Some(about_task.clone()), "the task alone changed");
+    assert_eq!(lozenge().await?, json!({"title": "Retry twice", "tone": null, "path": page_of(project("alpha"))}));
+    drop(first);
+
+    let folders = tempfile::tempdir()?;
+    let paths = Paths { runtime_dir: folders.path().join("run"), data_dir: folders.path().join("data") };
+    paths.ensure()?;
+    let lock = MoveLock::take(&paths, || panic!("no other move holds the lock")).await?;
+    let to_beta = Destination::named(&t.alpha, "beta", None).await?;
+    task_move::place(&t.alpha, &[task], to_beta, lock).await?.make(&t.alpha, t.tester, None).await?;
+    assert_eq!(lozenge().await?["path"], page_of(project("beta")));
+
+    let mut second = following().await?;
+    ops::amend(&t.beta, task, titled("Retry three times")).await?;
+    assert_eq!(second.next().await, Some(about_task.clone()), "the task alone changed, in beta");
+    ops::transition(&t.beta, t.their_tester, task, Verb::Done, None).await?;
+    second.until(&about_task, 3).await;
+    assert_eq!(
+        lozenge().await?,
+        json!({"title": "Retry three times", "tone": "ended", "path": page_of(project("beta"))})
+    );
     Ok(())
 }
 

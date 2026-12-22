@@ -427,8 +427,9 @@ impl Held {
     /// conversation the view was asked for by, where it was asked for by one, which say the
     /// session it belongs to ([`Held::conversation_records`]), each project's principals bound to the
     /// session, each principal's working set, the threads of the questions asked of the person, the
-    /// intentions assigned to the principals of the session's own thread, each of those intentions
-    /// with the relations that join its quotations to it, and each record they join.
+    /// task each question is about, the intentions assigned to the principals of the session's own
+    /// thread, each of those intentions with the relations that join its quotations to it, and each
+    /// record they join.
     pub fn live_reads(&self) -> BTreeSet<LiveRead> {
         let mut reads = BTreeSet::from([LiveRead::Projects]);
         reads.extend(self.conversation_records.clone());
@@ -445,6 +446,8 @@ impl Held {
             if h.subject.as_deref().is_some_and(subject::is_main_thread) {
                 reads.insert(LiveRead::IntentionsAssignedTo(h.principal));
             }
+            let about = h.sections.iter().flat_map(|s| &s.records).filter_map(|r| r.about);
+            reads.extend(about.filter_map(|task| self.cited.about_record(task)).map(LiveRead::AboutTask));
         }
         reads.extend(
             self.assigned.iter().flat_map(|id| [LiveRead::AssignedIntention(*id), LiveRead::QuotationsOf(*id)]),

@@ -644,10 +644,14 @@ fn every_string_is_capped_and_the_whole_document_stays_within_the_budget() {
 /// intentions assigned to the principal of the session's own thread, each of those intentions, one
 /// that could not be read included, with the relations that join its quotations to it, and each
 /// record they join. Asked for by a session's key that a live record names, it listens to no
-/// conversation's records.
+/// conversation's records. The task a question is about is listened to where fwd holds it, which
+/// is read from a node, in crates/fwd-core/tests/session_view.rs; one fwd cannot find gives
+/// nothing to listen to.
 #[test]
 fn the_live_reads_cover_what_the_document_is_made_from() {
-    let asked = vec![ask(10, by(to(1)), 0), ask(11, by(to(30)), 0)];
+    let mut about_a_task = ask(11, by(to(30)), 0);
+    about_a_task.about = Some(id(98));
+    let asked = vec![ask(10, by(to(1)), 0), about_a_task];
     let sections = vec![section(SectionKind::YouAsked, asked), section(SectionKind::Assigned, Vec::new())];
     let mut view = held(vec![holding(20, "lead-sam", "main", sections, 0)], person(&[id(10)]));
     view.assigned = vec![id(50), id(51)];

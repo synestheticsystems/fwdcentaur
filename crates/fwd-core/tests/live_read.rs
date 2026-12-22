@@ -2,7 +2,8 @@
 //! `query_open_questions_by`, `query_open_questions_to`, `query_answers_to`), over two projects of
 //! one node: each holds what its read reads, by the principal's or the question's id, wherever the
 //! records are, and lets a record go once it no longer matches, so that a view following a session
-//! hears of what was added, changed or closed in any project.
+//! hears of what was added, changed or closed in any project; and the live form of following an id
+//! one of those records holds (`query_followed`), which holds the record that id names.
 
 use ankurah::signals::Peek;
 use ankurah::{policy::DEFAULT_CONTEXT, EntityId, LiveQuery, View};
@@ -102,6 +103,23 @@ async fn the_answers_in_a_questions_thread_are_followed_wherever_they_are_writte
     let second = ops::post_message(&t.beta, t.person, "No: the pane links there.", Priority::Next, again).await?;
     ops::post_message(&t.beta, t.person, "Another thread.", Priority::Next, MessageContext::default()).await?;
     assert_eq!(held(&answers).await?, ids(&[first, second]));
+    Ok(())
+}
+
+/// A task followed by its id is held by the live read opened through another project's graph, as
+/// it is wherever the task is, finished or not; another task is not, and an id no task has holds
+/// nothing.
+#[tokio::test]
+async fn a_task_followed_by_its_id_is_held_wherever_it_is_and_once_finished_too() -> Result<()> {
+    let t = two().await?;
+    let create = |title: &str| CreateTask { title: title.into(), ..Default::default() };
+    let task = ops::create_task(&t.alpha, t.agent, create("Cap the backoff")).await?;
+    ops::create_task(&t.alpha, t.agent, create("Another")).await?;
+    let followed = t.beta.query_followed::<TaskView>(task)?;
+    assert_eq!(held(&followed).await?, ids(&[task]));
+    ops::transition(&t.alpha, t.agent, task, Verb::Done, None).await?;
+    assert_eq!(held(&followed).await?, ids(&[task]), "a finished task stays");
+    assert_eq!(held(&t.beta.query_followed::<TaskView>(t.agent)?).await?, ids(&[]), "a principal's id");
     Ok(())
 }
 

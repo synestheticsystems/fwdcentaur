@@ -18,7 +18,8 @@
 //!   record of another project does. An id a record holds (a relation's
 //!   end, a message's author, a task's assignee or scope, a cited decision) is followed wherever
 //!   its record is ([`ProjectGraph::follow`]), and the record comes with its project, which a
-//!   reader names beside it.
+//!   reader names beside it; a view that shows such a record listens to it wherever it is
+//!   ([`ProjectGraph::query_followed`]).
 //! - An id someone types names a record of any project (D181): the resolver reads the former ids
 //!   that start with it ([`ProjectGraph::former_ids_starting`]), the project's ids that start with
 //!   it ([`ProjectGraph::ids_starting`]) and, when no record of the project has an id that starts
@@ -817,8 +818,9 @@ impl ProjectGraph {
 }
 
 /// The live forms of the reads of what an agent holds, each given one principal's id, or one
-/// message's, and building its own selection, as the reads do: what a view that follows a working
-/// set listens to, to read it again when one of them changes (`live_read`).
+/// message's, and building its own selection, as the reads do, and of the following of an id one
+/// of its records holds: what a view that follows a working set listens to, to read it again when
+/// one of them changes (`live_read`).
 impl ProjectGraph {
     /// A live query on what [`ProjectGraph::unfinished_tasks_assigned_to`] reads.
     pub fn query_unfinished_tasks_assigned_to(&self, principal: EntityId) -> anyhow::Result<LiveQuery<TaskView>> {
@@ -838,6 +840,14 @@ impl ProjectGraph {
     /// A live query on what [`ProjectGraph::answers_to`] reads.
     pub fn query_answers_to(&self, message: EntityId) -> anyhow::Result<LiveQuery<MessageView>> {
         Ok(self.ctx.query(answers_to(message)?)?)
+    }
+
+    /// A live query on the record `id` of `V`'s model, wherever it is: the live form of following
+    /// an id a record holds ([`ProjectGraph::follow`]), which tells of each change to the record
+    /// the id names, its move to another project among them. An id the node holds no record of in
+    /// `V`'s model gives it no result.
+    pub fn query_followed<V: InProjectView>(&self, id: EntityId) -> Result<LiveQuery<V>, RetrievalError> {
+        self.ctx.query(selecting(equals("id", Value::EntityId(id))))
     }
 }
 

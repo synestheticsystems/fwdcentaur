@@ -82,6 +82,15 @@ impl Cited {
         }
     }
 
+    /// The record of the task `id` that a row is about, by the id it has now, where fwd holds it:
+    /// what the view listens to for what [`Cited::about`] names of it.
+    pub(super) fn about_record(&self, id: EntityId) -> Option<EntityId> {
+        match self.found.get(&id)?.as_ref()? {
+            Found { record, referent: Referent::Task { .. }, .. } => Some(*record),
+            _ => None,
+        }
+    }
+
     /// `text` with each reference shown by what names it.
     pub(super) fn plain(&self, text: &str) -> String {
         references::render_named(text, |named| Some(self.label(named)))

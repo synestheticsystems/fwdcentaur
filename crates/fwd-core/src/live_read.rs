@@ -47,6 +47,9 @@ pub enum LiveRead {
     Unread { project: ProjectRecord, principal: EntityId },
     /// The answers in a question's thread, wherever they were written.
     AnswersTo(EntityId),
+    /// The task a row is about, a question's where it was asked about one, wherever the task is:
+    /// its title, its finishing, or its move to another project, each of which the row shows.
+    AboutTask(EntityId),
     /// The intentions assigned to a principal, of any project: an assignment made or taken off.
     IntentionsAssignedTo(EntityId),
     /// An intention assigned to a principal, wherever it is: its title, its description, or its
@@ -125,6 +128,7 @@ impl LiveRead {
                 listening(graph.graph_of_project(project).query::<NotificationView>(unread)?, listener)
             }
             LiveRead::AnswersTo(question) => listening(graph.query_answers_to(*question)?, listener),
+            LiveRead::AboutTask(task) => listening(graph.query_followed::<TaskView>(*task)?, listener),
             LiveRead::IntentionsAssignedTo(principal) => {
                 listening(graph.query_relations_to(*principal, Some(RelationKind::AssignedTo))?, listener)
             }
