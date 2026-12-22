@@ -212,12 +212,15 @@ pub fn readiness(task: &TaskSnapshot, deps: &[Dependency], now: i64) -> Readines
 /// The status a task is shown with, so that a task on hold reads as on hold wherever a task's
 /// status is printed, listed or filtered by, and as in progress nowhere (D281, "A task on hold has
 /// the status on hold: it is in progress nowhere"): on hold, or the status the task stores
-/// ([`shown_status`]). The store keeps a hold as a reason beside the status the task had
-/// (`Task::hold`, [`TaskStatus`]) and never stores this status: a build from before D281 fails a
-/// whole read on a status word it does not know, and a release returns the task to where it was,
-/// which a stored `on_hold` would have forgotten. So it is worked out as a task is read, by the
-/// one rule here. Its other words are [`TaskStatus`]'s, and its order is the order of a task's
-/// life.
+/// ([`shown_status`]). On hold is worked out as a task is read, by the one rule here, and not
+/// stored, because this store's format cannot take a new status word: a build that does not know
+/// the word fails a whole read on it. So the store keeps a hold as a reason beside the status the
+/// task had (`Task::hold`, [`TaskStatus`]). On hold is to be a stored status, with no hold field
+/// and with why a task is held said in a comment (D293, "Hold is a status of a task and means stop
+/// working on it. Task has no hold field, and why a task is held is said in a comment"), which it
+/// becomes with fwd's move to Ankurah 0.10.2; the rule and this type go then, the status a task is
+/// shown with being the one it stores. Its other words are [`TaskStatus`]'s, and its order is the
+/// order of a task's life.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, strum::Display, strum::EnumString, strum::EnumIter)]
 #[strum(serialize_all = "snake_case")]
 pub enum ShownStatus {
