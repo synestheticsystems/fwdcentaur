@@ -777,7 +777,9 @@ a.section-lines { color: var(--accent); }
 .companion .records { list-style: none; margin: 0; padding: 0; }
 .companion-section:not(.primary) .records > li + li { border-top: 1px solid var(--line); }
 /* A record's line: the caret, the mark of its kind, the title, which opens it, and its tags at the
-   right of the title's last line. Its title's words can be selected without opening or closing it. */
+   right of the title's last line, 12 px from it at the least, so that an age does not read as the
+   end of a title; an age is never broken across two lines. Its title's words can be selected
+   without opening or closing it. */
 .record { min-width: 0; }
 .record-head { display: grid; grid-template-columns: var(--record-caret) var(--record-mark) minmax(0, 1fr) auto; column-gap: var(--record-gap); padding: 6px var(--record-pad); border-radius: 4px; }
 .companion-section:not(.primary) .record-head { padding-block: 8px; }
@@ -804,9 +806,10 @@ details[open] > summary .open-title + .loz.alone { margin: 4px 0 0; }
 .open-title { display: none; }
 details[open] > summary .closed-title.cut { display: none; }
 details[open] > summary .open-title { display: block; }
-.row-tags { align-self: end; padding-bottom: 2px; color: var(--muted); font-size: calc(11rem / 14); text-align: right; }
+.row-tags { align-self: end; padding: 0 0 2px calc(12px - var(--record-gap)); color: var(--muted); font-size: calc(11rem / 14); text-align: right; }
 .row-tags { max-width: 16em; }
 .row-tags:empty { display: none; }
+.row-tags time { white-space: nowrap; }
 /* How fresh a row is (fwd_core::session_view::Freshness), as a subtle difference in the colour of
    its age: one touched within a day in the ink colour, one touched within seven days as the tags
    beside it, and an older one quieter, as a resolved message is. */
