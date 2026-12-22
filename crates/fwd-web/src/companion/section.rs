@@ -59,7 +59,10 @@ pub fn Section(doc: Signal<Option<Document>>, at: SectionAt, first: Signal<Optio
     let title = Memo::new(move |_| head.with(|h| h.as_ref().map(|(title, ..)| title.clone()).unwrap_or_default()));
     let holds = Memo::new(move |_| head.with(|h| h.as_ref().map_or(0, |(.., of)| *of)));
     let prominence = Memo::new(move |_| head.with(|h| h.as_ref().map(|(_, prominence, _)| *prominence)));
-    // Collapsed until the person expands it, where the document says so.
+    // Collapsed until the person expands it, where the document says so. The section says both of
+    // itself on the page, that it is collapsible and whether it is collapsed now: the stylesheet
+    // sets the room above its heading by the first and never by the second, so that a click on
+    // the heading leaves the heading under the pointer.
     let collapsible = Memo::new(move |_| prominence.get() == Some(Prominence::Collapsed));
     let expanded = RwSignal::new(false);
     let shown = Memo::new(move |_| !collapsible.get() || expanded.get());
@@ -95,7 +98,8 @@ pub fn Section(doc: Signal<Option<Document>>, at: SectionAt, first: Signal<Optio
         })
     };
     view! {
-        <section class="companion-section" class:primary=primary class:collapsed=move || !shown.get()>
+        <section class="companion-section" class:primary=primary class:collapsible=collapsible
+            class:collapsed=move || !shown.get()>
             <h2>
                 {move || {
                     if collapsible.get() {

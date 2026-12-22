@@ -767,16 +767,24 @@ a.section-lines { color: var(--accent); }
 .companion-section h2 { margin-bottom: 7px; font-size: 1rem; }
 .companion-section + .companion-section { margin-top: 20px; }
 /* A section the document marks collapsed (companion/section.rs), the backlog and the tasks on
-   hold: its heading with the count of what it holds, which expands and collapses it, behind the
-   caret a record has. Collapsed, it is that one line, and two of them stand close. */
+   hold, is collapsible: its heading with the count of what it holds, which expands and collapses
+   it, behind the caret a record has. Collapsed, it is that one line, and a collapsible section
+   under it stands close, 8 px from it, whether that one is collapsed or expanded.
+   A click on a heading leaves the heading where it stands, under the pointer, whichever way the
+   section goes. So the room above a section goes by what stands above it and by whether the
+   section is collapsible, never by whether it is collapsed now. And the heading's line is laid
+   out alike in both states: the toggle, a flex box whose parts are centred, sits on that line's
+   baseline by the lower edge of its first part, the caret, so the caret's box is the same
+   expanded and collapsed, and an expanded section's caret is turned and lifted by a transform,
+   which moves nothing else. */
 .section-toggle { display: inline-flex; align-items: center; gap: 7px; margin-left: -4px; padding: 1px 6px 1px 4px; border-radius: 4px; cursor: pointer; user-select: none; }
 .section-toggle:hover { background: var(--bg); }
 .section-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .section-toggle .chevron { flex: none; margin: 0 1px 1px; }
-.section-toggle[aria-expanded=true] .chevron { margin: 0 1px 3px; transform: rotate(45deg); }
+.section-toggle[aria-expanded=true] .chevron { transform: translateY(-1px) rotate(45deg); }
 .section-toggle .pill { font-weight: 400; }
 .companion-section.collapsed h2 { margin-bottom: 0; }
-.companion-section.collapsed + .companion-section.collapsed { margin-top: 8px; }
+.companion-section.collapsed + .companion-section.collapsible { margin-top: 8px; }
 .principal { margin-top: 26px; padding-top: 12px; border-top: 1px solid var(--line); }
 /* The groups of the session's subagents, under those of its own thread: indented behind a rule,
    as what hangs beneath a row is elsewhere on the page. */
