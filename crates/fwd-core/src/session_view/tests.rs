@@ -552,7 +552,8 @@ fn every_string_is_capped_and_the_whole_document_stays_within_the_budget() {
 /// principal's working set, the thread of each question that asks the person, answered or not, the
 /// intentions assigned to the principal of the session's own thread, each of those intentions, one
 /// that could not be read included, with the relations that join its quotations to it, and each
-/// record they join. Asked for by the session's key, it listens to no conversation's records.
+/// record they join. Asked for by a session's key that a live record names, it listens to no
+/// conversation's records.
 #[test]
 fn the_live_reads_cover_what_the_document_is_made_from() {
     let asked = vec![ask(10, by(to(1)), 0), ask(11, by(to(30)), 0)];

@@ -270,19 +270,22 @@ impl Recording {
     /// conversation's first, then the others', latest first (`moving`). The moves of every project
     /// and the records are one transaction, made in the graph of the project `graph` is of, which
     /// binds the principals of the other projects where they are
-    /// (`ProjectTransaction::rebind_of_any_project`): a command that fails on the way leaves no
-    /// principal moved and no conversation recorded, and the next one that carries the conversation
-    /// makes the first contact anew. Moved project by project, a command cut off between two would
-    /// leave a principal bound under the key while no record names the session, where the back-out,
-    /// which finds the sessions by their records (`undo`), would leave it. Two first commands at
-    /// once may both record, and the duplicates name one session, which is harmless. Two that carry
-    /// different conversations of the session may each move to one agent the principal bound under
-    /// the conversation it carries, and leave both bound to that agent. Where both are retired, the
-    /// agent acts as the one that wrote last. Where neither is, every command that carries the
-    /// agent's subject is refused from then on, listing them, as after two `fwd principal add`s at
-    /// once, until one that does not carry it retires one of them: the person's, another agent's,
-    /// or one of the agent's own that the plugin did not stamp, with `--as` typed
-    /// (`subject::principal_of`). It gives what it left behind, for the command to say.
+    /// (`ProjectTransaction::rebind_of_any_project`), and which the daemon's store commits whole or
+    /// not at all. A command that fails before the commit is made leaves no principal moved and no
+    /// conversation recorded; a command whose answer is lost once it is made reports a failure,
+    /// though every principal is moved and every conversation recorded. Either way the next command
+    /// that carries the conversation finds the session recorded, or makes the first contact anew.
+    /// Moved project by project, a command cut off between two would leave a principal bound under
+    /// the key while no record names the session, where the back-out, which finds the sessions by
+    /// their records (`undo`), would leave it. Two first commands at once may both record, and the
+    /// duplicates name one session, which is harmless. Two that carry different conversations of
+    /// the session may each move to one agent the principal bound under the conversation it
+    /// carries, and leave both bound to that agent. Where both are retired, the agent acts as the
+    /// one that wrote last. Where neither is, every command that carries the agent's subject is
+    /// refused from then on, listing them, as after two `fwd principal add`s at once, until one
+    /// that does not carry it retires one of them: the person's, another agent's, or one of the
+    /// agent's own that the plugin did not stamp, with `--as` typed (`subject::principal_of`). It
+    /// gives what it left behind, for the command to say.
     pub async fn write(self, graph: &ProjectGraph) -> Result<Vec<LeftBehind>> {
         let (session, carried, listed) = match self {
             Recording::Conversations { session, carried, listed } => (session, carried, listed),

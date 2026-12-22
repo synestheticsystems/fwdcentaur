@@ -8,7 +8,8 @@
 //! - Every list and every live query is one project's: [`ProjectGraph::fetch`], `all`, `query` and
 //!   `query_all` add the project to what they select, so a screen or a list shows one project's
 //!   records. A record read by its id ([`ProjectGraph::get`]) is the project's, and a transaction
-//!   ([`ProjectTransaction`]) makes and changes only the project's records.
+//!   ([`ProjectTransaction`]) makes and changes only the project's records, but for the two writes
+//!   named below.
 //! - What connects records is read wherever in the node it is. The relations that touch a record
 //!   are read by that record's id ([`ProjectGraph::relations_from`], `relations_to`, `relation`),
 //!   and so are the messages about it ([`ProjectGraph::messages_about`]), whichever project made
@@ -722,7 +723,8 @@ impl ProjectGraph {
         Ok(out)
     }
 
-    /// A transaction that makes and edits the project's records alone.
+    /// A transaction that makes and edits the project's records alone, but for the two writes
+    /// [`ProjectTransaction`] names.
     pub fn begin(&self) -> ProjectTransaction {
         ProjectTransaction { trx: self.ctx.begin(), ctx: self.ctx.clone(), project: self.project }
     }

@@ -257,7 +257,10 @@ pub struct Held {
     /// What the view listens to of the records of the conversation it was asked for by
     /// ([`LiveRead::session_of_conversation`]): the first that names its session, while no live
     /// record does, and from then on that record's undoing by the back-out, after which the
-    /// conversation is keyed by its own id. None where the view was asked for by a session's key.
+    /// conversation is keyed by its own id. None where the view was asked for by a session's key
+    /// that a live record names: a key that none names, as once every record of its session is
+    /// undone, is taken for a conversation's id (`session_key::named`), and the view listens as it
+    /// does for one.
     pub conversation_records: Option<LiveRead>,
     /// The Claude Code session's key.
     pub session: String,
@@ -304,7 +307,8 @@ pub async fn read(graph: &ProjectGraph, named: &str, reader: Reader<'_>) -> Resu
     // names its session yet. While one does, the view reads the session under its key, and the
     // undoing of that record, after which the conversation is keyed by its own id, changes no
     // principal bound under the key: the conversation's records alone tell the view of it. Named
-    // by the session's key, the view finds the session through no record.
+    // by a session's key that a live record names, the view finds the session through no record; a
+    // key that none names is taken for a conversation's id (`session_key::named`).
     let named_by_key = key.origin == session_key::Origin::App && key.id == named;
     let conversation_records = match named_by_key {
         true => None,

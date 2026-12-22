@@ -3349,10 +3349,10 @@ pub async fn post_message(
 /// notification unread. When the message answered is another project's, one a message of another
 /// project caused or one that stayed when the task it is about moved to another project, the
 /// notification is marked read in its own project in a transaction after the reply's, since a
-/// transaction changes one project's records. Once the reply is made it is never reported as a
-/// failure, since a caller that took it for one and posted again would post it twice: a failure
-/// of that second transaction leaves the notification unread, as the next command that settles it
-/// finds it, and [`Posted::settling`] says why.
+/// transaction changes one project's records, but for the two writes `project_graph` names. Once
+/// the reply is made it is never reported as a failure, since a caller that took it for one and
+/// posted again would post it twice: a failure of that second transaction leaves the notification
+/// unread, as the next command that settles it finds it, and [`Posted::settling`] says why.
 pub async fn post_settling(
     graph: &ProjectGraph,
     author: EntityId,
