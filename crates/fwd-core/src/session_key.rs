@@ -267,10 +267,14 @@ impl Recording {
     /// session the carried conversation, and each conversation the app's record lists that has no
     /// record but one the back-out undid (one recorded for another session is left alone), and
     /// moves to the key the principals bound under their ids, in every project, the carried
-    /// conversation's first, then the others', latest first (`moving`). The other projects move
-    /// first, each in a transaction of its own, then the project `graph` is of, in one transaction
-    /// with the records, so that a command that fails on the way leaves the carried conversation
-    /// unrecorded, and the next command that carries it finishes the move. Two first commands at
+    /// conversation's first, then the others', latest first (`moving`). The moves of every project
+    /// and the records are one transaction, made in the graph of the project `graph` is of, which
+    /// binds the principals of the other projects where they are
+    /// (`ProjectTransaction::rebind_of_any_project`): a command that fails on the way leaves no
+    /// principal moved and no conversation recorded, and the next one that carries the conversation
+    /// makes the first contact anew. Moved project by project, a command cut off between two would
+    /// leave a principal bound under the key while no record names the session, where the back-out,
+    /// which finds the sessions by their records (`undo`), would leave it. Two first commands at
     /// once may both record, and the duplicates name one session, which is harmless. Two that carry
     /// different conversations of the session may each move to one agent the principal bound under
     /// the conversation it carries, and leave both bound to that agent. Where both are retired, the
@@ -304,21 +308,20 @@ impl Recording {
                 sources.push(conversation.clone());
             }
         }
-        let mut left = Vec::new();
+        let (mut in_other_projects, mut left) = (Vec::new(), Vec::new());
         let projects = graph.projects().await?;
         for project in projects.iter().filter(|p| p.record != graph.record()) {
             let there = graph.graph_of_project(project);
             let plan = moving::plan(&ops::principals(&there).await?, &sources, &session, None, &project.name)?;
-            if !plan.moves.is_empty() {
-                let trx = there.begin();
-                moving::rebind(&trx, &plan.moves)?;
-                trx.commit().await?;
-            }
+            in_other_projects.extend(plan.moves);
             left.extend(plan.left);
         }
         let here = project_name(&projects, graph);
         let plan = moving::plan(&ops::principals(graph).await?, &sources, &session, None, &here)?;
         let trx = graph.begin();
+        for (principal, to) in &in_other_projects {
+            trx.rebind_of_any_project(principal, to)?;
+        }
         moving::rebind(&trx, &plan.moves)?;
         for conversation in &sources {
             let record = SessionConversation {

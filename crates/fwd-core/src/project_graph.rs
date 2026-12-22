@@ -55,8 +55,10 @@
 //! - The node's catalog of model definitions is no project's, and is read whole (`catalog`).
 //!
 //! - A record changes project in one write alone, [`ProjectTransaction::take_in`], which a task's
-//!   move to another project makes (`task_move`); every other write of a project's graph makes and
-//!   changes that project's records alone.
+//!   move to another project makes (`task_move`), and a record of another project is changed
+//!   where it is in one other, [`ProjectTransaction::rebind_of_any_project`], which the move of a
+//!   principal session's principals to its key makes (`session_key`); every other write of a
+//!   project's graph makes and changes that project's records alone.
 //!
 //! The Ankurah context the graph wraps never leaves this module, so an operation that left the
 //! project out of a list would not compile. A record's project is read each time and never
@@ -165,7 +167,9 @@ pub enum ProjectGraphError {
     /// own project's records, so that what a command writes is attributed to its caller in the
     /// project it runs in: a command that acts on the record runs in the record's project. Only a
     /// task's move to another project takes a record of another project in
-    /// ([`ProjectTransaction::take_in`]).
+    /// ([`ProjectTransaction::take_in`]), and only the move of a principal session's principals to
+    /// its key binds a principal of another project where it is
+    /// ([`ProjectTransaction::rebind_of_any_project`]).
     #[error(
         "{} is a record of another project ({}), which only a command run in that project changes",
         .record.to_base64(),
@@ -965,7 +969,8 @@ pub enum Referent {
 }
 
 /// A transaction in one project's graph: it makes only records that name the project, and edits
-/// only the project's records.
+/// only the project's records, but for the two writes that reach a record of another project
+/// ([`ProjectTransaction::take_in`], [`ProjectTransaction::rebind_of_any_project`]).
 pub struct ProjectTransaction {
     trx: Transaction,
     /// The context the transaction began on, which registers the components a placed record is
@@ -997,7 +1002,8 @@ impl ProjectTransaction {
     /// record's project, which a task's move to another project makes for the task and what
     /// belongs to it (`task_move`), so that what one project grouped another groups, every id that
     /// names the record naming it still. A record of the project already is taken as it is. Every
-    /// other change to a record of another project is refused ([`ProjectTransaction::edit`]).
+    /// other change to a record of another project is refused ([`ProjectTransaction::edit`]), but
+    /// the one [`ProjectTransaction::rebind_of_any_project`] makes.
     #[cfg(feature = "native")]
     pub(crate) fn take_in<'rec, 'trx: 'rec, V: InProjectView>(
         &'trx self,
@@ -1006,6 +1012,27 @@ impl ProjectTransaction {
         let taken = self.trx.edit::<V::Model>(view.entity())?;
         V::name_project(&taken, &Ref::new(self.project))?;
         Ok(taken)
+    }
+
+    /// Binds the principal `principal`, of whichever project, to `subject`, in this transaction,
+    /// and leaves it in its project: an exception to the rule that a transaction changes its own
+    /// project's records alone ([`ProjectTransaction::edit`] refuses a record of another project),
+    /// the only one beside [`ProjectTransaction::take_in`], made for one write, the move of a
+    /// principal session's principals to its key at the first command that carries a conversation
+    /// of the session with the key (`session_key::Recording::write`). A session's agents act in
+    /// several projects, and their principals move to its key together with the records of its
+    /// conversations, or not at all: where each project's move is a transaction of its own, a
+    /// command cut off between two of them leaves a principal bound under a key that no record
+    /// names, and nothing then leads from that principal to the conversation it was bound under, so
+    /// the back-out cannot put it back. Nothing else may use it, and it changes the principal's
+    /// subject alone.
+    pub(crate) fn rebind_of_any_project(
+        &self,
+        principal: &PrincipalView,
+        subject: &str,
+    ) -> Result<(), ProjectGraphError> {
+        self.trx.edit::<Principal>(principal.entity())?.subject()?.set(&Some(subject.to_string()))?;
+        Ok(())
     }
 
     /// The record `view` shows, to change in this transaction. A record of another project is

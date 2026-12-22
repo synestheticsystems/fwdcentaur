@@ -7,8 +7,9 @@
 //! conversation by the same rules and says what stays under the key, beside the commands of a
 //! running session and after a run that was cut off too, and each of these answers on a store too
 //! large to read whole that holds no record of a conversation yet. Two projects share one store, in
-//! memory but where a test runs a command beside the back-out, as the daemon keeps every project;
-//! what the app's record lists is given to each call, as the CLI reads it.
+//! memory but where a test runs a command or reads the store beside a write it has paused, as the
+//! daemon keeps every project; what the app's record lists is given to each call, as the CLI reads
+//! it.
 
 use ankurah::policy::DEFAULT_CONTEXT;
 use ankurah::EntityId;
@@ -61,8 +62,8 @@ async fn two_over(store: SqliteStorageEngine) -> Result<Two> {
 }
 
 /// alpha and beta over one store in a file in `folder`, which gives out several connections at
-/// once, as the daemon's store does: a command gets one while a back-out that a test has paused
-/// holds another, where a store in memory has the one.
+/// once, as the daemon's store does: a command or a reading gets one while a write that a test has
+/// paused holds another, where a store in memory has the one.
 async fn two_in(folder: &tempfile::TempDir) -> Result<Two> {
     two_over(SqliteStorageEngine::open(folder.path().join("store.sqlite")).await?).await
 }
@@ -182,7 +183,8 @@ async fn catch_up_says(graph: &ProjectGraph, subject: &str) -> Result<Vec<Caught
 }
 
 /// Runs `task` as far as its next pause, so that a test runs a command of a session beside it, as
-/// a hook of a running session runs beside the back-out: its answer, once it has ended.
+/// a hook of a running session runs beside the back-out, or reads what the store holds meanwhile:
+/// its answer, once it has ended.
 async fn step<T>(task: &mut Pin<&mut impl Future<Output = T>>) -> Option<T> {
     match std::future::poll_fn(|cx| Poll::Ready(task.as_mut().poll(cx))).await {
         Poll::Ready(answer) => Some(answer),
@@ -704,14 +706,74 @@ async fn an_agent_left_with_only_retired_principals_acts_as_the_one_that_wrote_l
     Ok(())
 }
 
-/// A recording cut off part-way, its other project moved and its own not yet, leaves the
-/// conversation unrecorded, and the next command that carries it finishes the move.
+/// The moves of every project and the records of a first contact are one commit, so that a command
+/// cut off at any moment leaves all of them made or none. Run a step at a time, the first contact
+/// is never found with the other project's lead under the key and its own project's under the
+/// conversation still, nor with a lead under the key while no record names the session, where the
+/// back-out, which finds the sessions by their records, would leave it. At each pause the test
+/// reads what the store holds in the order a move made project by project would write it, the other
+/// project's lead, then its own project's, then the records, so that a commit that lands between
+/// two readings shows in the later one alone, which neither assertion forbids. Another session is
+/// recorded first: the store makes the table of the conversations' records with the first of them,
+/// a reader of them waits until it is made, and the first contact this test has paused would be the
+/// one making it.
 #[tokio::test]
-async fn a_recording_cut_off_part_way_is_finished_by_the_next_command() -> Result<()> {
+async fn a_first_contact_moves_every_projects_principals_and_records_the_session_in_one_commit() -> Result<()> {
+    let folder = tempfile::tempdir()?;
+    let t = two_in(&folder).await?;
+    command(&t.alpha, C2, Some(Y), lists(&[C2])).await?;
+    let lead = name(&t.alpha, &under(C1, MAIN), "lead-sam", AgentRole::Lead).await?;
+    let their_lead = name(&t.beta, &under(C1, MAIN), "lead-sam", AgentRole::Lead).await?;
+    let found = session_key::find(&t.alpha, C1, Some(X), |_| lists(&[C1])).await?;
+    let mut first_contact = std::pin::pin!(found.recording.expect("to record").write(&t.alpha));
+    let mut paused_before_the_commit = false;
+    while step(&mut first_contact).await.transpose()?.is_none() {
+        let theirs_moved = bound_to(&t.beta, &under(X, MAIN)).await? == vec![their_lead];
+        let ours_moved = bound_to(&t.alpha, &under(X, MAIN)).await? == vec![lead];
+        let recorded = records(&t).await? == 2;
+        assert!(ours_moved || !theirs_moved, "beta's lead is under the key and alpha's is not");
+        assert!(recorded || !(theirs_moved || ours_moved), "a lead is under the key and no record names the session");
+        paused_before_the_commit |= !recorded;
+        tokio::task::yield_now().await;
+    }
+    assert!(paused_before_the_commit, "the first contact never paused before its commit");
+    assert_eq!(bound_to(&t.beta, &under(X, MAIN)).await?, vec![their_lead]);
+    assert_eq!(bound_to(&t.alpha, &under(X, MAIN)).await?, vec![lead]);
+    assert_eq!(records(&t).await?, 2);
+    Ok(())
+}
+
+/// A first contact that fails moves no principal in any project and records nothing. A principal of
+/// the project the command runs in is bound, under the conversation's id, to an agent whose id no
+/// stamp carries, as a store can hold one, so the move of that project cannot be planned, which the
+/// first contact finds once it has planned the other project's move: the other project's lead stays
+/// under the conversation's id, as the command's own project's does, and no record names the
+/// session.
+#[tokio::test]
+async fn a_first_contact_that_fails_moves_no_principal_and_records_nothing() -> Result<()> {
     let t = two().await?;
     let lead = name(&t.alpha, &under(C1, MAIN), "lead-sam", AgentRole::Lead).await?;
     let their_lead = name(&t.beta, &under(C1, MAIN), "lead-sam", AgentRole::Lead).await?;
-    // What the first command wrote before it was cut off: beta's move, in its own transaction.
+    name(&t.alpha, &format!("claude-code:{C1}/not an id"), "impl-odd", AgentRole::Implementer).await?;
+    let failed = command(&t.alpha, C1, Some(X), lists(&[C1])).await.expect_err("alpha's move cannot be planned");
+    assert!(failed.to_string().contains("`not an id` is not a Claude Code agent id"), "{failed}");
+    assert_eq!(bound_subject(&t.beta, their_lead).await?, Some(under(C1, MAIN)));
+    assert_eq!(bound_subject(&t.alpha, lead).await?, Some(under(C1, MAIN)));
+    assert_eq!(records(&t).await?, 0);
+    Ok(())
+}
+
+/// A principal of another project bound under the session's key while no record names the session,
+/// as a first contact that moved each project in a transaction of its own left one where its
+/// command was cut off between two of them: the next command that carries the conversation moves
+/// the rest and records the conversation, so that the session is found by its records from then
+/// on.
+#[tokio::test]
+async fn a_first_contact_finishes_a_move_that_left_another_projects_principal_under_the_key() -> Result<()> {
+    let t = two().await?;
+    let lead = name(&t.alpha, &under(C1, MAIN), "lead-sam", AgentRole::Lead).await?;
+    let their_lead = name(&t.beta, &under(C1, MAIN), "lead-sam", AgentRole::Lead).await?;
+    // What such a first contact wrote before it was cut off: beta's move alone.
     bind(&t.beta, their_lead, &under(X, MAIN)).await?;
     assert_eq!(records(&t).await?, 0);
     assert_eq!(command(&t.alpha, C1, Some(X), lists(&[C1])).await?, (app_key(), Vec::new()));
