@@ -270,6 +270,36 @@ impl ShownStatus {
     }
 }
 
+/// Which of the lists of an agent's tasks a task assigned to it is listed in, so that the lists say
+/// what is current: what the agent works on now stands apart from what is next up for it and from
+/// what it parked (D287, "Active Tasks lists only what is being worked on now; what is next up for
+/// the session is its backlog, shown as a count"; D281, "A task on hold has the status on hold: it
+/// is in progress nowhere").
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListedAs {
+    /// Worked on now: in progress, or in review.
+    Active,
+    /// Next up: open, or proposed.
+    Backlog,
+    /// Parked for a reason, until it is released or moved.
+    OnHold,
+}
+
+impl ShownStatus {
+    /// The list a task shown with this status stands in among the tasks assigned to an agent
+    /// ([`ListedAs`]); none for a finished task, which is in none. Whatever lists an agent's tasks,
+    /// `fwd prime` for the agent and the session view for the person, goes by this, so that they
+    /// list the same tasks as active.
+    pub fn listed_as(self) -> Option<ListedAs> {
+        match self {
+            ShownStatus::InProgress | ShownStatus::InReview => Some(ListedAs::Active),
+            ShownStatus::Open | ShownStatus::Proposed => Some(ListedAs::Backlog),
+            ShownStatus::OnHold => Some(ListedAs::OnHold),
+            ShownStatus::Done | ShownStatus::Cancelled | ShownStatus::Rejected => None,
+        }
+    }
+}
+
 /// The stored statuses a hold applies to: work that is sanctioned and not handed on, which someone
 /// could start or go on with but for the hold. A proposed task waits for its approval, one in
 /// review for its reviewer and a closed one for nothing, so a hold parks none of them.
@@ -1176,6 +1206,32 @@ mod tests {
                     "no task that is {status} is shown as {shown}"
                 );
             }
+        }
+    }
+
+    /// Among an agent's tasks, one it works on now is active, in progress or in review; one that is
+    /// next up is in its backlog, open or proposed; one on hold is on hold, whatever it stores
+    /// underneath; and a finished one is in no list.
+    #[test]
+    fn an_agents_task_is_listed_as_active_in_its_backlog_or_on_hold_and_a_finished_one_nowhere() {
+        use ShownStatus::*;
+        let listed: Vec<(ShownStatus, Option<ListedAs>)> = ShownStatus::all().map(|s| (s, s.listed_as())).collect();
+        assert_eq!(
+            listed,
+            [
+                (Proposed, Some(ListedAs::Backlog)),
+                (Open, Some(ListedAs::Backlog)),
+                (InProgress, Some(ListedAs::Active)),
+                (OnHold, Some(ListedAs::OnHold)),
+                (InReview, Some(ListedAs::Active)),
+                (Done, None),
+                (Cancelled, None),
+                (Rejected, None),
+            ]
+        );
+        for status in [TaskStatus::Open, TaskStatus::InProgress] {
+            let on_hold = shown_status(status, Some("waits for the merge")).listed_as();
+            assert_eq!(on_hold, Some(ListedAs::OnHold), "{status} underneath");
         }
     }
 

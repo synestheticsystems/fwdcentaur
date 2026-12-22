@@ -2,9 +2,10 @@
 //! runs for it as its context starts over (a new session, a compaction) with no round trip of the
 //! agent's own. Its active intentions come first, read from the intentions assigned to its
 //! principals (`fwd_core::intentions::assigned_to`); then the working set, read by
-//! `fwd_core::working_set`, its tasks on hold counted and not listed. Both are printed as the text
-//! an agent reads or as the JSON a panel draws, within a budget of characters that leaves out the
-//! least important records first, never an intention, and says what it left out.
+//! `fwd_core::working_set`, of its tasks the active ones listed and those in its backlog and on
+//! hold counted. Both are printed as the text an agent reads or as the JSON a panel draws, within a
+//! budget of characters that leaves out the least important records first, never an intention, and
+//! says what it left out.
 
 use crate::{
     autostart, bound_here, format_of, lead_guidance, project_here, runs_in, scope_for_checkout, subject_of,
@@ -20,7 +21,7 @@ use fwd_core::model::*;
 use fwd_core::project::{self, NamedProject, Paths};
 use fwd_core::project_graph::{Followed, InProjectView, ProjectGraph, Whose};
 use fwd_core::route::page_path;
-use fwd_core::rules::{short_id, ScopeHere, ShownStatus};
+use fwd_core::rules::{short_id, ListedAs, ScopeHere};
 use fwd_core::session_key::{self, NotVouched, Origin};
 use fwd_core::subject::{self, AgentIds};
 use fwd_core::working_set::{self, Addressee, Asking, Extent, Holder, Holding, Record, RecordKind, SectionKind};
@@ -310,12 +311,12 @@ struct Primer {
     /// The ids of the intentions assigned to them that could not be read, or of the assignments
     /// that could not be ([`intentions::assigned_to`]).
     unreadable_intentions: Vec<EntityId>,
-    /// What each principal holds, less the tasks on hold among those assigned to it
-    /// ([`set_aside_on_hold`]).
+    /// What each principal holds, of the tasks assigned to it the active ones alone
+    /// ([`SetAside::take_from`]).
     holdings: Vec<Holding>,
-    /// How many tasks on hold each principal is assigned, in `holdings`' order: said as a count,
-    /// and not listed.
-    on_hold: Vec<usize>,
+    /// How many of the tasks assigned to each principal are in its backlog and on hold, in
+    /// `holdings`' order: said as counts, and not listed.
+    aside: Vec<SetAside>,
     /// The agent read for, which the line for an agent no principal is bound to names.
     agent: Option<ReadFor>,
     /// The project the directory the command runs in finds ([`directory_project`]): a command the
@@ -369,13 +370,13 @@ impl Primer {
             None => None,
         };
         let (intentions, unreadable_intentions) = assigned_intentions(graph, format, &holdings, directory).await?;
-        let on_hold = holdings.iter_mut().map(set_aside_on_hold).collect();
+        let aside = holdings.iter_mut().map(SetAside::take_from).collect();
         Ok(Primer {
             format,
             intentions,
             unreadable_intentions,
             holdings,
-            on_hold,
+            aside,
             agent: agent.cloned(),
             directory,
             scope,
@@ -497,8 +498,9 @@ impl Primer {
     /// The text: the active intentions, the first `words` of them with their words
     /// ([`Primer::keeping`]); then for each holding, who the agent is there, then each section with
     /// records shown, one line each, a record of another project than its principal's naming that
-    /// project, after its active tasks how many tasks it has on hold, when it has any, and what of
-    /// each section could not be read; then what the agent is told of keeping these lists true
+    /// project, after its active tasks how many tasks it has in its backlog and how many on hold,
+    /// when it has any, and what of each section could not be read; then what the agent is told of
+    /// keeping these lists true
     /// ([`Primer::upkeep`]), `notices`, how to go on, and the last line: what was left out, and,
     /// given `over` (the text's length and the budget), that it is longer than the budget.
     fn text(&self, shown: &Shown, words: usize, notices: &[String], over: Option<(usize, usize)>) -> String {
@@ -510,7 +512,7 @@ impl Primer {
                 .join("\n");
         }
         let mut lines = self.intention_lines(words);
-        for ((h, counts), &on_hold) in self.holdings.iter().zip(shown).zip(&self.on_hold) {
+        for ((h, counts), aside) in self.holdings.iter().zip(shown).zip(&self.aside) {
             let scope = match &self.scope {
                 Some((project, title)) if *project == h.project.record => format!(", in the scope {title}"),
                 _ => String::new(),
@@ -522,8 +524,8 @@ impl Primer {
                     lines.extend(section.records[..n].iter().map(|r| record_line(h, section.kind, r)));
                 }
                 let assigned = section.kind == SectionKind::Assigned;
-                if assigned && on_hold > 0 {
-                    lines.push(format!("On hold: {on_hold}"));
+                if assigned {
+                    lines.extend(aside.lines());
                 }
                 if let Some(first) = section.unreadable.iter().min() {
                     // A task that could not be read is not known to be active.
@@ -641,7 +643,7 @@ impl Primer {
     /// the rest when some are left out, how many could not be read and the first of them, and its
     /// records shown, in the text's order, each with its path on the page and, when it is another
     /// than the principal's, its project; the section of its active tasks also with how many tasks
-    /// it has on hold (`on_hold`).
+    /// it has in its backlog (`backlog`) and on hold (`on_hold`).
     fn json(&self, shown: &Shown, words: usize) -> Value {
         if self.holdings.is_empty() {
             let fix = match self.way_in() {
@@ -657,8 +659,8 @@ impl Primer {
             .holdings
             .iter()
             .zip(shown)
-            .zip(&self.on_hold)
-            .map(|((h, counts), &on_hold)| {
+            .zip(&self.aside)
+            .map(|((h, counts), aside)| {
                 let sections: Vec<Value> = h
                     .sections
                     .iter()
@@ -679,7 +681,8 @@ impl Primer {
                             "records": records,
                         });
                         if s.kind == SectionKind::Assigned {
-                            section["on_hold"] = json!(on_hold);
+                            section["backlog"] = json!(aside.backlog);
+                            section["on_hold"] = json!(aside.on_hold);
                         }
                         section
                     })
@@ -851,18 +854,48 @@ impl PrintedIntention {
     }
 }
 
-/// Takes the tasks on hold out of the tasks `h` is assigned, and gives how many they were, so that
-/// what an agent reads as its context starts over holds what is current: its active intentions,
-/// its open questions and the tasks it is to work on. Prime lists the tasks that are neither
-/// finished nor on hold, and says of the parked ones only how many they are (D281, "A task on hold
-/// has the status on hold: it is in progress nowhere").
-fn set_aside_on_hold(h: &mut Holding) -> usize {
-    let Some(assigned) = h.sections.iter_mut().find(|s| s.kind == SectionKind::Assigned) else { return 0 };
-    let read = assigned.records.len();
-    assigned.records.retain(|r| !matches!(r.kind, RecordKind::Task { status: Some(ShownStatus::OnHold), .. }));
-    let on_hold = read - assigned.records.len();
-    assigned.total -= on_hold;
-    on_hold
+/// How many of the tasks assigned to a principal prime does not list: those in its backlog, and
+/// those on hold.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+struct SetAside {
+    backlog: usize,
+    on_hold: usize,
+}
+
+impl SetAside {
+    /// Takes out of the tasks `h` is assigned those that are not active, and gives how many they
+    /// were, so that what an agent reads as its context starts over holds what is current: its
+    /// active intentions, its open questions and the tasks it works on now. Prime lists the active
+    /// tasks, as the session view lists them for the person (`ShownStatus::listed_as`), and says of
+    /// those that are next up and of the parked ones only how many they are (D287, "Active Tasks
+    /// lists only what is being worked on now; what is next up for the session is its backlog,
+    /// shown as a count"; D281, "A task on hold has the status on hold: it is in progress
+    /// nowhere").
+    fn take_from(h: &mut Holding) -> SetAside {
+        let mut aside = SetAside::default();
+        let Some(assigned) = h.sections.iter_mut().find(|s| s.kind == SectionKind::Assigned) else { return aside };
+        assigned.records.retain(|r| {
+            let RecordKind::Task { status: Some(status), .. } = r.kind else { return true };
+            match status.listed_as() {
+                Some(ListedAs::Backlog) => aside.backlog += 1,
+                Some(ListedAs::OnHold) => aside.on_hold += 1,
+                // No finished task is among those assigned.
+                Some(ListedAs::Active) | None => return true,
+            }
+            false
+        });
+        assigned.total -= aside.backlog + aside.on_hold;
+        aside
+    }
+
+    /// The lines that give the counts after the active tasks, the backlog's first, each left out
+    /// at zero.
+    fn lines(self) -> impl Iterator<Item = String> {
+        [("Backlog", self.backlog), ("On hold", self.on_hold)]
+            .into_iter()
+            .filter(|(_, tasks)| *tasks > 0)
+            .map(|(what, tasks)| format!("{what}: {tasks}"))
+    }
 }
 
 /// The intentions assigned to the principals of `holdings`, each once, as prime prints them in
@@ -1082,6 +1115,7 @@ mod tests {
     use super::*;
     use fwd_core::project_graph::ProjectRecord;
     use fwd_core::route::Route;
+    use fwd_core::rules::ShownStatus;
     use fwd_core::working_set::Section;
 
     fn project(n: u8) -> ProjectRecord {
@@ -1090,7 +1124,7 @@ mod tests {
     }
 
     /// A holding in `project` with a section of each `kinds`, each holding the first of its pair of
-    /// records of the second.
+    /// records of the second, every one a task in progress.
     fn holding(project_n: u8, sections: &[(SectionKind, usize, usize)]) -> Holding {
         let sections = sections
             .iter()
@@ -1102,7 +1136,7 @@ mod tests {
                 records: (0..records)
                     .map(|i| Record {
                         id: EntityId::from_bytes([i as u8; 32]),
-                        kind: RecordKind::Task { status: Some(ShownStatus::Open), hold_reason: None },
+                        kind: RecordKind::Task { status: Some(ShownStatus::InProgress), hold_reason: None },
                         title: format!("{kind} {i}"),
                         text: None,
                         created: None,
@@ -1124,16 +1158,16 @@ mod tests {
     }
 
     /// A primer of `holdings`, read for the text, run in the first one's project's directory, the
-    /// tasks on hold among them set aside as they are once read.
+    /// tasks that are not active among them set aside as they are once read.
     fn primer(mut holdings: Vec<Holding>) -> Primer {
         let directory = holdings.first().map(|h| h.project.uuid);
-        let on_hold = holdings.iter_mut().map(set_aside_on_hold).collect();
+        let aside = holdings.iter_mut().map(SetAside::take_from).collect();
         Primer {
             format: Format::Text,
             intentions: Vec::new(),
             unreadable_intentions: Vec::new(),
             holdings,
-            on_hold,
+            aside,
             agent: None,
             directory,
             scope: None,
@@ -1182,9 +1216,10 @@ mod tests {
     }
 
     /// The last line names each section cut and each command that prints the rest once, the task
-    /// list given a limit of every task it lists, the agent's own ready tasks listed as active
-    /// among them; a text that left nothing out ends with how to go on, and with neither the ready
-    /// tasks nor the notifications included, with what the agent is told of keeping its lists true.
+    /// list given a limit of every task it lists, the agent's own ready tasks, which the ready
+    /// tasks leave out, among them; a text that left nothing out ends with how to go on, and with
+    /// neither the ready tasks nor the notifications included, with what the agent is told of
+    /// keeping its lists true.
     #[test]
     fn the_last_line_names_each_section_cut_and_each_command_once() {
         let p = primer(vec![holding(0, &[(Unread, 20, 20), (Ready, 10, 10)])]);
@@ -1407,48 +1442,70 @@ mod tests {
         assert!(text.contains("intention 2\n  @ines, 2026-11-14:\n    the list stays\n"), "{text}");
     }
 
-    /// Prime lists the tasks an agent is to work on and counts the parked ones: a task on hold is
-    /// in no list, the heading counts the others, and a line after them says how many are on hold,
-    /// which a budget that leaves out every active task leaves in; the JSON gives the list and the
-    /// count. An agent with no task on hold gets no such line.
+    /// Prime lists the tasks an agent works on now and counts the others: a task in progress or in
+    /// review is listed, with its status, and the heading counts those; a task that is open or
+    /// proposed is in the backlog and one on hold is on hold, each in no list, and a line each
+    /// after the active tasks says how many they are, the backlog's first, which a budget that
+    /// leaves out every active task leaves in; the JSON gives the list and both counts. An agent
+    /// with nothing in its backlog or on hold gets no such line.
     #[test]
-    fn the_tasks_on_hold_are_counted_after_the_active_tasks_and_not_listed() {
-        let mut parked = holding(0, &[(Assigned, 3, 3)]);
+    fn the_backlog_and_the_tasks_on_hold_are_counted_after_the_active_tasks_and_not_listed() {
+        let mut mixed = holding(0, &[(Assigned, 6, 6)]);
+        let statuses = [
+            ShownStatus::InProgress,
+            ShownStatus::OnHold,
+            ShownStatus::InReview,
+            ShownStatus::Open,
+            ShownStatus::Proposed,
+            ShownStatus::OnHold,
+        ];
+        for (record, status) in mixed.sections[0].records.iter_mut().zip(statuses) {
+            let hold_reason = (status == ShownStatus::OnHold).then(|| "waits for the merge".to_string());
+            record.kind = RecordKind::Task { status: Some(status), hold_reason };
+        }
+        let mut parked = holding(1, &[(Assigned, 2, 2)]);
         parked.sections[0].records[1].kind =
             RecordKind::Task { status: Some(ShownStatus::OnHold), hold_reason: Some("waits for the merge".into()) };
-        let p = primer(vec![parked, holding(1, &[(Assigned, 1, 1)])]);
+        let p = primer(vec![mixed, parked, holding(0, &[(Assigned, 1, 1)])]);
         let id = |n: u8| short_id(&EntityId::from_bytes([n; 32]));
         let shown = p.fit(None, |_| 0);
         let text = p.text(&shown, 0, &[], None);
         assert_eq!(
-            text.lines().take(8).collect::<Vec<_>>(),
+            text.lines().take(12).collect::<Vec<_>>(),
             [
                 "fwdcentaur context for impl-a (implementer) in alpha.".to_string(),
                 "Active tasks (2):".into(),
-                format!("{} assigned 0 [open]", id(0)),
-                format!("{} assigned 2 [open]", id(2)),
-                "On hold: 1".into(),
+                format!("{} assigned 0 [in_progress]", id(0)),
+                format!("{} assigned 2 [in_review]", id(2)),
+                "Backlog: 2".into(),
+                "On hold: 2".into(),
                 "fwdcentaur context for impl-a (implementer) in beta.".into(),
                 "Active tasks (1):".into(),
-                format!("{} assigned 0 [open]", id(0)),
+                format!("{} assigned 0 [in_progress]", id(0)),
+                "On hold: 1".into(),
+                "fwdcentaur context for impl-a (implementer) in alpha.".into(),
+                "Active tasks (1):".into(),
             ],
             "{text}"
         );
-        assert_eq!(text.matches("On hold:").count(), 1, "{text}");
+        assert_eq!((text.matches("Backlog:").count(), text.matches("On hold:").count()), (1, 2), "{text}");
 
-        let cut = p.text(&vec![vec![0], vec![1]], 0, &[], None);
-        assert_eq!(cut.lines().nth(1), Some("On hold: 1"), "{cut}");
+        let cut = p.text(&vec![vec![0], vec![1], vec![1]], 0, &[], None);
+        assert_eq!(cut.lines().skip(1).take(2).collect::<Vec<_>>(), ["Backlog: 2", "On hold: 2"], "{cut}");
         assert!(cut.lines().last().is_some_and(|line| line.starts_with("fwd: 0 of 2 active tasks in alpha shown")));
 
         let json = p.json(&shown, 0);
         let section = |principal: usize| &json["principals"][principal]["sections"][0];
-        assert_eq!(
-            (&section(0)["section"], &section(0)["of"], &section(0)["on_hold"]),
-            (&json!("assigned"), &json!(2), &json!(1))
-        );
+        let counted = |principal: usize| {
+            let section = section(principal);
+            (section["of"].clone(), section["backlog"].clone(), section["on_hold"].clone())
+        };
+        assert_eq!(section(0)["section"], "assigned");
+        assert_eq!(counted(0), (json!(2), json!(2), json!(2)));
         let titles: Vec<&Value> = section(0)["records"].as_array().into_iter().flatten().map(|r| &r["title"]).collect();
-        assert_eq!(titles, [&json!("assigned 0 [open]"), &json!("assigned 2 [open]")]);
-        assert_eq!(section(1)["on_hold"], json!(0));
+        assert_eq!(titles, [&json!("assigned 0 [in_progress]"), &json!("assigned 2 [in_review]")]);
+        assert_eq!(counted(1), (json!(1), json!(0), json!(1)));
+        assert_eq!(counted(2), (json!(1), json!(0), json!(0)));
     }
 
     /// After its lists the agent is told to keep them true as it works, with the commands that
@@ -1494,7 +1551,7 @@ mod tests {
         let shown = p.fit(None, |_| 0);
         let text = p.text(&shown, 0, &[], None);
         let id = EntityId::from_bytes([0; 32]);
-        assert!(text.contains(&format!("{} assigned 0 [open] in beta\n", short_id(&id))), "{text}");
+        assert!(text.contains(&format!("{} assigned 0 [in_progress] in beta\n", short_id(&id))), "{text}");
         assert!(
             text.contains(&format!(
                 "2 tasks assigned to you could not be read, the first {}",
