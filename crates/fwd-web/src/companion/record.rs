@@ -321,8 +321,9 @@ struct Shown {
 
 /// The tags `row` shows in the section `kind`, less what the section's heading says already and
 /// what an age says by itself: under Waiting On You, that a question waits on the person, whose
-/// time stays; under Active Tasks and under Backlog, a task's usual state there, in progress and
-/// open; and of the tag that says when a task or an intention was last touched, its words.
+/// time stays where it gives one, as it does until the question's text is edited; under Active
+/// Tasks and under Backlog, a task's usual state there, in progress and open; and of the tag that
+/// says when a row was last touched, its words.
 fn shown_tags(kind: ListKind, row: &Row) -> Vec<Shown> {
     let usual = match (kind, row.kind) {
         (ListKind::ActiveTasks, RowKind::Task) => Some(status_words(ShownStatus::InProgress)),
@@ -334,7 +335,7 @@ fn shown_tags(kind: ListKind, row: &Row) -> Vec<Shown> {
         .filter(|tag| usual.as_ref() != Some(&tag.text) || tag.at.is_some())
         .map(|tag: &Tag| {
             let waits_on_you = kind == ListKind::WaitsOnYou && tag.tone == Some(Tone::Attention);
-            let age_alone = tag.at.is_some() && (waits_on_you || tag.text == TOUCHED);
+            let age_alone = waits_on_you || (tag.at.is_some() && tag.text == TOUCHED);
             Shown { text: (!age_alone).then(|| tag.text.clone()), at: tag.at.clone() }
         })
         .filter(|shown| shown.text.is_some() || shown.at.is_some())
@@ -371,15 +372,23 @@ mod tests {
 
     const AT: &str = "2026-11-13T21:52:49Z";
 
-    /// A question waiting on the person keeps its time and loses "asked", which its heading says; a
-    /// task in progress under Active Tasks says nothing of its state, nor an open one under Backlog,
-    /// and one in another state says it; a task's or an intention's last touch shows as its age
+    /// A question waiting on the person keeps its time and loses "asked", which its heading says,
+    /// and one edited since it was asked, whose "asked" gives no time, shows the age of its last
+    /// touch alone; a task in progress under Active Tasks says nothing of its state, nor an open
+    /// one under Backlog, and one in another state says it; a row's last touch shows as its age
     /// alone; a task on hold keeps the reason of its hold; every other tag stands as it is.
     #[test]
     fn no_tag_says_again_what_its_heading_says_and_a_last_touch_is_its_age_alone() {
         let asked = row(RowKind::Ask, vec![tag("asked", Some(Tone::Attention), Some(AT)), tag("in beta", None, None)]);
         assert_eq!(shown_tags(ListKind::WaitsOnYou, &asked), [shown(None, Some(AT)), shown(Some("in beta"), None)]);
         let touched = || tag(TOUCHED, None, Some(AT));
+        let edited = row(RowKind::Ask, vec![tag("asked", Some(Tone::Attention), None), touched()]);
+        assert_eq!(shown_tags(ListKind::WaitsOnYou, &edited), [shown(None, Some(AT))]);
+        let edited = row(RowKind::Ask, vec![tag("to impl-sam", None, None), touched()]);
+        assert_eq!(
+            shown_tags(ListKind::WaitsOnOthers, &edited),
+            [shown(Some("to impl-sam"), None), shown(None, Some(AT))]
+        );
         let task = |state| row(RowKind::Task, vec![tag(state, None, None), tag("in beta", None, None), touched()]);
         let (elsewhere, age) = (shown(Some("in beta"), None), shown(None, Some(AT)));
         assert_eq!(shown_tags(ListKind::ActiveTasks, &task("in progress")), [elsewhere.clone(), age.clone()]);

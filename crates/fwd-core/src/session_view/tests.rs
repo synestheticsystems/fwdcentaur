@@ -784,23 +784,32 @@ fn only_a_title_cut_from_the_text_its_first_line_holds_says_it_is_cut() {
     );
 }
 
-/// Every row carries when it was last touched, as the one tag of it that has a time: a question's
-/// is the tag that says when it was asked, of whom or by whom; a task's is `touched`, the last of
-/// its tags, after its status, or the reason of its hold, and its project, at the time the task
-/// last changed.
+/// Every row carries when it was last touched, as the one tag of it that has a time. A question's
+/// is the tag that says when it was asked, of whom or by whom, while it stands as it was asked;
+/// once its text was edited it is `touched`, the last of its tags, at that edit, and the tag that
+/// says whom it asks gives no time; an edit stamped before the asking, as a writer whose clock runs
+/// behind stamps one, leaves the asking the later. A task's is `touched`, the last of its tags,
+/// after its status, or the reason of its hold, and its project, at the time the task last changed.
 #[test]
 fn every_row_is_dated_once_by_when_it_was_last_touched() {
-    let changed = |mut task: Record, seconds: i64| {
-        task.changed = Some(1_794_600_000_000 + seconds * 1000);
-        task
+    let changed = |mut record: Record, seconds: i64| {
+        record.changed = Some(1_794_600_000_000 + seconds * 1000);
+        record
     };
     let assigned = vec![
         changed(task(40, ShownStatus::InProgress, "", 1), 60),
         changed(task(41, ShownStatus::Open, "", 0), 120),
         changed(on_hold(42, "waits for the merge", ""), 180),
     ];
+    let asked = vec![
+        ask(10, by(to(1)), 0),
+        ask(11, by(to(30)), 0),
+        changed(ask(13, by(to(1)), 1), 3600),
+        changed(ask(14, by(to(30)), 0), 3600),
+        changed(ask(15, by(to(1)), 0), 5),
+    ];
     let sections = vec![
-        section(SectionKind::YouAsked, vec![ask(10, by(to(1)), 0), ask(11, by(to(30)), 0)]),
+        section(SectionKind::YouAsked, asked),
         section(SectionKind::AskedOfYou, vec![ask(12, from(1), 0)]),
         section(SectionKind::Assigned, assigned),
     ];
@@ -818,11 +827,14 @@ fn every_row_is_dated_once_by_when_it_was_last_touched() {
         tags,
         [
             vec![("asked", Some("2026-11-13T20:00:10Z"))],
+            vec![("asked", None), ("in beta", None), (TOUCHED, Some("2026-11-13T21:00:00Z"))],
+            vec![("asked", Some("2026-11-13T20:00:15Z"))],
             vec![("from tester", Some("2026-11-13T20:00:12Z"))],
             vec![("in progress", None), ("in beta", None), (TOUCHED, Some("2026-11-13T20:01:00Z"))],
             vec![("open", None), (TOUCHED, Some("2026-11-13T20:02:00Z"))],
             vec![("waits for the merge", None), (TOUCHED, Some("2026-11-13T20:03:00Z"))],
             vec![("to impl-sam", Some("2026-11-13T20:00:11Z"))],
+            vec![("to impl-sam", None), (TOUCHED, Some("2026-11-13T21:00:00Z"))],
         ]
     );
 }

@@ -182,9 +182,10 @@ pub struct Record {
     /// When it was made, in milliseconds since the epoch; none where it could not be read, where
     /// nothing orders by it.
     pub created: Option<i64>,
-    /// When it last changed, in milliseconds since the epoch, for a task assigned to the principal:
-    /// its assignment is a change of the task, so this is no earlier than the moment the task came
-    /// to the principal. None for any other record.
+    /// When it last changed, in milliseconds since the epoch: for a task assigned to the principal,
+    /// its last change, which is no earlier than the moment the task came to the principal, since
+    /// its assignment is a change of the task; for a question, the last edit of its text, none for
+    /// one that stands as it was asked. None for any other record.
     pub changed: Option<i64>,
     /// The task it is about, for a question asked about one; none for any other record.
     pub about: Option<EntityId>,
@@ -451,7 +452,11 @@ impl Read<'_> {
                 Asking::By { to }
             };
             let title = reason::first_words(&facts.content, reason::NAME_WORDS);
-            let written = Written { about: facts.about, ..Written::at(&title, Some(facts.content), facts.created) };
+            let written = Written {
+                changed: facts.edited,
+                about: facts.about,
+                ..Written::at(&title, Some(facts.content), facts.created)
+            };
             listed.records.push(self.record(
                 m.id(),
                 RecordKind::Ask(asking),
@@ -608,6 +613,8 @@ struct QuestionFacts {
     to: Option<String>,
     priority: Priority,
     created: i64,
+    /// When its text was last edited, for one edited since it was asked.
+    edited: Option<i64>,
     content: String,
     /// The task it was asked about.
     about: Option<EntityId>,
@@ -620,6 +627,7 @@ fn question_facts(m: &MessageView) -> Result<QuestionFacts> {
         to: context.to,
         priority: m.priority()?,
         created: m.created()?,
+        edited: m.edited()?,
         content: ops::text(m.content())?,
         about: m.task()?.map(EntityId::from),
     })

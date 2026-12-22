@@ -75,7 +75,8 @@ const NOT_FOUND: &str = "someone fwd cannot find";
 
 /// What the tag that dates a task's or an intention's row says: when the row was last touched, the
 /// later of the record's own last change and the moment it came to the session. A question's row is
-/// dated by the tag that says when it was asked. Whoever draws a row may show the age alone.
+/// dated by the tag that says when it was asked, and by this one once its text was edited after
+/// that. Whoever draws a row may show the age alone.
 pub const TOUCHED: &str = "touched";
 
 /// The view of one session at one moment. It holds no clock reading and no counter, so that two
@@ -180,7 +181,8 @@ pub struct Row {
     /// row.
     pub about: Option<About>,
     /// What the row is tagged with, one of them, the only one with an `at`, saying when it was last
-    /// touched: a question's is the tag that says when it was asked, a task's and an intention's
+    /// touched: a question's is the tag that says when it was asked, while it stands as it was
+    /// asked; a task's and an intention's, and that of a question whose text was edited since, is
     /// [`TOUCHED`], the last of its tags. How fresh that makes the row is [`Freshness::since`]'s to
     /// say, to whoever draws it.
     pub tags: Vec<Tag>,
@@ -604,8 +606,12 @@ impl Held {
     /// explains it reads as a title over a description; one whose first line is longer than a
     /// title takes, and one of a single line, is titled by its first words, its references named,
     /// a cut of its text where that is longer. It carries the task it was asked about, where it was
-    /// asked about one; it is dated by when it was asked; and it is answerable where it asks the
-    /// person and they have a principal of their own where it is.
+    /// asked about one, and it is answerable where it asks the person and they have a principal of
+    /// their own where it is. It is dated by when it was last touched, the later of its asking and
+    /// the last edit of its text, an edit being a touch (D289, a question is edited freely, and
+    /// trimmed when part of it is answered). While it stands as it was asked, the tag that says
+    /// whom it asks gives that time; once its text was edited, that tag gives none, so that no
+    /// asking is dated by an edit, and the row's last tag says when it was edited ([`TOUCHED`]).
     fn ask_row(&self, h: &Holding, r: &Record, asked: Asked<'_>, page: &str) -> Row {
         let first_line = r
             .text
@@ -621,7 +627,8 @@ impl Held {
                 (title, r.text.as_deref(), false)
             }
         };
-        let at = r.created.map(crate::calendar::instant_utc);
+        let edited = r.changed.filter(|edited| r.created.is_none_or(|asked| asked < *edited));
+        let at = r.created.filter(|_| edited.is_none()).map(crate::calendar::instant_utc);
         let tag = match asked {
             Asked::You => Tag { text: "asked".into(), tone: Some(Tone::Attention), at },
             Asked::From(party) => Tag::dated(&format!("from {}", self.name(party.id)), at),
@@ -639,6 +646,7 @@ impl Held {
         // whole; why it cannot be answered comes after.
         row.title_is_cut = !titled_by_first_line && r.text.is_some() && !row.lines.is_empty();
         row.about = r.about.map(|task| self.cited.about(task));
+        row.tags.extend(edited.map(Tag::touched));
         row.lines.extend(why_not);
         row.actions = actions;
         row

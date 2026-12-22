@@ -1,13 +1,13 @@
 //! Reading the person's view of a session from a node (`session_view::read`), over two projects of
 //! one store in memory: whose groups it holds and in what order whichever project it is read
 //! through, the person it is for resolved once and strictly in each project, the questions they
-//! answered, which of an agent's sections each of its tasks stands in, what a subagent is doing
-//! while a task of its is on hold, the task a question is about, the records a text cites named,
-//! never shown by id, and the session's active intentions, with when each was last touched and what
-//! the view's live reads follow of whose words each holds, and the view of a conversation no
-//! command has recorded, followed on a store too large to read whole, and of a recorded one,
-//! followed through the undoing of its record. How a read becomes a document is tested beside it
-//! (src/session_view/tests.rs).
+//! answered, when a question was last touched, which of an agent's sections each of its tasks
+//! stands in, what a subagent is doing while a task of its is on hold, the task a question is
+//! about, the records a text cites named, never shown by id, and the session's active intentions,
+//! with when each was last touched and what the view's live reads follow of whose words each holds,
+//! and the view of a conversation no command has recorded, followed on a store too large to read
+//! whole, and of a recorded one, followed through the undoing of its record. How a read becomes a
+//! document is tested beside it (src/session_view/tests.rs).
 
 use ankurah::property::{Json, Ref};
 use ankurah::{policy::DEFAULT_CONTEXT, Context, EntityId};
@@ -23,7 +23,7 @@ use fwd_core::ops::{self, CreateTask, MessageContext};
 use fwd_core::project_graph::ProjectGraph;
 use fwd_core::rules::Verb;
 use fwd_core::session_key::{self, AppRecord};
-use fwd_core::session_view::{self, Document, Held, Reader};
+use fwd_core::session_view::{self, Document, Freshness, Held, Reader};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -225,6 +225,43 @@ async fn a_question_the_person_answered_waits_on_them_no_more() -> Result<()> {
     let json = view(&t.alpha, Reader::Identity("tester")).await?;
     let waiting: Vec<&Value> = rows(&json, 0, "waits_on_you").into_iter().map(|r| &r["id"]).collect();
     assert_eq!(waiting, [&json!(theirs.to_base64())], "{json}");
+    Ok(())
+}
+
+/// A question's row is dated by when it was last touched, and is as fresh as that makes it. Asked
+/// long ago and standing as it was asked, it is dated by the tag that says it was asked, and is
+/// old. Its text edited, it is dated by `touched`, the last of its tags, at the edit, and is fresh
+/// again, and the tag that says it was asked gives no time, so that the asking is not dated by the
+/// edit.
+#[tokio::test]
+async fn a_question_edited_since_it_was_asked_is_dated_by_the_edit_and_is_fresh_again() -> Result<()> {
+    let t = two().await?;
+    let question =
+        ops::post_message(&t.alpha, t.lead, "Is the backoff doubled?", Priority::Next, asking(t.tester)).await?;
+    // Asked on 2026-11-13, as far as the question says.
+    let (asked, asked_at) = (1_794_600_000_000, "2026-11-13T20:00:00Z");
+    let trx = t.alpha.begin();
+    trx.edit(&t.alpha.get::<MessageView>(question).await?)?.created()?.set(&asked)?;
+    trx.commit().await?;
+    // The tags of the question's row, each with the time it gives.
+    let tags = || async {
+        let json = view(&t.alpha, Reader::Identity("tester")).await?;
+        let tags = rows(&json, 0, "waits_on_you")[0]["tags"].as_array().cloned().unwrap_or_default();
+        let dated = |tag: &Value| (tag["text"].as_str().map(str::to_string), tag["at"].as_str().map(str::to_string));
+        anyhow::Ok(tags.iter().map(dated).collect::<Vec<_>>())
+    };
+    assert_eq!(tags().await?, [(Some("asked".to_string()), Some(asked_at.to_string()))]);
+    assert_eq!(Freshness::since(asked), Freshness::Old);
+
+    ops::edit_message(&t.alpha, t.lead, question, "Is the backoff doubled, or capped at two seconds?").await?;
+    let edited = t.alpha.get::<MessageView>(question).await?.edited()?.expect("an edit says when it was made");
+    let [asking, touched] = &tags().await?[..] else {
+        panic!("the tag that says it was asked, then when it was touched")
+    };
+    assert_eq!(asking, &(Some("asked".to_string()), None), "the asking is not dated by the edit");
+    assert_eq!(touched.0.as_deref(), Some(session_view::TOUCHED));
+    assert!(touched.1.as_deref() > Some(asked_at), "its edit, after its asking: {touched:?}");
+    assert_eq!(Freshness::since(edited), Freshness::Fresh);
     Ok(())
 }
 
