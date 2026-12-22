@@ -260,7 +260,7 @@ struct Unmoved {
 /// Refuses to start over a data folder whose every project still has its records in a store of its
 /// own and which has no store of the daemon's yet: the store the daemon would make there could host
 /// none of them, and the folder is left as the per-project build wrote it, for that build or for
-/// fwd-store-merge.
+/// the tool that moves its stores.
 fn refuse_a_folder_not_moved(paths: &Paths, index: &Index) -> Result<()> {
     if paths.store_path().exists() || index.projects.is_empty() {
         return Ok(());
@@ -276,9 +276,9 @@ fn refuse_a_folder_not_moved(paths: &Paths, index: &Index) -> Result<()> {
     )
 }
 
-/// What brings a project's own store into the daemon's one store, for the refusals here to name.
-const MOVE_THEM: &str = "it opens once fwd-store-merge has moved every project's store into the daemon's one store \
-    (crates/fwd-store-merge/README.md says how to switch a machine over)";
+/// Where the tool that brings a project's own store into the daemon's one store is found, for the
+/// refusals here to name: at an earlier commit of fwd's source, since this build holds none.
+const MOVE_THEM: &str = "the tool that moves every project's store into the daemon's one store is not in this build: fwd's source holds it, with its README, at commit bf9443ec";
 
 /// The checkouts of a project seen on this machine: local-only, persisted beside the database so
 /// it survives a restart, refreshed from git when a client reports.

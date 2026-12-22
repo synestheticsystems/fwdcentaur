@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Moves a machine's fwd across one hop (`forward`), or back (`back`), so that no daemon of either
-build serves the data folder between the old daemon's stop and the new one's start. Each hop has a
-tool that makes the incoming data folder from the old one, and two names its folders and binaries
-rest under:
+build serves the data folder between the old daemon's stop and the new one's start. Each hop has
+two names its folders and binaries rest under, and a tool that makes the incoming data folder from
+the old one, which `forward` is given (`--converter`):
 
-  ankurah-main  f8e85d2 -> 5d8a000b       fwd-store-convert: Ankurah f8e85d2's stored format into
-                                          that of Ankurah main at 5d8a000b
-  one-store     per-project -> one-store  fwd-store-merge: every project's store into the daemon's
-                                          one store (docs/DECISIONS.md, D174)
+  ankurah-main  f8e85d2 -> 5d8a000b       Ankurah f8e85d2's stored format into that of Ankurah
+                                          main at 5d8a000b
+  one-store     per-project -> one-store  every project's store into the daemon's one store
+                                          (docs/DECISIONS.md, D174)
 
 Other sessions keep running fwd commands throughout, and a command that finds no daemon starts
 one. A command starts a daemon only while it holds the bootstrap lock in the runtime folder, and a
@@ -44,7 +44,7 @@ this script started, so the next command starts the previous build's daemon on t
 folder. Once the new daemon has answered, clients may have written to it, so a failure in step 9 is
 reported and the new pair is left in place; going back is the person's decision (`cutover.py back`).
 Run one hop at a time, and go back across the later hop before the earlier one.
-README.md says what a SIGKILL can leave at each step and how to finish or undo it by hand.
+A SIGKILL runs no undo: what it leaves at the step it cut off is finished or undone by hand.
 """
 
 import argparse
@@ -78,7 +78,7 @@ def main():
     parser.add_argument("--runtime-dir", type=Path, default=default_runtime_dir())
     parser.add_argument("--installed", type=Path, default=Path.home() / ".cargo/bin/fwd", help="the fwd other sessions run")
     parser.add_argument("--staged", type=Path, help="forward: the fwd built for the new layout, to install")
-    parser.add_argument("--converter", type=Path, help="forward: the hop's tool (fwd-store-convert or fwd-store-merge)")
+    parser.add_argument("--converter", type=Path, help="forward: the hop's tool, run as `<tool> --from <data folder> --to <incoming folder>`")
     parser.add_argument("--backups", type=Path, help="forward: the folder `fwd admin backup` writes into")
     args = parser.parse_args()
     machine = Machine(args.data_dir.absolute(), args.runtime_dir.absolute(), args.installed.absolute())
@@ -374,7 +374,7 @@ def switch(machine, back_up, make_incoming, install, uninstall, resting_folder, 
             undo(machine, lifetime, progress, uninstall, resting_folder, incoming_folder)
         except (Failure, OSError, subprocess.SubprocessError) as undo_error:
             say(f"THE UNDO FAILED: {undo_error}")
-            say(f"{paths_now(machine)}; README.md says how to finish or undo this by hand")
+            say(f"{paths_now(machine)}; finish or undo the switch by hand")
             lifetime.release()
             bootstrap.release()
             sys.exit(2)

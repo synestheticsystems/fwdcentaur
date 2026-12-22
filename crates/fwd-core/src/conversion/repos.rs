@@ -10,8 +10,8 @@ use ankurah_commons::git::{Repository, RepositoryView};
 use anyhow::Result;
 
 /// fwd's own model of a repository, before it moved onto the Commons' (D261): what [`convert`]
-/// reads, and what `fwd-store-merge` writes from the stores of before the daemon's one store, which
-/// a run of the migration then moves. The struct keeps the model's name, `Repo`, by which the node
+/// reads, and what a store of before the daemon's one store held as it was moved into that store,
+/// which a run of the migration then moves. The struct keeps the model's name, `Repo`, by which the node
 /// binds it to its definition, and is `no_ffi`, since no binding needs it.
 pub mod before_d261 {
     use crate::model::Project;

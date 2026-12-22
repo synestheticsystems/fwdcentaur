@@ -246,7 +246,7 @@ async fn a_project_whose_records_are_still_in_a_store_of_its_own_is_refused_and_
 
 /// A data folder whose every project still has its records in a store of its own, as the
 /// per-project build left it, is refused at the daemon's start, and the daemon makes no store of
-/// its own there: the folder stays as that build and fwd-store-merge expect it.
+/// its own there: the folder stays as that build, and the tool that moves its stores, expect it.
 #[tokio::test]
 async fn a_folder_whose_every_project_has_a_store_of_its_own_is_refused_and_left_as_it_was() -> Result<()> {
     let (_dir, paths, unmoved) = setup()?;

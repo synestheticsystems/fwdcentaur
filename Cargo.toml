@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/fwd-core", "crates/fwd", "crates/fwd-store-convert", "crates/fwd-store-merge"]
+members = ["crates/fwd-core", "crates/fwd"]
 # The web UI and the extension host's node target wasm32 only and are their own workspaces
 # (crates/fwd-web/Cargo.toml, crates/fwd-host/Cargo.toml), so the native
 # `cargo build|test|clippy --workspace` never tries to build them for this machine.
@@ -15,8 +15,8 @@ repository = "https://github.com/synestheticsystems/fwdcentaur"
 [workspace.dependencies]
 # Pinned by hash (docs/DECISIONS.md, D23: fwdcentaur pins Ankurah by hash) to Ankurah's main at
 # c8df01cc, where a durable node imports events made outside it, which seeding the Commons' kept mint
-# needs. crates/fwd-store-convert converts stores written by Ankurah f8e85d2, on the
-# feat/storage-node-sqlite-wasm branch, into this revision's format.
+# needs. A store written by Ankurah f8e85d2, on the feat/storage-node-sqlite-wasm branch, is in an
+# earlier stored format, which this revision does not open.
 # crates/fwd-host stays on f8e85d2 until storage/sqlite-node, the SQLite engine it runs on in Node.js,
 # reaches Ankurah main.
 ankurah                = { git = "https://github.com/ankurah/ankurah", rev = "c8df01cc9354a1236d36443476baf7dc65f8ddee", features = ["derive"] }
