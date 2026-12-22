@@ -1,15 +1,16 @@
-//! One record of the companion view: its title, which opens it, with its tags at the right of the
-//! title's last line, smaller; opened, its lines, an intention's attribution at the right, smaller
-//! and quieter (Daniel, D227: "the Name and the date of any citations should be to the right side,
-//! smaller, subtler. Attribution is secondary to the context, not primary"), then what the person
-//! can do with it: with an intention, what `intention.rs` offers; with a question, its Answer where
-//! the document offers one (`answer.rs`); and a link to its page in the app, in a new tab, where it
-//! has one. A title cut from the text the first line holds gives way to that line when
-//! the record opens, so that nothing is said twice (Daniel: "we need to be extremely efficient
-//! with layout, ergonomics, and non-repetition"), and no tag says again what the heading above it
-//! says ([`shown_tags`]). Every record opens, so that its short id, which copies its whole id,
-//! shows in the opened record and never in the list, which stays titles alone, for the person to
-//! name the record to an agent or to the CLI.
+//! One record of the companion view: a small quiet mark for the kind of thing it is, its title,
+//! which opens it, the lozenge of the task it is about, where it is about one, and its tags at the
+//! right of the title's last line, smaller; opened, its lines, an intention's attribution at the
+//! right, smaller and quieter (Daniel, D227: "the Name and the date of any citations should be to
+//! the right side, smaller, subtler. Attribution is secondary to the context, not primary"), then
+//! what the person can do with it: with an intention, what `intention.rs` offers; with a question,
+//! its Answer where the document offers one (`answer.rs`); and a link to its page in the app, in a
+//! new tab, where it has one. A title cut from the text the first line holds gives way to that
+//! line when the record opens, so that nothing is said twice (Daniel: "we need to be extremely
+//! efficient with layout, ergonomics, and non-repetition"), and no tag says again what the heading
+//! above it says ([`shown_tags`]). Every record opens, so that its short id, which copies its whole
+//! id, shows in the opened record and never in the list, which stays titles alone, for the person
+//! to name the record to an agent or to the CLI.
 
 use super::answer::Answer;
 use super::follow::ReadCount;
@@ -18,9 +19,12 @@ use super::markdown;
 use super::section::SectionAt;
 use super::Minute;
 use crate::fmt::{self, CopyId};
+use crate::lozenges;
 use ankurah::EntityId;
 use fwd_core::rules::ShownStatus;
-use fwd_core::session_view::{status_words, Act, Byline, Document, Input, ListKind, Row, RowKind, Tag, Tone};
+use fwd_core::session_view::{
+    status_words, About, Act, Byline, Document, Input, ListKind, Row, RowKind, Tag, Tone, TOUCHED,
+};
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 
@@ -84,7 +88,7 @@ fn QuestionOrTask(
     view! {
         <li class="record">
             <details open=opened>
-                <Head row=row at=at hidden=false/>
+                <Head doc=doc row=row at=at hidden=false/>
                 <div class="record-body">
                     <Words row=row/>
                     {move || match answer.get() {
@@ -105,10 +109,22 @@ fn QuestionOrTask(
     }
 }
 
-/// A record's line, which opens and closes it: its caret, its title, and its tags, in the section
-/// `at`, as `row` says them; out of sight while something takes its place, as `hidden` says.
+/// A record's line, which opens and closes it: its caret, the mark of its kind, its title, the
+/// lozenge of the task it is about, and its tags, in the section `at`, as `row` says them, the
+/// lozenge leading into the page `doc` names; out of sight while something takes its place, as
+/// `hidden` says.
 #[component]
-pub(super) fn Head(row: Memo<Option<Row>>, at: SectionAt, #[prop(into)] hidden: Signal<bool>) -> impl IntoView {
+pub(super) fn Head(
+    doc: Signal<Option<Document>>,
+    row: Memo<Option<Row>>,
+    at: SectionAt,
+    #[prop(into)] hidden: Signal<bool>,
+) -> impl IntoView {
+    let kind = Memo::new(move |_| row.with(|r| r.as_ref().map(|r| r.kind)));
+    let about = Memo::new(move |_| {
+        let about = row.with(|r| r.as_ref().and_then(|r| r.about.clone()))?;
+        Some((about, doc.with(|d| d.as_ref().and_then(|d| d.page.clone()))))
+    });
     let title = Memo::new(move |_| row.with(|r| r.as_ref().map(|r| r.title.clone()).unwrap_or_default()));
     let tags = Memo::new(move |_| row.with(|r| r.as_ref().map(|r| shown_tags(at.kind, r)).unwrap_or_default()));
     let cut = Memo::new(move |_| row.with(|r| r.as_ref().is_some_and(|r| r.title_is_cut)));
@@ -119,13 +135,54 @@ pub(super) fn Head(row: Memo<Option<Row>>, at: SectionAt, #[prop(into)] hidden: 
     view! {
         <summary class="record-head" hidden=move || hidden.get() on:click=keep_selection>
             <span class="chevron" aria-hidden="true"></span>
+            {move || kind.get().map(kind_mark)}
             <span class="record-title">
                 <span class="closed-title" class:cut=cut>{title}</span>
                 {move || full.get().map(|html| view! { <span class="open-title md" inner_html=html></span> })}
+                {move || about.get().map(|(about, page)| about_lozenge(&about, page.as_deref()))}
             </span>
             <Tags tags=tags.into()/>
         </summary>
     }
+}
+
+/// The small quiet mark that says what kind of thing a row is, before its title, so that a list of
+/// questions and tasks tells them apart without a word in front of each: the mark, with the word
+/// it stands for on hover and for a screen reader.
+pub(super) fn kind_mark(kind: RowKind) -> impl IntoView {
+    let (class, word) = match kind {
+        RowKind::Ask => ("kind-mark ask", "question"),
+        RowKind::Task => ("kind-mark task", "task"),
+        RowKind::Intention => ("kind-mark intention", "intention"),
+    };
+    view! { <span class=class role="img" aria-label=word title=word></span> }
+}
+
+/// The task a row is about, as that task's lozenge (`lozenges.rs`): its title, cut as a lozenge
+/// cuts one and whole on hover, in the look and leading where [`about_look`] says, in a new tab,
+/// as the view's other links do.
+fn about_lozenge(about: &About, page: Option<&str>) -> impl IntoView {
+    let (tone, href) = about_look(about, page);
+    view! {
+        <a class=format!("loz alone {tone}") href=href target="_blank" rel="noopener noreferrer" title=about.title.clone()>
+            <span class="loz-name">{lozenges::task_words(&about.title)}</span>
+        </a>
+    }
+}
+
+/// How the lozenge of the task a row is about looks, by the name the page's styles give a
+/// lozenge's tone, and where it leads: a task that has ended is struck through, as a finished task
+/// is wherever the page draws its lozenge, and one fwd could not find, which the document names
+/// no page for, is quiet. It leads to the task's page, after the page's address `page`, and
+/// nowhere for a task with no page and while the document names no address, the daemon out of
+/// reach.
+fn about_look(about: &About, page: Option<&str>) -> (&'static str, Option<String>) {
+    let tone = match (&about.path, about.tone) {
+        (None, _) => "quiet",
+        (Some(_), Some(Tone::Ended)) => "done",
+        (Some(_), _) => "link",
+    };
+    (tone, about.path.as_ref().zip(page).map(|(path, page)| format!("{page}{path}")))
 }
 
 /// A record's words, as `row` says them: its lines, less one its title gave way to, and an
@@ -253,18 +310,23 @@ struct Shown {
     at: Option<String>,
 }
 
-/// The tags `row` shows in the section `kind`, less what the section's heading says already: under
-/// Waiting On You, that a question waits on the person, whose time stays; under Active Tasks, a
-/// task's usual state there, in progress.
+/// The tags `row` shows in the section `kind`, less what the section's heading says already and
+/// what an age says by itself: under Waiting On You, that a question waits on the person, whose
+/// time stays; under Active Tasks and under Backlog, a task's usual state there, in progress and
+/// open; and of the tag that says when a task or an intention was last touched, its words.
 fn shown_tags(kind: ListKind, row: &Row) -> Vec<Shown> {
-    let usual =
-        (kind == ListKind::ActiveTasks && row.kind == RowKind::Task).then(|| status_words(ShownStatus::InProgress));
+    let usual = match (kind, row.kind) {
+        (ListKind::ActiveTasks, RowKind::Task) => Some(status_words(ShownStatus::InProgress)),
+        (ListKind::Backlog, RowKind::Task) => Some(status_words(ShownStatus::Open)),
+        _ => None,
+    };
     row.tags
         .iter()
         .filter(|tag| usual.as_ref() != Some(&tag.text) || tag.at.is_some())
         .map(|tag: &Tag| {
             let waits_on_you = kind == ListKind::WaitsOnYou && tag.tone == Some(Tone::Attention);
-            Shown { text: (!waits_on_you).then(|| tag.text.clone()), at: tag.at.clone() }
+            let age_alone = tag.at.is_some() && (waits_on_you || tag.text == TOUCHED);
+            Shown { text: (!age_alone).then(|| tag.text.clone()), at: tag.at.clone() }
         })
         .filter(|shown| shown.text.is_some() || shown.at.is_some())
         .collect()
@@ -301,22 +363,55 @@ mod tests {
     const AT: &str = "2026-11-13T21:52:49Z";
 
     /// A question waiting on the person keeps its time and loses "asked", which its heading says; a
-    /// task in progress under Active Tasks says nothing of its state, and one in another state says
-    /// it; every other tag stands as it is.
+    /// task in progress under Active Tasks says nothing of its state, nor an open one under Backlog,
+    /// and one in another state says it; a task's or an intention's last touch shows as its age
+    /// alone; a task on hold keeps the reason of its hold; every other tag stands as it is.
     #[test]
-    fn no_tag_says_again_what_its_heading_says() {
+    fn no_tag_says_again_what_its_heading_says_and_a_last_touch_is_its_age_alone() {
         let asked = row(RowKind::Ask, vec![tag("asked", Some(Tone::Attention), Some(AT)), tag("in beta", None, None)]);
         assert_eq!(shown_tags(ListKind::WaitsOnYou, &asked), [shown(None, Some(AT)), shown(Some("in beta"), None)]);
-        let task = |state| row(RowKind::Task, vec![tag(state, None, None), tag("in beta", None, None)]);
-        assert_eq!(shown_tags(ListKind::ActiveTasks, &task("in progress")), [shown(Some("in beta"), None)]);
+        let touched = || tag(TOUCHED, None, Some(AT));
+        let task = |state| row(RowKind::Task, vec![tag(state, None, None), tag("in beta", None, None), touched()]);
+        let (elsewhere, age) = (shown(Some("in beta"), None), shown(None, Some(AT)));
+        assert_eq!(shown_tags(ListKind::ActiveTasks, &task("in progress")), [elsewhere.clone(), age.clone()]);
         assert_eq!(
             shown_tags(ListKind::ActiveTasks, &task("in review")),
-            [shown(Some("in review"), None), shown(Some("in beta"), None)]
+            [shown(Some("in review"), None), elsewhere.clone(), age.clone()]
         );
+        assert_eq!(shown_tags(ListKind::Backlog, &task("open")), [elsewhere.clone(), age.clone()]);
+        assert_eq!(
+            shown_tags(ListKind::Backlog, &task("proposed")),
+            [shown(Some("proposed"), None), elsewhere.clone(), age.clone()]
+        );
+        assert_eq!(
+            shown_tags(ListKind::OnHold, &task("waits for the merge")),
+            [shown(Some("waits for the merge"), None), elsewhere, age.clone()]
+        );
+        // A reason that happens to be the word is a reason: it dates nothing.
+        let held_for = row(RowKind::Task, vec![tag(TOUCHED, None, None), touched()]);
+        assert_eq!(shown_tags(ListKind::OnHold, &held_for), [shown(Some(TOUCHED), None), age.clone()]);
+        let intention = row(RowKind::Intention, vec![tag("fulfilled", Some(Tone::Ended), None), touched()]);
+        assert_eq!(shown_tags(ListKind::ActiveIntentions, &intention), [shown(Some("fulfilled"), None), age]);
         let from = row(RowKind::Ask, vec![tag("from lead-sam", None, Some(AT))]);
         assert_eq!(shown_tags(ListKind::ActiveTasks, &from), [shown(Some("from lead-sam"), Some(AT))]);
         let to = row(RowKind::Ask, vec![tag("to no one in particular", None, Some(AT))]);
         assert_eq!(shown_tags(ListKind::WaitsOnOthers, &to), [shown(Some("to no one in particular"), Some(AT))]);
+    }
+
+    /// The lozenge of the task a row is about looks as what the task is, whether or not the page has
+    /// an address to lead to: a task under way leads to its page, a finished one is struck through,
+    /// and one fwd could not find is quiet and leads nowhere.
+    #[test]
+    fn the_lozenge_of_the_task_a_row_is_about_looks_as_the_task_is_and_leads_to_its_page() {
+        let about = |tone, path: Option<&str>| About { title: "Retry".into(), tone, path: path.map(str::to_string) };
+        let (page, path) = ("http://127.0.0.1:7878/", "?p=1#/tasks/2");
+        let leads = Some(format!("{page}{path}"));
+        assert_eq!(about_look(&about(None, Some(path)), Some(page)), ("link", leads.clone()));
+        assert_eq!(about_look(&about(Some(Tone::Ended), Some(path)), Some(page)), ("done", leads));
+        assert_eq!(about_look(&about(None, None), Some(page)), ("quiet", None));
+        // The daemon out of reach, the document names no address: the look stays, the link goes.
+        assert_eq!(about_look(&about(Some(Tone::Ended), Some(path)), None), ("done", None));
+        assert_eq!(about_look(&about(None, Some(path)), None), ("link", None));
     }
 
     /// A row's Answer is the document's action to answer it, whatever else on it asks for words:

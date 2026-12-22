@@ -1065,7 +1065,7 @@ fn few_words(target: Target) -> String {
         Target::Task(id) => (
             id,
             Some(Model::Task),
-            store::task(id).map(|t| store::named(fmt::truncate(&t.title().unwrap_or_default(), 44), &t)),
+            store::task(id).map(|t| store::named(task_words(&t.title().unwrap_or_default()), &t)),
         ),
         Target::Scope(id) => {
             (id, Some(Model::Scope), store::scope(id).map(|s| store::named(s.title().unwrap_or_default(), &s)))
@@ -1078,6 +1078,11 @@ fn few_words(target: Target) -> String {
         Target::Unknown(id) => (id, None, None),
     };
     words.unwrap_or_else(|| store::unheld(id, model))
+}
+
+/// A task's title as its lozenge shows it, cut short.
+pub fn task_words(title: &str) -> String {
+    fmt::truncate(title, 44)
 }
 
 /// How a message begins, in a few words.

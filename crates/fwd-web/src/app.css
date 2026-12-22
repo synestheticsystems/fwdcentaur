@@ -748,16 +748,31 @@ a.section-lines { color: var(--accent); }
    sections, small and quiet, only when the session has more than one. */
 .companion-section h2 { margin-bottom: 7px; font-size: 1rem; }
 .companion-section + .companion-section { margin-top: 20px; }
+/* A section the document marks collapsed (companion/section.rs), the backlog and the tasks on
+   hold: its heading with the count of what it holds, which expands and collapses it, behind the
+   caret a record has. Collapsed, it is that one line, and two of them stand close. */
+.section-toggle { display: inline-flex; align-items: center; gap: 7px; margin-left: -4px; padding: 1px 6px 1px 4px; border-radius: 4px; cursor: pointer; user-select: none; }
+.section-toggle:hover { background: var(--bg); }
+.section-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.section-toggle .chevron { flex: none; margin: 0 1px 1px; }
+.section-toggle[aria-expanded=true] .chevron { margin: 0 1px 3px; transform: rotate(45deg); }
+.section-toggle .pill { font-weight: 400; }
+.companion-section.collapsed h2 { margin-bottom: 0; }
+.companion-section.collapsed + .companion-section.collapsed { margin-top: 8px; }
 .principal { margin-top: 26px; padding-top: 12px; border-top: 1px solid var(--line); }
+/* The groups of the session's subagents, under those of its own thread: indented behind a rule,
+   as what hangs beneath a row is elsewhere on the page. */
+.subagents { margin: 26px 0 0 2px; padding-left: 12px; border-left: 2px solid var(--line); }
+.subagents > .principal:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
 .principal-header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; margin-bottom: 17px; color: var(--muted); }
 .principal-header h2 { font-size: calc(12rem / 14); font-weight: 400; overflow-wrap: anywhere; }
 .principal-tags { margin-left: auto; text-align: right; font-size: calc(11rem / 14); }
 .companion .records { list-style: none; margin: 0; padding: 0; }
 .companion-section:not(.primary) .records > li + li { border-top: 1px solid var(--line); }
-/* A record's line: the caret, the title, which opens it, and its tags at the right of the title's
-   last line. Its title's words can be selected without opening or closing it. */
+/* A record's line: the caret, the mark of its kind, the title, which opens it, and its tags at the
+   right of the title's last line. Its title's words can be selected without opening or closing it. */
 .record { min-width: 0; }
-.record-head { display: grid; grid-template-columns: 12px minmax(0, 1fr) auto; column-gap: 7px; padding: 6px 4px; border-radius: 4px; }
+.record-head { display: grid; grid-template-columns: 12px 11px minmax(0, 1fr) auto; column-gap: 7px; padding: 6px 4px; border-radius: 4px; }
 .companion-section:not(.primary) .record-head { padding-block: 8px; }
 summary.record-head { list-style: none; cursor: pointer; -webkit-user-select: text; user-select: text; }
 summary.record-head::-webkit-details-marker { display: none; }
@@ -766,7 +781,18 @@ summary.record-head:hover { background: var(--bg); }
 summary.record-head:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .chevron { width: 6px; height: 6px; margin: 7px 0 0 1px; border-right: 1.25px solid var(--muted); border-bottom: 1.25px solid var(--muted); transform: rotate(-45deg); }
 details[open] > summary .chevron { margin-top: 5px; transform: rotate(45deg); }
+/* What kind of thing a record is (companion/record.rs), a small quiet mark before its title in
+   the muted colour of a lozenge's glyph, never a word: a question's question mark, a task's box,
+   as the Graph draws a task, an intention's diamond. */
+.kind-mark { color: var(--muted); font-size: calc(11rem / 14); font-weight: 600; line-height: calc(20em / 11); text-align: center; }
+.kind-mark.ask::before { content: "?"; }
+.kind-mark.task::before, .kind-mark.intention::before { content: ""; display: block; border: 1.25px solid var(--muted); }
+.kind-mark.task::before { width: 7px; height: 7px; margin: 6px auto 0; border-radius: 2px; }
+.kind-mark.intention::before { width: 6px; height: 6px; margin: 7px auto 0; transform: rotate(45deg); }
 .record-title { min-width: 0; overflow-wrap: anywhere; }
+/* The task a record is about, as that task's lozenge after its title, on the title's line. */
+.record-title .loz.alone { margin-left: 6px; }
+details[open] > summary .open-title + .loz.alone { margin: 4px 0 0; }
 .companion-section.primary details[open] > summary .record-title { font-weight: 500; }
 .open-title { display: none; }
 details[open] > summary .closed-title.cut { display: none; }
@@ -834,7 +860,7 @@ summary.record-head[hidden] { display: none; }
    that hovers each is a finger's height. */
 .companion .btn:focus-visible, .companion .copy-id:focus-visible, .crossout-option input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 @media (hover: none) {
-  .companion .btn, .companion .copy-id, .companion .record-head { min-height: 44px; }
+  .companion .btn, .companion .copy-id, .companion .record-head, .companion .section-toggle { min-height: 44px; }
 }
 /* A reply the daemon has not confirmed whose question's row is gone (companion/replies.rs): under
    the title, above what the view shows, with its words as sent, why, and what the person can do. */
@@ -853,5 +879,5 @@ summary.record-head[hidden] { display: none; }
   .attribution-at::before { content: none; }
 }
 @media (forced-colors: active) {
-  .chevron { border-color: ButtonText; }
+  .chevron, .kind-mark.task::before, .kind-mark.intention::before { border-color: ButtonText; }
 }
