@@ -10,6 +10,10 @@
   --unread: #fff8e6;
   --danger: #c23b3b;
   --ok: #2b8a4b;
+  /* The colour of a row's age in the companion view, by how fresh the row is (.row-tags time). */
+  --age-fresh: #1d2330;
+  --age-recent: #434a58;
+  --age-old: #697180;
   /* The page's text takes its size and its fonts from what shows it, so that in VS Code's panel
      it reads as the workbench around it, and its code as the editor. VS Code puts the
      workbench's font (--vscode-font-size, 13 px by default, and --vscode-font-family) and the
@@ -37,6 +41,9 @@
     --line: #2b313b;
     --accent: #5b8cff;
     --unread: #2a2717;
+    --age-fresh: #e6e8ec;
+    --age-recent: #c0c6cf;
+    --age-old: #9aa3b2;
   }
 }
 * { box-sizing: border-box; }
@@ -830,10 +837,15 @@ details[open] > summary > .hold-reason { display: none; }
   .hold-reason { -webkit-line-clamp: 1; line-clamp: 1; }
 }
 /* How fresh a row is (fwd_core::session_view::Freshness), as a subtle difference in the colour of
-   its age: one touched within a day in the ink colour, one touched within seven days as the tags
-   beside it, and an older one quieter, as a resolved message is. */
-.row-tags time.fresh { color: var(--ink); }
-.row-tags time.old { opacity: .7; }
+   its age, a fresher row's standing out the more: one touched within a day in the ink colour, one
+   that has stood for seven days or longer as quiet as the tags beside it, and one between them
+   halfway between the two. Each step is an opaque colour of its own with a light and a dark value
+   (--age-fresh, --age-recent, --age-old), and none is below 4.5 to 1 against the view's ground or
+   a row's under the pointer, so that the oldest age still reads: in the light theme the old step
+   is a shade darker than the muted colour, which is 4.45 to 1 on a row under the pointer. */
+.row-tags time.fresh { color: var(--age-fresh); }
+.row-tags time.recent { color: var(--age-recent); }
+.row-tags time.old { color: var(--age-old); }
 /* An opened record: its lines, which start under its title's text, an intention's behind a rule
    that stands there; an intention's attribution at the right, smaller and quieter, beneath its
    words in a narrow pane and beside them from 600 px; then its short id and the link to its page
