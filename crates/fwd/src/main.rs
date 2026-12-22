@@ -4714,8 +4714,10 @@ fn task_text(t: &Value) -> String {
     if t["needs_review"] == json!(true) {
         about.push("needs review".into());
     }
+    // The hold the task carries, whatever its status: one that a build from before D281 left on a
+    // task that is neither open nor in progress shows nowhere else, and a release ends it.
     if let Some(hold) = t["hold"].as_str() {
-        about.push(format!("held: {hold}"));
+        about.push(format!("hold: {hold}"));
     }
     if let Some(date) = t["not_before"].as_i64() {
         about.push(not_before::words(date));
@@ -7213,6 +7215,23 @@ mod tests {
         let refusal = include(&["--include", "relations,everything"]).unwrap_err();
         let expected = "invalid value 'everything' for '--include <INCLUDE>': --include takes relations and messages";
         assert!(refusal.contains(expected), "{refusal}");
+    }
+
+    /// For people `fwd task show` names the hold a task carries as `hold: <reason>`, whatever its
+    /// status: on a task on hold, and on a finished one that keeps a hold a build from before D281
+    /// wrote, which no status shows. A task with no hold has no such line.
+    #[test]
+    fn a_tasks_text_names_the_hold_it_carries_whatever_its_status() {
+        let task = |status: &str, hold: Value| {
+            let id = EntityId::from_bytes([7; 32]).to_base64();
+            task_text(&json!({"id": id, "title": "Retry on disconnect", "status": status, "hold": hold}))
+        };
+        for status in ["on_hold", "done"] {
+            let text = task(status, json!("waits for the merge of pull request 12"));
+            let about = text.lines().nth(1).unwrap_or_default();
+            assert_eq!(about, "unassigned · hold: waits for the merge of pull request 12", "{status}: {text}");
+        }
+        assert_eq!(task("open", Value::Null).lines().nth(1), Some("unassigned"));
     }
 
     /// The words of every command that runs (`task create`, `inbox` and `inbox pop`), for the

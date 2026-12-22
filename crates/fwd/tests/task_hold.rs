@@ -195,7 +195,8 @@ fn a_hold_ends_with_a_release_or_the_tasks_next_move_and_a_start_resumes_nothing
 /// task's status: the answer of `fwd task hold` itself, `task show`, `task explain`, `task list`
 /// and `graph`, as JSON and in the line for people; where another record's lines name the task, a
 /// checklist it is a step of and a decision it cites; and `fwd capabilities` lists the word. The
-/// JSON keeps the reason under `hold`, and a release puts back what the task stores.
+/// JSON keeps the reason under `hold`, which `task show` prints for people as the hold the task
+/// carries, `hold: <reason>`, and a release puts back what the task stores.
 #[test]
 fn a_task_on_hold_reads_on_hold_wherever_a_command_prints_its_status() -> Result<()> {
     let s = Scratch::new()?;
@@ -212,7 +213,7 @@ fn a_task_on_hold_reads_on_hold_wherever_a_command_prints_its_status() -> Result
     let line = format!("{task} Retry on disconnect [on_hold] (not_ready)\n");
     assert_eq!(s.text(&["task", "list"])?, line);
     let shown = s.text(&["task", "show", &task])?;
-    assert!(shown.starts_with(&line) && shown.contains(&format!("held: {REASON}")), "{shown}");
+    assert!(shown.starts_with(&line) && shown.contains(&format!(" · hold: {REASON}\n")), "{shown}");
 
     let review = s.file("Review the retry", &[])?;
     s.run(&["step", "add", &review, &task])?;
