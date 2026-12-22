@@ -166,9 +166,11 @@ a tenth narrower than its columns, wide characters fit in two columns each, and 
 to a fifth wider. So each card's text is clipped to the card: what runs past it, as a title in
 capitals can, never shows outside it.
 
-A card faded to half its opacity is blocked by an unfinished accepted prerequisite or on hold, and
-says which in a chip, Blocked or On hold, with its priority unchanged; a card on hold says so as its
-status too, whatever its task stores beneath. A cancelled or rejected
+A card faded to half its opacity is blocked by an unfinished accepted prerequisite or on hold, with
+its priority unchanged. One that is blocked says so in a chip, Blocked. One on hold says so once, as
+its status, whatever its task stores beneath, and carries no chip that says it again; a hold that
+shows as no status, which a build from before D281 could leave on a task proposed or in review,
+keeps the chip On hold, the only thing on its card that says it. A cancelled or rejected
 prerequisite reads Check dependency, as does one the node does not hold, and one the daemon has not
 answered for yet Dependency unknown. A prerequisite of another project counts as finished once it is
 done there and blocks until then, as the command line judges it. Availability comes from the store's

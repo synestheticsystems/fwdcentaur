@@ -95,7 +95,8 @@ pub(super) fn read(selection: &TaskSelection, presentation: &Presentation) -> Ca
         let assignee = ops::assignee_of(task).ok().flatten().map(store::handle_of);
         let metadata = wallboard_metadata(status, assignee.as_deref());
         let priority = task.priority().ok().flatten();
-        let (footer, footer_rows) = wallboard_footer(&names, &metadata, priority, content_width, availability);
+        let chips = wallboard_availability_chips(status, availability);
+        let (footer, footer_rows) = wallboard_footer(&names, &metadata, priority, content_width, &chips);
         let title = task.title().unwrap_or_default();
         let what = task.what().unwrap_or_default().split_whitespace().collect::<Vec<_>>().join(" ");
         let mut revision = std::hash::DefaultHasher::new();
@@ -248,18 +249,29 @@ fn wallboard_metadata(status: ShownStatus, assignee: Option<&str>) -> String {
     }
 }
 
+/// The chips that say what holds a card's task back: what `availability` says of it, less the hold
+/// of a task shown with the status on hold, which the card's status says beside them, so that the
+/// card says on hold once. A hold that shows as no status, one a build from before D281 left on a
+/// task proposed or in review, keeps its chip, the only thing on its card that says it. Whether the
+/// card fades is `availability`'s own to say (`Availability::quiet`), with or without the chip.
+fn wallboard_availability_chips(status: ShownStatus, availability: &Availability) -> Vec<&'static str> {
+    let said_by_status = status == ShownStatus::OnHold;
+    Availability { held: availability.held && !said_by_status, ..availability.clone() }.labels()
+}
+
+/// The markup of a card's footer and how many rows it takes: the chips `availability` names, then
+/// its scopes' `names`, each a chip, then `metadata`, and its priority at the right.
 fn wallboard_footer(
     names: &[String],
     metadata: &str,
     priority: Option<i64>,
     width: f64,
-    availability: &Availability,
+    availability: &[&str],
 ) -> (String, usize) {
     let (mut x, mut row) = (12.0, 0usize);
     let right = width - 12.0 - if priority.is_some() { 44.0 } else { 0.0 };
     let mut markup = String::new();
-    let availability_labels = availability.labels();
-    let chips = availability_labels
+    let chips = availability
         .iter()
         .map(|name| (*name, "wallboard-availability"))
         .chain(names.iter().map(|name| (name.as_str(), "wallboard-scope")));

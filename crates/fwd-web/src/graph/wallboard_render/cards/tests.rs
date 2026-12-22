@@ -7,8 +7,7 @@ use fwd_core::rules::shown_status;
 
 #[test]
 fn wallboard_priority_has_its_own_lozenge_without_replacing_actual_metadata() {
-    let (markup, rows) =
-        wallboard_footer(&["Example scope".into()], "open · teammate", Some(1), 440.0, &Availability::default());
+    let (markup, rows) = wallboard_footer(&["Example scope".into()], "open · teammate", Some(1), 440.0, &[]);
     assert_eq!(rows, 1);
     assert!(markup.contains("wallboard-priority p1"));
     assert!(markup.contains(">P1</text>"));
@@ -21,7 +20,7 @@ fn wallboard_cards_grow_with_footer_rows_and_a_parent_line_and_scale_with_text()
     let mut presentation = Presentation { node_width: 360, ..Default::default() };
     let names: Vec<String> =
         ["Design & planning", "Release preparation", "A third longer scope"].map(Into::into).into();
-    let (_, rows) = wallboard_footer(&names, "open · teammate", Some(1), 360.0, &Availability::default());
+    let (_, rows) = wallboard_footer(&names, "open · teammate", Some(1), 360.0, &[]);
     assert_eq!(rows, 3, "the chips and metadata wrap onto three footer rows");
     assert_eq!(wallboard_card_size(&presentation, 0, false), (360.0, 149.0), "an empty footer keeps the base card");
     assert_eq!(wallboard_card_size(&presentation, 1, false), (360.0, 149.0));
@@ -33,7 +32,7 @@ fn wallboard_cards_grow_with_footer_rows_and_a_parent_line_and_scale_with_text()
 
 #[test]
 fn a_scope_chip_of_wide_characters_is_reckoned_two_columns_a_character() {
-    let chip = |name: &str| wallboard_footer(&[name.into()], "", None, 360.0, &Availability::default()).0;
+    let chip = |name: &str| wallboard_footer(&[name.into()], "", None, 360.0, &[]).0;
     assert!(chip("設計と計画").contains(r#"<rect width="94""#), "ten columns at 7.6 pixels, and 18 of padding");
     assert!(chip("Plans").contains(r#"<rect width="56""#), "five columns");
 }
@@ -45,7 +44,7 @@ fn wallboard_scope_chips_wrap_onto_rows_and_are_escaped() {
         "",
         None,
         240.0,
-        &Availability::default(),
+        &[],
     );
     assert!(rows >= 2);
     assert!(!chips.contains("<scope>"));
@@ -201,7 +200,8 @@ fn a_task_on_hold_is_drawn_as_on_hold_where_on_hold_is_chosen_whatever_it_stores
         let metadata = wallboard_metadata(status, Some("teammate"));
         assert_eq!(metadata, "on hold · teammate", "{stored} beneath");
         let availability = Availability::of(id(n), Some(reason.into()), &[]);
-        let (footer, footer_rows) = wallboard_footer(&[], &metadata, None, 360.0, &availability);
+        let chips = wallboard_availability_chips(status, &availability);
+        let (footer, footer_rows) = wallboard_footer(&[], &metadata, None, 360.0, &chips);
         let drawn = DrawnTask {
             id: id(n),
             title: "Draw the panel".into(),
@@ -220,6 +220,63 @@ fn a_task_on_hold_is_drawn_as_on_hold_where_on_hold_is_chosen_whatever_it_stores
         assert!(frame.contains("wallboard-node status-on_hold"), "{frame}");
         assert!(frame.contains("on hold · teammate"), "{frame}");
         assert!(!frame.contains(&fmt::status_label(stored.into())), "it says nowhere that it is {stored}: {frame}");
+    }
+}
+
+/// A card on hold says on hold once, as its status, and carries no chip that says it again,
+/// whether its task stores open or in progress beneath; it fades all the same, as every card that
+/// is held or blocked does. What else holds its task back keeps its chip: one on hold that waits
+/// for a prerequisite too says Blocked beside its status. A hold that shows as no status, one a
+/// build from before D281 left on a task proposed or in review, keeps its chip, the only thing on
+/// its card that says it.
+#[test]
+fn a_card_on_hold_says_on_hold_once_as_its_status_and_fades_all_the_same() {
+    use fwd_core::rules::Dependency::Here;
+    let reason = "waits for the merge of pull request 12";
+    let held = Availability::of(id(1), Some(reason.into()), &[]);
+    let blocked_too = Availability::of(id(1), Some(reason.into()), &[Here(id(2), Some(TaskStatus::Open))]);
+    // What the frame draws of the one card of a task shown with `status` that `availability` holds
+    // back: the frame less its hover texts, which say again what is drawn beside them.
+    let drawn = |status: ShownStatus, availability: &Availability| {
+        let chips = wallboard_availability_chips(status, availability);
+        let metadata = wallboard_metadata(status, Some("teammate"));
+        let (footer, footer_rows) = wallboard_footer(&[], &metadata, None, 360.0, &chips);
+        let task = DrawnTask {
+            id: id(1),
+            title: "Draw the panel".into(),
+            what: String::new(),
+            status,
+            priority: None,
+            footer,
+            footer_rows,
+            waiting: availability.quiet(),
+            revision: 0,
+        };
+        let cards = wallboard_cards(vec![task], &[], &Presentation::default());
+        let frame = super::super::markup::frame(&cards, &super::super::Placing::of(&cards).pack(), &HashMap::new());
+        let (mut shown, mut rest) = (String::new(), frame.as_str());
+        while let Some((before, after)) = rest.split_once("<title>") {
+            shown.push_str(before);
+            rest = after.split_once("</title>").map_or("", |(_, after)| after);
+        }
+        shown + rest
+    };
+    let says_on_hold = |drawn: &str| drawn.to_lowercase().matches("on hold").count();
+    let chip = |label: &str| format!(r#"<text x="9" y="15">{label}</text>"#);
+    for stored in [TaskStatus::Open, TaskStatus::InProgress] {
+        let status = shown_status(stored, Some(reason));
+        let card = drawn(status, &held);
+        assert_eq!(says_on_hold(&card), 1, "{stored} beneath: {card}");
+        assert!(card.contains(">on hold · teammate<") && !card.contains("wallboard-availability"), "{card}");
+        assert!(card.contains("status-on_hold availability-waiting"), "it fades as a held card does: {card}");
+        let card = drawn(status, &blocked_too);
+        assert_eq!(says_on_hold(&card), 1, "{stored} beneath, and blocked: {card}");
+        assert!(card.contains(&chip("Blocked")) && card.contains("availability-waiting"), "{card}");
+    }
+    for stored in [TaskStatus::Proposed, TaskStatus::InReview] {
+        let card = drawn(shown_status(stored, Some(reason)), &held);
+        assert_eq!(says_on_hold(&card), 1, "{stored}, with a hold that is no status of it: {card}");
+        assert!(card.contains(&chip("On hold")) && card.contains("availability-waiting"), "{card}");
     }
 }
 
