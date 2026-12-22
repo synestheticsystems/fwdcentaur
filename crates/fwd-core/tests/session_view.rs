@@ -2,15 +2,16 @@
 //! one store in memory: whose groups it holds and in what order whichever project it is read
 //! through, the person it is for resolved once and strictly in each project, the questions they
 //! answered, which of an agent's sections each of its tasks stands in, what a subagent is doing
-//! while a task of its is on hold, the records a text cites named, never shown by id, and the
-//! session's active intentions, with what the view's live reads follow of whose words each holds,
-//! and the view of a conversation no command has recorded, followed on a store too large to read
-//! whole, and of a recorded one, followed through the undoing of its record. How a read becomes a
-//! document is tested beside it (src/session_view/tests.rs).
+//! while a task of its is on hold, the task a question is about, the records a text cites named,
+//! never shown by id, and the session's active intentions, with when each was last touched and what
+//! the view's live reads follow of whose words each holds, and the view of a conversation no
+//! command has recorded, followed on a store too large to read whole, and of a recorded one,
+//! followed through the undoing of its record. How a read becomes a document is tested beside it
+//! (src/session_view/tests.rs).
 
 use ankurah::property::{Json, Ref};
 use ankurah::{policy::DEFAULT_CONTEXT, Context, EntityId};
-use ankurah_commons::records::{Attribution, ClosedView};
+use ankurah_commons::records::{Attribution, ClosedView, EditedView};
 use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::Result;
 use fwd_core::decision_log::date;
@@ -98,6 +99,16 @@ async fn view(graph: &ProjectGraph, reader: Reader<'_>) -> Result<Value> {
 
 fn asking(to: EntityId) -> MessageContext {
     MessageContext { to: Some(to.to_base64()), ..Default::default() }
+}
+
+/// The tags of `row` less the one that says when it was last touched, which is the last of them
+/// and the only one with a time.
+fn tags_but_touched(row: &Value) -> Value {
+    let mut tags = row["tags"].as_array().cloned().unwrap_or_default();
+    let touched = tags.pop().unwrap_or(Value::Null);
+    assert!(touched["text"] == session_view::TOUCHED && touched["at"].is_string(), "{row}");
+    assert!(tags.iter().all(|tag| tag["at"].is_null()), "{row}");
+    json!(tags)
 }
 
 /// The rows of the list `section` of the group `g`.
@@ -265,27 +276,50 @@ async fn an_agents_tasks_stand_among_its_active_tasks_in_its_backlog_or_on_hold(
     Ok(())
 }
 
-/// A subagent's group says what it is doing, the first task it has in progress, and a task on hold
-/// is in progress nowhere (D281, "A task on hold has the status on hold: it is in progress
-/// nowhere"): put on hold, the task the subagent started is not what it is doing, and released, it
-/// is again.
+/// A subagent's group says what it is doing, the first task it has in progress, and how many
+/// active tasks it has; and a task on hold is in progress nowhere (D281, "A task on hold has the
+/// status on hold: it is in progress nowhere"): put on hold, the task the subagent started is not
+/// what it is doing and is no active task of its, and released, it is again.
 #[tokio::test]
 async fn a_subagent_is_not_doing_a_task_on_hold() -> Result<()> {
     let t = two().await?;
     let spec = CreateTask { title: "Retry on disconnect".into(), ..Default::default() };
     let task = ops::create_task(&t.alpha, t.tester, spec).await?;
     ops::start(&t.alpha, t.subagent, task, None).await?;
-    // The tags of the subagent's group, the third: its role, its project, then what it is doing.
+    // The tags of the subagent's group, the third: its role, its project, then what it is doing
+    // and how many active tasks it has.
     let tags = || async {
         let json = view(&t.alpha, Reader::Identity("tester")).await?;
         let tags = json["principals"][2]["tags"].as_array().cloned().unwrap_or_default();
         anyhow::Ok(tags.iter().filter_map(|tag| tag["text"].as_str().map(str::to_string)).collect::<Vec<_>>())
     };
-    assert_eq!(tags().await?, ["implementer", "alpha", "Retry on disconnect"]);
+    assert_eq!(tags().await?, ["implementer", "alpha", "Retry on disconnect", "1 active task"]);
     ops::hold(&t.alpha, task, "waits for the merge of pull request 12").await?;
-    assert_eq!(tags().await?, ["implementer", "alpha"]);
+    assert_eq!(tags().await?, ["implementer", "alpha", "no active tasks"]);
     ops::release(&t.alpha, task).await?;
-    assert_eq!(tags().await?, ["implementer", "alpha", "Retry on disconnect"]);
+    assert_eq!(tags().await?, ["implementer", "alpha", "Retry on disconnect", "1 active task"]);
+    Ok(())
+}
+
+/// A question asked about a task carries that task for its lozenge: its title and its page, and
+/// that it has ended once it is finished. A question about no task carries none.
+#[tokio::test]
+async fn a_question_about_a_task_carries_the_task_it_is_about() -> Result<()> {
+    let t = two().await?;
+    let spec = CreateTask { title: "Retry on disconnect".into(), ..Default::default() };
+    let task = ops::create_task(&t.alpha, t.tester, spec).await?;
+    let about = MessageContext { task_id: Some(task), ..asking(t.tester) };
+    ops::post_message(&t.alpha, t.lead, "Should this task cover the page too?", Priority::Now, about).await?;
+    ops::post_message(&t.alpha, t.lead, "Is the backoff doubled?", Priority::Next, asking(t.tester)).await?;
+    let abouts = || async {
+        let json = view(&t.alpha, Reader::Identity("tester")).await?;
+        anyhow::Ok(rows(&json, 0, "waits_on_you").iter().map(|row| row["about"].clone()).collect::<Vec<_>>())
+    };
+    let alpha = t.alpha.projects().await?.into_iter().find(|p| p.name == "alpha").expect("alpha").uuid;
+    let path = format!("?p={alpha}#/tasks/{}", task.to_base64());
+    assert_eq!(abouts().await?, [json!({"title": "Retry on disconnect", "tone": null, "path": path}), Value::Null]);
+    ops::transition(&t.alpha, t.tester, task, Verb::Done, None).await?;
+    assert_eq!(abouts().await?[0], json!({"title": "Retry on disconnect", "tone": "ended", "path": path}));
     Ok(())
 }
 
@@ -412,25 +446,26 @@ async fn the_active_intentions_are_those_assigned_to_the_sessions_own_thread() -
     let day = date(ours.1 .1.created()?.unix_millis());
     let mut shown = row(&ours);
     shown["actions"] = json!([]);
+    shown["tags"] = tags_but_touched(&shown);
     assert_eq!(
         shown,
         json!({
             "id": ours.0.id().to_base64(), "kind": "intention", "title": "Readers keep their place",
-            "title_is_cut": false, "tags": [],
+            "title_is_cut": false, "about": null, "tags": [],
             "lines": ["The list stays where I left it.", "In the words of Ines Moreau (design), who alone can retitle or withdraw it."],
             "attribution": {"by": "Ines Moreau (design)", "at": day}, "path": null, "actions": [],
         })
     );
     assert_eq!(
-        (&row(&theirs)["tags"], &row(&theirs)["lines"]),
-        (&json!([{"text": "beta", "tone": null, "at": null}]), &json!([]))
+        (tags_but_touched(&row(&theirs)), &row(&theirs)["lines"]),
+        (json!([{"text": "beta", "tone": null, "at": null}]), &json!([]))
     );
-    assert_eq!((&row(&betas)["title"], &row(&betas)["tags"]), (&json!("Logs name their run"), &json!([])));
+    assert_eq!((&row(&betas)["title"], tags_but_touched(&row(&betas))), (&json!("Logs name their run"), json!([])));
     let closure = t.alpha.component_of::<ClosedView>(&done.0).await?.expect("closed");
     let closed = date(closure.closed()?.expect("when it closed").unix_millis());
     let still = "It stays on this session until lead-sam takes it off.";
     assert_eq!(row(&done)["lines"], json!(["A short name.", format!("fulfilled on {closed}"), still]));
-    assert_eq!(row(&done)["tags"], json!([{"text": "fulfilled", "tone": "ended", "at": null}]));
+    assert_eq!(tags_but_touched(&row(&done)), json!([{"text": "fulfilled", "tone": "ended", "at": null}]));
     let closure = t.alpha.component_of::<ClosedView>(&dropped.0).await?.expect("closed");
     let closed = date(closure.closed()?.expect("when it closed").unix_millis());
     let why = format!("withdrawn on {closed}: the search team owns it");
@@ -485,7 +520,7 @@ async fn a_row_acts_as_the_persons_principal_where_the_intention_is_placed() -> 
     assert_eq!(labels(&in_alpha), ["Respond", "Not for this session"], "{in_alpha}");
     assert!(by(&in_alpha).iter().all(|p| *p == json!(t.tester.to_base64())), "{in_alpha}");
     assert_eq!(in_alpha["actions"][1]["act"], holders, "the subagent's assignment stays");
-    assert_eq!(in_alpha["tags"], json!([{"text": "in lead-sam's words", "tone": null, "at": null}]));
+    assert_eq!(tags_but_touched(&in_alpha), json!([{"text": "in lead-sam's words", "tone": null, "at": null}]));
     assert_eq!(in_alpha["lines"], json!(["In the words of lead-sam, who alone can retitle or withdraw it."]));
     Ok(())
 }
@@ -603,6 +638,69 @@ mod sparse {
         pub created_by: Ref<Principal>,
         pub via: Json,
     }
+}
+
+/// An accepted `assigned_to` from `intention` to `principal`, made at `created`, written as a write
+/// from another node leaves one, so that when it was made does not rest on this machine's clock.
+async fn assigned_at(t: &Two, intention: EntityId, principal: EntityId, created: i64) -> Result<()> {
+    let trx = t.alpha.begin();
+    trx.create(&Relation {
+        project: t.alpha.project(),
+        kind: RelationKind::AssignedTo,
+        from_id: intention,
+        to_id: principal,
+        status: RelationStatus::Accepted,
+        created_by: Ref::new(principal),
+        created,
+        via: Json::new(json!({})),
+        note: None,
+        position: None,
+        closed_by: None,
+        closed: None,
+        closed_reason: None,
+    })
+    .await?;
+    trx.commit().await?;
+    Ok(())
+}
+
+/// An intention's row says when it was last touched: the later of its own last change, which is
+/// its making, then its last rewording, then its end, and the moment it came to the session, its
+/// assignment to a principal of the session's own thread, the latest where several hold it.
+#[tokio::test]
+async fn an_intention_is_dated_by_the_later_of_its_last_change_and_its_coming_to_the_session() -> Result<()> {
+    let t = two().await?;
+    let it = intentions::create(&t.alpha, t.tester, "Readers keep their place", "As I left it.".into(), None).await?;
+    // Assigned long before it was made, as far as the relation says: its making is the later.
+    assigned_at(&t, it.0.id(), t.lead, 1_000).await?;
+    let touched = || async {
+        let json = view(&t.alpha, Reader::Identity("tester")).await?;
+        let row = &json["sections"][0]["records"][0];
+        let last = row["tags"].as_array().and_then(|tags| tags.last()).cloned().unwrap_or(Value::Null);
+        assert_eq!(last["text"], session_view::TOUCHED, "{json}");
+        anyhow::Ok(last["at"].as_str().unwrap_or_default().to_string())
+    };
+    let made = touched().await?;
+    assert!(made.as_str() > "2026" && made.as_str() < "2100", "when it was made, not when it was assigned: {made}");
+
+    // A second later, so that the change shows in a time that counts whole seconds.
+    let a_second = Duration::from_millis(1_100);
+    tokio::time::sleep(a_second).await;
+    assert!(intentions::reword(&t.alpha, t.tester, &it, Some("Readers keep their places"), None, None, None).await?);
+    let reworded = touched().await?;
+    assert!(reworded > made, "its last rewording: {reworded} after {made}");
+    assert!(t.alpha.component_of::<EditedView>(&it.0).await?.is_some());
+
+    tokio::time::sleep(a_second).await;
+    intentions::fulfil(&t.alpha, t.tester, &it, None, None, None).await?;
+    let ended = touched().await?;
+    assert!(ended > reworded, "its end: {ended} after {reworded}");
+
+    // Its principal of beta, of the same thread, is assigned it in 2100: the latest assignment, and
+    // later than any change.
+    assigned_at(&t, it.0.id(), t.their_lead, 4_102_444_800_000).await?;
+    assert_eq!(touched().await?, "2100-01-01T00:00:00Z");
+    Ok(())
 }
 
 /// An assignment that cannot be followed fails nothing: one of an id that names nothing, and one

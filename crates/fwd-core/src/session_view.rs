@@ -71,6 +71,11 @@ pub const OUT_OF_REACH: &str =
 /// How a principal the view cannot find is named, without its id.
 const NOT_FOUND: &str = "someone fwd cannot find";
 
+/// What the tag that dates a task's or an intention's row says: when the row was last touched, the
+/// later of the record's own last change and the moment it came to the session. A question's row is
+/// dated by the tag that says when it was asked. Whoever draws a row may show the age alone.
+pub const TOUCHED: &str = "touched";
+
 /// The view of one session at one moment. It holds no clock reading and no counter, so that two
 /// documents are equal when nothing they show changed; an age is a tag's `at`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -97,8 +102,11 @@ pub struct Group {
     pub id: EntityId,
     /// Its name.
     pub title: String,
-    /// Its role, its project, for a subagent the task it has in progress, and how many unread
-    /// notifications it has, when it has any.
+    /// Whether the principal is bound to the session's own thread. A subagent's group, where it is
+    /// not, stands under the session's own agent.
+    pub own_thread: bool,
+    /// Its role, its project, for a subagent the task it has in progress and how many active tasks
+    /// it has, and how many unread notifications it has, when it has any.
     pub tags: Vec<Tag>,
     pub lines: Vec<String>,
     /// Those with records or lines, in [`ListKind`]'s order.
@@ -165,6 +173,12 @@ pub struct Row {
     /// question's is where its text is longer than its title. A reader that shows that text need
     /// not show the title above it.
     pub title_is_cut: bool,
+    /// The task the row is about: a question's, where it was asked about one; none for any other
+    /// row.
+    pub about: Option<About>,
+    /// What the row is tagged with, one of them, the only one with an `at`, saying when it was last
+    /// touched: a question's is the tag that says when it was asked, a task's and an intention's
+    /// [`TOUCHED`], the last of its tags.
     pub tags: Vec<Tag>,
     /// The record's own text as one Markdown block, cut where it is long, its references named;
     /// none for a task with no what, and none where the title holds the whole text, which `lines`
@@ -180,6 +194,17 @@ pub struct Row {
     /// Where the page shows it, after the page's address.
     pub path: Option<String>,
     pub actions: Vec<Action>,
+}
+
+/// The task a row is about, as a reader draws its lozenge on the row's own line.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct About {
+    /// The task's title, plain text on one line.
+    pub title: String,
+    /// [`Tone::Ended`] once the task is done, cancelled or rejected.
+    pub tone: Option<Tone>,
+    /// Where the page shows the task, after the page's address; none for one fwd cannot find.
+    pub path: Option<String>,
 }
 
 /// Whose words a row holds, and the day they were last written down.
@@ -216,7 +241,8 @@ pub enum Tone {
     /// It waits on the person.
     Attention,
     /// The record has ended: an intention fulfilled or withdrawn, which stays on the session until
-    /// whoever holds it takes it off, so that a reader can show it apart from those still open.
+    /// whoever holds it takes it off, so that a reader can show it apart from those still open; and
+    /// the task a row is about, once it is done, cancelled or rejected.
     Ended,
 }
 
@@ -347,9 +373,9 @@ pub async fn read(graph: &ProjectGraph, named: &str, reader: Reader<'_>) -> Resu
         .find(|(project, _)| project.record == graph.record())
         .map(|(project, _)| project.uuid)
         .ok_or_else(|| anyhow!("the node holds no record of the project the view joined through"))?;
-    let records = holdings.iter().flat_map(|h| h.sections.iter().flat_map(|s| &s.records));
-    let texts = records.flat_map(|r| [Some(r.title.as_str()), r.text.as_deref(), r.hold_reason()]).flatten();
-    let cited = Cited::read(graph, here, texts).await?;
+    let records = || holdings.iter().flat_map(|h| h.sections.iter().flat_map(|s| &s.records));
+    let texts = records().flat_map(|r| [Some(r.title.as_str()), r.text.as_deref(), r.hold_reason()]).flatten();
+    let cited = Cited::read(graph, here, texts, records().filter_map(|r| r.about)).await?;
     let names =
         known.projects.iter().flat_map(|(_, all)| all).filter_map(|p| Some((p.id(), p.handle().ok()?))).collect();
     let projects = known.projects.into_iter().map(|(project, _)| project).collect();
@@ -533,6 +559,7 @@ impl Held {
         Group {
             id: h.principal,
             title: plain(&h.handle, TITLE_LIMIT),
+            own_thread,
             tags: self.group_tags(h, own_thread),
             lines: Vec::new(),
             sections,
@@ -540,7 +567,9 @@ impl Held {
     }
 
     /// A group's tags: what the principal is, its project, for a subagent what it is doing (the
-    /// first task it has in progress, which a task on hold is not), and its unread notifications.
+    /// first task it has in progress, which a task on hold is not) and how many active tasks it
+    /// has, so that its group says what it works on before any section does, and its unread
+    /// notifications.
     fn group_tags(&self, h: &Holding, own_thread: bool) -> Vec<Tag> {
         let what = match (h.kind, h.role) {
             (PrincipalKind::Human, _) => "person".to_string(),
@@ -551,6 +580,12 @@ impl Held {
         if !own_thread {
             let doing = h.assigned().find(|(_, status)| *status == ShownStatus::InProgress);
             tags.extend(doing.map(|(r, _)| Tag::plain(&self.cited.plain(&r.title))));
+            let active = h.assigned().filter(|(_, status)| status.listed_as() == Some(ListedAs::Active)).count();
+            tags.push(Tag::plain(&match active {
+                0 => "no active tasks".to_string(),
+                1 => "1 active task".to_string(),
+                several => format!("{several} active tasks"),
+            }));
         }
         let unread = h.sections.iter().find(|s| s.kind == SectionKind::Unread).map_or(0, |s| s.total);
         if unread > 0 {
@@ -560,8 +595,9 @@ impl Held {
     }
 
     /// `r`, a question of `h`'s, as a row: titled by its first words, its references named, a cut
-    /// of its text where that is longer; dated by when it was asked; and answerable where it asks
-    /// the person and they have a principal of their own where it is.
+    /// of its text where that is longer; with the task it was asked about, where it was asked about
+    /// one; dated by when it was asked; and answerable where it asks the person and they have a
+    /// principal of their own where it is.
     fn ask_row(&self, h: &Holding, r: &Record, asked: Asked<'_>, page: &str) -> Row {
         let text = r.text.as_deref().map(|text| self.cited.plain(text));
         let title = text
@@ -584,6 +620,7 @@ impl Held {
         // A text that could be read is the row's line unless the title, its first words, holds it
         // whole; why it cannot be answered comes after.
         row.title_is_cut = text.is_some() && !row.lines.is_empty();
+        row.about = r.about.map(|task| self.cited.about(task));
         row.lines.extend(why_not);
         row.actions = actions;
         row
@@ -592,7 +629,8 @@ impl Held {
     /// `r`, a task assigned to `h`'s principal, as a row tagged by the status it is shown with. One
     /// on hold stands under a heading that says so, and is tagged in its place by the first words
     /// of the reason of its hold, which a line before its own text gives whole; a hold an earlier
-    /// build stored with a blank reason has neither.
+    /// build stored with a blank reason has neither. Its last tag says when it was last touched:
+    /// when it last changed, which is no earlier than its assignment to the principal.
     fn task_row(&self, h: &Holding, r: &Record, status: ShownStatus, page: &str) -> Row {
         let reason = match status {
             ShownStatus::OnHold => r.hold_reason().map(str::trim).filter(|reason| !reason.is_empty()),
@@ -609,6 +647,7 @@ impl Held {
         if let Some(why) = why {
             row.lines.insert(0, why);
         }
+        row.tags.extend(r.changed.map(Tag::touched));
         row
     }
 
@@ -630,6 +669,7 @@ impl Held {
             kind,
             title,
             title_is_cut: false,
+            about: None,
             tags,
             lines,
             attribution: None,
@@ -713,6 +753,12 @@ impl Tag {
 
     fn dated(text: &str, at: Option<String>) -> Tag {
         Tag { at, ..Tag::plain(text) }
+    }
+
+    /// The tag that says a row was last touched at `at`, in milliseconds since the epoch
+    /// ([`TOUCHED`]).
+    fn touched(at: i64) -> Tag {
+        Tag::dated(TOUCHED, Some(crate::calendar::instant_utc(at)))
     }
 }
 

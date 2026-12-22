@@ -4,10 +4,12 @@
 //! sentences name it (`reason`): a task by its title, a decision by its number and title, a scope by
 //! its title, a highlight by its file, a message by its first words, a person or an agent by `@` and
 //! its name, an intention by its title; in a Markdown block, as a link to its page where the page has
-//! one.
+//! one. The task a question is about is followed with them, and named as its lozenge names it.
 
-use super::markdown;
+use super::text::{plain, TITLE_LIMIT};
+use super::{markdown, About, Tone};
 use crate::anchor_name::AnchorName;
+use crate::model::TaskStatus;
 use crate::project_graph::{Followed, ProjectGraph, Referent, Whose};
 use crate::references::{self, Named};
 use crate::route::{page_path, Route};
@@ -37,32 +39,47 @@ struct Found {
 }
 
 impl Cited {
-    /// Follows every record `texts` cite, through `graph`, whose project's UUID is `here`.
+    /// Follows every record `texts` cite and each of the tasks `about`, which the rows are about,
+    /// through `graph`, whose project's UUID is `here`.
     pub(super) async fn read<'t>(
         graph: &ProjectGraph,
         here: Uuid,
         texts: impl IntoIterator<Item = &'t str>,
+        about: impl IntoIterator<Item = EntityId>,
     ) -> Result<Cited> {
+        let cited =
+            texts.into_iter().flat_map(|text| references::stored_named(text).into_iter().map(|(_, named)| named.id));
         let mut found = HashMap::new();
-        for text in texts {
-            for (_, named) in references::stored_named(text) {
-                if found.contains_key(&named.id) {
-                    continue;
-                }
-                let followed = match graph.follow_any(named.id).await? {
-                    Followed::Held { record, project, found: referent } => {
-                        let project = match project {
-                            Whose::This => here,
-                            Whose::Other(there) => there.uuid,
-                        };
-                        Some(Found { record, project, referent })
-                    }
-                    Followed::NotHeld => None,
-                };
-                found.insert(named.id, followed);
+        for id in cited.chain(about) {
+            if found.contains_key(&id) {
+                continue;
             }
+            let followed = match graph.follow_any(id).await? {
+                Followed::Held { record, project, found: referent } => {
+                    let project = match project {
+                        Whose::This => here,
+                        Whose::Other(there) => there.uuid,
+                    };
+                    Some(Found { record, project, referent })
+                }
+                Followed::NotHeld => None,
+            };
+            found.insert(id, followed);
         }
         Ok(Cited { found })
+    }
+
+    /// The task `id` that a row is about, as its lozenge names it: by its title, as ended once it
+    /// is done, cancelled or rejected, with its page. One fwd cannot find, or that is no task, is
+    /// named as a reference that names nothing is, with no page.
+    pub(super) fn about(&self, id: EntityId) -> About {
+        match self.found.get(&id).and_then(Option::as_ref) {
+            Some(Found { referent: Referent::Task { title, status }, .. }) => {
+                let finished = matches!(status, TaskStatus::Done | TaskStatus::Cancelled | TaskStatus::Rejected);
+                About { title: plain(title, TITLE_LIMIT), tone: finished.then_some(Tone::Ended), path: self.place(id) }
+            }
+            _ => About { title: NOT_FOUND.into(), tone: None, path: None },
+        }
     }
 
     /// `text` with each reference shown by what names it.

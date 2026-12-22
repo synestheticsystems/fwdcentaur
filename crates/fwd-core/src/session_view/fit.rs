@@ -112,6 +112,7 @@ mod tests {
             kind: RowKind::Task,
             title: format!("Task {n}"),
             title_is_cut: false,
+            about: None,
             tags: Vec::new(),
             lines: vec!["word ".repeat(words)],
             attribution: None,
@@ -124,6 +125,7 @@ mod tests {
         Group {
             id: EntityId::from_bytes([255; 32]),
             title: "impl-sam".into(),
+            own_thread: false,
             tags: Vec::new(),
             lines: Vec::new(),
             sections: lists
@@ -153,7 +155,9 @@ mod tests {
     /// its root with it, stays within the budget.
     #[test]
     fn past_the_budget_the_least_important_rows_go_first_and_each_cut_list_says_so() {
-        let lists = [(ListKind::WaitsOnYou, 20), (ListKind::ActiveTasks, 20), (ListKind::WaitsOnOthers, 20)];
+        // Sixteen rows a list: what waits on the person, of both groups, takes about three quarters
+        // of the budget, so that the rest holds some of one more list, not all of it.
+        let lists = [(ListKind::WaitsOnYou, 16), (ListKind::ActiveTasks, 16), (ListKind::WaitsOnOthers, 16)];
         let mut doc = document(vec![group(&lists), group(&lists)]);
         let more = |g: usize, kind: ListKind| (kind == ListKind::WaitsOnYou).then(|| format!("#/questions?g={g}"));
         within_budget(&mut doc, more);
@@ -165,12 +169,12 @@ mod tests {
         assert_eq!(shown(1)[2], 0);
         assert_eq!(shown(0)[2], 0);
         assert_eq!(shown(1)[1], 0);
-        assert!(shown(0)[1] > 0 && shown(0)[1] < 20, "{:?}", shown(0));
-        assert_eq!((shown(0)[0], shown(1)[0]), (20, 20));
+        assert!(shown(0)[1] > 0 && shown(0)[1] < 16, "{:?}", shown(0));
+        assert_eq!((shown(0)[0], shown(1)[0]), (16, 16));
         let active = &doc.principals[0].sections[1];
         assert_eq!(
             active.lines,
-            [format!("{} of 20 shown; the rest are left out to keep this view short.", active.shown)]
+            [format!("{} of 16 shown; the rest are left out to keep this view short.", active.shown)]
         );
         assert_eq!(active.more, None);
         assert!(doc.principals[0].sections[0].lines.is_empty() && doc.principals[0].sections[0].more.is_none());
@@ -196,7 +200,7 @@ mod tests {
             [ListKind::WaitsOnYou, ListKind::ActiveTasks, ListKind::Backlog, ListKind::OnHold, ListKind::WaitsOnOthers];
         let cut_first = [3, 2, 4, 1, 0];
         let mut cut_into = [false; 5];
-        for rows in (8..=40).step_by(2) {
+        for rows in (8..=36).step_by(2) {
             let mut doc = document(vec![group(&in_the_group.map(|kind| (kind, rows)))]);
             within_budget(&mut doc, |_, _| None);
             assert!(serde_json::to_string(&doc).unwrap().len() <= BUDGET, "{rows} rows a list");

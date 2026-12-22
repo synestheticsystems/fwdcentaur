@@ -285,6 +285,7 @@ mod tests {
             kind,
             title: "A title".into(),
             title_is_cut: false,
+            about: None,
             tags,
             lines: Vec::new(),
             attribution: None,

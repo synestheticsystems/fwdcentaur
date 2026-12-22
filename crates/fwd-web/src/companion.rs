@@ -234,6 +234,7 @@ mod tests {
                     kind: RowKind::Ask,
                     title: String::new(),
                     title_is_cut: false,
+                    about: None,
                     tags: Vec::new(),
                     lines: Vec::new(),
                     attribution: None,
@@ -245,7 +246,7 @@ mod tests {
     }
 
     fn principal(n: u8, sections: Vec<List>) -> Group {
-        Group { id: id(n), title: String::new(), tags: Vec::new(), lines: Vec::new(), sections }
+        Group { id: id(n), title: String::new(), own_thread: true, tags: Vec::new(), lines: Vec::new(), sections }
     }
 
     /// What waits on the person first is the first question of the first principal that has any,

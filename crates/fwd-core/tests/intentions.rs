@@ -10,7 +10,7 @@ use ankurah_commons::records::{Closed, ClosedView, Created, EditedView};
 use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::Result;
 use fwd_core::durable;
-use fwd_core::intentions::{self, Outcome, Parts, Quoted};
+use fwd_core::intentions::{self, Assigned, Outcome, Parts, Quoted};
 use fwd_core::model::*;
 use fwd_core::ops;
 use fwd_core::project_graph::{Followed, InProjectView, ProjectGraph, Whose};
@@ -203,8 +203,8 @@ async fn an_intention_reopened_through_the_commons_is_closed_again() -> Result<(
 }
 
 /// The ids of the intentions `assigned` names, in its order.
-fn ids(assigned: &[(EntityId, Followed<(PlacementView, Parts)>)]) -> Vec<EntityId> {
-    assigned.iter().map(|(id, _)| *id).collect()
+fn ids(assigned: &[Assigned]) -> Vec<EntityId> {
+    assigned.iter().map(|assigned| assigned.id).collect()
 }
 
 #[tokio::test]
@@ -265,7 +265,7 @@ async fn an_intention_of_another_project_is_assigned_where_it_lives_and_read_bac
     let assigned = intentions::assign(&w.alpha, w.tide, &theirs, w.tide).await?;
     assert_eq!(assigned.project_id()?, w.beta.record(), "with the intention, in beta");
     match &intentions::assigned_to(&w.alpha, w.tide).await?[..] {
-        [(id, Followed::Held { project: Whose::Other(p), .. })] => {
+        [Assigned { id, intention: Followed::Held { project: Whose::Other(p), .. }, .. }] => {
             assert_eq!((*id, p.name.as_str()), (theirs.0.id(), "beta"))
         }
         other => panic!("beta's intention, read from alpha: {other:?}"),
@@ -302,8 +302,9 @@ async fn assigned_at(w: &World, intention: EntityId, principal: EntityId, create
     Ok(())
 }
 
-/// What is assigned to impl-tide: the first assigned first, one two relations assign listed once,
-/// one since fulfilled among them, and neither what is assigned to Omar nor what was taken off.
+/// What is assigned to impl-tide: the first assigned first, each with when it was assigned, one two
+/// relations assign listed once, at the time of the first, one since fulfilled among them, and
+/// neither what is assigned to Omar nor what was taken off.
 #[tokio::test]
 async fn the_intentions_assigned_to_a_principal_come_once_each_the_first_assigned_first_ended_ones_included(
 ) -> Result<()> {
@@ -320,6 +321,8 @@ async fn the_intentions_assigned_to_a_principal_come_once_each_the_first_assigne
     intentions::unassign_from(&w.alpha, w.tide, &dropped, &[w.tide], None).await?;
     intentions::fulfil(&w.alpha, w.ines, &second, None, None, None).await?;
 
-    assert_eq!(ids(&intentions::assigned_to(&w.alpha, w.tide).await?), vec![second.0.id(), first.0.id()]);
+    let assigned = intentions::assigned_to(&w.alpha, w.tide).await?;
+    let when: Vec<(EntityId, Option<i64>)> = assigned.iter().map(|assigned| (assigned.id, assigned.at)).collect();
+    assert_eq!(when, [(second.0.id(), Some(10)), (first.0.id(), Some(20))]);
     Ok(())
 }

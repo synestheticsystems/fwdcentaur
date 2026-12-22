@@ -182,6 +182,12 @@ pub struct Record {
     /// When it was made, in milliseconds since the epoch; none where it could not be read, where
     /// nothing orders by it.
     pub created: Option<i64>,
+    /// When it last changed, in milliseconds since the epoch, for a task assigned to the principal:
+    /// its assignment is a change of the task, so this is no earlier than the moment the task came
+    /// to the principal. None for any other record.
+    pub changed: Option<i64>,
+    /// The task it is about, for a question asked about one; none for any other record.
+    pub about: Option<EntityId>,
     /// The project the record is in, which a moved record has as another than its principal's.
     pub project: ProjectRecord,
     /// Where the page shows it; none where the page has no route of its own for it.
@@ -445,10 +451,11 @@ impl Read<'_> {
                 Asking::By { to }
             };
             let title = reason::first_words(&facts.content, reason::NAME_WORDS);
+            let written = Written { about: facts.about, ..Written::at(&title, Some(facts.content), facts.created) };
             listed.records.push(self.record(
                 m.id(),
                 RecordKind::Ask(asking),
-                Written { title: &title, text: Some(facts.content), created: Some(facts.created) },
+                written,
                 m.project_id()?,
                 Some(Route::question(m.id())),
             )?);
@@ -481,10 +488,12 @@ impl Read<'_> {
         };
         keyed.sort_by_key(|(f, t)| (stage(f.status), f.priority.unwrap_or(i64::MAX), f.created, t.id()));
         for (facts, t) in keyed {
+            let written =
+                Written { changed: Some(facts.changed), ..Written::at(&facts.title, facts.what, facts.created) };
             listed.records.push(self.record(
                 t.id(),
                 RecordKind::Task { status: Some(facts.status), hold_reason: facts.hold_reason },
-                Written { title: &facts.title, text: facts.what, created: Some(facts.created) },
+                written,
                 t.project_id()?,
                 Some(Route::task(t.id())),
             )?);
@@ -499,7 +508,8 @@ impl Read<'_> {
         let mut records = Vec::new();
         for n in unread.iter().take(self.extent.unread) {
             let sentence = reason::plain(&reason::gather(graph, n, None).await?);
-            let written = Written { title: &sentence, text: None, created: n.created().ok() };
+            let written =
+                Written { title: &sentence, text: None, created: n.created().ok(), changed: None, about: None };
             records.push(self.record(n.id(), RecordKind::Notification, written, project.record, None)?);
         }
         Ok(Section {
@@ -531,7 +541,13 @@ impl Read<'_> {
                 Ok(title) => records.push(self.record(
                     t.id(),
                     RecordKind::Task { status: ops::shown_status(t).ok(), hold_reason: None },
-                    Written { title: &title, text: ops::text(t.what()).ok(), created: t.created().ok() },
+                    Written {
+                        title: &title,
+                        text: ops::text(t.what()).ok(),
+                        created: t.created().ok(),
+                        changed: None,
+                        about: None,
+                    },
                     project.record,
                     Some(Route::task(t.id())),
                 )?),
@@ -557,9 +573,9 @@ impl Read<'_> {
             .find(|p| p.record == project)
             .ok_or_else(|| anyhow!("{} is a record of a project the node holds no record of", id.to_base64()))?
             .clone();
-        let Written { title, text, created } = written;
+        let Written { title, text, created, changed, about } = written;
         let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
-        Ok(Record { id, kind, title, text, created, project, route })
+        Ok(Record { id, kind, title, text, created, changed, about, project, route })
     }
 
     /// The handle of `principal` as a reader in `graph`'s project is shown it (`ops::handle_of`),
@@ -593,6 +609,8 @@ struct QuestionFacts {
     priority: Priority,
     created: i64,
     content: String,
+    /// The task it was asked about.
+    about: Option<EntityId>,
 }
 
 fn question_facts(m: &MessageView) -> Result<QuestionFacts> {
@@ -603,6 +621,7 @@ fn question_facts(m: &MessageView) -> Result<QuestionFacts> {
         priority: m.priority()?,
         created: m.created()?,
         content: ops::text(m.content())?,
+        about: m.task()?.map(EntityId::from),
     })
 }
 
@@ -616,6 +635,8 @@ struct TaskFacts {
     hold_reason: Option<String>,
     priority: Option<i64>,
     created: i64,
+    /// When it last changed.
+    changed: i64,
 }
 
 fn task_facts(t: &TaskView) -> Result<TaskFacts> {
@@ -628,6 +649,7 @@ fn task_facts(t: &TaskView) -> Result<TaskFacts> {
         hold_reason: hold.filter(|_| status == ShownStatus::OnHold),
         priority: t.priority()?,
         created: t.created()?,
+        changed: t.updated()?,
     })
 }
 
@@ -636,6 +658,15 @@ struct Written<'a> {
     title: &'a str,
     text: Option<String>,
     created: Option<i64>,
+    changed: Option<i64>,
+    about: Option<EntityId>,
+}
+
+impl<'a> Written<'a> {
+    /// What a record made at `created` says of itself, with no change read and about no task.
+    fn at(title: &'a str, text: Option<String>, created: i64) -> Written<'a> {
+        Written { title, text, created: Some(created), changed: None, about: None }
+    }
 }
 
 /// The open questions of a project that ask the principal named `handle` by that name, with or

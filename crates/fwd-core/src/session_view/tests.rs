@@ -41,6 +41,8 @@ fn ask(n: u8, asking: Asking, in_project: u8) -> Record {
         title: format!("Question {n}?"),
         text: Some(format!("Question {n}? The whole of it.")),
         created: Some(1_794_600_000_000 + i64::from(n) * 1000),
+        changed: None,
+        about: None,
         project: project(in_project),
         route: Some(Route::question(id(n))),
     }
@@ -65,6 +67,8 @@ fn task(n: u8, status: ShownStatus, what: &str, in_project: u8) -> Record {
         title: format!("Task {n}"),
         text: Some(what.into()),
         created: Some(0),
+        changed: None,
+        about: None,
         project: project(in_project),
         route: Some(Route::task(id(n))),
     }
@@ -415,10 +419,11 @@ fn a_question_where_the_person_has_no_principal_of_their_own_has_no_answer_and_s
     assert_eq!(json["principals"][0]["sections"][1]["records"][0]["tags"][0]["text"], "to tester");
 }
 
-/// The session's own thread comes first; a subagent's group says what it is doing, the first task
-/// it has in progress, which neither an open task nor one on hold is; each group names the
-/// principal, its role and its project, and how many unread notifications it has; a list with
-/// nothing in it is not in the document.
+/// The session's own thread comes first, and each group says whether it is the own thread's; a
+/// subagent's group says what it is doing, the first task it has in progress, which neither an open
+/// task nor one on hold is, and how many active tasks it has, those in progress or in review, none
+/// among them; each group names the principal, its role and its project, and how many unread
+/// notifications it has; a list with nothing in it is not in the document.
 #[test]
 fn the_own_threads_group_comes_first_and_a_subagents_says_what_it_is_doing() {
     let doing = section(
@@ -431,7 +436,10 @@ fn the_own_threads_group_comes_first_and_a_subagents_says_what_it_is_doing() {
         ],
     );
     let quiet = holding(21, "impl-quiet", "a1", vec![doing], 3);
-    let asking = holding(22, "impl-asking", "a2", vec![section(SectionKind::YouAsked, vec![ask(10, by(to(1)), 0)])], 0);
+    let reviewed = section(SectionKind::Assigned, vec![task(24, ShownStatus::InReview, "", 0)]);
+    let asking = section(SectionKind::YouAsked, vec![ask(10, by(to(1)), 0)]);
+    let asking = holding(22, "impl-asking", "a2", vec![asking, reviewed], 0);
+    let idle = holding(25, "impl-idle", "a3", Vec::new(), 0);
     let main = holding(
         20,
         "lead-sam",
@@ -439,23 +447,38 @@ fn the_own_threads_group_comes_first_and_a_subagents_says_what_it_is_doing() {
         vec![section(SectionKind::Assigned, vec![task(23, ShownStatus::InProgress, "", 0)])],
         0,
     );
-    let json = printed(&held(vec![main, quiet, asking], person(&[])).document(PAGE));
-    let groups: Vec<(&Value, usize)> = json["principals"]
+    let json = printed(&held(vec![main, quiet, asking, idle], person(&[])).document(PAGE));
+    let groups: Vec<(&Value, &Value, usize)> = json["principals"]
         .as_array()
         .unwrap()
         .iter()
-        .map(|g| (&g["title"], g["sections"].as_array().unwrap().len()))
+        .map(|g| (&g["title"], &g["own_thread"], g["sections"].as_array().unwrap().len()))
         .collect();
-    assert_eq!(groups, [(&json!("lead-sam"), 1), (&json!("impl-quiet"), 3), (&json!("impl-asking"), 1)]);
+    let (own, subagent) = (json!(true), json!(false));
+    assert_eq!(
+        groups,
+        [
+            (&json!("lead-sam"), &own, 1),
+            (&json!("impl-quiet"), &subagent, 3),
+            (&json!("impl-asking"), &subagent, 2),
+            (&json!("impl-idle"), &subagent, 0),
+        ]
+    );
     assert_eq!(
         json["principals"][1]["tags"],
         json!([
             {"text": "lead", "tone": null, "at": null},
             {"text": "alpha", "tone": null, "at": null},
             {"text": "Task 18", "tone": null, "at": null},
+            {"text": "2 active tasks", "tone": null, "at": null},
             {"text": "3 unread", "tone": null, "at": null},
         ])
     );
+    let said = |g: usize| -> Vec<&str> {
+        json["principals"][g]["tags"].as_array().unwrap().iter().skip(2).map(|t| t["text"].as_str().unwrap()).collect()
+    };
+    assert_eq!(said(2), ["1 active task"], "one in review is active, and is not what it is doing");
+    assert_eq!(said(3), ["no active tasks"]);
     assert_eq!(json["principals"][0]["tags"].as_array().map(Vec::len), Some(2), "the own thread says no task");
     assert_eq!(json["principals"][1]["id"], id(21).to_base64());
     assert_eq!(json["page"], PAGE);
@@ -543,6 +566,7 @@ fn the_documents_other_states_say_what_they_are_and_keep_the_last_principals() {
 fn the_document_has_the_contracts_keys_and_no_control_characters() {
     let mut tricky = ask(10, by(to(1)), 0);
     tricky.text = Some("First\r\nsecond\tline\u{0} and more words than a title\u{202E}".into());
+    tricky.about = Some(id(98));
     let mut unread = task(17, ShownStatus::Open, "", 0);
     unread.text = None;
     let sections = vec![
@@ -565,14 +589,15 @@ fn the_document_has_the_contracts_keys_and_no_control_characters() {
     let list_keys = expect(&["section", "prominence", "title", "lines", "shown", "of", "more", "records"]);
     assert_eq!(keys(&json["sections"][0]), list_keys);
     let group = &json["principals"][0];
-    assert_eq!(keys(group), expect(&["id", "title", "tags", "lines", "sections"]));
+    assert_eq!(keys(group), expect(&["id", "title", "own_thread", "tags", "lines", "sections"]));
     let list = &group["sections"][0];
     assert_eq!(keys(list), list_keys);
     let row = &list["records"][0];
     assert_eq!(
         keys(row),
-        expect(&["id", "kind", "title", "title_is_cut", "tags", "lines", "attribution", "path", "actions"])
+        expect(&["id", "kind", "title", "title_is_cut", "about", "tags", "lines", "attribution", "path", "actions"])
     );
+    assert_eq!(keys(&row["about"]), expect(&["title", "tone", "path"]));
     assert_eq!(keys(&row["tags"][0]), expect(&["text", "tone", "at"]));
     assert_eq!(keys(&row["actions"][0]), expect(&["label", "args", "input", "act", "by"]));
     assert_eq!(keys(&row["actions"][0]["input"]), expect(&["prompt", "multiline", "default"]));
@@ -720,6 +745,71 @@ fn only_a_title_cut_from_the_text_its_first_line_holds_says_it_is_cut() {
             ("Retry on disconnect", "Retry on disconnect once the daemon answers, at most twice.", false),
         ]
     );
+}
+
+/// Every row carries when it was last touched, as the one tag of it that has a time: a question's
+/// is the tag that says when it was asked, of whom or by whom; a task's is `touched`, the last of
+/// its tags, after its status, or the reason of its hold, and its project, at the time the task
+/// last changed.
+#[test]
+fn every_row_is_dated_once_by_when_it_was_last_touched() {
+    let changed = |mut task: Record, seconds: i64| {
+        task.changed = Some(1_794_600_000_000 + seconds * 1000);
+        task
+    };
+    let assigned = vec![
+        changed(task(40, ShownStatus::InProgress, "", 1), 60),
+        changed(task(41, ShownStatus::Open, "", 0), 120),
+        changed(on_hold(42, "waits for the merge", ""), 180),
+    ];
+    let sections = vec![
+        section(SectionKind::YouAsked, vec![ask(10, by(to(1)), 0), ask(11, by(to(30)), 0)]),
+        section(SectionKind::AskedOfYou, vec![ask(12, from(1), 0)]),
+        section(SectionKind::Assigned, assigned),
+    ];
+    let json = printed(&held(vec![holding(20, "lead-sam", "main", sections, 0)], person(&[])).document(PAGE));
+    let tags: Vec<Vec<(&str, Option<&str>)>> = json["principals"][0]["sections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|s| s["records"].as_array().unwrap())
+        .map(|r| {
+            r["tags"].as_array().unwrap().iter().map(|t| (t["text"].as_str().unwrap(), t["at"].as_str())).collect()
+        })
+        .collect();
+    assert_eq!(
+        tags,
+        [
+            vec![("asked", Some("2026-11-13T20:00:10Z"))],
+            vec![("from tester", Some("2026-11-13T20:00:12Z"))],
+            vec![("in progress", None), ("in beta", None), (TOUCHED, Some("2026-11-13T20:01:00Z"))],
+            vec![("open", None), (TOUCHED, Some("2026-11-13T20:02:00Z"))],
+            vec![("waits for the merge", None), (TOUCHED, Some("2026-11-13T20:03:00Z"))],
+            vec![("to impl-sam", Some("2026-11-13T20:00:11Z"))],
+        ]
+    );
+}
+
+/// A question asked about a task carries that task for its lozenge, and no other row carries one:
+/// not a question about no task, and not a task. A task the view cannot find is named as a
+/// reference that names nothing is, with no page; one it finds is read from a node, in
+/// crates/fwd-core/tests/session_view.rs.
+#[test]
+fn only_a_question_asked_about_a_task_carries_the_task_it_is_about() {
+    let mut about_a_task = ask(10, by(to(1)), 0);
+    about_a_task.about = Some(id(98));
+    let sections = vec![
+        section(SectionKind::YouAsked, vec![about_a_task, ask(11, by(to(1)), 0)]),
+        section(SectionKind::Assigned, vec![task(40, ShownStatus::InProgress, "", 0)]),
+    ];
+    let json = printed(&held(vec![holding(20, "lead-sam", "main", sections, 0)], person(&[])).document(PAGE));
+    let rows = &json["principals"][0]["sections"];
+    assert_eq!(
+        rows[0]["records"][0]["about"],
+        json!({"title": "something fwd cannot find", "tone": null, "path": null})
+    );
+    assert_eq!(rows[0]["records"][1]["about"], Value::Null);
+    assert_eq!(rows[1]["records"][0]["about"], Value::Null);
 }
 
 /// Records that could not be read are said in the list they would stand in, by count, with no id:

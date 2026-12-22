@@ -265,7 +265,7 @@ async fn each_intention_moves_whole(side: Side) -> Result<()> {
     let assigned: Vec<EntityId> = intentions::assigned_to(&alpha, tide)
         .await?
         .into_iter()
-        .filter_map(|(id, followed)| matches!(followed, Followed::Held { .. }).then_some(id))
+        .filter_map(|assigned| matches!(assigned.intention, Followed::Held { .. }).then_some(assigned.id))
         .collect();
     assert_eq!(assigned.len(), 3, "still assigned: {assigned:?}");
 

@@ -185,6 +185,7 @@ mod tests {
             kind: RowKind::Ask,
             title: String::new(),
             title_is_cut: false,
+            about: None,
             tags: Vec::new(),
             lines: Vec::new(),
             attribution: None,
@@ -201,8 +202,14 @@ mod tests {
             more: None,
             records: asking.iter().map(row).collect(),
         };
-        let principal =
-            Group { id: id(9), title: String::new(), tags: Vec::new(), lines: Vec::new(), sections: vec![waits] };
+        let principal = Group {
+            id: id(9),
+            title: String::new(),
+            own_thread: true,
+            tags: Vec::new(),
+            lines: Vec::new(),
+            sections: vec![waits],
+        };
         Document {
             title: TITLE.into(),
             page: None,

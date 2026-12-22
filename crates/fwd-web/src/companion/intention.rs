@@ -361,6 +361,7 @@ mod tests {
         let group = |n: u8, name: &str| Group {
             id: id(n),
             title: name.into(),
+            own_thread: true,
             tags: Vec::new(),
             lines: Vec::new(),
             sections: Vec::new(),

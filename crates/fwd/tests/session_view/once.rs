@@ -229,7 +229,8 @@ fn each_action_on_an_intention_runs_as_the_pane_runs_it() -> Result<()> {
     assert_eq!(why, "not my intention", "what the pane gives when the person types nothing");
     pressed(withdraw, why)?;
     let withdrawn = row(&s.view()?);
-    assert_eq!(withdrawn["tags"], json!([{"text": "withdrawn", "tone": "ended", "at": null}]));
+    assert_eq!(withdrawn["tags"][0], json!({"text": "withdrawn", "tone": "ended", "at": null}));
+    assert_eq!(withdrawn["tags"][1]["text"], "touched", "then when it was last touched: {withdrawn}");
     let ended: Vec<&str> = withdrawn["lines"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
     assert!(ended[1].starts_with("withdrawn on ") && ended[1].ends_with(": not my intention"), "{ended:?}");
     assert_eq!(ended[2], "It stays on this session until lead-sam takes it off.");

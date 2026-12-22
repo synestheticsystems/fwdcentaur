@@ -16,7 +16,7 @@ use ankurah_commons::records::ClosedView;
 use anyhow::{Context as _, Result};
 use clap::Parser;
 use fwd_core::daemon;
-use fwd_core::intentions::{self, Parts};
+use fwd_core::intentions::{self, Assigned, Parts};
 use fwd_core::model::*;
 use fwd_core::project::{self, NamedProject, Paths};
 use fwd_core::project_graph::{Followed, InProjectView, ProjectGraph, Whose};
@@ -912,11 +912,11 @@ async fn assigned_intentions(
     let (mut printed, mut unreadable) = (Vec::new(), Vec::new());
     for h in holdings {
         let there = graph.graph_of_project(&h.project);
-        for (id, assigned) in intentions::assigned_to(&there, h.principal).await? {
+        for Assigned { id, intention, .. } in intentions::assigned_to(&there, h.principal).await? {
             if !listed.insert(id) {
                 continue;
             }
-            match assigned {
+            match intention {
                 Followed::Held { project, found, .. } => {
                     match PrintedIntention::of(&there, format, h, directory, &project, &found).await {
                         Ok(intention) => printed.push(intention),
@@ -1140,6 +1140,8 @@ mod tests {
                         title: format!("{kind} {i}"),
                         text: None,
                         created: None,
+                        changed: None,
+                        about: None,
                         project: project(project_n),
                         route: Some(Route::task(EntityId::from_bytes([i as u8; 32]))),
                     })
