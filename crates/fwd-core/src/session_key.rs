@@ -408,13 +408,17 @@ impl std::fmt::Display for CaughtUp {
 /// leave one ([`Recording::write`]), is taken once, by the latest of them. A retired one moves
 /// only where no principal is bound to `subject` and none that is not retired moves, as at first
 /// contact (`moving`). What it moves that is not retired is the command's to say once it has moved
-/// it ([`CaughtUp`]). It writes nothing.
+/// it ([`CaughtUp`]). A conversation that a live record gives to another session as well is no
+/// source: a principal bound under its id stays there, unsaid, as first contact leaves such a
+/// conversation alone ([`Recording::write`]), since fwd does not guess whose it is
+/// ([`SessionsDisagree`]). It writes nothing.
 ///
 /// It reads nothing beyond `principals`, the project's, which the command read to find its own,
 /// unless a principal is bound to the same agent id under another subject: one that is not retired,
 /// or, while no principal is bound to `subject`, a retired one. Whether that subject names a
 /// conversation of this session it cannot tell without reading, so it then reads the conversations
-/// recorded for the session. Only where the subject names one of them does it read the node's
+/// recorded for the session. Only where the subject names one of them does it read that
+/// conversation's records, of whichever session, and, where they name this one alone, the node's
 /// projects, for the project's name in what the command says, and plan the move. A subagent's id
 /// is its own, so a subagent that never named itself pays nothing more. A session's own thread has
 /// the same id in every session ([`subject::MAIN`]), so one that acts as no principal that is not
@@ -448,8 +452,22 @@ pub async fn catch_up(graph: &ProjectGraph, subject: &str, principals: &[Princip
     // or leaves behind.
     let mut taken = BTreeSet::new();
     records.retain(|record| taken.insert(record.conversation.clone()));
-    let sources: Vec<String> = records.into_iter().map(|r| r.conversation).collect();
-    if !sources.iter().any(|conversation| elsewhere.contains(conversation)) {
+    // Of those conversations, a principal that could move is bound under the ones `elsewhere`
+    // holds, and the plan would take nothing from under the others. Each of them is a source where
+    // its own records, of whichever session, give it to this session alone: one that a live record
+    // gives to another session as well is left alone and unsaid, as first contact leaves it
+    // (`Recording::write`), since fwd does not guess whose it is.
+    let mut sources = Vec::new();
+    for Live { conversation, .. } in records.into_iter().filter(|record| elsewhere.contains(&record.conversation)) {
+        match recorded(graph, &conversation).await {
+            Ok(session) if session.as_deref() == Some(key) => sources.push(conversation),
+            // No record of it is live any more: the back-out undid it since the session's were read.
+            Ok(_) => {}
+            Err(error) if error.is::<SessionsDisagree>() => {}
+            Err(error) => return Err(error),
+        }
+    }
+    if sources.is_empty() {
         return Ok(CatchUp::default());
     }
     let here = project_name(&graph.projects().await?, graph);

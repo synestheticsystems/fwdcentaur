@@ -863,6 +863,49 @@ async fn the_catch_up_takes_a_conversation_that_has_two_records_once() -> Result
     Ok(())
 }
 
+/// The catch-up leaves alone a conversation that two sessions claim, as first contact does, and
+/// says nothing of it. The session's first conversation has a live record for the session and one
+/// for another session, and an older build bound a lead to the session's own thread under it. The
+/// thread's next command, in a later conversation of the session, finds no principal under the key,
+/// and moves none there: the lead may be the other session's. The other session's thread does not
+/// take it either. A principal then bound to the thread under the later conversation, which the
+/// session alone claims, moves, and the command that moves it says nothing of the lead, which the
+/// plan never comes to.
+#[tokio::test]
+async fn the_catch_up_leaves_alone_a_conversation_that_two_sessions_claim() -> Result<()> {
+    let t = two().await?;
+    command(&t.alpha, C1, Some(X), lists(&[C1])).await?;
+    later().await;
+    command(&t.alpha, C2, Some(X), lists(&[C2, C1])).await?;
+    let trx = t.beta.begin();
+    let theirs = SessionConversation {
+        project: t.beta.project(),
+        conversation: C1.into(),
+        session: Y.into(),
+        first_carried: Some(fwd_core::now_ms()),
+        undone: None,
+    };
+    trx.create(&theirs).await?;
+    trx.commit().await?;
+    let claimed = name(&t.alpha, &under(C1, MAIN), "lead-claimed", AgentRole::Lead).await?;
+
+    for session in [X, Y] {
+        let found = session_key::catch_up(&t.alpha, &under(session, MAIN), &ops::principals(&t.alpha).await?).await?;
+        assert!(!found.moves() && found.left.is_empty(), "the thread of {session} moves or says lead-claimed");
+        assert_eq!(acting(&t.alpha, &under(session, MAIN)).await?, None, "the thread of {session}");
+    }
+    assert_eq!(bound_subject(&t.alpha, claimed).await?, Some(under(C1, MAIN)));
+
+    let late = name(&t.alpha, &under(C2, MAIN), "impl-late", AgentRole::Implementer).await?;
+    let found = session_key::catch_up(&t.alpha, &under(X, MAIN), &ops::principals(&t.alpha).await?).await?;
+    assert!(found.left.is_empty(), "nothing is said of lead-claimed");
+    let moved: Vec<String> = found.commit(&t.alpha).await?.into_iter().map(|moved| moved.principal).collect();
+    assert_eq!(moved, ["impl-late"]);
+    assert_eq!(acting(&t.alpha, &under(X, MAIN)).await?, Some(late));
+    assert_eq!(bound_subject(&t.alpha, claimed).await?, Some(under(C1, MAIN)));
+    Ok(())
+}
+
 /// The back-out: the principals of a keyed session, none of whose places another holds, go back
 /// under its latest conversation, as a build from before the key computes its subject, in every
 /// project, and none stays under the key; the records are undone, so that the conversation names no
