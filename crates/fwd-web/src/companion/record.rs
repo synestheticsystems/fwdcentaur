@@ -23,7 +23,7 @@ use crate::lozenges;
 use ankurah::EntityId;
 use fwd_core::rules::ShownStatus;
 use fwd_core::session_view::{
-    status_words, About, Act, Byline, Document, Input, ListKind, Row, RowKind, Tag, Tone, TOUCHED,
+    status_words, About, Act, Byline, Document, Freshness, Input, ListKind, Row, RowKind, Tag, Tone, TOUCHED,
 };
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
@@ -234,12 +234,21 @@ fn Tags(tags: Signal<Vec<Shown>>) -> impl IntoView {
     }
 }
 
-/// How long ago `ms` was, kept current by the page's minute, with the time itself on hover.
+/// How long ago `ms` was, with the time itself on hover, in the colour of how fresh that makes
+/// its row, the step the view's one rule gives (`Freshness::since`); both kept current by the
+/// page's minute.
 #[component]
 fn Age(ms: i64) -> impl IntoView {
     let Minute(minute) = expect_context::<Minute>();
+    let freshness = {
+        let minute = minute.clone();
+        move || {
+            minute.track();
+            Freshness::since(ms).to_string()
+        }
+    };
     view! {
-        <time title=fmt::clock(ms)>
+        <time class=freshness title=fmt::clock(ms)>
             {move || {
                 minute.track();
                 fmt::ago(ms)

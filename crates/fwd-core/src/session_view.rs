@@ -29,11 +29,13 @@
 
 mod cited;
 mod fit;
+mod freshness;
 mod intention;
 mod markdown;
 mod person;
 mod text;
 
+pub use freshness::Freshness;
 pub use person::{Person, Reader};
 pub use text::one_line;
 
@@ -179,7 +181,8 @@ pub struct Row {
     pub about: Option<About>,
     /// What the row is tagged with, one of them, the only one with an `at`, saying when it was last
     /// touched: a question's is the tag that says when it was asked, a task's and an intention's
-    /// [`TOUCHED`], the last of its tags.
+    /// [`TOUCHED`], the last of its tags. How fresh that makes the row is [`Freshness::since`]'s to
+    /// say, to whoever draws it.
     pub tags: Vec<Tag>,
     /// The record's own text as one Markdown block, cut where it is long, its references named,
     /// which for a question titled by its first line is the rest of its text; none for a task with

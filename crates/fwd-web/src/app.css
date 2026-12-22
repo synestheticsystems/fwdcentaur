@@ -800,6 +800,11 @@ details[open] > summary .open-title { display: block; }
 .row-tags { align-self: end; padding-bottom: 2px; color: var(--muted); font-size: calc(11rem / 14); text-align: right; }
 .row-tags { max-width: 16em; }
 .row-tags:empty { display: none; }
+/* How fresh a row is (fwd_core::session_view::Freshness), as a subtle difference in the colour of
+   its age: one touched within a day in the ink colour, one touched within seven days as the tags
+   beside it, and an older one quieter, as a resolved message is. */
+.row-tags time.fresh { color: var(--ink); }
+.row-tags time.old { opacity: .7; }
 /* An opened record: its lines, an intention's attribution at the right, smaller and quieter,
    beneath its words in a narrow pane and beside them from 600 px, then its short id and the link
    to its page at the right of its footer. */
