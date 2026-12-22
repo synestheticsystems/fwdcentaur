@@ -1077,9 +1077,8 @@ impl ProjectTransaction {
     /// several projects, and their principals move to its key together with the records of its
     /// conversations, or not at all: where each project's move is a transaction of its own, a
     /// command cut off between two of them leaves a principal bound under a key that no record
-    /// names, and nothing then leads from that principal to the conversation it was bound under, so
-    /// the back-out cannot put it back. Nothing else may use it, and it changes the principal's
-    /// subject alone.
+    /// names, and nothing then leads from that principal to the conversation it was bound under.
+    /// Nothing else may use it, and it changes the principal's subject alone.
     pub(crate) fn rebind_of_any_project(
         &self,
         principal: &PrincipalView,

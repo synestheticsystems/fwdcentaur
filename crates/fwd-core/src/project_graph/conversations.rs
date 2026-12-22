@@ -2,8 +2,7 @@
 //! (`model::SessionConversation`), read in every project, whichever one recorded them: a session's
 //! agents act in several projects, and a command run in any of them names the session by one of
 //! its conversations (`crate::session_key`). Each read builds its own selection, as the reads of
-//! what an agent holds do; none takes a caller's. They give undone records too, which `session_key`
-//! passes over.
+//! what an agent holds do; none takes a caller's.
 //!
 //! No read here loads the whole store, as the store's engine would for a read by conversation or by
 //! session, which every stamped command makes, until the store holds a record of a conversation.
@@ -30,9 +29,8 @@ use std::sync::Arc;
 /// Whether the node is known to hold a record of a conversation of a session, shared by a graph and
 /// every graph made from it ([`ProjectGraph::graph_of_project`], `graph_of`), so that the store is
 /// asked only until it answers yes. A yes is kept, since a store that holds a record of a
-/// conversation always will: Ankurah keeps no way to delete one, and the back-out marks a record
-/// undone rather than removing it. A no is not, since any command may write the first record at
-/// any moment.
+/// conversation always will: Ankurah keeps no way to delete one. A no is not, since any command may
+/// write the first record at any moment.
 #[derive(Clone, Default)]
 pub(super) struct ConversationsHeld(Arc<AtomicBool>);
 
@@ -47,8 +45,8 @@ impl ProjectGraph {
     }
 
     /// A live query on what [`ProjectGraph::sessions_of_conversation`] reads: the record a
-    /// conversation gains as the first command that carries it with its session's key records it,
-    /// and that record undone. Its first results are read by the conversation's property, so it is
+    /// conversation gains as the first command that carries it with its session's key
+    /// records it. Its first results are read by the conversation's property, so it is
     /// opened only where the node holds a record of a conversation, as
     /// `LiveRead::session_of_conversation` chooses.
     pub(crate) fn query_sessions_of_conversation(
@@ -66,11 +64,6 @@ impl ProjectGraph {
         self.session_conversations_where(equals("session", Value::String(session.to_string()))).await
     }
 
-    /// Every record of a conversation of a session, of every project: what the back-out undoes.
-    pub async fn every_session_conversation(&self) -> Result<Vec<SessionConversationView>, RetrievalError> {
-        self.ctx.fetch(selecting(Predicate::True)).await
-    }
-
     /// A live query on every record of a conversation of a session, of every project: what a reader
     /// waiting for a conversation's first record listens to while the node holds none, as
     /// `LiveRead::session_of_conversation` chooses, whose first results are none and which changes
@@ -81,8 +74,8 @@ impl ProjectGraph {
         self.ctx.query(selecting(Predicate::True))
     }
 
-    /// Whether the node holds a record of a conversation of a session, in any project, undone or
-    /// not: yes without asking once the store has said so (`ConversationsHeld`), and until then
+    /// Whether the node holds a record of a conversation of a session, in any project: yes
+    /// without asking once the store has said so (`ConversationsHeld`), and until then
     /// read by a selection that names no property, which the store's engine answers loading one
     /// record at most: at once where the model has no table, and where it has one by walking the
     /// store's index of ids to the first of the model's records.

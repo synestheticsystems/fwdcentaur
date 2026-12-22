@@ -171,9 +171,8 @@ pub fn from_env(conversation: Option<&str>, agent: Option<&str>, app: Option<&st
 }
 
 /// The subject of the agent `subject` names, of a Claude Code session, under `id`, its session's
-/// key or the id of one of the session's conversations: what a move binds a principal to, so that
-/// the principal stays the same agent's, under the key as the session is keyed by the app's id and
-/// back under a conversation at the back-out (`crate::session_key`). None for a subject of no
+/// key: what the move to the key binds a principal to, so that the principal stays the same agent's
+/// as the session is keyed by the app's id (`crate::session_key`). None for a subject of no
 /// Claude Code agent; refused for an id [`valid_id`] refuses.
 pub fn same_agent_under(subject: &str, id: &str) -> Result<Option<String>> {
     match parts(subject) {
@@ -473,11 +472,10 @@ mod tests {
     }
 
     #[test]
-    fn a_subject_under_a_key_or_a_conversation_keeps_its_agent_and_a_codex_one_has_none() {
+    fn a_subject_under_a_key_keeps_its_agent_and_a_codex_one_has_none() {
         let under = |subject, id| same_agent_under(subject, id).unwrap();
         assert_eq!(under("claude-code:c1/main", "local_x").as_deref(), Some("claude-code:local_x/main"));
         assert_eq!(under("claude-code:c1/a7b8", "local_x").as_deref(), Some("claude-code:local_x/a7b8"));
-        assert_eq!(under("claude-code:local_x/a7b8", "c2").as_deref(), Some("claude-code:c2/a7b8"));
         assert_eq!(under("codex:s1/t1", "local_x"), None);
         assert_eq!(under("github:1", "local_x"), None);
         assert!(same_agent_under("claude-code:c1/main", "local x").is_err(), "no subject holds that id");

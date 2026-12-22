@@ -117,7 +117,6 @@ async fn a_conversation_recorded_for_two_sessions_is_refused_naming_both() -> Re
             conversation: C1.into(),
             session: session.into(),
             first_carried: Some(1),
-            undone: None,
         };
         trx.create(&record).await?;
         trx.commit().await?;

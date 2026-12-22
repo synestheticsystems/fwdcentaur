@@ -722,9 +722,7 @@ impl Primer {
         match origin {
             Some(Origin::App) => WayIn::NameItself,
             Some(Origin::NotVouched { why: NotVouched::NotListed, known: false, .. }) => WayIn::NameItself,
-            Some(Origin::NotVouched { .. } | Origin::Conversation | Origin::Undone { .. }) | None => {
-                WayIn::NameOrSucceed
-            }
+            Some(Origin::NotVouched { .. } | Origin::Conversation) | None => WayIn::NameOrSucceed,
         }
     }
 

@@ -3,7 +3,8 @@
 //! the rules of the first contact: one bound there after the conversation was recorded, or one the
 //! first move left behind, once the principal that kept it out is retired. Where the one it moves
 //! is not retired, the command says so. The catch-up takes the session's conversations the latest
-//! first, those no command has carried by their ids, each once however many records it has, and
+//! first, one recorded from the app's list being dated by the first command that carries it,
+//! those no command has carried by their ids, each once however many records it has, and
 //! leaves alone one that two sessions claim.
 
 use super::*;
@@ -94,6 +95,31 @@ async fn the_catch_up_takes_conversations_no_command_carried_by_their_ids() -> R
     Ok(())
 }
 
+/// A conversation recorded from the app's list is dated by the first command that carries it, as
+/// after resuming an earlier conversation, and dated once, so that the graph knows it is the
+/// session's latest: the catch-up comes to it before the conversation whose first command recorded
+/// both. An older build bound a principal to one subagent under each of the two. The subagent's
+/// next command moves the one under the conversation carried last, and leaves the other behind.
+#[tokio::test]
+async fn a_listed_conversation_a_command_carries_later_becomes_the_latest() -> Result<()> {
+    let t = two().await?;
+    command(&t.alpha, C2, Some(X), lists(&[C2, C1])).await?;
+    later().await;
+    let found = session_key::find(&t.alpha, C1, Some(X), |app| panic!("the app's record of {app} was read")).await?;
+    assert_eq!(found.key, app_key());
+    found.recording.expect("the date to write").write(&t.alpha).await?;
+    let again = session_key::find(&t.alpha, C1, Some(X), |app| panic!("the app's record of {app} was read")).await?;
+    assert!(again.recording.is_none(), "dated once");
+    name(&t.alpha, &under(C1, "a1"), "impl-resumed", AgentRole::Implementer).await?;
+    name(&t.alpha, &under(C2, "a1"), "impl-first", AgentRole::Implementer).await?;
+    let found = session_key::catch_up(&t.alpha, &under(X, "a1"), &ops::principals(&t.alpha).await?).await?;
+    let left: Vec<&str> = found.left.iter().map(|behind| behind.principal.as_str()).collect();
+    assert_eq!(left, ["impl-first"]);
+    let moved: Vec<String> = found.commit(&t.alpha).await?.into_iter().map(|moved| moved.principal).collect();
+    assert_eq!(moved, ["impl-resumed"]);
+    Ok(())
+}
+
 /// A principal an older build bound under a recorded conversation's id, after the conversation was
 /// recorded, and retired there is moved by its agent's next command that finds no principal under
 /// the key, as one that is not retired is, and the command says nothing of it. Where a retired
@@ -141,7 +167,6 @@ async fn the_catch_up_takes_a_conversation_that_has_two_records_once() -> Result
         conversation: C1.into(),
         session: X.into(),
         first_carried: Some(fwd_core::now_ms()),
-        undone: None,
     };
     trx.create(&duplicate).await?;
     trx.commit().await?;
@@ -169,7 +194,7 @@ async fn the_catch_up_takes_a_conversation_that_has_two_records_once() -> Result
 }
 
 /// The catch-up leaves alone a conversation that two sessions claim, as first contact does, and
-/// says nothing of it. The session's first conversation has a live record for the session and one
+/// says nothing of it. The session's first conversation has a record for the session and one
 /// for another session, and an older build bound a lead to the session's own thread under it. The
 /// thread's next command, in a later conversation of the session, finds no principal under the key,
 /// and moves none there: the lead may be the other session's. The other session's thread does not
@@ -188,7 +213,6 @@ async fn the_catch_up_leaves_alone_a_conversation_that_two_sessions_claim() -> R
         conversation: C1.into(),
         session: Y.into(),
         first_carried: Some(fwd_core::now_ms()),
-        undone: None,
     };
     trx.create(&theirs).await?;
     trx.commit().await?;

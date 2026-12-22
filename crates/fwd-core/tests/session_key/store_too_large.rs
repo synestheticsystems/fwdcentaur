@@ -19,9 +19,8 @@ async fn two_over_the_cap<T>(before: impl AsyncFnOnce(&Two) -> Result<T>) -> Res
 /// conversation, its lead bound under its conversation's id: a command in a terminal, one that
 /// carries an app id whose record does not list its conversation, an address and an agent's
 /// catch-up each find their session; the first command in the app records its conversation and
-/// moves the lead to the key, the next finds the session by that record, and the back-out and a
-/// command after it answer. A read that loaded every record of the store in one statement would
-/// fail on it.
+/// moves the lead to the key, and the next finds the session by that record. A read that loaded
+/// every record of the store in one statement would fail on it.
 #[tokio::test]
 async fn every_finding_answers_on_a_store_too_large_to_read_whole_before_and_after_its_first_record() -> Result<()> {
     let (t, lead) =
@@ -39,9 +38,5 @@ async fn every_finding_answers_on_a_store_too_large_to_read_whole_before_and_aft
     assert_eq!(recorded_key(&t.alpha, C1, None).await?, app_key());
     assert_eq!(recorded_key(&t.alpha, C3, None).await?, own(C3));
     assert_eq!(session_key::named(&t.alpha, X).await?, app_key());
-
-    assert_eq!(session_key::undo(&t.alpha).await?.len(), 1);
-    let undone = Key { id: C1.into(), origin: Origin::Undone { app_session: Some(X.into()) } };
-    assert_eq!(recorded_key(&t.alpha, C1, Some(X)).await?, undone);
     Ok(())
 }

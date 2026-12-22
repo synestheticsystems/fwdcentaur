@@ -60,7 +60,6 @@ async fn a_principal_under_an_earlier_listed_conversation_moves_at_first_contact
             conversation: claimed.into(),
             session: session.into(),
             first_carried: Some(1),
-            undone: None,
         };
         trx.create(&record).await?;
         trx.commit().await?;
@@ -124,13 +123,13 @@ async fn no_move_and_no_naming_gives_a_session_a_second_lead() -> Result<()> {
 /// The moves of every project and the records of a first contact are one commit, so that a command
 /// cut off at any moment leaves all of them made or none. Run a step at a time, the first contact
 /// is never found with the other project's lead under the key and its own project's under the
-/// conversation still, nor with a lead under the key while no record names the session, where the
-/// back-out, which finds the sessions by their records, would leave it. At each pause the test
-/// reads what the store holds in the order a move made project by project would write it, the other
-/// project's lead, then its own project's, then the records, so that a commit that lands between
-/// two readings shows in the later one alone, which neither assertion forbids. Another session is
-/// recorded first: the store makes the table of the conversations' records with the first of them,
-/// a reader of them waits until it is made, and the first contact this test has paused would be the
+/// conversation still, nor with a lead under the key while no record names the session.
+/// At each pause the test reads what the store holds in the order a move made project
+/// by project would write it, the other project's lead, then its own project's, then
+/// the records, so that a commit that lands between two readings shows in the later one
+/// alone, which neither assertion forbids. Another session is recorded first: the store
+/// makes the table of the conversations' records with the first of them, a reader of
+/// them waits until it is made, and the first contact this test has paused would be the
 /// one making it.
 #[tokio::test]
 async fn a_first_contact_moves_every_projects_principals_and_records_the_session_in_one_commit() -> Result<()> {
@@ -217,7 +216,6 @@ async fn two_first_commands_at_once_leave_harmless_duplicates() -> Result<()> {
         conversation: C1.into(),
         session: X.into(),
         first_carried: Some(2),
-        undone: None,
     };
     trx.create(&duplicate).await?;
     trx.commit().await?;

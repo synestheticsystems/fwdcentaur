@@ -314,12 +314,11 @@ pub struct Input {
 /// principal bound to the session, the person it is for, and the names it shows in place of ids.
 #[derive(Debug, Clone)]
 pub struct Held {
-    /// What the view listens to of the records of the conversation it was asked for by
-    /// ([`LiveRead::session_of_conversation`]): the first that names its session, while no live
-    /// record does, and from then on that record's undoing by the back-out, after which the
-    /// conversation is keyed by its own id. None where the view was asked for by a session's key
-    /// that a live record names: a key that none names, as once every record of its session is
-    /// undone, is taken for a conversation's id (`session_key::named`), and the view listens as it
+    /// What the view listens to of the records of the conversation it was asked for by,
+    /// while none names its session ([`LiveRead::session_of_conversation`]): the first that
+    /// does. None where the view was asked for by a recorded conversation, or by the key
+    /// of a session some conversation is recorded for: a key that none is recorded for is
+    /// taken for a conversation's id (`session_key::named`), and the view listens as it
     /// does for one.
     pub conversation_records: Option<LiveRead>,
     /// The Claude Code session's key.
@@ -369,16 +368,12 @@ fn extent() -> Extent {
 /// it is given. The projects and their principals are read once.
 pub async fn read(graph: &ProjectGraph, named: &str, reader: Reader<'_>) -> Result<Held> {
     let key = session_key::named(graph, named).await?;
-    // Named by a conversation, the view listens to that conversation's records, whether or not one
-    // names its session yet. While one does, the view reads the session under its key, and the
-    // undoing of that record, after which the conversation is keyed by its own id, changes no
-    // principal bound under the key: the conversation's records alone tell the view of it. Named
-    // by a session's key that a live record names, the view finds the session through no record; a
-    // key that none names is taken for a conversation's id (`session_key::named`).
-    let named_by_key = key.origin == session_key::Origin::App && key.id == named;
-    let conversation_records = match named_by_key {
-        true => None,
-        false => Some(LiveRead::session_of_conversation(graph, named).await?),
+    // Named by a conversation no record names, the view listens for its record, and so does one
+    // named by a key no conversation is recorded for, which is taken for a conversation's id
+    // (`session_key::named`).
+    let conversation_records = match key.origin {
+        session_key::Origin::App => None,
+        _ => Some(LiveRead::session_of_conversation(graph, named).await?),
     };
     let session = key.id;
     let known = Known::read(graph).await?;
@@ -446,9 +441,9 @@ enum Asked<'a> {
 
 impl Held {
     /// The live queries whose changes can change the view: the projects, the records of the
-    /// conversation the view was asked for by, where it was asked for by one, which say the
-    /// session it belongs to ([`Held::conversation_records`]), each project's principals bound to the
-    /// session, each principal's working set, the tasks of the session's retired principals, read
+    /// conversation the view was asked for by, while none says the session it belongs to
+    /// ([`Held::conversation_records`]), each project's principals bound to the session,
+    /// each principal's working set, the tasks of the session's retired principals, read
     /// at once, the threads of the questions asked of the person, the task each question is about,
     /// the intentions assigned to the principals of the session's own thread, each of those
     /// intentions with the relations that join its quotations to it, and each record they join.
