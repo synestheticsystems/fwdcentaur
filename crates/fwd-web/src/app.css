@@ -824,7 +824,7 @@ details[open] > summary .open-title { display: block; }
 .row-tags { max-width: 16em; }
 .row-tags:empty { display: none; }
 .row-tags time { white-space: nowrap; }
-/* A row of On Hold reads in one direction (companion/record.rs, `hold_reason`): its title takes
+/* A row of On Hold reads in one direction (companion/record.rs, `Head`): its title takes
    the line's width after the caret and the mark, and under it, where the title's text starts,
    stand the first words of the reason of its hold, smaller and muted, on two lines at the most in
    the pane and on one from 600 px, cut with an ellipsis where they do not fit. Its tags, its age

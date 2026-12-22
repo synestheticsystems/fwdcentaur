@@ -8,7 +8,7 @@ use super::*;
 /// session is its backlog, shown as a count"; D281, "A task on hold has the status on hold: it is
 /// in progress nowhere"): one it started, and one it submitted for review, among its active tasks;
 /// one it has yet to start, and one only proposed, in its backlog; and one it put on hold on hold,
-/// tagged by the reason, until a release puts it back among the active tasks.
+/// with the reason, until a release puts it back among the active tasks.
 #[tokio::test]
 async fn an_agents_tasks_stand_among_its_active_tasks_in_its_backlog_or_on_hold() -> Result<()> {
     let t = two().await?;
@@ -26,19 +26,21 @@ async fn an_agents_tasks_stand_among_its_active_tasks_in_its_backlog_or_on_hold(
     let reason = "waits for the merge of pull request 12";
     ops::hold(&t.alpha, parked, reason).await?;
 
-    // Each section of the tasks of the lead's group in alpha, the first: its rows' titles and tags.
+    // Each section of the tasks of the lead's group in alpha, the first: its rows' titles, each
+    // with its first tag, which says its status, or under On Hold with the reason of its hold.
     let sections = || async {
         let json = view(&t.alpha, Reader::Identity("tester")).await?;
         let listed = |section: &str| -> Vec<(String, String)> {
-            let tagged = |row: &&Value| {
+            let said = |row: &&Value| {
                 let text = |value: &Value| value.as_str().unwrap_or_default().to_string();
-                (text(&row["title"]), text(&row["tags"][0]["text"]))
+                let beside = if section == "on_hold" { &row["hold_reason"] } else { &row["tags"][0]["text"] };
+                (text(&row["title"]), text(beside))
             };
-            rows(&json, 0, section).iter().map(tagged).collect()
+            rows(&json, 0, section).iter().map(said).collect()
         };
         anyhow::Ok((listed("active_tasks"), listed("backlog"), listed("on_hold")))
     };
-    let pair = |title: &str, tag: &str| (title.to_string(), tag.to_string());
+    let pair = |title: &str, said: &str| (title.to_string(), said.to_string());
     let (active, backlog, on_hold) = sections().await?;
     assert_eq!(active, [pair("Retry on disconnect", "in progress"), pair("Cap the backoff", "in review")]);
     assert_eq!(backlog, [pair("Log each retry", "open"), pair("Name the page", "proposed")]);
@@ -126,7 +128,7 @@ async fn a_task_a_retired_agent_left_on_hold_stays_in_the_view_until_it_is_finis
     assert_eq!(tags, ["implementer", "alpha", "no active tasks"]);
     assert_eq!(sections, ["on_hold"], "nothing else of a retired principal's is shown");
     let [row] = &rows[..] else { panic!("the one task it left on hold: {rows:?}") };
-    assert_eq!((&row["title"], &row["tags"][0]["text"]), (&json!("Draw the panel"), &json!(waits)));
+    assert_eq!((&row["title"], &row["hold_reason"]), (&json!("Draw the panel"), &json!(waits)));
     assert_eq!(row["lines"], json!([format!("On hold: {waits}")]));
 
     let reads = session_view::read(&t.alpha, "s1", Reader::Identity("tester")).await?.live_reads();

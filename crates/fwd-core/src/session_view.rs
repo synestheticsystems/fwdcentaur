@@ -57,7 +57,7 @@ use anyhow::{anyhow, Result};
 use cited::Cited;
 use serde::Serialize;
 use std::collections::{BTreeSet, HashMap};
-use text::{block, first_line_and_rest, plain, LINE_LIMIT, TAG_LIMIT, TITLE_LIMIT};
+use text::{block, first_line_and_rest, plain, HOLD_REASON_LIMIT, LINE_LIMIT, TAG_LIMIT, TITLE_LIMIT};
 
 /// The document's title, the same in every state.
 pub const TITLE: &str = "fwd Current Session";
@@ -189,6 +189,10 @@ pub struct Row {
     /// The task the row is about: a question's, where it was asked about one; none for any other
     /// row.
     pub about: Option<About>,
+    /// The first words of the reason of its hold, plain text on one line, for a task shown on hold;
+    /// none for any other row, and none for a hold an earlier build stored with a blank reason. The
+    /// first of `lines` gives the reason whole.
+    pub hold_reason: Option<String>,
     /// What the row is tagged with, one of them, the only one with an `at`, saying when it was last
     /// touched: a question's is the tag that says when it was asked, while it stands as it was
     /// asked; a task's and an intention's, and that of a question whose text was edited since, is
@@ -683,22 +687,22 @@ impl Held {
     }
 
     /// `r`, a task assigned to `h`'s principal, as a row tagged by the status it is shown with. One
-    /// on hold stands under a heading that says so, and is tagged in its place by the first words
-    /// of the reason of its hold, which a line before its own text gives whole; a hold an earlier
-    /// build stored with a blank reason has neither. Its last tag says when it was last touched:
-    /// when it last changed, which is no earlier than its assignment to the principal.
+    /// on hold stands under a heading that says so, and no tag of its says it again: the row
+    /// carries the first words of the reason of its hold ([`Row::hold_reason`]), its references
+    /// named, and a line before its own text gives the reason whole; a hold an earlier build stored
+    /// with a blank reason has neither. Its last tag says when it was last touched: when it last
+    /// changed, which is no earlier than its assignment to the principal.
     fn task_row(&self, h: &Holding, r: &Record, status: ShownStatus, page: &str) -> Row {
         let reason = match status {
             ShownStatus::OnHold => r.hold_reason().map(str::trim).filter(|reason| !reason.is_empty()),
             _ => None,
         };
-        let tags = match (status, reason) {
-            (ShownStatus::OnHold, reason) => {
-                reason.map(|reason| Tag::plain(&self.cited.plain(reason))).into_iter().collect()
-            }
-            (status, _) => vec![Tag::plain(&status_words(status))],
+        let tags = match status {
+            ShownStatus::OnHold => Vec::new(),
+            status => vec![Tag::plain(&status_words(status))],
         };
         let mut row = self.row(h, r, RowKind::Task, &self.cited.plain(&r.title), r.text.as_deref(), tags, page);
+        row.hold_reason = reason.map(|reason| plain(&self.cited.plain(reason), HOLD_REASON_LIMIT));
         let why = reason.and_then(|reason| block(&self.cited.markdown(&format!("On hold: {reason}"), page)));
         if let Some(why) = why {
             row.lines.insert(0, why);
@@ -736,6 +740,7 @@ impl Held {
             title,
             title_is_cut: false,
             about: None,
+            hold_reason: None,
             tags,
             lines,
             attribution: None,

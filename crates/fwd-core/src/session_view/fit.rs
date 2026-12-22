@@ -113,6 +113,7 @@ mod tests {
             title: format!("Task {n}"),
             title_is_cut: false,
             about: None,
+            hold_reason: None,
             tags: Vec::new(),
             lines: vec!["word ".repeat(words)],
             attribution: None,

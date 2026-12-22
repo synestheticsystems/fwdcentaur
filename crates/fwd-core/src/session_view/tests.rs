@@ -243,13 +243,18 @@ fn each_record_stands_in_the_list_of_whom_it_waits_on() {
 /// A task assigned to the principal stands in one of three sections by the status it is shown
 /// with, as `fwd prime` lists it: among its active tasks while in progress or in review; in its
 /// backlog while open or proposed; and on hold. Each is tagged by its status, but one on hold,
-/// whose heading says so: it is tagged by the first words of the reason of its hold, as many as a
-/// tag takes, and its first line gives the reason whole, before its own text. A hold an earlier
-/// build stored with a blank reason has neither. The backlog and the tasks on hold are collapsed,
-/// each saying how many it holds, and a section with no task is not in the document.
+/// whose heading says so: its row carries the first words of the reason of its hold, as many as
+/// that field takes, which are none of its tags, and its first line gives the reason whole, before
+/// its own text. It is tagged as any task is, less the word of its status: by its project's name,
+/// where that is not its agent's, and then by when it was last touched. A hold an earlier build
+/// stored with a blank reason gives its row no reason and no such line, and its task is tagged the
+/// same. The backlog and the tasks on hold are collapsed, each saying how many it holds, and a
+/// section with no task is not in the document.
 #[test]
 fn a_task_stands_among_the_active_tasks_in_the_backlog_or_on_hold_by_its_shown_status() {
     let long = format!("waits for the merge of pull request 12, {}", "which waits for its review ".repeat(4));
+    // `held` as a task of beta, which is not its agent's project, that last changed at 20:01.
+    let in_beta = |held: Record| Record { project: project(1), changed: Some(1_794_600_060_000), ..held };
     let assigned = vec![
         task(40, ShownStatus::InProgress, "", 0),
         task(41, ShownStatus::Open, "", 0),
@@ -258,6 +263,8 @@ fn a_task_stands_among_the_active_tasks_in_the_backlog_or_on_hold_by_its_shown_s
         on_hold(44, "waits for the merge of pull request 12", "Retry once the daemon answers."),
         on_hold(45, &long, ""),
         on_hold(46, " ", ""),
+        in_beta(on_hold(48, "waits for its review", "")),
+        in_beta(on_hold(49, " ", "")),
     ];
     let lead = holding(20, "lead-sam", "main", vec![section(SectionKind::Assigned, assigned)], 0);
     let parked = vec![section(SectionKind::Assigned, vec![on_hold(47, "parked", "")])];
@@ -272,7 +279,7 @@ fn a_task_stands_among_the_active_tasks_in_the_backlog_or_on_hold_by_its_shown_s
         [
             (&json!("active_tasks"), &json!("Active Tasks"), &secondary, &json!(2)),
             (&json!("backlog"), &json!("Backlog"), &collapsed, &json!(2)),
-            (&json!("on_hold"), &json!("On Hold"), &collapsed, &json!(3)),
+            (&json!("on_hold"), &json!("On Hold"), &collapsed, &json!(5)),
         ]
     );
     assert_eq!(sections(1), [(&json!("on_hold"), &json!("On Hold"), &collapsed, &json!(1))], "no task, no section");
@@ -284,18 +291,37 @@ fn a_task_stands_among_the_active_tasks_in_the_backlog_or_on_hold_by_its_shown_s
     assert_eq!(rows(1), [(&json!("Task 41"), &json!("open")), (&json!("Task 43"), &json!("proposed"))]);
     let parked = &json["principals"][0]["sections"][2]["records"];
     assert_eq!(
-        parked[0]["tags"],
-        json!([{"text": "waits for the merge of pull request 12", "tone": null, "at": null}])
+        (&parked[0]["hold_reason"], &parked[0]["tags"]),
+        (&json!("waits for the merge of pull request 12"), &json!([])),
+        "the reason is the row's own field, and none of its tags"
     );
     assert_eq!(
         parked[0]["lines"],
         json!(["On hold: waits for the merge of pull request 12", "Retry once the daemon answers."])
     );
-    let cut = parked[1]["tags"][0]["text"].as_str().unwrap();
-    assert!(cut.chars().count() <= TAG_LIMIT && long.chars().count() > TAG_LIMIT, "{cut}");
+    let cut = parked[1]["hold_reason"].as_str().unwrap();
+    assert!(cut.chars().count() <= HOLD_REASON_LIMIT && long.chars().count() > HOLD_REASON_LIMIT, "{cut}");
     assert!(cut.starts_with("waits for the merge of pull request 12, which waits") && cut.ends_with('…'), "{cut}");
     assert_eq!(parked[1]["lines"], json!([format!("On hold: {}", long.trim())]), "the whole reason");
-    assert_eq!((&parked[2]["tags"], &parked[2]["lines"]), (&json!([]), &json!([])), "a blank reason says nothing");
+    assert_eq!(
+        (&parked[2]["hold_reason"], &parked[2]["tags"], &parked[2]["lines"]),
+        (&Value::Null, &json!([]), &json!([])),
+        "a blank reason says nothing"
+    );
+    let project_then_age = json!([
+        {"text": "in beta", "tone": null, "at": null},
+        {"text": TOUCHED, "tone": null, "at": "2026-11-13T20:01:00Z"},
+    ]);
+    assert_eq!(
+        (&parked[3]["hold_reason"], &parked[3]["tags"]),
+        (&json!("waits for its review"), &project_then_age),
+        "tagged as any task is, less its status"
+    );
+    assert_eq!(
+        (&parked[4]["hold_reason"], &parked[4]["tags"]),
+        (&Value::Null, &project_then_age),
+        "a blank reason is no reason, and its task is tagged the same"
+    );
 }
 
 /// The session's active intentions stand at the document's root, before its principals, above
@@ -509,7 +535,7 @@ fn what_a_retired_principal_left_on_hold_stands_in_a_group_of_its_own_after_the_
     let sections: Vec<&Value> = group["sections"].as_array().unwrap().iter().map(|s| &s["section"]).collect();
     assert_eq!(sections, [&json!("on_hold")]);
     let row = &group["sections"][0]["records"][0];
-    assert_eq!((&row["title"], &row["tags"][0]["text"]), (&json!("Task 50"), &json!(waits)));
+    assert_eq!((&row["title"], &row["hold_reason"]), (&json!("Task 50"), &json!(waits)));
     assert_eq!(row["lines"], json!([format!("On hold: {waits}")]));
 }
 
@@ -646,7 +672,19 @@ fn the_document_has_the_contracts_keys_and_no_control_characters() {
     let row = &list["records"][0];
     assert_eq!(
         keys(row),
-        expect(&["id", "kind", "title", "title_is_cut", "about", "tags", "lines", "attribution", "path", "actions"])
+        expect(&[
+            "id",
+            "kind",
+            "title",
+            "title_is_cut",
+            "about",
+            "hold_reason",
+            "tags",
+            "lines",
+            "attribution",
+            "path",
+            "actions"
+        ])
     );
     assert_eq!(keys(&row["about"]), expect(&["title", "tone", "path"]));
     assert_eq!(keys(&row["tags"][0]), expect(&["text", "tone", "at"]));
@@ -850,7 +888,8 @@ fn only_a_title_cut_from_the_text_its_first_line_holds_says_it_is_cut() {
 /// once its text was edited it is `touched`, the last of its tags, at that edit, and the tag that
 /// says whom it asks gives no time; an edit stamped before the asking, as a writer whose clock runs
 /// behind stamps one, leaves the asking the later. A task's is `touched`, the last of its tags,
-/// after its status, or the reason of its hold, and its project, at the time the task last changed.
+/// after its status, which a task on hold has no tag for, and its project, at the time the task
+/// last changed.
 #[test]
 fn every_row_is_dated_once_by_when_it_was_last_touched() {
     let changed = |mut record: Record, seconds: i64| {
@@ -893,7 +932,7 @@ fn every_row_is_dated_once_by_when_it_was_last_touched() {
             vec![("from tester", Some("2026-11-13T20:00:12Z"))],
             vec![("in progress", None), ("in beta", None), (TOUCHED, Some("2026-11-13T20:01:00Z"))],
             vec![("open", None), (TOUCHED, Some("2026-11-13T20:02:00Z"))],
-            vec![("waits for the merge", None), (TOUCHED, Some("2026-11-13T20:03:00Z"))],
+            vec![(TOUCHED, Some("2026-11-13T20:03:00Z"))],
             vec![("to impl-sam", Some("2026-11-13T20:00:11Z"))],
             vec![("to impl-sam", None), (TOUCHED, Some("2026-11-13T21:00:00Z"))],
         ]

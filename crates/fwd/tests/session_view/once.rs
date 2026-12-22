@@ -86,7 +86,7 @@ fn the_view_lists_each_principal_of_the_session_with_what_waits_on_the_person_fi
         (&json!("On Hold"), &json!("collapsed"), &json!(1))
     );
     let parked = &on_hold["records"][0];
-    assert_eq!((&parked["title"], &parked["tags"][0]["text"]), (&json!("Draw the panel"), &json!(waits)));
+    assert_eq!((&parked["title"], &parked["hold_reason"]), (&json!("Draw the panel"), &json!(waits)));
     assert_eq!(parked["lines"], json!([format!("On hold: {waits}")]));
     let others = &list(lead, "waits_on_others").expect("waits on others");
     let to: Vec<&Value> = others["records"].as_array().into_iter().flatten().map(|r| &r["tags"][0]["text"]).collect();
@@ -134,7 +134,7 @@ fn a_task_an_implementer_left_on_hold_as_it_retired_stays_in_the_view_until_the_
     let sections: Vec<&Value> = left["sections"].as_array().into_iter().flatten().map(|s| &s["section"]).collect();
     assert_eq!(sections, [&json!("on_hold")], "nothing else of a retired principal's is shown: {view}");
     let parked = &list(left, "on_hold").expect("on hold")["records"][0];
-    assert_eq!((&parked["title"], &parked["tags"][0]["text"]), (&json!("Draw the panel"), &json!(waits)));
+    assert_eq!((&parked["title"], &parked["hold_reason"]), (&json!("Draw the panel"), &json!(waits)));
     assert_eq!(parked["lines"], json!([format!("On hold: {waits}")]));
 
     s.json(&s.alpha, Some("main"), &["task", "done", &task])?;

@@ -186,6 +186,7 @@ mod tests {
             title: String::new(),
             title_is_cut: false,
             about: None,
+            hold_reason: None,
             tags: Vec::new(),
             lines: Vec::new(),
             attribution: None,

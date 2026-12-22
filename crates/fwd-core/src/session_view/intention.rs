@@ -149,6 +149,7 @@ impl HeldIntention {
             title: plain(&intention.title()?, TITLE_LIMIT),
             title_is_cut: false,
             about: None,
+            hold_reason: None,
             tags,
             lines,
             attribution,

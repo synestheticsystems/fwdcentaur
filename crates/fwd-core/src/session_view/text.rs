@@ -1,9 +1,9 @@
 //! The two kinds of string the view's document holds, so that whatever draws it can trust them: a
-//! title, a tag's text or a byline is plain text on one line, and each of `lines` one Markdown
-//! block. Neither holds a control character but the newline between a block's own lines, nor a
-//! bidirectional embedding, override or isolate, since a pane renders the strings as they are and
-//! those would draw a text as something other than it is. Each kind has a cap, so that the
-//! document's size is bounded whatever the records hold.
+//! title, a tag's text, the first words of the reason of a hold or a byline is plain text on one
+//! line, and each of `lines` one Markdown block. Neither holds a control character but the newline
+//! between a block's own lines, nor a bidirectional embedding, override or isolate, since a pane
+//! renders the strings as they are and those would draw a text as something other than it is. Each
+//! kind has a cap, so that the document's size is bounded whatever the records hold.
 
 use super::markdown;
 use crate::references::code_ranges;
@@ -15,6 +15,10 @@ pub(super) const TEXT_LIMIT: usize = 1_500;
 pub(super) const TITLE_LIMIT: usize = 200;
 /// How many characters of a tag's text the view shows.
 pub(super) const TAG_LIMIT: usize = 80;
+/// How many characters of the reason of a hold a row gives as its first words
+/// (`Row::hold_reason`), for a reader to show on a line or two beside the row's title; the first
+/// of the row's lines gives the reason whole.
+pub(super) const HOLD_REASON_LIMIT: usize = 80;
 /// How many characters of a line the view says of a list, of a row or of the whole document shows,
 /// a reason it gives among them.
 pub(super) const LINE_LIMIT: usize = 400;

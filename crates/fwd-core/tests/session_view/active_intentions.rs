@@ -54,7 +54,7 @@ async fn the_active_intentions_are_those_assigned_to_the_sessions_own_thread() -
         shown,
         json!({
             "id": ours.0.id().to_base64(), "kind": "intention", "title": "Readers keep their place",
-            "title_is_cut": false, "about": null, "tags": [],
+            "title_is_cut": false, "about": null, "hold_reason": null, "tags": [],
             "lines": ["The list stays where I left it.", "In the words of Ines Moreau (design), who alone can retitle or withdraw it."],
             "attribution": {"by": "Ines Moreau (design)", "at": day}, "path": null, "actions": [],
         })
