@@ -114,7 +114,7 @@ p { margin: 0 0 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .pill.status-done { color: var(--ok); border-color: var(--ok); }
 .pill.status-proposed { border-style: dashed; }
 .pill.status-cancelled, .pill.status-rejected { text-decoration: line-through; }
-.pill.hold { color: var(--danger); border-color: var(--danger); }
+.pill.hold, .pill.status-on_hold { color: var(--danger); border-color: var(--danger); }
 .pill.scope-active { color: var(--ok); border-color: var(--ok); }
 
 /* The lists of tasks, decisions and scopes: one line each, a click opens what it names. */

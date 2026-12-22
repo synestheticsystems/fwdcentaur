@@ -1538,7 +1538,7 @@ pub(crate) mod tests {
                 title: text(&t["title"]),
                 id: text(&t["id"]),
                 priority: t["priority"].as_i64(),
-                status: status_rank(text(&t["status"]).parse().expect("a status")),
+                status: status_rank(text(&t["status"]).parse::<TaskStatus>().expect("a status")),
                 band: None,
             })
             .collect();

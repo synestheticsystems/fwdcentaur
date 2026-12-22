@@ -1382,7 +1382,7 @@ fn task_preview(id: EntityId) -> AnyView {
         let Some(t) = store::task(id) else {
             return view! { <p class="muted">{empty::absent(id, Some(Model::Task))}</p> }.into_any();
         };
-        let status = t.status().ok();
+        let status = ops::shown_status(&t).ok();
         let priority = t.priority().ok().flatten().map(|p| format!("P{p}"));
         let scopes: Vec<String> = store::scopes_of_task(id).into_iter().map(store::scope_label).collect();
         let assignee = ops::assignee_of(&t).ok().flatten().map(|p| format!("assignee {}", store::handle_of(p)));
