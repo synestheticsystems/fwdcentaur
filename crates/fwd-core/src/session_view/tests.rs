@@ -616,11 +616,8 @@ fn the_document_has_the_contracts_keys_and_no_control_characters() {
         let allowed = |c: char| key == "lines" && c == '\n';
         assert!(!s.chars().any(|c| (c.is_control() || c == '\u{202E}') && !allowed(c)), "{key}: {s:?}");
     }
-    assert_eq!(row["lines"], json!(["First\nsecond    line and more words than a title"]));
-    assert_eq!(
-        (&row["title"], &group["title"]),
-        (&json!("First second line and more words than a…"), &json!("lead-sam"))
-    );
+    assert_eq!(row["lines"], json!(["second    line and more words than a title"]));
+    assert_eq!((&row["title"], &group["title"]), (&json!("First"), &json!("lead-sam")));
     assert_eq!(group["sections"][1]["records"][0]["tags"][0]["text"], "from someone fwd cannot find");
     assert_eq!(group["sections"][2]["records"][0]["lines"], json!(["Its text could not be read."]));
 }
@@ -683,12 +680,12 @@ fn the_live_reads_cover_what_the_document_is_made_from() {
 }
 
 /// A row's lines never repeat its title: a short question, whose title is its whole text, opens
-/// into its actions alone, even when its text breaks lines the title joins; a question whose title
+/// into its actions alone, even when its text holds spaces the title joins; a question whose title
 /// is a cut of its text keeps the whole text as its line.
 #[test]
 fn a_title_that_holds_the_whole_text_is_not_said_again_beneath_it() {
     let mut short = ask(10, by(to(1)), 0);
-    short.text = Some("May I cap the backoff\nat two seconds?".into());
+    short.text = Some("May I cap the backoff \t at two seconds?\n".into());
     let mut long = ask(11, by(to(1)), 0);
     long.text = Some("Should the primer name the page? It costs every session about forty characters.".into());
     let sections = vec![section(SectionKind::YouAsked, vec![short, long])];
@@ -702,6 +699,46 @@ fn a_title_that_holds_the_whole_text_is_not_said_again_beneath_it() {
         rows[1]["lines"],
         json!(["Should the primer name the page? It costs every session about forty characters."])
     );
+}
+
+/// A question whose text goes on after its first line is titled by that line, whole, however many
+/// words it has, and its line is the rest of its text, so that it reads as a title over a
+/// description; its title is no cut. A question of one line is titled by its first words, as is
+/// one whose first line is longer than a title takes, and one whose text opens with a block of
+/// code: each keeps its whole text as its line.
+#[test]
+fn a_question_that_goes_on_after_its_first_line_is_titled_by_that_line_whole() {
+    let question = |n: u8, text: &str| {
+        let mut question = ask(n, by(to(1)), 0);
+        question.text = Some(text.into());
+        question
+    };
+    let first = "Should the primer name the page in every project the session works in?";
+    let rest = "It costs every session about forty characters.\n\nI would name it.";
+    let long_line = "word ".repeat(TITLE_LIMIT);
+    let code_first = "```\nfwd prime --format hook\n```\nIs that the command the hook runs at the start?";
+    let questions = vec![
+        question(10, &format!("{first}\n\n{rest}\n")),
+        question(11, "Should the primer name the page in every project the session works in, or in one?"),
+        question(12, &format!("{long_line}\nAnd a second line.")),
+        question(13, code_first),
+    ];
+    let sections = vec![section(SectionKind::YouAsked, questions)];
+    let json = printed(&held(vec![holding(20, "lead-sam", "main", sections, 0)], person(&[])).document(PAGE));
+    let rows = &json["principals"][0]["sections"][0]["records"];
+    assert_eq!(
+        (&rows[0]["title"], &rows[0]["lines"], &rows[0]["title_is_cut"]),
+        (&json!(first), &json!([rest]), &json!(false))
+    );
+    for (row, title) in [
+        (&rows[1], "Should the primer name the page in every…"),
+        (&rows[2], "word word word word word word word word…"),
+        (&rows[3], "``` fwd prime --format hook ``` Is that…"),
+    ] {
+        assert_eq!((&row["title"], &row["title_is_cut"]), (&json!(title), &json!(true)), "{row}");
+        assert_eq!(row["lines"].as_array().map(Vec::len), Some(1), "its whole text: {row}");
+    }
+    assert_eq!(rows[3]["lines"], json!([code_first]));
 }
 
 /// A question's title cut from its text, which its first line holds whole, says it is a cut; no

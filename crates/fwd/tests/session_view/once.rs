@@ -61,7 +61,7 @@ fn the_view_lists_each_principal_of_the_session_with_what_waits_on_the_person_fi
     let sections: Vec<&str> =
         lead["sections"].as_array().into_iter().flatten().filter_map(|s| s["section"].as_str()).collect();
     assert_eq!(sections, ["waits_on_you", "active_tasks", "on_hold", "waits_on_others"]);
-    assert_eq!(titles(lead, "waits_on_you"), ["Should the primer name the page? It costs…"]);
+    assert_eq!(titles(lead, "waits_on_you"), ["Should the primer name the page?"], "its first line, whole");
     assert_eq!(titles(lead, "active_tasks"), ["How long a wait?", "Retry on disconnect"]);
     assert_eq!(
         titles(lead, "waits_on_others"),
@@ -69,7 +69,7 @@ fn the_view_lists_each_principal_of_the_session_with_what_waits_on_the_person_fi
         "newest first"
     );
     let question = &list(lead, "waits_on_you").expect("waits on you")["records"][0];
-    assert_eq!(question["lines"], json!([asked]));
+    assert_eq!(question["lines"], json!(["It costs every session about forty characters."]), "the rest of its text");
     assert_eq!(question["tags"][0]["text"], "asked");
     assert_eq!(question["tags"][0]["tone"], "attention");
     let id = question["id"].as_str().unwrap_or_default();

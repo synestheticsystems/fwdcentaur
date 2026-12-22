@@ -53,7 +53,7 @@ use anyhow::{anyhow, Result};
 use cited::Cited;
 use serde::Serialize;
 use std::collections::{BTreeSet, HashMap};
-use text::{block, plain, LINE_LIMIT, TAG_LIMIT, TITLE_LIMIT};
+use text::{block, first_line_and_rest, plain, LINE_LIMIT, TAG_LIMIT, TITLE_LIMIT};
 
 /// The document's title, the same in every state.
 pub const TITLE: &str = "fwd Current Session";
@@ -167,11 +167,12 @@ pub struct Row {
     /// The record's id, unique within its list, written as its base64.
     pub id: EntityId,
     pub kind: RowKind,
-    /// Plain text on one line.
+    /// Plain text on one line: a task's or an intention's title; a question's first line, whole,
+    /// where its text goes on after that line, and else its first words.
     pub title: String,
-    /// Whether `title` is the start of the text the first of `lines` holds, cut short, as a
-    /// question's is where its text is longer than its title. A reader that shows that text need
-    /// not show the title above it.
+    /// Whether `title` is the start of the text the first of `lines` holds, cut short, as that of
+    /// a question of one line is where the line is longer than its title. A reader that shows that
+    /// text need not show the title above it.
     pub title_is_cut: bool,
     /// The task the row is about: a question's, where it was asked about one; none for any other
     /// row.
@@ -180,9 +181,10 @@ pub struct Row {
     /// touched: a question's is the tag that says when it was asked, a task's and an intention's
     /// [`TOUCHED`], the last of its tags.
     pub tags: Vec<Tag>,
-    /// The record's own text as one Markdown block, cut where it is long, its references named;
-    /// none for a task with no what, and none where the title holds the whole text, which `lines`
-    /// never repeats. Before it, for a task on hold, a line that gives the reason of its hold;
+    /// The record's own text as one Markdown block, cut where it is long, its references named,
+    /// which for a question titled by its first line is the rest of its text; none for a task with
+    /// no what, and none where the title holds the whole text, which `lines` never repeats.
+    /// Before it, for a task on hold, a line that gives the reason of its hold;
     /// after it, why it cannot be answered, where it cannot. An intention's is its description,
     /// and for one since fulfilled or withdrawn a line saying so.
     pub lines: Vec<String>,
@@ -594,15 +596,28 @@ impl Held {
         tags
     }
 
-    /// `r`, a question of `h`'s, as a row: titled by its first words, its references named, a cut
-    /// of its text where that is longer; with the task it was asked about, where it was asked about
-    /// one; dated by when it was asked; and answerable where it asks the person and they have a
-    /// principal of their own where it is.
+    /// `r`, a question of `h`'s, as a row. Where its text goes on after its first line, that line
+    /// is its title, whole, and the rest its line, so that a question written as a line and what
+    /// explains it reads as a title over a description; one whose first line is longer than a
+    /// title takes, and one of a single line, is titled by its first words, its references named,
+    /// a cut of its text where that is longer. It carries the task it was asked about, where it was
+    /// asked about one; it is dated by when it was asked; and it is answerable where it asks the
+    /// person and they have a principal of their own where it is.
     fn ask_row(&self, h: &Holding, r: &Record, asked: Asked<'_>, page: &str) -> Row {
-        let text = r.text.as_deref().map(|text| self.cited.plain(text));
-        let title = text
+        let first_line = r
+            .text
             .as_deref()
-            .map_or_else(|| self.cited.plain(&r.title), |text| reason::first_words(text, reason::NAME_WORDS));
+            .and_then(first_line_and_rest)
+            .map(|(first, rest)| (one_line(&self.cited.plain(first)), rest))
+            .filter(|(first, _)| first.chars().count() <= TITLE_LIMIT);
+        let (title, body, titled_by_first_line) = match first_line {
+            Some((first, rest)) => (first, Some(rest), true),
+            None => {
+                let first_words = |text: &str| reason::first_words(&self.cited.plain(text), reason::NAME_WORDS);
+                let title = r.text.as_deref().map_or_else(|| self.cited.plain(&r.title), first_words);
+                (title, r.text.as_deref(), false)
+            }
+        };
         let at = r.created.map(crate::calendar::instant_utc);
         let tag = match asked {
             Asked::You => Tag { text: "asked".into(), tone: Some(Tone::Attention), at },
@@ -616,10 +631,10 @@ impl Held {
             (Asked::You, None) => (Vec::new(), self.person.cannot_answer(r)),
             _ => (Vec::new(), None),
         };
-        let mut row = self.row(h, r, RowKind::Ask, &title, vec![tag], page);
+        let mut row = self.row(h, r, RowKind::Ask, &title, body, vec![tag], page);
         // A text that could be read is the row's line unless the title, its first words, holds it
         // whole; why it cannot be answered comes after.
-        row.title_is_cut = text.is_some() && !row.lines.is_empty();
+        row.title_is_cut = !titled_by_first_line && r.text.is_some() && !row.lines.is_empty();
         row.about = r.about.map(|task| self.cited.about(task));
         row.lines.extend(why_not);
         row.actions = actions;
@@ -642,7 +657,7 @@ impl Held {
             }
             (status, _) => vec![Tag::plain(&status_words(status))],
         };
-        let mut row = self.row(h, r, RowKind::Task, &self.cited.plain(&r.title), tags, page);
+        let mut row = self.row(h, r, RowKind::Task, &self.cited.plain(&r.title), r.text.as_deref(), tags, page);
         let why = reason.and_then(|reason| block(&self.cited.markdown(&format!("On hold: {reason}"), page)));
         if let Some(why) = why {
             row.lines.insert(0, why);
@@ -652,14 +667,24 @@ impl Held {
     }
 
     /// A row of `r`, of `h`'s, with `title` and `tags`: the record's project named when it is not
-    /// `h`'s, and its own text as its line, unless the title holds it whole; where its text could
-    /// not be read, a line says so.
-    fn row(&self, h: &Holding, r: &Record, kind: RowKind, title: &str, mut tags: Vec<Tag>, page: &str) -> Row {
+    /// `h`'s, and `text`, the record's own, as its line, unless the title holds it whole; where its
+    /// text could not be read, and `text` is none, a line says so.
+    #[allow(clippy::too_many_arguments)]
+    fn row(
+        &self,
+        h: &Holding,
+        r: &Record,
+        kind: RowKind,
+        title: &str,
+        text: Option<&str>,
+        mut tags: Vec<Tag>,
+        page: &str,
+    ) -> Row {
         if r.project.record != h.project.record {
             tags.push(Tag::plain(&format!("in {}", r.project.name)));
         }
         let title = plain(title, TITLE_LIMIT);
-        let lines = match r.text.as_deref() {
+        let lines = match text {
             None => vec!["Its text could not be read.".into()],
             Some(text) if one_line(&self.cited.plain(text)) == title => Vec::new(),
             Some(text) => block(&self.cited.markdown(text, page)).into_iter().collect(),
