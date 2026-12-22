@@ -1,0 +1,94 @@
+//! Whose groups the view holds and whom it is for: the groups of the session's own thread before
+//! its subagents', in one order whichever project the view is read through, and the person resolved
+//! once and strictly in each project.
+
+use super::*;
+
+/// The session's own thread's groups come first, by project name, then its subagent's, whichever
+/// project the view is read through.
+#[tokio::test]
+async fn the_groups_stand_in_one_order_whichever_project_the_view_is_read_through() -> Result<()> {
+    let t = two().await?;
+    for graph in [&t.beta, &t.alpha] {
+        let json = view(graph, Reader::Identity("tester")).await?;
+        let groups: Vec<String> = json["principals"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|g| format!("{} {}", g["title"].as_str().unwrap_or(""), g["tags"][1]["text"].as_str().unwrap_or("")))
+            .collect();
+        assert_eq!(groups, ["lead-sam alpha", "lead-sam beta", "impl-sam alpha"], "{json}");
+    }
+    Ok(())
+}
+
+/// The person is the one person of their name in each project: what is asked of them there waits
+/// on them, and its Answer acts as that principal, by its id. Where two people share the name, what
+/// is asked of either is not counted as theirs and the document says so; a name only an agent
+/// has, or an id that names an agent, is said on the document and offers nothing to answer; an id,
+/// or its start, that names a person reads as their name does.
+#[tokio::test]
+async fn the_person_is_resolved_once_and_strictly_in_each_project() -> Result<()> {
+    let t = two().await?;
+    let in_alpha =
+        ops::post_message(&t.alpha, t.lead, "Should the primer name the page?", Priority::Now, asking(t.tester))
+            .await?;
+    // A second person named tester in beta, which the commands would never make, but a store can hold.
+    let trx = t.beta.begin();
+    let twin = trx
+        .create(&Principal {
+            project: t.beta.project(),
+            kind: PrincipalKind::Human,
+            handle: "tester".into(),
+            display_name: "tester".into(),
+            auth_subject: None,
+            agent_role: None,
+            active: true,
+            member: Some(true),
+            subject: None,
+            succeeded_by: None,
+            serves: None,
+            last_active: None,
+        })
+        .await?
+        .id();
+    trx.commit().await?;
+    let beta_lead =
+        ops::principals(&t.beta).await?.into_iter().find(|p| p.handle().ok().as_deref() == Some("lead-sam"));
+    let beta_lead = beta_lead.map(|p| p.id()).expect("lead-sam in beta");
+    ops::post_message(&t.beta, beta_lead, "Which of you is it?", Priority::Now, asking(t.their_tester)).await?;
+
+    let json = view(&t.alpha, Reader::Identity("tester")).await?;
+    let waiting = rows(&json, 0, "waits_on_you");
+    assert_eq!(waiting.len(), 1, "{json}");
+    assert_eq!(waiting[0]["id"], in_alpha.to_base64());
+    assert_eq!(waiting[0]["actions"][0]["args"][3], t.tester.to_base64());
+    let others = rows(&json, 1, "waits_on_others");
+    assert_eq!(others.len(), 1, "a question to one of two people named tester is no one's here: {json}");
+    assert_eq!(
+        json["lines"],
+        json!(["More than one person is named tester in beta: what they are asked there is not counted as waiting on you, and none of it can be answered here."])
+    );
+    assert!(twin != t.their_tester);
+
+    let by_id = view(&t.alpha, Reader::Named(&t.tester.to_base64()[..8])).await?;
+    assert_eq!(by_id["principals"], json["principals"], "an id's start names the same person");
+
+    let agent = view(&t.alpha, Reader::Named("impl-sam")).await?;
+    assert_eq!(
+        agent["lines"],
+        json!(["impl-sam names an agent, and the view is a person's, so nothing here waits on you and nothing can be answered."])
+    );
+    assert!(rows(&agent, 0, "waits_on_you").is_empty());
+    let agent_id = view(&t.alpha, Reader::Named(&t.lead.to_base64())).await?;
+    assert_eq!(
+        agent_id["lines"],
+        json!(["`--as` names an agent, and the view is a person's, so nothing here waits on you and nothing can be answered."])
+    );
+    let nobody = view(&t.alpha, Reader::Identity("nobody")).await?;
+    assert_eq!(
+        nobody["lines"],
+        json!(["no person is named nobody in any project fwd holds, so nothing here waits on you and nothing can be answered."])
+    );
+    Ok(())
+}

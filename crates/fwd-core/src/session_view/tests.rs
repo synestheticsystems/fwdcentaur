@@ -1,7 +1,7 @@
 //! How what a session holds becomes the person's view: which list each record stands in, what its
 //! row says and what can be done from it, how prominent each list is, the caps and the document's
 //! other states.
-//! Reading it from a node is tested in crates/fwd-core/tests/session_view.rs, and the command in
+//! Reading it from a node is tested in crates/fwd-core/tests/session_view/, and the command in
 //! crates/fwd/tests/session_view/.
 
 use super::*;
@@ -679,7 +679,7 @@ fn every_string_is_capped_and_the_whole_document_stays_within_the_budget() {
 /// that could not be read included, with the relations that join its quotations to it, and each
 /// record they join. Asked for by a session's key that a live record names, it listens to no
 /// conversation's records. The task a question is about is listened to where fwd holds it, which
-/// is read from a node, in crates/fwd-core/tests/session_view.rs; one fwd cannot find gives
+/// is read from a node, in crates/fwd-core/tests/session_view/; one fwd cannot find gives
 /// nothing to listen to. The tasks of the session's retired principals are listened to as one
 /// read, those of a principal that left nothing on hold among them, and a retired principal's
 /// working set is not.
@@ -886,7 +886,7 @@ fn every_row_is_dated_once_by_when_it_was_last_touched() {
 /// A question asked about a task carries that task for its lozenge, and no other row carries one:
 /// not a question about no task, and not a task. A task the view cannot find is named as a
 /// reference that names nothing is, with no page; one it finds is read from a node, in
-/// crates/fwd-core/tests/session_view.rs.
+/// crates/fwd-core/tests/session_view/.
 #[test]
 fn only_a_question_asked_about_a_task_carries_the_task_it_is_about() {
     let mut about_a_task = ask(10, by(to(1)), 0);

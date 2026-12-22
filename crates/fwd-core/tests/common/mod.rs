@@ -1,5 +1,5 @@
 //! What the suites that read a store too large to read whole share (session_key/,
-//! session_view.rs): a store in memory whose cap on the values one statement takes a test lowers
+//! session_view/): a store in memory whose cap on the values one statement takes a test lowers
 //! below the records the store holds, so that a read that loads every record of the store in one
 //! statement fails on a store of a few hundred records as it fails on one of tens of thousands,
 //! which holds more than SQLite's 32,766.

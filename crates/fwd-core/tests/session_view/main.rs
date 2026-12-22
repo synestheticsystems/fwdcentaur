@@ -1,0 +1,177 @@
+//! Reading the person's view of a session from a node (`session_view::read`), over two projects of
+//! one store in memory: whose groups it holds and in what order whichever project it is read
+//! through, the person it is for resolved once and strictly in each project, the questions they
+//! answered, when a question was last touched, which of an agent's sections each of its tasks
+//! stands in, what a subagent is doing while a task of its is on hold, what an agent that retired
+//! left on hold, the task a question is about, followed where it alone changes, the records a text
+//! cites named, never shown by id, and the session's active intentions, with when each was last
+//! touched and what the view's live reads follow of whose words each holds, and the view of a
+//! conversation no command has recorded, followed on a store too large to read whole, and of a
+//! recorded one, followed through the undoing of its record. How a read becomes a document is
+//! tested beside it (src/session_view/tests.rs).
+
+mod active_intentions;
+mod conversations;
+mod principals;
+mod questions;
+mod tasks;
+
+use ankurah::property::{Json, Ref};
+use ankurah::{policy::DEFAULT_CONTEXT, Context, EntityId};
+use ankurah_storage_sqlite::SqliteStorageEngine;
+use anyhow::Result;
+use fwd_core::durable;
+use fwd_core::intentions;
+use fwd_core::live_read::{Listening, LiveRead};
+use fwd_core::model::*;
+use fwd_core::ops::{self, CreateTask, MessageContext};
+use fwd_core::project_graph::ProjectGraph;
+use fwd_core::rules::Verb;
+use fwd_core::session_view::{self, Document, Reader};
+use serde_json::{json, Value};
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::mpsc;
+
+// What this suite shares with others of the crate lies beside this folder, not in it.
+#[path = "../common/mod.rs"]
+mod common;
+
+const PAGE: &str = "http://127.0.0.1:4242/";
+
+/// alpha and beta over one store in memory, each with its person `tester`; the session `s1`'s own
+/// thread is `lead-sam` in both, and its subagent `a1` is `impl-sam` in alpha.
+struct Two {
+    /// The node's context, through which a test writes what fwd's own writes never make.
+    node: Context,
+    alpha: ProjectGraph,
+    beta: ProjectGraph,
+    tester: EntityId,
+    their_tester: EntityId,
+    lead: EntityId,
+    their_lead: EntityId,
+    subagent: EntityId,
+}
+
+async fn two() -> Result<Two> {
+    two_over(SqliteStorageEngine::open_in_memory().await?).await
+}
+
+/// [`two`] over `store`.
+async fn two_over(store: SqliteStorageEngine) -> Result<Two> {
+    let node = durable::open(store).await?;
+    let ctx = node.context_async(DEFAULT_CONTEXT).await?;
+    let alpha = ProjectGraph::ensure(ctx.clone(), uuid::Uuid::new_v4(), "alpha").await?;
+    let beta = ProjectGraph::ensure(ctx.clone(), uuid::Uuid::new_v4(), "beta").await?;
+    let tester = ops::ensure_principal(&alpha, "tester", "tester", PrincipalKind::Human, None).await?;
+    let their_tester = ops::ensure_principal(&beta, "tester", "tester", PrincipalKind::Human, None).await?;
+    let agent = |graph: &ProjectGraph, name: &'static str, subject: &'static str| {
+        let graph = graph.clone();
+        async move { ops::add_principal(&graph, name, Some(AgentRole::Lead), None, None, None, Some(subject)).await }
+    };
+    // In beta first, so that a read that kept the order things were made in would put beta first.
+    let their_lead = agent(&beta, "lead-sam", "claude-code:s1/main").await?;
+    let lead = agent(&alpha, "lead-sam", "claude-code:s1/main").await?;
+    let subagent = ops::add_principal(
+        &alpha,
+        "impl-sam",
+        Some(AgentRole::Implementer),
+        None,
+        None,
+        None,
+        Some("claude-code:s1/a1"),
+    )
+    .await?;
+    Ok(Two { node: ctx, alpha, beta, tester, their_tester, lead, their_lead, subagent })
+}
+
+impl Two {
+    /// A task of alpha titled `title` that the person files, proposed or open, needing review or
+    /// not, and assigns to the lead.
+    async fn assigned(&self, title: &str, propose: bool, needs_review: bool) -> Result<EntityId> {
+        let spec = CreateTask { title: title.into(), propose, needs_review, ..Default::default() };
+        let task = ops::create_task(&self.alpha, self.tester, spec).await?;
+        ops::assign(&self.alpha, self.tester, task, Some(self.lead)).await?;
+        Ok(task)
+    }
+}
+
+/// The view of `s1` for `reader`, read through `graph`, as JSON.
+async fn view(graph: &ProjectGraph, reader: Reader<'_>) -> Result<Value> {
+    let document: Document = session_view::read(graph, "s1", reader).await?.document(PAGE);
+    Ok(serde_json::to_value(document)?)
+}
+
+fn asking(to: EntityId) -> MessageContext {
+    MessageContext { to: Some(to.to_base64()), ..Default::default() }
+}
+
+/// The tags of `row` less the one that says when it was last touched, which is the last of them
+/// and the only one with a time.
+fn tags_but_touched(row: &Value) -> Value {
+    let mut tags = row["tags"].as_array().cloned().unwrap_or_default();
+    let touched = tags.pop().unwrap_or(Value::Null);
+    assert!(touched["text"] == session_view::TOUCHED && touched["at"].is_string(), "{row}");
+    assert!(tags.iter().all(|tag| tag["at"].is_null()), "{row}");
+    json!(tags)
+}
+
+/// The rows of the list `section` of the group `g`.
+fn rows<'a>(json: &'a Value, g: usize, section: &str) -> Vec<&'a Value> {
+    json["principals"][g]["sections"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|s| s["section"] == section)
+        .flat_map(|s| s["records"].as_array().into_iter().flatten())
+        .collect()
+}
+
+/// How long a test waits for a live read to call before it fails as one that never came.
+const NEVER: Duration = Duration::from_secs(60);
+
+/// A view's live reads, opened as a follower opens them, each saying which it is when it calls.
+struct Following {
+    listening: Vec<(LiveRead, Listening)>,
+    calls: mpsc::UnboundedReceiver<LiveRead>,
+    heard: BTreeMap<LiveRead, usize>,
+}
+
+impl Following {
+    fn open(graph: &ProjectGraph, reads: BTreeSet<LiveRead>) -> Result<Following> {
+        let (tx, calls) = mpsc::unbounded_channel();
+        let mut listening = Vec::new();
+        for read in reads {
+            let (tx, which) = (tx.clone(), read.clone());
+            let call = Arc::new(move |()| {
+                let _ = tx.send(which.clone());
+            });
+            listening.push((read.clone(), read.listen(graph, call)?));
+        }
+        Ok(Following { listening, calls, heard: BTreeMap::new() })
+    }
+
+    /// Returns once `read` has called `times` times in all, its first results the first; fails the
+    /// test when a minute passes first, or where a read's query failed ([`Following::next`]). The
+    /// minute only detects a call that never comes: what orders the test is the call itself.
+    async fn until(&mut self, read: &LiveRead, times: usize) {
+        while self.heard.get(read).copied().unwrap_or(0) < times {
+            if self.next().await.is_none() {
+                panic!("{read:?} did not call {times} times within {}s", NEVER.as_secs());
+            }
+        }
+    }
+
+    /// The next call of any read, naming the read, or none when a minute passes first; fails the
+    /// test where a read's query failed, which Ankurah gives up on without a call.
+    async fn next(&mut self) -> Option<LiveRead> {
+        let call = tokio::time::timeout(NEVER, self.calls.recv()).await;
+        for (read, listening) in &self.listening {
+            assert_eq!(listening.failure(), None, "{read:?}");
+        }
+        let read = call.ok()?.expect("the live reads stay open while the test runs");
+        *self.heard.entry(read.clone()).or_default() += 1;
+        Some(read)
+    }
+}
