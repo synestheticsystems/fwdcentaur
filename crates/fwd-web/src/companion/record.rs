@@ -8,9 +8,12 @@
 //! new tab, where it has one. A title cut from the text the first line holds gives way to that
 //! line when the record opens, so that nothing is said twice (Daniel: "we need to be extremely
 //! efficient with layout, ergonomics, and non-repetition"), and no tag says again what the heading
-//! above it says ([`shown_tags`]). Every record opens, so that its short id, which copies its whole
-//! id, shows in the opened record and never in the list, which stays titles alone, for the person
-//! to name the record to an agent or to the CLI.
+//! above it says ([`shown_tags`]). A task on hold reads in one direction: under its title, the
+//! first words of the reason of its hold, and its tags at the right of the reason's last line
+//! ([`hold_reason`]); opened, its lines give the reason whole, and its line does not say it. Every
+//! record opens, so that its short id, which copies its whole id, shows in the opened record and
+//! never in the list, which stays titles alone, for the person to name the record to an agent or to
+//! the CLI.
 
 use super::answer::Answer;
 use super::follow::ReadCount;
@@ -112,7 +115,9 @@ fn QuestionOrTask(
 /// A record's line, which opens and closes it: its caret, the mark of its kind, its title, the
 /// lozenge of the task it is about, and its tags, in the section `at`, as `row` says them, the
 /// lozenge leading into the page `doc` names; out of sight while something takes its place, as
-/// `hidden` says.
+/// `hidden` says. Under On Hold the reason of a task's hold is an element of its own, after the
+/// title, which the stylesheet puts under the title, with the tags at its right, and hides once the
+/// record is opened.
 #[component]
 pub(super) fn Head(
     doc: Signal<Option<Document>>,
@@ -127,13 +132,15 @@ pub(super) fn Head(
     });
     let title = Memo::new(move |_| row.with(|r| r.as_ref().map(|r| r.title.clone()).unwrap_or_default()));
     let tags = Memo::new(move |_| row.with(|r| r.as_ref().map(|r| shown_tags(at.kind, r)).unwrap_or_default()));
+    let reason = Memo::new(move |_| row.with(|r| r.as_ref().and_then(|r| hold_reason(at.kind, r)).map(str::to_string)));
     let cut = Memo::new(move |_| row.with(|r| r.as_ref().is_some_and(|r| r.title_is_cut)));
     // The first line takes the title's place once the record opens, where the title is cut from it.
     let full = Memo::new(move |_| {
         row.with(|r| r.as_ref().filter(|r| r.title_is_cut).and_then(|r| r.lines.first()).map(|l| markdown::html(l)))
     });
     view! {
-        <summary class="record-head" hidden=move || hidden.get() on:click=keep_selection>
+        <summary class="record-head" class:with-reason=move || reason.with(Option::is_some)
+            hidden=move || hidden.get() on:click=keep_selection>
             <span class="chevron" aria-hidden="true"></span>
             {move || kind.get().map(kind_mark)}
             <span class="record-title">
@@ -141,6 +148,7 @@ pub(super) fn Head(
                 {move || full.get().map(|html| view! { <span class="open-title md" inner_html=html></span> })}
                 {move || about.get().map(|(about, page)| about_lozenge(&about, page.as_deref()))}
             </span>
+            {move || reason.get().map(|reason| view! { <span class="hold-reason">{reason}</span> })}
             <Tags tags=tags.into()/>
         </summary>
     }
@@ -209,8 +217,9 @@ pub(super) fn Words(row: Memo<Option<Row>>) -> impl IntoView {
     }
 }
 
-/// A row's tags, smaller, at the right of its title's last line: each one's words and, for one that
-/// dates something, how long ago, by this page's clock, the time itself on hover.
+/// A row's tags, smaller, at the right of its title's last line, or of its reason's under On Hold:
+/// each one's words and, for one that dates something, how long ago, by this page's clock, the time
+/// itself on hover.
 #[component]
 fn Tags(tags: Signal<Vec<Shown>>) -> impl IntoView {
     view! {
@@ -319,19 +328,33 @@ struct Shown {
     at: Option<String>,
 }
 
-/// The tags `row` shows in the section `kind`, less what the section's heading says already and
-/// what an age says by itself: under Waiting On You, that a question waits on the person, whose
-/// time stays where it gives one, as it does until the question's text is edited; under Active
-/// Tasks and under Backlog, a task's usual state there, in progress and open; and of the tag that
-/// says when a row was last touched, its words.
+/// The first words of the reason a task is on hold for, where `row` stands in the section `kind`,
+/// On Hold: there the document tags a task first, in the place of its status, with those words
+/// (`fwd_core::session_view`), and the page shows them under the row's title, apart from its tags.
+/// None for a row of any other section. A hold an earlier build stored with a blank reason has no
+/// tag in its status's place, and none is read where the row's first tag dates it; the document
+/// does not mark the reason's tag, so where such a hold's task is of another project than its
+/// agent's, the tag that names that project is read as the reason.
+fn hold_reason(kind: ListKind, row: &Row) -> Option<&str> {
+    row.tags.first().filter(|tag| kind == ListKind::OnHold && tag.at.is_none()).map(|tag| tag.text.as_str())
+}
+
+/// The tags `row` shows in the section `kind`, less what the section's heading says already, what
+/// an age says by itself and what stands elsewhere on its line: under Waiting On You, that a
+/// question waits on the person, whose time stays where it gives one, as it does until the
+/// question's text is edited; under Active Tasks and under Backlog, a task's usual state there, in
+/// progress and open; of the tag that says when a row was last touched, its words; and under On
+/// Hold, the reason of the hold ([`hold_reason`]).
 fn shown_tags(kind: ListKind, row: &Row) -> Vec<Shown> {
     let usual = match (kind, row.kind) {
         (ListKind::ActiveTasks, RowKind::Task) => Some(status_words(ShownStatus::InProgress)),
         (ListKind::Backlog, RowKind::Task) => Some(status_words(ShownStatus::Open)),
         _ => None,
     };
+    let apart = usize::from(hold_reason(kind, row).is_some());
     row.tags
         .iter()
+        .skip(apart)
         .filter(|tag| usual.as_ref() != Some(&tag.text) || tag.at.is_some())
         .map(|tag: &Tag| {
             let waits_on_you = kind == ListKind::WaitsOnYou && tag.tone == Some(Tone::Attention);
@@ -376,7 +399,8 @@ mod tests {
     /// and one edited since it was asked, whose "asked" gives no time, shows the age of its last
     /// touch alone; a task in progress under Active Tasks says nothing of its state, nor an open
     /// one under Backlog, and one in another state says it; a row's last touch shows as its age
-    /// alone; a task on hold keeps the reason of its hold; every other tag stands as it is.
+    /// alone; every other tag stands as it is, a project's name that happens to be the word of a
+    /// last touch among them.
     #[test]
     fn no_tag_says_again_what_its_heading_says_and_a_last_touch_is_its_age_alone() {
         let asked = row(RowKind::Ask, vec![tag("asked", Some(Tone::Attention), Some(AT)), tag("in beta", None, None)]);
@@ -401,19 +425,40 @@ mod tests {
             shown_tags(ListKind::Backlog, &task("proposed")),
             [shown(Some("proposed"), None), elsewhere.clone(), age.clone()]
         );
-        assert_eq!(
-            shown_tags(ListKind::OnHold, &task("waits for the merge")),
-            [shown(Some("waits for the merge"), None), elsewhere, age.clone()]
-        );
-        // A reason that happens to be the word is a reason: it dates nothing.
-        let held_for = row(RowKind::Task, vec![tag(TOUCHED, None, None), touched()]);
-        assert_eq!(shown_tags(ListKind::OnHold, &held_for), [shown(Some(TOUCHED), None), age.clone()]);
         let intention = row(RowKind::Intention, vec![tag("fulfilled", Some(Tone::Ended), None), touched()]);
-        assert_eq!(shown_tags(ListKind::ActiveIntentions, &intention), [shown(Some("fulfilled"), None), age]);
+        assert_eq!(shown_tags(ListKind::ActiveIntentions, &intention), [shown(Some("fulfilled"), None), age.clone()]);
+        // A project that happens to be named by the word is a project's name: it dates nothing.
+        let of_touched = row(RowKind::Intention, vec![tag(TOUCHED, None, None), touched()]);
+        assert_eq!(shown_tags(ListKind::ActiveIntentions, &of_touched), [shown(Some(TOUCHED), None), age]);
         let from = row(RowKind::Ask, vec![tag("from lead-sam", None, Some(AT))]);
         assert_eq!(shown_tags(ListKind::ActiveTasks, &from), [shown(Some("from lead-sam"), Some(AT))]);
         let to = row(RowKind::Ask, vec![tag("to no one in particular", None, Some(AT))]);
         assert_eq!(shown_tags(ListKind::WaitsOnOthers, &to), [shown(Some("to no one in particular"), Some(AT))]);
+    }
+
+    /// Under On Hold the first of a task's tags is the first words of the reason of its hold, which
+    /// stand under its title and so are none of the tags the row shows at their right, whatever
+    /// they say; a hold an earlier build stored with a blank reason has none, and its row shows its
+    /// tags as any row does. In any other section a task's first tag is its state, which stays
+    /// among its tags: a proposed task under Backlog says so beside its age.
+    #[test]
+    fn the_reason_of_a_hold_stands_apart_from_its_rows_tags_and_under_on_hold_alone() {
+        let touched = || tag(TOUCHED, None, Some(AT));
+        let (elsewhere, age) = (shown(Some("in beta"), None), shown(None, Some(AT)));
+        let held =
+            row(RowKind::Task, vec![tag("waits for the merge", None, None), tag("in beta", None, None), touched()]);
+        assert_eq!(hold_reason(ListKind::OnHold, &held), Some("waits for the merge"));
+        assert_eq!(shown_tags(ListKind::OnHold, &held), [elsewhere, age.clone()]);
+        // A reason that happens to be the word of a last touch is a reason: it dates nothing.
+        let held_for = row(RowKind::Task, vec![tag(TOUCHED, None, None), touched()]);
+        assert_eq!(hold_reason(ListKind::OnHold, &held_for), Some(TOUCHED));
+        assert_eq!(shown_tags(ListKind::OnHold, &held_for), [age.clone()]);
+        let blank = row(RowKind::Task, vec![touched()]);
+        assert_eq!(hold_reason(ListKind::OnHold, &blank), None);
+        assert_eq!(shown_tags(ListKind::OnHold, &blank), [age.clone()]);
+        let proposed = row(RowKind::Task, vec![tag("proposed", None, None), touched()]);
+        assert_eq!(hold_reason(ListKind::Backlog, &proposed), None);
+        assert_eq!(shown_tags(ListKind::Backlog, &proposed), [shown(Some("proposed"), None), age]);
     }
 
     /// The lozenge of the task a row is about looks as what the task is, whether or not the page has

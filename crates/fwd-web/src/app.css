@@ -810,6 +810,20 @@ details[open] > summary .open-title { display: block; }
 .row-tags { max-width: 16em; }
 .row-tags:empty { display: none; }
 .row-tags time { white-space: nowrap; }
+/* A row of On Hold reads in one direction (companion/record.rs, `hold_reason`): its title takes
+   the line's width after the caret and the mark, and under it, where the title's text starts,
+   stand the first words of the reason of its hold, smaller and muted, on two lines at the most in
+   the pane and on one from 600 px, cut with an ellipsis where they do not fit. Its tags, its age
+   among them, stand in the cell at the right of the reason's last line, without the room under
+   them that lifts tags to the baseline of a title's larger text. Opened, it is a row as any other:
+   its lines begin with the reason whole, so its line does not say it. */
+details:not([open]) > .with-reason > .record-title { grid-column: 3 / -1; }
+details:not([open]) > .with-reason > .row-tags { grid-area: 2 / 4; padding-bottom: 0; }
+.hold-reason { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; grid-area: 2 / 3; align-self: start; margin-top: 3px; color: var(--muted); font-size: calc(12rem / 14); overflow-wrap: anywhere; }
+details[open] > summary > .hold-reason { display: none; }
+@media (min-width: 600px) {
+  .hold-reason { -webkit-line-clamp: 1; line-clamp: 1; }
+}
 /* How fresh a row is (fwd_core::session_view::Freshness), as a subtle difference in the colour of
    its age: one touched within a day in the ink colour, one touched within seven days as the tags
    beside it, and an older one quieter, as a resolved message is. */
