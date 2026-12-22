@@ -330,6 +330,7 @@ impl Operations {
                 me_handle,
                 acting,
                 subject: Some(caller.subject.clone()),
+                session_key: None,
                 typed_as: None,
                 scope,
                 scope_typed: scope.is_some(),

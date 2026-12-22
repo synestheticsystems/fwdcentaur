@@ -10,7 +10,7 @@
 set -euo pipefail
 # The Claude Code session running this, if one is, names none of the agents below: they are given
 # their own session and agent ids ("an agent of its own", below).
-unset FWD_CLAUDE_SESSION FWD_CLAUDE_AGENT CLAUDE_CODE_SESSION_ID
+unset FWD_CLAUDE_SESSION FWD_CLAUDE_AGENT FWD_CLAUDE_APP_SESSION CLAUDE_CODE_SESSION_ID CLAUDE_CODE_HOST_SESSION_ID
 F=${1:-$PWD/target/debug/fwd}
 REPO=$(cd "$(dirname "$0")/.." && pwd)   # this checkout of fwdcentaur, which builds the fwd from before the fixed roles
 T=$(mktemp -d)

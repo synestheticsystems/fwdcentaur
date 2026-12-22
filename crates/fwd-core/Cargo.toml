@@ -77,4 +77,7 @@ getrandom04 = { package = "getrandom", version = "0.4", features = ["wasm_js"], 
 uniffi = { version = "0.29", features = ["tokio"], optional = true }
 
 [dev-dependencies]
+# `limits` lets a test lower SQLite's cap on the values one statement takes on a store's connection
+# (tests/common/mod.rs).
+rusqlite = { workspace = true, features = ["limits"] }
 tempfile = { workspace = true }

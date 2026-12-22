@@ -419,18 +419,35 @@ async fn one_lead_per_session(
         return Ok(());
     };
     let leads = holding(graph, AgentRole::Lead).await?;
-    let held = subject::of_same_session(&leads, subject)
-        .into_iter()
-        .filter(|p| holds(p, AgentRole::Lead) && !besides.contains(&p.id()))
-        .map(|p| (p.handle().unwrap_or_default(), p.id()))
-        .min();
-    if let Some((held, _)) = held {
+    let bound = leads.iter().filter_map(|p| Some((p, p.subject().ok().flatten()?)));
+    if let Some(held) = lead_of_session(bound, subject, besides) {
+        let held = held.handle().unwrap_or_default();
         bail!(
             "{} has a lead already, @{held}, and a session has one lead, its own thread: an agent a lead dispatches selects implementer, reviewer or triage instead; `@{handle}` may hold lead in this session once @{held} holds another role or is retired",
             subject::session_words(subject)
         );
     }
     Ok(())
+}
+
+/// The lead of the session `subject` is an agent of, among `principals`, each given with the
+/// subject it is bound to: the one that holds lead and is not retired, bound to an agent of the same
+/// session ([`subject::same_session`]), other than `besides`, the first by name and then by id where
+/// several do. What keeps a session to one lead ([`one_lead_per_session`]), read too where principals
+/// are bound to other subjects than they hold now, as the move of a session's principals to its key
+/// does (`crate::session_key`).
+pub fn lead_of_session<'a>(
+    principals: impl IntoIterator<Item = (&'a PrincipalView, String)>,
+    subject: &str,
+    besides: &[EntityId],
+) -> Option<&'a PrincipalView> {
+    principals
+        .into_iter()
+        .filter(|(p, bound)| {
+            holds(p, AgentRole::Lead) && !besides.contains(&p.id()) && subject::same_session(bound, subject)
+        })
+        .min_by_key(|(p, _)| (p.handle().unwrap_or_default(), p.id()))
+        .map(|(p, _)| p)
 }
 
 /// Makes `principal` belong to the project, for a command that writes work into it or for the
@@ -3332,10 +3349,10 @@ pub async fn post_message(
 /// notification unread. When the message answered is another project's, one a message of another
 /// project caused or one that stayed when the task it is about moved to another project, the
 /// notification is marked read in its own project in a transaction after the reply's, since a
-/// transaction changes one project's records. Once the reply is made it is never reported as a
-/// failure, since a caller that took it for one and posted again would post it twice: a failure
-/// of that second transaction leaves the notification unread, as the next command that settles it
-/// finds it, and [`Posted::settling`] says why.
+/// transaction changes one project's records, but for the two writes `project_graph` names. Once
+/// the reply is made it is never reported as a failure, since a caller that took it for one and
+/// posted again would post it twice: a failure of that second transaction leaves the notification
+/// unread, as the next command that settles it finds it, and [`Posted::settling`] says why.
 pub async fn post_settling(
     graph: &ProjectGraph,
     author: EntityId,

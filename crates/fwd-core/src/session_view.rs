@@ -39,6 +39,7 @@ use crate::naming;
 use crate::project_graph::{ProjectGraph, ProjectGraphError, ProjectRecord};
 use crate::reason;
 use crate::route::{page_path, Route};
+use crate::session_key;
 use crate::subject;
 use crate::working_set::{self, Addressee, Extent, Holding, Known, Party, Record, SectionKind};
 use ankurah::property::PropertyError;
@@ -253,7 +254,15 @@ pub struct Input {
 /// principal bound to the session, the person it is for, and the names it shows in place of ids.
 #[derive(Debug, Clone)]
 pub struct Held {
-    /// The Claude Code session's id.
+    /// What the view listens to of the records of the conversation it was asked for by
+    /// ([`LiveRead::session_of_conversation`]): the first that names its session, while no live
+    /// record does, and from then on that record's undoing by the back-out, after which the
+    /// conversation is keyed by its own id. None where the view was asked for by a session's key
+    /// that a live record names: a key that none names, as once every record of its session is
+    /// undone, is taken for a conversation's id (`session_key::named`), and the view listens as it
+    /// does for one.
+    pub conversation_records: Option<LiveRead>,
+    /// The Claude Code session's key.
     pub session: String,
     /// Those of the session's own thread first, then its subagents'
     /// ([`working_set::read_session`]).
@@ -288,13 +297,27 @@ fn extent() -> Extent {
     }
 }
 
-/// Reads what the view of the Claude Code session `session` is drawn from, for the person `reader`
-/// names, through `graph`, any project's graph of the node. The projects and their principals are
-/// read once.
-pub async fn read(graph: &ProjectGraph, session: &str, reader: Reader<'_>) -> Result<Held> {
+/// Reads what the view of the Claude Code session `named` names is drawn from, for the person
+/// `reader` names, through `graph`, any project's graph of the node: `named` is the session's key or
+/// the id of any of its conversations (`session_key::named`), so that the view is the same whichever
+/// it is given. The projects and their principals are read once.
+pub async fn read(graph: &ProjectGraph, named: &str, reader: Reader<'_>) -> Result<Held> {
+    let key = session_key::named(graph, named).await?;
+    // Named by a conversation, the view listens to that conversation's records, whether or not one
+    // names its session yet. While one does, the view reads the session under its key, and the
+    // undoing of that record, after which the conversation is keyed by its own id, changes no
+    // principal bound under the key: the conversation's records alone tell the view of it. Named
+    // by a session's key that a live record names, the view finds the session through no record; a
+    // key that none names is taken for a conversation's id (`session_key::named`).
+    let named_by_key = key.origin == session_key::Origin::App && key.id == named;
+    let conversation_records = match named_by_key {
+        true => None,
+        false => Some(LiveRead::session_of_conversation(graph, named).await?),
+    };
+    let session = key.id;
     let known = Known::read(graph).await?;
     let mut person = Person::resolve(&known, reader);
-    let holdings = working_set::read_session(graph, &known, session, &extent()).await?;
+    let holdings = working_set::read_session(graph, &known, &session, &extent()).await?;
     let waiting: Vec<EntityId> =
         holdings.iter().flat_map(Holding::asked_by).filter(|(r, to)| person.asked(r, to)).map(|(r, _)| r.id).collect();
     for question in waiting {
@@ -327,7 +350,8 @@ pub async fn read(graph: &ProjectGraph, session: &str, reader: Reader<'_>) -> Re
         }
     }
     Ok(Held {
-        session: session.to_string(),
+        conversation_records,
+        session,
         holdings,
         person,
         projects,
@@ -352,13 +376,15 @@ enum Asked<'a> {
 }
 
 impl Held {
-    /// The live queries whose changes can change the view: the projects, each project's principals
-    /// bound to the session, each principal's working set, the threads of the questions asked of
-    /// the person, the intentions assigned to the principals of the session's own thread, each of
-    /// those intentions with the relations that join its quotations to it, and each record they
-    /// join.
+    /// The live queries whose changes can change the view: the projects, the records of the
+    /// conversation the view was asked for by, where it was asked for by one, which say the
+    /// session it belongs to ([`Held::conversation_records`]), each project's principals bound to the
+    /// session, each principal's working set, the threads of the questions asked of the person, the
+    /// intentions assigned to the principals of the session's own thread, each of those intentions
+    /// with the relations that join its quotations to it, and each record they join.
     pub fn live_reads(&self) -> BTreeSet<LiveRead> {
         let mut reads = BTreeSet::from([LiveRead::Projects]);
+        reads.extend(self.conversation_records.clone());
         let session = |project: &ProjectRecord| LiveRead::SessionPrincipals {
             project: project.clone(),
             session: self.session.clone(),

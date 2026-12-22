@@ -8,7 +8,8 @@
 //! - Every list and every live query is one project's: [`ProjectGraph::fetch`], `all`, `query` and
 //!   `query_all` add the project to what they select, so a screen or a list shows one project's
 //!   records. A record read by its id ([`ProjectGraph::get`]) is the project's, and a transaction
-//!   ([`ProjectTransaction`]) makes and changes only the project's records.
+//!   ([`ProjectTransaction`]) makes and changes only the project's records, but for the two writes
+//!   named below.
 //! - What connects records is read wherever in the node it is. The relations that touch a record
 //!   are read by that record's id ([`ProjectGraph::relations_from`], `relations_to`, `relation`),
 //!   and so are the messages about it ([`ProjectGraph::messages_about`]), whichever project made
@@ -37,6 +38,9 @@
 //!   its thread ([`ProjectGraph::answers_to`]), wherever they were written (`session_view`). Each
 //!   has a live form that follows the same rule. No read takes a caller's selection across
 //!   projects.
+//! - Which principal session a Claude Code conversation belongs to is read wherever it was recorded
+//!   ([`ProjectGraph::sessions_of_conversation`], `conversations`), since a session's agents act in
+//!   several projects and the record names only the one its command ran in.
 //!
 //! - A page shows one project's lists from live queries that carry the project, and names what
 //!   their records hold the ids of through live reads that carry none ([`ProjectGraph::follow_live`],
@@ -52,8 +56,10 @@
 //! - The node's catalog of model definitions is no project's, and is read whole (`catalog`).
 //!
 //! - A record changes project in one write alone, [`ProjectTransaction::take_in`], which a task's
-//!   move to another project makes (`task_move`); every other write of a project's graph makes and
-//!   changes that project's records alone.
+//!   move to another project makes (`task_move`), and a record of another project is changed
+//!   where it is in one other, [`ProjectTransaction::rebind_of_any_project`], which the move of a
+//!   principal session's principals to its key makes (`session_key`); every other write of a
+//!   project's graph makes and changes that project's records alone.
 //!
 //! The Ankurah context the graph wraps never leaves this module, so an operation that left the
 //! project out of a list would not compile. A record's project is read each time and never
@@ -74,10 +80,12 @@ use std::collections::BTreeSet;
 use uuid::Uuid;
 
 mod catalog;
+mod conversations;
 mod placed;
 
 /// A model whose records each name their project: the nine models of a project's work,
-/// [`FormerId`], and [`Placement`], which places a record built on the Commons' models.
+/// [`FormerId`], [`SessionConversation`], and [`Placement`], which places a record built on the
+/// Commons' models.
 pub trait InProject: Model {
     /// The project the record names.
     fn project_id(&self) -> EntityId;
@@ -126,6 +134,7 @@ in_project!(
     Scope => ScopeView,
     Decision => DecisionView,
     FormerId => FormerIdView,
+    SessionConversation => SessionConversationView,
     Placement => PlacementView,
 );
 
@@ -159,7 +168,9 @@ pub enum ProjectGraphError {
     /// own project's records, so that what a command writes is attributed to its caller in the
     /// project it runs in: a command that acts on the record runs in the record's project. Only a
     /// task's move to another project takes a record of another project in
-    /// ([`ProjectTransaction::take_in`]).
+    /// ([`ProjectTransaction::take_in`]), and only the move of a principal session's principals to
+    /// its key binds a principal of another project where it is
+    /// ([`ProjectTransaction::rebind_of_any_project`]).
     #[error(
         "{} is a record of another project ({}), which only a command run in that project changes",
         .record.to_base64(),
@@ -308,11 +319,18 @@ fn absent<T>(read: Result<T, RetrievalError>) -> Result<Option<T>, RetrievalErro
 pub struct ProjectGraph {
     ctx: Context,
     project: EntityId,
+    conversations_held: conversations::ConversationsHeld,
 }
 
 impl ProjectGraph {
     fn bound(ctx: Context, project: EntityId) -> ProjectGraph {
-        ProjectGraph { ctx, project }
+        ProjectGraph { ctx, project, conversations_held: Default::default() }
+    }
+
+    /// The graph of the project `project` is the record of, made from this one: it shares what
+    /// this one knows of the node ([`conversations::ConversationsHeld`]).
+    fn sibling(&self, project: EntityId) -> ProjectGraph {
+        ProjectGraph { ctx: self.ctx.clone(), project, conversations_held: self.conversations_held.clone() }
     }
 
     /// The records of the project `uuid` names, of which there is one once the daemon hosts it.
@@ -482,7 +500,7 @@ impl ProjectGraph {
     /// scope a task is worked in, is read among that record's project's principals, and what tells
     /// a principal of another project is written in that project, where its inbox lists it.
     pub fn graph_of<V: InProjectView>(&self, record: &V) -> Result<ProjectGraph, PropertyError> {
-        Ok(Self::bound(self.ctx.clone(), record.project_id()?))
+        Ok(self.sibling(record.project_id()?))
     }
 
     /// Whether `record` is one of this project's, which this graph's transactions change.
@@ -509,7 +527,7 @@ impl ProjectGraph {
 
     /// The graph of the project `project` is the record of, which a record moved there joins.
     pub fn graph_of_project(&self, project: &ProjectRecord) -> ProjectGraph {
-        Self::bound(self.ctx.clone(), project.record)
+        self.sibling(project.record)
     }
 
     /// The record of this graph's project, as [`ProjectGraph::projects`] lists it.
@@ -705,7 +723,8 @@ impl ProjectGraph {
         Ok(out)
     }
 
-    /// A transaction that makes and edits the project's records alone.
+    /// A transaction that makes and edits the project's records alone, but for the two writes
+    /// [`ProjectTransaction`] names.
     pub fn begin(&self) -> ProjectTransaction {
         ProjectTransaction { trx: self.ctx.begin(), ctx: self.ctx.clone(), project: self.project }
     }
@@ -952,7 +971,8 @@ pub enum Referent {
 }
 
 /// A transaction in one project's graph: it makes only records that name the project, and edits
-/// only the project's records.
+/// only the project's records, but for the two writes that reach a record of another project
+/// ([`ProjectTransaction::take_in`], [`ProjectTransaction::rebind_of_any_project`]).
 pub struct ProjectTransaction {
     trx: Transaction,
     /// The context the transaction began on, which registers the components a placed record is
@@ -984,7 +1004,8 @@ impl ProjectTransaction {
     /// record's project, which a task's move to another project makes for the task and what
     /// belongs to it (`task_move`), so that what one project grouped another groups, every id that
     /// names the record naming it still. A record of the project already is taken as it is. Every
-    /// other change to a record of another project is refused ([`ProjectTransaction::edit`]).
+    /// other change to a record of another project is refused ([`ProjectTransaction::edit`]), but
+    /// the one [`ProjectTransaction::rebind_of_any_project`] makes.
     #[cfg(feature = "native")]
     pub(crate) fn take_in<'rec, 'trx: 'rec, V: InProjectView>(
         &'trx self,
@@ -993,6 +1014,27 @@ impl ProjectTransaction {
         let taken = self.trx.edit::<V::Model>(view.entity())?;
         V::name_project(&taken, &Ref::new(self.project))?;
         Ok(taken)
+    }
+
+    /// Binds the principal `principal`, of whichever project, to `subject`, in this transaction,
+    /// and leaves it in its project: an exception to the rule that a transaction changes its own
+    /// project's records alone ([`ProjectTransaction::edit`] refuses a record of another project),
+    /// the only one beside [`ProjectTransaction::take_in`], made for one write, the move of a
+    /// principal session's principals to its key at the first command that carries a conversation
+    /// of the session with the key (`session_key::Recording::write`). A session's agents act in
+    /// several projects, and their principals move to its key together with the records of its
+    /// conversations, or not at all: where each project's move is a transaction of its own, a
+    /// command cut off between two of them leaves a principal bound under a key that no record
+    /// names, and nothing then leads from that principal to the conversation it was bound under, so
+    /// the back-out cannot put it back. Nothing else may use it, and it changes the principal's
+    /// subject alone.
+    pub(crate) fn rebind_of_any_project(
+        &self,
+        principal: &PrincipalView,
+        subject: &str,
+    ) -> Result<(), ProjectGraphError> {
+        self.trx.edit::<Principal>(principal.entity())?.subject()?.set(&Some(subject.to_string()))?;
+        Ok(())
     }
 
     /// The record `view` shows, to change in this transaction. A record of another project is

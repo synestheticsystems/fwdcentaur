@@ -61,9 +61,16 @@ impl Daemon {
             .args(args)
             .env("FWD_RUNTIME_DIR", &self.paths.runtime_dir)
             .env("FWD_DATA_DIR", &self.paths.data_dir);
-        for name in
-            ["FWD_PROJECT", "FWD_AS", "FWD_SCOPE", "FWD_CLAUDE_SESSION", "FWD_CLAUDE_AGENT", "CLAUDE_CODE_SESSION_ID"]
-        {
+        for name in [
+            "FWD_PROJECT",
+            "FWD_AS",
+            "FWD_SCOPE",
+            "FWD_CLAUDE_SESSION",
+            "FWD_CLAUDE_AGENT",
+            "FWD_CLAUDE_APP_SESSION",
+            "CLAUDE_CODE_SESSION_ID",
+            "CLAUDE_CODE_HOST_SESSION_ID",
+        ] {
             command.env_remove(name);
         }
         Ok(command.output()?)
