@@ -1,9 +1,10 @@
 //! Whose groups the view holds and whom it is for: the groups of the session's own thread before
 //! its subagents', in one order whichever project the view is read through, what the view says of
-//! a session whose agents have all retired, and the person resolved once and strictly in each
-//! project.
+//! a session whose agents have all retired, how it hears one of them name itself again and shows
+//! it, and the person resolved once and strictly in each project.
 
 use super::*;
+use fwd_core::session_view::Held;
 
 /// The session's own thread's groups come first, by project name, then its subagent's, whichever
 /// project the view is read through.
@@ -46,6 +47,46 @@ async fn a_session_whose_agents_have_all_retired_is_not_told_how_an_agent_names_
     let never_bound = session_view::read(&t.alpha, "s2", Reader::Identity("tester")).await?.document(PAGE);
     let told = "Its agent names itself with `fwd principal add <name> --role <role>`.";
     assert!(matches!(&never_bound.lines[..], [line] if line.ends_with(told)), "{:?}", never_bound.lines);
+    Ok(())
+}
+
+/// A session whose agents had all retired has an agent again once one of them names itself again,
+/// and a view of it that stands hears so. Its implementer retires, then its own agent, in each
+/// project: the view says that every principal bound to the session has retired and holds no
+/// group, and it listens still to the principals bound to the session. The session's own agent
+/// then names itself again in alpha, as `fwd principal add` run as that principal does. That wakes
+/// the view that listened already, through its read of alpha's principals of the session; read
+/// again, the view holds that principal's group and says nothing of the session, whose other
+/// principals are retired still.
+#[tokio::test]
+async fn the_view_of_a_session_whose_agents_had_all_retired_hears_one_name_itself_again_and_shows_it() -> Result<()> {
+    let t = two().await?;
+    for (graph, name) in [(&t.alpha, "impl-sam"), (&t.alpha, "lead-sam"), (&t.beta, "lead-sam")] {
+        ops::retire_principal(graph, name).await?;
+    }
+    // What a view says of the whole session, and the principals whose groups it holds.
+    let shown = |held: &Held| {
+        let document = held.document(PAGE);
+        (document.lines, document.principals.into_iter().map(|group| group.id).collect::<Vec<_>>())
+    };
+    let all_retired = session_view::read(&t.alpha, "s1", Reader::Identity("tester")).await?;
+    let line = "Every fwd principal bound to this session has retired.".to_string();
+    assert_eq!(shown(&all_retired), (vec![line], Vec::new()));
+    // The view's live reads, opened as a follower that has just read the view opens them, each
+    // past its first results: the one watcher of the test, which nothing below opens again.
+    let reads = all_retired.live_reads();
+    let alpha = t.alpha.projects().await?.into_iter().find(|p| p.name == "alpha").expect("alpha");
+    let bound_in_alpha = LiveRead::SessionPrincipals { project: alpha, session: "s1".into() };
+    assert!(reads.contains(&bound_in_alpha), "the view does not listen to the session's principals: {reads:?}");
+    let mut following = Following::open(&t.alpha, reads.clone())?;
+    for read in &reads {
+        following.until(read, 1).await;
+    }
+
+    ops::add_principal(&t.alpha, "lead-sam", None, None, None, Some(t.lead), Some("claude-code:s1/main")).await?;
+    assert_eq!(following.next().await, Some(bound_in_alpha), "its naming itself again reached the view that listened");
+    let named_again = session_view::read(&t.alpha, "s1", Reader::Identity("tester")).await?;
+    assert_eq!(shown(&named_again), (Vec::new(), vec![t.lead]), "its group, and nothing said of the session");
     Ok(())
 }
 
