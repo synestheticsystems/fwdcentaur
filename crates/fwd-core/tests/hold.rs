@@ -1,8 +1,9 @@
 //! A task on hold, through the operations on an in-process durable node (D281, "A task on hold has
-//! the status on hold: it is in progress nowhere"): which tasks are put on hold, what ends a hold
-//! and what a hold leaves of a task's readiness; then what a task on hold is shown as, where it is
-//! listed, and what the read of what a principal is assigned gives of it. The rules are tested
-//! beside them (src/rules.rs), and the commands in crates/fwd/tests/task_hold.rs.
+//! the status on hold: it is in progress nowhere"): which tasks are put on hold and that each is
+//! for a reason, what ends a hold and what a hold leaves of a task's readiness; then what a task on
+//! hold is shown as, where it is listed, and what the read of what a principal is assigned gives of
+//! it. The rules are tested beside them (src/rules.rs), and the commands in
+//! crates/fwd/tests/task_hold.rs.
 
 use ankurah::policy::DEFAULT_CONTEXT;
 use ankurah::EntityId;
@@ -135,6 +136,24 @@ async fn only_an_open_task_or_one_in_progress_is_put_on_hold() -> Result<()> {
         assert_eq!(refused.downcast_ref(), Some(&RuleError::NeitherOpenNorInProgress { status }), "{refused:#}");
         assert_eq!(p.stored(task).await?, (status, None), "a task that is {status} stays as it was");
     }
+    Ok(())
+}
+
+/// A task is put on hold for a reason, which is what a person reads where the tasks on hold are
+/// listed: a blank one is refused and writes nothing, on a task with no hold and on one that has
+/// one, whose reason stays.
+#[tokio::test]
+async fn a_hold_with_a_blank_reason_is_refused_and_writes_nothing() -> Result<()> {
+    let p = project().await?;
+    let task = p.task(TaskStatus::InProgress, false).await?;
+    for blank in ["", " \n "] {
+        let refused = ops::hold(&p.graph, task, blank).await.unwrap_err();
+        assert_eq!(refused.downcast_ref(), Some(&RuleError::HoldWithoutReason), "{refused:#}");
+        assert_eq!(p.stored(task).await?, (TaskStatus::InProgress, None), "{blank:?}");
+    }
+    ops::hold(&p.graph, task, REASON).await?;
+    assert!(ops::hold(&p.graph, task, "").await.is_err());
+    assert_eq!(p.stored(task).await?, (TaskStatus::InProgress, Some(REASON.to_string())), "its reason stays");
     Ok(())
 }
 

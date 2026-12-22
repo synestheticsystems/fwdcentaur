@@ -289,13 +289,17 @@ pub fn shown_status(status: TaskStatus, hold: Option<&str>) -> ShownStatus {
 }
 
 /// A hold parks work someone could otherwise start or go on with, so only an open task or one in
-/// progress is put on hold ([`HOLDABLE`]); any other is refused, saying what its status is.
-pub fn can_hold(status: TaskStatus) -> Result<(), RuleError> {
-    if HOLDABLE.contains(&status) {
-        Ok(())
-    } else {
-        Err(RuleError::NeitherOpenNorInProgress { status })
+/// progress is put on hold ([`HOLDABLE`]); any other is refused, saying what its status is. And a
+/// task is put on hold for `reason`, which is what a person reads where the tasks on hold are
+/// listed, so a blank one is refused, as a move that wants a note is refused without one.
+pub fn can_hold(status: TaskStatus, reason: &str) -> Result<(), RuleError> {
+    if !HOLDABLE.contains(&status) {
+        return Err(RuleError::NeitherOpenNorInProgress { status });
     }
+    if reason.trim().is_empty() {
+        return Err(RuleError::HoldWithoutReason);
+    }
+    Ok(())
 }
 
 /// The relation kinds that must stay acyclic over the edges that hold ([`holds`]): a step may be
@@ -430,6 +434,8 @@ pub enum RuleError {
     OnHoldInProgress,
     #[error("task is {status}; only an open task or one in progress is put on hold")]
     NeitherOpenNorInProgress { status: TaskStatus },
+    #[error("hold needs a note saying why")]
+    HoldWithoutReason,
     #[error("task is assigned to {assignee}; only its assignee starts it (reassign it first)")]
     AssignedToAnother { assignee: EntityId },
     /// A start from a scope the task is not worked in: `scopes` holds every scope it is worked in.
@@ -1175,15 +1181,31 @@ mod tests {
 
     #[test]
     fn only_an_open_task_or_one_in_progress_is_put_on_hold() {
+        let reason = "waits for the merge";
         for status in STORED {
             let open_or_started = matches!(status, TaskStatus::Open | TaskStatus::InProgress);
             let refused = Err(RuleError::NeitherOpenNorInProgress { status });
-            assert_eq!(can_hold(status), if open_or_started { Ok(()) } else { refused }, "{status}");
+            assert_eq!(can_hold(status, reason), if open_or_started { Ok(()) } else { refused }, "{status}");
         }
         assert_eq!(
-            can_hold(TaskStatus::InReview).unwrap_err().to_string(),
+            can_hold(TaskStatus::InReview, reason).unwrap_err().to_string(),
             "task is in_review; only an open task or one in progress is put on hold"
         );
+    }
+
+    /// A task is put on hold for a reason: a blank one is refused, in the words a move that wants
+    /// a note is refused in. A task that is neither open nor in progress is refused for its
+    /// status, whatever reason is given.
+    #[test]
+    fn a_task_is_put_on_hold_for_a_reason_and_a_blank_one_is_refused() {
+        for status in [TaskStatus::Open, TaskStatus::InProgress] {
+            for blank in ["", "  ", " \n\t"] {
+                assert_eq!(can_hold(status, blank), Err(RuleError::HoldWithoutReason), "{status}, {blank:?}");
+            }
+        }
+        assert_eq!(RuleError::HoldWithoutReason.to_string(), "hold needs a note saying why");
+        let done = TaskStatus::Done;
+        assert_eq!(can_hold(done, ""), Err(RuleError::NeitherOpenNorInProgress { status: done }));
     }
 
     #[test]

@@ -2912,11 +2912,11 @@ fn end_hold(view: &TaskView, task: &TaskMut) -> Result<()> {
 /// Puts `task` on hold for `reason`, or gives the hold it has another reason: the task is on hold
 /// until it is released or moved (D281, "A task on hold has the status on hold: it is in progress
 /// nowhere"). Its stored status stays, so that a release returns it to where it was. Refused,
-/// saying what its status is, unless the task is open or in progress (`rules::can_hold`). It
-/// records no one and tells no one.
+/// saying what its status is, unless the task is open or in progress, and for a blank reason
+/// (`rules::can_hold`). It records no one and tells no one.
 pub async fn hold(graph: &ProjectGraph, task: EntityId, reason: &str) -> Result<()> {
     let view: TaskView = graph.get(task).await?;
-    rules::can_hold(view.status()?)?;
+    rules::can_hold(view.status()?, reason)?;
     let trx = graph.begin();
     let m = trx.edit(&view)?;
     m.hold()?.set(&Some(reason.to_string()))?;

@@ -1,7 +1,7 @@
 //! A task on hold through the CLI (D281, "A task on hold has the status on hold: it is in progress
-//! nowhere"): which tasks `fwd task hold` takes, what ends a hold, how each command that prints or
-//! lists a task gives one on hold, and what `fwd task list --status` lists. Each test runs the CLI
-//! against a scratch daemon of its own.
+//! nowhere"): which tasks `fwd task hold` takes and that it takes each for a reason, what ends a
+//! hold, how each command that prints or lists a task gives one on hold, and what `fwd task list
+//! --status` lists. Each test runs the CLI against a scratch daemon of its own.
 
 use anyhow::{anyhow, Result};
 use fwd_core::anchoring::git;
@@ -140,6 +140,22 @@ fn hold_takes_an_open_task_or_one_in_progress_and_refuses_any_other_saying_its_s
         let says = format!("task is {status}; only an open task or one in progress is put on hold");
         assert!(refusal.contains(&says), "{refusal}");
         assert_eq!(s.run(&["task", "show", task])?["hold"], Value::Null, "nothing was written");
+    }
+    Ok(())
+}
+
+/// `fwd task hold` takes a reason, which is what a person reads where the tasks on hold are listed:
+/// a blank one is refused in the words a move that wants a note is refused in, and nothing is
+/// written.
+#[test]
+fn hold_refuses_a_blank_reason_and_writes_nothing() -> Result<()> {
+    let s = Scratch::new()?;
+    let task = s.file("Cap the backoff", &[])?;
+    for blank in ["", "  "] {
+        let refusal = s.refusal(&["task", "hold", &task, "--reason", blank])?;
+        assert!(refusal.contains("hold needs a note saying why"), "{refusal}");
+        let shown = s.run(&["task", "show", &task])?;
+        assert_eq!((&shown["status"], &shown["hold"]), (&json!("open"), &Value::Null), "{shown}");
     }
     Ok(())
 }

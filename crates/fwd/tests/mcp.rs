@@ -374,6 +374,8 @@ async fn a_lead_and_its_implementer_work_through_the_endpoint_as_themselves() ->
     // on hold, and list it among the tasks on hold and not among those in progress, until the
     // implementer releases it.
     let waits = "waits for lead-a's answer";
+    let why = refused(&client, Some(worker.meta()), "task_hold", json!({"id": first_id, "reason": " "})).await?;
+    assert!(why.contains("hold needs a note saying why"), "a hold for no reason is refused: {why}");
     let held = ok(&client, &worker, "task_hold", json!({"id": first_id, "reason": waits})).await?;
     assert_eq!((&held["status"], &held["hold"]), (&json!("on_hold"), &json!(waits)), "{held}");
     for (status, lists_it) in [("on_hold", true), ("in_progress", false)] {

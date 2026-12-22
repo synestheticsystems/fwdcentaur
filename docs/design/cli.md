@@ -120,6 +120,12 @@ The reason `reject`, `return`, `cancel`, `reopen` and `rejustify` take is kept a
 Error: task is proposed; only an open task or one in progress is put on hold
 ```
 
+The reason is what a person reads where the tasks on hold are listed, so a blank one is refused in the words a move that wants a note is refused in, and nothing is written:
+
+```text
+Error: hold needs a note saying why
+```
+
 `task release` ends the hold, and the task is again what it was before it, open or in progress, with the assignee it has; on a task that has no hold it changes nothing. Every move of a task's status ends its hold too, in the move's own write: `task done`, `task submit`, `task cancel` and `task rejustify` on a task on hold, and `task start` on one that is open underneath, which starts as any open task does. On one in progress underneath, `task start` is refused:
 
 ```text
