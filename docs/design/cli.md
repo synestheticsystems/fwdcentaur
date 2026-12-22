@@ -104,7 +104,7 @@ fwd task cancel T72 --reason "..."               # agents without the right ask 
 fwd task reopen T72 --reason "..."
 fwd task rejustify T72 --reason "..."  # Open|InProgress -> Proposed; assignment stays
 fwd task amend T72 [--title ...] [--what ...] [--why-append "..."] [--done-when ...] [--label bug] [--unlabel feature] [--not-before 2026-12-01 | --clear-not-before]   # labels added and taken off with the rest, in one write
-fwd task hold T72 --reason "..." | fwd task release T72
+fwd task hold T72 --reason "..." | fwd task release T72   # hold: an open task or one in progress, parked until its release or its next move (below)
 fwd task explain T72                # readiness with reasons, blockers, dependents, why-chain, anchors, open messages
 fwd task move --to <project> [--to-scope <scope>] [--note <text>] <id>...   # the tasks, last, and everything that belongs to each, to another project, in its scope or none (below)
 fwd task create "..." --from M15 --propose   # created from a message: the message's author is notified the task exists
@@ -113,6 +113,20 @@ fwd task create "..." --from M15 --propose   # created from a message: the messa
 `task create` makes the task worked in the scope the command works in, so that it is found and started there without a `fwd link` afterwards (task cToJvD22, "Make fwd task create write worked_in for its --scope, and for the scope the checkout finds"): the scope `--scope` (or `FWD_SCOPE`) names, else the scope the checkout finds ("Scopes", below), else none, in a checkout that finds no scope or several. It prints the task as `task show` does, as JSON with `scopes` (and `worked_in` and `worked_in_title`, kept for one release) and for people with `scope: <scope>` beside its assignee (`worked in <scope>` until 2026-10-03, the stored relation's name, which Daniel found unclear that day: task PHfp4WUc), so whoever filed it sees where it is worked, or `null`. Until 2026-09-30 only `task start` and `task next --claim` wrote `worked_in`: `task create` took `--scope` and wrote none, so fifteen tasks filed one morning from a checkout that found no scope each needed a `fwd link` afterwards, and a task filed in a scope was worked in none until someone started it, its context recording the scope it was made in, which routing read for such a task until 2026-10-03. Nothing reads that record now: a task worked in no scope concerns no scope, and what concerns it reaches the triage agent that serves the whole project; `fwd admin migrate` gives a task that has only the record a `worked_in` to its scope ("Maintenance", below).
 
 The reason `reject`, `return`, `cancel`, `reopen` and `rejustify` take is kept as a comment on the task by whoever made the move, opened by the move ("Returned: cover the retry too"), so that the task's thread says why it moved and its assignee hears it; a reject's and a cancel's is the task's closed reason too (`data-model.md`, Transitions; task jJp3bcF7). Until 2026-10-03 a return's, a reopen's and a rejustify's reason was asked for and kept nowhere. A submission's evidence is kept with the task, not as a comment.
+
+`task hold` parks a task for a reason, until it is released or moved (`data-model.md`, Task, "Holds"; D281, "A task on hold has the status on hold: it is in progress nowhere"). It takes an open task or one in progress, and gives the hold such a task already has another reason; a task of any other status is refused, saying what its status is, and nothing is written:
+
+```text
+Error: task is proposed; only an open task or one in progress is put on hold
+```
+
+`task release` ends the hold, and the task is again what it was before it, open or in progress, with the assignee it has; on a task that has no hold it changes nothing. Every move of a task's status ends its hold too, in the move's own write: `task done`, `task submit`, `task cancel` and `task rejustify` on a task on hold, and `task start` on one that is open underneath, which starts as any open task does. On one in progress underneath, `task start` is refused:
+
+```text
+Error: task is on hold, and in progress underneath; release it to resume it (`fwd task release <task>`)
+```
+
+A task on hold is not ready, with `Held` and its reason among its readiness reasons, so `task next`, `task list --ready` and the ready tasks of `prime` leave it out. A hold and a release tell no one.
 
 The texts of the `intention` commands (`--words`, `--title`, `--reason`, `--note`, and what `respond` says) and the text of `fwd reply` take `-` for standard input, so that agents never shell-escape multi-line text (Intentions, below); `@file`, and standard input for a task's prose fields, are designed, not built.
 

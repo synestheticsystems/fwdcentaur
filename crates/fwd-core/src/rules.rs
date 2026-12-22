@@ -1,9 +1,9 @@
-//! The rules: readiness, cycles, the scope a checkout finds, starting a task, steps and the threads
-//! of their highlights, who takes a step off a checklist and what retiring a highlight moves,
-//! acceptance, task transitions, decision moves and who edits a message. Pure functions over small
-//! snapshots, so the same code runs as a pre-check in the CLI (to explain a refusal before
-//! committing) and in the daemon's validation service (to catch races and misbehaving clients after
-//! the fact). See docs/design/data-model.md, "Rules".
+//! The rules: readiness, which tasks are put on hold, cycles, the scope a checkout finds, starting
+//! a task, steps and the threads of their highlights, who takes a step off a checklist and what
+//! retiring a highlight moves, acceptance, task transitions, decision moves and who edits a
+//! message. Pure functions over small snapshots, so the same code runs as a pre-check in the CLI
+//! (to explain a refusal before committing) and in the daemon's validation service (to catch races
+//! and misbehaving clients after the fact). See docs/design/data-model.md, "Rules".
 
 use crate::model::{
     DecisionStatus, MessageStatus, PrincipalKind, RelationKind, RelationStatus, ScopeStatus, TaskStatus,
@@ -208,6 +208,21 @@ pub fn readiness(task: &TaskSnapshot, deps: &[Dependency], now: i64) -> Readines
     }
 }
 
+/// The stored statuses a hold applies to: work that is sanctioned and not handed on, which someone
+/// could start or go on with but for the hold. A proposed task waits for its approval, one in
+/// review for its reviewer and a closed one for nothing, so a hold parks none of them.
+const HOLDABLE: [TaskStatus; 2] = [TaskStatus::Open, TaskStatus::InProgress];
+
+/// A hold parks work someone could otherwise start or go on with, so only an open task or one in
+/// progress is put on hold ([`HOLDABLE`]); any other is refused, saying what its status is.
+pub fn can_hold(status: TaskStatus) -> Result<(), RuleError> {
+    if HOLDABLE.contains(&status) {
+        Ok(())
+    } else {
+        Err(RuleError::NeitherOpenNorInProgress { status })
+    }
+}
+
 /// The relation kinds that must stay acyclic over the edges that hold ([`holds`]): a step may be
 /// a task, and a task cannot be a step of itself, however far round.
 pub fn must_be_acyclic(kind: RelationKind) -> bool {
@@ -336,6 +351,10 @@ pub fn find_cycles(kind: RelationKind, edges: &[Edge]) -> Vec<Vec<EntityId>> {
 pub enum RuleError {
     #[error("task is {status}; only an open task can be started")]
     NotOpen { status: TaskStatus },
+    #[error("task is on hold, and in progress underneath; release it to resume it (`fwd task release <task>`)")]
+    OnHoldInProgress,
+    #[error("task is {status}; only an open task or one in progress is put on hold")]
+    NeitherOpenNorInProgress { status: TaskStatus },
     #[error("task is assigned to {assignee}; only its assignee starts it (reassign it first)")]
     AssignedToAnother { assignee: EntityId },
     /// A start from a scope the task is not worked in: `scopes` holds every scope it is worked in.
@@ -469,6 +488,20 @@ pub fn can_start(status: TaskStatus, assignee: Option<EntityId>, starter: Entity
     match assignee {
         Some(assignee) if assignee != starter => Err(RuleError::AssignedToAnother { assignee }),
         _ => Ok(()),
+    }
+}
+
+/// A start resumes no task on hold: one in progress underneath was started before it was put on
+/// hold, so a release resumes it, and a start of it is refused, saying so. Judged before
+/// [`can_start`], which would refuse it as it refuses any task that is not open, without saying
+/// what resumes it. A task on hold that is open underneath starts as any open task does, and its
+/// start ends the hold, as every move of a task's status does (D281, "A task on hold has the status
+/// on hold: it is in progress nowhere").
+pub fn can_start_on_hold(status: TaskStatus, hold: Option<&str>) -> Result<(), RuleError> {
+    if status == TaskStatus::InProgress && hold.is_some() {
+        Err(RuleError::OnHoldInProgress)
+    } else {
+        Ok(())
     }
 }
 
@@ -1003,6 +1036,30 @@ mod tests {
         );
     }
 
+    /// The statuses a task stores.
+    const STORED: [TaskStatus; 7] = [
+        TaskStatus::Proposed,
+        TaskStatus::Open,
+        TaskStatus::InProgress,
+        TaskStatus::InReview,
+        TaskStatus::Done,
+        TaskStatus::Cancelled,
+        TaskStatus::Rejected,
+    ];
+
+    #[test]
+    fn only_an_open_task_or_one_in_progress_is_put_on_hold() {
+        for status in STORED {
+            let open_or_started = matches!(status, TaskStatus::Open | TaskStatus::InProgress);
+            let refused = Err(RuleError::NeitherOpenNorInProgress { status });
+            assert_eq!(can_hold(status), if open_or_started { Ok(()) } else { refused }, "{status}");
+        }
+        assert_eq!(
+            can_hold(TaskStatus::InReview).unwrap_err().to_string(),
+            "task is in_review; only an open task or one in progress is put on hold"
+        );
+    }
+
     #[test]
     fn closed_dependency_is_a_distinct_reason() {
         let dep = id();
@@ -1115,6 +1172,21 @@ mod tests {
         assert_eq!(can_start(TaskStatus::Open, Some(me), me), Ok(()));
         assert_eq!(can_start(TaskStatus::Open, Some(you), me), Err(RuleError::AssignedToAnother { assignee: you }));
         assert_eq!(can_start(TaskStatus::Proposed, None, me), Err(RuleError::NotOpen { status: TaskStatus::Proposed }));
+    }
+
+    #[test]
+    fn a_start_is_refused_on_a_task_on_hold_that_is_in_progress_underneath_saying_a_release_resumes_it() {
+        let held = Some("waits for the merge");
+        let refused = can_start_on_hold(TaskStatus::InProgress, held).unwrap_err();
+        assert_eq!(refused, RuleError::OnHoldInProgress);
+        assert_eq!(
+            refused.to_string(),
+            "task is on hold, and in progress underneath; release it to resume it (`fwd task release <task>`)"
+        );
+        assert_eq!(can_start_on_hold(TaskStatus::Open, held), Ok(()), "on hold and open underneath, it starts");
+        for status in STORED {
+            assert_eq!(can_start_on_hold(status, None), Ok(()), "{status}, with no hold, is the start rule's");
+        }
     }
 
     #[test]

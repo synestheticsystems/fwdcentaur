@@ -2330,12 +2330,15 @@ pub async fn next_task(graph: &ProjectGraph, me: EntityId, scope: Option<EntityI
 /// to it, since every reader of a task's `worked_in` takes its target for a scope. Until
 /// 2026-10-03 the start also wrote the caller's scope into the task's context (`scope_id`), which
 /// routing read for a task worked in no scope; nothing reads it now, and the `worked_in` a start
-/// makes records where the task was started, by whom and when.
+/// makes records where the task was started, by whom and when. A task on hold that is open starts,
+/// and its start ends the hold ([`end_hold`]); one in progress underneath is refused, saying that
+/// a release resumes it (`rules::can_start_on_hold`).
 pub async fn start(graph: &ProjectGraph, by: EntityId, task: EntityId, scope: Option<EntityId>) -> Result<()> {
     let view: TaskView = graph.get(task).await?;
     if let Some(scope) = scope {
         check_ends(graph, RelationKind::WorkedIn, task, scope).await?;
     }
+    rules::can_start_on_hold(view.status()?, view.hold()?.as_deref())?;
     match rules::can_start(view.status()?, assignee_of(&view)?, by) {
         Err(rules::RuleError::AssignedToAnother { assignee }) => bail!(
             "task is assigned to {}; only its assignee starts it (`fwd task assign <task> @<you>` first)",
@@ -2350,6 +2353,7 @@ pub async fn start(graph: &ProjectGraph, by: EntityId, task: EntityId, scope: Op
     let trx = graph.begin();
     let m = trx.edit(&view)?;
     m.status()?.set(&next)?;
+    end_hold(&view, &m)?;
     m.updated()?.set(&t)?;
     m.assignee()?.set(&Some(Ref::new(by)))?;
     let mut context: Value = view.context()?.into();
@@ -2734,7 +2738,8 @@ async fn did_work(graph: &ProjectGraph, principal: EntityId) -> Result<bool> {
 /// on the task by `by`, written in the same transaction ([`transition_comment`]), so that whoever
 /// reads the task learns why it moved: until 2026-10-03 the reason for a return, a reopen or a
 /// rejustify was asked for and stored nowhere (task jJp3bcF7). A reject's and a cancel's are also
-/// the task's `closed_reason`, as before.
+/// the task's `closed_reason`, as before. Every move ends the task's hold, when it has one
+/// ([`end_hold`]).
 pub async fn transition(
     graph: &ProjectGraph,
     by: EntityId,
@@ -2792,6 +2797,7 @@ pub async fn transition(
     let trx = graph.begin();
     let m = trx.edit(&view)?;
     m.status()?.set(&next)?;
+    end_hold(&view, &m)?;
     m.updated()?.set(&t)?;
     m.context()?.set(&Json::new(context))?;
     if matches!(next, TaskStatus::Done | TaskStatus::Cancelled | TaskStatus::Rejected) {
@@ -2865,6 +2871,53 @@ async fn transition_comment(
     Ok(id)
 }
 
+/// Ends the hold of the task `view` shows, when it has one, in the transaction that changes it as
+/// `task`: every move of a task's status ends its hold, so that a task is on hold only until it is
+/// released or moved, and no hold comes back with a later move (D281, "A task on hold has the
+/// status on hold: it is in progress nowhere"). So a reopen also clears the hold a build from
+/// before D281 left on a closed task, and an approval or a return the one it left on a proposed
+/// task or on one in review.
+fn end_hold(view: &TaskView, task: &TaskMut) -> Result<()> {
+    if view.hold()?.is_some() {
+        task.hold()?.set(&None)?;
+    }
+    Ok(())
+}
+
+/// Puts `task` on hold for `reason`, or gives the hold it has another reason: the task is on hold
+/// until it is released or moved (D281, "A task on hold has the status on hold: it is in progress
+/// nowhere"). Its stored status stays, so that a release returns it to where it was. Refused,
+/// saying what its status is, unless the task is open or in progress (`rules::can_hold`). It
+/// records no one and tells no one.
+pub async fn hold(graph: &ProjectGraph, task: EntityId, reason: &str) -> Result<()> {
+    let view: TaskView = graph.get(task).await?;
+    rules::can_hold(view.status()?)?;
+    let trx = graph.begin();
+    let m = trx.edit(&view)?;
+    m.hold()?.set(&Some(reason.to_string()))?;
+    m.updated()?.set(&now())?;
+    trx.commit().await?;
+    Ok(())
+}
+
+/// Ends the hold of `task` and leaves its stored status, so that the task is again what it was
+/// before the hold: one put on hold while in progress is in progress again, with the assignee it
+/// has. It ends a hold whatever the task's status, the hold a build from before D281 left on a
+/// task that is neither open nor in progress too, and changes nothing on a task that has none. It
+/// records no one and tells no one.
+pub async fn release(graph: &ProjectGraph, task: EntityId) -> Result<()> {
+    let view: TaskView = graph.get(task).await?;
+    if view.hold()?.is_none() {
+        return Ok(());
+    }
+    let trx = graph.begin();
+    let m = trx.edit(&view)?;
+    m.hold()?.set(&None)?;
+    m.updated()?.set(&now())?;
+    trx.commit().await?;
+    Ok(())
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct Amend {
     pub title: Option<String>,
@@ -2874,7 +2927,6 @@ pub struct Amend {
     pub done_when: Option<String>,
     pub done_when_append: Option<String>,
     pub priority: Option<Option<i64>>,
-    pub hold: Option<Option<String>>,
     pub not_before: Option<Option<i64>>,
     /// Labels to add, as typed ([`label_task`]).
     pub label: Vec<String>,
@@ -2910,9 +2962,6 @@ pub async fn amend(graph: &ProjectGraph, task: EntityId, amend: Amend) -> Result
     }
     if let Some(v) = amend.priority {
         m.priority()?.set(&v)?;
-    }
-    if let Some(v) = amend.hold {
-        m.hold()?.set(&v)?;
     }
     if let Some(v) = amend.not_before {
         m.not_before()?.set(&v)?;

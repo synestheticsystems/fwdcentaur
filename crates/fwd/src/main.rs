@@ -1036,12 +1036,15 @@ enum TaskCommand {
         reason: String,
     },
     Amend(AmendArgs),
+    /// Put an open task, or one in progress, on hold for a reason, until `fwd task release` or its
+    /// next move ends the hold. A task of any other status is refused.
     Hold {
         #[arg(allow_hyphen_values = true)]
         id: String,
         #[arg(long)]
         reason: String,
     },
+    /// End the task's hold, so that it is again what it was before it, open or in progress.
     Release {
         #[arg(allow_hyphen_values = true)]
         id: String,
@@ -5598,7 +5601,6 @@ async fn run(app: &App, command: Command) -> Result<()> {
                         done_when: a.done_when,
                         done_when_append: a.done_when_append,
                         priority: a.priority.map(|p| Some(p.of_task())),
-                        hold: None,
                         not_before: if a.clear_not_before { Some(None) } else { a.not_before.map(Some) },
                         label: a.label,
                         unlabel: a.unlabel,
@@ -5609,12 +5611,12 @@ async fn run(app: &App, command: Command) -> Result<()> {
             }
             TaskCommand::Hold { id, reason } => {
                 let id = app.id(&id, &[Kind::Task]).await?;
-                ops::amend(graph, id, Amend { hold: Some(Some(reason)), ..Default::default() }).await?;
+                ops::hold(graph, id, &reason).await?;
                 app.print(task_json(app, id).await?)
             }
             TaskCommand::Release { id } => {
                 let id = app.id(&id, &[Kind::Task]).await?;
-                ops::amend(graph, id, Amend { hold: Some(None), ..Default::default() }).await?;
+                ops::release(graph, id).await?;
                 app.print(task_json(app, id).await?)
             }
             TaskCommand::Explain { id } => {
