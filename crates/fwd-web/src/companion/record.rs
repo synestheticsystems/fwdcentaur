@@ -1,19 +1,19 @@
 //! One record of the companion view: a small quiet mark for the kind of thing it is, its title,
-//! which opens it, the lozenge of the task it is about, where it is about one, and its tags at the
-//! right of the title's last line, smaller; opened, its lines, an intention's attribution at the
-//! right, smaller and quieter (Daniel, D227: "the Name and the date of any citations should be to
-//! the right side, smaller, subtler. Attribution is secondary to the context, not primary"), then
-//! what the person can do with it: with an intention, what `intention.rs` offers; with a question,
-//! its Answer where the document offers one (`answer.rs`); and a link to its page in the app, in a
-//! new tab, where it has one. A title cut from the text the first line holds gives way to that
-//! line when the record opens, so that nothing is said twice (Daniel: "we need to be extremely
-//! efficient with layout, ergonomics, and non-repetition"), and no tag says again what the heading
-//! above it says ([`shown_tags`]). A task on hold reads in one direction: under its title, the
-//! first words of the reason of its hold, and its tags at the right of the reason's last line
-//! ([`hold_reason`]); opened, its lines give the reason whole, and its line does not say it. Every
-//! record opens, so that its short id, which copies its whole id, shows in the opened record and
-//! never in the list, which stays titles alone, for the person to name the record to an agent or to
-//! the CLI.
+//! which opens it, under the title the lozenge of the task it is about, where it is about one, and
+//! its tags, smaller, at the right of the title's last line, or of the lozenge's; opened, its
+//! lines, an intention's attribution at the right, smaller and quieter (Daniel, D227: "the Name and
+//! the date of any citations should be to the right side, smaller, subtler. Attribution is
+//! secondary to the context, not primary"), then what the person can do with it: with an intention,
+//! what `intention.rs` offers; with a question, its Answer where the document offers one
+//! (`answer.rs`); and a link to its page in the app, in a new tab, where it has one. A title cut
+//! from the text the first line holds gives way to that line when the record opens, so that nothing
+//! is said twice (Daniel: "we need to be extremely efficient with layout, ergonomics, and
+//! non-repetition"), and no tag says again what the heading above it says ([`shown_tags`]). A task
+//! on hold reads in one direction: under its title, the first words of the reason of its hold, and
+//! its tags at the right of the reason's last line ([`hold_reason`]); opened, its lines give the
+//! reason whole, and its line does not say it. Every record opens, so that its short id, which
+//! copies its whole id, shows in the opened record and never in the list, which stays titles alone,
+//! for the person to name the record to an agent or to the CLI.
 
 use super::answer::Answer;
 use super::follow::ReadCount;
@@ -217,9 +217,9 @@ pub(super) fn Words(row: Memo<Option<Row>>) -> impl IntoView {
     }
 }
 
-/// A row's tags, smaller, at the right of its title's last line, or of its reason's under On Hold:
-/// each one's words and, for one that dates something, how long ago, by this page's clock, the time
-/// itself on hover.
+/// A row's tags, smaller, at the right of its title's last line, or of what stands under the title,
+/// the lozenge of the task it is about or, under On Hold, the reason of its hold: each one's words
+/// and, for one that dates something, how long ago, by this page's clock, the time itself on hover.
 #[component]
 fn Tags(tags: Signal<Vec<Shown>>) -> impl IntoView {
     view! {

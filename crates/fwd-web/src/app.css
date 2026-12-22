@@ -801,9 +801,12 @@ details[open] > summary .chevron { margin-top: 5px; transform: rotate(45deg); }
 .kind-mark.task::before { width: 7px; height: 7px; margin: 6px auto 0; border-radius: 2px; }
 .kind-mark.intention::before { width: 6px; height: 6px; margin: 7px auto 0; transform: rotate(45deg); }
 .record-title { min-width: 0; overflow-wrap: anywhere; }
-/* The task a record is about, as that task's lozenge after its title, on the title's line. */
-.record-title .loz.alone { margin-left: 6px; }
-details[open] > summary .open-title + .loz.alone { margin: 4px 0 0; }
+/* The task a record is about, as that task's lozenge on a line of its own under the title, at
+   every width and whether the record is open or closed, so that every such row has one shape: it
+   starts where the title's text does, is as wide as the title's column lets it be, whatever cap a
+   narrow page gives a lozenge elsewhere, and keeps to one line, cut with an ellipsis. The row's
+   tags then stand at the right of the lozenge's line, the row's last. */
+.record-title > .loz.alone { display: flex; width: fit-content; max-width: 100%; margin: 3px 0 0; }
 .companion-section.primary details[open] > summary .record-title { font-weight: 500; }
 .open-title { display: none; }
 details[open] > summary .closed-title.cut { display: none; }
