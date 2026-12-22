@@ -553,14 +553,17 @@ fn readiness_view(r: &Readiness) -> AnyView {
             let items = reasons
                 .iter()
                 .map(|reason| match reason {
-                    NotReadyReason::Status(s) => view! { <li>"status is " {fmt::status_label(*s)}</li> }.into_any(),
+                    // Readiness weighs the status a task stores, and says the hold apart.
+                    NotReadyReason::Status(s) => {
+                        view! { <li>"status is " {fmt::status_label(ShownStatus::from(*s))}</li> }.into_any()
+                    }
                     NotReadyReason::Held(why) => view! { <li>"on hold: " {why.clone()}</li> }.into_any(),
                     NotReadyReason::NotYetDue(date) => view! { <li>{not_before::words(*date)}</li> }.into_any(),
                     NotReadyReason::BlockedBy(id) | NotReadyReason::BlockedByTaskIn { task: id, .. } => {
                         view! { <li>"blocked by " {link(*id)}</li> }.into_any()
                     }
                     NotReadyReason::DependencyClosed(id, s) | NotReadyReason::DependencyClosedIn { task: id, status: s, .. } => {
-                        view! { <li>"dependency " {link(*id)} " is " {fmt::status_label(*s)} "; retract the relation or cancel this task"</li> }.into_any()
+                        view! { <li>"dependency " {link(*id)} " is " {fmt::status_label(ShownStatus::from(*s))} "; retract the relation or cancel this task"</li> }.into_any()
                     }
                     NotReadyReason::DependencyNotHeld(id) => {
                         view! { <li>"dependency " {ops::not_followed(&id.to_base64())}</li> }.into_any()

@@ -656,7 +656,7 @@ fn facts(tasks: &[TaskView]) -> Vec<TaskFacts> {
         .iter()
         .map(|t| TaskFacts {
             id: t.id(),
-            closed: t.status().map(fmt::is_closed).unwrap_or(false),
+            closed: ops::shown_status(t).map(fmt::is_closed).unwrap_or(false),
             not_yet_due: clock::comes_due(t).is_some(),
             // Through the index of relations by their ends, rather than every relation per task.
             scopes: store::scopes_of_task(t.id()),
@@ -1148,7 +1148,7 @@ mod tests {
                 title: format!("task {n}"),
                 id: id(n).to_base64(),
                 priority: [None, Some(0), Some(1), Some(1), Some(2), Some(2), Some(3)][next(7)],
-                status: fmt::status_rank(TaskStatus::Open),
+                status: fmt::status_rank(ShownStatus::Open),
                 band: None,
             })
             .collect();

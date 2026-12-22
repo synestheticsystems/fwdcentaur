@@ -113,9 +113,15 @@ settings. A missing `schema_version` means version 1, and another version is
 refused. `theme_schedule: null` means a palette chosen by hand, and an enabled schedule needs both
 coordinates.
 
-Rust holds the settings in two parts. The task selection, the statuses, chooses what the store's
-task query selects: the store binds it when it opens, for the page's life, and refuses a second,
-different predicate rather than ignore it. Only the presentation part changes while the page runs.
+Rust holds the settings in two parts. The task selection, the statuses, chooses which tasks the
+display draws, by the status each is shown with (`fwd_core::rules::ShownStatus`), so that a task on
+hold is drawn where `on_hold` is chosen and under no other status (D281, "A task on hold has the
+status on hold: it is in progress nowhere"). The store's task query reads the tasks that store a
+status one of the chosen ones is shown for, open and in progress for `on_hold`, since the store
+keeps a hold beside the status the task had and the page's store cannot select by it (`web-ui.md`,
+"Ankurah's IndexedDB gap"); the renderer keeps of them those shown with a chosen status. The store
+binds the query when it opens, for the page's life, and refuses a second, different predicate
+rather than ignore it. Only the presentation part changes while the page runs.
 The launcher stays the boundary for the project, the addresses and anything about transport; the
 wallboard keeps no records of its own and takes no settings from the network.
 
@@ -135,9 +141,10 @@ next readable frame brings it again.
 
 ## What it shows
 
-Cards show a task's title, about the first 100 characters of its WHAT, its scopes, its status and
-assignee, its priority as a lozenge, the number of its messages, and its parent, if any, on a line
-of its own. Within each dependency column, higher-priority cards sit above lower; a change of
+Cards show a task's title, about the first 100 characters of its WHAT, its scopes, the status it is
+shown with, which is on hold for a task on hold, and its assignee, its priority as a lozenge, the
+number of its messages, and its parent, if any, on a line of its own.
+Within each dependency column, higher-priority cards sit above lower; a change of
 priority moves the card, its arrows attached, and among cards of one priority the layout keeps
 crossings and long lines few. Relations to tasks not shown never add cards. `max_rows` caps a
 column, and more cards make more columns rather than leaving any out. `text_scale_percent` scales
@@ -159,8 +166,9 @@ a tenth narrower than its columns, wide characters fit in two columns each, and 
 to a fifth wider. So each card's text is clipped to the card: what runs past it, as a title in
 capitals can, never shows outside it.
 
-A card faded to half its opacity is blocked by an unfinished accepted prerequisite or held, and says
-which, Blocked or On hold, with its status and priority unchanged. A cancelled or rejected
+A card faded to half its opacity is blocked by an unfinished accepted prerequisite or on hold, and
+says which in a chip, Blocked or On hold, with its priority unchanged; a card on hold says so as its
+status too, whatever its task stores beneath. A cancelled or rejected
 prerequisite reads Check dependency, as does one the node does not hold, and one the daemon has not
 answered for yet Dependency unknown. A prerequisite of another project counts as finished once it is
 done there and blocks until then, as the command line judges it. Availability comes from the store's
@@ -188,8 +196,9 @@ arrows attached, and the batch appears. A new card pulses for six seconds. A car
 its last content, pulses for four seconds with a countdown along its foot, then fades with its arrows
 in 450 ms; it keeps its place in the layout until it has gone, so no new card moves under it. An
 edited card glows, a halo outside its edges in the palette's color, for three seconds. A card leaves
-when its task leaves the chosen statuses or is given a not-before date still to come, so leaving does
-not say the task is done. A dependency added, retracted or accepted edits both its cards, whatever else the batch holds. New
+when its task leaves the chosen statuses, as a task put on hold leaves a display that does not show
+`on_hold`, or is given a not-before date still to come, so leaving does not say the task is done.
+A dependency added, retracted or accepted edits both its cards, whatever else the batch holds. New
 changes never restart a cue already playing. Under the browser's reduced-motion setting the wave,
 the lift, the movement and the pulsing stop, and quiet highlights remain.
 

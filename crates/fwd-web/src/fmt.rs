@@ -139,12 +139,12 @@ pub fn truncate(s: &str, n: usize) -> String {
     out
 }
 
-/// A task's status as a person reads it: `in progress`, not `in_progress`. Whatever prints a
-/// task's status gives the one the task is shown with (`ops::shown_status`), so that a task on hold
-/// reads as on hold (D281, "A task on hold has the status on hold: it is in progress nowhere"); the
-/// wallboard, which draws a hold beside the status a task stores, gives that one.
-pub fn status_label(s: impl Into<ShownStatus>) -> String {
-    s.into().to_string().replace('_', " ")
+/// A task's status as a person reads it: `in progress`, not `in_progress`. It takes the status a
+/// task is shown with (`ops::shown_status`), as [`status_rank`] and [`is_closed`] do, so that
+/// whatever prints, orders or filters by a task's status reads a task on hold as on hold (D281, "A
+/// task on hold has the status on hold: it is in progress nowhere").
+pub fn status_label(s: ShownStatus) -> String {
+    s.to_string().replace('_', " ")
 }
 
 pub fn priority_label(p: Option<i64>) -> String {
@@ -153,8 +153,8 @@ pub fn priority_label(p: Option<i64>) -> String {
 
 /// The order tasks list in: live work first, then the backlog, then what is on hold, then what is
 /// closed.
-pub fn status_rank(s: impl Into<ShownStatus>) -> u8 {
-    match s.into() {
+pub fn status_rank(s: ShownStatus) -> u8 {
+    match s {
         ShownStatus::InProgress => 0,
         ShownStatus::InReview => 1,
         ShownStatus::Open => 2,
@@ -166,8 +166,8 @@ pub fn status_rank(s: impl Into<ShownStatus>) -> u8 {
     }
 }
 
-pub fn is_closed(s: impl Into<ShownStatus>) -> bool {
-    matches!(s.into(), ShownStatus::Done | ShownStatus::Cancelled | ShownStatus::Rejected)
+pub fn is_closed(s: ShownStatus) -> bool {
+    matches!(s, ShownStatus::Done | ShownStatus::Cancelled | ShownStatus::Rejected)
 }
 
 pub fn escape(s: &str) -> String {

@@ -2,6 +2,8 @@
 //! the Graph page's test helpers.
 use super::*;
 use crate::graph::tests::{id, part_of, waits};
+use fwd_core::model::TaskStatus;
+use fwd_core::rules::shown_status;
 
 #[test]
 fn wallboard_priority_has_its_own_lozenge_without_replacing_actual_metadata() {
@@ -59,13 +61,14 @@ fn wallboard_scope_chips_wrap_onto_rows_and_are_escaped() {
 fn wallboard_draws_only_the_selected_statuses_and_nothing_of_a_task_it_leaves_out() {
     let selection = crate::wallboard::Settings::default().selection;
     let statuses = [
-        TaskStatus::Proposed,
-        TaskStatus::Open,
-        TaskStatus::InProgress,
-        TaskStatus::InReview,
-        TaskStatus::Done,
-        TaskStatus::Cancelled,
-        TaskStatus::Rejected,
+        ShownStatus::Proposed,
+        ShownStatus::Open,
+        ShownStatus::InProgress,
+        ShownStatus::InReview,
+        ShownStatus::Done,
+        ShownStatus::Cancelled,
+        ShownStatus::Rejected,
+        ShownStatus::OnHold,
     ];
     assert!(!wallboard_draws(&selection, None, None), "nor a task whose status cannot be read");
     let drawn: Vec<_> = statuses
@@ -159,12 +162,12 @@ fn wallboard_relation_facts_tell_the_changes_that_are_real_from_those_that_are_n
 fn wallboard_draws_a_selected_task_only_once_it_is_due() {
     const NOW: i64 = 1_000;
     let selection = TaskSelection {
-        statuses: vec![TaskStatus::Proposed, TaskStatus::Open, TaskStatus::InProgress, TaskStatus::InReview],
+        statuses: vec![ShownStatus::Proposed, ShownStatus::Open, ShownStatus::InProgress, ShownStatus::InReview],
     };
     // `comes_due` here is what `clock::comes_due` answers at `NOW`, from the status and date it reads.
     let draws = |status: TaskStatus, date: Option<i64>| {
         let comes_due = date.filter(|_| fwd_core::rules::not_yet_due(status, date, NOW));
-        wallboard_draws(&selection, Some(status), comes_due)
+        wallboard_draws(&selection, Some(status.into()), comes_due)
     };
     assert!(!draws(TaskStatus::Open, Some(NOW + 1)), "open, its date still to come");
     assert!(!draws(TaskStatus::Proposed, Some(NOW + 1)), "proposed, its date still to come");
@@ -175,8 +178,49 @@ fn wallboard_draws_a_selected_task_only_once_it_is_due() {
     assert!(draws(TaskStatus::InProgress, Some(NOW + 1)));
     assert!(draws(TaskStatus::InReview, Some(NOW + 1)));
     // Being due does not bring back a status the selection leaves out.
-    assert!(!wallboard_draws(&selection, Some(TaskStatus::Done), None));
+    assert!(!wallboard_draws(&selection, Some(ShownStatus::Done), None));
     assert!(!wallboard_draws(&selection, None, None));
+}
+
+/// A task on hold is drawn where on hold is among the chosen statuses and under no other, whether
+/// it stores open or in progress beneath (D281, "A task on hold has the status on hold: it is in
+/// progress nowhere"): the default selection, in progress alone, leaves it out, and so does one of
+/// the status it stores; one that names on hold draws it. Its card says on hold where a status
+/// stands, in its footer beside its assignee and in the class the runtime reads its status back
+/// from, and is placed where on hold comes in working order.
+#[test]
+fn a_task_on_hold_is_drawn_as_on_hold_where_on_hold_is_chosen_whatever_it_stores_beneath() {
+    let selecting = |statuses: &[ShownStatus]| TaskSelection { statuses: statuses.to_vec() };
+    let reason = "waits for the merge of pull request 12";
+    for (n, stored) in [(1, TaskStatus::Open), (2, TaskStatus::InProgress)] {
+        let status = shown_status(stored, Some(reason));
+        assert!(!wallboard_draws(&crate::wallboard::Settings::default().selection, Some(status), None), "{stored}");
+        assert!(!wallboard_draws(&selecting(&[stored.into()]), Some(status), None), "{stored} beneath");
+        assert!(wallboard_draws(&selecting(&[ShownStatus::OnHold]), Some(status), None), "{stored} beneath");
+
+        let metadata = wallboard_metadata(status, Some("teammate"));
+        assert_eq!(metadata, "on hold · teammate", "{stored} beneath");
+        let availability = Availability::of(id(n), Some(reason.into()), &[]);
+        let (footer, footer_rows) = wallboard_footer(&[], &metadata, None, 360.0, &availability);
+        let drawn = DrawnTask {
+            id: id(n),
+            title: "Draw the panel".into(),
+            what: String::new(),
+            status,
+            priority: None,
+            footer,
+            footer_rows,
+            waiting: availability.quiet(),
+            revision: 0,
+        };
+        let cards = wallboard_cards(vec![drawn], &[], &Presentation::default());
+        let placing = super::super::Placing::of(&cards);
+        assert_eq!(placing.tasks[0].status, fmt::status_rank(ShownStatus::OnHold));
+        let frame = super::super::markup::frame(&cards, &placing.pack(), &HashMap::new());
+        assert!(frame.contains("wallboard-node status-on_hold"), "{frame}");
+        assert!(frame.contains("on hold · teammate"), "{frame}");
+        assert!(!frame.contains(&fmt::status_label(stored.into())), "it says nowhere that it is {stored}: {frame}");
+    }
 }
 
 /// A task waiting for one the drawing leaves out still says it waits, through the dependency the

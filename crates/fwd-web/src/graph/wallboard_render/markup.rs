@@ -6,7 +6,8 @@ use super::cards::Cards;
 use super::columns;
 use crate::{fmt, layout};
 use ankurah::EntityId;
-use fwd_core::model::{MessageView, TaskStatus};
+use fwd_core::model::MessageView;
+use fwd_core::rules::ShownStatus;
 use std::collections::HashMap;
 
 /// The number of messages on each task that has any, counted in one pass over them all.
@@ -39,7 +40,7 @@ pub(super) fn frame(cards: &Cards, drawing: &layout::Drawing, counts: &HashMap<E
         let what = fmt::truncate(&card.what, 100);
         let title_lines = wallboard_wrap(&card.title, ((content_width - 24.0) / 11.8) as usize, 2);
         let what_lines = wallboard_wrap(&what, ((content_width - 24.0) / 8.0) as usize, 2);
-        svg.push_str(&format!(r#"<g class="node wallboard-node status-{status}{tint}{}" data-id="{}" data-layout-title="{}" data-priority="{}" data-revision="{:x}" transform="translate({x},{y})"><title>{}</title><rect class="wallboard-card" width="{width}" height="{}" rx="9"/>"#, if status == TaskStatus::Proposed { " ghost" } else { "" }, card.id.to_base64(), fmt::escape(&card.title), card.priority.map(|p| p.to_string()).unwrap_or_default(), card.revision, fmt::escape(&format!("{}\n{what}\n{}", card.title, card.parent)), card.height));
+        svg.push_str(&format!(r#"<g class="node wallboard-node status-{status}{tint}{}" data-id="{}" data-layout-title="{}" data-priority="{}" data-revision="{:x}" transform="translate({x},{y})"><title>{}</title><rect class="wallboard-card" width="{width}" height="{}" rx="9"/>"#, if status == ShownStatus::Proposed { " ghost" } else { "" }, card.id.to_base64(), fmt::escape(&card.title), card.priority.map(|p| p.to_string()).unwrap_or_default(), card.revision, fmt::escape(&format!("{}\n{what}\n{}", card.title, card.parent)), card.height));
         // The card's text, clipped to the card: a nested svg clips what it holds to its own size, so that
         // text wider than its columns reckon, as capitals are in most fonts, cannot run past the card.
         svg.push_str(&format!(r#"<svg class="wallboard-card-clip" width="{width}" height="{}"><g class="wallboard-card-content" transform="scale({text_scale})">"#, card.height));
@@ -146,7 +147,7 @@ mod tests {
             id,
             title: "AN ALL-CAPITALS TITLE WIDER THAN ITS COLUMNS RECKON".into(),
             what: "An excerpt ".repeat(30),
-            status: TaskStatus::Open,
+            status: ShownStatus::Open,
             priority: Some(1),
             parent: String::new(),
             footer: String::new(),
