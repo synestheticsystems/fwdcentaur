@@ -60,6 +60,8 @@ use crate::{clock, fmt, page_state, session, store};
 use ankurah::EntityId;
 use fwd_core::model::*;
 use fwd_core::not_before;
+use fwd_core::ops;
+use fwd_core::rules::ShownStatus;
 use leptos::prelude::*;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use wasm_bindgen::JsCast;
@@ -654,7 +656,7 @@ fn facts(tasks: &[TaskView]) -> Vec<TaskFacts> {
         .iter()
         .map(|t| TaskFacts {
             id: t.id(),
-            closed: t.status().map(fmt::is_closed).unwrap_or(false),
+            closed: ops::shown_status(t).map(fmt::is_closed).unwrap_or(false),
             not_yet_due: clock::comes_due(t).is_some(),
             // Through the index of relations by their ends, rather than every relation per task.
             scopes: store::scopes_of_task(t.id()),
@@ -683,7 +685,7 @@ fn planned(
             title: task.and_then(|t| t.title().ok()).unwrap_or_default(),
             id: id.to_base64(),
             priority: task.and_then(|t| t.priority().ok().flatten()),
-            status: fmt::status_rank(task.and_then(|t| t.status().ok()).unwrap_or(TaskStatus::Proposed)),
+            status: fmt::status_rank(task.and_then(|t| ops::shown_status(t).ok()).unwrap_or(ShownStatus::Proposed)),
             band: None,
         }
     };
@@ -706,7 +708,9 @@ fn render(
     let edges: Vec<Edge> = relations.iter().filter_map(Edge::of).collect();
     let by_id: HashMap<EntityId, &TaskView> = tasks.iter().map(|t| (t.id(), t)).collect();
     let title_of = |id: &EntityId| by_id.get(id).and_then(|t| t.title().ok()).unwrap_or_default();
-    let status_of = |id: &EntityId| by_id.get(id).and_then(|t| t.status().ok()).unwrap_or(TaskStatus::Proposed);
+    // The status each task is shown with: one on hold is drawn as on hold.
+    let status_of =
+        |id: &EntityId| by_id.get(id).and_then(|t| ops::shown_status(t).ok()).unwrap_or(ShownStatus::Proposed);
     let scope_title = |scope: EntityId| scopes.iter().find(|s| s.id() == scope).and_then(|s| s.title().ok());
     let scopes_of = |id: &EntityId| store::scopes_of_task(*id);
     let scope_name = |id: &EntityId| scope_words(&scopes_of(id), scope_title);
@@ -752,10 +756,10 @@ fn render(
     };
     for id in &plan.kept {
         let (Some(t), Some(&(x, y))) = (by_id.get(id), at.get(id)) else { continue };
-        let status = t.status().unwrap_or(TaskStatus::Proposed);
+        let status = status_of(id);
         // Who is doing it: its assignee (docs/DECISIONS.md, D45), where the node showed the owner
         // of its scope until scopes lost their owner (D108).
-        let assignee = fwd_core::ops::assignee_of(t).ok().flatten().map(store::handle_of);
+        let assignee = ops::assignee_of(t).ok().flatten().map(store::handle_of);
         // While it is not yet due its date says more than its status, which its box's look says too.
         let mut sub = clock::comes_due(t).map_or_else(|| fmt::status_label(status), not_before::words);
         if let Some(pr) = t.priority().ok().flatten() {
@@ -766,7 +770,7 @@ fn render(
         }
         let count = store::message_count(*id, messages);
         let mut class = format!("node status-{status}");
-        if status == TaskStatus::Proposed {
+        if status == ShownStatus::Proposed {
             class.push_str(" ghost");
         }
         if selected == Some(*id) {
@@ -796,7 +800,7 @@ fn render(
     // and its scopes.
     for id in &plan.stubs {
         let (Some(t), Some(&(x, y))) = (by_id.get(id), at.get(id)) else { continue };
-        let status = fmt::status_label(t.status().unwrap_or(TaskStatus::Proposed));
+        let status = fmt::status_label(status_of(id));
         let name = scope_name(id);
         let line = clock::comes_due(t).map_or_else(|| name.clone(), not_before::words);
         let mut class = String::from("node stub");
@@ -882,7 +886,8 @@ fn scope_words(scopes: &[EntityId], title: impl Fn(EntityId) -> Option<String>) 
 struct Head {
     id: EntityId,
     title: String,
-    status: TaskStatus,
+    /// The status the parent is shown with.
+    status: ShownStatus,
     done: usize,
     total: usize,
     outside: Option<String>,
@@ -897,7 +902,7 @@ impl Head {
     fn new(
         id: EntityId,
         title: String,
-        status: TaskStatus,
+        status: ShownStatus,
         (done, total): (usize, usize),
         scopes: &[EntityId],
         choice: ScopeChoice,
@@ -935,7 +940,7 @@ fn band_markup(
         let (Some((top, bottom)), Some(head)) = (drawing.bands[b], heads.get(b)) else { continue };
         let x = INDENT * depths[b] as f64;
         let mut class = String::from(if depths[b] % 2 == 1 { "band nested" } else { "band" });
-        if head.status == TaskStatus::Proposed {
+        if head.status == ShownStatus::Proposed {
             class.push_str(" ghost");
         }
         if selected == Some(head.id) {
@@ -978,12 +983,12 @@ fn band_markup(
 
 /// How many of each parent's subtasks are done, and how many it has, by the accepted subtask
 /// relations among `edges`, for its band's label.
-fn progress(edges: &[Edge], status_of: &dyn Fn(&EntityId) -> TaskStatus) -> HashMap<EntityId, (usize, usize)> {
+fn progress(edges: &[Edge], status_of: &dyn Fn(&EntityId) -> ShownStatus) -> HashMap<EntityId, (usize, usize)> {
     let mut progress: HashMap<EntityId, (usize, usize)> = HashMap::new();
     for e in edges.iter().filter(|e| e.kind == RelationKind::SubtaskOf && !e.proposed) {
         let (done, total) = progress.entry(e.then).or_default();
         *total += 1;
-        if status_of(&e.first) == TaskStatus::Done {
+        if status_of(&e.first) == ShownStatus::Done {
             *done += 1;
         }
     }
@@ -1143,7 +1148,7 @@ mod tests {
                 title: format!("task {n}"),
                 id: id(n).to_base64(),
                 priority: [None, Some(0), Some(1), Some(1), Some(2), Some(2), Some(3)][next(7)],
-                status: fmt::status_rank(TaskStatus::Open),
+                status: fmt::status_rank(ShownStatus::Open),
                 band: None,
             })
             .collect();
@@ -1437,12 +1442,12 @@ mod tests {
             layout::Task { title: format!("{n}"), id: format!("{n}"), priority: None, status: 0, band: None }
         };
         let (_, drawing) = laid_out(&drawn, weigh, &[], Order::Auto);
-        let head = |n: u8, title: &str, status: TaskStatus, (done, total): (usize, usize), outside: Option<&str>| {
+        let head = |n: u8, title: &str, status: ShownStatus, (done, total): (usize, usize), outside: Option<&str>| {
             Head { id: id(n), title: title.into(), status, done, total, outside: outside.map(String::from) }
         };
         let heads = [
-            head(1, "Ship the hub", TaskStatus::Open, (1, 3), Some("Later")),
-            head(4, "Polish", TaskStatus::Proposed, (0, 1), None),
+            head(1, "Ship the hub", ShownStatus::Open, (1, 3), Some("Later")),
+            head(4, "Polish", ShownStatus::Proposed, (0, 1), None),
         ];
         let (markup, left) = band_markup(&drawn, &heads, &drawing, Some(id(4)), None);
         assert_eq!(left, LABEL_W + INDENT);
@@ -1525,16 +1530,16 @@ mod tests {
         assert_eq!(bands, [Some(0), Some(1)]);
         let title = |scope: EntityId| (scope == id(60)).then(|| "Later".to_string());
         let heads = [
-            Head::new(id(1), "Ship".into(), TaskStatus::Done, (0, 1), &[id(50)], scope, title),
-            Head::new(id(3), "Polish".into(), TaskStatus::Cancelled, (0, 1), &[id(60)], scope, title),
+            Head::new(id(1), "Ship".into(), ShownStatus::Done, (0, 1), &[id(50)], scope, title),
+            Head::new(id(3), "Polish".into(), ShownStatus::Cancelled, (0, 1), &[id(60)], scope, title),
         ];
         // 1 is in the scope shown: closed, not outside; 3 is worked elsewhere, and closed too.
         assert_eq!((heads[0].outside.as_deref(), heads[1].outside.as_deref()), (None, Some("Later")));
         // A parent worked in the scope shown among others is inside; one in two other scopes names
         // both (docs/DECISIONS.md, D136, "A task may be worked in several scopes").
-        let both = Head::new(id(1), "Ship".into(), TaskStatus::Done, (0, 1), &[id(60), id(50)], scope, title);
+        let both = Head::new(id(1), "Ship".into(), ShownStatus::Done, (0, 1), &[id(60), id(50)], scope, title);
         assert_eq!(both.outside, None);
-        let elsewhere = Head::new(id(3), "Polish".into(), TaskStatus::Done, (0, 1), &[id(60), id(70)], scope, title);
+        let elsewhere = Head::new(id(3), "Polish".into(), ShownStatus::Done, (0, 1), &[id(60), id(70)], scope, title);
         assert_eq!(elsewhere.outside, Some(format!("Later, {}", fmt::short(id(70)))));
         let weigh = |id: &EntityId| {
             let n = id.to_bytes()[0];

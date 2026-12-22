@@ -6,7 +6,9 @@ use super::columns;
 use crate::wallboard::{Availability, Presentation, TaskSelection};
 use crate::{clock, fmt, store};
 use ankurah::EntityId;
-use fwd_core::model::{RelationKind, TaskStatus, TaskView};
+use fwd_core::model::{RelationKind, TaskView};
+use fwd_core::ops;
+use fwd_core::rules::ShownStatus;
 use std::collections::{HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 
@@ -35,7 +37,8 @@ pub(super) struct Card {
     pub(super) title: String,
     /// Its WHAT, its whitespace collapsed.
     pub(super) what: String,
-    pub(super) status: TaskStatus,
+    /// The status its task is shown with: on hold for a task on hold.
+    pub(super) status: ShownStatus,
     pub(super) priority: Option<i64>,
     /// The tasks it is part of, as its line of their own says them; empty for none drawn.
     pub(super) parent: String,
@@ -65,7 +68,7 @@ struct DrawnTask {
     id: EntityId,
     title: String,
     what: String,
-    status: TaskStatus,
+    status: ShownStatus,
     priority: Option<i64>,
     footer: String,
     footer_rows: usize,
@@ -88,13 +91,12 @@ pub(super) fn read(selection: &TaskSelection, presentation: &Presentation) -> Ca
     let mut drawn = Vec::with_capacity(tasks.len());
     for (task, availability) in tasks.iter().zip(&availability) {
         let names: Vec<_> = store::scopes_of_task(task.id()).into_iter().map(store::scope_label).collect();
-        let status = task.status().unwrap_or(TaskStatus::Proposed);
-        let mut metadata = fmt::status_label(status).to_string();
-        if let Some(assignee) = fwd_core::ops::assignee_of(task).ok().flatten() {
-            metadata.push_str(&format!(" · {}", store::handle_of(assignee)));
-        }
+        let status = ops::shown_status(task).unwrap_or(ShownStatus::Proposed);
+        let assignee = ops::assignee_of(task).ok().flatten().map(store::handle_of);
+        let metadata = wallboard_metadata(status, assignee.as_deref());
         let priority = task.priority().ok().flatten();
-        let (footer, footer_rows) = wallboard_footer(&names, &metadata, priority, content_width, availability);
+        let chips = wallboard_availability_chips(status, availability);
+        let (footer, footer_rows) = wallboard_footer(&names, &metadata, priority, content_width, &chips);
         let title = task.title().unwrap_or_default();
         let what = task.what().unwrap_or_default().split_whitespace().collect::<Vec<_>>().join(" ");
         let mut revision = std::hash::DefaultHasher::new();
@@ -184,18 +186,20 @@ fn wallboard_relation(ids: &HashSet<EntityId>, edge: &Edge) -> bool {
     ids.contains(&edge.first) && ids.contains(&edge.then)
 }
 
-/// Whether the wallboard draws a task of `status`, given the date it comes due, if it is not due yet
-/// (`clock::comes_due`).
-fn wallboard_draws(selection: &TaskSelection, status: Option<TaskStatus>, comes_due: Option<i64>) -> bool {
+/// Whether the wallboard draws a task shown with `status`, given the date it comes due, if it is not
+/// due yet (`clock::comes_due`).
+fn wallboard_draws(selection: &TaskSelection, status: Option<ShownStatus>, comes_due: Option<i64>) -> bool {
     selection.keeps(status) && comes_due.is_none()
 }
 
 /// Tasks not yet due leave the drawing here, not the task query: the clock finds the dates to come
-/// among the store's tasks, and a date passing changes nothing a live query could hear.
+/// among the store's tasks, and a date passing changes nothing a live query could hear. So do the
+/// tasks the query read for a status they are not shown with (`TaskSelection::predicate`): one on
+/// hold where on hold is not chosen, and one not on hold where it alone is.
 fn wallboard_tasks(selection: &TaskSelection) -> Vec<TaskView> {
     let mut tasks: Vec<_> = store::tasks()
         .into_iter()
-        .filter(|t| wallboard_draws(selection, t.status().ok(), clock::comes_due(t)))
+        .filter(|t| wallboard_draws(selection, ops::shown_status(t).ok(), clock::comes_due(t)))
         .collect();
     tasks.sort_by_key(|t| t.id());
     tasks
@@ -234,18 +238,40 @@ fn wallboard_relation_facts(
     facts
 }
 
+/// What a card's footer says after its chips: the status its task is shown with, which is on hold
+/// for a task on hold, whatever it stores beneath (D281, "A task on hold has the status on hold: it
+/// is in progress nowhere"), then who it is assigned to.
+fn wallboard_metadata(status: ShownStatus, assignee: Option<&str>) -> String {
+    let status = fmt::status_label(status);
+    match assignee {
+        Some(assignee) => format!("{status} · {assignee}"),
+        None => status,
+    }
+}
+
+/// The chips that say what holds a card's task back: what `availability` says of it, less the hold
+/// of a task shown with the status on hold, which the card's status says beside them, so that the
+/// card says on hold once. A hold that shows as no status, one a build from before D281 left on a
+/// task proposed or in review, keeps its chip, the only thing on its card that says it. Whether the
+/// card fades is `availability`'s own to say (`Availability::quiet`), with or without the chip.
+fn wallboard_availability_chips(status: ShownStatus, availability: &Availability) -> Vec<&'static str> {
+    let said_by_status = status == ShownStatus::OnHold;
+    Availability { held: availability.held && !said_by_status, ..availability.clone() }.labels()
+}
+
+/// The markup of a card's footer and how many rows it takes: the chips `availability` names, then
+/// its scopes' `names`, each a chip, then `metadata`, and its priority at the right.
 fn wallboard_footer(
     names: &[String],
     metadata: &str,
     priority: Option<i64>,
     width: f64,
-    availability: &Availability,
+    availability: &[&str],
 ) -> (String, usize) {
     let (mut x, mut row) = (12.0, 0usize);
     let right = width - 12.0 - if priority.is_some() { 44.0 } else { 0.0 };
     let mut markup = String::new();
-    let availability_labels = availability.labels();
-    let chips = availability_labels
+    let chips = availability
         .iter()
         .map(|name| (*name, "wallboard-availability"))
         .chain(names.iter().map(|name| (name.as_str(), "wallboard-scope")));

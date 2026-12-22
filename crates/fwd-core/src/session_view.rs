@@ -14,41 +14,50 @@
 //! it out where they read it, and the agents that hold it hear at once. Then
 //! the principals bound to the session's own thread, in every project, then those bound to its
 //! subagents, each by project name, then by name, read by the one working-set read `fwd prime`
-//! makes (`working_set`), so that the two cannot disagree about what a session holds. For each
+//! makes (`working_set`), so that the two cannot disagree about what a session holds. The view is
+//! the agent's status panel (D284, "The session view is the agent's status panel: Active Tasks, On
+//! Hold, and under Waiting On You what its agents actually wait on the person for"), so for each
 //! principal, in this order: what waits on the person, the open questions it asked them that they
-//! have not answered in the question's thread, as the page's Waiting on you counts a question; what
-//! it is working on, the questions asked of it and then the tasks assigned to it; and what waits on
-//! others, the open questions it asked of anyone else or of no one in particular. Its unread
-//! notifications are counted on its group, and the ready tasks are not in the view. No string of
-//! the document holds an id: a text's references are named (`cited`), and a principal is named by
-//! its name.
+//! have not answered in the question's thread, as the page's Waiting on you counts a question; its
+//! active tasks, the questions asked of it and then the tasks assigned to it that it works on now;
+//! its backlog, the tasks assigned to it that are next up; its tasks on hold; and what waits on
+//! others, the open questions it asked of anyone else or of no one in particular. Which of the
+//! three a task stands in is `fwd prime`'s rule too (`ShownStatus::listed_as`). Its unread
+//! notifications are counted on its group, and the ready tasks are not in the view. A retired
+//! principal is left out, but for the tasks it left on hold, which stand in a group of its own
+//! after the others, so that work an agent parked before its job ended stays in view until someone
+//! finishes it. No string of the document holds an id: a text's references are named (`cited`),
+//! and a principal is named by its name.
 
 mod cited;
 mod fit;
+mod freshness;
 mod intention;
 mod markdown;
 mod person;
 mod text;
 
+pub use freshness::Freshness;
 pub use person::{Person, Reader};
 pub use text::one_line;
 
 use crate::live_read::LiveRead;
-use crate::model::{PrincipalKind, TaskStatus};
+use crate::model::PrincipalKind;
 use crate::naming;
 use crate::project_graph::{ProjectGraph, ProjectGraphError, ProjectRecord};
 use crate::reason;
 use crate::route::{page_path, Route};
+use crate::rules::{ListedAs, ShownStatus};
 use crate::session_key;
 use crate::subject;
-use crate::working_set::{self, Addressee, Extent, Holding, Known, Party, Record, SectionKind};
+use crate::working_set::{self, Addressee, Extent, Holding, Known, Party, Record, SectionKind, SessionHoldings};
 use ankurah::property::PropertyError;
 use ankurah::EntityId;
 use anyhow::{anyhow, Result};
 use cited::Cited;
 use serde::Serialize;
 use std::collections::{BTreeSet, HashMap};
-use text::{block, plain, LINE_LIMIT, TAG_LIMIT, TITLE_LIMIT};
+use text::{block, first_line_and_rest, plain, HOLD_REASON_LIMIT, LINE_LIMIT, TAG_LIMIT, TITLE_LIMIT};
 
 /// The document's title, the same in every state.
 pub const TITLE: &str = "fwd Current Session";
@@ -66,6 +75,19 @@ pub const OUT_OF_REACH: &str =
 /// How a principal the view cannot find is named, without its id.
 const NOT_FOUND: &str = "someone fwd cannot find";
 
+/// What the view says of a session no principal was ever bound to, with how its agent names itself.
+const NEVER_BOUND: &str = "No fwd principal is bound to this session yet. Its agent names itself with `fwd principal add <name> --role <role>`.";
+
+/// What the view says of a session whose principals have all retired. It has had agents, so
+/// nothing tells it how one names itself.
+const ALL_RETIRED: &str = "Every fwd principal bound to this session has retired.";
+
+/// What the tag that dates a task's or an intention's row says: when the row was last touched, the
+/// later of the record's own last change and the moment it came to the session. A question's row is
+/// dated by the tag that says when it was asked, and by this one once its text was edited after
+/// that. Whoever draws a row may show the age alone.
+pub const TOUCHED: &str = "touched";
+
 /// The view of one session at one moment. It holds no clock reading and no counter, so that two
 /// documents are equal when nothing they show changed; an age is a tag's `at`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -76,9 +98,9 @@ pub struct Document {
     /// The address of this session's companion view, the page's route for it after `page`; none
     /// while the daemon is out of reach.
     pub companion: Option<String>,
-    /// What is said of the whole view: that no principal is bound to the session yet, that the
-    /// daemon is out of reach or a read failed, what keeps the reader from answering, and groups
-    /// left out.
+    /// What is said of the whole view: that no principal is bound to the session yet, or that
+    /// those bound to it have all retired, that the daemon is out of reach or a read failed, what
+    /// keeps the reader from answering, and groups left out.
     pub lines: Vec<String>,
     /// The session's own sections, before its principals: its active intentions.
     pub sections: Vec<List>,
@@ -92,8 +114,11 @@ pub struct Group {
     pub id: EntityId,
     /// Its name.
     pub title: String,
-    /// Its role, its project, for a subagent the task it has in progress, and how many unread
-    /// notifications it has, when it has any.
+    /// Whether the principal is bound to the session's own thread. A subagent's group, where it is
+    /// not, stands under the session's own agent.
+    pub own_thread: bool,
+    /// Its role, its project, for a subagent the task it has in progress and how many active tasks
+    /// it has, and how many unread notifications it has, when it has any.
     pub tags: Vec<Tag>,
     pub lines: Vec<String>,
     /// Those with records or lines, in [`ListKind`]'s order.
@@ -125,8 +150,13 @@ pub enum ListKind {
     ActiveIntentions,
     /// The open questions the principal asked the person that the person has not answered.
     WaitsOnYou,
-    /// The questions asked of the principal, then the tasks assigned to it.
-    Holds,
+    /// The questions asked of the principal, then the tasks assigned to it that it works on now: in
+    /// progress, or in review.
+    ActiveTasks,
+    /// The tasks assigned to it that are next up: open, or proposed.
+    Backlog,
+    /// The tasks assigned to it that are on hold, each with the reason of its hold.
+    OnHold,
     /// The open questions it asked of anyone else, or of no one in particular.
     WaitsOnOthers,
 }
@@ -138,6 +168,9 @@ pub enum Prominence {
     /// Above everything else: the session's active intentions.
     Primary,
     Secondary,
+    /// A heading with the count of what the section holds, collapsed until the person expands it:
+    /// the backlog and the tasks on hold, which are not what the agent works on now.
+    Collapsed,
 }
 
 /// A record, as a row that opens into its lines and its actions.
@@ -146,17 +179,32 @@ pub struct Row {
     /// The record's id, unique within its list, written as its base64.
     pub id: EntityId,
     pub kind: RowKind,
-    /// Plain text on one line.
+    /// Plain text on one line: a task's or an intention's title; a question's first line, whole,
+    /// where its text goes on after that line, and else its first words.
     pub title: String,
-    /// Whether `title` is the start of the text the first of `lines` holds, cut short, as a
-    /// question's is where its text is longer than its title. A reader that shows that text need
-    /// not show the title above it.
+    /// Whether `title` is the start of the text the first of `lines` holds, cut short, as that of
+    /// a question of one line is where the line is longer than its title. A reader that shows that
+    /// text need not show the title above it.
     pub title_is_cut: bool,
+    /// The task the row is about: a question's, where it was asked about one; none for any other
+    /// row.
+    pub about: Option<About>,
+    /// The first words of the reason of its hold, plain text on one line, for a task shown on hold;
+    /// none for any other row, and none for a hold an earlier build stored with a blank reason. The
+    /// first of `lines` gives the reason whole.
+    pub hold_reason: Option<String>,
+    /// What the row is tagged with, one of them, the only one with an `at`, saying when it was last
+    /// touched: a question's is the tag that says when it was asked, while it stands as it was
+    /// asked; a task's and an intention's, and that of a question whose text was edited since, is
+    /// [`TOUCHED`], the last of its tags. How fresh that makes the row is [`Freshness::since`]'s to
+    /// say, to whoever draws it.
     pub tags: Vec<Tag>,
-    /// The record's own text as one Markdown block, cut where it is long, its references named;
-    /// none for a task with no what, and none where the title holds the whole text, which `lines`
-    /// never repeats. Then why it cannot be answered, where it cannot. An intention's is its
-    /// description, and for one since fulfilled or withdrawn a line saying so.
+    /// The record's own text as one Markdown block, cut where it is long, its references named,
+    /// which for a question titled by its first line is the rest of its text; none for a task with
+    /// no what, and none where the title holds the whole text, which `lines` never repeats.
+    /// Before it, for a task on hold, a line that gives the reason of its hold;
+    /// after it, why it cannot be answered, where it cannot. An intention's is its description,
+    /// and for one since fulfilled or withdrawn a line saying so.
     pub lines: Vec<String>,
     /// Whose words an intention's `lines` hold and when they were written down, as its latest
     /// quotation says, kept apart from the words so that a reader can show it beside them, less
@@ -166,6 +214,17 @@ pub struct Row {
     /// Where the page shows it, after the page's address.
     pub path: Option<String>,
     pub actions: Vec<Action>,
+}
+
+/// The task a row is about, as a reader draws its lozenge on the row's own line.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct About {
+    /// The task's title, plain text on one line.
+    pub title: String,
+    /// [`Tone::Ended`] once the task is done, cancelled or rejected.
+    pub tone: Option<Tone>,
+    /// Where the page shows the task, after the page's address; none for one fwd cannot find.
+    pub path: Option<String>,
 }
 
 /// Whose words a row holds, and the day they were last written down.
@@ -202,7 +261,8 @@ pub enum Tone {
     /// It waits on the person.
     Attention,
     /// The record has ended: an intention fulfilled or withdrawn, which stays on the session until
-    /// whoever holds it takes it off, so that a reader can show it apart from those still open.
+    /// whoever holds it takes it off, so that a reader can show it apart from those still open; and
+    /// the task a row is about, once it is done, cancelled or rejected.
     Ended,
 }
 
@@ -264,9 +324,15 @@ pub struct Held {
     pub conversation_records: Option<LiveRead>,
     /// The Claude Code session's key.
     pub session: String,
-    /// Those of the session's own thread first, then its subagents'
-    /// ([`working_set::read_session`]).
+    /// What each active principal of the session holds, those of its own thread first, then its
+    /// subagents' ([`working_set::read_session`]).
     pub holdings: Vec<Holding>,
+    /// What each retired principal of the session left on hold, in the same order
+    /// ([`SessionHoldings::left_on_hold`]).
+    left_on_hold: Vec<Holding>,
+    /// Every retired principal of the session ([`SessionHoldings::retired`]): the view listens to
+    /// their tasks, and a session that has one has had agents, whatever it has now.
+    retired: BTreeSet<EntityId>,
     pub person: Person,
     /// Every project of the node.
     pub projects: Vec<ProjectRecord>,
@@ -317,7 +383,8 @@ pub async fn read(graph: &ProjectGraph, named: &str, reader: Reader<'_>) -> Resu
     let session = key.id;
     let known = Known::read(graph).await?;
     let mut person = Person::resolve(&known, reader);
-    let holdings = working_set::read_session(graph, &known, &session, &extent()).await?;
+    let SessionHoldings { active: holdings, left_on_hold, retired } =
+        working_set::read_session(graph, &known, &session, &extent()).await?;
     let waiting: Vec<EntityId> =
         holdings.iter().flat_map(Holding::asked_by).filter(|(r, to)| person.asked(r, to)).map(|(r, _)| r.id).collect();
     for question in waiting {
@@ -333,9 +400,9 @@ pub async fn read(graph: &ProjectGraph, named: &str, reader: Reader<'_>) -> Resu
         .find(|(project, _)| project.record == graph.record())
         .map(|(project, _)| project.uuid)
         .ok_or_else(|| anyhow!("the node holds no record of the project the view joined through"))?;
-    let records = holdings.iter().flat_map(|h| h.sections.iter().flat_map(|s| &s.records));
-    let texts = records.flat_map(|r| [Some(r.title.as_str()), r.text.as_deref()]).flatten();
-    let cited = Cited::read(graph, here, texts).await?;
+    let records = || holdings.iter().chain(&left_on_hold).flat_map(|h| h.sections.iter().flat_map(|s| &s.records));
+    let texts = records().flat_map(|r| [Some(r.title.as_str()), r.text.as_deref(), r.hold_reason()]).flatten();
+    let cited = Cited::read(graph, here, texts, records().filter_map(|r| r.about)).await?;
     let names =
         known.projects.iter().flat_map(|(_, all)| all).filter_map(|p| Some((p.id(), p.handle().ok()?))).collect();
     let projects = known.projects.into_iter().map(|(project, _)| project).collect();
@@ -353,6 +420,8 @@ pub async fn read(graph: &ProjectGraph, named: &str, reader: Reader<'_>) -> Resu
         conversation_records,
         session,
         holdings,
+        left_on_hold,
+        retired,
         person,
         projects,
         names,
@@ -379,9 +448,10 @@ impl Held {
     /// The live queries whose changes can change the view: the projects, the records of the
     /// conversation the view was asked for by, where it was asked for by one, which say the
     /// session it belongs to ([`Held::conversation_records`]), each project's principals bound to the
-    /// session, each principal's working set, the threads of the questions asked of the person, the
-    /// intentions assigned to the principals of the session's own thread, each of those intentions
-    /// with the relations that join its quotations to it, and each record they join.
+    /// session, each principal's working set, the tasks of the session's retired principals, read
+    /// at once, the threads of the questions asked of the person, the task each question is about,
+    /// the intentions assigned to the principals of the session's own thread, each of those
+    /// intentions with the relations that join its quotations to it, and each record they join.
     pub fn live_reads(&self) -> BTreeSet<LiveRead> {
         let mut reads = BTreeSet::from([LiveRead::Projects]);
         reads.extend(self.conversation_records.clone());
@@ -398,6 +468,12 @@ impl Held {
             if h.subject.as_deref().is_some_and(subject::is_main_thread) {
                 reads.insert(LiveRead::IntentionsAssignedTo(h.principal));
             }
+            let about = h.sections.iter().flat_map(|s| &s.records).filter_map(|r| r.about);
+            reads.extend(about.filter_map(|task| self.cited.about_record(task)).map(LiveRead::AboutTask));
+        }
+        // Those with no task on hold too: a hold put on a task of one of them brings it into view.
+        if !self.retired.is_empty() {
+            reads.insert(LiveRead::TasksAssignedToAny(self.retired.clone()));
         }
         reads.extend(
             self.assigned.iter().flat_map(|id| [LiveRead::AssignedIntention(*id), LiveRead::QuotationsOf(*id)]),
@@ -406,21 +482,24 @@ impl Held {
         reads
     }
 
-    /// The document, its rows' paths following `page`, the page's address.
+    /// The document, its rows' paths following `page`, the page's address: a group for each active
+    /// principal, then one for each retired principal that left tasks on hold, which holds those.
+    /// With no active principal, its first line says which the session is: one no principal was
+    /// ever bound to, which is told how its agent names itself, or one whose principals have all
+    /// retired, which has had agents and is told nothing of naming one.
     pub fn document(&self, page: &str) -> Document {
         let mut lines = self.person.lines();
+        if self.holdings.is_empty() {
+            let which = if self.retired.is_empty() { NEVER_BOUND } else { ALL_RETIRED };
+            lines.insert(0, which.into());
+        }
         let sections = vec![self.active_intentions()];
         let companion = Some(format!("{page}{}", Route::Session(self.session.clone()).hash()));
-        if self.holdings.is_empty() {
-            let unbound = "No fwd principal is bound to this session yet. Its agent names itself with `fwd principal add <name> --role <role>`.";
-            lines.insert(0, unbound.into());
-            let principals = Vec::new();
-            return Document { title: TITLE.into(), page: Some(page.into()), companion, lines, sections, principals };
-        }
-        let principals = self.holdings.iter().map(|h| self.group(h, page)).collect();
+        let grouped = || self.holdings.iter().chain(&self.left_on_hold);
+        let principals = grouped().map(|h| self.group(h, page)).collect();
         let mut document =
             Document { title: TITLE.into(), page: Some(page.into()), companion, lines, sections, principals };
-        fit::within_budget(&mut document, |g, kind| self.more(&self.holdings[g], kind));
+        fit::within_budget(&mut document, |g, kind| grouped().nth(g).and_then(|h| self.more(h, kind)));
         document
     }
 
@@ -467,8 +546,18 @@ impl Held {
                 waits_on_others.push(self.ask_row(h, r, Asked::To(to), page));
             }
         }
-        let mut holds: Vec<Row> = h.asked_of().map(|(r, from)| self.ask_row(h, r, Asked::From(from), page)).collect();
-        holds.extend(h.assigned().map(|(r, status)| self.task_row(h, r, status, page)));
+        let mut active: Vec<Row> = h.asked_of().map(|(r, from)| self.ask_row(h, r, Asked::From(from), page)).collect();
+        let (mut backlog, mut on_hold) = (Vec::new(), Vec::new());
+        for (r, status) in h.assigned() {
+            let list = match status.listed_as() {
+                Some(ListedAs::Active) => &mut active,
+                Some(ListedAs::Backlog) => &mut backlog,
+                Some(ListedAs::OnHold) => &mut on_hold,
+                // No finished task is among those assigned.
+                None => continue,
+            };
+            list.push(self.task_row(h, r, status, page));
+        }
         let unreadable = |kind, noun| {
             section(kind)
                 .map(|s| s.unreadable.len())
@@ -477,9 +566,11 @@ impl Held {
         };
         let lists = [
             (ListKind::WaitsOnYou, waits_on_you, Vec::new()),
+            // A task that could not be read is in none of the three lists of tasks, and is said
+            // under the first of them.
             (
-                ListKind::Holds,
-                holds,
+                ListKind::ActiveTasks,
+                active,
                 [
                     unreadable(SectionKind::AskedOfYou, "of the questions asked of it"),
                     unreadable(SectionKind::Assigned, "of the tasks assigned to it"),
@@ -488,6 +579,8 @@ impl Held {
                 .flatten()
                 .collect(),
             ),
+            (ListKind::Backlog, backlog, Vec::new()),
+            (ListKind::OnHold, on_hold, Vec::new()),
             (
                 ListKind::WaitsOnOthers,
                 waits_on_others,
@@ -505,6 +598,7 @@ impl Held {
         Group {
             id: h.principal,
             title: plain(&h.handle, TITLE_LIMIT),
+            own_thread,
             tags: self.group_tags(h, own_thread),
             lines: Vec::new(),
             sections,
@@ -512,7 +606,9 @@ impl Held {
     }
 
     /// A group's tags: what the principal is, its project, for a subagent what it is doing (the
-    /// first task it has in progress), and its unread notifications.
+    /// first task it has in progress, which a task on hold is not) and how many active tasks it
+    /// has, so that its group says what it works on before any section does, and its unread
+    /// notifications.
     fn group_tags(&self, h: &Holding, own_thread: bool) -> Vec<Tag> {
         let what = match (h.kind, h.role) {
             (PrincipalKind::Human, _) => "person".to_string(),
@@ -521,8 +617,14 @@ impl Held {
         };
         let mut tags = vec![Tag::plain(&what), Tag::plain(&h.project.name)];
         if !own_thread {
-            let doing = h.assigned().find(|(_, status)| *status == TaskStatus::InProgress);
+            let doing = h.assigned().find(|(_, status)| *status == ShownStatus::InProgress);
             tags.extend(doing.map(|(r, _)| Tag::plain(&self.cited.plain(&r.title))));
+            let active = h.assigned().filter(|(_, status)| status.listed_as() == Some(ListedAs::Active)).count();
+            tags.push(Tag::plain(&match active {
+                0 => "no active tasks".to_string(),
+                1 => "1 active task".to_string(),
+                several => format!("{several} active tasks"),
+            }));
         }
         let unread = h.sections.iter().find(|s| s.kind == SectionKind::Unread).map_or(0, |s| s.total);
         if unread > 0 {
@@ -531,15 +633,36 @@ impl Held {
         tags
     }
 
-    /// `r`, a question of `h`'s, as a row: titled by its first words, its references named, a cut
-    /// of its text where that is longer; dated by when it was asked; and answerable where it asks
-    /// the person and they have a principal of their own where it is.
+    /// `r`, a question of `h`'s, as a row. Where its text goes on after its first line, that line
+    /// is its title, whole, and the rest its line, so that a question written as a line and what
+    /// explains it reads as a title over a description; one whose first line is longer than a
+    /// title takes, and one of a single line, is titled by its first words, its references named,
+    /// a cut of its text where that is longer. It carries the task it was asked about, where it was
+    /// asked about one, and it is answerable where it asks the person and they have a principal of
+    /// their own where it is. It is dated by when it was last touched, the later of its asking and
+    /// the last edit of its text: an edit of a question's text amends the same record, so it is a
+    /// touch of it (D289, "A record is amended when its detail, nuance or framing changes, and
+    /// superseded only when its identity changes; supersession is never a way to keep history").
+    /// While it stands as it was asked, the tag that says whom it asks gives that time; once its
+    /// text was edited, that tag gives none, so that no asking is dated by an edit, and the row's
+    /// last tag says when it was edited ([`TOUCHED`]).
     fn ask_row(&self, h: &Holding, r: &Record, asked: Asked<'_>, page: &str) -> Row {
-        let text = r.text.as_deref().map(|text| self.cited.plain(text));
-        let title = text
+        let first_line = r
+            .text
             .as_deref()
-            .map_or_else(|| self.cited.plain(&r.title), |text| reason::first_words(text, reason::NAME_WORDS));
-        let at = r.created.map(crate::calendar::instant_utc);
+            .and_then(first_line_and_rest)
+            .map(|(first, rest)| (one_line(&self.cited.plain(first)), rest))
+            .filter(|(first, _)| first.chars().count() <= TITLE_LIMIT);
+        let (title, body, titled_by_first_line) = match first_line {
+            Some((first, rest)) => (first, Some(rest), true),
+            None => {
+                let first_words = |text: &str| reason::first_words(&self.cited.plain(text), reason::NAME_WORDS);
+                let title = r.text.as_deref().map_or_else(|| self.cited.plain(&r.title), first_words);
+                (title, r.text.as_deref(), false)
+            }
+        };
+        let edited = r.changed.filter(|edited| r.created.is_none_or(|asked| asked < *edited));
+        let at = r.created.filter(|_| edited.is_none()).map(crate::calendar::instant_utc);
         let tag = match asked {
             Asked::You => Tag { text: "asked".into(), tone: Some(Tone::Attention), at },
             Asked::From(party) => Tag::dated(&format!("from {}", self.name(party.id)), at),
@@ -552,29 +675,61 @@ impl Held {
             (Asked::You, None) => (Vec::new(), self.person.cannot_answer(r)),
             _ => (Vec::new(), None),
         };
-        let mut row = self.row(h, r, RowKind::Ask, &title, vec![tag], page);
+        let mut row = self.row(h, r, RowKind::Ask, &title, body, vec![tag], page);
         // A text that could be read is the row's line unless the title, its first words, holds it
         // whole; why it cannot be answered comes after.
-        row.title_is_cut = text.is_some() && !row.lines.is_empty();
+        row.title_is_cut = !titled_by_first_line && r.text.is_some() && !row.lines.is_empty();
+        row.about = r.about.map(|task| self.cited.about(task));
+        row.tags.extend(edited.map(Tag::touched));
         row.lines.extend(why_not);
         row.actions = actions;
         row
     }
 
-    /// `r`, a task assigned to `h`'s principal, as a row tagged by its status.
-    fn task_row(&self, h: &Holding, r: &Record, status: TaskStatus, page: &str) -> Row {
-        self.row(h, r, RowKind::Task, &self.cited.plain(&r.title), vec![Tag::plain(&status_words(status))], page)
+    /// `r`, a task assigned to `h`'s principal, as a row tagged by the status it is shown with. One
+    /// on hold stands under a heading that says so, and no tag of its says it again: the row
+    /// carries the first words of the reason of its hold ([`Row::hold_reason`]), its references
+    /// named, and a line before its own text gives the reason whole; a hold an earlier build stored
+    /// with a blank reason has neither. Its last tag says when it was last touched: when it last
+    /// changed, which is no earlier than its assignment to the principal.
+    fn task_row(&self, h: &Holding, r: &Record, status: ShownStatus, page: &str) -> Row {
+        let reason = match status {
+            ShownStatus::OnHold => r.hold_reason().map(str::trim).filter(|reason| !reason.is_empty()),
+            _ => None,
+        };
+        let tags = match status {
+            ShownStatus::OnHold => Vec::new(),
+            status => vec![Tag::plain(&status_words(status))],
+        };
+        let mut row = self.row(h, r, RowKind::Task, &self.cited.plain(&r.title), r.text.as_deref(), tags, page);
+        row.hold_reason = reason.map(|reason| plain(&self.cited.plain(reason), HOLD_REASON_LIMIT));
+        let why = reason.and_then(|reason| block(&self.cited.markdown(&format!("On hold: {reason}"), page)));
+        if let Some(why) = why {
+            row.lines.insert(0, why);
+        }
+        row.tags.extend(r.changed.map(Tag::touched));
+        row
     }
 
     /// A row of `r`, of `h`'s, with `title` and `tags`: the record's project named when it is not
-    /// `h`'s, and its own text as its line, unless the title holds it whole; where its text could
-    /// not be read, a line says so.
-    fn row(&self, h: &Holding, r: &Record, kind: RowKind, title: &str, mut tags: Vec<Tag>, page: &str) -> Row {
+    /// `h`'s, and `text`, the record's own, as its line, unless the title holds it whole; where its
+    /// text could not be read, and `text` is none, a line says so.
+    #[allow(clippy::too_many_arguments)]
+    fn row(
+        &self,
+        h: &Holding,
+        r: &Record,
+        kind: RowKind,
+        title: &str,
+        text: Option<&str>,
+        mut tags: Vec<Tag>,
+        page: &str,
+    ) -> Row {
         if r.project.record != h.project.record {
             tags.push(Tag::plain(&format!("in {}", r.project.name)));
         }
         let title = plain(title, TITLE_LIMIT);
-        let lines = match r.text.as_deref() {
+        let lines = match text {
             None => vec!["Its text could not be read.".into()],
             Some(text) if one_line(&self.cited.plain(text)) == title => Vec::new(),
             Some(text) => block(&self.cited.markdown(text, page)).into_iter().collect(),
@@ -584,6 +739,8 @@ impl Held {
             kind,
             title,
             title_is_cut: false,
+            about: None,
+            hold_reason: None,
             tags,
             lines,
             attribution: None,
@@ -630,7 +787,9 @@ impl ListKind {
         match self {
             ListKind::ActiveIntentions => "Active Intentions",
             ListKind::WaitsOnYou => "Waiting On You",
-            ListKind::Holds => "Working On",
+            ListKind::ActiveTasks => "Active Tasks",
+            ListKind::Backlog => "Backlog",
+            ListKind::OnHold => "On Hold",
             ListKind::WaitsOnOthers => "Waiting On Others",
         }
     }
@@ -638,7 +797,8 @@ impl ListKind {
     fn prominence(self) -> Prominence {
         match self {
             ListKind::ActiveIntentions => Prominence::Primary,
-            ListKind::WaitsOnYou | ListKind::Holds | ListKind::WaitsOnOthers => Prominence::Secondary,
+            ListKind::WaitsOnYou | ListKind::ActiveTasks | ListKind::WaitsOnOthers => Prominence::Secondary,
+            ListKind::Backlog | ListKind::OnHold => Prominence::Collapsed,
         }
     }
 
@@ -665,11 +825,17 @@ impl Tag {
     fn dated(text: &str, at: Option<String>) -> Tag {
         Tag { at, ..Tag::plain(text) }
     }
+
+    /// The tag that says a row was last touched at `at`, in milliseconds since the epoch
+    /// ([`TOUCHED`]).
+    fn touched(at: i64) -> Tag {
+        Tag::dated(TOUCHED, Some(crate::calendar::instant_utc(at)))
+    }
 }
 
-/// A task's status as a person reads it, as a task's row is tagged by it: `in progress`, not
-/// `in_progress`.
-pub fn status_words(status: TaskStatus) -> String {
+/// The status a task is shown with as a person reads it, as a task's row is tagged by it:
+/// `in progress`, not `in_progress`.
+pub fn status_words(status: ShownStatus) -> String {
     status.to_string().replace('_', " ")
 }
 

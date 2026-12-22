@@ -83,6 +83,7 @@
         "proposed",
         "open",
         "in_progress",
+        "on_hold",
         "in_review"
       ],
       "unique": true,

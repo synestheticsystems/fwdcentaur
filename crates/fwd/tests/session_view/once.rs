@@ -5,10 +5,12 @@ use super::*;
 /// The session's own thread names itself `lead-sam` in alpha and in beta, a subagent names itself
 /// `impl-sam` in alpha, and another subagent names itself and retires there. In alpha, lead-sam
 /// asks the person something, asks impl-sam something and asks no one in particular something,
-/// works a task the person gave it, and is asked something by the person; impl-sam asks the person
-/// something; in beta, lead-sam holds a task. The view lists the own thread's groups first, by
-/// project, then the subagent at work's, each with what waits on the person, what it holds and what
-/// waits on others, and the unread notifications counted on the group.
+/// works a task the person gave it, puts another it started on hold, and is asked something by the
+/// person; impl-sam asks the person something; in beta, lead-sam is assigned a task it has yet to
+/// start. The view lists the own thread's groups first, by project, then the subagent at work's,
+/// each with what waits on the person, its active tasks, its backlog, its tasks on hold and what
+/// waits on others, the backlog and the tasks on hold collapsed, and the unread notifications
+/// counted on the group.
 #[test]
 fn the_view_lists_each_principal_of_the_session_with_what_waits_on_the_person_first() -> Result<()> {
     let s = Scratch::new()?;
@@ -21,6 +23,10 @@ fn the_view_lists_each_principal_of_the_session_with_what_waits_on_the_person_fi
     let task = s.made(&s.alpha, None, &["task", "create", "Retry on disconnect", "--what", what])?;
     s.json(&s.alpha, None, &["task", "assign", &task, "lead-sam"])?;
     s.json(&s.alpha, Some("main"), &["task", "start", &task])?;
+    let parked = s.made(&s.alpha, None, &["task", "create", "Draw the panel"])?;
+    s.json(&s.alpha, Some("main"), &["task", "start", &parked])?;
+    let waits = "waits for the merge of pull request 12";
+    s.json(&s.alpha, Some("main"), &["task", "hold", &parked, "--reason", waits])?;
     let held_in_beta = s.made(&s.beta, None, &["task", "create", "Cap the backoff"])?;
     s.json(&s.beta, None, &["task", "assign", &held_in_beta, "lead-sam"])?;
     let asked = "Should the primer name the page?\n\nIt costs every session about forty characters.";
@@ -54,30 +60,40 @@ fn the_view_lists_each_principal_of_the_session_with_what_waits_on_the_person_fi
     );
     let sections: Vec<&str> =
         lead["sections"].as_array().into_iter().flatten().filter_map(|s| s["section"].as_str()).collect();
-    assert_eq!(sections, ["waits_on_you", "holds", "waits_on_others"]);
-    assert_eq!(titles(lead, "waits_on_you"), ["Should the primer name the page? It costs…"]);
-    assert_eq!(titles(lead, "holds"), ["How long a wait?", "Retry on disconnect"]);
+    assert_eq!(sections, ["waits_on_you", "active_tasks", "on_hold", "waits_on_others"]);
+    assert_eq!(titles(lead, "waits_on_you"), ["Should the primer name the page?"], "its first line, whole");
+    assert_eq!(titles(lead, "active_tasks"), ["How long a wait?", "Retry on disconnect"]);
     assert_eq!(
         titles(lead, "waits_on_others"),
         ["Who reviews the retry?", "Does the retry cover the page too?"],
         "newest first"
     );
     let question = &list(lead, "waits_on_you").expect("waits on you")["records"][0];
-    assert_eq!(question["lines"], json!([asked]));
+    assert_eq!(question["lines"], json!(["It costs every session about forty characters."]), "the rest of its text");
     assert_eq!(question["tags"][0]["text"], "asked");
     assert_eq!(question["tags"][0]["tone"], "attention");
     let id = question["id"].as_str().unwrap_or_default();
     assert_eq!(question["path"], format!("?p={}#/questions/{id}", s.project_id(&s.alpha)?));
-    let held = &list(lead, "holds").expect("holds")["records"];
+    let active = &list(lead, "active_tasks").expect("active tasks")["records"];
     assert_eq!(
-        (&held[0]["tags"][0]["text"], &held[1]["tags"][0]["text"]),
+        (&active[0]["tags"][0]["text"], &active[1]["tags"][0]["text"]),
         (&json!("from tester"), &json!("in progress"))
     );
-    assert_eq!(held[1]["lines"], json!([what]));
+    assert_eq!(active[1]["lines"], json!([what]));
+    let on_hold = list(lead, "on_hold").expect("on hold");
+    assert_eq!(
+        (&on_hold["title"], &on_hold["prominence"], &on_hold["of"]),
+        (&json!("On Hold"), &json!("collapsed"), &json!(1))
+    );
+    let parked = &on_hold["records"][0];
+    assert_eq!((&parked["title"], &parked["hold_reason"]), (&json!("Draw the panel"), &json!(waits)));
+    assert_eq!(parked["lines"], json!([format!("On hold: {waits}")]));
     let others = &list(lead, "waits_on_others").expect("waits on others");
     let to: Vec<&Value> = others["records"].as_array().into_iter().flatten().map(|r| &r["tags"][0]["text"]).collect();
     assert_eq!(to, [&json!("to no one in particular"), &json!("to impl-sam")]);
-    assert_eq!(titles(&groups[1], "holds"), ["Cap the backoff"]);
+    let backlog = list(&groups[1], "backlog").expect("the backlog");
+    assert_eq!((&backlog["title"], &backlog["prominence"]), (&json!("Backlog"), &json!("collapsed")));
+    assert_eq!(titles(&groups[1], "backlog"), ["Cap the backoff"]);
     assert_eq!(titles(&groups[2], "waits_on_you"), ["May I cap the backoff at two seconds?"]);
     let short = &list(&groups[2], "waits_on_you").expect("waits on you")["records"][0];
     assert_eq!(short["lines"], json!([]), "a title that holds the whole text is not said again");
@@ -92,6 +108,39 @@ fn the_view_lists_each_principal_of_the_session_with_what_waits_on_the_person_fi
         json!(["impl-sam names an agent, and the view is a person's, so nothing here waits on you and nothing can be answered."])
     );
     assert_eq!(list(&agent["principals"][0], "waits_on_you"), None);
+    Ok(())
+}
+
+/// An implementer whose job ends before its work is merged puts its task on hold for the merge and
+/// retires, as its skill tells it to. The person's view of the session keeps the task: the
+/// implementer's group stands after the lead's, with the task under On Hold and its reason, until
+/// the lead, the work merged, marks the task done, and then the group is gone.
+#[test]
+fn a_task_an_implementer_left_on_hold_as_it_retired_stays_in_the_view_until_the_lead_finishes_it() -> Result<()> {
+    let s = Scratch::new()?;
+    s.json(&s.alpha, Some("main"), &["principal", "add", "lead-sam", "--role", "lead"])?;
+    s.json(&s.alpha, Some("a1"), &["principal", "add", "impl-sam", "--role", "implementer"])?;
+    let task = s.made(&s.alpha, None, &["task", "create", "Draw the panel"])?;
+    s.json(&s.alpha, Some("a1"), &["task", "start", &task])?;
+    let waits = "waits for the merge of pull request 12";
+    s.json(&s.alpha, Some("a1"), &["task", "hold", &task, "--reason", waits])?;
+    s.json(&s.alpha, Some("a1"), &["principal", "retire", "impl-sam"])?;
+
+    let view = s.view()?;
+    let groups = view["principals"].as_array().ok_or_else(|| anyhow!("no principals in {view}"))?;
+    let named: Vec<&Value> = groups.iter().map(|g| &g["title"]).collect();
+    assert_eq!(named, [&json!("lead-sam"), &json!("impl-sam")], "{view}");
+    let left = &groups[1];
+    let sections: Vec<&Value> = left["sections"].as_array().into_iter().flatten().map(|s| &s["section"]).collect();
+    assert_eq!(sections, [&json!("on_hold")], "nothing else of a retired principal's is shown: {view}");
+    let parked = &list(left, "on_hold").expect("on hold")["records"][0];
+    assert_eq!((&parked["title"], &parked["hold_reason"]), (&json!("Draw the panel"), &json!(waits)));
+    assert_eq!(parked["lines"], json!([format!("On hold: {waits}")]));
+
+    s.json(&s.alpha, Some("main"), &["task", "done", &task])?;
+    let view = s.view()?;
+    let named: Vec<&Value> = view["principals"].as_array().into_iter().flatten().map(|g| &g["title"]).collect();
+    assert_eq!(named, [&json!("lead-sam")], "finished, it is gone, and its agent's group with it: {view}");
     Ok(())
 }
 
@@ -213,7 +262,8 @@ fn each_action_on_an_intention_runs_as_the_pane_runs_it() -> Result<()> {
     assert_eq!(why, "not my intention", "what the pane gives when the person types nothing");
     pressed(withdraw, why)?;
     let withdrawn = row(&s.view()?);
-    assert_eq!(withdrawn["tags"], json!([{"text": "withdrawn", "tone": "ended", "at": null}]));
+    assert_eq!(withdrawn["tags"][0], json!({"text": "withdrawn", "tone": "ended", "at": null}));
+    assert_eq!(withdrawn["tags"][1]["text"], "touched", "then when it was last touched: {withdrawn}");
     let ended: Vec<&str> = withdrawn["lines"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
     assert!(ended[1].starts_with("withdrawn on ") && ended[1].ends_with(": not my intention"), "{ended:?}");
     assert_eq!(ended[2], "It stays on this session until lead-sam takes it off.");

@@ -3,7 +3,7 @@
 //! from frames the renderer drew; one that no such frame could give is refused, never filled in.
 use super::wallboard_card_ports;
 use crate::{fmt, layout};
-use fwd_core::model::TaskStatus;
+use fwd_core::rules::ShownStatus;
 use serde::Deserialize;
 use std::collections::HashMap;
 
@@ -60,7 +60,7 @@ impl LayoutRequest {
         let mut tasks = Vec::with_capacity(self.nodes.len());
         let mut heights = Vec::with_capacity(self.nodes.len());
         for card in &self.nodes {
-            let status: TaskStatus = card.status.parse().ok()?;
+            let status: ShownStatus = card.status.parse().ok()?;
             if card.id.is_empty() || !(card.height.is_finite() && card.height > 0.0) {
                 return None;
             }

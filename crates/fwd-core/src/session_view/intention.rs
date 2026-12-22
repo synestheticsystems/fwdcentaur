@@ -6,14 +6,14 @@
 use super::text::{plain, unpaged_block, LINE_LIMIT, TITLE_LIMIT};
 use super::{pane_action, Act, Action, Byline, Input, Person, Row, RowKind, Tag, Tone, NOT_FOUND};
 use crate::decision_log::date;
-use crate::intentions::{self, Parts};
+use crate::intentions::{self, Assigned, Parts};
 use crate::model::{PlacementView, PrincipalKind, PrincipalView};
 use crate::ops::and_list;
 use crate::project_graph::{Followed, ProjectGraph, ProjectRecord, Whose};
 use crate::subject;
 use crate::working_set::Holding;
 use ankurah::EntityId;
-use ankurah_commons::records::ClosedView;
+use ankurah_commons::records::{ClosedView, EditedView};
 use anyhow::Result;
 use std::collections::HashMap;
 
@@ -26,6 +26,9 @@ pub(super) struct HeldIntention {
     read_in: ProjectRecord,
     followed: Followed<(PlacementView, Parts)>,
     holding: Vec<EntityId>,
+    /// When it came to the session, in milliseconds since the epoch: its assignment to a principal
+    /// of the session's own thread, the latest where several hold it.
+    assigned: Option<i64>,
 }
 
 /// The intentions assigned to the principals of the session's own thread among `holdings`, of any
@@ -36,15 +39,19 @@ pub(super) async fn held_by_own_thread(graph: &ProjectGraph, holdings: &[Holding
     let own_thread = holdings.iter().filter(|h| h.subject.as_deref().is_some_and(subject::is_main_thread));
     for h in own_thread {
         let there = graph.graph_of_project(&h.project);
-        for (id, followed) in intentions::assigned_to(&there, h.principal).await? {
+        for Assigned { id, at, intention: followed } in intentions::assigned_to(&there, h.principal).await? {
             match held.iter_mut().find(|i| i.id == id) {
-                Some(i) => i.holding.push(h.principal),
+                Some(i) => {
+                    i.holding.push(h.principal);
+                    i.assigned = i.assigned.max(at);
+                }
                 None => held.push(HeldIntention {
                     id,
                     there: there.clone(),
                     read_in: h.project.clone(),
                     followed,
                     holding: vec![h.principal],
+                    assigned: at,
                 }),
             }
         }
@@ -61,7 +68,9 @@ impl HeldIntention {
     /// it, by their `names`, take it off; its project's name as a tag when that is not its
     /// principal's, and for one
     /// in an agent's words a tag saying whose, so that the list shows which intentions no person
-    /// stated; no path, since the page has none for an intention yet; and what the person can do
+    /// stated; last of its tags, when it was last touched, the later of its own last change (its
+    /// making, its last rewording, its end) and its coming to the session; no path, since the page
+    /// has none for an intention yet; and what the person can do
     /// with it, with the line saying why they can do no more where that is so
     /// ([`intention_actions`]). The records joined to it go to `quoted` as soon as they are read,
     /// so that the view follows its quotations even when the row cannot be made. None when the
@@ -88,7 +97,7 @@ impl HeldIntention {
         names: &HashMap<EntityId, String>,
         quoted: &mut Vec<EntityId>,
     ) -> Result<Row> {
-        let (there, (placement, (intention, _))) = (&self.there, record);
+        let (there, (placement, (intention, made))) = (&self.there, record);
         let placed_in = match project {
             Whose::This => &self.read_in,
             Whose::Other(p) => p,
@@ -122,6 +131,14 @@ impl HeldIntention {
             lines.push(self.still_held(names));
             tags.push(Tag { tone: Some(Tone::Ended), ..Tag::plain(&ended.to_string()) });
         }
+        let edited = there.component_of::<EditedView>(placement).await?;
+        let changes = [
+            Some(made.created()?),
+            edited.map(|edited| edited.edited()).transpose()?,
+            closed.as_ref().map(|closed| closed.closed()).transpose()?.flatten(),
+        ];
+        let touched = changes.into_iter().flatten().map(|at| at.unix_millis()).chain(self.assigned).max();
+        tags.extend(touched.map(Tag::touched));
         let speaking = speaker.zip(attribution.as_ref().map(|a| a.by.as_str()));
         let (actions, why_not) =
             intention_actions(person, placement.id(), placed_in, ended.is_none(), speaking, &self.holding);
@@ -131,6 +148,8 @@ impl HeldIntention {
             kind: RowKind::Intention,
             title: plain(&intention.title()?, TITLE_LIMIT),
             title_is_cut: false,
+            about: None,
+            hold_reason: None,
             tags,
             lines,
             attribution,

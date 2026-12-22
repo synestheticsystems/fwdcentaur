@@ -198,6 +198,9 @@ pub struct Principal {
 // ---------------------------------------------------------------------------------------------
 // Task
 
+/// The status a task stores. Whatever prints, lists or filters a task's status reads the status
+/// the task is shown with instead (`rules::ShownStatus`), which is on hold while a task that is
+/// open or in progress here has a hold ([`Task::hold`]).
 #[cfg_attr(feature = "wasm", ::wasm_bindgen::prelude::wasm_bindgen)]
 #[cfg_attr(feature = "uniffi", derive(::uniffi::Enum))]
 #[derive(
@@ -249,7 +252,11 @@ pub struct Task {
     pub assignee: Option<Ref<Principal>>,
     /// If true, Done requires `accept` by someone other than the submitter.
     pub needs_review: bool,
-    /// Manual hold with reason; an availability overlay, not a status.
+    /// The reason the task is on hold, set by `fwd task hold` and cleared by a release or by the
+    /// task's next move. While it is set on an open task or one in progress, the task is shown
+    /// with the status on hold (`rules::shown_status`), which is never stored: `status` keeps what
+    /// the task was, so that a release returns it there (D281, "A task on hold has the status on
+    /// hold: it is in progress nowhere").
     #[active_type(LWW)]
     pub hold: Option<String>,
     /// Keeps a task filed early out of the views it would crowd until it is actionable

@@ -11,7 +11,11 @@
 //! heading for the first section should say Active Intentions, then the list of intentions. / then
 //! a bit of vertical whitespace, then the rest of the stuff actively associated with this session in
 //! whatever form"). A principal's name, role and project head its sections only when the session has
-//! more than one. Each part of the page takes the id of what it draws and looks it up in the
+//! more than one, and the groups of the session's subagents stand under those of its own thread,
+//! behind a rule, so that the page reads as the session's own agent and, beneath it, the agents it
+//! started with what each is working on (D284, "The session view is the agent's status panel:
+//! Active Tasks, On Hold, and under Waiting On You what its agents actually wait on the person
+//! for"). Each part of the page takes the id of what it draws and looks it up in the
 //! document as the document changes, so that a record is drawn again only when it changes itself,
 //! and stays open or closed as the person left it. A reply the person sent that the daemon has not
 //! confirmed is the page's, not its row's (`replies.rs`), and so is an intention they removed from
@@ -79,8 +83,12 @@ pub fn Companion(session: String) -> impl IntoView {
     on_cleanup(|| set_tab_title("fwd"));
     let lines = Memo::new(move |_| doc.with(|d| d.as_ref().map(|d| d.lines.clone()).unwrap_or_default()));
     let sections = Memo::new(move |_| doc.with(|d| d.as_ref().map(sections_of).unwrap_or_default()));
-    let principals = Memo::new(move |_| doc.with(|d| d.as_ref().map(principals_of).unwrap_or_default()));
-    let several = Signal::derive(move || principals.with(|p| p.len() > 1));
+    let principals = move |own_thread: bool| {
+        Memo::new(move |_| doc.with(|d| d.as_ref().map(|d| principals_of(d, own_thread)).unwrap_or_default()))
+    };
+    let (own, subagents) = (principals(true), principals(false));
+    let any_subagent = Memo::new(move |_| !subagents.with(Vec::is_empty));
+    let several = Signal::derive(move || own.with(Vec::len) + subagents.with(Vec::len) > 1);
     // The question opened at the page's first draw, ready to answer: decided once, by the first
     // document read.
     let first = Memo::new(move |decided: Option<&Option<Option<EntityId>>>| match decided {
@@ -100,9 +108,16 @@ pub fn Companion(session: String) -> impl IntoView {
                 <For each=move || sections.get() key=|kind| *kind children=move |kind| {
                     view! { <Section doc=doc at=SectionAt::root(kind) first=first/> }
                 }/>
-                <For each=move || principals.get() key=|id| *id children=move |id| {
+                <For each=move || own.get() key=|id| *id children=move |id| {
                     view! { <Principal doc=doc id=id several=several first=first/> }
                 }/>
+                {move || any_subagent.get().then(|| view! {
+                    <div class="subagents" role="group" aria-label="Subagents">
+                        <For each=move || subagents.get() key=|id| *id children=move |id| {
+                            view! { <Principal doc=doc id=id several=several first=first/> }
+                        }/>
+                    </div>
+                })}
             </main>
         </div>
     }
@@ -174,9 +189,10 @@ fn sections_of(document: &Document) -> Vec<ListKind> {
     document.sections.iter().map(|s| s.section).collect()
 }
 
-/// The ids of the session's principals, in the document's order.
-fn principals_of(document: &Document) -> Vec<EntityId> {
-    document.principals.iter().map(|g| g.id).collect()
+/// The ids of the session's principals that are bound to its own thread, or with `own_thread`
+/// false of those bound to its subagents, in the document's order.
+fn principals_of(document: &Document, own_thread: bool) -> Vec<EntityId> {
+    document.principals.iter().filter(|g| g.own_thread == own_thread).map(|g| g.id).collect()
 }
 
 /// The principal `id`'s group in `document`, borrowed, so that each part of the page clones only
@@ -234,6 +250,8 @@ mod tests {
                     kind: RowKind::Ask,
                     title: String::new(),
                     title_is_cut: false,
+                    about: None,
+                    hold_reason: None,
                     tags: Vec::new(),
                     lines: Vec::new(),
                     attribution: None,
@@ -245,25 +263,38 @@ mod tests {
     }
 
     fn principal(n: u8, sections: Vec<List>) -> Group {
-        Group { id: id(n), title: String::new(), tags: Vec::new(), lines: Vec::new(), sections }
+        Group { id: id(n), title: String::new(), own_thread: true, tags: Vec::new(), lines: Vec::new(), sections }
     }
 
-    /// What waits on the person first is the first question of the first principal that has any,
-    /// whatever else stands before it; with none waiting, nothing opens.
-    #[test]
-    fn the_question_opened_at_the_first_draw_is_the_first_that_waits_on_the_person() {
-        let quiet = principal(20, vec![section(ListKind::Holds, &[1])]);
-        let asking =
-            principal(21, vec![section(ListKind::WaitsOnYou, &[2, 3]), section(ListKind::WaitsOnOthers, &[4])]);
-        let document = |principals| Document {
+    fn document(principals: Vec<Group>) -> Document {
+        Document {
             title: TITLE.into(),
             page: None,
             companion: None,
             lines: Vec::new(),
             sections: Vec::new(),
             principals,
-        };
+        }
+    }
+
+    /// What waits on the person first is the first question of the first principal that has any,
+    /// whatever else stands before it; with none waiting, nothing opens.
+    #[test]
+    fn the_question_opened_at_the_first_draw_is_the_first_that_waits_on_the_person() {
+        let quiet = principal(20, vec![section(ListKind::ActiveTasks, &[1])]);
+        let asking =
+            principal(21, vec![section(ListKind::WaitsOnYou, &[2, 3]), section(ListKind::WaitsOnOthers, &[4])]);
         assert_eq!(first_waiting(&document(vec![quiet.clone(), asking])), Some(id(2)));
         assert_eq!(first_waiting(&document(vec![quiet])), None);
+    }
+
+    /// The groups the page draws first are those of the session's own thread, and those it draws
+    /// under them its subagents', each in the document's order.
+    #[test]
+    fn a_subagents_group_is_told_from_one_of_the_sessions_own_thread() {
+        let subagent = |n| Group { own_thread: false, ..principal(n, Vec::new()) };
+        let document = document(vec![principal(20, Vec::new()), subagent(22), subagent(21)]);
+        assert_eq!(principals_of(&document, true), [id(20)]);
+        assert_eq!(principals_of(&document, false), [id(22), id(21)]);
     }
 }

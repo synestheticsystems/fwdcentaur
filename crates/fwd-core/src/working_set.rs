@@ -7,7 +7,9 @@
 //! each a [`Section`], most important first, each a list of records with what a reader names and
 //! shows them by. A task moved to another project keeps its assignee, and its messages their
 //! authors and addressees (`task_move`), so what names the principal is read wherever it now is,
-//! with its project.
+//! with its project. A retired principal acts for no agent, so it holds nothing an agent takes up;
+//! for the person, the read of a session keeps the tasks such a principal left on hold
+//! ([`SessionHoldings`]).
 
 use crate::live_read::LiveRead;
 use crate::model::*;
@@ -15,12 +17,13 @@ use crate::ops::{self, MessageContext, ASKS_KEY, ASKS_PROJECT};
 use crate::project_graph::{InProjectView, ProjectGraph, ProjectRecord};
 use crate::query::with_strings;
 use crate::route::Route;
+use crate::rules::{self, ShownStatus};
 use crate::{reason, routing, subject};
 use ankurah::ankql::ast::{Parsed, Selection};
 use ankurah::EntityId;
 use anyhow::{anyhow, Result};
 use std::cmp::Reverse;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// Whose working set is read.
 #[derive(Debug, Clone, Copy)]
@@ -67,6 +70,20 @@ pub struct Holding {
 }
 
 impl Holding {
+    /// What `p`, a principal of `project`, holds in `sections`.
+    fn of(project: &ProjectRecord, p: &PrincipalView, sections: Vec<Section>) -> Result<Holding> {
+        Ok(Holding {
+            project: project.clone(),
+            principal: p.id(),
+            handle: p.handle()?,
+            kind: p.kind()?,
+            role: ops::role_of(p),
+            // Only the view tells a session's own thread from its subagents by it.
+            subject: p.subject().ok().flatten(),
+            sections,
+        })
+    }
+
     /// The questions asked of the principal, each with whom it is from.
     pub fn asked_of(&self) -> impl Iterator<Item = (&Record, &Party)> {
         self.records(SectionKind::AskedOfYou).filter_map(|r| match &r.kind {
@@ -83,10 +100,10 @@ impl Holding {
         })
     }
 
-    /// The tasks assigned to the principal, each with its status.
-    pub fn assigned(&self) -> impl Iterator<Item = (&Record, TaskStatus)> {
+    /// The tasks assigned to the principal, each with the status it is shown with.
+    pub fn assigned(&self) -> impl Iterator<Item = (&Record, ShownStatus)> {
         self.records(SectionKind::Assigned).filter_map(|r| match r.kind {
-            RecordKind::Task { status: Some(status) } => Some((r, status)),
+            RecordKind::Task { status: Some(status), .. } => Some((r, status)),
             _ => None,
         })
     }
@@ -181,19 +198,39 @@ pub struct Record {
     /// When it was made, in milliseconds since the epoch; none where it could not be read, where
     /// nothing orders by it.
     pub created: Option<i64>,
+    /// When it last changed, in milliseconds since the epoch: for a task assigned to the principal,
+    /// its last change, which is no earlier than the moment the task came to the principal, since
+    /// its assignment is a change of the task; for a question, the last edit of its text, none for
+    /// one that stands as it was asked. None for any other record.
+    pub changed: Option<i64>,
+    /// The task it is about, for a question asked about one; none for any other record.
+    pub about: Option<EntityId>,
     /// The project the record is in, which a moved record has as another than its principal's.
     pub project: ProjectRecord,
     /// Where the page shows it; none where the page has no route of its own for it.
     pub route: Option<Route>,
 }
 
+impl Record {
+    /// The reason of its hold, for a task on hold.
+    pub fn hold_reason(&self) -> Option<&str> {
+        match &self.kind {
+            RecordKind::Task { hold_reason, .. } => hold_reason.as_deref(),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, strum::Display)]
 #[strum(serialize_all = "snake_case")]
 pub enum RecordKind {
     Ask(Asking),
-    /// A task, with its status: an assigned task's always, a ready task's where it could be read.
+    /// A task, with the status it is shown with (`rules::shown_status`), an assigned task's always
+    /// and a ready task's where it could be read, and, for a task on hold alone, the reason of its
+    /// hold.
     Task {
-        status: Option<TaskStatus>,
+        status: Option<ShownStatus>,
+        hold_reason: Option<String>,
     },
     Notification,
 }
@@ -277,32 +314,63 @@ impl Known {
     }
 }
 
-/// The working set of every active principal bound to an agent of the Claude Code session
-/// `session`, in the projects `known` holds: those of its own thread first, then its subagents',
-/// each in `known`'s order of projects, then by name, then by id. What the person's view of a
-/// session shows (`session_view`).
-pub async fn read_session(graph: &ProjectGraph, known: &Known, session: &str, extent: &Extent) -> Result<Vec<Holding>> {
+/// What the principals bound to the agents of a Claude Code session hold, as the person's view of
+/// the session shows it (`session_view`): each list those of the session's own thread first, then
+/// its subagents', each in the order of the projects read, then by name, then by id.
+#[derive(Debug, Clone)]
+pub struct SessionHoldings {
+    /// The working set of each active principal.
+    pub active: Vec<Holding>,
+    /// Of each retired principal that left any, the tasks it left on hold, as a holding of those
+    /// tasks alone. A retired principal acts for no agent, so nothing else it holds comes back; a
+    /// task it parked still waits for someone to finish it, as built work waits for its merge once
+    /// its agent's job has ended, and the person's view of the session is where that shows (D284,
+    /// "The session view is the agent's status panel: Active Tasks, On Hold, and under Waiting On
+    /// You what its agents actually wait on the person for").
+    pub left_on_hold: Vec<Holding>,
+    /// Every retired principal bound to an agent of the session, with or without a task on hold:
+    /// a hold put on a task of any of them, or one that ends, changes what they left on hold.
+    pub retired: BTreeSet<EntityId>,
+}
+
+/// What the principals bound to an agent of the Claude Code session `session` hold, in the projects
+/// `known` holds ([`SessionHoldings`]). The tasks of its retired principals are read at once, since
+/// a session gains one with every agent whose job ends.
+pub async fn read_session(
+    graph: &ProjectGraph,
+    known: &Known,
+    session: &str,
+    extent: &Extent,
+) -> Result<SessionHoldings> {
     let projects: Vec<ProjectRecord> = known.projects.iter().map(|(project, _)| project.clone()).collect();
     let mut read = Read { projects: &projects, extent, handles: HashMap::new() };
-    let (mut own, mut subagents) = (Vec::new(), Vec::new());
+    let mut retired = BTreeSet::new();
+    for (_, principals) in &known.projects {
+        for p in subject::of_session(principals, session) {
+            if !p.active()? {
+                retired.insert(p.id());
+            }
+        }
+    }
+    let mut left = read.left_on_hold(graph, &retired).await?;
+    let (mut active, mut left_on_hold) = (Vec::new(), Vec::new());
     for (project, principals) in &known.projects {
         let there = graph.graph_of_project(project);
         let mut bound: Vec<&PrincipalView> = subject::of_session(principals, session);
         bound.sort_by_key(|p| (p.handle().ok(), p.id()));
         for p in bound {
-            if !p.active()? {
-                continue;
-            }
-            let holding = read.holding(&there, project, p, principals).await?;
-            if holding.subject.as_deref().is_some_and(subject::is_main_thread) {
-                own.push(holding);
-            } else {
-                subagents.push(holding);
+            if !retired.contains(&p.id()) {
+                active.push(read.holding(&there, project, p, principals).await?);
+            } else if let Some(tasks) = left.remove(&p.id()) {
+                left_on_hold.push(Holding::of(project, p, vec![whole(SectionKind::Assigned, tasks)])?);
             }
         }
     }
-    own.extend(subagents);
-    Ok(own)
+    // A stable sort, so that those of each thread keep the order they were read in.
+    for holdings in [&mut active, &mut left_on_hold] {
+        holdings.sort_by_key(|h| !h.subject.as_deref().is_some_and(subject::is_main_thread));
+    }
+    Ok(SessionHoldings { active, left_on_hold, retired })
 }
 
 /// One read of a working set: what it reads, and what it has read once and names records by.
@@ -353,16 +421,7 @@ impl Read<'_> {
                 SectionKind::Ready => continue,
             });
         }
-        Ok(Holding {
-            project: project.clone(),
-            principal: me,
-            handle: p.handle()?,
-            kind: p.kind()?,
-            role: ops::role_of(p),
-            // Only the view tells a session's own thread from its subagents by it.
-            subject: p.subject().ok().flatten(),
-            sections,
-        })
+        Holding::of(project, p, sections)
     }
 
     /// The open questions asked of `p` and those it asked, each list by the priority it wants its
@@ -431,10 +490,15 @@ impl Read<'_> {
                 Asking::By { to }
             };
             let title = reason::first_words(&facts.content, reason::NAME_WORDS);
+            let written = Written {
+                changed: facts.edited,
+                about: facts.about,
+                ..Written::at(&title, Some(facts.content), facts.created)
+            };
             listed.records.push(self.record(
                 m.id(),
                 RecordKind::Ask(asking),
-                Written { title: &title, text: Some(facts.content), created: Some(facts.created) },
+                written,
                 m.project_id()?,
                 Some(Route::question(m.id())),
             )?);
@@ -442,11 +506,43 @@ impl Read<'_> {
         Ok(())
     }
 
-    /// The tasks assigned to `me` that are not done, cancelled or rejected, wherever they are:
-    /// the started ones first, then those to start, those in review and those proposed, each by
-    /// priority, a task with none last, then oldest first, then by id.
+    /// The tasks assigned to `me` that are not done, cancelled or rejected, wherever they are, in
+    /// the order [`Read::tasks_as_records`] lists a principal's.
     async fn assigned(&mut self, graph: &ProjectGraph, me: EntityId) -> Result<Listed> {
-        let tasks = graph.unfinished_tasks_assigned_to(me).await?;
+        self.tasks_as_records(graph.unfinished_tasks_assigned_to(me).await?)
+    }
+
+    /// What the principals `retired` left on hold, by principal: of the unfinished tasks assigned
+    /// to any of them, wherever they are, those on hold, with the tasks of that principal that
+    /// could not be read, which may be on hold too. A principal with neither has no entry.
+    async fn left_on_hold(
+        &self,
+        graph: &ProjectGraph,
+        retired: &BTreeSet<EntityId>,
+    ) -> Result<HashMap<EntityId, Listed>> {
+        let mut by_assignee: HashMap<EntityId, Vec<TaskView>> = HashMap::new();
+        for t in graph.unfinished_tasks_assigned_to_any(retired).await? {
+            // Read by its assignee, it has one.
+            if let Some(assignee) = ops::assignee_of(&t)? {
+                by_assignee.entry(assignee).or_default().push(t);
+            }
+        }
+        let mut left = HashMap::new();
+        for (principal, tasks) in by_assignee {
+            let mut listed = self.tasks_as_records(tasks)?;
+            listed.records.retain(|r| matches!(r.kind, RecordKind::Task { status: Some(ShownStatus::OnHold), .. }));
+            if !listed.records.is_empty() || !listed.unreadable.is_empty() {
+                left.insert(principal, listed);
+            }
+        }
+        Ok(left)
+    }
+
+    /// `tasks`, the unfinished tasks assigned to one principal, as records: the started ones first,
+    /// then those to start, those in review and those proposed, and last those on hold, which no
+    /// one works on now, each by priority, a task with none last, then oldest first, then by id;
+    /// one whose fields cannot be read among the unreadable.
+    fn tasks_as_records(&self, tasks: Vec<TaskView>) -> Result<Listed> {
         let mut listed = Listed::default();
         let mut keyed = Vec::new();
         for t in tasks {
@@ -455,18 +551,23 @@ impl Read<'_> {
                 Err(_) => listed.unreadable.push(t.id()),
             }
         }
-        let stage = |status: TaskStatus| match status {
-            TaskStatus::InProgress => 0,
-            TaskStatus::Open => 1,
-            TaskStatus::InReview => 2,
-            _ => 3,
+        let stage = |status: ShownStatus| match status {
+            ShownStatus::InProgress => 0,
+            ShownStatus::Open => 1,
+            ShownStatus::InReview => 2,
+            ShownStatus::Proposed => 3,
+            ShownStatus::OnHold => 4,
+            // No task of these is read here.
+            ShownStatus::Done | ShownStatus::Cancelled | ShownStatus::Rejected => 5,
         };
         keyed.sort_by_key(|(f, t)| (stage(f.status), f.priority.unwrap_or(i64::MAX), f.created, t.id()));
         for (facts, t) in keyed {
+            let written =
+                Written { changed: Some(facts.changed), ..Written::at(&facts.title, facts.what, facts.created) };
             listed.records.push(self.record(
                 t.id(),
-                RecordKind::Task { status: Some(facts.status) },
-                Written { title: &facts.title, text: facts.what, created: Some(facts.created) },
+                RecordKind::Task { status: Some(facts.status), hold_reason: facts.hold_reason },
+                written,
                 t.project_id()?,
                 Some(Route::task(t.id())),
             )?);
@@ -481,7 +582,8 @@ impl Read<'_> {
         let mut records = Vec::new();
         for n in unread.iter().take(self.extent.unread) {
             let sentence = reason::plain(&reason::gather(graph, n, None).await?);
-            let written = Written { title: &sentence, text: None, created: n.created().ok() };
+            let written =
+                Written { title: &sentence, text: None, created: n.created().ok(), changed: None, about: None };
             records.push(self.record(n.id(), RecordKind::Notification, written, project.record, None)?);
         }
         Ok(Section {
@@ -512,8 +614,14 @@ impl Read<'_> {
             match t.title() {
                 Ok(title) => records.push(self.record(
                     t.id(),
-                    RecordKind::Task { status: t.status().ok() },
-                    Written { title: &title, text: ops::text(t.what()).ok(), created: t.created().ok() },
+                    RecordKind::Task { status: ops::shown_status(t).ok(), hold_reason: None },
+                    Written {
+                        title: &title,
+                        text: ops::text(t.what()).ok(),
+                        created: t.created().ok(),
+                        changed: None,
+                        about: None,
+                    },
                     project.record,
                     Some(Route::task(t.id())),
                 )?),
@@ -539,9 +647,9 @@ impl Read<'_> {
             .find(|p| p.record == project)
             .ok_or_else(|| anyhow!("{} is a record of a project the node holds no record of", id.to_base64()))?
             .clone();
-        let Written { title, text, created } = written;
+        let Written { title, text, created, changed, about } = written;
         let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
-        Ok(Record { id, kind, title, text, created, project, route })
+        Ok(Record { id, kind, title, text, created, changed, about, project, route })
     }
 
     /// The handle of `principal` as a reader in `graph`'s project is shown it (`ops::handle_of`),
@@ -574,7 +682,11 @@ struct QuestionFacts {
     to: Option<String>,
     priority: Priority,
     created: i64,
+    /// When its text was last edited, for one edited since it was asked.
+    edited: Option<i64>,
     content: String,
+    /// The task it was asked about.
+    about: Option<EntityId>,
 }
 
 fn question_facts(m: &MessageView) -> Result<QuestionFacts> {
@@ -584,7 +696,9 @@ fn question_facts(m: &MessageView) -> Result<QuestionFacts> {
         to: context.to,
         priority: m.priority()?,
         created: m.created()?,
+        edited: m.edited()?,
         content: ops::text(m.content())?,
+        about: m.task()?.map(EntityId::from),
     })
 }
 
@@ -592,18 +706,27 @@ fn question_facts(m: &MessageView) -> Result<QuestionFacts> {
 struct TaskFacts {
     title: String,
     what: Option<String>,
-    status: TaskStatus,
+    /// The status it is shown with.
+    status: ShownStatus,
+    /// The reason of its hold, for a task on hold alone: a hold that does not show is not listed.
+    hold_reason: Option<String>,
     priority: Option<i64>,
     created: i64,
+    /// When it last changed.
+    changed: i64,
 }
 
 fn task_facts(t: &TaskView) -> Result<TaskFacts> {
+    let hold = t.hold()?;
+    let status = rules::shown_status(t.status()?, hold.as_deref());
     Ok(TaskFacts {
         title: t.title()?,
         what: ops::text(t.what()).ok(),
-        status: t.status()?,
+        status,
+        hold_reason: hold.filter(|_| status == ShownStatus::OnHold),
         priority: t.priority()?,
         created: t.created()?,
+        changed: t.updated()?,
     })
 }
 
@@ -612,6 +735,15 @@ struct Written<'a> {
     title: &'a str,
     text: Option<String>,
     created: Option<i64>,
+    changed: Option<i64>,
+    about: Option<EntityId>,
+}
+
+impl<'a> Written<'a> {
+    /// What a record made at `created` says of itself, with no change read and about no task.
+    fn at(title: &'a str, text: Option<String>, created: i64) -> Written<'a> {
+        Written { title, text, created: Some(created), changed: None, about: None }
+    }
 }
 
 /// The open questions of a project that ask the principal named `handle` by that name, with or

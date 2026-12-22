@@ -16,6 +16,7 @@ use ankurah::{EntityId, LiveQuery};
 use ankurah_commons::cognition::IntentionView;
 use ankurah_commons::text::QuotationView;
 use anyhow::Result;
+use std::collections::BTreeSet;
 
 /// The live form of one read of what a session holds.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -36,6 +37,9 @@ pub enum LiveRead {
     SessionPrincipals { project: ProjectRecord, session: String },
     /// The tasks assigned to a principal that are not finished, wherever they are.
     TasksAssignedTo(EntityId),
+    /// The tasks assigned to any of several principals that are not finished, wherever they are:
+    /// those of a session's retired principals, of which its view keeps the ones on hold.
+    TasksAssignedToAny(BTreeSet<EntityId>),
     /// The open questions a principal asked, wherever they are.
     QuestionsBy(EntityId),
     /// The open questions asked of a principal by its id, wherever they are.
@@ -47,6 +51,9 @@ pub enum LiveRead {
     Unread { project: ProjectRecord, principal: EntityId },
     /// The answers in a question's thread, wherever they were written.
     AnswersTo(EntityId),
+    /// The task a row is about, a question's where it was asked about one, wherever the task is:
+    /// its title, its finishing, or its move to another project, each of which the row shows.
+    AboutTask(EntityId),
     /// The intentions assigned to a principal, of any project: an assignment made or taken off.
     IntentionsAssignedTo(EntityId),
     /// An intention assigned to a principal, wherever it is: its title, its description, or its
@@ -114,6 +121,9 @@ impl LiveRead {
             LiveRead::TasksAssignedTo(principal) => {
                 listening(graph.query_unfinished_tasks_assigned_to(*principal)?, listener)
             }
+            LiveRead::TasksAssignedToAny(principals) => {
+                listening(graph.query_unfinished_tasks_assigned_to_any(principals)?, listener)
+            }
             LiveRead::QuestionsBy(principal) => listening(graph.query_open_questions_by(*principal)?, listener),
             LiveRead::QuestionsTo(principal) => listening(graph.query_open_questions_to(*principal)?, listener),
             LiveRead::QuestionsByName { project, handle, of_no_one } => {
@@ -125,6 +135,7 @@ impl LiveRead {
                 listening(graph.graph_of_project(project).query::<NotificationView>(unread)?, listener)
             }
             LiveRead::AnswersTo(question) => listening(graph.query_answers_to(*question)?, listener),
+            LiveRead::AboutTask(task) => listening(graph.query_followed::<TaskView>(*task)?, listener),
             LiveRead::IntentionsAssignedTo(principal) => {
                 listening(graph.query_relations_to(*principal, Some(RelationKind::AssignedTo))?, listener)
             }

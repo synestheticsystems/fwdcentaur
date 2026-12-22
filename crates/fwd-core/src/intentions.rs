@@ -173,16 +173,24 @@ pub async fn holders(graph: &ProjectGraph, intention: EntityId) -> Result<Vec<En
     Ok(holders)
 }
 
+/// An intention assigned to a principal: the id its `assigned_to` relation names, when it was
+/// assigned, in milliseconds since the epoch, which is when the first such relation that holds was
+/// made, and the intention followed wherever it is. For a relation that cannot be read, the
+/// relation's own id, no time, and nothing followed.
+#[derive(Debug)]
+pub struct Assigned {
+    pub id: EntityId,
+    pub at: Option<i64>,
+    pub intention: Followed<(PlacementView, Parts)>,
+}
+
 /// The intentions assigned to `principal`, of any project: the intention each of its accepted
 /// `assigned_to` relations names, by that id, followed wherever it is, the first assigned first,
 /// and each once however many relations assign it. Those since fulfilled or withdrawn are among
 /// them, so that whoever holds them can take them off. A relation whose status, time or
 /// intention cannot be read comes after them, by its own id, as one that cannot be followed, so
 /// that one unreadable value leaves the rest of the read standing.
-pub async fn assigned_to(
-    graph: &ProjectGraph,
-    principal: EntityId,
-) -> Result<Vec<(EntityId, Followed<(PlacementView, Parts)>)>> {
+pub async fn assigned_to(graph: &ProjectGraph, principal: EntityId) -> Result<Vec<Assigned>> {
     let (mut holding, mut unreadable) = (Vec::new(), Vec::new());
     for r in graph.relations_to(principal, Some(RelationKind::AssignedTo)).await? {
         let assignment = || -> Result<Option<(i64, EntityId)>, PropertyError> {
@@ -200,11 +208,13 @@ pub async fn assigned_to(
     holding.sort();
     let mut listed = HashSet::new();
     let mut assigned = Vec::new();
-    for (_, _, intention) in holding {
-        if listed.insert(intention) {
-            assigned.push((intention, graph.follow_placed::<Parts>(intention).await?));
+    for (at, _, id) in holding {
+        if listed.insert(id) {
+            let intention = graph.follow_placed::<Parts>(id).await?;
+            assigned.push(Assigned { id, at: Some(at), intention });
         }
     }
-    assigned.extend(unreadable.into_iter().map(|relation| (relation, Followed::NotHeld)));
+    let unread = |relation| Assigned { id: relation, at: None, intention: Followed::NotHeld };
+    assigned.extend(unreadable.into_iter().map(unread));
     Ok(assigned)
 }

@@ -34,7 +34,7 @@ use ankurah::EntityId;
 use fwd_core::model::*;
 use fwd_core::not_before;
 use fwd_core::ops;
-use fwd_core::rules::{self, NotReadyReason, Readiness, UnknownReason, Verb};
+use fwd_core::rules::{self, NotReadyReason, Readiness, ShownStatus, UnknownReason, Verb};
 use leptos::prelude::*;
 use serde_json::Value;
 use wasm_bindgen_futures::spawn_local;
@@ -105,7 +105,8 @@ struct Row {
     title: String,
     /// Its labels, as stored, shown after its title.
     labels: Vec<String>,
-    status: TaskStatus,
+    /// The status it is shown with: on hold for a task on hold.
+    status: ShownStatus,
     ready: Readiness,
     priority: Option<i64>,
     /// The scopes it is worked in: their names, in the order it came to be worked in them, commas
@@ -153,7 +154,7 @@ fn TaskList(selected: Memo<Option<EntityId>>, scope: Memo<Option<ScopeChoice>>) 
         let mut rows: Vec<Row> = tasks
             .iter()
             .filter_map(|t| {
-                let status = t.status().ok()?;
+                let status = ops::shown_status(t).ok()?;
                 if !show_closed.get() && fmt::is_closed(status) {
                     return None;
                 }
@@ -363,12 +364,15 @@ pub fn TaskDetail(id: EntityId) -> impl IntoView {
         }
     };
 
-    // The task's title, id, status and who made it, redrawn whenever the task changes.
+    // The task's title, id, status and who made it, redrawn whenever the task changes. A task on
+    // hold says so by the pill of its hold, which gives the reason on hover, and has no other
+    // status to show; a hold an earlier build left on a task it does not park shows beside the
+    // status that task has.
     let head = move || {
         let Some(t) = store::task(id) else {
             return view! { <Empty nothing=Nothing::Task/> }.into_any();
         };
-        let status = t.status().unwrap_or(TaskStatus::Proposed);
+        let status = ops::shown_status(&t).ok().filter(|status| *status != ShownStatus::OnHold);
         let hold = t.hold().unwrap_or(None);
         let created_by = t.created_by().ok().map(|p| store::handle_of(EntityId::from(p))).unwrap_or_default();
         view! {
@@ -376,10 +380,10 @@ pub fn TaskDetail(id: EntityId) -> impl IntoView {
                 <h3>{t.title().unwrap_or_default()}</h3>
                 <div class="pills">
                     <CopyId id=id/>
-                    <span class=format!("pill status-{status}")>{fmt::status_label(status)}</span>
+                    {status.map(|s| view! { <span class=format!("pill status-{s}")>{fmt::status_label(s)}</span> })}
+                    {hold.map(|h| view! { <span class="pill hold" title=h>"on hold"</span> })}
                     {t.priority().ok().flatten().map(|p| view! { <span class="pill">{format!("P{p}")}</span> })}
                     {t.needs_review().unwrap_or(false).then(|| view! { <span class="pill">"review required"</span> })}
-                    {hold.map(|h| view! { <span class="pill hold" title=h>"on hold"</span> })}
                     {t.not_before().ok().flatten().map(|date| view! { <span class="pill">{not_before::words(date)}</span> })}
                 </div>
                 <div class="muted">"created by " {created_by} " " {fmt::ago(t.created().unwrap_or(0))}</div>
@@ -549,14 +553,17 @@ fn readiness_view(r: &Readiness) -> AnyView {
             let items = reasons
                 .iter()
                 .map(|reason| match reason {
-                    NotReadyReason::Status(s) => view! { <li>"status is " {fmt::status_label(*s)}</li> }.into_any(),
+                    // Readiness weighs the status a task stores, and says the hold apart.
+                    NotReadyReason::Status(s) => {
+                        view! { <li>"status is " {fmt::status_label(ShownStatus::from(*s))}</li> }.into_any()
+                    }
                     NotReadyReason::Held(why) => view! { <li>"on hold: " {why.clone()}</li> }.into_any(),
                     NotReadyReason::NotYetDue(date) => view! { <li>{not_before::words(*date)}</li> }.into_any(),
                     NotReadyReason::BlockedBy(id) | NotReadyReason::BlockedByTaskIn { task: id, .. } => {
                         view! { <li>"blocked by " {link(*id)}</li> }.into_any()
                     }
                     NotReadyReason::DependencyClosed(id, s) | NotReadyReason::DependencyClosedIn { task: id, status: s, .. } => {
-                        view! { <li>"dependency " {link(*id)} " is " {fmt::status_label(*s)} "; retract the relation or cancel this task"</li> }.into_any()
+                        view! { <li>"dependency " {link(*id)} " is " {fmt::status_label(ShownStatus::from(*s))} "; retract the relation or cancel this task"</li> }.into_any()
                     }
                     NotReadyReason::DependencyNotHeld(id) => {
                         view! { <li>"dependency " {ops::not_followed(&id.to_base64())}</li> }.into_any()

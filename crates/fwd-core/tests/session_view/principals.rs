@@ -1,0 +1,162 @@
+//! Whose groups the view holds and whom it is for: the groups of the session's own thread before
+//! its subagents', in one order whichever project the view is read through, what the view says of
+//! a session whose agents have all retired, how it hears one of them name itself again and shows
+//! it, and the person resolved once and strictly in each project.
+
+use super::*;
+use fwd_core::session_view::Held;
+
+/// The session's own thread's groups come first, by project name, then its subagent's, whichever
+/// project the view is read through.
+#[tokio::test]
+async fn the_groups_stand_in_one_order_whichever_project_the_view_is_read_through() -> Result<()> {
+    let t = two().await?;
+    for graph in [&t.beta, &t.alpha] {
+        let json = view(graph, Reader::Identity("tester")).await?;
+        let groups: Vec<String> = json["principals"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .map(|g| format!("{} {}", g["title"].as_str().unwrap_or(""), g["tags"][1]["text"].as_str().unwrap_or("")))
+            .collect();
+        assert_eq!(groups, ["lead-sam alpha", "lead-sam beta", "impl-sam alpha"], "{json}");
+    }
+    Ok(())
+}
+
+/// A session whose agents have all retired is not a session nobody ever named themselves in. An
+/// implementer puts its task on hold for a merge and retires, and then the session's own agent
+/// retires, in each project: the view says that every principal bound to the session has retired,
+/// nothing of how an agent names itself, and keeps the group of the task left on hold. The view of
+/// a session no principal was ever bound to is the one that says how its agent names itself.
+#[tokio::test]
+async fn a_session_whose_agents_have_all_retired_is_not_told_how_an_agent_names_itself() -> Result<()> {
+    let t = two().await?;
+    let spec = CreateTask { title: "Draw the panel".into(), ..Default::default() };
+    let parked = ops::create_task(&t.alpha, t.tester, spec).await?;
+    ops::start(&t.alpha, t.subagent, parked, None).await?;
+    ops::hold(&t.alpha, parked, "waits for the merge of pull request 12").await?;
+    for (graph, name) in [(&t.alpha, "impl-sam"), (&t.alpha, "lead-sam"), (&t.beta, "lead-sam")] {
+        ops::retire_principal(graph, name).await?;
+    }
+    let json = view(&t.alpha, Reader::Identity("tester")).await?;
+    assert_eq!(json["lines"], json!(["Every fwd principal bound to this session has retired."]));
+    let groups: Vec<&Value> = json["principals"].as_array().into_iter().flatten().map(|g| &g["title"]).collect();
+    assert_eq!(groups, [&json!("impl-sam")], "what it left on hold stays in view: {json}");
+
+    let never_bound = session_view::read(&t.alpha, "s2", Reader::Identity("tester")).await?.document(PAGE);
+    let told = "Its agent names itself with `fwd principal add <name> --role <role>`.";
+    assert!(matches!(&never_bound.lines[..], [line] if line.ends_with(told)), "{:?}", never_bound.lines);
+    Ok(())
+}
+
+/// A session whose agents had all retired has an agent again once one of them names itself again,
+/// and a view of it that stands hears so. Its implementer retires, then its own agent, in each
+/// project: the view says that every principal bound to the session has retired and holds no
+/// group, and it listens still to the principals bound to the session. The session's own agent
+/// then names itself again in alpha, as `fwd principal add` run as that principal does. That wakes
+/// the view that listened already, through its read of alpha's principals of the session; read
+/// again, the view holds that principal's group and says nothing of the session, whose other
+/// principals are retired still.
+#[tokio::test]
+async fn the_view_of_a_session_whose_agents_had_all_retired_hears_one_name_itself_again_and_shows_it() -> Result<()> {
+    let t = two().await?;
+    for (graph, name) in [(&t.alpha, "impl-sam"), (&t.alpha, "lead-sam"), (&t.beta, "lead-sam")] {
+        ops::retire_principal(graph, name).await?;
+    }
+    // What a view says of the whole session, and the principals whose groups it holds.
+    let shown = |held: &Held| {
+        let document = held.document(PAGE);
+        (document.lines, document.principals.into_iter().map(|group| group.id).collect::<Vec<_>>())
+    };
+    let all_retired = session_view::read(&t.alpha, "s1", Reader::Identity("tester")).await?;
+    let line = "Every fwd principal bound to this session has retired.".to_string();
+    assert_eq!(shown(&all_retired), (vec![line], Vec::new()));
+    // The view's live reads, opened as a follower that has just read the view opens them, each
+    // past its first results: the one watcher of the test, which nothing below opens again.
+    let reads = all_retired.live_reads();
+    let alpha = t.alpha.projects().await?.into_iter().find(|p| p.name == "alpha").expect("alpha");
+    let bound_in_alpha = LiveRead::SessionPrincipals { project: alpha, session: "s1".into() };
+    assert!(reads.contains(&bound_in_alpha), "the view does not listen to the session's principals: {reads:?}");
+    let mut following = Following::open(&t.alpha, reads.clone())?;
+    for read in &reads {
+        following.until(read, 1).await;
+    }
+
+    ops::add_principal(&t.alpha, "lead-sam", None, None, None, Some(t.lead), Some("claude-code:s1/main")).await?;
+    assert_eq!(following.next().await, Some(bound_in_alpha), "its naming itself again reached the view that listened");
+    let named_again = session_view::read(&t.alpha, "s1", Reader::Identity("tester")).await?;
+    assert_eq!(shown(&named_again), (Vec::new(), vec![t.lead]), "its group, and nothing said of the session");
+    Ok(())
+}
+
+/// The person is the one person of their name in each project: what is asked of them there waits
+/// on them, and its Answer acts as that principal, by its id. Where two people share the name, what
+/// is asked of either is not counted as theirs and the document says so; a name only an agent
+/// has, or an id that names an agent, is said on the document and offers nothing to answer; an id,
+/// or its start, that names a person reads as their name does.
+#[tokio::test]
+async fn the_person_is_resolved_once_and_strictly_in_each_project() -> Result<()> {
+    let t = two().await?;
+    let in_alpha =
+        ops::post_message(&t.alpha, t.lead, "Should the primer name the page?", Priority::Now, asking(t.tester))
+            .await?;
+    // A second person named tester in beta, which the commands would never make, but a store can hold.
+    let trx = t.beta.begin();
+    let twin = trx
+        .create(&Principal {
+            project: t.beta.project(),
+            kind: PrincipalKind::Human,
+            handle: "tester".into(),
+            display_name: "tester".into(),
+            auth_subject: None,
+            agent_role: None,
+            active: true,
+            member: Some(true),
+            subject: None,
+            succeeded_by: None,
+            serves: None,
+            last_active: None,
+        })
+        .await?
+        .id();
+    trx.commit().await?;
+    let beta_lead =
+        ops::principals(&t.beta).await?.into_iter().find(|p| p.handle().ok().as_deref() == Some("lead-sam"));
+    let beta_lead = beta_lead.map(|p| p.id()).expect("lead-sam in beta");
+    ops::post_message(&t.beta, beta_lead, "Which of you is it?", Priority::Now, asking(t.their_tester)).await?;
+
+    let json = view(&t.alpha, Reader::Identity("tester")).await?;
+    let waiting = rows(&json, 0, "waits_on_you");
+    assert_eq!(waiting.len(), 1, "{json}");
+    assert_eq!(waiting[0]["id"], in_alpha.to_base64());
+    assert_eq!(waiting[0]["actions"][0]["args"][3], t.tester.to_base64());
+    let others = rows(&json, 1, "waits_on_others");
+    assert_eq!(others.len(), 1, "a question to one of two people named tester is no one's here: {json}");
+    assert_eq!(
+        json["lines"],
+        json!(["More than one person is named tester in beta: what they are asked there is not counted as waiting on you, and none of it can be answered here."])
+    );
+    assert!(twin != t.their_tester);
+
+    let by_id = view(&t.alpha, Reader::Named(&t.tester.to_base64()[..8])).await?;
+    assert_eq!(by_id["principals"], json["principals"], "an id's start names the same person");
+
+    let agent = view(&t.alpha, Reader::Named("impl-sam")).await?;
+    assert_eq!(
+        agent["lines"],
+        json!(["impl-sam names an agent, and the view is a person's, so nothing here waits on you and nothing can be answered."])
+    );
+    assert!(rows(&agent, 0, "waits_on_you").is_empty());
+    let agent_id = view(&t.alpha, Reader::Named(&t.lead.to_base64())).await?;
+    assert_eq!(
+        agent_id["lines"],
+        json!(["`--as` names an agent, and the view is a person's, so nothing here waits on you and nothing can be answered."])
+    );
+    let nobody = view(&t.alpha, Reader::Identity("nobody")).await?;
+    assert_eq!(
+        nobody["lines"],
+        json!(["no person is named nobody in any project fwd holds, so nothing here waits on you and nothing can be answered."])
+    );
+    Ok(())
+}

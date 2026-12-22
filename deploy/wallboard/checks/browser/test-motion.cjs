@@ -146,9 +146,10 @@ const { startFixtureServer, launchChromium, pauseClock, closeServer } = require(
     await page.clock.runFor(8000); assert.equal((await inspect()).nodes.length, 4);
     console.log('PASS newest meaningful changes fit the fixed replay budget; equal edit/removal step duration; no replay wave; exact current-state return; fresh live data interrupts');
 
-    // Availability is historical card content, independent of priority and lifecycle status.
+    // Availability is historical card content, independent of priority. A card on hold says so as
+    // its status and carries no chip that says it again; this one is blocked too, which a chip says.
     await page.evaluate(() => { fixture.runtime.history.entries = []; });
-    const waiting = newest.map(node => node.id === 'a' ? {...node, priority:1, status:'in_progress', availability:['On hold','Blocked']} : node);
+    const waiting = newest.map(node => node.id === 'a' ? {...node, priority:1, status:'on_hold', availability:['Blocked']} : node);
     await feed(waiting, changedEdges); await page.clock.runFor(1300);
     let treatment = await page.locator('[data-id="a"]').evaluate(node => ({
       labels:[...node.querySelectorAll('.wallboard-availability text')].map(el=>el.textContent),
@@ -162,7 +163,7 @@ const { startFixtureServer, launchChromium, pauseClock, closeServer } = require(
       editWash:getComputedStyle(node.querySelector('.wallboard-wash')).fill,
       removedRing:!node.querySelector('foreignObject'),
     }));
-    assert.deepEqual(treatment.labels,['On hold','Blocked']); assert.equal(treatment.priority,'P1');
+    assert.deepEqual(treatment.labels,['Blocked']); assert.equal(treatment.priority,'P1');
     assert.equal(treatment.cardFilter,'opacity(0.5)'); assert.equal(treatment.textFilter,'none'); assert.equal(treatment.badgeFilter,'none');
     assert.equal(treatment.opacity,'1'); assert.ok(treatment.glow>.3); assert.match(treatment.blur,/blur/);assert.ok(treatment.removedRing);
     assert.equal(treatment.editWash,'rgba(0, 0, 0, 0)','Edit cues leave the card face unchanged');
@@ -173,7 +174,8 @@ const { startFixtureServer, launchChromium, pauseClock, closeServer } = require(
     }
     assert.ok(Math.max(...glowSamples)-Math.min(...glowSamples)>.4,'Edit glow must visibly throb');
     await page.clock.runFor(6500);
-    const available=waiting.map(node=>node.id==='a'?{...node,availability:[]}:node);
+    // Released, and its prerequisite finished: in progress again, with nothing holding it back.
+    const available=waiting.map(node=>node.id==='a'?{...node,status:'in_progress',availability:[]}:node);
     await feed(available,changedEdges);await page.clock.runFor(1300);
     assert.equal(await page.locator('[data-id="a"] .wallboard-availability').count(),0);
     assert.equal(await page.locator('[data-id="a"]').evaluate(n=>getComputedStyle(n).filter),'none');

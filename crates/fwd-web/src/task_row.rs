@@ -155,7 +155,7 @@ pub fn list_item(id: EntityId) -> AnyView {
             let absent = format!("{}: {}", fmt::short(id), empty::absent(id, Some(Model::Task)));
             return view! { <span class="list-item muted">{absent}</span> }.into_any();
         };
-        let status = t.status().ok();
+        let status = ops::shown_status(&t).ok();
         let progress = steps::progress_of(id);
         view! {
             <span class="list-item task-item">
@@ -187,7 +187,7 @@ pub fn TaskRow(state: ThreadState, at: RowAt) -> impl IntoView {
         Some(t) => store::named(t.title().unwrap_or_default(), &t),
         None => empty::absent(id, Some(Model::Task)),
     };
-    let status = move || task.get().and_then(|t| t.status().ok());
+    let status = move || task.get().and_then(|t| ops::shown_status(&t).ok());
     // The prose the card asks for, labelled; a field with nothing in it says nothing.
     let asked = at.card_task_fields();
     let fields = move || {

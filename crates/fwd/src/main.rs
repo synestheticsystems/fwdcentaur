@@ -19,7 +19,7 @@ use fwd_core::not_before;
 use fwd_core::ops::{self, Amend, CreateDecision, CreateScope, CreateTask, EditScope, Kind, MessageContext};
 use fwd_core::project::{self, Checkout, InitOptions, NamedProject, Paths, Resolved};
 use fwd_core::project_graph::{Followed, InProjectView, ProjectGraph, Whose};
-use fwd_core::rules::{self, DecisionMove, Verb};
+use fwd_core::rules::{self, DecisionMove, ShownStatus, Verb};
 use fwd_core::session_key::{self, Key, Origin};
 use fwd_core::subject::{self, AgentIds};
 use fwd_core::task_move;
@@ -929,8 +929,11 @@ enum TaskCommand {
     /// scope until someone starts it.
     Create(CreateArgs),
     List {
+        /// Only the tasks shown with this status: proposed, open, in_progress, on_hold, in_review,
+        /// done, cancelled or rejected. A task on hold is on_hold alone, neither open nor
+        /// in_progress.
         #[arg(long)]
-        status: Option<TaskStatus>,
+        status: Option<ShownStatus>,
         #[arg(long)]
         ready: bool,
         /// Only the tasks assigned to you.
@@ -1036,12 +1039,16 @@ enum TaskCommand {
         reason: String,
     },
     Amend(AmendArgs),
+    /// Put an open task, or one in progress, on hold for a reason: its status reads on_hold, and it
+    /// is in progress nowhere, until `fwd task release` or its next move ends the hold. A task
+    /// of any other status is refused.
     Hold {
         #[arg(allow_hyphen_values = true)]
         id: String,
         #[arg(long)]
         reason: String,
     },
+    /// End the task's hold, so that it is again what it was before it, open or in progress.
     Release {
         #[arg(allow_hyphen_values = true)]
         id: String,
@@ -2495,7 +2502,7 @@ async fn run_cli() -> Result<()> {
                     "build": BUILD,
                     "features": ["project", "checkouts", "daemon", "tasks", "relations", "scopes", "messages", "inbox", "watch", "hooks", "ui", "decisions", "steps", "assignees", "mentions", "labels", "roles", "principals"],
                     "relation_kinds": ["depends_on","subtask_of","motivated_by","discovered_from","relates_to","supersedes","duplicates","anchored_at","worked_in","concerns","cites","step_of","mention"],
-                    "task_statuses": ["proposed","open","in_progress","in_review","done","cancelled","rejected"],
+                    "task_statuses": ShownStatus::all().map(|status| status.to_string()).collect::<Vec<_>>(),
                     "decision_statuses": ["proposed","accepted","rejected","superseded","repealed"],
                 }))?
             );
@@ -4344,7 +4351,7 @@ async fn end_json(graph: &ProjectGraph, relation: &RelationView, other: EntityId
         if let Followed::Held { project, found: d, .. } = graph.follow::<DecisionView>(other).await? {
             ("decision", Some((format!("D{} {}", d.number()?, d.title()?), project)), Some(d.status()?.to_string()))
         } else if let Followed::Held { project, found: t, .. } = graph.follow::<TaskView>(other).await? {
-            ("task", Some((t.title()?, project)), Some(t.status()?.to_string()))
+            ("task", Some((t.title()?, project)), Some(ops::shown_status(&t)?.to_string()))
         } else if let Followed::Held { project, found: m, .. } = graph.follow::<MessageView>(other).await? {
             let author = ops::handle_of(graph, m.author()?.into()).await?;
             let words = format!("{author}: {}", snippet(&ops::text(m.content())?, 80));
@@ -4627,7 +4634,7 @@ async fn step_json(graph: &ProjectGraph, edge: &RelationView, n: usize) -> Resul
             None => Value::Null,
         };
     } else if let Followed::Held { found: t, .. } = graph.follow::<TaskView>(step).await? {
-        v["status"] = json!(t.status()?.to_string());
+        v["status"] = json!(ops::shown_status(&t)?.to_string());
     } else if let Followed::Held { found: d, .. } = graph.follow::<DecisionView>(step).await? {
         v["status"] = json!(d.status()?.to_string());
     }
@@ -4707,8 +4714,10 @@ fn task_text(t: &Value) -> String {
     if t["needs_review"] == json!(true) {
         about.push("needs review".into());
     }
+    // The hold the task carries, whatever its status: one that a build from before D281 left on a
+    // task that is neither open nor in progress shows nowhere else, and a release ends it.
     if let Some(hold) = t["hold"].as_str() {
-        about.push(format!("held: {hold}"));
+        about.push(format!("hold: {hold}"));
     }
     if let Some(date) = t["not_before"].as_i64() {
         about.push(not_before::words(date));
@@ -5487,11 +5496,12 @@ async fn run(app: &App, command: Command) -> Result<()> {
                     // and for a command that acts as no one only the latter, not the person's.
                     ops::ready_tasks(graph, app.acting).await?
                 } else {
-                    let pred = match status {
-                        Some(s) => format!("status = '{s}'"),
-                        None => "status != 'done' AND status != 'cancelled' AND status != 'rejected'".into(),
+                    let mut t: Vec<TaskView> = match status {
+                        Some(status) => ops::tasks_shown_as(graph, status).await?,
+                        None => {
+                            graph.fetch("status != 'done' AND status != 'cancelled' AND status != 'rejected'").await?
+                        }
                     };
-                    let mut t: Vec<TaskView> = graph.fetch(pred.as_str()).await?;
                     t.sort_by_key(|t| (t.priority().ok().flatten().unwrap_or(9), t.created().unwrap_or(0)));
                     t
                 };
@@ -5598,7 +5608,6 @@ async fn run(app: &App, command: Command) -> Result<()> {
                         done_when: a.done_when,
                         done_when_append: a.done_when_append,
                         priority: a.priority.map(|p| Some(p.of_task())),
-                        hold: None,
                         not_before: if a.clear_not_before { Some(None) } else { a.not_before.map(Some) },
                         label: a.label,
                         unlabel: a.unlabel,
@@ -5609,12 +5618,12 @@ async fn run(app: &App, command: Command) -> Result<()> {
             }
             TaskCommand::Hold { id, reason } => {
                 let id = app.id(&id, &[Kind::Task]).await?;
-                ops::amend(graph, id, Amend { hold: Some(Some(reason)), ..Default::default() }).await?;
+                ops::hold(graph, id, &reason).await?;
                 app.print(task_json(app, id).await?)
             }
             TaskCommand::Release { id } => {
                 let id = app.id(&id, &[Kind::Task]).await?;
-                ops::amend(graph, id, Amend { hold: Some(None), ..Default::default() }).await?;
+                ops::release(graph, id).await?;
                 app.print(task_json(app, id).await?)
             }
             TaskCommand::Explain { id } => {
@@ -7206,6 +7215,23 @@ mod tests {
         let refusal = include(&["--include", "relations,everything"]).unwrap_err();
         let expected = "invalid value 'everything' for '--include <INCLUDE>': --include takes relations and messages";
         assert!(refusal.contains(expected), "{refusal}");
+    }
+
+    /// For people `fwd task show` names the hold a task carries as `hold: <reason>`, whatever its
+    /// status: on a task on hold, and on a finished one that keeps a hold a build from before D281
+    /// wrote, which no status shows. A task with no hold has no such line.
+    #[test]
+    fn a_tasks_text_names_the_hold_it_carries_whatever_its_status() {
+        let task = |status: &str, hold: Value| {
+            let id = EntityId::from_bytes([7; 32]).to_base64();
+            task_text(&json!({"id": id, "title": "Retry on disconnect", "status": status, "hold": hold}))
+        };
+        for status in ["on_hold", "done"] {
+            let text = task(status, json!("waits for the merge of pull request 12"));
+            let about = text.lines().nth(1).unwrap_or_default();
+            assert_eq!(about, "unassigned · hold: waits for the merge of pull request 12", "{status}: {text}");
+        }
+        assert_eq!(task("open", Value::Null).lines().nth(1), Some("unassigned"));
     }
 
     /// The words of every command that runs (`task create`, `inbox` and `inbox pop`), for the

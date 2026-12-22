@@ -75,7 +75,7 @@ pub fn full(id: EntityId) -> AnyView {
         let mut tasks: Vec<(i64, EntityId)> = store::tasks()
             .iter()
             .filter(|t| ops::assignee_of(t).ok().flatten() == Some(id))
-            .filter(|t| t.status().is_ok_and(|s| !fmt::is_closed(s)))
+            .filter(|t| ops::shown_status(t).is_ok_and(|s| !fmt::is_closed(s)))
             .map(|t| (t.updated().unwrap_or(0), t.id()))
             .collect();
         tasks.sort_by_key(|(updated, task)| (std::cmp::Reverse(*updated), *task));

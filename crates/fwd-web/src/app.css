@@ -3,13 +3,21 @@
   --bg: #f6f7f9;
   --panel: #ffffff;
   --ink: #1d2330;
-  --muted: #6b7382;
+  /* Small text in the muted colour holds 4.5 to 1 on the panel and on the page's ground, which is
+     also what stands behind a row under the pointer. */
+  --muted: #697180;
   --line: #e2e5ea;
   --accent: #2f6fed;
   --accent-ink: #ffffff;
   --unread: #fff8e6;
   --danger: #c23b3b;
   --ok: #2b8a4b;
+  /* The colour of a row's age in the companion view, by how fresh the row is (.row-tags time): the
+     freshest is the ink and the oldest the muted colour, in either theme, and the step between
+     them, halfway from one to the other, has a value of its own in each. */
+  --age-fresh: var(--ink);
+  --age-recent: #434a58;
+  --age-old: var(--muted);
   /* The page's text takes its size and its fonts from what shows it, so that in VS Code's panel
      it reads as the workbench around it, and its code as the editor. VS Code puts the
      workbench's font (--vscode-font-size, 13 px by default, and --vscode-font-family) and the
@@ -37,6 +45,7 @@
     --line: #2b313b;
     --accent: #5b8cff;
     --unread: #2a2717;
+    --age-recent: #c0c6cf;
   }
 }
 * { box-sizing: border-box; }
@@ -114,7 +123,9 @@ p { margin: 0 0 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .pill.status-done { color: var(--ok); border-color: var(--ok); }
 .pill.status-proposed { border-style: dashed; }
 .pill.status-cancelled, .pill.status-rejected { text-decoration: line-through; }
-.pill.hold { color: var(--danger); border-color: var(--danger); }
+/* On hold is a calm state, stop working on it, and no error: its pill takes the muted colour for
+   its words and its outline, which stays solid and so tells it from the dashed proposed. */
+.pill.hold, .pill.status-on_hold { color: var(--muted); border-color: var(--muted); }
 .pill.scope-active { color: var(--ok); border-color: var(--ok); }
 
 /* The lists of tasks, decisions and scopes: one line each, a click opens what it names. */
@@ -717,6 +728,13 @@ table.list.decisions td.title { width: 34%; }
    at 380 to 720 px and the same column centred in a wider window, under the view's title and none
    of the app's navigation. */
 .companion { max-width: 760px; min-height: 100%; margin: 0 auto; background: var(--panel); }
+/* The measures of a record's line (.record-head, below): the room at its sides, the columns of its
+   caret and of the mark of its kind, and the gap between its columns. Its title's text starts
+   after them, at --record-inset, and so does what stands under a title: an opened record's body,
+   the box an intention's title is edited in, and what is said of a section, above its records.
+   The line's grid and that inset are both written in these measures, so that a change to one is a
+   change to the other. */
+.companion { --record-pad: 4px; --record-caret: 12px; --record-mark: 11px; --record-gap: 7px; --record-inset: calc(var(--record-pad) + var(--record-caret) + var(--record-mark) + 2 * var(--record-gap)); }
 .companion-header { padding: 11px 16px; border-bottom: 1px solid var(--line); }
 .companion-header h1 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 1rem; font-weight: 400; }
 .companion-header .brand { order: 0; }
@@ -741,23 +759,48 @@ table.list.decisions td.title { width: 34%; }
 .companion .md pre { margin: 0 0 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .companion .md ul, .companion .md ol { margin: 0 0 8px; padding-left: 20px; }
 .document-lines, .principal-lines { margin-bottom: 14px; color: var(--muted); }
-.section-lines { display: block; padding: 2px 4px 4px 23px; color: var(--muted); font-size: calc(13rem / 14); }
+.section-lines { display: block; padding: 2px var(--record-pad) 4px var(--record-inset); color: var(--muted); font-size: calc(13rem / 14); }
 a.section-lines { color: var(--accent); }
 /* The session's Active Intentions, one plain list; after a bit of vertical whitespace, each
    principal's sections, whose records stand apart. A principal's name, role and project head its
    sections, small and quiet, only when the session has more than one. */
 .companion-section h2 { margin-bottom: 7px; font-size: 1rem; }
 .companion-section + .companion-section { margin-top: 20px; }
+/* A section the document marks collapsed (companion/section.rs), the backlog and the tasks on
+   hold, is collapsible: its heading with the count of what it holds, which expands and collapses
+   it, behind the caret a record has. Collapsed, it is that one line, and a collapsible section
+   under it stands close, 8 px from it, whether that one is collapsed or expanded.
+   A click on a heading leaves the heading where it stands, under the pointer, whichever way the
+   section goes. So the room above a section goes by what stands above it and by whether the
+   section is collapsible, never by whether it is collapsed now. And the heading's line is laid
+   out alike in both states: the toggle, a flex box whose parts are centred, sits on that line's
+   baseline by the lower edge of its first part, the caret, so the caret's box is the same
+   expanded and collapsed, and an expanded section's caret is turned and lifted by a transform,
+   which moves nothing else. */
+.section-toggle { display: inline-flex; align-items: center; gap: 7px; margin-left: -4px; padding: 1px 6px 1px 4px; border-radius: 4px; cursor: pointer; user-select: none; }
+.section-toggle:hover { background: var(--bg); }
+.section-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.section-toggle .chevron { flex: none; margin: 0 1px 1px; }
+.section-toggle[aria-expanded=true] .chevron { transform: translateY(-1px) rotate(45deg); }
+.section-toggle .pill { font-weight: 400; }
+.companion-section.collapsed h2 { margin-bottom: 0; }
+.companion-section.collapsed + .companion-section.collapsible { margin-top: 8px; }
 .principal { margin-top: 26px; padding-top: 12px; border-top: 1px solid var(--line); }
+/* The groups of the session's subagents, under those of its own thread: indented behind a rule,
+   as what hangs beneath a row is elsewhere on the page. */
+.subagents { margin: 26px 0 0 2px; padding-left: 12px; border-left: 2px solid var(--line); }
+.subagents > .principal:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
 .principal-header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; margin-bottom: 17px; color: var(--muted); }
 .principal-header h2 { font-size: calc(12rem / 14); font-weight: 400; overflow-wrap: anywhere; }
 .principal-tags { margin-left: auto; text-align: right; font-size: calc(11rem / 14); }
 .companion .records { list-style: none; margin: 0; padding: 0; }
 .companion-section:not(.primary) .records > li + li { border-top: 1px solid var(--line); }
-/* A record's line: the caret, the title, which opens it, and its tags at the right of the title's
-   last line. Its title's words can be selected without opening or closing it. */
+/* A record's line: the caret, the mark of its kind, the title, which opens it, and its tags at the
+   right of the title's last line, 12 px from it at the least, so that an age does not read as the
+   end of a title; an age is never broken across two lines. Its title's words can be selected
+   without opening or closing it. */
 .record { min-width: 0; }
-.record-head { display: grid; grid-template-columns: 12px minmax(0, 1fr) auto; column-gap: 7px; padding: 6px 4px; border-radius: 4px; }
+.record-head { display: grid; grid-template-columns: var(--record-caret) var(--record-mark) minmax(0, 1fr) auto; column-gap: var(--record-gap); padding: 6px var(--record-pad); border-radius: 4px; }
 .companion-section:not(.primary) .record-head { padding-block: 8px; }
 summary.record-head { list-style: none; cursor: pointer; -webkit-user-select: text; user-select: text; }
 summary.record-head::-webkit-details-marker { display: none; }
@@ -766,18 +809,57 @@ summary.record-head:hover { background: var(--bg); }
 summary.record-head:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .chevron { width: 6px; height: 6px; margin: 7px 0 0 1px; border-right: 1.25px solid var(--muted); border-bottom: 1.25px solid var(--muted); transform: rotate(-45deg); }
 details[open] > summary .chevron { margin-top: 5px; transform: rotate(45deg); }
+/* What kind of thing a record is (companion/record.rs), a small quiet mark before its title in
+   the muted colour of a lozenge's glyph, never a word: a question's question mark, a task's box,
+   as the Graph draws a task, an intention's diamond. */
+.kind-mark { color: var(--muted); font-size: calc(11rem / 14); font-weight: 600; line-height: calc(20em / 11); text-align: center; }
+.kind-mark.ask::before { content: "?"; }
+.kind-mark.task::before, .kind-mark.intention::before { content: ""; display: block; border: 1.25px solid var(--muted); }
+.kind-mark.task::before { width: 7px; height: 7px; margin: 6px auto 0; border-radius: 2px; }
+.kind-mark.intention::before { width: 6px; height: 6px; margin: 7px auto 0; transform: rotate(45deg); }
 .record-title { min-width: 0; overflow-wrap: anywhere; }
+/* The task a record is about, as that task's lozenge on a line of its own under the title, at
+   every width and whether the record is open or closed, so that every such row has one shape: it
+   starts where the title's text does, is as wide as the title's column lets it be, whatever cap a
+   narrow page gives a lozenge elsewhere, and keeps to one line, cut with an ellipsis. The row's
+   tags then stand at the right of the lozenge's line, the row's last. */
+.record-title > .loz.alone { display: flex; width: fit-content; max-width: 100%; margin: 3px 0 0; }
 .companion-section.primary details[open] > summary .record-title { font-weight: 500; }
 .open-title { display: none; }
 details[open] > summary .closed-title.cut { display: none; }
 details[open] > summary .open-title { display: block; }
-.row-tags { align-self: end; padding-bottom: 2px; color: var(--muted); font-size: calc(11rem / 14); text-align: right; }
+.row-tags { align-self: end; padding: 0 0 2px calc(12px - var(--record-gap)); color: var(--muted); font-size: calc(11rem / 14); text-align: right; }
 .row-tags { max-width: 16em; }
 .row-tags:empty { display: none; }
-/* An opened record: its lines, an intention's attribution at the right, smaller and quieter,
-   beneath its words in a narrow pane and beside them from 600 px, then its short id and the link
-   to its page at the right of its footer. */
-.record-body { margin: 1px 4px 9px 23px; overflow-wrap: anywhere; }
+.row-tags time { white-space: nowrap; }
+/* A row of On Hold reads in one direction (companion/record.rs, `Head`): its title takes
+   the line's width after the caret and the mark, and under it, where the title's text starts,
+   stand the first words of the reason of its hold, smaller and muted, on two lines at the most in
+   the pane and on one from 600 px, cut with an ellipsis where they do not fit. Its tags, its age
+   among them, stand in the cell at the right of the reason's last line, without the room under
+   them that lifts tags to the baseline of a title's larger text. Opened, it is a row as any other:
+   its lines begin with the reason whole, so its line does not say it. */
+details:not([open]) > .with-reason > .record-title { grid-column: 3 / -1; }
+details:not([open]) > .with-reason > .row-tags { grid-area: 2 / 4; padding-bottom: 0; }
+.hold-reason { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; grid-area: 2 / 3; align-self: start; margin-top: 3px; color: var(--muted); font-size: calc(12rem / 14); overflow-wrap: anywhere; }
+details[open] > summary > .hold-reason { display: none; }
+@media (min-width: 600px) {
+  .hold-reason { -webkit-line-clamp: 1; line-clamp: 1; }
+}
+/* How fresh a row is (fwd_core::session_view::Freshness), as a subtle difference in the colour of
+   its age, a fresher row's standing out the more: one touched within a day in the ink colour, one
+   that has stood for seven days or longer in the muted colour of the tags beside it, and one
+   between them halfway between the two (--age-fresh, --age-old, --age-recent). Each step is an
+   opaque colour with a light and a dark value, and none is below 4.5 to 1 against the view's
+   ground or a row's under the pointer, so that the oldest age still reads. */
+.row-tags time.fresh { color: var(--age-fresh); }
+.row-tags time.recent { color: var(--age-recent); }
+.row-tags time.old { color: var(--age-old); }
+/* An opened record: its lines, which start under its title's text, an intention's behind a rule
+   that stands there; an intention's attribution at the right, smaller and quieter, beneath its
+   words in a narrow pane and beside them from 600 px; then its short id and the link to its page
+   at the right of its footer. */
+.record-body { margin: 1px var(--record-pad) 9px var(--record-inset); overflow-wrap: anywhere; }
 .companion-section.primary .record-body { margin-top: 2px; margin-bottom: 10px; padding-left: 10px; border-left: 2px solid var(--line); }
 .attribution { margin: 7px 0 0; color: var(--muted); font-size: calc(11rem / 14); text-align: right; }
 .attribution-at::before { content: " · "; }
@@ -807,7 +889,7 @@ summary.record-head[hidden] { display: none; }
 .action-status.error { color: var(--danger); }
 .response-receipt { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--line); }
 .response-receipt .response-words { margin: 0; }
-.title-editor { margin: 0 4px 10px 23px; }
+.title-editor { margin: 0 var(--record-pad) 10px var(--record-inset); }
 .title-editor label { display: block; margin-bottom: 5px; color: var(--muted); font-size: calc(12rem / 14); }
 .title-editor textarea { display: block; width: 100%; min-height: 64px; padding: 7px 9px; font: inherit; font-weight: 500; color: var(--ink); background: var(--panel); border: 1px solid var(--accent); border-radius: 6px; resize: vertical; }
 .title-editor .record-footer { justify-content: space-between; }
@@ -834,7 +916,7 @@ summary.record-head[hidden] { display: none; }
    that hovers each is a finger's height. */
 .companion .btn:focus-visible, .companion .copy-id:focus-visible, .crossout-option input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 @media (hover: none) {
-  .companion .btn, .companion .copy-id, .companion .record-head { min-height: 44px; }
+  .companion .btn, .companion .copy-id, .companion .record-head, .companion .section-toggle { min-height: 44px; }
 }
 /* A reply the daemon has not confirmed whose question's row is gone (companion/replies.rs): under
    the title, above what the view shows, with its words as sent, why, and what the person can do. */
@@ -853,5 +935,5 @@ summary.record-head[hidden] { display: none; }
   .attribution-at::before { content: none; }
 }
 @media (forced-colors: active) {
-  .chevron { border-color: ButtonText; }
+  .chevron, .kind-mark.task::before, .kind-mark.intention::before { border-color: ButtonText; }
 }

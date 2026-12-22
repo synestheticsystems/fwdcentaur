@@ -23,6 +23,14 @@ No rule routes to you for your role: you hear what is addressed to you (`ask --t
 
 When a plan asks your person to rule, file each ruling it needs as a proposal (`decision create --propose`) and cite it from the one task that asks them to make it, one ruling per task (`link <task id> cites <decision id>`): the page's Inbox then shows the ruling and its task as one row, whose Accept or Reject offers to mark the task done too, where the task needs no review.
 
+## Keep your tasks true
+
+The person reads the lists of your tasks, and of the agents you dispatch, as what is current: each one's active tasks, its backlog and what it has on hold. So say what is true of a task when it becomes true, not at the end (Daniel: "we do truth maintenance on an ongoing basis"), and brief your implementers to do the same:
+
+- A task is in progress only while its agent works on it now. Whatever only waits, for an answer, for a review, for another task, is put on hold with what it waits for, as soon as it waits: `task hold <task id> --reason '<what it waits for>'`. A task on hold is in progress nowhere (D281, "A task on hold has the status on hold: it is in progress nowhere"), and `task release <task id>` puts it back in progress when the work goes on.
+- Work that is built and waits for a merge is put on hold with that reason, `task hold <task id> --reason 'waits for the merge of pull request 12'`, and is marked done once it is merged: `task done <task id>`, or for one that needs review `task submit <task id> --evidence '<the merge>'`, either of which ends the hold. It is not submitted or marked done before (Daniel: "the things should not be marked as done prematurely"). An implementer whose job ends before you merge its work leaves its task on hold with that reason: finish the task when you merge.
+- A task that waits on your person asks them a question about it (`ask --to <the person> --about <task id> '<question>'`): an open question is shown to them as waiting on them, and a link is not, yet. Where what it waits on is a task assigned to them or a ruling proposed to them, link that as well, so that the record says what the task waits on (`link <task id> depends_on <their task id>`, `link <task id> cites <decision id>`). Then put the task on hold with that reason.
+
 ## Your notifications
 
 Read them with `inbox pop` when you start, between steps and before you end your turn. Act on each by the notification's id, not its message's: `reply <notification id> '<answer>'` answers in its thread, `forward <notification id> --to <name> --note '<why>'` hands it on, and both settle it as they post; `dismiss <notification id>` settles one with nothing to answer.
@@ -45,7 +53,8 @@ Each implementer, usually a Codex subagent you spawn, working in a worktree of i
 
 - Name yourself first, with the name you were given: `principal add <that name> --role implementer`.
 - Claim the task: `task start <task id>` with the scope.
-- Comment on the task and ask in the live graph as yourself (`comment`, `ask --to <the lead's name>`, `ask` for no one in particular); read your notifications between steps with `inbox pop`, and before you finish. Submit with evidence: `task submit <task id> --evidence "<commits, tests>"`.
+- Comment on the task and ask in the live graph as yourself (`comment`, `ask --to <the lead's name>`, `ask` for no one in particular); read your notifications between steps with `inbox pop`, and before you finish. Submit with evidence, once the work is merged: `task submit <task id> --evidence "<commits, tests>"`.
+- Keep the task true as you work, as the `fwd-implementer` skill's "Keep your tasks true" says: on hold, with what it waits for, whenever it only waits, and while its work is built and waits for a merge (`task hold <task id> --reason 'waits for the merge of pull request 12'`); released when you go on (`task release <task id>`).
 - Keep every test write in a scratch daemon of your own, never the live graph: the CLI in a shell with `FWD_DATA_DIR` and `FWD_RUNTIME_DIR` set to a scratch directory in the command itself, acting by `--as`, and that daemon stopped (`fwd daemon stop` with the same variables) when you are done.
 - When your job ends, after the submit and your last `inbox pop`, retire yourself as your last call before your report: `principal retire <that name>`. If the lead resumes you, bring yourself back first with `principal add <that name> --role implementer`.
 

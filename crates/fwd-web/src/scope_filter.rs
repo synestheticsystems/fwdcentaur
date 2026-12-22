@@ -25,8 +25,9 @@
 use crate::route::{self, Route};
 use crate::{fmt, session, store};
 use ankurah::EntityId;
-use fwd_core::model::{ScopeStatus, TaskStatus};
+use fwd_core::model::ScopeStatus;
 use fwd_core::ops;
+use fwd_core::rules::ShownStatus;
 use leptos::prelude::*;
 use std::sync::OnceLock;
 
@@ -246,13 +247,13 @@ fn start_on(here: &Route) -> ScopeChoice {
 
 /// The choice a page opens on when neither its route nor what the route names says:
 /// [`starting_scope`] of the scopes and tasks the page holds, for the principal it acts as: the
-/// scopes their own tasks in progress are worked in, each of a task's scopes with when that task
-/// last changed.
+/// scopes their own tasks in progress are worked in, which a task on hold is not, each of a task's
+/// scopes with when that task last changed.
 fn opening_scope() -> ScopeChoice {
     let me = session::me();
     let working: Vec<(i64, EntityId)> = store::tasks()
         .iter()
-        .filter(|t| me.is_some() && t.status().ok() == Some(TaskStatus::InProgress))
+        .filter(|t| me.is_some() && ops::shown_status(t).ok() == Some(ShownStatus::InProgress))
         .filter(|t| ops::assignee_of(t).ok().flatten() == me)
         .flat_map(|t| {
             let changed = t.updated().unwrap_or(0);

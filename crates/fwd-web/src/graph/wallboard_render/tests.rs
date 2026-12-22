@@ -1,7 +1,7 @@
 //! The renderer's tests: the drawing's stages.
 use super::cards::{Arrow, Card};
 use super::*;
-use fwd_core::model::TaskStatus;
+use fwd_core::rules::ShownStatus;
 use std::sync::Mutex;
 
 /// Two cards, the second waiting for the first, as the cards stage reads them.
@@ -10,7 +10,7 @@ fn waiting_pair() -> Cards {
         id: EntityId::from_bytes([n; 32]),
         title: title.into(),
         what: "As it stands".into(),
-        status: TaskStatus::Open,
+        status: ShownStatus::Open,
         priority: Some(2),
         parent: String::new(),
         footer: String::new(),

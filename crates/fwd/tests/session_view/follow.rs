@@ -188,7 +188,7 @@ fn the_view_is_printed_again_when_what_it_shows_changes_and_only_then() -> Resul
 
 /// Each part of what the view is made from is followed, each change here reaching the stream
 /// through one live read alone, the person making it, whose writes stamp no principal of the
-/// session: the title of a task assigned to the agent (the tasks assigned to it), a comment on it
+/// session: the title of a task the agent started (the tasks assigned to it), a comment on it
 /// (its unread notifications), the text of a question asked of it (the questions asked of it), a
 /// question it asked, resolved (the questions it asked); then a subagent naming itself (the
 /// session's principals), and a project made after the stream started, where the agent then names
@@ -199,21 +199,19 @@ fn each_part_of_what_the_view_is_made_from_is_followed() -> Result<()> {
     s.json(&s.alpha, Some("main"), &["principal", "add", "lead-sam", "--role", "lead"])?;
     let task = s.made(&s.alpha, None, &["task", "create", "Retry on disconnect"])?;
     s.json(&s.alpha, None, &["task", "assign", &task, "lead-sam"])?;
+    s.json(&s.alpha, Some("main"), &["task", "start", &task])?;
     let asked_of = s.made(&s.alpha, None, &["ask", "--to", "lead-sam", "How long a wait?"])?;
     let asked = s.made(&s.alpha, Some("main"), &["ask", "--to", "tester", "Should the primer name the page?"])?;
     // The assignment and the person's question, so that the stream starts after routing is done.
     s.told(&s.alpha, "main", 2)?;
     let stream = Stream::start(&s)?;
     let first = stream.document(SOON)?;
-    assert_eq!(titles(&first["principals"][0], "holds"), ["How long a wait?", "Retry on disconnect"], "{first}");
+    let active = |document: &Value| titles(&document["principals"][0], "active_tasks");
+    assert_eq!(active(&first), ["How long a wait?", "Retry on disconnect"], "{first}");
 
     s.json(&s.alpha, None, &["task", "amend", &task, "--title", "Retry once on disconnect"])?;
     let renamed = stream.document(SOON)?;
-    assert_eq!(
-        titles(&renamed["principals"][0], "holds"),
-        ["How long a wait?", "Retry once on disconnect"],
-        "{renamed}"
-    );
+    assert_eq!(active(&renamed), ["How long a wait?", "Retry once on disconnect"], "{renamed}");
 
     s.made(&s.alpha, None, &["comment", &task, "Cap the wait at ten seconds."])?;
     let told = stream.document(SOON)?;
@@ -221,11 +219,7 @@ fn each_part_of_what_the_view_is_made_from_is_followed() -> Result<()> {
 
     s.json(&s.alpha, None, &["message", "edit", &asked_of, "How long a wait at most?"])?;
     let edited = stream.document(SOON)?;
-    assert_eq!(
-        titles(&edited["principals"][0], "holds"),
-        ["How long a wait at most?", "Retry once on disconnect"],
-        "{edited}"
-    );
+    assert_eq!(active(&edited), ["How long a wait at most?", "Retry once on disconnect"], "{edited}");
 
     s.json(&s.alpha, None, &["message", "resolve", &asked])?;
     let resolved = stream.document(SOON)?;
@@ -311,7 +305,7 @@ fn the_stream_beats_while_healthy_and_follows_the_daemon_out_of_reach_and_back()
     s.json(&s.alpha, None, &["task", "assign", &task, "lead-sam"])?;
     let stream = Stream::start(&s)?;
     let first = stream.document(SOON)?;
-    assert_eq!(titles(&first["principals"][0], "holds"), ["Retry on disconnect"], "{first}");
+    assert_eq!(titles(&first["principals"][0], "backlog"), ["Retry on disconnect"], "{first}");
     assert_eq!(stream.line(Duration::from_secs(45))?, "", "the heartbeat, and nothing else");
 
     stop(&s)?;

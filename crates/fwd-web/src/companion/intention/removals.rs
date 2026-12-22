@@ -12,8 +12,10 @@
 //! between showed the row gone; a document read before may list the row still, and the removal
 //! stands in its place meanwhile.
 
+use crate::companion::record::kind_mark;
 use crate::companion::section::SectionAt;
 use ankurah::EntityId;
+use fwd_core::session_view::RowKind;
 use leptos::prelude::*;
 use std::collections::BTreeMap;
 
@@ -171,6 +173,7 @@ pub fn RemovalReceipt(intention: EntityId) -> impl IntoView {
                     <div class="record-head">
                         // The caret's room, so that the title stands where the others' do.
                         <span aria-hidden="true"></span>
+                        {kind_mark(RowKind::Intention)}
                         <span class="record-title"><span class="closed-title">{title}</span></span>
                     </div>
                     <div class="record-body removal-receipt" role="status">
@@ -220,7 +223,7 @@ mod tests {
         assert!(removals.stands_for(removed, true, 1), "made, before the view is read again");
         assert_eq!(removals.in_place(intentions(), vec![first, last]), [first, removed, last], "where its row stood");
         assert_eq!(
-            removals.in_place(SectionAt::root(ListKind::Holds), vec![first]),
+            removals.in_place(SectionAt::root(ListKind::ActiveTasks), vec![first]),
             [first],
             "in its own section alone"
         );

@@ -7,7 +7,7 @@ use ankurah_commons::records::{ClosedView, EditedView};
 use anyhow::{bail, Result};
 use clap::Subcommand;
 use fwd_core::decision_log::date;
-use fwd_core::intentions::{self, Parts};
+use fwd_core::intentions::{self, Assigned, Parts};
 use fwd_core::model::{MessageView, PlacementView, RelationView};
 use fwd_core::ops::{self, Kind};
 use fwd_core::project_graph::{Followed, InProjectView, ProjectGraph, Whose};
@@ -144,7 +144,7 @@ pub(crate) async fn intention(app: &App, command: IntentionCommand) -> Result<()
             let principals = Extent { sections: Vec::new(), ready_in: None, ready: 0, unread: 0 };
             let (mut listed, mut active, mut unreadable) = (HashSet::new(), Vec::new(), Vec::new());
             for h in working_set::read(graph, app.holder(), &principals).await? {
-                for (id, assigned) in intentions::assigned_to(graph, h.principal).await? {
+                for Assigned { id, intention: assigned, .. } in intentions::assigned_to(graph, h.principal).await? {
                     if !listed.insert(id) {
                         continue;
                     }

@@ -87,7 +87,7 @@ keep it when you update the wallboard.
 | Field | Meaning |
 | --- | --- |
 | `project_id` | Required. The UUID of the project to show, across all its scopes. In one of the project's repositories, `fwd daemon status` prints it as `project`. |
-| `statuses` | The statuses to show, from `proposed`, `open`, `in_progress` and `in_review`; `["in_progress"]` by default. Done, cancelled and rejected tasks are never shown. |
+| `statuses` | The statuses to show, from `proposed`, `open`, `in_progress`, `on_hold` and `in_review`; `["in_progress"]` by default. A task on hold has the status `on_hold` and no other, so it shows only where `on_hold` is among them. Done, cancelled and rejected tasks are never shown. |
 | `max_rows` | The most cards in one column, from 3 to 16; 8 by default. More cards make more columns, so no task is dropped. |
 | `node_width` | A card's width at 100% text size, from 240 to 640; 360 by default. |
 | `text_scale_percent` | The text size, from 80 to 160; 100 by default. Cards, padding and badges grow with the text, so a card shows as much of its task as before. |

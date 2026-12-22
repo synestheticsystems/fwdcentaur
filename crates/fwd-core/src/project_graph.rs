@@ -18,7 +18,8 @@
 //!   record of another project does. An id a record holds (a relation's
 //!   end, a message's author, a task's assignee or scope, a cited decision) is followed wherever
 //!   its record is ([`ProjectGraph::follow`]), and the record comes with its project, which a
-//!   reader names beside it.
+//!   reader names beside it; a view that shows such a record listens to it wherever it is
+//!   ([`ProjectGraph::query_followed`]).
 //! - An id someone types names a record of any project (D181): the resolver reads the former ids
 //!   that start with it ([`ProjectGraph::former_ids_starting`]), the project's ids that start with
 //!   it ([`ProjectGraph::ids_starting`]) and, when no record of the project has an id that starts
@@ -34,10 +35,12 @@
 //!   ([`ProjectGraph::unfinished_tasks_assigned_to`]), the open questions it asked
 //!   ([`ProjectGraph::open_questions_by`]) and those asked of it by its id
 //!   ([`ProjectGraph::open_questions_to`]) in every project, each with its project, which the
-//!   reader names beside it (`working_set`); and a fourth, given a question's id, the answers in
-//!   its thread ([`ProjectGraph::answers_to`]), wherever they were written (`session_view`). Each
-//!   has a live form that follows the same rule. No read takes a caller's selection across
-//!   projects.
+//!   reader names beside it (`working_set`); a fourth, given a question's id, the answers in its
+//!   thread ([`ProjectGraph::answers_to`]), wherever they were written (`session_view`); and a
+//!   fifth, given several principals' ids, the unfinished tasks assigned to any of them
+//!   ([`ProjectGraph::unfinished_tasks_assigned_to_any`]), which reads those of a session's retired
+//!   principals at once, however many it has. Each has a live form that follows the same rule. No
+//!   read takes a caller's selection across projects.
 //! - Which principal session a Claude Code conversation belongs to is read wherever it was recorded
 //!   ([`ProjectGraph::sessions_of_conversation`], `conversations`), since a session's agents act in
 //!   several projects and the record names only the one its command ran in.
@@ -226,6 +229,19 @@ fn equals(field: &str, value: Value) -> Predicate<Parsed> {
     comparing(field, ComparisonOperator::Equal, value)
 }
 
+/// `<field> IN (<ids>)`, each id a typed literal, as [`comparing`] gives one; no id is among none,
+/// since `IN ()` is no predicate the query language reads.
+fn among(field: &str, ids: &BTreeSet<EntityId>) -> Predicate<Parsed> {
+    if ids.is_empty() {
+        return Predicate::False;
+    }
+    Predicate::Comparison {
+        left: Box::new(Expr::Path(PathExpr { component: None, steps: vec![field.to_string()] })),
+        operator: ComparisonOperator::In,
+        right: Box::new(Expr::ExprList(ids.iter().map(|id| Expr::Literal(Value::EntityId(*id))).collect())),
+    }
+}
+
 /// The values of the text `field` that start with `prefix`, an ASCII text: from `prefix` up to,
 /// not including, the text whose last character is the one after `prefix`'s. The store compares
 /// text by its bytes (SQLite's binary collation), as Ankurah does where it reads a predicate
@@ -276,6 +292,18 @@ fn touching(end: &str, id: EntityId, kind: Option<RelationKind>) -> Selection<Pa
 /// what [`ProjectGraph::unfinished_tasks_assigned_to`] reads, and its live form.
 fn unfinished_tasks_assigned_to(principal: EntityId) -> anyhow::Result<Selection<Parsed>> {
     with_id("assignee = ? AND status != 'done' AND status != 'cancelled' AND status != 'rejected'", principal)
+}
+
+/// The tasks assigned to any of `principals` that are not done, cancelled or rejected, of every
+/// project: what [`ProjectGraph::unfinished_tasks_assigned_to_any`] reads, and its live form.
+fn unfinished_tasks_assigned_to_any(principals: &BTreeSet<EntityId>) -> anyhow::Result<Selection<Parsed>> {
+    // `IN` is no range of an index, so an engine that evaluates a predicate row by row, as the
+    // browser's does, weighs every task it holds, and a task assigned to no one lacks `assignee`:
+    // guarded by IS NOT NULL for Ankurah task g5M3ZVqe, as `open_questions_by` is.
+    let unfinished = "status != 'done' AND status != 'cancelled' AND status != 'rejected' AND assignee IS NOT NULL";
+    let assigned =
+        Predicate::And(Box::new(with_ids(unfinished, &[])?.predicate), Box::new(among("assignee", principals)));
+    Ok(selecting(assigned))
 }
 
 /// The open messages `principal` wrote that ask someone, or no one in particular, of every project.
@@ -692,6 +720,18 @@ impl ProjectGraph {
         Ok(self.ctx.fetch(unfinished_tasks_assigned_to(principal)?).await?)
     }
 
+    /// The tasks assigned to any of `principals` that are not done, cancelled or rejected, of every
+    /// project, read at once however many the principals are; none for no principal.
+    pub async fn unfinished_tasks_assigned_to_any(
+        &self,
+        principals: &BTreeSet<EntityId>,
+    ) -> anyhow::Result<Vec<TaskView>> {
+        if principals.is_empty() {
+            return Ok(Vec::new());
+        }
+        Ok(self.ctx.fetch(unfinished_tasks_assigned_to_any(principals)?).await?)
+    }
+
     /// The open messages `principal` wrote that ask someone, or no one in particular, of every
     /// project: a message moved with its task keeps its author.
     pub async fn open_questions_by(&self, principal: EntityId) -> anyhow::Result<Vec<MessageView>> {
@@ -816,13 +856,22 @@ impl ProjectGraph {
     }
 }
 
-/// The live forms of the reads of what an agent holds, each given one principal's id, or one
-/// message's, and building its own selection, as the reads do: what a view that follows a working
-/// set listens to, to read it again when one of them changes (`live_read`).
+/// The live forms of the reads of what an agent holds, each given one principal's id, several
+/// principals' or one message's, and building its own selection, as the reads do, and of the
+/// following of an id one of its records holds: what a view that follows a working set listens to,
+/// to read it again when one of them changes (`live_read`).
 impl ProjectGraph {
     /// A live query on what [`ProjectGraph::unfinished_tasks_assigned_to`] reads.
     pub fn query_unfinished_tasks_assigned_to(&self, principal: EntityId) -> anyhow::Result<LiveQuery<TaskView>> {
         Ok(self.ctx.query(unfinished_tasks_assigned_to(principal)?)?)
+    }
+
+    /// A live query on what [`ProjectGraph::unfinished_tasks_assigned_to_any`] reads.
+    pub fn query_unfinished_tasks_assigned_to_any(
+        &self,
+        principals: &BTreeSet<EntityId>,
+    ) -> anyhow::Result<LiveQuery<TaskView>> {
+        Ok(self.ctx.query(unfinished_tasks_assigned_to_any(principals)?)?)
     }
 
     /// A live query on what [`ProjectGraph::open_questions_by`] reads.
@@ -839,6 +888,14 @@ impl ProjectGraph {
     pub fn query_answers_to(&self, message: EntityId) -> anyhow::Result<LiveQuery<MessageView>> {
         Ok(self.ctx.query(answers_to(message)?)?)
     }
+
+    /// A live query on the record `id` of `V`'s model, wherever it is: the live form of following
+    /// an id a record holds ([`ProjectGraph::follow`]), which tells of each change to the record
+    /// the id names, its move to another project among them. An id the node holds no record of in
+    /// `V`'s model gives it no result.
+    pub fn query_followed<V: InProjectView>(&self, id: EntityId) -> Result<LiveQuery<V>, RetrievalError> {
+        self.ctx.query(selecting(equals("id", Value::EntityId(id))))
+    }
 }
 
 /// What a [`LiveFollow`] reads for the ids it is given.
@@ -852,20 +909,15 @@ enum Reads {
 
 impl Reads {
     fn predicate(self, ids: &BTreeSet<EntityId>) -> Predicate<Parsed> {
-        // `IN ()` is no predicate the query language reads: no id selects nothing.
+        // No id selects nothing.
         if ids.is_empty() {
             return Predicate::False;
         }
-        let among = |field: &str| Predicate::Comparison {
-            left: Box::new(Expr::Path(PathExpr { component: None, steps: vec![field.to_string()] })),
-            operator: ComparisonOperator::In,
-            right: Box::new(Expr::ExprList(ids.iter().map(|id| Expr::Literal(Value::EntityId(*id))).collect())),
-        };
         match self {
-            Reads::Records => among("id"),
+            Reads::Records => among("id", ids),
             Reads::RelationsMadeElsewhere { here } => {
                 let elsewhere = comparing("project", ComparisonOperator::NotEqual, Value::EntityId(here));
-                let touching = Predicate::Or(Box::new(among("from_id")), Box::new(among("to_id")));
+                let touching = Predicate::Or(Box::new(among("from_id", ids)), Box::new(among("to_id", ids)));
                 Predicate::And(Box::new(elsewhere), Box::new(touching))
             }
         }
@@ -1056,9 +1108,10 @@ impl ProjectTransaction {
 
 #[cfg(test)]
 mod tests {
-    use super::{answers_to, open_questions_by, open_questions_to};
+    use super::{answers_to, open_questions_by, open_questions_to, unfinished_tasks_assigned_to_any};
     use crate::query::evaluate;
     use ankurah::{EntityId, Value};
+    use std::collections::BTreeSet;
 
     /// The questions a principal asked, and those asked of it by its id, skip a message that lacks
     /// the paths they compare, as SQL skips it, where the browser's engine would fail the whole fetch
@@ -1076,6 +1129,26 @@ mod tests {
         assert_eq!((evaluate(&by, &reply), evaluate(&to, &reply)), (Ok(false), Ok(false)));
         assert_eq!((evaluate(&by, &asking), evaluate(&to, &asking)), (Ok(true), Ok(true)));
         assert_eq!((evaluate(&by, &of_no_one), evaluate(&to, &of_no_one)), (Ok(true), Ok(false)));
+    }
+
+    /// The unfinished tasks assigned to any of several principals skip a task assigned to no one,
+    /// which lacks the property they compare, as SQL skips it, where the browser's engine would
+    /// fail the whole fetch (Ankurah task g5M3ZVqe); they keep a task of any of the principals
+    /// until it is finished, and none of another principal's.
+    #[test]
+    fn the_tasks_assigned_to_any_of_several_principals_skip_a_task_assigned_to_no_one() {
+        let id = |n: u8| EntityId::from_bytes([n; 32]);
+        let assigned = unfinished_tasks_assigned_to_any(&BTreeSet::from([id(1), id(2)])).expect("a selection");
+        let status = |status: &str| ("status", Value::String(status.into()));
+        assert_eq!(evaluate(&assigned, &[status("open")]), Ok(false), "assigned to no one");
+        for principal in [id(1), id(2)] {
+            let theirs = |at: &str| [status(at), ("assignee", Value::EntityId(principal))];
+            assert_eq!(evaluate(&assigned, &theirs("in_progress")), Ok(true));
+            for finished in ["done", "cancelled", "rejected"] {
+                assert_eq!(evaluate(&assigned, &theirs(finished)), Ok(false), "{finished}");
+            }
+        }
+        assert_eq!(evaluate(&assigned, &[status("open"), ("assignee", Value::EntityId(id(3)))]), Ok(false));
     }
 
     /// The answers in a question's thread skip a message that opens a thread, which has no

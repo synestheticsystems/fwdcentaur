@@ -1,11 +1,12 @@
 //! The two kinds of string the view's document holds, so that whatever draws it can trust them: a
-//! title, a tag's text or a byline is plain text on one line, and each of `lines` one Markdown
-//! block. Neither holds a control character but the newline between a block's own lines, nor a
-//! bidirectional embedding, override or isolate, since a pane renders the strings as they are and
-//! those would draw a text as something other than it is. Each kind has a cap, so that the
-//! document's size is bounded whatever the records hold.
+//! title, a tag's text, the first words of the reason of a hold or a byline is plain text on one
+//! line, and each of `lines` one Markdown block. Neither holds a control character but the newline
+//! between a block's own lines, nor a bidirectional embedding, override or isolate, since a pane
+//! renders the strings as they are and those would draw a text as something other than it is. Each
+//! kind has a cap, so that the document's size is bounded whatever the records hold.
 
 use super::markdown;
+use crate::references::code_ranges;
 
 /// How many characters of a record's own text the view shows: past it the text is cut, saying so,
 /// so that one long task or question cannot crowd out the rest of the document.
@@ -14,6 +15,10 @@ pub(super) const TEXT_LIMIT: usize = 1_500;
 pub(super) const TITLE_LIMIT: usize = 200;
 /// How many characters of a tag's text the view shows.
 pub(super) const TAG_LIMIT: usize = 80;
+/// How many characters of the reason of a hold a row gives as its first words
+/// (`Row::hold_reason`), for a reader to show on a line or two beside the row's title; the first
+/// of the row's lines gives the reason whole.
+pub(super) const HOLD_REASON_LIMIT: usize = 80;
 /// How many characters of a line the view says of a list, of a row or of the whole document shows,
 /// a reason it gives among them.
 pub(super) const LINE_LIMIT: usize = 400;
@@ -41,6 +46,18 @@ pub(super) fn plain(text: &str, limit: usize) -> String {
     cut.truncate(cut.trim_end().len());
     cut.push('…');
     cut
+}
+
+/// `text` parted after its first line, where it goes on after one: that line and the rest, each
+/// without the whitespace around it. None for a text of one line; and none where the first line
+/// break is inside code, a fenced block that the parting would leave open.
+pub(super) fn first_line_and_rest(text: &str) -> Option<(&str, &str)> {
+    let text = text.trim();
+    let end = text.find(['\n', '\r'])?;
+    if code_ranges(text).iter().any(|code| code.contains(&end)) {
+        return None;
+    }
+    Some((text[..end].trim_end(), text[end..].trim_start()))
 }
 
 /// `text` as one Markdown block, or none when it holds nothing but whitespace: its line breaks
@@ -97,6 +114,18 @@ mod tests {
         assert_eq!(plain("abc\u{202E}def\u{2066}g\u{200D}h", 80), "abcdefg\u{200D}h", "a joiner stays");
         assert_eq!(plain(&"x".repeat(300), 200).chars().count(), 200);
         assert!(plain(&"word ".repeat(100), 20).ends_with('…'));
+    }
+
+    #[test]
+    fn a_text_parts_after_its_first_line_unless_it_has_one_line_or_the_break_is_inside_code() {
+        let parted =
+            first_line_and_rest("  Should the primer name the page?\r\n\n  It costs forty characters.\nA line.\n");
+        assert_eq!(parted, Some(("Should the primer name the page?", "It costs forty characters.\nA line.")));
+        assert_eq!(first_line_and_rest("May I cap the backoff? \n"), None, "one line, whatever ends it");
+        assert_eq!(first_line_and_rest(""), None);
+        assert_eq!(first_line_and_rest("```\nlet x = 1;\n```\nIs that right?"), None, "a fenced block opens it");
+        let after_code = first_line_and_rest("Is `x = 1` right?\nOr `x = 2`?");
+        assert_eq!(after_code, Some(("Is `x = 1` right?", "Or `x = 2`?")), "code within its first line");
     }
 
     #[test]

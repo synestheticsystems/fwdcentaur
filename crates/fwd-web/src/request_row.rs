@@ -44,7 +44,7 @@ use ankurah::EntityId;
 use fwd_core::model::*;
 use fwd_core::not_before;
 use fwd_core::ops::{self, MessageContext};
-use fwd_core::rules::{self, DecisionMove, NotReadyReason, Readiness, RuleError, Verb};
+use fwd_core::rules::{self, DecisionMove, NotReadyReason, Readiness, RuleError, ShownStatus, Verb};
 use leptos::prelude::*;
 use serde_json::Value;
 use std::collections::HashSet;
@@ -372,8 +372,8 @@ fn title(kind: Kind, subject: EntityId) -> AnyView {
             let Some(t) = store::task(subject) else {
                 return view! { <span class="muted">{empty::absent(subject, Some(Model::Task))}</span> }.into_any();
             };
-            let status = t.status().ok();
-            let ready = kind == Kind::Assignment && status == Some(TaskStatus::Open) && store::readiness(&t).is_ready();
+            let status = ops::shown_status(&t).ok();
+            let ready = kind == Kind::Assignment && status == Some(ShownStatus::Open) && store::readiness(&t).is_ready();
             let pill = match (ready, status) {
                 (true, _) => Some(view! { <span class="pill ready-pill">"ready"</span> }.into_any()),
                 (false, Some(s)) => {
@@ -454,9 +454,10 @@ fn meta(kind: Kind, subject: EntityId, sender: Option<EntityId>, at: Memo<i64>, 
     view! { {said} {between} <span class="request-age">{ago}</span> }.into_any()
 }
 
-/// Whether an assigned task is ready, or what holds it up: the tasks it waits on, as lozenges, its
-/// hold and a not-before date to come; none for a task its own status alone keeps from being ready
-/// (a row kept after its start), whose title's pill says that status.
+/// Whether an assigned task is ready, or what holds it up beyond its status: the tasks it waits on,
+/// as lozenges, and a not-before date to come; none for a task its status alone keeps from being
+/// ready (a row kept after its start, or after it was put on hold), whose title's pill says that
+/// status.
 fn readiness(t: &TaskView) -> Option<AnyView> {
     match store::readiness(t) {
         Readiness::Ready => Some("ready".into_any()),
@@ -468,12 +469,11 @@ fn readiness(t: &TaskView) -> Option<AnyView> {
                     _ => None,
                 })
                 .collect();
-            let held = reasons.iter().any(|r| matches!(r, NotReadyReason::Held(_)));
             let date = reasons.iter().find_map(|r| match r {
                 NotReadyReason::NotYetDue(date) => Some(format!("{} ", not_before::words(*date))),
                 _ => None,
             });
-            if blockers.is_empty() && !held && date.is_none() {
+            if blockers.is_empty() && date.is_none() {
                 return None;
             }
             let waits = (!blockers.is_empty()).then(|| {
@@ -481,7 +481,7 @@ fn readiness(t: &TaskView) -> Option<AnyView> {
                     blockers.into_iter().map(|id| lozenges::single(Target::Task(id))).collect();
                 view! { "waits on " {lozenges} }
             });
-            Some(view! { {held.then_some("on hold ")} {date} {waits} }.into_any())
+            Some(view! { {date} {waits} }.into_any())
         }
         Readiness::Unknown(_) => Some("what it waits on is unavailable".into_any()),
     }

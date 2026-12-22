@@ -24,6 +24,36 @@
     }
   },
   {
+    "name": "on-hold-beside-in-progress",
+    "input": {
+      "statuses": [
+        "in_progress",
+        "on_hold"
+      ]
+    },
+    "expected": {
+      "schema_version": 1,
+      "theme": "dark-aubergine",
+      "theme_schedule": null,
+      "statuses": [
+        "in_progress",
+        "on_hold"
+      ],
+      "max_rows": 8,
+      "node_width": 360,
+      "text_scale_percent": 100,
+      "fit_to_screen": false,
+      "replay": {
+        "enabled": true,
+        "interval_seconds": 180
+      },
+      "sound": {
+        "enabled": false,
+        "volume": 30
+      }
+    }
+  },
+  {
     "name": "all-active-statuses-larger-text-fitted",
     "input": {
       "statuses": [

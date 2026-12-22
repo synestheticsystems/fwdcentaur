@@ -13,8 +13,9 @@ use super::{Document, ListKind};
 pub(super) const BUDGET: usize = 60_000;
 
 /// Leaves rows out of `document` until it takes [`BUDGET`] bytes or fewer: from the end of the
-/// least important list with any left, waiting on others before holds before waiting on you, the
-/// last group's before the first's. Each list that lost rows says how many it shows of how many,
+/// least important list with any left, the tasks on hold before the backlog, then what waits on
+/// others, then the active tasks, and last what waits on the person, the last group's before the
+/// first's. Each list that lost rows says how many it shows of how many,
 /// and gives `more(group, list)`, the page's own list of them, where there is one. Should the
 /// document still pass the budget with no rows, groups are left out from the end, and a line says
 /// how many; and should it pass it with no group, the rows of the session's own sections go, the
@@ -24,7 +25,9 @@ pub(super) fn within_budget(document: &mut Document, more: impl Fn(usize, ListKi
     if total <= BUDGET {
         return;
     }
-    let order: Vec<(usize, usize)> = [ListKind::WaitsOnOthers, ListKind::Holds, ListKind::WaitsOnYou]
+    let least_important_first =
+        [ListKind::OnHold, ListKind::Backlog, ListKind::WaitsOnOthers, ListKind::ActiveTasks, ListKind::WaitsOnYou];
+    let order: Vec<(usize, usize)> = least_important_first
         .into_iter()
         .flat_map(|kind| {
             document
@@ -109,6 +112,8 @@ mod tests {
             kind: RowKind::Task,
             title: format!("Task {n}"),
             title_is_cut: false,
+            about: None,
+            hold_reason: None,
             tags: Vec::new(),
             lines: vec!["word ".repeat(words)],
             attribution: None,
@@ -121,6 +126,7 @@ mod tests {
         Group {
             id: EntityId::from_bytes([255; 32]),
             title: "impl-sam".into(),
+            own_thread: false,
             tags: Vec::new(),
             lines: Vec::new(),
             sections: lists
@@ -150,25 +156,28 @@ mod tests {
     /// its root with it, stays within the budget.
     #[test]
     fn past_the_budget_the_least_important_rows_go_first_and_each_cut_list_says_so() {
-        let lists = [(ListKind::WaitsOnYou, 20), (ListKind::Holds, 20), (ListKind::WaitsOnOthers, 20)];
+        // Sixteen rows a list: what waits on the person, of both groups, takes about three quarters
+        // of the budget, so that the rest holds some of one more list, not all of it.
+        let lists = [(ListKind::WaitsOnYou, 16), (ListKind::ActiveTasks, 16), (ListKind::WaitsOnOthers, 16)];
         let mut doc = document(vec![group(&lists), group(&lists)]);
         let more = |g: usize, kind: ListKind| (kind == ListKind::WaitsOnYou).then(|| format!("#/questions?g={g}"));
         within_budget(&mut doc, more);
         assert!(serde_json::to_string(&doc).unwrap().len() <= BUDGET);
         let shown = |g: usize| doc.principals[g].sections.iter().map(|s| s.shown).collect::<Vec<_>>();
-        // Every row of waiting on others and of the second group's holds goes before any of the
-        // first group's holds, and nothing waiting on the person goes while anything else is left.
+        // Every row of waiting on others and of the second group's active tasks goes before any of
+        // the first group's active tasks, and nothing waiting on the person goes while anything
+        // else is left.
         assert_eq!(shown(1)[2], 0);
         assert_eq!(shown(0)[2], 0);
         assert_eq!(shown(1)[1], 0);
-        assert!(shown(0)[1] > 0 && shown(0)[1] < 20, "{:?}", shown(0));
-        assert_eq!((shown(0)[0], shown(1)[0]), (20, 20));
-        let holds = &doc.principals[0].sections[1];
+        assert!(shown(0)[1] > 0 && shown(0)[1] < 16, "{:?}", shown(0));
+        assert_eq!((shown(0)[0], shown(1)[0]), (16, 16));
+        let active = &doc.principals[0].sections[1];
         assert_eq!(
-            holds.lines,
-            [format!("{} of 20 shown; the rest are left out to keep this view short.", holds.shown)]
+            active.lines,
+            [format!("{} of 16 shown; the rest are left out to keep this view short.", active.shown)]
         );
-        assert_eq!(holds.more, None);
+        assert_eq!(active.more, None);
         assert!(doc.principals[0].sections[0].lines.is_empty() && doc.principals[0].sections[0].more.is_none());
 
         // Waiting On You, cut, gives the page's list of it.
@@ -178,6 +187,32 @@ mod tests {
         assert!(waits.shown < 80);
         assert_eq!(waits.more.as_deref(), Some("#/questions?g=0"));
         assert_eq!(waits.lines, [format!("{} of 80 shown; the page lists them all.", waits.shown)]);
+    }
+
+    /// The lists lose their rows in one order: the tasks on hold, then the backlog, what waits on
+    /// others, the active tasks, and last what waits on the person. Whatever the document's size,
+    /// a list has lost a row only once every list less important than it is empty; and as the
+    /// document grows each of the first four is cut in its turn, while what waits on the person
+    /// stays whole.
+    #[test]
+    fn a_list_loses_rows_only_once_every_list_less_important_than_it_is_empty() {
+        // As a group holds them, and then by how soon each is cut, by its place in the group.
+        let in_the_group =
+            [ListKind::WaitsOnYou, ListKind::ActiveTasks, ListKind::Backlog, ListKind::OnHold, ListKind::WaitsOnOthers];
+        let cut_first = [3, 2, 4, 1, 0];
+        let mut cut_into = [false; 5];
+        for rows in (8..=36).step_by(2) {
+            let mut doc = document(vec![group(&in_the_group.map(|kind| (kind, rows)))]);
+            within_budget(&mut doc, |_, _| None);
+            assert!(serde_json::to_string(&doc).unwrap().len() <= BUDGET, "{rows} rows a list");
+            let shown: Vec<usize> = cut_first.iter().map(|&list| doc.principals[0].sections[list].shown).collect();
+            for (later, &kept) in shown.iter().enumerate() {
+                let emptied_before = shown[..later].iter().all(|&earlier| earlier == 0);
+                assert!(kept == rows || emptied_before, "{rows} rows a list, shown in the order of the cut: {shown:?}");
+                cut_into[later] |= kept < rows;
+            }
+        }
+        assert_eq!(cut_into, [true, true, true, true, false], "which lists a cut reached, in its order");
     }
 
     /// Groups that pass the budget with no rows left are left out from the end, and the document
@@ -202,7 +237,7 @@ mod tests {
     /// saying how many it shows, and the document stays within the budget.
     #[test]
     fn the_sessions_own_section_loses_rows_only_once_every_group_is_gone() {
-        let mut doc = document(vec![group(&[(ListKind::Holds, 1)])]);
+        let mut doc = document(vec![group(&[(ListKind::ActiveTasks, 1)])]);
         let intentions = List {
             section: ListKind::ActiveIntentions,
             prominence: Prominence::Primary,
@@ -225,7 +260,7 @@ mod tests {
     /// Within the budget nothing is left out, and nothing is said.
     #[test]
     fn within_the_budget_nothing_is_left_out() {
-        let mut doc = document(vec![group(&[(ListKind::Holds, 3)])]);
+        let mut doc = document(vec![group(&[(ListKind::ActiveTasks, 3)])]);
         let before = doc.clone();
         within_budget(&mut doc, |_, _| Some("#/x".into()));
         assert_eq!(doc, before);

@@ -166,7 +166,7 @@ pub fn Intention(
                 }
             })}
             <details open=opened>
-                <Head row=row at=at hidden=Signal::derive(move || doing.get() == Doing::Retitling)/>
+                <Head doc=doc row=row at=at hidden=Signal::derive(move || doing.get() == Doing::Retitling)/>
                 <div class="record-body">
                     <Words row=row/>
                     // Hidden rather than taken away while the person does something else, so that
@@ -361,6 +361,7 @@ mod tests {
         let group = |n: u8, name: &str| Group {
             id: id(n),
             title: name.into(),
+            own_thread: true,
             tags: Vec::new(),
             lines: Vec::new(),
             sections: Vec::new(),

@@ -241,16 +241,19 @@ const statusWithHeaders = (url, headers) => new Promise((resolve, reject) => {
     if (process.env.SCREENSHOT) await page.screenshot({ path: process.env.SCREENSHOT });
     const availability = await page.locator('.wallboard-node').evaluateAll(nodes => ({
       blocked:nodes.filter(n=>[...n.querySelectorAll('.wallboard-availability text')].some(t=>t.textContent==='Blocked')).length,
-      held:nodes.filter(n=>[...n.querySelectorAll('.wallboard-availability text')].some(t=>t.textContent==='On hold')).length,
+      // A card on hold says so as its status; a chip says it only for a hold that shows as no status.
+      held:nodes.filter(n=>n.classList.contains('status-on_hold')||[...n.querySelectorAll('.wallboard-availability text')].some(t=>t.textContent==='On hold')).length,
       unknown:nodes.filter(n=>[...n.querySelectorAll('.wallboard-availability text')].some(t=>t.textContent==='Dependency unknown')).length,
     }));
     console.log('AVAILABILITY '+JSON.stringify(availability));
     if (process.env.EXPECTED_AVAILABILITY) {
       const expected=JSON.parse(fs.readFileSync(process.env.EXPECTED_AVAILABILITY));
-      const shown=await page.locator('.wallboard-node').evaluateAll(nodes=>nodes.map(n=>({id:n.dataset.id,labels:[...n.querySelectorAll('.wallboard-availability text')].map(t=>t.textContent)})));
+      const shown=await page.locator('.wallboard-node').evaluateAll(nodes=>nodes.map(n=>({id:n.dataset.id,onHold:n.classList.contains('status-on_hold'),labels:[...n.querySelectorAll('.wallboard-availability text')].map(t=>t.textContent)})));
       for(const card of shown){
         const item=expected.find(x=>x.id===card.id);if(!item)continue;
-        assert.deepEqual(card.labels,[[item.held,'On hold'],[item.blocked,'Blocked'],[item.issue,'Check dependency'],[item.unknown,'Dependency unknown']].filter(([show])=>show).map(([,label])=>label));
+        // The status of a card on hold says that it is held, and no chip says it again.
+        assert.ok(item.held||!card.onHold,'a card on hold is held');
+        assert.deepEqual(card.labels,[[item.held&&!card.onHold,'On hold'],[item.blocked,'Blocked'],[item.issue,'Check dependency'],[item.unknown,'Dependency unknown']].filter(([show])=>show).map(([,label])=>label));
       }
       console.log('PASS availability labels agree with independently read fwd readiness');
     }

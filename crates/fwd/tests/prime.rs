@@ -123,6 +123,10 @@ impl Drop for Scratch {
     }
 }
 
+/// What prime tells an agent of keeping its lists true, where its tasks and its questions are both
+/// among them.
+const UPKEEP: &str = "Keep these lists true as you work, not at the end: `fwd task hold <id> --reason <why>` when you stop working on a task, `fwd task release <id>` when you go on, `fwd task submit <id> --evidence <what shows it>` once it is merged or finished; `fwd message resolve <id>` when a question you asked is answered, `fwd ask` for a new one; `fwd intention unassign <id>` when an intention no longer guides the work. The person reads them beside your chat as what is current.";
+
 /// What alpha holds for the session's own thread, `impl-sam`, once [`one_of_each`] has run.
 struct Held {
     asked_of_it: String,
@@ -180,6 +184,7 @@ fn one_read_covers_each_principal_bound_to_the_agent_in_every_project() -> Resul
     s.made(&s.beta, None, &["task", "create", "Write the primer"])?;
     let held_in_beta = s.made(&s.beta, None, &["task", "create", "Name the page"])?;
     s.json(&s.beta, None, &["task", "assign", &held_in_beta, "lead-sam"])?;
+    s.json(&s.beta, Some("main"), &["task", "start", &held_in_beta])?;
 
     let primed = s.json(&s.alpha, Some("main"), &["prime"])?;
     let principals = primed["principals"].as_array().ok_or_else(|| anyhow!("no principals in {primed}"))?;
@@ -250,9 +255,10 @@ fn a_session_named_on_the_command_reads_as_its_own_thread_whoever_runs_it_and_wr
 }
 
 /// What the agent holds comes first, most important first, one line per record by its short id:
-/// the question asked of it, the one it asked, the task it started and the one it is to start,
-/// its unread notifications, then the ready task it could start, whose title on two lines is
-/// printed on one; the task assigned to it is not listed again as ready.
+/// the question asked of it, the one it asked, its active tasks, which is the one it started, with
+/// the one it is to start counted as its backlog, its unread notifications, then the ready task it
+/// could start, whose title on two lines is printed on one; the task assigned to it is not listed
+/// as ready. After the lists it is told to keep them true as it works, and how to go on.
 #[test]
 fn what_the_agent_holds_is_listed_most_important_first_one_line_each() -> Result<()> {
     let s = Scratch::new()?;
@@ -270,9 +276,9 @@ fn what_the_agent_holds_is_listed_most_important_first_one_line_each() -> Result
         format!("{} from @tester: does the retry cover the page too?", short(&held.asked_of_it)?),
         "Questions you asked (1):".into(),
         format!("{} to @tester: should the primer name the page?", short(&held.it_asked)?),
-        "Assigned to you (2):".into(),
+        "Active tasks (1):".into(),
         format!("{} Retry on disconnect [in_progress]", short(&held.started)?),
-        format!("{} Log each retry [open]", short(&held.to_start)?),
+        "Backlog: 1".into(),
         "Unread notifications (3):".into(),
     ];
     assert_eq!(lines[..9], held_and_asked, "{primed}");
@@ -285,10 +291,56 @@ fn what_the_agent_holds_is_listed_most_important_first_one_line_each() -> Result
         [
             "Ready to start (1):".to_string(),
             format!("{} Cap the backoff", short(&held.ready)?),
+            UPKEEP.into(),
             "Use `fwd task next --claim` to take work, `fwd inbox pop` to read notifications.".into(),
         ],
         "{primed}"
     );
+    Ok(())
+}
+
+/// Prime lists as active the tasks the agent works on now and counts the others (D287, "Active
+/// Tasks lists only what is being worked on now; what is next up for the session is its backlog,
+/// shown as a count"; D281, "A task on hold has the status on hold: it is in progress nowhere"):
+/// the task it started is listed, the one it is to start is counted as its backlog, and one on
+/// hold as on hold, in the text and in the JSON, a count of none left out of the text. Released,
+/// a task is listed again, and one that is started leaves the backlog for the list.
+#[test]
+fn the_backlog_and_the_tasks_on_hold_are_counted_and_not_listed_among_the_active_tasks() -> Result<()> {
+    let s = Scratch::new()?;
+    let held = one_of_each(&s)?;
+    let short = |id: &str| -> Result<String> { Ok(short_id(&id.parse::<EntityId>()?)) };
+    let started = format!("{} Retry on disconnect [in_progress]", short(&held.started)?);
+    // The lines after the one saying who the agent is, and the section of its tasks in the JSON:
+    // the ids it lists, then how many it counts as listed, in the backlog and on hold.
+    let primed = || -> Result<(Vec<String>, Vec<String>, [Value; 3])> {
+        let text = s.text(&s.alpha, Some("main"), &["prime", "--format", "text", "--include", "assigned"])?;
+        let json = s.json(&s.alpha, Some("main"), &["prime", "--include", "assigned"])?;
+        let principal = &json["principals"][0];
+        let section = &principal["sections"][0];
+        assert_eq!((&section["section"], &section["shown"]), (&json!("assigned"), &section["of"]), "{principal}");
+        let counts = [section["of"].clone(), section["backlog"].clone(), section["on_hold"].clone()];
+        Ok((text.lines().skip(1).map(str::to_string).collect(), ids(principal, "assigned"), counts))
+    };
+    let told = UPKEEP
+        .replace("; `fwd message resolve <id>` when a question you asked is answered, `fwd ask` for a new one", "");
+
+    let (lines, listed, counts) = primed()?;
+    assert_eq!(lines, ["Active tasks (1):", started.as_str(), "Backlog: 1", told.as_str()]);
+    assert_eq!((listed, counts), (vec![held.started.clone()], [json!(1), json!(1), json!(0)]));
+
+    let reason = "waits for the merge of pull request 12";
+    s.json(&s.alpha, Some("main"), &["task", "hold", &held.started, "--reason", reason])?;
+    let (lines, listed, counts) = primed()?;
+    assert_eq!(lines, ["Backlog: 1", "On hold: 1", told.as_str()], "no heading over no active task");
+    assert_eq!((listed, counts), (Vec::new(), [json!(0), json!(1), json!(1)]));
+
+    s.json(&s.alpha, Some("main"), &["task", "release", &held.started])?;
+    s.json(&s.alpha, Some("main"), &["task", "start", &held.to_start])?;
+    let (lines, listed, counts) = primed()?;
+    let now_started = format!("{} Log each retry [in_progress]", short(&held.to_start)?);
+    assert_eq!(lines, ["Active tasks (2):", started.as_str(), now_started.as_str(), told.as_str()]);
+    assert_eq!((listed, counts), (vec![held.started.clone(), held.to_start.clone()], [json!(2), json!(0), json!(0)]));
     Ok(())
 }
 
@@ -392,9 +444,13 @@ fn the_json_holds_the_records_the_text_lists() -> Result<()> {
             assert_eq!(r["path"], json!(route), "{r}");
         }
     }
+    // Less the headings, the count of the backlog, and what the agent is told.
     let text_lines: Vec<&str> = text
         .lines()
-        .filter(|line| !line.ends_with(':') && !line.starts_with("fwdcentaur ") && !line.starts_with("Use "))
+        .filter(|line| {
+            !line.ends_with(':')
+                && !["fwdcentaur ", "Backlog: ", "Keep ", "Use "].iter().any(|said| line.starts_with(said))
+        })
         .collect();
     assert_eq!(as_lines, text_lines, "{json}\n{text}");
     let sections: Vec<(&str, u64, u64)> = principal["sections"]
@@ -405,13 +461,13 @@ fn the_json_holds_the_records_the_text_lists() -> Result<()> {
         .collect();
     assert_eq!(
         sections,
-        [("asked_of_you", 1, 1), ("you_asked", 1, 1), ("assigned", 2, 2), ("unread", 3, 3), ("ready", 1, 1)]
+        [("asked_of_you", 1, 1), ("you_asked", 1, 1), ("assigned", 1, 1), ("unread", 3, 3), ("ready", 1, 1)]
     );
     assert!(json["page"].as_str().is_some_and(|page| page.starts_with("http://127.0.0.1:")), "{json}");
     Ok(())
 }
 
-/// Work moved to another project is still the agent's: a task assigned to it and the questions
+/// Work moved to another project is still the agent's: a task it started and the questions
 /// about it, one asked of it and one it asked, moved from alpha to beta, are listed under its
 /// principal of alpha, each naming beta on its line and in the JSON, which gives each a path there,
 /// as it gives the task that stayed one in alpha.
@@ -420,9 +476,10 @@ fn work_moved_to_another_project_is_still_held_and_names_where_it_is() -> Result
     let s = Scratch::new()?;
     s.json(&s.alpha, Some("main"), &["principal", "add", "impl-sam", "--role", "implementer"])?;
     let stayed = s.made(&s.alpha, None, &["task", "create", "Cap the backoff"])?;
-    s.json(&s.alpha, None, &["task", "assign", &stayed, "impl-sam"])?;
     let task = s.made(&s.alpha, None, &["task", "create", "Retry on disconnect"])?;
-    s.json(&s.alpha, None, &["task", "assign", &task, "impl-sam"])?;
+    for started in [&stayed, &task] {
+        s.json(&s.alpha, Some("main"), &["task", "start", started])?;
+    }
     let it_asked = s.made(&s.alpha, Some("main"), &["ask", "--to", "tester", "--about", &task, "which backoff?"])?;
     let asked_of_it = s.made(&s.alpha, None, &["ask", "--to", "impl-sam", "--about", &task, "how long a wait?"])?;
     s.json(&s.alpha, None, &["task", "move", "--to", "beta", &task])?;
@@ -450,7 +507,7 @@ fn work_moved_to_another_project_is_still_held_and_names_where_it_is() -> Result
     let beta_named = json!({"id": beta, "name": "beta"});
     assert_eq!(paths, [(&json!(stayed), &Value::Null, &kept), (&json!(task), &beta_named, &moved)], "{json}");
     let text = s.text(&s.alpha, Some("main"), &["prime", "--format", "text"])?;
-    let line = format!("{} Retry on disconnect [open] in beta", short_id(&task.parse()?));
+    let line = format!("{} Retry on disconnect [in_progress] in beta", short_id(&task.parse()?));
     assert!(text.lines().any(|l| l == line), "{text}");
     Ok(())
 }
@@ -702,7 +759,7 @@ fn a_project_named_on_the_command_is_read_where_the_directory_finds_several() ->
     Ok(())
 }
 
-/// The command the last line names for the rest of the assigned tasks reads the same working set:
+/// The command the last line names for the rest of the active tasks reads the same working set:
 /// it carries the `--project` and the `--as` the caller typed.
 #[test]
 fn the_command_that_prints_the_rest_reads_the_same_working_set() -> Result<()> {
@@ -710,7 +767,7 @@ fn the_command_that_prints_the_rest_reads_the_same_working_set() -> Result<()> {
     s.json(&s.beta, None, &["--as", "lead-b", "principal", "add", "lead-b", "--role", "lead"])?;
     for title in ["Name the page", "Draw the panel", "Link the records"] {
         let task = s.made(&s.beta, None, &["task", "create", title])?;
-        s.json(&s.beta, None, &["task", "assign", &task, "lead-b"])?;
+        s.json(&s.beta, None, &["--as", "lead-b", "task", "start", &task])?;
     }
     let text = s.text(
         &s.alpha,
@@ -719,7 +776,7 @@ fn the_command_that_prints_the_rest_reads_the_same_working_set() -> Result<()> {
     )?;
     let last = text.lines().last().unwrap_or_default();
     assert!(
-        last.contains("0 of 3 tasks assigned to you")
+        last.contains("0 of 3 active tasks")
             && last.contains("`fwd --project 'beta' --as 'lead-b' prime --format text`"),
         "{text}"
     );

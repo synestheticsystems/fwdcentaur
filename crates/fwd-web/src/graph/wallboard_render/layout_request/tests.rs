@@ -47,6 +47,18 @@ fn wallboard_union_uses_real_layout_and_ports_fit_cards_with_different_footer_he
     assert_eq!(placed["boxes"][1]["x"].as_f64().unwrap() - placed["boxes"][0]["x"].as_f64().unwrap(), 740.0);
 }
 
+/// A card of a task on hold, whose status the runtime reads back from the frame as on hold, is a
+/// card a frame can give: a request that holds one is laid out, each card placed.
+#[test]
+fn a_layout_request_with_a_card_on_hold_is_laid_out() {
+    let request = serde_json::json!({"node_width": 440, "max_rows": 8,
+        "nodes": [{"id": "a", "title": "First", "priority": 1, "status": "in_progress", "height": 149},
+            {"id": "b", "title": "Second", "priority": 1, "status": "on_hold", "height": 149}],
+        "edges": []});
+    let placed: serde_json::Value = serde_json::from_str(&wallboard_layout_json(request.to_string())).unwrap();
+    assert_eq!(placed["boxes"].as_array().map(Vec::len), Some(2), "{placed}");
+}
+
 /// A layout request that breaks one rule, said in words and as the edit of a good request that
 /// makes it.
 type BrokenRule = (&'static str, fn(&mut serde_json::Value));

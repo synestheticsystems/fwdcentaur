@@ -1,5 +1,6 @@
 //! The client projection of the versioned settings contract used by the launcher and presentation runtime.
 use fwd_core::model::TaskStatus;
+use fwd_core::rules::ShownStatus;
 use serde_json::{json, Value};
 use std::sync::LazyLock;
 
@@ -87,12 +88,14 @@ pub struct Schedule {
     pub longitude: Option<f64>,
 }
 
-/// The settings that choose which tasks the display queries. The store binds them when it opens,
-/// for the page's lifetime: another selection needs a new query and a quiet new baseline, never a
-/// reactive edit that would present the change as task arrivals and departures.
+/// The settings that choose which tasks the display draws: those shown with one of `statuses`, so
+/// that a task on hold is drawn where on hold is chosen and under no other status (D281, "A task on
+/// hold has the status on hold: it is in progress nowhere"). The store binds the query that reads
+/// them when it opens, for the page's lifetime: another selection needs a new query and a quiet new
+/// baseline, never a reactive edit that would present the change as task arrivals and departures.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TaskSelection {
-    pub statuses: Vec<TaskStatus>,
+    pub statuses: Vec<ShownStatus>,
 }
 
 /// The settings that change only how the selected tasks are presented, while the display runs.
@@ -175,13 +178,26 @@ impl Settings {
 }
 
 impl TaskSelection {
-    pub fn keeps(&self, status: Option<TaskStatus>) -> bool {
+    /// Whether the display draws a task shown with `status`.
+    pub fn keeps(&self, status: Option<ShownStatus>) -> bool {
         status.is_some_and(|s| self.statuses.contains(&s))
     }
+
+    /// What the store's task query selects: the tasks that store a status one of the chosen ones is
+    /// shown for (`ShownStatus::stored`), of which the display draws those [`TaskSelection::keeps`]
+    /// keeps. The store holds no `on_hold`, and the hold is no part of the selection: the page's
+    /// store fails a whole fetch on a row that lacks a property its selection compares
+    /// (docs/design/web-ui.md, "Ankurah's IndexedDB gap").
     pub fn predicate(&self) -> String {
+        let mut stored: Vec<TaskStatus> = Vec::new();
+        for status in self.statuses.iter().flat_map(|shown| shown.stored()) {
+            if !stored.contains(status) {
+                stored.push(*status);
+            }
+        }
         format!(
             "created > 0 AND ({})",
-            self.statuses.iter().map(|s| format!("status = '{s}'")).collect::<Vec<_>>().join(" OR ")
+            stored.iter().map(|s| format!("status = '{s}'")).collect::<Vec<_>>().join(" OR ")
         )
     }
 }
@@ -207,6 +223,36 @@ mod tests {
                 assert_eq!(result.unwrap().json(), expected, "{}", case["name"]);
             }
         }
+    }
+
+    /// A selection reads from the store the tasks that could be shown with one of its statuses and
+    /// keeps those that are: one that names on hold reads the open tasks and those in progress,
+    /// each once, and keeps of them the tasks on hold; one of in progress alone reads the tasks in
+    /// progress and keeps none of them that is on hold.
+    #[test]
+    fn a_selection_reads_the_stored_statuses_its_own_are_shown_for_and_keeps_a_task_by_its_shown_status() {
+        use fwd_core::rules::shown_status;
+        let selecting = |statuses: &[&str]| Settings::parse(&json!({ "statuses": statuses })).unwrap().selection;
+        let held = |stored| Some(shown_status(stored, Some("waits for the merge of pull request 12")));
+        let working = |stored| Some(shown_status(stored, None));
+
+        let on_hold = selecting(&["on_hold"]);
+        assert_eq!(on_hold.predicate(), "created > 0 AND (status = 'open' OR status = 'in_progress')");
+        for stored in [TaskStatus::Open, TaskStatus::InProgress] {
+            assert!(on_hold.keeps(held(stored)), "on hold, {stored} underneath");
+            assert!(!on_hold.keeps(working(stored)), "{stored}, with no hold");
+        }
+
+        let in_progress = selecting(&["in_progress"]);
+        assert_eq!(in_progress.predicate(), "created > 0 AND (status = 'in_progress')");
+        assert!(in_progress.keeps(working(TaskStatus::InProgress)));
+        assert!(!in_progress.keeps(held(TaskStatus::InProgress)), "a task on hold is in progress nowhere");
+        assert!(!selecting(&["open"]).keeps(held(TaskStatus::Open)));
+
+        let both = selecting(&["open", "on_hold", "in_progress"]);
+        assert_eq!(both.predicate(), "created > 0 AND (status = 'open' OR status = 'in_progress')", "each once");
+        assert!(both.keeps(held(TaskStatus::Open)) && both.keeps(working(TaskStatus::InProgress)));
+        assert!(!both.keeps(None), "nor a task whose status cannot be read");
     }
 
     #[test]
