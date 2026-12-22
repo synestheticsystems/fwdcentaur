@@ -23,10 +23,10 @@ pub enum LiveRead {
     /// Every project of the node, which a project made joins.
     Projects,
     /// The records of a Claude Code conversation, of every project: the one the first command that
-    /// carries the conversation with its session's key makes (`session_key`). Only
-    /// [`LiveRead::awaiting_conversation`] gives it, where the node holds a record of a
-    /// conversation.
-    SessionOfConversation(AwaitedConversation),
+    /// carries the conversation with its session's key makes, and its undoing by the back-out
+    /// (`session_key`). Only [`LiveRead::session_of_conversation`] gives it, where the node holds
+    /// a record of a conversation.
+    SessionOfConversation(FollowedConversation),
     /// Every record of a conversation of a Claude Code session, of every project, while the node
     /// holds none: any one made, by whichever command, says that the conversation a reader waits
     /// for may be recorded, and that [`LiveRead::SessionOfConversation`] can be listened to.
@@ -63,11 +63,11 @@ pub enum LiveRead {
 }
 
 /// The conversation whose records [`LiveRead::SessionOfConversation`] listens to, which only
-/// [`LiveRead::awaiting_conversation`] gives, where the node holds a record of a conversation:
+/// [`LiveRead::session_of_conversation`] gives, where the node holds a record of a conversation:
 /// where it holds none, the store would answer a read by conversation by loading every record it
 /// holds (`ProjectGraph::holds_session_conversations`).
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct AwaitedConversation(String);
+pub struct FollowedConversation(String);
 
 /// A live read open on the daemon, which calls the listener it was opened with at each change of
 /// its results, its first results included, until it is dropped.
@@ -86,13 +86,14 @@ impl Listening {
 }
 
 impl LiveRead {
-    /// What a reader waiting for the record of the conversation `conversation` listens to, through
-    /// `graph`, any project's graph of the node: the conversation's records where the node holds a
-    /// record of a conversation, and any record of a conversation where it holds none, whose first
-    /// one wakes the reader to read again and listen to the conversation's own.
-    pub async fn awaiting_conversation(graph: &ProjectGraph, conversation: &str) -> Result<LiveRead> {
+    /// What a reader named by the conversation `conversation` listens to for the session it belongs
+    /// to, through `graph`, any project's graph of the node: the conversation's records where the
+    /// node holds a record of a conversation, which tell of the one that names its session, made
+    /// or undone, and any record of a conversation where it holds none, whose first one wakes the
+    /// reader to read again and listen to the conversation's own.
+    pub async fn session_of_conversation(graph: &ProjectGraph, conversation: &str) -> Result<LiveRead> {
         Ok(match graph.holds_session_conversations().await? {
-            true => LiveRead::SessionOfConversation(AwaitedConversation(conversation.to_string())),
+            true => LiveRead::SessionOfConversation(FollowedConversation(conversation.to_string())),
             false => LiveRead::AnySessionConversation,
         })
     }
@@ -102,7 +103,7 @@ impl LiveRead {
     pub fn listen(&self, graph: &ProjectGraph, listener: Listener) -> Result<Listening> {
         Ok(match self {
             LiveRead::Projects => listening(graph.query_projects()?, listener),
-            LiveRead::SessionOfConversation(AwaitedConversation(conversation)) => {
+            LiveRead::SessionOfConversation(FollowedConversation(conversation)) => {
                 listening(graph.query_sessions_of_conversation(conversation)?, listener)
             }
             LiveRead::AnySessionConversation => listening(graph.query_every_session_conversation()?, listener),

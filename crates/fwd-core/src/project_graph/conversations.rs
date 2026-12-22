@@ -16,7 +16,7 @@
 //! those reads read nothing while the node holds no record of a conversation
 //! ([`ProjectGraph::holds_session_conversations`]), which a selection that names no property tells
 //! without loading the store, and a reader waiting for a conversation's first record listens for
-//! any record meanwhile: `LiveRead::awaiting_conversation` chooses which of the two live queries
+//! any record meanwhile: `LiveRead::session_of_conversation` chooses which of the two live queries
 //! here a reader opens, and nothing outside the crate opens either.
 
 use super::{equals, selecting, ProjectGraph};
@@ -47,9 +47,10 @@ impl ProjectGraph {
     }
 
     /// A live query on what [`ProjectGraph::sessions_of_conversation`] reads: the record a
-    /// conversation gains as the first command that carries it with its session's key records it.
-    /// Its first results are read by the conversation's property, so it is opened only where the
-    /// node holds a record of a conversation, as `LiveRead::awaiting_conversation` chooses.
+    /// conversation gains as the first command that carries it with its session's key records it,
+    /// and that record undone. Its first results are read by the conversation's property, so it is
+    /// opened only where the node holds a record of a conversation, as
+    /// `LiveRead::session_of_conversation` chooses.
     pub(crate) fn query_sessions_of_conversation(
         &self,
         conversation: &str,
@@ -72,7 +73,7 @@ impl ProjectGraph {
 
     /// A live query on every record of a conversation of a session, of every project: what a reader
     /// waiting for a conversation's first record listens to while the node holds none, as
-    /// `LiveRead::awaiting_conversation` chooses, whose first results are none and which changes
+    /// `LiveRead::session_of_conversation` chooses, whose first results are none and which changes
     /// with the first record made.
     pub(crate) fn query_every_session_conversation(
         &self,
