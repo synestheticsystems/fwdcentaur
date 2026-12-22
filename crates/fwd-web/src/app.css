@@ -3,17 +3,21 @@
   --bg: #f6f7f9;
   --panel: #ffffff;
   --ink: #1d2330;
-  --muted: #6b7382;
+  /* Small text in the muted colour holds 4.5 to 1 on the panel and on the page's ground, which is
+     also what stands behind a row under the pointer. */
+  --muted: #697180;
   --line: #e2e5ea;
   --accent: #2f6fed;
   --accent-ink: #ffffff;
   --unread: #fff8e6;
   --danger: #c23b3b;
   --ok: #2b8a4b;
-  /* The colour of a row's age in the companion view, by how fresh the row is (.row-tags time). */
-  --age-fresh: #1d2330;
+  /* The colour of a row's age in the companion view, by how fresh the row is (.row-tags time): the
+     freshest is the ink and the oldest the muted colour, in either theme, and the step between
+     them, halfway from one to the other, has a value of its own in each. */
+  --age-fresh: var(--ink);
   --age-recent: #434a58;
-  --age-old: #697180;
+  --age-old: var(--muted);
   /* The page's text takes its size and its fonts from what shows it, so that in VS Code's panel
      it reads as the workbench around it, and its code as the editor. VS Code puts the
      workbench's font (--vscode-font-size, 13 px by default, and --vscode-font-family) and the
@@ -41,9 +45,7 @@
     --line: #2b313b;
     --accent: #5b8cff;
     --unread: #2a2717;
-    --age-fresh: #e6e8ec;
     --age-recent: #c0c6cf;
-    --age-old: #9aa3b2;
   }
 }
 * { box-sizing: border-box; }
@@ -838,11 +840,10 @@ details[open] > summary > .hold-reason { display: none; }
 }
 /* How fresh a row is (fwd_core::session_view::Freshness), as a subtle difference in the colour of
    its age, a fresher row's standing out the more: one touched within a day in the ink colour, one
-   that has stood for seven days or longer as quiet as the tags beside it, and one between them
-   halfway between the two. Each step is an opaque colour of its own with a light and a dark value
-   (--age-fresh, --age-recent, --age-old), and none is below 4.5 to 1 against the view's ground or
-   a row's under the pointer, so that the oldest age still reads: in the light theme the old step
-   is a shade darker than the muted colour, which is 4.45 to 1 on a row under the pointer. */
+   that has stood for seven days or longer in the muted colour of the tags beside it, and one
+   between them halfway between the two (--age-fresh, --age-old, --age-recent). Each step is an
+   opaque colour with a light and a dark value, and none is below 4.5 to 1 against the view's
+   ground or a row's under the pointer, so that the oldest age still reads. */
 .row-tags time.fresh { color: var(--age-fresh); }
 .row-tags time.recent { color: var(--age-recent); }
 .row-tags time.old { color: var(--age-old); }
