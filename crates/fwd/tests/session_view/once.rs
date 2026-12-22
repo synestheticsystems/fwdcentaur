@@ -111,6 +111,39 @@ fn the_view_lists_each_principal_of_the_session_with_what_waits_on_the_person_fi
     Ok(())
 }
 
+/// An implementer whose job ends before its work is merged puts its task on hold for the merge and
+/// retires, as its skill tells it to. The person's view of the session keeps the task: the
+/// implementer's group stands after the lead's, with the task under On Hold and its reason, until
+/// the lead, the work merged, marks the task done, and then the group is gone.
+#[test]
+fn a_task_an_implementer_left_on_hold_as_it_retired_stays_in_the_view_until_the_lead_finishes_it() -> Result<()> {
+    let s = Scratch::new()?;
+    s.json(&s.alpha, Some("main"), &["principal", "add", "lead-sam", "--role", "lead"])?;
+    s.json(&s.alpha, Some("a1"), &["principal", "add", "impl-sam", "--role", "implementer"])?;
+    let task = s.made(&s.alpha, None, &["task", "create", "Draw the panel"])?;
+    s.json(&s.alpha, Some("a1"), &["task", "start", &task])?;
+    let waits = "waits for the merge of pull request 12";
+    s.json(&s.alpha, Some("a1"), &["task", "hold", &task, "--reason", waits])?;
+    s.json(&s.alpha, Some("a1"), &["principal", "retire", "impl-sam"])?;
+
+    let view = s.view()?;
+    let groups = view["principals"].as_array().ok_or_else(|| anyhow!("no principals in {view}"))?;
+    let named: Vec<&Value> = groups.iter().map(|g| &g["title"]).collect();
+    assert_eq!(named, [&json!("lead-sam"), &json!("impl-sam")], "{view}");
+    let left = &groups[1];
+    let sections: Vec<&Value> = left["sections"].as_array().into_iter().flatten().map(|s| &s["section"]).collect();
+    assert_eq!(sections, [&json!("on_hold")], "nothing else of a retired principal's is shown: {view}");
+    let parked = &list(left, "on_hold").expect("on hold")["records"][0];
+    assert_eq!((&parked["title"], &parked["tags"][0]["text"]), (&json!("Draw the panel"), &json!(waits)));
+    assert_eq!(parked["lines"], json!([format!("On hold: {waits}")]));
+
+    s.json(&s.alpha, Some("main"), &["task", "done", &task])?;
+    let view = s.view()?;
+    let named: Vec<&Value> = view["principals"].as_array().into_iter().flatten().map(|g| &g["title"]).collect();
+    assert_eq!(named, [&json!("lead-sam")], "finished, it is gone, and its agent's group with it: {view}");
+    Ok(())
+}
+
 /// Answer replies to the question in the person's words, exactly as the pane writes them on
 /// standard input, a leading hyphen and several lines included, run from any directory with no
 /// session in its environment, and prints nothing; the question then leaves what waits on the

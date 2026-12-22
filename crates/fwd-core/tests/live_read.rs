@@ -1,9 +1,10 @@
 //! The live forms of the reads of what an agent holds (`ProjectGraph::query_unfinished_tasks_assigned_to`,
-//! `query_open_questions_by`, `query_open_questions_to`, `query_answers_to`), over two projects of
-//! one node: each holds what its read reads, by the principal's or the question's id, wherever the
-//! records are, and lets a record go once it no longer matches, so that a view following a session
-//! hears of what was added, changed or closed in any project; and the live form of following an id
-//! one of those records holds (`query_followed`), which holds the record that id names.
+//! `query_unfinished_tasks_assigned_to_any`, `query_open_questions_by`, `query_open_questions_to`,
+//! `query_answers_to`), over two projects of one node: each holds what its read reads, by the
+//! principal's id, several principals' or the question's, wherever the records are, and lets a
+//! record go once it no longer matches, so that a view following a session hears of what was
+//! added, changed or closed in any project; and the live form of following an id one of those
+//! records holds (`query_followed`), which holds the record that id names.
 
 use ankurah::signals::Peek;
 use ankurah::{policy::DEFAULT_CONTEXT, EntityId, LiveQuery, View};
@@ -63,6 +64,33 @@ async fn the_tasks_assigned_to_a_principal_are_followed_wherever_they_are_until_
     ops::transition(&t.alpha, t.agent, task, Verb::Start, None).await?;
     ops::transition(&t.alpha, t.agent, task, Verb::Done, None).await?;
     assert_eq!(held(&assigned).await?, ids(&[]), "a finished task leaves");
+    Ok(())
+}
+
+/// The tasks assigned to any of several principals are held by one live read, wherever they are,
+/// each until it is done, and read at once by the read it is the live form of; a task of another
+/// principal's, or of no one's, is not among them, and no principal has no tasks.
+#[tokio::test]
+async fn the_tasks_assigned_to_any_of_several_principals_are_followed_wherever_they_are_until_finished() -> Result<()> {
+    let t = two().await?;
+    let other = ops::ensure_principal(&t.beta, "impl-sam", "impl-sam", PrincipalKind::Agent, None).await?;
+    let create = |title: &str| CreateTask { title: title.into(), ..Default::default() };
+    let ours = ops::create_task(&t.alpha, t.agent, create("Cap the backoff")).await?;
+    let theirs = ops::create_task(&t.beta, t.person, create("Draw the panel")).await?;
+    let persons = ops::create_task(&t.beta, t.person, create("Rule on the name")).await?;
+    ops::create_task(&t.alpha, t.agent, create("No one's")).await?;
+    ops::assign(&t.alpha, t.agent, ours, Some(t.agent)).await?;
+    ops::assign(&t.beta, t.person, theirs, Some(other)).await?;
+    ops::assign(&t.beta, t.person, persons, Some(t.person)).await?;
+    let both = ids(&[t.agent, other]);
+    let assigned = t.beta.query_unfinished_tasks_assigned_to_any(&both)?;
+    assert_eq!(held(&assigned).await?, ids(&[ours, theirs]));
+    let read: BTreeSet<EntityId> =
+        t.alpha.unfinished_tasks_assigned_to_any(&both).await?.iter().map(View::id).collect();
+    assert_eq!(read, ids(&[ours, theirs]));
+    ops::transition(&t.beta, t.person, theirs, Verb::Done, None).await?;
+    assert_eq!(held(&assigned).await?, ids(&[ours]), "a finished task leaves");
+    assert!(t.alpha.unfinished_tasks_assigned_to_any(&BTreeSet::new()).await?.is_empty());
     Ok(())
 }
 

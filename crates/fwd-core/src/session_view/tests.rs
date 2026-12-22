@@ -113,6 +113,8 @@ fn held(holdings: Vec<Holding>, person: Person) -> Held {
         conversation_records: Some(LiveRead::AnySessionConversation),
         session: "s1".into(),
         holdings,
+        left_on_hold: Vec::new(),
+        retired: BTreeSet::new(),
         person,
         projects: vec![project(0), project(1), project(2)],
         names,
@@ -485,6 +487,38 @@ fn the_own_threads_group_comes_first_and_a_subagents_says_what_it_is_doing() {
     assert_eq!(json["lines"], json!([]));
 }
 
+/// What a retired principal left on hold stands in a group of its own after the groups of the
+/// active principals, drawn as any group is: its name, what it is and its project, and under On
+/// Hold the tasks, each with the reason of its hold. With no active principal bound to the
+/// session, the document says so and keeps that group all the same.
+#[test]
+fn what_a_retired_principal_left_on_hold_stands_in_a_group_of_its_own_after_the_others() {
+    let waits = "waits for the merge of pull request 12";
+    let left = vec![section(SectionKind::Assigned, vec![on_hold(50, waits, "")])];
+    let retired = Holding { sections: left, ..holding(22, "impl-done", "a2", Vec::new(), 0) };
+    let working = vec![section(SectionKind::Assigned, vec![task(17, ShownStatus::InProgress, "", 0)])];
+    let active = vec![holding(20, "lead-sam", "main", working, 0), holding(21, "impl-sam", "a1", Vec::new(), 0)];
+    let mut view = held(active, person(&[]));
+    view.left_on_hold = vec![retired];
+    let json = printed(&view.document(PAGE));
+    let titles: Vec<&Value> = json["principals"].as_array().unwrap().iter().map(|g| &g["title"]).collect();
+    assert_eq!(titles, [&json!("lead-sam"), &json!("impl-sam"), &json!("impl-done")]);
+    let group = &json["principals"][2];
+    assert_eq!(group["own_thread"], false);
+    let tags: Vec<&Value> = group["tags"].as_array().unwrap().iter().map(|tag| &tag["text"]).collect();
+    assert_eq!(tags, [&json!("lead"), &json!("alpha"), &json!("no active tasks")]);
+    let sections: Vec<&Value> = group["sections"].as_array().unwrap().iter().map(|s| &s["section"]).collect();
+    assert_eq!(sections, [&json!("on_hold")]);
+    let row = &group["sections"][0]["records"][0];
+    assert_eq!((&row["title"], &row["tags"][0]["text"]), (&json!("Task 50"), &json!(waits)));
+    assert_eq!(row["lines"], json!([format!("On hold: {waits}")]));
+
+    view.holdings.clear();
+    let unbound = view.document(PAGE);
+    assert!(unbound.lines[0].starts_with("No fwd principal is bound to this session yet."), "{:?}", unbound.lines);
+    assert_eq!(unbound.principals.iter().map(|g| g.title.as_str()).collect::<Vec<_>>(), ["impl-done"]);
+}
+
 /// The document gives the address of the session's companion view, the page's own route for the
 /// session after the page's address, which the page reads back as that session's.
 #[test]
@@ -646,7 +680,9 @@ fn every_string_is_capped_and_the_whole_document_stays_within_the_budget() {
 /// record they join. Asked for by a session's key that a live record names, it listens to no
 /// conversation's records. The task a question is about is listened to where fwd holds it, which
 /// is read from a node, in crates/fwd-core/tests/session_view.rs; one fwd cannot find gives
-/// nothing to listen to.
+/// nothing to listen to. The tasks of the session's retired principals are listened to as one
+/// read, those of a principal that left nothing on hold among them, and a retired principal's
+/// working set is not.
 #[test]
 fn the_live_reads_cover_what_the_document_is_made_from() {
     let mut about_a_task = ask(11, by(to(30)), 0);
@@ -656,6 +692,9 @@ fn the_live_reads_cover_what_the_document_is_made_from() {
     let mut view = held(vec![holding(20, "lead-sam", "main", sections, 0)], person(&[id(10)]));
     view.assigned = vec![id(50), id(51)];
     view.quoted = vec![id(60)];
+    let left = vec![section(SectionKind::Assigned, vec![on_hold(40, "waits for the merge", "")])];
+    view.left_on_hold = vec![Holding { sections: left, ..holding(70, "impl-done", "a2", Vec::new(), 0) }];
+    view.retired = BTreeSet::from([id(70), id(71)]);
     let session = |n| LiveRead::SessionPrincipals { project: project(n), session: "s1".into() };
     let expected = BTreeSet::from([
         LiveRead::Projects,
@@ -667,6 +706,7 @@ fn the_live_reads_cover_what_the_document_is_made_from() {
         LiveRead::QuestionsBy(id(20)),
         LiveRead::QuestionsByName { project: project(0), handle: "lead-sam".into(), of_no_one: false },
         LiveRead::TasksAssignedTo(id(20)),
+        LiveRead::TasksAssignedToAny(BTreeSet::from([id(70), id(71)])),
         LiveRead::Unread { project: project(0), principal: id(20) },
         LiveRead::AnswersTo(id(10)),
         LiveRead::IntentionsAssignedTo(id(20)),

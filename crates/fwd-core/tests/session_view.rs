@@ -2,12 +2,13 @@
 //! one store in memory: whose groups it holds and in what order whichever project it is read
 //! through, the person it is for resolved once and strictly in each project, the questions they
 //! answered, when a question was last touched, which of an agent's sections each of its tasks
-//! stands in, what a subagent is doing while a task of its is on hold, the task a question is
-//! about, followed where it alone changes, the records a text cites named, never shown by id, and
-//! the session's active intentions, with when each was last touched and what the view's live reads
-//! follow of whose words each holds, and the view of a conversation no command has recorded,
-//! followed on a store too large to read whole, and of a recorded one, followed through the undoing
-//! of its record. How a read becomes a document is tested beside it (src/session_view/tests.rs).
+//! stands in, what a subagent is doing while a task of its is on hold, what an agent that retired
+//! left on hold, the task a question is about, followed where it alone changes, the records a text
+//! cites named, never shown by id, and the session's active intentions, with when each was last
+//! touched and what the view's live reads follow of whose words each holds, and the view of a
+//! conversation no command has recorded, followed on a store too large to read whole, and of a
+//! recorded one, followed through the undoing of its record. How a read becomes a document is
+//! tested beside it (src/session_view/tests.rs).
 
 use ankurah::property::{Json, Ref};
 use ankurah::{policy::DEFAULT_CONTEXT, Context, EntityId};
@@ -337,6 +338,81 @@ async fn a_subagent_is_not_doing_a_task_on_hold() -> Result<()> {
     assert_eq!(tags().await?, ["implementer", "alpha", "no active tasks"]);
     ops::release(&t.alpha, task).await?;
     assert_eq!(tags().await?, ["implementer", "alpha", "Retry on disconnect", "1 active task"]);
+    Ok(())
+}
+
+/// A task an agent left on hold when its job ended stays in the session's view until someone
+/// finishes it (D284, "The session view is the agent's status panel: Active Tasks, On Hold, and
+/// under Waiting On You what its agents actually wait on the person for"). An implementer puts its
+/// task on hold for a merge and retires: the view keeps a group for it, after the others, with the
+/// task under On Hold and its reason, and nothing else of it, not the task it left in progress, the
+/// one it had yet to start or the question it asked. The view listens to the tasks of the session's
+/// retired principals as one read, and to no working set of theirs: the lead marking the task done
+/// wakes it, and the group is gone; and a hold put on the task left in progress brings the group
+/// back with that task.
+#[tokio::test]
+async fn a_task_a_retired_agent_left_on_hold_stays_in_the_view_until_it_is_finished() -> Result<()> {
+    let t = two().await?;
+    // A task the person files and assigns to the implementer.
+    let (alpha, tester, subagent) = (&t.alpha, t.tester, t.subagent);
+    let task = |title: &'static str| async move {
+        let made = ops::create_task(alpha, tester, CreateTask { title: title.into(), ..Default::default() }).await?;
+        ops::assign(alpha, tester, made, Some(subagent)).await?;
+        anyhow::Ok(made)
+    };
+    let (parked, under_way) = (task("Draw the panel").await?, task("Retry on disconnect").await?);
+    task("Log each retry").await?;
+    for started in [parked, under_way] {
+        ops::start(&t.alpha, t.subagent, started, None).await?;
+    }
+    let waits = "waits for the merge of pull request 12";
+    ops::hold(&t.alpha, parked, waits).await?;
+    ops::post_message(&t.alpha, t.subagent, "Is the backoff doubled?", Priority::Next, asking(t.tester)).await?;
+    ops::retire_principal(&t.alpha, "impl-sam").await?;
+
+    // The groups of the view by name, and of the retired implementer's, the third where it has
+    // one, its tags, its sections and its rows' titles.
+    let shown = || async {
+        let json = view(&t.alpha, Reader::Identity("tester")).await?;
+        let texts = |values: &Value, key: &str| -> Vec<String> {
+            values.as_array().into_iter().flatten().filter_map(|v| v[key].as_str().map(str::to_string)).collect()
+        };
+        let left = &json["principals"][2];
+        let rows = rows(&json, 2, "on_hold").into_iter().cloned().collect::<Vec<_>>();
+        anyhow::Ok((
+            texts(&json["principals"], "title"),
+            texts(&left["tags"], "text"),
+            texts(&left["sections"], "section"),
+            rows,
+        ))
+    };
+    let (groups, tags, sections, rows) = shown().await?;
+    assert_eq!(groups, ["lead-sam", "lead-sam", "impl-sam"]);
+    assert_eq!(tags, ["implementer", "alpha", "no active tasks"]);
+    assert_eq!(sections, ["on_hold"], "nothing else of a retired principal's is shown");
+    let [row] = &rows[..] else { panic!("the one task it left on hold: {rows:?}") };
+    assert_eq!((&row["title"], &row["tags"][0]["text"]), (&json!("Draw the panel"), &json!(waits)));
+    assert_eq!(row["lines"], json!([format!("On hold: {waits}")]));
+
+    let reads = session_view::read(&t.alpha, "s1", Reader::Identity("tester")).await?.live_reads();
+    let left_tasks = LiveRead::TasksAssignedToAny(BTreeSet::from([t.subagent]));
+    assert!(reads.contains(&left_tasks), "the view does not listen to its retired principals' tasks: {reads:?}");
+    assert!(
+        !reads.contains(&LiveRead::TasksAssignedTo(t.subagent)) && !reads.contains(&LiveRead::QuestionsBy(t.subagent))
+    );
+    let mut following = Following::open(&t.alpha, reads.clone())?;
+    for read in &reads {
+        following.until(read, 1).await;
+    }
+    ops::transition(&t.alpha, t.lead, parked, Verb::Done, None).await?;
+    assert_eq!(following.next().await, Some(left_tasks.clone()), "the task alone changed");
+    assert_eq!(shown().await?.0, ["lead-sam", "lead-sam"], "finished, it is gone, and its agent's group with it");
+
+    ops::hold(&t.alpha, under_way, "waits for an agent to take it up").await?;
+    assert_eq!(following.next().await, Some(left_tasks), "the task alone changed");
+    let (groups, _, sections, rows) = shown().await?;
+    assert_eq!((groups.len(), sections), (3, vec!["on_hold".to_string()]));
+    assert_eq!(rows.iter().map(|row| &row["title"]).collect::<Vec<_>>(), [&json!("Retry on disconnect")]);
     Ok(())
 }
 

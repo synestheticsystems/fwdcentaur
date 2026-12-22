@@ -23,9 +23,11 @@
 //! its backlog, the tasks assigned to it that are next up; its tasks on hold; and what waits on
 //! others, the open questions it asked of anyone else or of no one in particular. Which of the
 //! three a task stands in is `fwd prime`'s rule too (`ShownStatus::listed_as`). Its unread
-//! notifications are counted on its group, and the ready tasks are not in the view. No string of
-//! the document holds an id: a text's references are named (`cited`), and a principal is named by
-//! its name.
+//! notifications are counted on its group, and the ready tasks are not in the view. A retired
+//! principal is left out, but for the tasks it left on hold, which stand in a group of its own
+//! after the others, so that work an agent parked before its job ended stays in view until someone
+//! finishes it. No string of the document holds an id: a text's references are named (`cited`),
+//! and a principal is named by its name.
 
 mod cited;
 mod fit;
@@ -48,7 +50,7 @@ use crate::route::{page_path, Route};
 use crate::rules::{ListedAs, ShownStatus};
 use crate::session_key;
 use crate::subject;
-use crate::working_set::{self, Addressee, Extent, Holding, Known, Party, Record, SectionKind};
+use crate::working_set::{self, Addressee, Extent, Holding, Known, Party, Record, SectionKind, SessionHoldings};
 use ankurah::property::PropertyError;
 use ankurah::EntityId;
 use anyhow::{anyhow, Result};
@@ -311,9 +313,15 @@ pub struct Held {
     pub conversation_records: Option<LiveRead>,
     /// The Claude Code session's key.
     pub session: String,
-    /// Those of the session's own thread first, then its subagents'
-    /// ([`working_set::read_session`]).
+    /// What each active principal of the session holds, those of its own thread first, then its
+    /// subagents' ([`working_set::read_session`]).
     pub holdings: Vec<Holding>,
+    /// What each retired principal of the session left on hold, in the same order
+    /// ([`SessionHoldings::left_on_hold`]).
+    left_on_hold: Vec<Holding>,
+    /// Every retired principal of the session, whose tasks the view listens to
+    /// ([`SessionHoldings::retired`]).
+    retired: BTreeSet<EntityId>,
     pub person: Person,
     /// Every project of the node.
     pub projects: Vec<ProjectRecord>,
@@ -364,7 +372,8 @@ pub async fn read(graph: &ProjectGraph, named: &str, reader: Reader<'_>) -> Resu
     let session = key.id;
     let known = Known::read(graph).await?;
     let mut person = Person::resolve(&known, reader);
-    let holdings = working_set::read_session(graph, &known, &session, &extent()).await?;
+    let SessionHoldings { active: holdings, left_on_hold, retired } =
+        working_set::read_session(graph, &known, &session, &extent()).await?;
     let waiting: Vec<EntityId> =
         holdings.iter().flat_map(Holding::asked_by).filter(|(r, to)| person.asked(r, to)).map(|(r, _)| r.id).collect();
     for question in waiting {
@@ -380,7 +389,7 @@ pub async fn read(graph: &ProjectGraph, named: &str, reader: Reader<'_>) -> Resu
         .find(|(project, _)| project.record == graph.record())
         .map(|(project, _)| project.uuid)
         .ok_or_else(|| anyhow!("the node holds no record of the project the view joined through"))?;
-    let records = || holdings.iter().flat_map(|h| h.sections.iter().flat_map(|s| &s.records));
+    let records = || holdings.iter().chain(&left_on_hold).flat_map(|h| h.sections.iter().flat_map(|s| &s.records));
     let texts = records().flat_map(|r| [Some(r.title.as_str()), r.text.as_deref(), r.hold_reason()]).flatten();
     let cited = Cited::read(graph, here, texts, records().filter_map(|r| r.about)).await?;
     let names =
@@ -400,6 +409,8 @@ pub async fn read(graph: &ProjectGraph, named: &str, reader: Reader<'_>) -> Resu
         conversation_records,
         session,
         holdings,
+        left_on_hold,
+        retired,
         person,
         projects,
         names,
@@ -426,10 +437,10 @@ impl Held {
     /// The live queries whose changes can change the view: the projects, the records of the
     /// conversation the view was asked for by, where it was asked for by one, which say the
     /// session it belongs to ([`Held::conversation_records`]), each project's principals bound to the
-    /// session, each principal's working set, the threads of the questions asked of the person, the
-    /// task each question is about, the intentions assigned to the principals of the session's own
-    /// thread, each of those intentions with the relations that join its quotations to it, and each
-    /// record they join.
+    /// session, each principal's working set, the tasks of the session's retired principals, read
+    /// at once, the threads of the questions asked of the person, the task each question is about,
+    /// the intentions assigned to the principals of the session's own thread, each of those
+    /// intentions with the relations that join its quotations to it, and each record they join.
     pub fn live_reads(&self) -> BTreeSet<LiveRead> {
         let mut reads = BTreeSet::from([LiveRead::Projects]);
         reads.extend(self.conversation_records.clone());
@@ -449,6 +460,10 @@ impl Held {
             let about = h.sections.iter().flat_map(|s| &s.records).filter_map(|r| r.about);
             reads.extend(about.filter_map(|task| self.cited.about_record(task)).map(LiveRead::AboutTask));
         }
+        // Those with no task on hold too: a hold put on a task of one of them brings it into view.
+        if !self.retired.is_empty() {
+            reads.insert(LiveRead::TasksAssignedToAny(self.retired.clone()));
+        }
         reads.extend(
             self.assigned.iter().flat_map(|id| [LiveRead::AssignedIntention(*id), LiveRead::QuotationsOf(*id)]),
         );
@@ -456,21 +471,21 @@ impl Held {
         reads
     }
 
-    /// The document, its rows' paths following `page`, the page's address.
+    /// The document, its rows' paths following `page`, the page's address: a group for each active
+    /// principal, then one for each retired principal that left tasks on hold, which holds those.
     pub fn document(&self, page: &str) -> Document {
         let mut lines = self.person.lines();
-        let sections = vec![self.active_intentions()];
-        let companion = Some(format!("{page}{}", Route::Session(self.session.clone()).hash()));
         if self.holdings.is_empty() {
             let unbound = "No fwd principal is bound to this session yet. Its agent names itself with `fwd principal add <name> --role <role>`.";
             lines.insert(0, unbound.into());
-            let principals = Vec::new();
-            return Document { title: TITLE.into(), page: Some(page.into()), companion, lines, sections, principals };
         }
-        let principals = self.holdings.iter().map(|h| self.group(h, page)).collect();
+        let sections = vec![self.active_intentions()];
+        let companion = Some(format!("{page}{}", Route::Session(self.session.clone()).hash()));
+        let grouped = || self.holdings.iter().chain(&self.left_on_hold);
+        let principals = grouped().map(|h| self.group(h, page)).collect();
         let mut document =
             Document { title: TITLE.into(), page: Some(page.into()), companion, lines, sections, principals };
-        fit::within_budget(&mut document, |g, kind| self.more(&self.holdings[g], kind));
+        fit::within_budget(&mut document, |g, kind| grouped().nth(g).and_then(|h| self.more(h, kind)));
         document
     }
 

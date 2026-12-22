@@ -16,6 +16,7 @@ use ankurah::{EntityId, LiveQuery};
 use ankurah_commons::cognition::IntentionView;
 use ankurah_commons::text::QuotationView;
 use anyhow::Result;
+use std::collections::BTreeSet;
 
 /// The live form of one read of what a session holds.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -36,6 +37,9 @@ pub enum LiveRead {
     SessionPrincipals { project: ProjectRecord, session: String },
     /// The tasks assigned to a principal that are not finished, wherever they are.
     TasksAssignedTo(EntityId),
+    /// The tasks assigned to any of several principals that are not finished, wherever they are:
+    /// those of a session's retired principals, of which its view keeps the ones on hold.
+    TasksAssignedToAny(BTreeSet<EntityId>),
     /// The open questions a principal asked, wherever they are.
     QuestionsBy(EntityId),
     /// The open questions asked of a principal by its id, wherever they are.
@@ -116,6 +120,9 @@ impl LiveRead {
             }
             LiveRead::TasksAssignedTo(principal) => {
                 listening(graph.query_unfinished_tasks_assigned_to(*principal)?, listener)
+            }
+            LiveRead::TasksAssignedToAny(principals) => {
+                listening(graph.query_unfinished_tasks_assigned_to_any(principals)?, listener)
             }
             LiveRead::QuestionsBy(principal) => listening(graph.query_open_questions_by(*principal)?, listener),
             LiveRead::QuestionsTo(principal) => listening(graph.query_open_questions_to(*principal)?, listener),
