@@ -2554,7 +2554,7 @@ async fn transition_comment(
             author: Ref::new(author),
             created: t,
             content: format!("{opening}: {}", reason.text),
-            priority: Priority::Next,
+            priority: MessagePriority::Next,
             status: MessageStatus::Active,
             task: Some(Ref::new(task)),
             anchor: None,
@@ -3070,7 +3070,7 @@ pub async fn post_message(
     graph: &ProjectGraph,
     author: EntityId,
     content: &str,
-    priority: Priority,
+    priority: MessagePriority,
     mc: MessageContext,
 ) -> Result<EntityId> {
     let post = Post::prepare(graph, author, content, priority, mc).await?;
@@ -3107,7 +3107,7 @@ pub async fn post_settling(
     graph: &ProjectGraph,
     author: EntityId,
     content: &str,
-    priority: Priority,
+    priority: MessagePriority,
     mc: MessageContext,
     settles: Option<EntityId>,
 ) -> Result<Posted> {
@@ -3191,7 +3191,7 @@ pub(crate) struct Post {
     author: EntityId,
     stored: String,
     named: Vec<EntityId>,
-    priority: Priority,
+    priority: MessagePriority,
     mc: MessageContext,
     thread: Option<EntityId>,
     context: Value,
@@ -3206,7 +3206,7 @@ impl Post {
         graph: &ProjectGraph,
         author: EntityId,
         content: &str,
-        priority: Priority,
+        priority: MessagePriority,
         mut mc: MessageContext,
     ) -> Result<Post> {
         let found = crate::references::find(content);
@@ -3856,7 +3856,7 @@ pub async fn create_notification(
     graph: &ProjectGraph,
     recipient: EntityId,
     notification_type: NotificationType,
-    priority: Priority,
+    priority: MessagePriority,
     target: Value,
     originator: Value,
 ) -> Result<EntityId> {
@@ -3886,7 +3886,7 @@ pub async fn update_notification(
     graph: &ProjectGraph,
     n: &NotificationView,
     notification_type: NotificationType,
-    priority: Priority,
+    priority: MessagePriority,
     target: Value,
     originator: Value,
 ) -> Result<()> {
@@ -3919,10 +3919,10 @@ pub async fn inbox(graph: &ProjectGraph, recipient: EntityId, unread_only: bool)
             NotificationStatus::Unread => 0,
             _ => 1,
         };
-        let prio_rank = match n.priority().unwrap_or(Priority::Later) {
-            Priority::Now => 0,
-            Priority::Next => 1,
-            Priority::Later => 2,
+        let prio_rank = match n.priority().unwrap_or(MessagePriority::Later) {
+            MessagePriority::Now => 0,
+            MessagePriority::Next => 1,
+            MessagePriority::Later => 2,
         };
         (status_rank, prio_rank, notification_time(n), n.id())
     });
@@ -4195,7 +4195,7 @@ async fn decision_comment(
             author: Ref::new(author),
             created: t,
             content,
-            priority: Priority::Next,
+            priority: MessagePriority::Next,
             status: MessageStatus::Active,
             task: None,
             anchor: None,
@@ -5198,7 +5198,7 @@ pub async fn post_on_highlight(
     graph: &ProjectGraph,
     author: EntityId,
     content: &str,
-    priority: Priority,
+    priority: MessagePriority,
     mut mc: MessageContext,
     on: Highlight,
 ) -> Result<(EntityId, EntityId)> {
@@ -5243,7 +5243,7 @@ pub async fn add_highlight_step(
     first: Option<&str>,
 ) -> Result<(EntityId, EntityId, Option<EntityId>)> {
     let post = match first {
-        Some(text) => Some(Post::prepare(graph, by, text, Priority::Next, MessageContext::default()).await?),
+        Some(text) => Some(Post::prepare(graph, by, text, MessagePriority::Next, MessageContext::default()).await?),
         None => None,
     };
     match on {

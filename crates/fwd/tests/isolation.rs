@@ -390,7 +390,7 @@ async fn every_list_in_one_project_prints_its_own_records_a_typed_id_reaches_the
     let beta_alice = alice_of(&beta.graph).await?;
     let person = ops::person_by_handle(&beta.graph, "dnorman").await?;
     let to_alice = MessageContext { to: Some(beta_alice.to_base64()), ..Default::default() };
-    let asked = ops::post_message(&beta.graph, person, "is it in yet?", Priority::Now, to_alice).await?;
+    let asked = ops::post_message(&beta.graph, person, "is it in yet?", MessagePriority::Now, to_alice).await?;
     let reached = beta_inbox.told_of(&asked.to_base64()).await?;
     let mut now = records(&beta.graph).await?;
     assert!(now.remove(&asked).is_some() && now.remove(&reached).is_some(), "beta's own question reached her");
@@ -416,7 +416,7 @@ async fn a_task_shows_what_it_holds_of_the_other_project_with_that_projects_name
     trx.edit(&held)?.assignee()?.set(&Some(ankurah::property::Ref::new(their_alice)))?;
     trx.commit().await?;
     let on_cap = MessageContext { task_id: Some(cap), ..Default::default() };
-    ops::post_message(&alpha.graph, their_person, "written in beta", Priority::Next, on_cap).await?;
+    ops::post_message(&alpha.graph, their_person, "written in beta", MessagePriority::Next, on_cap).await?;
 
     let args = ["task", "show", a.cap.as_str(), "--include", "relations,messages"];
     let shown = daemon.json(&daemon.alpha, &args)?;
@@ -760,7 +760,8 @@ async fn the_messages_about_a_record_are_listed_wherever_they_are_each_named_wit
     let Two { daemon, a, b: _, alpha: _, beta } = Two::new().await?;
     let their_daniel = naming::principal_named(&beta.graph, "dnorman", None).await?.map(|p| p.id()).expect("his");
     let about = MessageContext { task_id: Some(a.retry.parse()?), ..Default::default() };
-    let theirs = ops::post_message(&beta.graph, their_daniel, "beta's word on it", Priority::Next, about).await?;
+    let theirs =
+        ops::post_message(&beta.graph, their_daniel, "beta's word on it", MessagePriority::Next, about).await?;
 
     let listed = daemon.json(&daemon.alpha, &["message", "list", "--on", &a.retry])?;
     let listed = listed.as_array().ok_or_else(|| anyhow!("{listed}"))?;
@@ -1075,7 +1076,7 @@ async fn an_mcp_call_on_the_others_record_or_in_its_scope_runs_there_as_the_thre
     let mut inbox = Inbox::of(&beta.graph, author).await?;
     let person = ops::person_by_handle(&beta.graph, "dnorman").await?;
     let to_thread = MessageContext { to: Some(author.to_base64()), ..Default::default() };
-    let asked = ops::post_message(&beta.graph, person, "is it in yet?", Priority::Now, to_thread).await?;
+    let asked = ops::post_message(&beta.graph, person, "is it in yet?", MessagePriority::Now, to_thread).await?;
     let told = inbox.told_of(&asked.to_base64()).await?;
     let given = thread.call("reply", json!({"id": told.to_base64(), "text": "not yet"})).await?;
     let note = format!("NOTE: `{}` is from project `beta`, so this command ran there", told.to_base64());

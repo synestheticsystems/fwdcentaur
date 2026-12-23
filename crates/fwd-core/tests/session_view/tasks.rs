@@ -104,7 +104,7 @@ async fn a_task_a_retired_agent_left_on_hold_stays_in_the_view_until_it_is_finis
     }
     let waits = "waits for the merge of pull request 12";
     ops::hold(&t.alpha, parked, waits).await?;
-    ops::post_message(&t.alpha, t.subagent, "Is the backoff doubled?", Priority::Next, asking(t.tester)).await?;
+    ops::post_message(&t.alpha, t.subagent, "Is the backoff doubled?", MessagePriority::Next, asking(t.tester)).await?;
     ops::retire_principal(&t.alpha, "impl-sam").await?;
 
     // The groups of the view by name, and of the retired implementer's, the third where it has

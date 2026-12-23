@@ -673,7 +673,7 @@ pub fn RequestRow(
         hold();
         spawn_local(async move {
             // At the priority of what it answers, as `fwd reply` and a reply box send it.
-            let priority = store::message(subject).and_then(|m| m.priority().ok()).unwrap_or(Priority::Next);
+            let priority = store::message(subject).and_then(|m| m.priority().ok()).unwrap_or(MessagePriority::Next);
             let mc = MessageContext { reply_to: Some(subject), ..Default::default() };
             match ops::post_message(&graph(), me, &text, priority, mc).await {
                 Ok(_) => {

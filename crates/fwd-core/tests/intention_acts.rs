@@ -299,7 +299,7 @@ async fn only_the_comment_that_takes_an_intention_off_principals_names_them() ->
     assert_eq!(context[ops::TAKEN_OFF_KEY], json!([w.tide.to_base64()]));
     assert_eq!(MessageContext::from_view(&comment)?.taken_off, [w.tide]);
     let answering = MessageContext { reply_to: Some(comment.id()), ..Default::default() };
-    let reply = ops::post_message(&w.alpha, w.tide, "Understood; I stop.", Priority::Next, answering).await?;
+    let reply = ops::post_message(&w.alpha, w.tide, "Understood; I stop.", MessagePriority::Next, answering).await?;
     let reply: MessageView = w.alpha.get(reply).await?;
     let context: Value = reply.context()?.into();
     assert!(context.get(ops::TAKEN_OFF_KEY).is_none(), "{context}");
@@ -312,7 +312,8 @@ async fn only_the_comment_that_takes_an_intention_off_principals_names_them() ->
     assert_eq!(told, expected, "Ines, who wrote the comment, hears the reply as one; impl-tide wrote it");
 
     let of_no_intention = MessageContext { taken_off: vec![w.reef], ..Default::default() };
-    let refused = ops::post_message(&w.alpha, w.ines, "impl-reef is off it", Priority::Next, of_no_intention).await;
+    let refused =
+        ops::post_message(&w.alpha, w.ines, "impl-reef is off it", MessagePriority::Next, of_no_intention).await;
     assert!(refusal(refused).contains("only as a comment on that intention"));
     let garbled = json!({ops::TAKEN_OFF_KEY: ["impl-reef"]});
     let trx = w.alpha.begin();
@@ -322,7 +323,7 @@ async fn only_the_comment_that_takes_an_intention_off_principals_names_them() ->
             author: Ref::new(w.ines),
             created: 1,
             content: "Taken off impl-reef.".into(),
-            priority: Priority::Next,
+            priority: MessagePriority::Next,
             status: MessageStatus::Active,
             task: None,
             anchor: None,

@@ -49,7 +49,7 @@ fn checkout(dir: &Path) -> Result<(PathBuf, String)> {
 
 /// Posts `text` by `by` as a comment on nothing in particular, reading files in `root`.
 async fn post_in(graph: &ProjectGraph, root: &Path, by: EntityId, text: &str) -> Result<EntityId> {
-    in_checkout(root, ops::post_message(graph, by, text, Priority::Next, MessageContext::default())).await
+    in_checkout(root, ops::post_message(graph, by, text, MessagePriority::Next, MessageContext::default())).await
 }
 
 async fn in_checkout<F: Future>(root: &Path, work: F) -> F::Output {
@@ -222,7 +222,8 @@ async fn a_file_not_there_is_refused_naming_it_and_the_text_writes_nothing() -> 
 async fn a_file_named_where_no_checkout_is_read_is_refused_saying_where_to_write_it() -> Result<()> {
     let graph = project().await?;
     let me = ops::ensure_principal(&graph, "dnorman", "Daniel", PrincipalKind::Human, None).await?;
-    let post = || ops::post_message(&graph, me, "see [[docs/cli.md]]", Priority::Next, MessageContext::default());
+    let post =
+        || ops::post_message(&graph, me, "see [[docs/cli.md]]", MessagePriority::Next, MessageContext::default());
     // The daemon, and any caller that reads no checkout; then the CLI outside a checkout of the
     // project's repository.
     let unscoped = post().await.expect_err("no checkout").to_string();
@@ -249,7 +250,7 @@ async fn a_stored_file_mention_reads_again_with_no_checkout_keeping_its_version(
 
     // A forward quotes the stored text, and posts it with no checkout to read.
     let forward =
-        ops::post_message(&graph, me, &format!("> {text}"), Priority::Next, MessageContext::default()).await?;
+        ops::post_message(&graph, me, &format!("> {text}"), MessagePriority::Next, MessageContext::default()).await?;
     assert_eq!(named(&graph, forward).await?, vec![file.clone()]);
 
     // An edit box writes it back by the start of the highlight's id and its version, which an
@@ -275,7 +276,8 @@ async fn a_stored_file_mention_reads_again_with_no_checkout_keeping_its_version(
         (format!("[[{start}@HEAD]]"), "after a highlight's id the version is worktree, index or a commit's id"),
         (format!("[[@{head}]]"), "no highlight's id comes before the at-sign"),
     ] {
-        let err = ops::post_message(&graph, me, &text, Priority::Next, MessageContext::default()).await.unwrap_err();
+        let err =
+            ops::post_message(&graph, me, &text, MessagePriority::Next, MessageContext::default()).await.unwrap_err();
         assert!(err.to_string().contains(why), "{text}: {err}");
     }
     // A version goes with a whole file, never with lines of one.
@@ -286,7 +288,7 @@ async fn a_stored_file_mention_reads_again_with_no_checkout_keeping_its_version(
         &graph,
         me,
         &format!("[[{}@index]]", lines.to_base64()),
-        Priority::Next,
+        MessagePriority::Next,
         MessageContext::default(),
     )
     .await

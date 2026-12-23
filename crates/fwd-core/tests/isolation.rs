@@ -83,11 +83,11 @@ async fn populate(graph: &ProjectGraph) -> Result<Held> {
     let ruling = CreateDecision { title: "Cap retries at 30s".into(), decided_by: Some(daniel), ..Default::default() };
     let decision = ops::create_decision(graph, daniel, ruling).await?;
     let to_alice = MessageContext { to: Some(alice.to_base64()), ..Default::default() };
-    let question = ops::post_message(graph, daniel, "who takes the TLS part?", Priority::Now, to_alice).await?;
+    let question = ops::post_message(graph, daniel, "who takes the TLS part?", MessagePriority::Now, to_alice).await?;
     let asked: MessageView = graph.get(question).await?;
     routing::apply(graph, &routing::plan_for_message(graph, &asked).await?).await?;
     let on_task = MessageContext { task_id: Some(retry), ..Default::default() };
-    ops::post_message(graph, alice, "look at the backoff", Priority::Next, on_task).await?;
+    ops::post_message(graph, alice, "look at the backoff", MessagePriority::Next, on_task).await?;
     let anchor = anchor_in(graph, daniel).await?;
     ops::add_step(graph, alice, retry, anchor).await?;
     let cited = EntityId::random();
@@ -260,11 +260,17 @@ async fn a_typed_id_a_held_id_and_a_records_relations_reach_the_other_project_an
     assert!(matches!(alpha.follow::<TaskView>(b.retry).await?, Followed::Held { project: Whose::Other(_), .. }));
     // Named in a text: alpha's message names beta's task, and a handle both projects have names
     // alpha's principal, since a handle is its project's.
-    let posted =
-        ops::post_message(&alpha, a.daniel, &format!("see [[{}]]", start(b.retry)), Priority::Next, Default::default())
-            .await?;
+    let posted = ops::post_message(
+        &alpha,
+        a.daniel,
+        &format!("see [[{}]]", start(b.retry)),
+        MessagePriority::Next,
+        Default::default(),
+    )
+    .await?;
     assert_eq!(ops::text(alpha.get::<MessageView>(posted).await?.content())?, format!("see [[{}]]", b.retry));
-    let posted = ops::post_message(&alpha, a.daniel, "ask @impl-alice", Priority::Next, Default::default()).await?;
+    let posted =
+        ops::post_message(&alpha, a.daniel, "ask @impl-alice", MessagePriority::Next, Default::default()).await?;
     let stored = ops::text(alpha.get::<MessageView>(posted).await?.content())?;
     assert_eq!(stored, format!("ask [[{}]]", a.alice), "a handle both projects have names alpha's");
 
@@ -450,7 +456,8 @@ async fn a_live_query_of_one_project_never_hears_of_the_others_records_before_or
         ops::create_task(&beta, b.daniel, CreateTask { title: "Retry on disconnect".into(), ..Default::default() })
             .await?;
     let to_alice = MessageContext { to: Some(b.alice.to_base64()), ..Default::default() };
-    let question = ops::post_message(&beta, b.daniel, "who takes the TLS part?", Priority::Now, to_alice).await?;
+    let question =
+        ops::post_message(&beta, b.daniel, "who takes the TLS part?", MessagePriority::Now, to_alice).await?;
     let asked: MessageView = beta.get(question).await?;
     let told = routing::apply(&beta, &routing::plan_for_message(&beta, &asked).await?).await?;
     let ruling =
@@ -494,12 +501,12 @@ async fn routing_tells_whom_each_rule_names_each_in_its_own_project() -> Result<
     // A question asked of no one reaches alpha's triage agent; a comment on a claimed task its
     // assignee; a submission for review; a ruling, and its repeal.
     let asked = MessageContext { asks_project: true, ..Default::default() };
-    let question = ops::post_message(&alpha, a.daniel, "who takes the release?", Priority::Now, asked).await?;
+    let question = ops::post_message(&alpha, a.daniel, "who takes the release?", MessagePriority::Now, asked).await?;
     let comment = ops::post_message(
         &alpha,
         a.daniel,
         "the backoff doubles",
-        Priority::Next,
+        MessagePriority::Next,
         MessageContext { task_id: Some(a.retry), ..Default::default() },
     )
     .await?;
@@ -536,12 +543,12 @@ async fn routing_tells_whom_each_rule_names_each_in_its_own_project() -> Result<
         &alpha,
         a.daniel,
         &format!("[[{}]], this is yours", b.alice),
-        Priority::Next,
+        MessagePriority::Next,
         MessageContext::default(),
     )
     .await?;
     let on_worked = MessageContext { task_id: Some(worked), ..Default::default() };
-    let on_scope = ops::post_message(&alpha, a.daniel, "see the scope", Priority::Next, on_worked).await?;
+    let on_scope = ops::post_message(&alpha, a.daniel, "see the scope", MessagePriority::Next, on_worked).await?;
     let mut crossing = Vec::new();
     for message in [naming, on_scope] {
         crossing.extend(routing::plan_for_message(&alpha, &alpha.get(message).await?).await?);
@@ -597,7 +604,7 @@ async fn a_record_moved_to_the_other_project_leaves_the_first_and_appears_in_the
     let b = populate(&beta).await?;
     let task = ops::create_task(&alpha, a.daniel, CreateTask { title: "Move me".into(), ..Default::default() }).await?;
     let on_task = MessageContext { task_id: Some(task), ..Default::default() };
-    let comment = ops::post_message(&alpha, a.daniel, "and me with it", Priority::Next, on_task).await?;
+    let comment = ops::post_message(&alpha, a.daniel, "and me with it", MessagePriority::Next, on_task).await?;
     let mut mine = Standing::open(&alpha, a.daniel, a.cap).await?;
     let mut theirs = Standing::open(&beta, b.daniel, b.cap).await?;
     mine.named("tasks").heard.until(task).await;

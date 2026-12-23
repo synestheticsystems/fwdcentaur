@@ -630,7 +630,7 @@ mod tests {
         let highlight = EntityId::random();
         let edge = ops::add_step(&graph, alice, review, highlight).await?;
         let on = MessageContext { anchor_id: Some(highlight), ..Default::default() };
-        let comment = ops::post_message(&graph, alice, "look here", Priority::Next, on).await?;
+        let comment = ops::post_message(&graph, alice, "look here", MessagePriority::Next, on).await?;
         let (step, said): (RelationView, MessageView) = (graph.get(edge).await?, graph.get(comment).await?);
         route(
             &node,
@@ -681,7 +681,7 @@ mod tests {
     /// `who` asks no one in particular, of `scope`, as `fwd ask --scope` does.
     async fn ask_in(graph: &ProjectGraph, who: EntityId, text: &str, scope: Option<EntityId>) -> Result<EntityId> {
         let asked = MessageContext { asks_project: true, asks_scope: scope, ..Default::default() };
-        ops::post_message(graph, who, text, Priority::Now, asked).await
+        ops::post_message(graph, who, text, MessagePriority::Now, asked).await
     }
 
     /// The triage agent that answers first for `scope`, or for what concerns no scope when it is
@@ -1043,7 +1043,8 @@ mod tests {
         let bob = ops::add_principal(&alpha, "impl-bob", Some(AgentRole::Implementer), None, None, None, None).await?;
         let their_daniel = ops::ensure_principal(&beta, "dnorman", "Daniel", PrincipalKind::Human, None).await?;
         let found =
-            ops::post_message(&alpha, alice, "the connector drops", Priority::Next, MessageContext::default()).await?;
+            ops::post_message(&alpha, alice, "the connector drops", MessagePriority::Next, MessageContext::default())
+                .await?;
         let spec = CreateTask { title: "Ship the connector".into(), from: Some(found), ..Default::default() };
         let moving = ops::create_task(&alpha, daniel, spec).await?;
         ops::assign(&alpha, daniel, moving, Some(bob)).await?;

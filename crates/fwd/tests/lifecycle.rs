@@ -594,7 +594,7 @@ async fn expect_notification(lines: &mut WatchOutput, content: &str) -> Result<(
 /// Asks `to` a question, as `fwd ask --to` does.
 async fn ask(client: &daemon::Client, from: EntityId, to: EntityId, text: &str) -> Result<()> {
     let to = MessageContext { to: Some(to.to_base64()), ..Default::default() };
-    ops::post_message(&client.graph, from, text, Priority::Now, to).await?;
+    ops::post_message(&client.graph, from, text, MessagePriority::Now, to).await?;
     Ok(())
 }
 

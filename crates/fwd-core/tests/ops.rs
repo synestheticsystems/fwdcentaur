@@ -244,7 +244,7 @@ async fn messages_route_to_the_people_who_need_to_know() -> Result<()> {
         &graph,
         c.daniel,
         "what if we retried on disconnect?",
-        Priority::Next,
+        MessagePriority::Next,
         MessageContext { task_id: Some(a), ..Default::default() },
     )
     .await?;
@@ -268,7 +268,7 @@ async fn messages_route_to_the_people_who_need_to_know() -> Result<()> {
         &graph,
         c.implementer,
         "should B wait for A?",
-        Priority::Now,
+        MessagePriority::Now,
         MessageContext { asks_project: true, task_id: Some(a), ..Default::default() },
     )
     .await?;
@@ -282,7 +282,7 @@ async fn messages_route_to_the_people_who_need_to_know() -> Result<()> {
         &graph,
         c.implementer,
         "added backoff; @dnorman please look",
-        Priority::Next,
+        MessagePriority::Next,
         MessageContext { reply_to: Some(m1), ..Default::default() },
     )
     .await?;
@@ -361,7 +361,7 @@ async fn the_notifications_a_client_holds_are_marked_in_one_transaction() -> Res
                 &graph,
                 recipient,
                 NotificationType::QuestionAsked,
-                Priority::Next,
+                MessagePriority::Next,
                 serde_json::json!({"type": "Message", "id": recipient.to_base64(), "n": n}),
                 serde_json::json!({"actor_id": recipient.to_base64(), "why": "addressee"}),
             )
@@ -454,7 +454,7 @@ async fn a_comment_on_a_whole_file_reaches_whoever_works_any_part_of_it() -> Res
     // which task that is.
     let near = |graph: ProjectGraph, anchor: EntityId| async move {
         let on = MessageContext { anchor_id: Some(anchor), ..Default::default() };
-        let m = ops::post_message(&graph, c.daniel, "this file is getting long", Priority::Next, on).await?;
+        let m = ops::post_message(&graph, c.daniel, "this file is getting long", MessagePriority::Next, on).await?;
         let view: MessageView = graph.get(m).await?;
         let mut heard: Vec<(EntityId, String)> = routing::plan_for_message(&graph, &view)
             .await?
@@ -504,7 +504,7 @@ async fn a_comment_near_a_task_reaches_its_assignee_and_one_on_a_scope_the_triag
     let on_code = |graph: ProjectGraph| async move {
         let near = anchor(&graph, c.daniel, repo, "src/retry.rs", Some((12, 14))).await?;
         let on = MessageContext { anchor_id: Some(near), ..Default::default() };
-        let m = ops::post_message(&graph, c.daniel, "this loop never sleeps", Priority::Next, on).await?;
+        let m = ops::post_message(&graph, c.daniel, "this loop never sleeps", MessagePriority::Next, on).await?;
         let view: MessageView = graph.get(m).await?;
         let mut heard: Vec<(EntityId, String, String)> = routing::plan_for_message(&graph, &view)
             .await?
@@ -531,7 +531,7 @@ async fn a_comment_near_a_task_reaches_its_assignee_and_one_on_a_scope_the_triag
     assert_eq!(on_code(graph.clone()).await?, expected);
 
     let on_scope = MessageContext { scope_id: Some(c.scope), ..Default::default() };
-    let m = ops::post_message(&graph, c.daniel, "is this scope still active?", Priority::Next, on_scope).await?;
+    let m = ops::post_message(&graph, c.daniel, "is this scope still active?", MessagePriority::Next, on_scope).await?;
     assert_eq!(
         reasons(&graph, m).await?,
         vec![(c.triage, NotificationType::TaskCommented, "triage".to_string())],
@@ -556,7 +556,7 @@ async fn a_question_always_notifies_the_party_it_was_directed_to() -> Result<()>
         &graph,
         c.daniel,
         "does a question asked of myself reach my inbox?",
-        Priority::Later,
+        MessagePriority::Later,
         MessageContext { to: Some(c.daniel.to_base64()), ..Default::default() },
     )
     .await?;
@@ -568,7 +568,7 @@ async fn a_question_always_notifies_the_party_it_was_directed_to() -> Result<()>
         &graph,
         c.implementer,
         "starting with the backoff",
-        Priority::Next,
+        MessagePriority::Next,
         MessageContext { task_id: Some(a), ..Default::default() },
     )
     .await?;
@@ -580,7 +580,7 @@ async fn a_question_always_notifies_the_party_it_was_directed_to() -> Result<()>
         &graph,
         c.daniel,
         "it does",
-        Priority::Next,
+        MessagePriority::Next,
         MessageContext { reply_to: Some(q), ..Default::default() },
     )
     .await?;
@@ -591,7 +591,7 @@ async fn a_question_always_notifies_the_party_it_was_directed_to() -> Result<()>
         &graph,
         c.triage,
         "who approves relations while Daniel is away?",
-        Priority::Next,
+        MessagePriority::Next,
         MessageContext { to: Some(c.triage.to_base64()), ..Default::default() },
     )
     .await?;
@@ -618,7 +618,7 @@ async fn a_question_on_lines_asks_the_project_alone() -> Result<()> {
         &graph,
         c.daniel,
         "why does this loop never sleep?",
-        Priority::Now,
+        MessagePriority::Now,
         MessageContext { asks_project: true, anchor_id: Some(asked_about), ..Default::default() },
     )
     .await?;
@@ -628,7 +628,7 @@ async fn a_question_on_lines_asks_the_project_alone() -> Result<()> {
         &graph,
         c.daniel,
         "this loop never sleeps",
-        Priority::Next,
+        MessagePriority::Next,
         MessageContext { anchor_id: Some(asked_about), ..Default::default() },
     )
     .await?;
@@ -664,14 +664,15 @@ async fn a_message_reaches_only_whom_it_is_addressed_to() -> Result<()> {
     let bob =
         ops::ensure_principal(&graph, "impl-bob", "Bob", PrincipalKind::Agent, Some(AgentRole::Implementer)).await?;
     let asked = MessageContext { to: Some(c.daniel.to_base64()), task_id: Some(a), ..Default::default() };
-    let question = ops::post_message(&graph, bob, "is Windows in scope?", Priority::Now, asked.clone()).await?;
+    let question = ops::post_message(&graph, bob, "is Windows in scope?", MessagePriority::Now, asked.clone()).await?;
     assert_eq!(reasons(&graph, question).await?, vec![(c.daniel, NotificationType::QuestionAsked, "addressee".into())]);
     // A question asked of no one in particular about the task: it asks the scope the task is worked
     // in, which no agent serves, so the agent that serves the whole project hears it alone, not
     // Alice, whose task it is.
     let of_project = MessageContext { asks_project: true, task_id: Some(a), ..Default::default() };
     let triaged =
-        ops::post_message(&graph, bob, "who should take the Windows part?", Priority::Now, of_project.clone()).await?;
+        ops::post_message(&graph, bob, "who should take the Windows part?", MessagePriority::Now, of_project.clone())
+            .await?;
     assert_eq!(reasons(&graph, triaged).await?, vec![(c.triage, NotificationType::QuestionAsked, "triage".into())]);
     let stored: MessageView = graph.get(triaged).await?;
     assert_eq!(
@@ -681,10 +682,11 @@ async fn a_message_reaches_only_whom_it_is_addressed_to() -> Result<()> {
     );
     // A message asks one principal or the project, never both.
     let both = MessageContext { to: Some(c.daniel.to_base64()), ..of_project.clone() };
-    let refused = ops::post_message(&graph, bob, "both?", Priority::Now, both).await.unwrap_err().to_string();
+    let refused = ops::post_message(&graph, bob, "both?", MessagePriority::Now, both).await.unwrap_err().to_string();
     assert_eq!(refused, "a message asks one principal or the project, not both");
     // Whom it mentions hears of it too, and no one else.
-    let naming = ops::post_message(&graph, bob, "is Windows in scope, @triage-bot?", Priority::Now, asked).await?;
+    let naming =
+        ops::post_message(&graph, bob, "is Windows in scope, @triage-bot?", MessagePriority::Now, asked).await?;
     let mut heard = reasons(&graph, naming).await?;
     heard.sort();
     let mut expected = vec![
@@ -698,7 +700,7 @@ async fn a_message_reaches_only_whom_it_is_addressed_to() -> Result<()> {
         &graph,
         bob,
         "Windows needs its own reconnect path",
-        Priority::Next,
+        MessagePriority::Next,
         MessageContext { task_id: Some(a), ..Default::default() },
     )
     .await?;
@@ -713,7 +715,7 @@ async fn a_message_reaches_only_whom_it_is_addressed_to() -> Result<()> {
     // With the triage agent retired, a question asked of the project reaches no one: it waits,
     // listed on the Questions page as asked of the project.
     ops::retire_principal(&graph, "triage-bot").await?;
-    let waiting = ops::post_message(&graph, bob, "anyone?", Priority::Now, of_project).await?;
+    let waiting = ops::post_message(&graph, bob, "anyone?", MessagePriority::Now, of_project).await?;
     assert!(reasons(&graph, waiting).await?.is_empty(), "no one holds triage");
     Ok(())
 }
@@ -740,28 +742,37 @@ async fn the_questions_that_waited_reach_the_agent_that_comes_to_answer_for_thei
     let retry = ops::create_task(&graph, daniel, task("Retry on disconnect")).await?;
     let of_project = MessageContext { asks_project: true, ..Default::default() };
     let about = MessageContext { task_id: Some(retry), ..of_project.clone() };
-    let first = ops::post_message(&graph, daniel, "who takes the TLS part?", Priority::Now, about).await?;
+    let first = ops::post_message(&graph, daniel, "who takes the TLS part?", MessagePriority::Now, about).await?;
     tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-    let second = ops::post_message(&graph, bob, "is Windows in scope?", Priority::Later, of_project.clone()).await?;
+    let second =
+        ops::post_message(&graph, bob, "is Windows in scope?", MessagePriority::Later, of_project.clone()).await?;
     tokio::time::sleep(std::time::Duration::from_millis(5)).await;
     let of_replication = MessageContext { asks_scope: Some(replication), ..of_project.clone() };
-    let scoped = ops::post_message(&graph, bob, "does the relay replicate?", Priority::Next, of_replication).await?;
+    let scoped =
+        ops::post_message(&graph, bob, "does the relay replicate?", MessagePriority::Next, of_replication).await?;
     // None of these waits for triage: a question asked of Daniel, a comment, a question resolved.
     let to_daniel = MessageContext { to: Some(daniel.to_base64()), ..Default::default() };
-    ops::post_message(&graph, bob, "can I take it?", Priority::Next, to_daniel).await?;
+    ops::post_message(&graph, bob, "can I take it?", MessagePriority::Next, to_daniel).await?;
     let on_task = MessageContext { task_id: Some(retry), ..Default::default() };
-    ops::post_message(&graph, daniel, "retries back off", Priority::Next, on_task).await?;
-    let settled = ops::post_message(&graph, bob, "does it build?", Priority::Next, of_project.clone()).await?;
+    ops::post_message(&graph, daniel, "retries back off", MessagePriority::Next, on_task).await?;
+    let settled = ops::post_message(&graph, bob, "does it build?", MessagePriority::Next, of_project.clone()).await?;
     ops::resolve_message(&graph, daniel, settled).await?;
     // Nor does a question that reached a supervisor, still active, before routing recorded why, as
     // one to the supervisor role did then.
-    let to_the_role = ops::post_message(&graph, bob, "who owns the relay?", Priority::Next, of_project).await?;
+    let to_the_role = ops::post_message(&graph, bob, "who owns the relay?", MessagePriority::Next, of_project).await?;
     let supervisor =
         ops::add_principal(&graph, "supervisor-1", Some(AgentRole::Reviewer), None, None, None, None).await?;
     let before_why = serde_json::json!({"message_id": to_the_role.to_base64(), "actor_id": bob.to_base64()});
     let reached = question(to_the_role);
-    ops::create_notification(&graph, supervisor, NotificationType::QuestionAsked, Priority::Next, reached, before_why)
-        .await?;
+    ops::create_notification(
+        &graph,
+        supervisor,
+        NotificationType::QuestionAsked,
+        MessagePriority::Next,
+        reached,
+        before_why,
+    )
+    .await?;
     assert!(routing::plan_for_waiting_questions(&graph).await?.is_empty(), "no triage agent answers for any of them");
 
     // An agent takes Replication: it hears of Replication's question, and of no other.
@@ -797,8 +808,8 @@ async fn the_questions_that_waited_reach_the_agent_that_comes_to_answer_for_thei
     assert_eq!(
         planned.iter().map(|p| (p.recipient, p.notification_type, p.priority, p.target.clone())).collect::<Vec<_>>(),
         vec![
-            (triage, NotificationType::QuestionAsked, Priority::Now, question(first)),
-            (triage, NotificationType::QuestionAsked, Priority::Later, question(second)),
+            (triage, NotificationType::QuestionAsked, MessagePriority::Now, question(first)),
+            (triage, NotificationType::QuestionAsked, MessagePriority::Later, question(second)),
         ],
         "oldest first, each at the priority it was asked at"
     );
@@ -878,7 +889,7 @@ async fn what_is_asked_of_no_one_reaches_the_triage_agent_of_the_scope_it_concer
                 &graph,
                 bob,
                 "who takes it?",
-                Priority::Now,
+                MessagePriority::Now,
                 MessageContext { asks_project: true, ..mc },
             )
             .await?;
@@ -906,7 +917,7 @@ async fn what_is_asked_of_no_one_reaches_the_triage_agent_of_the_scope_it_concer
     // one on the task made in no scope, the agent that serves the whole project.
     let comment = |mc: MessageContext| {
         let graph = graph.clone();
-        async move { ops::post_message(&graph, bob, "retries back off", Priority::Next, mc).await }
+        async move { ops::post_message(&graph, bob, "retries back off", MessagePriority::Next, mc).await }
     };
     let on_a = comment(MessageContext { task_id: Some(in_a), ..Default::default() }).await?;
     let planned = routing::plan_for_message(&graph, &graph.get::<MessageView>(on_a).await?).await?;
@@ -1015,7 +1026,7 @@ async fn what_concerns_a_task_in_two_scopes_reaches_the_triage_agent_of_each() -
 
     // A comment on it reaches both scopes' agents too, each naming the scope it triages.
     let comment = MessageContext { task_id: Some(proposed), ..Default::default() };
-    let on_both = ops::post_message(&graph, bob, "jitter of a tenth", Priority::Next, comment).await?;
+    let on_both = ops::post_message(&graph, bob, "jitter of a tenth", MessagePriority::Next, comment).await?;
     let planned = routing::plan_for_message(&graph, &graph.get::<MessageView>(on_both).await?).await?;
     assert_eq!(told(planned), each(NotificationType::TaskCommented));
 
@@ -1088,7 +1099,7 @@ async fn what_concerns_a_task_in_two_scopes_reaches_the_triage_agent_of_each() -
         let graph = graph.clone();
         async move {
             let mc = MessageContext { asks_project: true, task_id: Some(proposed), written_in, ..Default::default() };
-            let q = ops::post_message(&graph, bob, "who takes it?", Priority::Now, mc).await?;
+            let q = ops::post_message(&graph, bob, "who takes it?", MessagePriority::Now, mc).await?;
             anyhow::Ok(ops::MessageContext::from_view(&graph.get::<MessageView>(q).await?)?.asks_scope)
         }
     };
@@ -1134,7 +1145,7 @@ async fn a_reply_addressed_to_someone_else_is_not_for_the_thread() -> Result<()>
         &graph,
         c.daniel,
         "can the retry cap be configurable?",
-        Priority::Now,
+        MessagePriority::Now,
         MessageContext { asks_project: true, task_id: Some(a), ..Default::default() },
     )
     .await?;
@@ -1148,7 +1159,7 @@ async fn a_reply_addressed_to_someone_else_is_not_for_the_thread() -> Result<()>
         &graph,
         c.triage,
         "Bob: does the connector read settings yet?",
-        Priority::Now,
+        MessagePriority::Now,
         MessageContext { reply_to: Some(question), to: Some(bob.to_base64()), ..Default::default() },
     )
     .await?;
@@ -1158,7 +1169,7 @@ async fn a_reply_addressed_to_someone_else_is_not_for_the_thread() -> Result<()>
         &graph,
         c.triage,
         "Bob: settings? @impl-alice for context",
-        Priority::Now,
+        MessagePriority::Now,
         MessageContext { reply_to: Some(question), to: Some(bob.to_base64()), ..Default::default() },
     )
     .await?;
@@ -1176,7 +1187,7 @@ async fn a_reply_addressed_to_someone_else_is_not_for_the_thread() -> Result<()>
         &graph,
         c.triage,
         "a constant is enough for now",
-        Priority::Next,
+        MessagePriority::Next,
         MessageContext { reply_to: Some(question), ..Default::default() },
     )
     .await?;
@@ -1194,7 +1205,7 @@ async fn a_reply_addressed_to_someone_else_is_not_for_the_thread() -> Result<()>
         &graph,
         bob,
         "not yet",
-        Priority::Next,
+        MessagePriority::Next,
         MessageContext { reply_to: Some(forward), ..Default::default() },
     )
     .await?;
@@ -1390,7 +1401,7 @@ async fn an_assignee_and_the_people_of_a_step_hear_what_is_theirs() -> Result<()
         &graph,
         c.daniel,
         "B next?",
-        Priority::Next,
+        MessagePriority::Next,
         MessageContext { task_id: Some(b), ..Default::default() },
     )
     .await?;
@@ -1409,9 +1420,14 @@ async fn an_assignee_and_the_people_of_a_step_hear_what_is_theirs() -> Result<()
     let highlight = EntityId::random();
     ops::add_step(&graph, c.implementer, review, highlight).await?;
     let on_highlight = MessageContext { anchor_id: Some(highlight), ..Default::default() };
-    let comment =
-        ops::post_message(&graph, c.implementer, "this mutex serializes X and Y", Priority::Next, on_highlight.clone())
-            .await?;
+    let comment = ops::post_message(
+        &graph,
+        c.implementer,
+        "this mutex serializes X and Y",
+        MessagePriority::Next,
+        on_highlight.clone(),
+    )
+    .await?;
     assert_eq!(
         sorted(reasons(&graph, comment).await?),
         sorted(vec![
@@ -1427,7 +1443,7 @@ async fn an_assignee_and_the_people_of_a_step_hear_what_is_theirs() -> Result<()
         .filter(|p| p.recipient != c.triage)
         .all(|p| p.originator["step_task_id"] == review.to_base64()));
     // The commenter is left out: Bob's own comment reaches Daniel and the triage agent.
-    let own = ops::post_message(&graph, bob, "agreed", Priority::Next, on_highlight).await?;
+    let own = ops::post_message(&graph, bob, "agreed", MessagePriority::Next, on_highlight).await?;
     assert_eq!(
         sorted(reasons(&graph, own).await?),
         sorted(vec![
@@ -1440,7 +1456,7 @@ async fn an_assignee_and_the_people_of_a_step_hear_what_is_theirs() -> Result<()
         &graph,
         c.triage,
         "noted",
-        Priority::Next,
+        MessagePriority::Next,
         MessageContext { reply_to: Some(comment), ..Default::default() },
     )
     .await?;
@@ -1450,7 +1466,7 @@ async fn an_assignee_and_the_people_of_a_step_hear_what_is_theirs() -> Result<()
         &graph,
         c.triage,
         "for B",
-        Priority::Next,
+        MessagePriority::Next,
         MessageContext { anchor_id: Some(highlight), task_id: Some(b), ..Default::default() },
     )
     .await?;
@@ -1486,7 +1502,8 @@ async fn a_whole_file_steps_first_comment_reaches_the_tasks_creator_and_assignee
     // The step first, then its first comment: the review's creator and assignee hear of it.
     ops::add_step(&graph, c.implementer, review, net).await?;
     let first =
-        ops::post_message(&graph, c.implementer, "nothing here changes; read it last", Priority::Next, on(net)).await?;
+        ops::post_message(&graph, c.implementer, "nothing here changes; read it last", MessagePriority::Next, on(net))
+            .await?;
     assert_eq!(
         sorted(reasons(&graph, first).await?),
         sorted(vec![
@@ -1498,7 +1515,8 @@ async fn a_whole_file_steps_first_comment_reaches_the_tasks_creator_and_assignee
 
     // A comment on a whole file that is no one's step yet, as the comment was when a whole file
     // became a step only by commenting on it and adding its anchor after: only the triage agent hears.
-    let early = ops::post_message(&graph, c.implementer, "and this one first", Priority::Next, on(retry)).await?;
+    let early =
+        ops::post_message(&graph, c.implementer, "and this one first", MessagePriority::Next, on(retry)).await?;
     assert_eq!(reasons(&graph, early).await?, vec![(c.triage, NotificationType::CodeCommented, "triage".into())]);
     Ok(())
 }
@@ -1517,7 +1535,7 @@ async fn an_inline_reference_is_stored_as_an_id_and_shadowed_by_a_mention() -> R
         &graph,
         c.triage,
         &format!("see [[{prefix}]] under [[D1]], @impl-alice; not `@nobody` in code"),
-        Priority::Next,
+        MessagePriority::Next,
         MessageContext::default(),
     )
     .await?;
@@ -1568,15 +1586,20 @@ async fn an_inline_reference_is_stored_as_an_id_and_shadowed_by_a_mention() -> R
 
     // A typo is caught when posted, naming the reference; nothing is written.
     let before = graph.all::<MessageView>().await?.len();
-    let err =
-        ops::post_message(&graph, c.daniel, "ask @impl-alicee and [[D9]]", Priority::Next, MessageContext::default())
-            .await
-            .unwrap_err()
-            .to_string();
+    let err = ops::post_message(
+        &graph,
+        c.daniel,
+        "ask @impl-alicee and [[D9]]",
+        MessagePriority::Next,
+        MessageContext::default(),
+    )
+    .await
+    .unwrap_err()
+    .to_string();
     assert!(err.contains("2 references name nothing"), "{err}");
     assert!(err.contains("`@impl-alicee` (no one has the handle `impl-alicee`, and no id starts with it)"), "{err}");
     assert!(err.contains("`[[D9]]` (there is no decision D9)"), "{err}");
-    let err = ops::post_message(&graph, c.daniel, "see [[zzzzzzzz]]", Priority::Next, MessageContext::default())
+    let err = ops::post_message(&graph, c.daniel, "see [[zzzzzzzz]]", MessagePriority::Next, MessageContext::default())
         .await
         .unwrap_err()
         .to_string();
@@ -1588,7 +1611,7 @@ async fn an_inline_reference_is_stored_as_an_id_and_shadowed_by_a_mention() -> R
         &graph,
         c.daniel,
         "mail daniel@example.com about this:\n```\n@Override\n```",
-        Priority::Next,
+        MessagePriority::Next,
         MessageContext::default(),
     )
     .await?;
@@ -1619,7 +1642,8 @@ async fn an_at_sign_that_names_no_handle_keeps_why_its_id_names_nothing() -> Res
     let refused = |text: String| {
         let graph = graph.clone();
         async move {
-            let posted = ops::post_message(&graph, c.daniel, &text, Priority::Next, MessageContext::default()).await;
+            let posted =
+                ops::post_message(&graph, c.daniel, &text, MessagePriority::Next, MessageContext::default()).await;
             posted.map(|_| ()).unwrap_err().to_string()
         }
     };
@@ -1647,7 +1671,7 @@ async fn a_mention_reaches_its_person_through_its_relation_only() -> Result<()> 
             author: ankurah::property::Ref::new(c.daniel),
             created: fwd_core::now_ms(),
             content: "@impl-alice have a look".into(),
-            priority: Priority::Next,
+            priority: MessagePriority::Next,
             status: MessageStatus::Active,
             task: None,
             anchor: None,
@@ -1665,9 +1689,14 @@ async fn a_mention_reaches_its_person_through_its_relation_only() -> Result<()> 
         .id();
     trx.commit().await?;
     assert!(recipients(&graph, old).await?.is_empty());
-    let posted =
-        ops::post_message(&graph, c.daniel, "@impl-alice have a look", Priority::Next, MessageContext::default())
-            .await?;
+    let posted = ops::post_message(
+        &graph,
+        c.daniel,
+        "@impl-alice have a look",
+        MessagePriority::Next,
+        MessageContext::default(),
+    )
+    .await?;
     assert_eq!(recipients(&graph, posted).await?, vec![(c.implementer, NotificationType::Mentioned)]);
     Ok(())
 }
@@ -1701,7 +1730,7 @@ async fn an_author_edits_a_message_in_place_and_its_mentions_follow_the_text() -
         let graph = graph.clone();
         async move {
             let mc = MessageContext { reply_to, ..Default::default() };
-            let id = ops::post_message(&graph, by, &text, Priority::Next, mc).await?;
+            let id = ops::post_message(&graph, by, &text, MessagePriority::Next, mc).await?;
             let view: MessageView = graph.get(id).await?;
             routing::apply(&graph, &routing::plan_for_message(&graph, &view).await?).await?;
             Ok::<_, anyhow::Error>(id)
@@ -1857,7 +1886,7 @@ async fn an_edit_keeps_the_mentions_of_what_the_text_still_names_in_their_new_pl
     let by_edit = |ordinal: u64| serde_json::json!({"inline": true, "ordinal": ordinal, "edited": true});
 
     let text = format!("[[{}]], [[{}]], @impl-alice", retry.to_base64(), cap.to_base64());
-    let m = ops::post_message(&graph, c.triage, &text, Priority::Next, MessageContext::default()).await?;
+    let m = ops::post_message(&graph, c.triage, &text, MessagePriority::Next, MessageContext::default()).await?;
     let (standing, _) = mentions_of(&graph, m).await?;
     let [to_retry, to_cap, to_alice] = [0, 1, 2].map(|n| standing[n].0);
     assert_eq!(
@@ -1902,7 +1931,8 @@ async fn steps_are_added_listed_checked_and_unchecked() -> Result<()> {
     let review = ops::create_task(&graph, c.daniel, task("Review: the connector")).await?;
     let part = ops::create_task(&graph, c.daniel, task("Read the retry loop")).await?;
     let note =
-        ops::post_message(&graph, c.daniel, "start with ws.rs", Priority::Next, MessageContext::default()).await?;
+        ops::post_message(&graph, c.daniel, "start with ws.rs", MessagePriority::Next, MessageContext::default())
+            .await?;
     let first = ops::add_step(&graph, c.triage, review, note).await?;
     let second = ops::add_step(&graph, c.triage, review, part).await?;
     assert_eq!(ops::add_step(&graph, c.triage, review, note).await?, first, "a step is made once");
@@ -1992,17 +2022,22 @@ async fn a_highlights_first_thread_and_its_steps_move_together() -> Result<()> {
     let again = ops::create_task(&graph, c.daniel, task("Review: the retry loop, again")).await?;
     let highlight = anchor(&graph, c.implementer, EntityId::random(), "src/ws.rs", Some((3, 8))).await?;
     let on_highlight = MessageContext { anchor_id: Some(highlight), ..Default::default() };
-    let first =
-        ops::post_message(&graph, c.implementer, "the loop never backs off", Priority::Next, on_highlight.clone())
-            .await?;
+    let first = ops::post_message(
+        &graph,
+        c.implementer,
+        "the loop never backs off",
+        MessagePriority::Next,
+        on_highlight.clone(),
+    )
+    .await?;
     // Two threads started within the same millisecond would be ordered by id.
     tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-    let later = ops::post_message(&graph, c.daniel, "and why no jitter?", Priority::Next, on_highlight).await?;
+    let later = ops::post_message(&graph, c.daniel, "and why no jitter?", MessagePriority::Next, on_highlight).await?;
     let reply = ops::post_message(
         &graph,
         c.daniel,
         "agreed",
-        Priority::Next,
+        MessagePriority::Next,
         MessageContext { reply_to: Some(first), ..Default::default() },
     )
     .await?;
@@ -2062,7 +2097,8 @@ async fn a_step_with_no_thread_or_no_highlight_moves_alone() -> Result<()> {
     assert_eq!(ops::first_thread(&graph, bare).await?.map(|m| m.id()), None);
 
     let note =
-        ops::post_message(&graph, c.daniel, "start with ws.rs", Priority::Next, MessageContext::default()).await?;
+        ops::post_message(&graph, c.daniel, "start with ws.rs", MessagePriority::Next, MessageContext::default())
+            .await?;
     let noted = ops::add_step(&graph, c.daniel, review, note).await?;
     let moved = ops::check_step(&graph, c.daniel, noted, true).await?;
     assert_eq!((moved.message, moved.steps), (None, vec![(noted, RelationStatus::Resolved)]));
@@ -2099,7 +2135,8 @@ async fn a_step_comes_off_its_checklist_for_the_tasks_creator_and_assignee_and_t
     let highlight = anchor(&graph, c.implementer, EntityId::random(), "src/ws.rs", Some((3, 8))).await?;
     let on_highlight = MessageContext { anchor_id: Some(highlight), ..Default::default() };
     let thread =
-        ops::post_message(&graph, c.implementer, "the loop never backs off", Priority::Next, on_highlight).await?;
+        ops::post_message(&graph, c.implementer, "the loop never backs off", MessagePriority::Next, on_highlight)
+            .await?;
     let first = ops::add_step(&graph, c.implementer, review, highlight).await?;
     let second = ops::add_step(&graph, c.implementer, review, part).await?;
     let elsewhere = ops::add_step(&graph, c.daniel, other, part).await?;
@@ -2181,14 +2218,19 @@ async fn retiring_a_highlight_resolves_its_threads_and_its_page_still_lists_them
     let smaller = ops::create_task(&graph, c.daniel, task("Review: the retry loop, part one")).await?;
     let highlight = anchor(&graph, c.implementer, EntityId::random(), "src/ws.rs", Some((3, 8))).await?;
     let on_highlight = MessageContext { anchor_id: Some(highlight), ..Default::default() };
-    let first =
-        ops::post_message(&graph, c.implementer, "the loop never backs off", Priority::Next, on_highlight.clone())
-            .await?;
+    let first = ops::post_message(
+        &graph,
+        c.implementer,
+        "the loop never backs off",
+        MessagePriority::Next,
+        on_highlight.clone(),
+    )
+    .await?;
     // Two threads started within the same millisecond would be ordered by id.
     tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-    let later = ops::post_message(&graph, c.daniel, "and why no jitter?", Priority::Next, on_highlight).await?;
+    let later = ops::post_message(&graph, c.daniel, "and why no jitter?", MessagePriority::Next, on_highlight).await?;
     let answer = MessageContext { reply_to: Some(first), ..Default::default() };
-    let reply = ops::post_message(&graph, c.daniel, "agreed", Priority::Next, answer).await?;
+    let reply = ops::post_message(&graph, c.daniel, "agreed", MessagePriority::Next, answer).await?;
     let step = ops::add_step(&graph, c.implementer, review, highlight).await?;
     let there = ops::add_step(&graph, c.implementer, smaller, highlight).await?;
     let before = entities(&graph).await?;
@@ -2293,7 +2335,7 @@ async fn routed_step(graph: &ProjectGraph, by: EntityId, task: EntityId, step: E
 
 /// Posts `text` as `by` about `mc` and routes it, as the daemon would.
 async fn routed_message(graph: &ProjectGraph, by: EntityId, text: &str, mc: MessageContext) -> Result<EntityId> {
-    let message = ops::post_message(graph, by, text, Priority::Next, mc).await?;
+    let message = ops::post_message(graph, by, text, MessagePriority::Next, mc).await?;
     let view: MessageView = graph.get(message).await?;
     routing::apply(graph, &routing::plan_for_message(graph, &view).await?).await?;
     Ok(message)
@@ -2465,7 +2507,7 @@ struct Heard {
     kind: NotificationType,
     items: Vec<(&'static str, EntityId)>,
     message: Option<EntityId>,
-    priority: Priority,
+    priority: MessagePriority,
     said: String,
 }
 
@@ -2592,7 +2634,7 @@ async fn a_thread_written_on_lines_before_they_become_a_step_reaches_the_tasks_p
     routed_step(&graph, daniel, review, lines).await?;
     let told = heard(&graph, lead).await?;
     assert_eq!(told.len(), 1, "{told:?}");
-    assert_eq!((told[0].kind, told[0].priority), (NotificationType::StepAdded, Priority::Next));
+    assert_eq!((told[0].kind, told[0].priority), (NotificationType::StepAdded, MessagePriority::Next));
     assert_eq!(told[0].items, vec![("thread", comment), ("step", lines)]);
     assert_eq!(told[0].message, Some(comment));
     assert_eq!(
@@ -2610,14 +2652,14 @@ async fn a_thread_written_on_lines_before_they_become_a_step_reaches_the_tasks_p
     // the step with it, as urgently. Whom it asks does not change once its lines are a step.
     let other = anchor(&graph, daniel, repo, "core/src/policy.rs", Some((55, 57))).await?;
     let asked = MessageContext { asks_project: true, ..on(other) };
-    let question = ops::post_message(&graph, daniel, "why is this not cached?", Priority::Now, asked).await?;
+    let question = ops::post_message(&graph, daniel, "why is this not cached?", MessagePriority::Now, asked).await?;
     let view: MessageView = graph.get(question).await?;
     assert!(routing::plan_for_message(&graph, &view).await?.is_empty(), "the question waits");
     moment().await;
     routed_step(&graph, daniel, review, other).await?;
     let told = heard(&graph, lead).await?;
     assert_eq!(told.len(), 1, "{told:?}");
-    assert_eq!((told[0].kind, told[0].priority), (NotificationType::StepAdded, Priority::Now));
+    assert_eq!((told[0].kind, told[0].priority), (NotificationType::StepAdded, MessagePriority::Now));
     assert_eq!(told[0].items, vec![("thread", question), ("step", other)]);
     assert_eq!(
         told[0].said,
@@ -2639,7 +2681,7 @@ async fn a_thread_written_on_lines_before_they_become_a_step_reaches_the_tasks_p
     routed_step(&graph, daniel, review, third).await?;
     let told = heard(&graph, lead).await?;
     assert_eq!(told.len(), 1, "{told:?}");
-    assert_eq!((told[0].kind, told[0].priority), (NotificationType::Digest, Priority::Now));
+    assert_eq!((told[0].kind, told[0].priority), (NotificationType::Digest, MessagePriority::Now));
     assert_eq!(
         told[0].items,
         vec![("thread", question), ("step", other), ("thread", first), ("thread", second), ("step", third)]
@@ -2687,7 +2729,7 @@ async fn each_party_hears_of_a_comment_on_a_steps_lines_once_whichever_routing_r
         // The comment written before the step, both existing when routing reaches each.
         read_all(&graph, lead).await?;
         let lines = anchor(&graph, daniel, repo, "core/src/retry.rs", Some((10 * n, 10 * n + 2))).await?;
-        let comment = ops::post_message(&graph, daniel, "written first", Priority::Next, on(lines)).await?;
+        let comment = ops::post_message(&graph, daniel, "written first", MessagePriority::Next, on(lines)).await?;
         moment().await;
         let edge = ops::add_step(&graph, daniel, review, lines).await?;
         route_both(&graph, comment, edge, message_first).await?;
@@ -2707,7 +2749,7 @@ async fn each_party_hears_of_a_comment_on_a_steps_lines_once_whichever_routing_r
         let lines = anchor(&graph, daniel, repo, "core/src/backoff.rs", Some((10 * n, 10 * n + 2))).await?;
         let edge = ops::add_step(&graph, daniel, review, lines).await?;
         moment().await;
-        let comment = ops::post_message(&graph, daniel, "written second", Priority::Next, on(lines)).await?;
+        let comment = ops::post_message(&graph, daniel, "written second", MessagePriority::Next, on(lines)).await?;
         route_both(&graph, comment, edge, message_first).await?;
         route_both(&graph, comment, edge, !message_first).await?;
         let told = heard(&graph, lead).await?;
@@ -2724,7 +2766,8 @@ async fn each_party_hears_of_a_comment_on_a_steps_lines_once_whichever_routing_r
         // lead hears of it once all the same, as a mention or with the step.
         read_all(&graph, lead).await?;
         let lines = anchor(&graph, daniel, repo, "core/src/cache.rs", Some((10 * n, 10 * n + 2))).await?;
-        let comment = ops::post_message(&graph, daniel, "@lead-storage, see here", Priority::Next, on(lines)).await?;
+        let comment =
+            ops::post_message(&graph, daniel, "@lead-storage, see here", MessagePriority::Next, on(lines)).await?;
         moment().await;
         let edge = ops::add_step(&graph, daniel, review, lines).await?;
         route_both(&graph, comment, edge, message_first).await?;
@@ -2743,7 +2786,7 @@ async fn each_party_hears_of_a_comment_on_a_steps_lines_once_whichever_routing_r
     read_all(&graph, lead).await?;
     let lines = anchor(&graph, daniel, repo, "core/src/lock.rs", Some((1, 3))).await?;
     let edge = routed_step(&graph, daniel, review, lines).await?;
-    let comment = ops::post_message(&graph, daniel, "stamped early", Priority::Next, on(lines)).await?;
+    let comment = ops::post_message(&graph, daniel, "stamped early", MessagePriority::Next, on(lines)).await?;
     let step_made = graph.get::<RelationView>(edge).await?.created()?;
     stamp_message(&graph, comment, step_made - 120_000).await?;
     let view: MessageView = graph.get(comment).await?;
@@ -2809,7 +2852,7 @@ async fn a_step_lists_for_each_of_its_people_the_threads_they_did_not_write_and_
     let comment = routed_message(&graph, c.daniel, "this loop never sleeps", on.clone()).await?;
     moment().await;
     let of_no_one = MessageContext { asks_project: true, ..on.clone() };
-    let question = ops::post_message(&graph, c.daniel, "why no backoff?", Priority::Next, of_no_one).await?;
+    let question = ops::post_message(&graph, c.daniel, "why no backoff?", MessagePriority::Next, of_no_one).await?;
     assert_eq!(reasons(&graph, question).await?, vec![(triage, NotificationType::QuestionAsked, "triage".into())]);
     let view: MessageView = graph.get(question).await?;
     routing::apply(&graph, &routing::plan_for_message(&graph, &view).await?).await?;
@@ -2825,7 +2868,8 @@ async fn a_step_lists_for_each_of_its_people_the_threads_they_did_not_write_and_
     }
     moment().await;
     let of_bob = MessageContext { to: Some(bob.to_base64()), ..on.clone() };
-    let to_bob = ops::post_message(&graph, c.daniel, "can the loop take a budget?", Priority::Next, of_bob).await?;
+    let to_bob =
+        ops::post_message(&graph, c.daniel, "can the loop take a budget?", MessagePriority::Next, of_bob).await?;
     moment().await;
 
     // Daniel adds the lines to the review's checklist. Alice, who made the review, is listed his
@@ -2863,7 +2907,7 @@ async fn a_step_lists_for_each_of_its_people_the_threads_they_did_not_write_and_
     let filed = ops::create_task(&graph, triage, task("Retries need a budget")).await?;
     let budget = anchor(&graph, c.daniel, repo, "src/budget.rs", Some((1, 4))).await?;
     let asked = MessageContext { asks_project: true, anchor_id: Some(budget), ..Default::default() };
-    let asked = ops::post_message(&graph, c.daniel, "who sets the budget?", Priority::Next, asked).await?;
+    let asked = ops::post_message(&graph, c.daniel, "who sets the budget?", MessagePriority::Next, asked).await?;
     moment().await;
     read_all(&graph, triage).await?;
     routed_step(&graph, c.daniel, filed, budget).await?;
@@ -3446,9 +3490,14 @@ async fn a_moves_note_names_what_a_comment_names(mv: DecisionMove) -> Result<()>
     )
     .await?;
     let successor = ops::create_decision(&graph, c.triage, ruling("Retries back off with full jitter")).await?;
-    let asked =
-        ops::post_message(&graph, c.daniel, "Should retries back off?", Priority::Next, MessageContext::default())
-            .await?;
+    let asked = ops::post_message(
+        &graph,
+        c.daniel,
+        "Should retries back off?",
+        MessagePriority::Next,
+        MessageContext::default(),
+    )
+    .await?;
     let waiting = ops::create_task(&graph, c.daniel, task("Retry on disconnect")).await?;
 
     // A name that fits nothing refuses the move, and nothing of it is made.
@@ -3541,7 +3590,7 @@ async fn cites_needs_a_decision_at_one_end_and_is_made_once() -> Result<()> {
         &graph,
         c.implementer,
         "how long may a retry wait?",
-        Priority::Now,
+        MessagePriority::Now,
         MessageContext { to: Some(c.daniel.to_base64()), ..Default::default() },
     )
     .await?;
@@ -3607,7 +3656,7 @@ async fn a_decision_cites_where_it_was_decided_once_however_often_named() -> Res
         &graph,
         c.implementer,
         "how long may a retry wait?",
-        Priority::Now,
+        MessagePriority::Now,
         MessageContext { to: Some(c.daniel.to_base64()), ..Default::default() },
     )
     .await?;
@@ -3770,7 +3819,7 @@ async fn decisions_route_to_their_filers_their_deciders_and_what_rests_on_them()
         &graph,
         c.implementer,
         "does the cap include the first try?",
-        Priority::Next,
+        MessagePriority::Next,
         MessageContext { decision_id: Some(d), ..Default::default() },
     )
     .await?;
@@ -3783,7 +3832,7 @@ async fn decisions_route_to_their_filers_their_deciders_and_what_rests_on_them()
         &graph,
         c.daniel,
         "it does",
-        Priority::Next,
+        MessagePriority::Next,
         MessageContext { reply_to: Some(remark), ..Default::default() },
     )
     .await?;
@@ -3797,7 +3846,7 @@ async fn decisions_route_to_their_filers_their_deciders_and_what_rests_on_them()
         &graph,
         c.triage,
         "is 30s long enough on mobile?",
-        Priority::Next,
+        MessagePriority::Next,
         MessageContext { to: Some(c.triage.to_base64()), ..Default::default() },
     )
     .await?;
@@ -3829,7 +3878,7 @@ async fn decisions_route_to_their_filers_their_deciders_and_what_rests_on_them()
         &graph,
         c.daniel,
         "see the transport's own backoff",
-        Priority::Next,
+        MessagePriority::Next,
         MessageContext { decision_id: Some(d), ..Default::default() },
     )
     .await?;
@@ -4149,14 +4198,14 @@ async fn an_at_sign_before_an_id_names_that_thing_too() -> Result<()> {
     let c = cast(&graph).await?;
     let task = ops::create_task(&graph, c.daniel, task("Create the scopes")).await?;
     let text = format!("if @{} isn't done yet, ask @{}.", task.to_base64(), &c.implementer.to_base64()[..8]);
-    let m = ops::post_message(&graph, c.daniel, &text, Priority::Next, MessageContext::default()).await?;
+    let m = ops::post_message(&graph, c.daniel, &text, MessagePriority::Next, MessageContext::default()).await?;
     let stored = graph.get::<MessageView>(m).await?.content()?;
     assert_eq!(stored, format!("if [[{}]] isn't done yet, ask [[{}]].", task.to_base64(), c.implementer.to_base64()));
     let named: Vec<ankurah::EntityId> =
         ops::relations_from(&graph, m, Some(RelationKind::Mention)).await?.iter().map(|r| r.to_id().unwrap()).collect();
     assert!(named.contains(&task) && named.contains(&c.implementer), "both are mentioned: {named:?}");
     let refused =
-        ops::post_message(&graph, c.daniel, "ask @nobody-here", Priority::Next, MessageContext::default()).await;
+        ops::post_message(&graph, c.daniel, "ask @nobody-here", MessagePriority::Next, MessageContext::default()).await;
     assert!(refused.is_err(), "a handle nobody has, that starts no id, is refused");
     Ok(())
 }
@@ -4188,7 +4237,7 @@ async fn ends(graph: &ProjectGraph) -> Result<Ends> {
         by,
         task: first,
         other_task,
-        message: ops::post_message(graph, by, "why a cap?", Priority::Later, MessageContext::default()).await?,
+        message: ops::post_message(graph, by, "why a cap?", MessagePriority::Later, MessageContext::default()).await?,
         decision: ops::create_decision(graph, by, ruling("Cap at 30s")).await?,
         other_decision: ops::create_decision(graph, by, ruling("Cap at 60s")).await?,
         scope: c.scope,
@@ -4199,7 +4248,7 @@ async fn ends(graph: &ProjectGraph) -> Result<Ends> {
             graph,
             by,
             NotificationType::QuestionAsked,
-            Priority::Now,
+            MessagePriority::Now,
             json.clone(),
             json,
         )

@@ -18,7 +18,7 @@ use crate::{empty, fmt, store};
 use ankurah::EntityId;
 use fwd_core::anchor_name::{self, AnchorName, Part};
 use fwd_core::file_mention::Version;
-use fwd_core::model::{CodeAnchorView, MessageView, Priority, RelationKind};
+use fwd_core::model::{CodeAnchorView, MessagePriority, MessageView, RelationKind};
 use fwd_core::ops::{self, MessageContext};
 use fwd_core::rules;
 use leptos::prelude::*;
@@ -250,7 +250,7 @@ const COMMENT: Editor = Editor { placeholder: "comment on this highlight", send:
 fn send_comment(me: EntityId, anchor: EntityId, text: String) -> Sending {
     Box::pin(async move {
         let mc = MessageContext { anchor_id: Some(anchor), ..Default::default() };
-        ops::post_message(&graph(), me, &text, Priority::Next, mc).await.map_err(|e| e.to_string())
+        ops::post_message(&graph(), me, &text, MessagePriority::Next, mc).await.map_err(|e| e.to_string())
     })
 }
 

@@ -149,9 +149,10 @@ async fn filed(t: &Two) -> Result<Filed> {
     let moving = ops::create_task(alpha, daniel, spec).await?;
     ops::assign(alpha, daniel, moving, Some(alice)).await?;
     let on_it = MessageContext { task_id: Some(moving), ..Default::default() };
-    let comment = ops::post_message(alpha, daniel, "@impl-alice, the catalog first", Priority::Next, on_it).await?;
+    let comment =
+        ops::post_message(alpha, daniel, "@impl-alice, the catalog first", MessagePriority::Next, on_it).await?;
     let answer = MessageContext { reply_to: Some(comment), ..Default::default() };
-    let reply = ops::post_message(alpha, alice, "on it", Priority::Next, answer).await?;
+    let reply = ops::post_message(alpha, alice, "on it", MessagePriority::Next, answer).await?;
     let mention = ops::relations_from(alpha, comment, Some(RelationKind::Mention)).await?[0].id();
     let depends_on = ops::relations_from(alpha, moving, Some(RelationKind::DependsOn)).await?[0].id();
     let spec = CreateTask { title: "Publish the catalog".into(), after: vec![moving], ..Default::default() };
@@ -162,7 +163,7 @@ async fn filed(t: &Two) -> Result<Filed> {
     let cites = ops::cite(alpha, daniel, moving, decision, None).await?;
     let step_task = task(alpha, daniel, "Name the kinds").await?;
     let about_it = MessageContext { task_id: Some(moving), ..Default::default() };
-    let step_note = ops::post_message(alpha, daniel, "read the old notes", Priority::Later, about_it).await?;
+    let step_note = ops::post_message(alpha, daniel, "read the old notes", MessagePriority::Later, about_it).await?;
     let steps = [
         ops::add_step(alpha, daniel, moving, step_task).await?,
         ops::add_step(alpha, daniel, moving, step_note).await?,
@@ -171,9 +172,15 @@ async fn filed(t: &Two) -> Result<Filed> {
     let former_task = renumbered(alpha, moving).await?;
     let former_comment = renumbered(alpha, comment).await?;
     let target = json!({"type": "Task", "id": moving.to_base64()});
-    let notification =
-        ops::create_notification(alpha, alice, NotificationType::TaskAssigned, Priority::Next, target, json!({}))
-            .await?;
+    let notification = ops::create_notification(
+        alpha,
+        alice,
+        NotificationType::TaskAssigned,
+        MessagePriority::Next,
+        target,
+        json!({}),
+    )
+    .await?;
     Ok(Filed {
         task: moving,
         comment,

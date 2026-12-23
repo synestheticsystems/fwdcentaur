@@ -102,12 +102,24 @@ async fn the_questions_by_and_to_a_principal_are_followed_wherever_they_are_unti
     let by = t.alpha.query_open_questions_by(t.agent)?;
     let to = t.alpha.query_open_questions_to(t.agent)?;
     assert_eq!((held(&by).await?, held(&to).await?), (ids(&[]), ids(&[])));
-    let asked =
-        ops::post_message(&t.alpha, t.agent, "Should the primer name the page?", Priority::Now, asking(t.person))
-            .await?;
-    let asked_of = ops::post_message(&t.beta, t.person, "How long a wait?", Priority::Now, asking(t.agent)).await?;
-    ops::post_message(&t.beta, t.person, "A comment that asks no one.", Priority::Next, MessageContext::default())
-        .await?;
+    let asked = ops::post_message(
+        &t.alpha,
+        t.agent,
+        "Should the primer name the page?",
+        MessagePriority::Now,
+        asking(t.person),
+    )
+    .await?;
+    let asked_of =
+        ops::post_message(&t.beta, t.person, "How long a wait?", MessagePriority::Now, asking(t.agent)).await?;
+    ops::post_message(
+        &t.beta,
+        t.person,
+        "A comment that asks no one.",
+        MessagePriority::Next,
+        MessageContext::default(),
+    )
+    .await?;
     assert_eq!((held(&by).await?, held(&to).await?), (ids(&[asked]), ids(&[asked_of])));
     ops::resolve_message(&t.alpha, t.agent, asked).await?;
     ops::resolve_message(&t.beta, t.person, asked_of).await?;
@@ -120,16 +132,22 @@ async fn the_questions_by_and_to_a_principal_are_followed_wherever_they_are_unti
 #[tokio::test]
 async fn the_answers_in_a_questions_thread_are_followed_wherever_they_are_written() -> Result<()> {
     let t = two().await?;
-    let question =
-        ops::post_message(&t.alpha, t.agent, "Should the primer name the page?", Priority::Now, asking(t.person))
-            .await?;
+    let question = ops::post_message(
+        &t.alpha,
+        t.agent,
+        "Should the primer name the page?",
+        MessagePriority::Now,
+        asking(t.person),
+    )
+    .await?;
     let answers = t.alpha.query_answers_to(question)?;
     assert_eq!(held(&answers).await?, ids(&[]));
     let reply = MessageContext { reply_to: Some(question), ..Default::default() };
-    let first = ops::post_message(&t.beta, t.person, "Not yet.", Priority::Next, reply).await?;
+    let first = ops::post_message(&t.beta, t.person, "Not yet.", MessagePriority::Next, reply).await?;
     let again = MessageContext { reply_to: Some(first), ..Default::default() };
-    let second = ops::post_message(&t.beta, t.person, "No: the pane links there.", Priority::Next, again).await?;
-    ops::post_message(&t.beta, t.person, "Another thread.", Priority::Next, MessageContext::default()).await?;
+    let second =
+        ops::post_message(&t.beta, t.person, "No: the pane links there.", MessagePriority::Next, again).await?;
+    ops::post_message(&t.beta, t.person, "Another thread.", MessagePriority::Next, MessageContext::default()).await?;
     assert_eq!(held(&answers).await?, ids(&[first, second]));
     Ok(())
 }

@@ -159,7 +159,7 @@ pub enum Why {
 pub struct Planned {
     pub recipient: EntityId,
     pub notification_type: NotificationType,
-    pub priority: Priority,
+    pub priority: MessagePriority,
     pub target: Value,
     pub originator: Value,
 }
@@ -169,7 +169,7 @@ impl Planned {
     fn new(
         recipient: EntityId,
         notification_type: NotificationType,
-        priority: Priority,
+        priority: MessagePriority,
         target: Value,
         originator: &Value,
         why: Why,
@@ -1060,7 +1060,7 @@ async fn citing_authors(graph: &ProjectGraph, decision: EntityId) -> Result<Vec<
 /// messages it was discovered from or motivated by.
 pub async fn plan_for_task_created(graph: &ProjectGraph, task: &TaskView) -> Result<Vec<Planned>> {
     let creator: EntityId = task.created_by()?.into();
-    let priority = Priority::Next;
+    let priority = MessagePriority::Next;
     let originator = json!({"actor_id": creator.to_base64(), "task_id": task.id().to_base64()});
     let tgt = target("Task", task.id());
     let mut planned = Vec::new();
@@ -1134,7 +1134,14 @@ pub async fn plan_for_task_status(
             reviewers.extend(ops::triage_for(graph, None).await?.filter(not_submitter));
         }
         let review = |reviewer: EntityId, why: Why| {
-            Planned::new(reviewer, NotificationType::ReviewRequested, Priority::Next, tgt.clone(), &originator, why)
+            Planned::new(
+                reviewer,
+                NotificationType::ReviewRequested,
+                MessagePriority::Next,
+                tgt.clone(),
+                &originator,
+                why,
+            )
         };
         for f in &reviewers {
             planned.push(for_front_line(review(f.agent, Why::Triage), *f));
@@ -1168,7 +1175,7 @@ pub async fn plan_for_task_status(
                 Some(assignee) => planned.push(Planned::new(
                     assignee,
                     NotificationType::TaskUnblocked,
-                    Priority::Next,
+                    MessagePriority::Next,
                     dep_target,
                     &originator,
                     Why::Assignee,
@@ -1179,7 +1186,7 @@ pub async fn plan_for_task_status(
                         let unblocked = Planned::new(
                             f.agent,
                             NotificationType::TaskUnblocked,
-                            Priority::Later,
+                            MessagePriority::Later,
                             dep_target.clone(),
                             &originator,
                             Why::Triage,
@@ -1216,7 +1223,7 @@ pub async fn plan_for_assignee(
     let assigned = Planned::new(
         assignee,
         NotificationType::TaskAssigned,
-        Priority::Next,
+        MessagePriority::Next,
         target("Task", task.id()),
         &originator,
         Why::Assignee,
@@ -1231,7 +1238,7 @@ struct OpenThread {
     writers: Vec<EntityId>,
     asks: Option<EntityId>,
     at: i64,
-    priority: Priority,
+    priority: MessagePriority,
 }
 
 /// The threads open on `highlight` as routing reaches the step made of it whose relation is
@@ -1309,7 +1316,7 @@ pub async fn plan_for_relation(graph: &ProjectGraph, rel: &RelationView) -> Resu
             let proposed = Planned::new(
                 f.agent,
                 NotificationType::TaskProposed,
-                Priority::Next,
+                MessagePriority::Next,
                 target("Relation", rel.id()),
                 &originator,
                 Why::Triage,
@@ -1323,7 +1330,7 @@ pub async fn plan_for_relation(graph: &ProjectGraph, rel: &RelationView) -> Resu
             let threads = open_threads(graph, step, rel.id()).await?;
             for party in [Some(EntityId::from(t.created_by()?)), ops::assignee_of(&t)?].into_iter().flatten() {
                 let mut batch = Batch::of_one(task, item);
-                let mut priority = Priority::Next;
+                let mut priority = MessagePriority::Next;
                 if !threads.is_empty() {
                     // Whom the notification reaches: the party, or the last of its successors
                     // (D114). It is listed no thread that it, or a principal it succeeded, wrote
@@ -1462,7 +1469,7 @@ pub async fn plan_for_decision_created(graph: &ProjectGraph, decision: &Decision
         Planned::new(
             recipient,
             NotificationType::DecisionProposed,
-            Priority::Next,
+            MessagePriority::Next,
             target("Decision", decision.id()),
             &originator,
             why,
@@ -1518,7 +1525,7 @@ pub async fn plan_for_decision_status(
             let told = Planned::new(
                 author,
                 notification_type,
-                Priority::Next,
+                MessagePriority::Next,
                 target("Decision", decision.id()),
                 &originator,
                 Why::CitingAuthor,

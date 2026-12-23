@@ -16,7 +16,7 @@ use crate::session::{self, graph};
 use crate::thread::{self, Actions, Editor, Hooks, Link, Model, Query, RowAt, Sending, ThreadState};
 use crate::{empty, fmt, references, steps, store};
 use ankurah::EntityId;
-use fwd_core::model::{MessageStatus, MessageView, Priority};
+use fwd_core::model::{MessagePriority, MessageStatus, MessageView};
 use fwd_core::ops::{self, MessageContext};
 use fwd_core::{routing, rules};
 use leptos::prelude::*;
@@ -239,7 +239,7 @@ const REPLY: Editor = Editor { placeholder: "your reply", send: send_reply };
 /// does.
 fn send_reply(me: EntityId, parent: EntityId, text: String) -> Sending {
     Box::pin(async move {
-        let priority = store::message(parent).and_then(|m| m.priority().ok()).unwrap_or(Priority::Next);
+        let priority = store::message(parent).and_then(|m| m.priority().ok()).unwrap_or(MessagePriority::Next);
         let mc = MessageContext { reply_to: Some(parent), ..Default::default() };
         ops::post_message(&graph(), me, &text, priority, mc).await.map_err(|e| e.to_string())
     })

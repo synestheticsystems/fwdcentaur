@@ -91,7 +91,7 @@ async fn a_text_names_a_record_by_a_former_id_whether_written_before_the_renumbe
     // Written after: the reference is read through the former id, and stored as the record's id.
     let on_task = MessageContext { task_id: Some(retry), ..Default::default() };
     let typed = format!("see [[{}]] and [[{}]]", cited.to_base64(), &cited.to_base64()[..8]);
-    let posted = ops::post_message(&graph, daniel, &typed, Priority::Next, on_task.clone()).await?;
+    let posted = ops::post_message(&graph, daniel, &typed, MessagePriority::Next, on_task.clone()).await?;
     let stored = ops::text(graph.get::<MessageView>(posted).await?.content())?;
     assert_eq!(stored, format!("see [[{retry}]] and [[{retry}]]"));
 
@@ -104,7 +104,7 @@ async fn a_text_names_a_record_by_a_former_id_whether_written_before_the_renumbe
             author: ankurah::Ref::new(daniel),
             created: 1,
             content: before.clone(),
-            priority: Priority::Next,
+            priority: MessagePriority::Next,
             status: MessageStatus::Active,
             task: Some(ankurah::Ref::new(retry)),
             anchor: None,

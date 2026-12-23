@@ -256,10 +256,12 @@ async fn a_message_refused_on_new_lines_leaves_no_highlight_and_no_step() -> Res
 
     let on = highlight_in(&graph, me, &root, Some((3, 8))).await?;
     assert!(matches!(on, ops::Highlight::New(_)), "no highlight holds the lines yet");
-    refused(ops::post_on_highlight(&graph, me, typo, Priority::Now, asked(), on).await.expect_err("a question"));
+    refused(ops::post_on_highlight(&graph, me, typo, MessagePriority::Now, asked(), on).await.expect_err("a question"));
     let on = highlight_in(&graph, me, &root, Some((3, 8))).await?;
     refused(
-        ops::post_on_highlight(&graph, me, typo, Priority::Next, Default::default(), on).await.expect_err("a comment"),
+        ops::post_on_highlight(&graph, me, typo, MessagePriority::Next, Default::default(), on)
+            .await
+            .expect_err("a comment"),
     );
     let on = highlight_in(&graph, me, &root, Some((3, 8))).await?;
     refused(ops::add_highlight_step(&graph, me, task, on, Some(typo)).await.expect_err("a step's comment"));
@@ -267,7 +269,8 @@ async fn a_message_refused_on_new_lines_leaves_no_highlight_and_no_step() -> Res
     assert!(ops::steps(&graph, task).await?.is_empty(), "nor a step");
 
     let on = highlight_in(&graph, me, &root, Some((3, 8))).await?;
-    let (question, lines) = ops::post_on_highlight(&graph, me, "why a loop?", Priority::Now, asked(), on).await?;
+    let (question, lines) =
+        ops::post_on_highlight(&graph, me, "why a loop?", MessagePriority::Now, asked(), on).await?;
     let anchors: Vec<EntityId> = ops::anchors_in_path(&graph, "ws.rs").await?.iter().map(|a| a.id()).collect();
     assert_eq!(anchors, vec![lines], "the question's highlight");
     let m: MessageView = graph.get(question).await?;

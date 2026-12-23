@@ -145,7 +145,7 @@ pub struct Note {
     /// Who caused it: the author of the message it is about, whoever proposed, submitted,
     /// assigned, or finished what the task waited on.
     pub actor: Option<EntityId>,
-    pub priority: Option<Priority>,
+    pub priority: Option<MessagePriority>,
     /// What it is about, the most particular first, which a row about the same thing takes it
     /// beneath: the message its message replies to and the first message of that thread (a
     /// question's row takes the replies in its thread), the task it is on or near, the decision.
@@ -171,7 +171,7 @@ impl Note {
         target: &Value,
         originator: &Value,
         at: i64,
-        priority: Option<Priority>,
+        priority: Option<MessagePriority>,
         placed: impl Fn(EntityId) -> Option<Placed>,
     ) -> Note {
         let kind = t.and_then(|t| Kind::of(t, target["type"].as_str()));
@@ -357,7 +357,7 @@ pub struct Row {
     /// Whether nothing holds its subject up ([`Subject::ready`]).
     pub ready: bool,
     /// The most urgent of its requests' priorities.
-    pub priority: Option<Priority>,
+    pub priority: Option<MessagePriority>,
     /// When its oldest request, and its newest, last changed: its comments move it nowhere.
     pub first: i64,
     pub newest: i64,
@@ -372,7 +372,7 @@ impl Row {
 
     /// Where it stands in its batch: a ready task before one that waits, then the more urgent
     /// (one with no priority last), then the oldest, then by subject, so every client lists alike.
-    fn order(&self) -> (bool, bool, Option<Priority>, i64, EntityId) {
+    fn order(&self) -> (bool, bool, Option<MessagePriority>, i64, EntityId) {
         (!self.ready, self.priority.is_none(), self.priority, self.first, self.subject)
     }
 }
@@ -388,7 +388,7 @@ pub struct Stood {
     pub sender: Option<EntityId>,
     pub scope: Option<EntityId>,
     pub ready: bool,
-    pub priority: Option<Priority>,
+    pub priority: Option<MessagePriority>,
     pub first: i64,
 }
 
@@ -1048,7 +1048,7 @@ mod tests {
             unread: true,
             at,
             actor: Some(id(90)),
-            priority: Some(Priority::Next),
+            priority: Some(MessagePriority::Next),
             about: Vec::new(),
             threads: Vec::new(),
             steps: false,
@@ -1179,7 +1179,7 @@ mod tests {
     fn a_notification_names_what_its_request_is_about_and_who_sent_it() {
         let (question, decision, task, author) = (id(10), id(11), id(12), id(13));
         let read = |t, target: Value, originator: Value| {
-            Note::read(id(2), Some(t), true, &target, &originator, 5, Some(Priority::Now), |_| None)
+            Note::read(id(2), Some(t), true, &target, &originator, 5, Some(MessagePriority::Now), |_| None)
         };
         let asked = read(
             NotificationType::QuestionAsked,
@@ -1421,7 +1421,7 @@ mod tests {
     #[test]
     fn within_a_batch_ready_tasks_come_first_then_the_more_urgent_then_the_oldest() {
         let mut urgent = request(4, Kind::Assignment, 22, 30, 5, true);
-        urgent.priority = Some(Priority::Now);
+        urgent.priority = Some(MessagePriority::Now);
         let notes = [
             request(2, Kind::Assignment, 20, 10, 5, true),
             request(3, Kind::Assignment, 21, 20, 5, true),

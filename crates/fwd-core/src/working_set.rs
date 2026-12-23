@@ -680,7 +680,7 @@ fn whole(kind: SectionKind, listed: Listed) -> Section {
 struct QuestionFacts {
     author: EntityId,
     to: Option<String>,
-    priority: Priority,
+    priority: MessagePriority,
     created: i64,
     /// When its text was last edited, for one edited since it was asked.
     edited: Option<i64>,

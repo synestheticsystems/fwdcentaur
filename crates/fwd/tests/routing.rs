@@ -57,7 +57,7 @@ async fn a_comment_reaches_the_implementer_and_the_triage_agent() -> Result<()> 
         ctx,
         daniel,
         "back off, don't hammer",
-        Priority::Next,
+        MessagePriority::Next,
         MessageContext { task_id: Some(task), ..Default::default() },
     )
     .await?;
@@ -181,16 +181,21 @@ async fn one_service_for_two_projects_tells_each_recipient_of_a_write_once_in_it
     let (mut hers, mut alices) = (Arrivals::of(b, their_alice)?, Arrivals::of(a, alice)?);
 
     let text = format!("[[{their_alice}]], the connector is yours");
-    let named = ops::post_message(a, daniel, &text, Priority::Next, MessageContext::default()).await?;
+    let named = ops::post_message(a, daniel, &text, MessagePriority::Next, MessageContext::default()).await?;
     hers.until(NotificationType::Mentioned, Some(named)).await?;
     ops::transition(b, their_daniel, blocker, Verb::Done, None).await?;
     alices.until(NotificationType::TaskUnblocked, None).await?;
     // The service routes the changes of each collection in the order they were written, so once a
     // mention written last has reached her, the one before it has been routed; and the assignment,
     // written before the finish, was routed before the finish was.
-    let last =
-        ops::post_message(a, daniel, &format!("[[{their_alice}]], and the docs"), Priority::Next, Default::default())
-            .await?;
+    let last = ops::post_message(
+        a,
+        daniel,
+        &format!("[[{their_alice}]], and the docs"),
+        MessagePriority::Next,
+        Default::default(),
+    )
+    .await?;
     hers.until(NotificationType::Mentioned, Some(last)).await?;
 
     assert_eq!(held(b, their_alice).await?, vec![NotificationType::Mentioned; 2], "each mention once, in beta");

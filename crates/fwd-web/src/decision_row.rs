@@ -17,7 +17,7 @@ use crate::thread::{self, Actions, Editor, Link, Model, Query, RowAt, Sending, T
 use crate::{empty, fmt, keys, modes, references, store};
 use ankurah::EntityId;
 use fwd_core::decision_log;
-use fwd_core::model::{DecisionStatus, DecisionView, Priority};
+use fwd_core::model::{DecisionStatus, DecisionView, MessagePriority};
 use fwd_core::ops::{self, DecisionComment, MessageContext};
 use fwd_core::rules::DecisionMove;
 use leptos::prelude::*;
@@ -353,7 +353,7 @@ const COMMENT: Editor = Editor { placeholder: "comment on this decision", send: 
 fn send_comment(me: EntityId, decision: EntityId, text: String) -> Sending {
     Box::pin(async move {
         let mc = MessageContext { decision_id: Some(decision), ..Default::default() };
-        ops::post_message(&graph(), me, &text, Priority::Next, mc).await.map_err(|e| e.to_string())
+        ops::post_message(&graph(), me, &text, MessagePriority::Next, mc).await.map_err(|e| e.to_string())
     })
 }
 

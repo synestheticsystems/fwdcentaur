@@ -9,7 +9,7 @@
 //! names is read in the graph the act is given, the project its writer names things in.
 
 use super::{assignments, at, followed_principal, outcome, principal_ref, quotation, whose_words, Outcome, Parts};
-use crate::model::{PlacementView, PrincipalKind, PrincipalView, Priority, RelationStatus};
+use crate::model::{MessagePriority, PlacementView, PrincipalKind, PrincipalView, RelationStatus};
 use crate::now_ms;
 use crate::ops::{self, MessageContext, Post};
 use crate::project_graph::{ProjectGraph, ProjectTransaction};
@@ -33,7 +33,7 @@ pub async fn respond(
     (placement, _): &(PlacementView, Parts),
     text: &str,
 ) -> Result<EntityId> {
-    let comment = Post::prepare(graph, by, text, Priority::Next, MessageContext::default()).await?;
+    let comment = Post::prepare(graph, by, text, MessagePriority::Next, MessageContext::default()).await?;
     let trx = graph.graph_of(placement)?.begin();
     let made = comment.concerning(placement.id()).write(&trx).await?;
     trx.commit().await?;
@@ -301,6 +301,6 @@ async fn prepare_comment(
     taken_off: &[EntityId],
 ) -> Result<Post> {
     let on = MessageContext { taken_off: taken_off.to_vec(), ..Default::default() };
-    let added = Post::prepare(graph, by, given(note).unwrap_or_default(), Priority::Next, on).await?;
+    let added = Post::prepare(graph, by, given(note).unwrap_or_default(), MessagePriority::Next, on).await?;
     Ok(added.prefaced(&said.join("\n\n")).concerning(intention))
 }

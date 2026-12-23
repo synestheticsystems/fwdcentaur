@@ -439,7 +439,7 @@ async fn arrive(
             author: Ref::new(by),
             created: t,
             content,
-            priority: Priority::Next,
+            priority: MessagePriority::Next,
             status: MessageStatus::Active,
             task: Some(Ref::new(view.id())),
             anchor: None,

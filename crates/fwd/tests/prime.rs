@@ -387,7 +387,7 @@ async fn the_text_is_the_same_byte_for_byte_while_what_it_shows_is_unchanged() -
             recipient: Ref::new(agent),
             notification_type: NotificationType::TaskProposed,
             status: NotificationStatus::Unread,
-            priority: Priority::Later,
+            priority: MessagePriority::Later,
             created: at,
             updated: None,
             target: Json::new(json!({"type": "Task", "id": tied_tasks[n].to_base64()})),
@@ -717,7 +717,7 @@ async fn a_question_asked_by_name_is_found_however_the_name_is_written() -> Resu
     let mut asked = Vec::new();
     for (to, text) in [(name.to_string(), "is the retry done?"), (format!("@{name}"), "and the backoff?")] {
         let by_name = fwd_core::ops::MessageContext { to: Some(to), ..Default::default() };
-        asked.push(fwd_core::ops::post_message(graph, tester, text, Priority::Now, by_name).await?.to_base64());
+        asked.push(fwd_core::ops::post_message(graph, tester, text, MessagePriority::Now, by_name).await?.to_base64());
     }
     drop(client);
     let json = s.json(&s.alpha, Some("main"), &["prime"])?;
@@ -789,7 +789,8 @@ mod sparse {
     use ankurah::property::{Json, Ref};
     use ankurah::{EntityId, Model};
     use fwd_core::model::{
-        NotificationStatus, NotificationType, Principal, Priority, Project, RelationKind, RelationStatus, TaskStatus,
+        MessagePriority, NotificationStatus, NotificationType, Principal, Project, RelationKind, RelationStatus,
+        TaskStatus,
     };
     use serde::{Deserialize, Serialize};
 
@@ -841,7 +842,7 @@ mod sparse {
         #[active_type(LWW)]
         pub status: NotificationStatus,
         #[active_type(LWW)]
-        pub priority: Priority,
+        pub priority: MessagePriority,
         pub target: Json,
         pub originator: Json,
     }
@@ -862,7 +863,7 @@ async fn sparse_records_prime_as_they_did() -> Result<()> {
     };
     let (tester, agent) = (named("tester").await?, named("impl-sam").await?);
     let to_agent = fwd_core::ops::MessageContext { to: Some(agent.to_base64()), ..Default::default() };
-    let empty = fwd_core::ops::post_message(graph, tester, "", Priority::Now, to_agent).await?;
+    let empty = fwd_core::ops::post_message(graph, tester, "", MessagePriority::Now, to_agent).await?;
     let ctx = client.node.context_async(ankurah::policy::DEFAULT_CONTEXT).await?;
     let trx = ctx.begin();
     let ready = trx
@@ -887,7 +888,7 @@ async fn sparse_records_prime_as_they_did() -> Result<()> {
             recipient: Ref::new(agent),
             notification_type: NotificationType::TaskProposed,
             status: NotificationStatus::Unread,
-            priority: Priority::Later,
+            priority: MessagePriority::Later,
             target: Json::new(json!({"type": "Task", "id": ready.to_base64()})),
             originator: Json::new(json!({})),
         })

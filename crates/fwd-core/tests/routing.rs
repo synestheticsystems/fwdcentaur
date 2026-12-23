@@ -95,7 +95,7 @@ async fn a_comment_on_a_task_worked_in_another_projects_scope_reaches_that_scope
         let graph = a.graph.clone();
         async move {
             let on = MessageContext { task_id: Some(task), ..Default::default() };
-            let id = ops::post_message(&graph, a.daniel, "the backoff doubles", Priority::Next, on).await?;
+            let id = ops::post_message(&graph, a.daniel, "the backoff doubles", MessagePriority::Next, on).await?;
             routing::plan_for_message(&graph, &graph.get(id).await?).await
         }
     };
@@ -174,7 +174,7 @@ async fn a_message_that_names_another_projects_principal_tells_it_in_its_inbox()
     }
     let ours = ops::decisions(&a.graph).await?[0].id();
     let text = format!("does [[{ours}]] hold, [[{}]]?", b.alice);
-    let posted = ops::post_message(&a.graph, a.daniel, &text, Priority::Next, MessageContext::default()).await?;
+    let posted = ops::post_message(&a.graph, a.daniel, &text, MessagePriority::Next, MessageContext::default()).await?;
     let planned = routing::plan_for_message(&a.graph, &a.graph.get(posted).await?).await?;
     assert_eq!(told(&planned), vec![(b.alice, NotificationType::Mentioned)]);
     routing::apply(&a.graph, &planned).await?;
@@ -235,7 +235,7 @@ async fn respond(
 
 /// `by`'s message in `graph`, about what `about` says.
 async fn post(graph: &ProjectGraph, by: EntityId, text: &str, about: MessageContext) -> Result<EntityId> {
-    ops::post_message(graph, by, text, Priority::Next, about).await
+    ops::post_message(graph, by, text, MessagePriority::Next, about).await
 }
 
 /// A comment on an intention of alpha's reaches each principal it is assigned to, in whichever

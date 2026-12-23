@@ -1218,12 +1218,12 @@ fn diff_side(arg: &str) -> Result<DiffSide, String> {
 /// A value of `--priority`, one vocabulary on `task create`, `task amend`, `ask` and `comment`
 /// (task YtkOevUc, "Give fwd task create and fwd ask one priority vocabulary"): the words now,
 /// next and later, which a message keeps and a task stores as 1, 2 and 3
-/// (`Priority::task_number`); and, in this build only, a task's number from 0 to 4, the only
+/// (`MessagePriority::task_number`); and, in this build only, a task's number from 0 to 4, the only
 /// value the task commands took before the words, so that a script that gives one has a build to
 /// move to them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum PriorityArg {
-    Word(Priority),
+    Word(MessagePriority),
     Number(i64),
 }
 
@@ -1234,7 +1234,7 @@ const PRIORITY_VALUES: &str =
 /// `--priority`: a word, or in this build a number from 0 to 4; anything else is refused, naming
 /// what is taken ([`PRIORITY_VALUES`]).
 fn priority_arg(arg: &str) -> Result<PriorityArg, String> {
-    if let Ok(word) = arg.parse::<Priority>() {
+    if let Ok(word) = arg.parse::<MessagePriority>() {
         return Ok(PriorityArg::Word(word));
     }
     match arg.parse::<i64>() {
@@ -1259,14 +1259,14 @@ impl PriorityArg {
     /// The word a message keeps: the word given, or the one nearest the number given (0 and 1 are
     /// now, 2 next, 3 and 4 later), saying so on standard error, and that the next build refuses a
     /// number.
-    fn of_message(self) -> Priority {
+    fn of_message(self) -> MessagePriority {
         match self {
             PriorityArg::Word(word) => word,
             PriorityArg::Number(n) => {
                 let word = match n {
-                    0 | 1 => Priority::Now,
-                    2 => Priority::Next,
-                    _ => Priority::Later,
+                    0 | 1 => MessagePriority::Now,
+                    2 => MessagePriority::Next,
+                    _ => MessagePriority::Later,
                 };
                 eprintln!("fwd: took `--priority {n}` as {word}, the word nearest the task's number {n}: a priority is now, next or later, and the next build refuses a number, so give the word");
                 word
@@ -2895,7 +2895,7 @@ async fn pressed(app: &App, command: Command, joining: bool, stamping: bool) -> 
             let text = given_text(app, text)?;
             let (reply_to, notification) = client.while_connected(message_behind(app, &id, true)).await?;
             let reply = MessageContext { reply_to: Some(reply_to), ..Default::default() };
-            let post = ops::post_settling(app.graph(), app.me, &text, Priority::Next, reply, notification);
+            let post = ops::post_settling(app.graph(), app.me, &text, MessagePriority::Next, reply, notification);
             client.while_writing(fwd_core::file_mention::reading_files_in(files_in, post)).await?;
         }
         Command::Intention { command } => {
@@ -5772,7 +5772,7 @@ async fn run(app: &App, command: Command) -> Result<()> {
                 graph,
                 app.me,
                 &given_text(app, text)?,
-                Priority::Next,
+                MessagePriority::Next,
                 MessageContext { reply_to: Some(reply_to), ..Default::default() },
                 notification,
             )
@@ -6431,7 +6431,7 @@ mod tests {
     fn task_create_takes_the_priority_words_and_refuses_another_value_naming_them() {
         let create = |p: &str| priority_given(&["fwd", "task", "create", "Retry", "--priority", p]);
         let stored = |p: &str| create(p).map(|p| p.map(PriorityArg::of_task));
-        assert_eq!(create("now"), Ok(Some(PriorityArg::Word(Priority::Now))));
+        assert_eq!(create("now"), Ok(Some(PriorityArg::Word(MessagePriority::Now))));
         assert_eq!([stored("now"), stored("next"), stored("later")], [Ok(Some(1)), Ok(Some(2)), Ok(Some(3))]);
         assert_eq!([stored("0"), stored("4")], [Ok(Some(0)), Ok(Some(4))], "a number, in this build, as it is");
         for wrong in ["soon", "5", "1.5", "Now"] {
@@ -6439,7 +6439,7 @@ mod tests {
         }
         assert_eq!(priority_given(&["fwd", "task", "create", "Retry"]), Ok(None), "a task may have none");
         let amend = priority_given(&["fwd", "task", "amend", A, "--priority", "later"]);
-        assert_eq!(amend, Ok(Some(PriorityArg::Word(Priority::Later))));
+        assert_eq!(amend, Ok(Some(PriorityArg::Word(MessagePriority::Later))));
     }
 
     /// `--not-before` takes a day and an RFC 3339 instant; anything else is refused with the one
@@ -6492,16 +6492,22 @@ mod tests {
         let kept = |p: &str| ask(p).map(|p| p.map(PriorityArg::of_message));
         assert_eq!(
             [kept("now"), kept("next"), kept("later")],
-            [Priority::Now, Priority::Next, Priority::Later].map(|w| Ok(Some(w)))
+            [MessagePriority::Now, MessagePriority::Next, MessagePriority::Later].map(|w| Ok(Some(w)))
         );
         let numbers: Vec<_> = (0..=4).map(|n| kept(&n.to_string())).collect();
-        let nearest = [Priority::Now, Priority::Now, Priority::Next, Priority::Later, Priority::Later];
+        let nearest = [
+            MessagePriority::Now,
+            MessagePriority::Now,
+            MessagePriority::Next,
+            MessagePriority::Later,
+            MessagePriority::Later,
+        ];
         assert_eq!(numbers, nearest.map(|w| Ok(Some(w))));
         for wrong in ["soon", "5", "1.5", "Now"] {
             assert_refused(ask(wrong), wrong);
         }
-        assert_eq!(priority_given(&["fwd", "ask", "why?"]), Ok(Some(PriorityArg::Word(Priority::Now))));
-        assert_eq!(priority_given(&["fwd", "comment", A, "hm"]), Ok(Some(PriorityArg::Word(Priority::Next))));
+        assert_eq!(priority_given(&["fwd", "ask", "why?"]), Ok(Some(PriorityArg::Word(MessagePriority::Now))));
+        assert_eq!(priority_given(&["fwd", "comment", A, "hm"]), Ok(Some(PriorityArg::Word(MessagePriority::Next))));
         assert_refused(priority_given(&["fwd", "comment", A, "hm", "--priority", "soon"]), "soon");
     }
 

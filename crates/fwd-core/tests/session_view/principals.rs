@@ -99,7 +99,7 @@ async fn the_view_of_a_session_whose_agents_had_all_retired_hears_one_name_itsel
 async fn the_person_is_resolved_once_and_strictly_in_each_project() -> Result<()> {
     let t = two().await?;
     let in_alpha =
-        ops::post_message(&t.alpha, t.lead, "Should the primer name the page?", Priority::Now, asking(t.tester))
+        ops::post_message(&t.alpha, t.lead, "Should the primer name the page?", MessagePriority::Now, asking(t.tester))
             .await?;
     // A second person named tester in beta, which the commands would never make, but a store can hold.
     let trx = t.beta.begin();
@@ -124,7 +124,7 @@ async fn the_person_is_resolved_once_and_strictly_in_each_project() -> Result<()
     let beta_lead =
         ops::principals(&t.beta).await?.into_iter().find(|p| p.handle().ok().as_deref() == Some("lead-sam"));
     let beta_lead = beta_lead.map(|p| p.id()).expect("lead-sam in beta");
-    ops::post_message(&t.beta, beta_lead, "Which of you is it?", Priority::Now, asking(t.their_tester)).await?;
+    ops::post_message(&t.beta, beta_lead, "Which of you is it?", MessagePriority::Now, asking(t.their_tester)).await?;
 
     let json = view(&t.alpha, Reader::Identity("tester")).await?;
     let waiting = rows(&json, 0, "waits_on_you");

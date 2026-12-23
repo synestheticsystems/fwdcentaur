@@ -201,7 +201,7 @@ struct Question {
     /// Not resolved.
     open: bool,
     /// How soon it wants an answer; none when its priority cannot be read.
-    priority: Option<Priority>,
+    priority: Option<MessagePriority>,
     created: i64,
     /// The scopes it is about: for a question asked of no one, the scope it asks; for any other,
     /// the scopes of its work (`scope_about`); none when it is about no scope's work.
@@ -277,7 +277,7 @@ enum Heading {
     /// scope's questions wait for an agent to take it.
     Waiting(Option<EntityId>),
     /// The priority the questions under it want their answer at; none when it cannot be read.
-    Priority(Option<Priority>),
+    Priority(Option<MessagePriority>),
 }
 
 impl Heading {
@@ -293,7 +293,7 @@ impl Heading {
 
     /// Where the heading stands: the waiting questions first, those asked of no scope, then each
     /// scope's by its id, so every client lists them alike; then now, next, later, then none.
-    fn order(self) -> (bool, Option<EntityId>, bool, Option<Priority>) {
+    fn order(self) -> (bool, Option<EntityId>, bool, Option<MessagePriority>) {
         match self {
             Heading::Waiting(scope) => (false, scope, false, None),
             Heading::Priority(priority) => (true, None, priority.is_none(), priority),
@@ -468,18 +468,18 @@ fn QuestionCard(id: EntityId, page: Page) -> impl IntoView {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fwd_core::model::Priority::{Later, Next, Now};
+    use fwd_core::model::MessagePriority::{Later, Next, Now};
 
     fn id(n: u8) -> EntityId {
         EntityId::from_bytes([n; 32])
     }
 
-    fn question(n: u8, to: &str, open: bool, priority: Option<Priority>, created: i64) -> Question {
+    fn question(n: u8, to: &str, open: bool, priority: Option<MessagePriority>, created: i64) -> Question {
         Question { id: id(n), asks: Asks::Principal(to.to_string()), open, priority, created, about: Vec::new() }
     }
 
     /// A question asked of the project, of no one in particular.
-    fn of_the_project(n: u8, open: bool, priority: Option<Priority>, created: i64) -> Question {
+    fn of_the_project(n: u8, open: bool, priority: Option<MessagePriority>, created: i64) -> Question {
         Question { id: id(n), asks: Asks::NoOne(None), open, priority, created, about: Vec::new() }
     }
 
@@ -501,7 +501,7 @@ mod tests {
         Kept { whom: whom.clone(), front, open_only, choice: ScopeChoice::All }.listed(questions, selected)
     }
 
-    fn by_priority(groups: Vec<(Option<Priority>, Vec<EntityId>)>) -> Vec<(Heading, Vec<EntityId>)> {
+    fn by_priority(groups: Vec<(Option<MessagePriority>, Vec<EntityId>)>) -> Vec<(Heading, Vec<EntityId>)> {
         groups.into_iter().map(|(priority, ids)| (Heading::Priority(priority), ids)).collect()
     }
 

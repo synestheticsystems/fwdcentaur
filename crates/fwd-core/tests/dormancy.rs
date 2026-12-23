@@ -121,7 +121,7 @@ async fn an_agent_quiet_for_thirteen_hours_is_dormant_and_its_next_write_brings_
     assert!(ops::belongs(&p), "a picker still offers it");
     assert_eq!(naming::principal_named(&graph, "impl-quiet", None).await?.map(|p| p.id()), Some(quiet));
     let to = MessageContext { to: Some(quiet.to_base64()), ..Default::default() };
-    let asked = ops::post_message(&graph, daniel, "still there?", Priority::Next, to).await?;
+    let asked = ops::post_message(&graph, daniel, "still there?", MessagePriority::Next, to).await?;
     let plan = routing::plan_for_message(&graph, &graph.get::<MessageView>(asked).await?).await?;
     assert!(
         plan.iter().any(|p| p.recipient == quiet && p.notification_type == NotificationType::QuestionAsked),
@@ -130,7 +130,7 @@ async fn an_agent_quiet_for_thirteen_hours_is_dormant_and_its_next_write_brings_
 
     // It writes, and each client stamps the write, which makes it active again.
     let reply = MessageContext { reply_to: Some(asked), ..Default::default() };
-    ops::post_message(&graph, quiet, "here", Priority::Next, reply).await?;
+    ops::post_message(&graph, quiet, "here", MessagePriority::Next, reply).await?;
     dormancy::wrote(&graph, quiet).await?;
     assert!(!dormant(&graph, quiet, fwd_core::now_ms()).await?, "its next write brings it back");
     Ok(())

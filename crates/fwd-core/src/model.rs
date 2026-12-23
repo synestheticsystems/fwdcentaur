@@ -265,7 +265,7 @@ pub struct Task {
     #[active_type(LWW)]
     pub not_before: Option<i64>,
     /// 0 (urgent) .. 4; None = unranked. The CLI takes it as a word, now, next or later
-    /// ([`Priority::task_number`]).
+    /// ([`MessagePriority::task_number`]).
     #[active_type(LWW)]
     pub priority: Option<i64>,
     /// What kind of work it is, in words (`["bug", "cli"]`): free text, `bug` and `feature` by
@@ -555,23 +555,23 @@ pub struct CodeAnchor {
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, strum::Display, strum::EnumString,
 )]
 #[strum(serialize_all = "snake_case")]
-pub enum Priority {
+pub enum MessagePriority {
     Now,
     Next,
     Later,
 }
-string_enum_property!(Priority);
+string_enum_property!(MessagePriority);
 
-impl Priority {
+impl MessagePriority {
     /// The number a task stores for this word, so that a task's priority is given in the words a
     /// message's is (task YtkOevUc, "Give fwd task create and fwd ask one priority vocabulary"):
     /// now 1, next 2 and later 3, which the page shows as P1, P2 and P3. 0 and 4, which the page's
     /// form offers too, have no word.
     pub fn task_number(self) -> i64 {
         match self {
-            Priority::Now => 1,
-            Priority::Next => 2,
-            Priority::Later => 3,
+            MessagePriority::Now => 1,
+            MessagePriority::Next => 2,
+            MessagePriority::Later => 3,
         }
     }
 }
@@ -620,7 +620,7 @@ pub struct Message {
     pub content: String,
     /// Set by the author, editable by the triage agent (re-triage).
     #[active_type(LWW)]
-    pub priority: Priority,
+    pub priority: MessagePriority,
     #[active_type(LWW)]
     pub status: MessageStatus,
     pub task: Option<Ref<Task>>,
@@ -740,7 +740,7 @@ pub struct Notification {
     pub status: NotificationStatus,
     /// Denormalized from the originating message for inbox ordering.
     #[active_type(LWW)]
-    pub priority: Priority,
+    pub priority: MessagePriority,
     pub created: i64,
     /// When the last item joined the notification's batch, so a batch that grew lists as new.
     /// Absent on a notification that never grew, whose time is `created`

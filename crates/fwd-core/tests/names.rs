@@ -149,7 +149,7 @@ async fn a_name_two_principals_share_is_refused_listing_each_by_id_role_and_the_
     let task = ops::create_task(&graph, daniel, CreateTask { title: "Replicate".into(), ..Default::default() }).await?;
     ops::claim(&graph, one, task, replication).await?;
     let on_scope = MessageContext { scope_id: Some(anchoring), ..Default::default() };
-    ops::post_message(&graph, other, "the anchors drift", Priority::Later, on_scope).await?;
+    ops::post_message(&graph, other, "the anchors drift", MessagePriority::Later, on_scope).await?;
     let loaded = naming::Loaded::of(&graph, &[one, other]).await?;
     assert_eq!(naming::scopes_of(one, &loaded.work()), vec![replication]);
     assert_eq!(naming::scopes_of(other, &loaded.work()), vec![anchoring]);
@@ -184,16 +184,16 @@ async fn a_name_two_principals_share_is_refused_listing_each_by_id_role_and_the_
 
     // A mention by the shared name refuses the post, listing them; the id's start names one.
     let posted =
-        ops::post_message(&graph, daniel, "ping @implementer", Priority::Later, MessageContext::default()).await;
+        ops::post_message(&graph, daniel, "ping @implementer", MessagePriority::Later, MessageContext::default()).await;
     assert_eq!(posted.unwrap_err().to_string(), format!("refused: {expected}"));
     let written = format!("ping @{}", short(other));
-    let m = ops::post_message(&graph, daniel, &written, Priority::Later, MessageContext::default()).await?;
+    let m = ops::post_message(&graph, daniel, &written, MessagePriority::Later, MessageContext::default()).await?;
     let message: MessageView = graph.get(m).await?;
     assert_eq!(message.content()?, format!("ping [[{}]]", other.to_base64()), "stored by id");
 
     // A question whose `to` holds the shared handle, as an older build wrote one, asks neither.
     let to_handle = MessageContext { to: Some("implementer".into()), ..Default::default() };
-    let asked = ops::post_message(&graph, daniel, "which of you?", Priority::Later, to_handle).await?;
+    let asked = ops::post_message(&graph, daniel, "which of you?", MessagePriority::Later, to_handle).await?;
     let plan = routing::plan_for_message(&graph, &graph.get::<MessageView>(asked).await?).await?;
     assert!(
         plan.iter().all(|p| p.notification_type != NotificationType::QuestionAsked),
@@ -306,14 +306,15 @@ async fn an_agent_renames_itself_and_keeps_its_id_and_everything_that_refers_to_
     // question waits unread in its inbox.
     let task = ops::create_task(&graph, one, CreateTask { title: "Replicate".into(), ..Default::default() }).await?;
     let on_task = MessageContext { task_id: Some(task), ..Default::default() };
-    let said = ops::post_message(&graph, one, "started", Priority::Later, on_task).await?;
+    let said = ops::post_message(&graph, one, "started", MessagePriority::Later, on_task).await?;
     let naming_it = format!("over to @{}", short(one));
-    let mention = ops::post_message(&graph, daniel, &naming_it, Priority::Later, MessageContext::default()).await?;
+    let mention =
+        ops::post_message(&graph, daniel, &naming_it, MessagePriority::Later, MessageContext::default()).await?;
     let waiting = ops::create_notification(
         &graph,
         one,
         NotificationType::QuestionAsked,
-        Priority::Now,
+        MessagePriority::Now,
         serde_json::json!({"type": "Message", "id": mention.to_base64()}),
         serde_json::json!({"actor_id": daniel.to_base64(), "why": "addressee"}),
     )

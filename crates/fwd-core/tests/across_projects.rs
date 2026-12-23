@@ -137,7 +137,7 @@ async fn a_far_author_assignee_and_scope_are_named_with_their_project() -> Resul
     // A message in alpha written by beta's principal, and a task of alpha's assigned to beta's
     // implementer, as a task moved from beta keeps them.
     let mc = MessageContext::default();
-    let said = ops::post_message(&t.alpha, t.their_daniel, "from beta", Priority::Next, mc).await?;
+    let said = ops::post_message(&t.alpha, t.their_daniel, "from beta", MessagePriority::Next, mc).await?;
     let author: EntityId = t.alpha.get::<MessageView>(said).await?.author()?.into();
     assert_eq!(ops::handle_of(&t.alpha, author).await?, "dnorman in beta");
     assert_eq!(ops::handle_of(&t.alpha, t.daniel).await?, "dnorman", "alpha's own principal by its handle alone");
@@ -353,7 +353,7 @@ async fn an_intention_named_in_a_text_by_the_start_of_its_id_is_named_in_any_pro
     let theirs = intention(&t.beta, t.their_alice, "Builds stay under a minute").await?;
     let start = |id: EntityId| id.to_base64()[..8].to_string();
     let text = format!("serves [[{}]] and [[{}]]", start(ours), start(theirs));
-    let posted = ops::post_message(&t.alpha, t.daniel, &text, Priority::Next, MessageContext::default()).await?;
+    let posted = ops::post_message(&t.alpha, t.daniel, &text, MessagePriority::Next, MessageContext::default()).await?;
     let stored = ops::text(t.alpha.get::<MessageView>(posted).await?.content())?;
     assert_eq!(stored, format!("serves [[{}]] and [[{}]]", ours.to_base64(), theirs.to_base64()));
     assert_eq!(
@@ -467,7 +467,7 @@ async fn a_highlight_of_another_project_named_at_a_version_in_a_text_is_mentione
     let t = two().await?;
     let highlight = whole_file(&t.beta, t.their_daniel).await?;
     let text = format!("see [[{}@worktree]]", &highlight.to_base64()[..8]);
-    let posted = ops::post_message(&t.alpha, t.daniel, &text, Priority::Next, MessageContext::default()).await?;
+    let posted = ops::post_message(&t.alpha, t.daniel, &text, MessagePriority::Next, MessageContext::default()).await?;
     let stored = ops::text(t.alpha.get::<MessageView>(posted).await?.content())?;
     assert_eq!(stored, format!("see [[{}@worktree]]", highlight.to_base64()));
     assert_eq!(ops::render_references(&t.alpha, &stored).await?, "see [src/net/ws.rs on disk in beta]");

@@ -364,7 +364,7 @@ async fn a_successor_takes_the_old_principals_role_and_its_unread_notifications(
         &graph,
         old,
         NotificationType::QuestionAsked,
-        Priority::Now,
+        MessagePriority::Now,
         serde_json::json!({"type": "Message", "id": old.to_base64()}),
         serde_json::json!({"actor_id": daniel.to_base64(), "why": "addressee"}),
     )
@@ -373,7 +373,7 @@ async fn a_successor_takes_the_old_principals_role_and_its_unread_notifications(
         &graph,
         old,
         NotificationType::Replied,
-        Priority::Next,
+        MessagePriority::Next,
         serde_json::json!({"type": "Message", "id": old.to_base64()}),
         serde_json::json!({"actor_id": daniel.to_base64(), "why": "parent_author"}),
     )
@@ -443,7 +443,7 @@ async fn routing_delivers_what_reaches_a_succeeded_principal_to_its_successor() 
             .await?;
     ops::assign(&graph, daniel, task, Some(old)).await?;
     let on_task = || MessageContext { task_id: Some(task), ..Default::default() };
-    let thread = ops::post_message(&graph, old, "I took it", Priority::Next, on_task()).await?;
+    let thread = ops::post_message(&graph, old, "I took it", MessagePriority::Next, on_task()).await?;
     let new =
         ops::add_principal(&graph, "triage-2", Some(AgentRole::Reviewer), None, None, None, Some(&agent("t2"))).await?;
     ops::succeed_principal(&graph, "triage-1", new).await?;
@@ -461,22 +461,23 @@ async fn routing_delivers_what_reaches_a_succeeded_principal_to_its_successor() 
     // A question asked of the old principal, by its id and by its name.
     for to in [old.to_base64(), "triage-1".to_string()] {
         let mc = MessageContext { to: Some(to), ..Default::default() };
-        let asked = ops::post_message(&graph, daniel, "still on it?", Priority::Now, mc).await?;
+        let asked = ops::post_message(&graph, daniel, "still on it?", MessagePriority::Now, mc).await?;
         let planned = routing::plan_for_message(&graph, &graph.get::<MessageView>(asked).await?).await?;
         assert_eq!(heard(&planned), vec![(new, NotificationType::QuestionAsked, for_old.clone())]);
     }
     // A mention of it.
     let mention =
-        ops::post_message(&graph, daniel, "@triage-1 have a look", Priority::Next, MessageContext::default()).await?;
+        ops::post_message(&graph, daniel, "@triage-1 have a look", MessagePriority::Next, MessageContext::default())
+            .await?;
     let planned = routing::plan_for_message(&graph, &graph.get::<MessageView>(mention).await?).await?;
     assert_eq!(heard(&planned), vec![(new, NotificationType::Mentioned, for_old.clone())]);
     // A reply in its thread on its task: one notification, the reply's, as for the old principal.
     let mc = MessageContext { reply_to: Some(thread), ..on_task() };
-    let reply = ops::post_message(&graph, daniel, "thanks", Priority::Next, mc).await?;
+    let reply = ops::post_message(&graph, daniel, "thanks", MessagePriority::Next, mc).await?;
     let planned = routing::plan_for_message(&graph, &graph.get::<MessageView>(reply).await?).await?;
     assert_eq!(heard(&planned), vec![(new, NotificationType::Replied, for_old.clone())]);
     // A comment on the task assigned to it.
-    let comment = ops::post_message(&graph, daniel, "back off", Priority::Next, on_task()).await?;
+    let comment = ops::post_message(&graph, daniel, "back off", MessagePriority::Next, on_task()).await?;
     let planned = routing::plan_for_message(&graph, &graph.get::<MessageView>(comment).await?).await?;
     assert_eq!(heard(&planned), vec![(new, NotificationType::TaskCommented, for_old.clone())]);
     // The inbox's sentence says whom it was for, then how to answer the comment.
@@ -494,7 +495,7 @@ async fn routing_delivers_what_reaches_a_succeeded_principal_to_its_successor() 
     let planned = routing::plan_for_assignee(&graph, &graph.get::<TaskView>(other).await?, None, Some(daniel)).await?;
     assert_eq!(heard(&planned), vec![(new, NotificationType::TaskAssigned, for_old.clone())]);
     // The successor never hears of what it did itself, on the old principal's task.
-    let own = ops::post_message(&graph, new, "picking this up", Priority::Next, on_task()).await?;
+    let own = ops::post_message(&graph, new, "picking this up", MessagePriority::Next, on_task()).await?;
     let planned = routing::plan_for_message(&graph, &graph.get::<MessageView>(own).await?).await?;
     assert!(planned.iter().all(|p| p.recipient != new), "{planned:?}");
     // Succeeded in turn, the successor passes it on to its own successor, still for the first.
@@ -502,7 +503,7 @@ async fn routing_delivers_what_reaches_a_succeeded_principal_to_its_successor() 
         ops::add_principal(&graph, "triage-3", Some(AgentRole::Reviewer), None, None, None, Some(&agent("t3"))).await?;
     ops::succeed_principal(&graph, "triage-2", third).await?;
     let mc = MessageContext { to: Some(old.to_base64()), ..Default::default() };
-    let asked = ops::post_message(&graph, daniel, "anyone?", Priority::Now, mc).await?;
+    let asked = ops::post_message(&graph, daniel, "anyone?", MessagePriority::Now, mc).await?;
     let planned = routing::plan_for_message(&graph, &graph.get::<MessageView>(asked).await?).await?;
     assert_eq!(heard(&planned), vec![(third, NotificationType::QuestionAsked, for_old)]);
     Ok(())
@@ -537,7 +538,7 @@ async fn a_successor_edits_the_messages_of_the_principal_it_succeeded_and_no_one
         ops::create_task(&graph, daniel, CreateTask { title: "Say what the primer is".into(), ..Default::default() })
             .await?;
     let on_task = MessageContext { task_id: Some(task), ..Default::default() };
-    let answer = ops::post_message(&graph, old, "the primer is the README", Priority::Next, on_task).await?;
+    let answer = ops::post_message(&graph, old, "the primer is the README", MessagePriority::Next, on_task).await?;
     let new =
         ops::add_principal(&graph, "triage-2", Some(AgentRole::Reviewer), None, None, None, Some(&agent("t2"))).await?;
     ops::succeed_principal(&graph, "triage-1", new).await?;
@@ -676,7 +677,7 @@ async fn an_agent_names_itself_as_its_predecessors_successor_in_one_step() -> Re
         &graph,
         old,
         NotificationType::QuestionAsked,
-        Priority::Now,
+        MessagePriority::Now,
         serde_json::json!({"type": "Message", "id": old.to_base64()}),
         serde_json::json!({"actor_id": daniel.to_base64(), "why": "addressee"}),
     )

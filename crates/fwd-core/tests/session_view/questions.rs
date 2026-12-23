@@ -15,12 +15,13 @@ use fwd_core::task_move::{self, Destination, MoveLock};
 #[tokio::test]
 async fn a_question_the_person_answered_waits_on_them_no_more() -> Result<()> {
     let t = two().await?;
-    let mine = ops::post_message(&t.alpha, t.lead, "Is the retry capped?", Priority::Now, asking(t.tester)).await?;
+    let mine =
+        ops::post_message(&t.alpha, t.lead, "Is the retry capped?", MessagePriority::Now, asking(t.tester)).await?;
     let theirs =
-        ops::post_message(&t.alpha, t.lead, "Is the backoff doubled?", Priority::Now, asking(t.tester)).await?;
+        ops::post_message(&t.alpha, t.lead, "Is the backoff doubled?", MessagePriority::Now, asking(t.tester)).await?;
     let reply = |to| MessageContext { reply_to: Some(to), ..Default::default() };
-    ops::post_message(&t.alpha, t.tester, "Yes, at two seconds.", Priority::Next, reply(mine)).await?;
-    ops::post_message(&t.alpha, t.lead, "Asking again.", Priority::Next, reply(theirs)).await?;
+    ops::post_message(&t.alpha, t.tester, "Yes, at two seconds.", MessagePriority::Next, reply(mine)).await?;
+    ops::post_message(&t.alpha, t.lead, "Asking again.", MessagePriority::Next, reply(theirs)).await?;
     let json = view(&t.alpha, Reader::Identity("tester")).await?;
     let waiting: Vec<&Value> = rows(&json, 0, "waits_on_you").into_iter().map(|r| &r["id"]).collect();
     assert_eq!(waiting, [&json!(theirs.to_base64())], "{json}");
@@ -36,7 +37,7 @@ async fn a_question_the_person_answered_waits_on_them_no_more() -> Result<()> {
 async fn a_question_edited_since_it_was_asked_is_dated_by_the_edit_and_is_fresh_again() -> Result<()> {
     let t = two().await?;
     let question =
-        ops::post_message(&t.alpha, t.lead, "Is the backoff doubled?", Priority::Next, asking(t.tester)).await?;
+        ops::post_message(&t.alpha, t.lead, "Is the backoff doubled?", MessagePriority::Next, asking(t.tester)).await?;
     // Asked on 2026-11-13, as far as the question says.
     let (asked, asked_at) = (1_794_600_000_000, "2026-11-13T20:00:00Z");
     let trx = t.alpha.begin();
@@ -72,8 +73,8 @@ async fn a_question_about_a_task_carries_the_task_it_is_about() -> Result<()> {
     let spec = CreateTask { title: "Retry on disconnect".into(), ..Default::default() };
     let task = ops::create_task(&t.alpha, t.tester, spec).await?;
     let about = MessageContext { task_id: Some(task), ..asking(t.tester) };
-    ops::post_message(&t.alpha, t.lead, "Should this task cover the page too?", Priority::Now, about).await?;
-    ops::post_message(&t.alpha, t.lead, "Is the backoff doubled?", Priority::Next, asking(t.tester)).await?;
+    ops::post_message(&t.alpha, t.lead, "Should this task cover the page too?", MessagePriority::Now, about).await?;
+    ops::post_message(&t.alpha, t.lead, "Is the backoff doubled?", MessagePriority::Next, asking(t.tester)).await?;
     let abouts = || async {
         let json = view(&t.alpha, Reader::Identity("tester")).await?;
         anyhow::Ok(rows(&json, 0, "waits_on_you").iter().map(|row| row["about"].clone()).collect::<Vec<_>>())
@@ -101,7 +102,7 @@ async fn each_change_to_the_task_a_question_is_about_wakes_a_view_that_stands_it
     let spec = CreateTask { title: "Retry on disconnect".into(), ..Default::default() };
     let task = ops::create_task(&t.alpha, t.tester, spec).await?;
     let about = MessageContext { task_id: Some(task), ..asking(t.tester) };
-    ops::post_message(&t.alpha, t.lead, "Should this task cover the page too?", Priority::Now, about).await?;
+    ops::post_message(&t.alpha, t.lead, "Should this task cover the page too?", MessagePriority::Now, about).await?;
     let (about_task, asked_by_lead) = (LiveRead::AboutTask(task), LiveRead::QuestionsBy(t.lead));
     // The view's live reads, opened as a follower that has just read the view opens them, each
     // past its first results: the one watcher of the test, which nothing below opens again.
@@ -163,11 +164,11 @@ async fn a_cited_record_is_named_and_linked_and_no_id_shows() -> Result<()> {
         "Does [[{}]] cover the page too, or only the command line? I would leave the page out.",
         task.to_base64()
     );
-    ops::post_message(&t.alpha, t.lead, &text, Priority::Now, asking(t.tester)).await?;
+    ops::post_message(&t.alpha, t.lead, &text, MessagePriority::Now, asking(t.tester)).await?;
     let intention = intentions::create(&t.alpha, t.tester, "Readers keep their place", String::new(), None).await?;
     let intention = intention.0.id();
     let about = format!("Is [[{}]] still what you want from the page, or has it changed?", intention.to_base64());
-    ops::post_message(&t.alpha, t.lead, &about, Priority::Now, asking(t.tester)).await?;
+    ops::post_message(&t.alpha, t.lead, &about, MessagePriority::Now, asking(t.tester)).await?;
     // A reference stored before what it names was taken away, as a text written in another store
     // can hold.
     let gone = EntityId::from_bytes([7; 32]);
@@ -176,7 +177,7 @@ async fn a_cited_record_is_named_and_linked_and_no_id_shows() -> Result<()> {
         project: t.alpha.project(),
         author: Ref::new(t.lead),
         content: format!("Was [[{}]] ever finished, and by whom?", gone.to_base64()),
-        priority: Priority::Now,
+        priority: MessagePriority::Now,
         status: MessageStatus::Active,
         created: 1,
         context: Json::new(json!({"to": t.tester.to_base64()})),

@@ -125,7 +125,7 @@ async fn the_conversation_about_a_record_is_read_live_by_its_id_whichever_projec
     let comment = |graph: &ProjectGraph, by: EntityId, text: &str| {
         let context = ops::MessageContext { task_id: Some(far), ..Default::default() };
         let (graph, text) = (graph.clone(), text.to_string());
-        async move { ops::post_message(&graph, by, &text, Priority::Next, context).await }
+        async move { ops::post_message(&graph, by, &text, MessagePriority::Next, context).await }
     };
     let there = comment(&t.beta, t.their_daniel, "Shipped behind a flag").await?;
     let about = t.alpha.query_messages_about("task", far)?;
