@@ -280,6 +280,10 @@ mod tests {
         assert_eq!(asked.take(id(1), Standing::NotListed), Met::Named { settle: false }, "the second");
         assert_eq!(asked.settle(), Settled { ask: vec![id(1)], let_go: vec![] }, "one read");
         assert_eq!(asked.answer_for(id(1)), Answer::Waiting, "asked, not answered");
+        // While that read is under way a reader names another id: the settling it starts asks
+        // about that one alone, and not again about the id the daemon has yet to answer for.
+        assert_eq!(asked.take(id(2), Standing::NotListed), Met::Named { settle: true });
+        assert_eq!(asked.settle(), Settled { ask: vec![id(2)], let_go: vec![] }, "1 is asked about once");
         asked.answered(id(1), Answer::Renumbered(id(9)));
         assert_eq!(asked.answer_for(id(1)), Answer::Renumbered(id(9)), "what either reader is told");
         // One of the two goes: the other still names the id, so its answer stays and nothing is
