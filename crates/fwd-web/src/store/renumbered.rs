@@ -55,8 +55,9 @@ pub(super) enum Standing {
 /// What the page can say of an id it asked the daemon about.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Answer {
-    /// The daemon has not answered the read yet.
-    Waiting,
+    /// The daemon has not answered yet the read that the settling of this number made
+    /// ([`Settled::asking`]).
+    Waiting(u64),
     /// The id is one this record had before it was renumbered.
     Renumbered(EntityId),
     /// The daemon answered, and the project keeps no such former id.
@@ -79,6 +80,9 @@ enum Met {
 /// What settling the ids found ([`Asked::settle`]).
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Settled {
+    /// Which settling this is, counted from the first: what the reads it starts are known by when
+    /// they end ([`Asked::answered`]).
+    asking: u64,
     /// The ids to ask the daemon about now.
     ask: Vec<EntityId>,
     /// The ids let go: nothing is kept of them here, and nothing is to be kept of their readers.
@@ -99,6 +103,8 @@ struct Asked {
     gone: BTreeSet<EntityId>,
     /// Whether a settling of the ids is on its way.
     pending: bool,
+    /// How many times the ids were settled.
+    settlings: u64,
 }
 
 impl Asked {
@@ -143,6 +149,8 @@ impl Asked {
     /// starts no second read.
     fn settle(&mut self) -> Settled {
         self.pending = false;
+        self.settlings += 1;
+        let asking = self.settlings;
         let (named, gone) = (std::mem::take(&mut self.named), std::mem::take(&mut self.gone));
         let let_go: Vec<EntityId> = gone.into_iter().filter(|id| !self.leases.names(*id)).collect();
         for id in &let_go {
@@ -151,21 +159,29 @@ impl Asked {
         let ask: Vec<EntityId> =
             named.into_iter().filter(|id| self.leases.names(*id) && !self.answers.contains_key(id)).collect();
         for id in &ask {
-            self.answers.insert(*id, Answer::Waiting);
+            self.answers.insert(*id, Answer::Waiting(asking));
         }
-        Settled { ask, let_go }
+        Settled { asking, ask, let_go }
     }
 
-    /// The read for `id` ended, with `answer`; an answer for an id let go meanwhile is dropped.
-    fn answered(&mut self, id: EntityId, answer: Answer) {
-        if let Some(kept) = self.answers.get_mut(&id) {
-            *kept = answer;
+    /// The read that the settling `asking` made for `id` ended, with `answer`: true when that is
+    /// the read the page waits for, whose answer it now keeps. Any other answer is dropped: that
+    /// of a read whose id was let go meanwhile, and, where a reader named the id again and a later
+    /// settling asked about it anew, that of the read made before, which would else stand in
+    /// place of what the later read answers, or be told to readers it was not made for.
+    fn answered(&mut self, id: EntityId, asking: u64, answer: Answer) -> bool {
+        match self.answers.get_mut(&id) {
+            Some(kept) if *kept == Answer::Waiting(asking) => {
+                *kept = answer;
+                true
+            }
+            _ => false,
         }
     }
 
-    /// What the page can say of `id`, which a reader names.
-    fn answer_for(&self, id: EntityId) -> Answer {
-        self.answers.get(&id).copied().unwrap_or(Answer::Waiting)
+    /// What the daemon was asked and has answered of `id`; none of an id it was not asked about.
+    fn answer_for(&self, id: EntityId) -> Option<Answer> {
+        self.answers.get(&id).copied()
     }
 }
 
@@ -202,30 +218,32 @@ impl Renumbered {
         }
         self.readers.track(id);
         match lock(&self.asked).answer_for(id) {
-            Answer::Renumbered(record) => record,
-            Answer::Waiting | Answer::NotFormer | Answer::Failed => id,
+            Some(Answer::Renumbered(record)) => record,
+            Some(Answer::Waiting(_) | Answer::NotFormer | Answer::Failed) | None => id,
         }
     }
 
     /// Settles the ids ([`Asked::settle`]) once the readers running now have named what they
     /// name: keeps nothing of the readers of an id let go, asks the daemon about each id it was
     /// not asked about, the reads side by side, and runs the readers of each again with its
-    /// answer.
+    /// answer, where the page still waits for that read ([`Asked::answered`]).
     fn settle(&self) {
         let this = self.clone();
         spawn_local(async move {
-            let Settled { ask, let_go } = lock(&this.asked).settle();
+            let Settled { asking, ask, let_go } = lock(&this.asked).settle();
             for id in let_go {
                 this.readers.forget(id);
             }
             let answers = join_all(ask.iter().copied().map(answer)).await;
-            {
+            let kept: Vec<EntityId> = {
                 let mut asked = lock(&this.asked);
-                for (id, answer) in ask.iter().zip(answers) {
-                    asked.answered(*id, answer);
-                }
-            }
-            for id in ask {
+                ask.into_iter()
+                    .zip(answers)
+                    .filter(|(id, answer)| asked.answered(*id, asking, *answer))
+                    .map(|(id, _)| id)
+                    .collect()
+            };
+            for id in kept {
                 this.readers.fire(id);
             }
         });
@@ -280,39 +298,47 @@ mod tests {
         EntityId::from_bytes([n; 32])
     }
 
+    /// The ids a settling asks about, and those it lets go.
+    fn settled(asked: &mut Asked) -> (Vec<EntityId>, Vec<EntityId>) {
+        let Settled { ask, let_go, .. } = asked.settle();
+        (ask, let_go)
+    }
+
     #[test]
     fn two_readers_of_one_id_start_one_read_and_its_answer_reaches_both() {
         let mut asked = Asked::default();
         assert_eq!(asked.take(id(1), Standing::NotListed), Met::Named { settle: true }, "the first reader");
         assert_eq!(asked.take(id(1), Standing::NotListed), Met::Named { settle: false }, "the second");
-        assert_eq!(asked.settle(), Settled { ask: vec![id(1)], let_go: vec![] }, "one read");
-        assert_eq!(asked.answer_for(id(1)), Answer::Waiting, "asked, not answered");
+        let Settled { asking, ask, let_go } = asked.settle();
+        assert_eq!((ask, let_go), (vec![id(1)], vec![]), "one read");
+        assert_eq!(asked.answer_for(id(1)), Some(Answer::Waiting(asking)), "asked, not answered");
         // While that read is under way a reader names another id: the settling it starts asks
         // about that one alone, and not again about the id the daemon has yet to answer for.
         assert_eq!(asked.take(id(2), Standing::NotListed), Met::Named { settle: true });
-        assert_eq!(asked.settle(), Settled { ask: vec![id(2)], let_go: vec![] }, "1 is asked about once");
-        asked.answered(id(1), Answer::Renumbered(id(9)));
-        assert_eq!(asked.answer_for(id(1)), Answer::Renumbered(id(9)), "what either reader is told");
+        assert_eq!(settled(&mut asked), (vec![id(2)], vec![]), "1 is asked about once");
+        assert!(asked.answered(id(1), asking, Answer::Renumbered(id(9))));
+        assert_eq!(asked.answer_for(id(1)), Some(Answer::Renumbered(id(9))), "what either reader is told");
         // One of the two goes: the other still names the id, so its answer stays and nothing is
         // read again.
         assert!(!asked.give_back(id(1)));
-        assert_eq!(asked.settle(), Settled::default());
-        assert_eq!(asked.answer_for(id(1)), Answer::Renumbered(id(9)));
+        assert_eq!(settled(&mut asked), (vec![], vec![]));
+        assert_eq!(asked.answer_for(id(1)), Some(Answer::Renumbered(id(9))));
     }
 
     #[test]
     fn a_reader_that_runs_again_while_its_read_is_under_way_starts_no_second_read() {
         let mut asked = Asked::default();
         asked.take(id(1), Standing::NotListed);
-        assert_eq!(asked.settle().ask, vec![id(1)]);
+        let Settled { asking, ask, .. } = asked.settle();
+        assert_eq!(ask, vec![id(1)]);
         // The reader runs again before the daemon has answered, as the router's effect does when
         // the daemon answers for another id of its route: it gives its id back and names it anew.
         assert!(asked.give_back(id(1)), "the ids must be settled");
         assert_eq!(asked.take(id(1), Standing::NotListed), Met::Named { settle: false }, "one is on its way");
-        assert_eq!(asked.settle(), Settled::default(), "neither let go nor asked about again");
+        assert_eq!(settled(&mut asked), (vec![], vec![]), "neither let go nor asked about again");
         // The read under way answers for it.
-        asked.answered(id(1), Answer::Renumbered(id(9)));
-        assert_eq!(asked.answer_for(id(1)), Answer::Renumbered(id(9)));
+        assert!(asked.answered(id(1), asking, Answer::Renumbered(id(9))));
+        assert_eq!(asked.answer_for(id(1)), Some(Answer::Renumbered(id(9))));
     }
 
     #[test]
@@ -320,27 +346,65 @@ mod tests {
         let mut asked = Asked::default();
         asked.take(id(1), Standing::NotListed);
         asked.take(id(2), Standing::NotListed);
-        assert_eq!(asked.settle().ask, vec![id(1), id(2)]);
-        asked.answered(id(1), Answer::Renumbered(id(9)));
-        asked.answered(id(2), Answer::NotFormer);
+        let Settled { asking, ask, .. } = asked.settle();
+        assert_eq!(ask, vec![id(1), id(2)]);
+        assert!(asked.answered(id(1), asking, Answer::Renumbered(id(9))));
+        assert!(asked.answered(id(2), asking, Answer::NotFormer));
         // The reader of 1 runs again, as it does when its answer arrives: it gives its id back and
         // names it again before the ids are settled. The reader of 2 leaves the page.
         assert!(asked.give_back(id(1)), "the ids must be settled");
         assert_eq!(asked.take(id(1), Standing::NotListed), Met::Named { settle: false }, "one is on its way");
         assert!(!asked.give_back(id(2)));
-        assert_eq!(
-            asked.settle(),
-            Settled { ask: vec![], let_go: vec![id(2)] },
-            "1 is not read again, and 2 is let go"
-        );
-        assert_eq!(asked.answer_for(id(1)), Answer::Renumbered(id(9)), "kept");
+        assert_eq!(settled(&mut asked), (vec![], vec![id(2)]), "1 is not read again, and 2 is let go");
+        assert_eq!(asked.answer_for(id(1)), Some(Answer::Renumbered(id(9))), "kept");
         assert_eq!(asked.answers.keys().copied().collect::<Vec<_>>(), vec![id(1)], "nothing is kept of 2");
-        // Its read ending after it was let go leaves nothing behind either.
-        asked.answered(id(2), Answer::NotFormer);
-        assert!(!asked.answers.contains_key(&id(2)));
         // A reader that names 2 later starts a read of its own.
         assert_eq!(asked.take(id(2), Standing::NotListed), Met::Named { settle: true });
-        assert_eq!(asked.settle().ask, vec![id(2)]);
+        assert_eq!(settled(&mut asked), (vec![id(2)], vec![]));
+    }
+
+    /// When the read made before the id was let go ends, among what follows its letting go.
+    #[derive(Clone, Copy, Debug)]
+    enum Ends {
+        WhileNoReaderNamesTheId,
+        BeforeTheReadMadeSince,
+        AfterTheReadMadeSince,
+    }
+
+    /// An id whose last reader goes while its read is under way is let go, and a reader that names
+    /// it again starts a read of its own. The read made before may end at any time, and with any
+    /// answer: the page keeps what the read made since answers, and nothing of the other.
+    #[test]
+    fn the_answer_to_a_read_made_before_its_id_was_let_go_is_dropped_whenever_it_arrives() {
+        use Ends::*;
+        let answers = [(Answer::Failed, Answer::Renumbered(id(9))), (Answer::Renumbered(id(9)), Answer::Failed)];
+        for (ends, (of_before, of_since)) in [WhileNoReaderNamesTheId, BeforeTheReadMadeSince, AfterTheReadMadeSince]
+            .into_iter()
+            .flat_map(|ends| answers.map(|answers| (ends, answers)))
+        {
+            let case = format!("{ends:?}, the read made before answering {of_before:?}");
+            let mut asked = Asked::default();
+            asked.take(id(1), Standing::NotListed);
+            let before = asked.settle().asking;
+            asked.give_back(id(1));
+            assert_eq!(settled(&mut asked), (vec![], vec![id(1)]), "{case}: let go while its read is under way");
+            if matches!(ends, WhileNoReaderNamesTheId) {
+                assert!(!asked.answered(id(1), before, of_before), "{case}");
+                assert!(asked.answers.is_empty(), "{case}: nothing is kept of an id no reader names");
+            }
+            asked.take(id(1), Standing::NotListed);
+            let Settled { asking: since, ask, .. } = asked.settle();
+            assert_eq!(ask, vec![id(1)], "{case}: named again, it is asked about anew");
+            if matches!(ends, BeforeTheReadMadeSince) {
+                assert!(!asked.answered(id(1), before, of_before), "{case}");
+                assert_eq!(asked.answer_for(id(1)), Some(Answer::Waiting(since)), "{case}: the page still waits");
+            }
+            assert!(asked.answered(id(1), since, of_since), "{case}: the read the page waits for");
+            if matches!(ends, AfterTheReadMadeSince) {
+                assert!(!asked.answered(id(1), before, of_before), "{case}: no reader is run again for it");
+            }
+            assert_eq!(asked.answer_for(id(1)), Some(of_since), "{case}");
+        }
     }
 
     #[test]
@@ -350,8 +414,8 @@ mod tests {
         // Its reader goes before the settling arrives, as that of a row drawn and taken away in
         // one turn does.
         assert!(!asked.give_back(id(1)), "a settling is on its way already");
-        assert_eq!(asked.settle(), Settled { ask: vec![], let_go: vec![id(1)] }, "no read, and its readers go");
-        assert_eq!(asked.settle(), Settled::default(), "once");
+        assert_eq!(settled(&mut asked), (vec![], vec![id(1)]), "no read, and its readers go");
+        assert_eq!(settled(&mut asked), (vec![], vec![]), "once");
     }
 
     #[test]
@@ -366,10 +430,10 @@ mod tests {
         let mut asked = Asked::default();
         asked.take(id(1), Standing::NotListed);
         asked.take(id(2), Standing::NotListed);
-        asked.settle();
-        asked.answered(id(1), failed);
-        asked.answered(id(2), Answer::NotFormer);
-        assert_eq!((asked.answer_for(id(1)), asked.answer_for(id(2))), (Answer::Failed, Answer::NotFormer));
+        let asking = asked.settle().asking;
+        assert!(asked.answered(id(1), asking, failed));
+        assert!(asked.answered(id(2), asking, Answer::NotFormer));
+        assert_eq!((asked.answer_for(id(1)), asked.answer_for(id(2))), (Some(Answer::Failed), Some(Answer::NotFormer)));
     }
 
     #[test]
@@ -378,10 +442,10 @@ mod tests {
         assert_eq!(asked.take(id(1), Standing::Listed), Met::AsItIs, "the page lists a record by it");
         assert_eq!(asked.take(id(2), Standing::Loading), Met::AsItIs, "a record of the project may be on its way");
         assert!(asked.leases.ids().is_empty(), "no reader names either");
-        assert_eq!(asked.settle(), Settled::default(), "and nothing is asked of the daemon");
+        assert_eq!(settled(&mut asked), (vec![], vec![]), "and nothing is asked of the daemon");
         // Once the standing queries have answered and none lists it, it is asked about.
         assert_eq!(asked.take(id(2), Standing::NotListed), Met::Named { settle: true });
-        assert_eq!(asked.settle().ask, vec![id(2)]);
+        assert_eq!(settled(&mut asked), (vec![id(2)], vec![]));
     }
 
     #[test]
