@@ -120,7 +120,7 @@ Start an implementer's session inside the project's checkout (or set `FWD_PROJEC
 
 In the agent's own checkout, once it has named itself ("Who is acting", above), so that its hooks act for it:
 
-1. `fwd prime` shows what the agent holds in every project of the daemon, the project it runs in first: who it is there, the questions asked of it and those it asked, its active tasks (those assigned to it that are in progress or in review) with a count of those in its backlog and of those on hold, and its unread notifications, then the ready tasks of the project it runs in, each record on one line by its short id, and after them a line on keeping these lists true as it works (`design/cli.md`, "Sessions"). The session-start hook runs it as `fwd prime --format hook --timeout 10`:
+1. `fwd context` shows what the agent holds in every project of the daemon, the project it runs in first: who it is there, the questions asked of it and those it asked, its active tasks (those assigned to it that are in progress or in review) with a count of those in its backlog and of those on hold, and its unread notifications, then the ready tasks of the project it runs in, each record on one line by its short id, and after them a line on keeping these lists true as it works (`design/cli.md`, "Sessions"). The session-start hook runs it as `fwd context --format hook --timeout 10`:
    ```text
    fwdcentaur context for impl-alice (implementer) in widgets, in the scope Replication.
    Active tasks (1):

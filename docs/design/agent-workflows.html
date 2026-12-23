@@ -205,7 +205,7 @@ a:focus-visible,button:focus-visible{outline:2px solid var(--impl);outline-offse
 
 <figure>
 <div class="scroll">
-<svg viewBox="0 0 980 300" width="980" height="300" role="img" aria-label="The implementer's loop: attach scope and prime, take the next ready task, work while inbox notifications arrive, file discoveries and questions on the side, submit, repeat" xmlns="http://www.w3.org/2000/svg" style="min-width:700px;aspect-ratio:980/300">
+<svg viewBox="0 0 980 300" width="980" height="300" role="img" aria-label="The implementer's loop: attach scope and read the context, take the next ready task, work while inbox notifications arrive, file discoveries and questions on the side, submit, repeat" xmlns="http://www.w3.org/2000/svg" style="min-width:700px;aspect-ratio:980/300">
   <defs><marker id="ah2" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker></defs>
   <g font-family="IBM Plex Sans, system-ui, sans-serif" font-size="12.5" fill="currentColor" style="color:var(--ink)">
     <g stroke="var(--impl)" fill="var(--impl-bg)">
@@ -214,7 +214,7 @@ a:focus-visible,button:focus-visible{outline:2px solid var(--impl);outline-offse
       <rect x="490" y="110" width="170" height="54" rx="8"/>
       <rect x="720" y="110" width="170" height="54" rx="8"/>
     </g>
-    <text x="115" y="132" text-anchor="middle" font-weight="600">attach scope</text><text x="115" y="150" text-anchor="middle" fill="var(--muted)">prime: questions, tasks, unread</text>
+    <text x="115" y="132" text-anchor="middle" font-weight="600">attach scope</text><text x="115" y="150" text-anchor="middle" fill="var(--muted)">context: questions, tasks, unread</text>
     <text x="345" y="132" text-anchor="middle" font-weight="600">next ready task</text><text x="345" y="150" text-anchor="middle" fill="var(--muted)">claim into the scope</text>
     <text x="575" y="132" text-anchor="middle" font-weight="600">work</text><text x="575" y="150" text-anchor="middle" fill="var(--muted)">what · why · done-when · anchors</text>
     <text x="805" y="132" text-anchor="middle" font-weight="600">submit</text><text x="805" y="150" text-anchor="middle" fill="var(--muted)">evidence → InReview or Done</text>
@@ -271,10 +271,10 @@ a:focus-visible,button:focus-visible{outline:2px solid var(--impl);outline-offse
 </ul>
 <h3>The hooks that drive it</h3>
 <ul class="note" style="font-size:14px">
-  <li><code>SessionStart</code>: attach the session to its scope, print the primed context.</li>
+  <li><code>SessionStart</code>: attach the session to its scope, print its context.</li>
   <li><code>PostToolBatch</code> and <code>UserPromptSubmit</code>: pop unread notifications into context.</li>
   <li><code>Stop</code>: refuse to end with unread notifications, up to eight times.</li>
-  <li><code>PreCompact</code>: re-prime, so the tracker survives compaction.</li>
+  <li><code>PreCompact</code>: print the context again, so the tracker survives compaction.</li>
 </ul>
 </div>
 </div>
