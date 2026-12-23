@@ -2822,7 +2822,7 @@ async fn run_cli() -> Result<()> {
         Some(ids) => Some(ids),
         None => stamped_here()?,
     };
-    // An agent's working set is read in every project, from any directory (`context`).
+    // An agent's working set is read in every project, from any directory (`fwd context`).
     if let Command::Context { session, .. } = &cli.command {
         let agent = match (session, &carried) {
             (Some(session), _) => Some(agent_context::ContextOf::Session(session.clone())),
