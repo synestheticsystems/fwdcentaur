@@ -2,11 +2,12 @@
 //! `record`), shown on an intention, which is built on the Commons' models and placed in its
 //! project by fwd's `Placement`: one transaction makes it with who wrote it down and where it is
 //! placed; the reads that serve a record of one component list it in its project alone, read it by
-//! its id and follow it from another project, through its placement and its other components; a
-//! second node of the same SQLite store reads it, and changes a component it has not read through
-//! the view that names the project, and none the record does not carry; a change aimed at another
-//! project's record is refused, and nothing of its transaction is written; the two live reads a
-//! page keeps hold it through each of its views; and one no project placed is no record of fwd's.
+//! its id and follow it from another project, through its placement and its other components, and
+//! none of them finds a record that lacks a component the read names; a second node of the same
+//! SQLite store reads it, and changes a component it has not read through the view that names the
+//! project, and none the record does not carry; a change aimed at another project's record is
+//! refused, and nothing of its transaction is written; the two live reads a page keeps hold it
+//! through each of its views; and one no project placed is no record of fwd's.
 
 use ankurah::changes::ChangeSet;
 use ankurah::error::RetrievalError;
@@ -53,13 +54,17 @@ fn not_found<T>(read: Result<T, ProjectGraphError>) -> bool {
     }
 }
 
+/// Made in one transaction, with who wrote it down and where it is placed, an intention is listed
+/// in its project and not in another, and reads the same to a second node of its store: listed, read
+/// by its id beside another of its project, each id giving its own record, refused by its id in
+/// another project, and followed from there.
 #[tokio::test]
 async fn an_intention_made_in_one_transaction_is_listed_in_its_project_alone_and_read_by_a_second_node() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("fwd.sqlite");
     let (alpha_uuid, beta_uuid) = (uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
 
-    let (intention, other, quotation, person) = {
+    let (intention, other, person) = {
         let ctx = node_on(&path).await?;
         let alpha = ProjectGraph::ensure(ctx.clone(), alpha_uuid, "alpha").await?;
         let beta = ProjectGraph::ensure(ctx, beta_uuid, "beta").await?;
@@ -84,12 +89,9 @@ async fn an_intention_made_in_one_transaction_is_listed_in_its_project_alone_and
         let title = "Readers keep their place".to_string();
         assert_eq!(listed(&alpha).await?, vec![(intention, title, person)], "alpha lists it");
         assert_eq!(listed(&beta).await?, vec![], "beta does not");
-        // A second intention of alpha's, and the quotation of its words: a record placed in alpha
-        // that carries no `Intention`.
+        // A second one of alpha's, which a read by the first one's id must not give.
         let other = intentions::create(&alpha, person, "Builds stay under a minute", "A minute.".into(), None).await?;
-        let other = other.0.id();
-        let quotation = intentions::joined_to(&alpha, other).await?[0];
-        (intention, other, quotation, person)
+        (intention, other.0.id(), person)
     };
 
     // The same file as a second node, which holds nothing in memory from the first.
@@ -100,7 +102,7 @@ async fn an_intention_made_in_one_transaction_is_listed_in_its_project_alone_and
     assert_eq!(listed(&alpha).await?, vec![(intention, title.clone(), person)]);
     assert_eq!(listed(&beta).await?, vec![]);
     let every: BTreeSet<EntityId> = alpha.all::<Whole>().await?.iter().map(|(p, _)| p.id()).collect();
-    assert_eq!(every, BTreeSet::from([intention, other]), "every intention of alpha's, and no quotation");
+    assert_eq!(every, BTreeSet::from([intention, other]), "every intention of alpha's");
     assert!(beta.all::<Whole>().await?.is_empty());
 
     // Read by its id: each id reads its own record, through every view the read names.
@@ -122,9 +124,26 @@ async fn an_intention_made_in_one_transaction_is_listed_in_its_project_alone_and
         }
         other => panic!("alpha's intention, followed from beta: {other:?}"),
     }
+    Ok(())
+}
 
-    // A record that lacks a component the read names is not found by it, and is not held as it.
-    assert!(alpha.get::<PlacementView>(quotation).await.is_ok(), "the quotation is a record of alpha's");
+/// A record must carry every component a read names to be found by it: the quotation of an
+/// intention's words, placed in alpha as the intention is, carries no `Intention`, so that no list
+/// of intentions holds it, no intention is found by its id, and followed as one it is not held.
+#[tokio::test]
+async fn a_record_that_lacks_a_component_a_read_names_is_not_listed_found_or_held_by_that_read() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let ctx = node_on(&dir.path().join("fwd.sqlite")).await?;
+    let alpha = ProjectGraph::ensure(ctx, uuid::Uuid::new_v4(), "alpha").await?;
+    let ines = ops::ensure_principal(&alpha, "ines", "Ines", PrincipalKind::Human, None).await?;
+    let it = intentions::create(&alpha, ines, "Readers keep their place", "The list stays.".into(), None).await?;
+    let quotation = intentions::joined_to(&alpha, it.0.id()).await?[0];
+
+    let placed: BTreeSet<EntityId> = alpha.all::<PlacementView>().await?.iter().map(|p| p.id()).collect();
+    assert_eq!(placed, BTreeSet::from([it.0.id(), quotation]), "both are records of alpha's");
+    let intentions: Vec<EntityId> = alpha.all::<Whole>().await?.iter().map(|(p, _)| p.id()).collect();
+    assert_eq!(intentions, [it.0.id()]);
+    assert_eq!(alpha.get::<PlacementView>(quotation).await?.id(), quotation);
     assert!(not_found(alpha.get::<Whole>(quotation).await), "it carries no `Intention`");
     assert_eq!(alpha.follow::<Whole>(quotation).await?, Followed::NotHeld);
     Ok(())
