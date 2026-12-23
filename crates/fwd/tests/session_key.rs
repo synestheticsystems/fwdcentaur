@@ -202,9 +202,9 @@ fn stamped<'a>(conversation: &'a str, agent: &'a str) -> [(&'static str, &'a str
 }
 
 /// The rewind: the lead and a subagent named in the session's first and only conversation, whose
-/// record in the app lists no earlier one, act as themselves in the next, and `fwd context
-/// --session` and the session view print the same whichever of the session's conversations or its
-/// key they are given, as a skill or a pane names the session.
+/// record in the app lists no earlier one, act as themselves in the next, and
+/// `fwd context --session` and the session view print the same whichever of the session's
+/// conversations or its key they are given, as a skill or a pane names the session.
 #[test]
 fn a_session_keeps_its_principals_across_a_rewind_and_reads_the_same_by_any_of_its_ids() -> Result<()> {
     let s = Scratch::new()?;

@@ -2823,14 +2823,14 @@ async fn run_cli() -> Result<()> {
     };
     // An agent's working set is read in every project, from any directory (`context`).
     if let Command::Context { session, .. } = &cli.command {
-        let named = match (session, &carried) {
+        let agent = match (session, &carried) {
             (Some(session), _) => Some(agent_context::ContextOf::Session(session.clone())),
             (None, Some(ids)) => Some(agent_context::ContextOf::Agent(ids.clone())),
             (None, None) => None,
         };
-        if let Some(named) = named {
+        if let Some(agent) = agent {
             let typed = typed_as.as_deref();
-            return agent_context::for_agent(&cli, paths, format, named, thread_hook && session.is_none(), typed).await;
+            return agent_context::for_agent(&cli, paths, format, agent, thread_hook && session.is_none(), typed).await;
         }
     }
     let resolved = resolve_project(&cli, &paths)?;

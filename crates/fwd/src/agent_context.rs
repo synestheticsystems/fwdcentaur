@@ -87,7 +87,7 @@ enum WayIn {
     AwaitTheApp(String),
 }
 
-/// `fwd context` for the agent `named` names. It runs from any directory, joining the daemon
+/// `fwd context` for the agent `context_of` names. It runs from any directory, joining the daemon
 /// through the directory's project, else through any project the daemon hosts, since every project
 /// is in its one node, and it reads the ready tasks of the project the command runs in alone. While
 /// no principal of that project is bound to the agent, the hook of a session's own thread
@@ -97,14 +97,14 @@ pub(crate) async fn for_agent(
     cli: &Cli,
     paths: Paths,
     format: Format,
-    named: ContextOf,
+    context_of: ContextOf,
     thread_hook: bool,
     typed_as: Option<&str>,
 ) -> Result<()> {
     let Command::Context { max_chars, include, timeout, .. } = &cli.command else {
         unreachable!("run for fwd context alone")
     };
-    if let ContextOf::Session(session) = &named {
+    if let ContextOf::Session(session) = &context_of {
         subject::claude_code(session, subject::MAIN)?;
     }
     let resolved = project_here(cli, &paths)?;
@@ -122,7 +122,7 @@ pub(crate) async fn for_agent(
     // names, so that whichever of its ids named it, the same is printed. An agent's own command
     // first moves to its subject a principal of the project it runs in left under a conversation of
     // its session (`bound_here`); one that names a session only reads.
-    let (agent, key, session) = match named {
+    let (agent, key, session) = match context_of {
         ContextOf::Agent(ids) => {
             let (subject, key) = subject_of(&client, &ids).await?;
             if resolved.is_some() {
@@ -501,11 +501,11 @@ impl Contents {
     }
 
     /// The text: the active intentions, the first `words` of them with their words
-    /// ([`Contents::keeping`]); then for each holding, who the agent is there, then each section with
-    /// records shown, one line each, a record of another project than its principal's naming that
-    /// project, after its active tasks how many tasks it has in its backlog and how many on hold,
-    /// when it has any, and what of each section could not be read; then what the agent is told of
-    /// keeping these lists true
+    /// ([`Contents::keeping`]); then for each holding, who the agent is there, then each section
+    /// with records shown, one line each, a record of another project than its principal's naming
+    /// that project, after its active tasks how many tasks it has in its backlog and how many on
+    /// hold, when it has any, and what of each section could not be read; then what the agent is
+    /// told of keeping these lists true
     /// ([`Contents::upkeep`]), `notices`, how to go on, and the last line: what was left out, and,
     /// given `over` (the text's length and the budget), that it is longer than the budget.
     fn text(&self, shown: &Shown, words: usize, notices: &[String], over: Option<(usize, usize)>) -> String {

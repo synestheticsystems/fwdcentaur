@@ -264,7 +264,7 @@ fn a_session_named_on_the_command_reads_as_its_own_thread_whoever_runs_it_and_wr
 fn the_old_name_prints_what_context_prints_and_says_that_the_command_is_context_now() -> Result<()> {
     let s = Scratch::new()?;
     one_of_each(&s)?;
-    let renamed = "fwd: took `fwd prime` as `fwd context`, the command's name now: the old name is read only until the hooks, skills and scripts that call it have moved, so call `fwd context`";
+    let sentence = "fwd: took `fwd prime` as `fwd context`, the command's name now: the old name is read only until the hooks, skills and scripts that call it have moved, so call `fwd context`".to_string();
     // What a command printed, the lines it said on standard error, and how it ended.
     let ran = |args: &[&str]| -> Result<(String, Vec<String>, Option<i32>)> {
         let out = s.command(&s.alpha, Some("main"), args).output()?;
@@ -279,13 +279,13 @@ fn the_old_name_prints_what_context_prints_and_says_that_the_command_is_context_
     ] {
         let (printed, said, ended) = ran(&[&["context"], flags].concat())?;
         assert!(printed.contains("impl-sam") && ended == Some(0), "{flags:?}: {printed}");
-        assert!(!said.contains(&renamed.to_string()), "{flags:?}: {said:?}");
+        assert!(!said.contains(&sentence), "{flags:?}: {said:?}");
         let by_old_name = ran(&[&["prime"], flags].concat())?;
-        let said_by_old_name = [vec![renamed.to_string()], said].concat();
+        let said_by_old_name = [vec![sentence.clone()], said].concat();
         assert_eq!(by_old_name, (printed, said_by_old_name, ended), "{flags:?}");
     }
     let (printed, said, _) = ran(&["context", "--session", "prime", "--format", "text"])?;
-    assert!(printed.contains("claude-code:prime/main") && !said.contains(&renamed.to_string()), "{printed}{said:?}");
+    assert!(printed.contains("claude-code:prime/main") && !said.contains(&sentence), "{printed}{said:?}");
 
     let help = s.text(s.dir.path(), None, &["--help"])?;
     let commands: Vec<&str> = help
