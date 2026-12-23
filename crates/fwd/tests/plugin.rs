@@ -635,8 +635,8 @@ fn a_retired_principal_writes_nothing_until_principal_add_run_as_it_brings_it_ba
         let said = refused(&line);
         assert!(said.contains(way_back), "{line}: {said}");
     }
-    // Its hooks say nothing: they print nothing and mark nothing read, the start hook by the
-    // name `fwd context` had before as by its own.
+    // Its hooks print nothing and mark nothing read, the start hook by the name `fwd context` had
+    // before as by its own.
     for (line, event) in [
         ("fwd inbox pop --format hook --hook-event PostToolBatch", "PostToolBatch"),
         ("fwd context --format hook", "SessionStart"),

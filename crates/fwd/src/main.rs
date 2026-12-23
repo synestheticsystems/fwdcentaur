@@ -7081,9 +7081,9 @@ mod tests {
 
     /// The name `fwd context` had before is another name of the one command, and no command of its
     /// own: the grammar reads it, with every argument, as `context`, so that whatever tells a
-    /// command by its words (`JOINING`, `WRITES_TOO`, `stamps`, the MCP endpoint's tables) or by
-    /// what it parsed to (`reads_about_caller`, the dispatch) gives the old name the answers the
-    /// command gets: it writes nothing, stamps no one, and reads about its caller.
+    /// command by its words (`JOINING`, `WRITES_TOO`, `stamps`) or by what it parsed to
+    /// (`reads_about_caller`, the dispatch) gives the old name the answers the command gets: it
+    /// writes nothing, stamps no one, and reads about its caller.
     #[test]
     fn the_name_context_had_before_is_read_as_context_with_every_argument() {
         let flags = ["--session", "s1", "--max-chars", "200", "--include", "questions,ready", "--timeout", "3"];
