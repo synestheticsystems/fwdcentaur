@@ -37,7 +37,7 @@ use fwd_core::former_ids::FormerIds;
 use fwd_core::model::FormerIdView;
 use fwd_core::ops;
 use leptos::prelude::{on_cleanup, Owner};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 use wasm_bindgen_futures::spawn_local;
 
@@ -81,7 +81,7 @@ enum Met {
 struct Settled {
     /// The ids to ask the daemon about now.
     ask: Vec<EntityId>,
-    /// The ids whose answers were let go.
+    /// The ids let go: nothing is kept of them here, and nothing is to be kept of their readers.
     let_go: Vec<EntityId>,
 }
 
@@ -93,6 +93,8 @@ struct Asked {
     /// What the daemon answered of each id it was asked about, [`Answer::Waiting`] until it has:
     /// the ids some reader named when the ids were last settled.
     answers: BTreeMap<EntityId, Answer>,
+    /// The ids whose last reader went since the ids were last settled.
+    gone: BTreeSet<EntityId>,
     /// Whether a settling of the ids is on its way.
     pending: bool,
 }
@@ -113,6 +115,9 @@ impl Asked {
     /// and no settling is on its way already.
     fn give_back(&mut self, id: EntityId) -> bool {
         let gone = self.leases.give_back(id);
+        if gone {
+            self.gone.insert(id);
+        }
         self.wants_settling(gone)
     }
 
@@ -124,14 +129,16 @@ impl Asked {
         wanted
     }
 
-    /// The settling on its way arrives: what was answered of the ids no reader names any longer
-    /// is let go, and each id a reader names that the daemon was not asked about is to be asked
-    /// about now, once. A reader that ran again meanwhile, giving its id back and naming it anew,
-    /// finds its answer kept and starts no second read.
+    /// The settling on its way arrives. Each id whose last reader went and that no reader names
+    /// now is let go, with what was answered of it, whether or not the daemon was asked about it
+    /// yet; and each id a reader names that the daemon was not asked about is to be asked about
+    /// now, once. A reader that ran again meanwhile, giving its id back and naming it anew, finds
+    /// its answer kept and starts no second read.
     fn settle(&mut self) -> Settled {
         self.pending = false;
         let named = self.leases.ids();
-        let let_go: Vec<EntityId> = self.answers.keys().filter(|id| !named.contains(id)).copied().collect();
+        let gone = std::mem::take(&mut self.gone);
+        let let_go: Vec<EntityId> = gone.into_iter().filter(|id| !named.contains(id)).collect();
         for id in &let_go {
             self.answers.remove(id);
         }
@@ -167,9 +174,9 @@ pub(super) struct Renumbered {
 impl Renumbered {
     /// The record `id` names now, as far as the page can tell: the record it was renumbered to,
     /// once the daemon has answered that it is an id that record had before; `id` itself when the
-    /// page lists a record by it (`standing`), when the project keeps no such former id, and until
-    /// the daemon has answered. The reader running now names `id` until it runs again or leaves
-    /// the page, and runs again when the daemon answers for it.
+    /// page lists a record by it (`standing`), when the project keeps no such former id, when its
+    /// read failed, and until the daemon has answered. The reader running now names `id` until it
+    /// runs again or leaves the page, and runs again when the daemon answers for it.
     pub(super) fn current(&self, id: EntityId, standing: Standing) -> EntityId {
         // A lookup made outside any reader, as in an event handler, names nothing, since nothing
         // would give the id back.
@@ -194,8 +201,9 @@ impl Renumbered {
     }
 
     /// Settles the ids ([`Asked::settle`]) once the readers running now have named what they
-    /// name: asks the daemon about each id it was not asked about, the reads side by side, and
-    /// runs the readers of each again with its answer.
+    /// name: keeps nothing of the readers of an id let go, asks the daemon about each id it was
+    /// not asked about, the reads side by side, and runs the readers of each again with its
+    /// answer.
     fn settle(&self) {
         let this = self.clone();
         spawn_local(async move {
@@ -307,6 +315,17 @@ mod tests {
         // A reader that names 2 later starts a read of its own.
         assert_eq!(asked.take(id(2), Standing::NotListed), Met::Named { settle: true });
         assert_eq!(asked.settle().ask, vec![id(2)]);
+    }
+
+    #[test]
+    fn an_id_named_and_let_go_before_the_ids_were_settled_is_let_go_and_never_asked_about() {
+        let mut asked = Asked::default();
+        assert_eq!(asked.take(id(1), Standing::NotListed), Met::Named { settle: true });
+        // Its reader goes before the settling arrives, as that of a row drawn and taken away in
+        // one turn does.
+        assert!(!asked.give_back(id(1)), "a settling is on its way already");
+        assert_eq!(asked.settle(), Settled { ask: vec![], let_go: vec![id(1)] }, "no read, and its readers go");
+        assert_eq!(asked.settle(), Settled::default(), "once");
     }
 
     #[test]
