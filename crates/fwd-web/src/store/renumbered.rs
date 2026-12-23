@@ -305,17 +305,18 @@ async fn read(start: &str) -> Result<Vec<FormerIdView>, RetrievalError> {
     graph().own_former_ids_starting(start).await
 }
 
-/// The names among `typed` that the daemon is asked about: only what may be an id, a whole id or
-/// its first six characters or more in an id's alphabet (`fwd_core::ops::may_start_an_id`). A
-/// shorter start, or none, would select as a read of every former id does.
-fn may_be_ids<'a>(typed: &[&'a str]) -> Vec<&'a str> {
+/// The names among `typed` that the daemon is asked about, each once however many times it was
+/// typed: only what may be an id, a whole id or its first six characters or more in an id's
+/// alphabet (`fwd_core::ops::may_start_an_id`). A shorter start, or none, would select as a read
+/// of every former id does.
+fn may_be_ids<'a>(typed: &[&'a str]) -> BTreeSet<&'a str> {
     typed.iter().copied().filter(|name| ops::may_start_an_id(name)).collect()
 }
 
 /// The project's own former ids that the names `typed` may be, each with the record it names now:
-/// for each name that may be an id ([`may_be_ids`]), what one read of the range that starts with
-/// it answers, the reads side by side. For the task an event's callback starts, where the page can
-/// wait for the daemon; nothing of the answer is kept here once the task has it.
+/// for each name that may be an id, once ([`may_be_ids`]), what one read of the range that starts
+/// with it answers, the reads side by side. For the task an event's callback starts, where the
+/// page can wait for the daemon; nothing of the answer is kept here once the task has it.
 pub async fn own_former_ids_starting(typed: &[&str]) -> Result<FormerIds, RetrievalError> {
     let found = try_join_all(may_be_ids(typed).into_iter().map(read)).await?;
     Ok(FormerIds::from_views(&found.concat()))
@@ -501,6 +502,15 @@ mod tests {
     fn a_name_too_short_to_start_an_id_starts_no_read() {
         let whole = id(1).to_base64();
         assert!(may_be_ids(&["", "abcde", "D12", "six or more, but no id's characters"]).is_empty());
-        assert_eq!(may_be_ids(&["abcde", &whole[..6], "D12", &whole]), vec![&whole[..6], whole.as_str()]);
+        let asked: Vec<&str> = may_be_ids(&["abcde", &whole[..6], "D12", &whole]).into_iter().collect();
+        assert_eq!(asked, vec![&whole[..6], whole.as_str()]);
+    }
+
+    #[test]
+    fn a_name_typed_more_than_once_starts_one_read() {
+        let whole = id(1).to_base64();
+        // As one id typed into two pickers of a form, and its start into a third.
+        let asked: Vec<&str> = may_be_ids(&[&whole, &whole[..6], &whole]).into_iter().collect();
+        assert_eq!(asked, vec![&whole[..6], whole.as_str()]);
     }
 }
