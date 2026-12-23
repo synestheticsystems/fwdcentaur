@@ -42,9 +42,9 @@ pub enum Found {
 /// (`fwd_core::naming`), so a name two or more principals share is refused, listing them. The
 /// daemon is asked about the name too (`fwd_core::naming::principal_named`), and answers for one
 /// the page's own principals do not ([`found_for`]): with the principal it names by an id that
-/// principal had before it was renumbered, which the daemon reads the project's former ids for,
-/// or that no principal has it, so a route naming no one who exists says so instead of waiting
-/// for ever.
+/// principal had before it was renumbered, or by the start of an id, for both of which the daemon
+/// reads the project's former ids, or that no principal has it, so a route naming no one who
+/// exists says so instead of waiting for ever.
 pub fn found(named: Memo<Option<String>>) -> Memo<Found> {
     // What the daemon last answered, for the name it was asked about.
     let answered = RwSignal::new(None::<Answered>);
@@ -64,11 +64,20 @@ pub fn found(named: Memo<Option<String>>) -> Memo<Found> {
         let Some(handle) = named.get() else {
             return session::acting().get().map_or(Found::Waiting, |p| Found::Principal(p.id()));
         };
-        // Among the page's own principals by their names and ids of now: an id from before the
-        // renumbering is the daemon's to read.
-        let held = store::principal_named(&handle, &FormerIds::default()).map(|p| p.map(|p| p.id()));
+        // Among the page's own principals by their names and their whole ids of now. An id from
+        // before the renumbering is the daemon's to read, and so is the start of an id: an id
+        // another principal had before may start so too, and then the name names neither.
+        let held = store::principal_named(&handle, &FormerIds::default())
+            .map(|p| p.filter(|p| names_whole(&handle, p.handle().ok().as_deref(), p.id())).map(|p| p.id()));
         answered.with(|answered| found_for(&handle, held, answered.as_ref()))
     })
+}
+
+/// Whether `name` names the principal with the name `handle` and the id `id` whole: by its name,
+/// its at-sign optional, or by its whole id, and not by the start of its id alone.
+fn names_whole(name: &str, handle: Option<&str>, id: EntityId) -> bool {
+    let name = naming::bare(name);
+    handle == Some(name) || name.parse::<EntityId>().ok() == Some(id)
 }
 
 /// What the daemon answered for a name a route gave: the name, and the principal it names or why
@@ -76,9 +85,9 @@ pub fn found(named: Memo<Option<String>>) -> Memo<Found> {
 type Answered = (String, Result<EntityId, String>);
 
 /// Whose page a route naming `handle` shows. The page's own principals answer first, at once and
-/// as they change (`held`: the principal they give for the name, or why they refuse it). For a
-/// name they give no one for, it is what the daemon answered for that name (`answered`), and not
-/// known until the daemon has.
+/// as they change (`held`: the principal that has the name or the whole id, or why they refuse
+/// it). For a name they give no one for, it is what the daemon answered for that name
+/// (`answered`), and not known until the daemon has.
 fn found_for(handle: &str, held: Result<Option<EntityId>, String>, answered: Option<&Answered>) -> Found {
     match held {
         Ok(Some(principal)) => Found::Principal(principal),
@@ -201,8 +210,24 @@ pub fn no_one_to_show(
 
 #[cfg(test)]
 mod tests {
-    use super::{acts, found_for, named, Found};
+    use super::{acts, found_for, named, names_whole, Found};
     use ankurah::EntityId;
+
+    /// The page's own principals answer for a principal's name and for its whole id. The start of
+    /// its id is left to the daemon, which reads the ids principals had before they were
+    /// renumbered: one of another principal may start so too.
+    #[test]
+    fn a_name_names_a_principal_whole_by_its_name_or_its_whole_id_and_not_by_the_start_of_its_id() {
+        let alice = EntityId::from_bytes([1; 32]);
+        let id = alice.to_base64();
+        assert!(names_whole("impl-alice", Some("impl-alice"), alice));
+        assert!(names_whole(" @impl-alice", Some("impl-alice"), alice), "as a name is typed");
+        assert!(names_whole(&id, Some("impl-alice"), alice), "its whole id");
+        assert!(!names_whole(&id[..8], Some("impl-alice"), alice), "the start of its id");
+        assert!(!names_whole("impl-alice", Some("impl-bob"), alice), "another's name");
+        // A name that reads as the start of an id is still the name of the principal that has it.
+        assert!(names_whole(&id[..8], Some(&id[..8]), EntityId::from_bytes([2; 32])));
+    }
 
     #[test]
     fn whose_page_is_the_pages_own_principals_answer_else_the_daemons_for_that_name() {
