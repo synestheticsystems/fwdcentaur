@@ -24,7 +24,8 @@ pub enum LiveRead {
     /// Every project of the node, which a project made joins.
     Projects,
     /// The records of a Claude Code conversation, of every project: the one the first command that
-    /// carries the conversation with its session's key makes (`session_key`). Only
+    /// carries the conversation with its session's key makes, and a later one that gives the
+    /// conversation to another session (`session_key`). Only
     /// [`LiveRead::session_of_conversation`] gives it, where the node holds a record of a
     /// conversation.
     SessionOfConversation(FollowedConversation),
@@ -95,9 +96,10 @@ impl Listening {
 impl LiveRead {
     /// What a reader named by the conversation `conversation` listens to for the session it belongs
     /// to, through `graph`, any project's graph of the node: the conversation's records where the
-    /// node holds a record of a conversation, which tell of the one that names its session once it
-    /// is made, and any record of a conversation where it holds none, whose first one wakes the
-    /// reader to read again and listen to the conversation's own.
+    /// node holds a record of a conversation, which tell of the one that names its session and of
+    /// a later one that gives it to another session, and any record of a conversation where it
+    /// holds none, whose first one wakes the reader to read again and listen to the conversation's
+    /// own.
     pub async fn session_of_conversation(graph: &ProjectGraph, conversation: &str) -> Result<LiveRead> {
         Ok(match graph.holds_session_conversations().await? {
             true => LiveRead::SessionOfConversation(FollowedConversation(conversation.to_string())),

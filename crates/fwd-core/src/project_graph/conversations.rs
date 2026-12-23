@@ -46,9 +46,9 @@ impl ProjectGraph {
 
     /// A live query on what [`ProjectGraph::sessions_of_conversation`] reads: the record a
     /// conversation gains as the first command that carries it with its session's key
-    /// records it. Its first results are read by the conversation's property, so it is
-    /// opened only where the node holds a record of a conversation, as
-    /// `LiveRead::session_of_conversation` chooses.
+    /// records it, and a later one that gives it to another session. Its first results
+    /// are read by the conversation's property, so it is opened only where the node holds a
+    /// record of a conversation, as `LiveRead::session_of_conversation` chooses.
     pub(crate) fn query_sessions_of_conversation(
         &self,
         conversation: &str,

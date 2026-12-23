@@ -8,8 +8,8 @@
 //! text cites named, never shown by id, and the session's active intentions, with when each was
 //! last touched and what the view's live reads follow of whose words each holds, and the view of a
 //! conversation no command has recorded, followed on a store too large to read whole, and of a
-//! recorded one, which listens to no conversation's records. How a read becomes a document is
-//! tested beside it (src/session_view/tests.rs).
+//! recorded one, followed through a record that gives the conversation to another session. How a
+//! read becomes a document is tested beside it (src/session_view/tests.rs).
 
 mod active_intentions;
 mod conversations;
