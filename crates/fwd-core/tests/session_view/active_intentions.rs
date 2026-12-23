@@ -1,9 +1,12 @@
 //! The session's active intentions: those assigned to its own thread, as whom the person acts on
-//! one, what the view's live reads follow of whose words each holds, when each was last touched,
-//! and an assignment that cannot be followed.
+//! one, what the view's live reads follow of each and of whose words it holds, when each was last
+//! touched, and an assignment that cannot be followed.
 
 use super::*;
-use ankurah_commons::records::{Attribution, ClosedView, EditedView};
+use ankurah::model::Mutable;
+use ankurah_commons::cognition::Intention;
+use ankurah_commons::property::Timestamp;
+use ankurah_commons::records::{Attribution, Closed, ClosedView, EditedView};
 use fwd_core::decision_log::date;
 
 /// The session's active intentions are those assigned to the principals of its own thread, of any
@@ -168,6 +171,40 @@ async fn a_change_to_an_active_intentions_quotation_or_its_relation_alone_wakes_
     trx.commit().await?;
     following.until(&joined, 2).await;
     assert_eq!(byline(&t.alpha).await?, Value::Null, "no quotation supports it");
+    Ok(())
+}
+
+/// An active intention is listened to where it is recorded, by a read of its own: its title set and
+/// its closing given to it, each in a transaction that writes nothing else, as another of the
+/// Commons' writers may, call that read. fwd's own acts write a comment as well, whose notification
+/// wakes the view whether this read hears the intention or not.
+#[tokio::test]
+async fn a_change_to_an_active_intention_alone_calls_the_views_read_of_it() -> Result<()> {
+    let t = two().await?;
+    let it = intentions::create(&t.alpha, t.tester, "Readers keep their place", String::new(), None).await?;
+    intentions::assign(&t.alpha, t.lead, &it, t.lead).await?;
+    let assigned = LiveRead::AssignedIntention(it.0.id());
+    let reads = session_view::read(&t.alpha, "s1", Reader::Identity("tester")).await?.live_reads();
+    assert!(reads.contains(&assigned), "{reads:?}");
+    let mut following = Following::open(&t.alpha, BTreeSet::from([assigned.clone()]))?;
+    following.until(&assigned, 1).await;
+
+    let trx = t.alpha.begin();
+    trx.edit_part::<Intention>(&it.0).await?.title()?.set(&"Readers keep their places".to_string())?;
+    trx.commit().await?;
+    following.until(&assigned, 2).await;
+
+    let trx = t.alpha.begin();
+    let closed = Closed {
+        closed: Some(Timestamp::from_unix_millis(1_700_000_000_000)),
+        by: None,
+        outcome: Some(intentions::Outcome::Fulfilled.to_string()),
+        reason: None,
+    };
+    let taken = trx.edit(&it.0)?;
+    trx.add(Mutable::entity(&*taken), &closed).await?;
+    trx.commit().await?;
+    following.until(&assigned, 3).await;
     Ok(())
 }
 
