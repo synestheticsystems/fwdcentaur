@@ -295,6 +295,23 @@ impl Pick {
         self.refused.set(None);
     }
 
+    /// Takes `id` as chosen from the picker's list. In a picker of one the choice takes the place
+    /// of what the box holds too, as it does of what was chosen before: the box is emptied, so that
+    /// a name typed there earlier neither comes back as the choice when the daemon answers for it
+    /// ([`Pick::take_typed`]) nor takes the choice's place when the task is made ([`picked`]). A
+    /// picker of several keeps the name beside the choice, since it takes both.
+    fn choose_listed(self, slot: Slot, id: EntityId) {
+        self.choose(slot, id);
+        if !slot.several {
+            self.typed.set(String::new());
+        }
+    }
+
+    /// Whether the box holds `typed` still; not once the form is gone.
+    fn holds(self, typed: &str) -> bool {
+        self.typed.try_get_untracked().as_deref() == Some(typed)
+    }
+
     /// Chooses what the name typed in the box stands for and empties the box, or says why it
     /// stands for nothing and leaves it there to mend, once the daemon has answered for the name
     /// ([`known`]).
@@ -305,9 +322,9 @@ impl Pick {
         }
         spawn_local(async move {
             let known = known(&[typed.as_str()]).await;
-            // The daemon's answer is for what the box held: another name typed meanwhile, or the
-            // form cleared, leaves it behind.
-            if self.typed.try_get_untracked().as_ref() != Some(&typed) {
+            // The daemon's answer is for what the box held: another name typed meanwhile, a choice
+            // from the list of a picker of one, or the form cleared, leaves it behind.
+            if !self.holds(&typed) {
                 return;
             }
             match known.and_then(|known| resolve(&typed, slot, &known)) {
@@ -555,7 +572,7 @@ fn Picker(of: Slot, pick: Pick, hint: &'static str, choose: &'static str) -> imp
     let list = NodeRef::<leptos::html::Select>::new();
     let on_list = move |ev: leptos::ev::Event| {
         if let Ok(id) = event_target_value(&ev).parse::<EntityId>() {
-            pick.choose(slot, id);
+            pick.choose_listed(slot, id);
         }
         // Back to its first line, ready for another choice.
         if let Some(list) = list.get_untracked() {
@@ -781,6 +798,34 @@ mod tests {
         let (whole, cited) = (a.to_base64(), id(40).to_base64());
         let typed = ["D7", " D7 ", &whole, &start(decision), "D8", &start(a), &cited, &cited[..6], " "];
         assert_eq!(held.unanswered(&typed), vec![&start(decision), "D8", &start(a), &cited, &cited[..6]]);
+    }
+
+    /// A person types a name into a picker of one and, before the daemon has answered for it,
+    /// chooses another entity from the picker's list: the later choice stands. The box is emptied,
+    /// so the task is made with the choice, and the answer still to come for the typed name finds
+    /// that the box no longer holds it. In a picker of several both are wanted, and the box keeps
+    /// its name.
+    #[test]
+    fn a_choice_from_the_list_of_a_picker_of_one_takes_the_place_of_what_its_box_holds() {
+        let owner = Owner::new();
+        owner.set();
+        let (known, [a, _, c, ..]) = known();
+        let typed = start(c);
+        let one = Pick::empty();
+        one.typed.set(typed.clone());
+        one.refused.set(Some("no task has an id starting with it".into()));
+        one.choose_listed(PART_OF, a);
+        assert_eq!(one.read(), Picked { chosen: vec![a], typed: String::new() });
+        assert_eq!(one.refused.get_untracked(), None, "nor does the refusal of the name stay");
+        assert_eq!(picked(&one.read(), PART_OF, &known), Ok(vec![a]), "the task is made with the choice");
+        assert!(!one.holds(&typed), "the daemon's answer for the name is left behind");
+
+        let several = Pick::empty();
+        several.typed.set(typed.clone());
+        several.choose_listed(WAITS_ON, a);
+        assert_eq!(several.read(), Picked { chosen: vec![a], typed: typed.clone() });
+        assert!(several.holds(&typed), "the answer for the name is still awaited");
+        assert_eq!(picked(&several.read(), WAITS_ON, &known), Ok(vec![a, c]));
     }
 
     #[test]
