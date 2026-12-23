@@ -8,8 +8,9 @@
 //! project's record is refused, and nothing of its transaction is written; the two live reads a
 //! page keeps hold it through each of its views; and one no project placed is no record of fwd's.
 
+use ankurah::changes::ChangeSet;
 use ankurah::error::RetrievalError;
-use ankurah::signals::Peek;
+use ankurah::signals::{Peek, Subscribe};
 use ankurah::{policy::DEFAULT_CONTEXT, property::Ref, Context, EntityId, LiveQuery};
 use ankurah_commons::cognition::{Intention, IntentionView};
 use ankurah_commons::property::Timestamp;
@@ -23,6 +24,8 @@ use fwd_core::ops;
 use fwd_core::project_graph::{Followed, ProjectGraph, ProjectGraphError, Whose};
 use std::collections::BTreeSet;
 use std::path::Path;
+use std::time::Duration;
+use tokio::sync::mpsc;
 
 /// An intention as a read takes it whole: its placement beside the views every intention carries.
 type Whole = (PlacementView, IntentionParts);
@@ -220,8 +223,9 @@ fn titles(query: &LiveQuery<Whole>) -> Result<BTreeSet<String>> {
 
 /// The two live reads a page keeps, of its project's records and of the records it names by their
 /// ids wherever they are, over a record of several components: each holds a record through every
-/// view the read names, the project's holds its own project's alone, and each shows a record made
-/// or changed after it was opened.
+/// view the read names, the project's holds its own project's alone, a selection over it among
+/// them, and gains a record made after it was opened, and the one by ids hears a record it holds
+/// change.
 #[tokio::test]
 async fn a_projects_live_query_and_a_live_read_by_ids_hold_a_record_through_each_of_its_views() -> Result<()> {
     let node = durable::open(SqliteStorageEngine::open_in_memory().await?).await?;
@@ -237,12 +241,14 @@ async fn a_projects_live_query_and_a_live_read_by_ids_hold_a_record_through_each
 
     let project = alpha.query_all::<Whole>()?;
     let selected = alpha.query::<Whole>("title = 'Readers keep their place'")?;
+    let selecting_betas = alpha.query::<Whole>("title = 'Builds stay under a minute'")?;
     let named = alpha.follow_live::<Whole>(&BTreeSet::from([their_id, nothing]))?;
-    for query in [&project, &selected, named.live()] {
+    for query in [&project, &selected, &selecting_betas, named.live()] {
         query.wait_initialized().await?;
     }
     assert_eq!(held(&project), BTreeSet::from([ours]), "alpha's intention, and not beta's");
     assert_eq!(held(&selected), BTreeSet::from([ours]));
+    assert_eq!(held(&selecting_betas), BTreeSet::new(), "the selection matches beta's, which is not alpha's");
     assert_eq!(
         held(named.live()),
         BTreeSet::from([their_id]),
@@ -255,8 +261,18 @@ async fn a_projects_live_query_and_a_live_read_by_ids_hold_a_record_through_each
     let later = intentions::create(&alpha, ines, "Lists load at once", String::new(), None).await?.0.id();
     assert_eq!(held(&project), BTreeSet::from([ours, later]));
     assert_eq!(held(&selected), BTreeSet::from([ours]));
-    // Reworded in beta: the read that names it shows the title it has now.
+    // Reworded in beta: the read that names it is told that its record changed. What the read holds
+    // would show the new title without that, since a view reads its record as it is now.
+    let (tx, mut changed) = mpsc::unbounded_channel();
+    let _hearing = named.live().subscribe(move |changes: ChangeSet<Whole>| {
+        for (placement, _) in changes.updated() {
+            let _ = tx.send(placement.id());
+        }
+    });
     intentions::reword(&beta, omar, &theirs, Some("Builds stay under two minutes"), None, None, None).await?;
+    // The minute only detects a change that never comes.
+    let heard = tokio::time::timeout(Duration::from_secs(60), changed.recv()).await?;
+    assert_eq!(heard, Some(their_id));
     assert_eq!(titles(named.live())?, BTreeSet::from(["Builds stay under two minutes".to_string()]));
 
     // Given other ids, the read holds their records alone.
