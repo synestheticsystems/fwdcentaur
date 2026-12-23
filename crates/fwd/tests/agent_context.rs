@@ -257,34 +257,42 @@ fn a_session_named_on_the_command_reads_as_its_own_thread_whoever_runs_it_and_wr
 /// The command still runs by the name it had before, `fwd prime`, which hooks, skills and scripts
 /// kept outside this repository call: given the same flags it prints on standard output what
 /// `fwd context` prints, byte for byte, and ends as it ends, and on standard error it says first,
-/// once, that the command is `fwd context` now, and then what `fwd context` says there. Under its
-/// own name the command does not say so, for a session named `prime` either, and `fwd --help` lists
-/// `context` among the commands and has the old name nowhere.
+/// once, that the command is `fwd context` now, and then what `fwd context` says there, for a
+/// command refused before its agent is known as for one that answers. Under its own name the command
+/// does not say so, for a session named `prime` either, and `fwd --help` lists `context` among the
+/// commands and has the old name nowhere.
 #[test]
 fn the_old_name_prints_what_context_prints_and_says_that_the_command_is_context_now() -> Result<()> {
     let s = Scratch::new()?;
     one_of_each(&s)?;
     let sentence = "fwd: took `fwd prime` as `fwd context`, the command's name now: the old name is read only until the hooks, skills and scripts that call it have moved, so call `fwd context`".to_string();
     // What a command printed, the lines it said on standard error, and how it ended.
-    let ran = |args: &[&str]| -> Result<(String, Vec<String>, Option<i32>)> {
-        let out = s.command(&s.alpha, Some("main"), args).output()?;
+    let ran = |agent: &str, args: &[&str]| -> Result<(String, Vec<String>, Option<i32>)> {
+        let out = s.command(&s.alpha, Some(agent), args).output()?;
         let said = String::from_utf8(out.stderr)?.lines().map(str::to_string).collect();
         Ok((String::from_utf8(out.stdout)?, said, out.status.code()))
     };
-    for flags in [
-        &["--format", "text"][..],
-        &["--format", "hook", "--timeout", "10"],
-        &["--format", "json", "--include", "questions,assigned", "--max-chars", "400"],
-        &["--format", "text", "--session", SESSION],
+    // The last row's stamp gives an agent's id that is none, which refuses the command.
+    for (agent, flags, answers) in [
+        ("main", &["--format", "text"][..], true),
+        ("main", &["--format", "hook", "--timeout", "10"], true),
+        ("main", &["--format", "json", "--include", "questions,assigned", "--max-chars", "400"], true),
+        ("main", &["--format", "text", "--session", SESSION], true),
+        ("no/such", &["--format", "text"], false),
     ] {
-        let (printed, said, ended) = ran(&[&["context"], flags].concat())?;
-        assert!(printed.contains("impl-sam") && ended == Some(0), "{flags:?}: {printed}");
+        let (printed, said, ended) = ran(agent, &[&["context"], flags].concat())?;
+        if answers {
+            assert!(printed.contains("impl-sam") && ended == Some(0), "{flags:?}: {printed}");
+        } else {
+            let refused = said.iter().any(|line| line.contains("`no/such` is not a Claude Code agent id"));
+            assert!(printed.is_empty() && refused && ended == Some(1), "{printed}{said:?}{ended:?}");
+        }
         assert!(!said.contains(&sentence), "{flags:?}: {said:?}");
-        let by_old_name = ran(&[&["prime"], flags].concat())?;
+        let by_old_name = ran(agent, &[&["prime"], flags].concat())?;
         let said_by_old_name = [vec![sentence.clone()], said].concat();
         assert_eq!(by_old_name, (printed, said_by_old_name, ended), "{flags:?}");
     }
-    let (printed, said, _) = ran(&["context", "--session", "prime", "--format", "text"])?;
+    let (printed, said, _) = ran("main", &["context", "--session", "prime", "--format", "text"])?;
     assert!(printed.contains("claude-code:prime/main") && !said.contains(&sentence), "{printed}{said:?}");
 
     let help = s.text(s.dir.path(), None, &["--help"])?;
@@ -755,18 +763,26 @@ async fn the_deadline_ends_the_command_while_its_answer_waits_to_be_read() -> Re
     Ok(())
 }
 
-/// Given `--timeout`, a standard error with no reader left fails nothing: the lead's guidance said
-/// beside the answer cannot be written, and the command exits 0.
+/// Given `--timeout`, a standard error with no reader left fails nothing: neither the lead's
+/// guidance said beside the answer nor, by the name the command had before, the sentence said ahead
+/// of it can be written, and the command prints its answer and exits 0 under either name.
 #[test]
 fn with_a_deadline_a_standard_error_gone_fails_nothing() -> Result<()> {
     let s = Scratch::new()?;
     s.json(&s.alpha, None, &["--as", "lead-x", "principal", "add", "lead-x", "--role", "lead"])?;
-    let mut command = s.command(&s.alpha, None, &["--as", "lead-x", "context", "--format", "text", "--timeout", "20"]);
-    let mut child = command.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
-    drop(child.stderr.take());
-    let (out, _) = exited_within(child, Duration::from_secs(30))?;
-    assert_eq!(out.status.code(), Some(0));
-    assert!(String::from_utf8(out.stdout)?.starts_with("fwdcentaur context for lead-x (lead) in alpha."));
+    let printed = |name: &str| -> Result<String> {
+        // The reader is gone before the command starts, so that the first line it says finds none.
+        let (reader, unread) = std::io::pipe()?;
+        drop(reader);
+        let mut command = s.command(&s.alpha, None, &["--as", "lead-x", name, "--format", "text", "--timeout", "20"]);
+        let child = command.stdout(Stdio::piped()).stderr(unread).spawn()?;
+        let (out, _) = exited_within(child, Duration::from_secs(30))?;
+        assert_eq!(out.status.code(), Some(0), "{name}");
+        Ok(String::from_utf8(out.stdout)?)
+    };
+    let by_its_name = printed("context")?;
+    assert!(by_its_name.starts_with("fwdcentaur context for lead-x (lead) in alpha."), "{by_its_name}");
+    assert_eq!(printed("prime")?, by_its_name);
     Ok(())
 }
 
