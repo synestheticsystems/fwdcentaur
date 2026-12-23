@@ -2473,7 +2473,7 @@ pub async fn transition(
     // The reason, read as a post reads its text before the move is made, so that what it names
     // draws by name and a reference that names nothing refuses the move, as a decision's move does.
     let reason = match (transition_opening(verb), note.map(str::trim).filter(|n| !n.is_empty())) {
-        (Some(opening), Some(note)) => Some((opening, read_reason(graph, by, note).await?)),
+        (Some(opening), Some(note)) => Some((opening, read_move_reason(graph, by, note).await?)),
         _ => None,
     };
     let t = now();
@@ -4164,7 +4164,7 @@ pub(crate) struct MoveReason {
 /// work"): reads the note as [`post_message`] reads a message's text, before the move is made, a
 /// file it names becoming a highlight made by `by`. A reference that names nothing refuses the
 /// move with the sentence a post gets.
-pub(crate) async fn read_reason(graph: &ProjectGraph, by: EntityId, note: &str) -> Result<MoveReason> {
+pub(crate) async fn read_move_reason(graph: &ProjectGraph, by: EntityId, note: &str) -> Result<MoveReason> {
     let note = note.trim();
     let found = crate::references::find(note);
     let named = resolve_references(graph, by, &found).await?;
@@ -4297,7 +4297,7 @@ pub fn closing_note(status: DecisionStatus, comments: &[DecisionComment]) -> Opt
 }
 
 /// Accepts, rejects or repeals a decision, in one transaction with the comment that records why,
-/// whose note is read as a message's text is ([`read_reason`]). Accepting or rejecting makes `by`
+/// whose note is read as a message's text is ([`read_move_reason`]). Accepting or rejecting makes `by`
 /// its decider; rejecting or repealing closes it, its `closed_reason` the note as it was typed,
 /// and a repeal names its comment as `closed_reason_message`, the reason its notifications carry.
 pub async fn move_decision(
@@ -4335,7 +4335,7 @@ pub async fn move_decision_for(
     let view: DecisionView = graph.get(decision).await.context("that decision")?;
     let next = rules::decision_move(view.status()?, mv)?;
     wants_note(mv, note)?;
-    let reason = read_reason(graph, by, note).await?;
+    let reason = read_move_reason(graph, by, note).await?;
     let t = now();
     let trx = graph.begin();
     let m = trx.edit(&view)?;
@@ -4359,7 +4359,7 @@ pub async fn move_decision_for(
 
 /// Replaces the ruling `old` with the ruling `new`, in one transaction: `old` becomes Superseded,
 /// `new` gets a `supersedes` relation to it, and a comment on `old` records why, named as its
-/// `closed_reason_message`, with the note read as a message's text is ([`read_reason`]).
+/// `closed_reason_message`, with the note read as a message's text is ([`read_move_reason`]).
 pub async fn supersede_decision(
     graph: &ProjectGraph,
     by: EntityId,
@@ -4372,7 +4372,7 @@ pub async fn supersede_decision(
     rules::can_supersede(old, new, new_view.status()?)?;
     let next = rules::decision_move(old_view.status()?, DecisionMove::Supersede)?;
     wants_note(DecisionMove::Supersede, note)?;
-    let reason = read_reason(graph, by, note).await?;
+    let reason = read_move_reason(graph, by, note).await?;
     let t = now();
     let trx = graph.begin();
     let m = trx.edit(&old_view)?;

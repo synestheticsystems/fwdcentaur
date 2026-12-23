@@ -249,7 +249,7 @@ impl Move {
             return Err(Refused::RunsElsewhere { project: self.runs_in.name.clone() }.into());
         }
         let reason = match note.map(str::trim).filter(|n| !n.is_empty()) {
-            Some(note) => Some(ops::read_reason(graph, by, note).await?),
+            Some(note) => Some(ops::read_move_reason(graph, by, note).await?),
             None => None,
         };
         let there = graph.graph_of_project(&self.to.project);
