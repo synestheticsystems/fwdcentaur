@@ -413,6 +413,8 @@ fn an_unstamped_command_in_a_session_whose_agents_are_bound_acts_as_no_one() -> 
         "fwd inbox --unread",
         "fwd inbox --for me",
         "fwd watch --count 1 --timeout 5",
+        "fwd context",
+        // The name `fwd context` had before reads about the caller as it does.
         "fwd prime",
         "fwd session stop-check",
         "fwd task list --mine",
@@ -511,8 +513,15 @@ fn the_inbox_hooks_act_for_the_agent_whose_hook_fired() -> Result<()> {
     let stop_check = "fwd session stop-check --format hook";
 
     // A subagent that has not named itself: its hooks act for no one, neither the person FWD_AS
-    // names nor the session's lead, print nothing, and mark nothing read.
-    for (line, event) in [(pop, "PostToolBatch"), (stop_check, "Stop"), ("fwd prime --format hook", "SessionStart")] {
+    // names nor the session's lead, print nothing, and mark nothing read; a start hook that still
+    // names `fwd context` as it was named before prints nothing either.
+    let start = "fwd context --format hook";
+    for (line, event) in [
+        (pop, "PostToolBatch"),
+        (stop_check, "Stop"),
+        (start, "SessionStart"),
+        ("fwd prime --format hook", "SessionStart"),
+    ] {
         assert_eq!(hook(line, event, Some("a2"))?, "", "{line}");
     }
     assert_eq!(unread(), [1, 1, 1]);
@@ -526,14 +535,14 @@ fn the_inbox_hooks_act_for_the_agent_whose_hook_fired() -> Result<()> {
     assert_eq!(unread(), [1, 0, 1]);
 
     // The session's own thread, which has no agent id in the hook's JSON, is the lead.
-    let primed = hook("fwd prime --format hook", "SessionStart", None)?;
+    let started = hook(start, "SessionStart", None)?;
     assert!(
-        primed.starts_with("fwdcentaur context for lead-main (lead)") && primed.contains("for the lead"),
-        "{primed}"
+        started.starts_with("fwdcentaur context for lead-main (lead)") && started.contains("for the lead"),
+        "{started}"
     );
     assert!(
-        primed.contains("no agent serves the whole project, so no triage agent answers"),
-        "the lead is told how to create one: {primed}"
+        started.contains("no agent serves the whole project, so no triage agent answers"),
+        "the lead is told how to create one: {started}"
     );
     let stop: Value = serde_json::from_str(&hook(stop_check, "Stop", None)?)?;
     assert_eq!(stop["decision"], "block");
@@ -552,10 +561,10 @@ fn the_inbox_hooks_act_for_the_agent_whose_hook_fired() -> Result<()> {
     let hook_in = |line: &str, event: &str, agent: Option<&str>, fwd_as: Option<&str>| {
         scratch.hook(line, &event_input(other, event, agent), fwd_as).map_err(|e| anyhow!(e))
     };
-    let primed = hook_in("fwd prime --format hook", "SessionStart", None, Some("tester"))?;
+    let started = hook_in(start, "SessionStart", None, Some("tester"))?;
     assert!(
-        primed.starts_with("fwdcentaur context for tester (person)") && primed.contains("for the person"),
-        "{primed}"
+        started.starts_with("fwdcentaur context for tester (person)") && started.contains("for the person"),
+        "{started}"
     );
     let stop: Value = serde_json::from_str(&hook_in(stop_check, "Stop", None, Some("tester"))?)?;
     let reason = stop["reason"].as_str().expect("the reason");
@@ -626,9 +635,11 @@ fn a_retired_principal_writes_nothing_until_principal_add_run_as_it_brings_it_ba
         let said = refused(&line);
         assert!(said.contains(way_back), "{line}: {said}");
     }
-    // Its hooks say nothing: they print nothing and mark nothing read.
+    // Its hooks say nothing: they print nothing and mark nothing read, the start hook by the
+    // name `fwd context` had before as by its own.
     for (line, event) in [
         ("fwd inbox pop --format hook --hook-event PostToolBatch", "PostToolBatch"),
+        ("fwd context --format hook", "SessionStart"),
         ("fwd prime --format hook", "SessionStart"),
         ("fwd session stop-check --format hook", "Stop"),
     ] {

@@ -997,7 +997,7 @@ pub struct FormerId {
 /// goes back to an earlier message and carries on from there, and at a `/clear`, while an agent's
 /// principal is found by its session's key (`crate::subject`), which is the app's own id for the
 /// session wherever the app vouches for the conversation. Whatever names a conversation finds its
-/// session's key through these: a hook's input, `fwd prime --session`, the session view and its
+/// session's key through these: a hook's input, `fwd context --session`, the session view and its
 /// address. The first command that carries a conversation's id and the key together, where the
 /// app's record of the session lists the conversation, makes one for it and one for each other
 /// conversation that record lists and no command has recorded (`crate::session_key`); two such

@@ -24,7 +24,7 @@
 //! bound before, retired ones included (`moving`), and a command that finds none under the key that
 //! is not retired moves one bound to its agent under a recorded conversation's id, and says so
 //! ([`catch_up`]): one bound there since, or one the move left behind, once the principal that
-//! kept it out is retired. So a command that only reads, `fwd whoami` or `fwd prime` among them,
+//! kept it out is retired. So a command that only reads, `fwd whoami` or `fwd context` among them,
 //! may write both. fwd never infers that a conversation belongs to a session: it joins one only
 //! where the app's record of that session lists it, so a session forked from another never takes
 //! its principals. The back-out ([`undo`]) puts a session's principals back under its latest
@@ -81,7 +81,7 @@ impl Origin {
     }
 
     /// What an agent whose key awaits the app ([`Origin::awaits_the_app`]) is told, where it holds
-    /// nothing (`fwd prime`) and where it is refused a write or a read of its own inbox or tasks:
+    /// nothing (`fwd context`) and where it is refused a write or a read of its own inbox or tasks:
     /// that its conversation is one of a desktop session whose agents fwd knows, that the app has not
     /// written it down, and that the session's own agents wait while an engine started from inside
     /// the session names itself. One sentence, without a capital, for each reader to place.
@@ -161,7 +161,7 @@ pub struct SessionsDisagree {
 }
 
 /// The key of the session `id` names, where a person or a command names a session without being one
-/// of its agents (`fwd prime --session`, the session view and its address): the session a
+/// of its agents (`fwd context --session`, the session view and its address): the session a
 /// conversation `id` is recorded for; `id` itself where it is the key of a session some conversation
 /// is recorded for; else `id`, a conversation no command has recorded, keyed by its own id.
 pub async fn named(graph: &ProjectGraph, id: &str) -> Result<Key> {

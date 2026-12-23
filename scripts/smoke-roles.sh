@@ -81,7 +81,7 @@ check "an agent names itself and selects its role, from a session that acts as t
 check "a new agent without a role is refused" "$("$F" principal add impl-x 2>&1 | grep -c 'an agent selects its role as it names itself: `fwd principal add impl-x --role lead|triage|implementer|reviewer`')" "1"
 check "an agent that selects lead where no agent holds triage is told how to create one, on Sonnet" "$("$F" principal add claude --role lead 2>&1 >/dev/null | grep -c 'A triage agent is a Sonnet agent, which annotates and relays rather than judging the work (docs/DECISIONS.md, D129). From Claude Code, spawn it as a background Sonnet subagent, briefed with the fwd-triage skill')" "1"
 check "so is the lead at its inbox" "$("$F" --as claude inbox --format json 2>&1 >/dev/null | grep -c 'no agent serves the whole project, so no triage agent answers')" "1"
-check "and in the hook's context at its session's start" "$("$F" --as claude prime --format hook | grep -c 'no agent serves the whole project, so no triage agent answers')" "1"
+check "and in the hook's context at its session's start" "$("$F" --as claude context --format hook | grep -c 'no agent serves the whole project, so no triage agent answers')" "1"
 Q0=$("$F" --as impl-alice ask "who takes the TLS task?" --format json 2>"$T/asked.err")
 check "a question asked of no one, here where the checkout finds no scope, is marked as asked of the project, with no addressee" "$(echo "$Q0" | j "d['record']['context']")" "{'asks': 'project'}"
 check "and while no triage agent answers for it it waits, which the asker is told with the guidance" "$(grep -c 'this question waits, asked of the project, until an agent serves it or the whole project, and reaches that agent then. This command works in no scope (no --scope, and no checkout that finds one), and no agent serves the whole project' "$T/asked.err")" "1"
@@ -272,8 +272,8 @@ check "watch streamed the live notification to the implementer" "$(grep -c '"eve
 check "the streamed event carries the comment" "$(grep '"event":"notification"' "$T/watch.jsonl" | head -1 | j "d['message']['content']")" "nice"
 "$F" --as impl-alice session stop-check --format hook | j "d.get('decision','')" | sed 's/^/  stop-check for alice now: /'
 
-echo "== prime =="
-"$F" --as impl-alice --scope "$S1" prime --format hook | head -3 | sed 's/^/  /'
+echo "== context =="
+"$F" --as impl-alice --scope "$S1" context --format hook | head -3 | sed 's/^/  /'
 
 wait "$WATCH" 2>/dev/null || true   # the watch reaches its timeout before the daemon goes away
 
@@ -529,7 +529,7 @@ check "freeing a scope says who answers for it now" "$(grep -c "^fwd: @triage-bo
 "$F" principal scope remove "$SD" --for triage-store 2>"$T/unbound.err" >/dev/null
 check "left serving nothing, the agent is named with the two commands its lead runs" "$(grep -c '^fwd: @triage-store holds triage and serves no scope, so nothing reaches it for its role' "$T/unbound.err")" "1"
 check "and the agent is told on each of its commands, on standard error" "$("$F" --as triage-store task list --format json 2>&1 >/dev/null | grep -c '^fwd: @triage-store holds triage and serves no scope, so nothing reaches it for its role: bind it to the scope it triages, `fwd principal scope add <scope id> --for triage-store`, or, in a small project with small scopes only, endorse it for the whole project, `fwd principal scope project-wide --for triage-store`.$')" "1"
-check "and in the hook's context at its session's start" "$("$F" --as triage-store prime --format hook | grep -c '^@triage-store holds triage and serves no scope')" "1"
+check "and in the hook's context at its session's start" "$("$F" --as triage-store context --format hook | grep -c '^@triage-store holds triage and serves no scope')" "1"
 check "principal list says what each triage agent serves" "$("$F" principal list --format text | grep '(triage' | sort | tr '\n' ',')" "triage-bot (triage, serving the whole project),triage-repl-2 (triage, serving Replication),triage-store (triage, serving nothing),"
 for who in triage-repl-2 triage-store; do "$F" principal retire "$who" >/dev/null 2>&1; done   # their work here is done
 
@@ -728,8 +728,8 @@ for _ in $(seq 1 50); do [ "$("$F" inbox --unread --format json | j "len(d) > 0"
 check "a hook inside a subagent that has not named itself acts for no one, not for FWD_AS: it prints nothing and marks nothing read" "$(hook PostToolBatch a9 inbox pop --format hook --hook-event PostToolBatch && echo ran) $("$F" inbox --unread --format json | j "len(d) > 0")" "ran True"
 check "a hook inside a subagent that named itself pops that agent's notifications" "$(hook PostToolBatch a2 inbox pop --format hook --hook-event PostToolBatch | j "d['hookSpecificOutput']['additionalContext']" | grep -c 'as impl-stamped-2:')" "1"
 check "and marks them read" "$(as_agent 'fwd inbox --unread --format json' a2 | j "len(d)")" "0"
-check "the session's own thread's hook acts for the lead bound to it" "$(hook SessionStart '' prime --format hook | head -1 | grep -c '^fwdcentaur context for claude (')" "1"
-check "the own thread of a session no principal is bound to falls back to FWD_AS, as the hooks did before, so an unbound lead keeps its notifications" "$(HOOK_SESSION=smoke-s2 hook SessionStart '' prime --format hook | head -1 | grep -c '^fwdcentaur context for dnorman (')" "1"
+check "the session's own thread's hook acts for the lead bound to it" "$(hook SessionStart '' context --format hook | head -1 | grep -c '^fwdcentaur context for claude (')" "1"
+check "the own thread of a session no principal is bound to falls back to FWD_AS, as the hooks did before, so an unbound lead keeps its notifications" "$(HOOK_SESSION=smoke-s2 hook SessionStart '' context --format hook | head -1 | grep -c '^fwdcentaur context for dnorman (')" "1"
 check "while its subagent's hook acts for no one" "$(HOOK_SESSION=smoke-s2 hook PostToolBatch b1 inbox pop --format hook --hook-event PostToolBatch && echo ran)" "ran"
 
 echo "== a command that makes something answers with it under record =="

@@ -1,6 +1,6 @@
 //! What the CLI says when it lists fewer tasks than there are, so that a reader can tell a cut
 //! list from a whole one: `fwd task list` names how many it showed of how many on standard error
-//! when `--limit` cut the list, its JSON staying a plain array, and `fwd prime`, which lists the
+//! when `--limit` cut the list, its JSON staying a plain array, and `fwd context`, which lists the
 //! first ten ready tasks, counts every one and says in its text's last line, or beside its JSON on
 //! standard error, that it cut the list. Each test runs the CLI against a scratch daemon of its own.
 
@@ -137,33 +137,33 @@ fn a_list_the_limit_cut_says_how_many_it_shows_of_how_many() -> Result<()> {
     Ok(())
 }
 
-/// `fwd prime` counts every ready task, while it lists the first ten, and says that it cut the
+/// `fwd context` counts every ready task, while it lists the first ten, and says that it cut the
 /// list and where the rest is: in its text's last line, which a hook puts into an agent's context,
 /// and with JSON on standard error, its JSON saying it of the section. Given no hook's JSON, the
 /// command acts for the person, for whom every task here is ready.
 #[test]
-fn prime_counts_every_ready_task_and_lists_ten() -> Result<()> {
+fn context_counts_every_ready_task_and_lists_ten() -> Result<()> {
     let s = Scratch::new()?;
     for n in 1..=12 {
         s.file(&format!("Task {n}"), &[])?;
     }
     let cut = "fwd: 10 of 12 ready tasks shown; `fwd task list --ready --limit 12` lists the rest";
-    let (primed, said) = s.json_saying(&["prime"])?;
-    let ready = &primed["principals"][0]["sections"][4];
+    let (printed, said) = s.json_saying(&["context"])?;
+    let ready = &printed["principals"][0]["sections"][4];
     assert_eq!(
         (&ready["section"], &ready["shown"], &ready["of"], &ready["rest"]),
         (&json!("ready"), &json!(10), &json!(12), &json!("fwd task list --ready --limit 12")),
-        "{primed}"
+        "{printed}"
     );
     assert_eq!(said, format!("{cut}\n"));
 
-    let (primed, said) = s.saying(&["prime", "--format", "hook"])?;
+    let (printed, said) = s.saying(&["context", "--format", "hook"])?;
     assert_eq!(said, "", "the hook's text says it instead");
-    let lines: Vec<&str> = primed.lines().collect();
-    let at = lines.iter().position(|line| *line == "Ready to start (12):").ok_or_else(|| anyhow!("{primed}"))?;
+    let lines: Vec<&str> = printed.lines().collect();
+    let at = lines.iter().position(|line| *line == "Ready to start (12):").ok_or_else(|| anyhow!("{printed}"))?;
     // After the ready tasks come the line on keeping the lists true, the one on how to go on and
     // the one that says what was cut.
-    assert_eq!(lines[at + 1..lines.len() - 3].len(), 10, "{primed}");
-    assert_eq!(lines.last(), Some(&cut), "{primed}");
+    assert_eq!(lines[at + 1..lines.len() - 3].len(), 10, "{printed}");
+    assert_eq!(lines.last(), Some(&cut), "{printed}");
     Ok(())
 }

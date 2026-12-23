@@ -291,7 +291,7 @@ pub enum ListedAs {
 impl ShownStatus {
     /// The list a task shown with this status stands in among the tasks assigned to an agent
     /// ([`ListedAs`]); none for a finished task, which is in none. Whatever lists an agent's tasks,
-    /// `fwd prime` for the agent and the session view for the person, goes by this, so that they
+    /// `fwd context` for the agent and the session view for the person, goes by this, so that they
     /// list the same tasks as active.
     pub fn listed_as(self) -> Option<ListedAs> {
         match self {

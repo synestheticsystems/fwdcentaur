@@ -1,11 +1,13 @@
-//! `fwd prime`: what an agent holds, in one command that the agent runs, or that a hook or a skill
-//! runs for it as its context starts over (a new session, a compaction) with no round trip of the
-//! agent's own. Its active intentions come first, read from the intentions assigned to its
+//! `fwd context`: what an agent holds, in one command that the agent runs, or that a hook or a
+//! skill runs for it as its context starts over (a new session, a compaction) with no round trip of
+//! the agent's own. Its active intentions come first, read from the intentions assigned to its
 //! principals (`fwd_core::intentions::assigned_to`); then the working set, read by
 //! `fwd_core::working_set`, of its tasks the active ones listed and those in its backlog and on
 //! hold counted. Both are printed as the text an agent reads or as the JSON a panel draws, within a
 //! budget of characters that leaves out the least important records first, never an intention, and
-//! says what it left out.
+//! says what it left out. The command still answers to the name it had before ([`old_name`]).
+
+pub(crate) mod old_name;
 
 use crate::{
     autostart, bound_here, format_of, lead_guidance, project_here, runs_in, scope_for_checkout, subject_of,
@@ -33,11 +35,11 @@ use std::sync::{Mutex, PoisonError, TryLockError};
 use std::time::Duration;
 use uuid::Uuid;
 
-/// How many ready tasks `fwd prime` lists, so that what it puts into an agent's context stays
+/// How many ready tasks `fwd context` lists, so that what it puts into an agent's context stays
 /// short; a list it cut says so ([`cut_line`]).
-const PRIMED_READY: usize = 10;
-/// How many unread notifications `fwd prime` lists, for the same reason.
-const PRIMED_UNREAD: usize = 20;
+const LISTED_READY: usize = 10;
+/// How many unread notifications `fwd context` lists, for the same reason.
+const LISTED_UNREAD: usize = 20;
 
 /// The budget of `--format hook` when `--max-chars` gives none: Claude Code keeps the first 10,000
 /// characters of a SessionStart hook's output, and a longer one would lose its end, where the line
@@ -49,15 +51,15 @@ const HOOK_CHARS: usize = 10_000;
 const NAME_YOURSELF: &str = "fwd principal add <name> --role <role>";
 const SUCCEED: &str = "fwd principal add <name> --succeeds <old name>";
 
-/// Whose working set `fwd prime` reads where no principal is named: an agent's, by the ids its
+/// Whose working set `fwd context` reads where no principal is named: an agent's, by the ids its
 /// command carries, the stamp's or the hook's; or the own thread's of the session `--session` names,
 /// by the session's key or the id of any of its conversations (`session_key::named`).
-pub(crate) enum Primed {
+pub(crate) enum ContextOf {
     Agent(AgentIds),
     Session(String),
 }
 
-/// The agent `fwd prime` reads for, by its subject, and where its session's key comes from, by
+/// The agent `fwd context` reads for, by its subject, and where its session's key comes from, by
 /// which the line for an agent no principal is bound to says how it comes to hold work ([`WayIn`]).
 #[derive(Debug, Clone)]
 struct ReadFor {
@@ -85,25 +87,25 @@ enum WayIn {
     AwaitTheApp(String),
 }
 
-/// `fwd prime` for the agent `primed` names. It runs from any directory, joining the daemon through
-/// the directory's project, else through any project the daemon hosts, since every project is in
-/// its one node, and it reads the ready tasks of the project the command runs in alone. While no
-/// principal of that project is bound to the agent, the hook of a session's own thread
+/// `fwd context` for the agent `named` names. It runs from any directory, joining the daemon
+/// through the directory's project, else through any project the daemon hosts, since every project
+/// is in its one node, and it reads the ready tasks of the project the command runs in alone. While
+/// no principal of that project is bound to the agent, the hook of a session's own thread
 /// (`thread_hook`) reads for the principal `--as` or FWD_AS names, as every hook of that thread
 /// acts.
 pub(crate) async fn for_agent(
     cli: &Cli,
     paths: Paths,
     format: Format,
-    primed: Primed,
+    named: ContextOf,
     thread_hook: bool,
     typed_as: Option<&str>,
 ) -> Result<()> {
-    let Command::Prime { max_chars, include, timeout, .. } = &cli.command else {
-        unreachable!("run for fwd prime alone")
+    let Command::Context { max_chars, include, timeout, .. } = &cli.command else {
+        unreachable!("run for fwd context alone")
     };
-    if let Primed::Session(named) = &primed {
-        subject::claude_code(named, subject::MAIN)?;
+    if let ContextOf::Session(session) = &named {
+        subject::claude_code(session, subject::MAIN)?;
     }
     let resolved = project_here(cli, &paths)?;
     let directory = directory_project(&paths);
@@ -120,16 +122,16 @@ pub(crate) async fn for_agent(
     // names, so that whichever of its ids named it, the same is printed. An agent's own command
     // first moves to its subject a principal of the project it runs in left under a conversation of
     // its session (`bound_here`); one that names a session only reads.
-    let (agent, key, session) = match primed {
-        Primed::Agent(ids) => {
+    let (agent, key, session) = match named {
+        ContextOf::Agent(ids) => {
             let (subject, key) = subject_of(&client, &ids).await?;
             if resolved.is_some() {
                 bound_here(&client, &subject, true).await?;
             }
             (subject, key, None)
         }
-        Primed::Session(named) => {
-            let key = client.while_connected(session_key::named(&client.graph, &named)).await?;
+        ContextOf::Session(session) => {
+            let key = client.while_connected(session_key::named(&client.graph, &session)).await?;
             (subject::claude_code(&key.id, subject::MAIN)?, key.clone(), Some(key.id))
         }
     };
@@ -162,16 +164,17 @@ pub(crate) async fn for_agent(
             None => Notices::default(),
         };
         let project = resolved.as_ref().map(|r| (r.project.id, r.project.name.as_str()));
-        let rest = prime_command(project, directory, typed_as, session);
-        let primer = Primer::new(graph, format, holdings, Some(&read_for), directory, scope, client.port, rest).await?;
-        anyhow::Ok((primer, notices))
+        let whole = whole_command(project, directory, typed_as, session);
+        let contents =
+            Contents::new(graph, format, holdings, Some(&read_for), directory, scope, client.port, whole).await?;
+        anyhow::Ok((contents, notices))
     };
-    let (primer, notices) = client.while_connected(read).await?;
-    if primer.holdings.is_empty() && format == Format::Hook && timeout.is_none() {
+    let (contents, notices) = client.while_connected(read).await?;
+    if contents.holdings.is_empty() && format == Format::Hook && timeout.is_none() {
         // As every hook of an agent that has not named itself prints nothing.
         return Ok(());
     }
-    match primer.answer(*max_chars, &notices.lines()) {
+    match contents.answer(*max_chars, &notices.lines()) {
         Answer::Text(text) => write_answer(&text)?,
         Answer::Json(value, cut) => {
             write_answer(&pretty(&value))?;
@@ -184,7 +187,7 @@ pub(crate) async fn for_agent(
     Ok(())
 }
 
-/// `fwd prime` run as the principal `app` acts as: the person, the principal `--as` names, or the
+/// `fwd context` run as the principal `app` acts as: the person, the principal `--as` names, or the
 /// thread an MCP call comes from, which is an agent and is read as one.
 pub(crate) async fn for_app(app: &App, max_chars: Option<usize>, include: &[Section]) -> Result<()> {
     let graph = app.graph();
@@ -195,9 +198,10 @@ pub(crate) async fn for_app(app: &App, max_chars: Option<usize>, include: &[Sect
         Output::Captured(_) => None,
         Output::Stdout => directory_project(&app.paths),
     };
-    let rest = prime_command(Some((app.project.id, &app.project.name)), directory, app.typed_as.as_deref(), None);
-    let primer = Primer::new(graph, app.format, holdings, None, directory, app.scope, app.daemon_port, rest).await?;
-    match (primer.answer(max_chars, &notices.lines()), &app.out) {
+    let whole = whole_command(Some((app.project.id, &app.project.name)), directory, app.typed_as.as_deref(), None);
+    let contents =
+        Contents::new(graph, app.format, holdings, None, directory, app.scope, app.daemon_port, whole).await?;
+    match (contents.answer(max_chars, &notices.lines()), &app.out) {
         (Answer::Text(text), _) => write_answer(&text)?,
         (Answer::Json(value, cut), Output::Captured(_)) => {
             app.print(value)?;
@@ -230,8 +234,8 @@ fn extent(include: &[Section], here: Option<EntityId>) -> Extent {
     Extent {
         sections: SectionKind::ALL.into_iter().filter(|kind| include.is_empty() || selected(kind)).collect(),
         ready_in: here,
-        ready: PRIMED_READY,
-        unread: PRIMED_UNREAD,
+        ready: LISTED_READY,
+        unread: LISTED_UNREAD,
     }
 }
 
@@ -247,7 +251,7 @@ fn directory_project(paths: &Paths) -> Option<Uuid> {
 /// The command that prints the questions and the assigned tasks whole: this one, without a budget,
 /// reading the same working set, with `--project` whenever the project it runs in (`project`) is
 /// not the one the directory finds, the `--as` its caller typed, and the session it named.
-fn prime_command(
+fn whole_command(
     project: Option<(Uuid, &str)>,
     directory: Option<Uuid>,
     typed_as: Option<&str>,
@@ -260,7 +264,7 @@ fn prime_command(
     if let Some(name) = typed_as {
         words.push(format!("--as '{}'", name.replace('\'', r"'\''")));
     }
-    words.push("prime".to_string());
+    words.push("context".to_string());
     if let Some(session) = session {
         words.push(format!("--session {session}"));
     }
@@ -268,9 +272,10 @@ fn prime_command(
     words.join(" ")
 }
 
-/// A part of what `fwd prime` prints, which `--include` selects: a caller that keeps the text where
-/// any change costs it, such as a system prompt, takes the parts that change only when what the
-/// agent holds does, and leaves out those that change with each notification and each task filed.
+/// A part of what `fwd context` prints, which `--include` selects: a caller that keeps the text
+/// where any change costs it, such as a system prompt, takes the parts that change only when what
+/// the agent holds does, and leaves out those that change with each notification and each task
+/// filed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub(crate) enum Section {
     Questions,
@@ -279,7 +284,7 @@ pub(crate) enum Section {
     Ready,
 }
 
-/// What `fwd prime` tells the principal of the project it runs in beside what it holds, as its
+/// What `fwd context` tells the principal of the project it runs in beside what it holds, as its
 /// other commands tell it: a lead's guidance on making a triage agent (`lead_guidance`), and the
 /// notice of a triage agent that serves nothing (`unbound_notice`).
 #[derive(Default)]
@@ -301,8 +306,8 @@ impl Notices {
     }
 }
 
-/// What `fwd prime` prints, before it is fitted to its budget.
-struct Primer {
+/// What `fwd context` prints, before it is fitted to its budget.
+struct Contents {
     /// The format it was read for, which its intentions are printed in.
     format: Format,
     /// The intentions assigned to the holdings' principals, each once: the first holding's first,
@@ -327,14 +332,14 @@ struct Primer {
     /// The page's address, as `fwd ui --no-open` prints it without a project, for a panel that
     /// links to what it draws.
     page: String,
-    /// The command that prints the questions and the assigned tasks whole ([`prime_command`]).
-    rest_of_prime: String,
+    /// The command that prints the questions and the assigned tasks whole ([`whole_command`]).
+    whole_command: String,
 }
 
 /// How many of each section's records are shown: for each holding, for each of its sections.
 type Shown = Vec<Vec<usize>>;
 
-/// What `fwd prime` prints: text, or JSON with the line saying what was left out, which is said
+/// What `fwd context` prints: text, or JSON with the line saying what was left out, which is said
 /// beside it.
 enum Answer {
     Text(String),
@@ -349,8 +354,8 @@ struct Cut {
     command: String,
 }
 
-impl Primer {
-    /// What `fwd prime` prints in `format` of `holdings`, read through `graph`.
+impl Contents {
+    /// What `fwd context` prints in `format` of `holdings`, read through `graph`.
     #[allow(clippy::too_many_arguments)]
     async fn new(
         graph: &ProjectGraph,
@@ -360,8 +365,8 @@ impl Primer {
         directory: Option<Uuid>,
         scope: Option<EntityId>,
         port: u16,
-        rest_of_prime: String,
-    ) -> Result<Primer> {
+        whole_command: String,
+    ) -> Result<Contents> {
         let scope = match scope {
             Some(scope) => match graph.follow::<ScopeView>(scope).await? {
                 Followed::Held { found, .. } => Some((found.project_id()?, found.title()?)),
@@ -371,7 +376,7 @@ impl Primer {
         };
         let (intentions, unreadable_intentions) = assigned_intentions(graph, format, &holdings, directory).await?;
         let aside = holdings.iter_mut().map(SetAside::take_from).collect();
-        Ok(Primer {
+        Ok(Contents {
             format,
             intentions,
             unreadable_intentions,
@@ -381,7 +386,7 @@ impl Primer {
             directory,
             scope,
             page: format!("http://127.0.0.1:{port}/"),
-            rest_of_prime,
+            whole_command,
         })
     }
 
@@ -458,7 +463,7 @@ impl Primer {
     }
 
     /// How many of the intentions keep their words, of the first `most` in the order they keep them
-    /// ([`Primer::keeping`]), in `budget` characters as `measure` counts what prints with that
+    /// ([`Contents::keeping`]), in `budget` characters as `measure` counts what prints with that
     /// many: all `most`, unless that is longer than the budget, when the last lose theirs first and
     /// every title stays.
     fn fit_words(&self, budget: Option<usize>, most: usize, measure: impl Fn(usize) -> usize) -> usize {
@@ -496,12 +501,12 @@ impl Primer {
     }
 
     /// The text: the active intentions, the first `words` of them with their words
-    /// ([`Primer::keeping`]); then for each holding, who the agent is there, then each section with
+    /// ([`Contents::keeping`]); then for each holding, who the agent is there, then each section with
     /// records shown, one line each, a record of another project than its principal's naming that
     /// project, after its active tasks how many tasks it has in its backlog and how many on hold,
     /// when it has any, and what of each section could not be read; then what the agent is told of
     /// keeping these lists true
-    /// ([`Primer::upkeep`]), `notices`, how to go on, and the last line: what was left out, and,
+    /// ([`Contents::upkeep`]), `notices`, how to go on, and the last line: what was left out, and,
     /// given `over` (the text's length and the budget), that it is longer than the budget.
     fn text(&self, shown: &Shown, words: usize, notices: &[String], over: Option<(usize, usize)>) -> String {
         if self.holdings.is_empty() {
@@ -554,7 +559,7 @@ impl Primer {
             lines.push(format!("Active Intentions ({}):", self.active()));
             for (i, keeps) in self.keeping(words) {
                 let Printed::Text { lines: before, words: said } = &i.printed else {
-                    unreachable!("a primer read for text prints its intentions as text")
+                    unreachable!("intentions read for text are rendered as text")
                 };
                 lines.push(if keeps { format!("{before}{said}") } else { before.clone() });
             }
@@ -567,13 +572,13 @@ impl Primer {
     }
 
     /// The active intentions as the JSON gives them: each one, never left out, the first `words` of
-    /// them with their words ([`Primer::keeping`]) and the others' words null.
+    /// them with their words ([`Contents::keeping`]) and the others' words null.
     fn intentions_json(&self, words: usize) -> Value {
         let records: Vec<Value> = self
             .keeping(words)
             .map(|(i, keeps)| {
                 let Printed::Json(record) = &i.printed else {
-                    unreachable!("a primer read for JSON prints its intentions as JSON")
+                    unreachable!("intentions read for JSON are rendered as JSON")
                 };
                 let mut record = record.clone();
                 if !keeps {
@@ -591,7 +596,7 @@ impl Primer {
             "section": "active_intentions",
             "shown": records.len(),
             "of": records.len(),
-            "rest": (words < self.active()).then(|| self.rest_of_prime.clone()),
+            "rest": (words < self.active()).then(|| self.whole_command.clone()),
             "unreadable": unreadable,
             "records": records,
         })
@@ -738,7 +743,7 @@ impl Primer {
         let mut cuts = Vec::new();
         if words < self.active() {
             let what = "active intentions with their words".to_string();
-            cuts.push(Cut { what, shown: words, of: self.active(), command: self.rest_of_prime.clone() });
+            cuts.push(Cut { what, shown: words, of: self.active(), command: self.whole_command.clone() });
         }
         for (h, counts) in self.holdings.iter().zip(shown) {
             for (s, &n) in h.sections.iter().zip(counts).filter(|(s, n)| **n < s.total) {
@@ -772,15 +777,15 @@ impl Primer {
             format!(" {}", runs_in::project_flag(&h.project.name))
         };
         match kind {
-            SectionKind::AskedOfYou | SectionKind::YouAsked | SectionKind::Assigned => self.rest_of_prime.clone(),
+            SectionKind::AskedOfYou | SectionKind::YouAsked | SectionKind::Assigned => self.whole_command.clone(),
             SectionKind::Unread => format!("fwd{project} inbox --unread"),
             SectionKind::Ready => format!("fwd{project} task list --ready --limit {whole}"),
         }
     }
 }
 
-/// An intention assigned to one of the agent's principals, as prime prints it in the format it was
-/// read for, rendered once from its views.
+/// An intention assigned to one of the agent's principals, as `fwd context` prints it in the format
+/// it was read for, rendered once from its views.
 struct PrintedIntention {
     /// Whether it is active, neither fulfilled nor withdrawn, as its status read when it was
     /// rendered, so that the heading's count and what it prints agree.
@@ -788,7 +793,7 @@ struct PrintedIntention {
     printed: Printed,
 }
 
-/// What an intention prints, in the format prime was read for.
+/// What an intention prints, in the format it was read for.
 enum Printed {
     /// Its lines, then its words, which a budget leaves out last of all; for one since ended, the
     /// one line saying so, and no words.
@@ -854,8 +859,8 @@ impl PrintedIntention {
     }
 }
 
-/// How many of the tasks assigned to a principal prime does not list: those in its backlog, and
-/// those on hold.
+/// How many of the tasks assigned to a principal `fwd context` does not list: those in its backlog,
+/// and those on hold.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 struct SetAside {
     backlog: usize,
@@ -865,11 +870,11 @@ struct SetAside {
 impl SetAside {
     /// Takes out of the tasks `h` is assigned those that are not active, and gives how many they
     /// were, so that what an agent reads as its context starts over holds what is current: its
-    /// active intentions, its open questions and the tasks it works on now. Prime lists the active
-    /// tasks, as the session view lists them for the person (`ShownStatus::listed_as`), and says of
-    /// those that are next up and of the parked ones only how many they are (D287, "Active Tasks
-    /// lists only what is being worked on now; what is next up for the session is its backlog,
-    /// shown as a count"; D281, "A task on hold has the status on hold: it is in progress
+    /// active intentions, its open questions and the tasks it works on now. `fwd context` lists the
+    /// active tasks, as the session view lists them for the person (`ShownStatus::listed_as`), and
+    /// says of those that are next up and of the parked ones only how many they are (D287, "Active
+    /// Tasks lists only what is being worked on now; what is next up for the session is its
+    /// backlog, shown as a count"; D281, "A task on hold has the status on hold: it is in progress
     /// nowhere").
     fn take_from(h: &mut Holding) -> SetAside {
         let mut aside = SetAside::default();
@@ -898,10 +903,10 @@ impl SetAside {
     }
 }
 
-/// The intentions assigned to the principals of `holdings`, each once, as prime prints them in
-/// `format`: the first holding's first and each holding's in the order they were assigned, each
+/// The intentions assigned to the principals of `holdings`, each once, as `fwd context` prints them
+/// in `format`: the first holding's first and each holding's in the order they were assigned, each
 /// named with its project when that is not its principal's; and the ids of those that could not be
-/// read, which, as every record prime cannot read, are not listed but counted.
+/// read, which, as every record `fwd context` cannot read, are not listed but counted.
 async fn assigned_intentions(
     graph: &ProjectGraph,
     format: Format,
@@ -931,15 +936,15 @@ async fn assigned_intentions(
 }
 
 /// A record of `h`'s section `kind` as one line: its short id, the form the page shows and every
-/// command takes, its title ([`primed_title`]), and the project it is in when that is not `h`'s.
+/// command takes, its title ([`listed_title`]), and the project it is in when that is not `h`'s.
 fn record_line(h: &Holding, kind: SectionKind, r: &Record) -> String {
     let elsewhere =
         if r.project.record == h.project.record { String::new() } else { format!(" in {}", r.project.name) };
-    format!("{} {}{elsewhere}", short_id(&r.id), primed_title(kind, r))
+    format!("{} {}{elsewhere}", short_id(&r.id), listed_title(kind, r))
 }
 
 /// A record of `h`'s section `kind` as the JSON gives it: its whole id, its kind, its title as its
-/// line has it ([`primed_title`]), its path on the page (null where the page has no route of its own
+/// line has it ([`listed_title`]), its path on the page (null where the page has no route of its own
 /// for it), and the project it is in when that is not `h`'s (null otherwise).
 fn record_json(h: &Holding, kind: SectionKind, r: &Record) -> Value {
     let project = (r.project.record != h.project.record)
@@ -947,7 +952,7 @@ fn record_json(h: &Holding, kind: SectionKind, r: &Record) -> Value {
     json!({
         "id": r.id.to_base64(),
         "kind": r.kind.to_string(),
-        "title": primed_title(kind, r),
+        "title": listed_title(kind, r),
         "path": r.route.as_ref().map(|route| page_path(r.project.uuid, route)),
         "project": project,
     })
@@ -959,7 +964,7 @@ fn record_json(h: &Holding, kind: SectionKind, r: &Record) -> Value {
 /// alone; a notification by its sentence. Its whitespace is collapsed once it is composed, so that
 /// a name or a text that holds newlines, or no text at all, makes one line with no space left at
 /// its end.
-fn primed_title(kind: SectionKind, r: &Record) -> String {
+fn listed_title(kind: SectionKind, r: &Record) -> String {
     let line = match &r.kind {
         RecordKind::Ask(Asking::Of { from }) => format!("from @{}: {}", from.handle, r.title),
         RecordKind::Ask(Asking::By { to: Addressee::Principal(to) }) => format!("to @{}: {}", to.handle, r.title),
@@ -1033,11 +1038,11 @@ fn and_list(items: &[String]) -> String {
     }
 }
 
-/// Whether `fwd prime`'s answer has been written, held while it is written, so that the line a
+/// Whether `fwd context`'s answer has been written, held while it is written, so that the line a
 /// deadline prints comes neither inside an answer nor after one.
 static ANSWERED: Mutex<bool> = Mutex::new(false);
 
-/// Writes `text`, `fwd prime`'s answer, on standard output.
+/// Writes `text`, `fwd context`'s answer, on standard output.
 fn write_answer(text: &str) -> Result<()> {
     let mut answered = ANSWERED.lock().unwrap_or_else(PoisonError::into_inner);
     *answered = true;
@@ -1051,7 +1056,7 @@ fn say(line: &str) {
     let _ = writeln!(std::io::stderr(), "{line}");
 }
 
-/// The deadline `fwd prime --timeout` gives, and whether its one line is JSON: read from the
+/// The deadline `fwd context --timeout` gives, and whether its one line is JSON: read from the
 /// command line before the command runs, so that it bounds all of it.
 pub(crate) struct Deadline {
     within: Duration,
@@ -1060,18 +1065,18 @@ pub(crate) struct Deadline {
 
 pub(crate) fn deadline() -> Option<Deadline> {
     let cli = Cli::try_parse().ok()?;
-    let Command::Prime { timeout: Some(seconds), .. } = cli.command else { return None };
+    let Command::Context { timeout: Some(seconds), .. } = cli.command else { return None };
     Some(Deadline { within: Duration::from_secs(seconds), json: format_of(&cli) == Format::Json })
 }
 
-/// Runs `ran`, a `fwd prime` given `--timeout`, and ends the process with exit 0 whatever becomes of
-/// it, so that a hook or a skill that runs it neither fails nor waits past the deadline. A thread of
-/// its own ends the process at the deadline, whatever the command is doing then, reading its
-/// standard input or a checkout's git files included, which no future's timeout could interrupt,
-/// and writing its answer too: an answer being written then is not waited for. An error, and the
-/// deadline passing first, are said in one line, as JSON with `--format json`, unless the answer
-/// was written. The process ends at once, without shutting the runtime down, which can wait for
-/// good on a thread left inside Ankurah (`watch::end` says how).
+/// Runs `ran`, a `fwd context` given `--timeout`, and ends the process with exit 0 whatever becomes
+/// of it, so that a hook or a skill that runs it neither fails nor waits past the deadline. A
+/// thread of its own ends the process at the deadline, whatever the command is doing then, reading
+/// its standard input or a checkout's git files included, which no future's timeout could
+/// interrupt, and writing its answer too: an answer being written then is not waited for. An error,
+/// and the deadline passing first, are said in one line, as JSON with `--format json`, unless the
+/// answer was written. The process ends at once, without shutting the runtime down, which can wait
+/// for good on a thread left inside Ankurah (`watch::end` says how).
 pub(crate) async fn within(deadline: Deadline, ran: impl Future<Output = Result<()>>) -> ! {
     let Deadline { within, json } = deadline;
     std::thread::spawn(move || {
@@ -1159,12 +1164,12 @@ mod tests {
         }
     }
 
-    /// A primer of `holdings`, read for the text, run in the first one's project's directory, the
-    /// tasks that are not active among them set aside as they are once read.
-    fn primer(mut holdings: Vec<Holding>) -> Primer {
+    /// The contents of `holdings`, read for the text, run in the first one's project's directory,
+    /// the tasks that are not active among them set aside as they are once read.
+    fn contents(mut holdings: Vec<Holding>) -> Contents {
         let directory = holdings.first().map(|h| h.project.uuid);
         let aside = holdings.iter_mut().map(SetAside::take_from).collect();
-        Primer {
+        Contents {
             format: Format::Text,
             intentions: Vec::new(),
             unreadable_intentions: Vec::new(),
@@ -1174,20 +1179,20 @@ mod tests {
             directory,
             scope: None,
             page: "http://127.0.0.1:1/".into(),
-            rest_of_prime: "fwd prime --format text".into(),
+            whole_command: "fwd context --format text".into(),
         }
     }
 
     use SectionKind::*;
 
-    /// Over its budget, `fwd prime` leaves out one record at a time from the least important end:
-    /// the ready tasks first, then every holding's unread notifications, the last holding's before
-    /// the first's, then the assigned tasks, then the questions, though the holdings do not have the
-    /// same sections; and its last line names each section it cut, of how many, and the commands
-    /// that print the rest, with `--project` for a project the directory does not find.
+    /// Over its budget, `fwd context` leaves out one record at a time from the least important
+    /// end: the ready tasks first, then every holding's unread notifications, the last holding's
+    /// before the first's, then the assigned tasks, then the questions, though the holdings do not
+    /// have the same sections; and its last line names each section it cut, of how many, and the
+    /// commands that print the rest, with `--project` for a project the directory does not find.
     #[test]
     fn a_budget_leaves_out_the_least_important_records_first_and_the_last_line_says_which() {
-        let p = primer(vec![
+        let p = contents(vec![
             holding(0, &[(AskedOfYou, 1, 1), (YouAsked, 1, 1), (Assigned, 1, 1), (Unread, 1, 1), (Ready, 2, 2)]),
             holding(1, &[(AskedOfYou, 0, 0), (YouAsked, 0, 0), (Assigned, 0, 0), (Unread, 2, 2)]),
         ]);
@@ -1224,22 +1229,22 @@ mod tests {
     /// keeping its lists true.
     #[test]
     fn the_last_line_names_each_section_cut_and_each_command_once() {
-        let p = primer(vec![holding(0, &[(Unread, 20, 20), (Ready, 10, 10)])]);
+        let p = contents(vec![holding(0, &[(Unread, 20, 20), (Ready, 10, 10)])]);
         let text = p.text(&p.fit(None, |_| 0), 0, &[], None);
         assert_eq!(
             text.lines().last(),
             Some("Use `fwd task next --claim` to take work, `fwd inbox pop` to read notifications.")
         );
-        let mut held = primer(vec![holding(0, &[(AskedOfYou, 1, 1), (Assigned, 1, 1)])]);
-        let text = held.text(&held.fit(None, |_| 0), 0, &[], None);
+        let mut asked = contents(vec![holding(0, &[(AskedOfYou, 1, 1), (Assigned, 1, 1)])]);
+        let text = asked.text(&asked.fit(None, |_| 0), 0, &[], None);
         assert!(text.lines().last().is_some_and(|line| line.starts_with("Keep these lists true")), "{text}");
 
-        held.holdings = vec![holding(0, &[(AskedOfYou, 1, 1), (YouAsked, 1, 1), (Unread, 20, 31), (Ready, 10, 60)])];
-        held.holdings[0].sections[3].listed_elsewhere = 2;
-        let text = held.text(&vec![vec![0, 0, 20, 10]], 0, &[], None);
+        asked.holdings = vec![holding(0, &[(AskedOfYou, 1, 1), (YouAsked, 1, 1), (Unread, 20, 31), (Ready, 10, 60)])];
+        asked.holdings[0].sections[3].listed_elsewhere = 2;
+        let text = asked.text(&vec![vec![0, 0, 20, 10]], 0, &[], None);
         assert_eq!(
             text.lines().last(),
-            Some("fwd: 0 of 1 questions asked of you, 0 of 1 questions you asked, 20 of 31 unread notifications and 10 of 60 ready tasks shown; `fwd prime --format text`, `fwd inbox --unread` and `fwd task list --ready --limit 62` list the rest")
+            Some("fwd: 0 of 1 questions asked of you, 0 of 1 questions you asked, 20 of 31 unread notifications and 10 of 60 ready tasks shown; `fwd context --format text`, `fwd inbox --unread` and `fwd task list --ready --limit 62` list the rest")
         );
     }
 
@@ -1248,7 +1253,7 @@ mod tests {
     /// enough, the last line says by how much, the length it states being the text's own.
     #[test]
     fn the_hook_fits_its_budget_and_says_when_leaving_out_records_is_not_enough() {
-        let mut p = Primer { format: Format::Hook, ..primer(vec![holding(0, &[(Assigned, 400, 400)])]) };
+        let mut p = Contents { format: Format::Hook, ..contents(vec![holding(0, &[(Assigned, 400, 400)])]) };
         for r in &mut p.holdings[0].sections[0].records {
             r.title = format!("{} {}", r.title, "é".repeat(40));
         }
@@ -1271,7 +1276,7 @@ mod tests {
 
         // The one line for an agent no principal is bound to says so too.
         let agent = Some(ReadFor { subject: "claude-code:s1/main".into(), origin: Origin::Conversation });
-        let unbound = Primer { holdings: Vec::new(), agent, ..primer(Vec::new()) };
+        let unbound = Contents { holdings: Vec::new(), agent, ..contents(Vec::new()) };
         let Answer::Text(text) = unbound.answer(Some(30), &[]) else { panic!("text") };
         let length = text.chars().count() + 1;
         assert!(text.starts_with("fwd: nothing to show: no principal is bound to"), "{text}");
@@ -1296,13 +1301,13 @@ mod tests {
     fn an_unbound_agent_is_told_how_it_comes_to_hold_work_by_what_fwd_knows_of_its_session() {
         let unbound = |subject: &str, origin: Origin, format: Format| {
             let agent = Some(ReadFor { subject: subject.into(), origin });
-            Primer { holdings: Vec::new(), agent, format, ..primer(Vec::new()) }
+            Contents { holdings: Vec::new(), agent, format, ..contents(Vec::new()) }
         };
-        let text = |primer: Primer| match primer.answer(None, &[]) {
+        let text = |read: Contents| match read.answer(None, &[]) {
             Answer::Text(text) => text,
             Answer::Json(..) => panic!("text"),
         };
-        let fix = |primer: Primer| match primer.answer(None, &[]) {
+        let fix = |read: Contents| match read.answer(None, &[]) {
             Answer::Json(json, _) => json["fix"].as_str().expect("a fix").to_string(),
             Answer::Text(_) => panic!("JSON"),
         };
@@ -1356,21 +1361,21 @@ mod tests {
         PrintedIntention { active, printed }
     }
 
-    /// `primer` read for `format`, holding `intentions`, each as it prints in `format`.
-    fn with_intentions(p: Primer, format: Format, intentions: &[(u8, &str, bool)]) -> Primer {
+    /// `p` read for `format`, holding `intentions`, each as it prints in `format`.
+    fn with_intentions(p: Contents, format: Format, intentions: &[(u8, &str, bool)]) -> Contents {
         let intentions = intentions.iter().map(|&(n, words, active)| assigned(n, words, active, format)).collect();
-        Primer { format, intentions, ..p }
+        Contents { format, intentions, ..p }
     }
 
-    /// Over its budget prime leaves out every other record before an intention's words, then the
-    /// last intentions' words first, and never a title; the last line says how many kept theirs
-    /// and names the command that prints them, and the JSON gives the others' words as null.
+    /// Over its budget `fwd context` leaves out every other record before an intention's words,
+    /// then the last intentions' words first, and never a title; the last line says how many kept
+    /// theirs and names the command that prints them, and the JSON gives the others' words as null.
     #[test]
     fn a_budget_leaves_out_the_last_intentions_words_after_every_record_and_never_a_title() {
         let words: Vec<String> = (1..=3).map(|n| format!("{n}{}", " word".repeat(60))).collect();
         let three: Vec<(u8, &str, bool)> = (1..=3).map(|n| (n, words[usize::from(n) - 1].as_str(), true)).collect();
-        let read_for = |format| with_intentions(primer(vec![holding(0, &[(Unread, 2, 2)])]), format, &three);
-        let cut = "fwd: 2 of 3 active intentions with their words and 0 of 2 unread notifications shown; `fwd prime --format text` and `fwd inbox --unread` list the rest";
+        let read_for = |format| with_intentions(contents(vec![holding(0, &[(Unread, 2, 2)])]), format, &three);
+        let cut = "fwd: 2 of 3 active intentions with their words and 0 of 2 unread notifications shown; `fwd context --format text` and `fwd inbox --unread` list the rest";
 
         let p = read_for(Format::Text);
         let budget = p.text(&vec![vec![0]], 2, &[], None).chars().count() + 1;
@@ -1390,7 +1395,7 @@ mod tests {
         let section = &json["sections"][0];
         assert_eq!(
             (&section["section"], &section["rest"]),
-            (&json!("active_intentions"), &json!("fwd prime --format text"))
+            (&json!("active_intentions"), &json!("fwd context --format text"))
         );
         let words: Vec<bool> = (0..3).map(|i| section["records"][i]["words"].is_null()).collect();
         assert_eq!(words, [false, false, true]);
@@ -1399,14 +1404,14 @@ mod tests {
 
     /// Which intentions keep their words is chosen first, and the records fill the room the words
     /// left out leave: at a budget that holds the first intention's words and both notifications,
-    /// but not the second's words, prime prints the first's words and both notifications, in the
-    /// text and in the JSON.
+    /// but not the second's words, `fwd context` prints the first's words and both notifications,
+    /// in the text and in the JSON.
     #[test]
     fn the_records_fill_the_room_the_words_left_out_leave() {
         let words: Vec<String> = (1..=2).map(|n| format!("{n}{}", " word".repeat(200))).collect();
         let two = [(1, words[0].as_str(), true), (2, words[1].as_str(), true)];
         let read_for = |format| {
-            let mut p = with_intentions(primer(vec![holding(0, &[(Unread, 2, 2)])]), format, &two);
+            let mut p = with_intentions(contents(vec![holding(0, &[(Unread, 2, 2)])]), format, &two);
             for r in &mut p.holdings[0].sections[0].records {
                 r.title = format!("{} {}", r.title, "on the retry ".repeat(4));
             }
@@ -1432,7 +1437,7 @@ mod tests {
     fn an_ended_intentions_words_are_left_out_before_an_active_ones() {
         let fulfilled = "fulfilled ".repeat(2_000);
         let both = [(1, fulfilled.as_str(), false), (2, "the list stays", true)];
-        let read_for = |format| with_intentions(primer(vec![holding(0, &[])]), format, &both);
+        let read_for = |format| with_intentions(contents(vec![holding(0, &[])]), format, &both);
 
         let Answer::Json(json, said) = read_for(Format::Json).answer(Some(10_000), &[]) else { panic!("JSON") };
         let records = &json["sections"][0]["records"];
@@ -1444,12 +1449,12 @@ mod tests {
         assert!(text.contains("intention 2\n  @ines, 2026-11-14:\n    the list stays\n"), "{text}");
     }
 
-    /// Prime lists the tasks an agent works on now and counts the others: a task in progress or in
-    /// review is listed, with its status, and the heading counts those; a task that is open or
-    /// proposed is in the backlog and one on hold is on hold, each in no list, and a line each
-    /// after the active tasks says how many they are, the backlog's first, which a budget that
-    /// leaves out every active task leaves in; the JSON gives the list and both counts. An agent
-    /// with nothing in its backlog or on hold gets no such line.
+    /// `fwd context` lists the tasks an agent works on now and counts the others: a task in
+    /// progress or in review is listed, with its status, and the heading counts those; a task that
+    /// is open or proposed is in the backlog and one on hold is on hold, each in no list, and a
+    /// line each after the active tasks says how many they are, the backlog's first, which a budget
+    /// that leaves out every active task leaves in; the JSON gives the list and both counts. An
+    /// agent with nothing in its backlog or on hold gets no such line.
     #[test]
     fn the_backlog_and_the_tasks_on_hold_are_counted_after_the_active_tasks_and_not_listed() {
         let mut mixed = holding(0, &[(Assigned, 6, 6)]);
@@ -1468,7 +1473,7 @@ mod tests {
         let mut parked = holding(1, &[(Assigned, 2, 2)]);
         parked.sections[0].records[1].kind =
             RecordKind::Task { status: Some(ShownStatus::OnHold), hold_reason: Some("waits for the merge".into()) };
-        let p = primer(vec![mixed, parked, holding(0, &[(Assigned, 1, 1)])]);
+        let p = contents(vec![mixed, parked, holding(0, &[(Assigned, 1, 1)])]);
         let id = |n: u8| short_id(&EntityId::from_bytes([n; 32]));
         let shown = p.fit(None, |_| 0);
         let text = p.text(&shown, 0, &[], None);
@@ -1525,18 +1530,21 @@ mod tests {
                 ways.join("; ")
             )
         };
-        let whole = primer(vec![holding(0, &[(YouAsked, 1, 1), (Assigned, 1, 1), (Ready, 1, 1)])]);
+        let whole = contents(vec![holding(0, &[(YouAsked, 1, 1), (Assigned, 1, 1), (Ready, 1, 1)])]);
         let text = whole.text(&whole.fit(None, |_| 0), 0, &["a notice".into()], None);
         assert_eq!(
             text.lines().skip(7).collect::<Vec<_>>(),
             [told(&[tasks, questions, intentions]).as_str(), "a notice", "Use `fwd task next --claim` to take work."],
             "{text}"
         );
-        assert_eq!(primer(vec![holding(0, &[(AskedOfYou, 0, 0)])]).upkeep(), told(&[questions, intentions]));
-        assert_eq!(primer(vec![holding(0, &[(Assigned, 0, 0), (Unread, 0, 0)])]).upkeep(), told(&[tasks, intentions]));
-        assert_eq!(primer(vec![holding(0, &[(Unread, 0, 0)])]).upkeep(), told(&[intentions]));
+        assert_eq!(contents(vec![holding(0, &[(AskedOfYou, 0, 0)])]).upkeep(), told(&[questions, intentions]));
+        assert_eq!(
+            contents(vec![holding(0, &[(Assigned, 0, 0), (Unread, 0, 0)])]).upkeep(),
+            told(&[tasks, intentions])
+        );
+        assert_eq!(contents(vec![holding(0, &[(Unread, 0, 0)])]).upkeep(), told(&[intentions]));
 
-        let unbound = primer(Vec::new());
+        let unbound = contents(Vec::new());
         let text = unbound.text(&unbound.fit(None, |_| 0), 0, &[], None);
         assert!(!text.contains("Keep these lists true"), "{text}");
     }
@@ -1546,7 +1554,7 @@ mod tests {
     /// the least of its ids, so that the same set always names the same one.
     #[test]
     fn a_record_of_another_project_names_it_and_what_could_not_be_read_is_said() {
-        let mut p = primer(vec![holding(0, &[(Assigned, 1, 1)])]);
+        let mut p = contents(vec![holding(0, &[(Assigned, 1, 1)])]);
         let moved = &mut p.holdings[0].sections[0];
         moved.records[0].project = project(1);
         moved.unreadable = vec![EntityId::from_bytes([9; 32]), EntityId::from_bytes([8; 32])];
