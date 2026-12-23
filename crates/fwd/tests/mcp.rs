@@ -6,7 +6,7 @@
 use anyhow::{anyhow, Result};
 use fwd_core::anchoring::git;
 use rmcp::model::{CallToolRequestParams, CallToolResult, RequestMetaObject};
-use rmcp::service::RunningService;
+use rmcp::service::{RunningService, ServiceError};
 use rmcp::transport::StreamableHttpClientTransport;
 use rmcp::{RoleClient, ServiceExt};
 use serde_json::{json, Map, Value};
@@ -238,16 +238,22 @@ async fn a_client_initializes_lists_the_tools_and_finds_the_project_without_bein
         "task_accept",
         "inbox",
         "inbox_pop",
+        "context",
         "reply",
         "principal_add",
     ] {
         assert!(names.contains(&name), "{name} in {names:?}");
     }
+    // A thread's first call of it makes the thread's principal, so it is not said to only read.
+    let context = tools.iter().find(|t| t.name == "context").ok_or_else(|| anyhow!("no context"))?;
+    assert!(context.annotations.is_none(), "{:?}", context.annotations);
     // The catalog as served stays compact: each tool is its command's short help, abridged, with the
     // full help one `help` call away (crates/fwd/src/mcp.rs, the size guard in its tests).
     let served: usize = tools.iter().map(|t| serde_json::to_string(t).map(|j| j.len()).unwrap_or(0)).sum();
     assert!(served <= 36_000, "the served catalog is {served} bytes");
-    for absent in ["watch", "daemon_stop", "init", "principal_bind", "admin_bind", "anchor_create", "scope_attach_dir"]
+    // `prime` is the name `fwd context` had before, which the command line alone still reads.
+    for absent in
+        ["watch", "daemon_stop", "init", "principal_bind", "admin_bind", "anchor_create", "scope_attach_dir", "prime"]
     {
         assert!(!names.contains(&absent), "{absent} is not offered");
     }
@@ -283,7 +289,8 @@ async fn a_client_initializes_lists_the_tools_and_finds_the_project_without_bein
 }
 
 /// A call without the thread's metadata, or with metadata that disagrees with itself, is refused
-/// and runs nothing: no principal is made, nothing is written. An unknown tool is a protocol error.
+/// and runs nothing: no principal is made, nothing is written. An unknown tool is a protocol error,
+/// and so is `prime`, the name `fwd context` had before, which only the command line still reads.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_call_fwd_cannot_attribute_is_refused_and_runs_nothing() -> Result<()> {
     let s = Scratch::new()?;
@@ -310,10 +317,14 @@ async fn a_call_fwd_cannot_attribute_is_refused_and_runs_nothing() -> Result<()>
     let t = Thread::top("t-arg");
     let why = refused(&client, Some(t.meta()), "task_create", json!({"title": "x", "as": "tester"})).await?;
     assert!(why.contains("takes no argument `as`"), "{why}");
-    let unknown = client
-        .call_tool(with_meta(CallToolRequestParams::new("no_such_tool").with_arguments(Map::new()), t.meta()))
-        .await;
-    assert!(unknown.is_err(), "an unknown tool is a protocol error");
+    for name in ["no_such_tool", "prime"] {
+        let unknown =
+            client.call_tool(with_meta(CallToolRequestParams::new(name).with_arguments(Map::new()), t.meta())).await;
+        let Err(ServiceError::McpError(error)) = unknown else {
+            return Err(anyhow!("{name} is not refused as a protocol error: {unknown:?}"));
+        };
+        assert_eq!(error.message, format!("no tool is named `{name}`"));
+    }
     Ok(())
 }
 
