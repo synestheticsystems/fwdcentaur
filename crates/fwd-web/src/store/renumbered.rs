@@ -20,7 +20,8 @@
 //!   page's life. A former id is written by the move that renumbers records and by nothing else,
 //!   so the page reads it once and does not listen.
 //! - A read that failed is told apart from the answer that the project keeps no such former id
-//!   ([`Answer`]).
+//!   ([`Answer`]), and neither it nor a read still under way is taken for an id that nothing
+//!   holds: what says so of an id asks here first ([`Renumbered::unanswered`]).
 //! - A name typed into a picker is read where the page can wait, in the task its event's callback
 //!   starts ([`own_former_ids_starting`]), and only when it may be an id: a whole id, or its first
 //!   six characters or more ([`may_be_ids`]). A shorter start would select as a read of every
@@ -28,7 +29,7 @@
 //!   asked, is each picker's to say.
 
 use super::{lock, Arrivals};
-use crate::followed::Leases;
+use crate::followed::{self, Leases};
 use crate::session::graph;
 use ankurah::error::RetrievalError;
 use ankurah::EntityId;
@@ -53,7 +54,7 @@ pub(super) enum Standing {
 }
 
 /// What the page can say of an id it asked the daemon about.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 enum Answer {
     /// The daemon has not answered yet the read that the settling of this number made
     /// ([`Settled::asking`]).
@@ -62,8 +63,8 @@ enum Answer {
     Renumbered(EntityId),
     /// The daemon answered, and the project keeps no such former id.
     NotFormer,
-    /// The read failed, so the page cannot tell.
-    Failed,
+    /// The read failed, for this reason, so the page cannot tell.
+    Failed(String),
 }
 
 /// What becomes of an id a reader meets ([`Asked::take`]).
@@ -186,7 +187,24 @@ impl Asked {
     fn current(&self, id: EntityId) -> EntityId {
         match self.answers.get(&id) {
             Some(Answer::Renumbered(record)) => *record,
-            Some(Answer::Waiting(_) | Answer::NotFormer | Answer::Failed) | None => id,
+            Some(Answer::Waiting(_) | Answer::NotFormer | Answer::Failed(_)) | None => id,
+        }
+    }
+
+    /// What the page says of `id`, which it holds no record by, for as long as it cannot tell
+    /// whether the id is one a record had before, in the words it has for a record it names and
+    /// does not hold ([`followed::Answer`]): that it waits, while a reader names the id and the
+    /// daemon has not answered for it, and that the read failed, with why. None once the daemon
+    /// has answered, whichever way, and for an id no reader names, about which the daemon is not
+    /// asked: whether anything holds the id is then for the page's other reads to say.
+    fn unanswered(&self, id: EntityId) -> Option<followed::Answer> {
+        if !self.leases.names(id) {
+            return None;
+        }
+        match self.answers.get(&id) {
+            None | Some(Answer::Waiting(_)) => Some(followed::Answer::Waiting),
+            Some(Answer::Failed(reason)) => Some(followed::Answer::Failed(reason.clone())),
+            Some(Answer::Renumbered(_) | Answer::NotFormer) => None,
         }
     }
 }
@@ -225,6 +243,17 @@ impl Renumbered {
         lock(&self.asked).current(id)
     }
 
+    /// What the page says of `id`, which it holds no record by, while it cannot tell whether the
+    /// id is one a record had before ([`Asked::unanswered`]): what a reader says in place of
+    /// "nothing holds it", which the node's holding no record by the id does not establish.
+    /// Read inside a closure, which then runs again when the daemon answers for the id, or when
+    /// its last reader lets it go.
+    pub(super) fn unanswered(&self, id: EntityId) -> Option<followed::Answer> {
+        let unanswered = lock(&self.asked).unanswered(id)?;
+        self.readers.track(id);
+        Some(unanswered)
+    }
+
     /// Settles the ids ([`Asked::settle`]) once the readers running now have named what they
     /// name: keeps nothing of the readers of an id let go, and asks the daemon about each id it
     /// was not asked about, each in a read of its own. As a read ends, its answer is kept and the
@@ -260,13 +289,13 @@ async fn answer(id: EntityId) -> Answer {
 
 /// What a read of the project's former ids that start with the id `whole` says of it: the record
 /// that the former id of that text names now; that the project keeps no such former id; or, of a
-/// read that failed, that the page cannot tell, which is neither.
+/// read that failed, that the page cannot tell, and why, which is neither.
 fn told(whole: &str, read: Result<FormerIds, RetrievalError>) -> Answer {
     match read {
         Ok(former) => former.named(whole).map_or(Answer::NotFormer, Answer::Renumbered),
         Err(e) => {
             tracing::warn!("the read of the former id {whole} failed: {e}");
-            Answer::Failed
+            Answer::Failed(e.to_string())
         }
     }
 }
@@ -314,12 +343,14 @@ mod tests {
         let Settled { asking, ask, let_go } = asked.settle();
         assert_eq!((ask, let_go), (vec![id(1)], vec![]), "one read");
         assert_eq!(asked.current(id(1)), id(1), "asked, not answered: the id as it is");
+        assert_eq!(asked.unanswered(id(1)), Some(followed::Answer::Waiting), "of which the page cannot tell yet");
         // While that read is under way a reader names another id: the settling it starts asks
         // about that one alone, and not again about the id the daemon has yet to answer for.
         assert_eq!(asked.take(id(2), Standing::NotListed), Met::Named { settle: true });
         assert_eq!(settled(&mut asked), (vec![id(2)], vec![]), "1 is asked about once");
         assert!(asked.answered(id(1), asking, Answer::Renumbered(id(9))));
         assert_eq!(asked.current(id(1)), id(9), "what either reader is told");
+        assert_eq!(asked.unanswered(id(1)), None, "the daemon has answered");
         // One of the two goes: the other still names the id, so its answer stays and nothing is
         // read again.
         assert!(!asked.give_back(id(1)));
@@ -379,10 +410,11 @@ mod tests {
     #[test]
     fn the_answer_to_a_read_made_before_its_id_was_let_go_is_dropped_whenever_it_arrives() {
         use Ends::*;
-        let answers = [(Answer::Failed, Answer::Renumbered(id(9))), (Answer::Renumbered(id(9)), Answer::Failed)];
+        let failed = || Answer::Failed("the daemon is away".into());
+        let answers = [(failed(), Answer::Renumbered(id(9))), (Answer::Renumbered(id(9)), failed())];
         for (ends, (of_before, of_since)) in [WhileNoReaderNamesTheId, BeforeTheReadMadeSince, AfterTheReadMadeSince]
             .into_iter()
-            .flat_map(|ends| answers.map(|answers| (ends, answers)))
+            .flat_map(|ends| answers.clone().map(|answers| (ends, answers)))
         {
             let case = format!("{ends:?}, the read made before answering {of_before:?}");
             let mut asked = Asked::default();
@@ -391,17 +423,17 @@ mod tests {
             asked.give_back(id(1));
             assert_eq!(settled(&mut asked), (vec![], vec![id(1)]), "{case}: let go while its read is under way");
             if matches!(ends, WhileNoReaderNamesTheId) {
-                assert!(!asked.answered(id(1), before, of_before), "{case}");
+                assert!(!asked.answered(id(1), before, of_before.clone()), "{case}");
                 assert!(asked.answers.is_empty(), "{case}: nothing is kept of an id no reader names");
             }
             asked.take(id(1), Standing::NotListed);
             let Settled { asking: since, ask, .. } = asked.settle();
             assert_eq!(ask, vec![id(1)], "{case}: named again, it is asked about anew");
             if matches!(ends, BeforeTheReadMadeSince) {
-                assert!(!asked.answered(id(1), before, of_before), "{case}");
+                assert!(!asked.answered(id(1), before, of_before.clone()), "{case}");
                 assert_eq!(asked.answers.get(&id(1)), Some(&Answer::Waiting(since)), "{case}: the page still waits");
             }
-            assert!(asked.answered(id(1), since, of_since), "{case}: the read the page waits for");
+            assert!(asked.answered(id(1), since, of_since.clone()), "{case}: the read the page waits for");
             if matches!(ends, AfterTheReadMadeSince) {
                 assert!(!asked.answered(id(1), before, of_before), "{case}: no reader is run again for it");
             }
@@ -426,20 +458,31 @@ mod tests {
         let kept: FormerIds = [(whole.clone(), id(9))].into_iter().collect();
         assert_eq!(told(&whole, Ok(kept)), Answer::Renumbered(id(9)));
         assert_eq!(told(&whole, Ok(FormerIds::default())), Answer::NotFormer, "the read answered: none starts so");
-        let failed = told(&whole, Err(RetrievalError::Other("the daemon is away".into())));
-        assert_eq!(failed, Answer::Failed, "the page cannot tell");
-        // Each is kept as what it is, and a reader of either is told the id as it is.
+        let away = || RetrievalError::Other("the daemon is away".into());
+        let failed = told(&whole, Err(away()));
+        assert_eq!(failed, Answer::Failed(away().to_string()), "the page cannot tell, and keeps why");
+        // The read of 1 fails, and the daemon answers that the project keeps no former id 2. A
+        // reader that asks which record either names is told the id as it is. A reader that is to
+        // say whether anything holds the id is told to wait while its read is under way; then, of
+        // 1, that it could not be read and why, and of 2 nothing, which leaves it to the page's
+        // other reads.
         let mut asked = Asked::default();
         asked.take(id(1), Standing::NotListed);
         asked.take(id(2), Standing::NotListed);
+        let waiting = Some(followed::Answer::Waiting);
+        assert_eq!((asked.unanswered(id(1)), asked.unanswered(id(2))), (waiting.clone(), waiting.clone()), "named");
         let asking = asked.settle().asking;
+        assert_eq!((asked.unanswered(id(1)), asked.unanswered(id(2))), (waiting.clone(), waiting), "asked about");
         assert!(asked.answered(id(1), asking, failed));
         assert!(asked.answered(id(2), asking, Answer::NotFormer));
-        assert_eq!(
-            (asked.answers.get(&id(1)), asked.answers.get(&id(2))),
-            (Some(&Answer::Failed), Some(&Answer::NotFormer))
-        );
         assert_eq!((asked.current(id(1)), asked.current(id(2))), (id(1), id(2)));
+        assert_eq!(asked.unanswered(id(1)), Some(followed::Answer::Failed(away().to_string())));
+        assert_eq!(asked.unanswered(id(2)), None);
+        // Nothing is said here of an id no reader names: one the daemon was never asked about, and
+        // one whose last reader went.
+        assert_eq!(asked.unanswered(id(3)), None);
+        asked.give_back(id(1));
+        assert_eq!(asked.unanswered(id(1)), None);
     }
 
     #[test]

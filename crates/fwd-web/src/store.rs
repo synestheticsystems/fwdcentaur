@@ -700,8 +700,14 @@ pub fn followed_task(id: EntityId) -> Option<Followed<TaskView>> {
 
 /// What the page can say of `id`, which it looked up as a record of the kind `model` names and did
 /// not find, or of every kind for none: loading, until the daemon has answered for it, then that
-/// the node holds no such record. Read inside a closure, which then runs again when that changes.
+/// the node holds no such record. An id that a reader also asked the daemon about as one a record
+/// may have had before ([`current`]) is loading until that read has answered too, and could not be
+/// read where it failed: that the node holds no record by such an id does not say that it names
+/// none. Read inside a closure, which then runs again when that changes.
 pub fn answer(id: EntityId, model: Option<Model>) -> Answer {
+    if let Some(unanswered) = store().renumbered.unanswered(id) {
+        return unanswered;
+    }
     let of = |model| match model {
         Model::Task => answer_for(task_records, id),
         Model::Decision => answer_for(decision_records, id),
@@ -771,8 +777,10 @@ fn in_project(name: String, here: bool, whose: Option<Whose>) -> String {
 }
 
 /// How the page names `id`, a record of the kind `model` names (of any kind for none) that it does
-/// not hold: the start of its id while the daemon has not answered for it, then the start of its id
-/// and that it cannot be followed here (`fwd_core::ops::not_followed`), as the command line names it.
+/// not hold: the start of its id alone while the daemon has not answered for it, and where a read
+/// of it failed; then, once the daemon has answered that the node holds no such record, the start
+/// of its id and that it cannot be followed here (`fwd_core::ops::not_followed`), as the command
+/// line names it.
 pub fn unheld(id: EntityId, model: Option<Model>) -> String {
     match answer(id, model) {
         Answer::NotHeld => ops::not_followed(&id.to_base64()),
