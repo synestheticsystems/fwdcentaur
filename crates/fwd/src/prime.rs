@@ -16,7 +16,7 @@ use ankurah_commons::records::ClosedView;
 use anyhow::{Context as _, Result};
 use clap::Parser;
 use fwd_core::daemon;
-use fwd_core::intentions::{self, Assigned, Parts};
+use fwd_core::intentions::{self, Assigned, IntentionParts};
 use fwd_core::model::*;
 use fwd_core::project::{self, NamedProject, Paths};
 use fwd_core::project_graph::{Followed, InProjectView, ProjectGraph, Whose};
@@ -809,7 +809,7 @@ impl PrintedIntention {
         h: &Holding,
         directory: Option<Uuid>,
         project: &Whose,
-        record: &(PlacementView, Parts),
+        record: &(PlacementView, IntentionParts),
     ) -> Result<PrintedIntention> {
         let (placement, (intention, _)) = record;
         let ended = intentions::outcome(there.component_of::<ClosedView>(placement).await?.as_ref())?;

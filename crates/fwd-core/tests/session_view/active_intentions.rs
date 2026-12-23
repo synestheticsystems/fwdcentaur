@@ -42,7 +42,7 @@ async fn the_active_intentions_are_those_assigned_to_the_sessions_own_thread() -
     let json = view(&t.alpha, Reader::Identity("tester")).await?;
     let section = &json["sections"][0];
     assert_eq!((&section["section"], &section["of"]), (&json!("active_intentions"), &json!(5)), "{json}");
-    let row = |record: &(PlacementView, intentions::Parts)| -> Value {
+    let row = |record: &(PlacementView, intentions::IntentionParts)| -> Value {
         let id = json!(record.0.id().to_base64());
         section["records"].as_array().into_iter().flatten().find(|r| r["id"] == id).cloned().unwrap_or(Value::Null)
     };
@@ -95,7 +95,7 @@ async fn a_row_acts_as_the_persons_principal_where_the_intention_is_placed() -> 
     intentions::assign(&t.alpha, t.subagent, &inferred, t.subagent).await?;
 
     let json = view(&t.alpha, Reader::Identity("tester")).await?;
-    let row = |record: &(PlacementView, intentions::Parts)| -> Value {
+    let row = |record: &(PlacementView, intentions::IntentionParts)| -> Value {
         let id = json!(record.0.id().to_base64());
         let rows = json["sections"][0]["records"].as_array().into_iter().flatten();
         rows.clone().find(|r| r["id"] == id).cloned().unwrap_or(Value::Null)

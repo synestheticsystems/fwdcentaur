@@ -11,7 +11,7 @@ use ankurah_commons::records::{ClosedView, EditedView};
 use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::Result;
 use fwd_core::durable;
-use fwd_core::intentions::{self, Parts};
+use fwd_core::intentions::{self, IntentionParts};
 use fwd_core::model::*;
 use fwd_core::ops::{self, MessageContext};
 use fwd_core::project_graph::{InProjectView, ProjectGraph};
@@ -29,7 +29,7 @@ struct World {
     omar: EntityId,
     tide: EntityId,
     reef: EntityId,
-    it: (PlacementView, Parts),
+    it: (PlacementView, IntentionParts),
     seen: RefCell<Vec<EntityId>>,
 }
 

@@ -3,7 +3,7 @@
 //! `Created`, then `Edited` once reworded and `Closed` once fulfilled or withdrawn, placed in a
 //! project by fwd's `Placement` (`project_graph`). Whose words a description holds is a quotation
 //! beside it (`quotation`). A read hands out the views of the components every intention carries
-//! with its placement, `(PlacementView, Parts)`, and the other components are read through
+//! with its placement, `(PlacementView, IntentionParts)`, and the other components are read through
 //! `ProjectGraph::component_of`. An intention is assigned to a principal, or to several, by an
 //! `assigned_to` relation for each, which lives with the intention in its project (D218, D219).
 //! What is done to an intention that whoever works by it must hear of, a response to it, its
@@ -33,7 +33,7 @@ use serde_json::json;
 use std::collections::HashSet;
 
 /// The components every intention carries, which a read takes it by.
-pub type Parts = (IntentionView, CreatedView);
+pub type IntentionParts = (IntentionView, CreatedView);
 
 /// How an intention ended, as its `Closed.outcome` says. The Commons keep no status on an
 /// intention: it is open until it is closed.
@@ -98,7 +98,7 @@ pub async fn create(
     title: &str,
     words: String,
     said_by: Option<EntityId>,
-) -> Result<(PlacementView, Parts)> {
+) -> Result<(PlacementView, IntentionParts)> {
     let title = title.trim().to_string();
     if title.is_empty() {
         bail!("an intention's title cannot be blank");
@@ -110,7 +110,7 @@ pub async fn create(
     let record = Mutable::entity(&*made);
     trx.add(record, &Created { created: at(now), by: principal_ref(by) }).await?;
     // Read through the transaction, the views follow the record once it is committed.
-    let views = <(PlacementView, Parts)>::views_of(record.read())?;
+    let views = <(PlacementView, IntentionParts)>::views_of(record.read())?;
     quotation::quote_given(&trx, record.id(), words, speaker, by, now).await?;
     trx.commit().await?;
     Ok(views)
@@ -124,7 +124,7 @@ pub async fn create(
 pub async fn assign(
     graph: &ProjectGraph,
     by: EntityId,
-    (placement, _): &(PlacementView, Parts),
+    (placement, _): &(PlacementView, IntentionParts),
     to: EntityId,
 ) -> Result<RelationView> {
     if to != by {
@@ -179,7 +179,7 @@ pub async fn holders(graph: &ProjectGraph, intention: EntityId) -> Result<Vec<En
 pub struct Assigned {
     pub id: EntityId,
     pub at: Option<i64>,
-    pub intention: Followed<(PlacementView, Parts)>,
+    pub intention: Followed<(PlacementView, IntentionParts)>,
 }
 
 /// The intentions assigned to `principal`, of any project: the intention each of its accepted
@@ -208,7 +208,7 @@ pub async fn assigned_to(graph: &ProjectGraph, principal: EntityId) -> Result<Ve
     let mut assigned = Vec::new();
     for (at, _, id) in holding {
         if listed.insert(id) {
-            let intention = graph.follow_placed::<Parts>(id).await?;
+            let intention = graph.follow_placed::<IntentionParts>(id).await?;
             assigned.push(Assigned { id, at: Some(at), intention });
         }
     }

@@ -1025,7 +1025,7 @@ async fn fetch(graph: &ProjectGraph, f: &mut Fetched, want: Want, id: EntityId) 
         },
         Want::Intention => {
             if let Held { project, found: (_, (intention, _)), .. } =
-                graph.follow_placed::<crate::intentions::Parts>(id).await?
+                graph.follow_placed::<crate::intentions::IntentionParts>(id).await?
             {
                 f.intentions.insert(id, in_project(intention.title()?, &project));
             }

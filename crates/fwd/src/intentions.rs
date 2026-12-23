@@ -7,7 +7,7 @@ use ankurah_commons::records::{ClosedView, EditedView};
 use anyhow::{bail, Result};
 use clap::Subcommand;
 use fwd_core::decision_log::date;
-use fwd_core::intentions::{self, Assigned, Parts};
+use fwd_core::intentions::{self, Assigned, IntentionParts};
 use fwd_core::model::{MessageView, PlacementView, RelationView};
 use fwd_core::ops::{self, Kind};
 use fwd_core::project_graph::{Followed, InProjectView, ProjectGraph, Whose};
@@ -135,7 +135,7 @@ pub(crate) async fn intention(app: &App, command: IntentionCommand) -> Result<()
             print_made(app, &made).await
         }
         IntentionCommand::List { active: false } => {
-            let mut listed = graph.all_placed::<Parts>().await?;
+            let mut listed = graph.all_placed::<IntentionParts>().await?;
             listed.sort_by_key(|(placement, _)| placement.id());
             print_intentions(app, &listed).await
         }
@@ -174,7 +174,7 @@ pub(crate) async fn intention(app: &App, command: IntentionCommand) -> Result<()
         }
         IntentionCommand::Show { id } => {
             let id = app.id(&id, INTENTION).await?;
-            print_intention(app, &graph.get_placed::<Parts>(id).await?).await
+            print_intention(app, &graph.get_placed::<IntentionParts>(id).await?).await
         }
         IntentionCommand::Respond { id, text } => {
             let record = followed_intention(app, &id).await?;
@@ -187,7 +187,7 @@ pub(crate) async fn intention(app: &App, command: IntentionCommand) -> Result<()
         }
         IntentionCommand::Reword { id, mut title, mut words, said_by, mut note } => {
             given_texts(app, [title.as_mut(), words.as_mut(), note.as_mut()])?;
-            let record = graph.get_placed::<Parts>(app.id(&id, INTENTION).await?).await?;
+            let record = graph.get_placed::<IntentionParts>(app.id(&id, INTENTION).await?).await?;
             let said_by = speaker_named(app, said_by).await?;
             let (title, words, note) = (title.as_deref(), words.as_deref(), note.as_deref());
             intentions::reword(graph, app.me, &record, title, words, said_by, note).await?;
@@ -195,14 +195,14 @@ pub(crate) async fn intention(app: &App, command: IntentionCommand) -> Result<()
         }
         IntentionCommand::Fulfil { id, mut reason, said_by, mut note } => {
             given_texts(app, [reason.as_mut(), note.as_mut()])?;
-            let record = graph.get_placed::<Parts>(app.id(&id, INTENTION).await?).await?;
+            let record = graph.get_placed::<IntentionParts>(app.id(&id, INTENTION).await?).await?;
             let said_by = speaker_named(app, said_by).await?;
             intentions::fulfil(graph, app.me, &record, reason.as_deref(), said_by, note.as_deref()).await?;
             print_intention(app, &record).await
         }
         IntentionCommand::Withdraw { id, mut reason, said_by, mut note } => {
             given_texts(app, [Some(&mut reason), note.as_mut()])?;
-            let record = graph.get_placed::<Parts>(app.id(&id, INTENTION).await?).await?;
+            let record = graph.get_placed::<IntentionParts>(app.id(&id, INTENTION).await?).await?;
             let said_by = speaker_named(app, said_by).await?;
             intentions::withdraw(graph, app.me, &record, &reason, said_by, note.as_deref()).await?;
             print_intention(app, &record).await
@@ -246,9 +246,9 @@ pub(crate) async fn intention(app: &App, command: IntentionCommand) -> Result<()
 
 /// The intention `typed` names, of any project, wherever it is: one is assigned, answered and
 /// taken off from whichever project the command runs in, by a principal of that project.
-async fn followed_intention(app: &App, typed: &str) -> Result<(PlacementView, Parts)> {
+async fn followed_intention(app: &App, typed: &str) -> Result<(PlacementView, IntentionParts)> {
     let id = app.id(typed, INTENTION).await?;
-    match app.graph().follow_placed::<Parts>(id).await? {
+    match app.graph().follow_placed::<IntentionParts>(id).await? {
         Followed::Held { found, .. } => Ok(found),
         Followed::NotHeld => bail!("{} names no intention the node holds", short_id(&id)),
     }
@@ -256,7 +256,11 @@ async fn followed_intention(app: &App, typed: &str) -> Result<(PlacementView, Pa
 
 /// What `assign` answers: the relation that assigns the intention `record`, as JSON `made`, or for
 /// people the intention's heading and to whom it is assigned.
-async fn print_assignment(app: &App, record: &(PlacementView, Parts), assignment: &RelationView) -> Result<()> {
+async fn print_assignment(
+    app: &App,
+    record: &(PlacementView, IntentionParts),
+    assignment: &RelationView,
+) -> Result<()> {
     let graph = app.graph();
     match app.format {
         Format::Text => {
@@ -270,7 +274,10 @@ async fn print_assignment(app: &App, record: &(PlacementView, Parts), assignment
 
 /// An intention's first line for people: its short id, its title, and its project when that is
 /// not `graph`'s.
-async fn heading(graph: &ProjectGraph, (placement, (intention, _)): &(PlacementView, Parts)) -> Result<String> {
+async fn heading(
+    graph: &ProjectGraph,
+    (placement, (intention, _)): &(PlacementView, IntentionParts),
+) -> Result<String> {
     Ok(format!("{} {}{}", short_id(&placement.id()), intention.title()?, elsewhere(graph, placement).await?))
 }
 
@@ -309,7 +316,7 @@ fn given_texts<const N: usize>(app: &App, texts: [Option<&mut String>; N]) -> Re
 /// What a change to the intention `record` answers: the intention as it stands, as JSON or as text
 /// for people; nothing when a pane pressed it, whose view shows the change, so that nothing read
 /// after the change can fail it.
-async fn print_intention(app: &App, record: &(PlacementView, Parts)) -> Result<()> {
+async fn print_intention(app: &App, record: &(PlacementView, IntentionParts)) -> Result<()> {
     match app.format {
         Format::Pane => Ok(()),
         Format::Text => {
@@ -320,7 +327,7 @@ async fn print_intention(app: &App, record: &(PlacementView, Parts)) -> Result<(
     }
 }
 
-async fn print_intentions(app: &App, records: &[(PlacementView, Parts)]) -> Result<()> {
+async fn print_intentions(app: &App, records: &[(PlacementView, IntentionParts)]) -> Result<()> {
     let graph = app.graph();
     match app.format {
         Format::Text => {
@@ -344,7 +351,7 @@ async fn print_intentions(app: &App, records: &[(PlacementView, Parts)]) -> Resu
 /// What `create` answers: the intention it made, or, when that cannot be read back, its id alone
 /// and a note saying so, since it was made all the same and running the command again would make
 /// it twice.
-async fn print_made(app: &App, record: &(PlacementView, Parts)) -> Result<()> {
+async fn print_made(app: &App, record: &(PlacementView, IntentionParts)) -> Result<()> {
     let graph = app.graph();
     let id = record.0.id();
     let unread = |why: anyhow::Error| {
@@ -385,7 +392,7 @@ async fn other_project(graph: &ProjectGraph, project: EntityId) -> Result<Option
 /// An intention as JSON: the fields of its components, its description as `words` and where it
 /// stands as `status`, each principal by its id with its name beside it, whose words its latest
 /// quotation says the description holds (`speaker`), and its project when that is not `graph`'s.
-pub(crate) async fn intention_json(graph: &ProjectGraph, record: &(PlacementView, Parts)) -> Result<Value> {
+pub(crate) async fn intention_json(graph: &ProjectGraph, record: &(PlacementView, IntentionParts)) -> Result<Value> {
     let (placement, (intention, created)) = record;
     let edited = graph.component_of::<EditedView>(placement).await?;
     let closed = graph.component_of::<ClosedView>(placement).await?;
@@ -436,7 +443,7 @@ async fn optional_handle(graph: &ProjectGraph, id: Option<EntityId>) -> Result<O
 /// not `graph`'s; under it, when a quotation names its speaker, whose words the description holds,
 /// when they were written down, and by whom when that was someone else; then the description, and
 /// why it ended when its `Closed` says.
-async fn intention_text(graph: &ProjectGraph, record: &(PlacementView, Parts)) -> Result<String> {
+async fn intention_text(graph: &ProjectGraph, record: &(PlacementView, IntentionParts)) -> Result<String> {
     let (placement, (intention, _)) = record;
     let closed = graph.component_of::<ClosedView>(placement).await?;
     let status = intentions::status(intentions::outcome(closed.as_ref())?);
@@ -469,7 +476,7 @@ async fn elsewhere(graph: &ProjectGraph, placement: &PlacementView) -> Result<St
 /// speaker. None when no quotation names a speaker for it.
 pub(crate) async fn spoken(
     graph: &ProjectGraph,
-    (placement, _): &(PlacementView, Parts),
+    (placement, _): &(PlacementView, IntentionParts),
 ) -> Result<Option<(String, String, Option<String>)>> {
     let Some((Some(speaker), recorded)) = intentions::whose_words(graph, placement.id()).await? else {
         return Ok(None);

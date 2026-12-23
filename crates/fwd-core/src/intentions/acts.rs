@@ -8,7 +8,9 @@
 //! project, where it is placed, whichever project's graph an act is given; what the comment's text
 //! names is read in the graph the act is given, the project its writer names things in.
 
-use super::{assignments, at, followed_principal, outcome, principal_ref, quotation, whose_words, Outcome, Parts};
+use super::{
+    assignments, at, followed_principal, outcome, principal_ref, quotation, whose_words, IntentionParts, Outcome,
+};
 use crate::model::{MessagePriority, PlacementView, PrincipalKind, PrincipalView, RelationStatus};
 use crate::now_ms;
 use crate::ops::{self, MessageContext, Post};
@@ -30,7 +32,7 @@ use anyhow::{bail, Result};
 pub async fn respond(
     graph: &ProjectGraph,
     by: EntityId,
-    (placement, _): &(PlacementView, Parts),
+    (placement, _): &(PlacementView, IntentionParts),
     text: &str,
 ) -> Result<EntityId> {
     let comment = Post::prepare(graph, by, text, MessagePriority::Next, MessageContext::default()).await?;
@@ -49,7 +51,7 @@ pub async fn respond(
 pub async fn reword(
     graph: &ProjectGraph,
     by: EntityId,
-    (placement, (intention, _)): &(PlacementView, Parts),
+    (placement, (intention, _)): &(PlacementView, IntentionParts),
     title: Option<&str>,
     words: Option<&str>,
     said_by: Option<EntityId>,
@@ -113,7 +115,7 @@ fn words_now(words: &str) -> String {
 pub async fn fulfil(
     graph: &ProjectGraph,
     by: EntityId,
-    record: &(PlacementView, Parts),
+    record: &(PlacementView, IntentionParts),
     reason: Option<&str>,
     said_by: Option<EntityId>,
     note: Option<&str>,
@@ -127,7 +129,7 @@ pub async fn fulfil(
 pub async fn withdraw(
     graph: &ProjectGraph,
     by: EntityId,
-    record: &(PlacementView, Parts),
+    record: &(PlacementView, IntentionParts),
     reason: &str,
     said_by: Option<EntityId>,
     note: Option<&str>,
@@ -145,7 +147,7 @@ pub async fn withdraw(
 async fn close(
     graph: &ProjectGraph,
     by: EntityId,
-    (placement, _): &(PlacementView, Parts),
+    (placement, _): &(PlacementView, IntentionParts),
     ending: Outcome,
     reason: Option<&str>,
     said_by: Option<EntityId>,
@@ -196,7 +198,7 @@ async fn close(
 pub async fn unassign_from(
     graph: &ProjectGraph,
     by: EntityId,
-    (placement, _): &(PlacementView, Parts),
+    (placement, _): &(PlacementView, IntentionParts),
     from: &[EntityId],
     note: Option<&str>,
 ) -> Result<Vec<EntityId>> {

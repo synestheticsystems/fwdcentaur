@@ -10,7 +10,7 @@ use ankurah_commons::records::{Closed, ClosedView, Created, EditedView};
 use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::Result;
 use fwd_core::durable;
-use fwd_core::intentions::{self, Assigned, Outcome, Parts, Quoted};
+use fwd_core::intentions::{self, Assigned, IntentionParts, Outcome, Quoted};
 use fwd_core::model::*;
 use fwd_core::ops;
 use fwd_core::project_graph::{Followed, InProjectView, ProjectGraph, Whose};
@@ -38,17 +38,25 @@ async fn world() -> Result<World> {
 }
 
 /// An intention titled `title` that `by` records in alpha, in `said_by`'s words.
-async fn intention(w: &World, by: EntityId, title: &str, said_by: Option<EntityId>) -> Result<(PlacementView, Parts)> {
+async fn intention(
+    w: &World,
+    by: EntityId,
+    title: &str,
+    said_by: Option<EntityId>,
+) -> Result<(PlacementView, IntentionParts)> {
     intentions::create(&w.alpha, by, title, format!("{title}, in the speaker's words"), said_by).await
 }
 
 /// Whose words the intention `record` holds, as its latest quotation says.
-async fn speaker(w: &World, (placement, _): &(PlacementView, Parts)) -> Result<Option<EntityId>> {
+async fn speaker(w: &World, (placement, _): &(PlacementView, IntentionParts)) -> Result<Option<EntityId>> {
     Ok(intentions::whose_words(&w.alpha, placement.id()).await?.and_then(|(speaker, _)| speaker))
 }
 
 /// The quotations of the intention `record`'s words, by their words.
-async fn quoted(w: &World, (placement, _): &(PlacementView, Parts)) -> Result<Vec<(String, (PlacementView, Quoted))>> {
+async fn quoted(
+    w: &World,
+    (placement, _): &(PlacementView, IntentionParts),
+) -> Result<Vec<(String, (PlacementView, Quoted))>> {
     let mut found = Vec::new();
     for r in w.alpha.relations_to(placement.id(), Some(RelationKind::RelatesTo)).await? {
         let quotation: (PlacementView, Quoted) = w.alpha.get_placed(r.from_id()?).await?;
@@ -122,7 +130,7 @@ async fn recorded_at(w: &World, quotation: &PlacementView, at: i64) -> Result<()
 }
 
 /// When the words of the intention `record`'s latest quotation were recorded.
-async fn latest(w: &World, (placement, _): &(PlacementView, Parts)) -> Result<i64> {
+async fn latest(w: &World, (placement, _): &(PlacementView, IntentionParts)) -> Result<i64> {
     let (_, recorded) = intentions::whose_words(&w.alpha, placement.id()).await?.expect("quoted");
     Ok(recorded.created()?.unix_millis())
 }
@@ -171,7 +179,7 @@ async fn an_ended_intention_is_neither_reworded_nor_ended_again_and_a_withdrawal
 
 /// Reopens the intention `record` as the Commons reopen a record, which another of their readers may
 /// do: every field of its `Closed` cleared, the component left on it.
-async fn reopen(w: &World, (placement, _): &(PlacementView, Parts)) -> Result<()> {
+async fn reopen(w: &World, (placement, _): &(PlacementView, IntentionParts)) -> Result<()> {
     let trx = w.alpha.begin();
     {
         let closed = trx.edit_placed::<Closed>(placement)?;

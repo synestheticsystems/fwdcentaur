@@ -6,7 +6,7 @@
 use super::text::{plain, unpaged_block, LINE_LIMIT, TITLE_LIMIT};
 use super::{pane_action, Act, Action, Byline, Input, Person, Row, RowKind, Tag, Tone, NOT_FOUND};
 use crate::decision_log::date;
-use crate::intentions::{self, Assigned, Parts};
+use crate::intentions::{self, Assigned, IntentionParts};
 use crate::model::{PlacementView, PrincipalKind, PrincipalView};
 use crate::ops::and_list;
 use crate::project_graph::{Followed, ProjectGraph, ProjectRecord, Whose};
@@ -24,7 +24,7 @@ pub(super) struct HeldIntention {
     pub(super) id: EntityId,
     there: ProjectGraph,
     read_in: ProjectRecord,
-    followed: Followed<(PlacementView, Parts)>,
+    followed: Followed<(PlacementView, IntentionParts)>,
     holding: Vec<EntityId>,
     /// When it came to the session, in milliseconds since the epoch: its assignment to a principal
     /// of the session's own thread, the latest where several hold it.
@@ -92,7 +92,7 @@ impl HeldIntention {
     async fn read_row(
         &self,
         project: &Whose,
-        record: &(PlacementView, Parts),
+        record: &(PlacementView, IntentionParts),
         person: &Person,
         names: &HashMap<EntityId, String>,
         quoted: &mut Vec<EntityId>,

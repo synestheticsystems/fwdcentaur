@@ -12,7 +12,7 @@ use ankurah_commons::property::Timestamp;
 use ankurah_commons::records::Closed;
 use anyhow::{anyhow, Result};
 use fwd_core::daemon::{self, Autostart, Client};
-use fwd_core::intentions::Parts;
+use fwd_core::intentions::IntentionParts;
 use fwd_core::model::PlacementView;
 use fwd_core::project::{NamedProject, Paths};
 use serde_json::Value;
@@ -187,7 +187,7 @@ async fn an_intention_whose_status_cannot_be_read_is_counted_and_the_rest_listed
     }
     let client = s.client(&s.alpha).await?;
     let id: EntityId = paused.parse().map_err(|e| anyhow!("{e:?}"))?;
-    let (placement, _): (PlacementView, Parts) = client.graph.get_placed(id).await?;
+    let (placement, _): (PlacementView, IntentionParts) = client.graph.get_placed(id).await?;
     let trx = client.graph.begin();
     let record = trx.edit_placed::<Intention>(&placement)?;
     let closed =

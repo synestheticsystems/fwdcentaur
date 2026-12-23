@@ -31,7 +31,7 @@ use crate::session::{self, graph};
 use ankurah::EntityId;
 use anyhow::bail;
 use cross_out::CrossOut;
-use fwd_core::intentions::Parts;
+use fwd_core::intentions::IntentionParts;
 use fwd_core::model::PlacementView;
 use fwd_core::ops::and_list;
 use fwd_core::project_graph::{Followed, ProjectGraph};
@@ -224,8 +224,8 @@ fn sent_to(done: &str, holders: &[String]) -> String {
 
 /// The intention `id`, followed wherever it is placed, and the graph of its project, where every
 /// act on it is made, as the document's actions name the person's principal there.
-async fn placed(id: EntityId) -> anyhow::Result<(ProjectGraph, (PlacementView, Parts))> {
-    match graph().follow_placed::<Parts>(id).await? {
+async fn placed(id: EntityId) -> anyhow::Result<(ProjectGraph, (PlacementView, IntentionParts))> {
+    match graph().follow_placed::<IntentionParts>(id).await? {
         Followed::Held { found, .. } => Ok((graph().graph_of(&found.0)?, found)),
         Followed::NotHeld => bail!("this page finds no such intention, so nothing was sent"),
     }

@@ -11,7 +11,7 @@ use ankurah_commons::records::Created;
 use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::Result;
 use fwd_core::durable;
-use fwd_core::intentions::{self, Parts};
+use fwd_core::intentions::{self, IntentionParts};
 use fwd_core::model::{PlacementView, PrincipalKind};
 use fwd_core::ops;
 use fwd_core::project_graph::{Followed, ProjectGraph, ProjectGraphError, Whose};
@@ -26,7 +26,7 @@ async fn node_on(path: &Path) -> Result<Context> {
 /// What `graph` lists of the intentions titled "Readers keep their place": each one's id, title and
 /// who wrote it down.
 async fn listed(graph: &ProjectGraph) -> Result<Vec<(EntityId, String, EntityId)>> {
-    let listed: Vec<(PlacementView, Parts)> = graph.fetch_placed("title = 'Readers keep their place'").await?;
+    let listed: Vec<(PlacementView, IntentionParts)> = graph.fetch_placed("title = 'Readers keep their place'").await?;
     listed.iter().map(|(_, (i, c))| Ok((i.id(), i.title()?, *c.by()?))).collect()
 }
 
@@ -72,12 +72,12 @@ async fn an_intention_made_in_one_transaction_is_listed_in_its_project_alone_and
     assert_eq!(listed(&alpha).await?, vec![(intention, title.clone(), person)]);
     assert_eq!(listed(&beta).await?, vec![]);
 
-    let (_, (i, c)): (PlacementView, Parts) = alpha.get_placed(intention).await?;
+    let (_, (i, c)): (PlacementView, IntentionParts) = alpha.get_placed(intention).await?;
     assert_eq!(
         (i.description()?.as_str(), c.created()?.unix_millis()),
         ("When I come back, the list is where I left it.", 1_700_000_000_000)
     );
-    let refused = beta.get_placed::<Parts>(intention).await.map(|_| ()).expect_err("alpha's record");
+    let refused = beta.get_placed::<IntentionParts>(intention).await.map(|_| ()).expect_err("alpha's record");
     assert!(
         matches!(refused, ProjectGraphError::InAnotherProject { record, .. } if record == intention),
         "{refused:?}"

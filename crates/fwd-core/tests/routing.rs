@@ -208,7 +208,7 @@ async fn a_step_added_to_another_projects_task_tells_its_creator_and_assignee_th
 
 /// An intention of alpha's in the person's words, which impl-alice wrote down for them and which is
 /// assigned to impl-alice in alpha and in beta.
-async fn held_in_both(a: &People, b: &People) -> Result<(PlacementView, intentions::Parts)> {
+async fn held_in_both(a: &People, b: &People) -> Result<(PlacementView, intentions::IntentionParts)> {
     let words = "The list stays where I left it.".to_string();
     let it = intentions::create(&a.graph, a.alice, "Readers keep their place", words, Some(a.daniel)).await?;
     intentions::assign(&a.graph, a.alice, &it, a.alice).await?;
@@ -226,7 +226,7 @@ async fn plan(graph: &ProjectGraph, id: EntityId) -> Result<Vec<Planned>> {
 async fn respond(
     a: &People,
     by: EntityId,
-    it: &(PlacementView, intentions::Parts),
+    it: &(PlacementView, intentions::IntentionParts),
     text: &str,
 ) -> Result<(EntityId, Vec<Planned>)> {
     let made = intentions::respond(&a.graph, by, it, text).await?;
