@@ -1104,7 +1104,7 @@ impl ProjectTransaction {
         &'trx self,
         view: &V,
     ) -> Result<MutableBorrow<'rec, <V::Model as Model>::Mutable>, ProjectGraphError> {
-        self.owned(view)?;
+        self.refuse_of_another_project(view)?;
         Ok(self.trx.edit::<V::Model>(view.entity())?)
     }
 
@@ -1121,13 +1121,13 @@ impl ProjectTransaction {
         &'trx self,
         own: &impl InProjectView,
     ) -> Result<MutableBorrow<'rec, C::Mutable>, ProjectGraphError> {
-        self.owned(own)?;
+        self.refuse_of_another_project(own)?;
         self.ctx.resolve_model_id::<C>().await.map_err(RetrievalError::from)?;
         Ok(self.trx.edit::<C>(own.entity())?)
     }
 
     /// Refuses a record of another project.
-    fn owned(&self, view: &impl InProjectView) -> Result<(), ProjectGraphError> {
+    fn refuse_of_another_project(&self, view: &impl InProjectView) -> Result<(), ProjectGraphError> {
         match view.project_id()? {
             project if project == self.project => Ok(()),
             project => Err(ProjectGraphError::OfAnotherProject { record: view.id(), project }),
