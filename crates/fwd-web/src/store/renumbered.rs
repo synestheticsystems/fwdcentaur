@@ -179,9 +179,15 @@ impl Asked {
         }
     }
 
-    /// What the daemon was asked and has answered of `id`; none of an id it was not asked about.
-    fn answer_for(&self, id: EntityId) -> Option<Answer> {
-        self.answers.get(&id).copied()
+    /// The record `id` names now, as far as the page can tell: the record it was renumbered to,
+    /// once the daemon has answered that it is an id that record had before, and `id` itself
+    /// otherwise: until the daemon has answered, when the project keeps no such former id, and
+    /// when its read failed.
+    fn current(&self, id: EntityId) -> EntityId {
+        match self.answers.get(&id) {
+            Some(Answer::Renumbered(record)) => *record,
+            Some(Answer::Waiting(_) | Answer::NotFormer | Answer::Failed) | None => id,
+        }
     }
 }
 
@@ -195,11 +201,10 @@ pub(super) struct Renumbered {
 }
 
 impl Renumbered {
-    /// The record `id` names now, as far as the page can tell: the record it was renumbered to,
-    /// once the daemon has answered that it is an id that record had before; `id` itself when the
-    /// page lists a record by it (`standing`), when the project keeps no such former id, when its
-    /// read failed, and until the daemon has answered. The reader running now names `id` until it
-    /// runs again or leaves the page, and runs again when the daemon answers for it.
+    /// The record `id` names now, as far as the page can tell: `id` itself when the page lists a
+    /// record by it (`standing`), and else what the daemon was asked and has answered of it says
+    /// ([`Asked::current`]). The reader running now names `id` until it runs again or leaves the
+    /// page, and runs again when the daemon answers for it.
     pub(super) fn current(&self, id: EntityId, standing: Standing) -> EntityId {
         // A lookup made outside any reader, as in an event handler, names nothing, since nothing
         // would give the id back.
@@ -217,10 +222,7 @@ impl Renumbered {
             self.settle();
         }
         self.readers.track(id);
-        match lock(&self.asked).answer_for(id) {
-            Some(Answer::Renumbered(record)) => record,
-            Some(Answer::Waiting(_) | Answer::NotFormer | Answer::Failed) | None => id,
-        }
+        lock(&self.asked).current(id)
     }
 
     /// Settles the ids ([`Asked::settle`]) once the readers running now have named what they
@@ -311,18 +313,18 @@ mod tests {
         assert_eq!(asked.take(id(1), Standing::NotListed), Met::Named { settle: false }, "the second");
         let Settled { asking, ask, let_go } = asked.settle();
         assert_eq!((ask, let_go), (vec![id(1)], vec![]), "one read");
-        assert_eq!(asked.answer_for(id(1)), Some(Answer::Waiting(asking)), "asked, not answered");
+        assert_eq!(asked.current(id(1)), id(1), "asked, not answered: the id as it is");
         // While that read is under way a reader names another id: the settling it starts asks
         // about that one alone, and not again about the id the daemon has yet to answer for.
         assert_eq!(asked.take(id(2), Standing::NotListed), Met::Named { settle: true });
         assert_eq!(settled(&mut asked), (vec![id(2)], vec![]), "1 is asked about once");
         assert!(asked.answered(id(1), asking, Answer::Renumbered(id(9))));
-        assert_eq!(asked.answer_for(id(1)), Some(Answer::Renumbered(id(9))), "what either reader is told");
+        assert_eq!(asked.current(id(1)), id(9), "what either reader is told");
         // One of the two goes: the other still names the id, so its answer stays and nothing is
         // read again.
         assert!(!asked.give_back(id(1)));
         assert_eq!(settled(&mut asked), (vec![], vec![]));
-        assert_eq!(asked.answer_for(id(1)), Some(Answer::Renumbered(id(9))));
+        assert_eq!(asked.current(id(1)), id(9));
     }
 
     #[test]
@@ -338,7 +340,7 @@ mod tests {
         assert_eq!(settled(&mut asked), (vec![], vec![]), "neither let go nor asked about again");
         // The read under way answers for it.
         assert!(asked.answered(id(1), asking, Answer::Renumbered(id(9))));
-        assert_eq!(asked.answer_for(id(1)), Some(Answer::Renumbered(id(9))));
+        assert_eq!(asked.current(id(1)), id(9));
     }
 
     #[test]
@@ -356,7 +358,7 @@ mod tests {
         assert_eq!(asked.take(id(1), Standing::NotListed), Met::Named { settle: false }, "one is on its way");
         assert!(!asked.give_back(id(2)));
         assert_eq!(settled(&mut asked), (vec![], vec![id(2)]), "1 is not read again, and 2 is let go");
-        assert_eq!(asked.answer_for(id(1)), Some(Answer::Renumbered(id(9))), "kept");
+        assert_eq!(asked.current(id(1)), id(9), "kept");
         assert_eq!(asked.answers.keys().copied().collect::<Vec<_>>(), vec![id(1)], "nothing is kept of 2");
         // A reader that names 2 later starts a read of its own.
         assert_eq!(asked.take(id(2), Standing::NotListed), Met::Named { settle: true });
@@ -397,13 +399,13 @@ mod tests {
             assert_eq!(ask, vec![id(1)], "{case}: named again, it is asked about anew");
             if matches!(ends, BeforeTheReadMadeSince) {
                 assert!(!asked.answered(id(1), before, of_before), "{case}");
-                assert_eq!(asked.answer_for(id(1)), Some(Answer::Waiting(since)), "{case}: the page still waits");
+                assert_eq!(asked.answers.get(&id(1)), Some(&Answer::Waiting(since)), "{case}: the page still waits");
             }
             assert!(asked.answered(id(1), since, of_since), "{case}: the read the page waits for");
             if matches!(ends, AfterTheReadMadeSince) {
                 assert!(!asked.answered(id(1), before, of_before), "{case}: no reader is run again for it");
             }
-            assert_eq!(asked.answer_for(id(1)), Some(of_since), "{case}");
+            assert_eq!(asked.answers.get(&id(1)), Some(&of_since), "{case}");
         }
     }
 
@@ -426,14 +428,18 @@ mod tests {
         assert_eq!(told(&whole, Ok(FormerIds::default())), Answer::NotFormer, "the read answered: none starts so");
         let failed = told(&whole, Err(RetrievalError::Other("the daemon is away".into())));
         assert_eq!(failed, Answer::Failed, "the page cannot tell");
-        // Each is kept as what it is.
+        // Each is kept as what it is, and a reader of either is told the id as it is.
         let mut asked = Asked::default();
         asked.take(id(1), Standing::NotListed);
         asked.take(id(2), Standing::NotListed);
         let asking = asked.settle().asking;
         assert!(asked.answered(id(1), asking, failed));
         assert!(asked.answered(id(2), asking, Answer::NotFormer));
-        assert_eq!((asked.answer_for(id(1)), asked.answer_for(id(2))), (Some(Answer::Failed), Some(Answer::NotFormer)));
+        assert_eq!(
+            (asked.answers.get(&id(1)), asked.answers.get(&id(2))),
+            (Some(&Answer::Failed), Some(&Answer::NotFormer))
+        );
+        assert_eq!((asked.current(id(1)), asked.current(id(2))), (id(1), id(2)));
     }
 
     #[test]
