@@ -25,6 +25,12 @@
 //! the page names a record of another project with its project's name ([`named`]). The relations at
 //! a record ([`relations_of`]) are those its project made and those another project made that
 //! touch it, each kept while either read holds it ([`Ends`]).
+//!
+//! An id that a route or a text names and the standing queries list no record by may be one a
+//! record had before the project's records were renumbered: the page asks the daemon about it when
+//! a reader meets it ([`current`], `store/renumbered.rs`).
+
+mod renumbered;
 
 use ankurah::changes::{ChangeSet, ItemChange};
 use ankurah::signals::{Get as AnkurahGet, Subscribe, SubscriptionGuard};
@@ -46,6 +52,7 @@ use crate::clock;
 use crate::followed::{Answer, Following};
 use crate::session::graph;
 use crate::thread::Model;
+use renumbered::{Renumbered, Standing};
 use std::fmt;
 
 /// One kind of record the page reads: its project's, which its lists show, and those it names and
@@ -82,6 +89,9 @@ struct Store {
     former_ids: Option<LiveQuery<FormerIdView>>,
     /// Whether the daemon has answered every standing query above (`standing_loaded`).
     answered: ArcRwSignal<bool>,
+    /// The ids readers meet that the queries above list no record by, and what the daemon answers
+    /// of each (`current`).
+    renumbered: Renumbered,
     /// The readers of each entity looked up by its id in the queries above.
     arrivals: Arrivals,
     /// The relations at each entity (`relations_of`).
@@ -260,6 +270,7 @@ pub fn open_with(tasks: Tasks, reads: &[Collection]) -> Result<(), String> {
         decisions,
         former_ids,
         answered: ArcRwSignal::new(false),
+        renumbered: Renumbered::default(),
         arrivals,
         ends,
         _watching: watching,
@@ -332,10 +343,21 @@ pub fn former_ids() -> FormerIds {
     FormerIds::from_views(&opened(&store().former_ids, Collection::FormerIds).get())
 }
 
-/// The record `id` names now: the one it was renumbered to when it is a former id, and itself
-/// otherwise.
+/// The record `id` names now: the one it was renumbered to when it is an id a record of the
+/// project had before, and itself otherwise. An id the standing queries list a record by is taken
+/// as it is; any other is asked of the daemon once they have answered, and is itself until the
+/// daemon has answered for it (`store/renumbered.rs`). Read inside a closure, which names the id
+/// until it runs again or leaves the page, and runs again when the daemon answers.
 pub fn current(id: EntityId) -> EntityId {
-    former_ids().named(&id.to_base64()).unwrap_or(id)
+    let store = store();
+    let standing = if kinds_read(store).into_iter().any(|model| listed(store, model, id)) {
+        Standing::Listed
+    } else if !standing_loaded() {
+        Standing::Loading
+    } else {
+        Standing::NotListed
+    };
+    store.renumbered.current(id, standing)
 }
 
 /// Whether the daemon has answered every standing query, so that an empty result means none

@@ -1,0 +1,319 @@
+//! The ids the page meets that it lists no record by. Each may be an id a record had before the
+//! project's records were renumbered (`fwd_core::former_ids`): a route's, from a bookmark or a
+//! note, or a reference's, in a text written before then. A project keeps a former id for every
+//! id each of its records has had, which can come to more than one read selects, so an id is not
+//! looked up in a list of them all: the page asks the daemon about it when it meets it, by a read
+//! of the project's own former ids that start with it
+//! (`fwd_core::project_graph::ProjectGraph::own_former_ids_starting`), one range of their text,
+//! which selects only what starts so.
+//!
+//! Which ids are asked about, what was answered and when an answer is let go is decided here and
+//! nowhere else:
+//!
+//! - A reader meets an id in a closure ([`Renumbered::current`]). The id is asked about once the
+//!   daemon has answered the page's standing queries and none of them lists a record by it
+//!   ([`Standing`]), as a lookup names a record the page does not list only then
+//!   (`store::look_up`); an id the page lists is taken as it is, with no read.
+//! - An id is asked about once, however many readers name it, and what the daemon answered is
+//!   kept for as long as a reader names the id and no longer ([`Asked`]), as the page keeps a
+//!   record it names and does not list (`followed.rs`), so that nothing here grows with the
+//!   page's life. A former id is written by the move that renumbers records and by nothing else,
+//!   so the page reads it once and does not listen.
+//! - A read that failed is told apart from the answer that the project keeps no such former id
+//!   ([`Answer`]).
+
+use super::{lock, Arrivals};
+use crate::followed::Leases;
+use crate::session::graph;
+use ankurah::error::RetrievalError;
+use ankurah::EntityId;
+use futures::future::join_all;
+use fwd_core::former_ids::FormerIds;
+use fwd_core::model::FormerIdView;
+use leptos::prelude::{on_cleanup, Owner};
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+use wasm_bindgen_futures::spawn_local;
+
+/// What the page's standing queries say of an id a reader meets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Standing {
+    /// The daemon has not answered them yet, so a record of the project may still be on its way.
+    Loading,
+    /// One of them lists a record by the id.
+    Listed,
+    /// The daemon has answered them, and none lists a record by the id.
+    NotListed,
+}
+
+/// What the page can say of an id it asked the daemon about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Answer {
+    /// The daemon has not answered the read yet.
+    Waiting,
+    /// The id is one this record had before it was renumbered.
+    Renumbered(EntityId),
+    /// The daemon answered, and the project keeps no such former id.
+    NotFormer,
+    /// The read failed, so the page cannot tell.
+    Failed,
+}
+
+/// What becomes of an id a reader meets ([`Asked::take`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Met {
+    /// The page takes it as it is, and the reader names nothing.
+    AsItIs,
+    /// The reader names it until it gives it back ([`Asked::give_back`]). `settle` says that the
+    /// ids must be settled ([`Asked::settle`]), now that a reader names one no reader named, and
+    /// that no settling is on its way already.
+    Named { settle: bool },
+}
+
+/// What settling the ids found ([`Asked::settle`]).
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Settled {
+    /// The ids to ask the daemon about now.
+    ask: Vec<EntityId>,
+    /// The ids whose answers were let go.
+    let_go: Vec<EntityId>,
+}
+
+/// Which ids the page has asked the daemon about and what it answered of each, apart from the
+/// reads themselves, so that what the page says of an id is worked out as data.
+#[derive(Debug, Default)]
+struct Asked {
+    leases: Leases,
+    /// What the daemon answered of each id it was asked about, [`Answer::Waiting`] until it has:
+    /// the ids some reader named when the ids were last settled.
+    answers: BTreeMap<EntityId, Answer>,
+    /// Whether a settling of the ids is on its way.
+    pending: bool,
+}
+
+impl Asked {
+    /// A reader meets `id`, of which the page's standing queries say `standing`. The page asks
+    /// about an id only once the daemon has answered them and none lists a record by it; any other
+    /// is taken as it is.
+    fn take(&mut self, id: EntityId, standing: Standing) -> Met {
+        if standing != Standing::NotListed {
+            return Met::AsItIs;
+        }
+        let named = self.leases.take(id);
+        Met::Named { settle: self.wants_settling(named) }
+    }
+
+    /// A reader of `id` is gone: true when the ids must be settled, now that no reader names it,
+    /// and no settling is on its way already.
+    fn give_back(&mut self, id: EntityId) -> bool {
+        let gone = self.leases.give_back(id);
+        self.wants_settling(gone)
+    }
+
+    /// Whether a settling must be put on its way, now that the ids readers name `changed`: one
+    /// already on its way takes the ids as they are when it arrives, so they are settled once.
+    fn wants_settling(&mut self, changed: bool) -> bool {
+        let wanted = changed && !self.pending;
+        self.pending |= wanted;
+        wanted
+    }
+
+    /// The settling on its way arrives: what was answered of the ids no reader names any longer
+    /// is let go, and each id a reader names that the daemon was not asked about is to be asked
+    /// about now, once. A reader that ran again meanwhile, giving its id back and naming it anew,
+    /// finds its answer kept and starts no second read.
+    fn settle(&mut self) -> Settled {
+        self.pending = false;
+        let named = self.leases.ids();
+        let let_go: Vec<EntityId> = self.answers.keys().filter(|id| !named.contains(id)).copied().collect();
+        for id in &let_go {
+            self.answers.remove(id);
+        }
+        let ask: Vec<EntityId> = named.into_iter().filter(|id| !self.answers.contains_key(id)).collect();
+        for id in &ask {
+            self.answers.insert(*id, Answer::Waiting);
+        }
+        Settled { ask, let_go }
+    }
+
+    /// The read for `id` ended, with `answer`; an answer for an id let go meanwhile is dropped.
+    fn answered(&mut self, id: EntityId, answer: Answer) {
+        if let Some(kept) = self.answers.get_mut(&id) {
+            *kept = answer;
+        }
+    }
+
+    /// What the page can say of `id`, which a reader names.
+    fn answer_for(&self, id: EntityId) -> Answer {
+        self.answers.get(&id).copied().unwrap_or(Answer::Waiting)
+    }
+}
+
+/// The ids the page's readers name that it lists no record by: what the daemon was asked and has
+/// answered of each ([`Asked`]), and the readers to run again when it answers.
+#[derive(Clone, Default)]
+pub(super) struct Renumbered {
+    asked: Arc<Mutex<Asked>>,
+    /// The readers of each id asked about, run again when the daemon answers for it.
+    readers: Arrivals,
+}
+
+impl Renumbered {
+    /// The record `id` names now, as far as the page can tell: the record it was renumbered to,
+    /// once the daemon has answered that it is an id that record had before; `id` itself when the
+    /// page lists a record by it (`standing`), when the project keeps no such former id, and until
+    /// the daemon has answered. The reader running now names `id` until it runs again or leaves
+    /// the page, and runs again when the daemon answers for it.
+    pub(super) fn current(&self, id: EntityId, standing: Standing) -> EntityId {
+        // A lookup made outside any reader, as in an event handler, names nothing, since nothing
+        // would give the id back.
+        if Owner::current().is_none() {
+            return id;
+        }
+        let Met::Named { settle } = lock(&self.asked).take(id, standing) else { return id };
+        let this = self.clone();
+        on_cleanup(move || {
+            if lock(&this.asked).give_back(id) {
+                this.settle();
+            }
+        });
+        if settle {
+            self.settle();
+        }
+        self.readers.track(id);
+        match lock(&self.asked).answer_for(id) {
+            Answer::Renumbered(record) => record,
+            Answer::Waiting | Answer::NotFormer | Answer::Failed => id,
+        }
+    }
+
+    /// Settles the ids ([`Asked::settle`]) once the readers running now have named what they
+    /// name: asks the daemon about each id it was not asked about, the reads side by side, and
+    /// runs the readers of each again with its answer.
+    fn settle(&self) {
+        let this = self.clone();
+        spawn_local(async move {
+            let Settled { ask, let_go } = lock(&this.asked).settle();
+            for id in let_go {
+                this.readers.forget(id);
+            }
+            let answers = join_all(ask.iter().copied().map(answer)).await;
+            {
+                let mut asked = lock(&this.asked);
+                for (id, answer) in ask.iter().zip(answers) {
+                    asked.answered(*id, answer);
+                }
+            }
+            for id in ask {
+                this.readers.fire(id);
+            }
+        });
+    }
+}
+
+/// What the daemon answers of `id`.
+async fn answer(id: EntityId) -> Answer {
+    let whole = id.to_base64();
+    told(&whole, read(&whole).await.map(|found| FormerIds::from_views(&found)))
+}
+
+/// What a read of the project's former ids that start with the id `whole` says of it: the record
+/// that the former id of that text names now; that the project keeps no such former id; or, of a
+/// read that failed, that the page cannot tell, which is neither.
+fn told(whole: &str, read: Result<FormerIds, RetrievalError>) -> Answer {
+    match read {
+        Ok(former) => former.named(whole).map_or(Answer::NotFormer, Answer::Renumbered),
+        Err(e) => {
+            tracing::warn!("the read of the former id {whole} failed: {e}");
+            Answer::Failed
+        }
+    }
+}
+
+/// The project's own former ids that start with `start`, an id: one read of a range.
+async fn read(start: &str) -> Result<Vec<FormerIdView>, RetrievalError> {
+    graph().own_former_ids_starting(start).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn id(n: u8) -> EntityId {
+        EntityId::from_bytes([n; 32])
+    }
+
+    #[test]
+    fn two_readers_of_one_id_start_one_read_and_its_answer_reaches_both() {
+        let mut asked = Asked::default();
+        assert_eq!(asked.take(id(1), Standing::NotListed), Met::Named { settle: true }, "the first reader");
+        assert_eq!(asked.take(id(1), Standing::NotListed), Met::Named { settle: false }, "the second");
+        assert_eq!(asked.settle(), Settled { ask: vec![id(1)], let_go: vec![] }, "one read");
+        assert_eq!(asked.answer_for(id(1)), Answer::Waiting, "asked, not answered");
+        asked.answered(id(1), Answer::Renumbered(id(9)));
+        assert_eq!(asked.answer_for(id(1)), Answer::Renumbered(id(9)), "what either reader is told");
+        // One of the two goes: the other still names the id, so its answer stays and nothing is
+        // read again.
+        assert!(!asked.give_back(id(1)));
+        assert_eq!(asked.settle(), Settled::default());
+        assert_eq!(asked.answer_for(id(1)), Answer::Renumbered(id(9)));
+    }
+
+    #[test]
+    fn an_answer_is_let_go_with_its_last_reader_and_kept_for_a_reader_that_runs_again() {
+        let mut asked = Asked::default();
+        asked.take(id(1), Standing::NotListed);
+        asked.take(id(2), Standing::NotListed);
+        assert_eq!(asked.settle().ask, vec![id(1), id(2)]);
+        asked.answered(id(1), Answer::Renumbered(id(9)));
+        asked.answered(id(2), Answer::NotFormer);
+        // The reader of 1 runs again, as it does when its answer arrives: it gives its id back and
+        // names it again before the ids are settled. The reader of 2 leaves the page.
+        assert!(asked.give_back(id(1)), "the ids must be settled");
+        assert_eq!(asked.take(id(1), Standing::NotListed), Met::Named { settle: false }, "one is on its way");
+        assert!(!asked.give_back(id(2)));
+        assert_eq!(
+            asked.settle(),
+            Settled { ask: vec![], let_go: vec![id(2)] },
+            "1 is not read again, and 2 is let go"
+        );
+        assert_eq!(asked.answer_for(id(1)), Answer::Renumbered(id(9)), "kept");
+        assert_eq!(asked.answers.keys().copied().collect::<Vec<_>>(), vec![id(1)], "nothing is kept of 2");
+        // Its read ending after it was let go leaves nothing behind either.
+        asked.answered(id(2), Answer::NotFormer);
+        assert!(!asked.answers.contains_key(&id(2)));
+        // A reader that names 2 later starts a read of its own.
+        assert_eq!(asked.take(id(2), Standing::NotListed), Met::Named { settle: true });
+        assert_eq!(asked.settle().ask, vec![id(2)]);
+    }
+
+    #[test]
+    fn a_failed_read_is_not_the_answer_that_the_project_keeps_no_such_former_id() {
+        let whole = id(1).to_base64();
+        let kept: FormerIds = [(whole.clone(), id(9))].into_iter().collect();
+        assert_eq!(told(&whole, Ok(kept)), Answer::Renumbered(id(9)));
+        assert_eq!(told(&whole, Ok(FormerIds::default())), Answer::NotFormer, "the read answered: none starts so");
+        let failed = told(&whole, Err(RetrievalError::Other("the daemon is away".into())));
+        assert_eq!(failed, Answer::Failed, "the page cannot tell");
+        // Each is kept as what it is.
+        let mut asked = Asked::default();
+        asked.take(id(1), Standing::NotListed);
+        asked.take(id(2), Standing::NotListed);
+        asked.settle();
+        asked.answered(id(1), failed);
+        asked.answered(id(2), Answer::NotFormer);
+        assert_eq!((asked.answer_for(id(1)), asked.answer_for(id(2))), (Answer::Failed, Answer::NotFormer));
+    }
+
+    #[test]
+    fn an_id_the_page_lists_or_cannot_yet_tell_of_starts_no_read() {
+        let mut asked = Asked::default();
+        assert_eq!(asked.take(id(1), Standing::Listed), Met::AsItIs, "the page lists a record by it");
+        assert_eq!(asked.take(id(2), Standing::Loading), Met::AsItIs, "a record of the project may be on its way");
+        assert!(asked.leases.ids().is_empty(), "no reader names either");
+        assert_eq!(asked.settle(), Settled::default(), "and nothing is asked of the daemon");
+        // Once the standing queries have answered and none lists it, it is asked about.
+        assert_eq!(asked.take(id(2), Standing::NotListed), Met::Named { settle: true });
+        assert_eq!(asked.settle().ask, vec![id(2)]);
+    }
+}
