@@ -47,15 +47,17 @@ impl Scratch {
     }
 
     /// `fwd <args>` in `dir`, reaching this scratch daemon only, with none of the caller's settings
-    /// that would choose another project, principal or agent; stamped, as the fwd plugin stamps a
-    /// command, with the session's agent `agent` (`main` for its own thread) when one is given.
+    /// that would choose another project, principal or agent, colour what clap writes or put log
+    /// lines on standard error; stamped, as the fwd plugin stamps a command, with the session's
+    /// agent `agent` (`main` for its own thread) when one is given.
     fn command(&self, dir: &Path, agent: Option<&str>, args: &[&str]) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_fwd"));
         command
             .current_dir(dir)
             .env("FWD_RUNTIME_DIR", self.dir.path().join("run"))
             .env("FWD_DATA_DIR", self.dir.path().join("data"))
-            .env("FWD_DEV_RUNNER_DIR", self.dir.path().join("dev-runner"));
+            .env("FWD_DEV_RUNNER_DIR", self.dir.path().join("dev-runner"))
+            .env("NO_COLOR", "1");
         for name in [
             "FWD_PROJECT",
             "FWD_AS",
@@ -67,6 +69,7 @@ impl Scratch {
             "FWD_CLAUDE_APP_SESSION",
             "CLAUDE_CODE_SESSION_ID",
             "CLAUDE_CODE_HOST_SESSION_ID",
+            "RUST_LOG",
         ] {
             command.env_remove(name);
         }
@@ -292,7 +295,8 @@ fn the_old_name_prints_what_context_prints_and_says_that_the_command_is_context_
         let said_by_old_name = [vec![sentence.clone()], said].concat();
         assert_eq!(by_old_name, (printed, said_by_old_name, ended), "{flags:?}");
     }
-    let (printed, said, _) = ran("main", &["context", "--session", "prime", "--format", "text"])?;
+    let (printed, said, ended) = ran("main", &["context", "--session", "prime", "--format", "text"])?;
+    assert_eq!(ended, Some(0), "{said:?}");
     assert!(printed.contains("claude-code:prime/main") && !said.contains(&sentence), "{printed}{said:?}");
 
     let help = s.text(s.dir.path(), None, &["--help"])?;
