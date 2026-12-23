@@ -3219,10 +3219,10 @@ async fn a_task_worked_in_another_scope_is_started_only_from_that_scope() -> Res
 
 /// A task made in a scope is worked in it from the start, by one `worked_in` relation its maker
 /// made, so that it is found there and started only there (task cToJvD22); one made in no scope is
-/// worked in none until it is started. Making it records nothing of the scope in its context
-/// (`scope_id`, until 2026-10-03), and a task made in a scope before 2026-09-30, when making it
-/// wrote no `worked_in`, is in no scope, since nothing reads that record any more
-/// (docs/DECISIONS.md, D136, "A task may be worked in several scopes").
+/// worked in none until it is started. Making it records nothing of the scope in its context, and
+/// a scope that a task's context names (`scope_id`) places it in no scope: its accepted
+/// `worked_in` relations alone say where it is worked (docs/DECISIONS.md, D136, "A task may be
+/// worked in several scopes").
 #[tokio::test]
 async fn a_task_made_in_a_scope_is_worked_in_it_from_the_start() -> Result<()> {
     let graph = project().await?;
@@ -3244,14 +3244,13 @@ async fn a_task_made_in_a_scope_is_worked_in_it_from_the_start() -> Result<()> {
     let nowhere = ops::create_task(&graph, c.daniel, task("Name the crates")).await?;
     assert_eq!(ops::worked_in(&graph, nowhere).await?, Vec::<EntityId>::new());
 
-    // Made in the scope before 2026-09-30: its context alone records the scope, which places it in
-    // no scope.
-    let older = ops::create_task(&graph, c.daniel, task("Write the primer")).await?;
+    // Its context names the scope, and it has no `worked_in`: it is worked in no scope.
+    let by_context = ops::create_task(&graph, c.daniel, task("Write the primer")).await?;
     let recorded = serde_json::json!({"scope_id": c.scope.to_base64()});
     let trx = graph.begin();
-    trx.edit(&graph.get::<TaskView>(older).await?)?.context()?.set(&ankurah::property::Json::new(recorded))?;
+    trx.edit(&graph.get::<TaskView>(by_context).await?)?.context()?.set(&ankurah::property::Json::new(recorded))?;
     trx.commit().await?;
-    assert_eq!(ops::worked_in(&graph, older).await?, Vec::<EntityId>::new());
+    assert_eq!(ops::worked_in(&graph, by_context).await?, Vec::<EntityId>::new());
     Ok(())
 }
 

@@ -280,11 +280,10 @@ pub struct Task {
     /// they gave (`evidence`), which the page shows; who approved it (`approved_by`),
     /// whom a review goes to when no triage agent can take it; and who accepted it
     /// (`accepted_by`). It also records the parent it was made under (`parent_id`),
-    /// which its `subtask_of` relation says too. Its `worked_in` relations say where it is worked
-    /// (docs/DECISIONS.md, D45, "Assignment is an optional field on the task, never an edge; the
-    /// scope edge means where the work happens"). Until 2026-10-03 the context also recorded the
-    /// scope the task was made or started in (`scope_id`), which routing read for a task worked in
-    /// no scope; nothing writes or reads it now.
+    /// which its `subtask_of` relation says too. Nothing in it places the task in a scope: its
+    /// accepted `worked_in` relations alone say where it is worked (docs/DECISIONS.md, D45,
+    /// "Assignment is an optional field on the task, never an edge; the scope edge means where the
+    /// work happens").
     pub context: Json,
     pub created_by: Ref<Principal>,
     pub created: i64,
@@ -323,8 +322,7 @@ pub enum RelationKind {
     /// Task -> CodeAnchor: the code this task concerns.
     AnchoredAt,
     /// Intention -> Principal: the intention is assigned to the principal, one of the principals it
-    /// is assigned to, each by a relation of its own (`crate::intentions::assign`). Until
-    /// 2026-09-28 the name was a task's link to a scope, now `worked_in`.
+    /// is assigned to, each by a relation of its own (`crate::intentions::assign`).
     AssignedTo,
     /// Message -> Task, Relation, Scope or Intention: a comment linked to what it concerns. A comment
     /// on an intention is joined to it by one as it is written (`ops::Post::concerning`), which

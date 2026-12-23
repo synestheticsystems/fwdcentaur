@@ -2245,9 +2245,7 @@ pub async fn tasks_shown_as(graph: &ProjectGraph, status: ShownStatus) -> Result
 /// its id), so that every reader lists them alike. They are also the scopes whose triage agents
 /// answer first for what concerns the task: a comment on it, its proposal, its review, its becoming
 /// ready while nobody holds it (D122). None for a task worked in no scope, for which the triage
-/// agent that serves the whole project answers. Until 2026-10-03 a task had one scope, and routing
-/// read, for a task worked in none, the scope its context recorded it was made in (`scope_id`),
-/// which nothing reads now.
+/// agent that serves the whole project answers.
 pub async fn worked_in(graph: &ProjectGraph, task: EntityId) -> Result<Vec<EntityId>> {
     Ok(scopes_in(task, &relations_from(graph, task, Some(RelationKind::WorkedIn)).await?))
 }
