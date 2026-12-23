@@ -273,9 +273,7 @@ fn carried<S>(status: Option<S>) -> Result<S> {
 /// The notification a task's change owes its assignee (rule 7): TaskAssigned when the assignee
 /// the change carried differs from the last one routing saw for the task (none for a task it has
 /// not seen), and never to whoever made the change. While the view already shows a later
-/// assignee the change is left to the event that carries that one, as for statuses. An assignee
-/// carried over from an `assigned_to` relation (`ops::MIGRATED`) is no news: its assignee
-/// heard of the assignment when the relation was made.
+/// assignee the change is left to the event that carries that one, as for statuses.
 async fn assignment(
     graph: &ProjectGraph,
     statuses: &mut Statuses,
@@ -284,8 +282,7 @@ async fn assignment(
 ) -> Result<Vec<routing::Planned>> {
     let Some(current) = carried.assignee else { return Ok(vec![]) };
     let previous = statuses.assignees.insert(t.id(), current).flatten();
-    if previous == current || ops::assignee_of(t).ok() != Some(current) || carried.by.as_deref() == Some(ops::MIGRATED)
-    {
+    if previous == current || ops::assignee_of(t).ok() != Some(current) {
         return Ok(vec![]);
     }
     let actor = carried.by.and_then(|s| s.parse::<EntityId>().ok());
@@ -529,8 +526,8 @@ mod tests {
     }
 
     /// Rule 7: a task's new assignee is told once, whoever else changes the task after; an
-    /// assignment that existed when routing started, one its assignee made, an unassignment, and
-    /// one carried over from an `assigned_to` relation tell no one.
+    /// assignment that existed when routing started, one its assignee made and an unassignment
+    /// tell no one.
     #[tokio::test]
     async fn a_new_assignee_is_told_once_and_an_old_assignment_never() -> Result<()> {
         let (node, graph) = project().await?;
@@ -595,18 +592,6 @@ mod tests {
         handle(&node, Event::TaskUpdated(view.clone(), Some(TaskStatus::Open), Assigned::of(&view)), &mut statuses)
             .await?;
         assert_eq!(told(&graph, alice, NotificationType::TaskAssigned).await?, 2);
-
-        // Carried over from an `assigned_to` relation: no one hears.
-        let claimed = new_task("Claimed before the field existed").await?;
-        let view: TaskView = graph.get(claimed).await?;
-        handle(&node, Event::TaskAdded(view.clone(), Some(TaskStatus::Open), Assigned::of(&view)), &mut statuses)
-            .await?;
-        let carried = Assigned { assignee: Some(Some(bob)), by: Some(ops::MIGRATED.into()) };
-        let trx = graph.begin();
-        trx.edit(&view)?.assignee()?.set(&Some(ankurah::property::Ref::new(bob)))?;
-        trx.commit().await?;
-        handle(&node, Event::TaskUpdated(view, Some(TaskStatus::Open), carried), &mut statuses).await?;
-        assert_eq!(told(&graph, bob, NotificationType::TaskAssigned).await?, 1, "still the one from the reassignment");
         Ok(())
     }
 

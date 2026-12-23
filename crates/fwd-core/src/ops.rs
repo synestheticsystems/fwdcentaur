@@ -2283,14 +2283,10 @@ pub fn assignee_of(task: &TaskView) -> Result<Option<EntityId>> {
 }
 
 /// The key in a task's `context` naming who last set its assignee (a principal id), so routing
-/// can leave them out of the notification the assignment causes. It holds [`MIGRATED`] instead
-/// for an assignee carried over from an `assigned_to` relation, as an assignment was recorded
-/// until 2026-09-28.
+/// can leave them out of the notification the assignment causes. It holds the word `migration`
+/// instead, which names no one, for an assignee carried over from an `assigned_to` relation, as
+/// an assignment was recorded until 2026-09-28.
 pub const ASSIGNED_BY_KEY: &str = "assigned_by";
-
-/// What [`ASSIGNED_BY_KEY`] holds for an assignee carried over from an `assigned_to` relation,
-/// which is no news to anyone: the assignee heard of it when the relation was made.
-pub const MIGRATED: &str = "migration";
 
 /// The frontier: ready tasks, highest priority first, those assigned to `me` before unassigned
 /// ones, then oldest first, then by id, so that an unchanged frontier is listed the same each time.
