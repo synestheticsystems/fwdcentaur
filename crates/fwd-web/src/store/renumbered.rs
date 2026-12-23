@@ -32,7 +32,7 @@ use crate::followed::Leases;
 use crate::session::graph;
 use ankurah::error::RetrievalError;
 use ankurah::EntityId;
-use futures::future::{join_all, try_join_all};
+use futures::future::try_join_all;
 use fwd_core::former_ids::FormerIds;
 use fwd_core::model::FormerIdView;
 use fwd_core::ops;
@@ -224,9 +224,11 @@ impl Renumbered {
     }
 
     /// Settles the ids ([`Asked::settle`]) once the readers running now have named what they
-    /// name: keeps nothing of the readers of an id let go, asks the daemon about each id it was
-    /// not asked about, the reads side by side, and runs the readers of each again with its
-    /// answer, where the page still waits for that read ([`Asked::answered`]).
+    /// name: keeps nothing of the readers of an id let go, and asks the daemon about each id it
+    /// was not asked about, each in a read of its own. As a read ends, its answer is kept and the
+    /// readers of its id are run again, where the page still waits for that read
+    /// ([`Asked::answered`]). No read waits for another: one that is slow, or that the daemon
+    /// never answers, holds back its own id and no other.
     fn settle(&self) {
         let this = self.clone();
         spawn_local(async move {
@@ -234,17 +236,15 @@ impl Renumbered {
             for id in let_go {
                 this.readers.forget(id);
             }
-            let answers = join_all(ask.iter().copied().map(answer)).await;
-            let kept: Vec<EntityId> = {
-                let mut asked = lock(&this.asked);
-                ask.into_iter()
-                    .zip(answers)
-                    .filter(|(id, answer)| asked.answered(*id, asking, *answer))
-                    .map(|(id, _)| id)
-                    .collect()
-            };
-            for id in kept {
-                this.readers.fire(id);
+            for id in ask {
+                let this = this.clone();
+                spawn_local(async move {
+                    let answer = answer(id).await;
+                    let kept = lock(&this.asked).answered(id, asking, answer);
+                    if kept {
+                        this.readers.fire(id);
+                    }
+                });
             }
         });
     }
