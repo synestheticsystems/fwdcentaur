@@ -97,8 +97,9 @@ impl Scratch {
         Ok(made["record"]["id"].as_str().ok_or_else(|| anyhow!("no id under record in {made}"))?.to_string())
     }
 
-    /// A client of the project whose folder is `dir`, for what the CLI cannot write: a value a
-    /// later build may store.
+    /// A client of the project whose folder is `dir`, for what the CLI cannot do: write a value a
+    /// later build may store, and read, once or live, through the daemon's socket, as the page
+    /// does.
     async fn client(&self, dir: &Path) -> Result<Client> {
         let shown = self.json(dir, None, &["project", "show"])?;
         let project = NamedProject {
