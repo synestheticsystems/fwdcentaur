@@ -26,7 +26,7 @@ pub type Quoted = (QuotationView, CreatedView);
 /// down by `by` at `now`: a quotation placed in `trx`'s project, with an `Attribution` naming
 /// `speaker` when the words are not those of whoever recorded them, joined to the intention
 /// `intention` by an accepted `relates_to` relation that `by` makes. When they were said is known
-/// only where `by` gives its own words. The quotation's id.
+/// only where `by` gives its own words.
 pub(super) async fn quote_given(
     trx: &ProjectTransaction,
     intention: EntityId,
@@ -34,7 +34,7 @@ pub(super) async fn quote_given(
     speaker: EntityId,
     by: EntityId,
     now: i64,
-) -> Result<EntityId> {
+) -> Result<()> {
     let said = (speaker == by).then(|| at(now));
     let made = trx.create_placed(&Quotation { text: words, said, source: None }).await?;
     let record = Mutable::entity(&*made);
@@ -48,7 +48,7 @@ pub(super) async fn quote_given(
     let relation =
         ops::new_relation(trx.project(), by, RelationKind::RelatesTo, ends, RelationStatus::Accepted, via, None, None);
     trx.create(&relation).await?;
-    Ok(quoted)
+    Ok(())
 }
 
 /// Whose words a quotation holds: the speaker its `Attribution` names when it carries one, else
