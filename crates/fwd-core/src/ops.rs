@@ -2545,7 +2545,7 @@ async fn transition_comment(
     author: EntityId,
     task: EntityId,
     opening: &str,
-    reason: &Reason,
+    reason: &MoveReason,
 ) -> Result<EntityId> {
     let t = now();
     let id = trx
@@ -4158,7 +4158,7 @@ pub const MOVE_KEY: &str = "move";
 
 /// A move's reason as the comment that records it stores it: the note, trimmed, with each inline
 /// reference as `[[<full id>]]`, and what the references name, in the order the note names them.
-pub(crate) struct Reason {
+pub(crate) struct MoveReason {
     pub(crate) text: String,
     pub(crate) named: Vec<EntityId>,
 }
@@ -4168,11 +4168,11 @@ pub(crate) struct Reason {
 /// work"): reads the note as [`post_message`] reads a message's text, before the move is made, a
 /// file it names becoming a highlight made by `by`. A reference that names nothing refuses the
 /// move with the sentence a post gets.
-pub(crate) async fn read_reason(graph: &ProjectGraph, by: EntityId, note: &str) -> Result<Reason> {
+pub(crate) async fn read_reason(graph: &ProjectGraph, by: EntityId, note: &str) -> Result<MoveReason> {
     let note = note.trim();
     let found = crate::references::find(note);
     let named = resolve_references(graph, by, &found).await?;
-    Ok(Reason { text: crate::references::rewrite(note, &found, &named), named: ids_of(&named) })
+    Ok(MoveReason { text: crate::references::rewrite(note, &found, &named), named: ids_of(&named) })
 }
 
 /// Records why a decision moved, in the move's own transaction `trx`: the comment on `decision` by

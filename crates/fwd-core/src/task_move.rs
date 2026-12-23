@@ -33,7 +33,7 @@
 //! nothing written.
 
 use crate::model::*;
-use crate::ops::{self, Reason, WrittenBy};
+use crate::ops::{self, MoveReason, WrittenBy};
 use crate::project::Paths;
 use crate::project_graph::{Followed, InProjectView, ProjectGraph, ProjectRecord, Whose};
 use ankurah::property::{Json, Ref};
@@ -302,7 +302,7 @@ async fn move_one(
     to: &Destination,
     by: EntityId,
     task: EntityId,
-    reason: Option<&Reason>,
+    reason: Option<&MoveReason>,
 ) -> Result<Moved> {
     // Read through the destination's graph, a task there already is `This`, and another names its
     // project. The move lock keeps it where it was placed.
@@ -423,7 +423,7 @@ async fn arrive(
     by: EntityId,
     view: &TaskView,
     from: &ProjectRecord,
-    reason: Option<&Reason>,
+    reason: Option<&MoveReason>,
 ) -> Result<EntityId> {
     let opening = format!("Moved from {} to {}", from.name, to.project.name);
     let (content, named) = match reason {
