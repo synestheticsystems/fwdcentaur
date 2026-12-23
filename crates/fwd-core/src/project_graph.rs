@@ -450,12 +450,18 @@ impl ProjectGraph {
         self.ctx.query(self.everything())
     }
 
-    /// The record `id` read as `R`, wherever in the node it is. Ankurah reads a record by its id
-    /// through one component, so a read that names others is, after that one, a fetch that selects
-    /// the id: a fetch binds each component the node has not bound yet, as views taken from a
-    /// record already read do not, and a record that lacks one of them is not found.
+    /// The record `id` read as `R`, wherever in the node it is.
     async fn by_id<R: RecordViews>(&self, id: EntityId) -> Result<R, RetrievalError> {
         let own: R::Own = self.ctx.get(id).await?;
+        self.whole(id, own).await
+    }
+
+    /// The record `id` read as `R`, once `own`, the view that names its project, is read. Ankurah
+    /// reads a record by its id through one component, so a read that names others is, after that
+    /// one, a fetch that selects the id: a fetch binds each component the node has not bound yet,
+    /// as views taken from a record already read do not, and a record that lacks one of them is
+    /// not found.
+    async fn whole<R: RecordViews>(&self, id: EntityId, own: R::Own) -> Result<R, RetrievalError> {
         if let Some(read) = R::from_own(own) {
             return Ok(read);
         }
@@ -466,21 +472,32 @@ impl ProjectGraph {
     /// The project's record `id`, read as `R`. A record of another project is refused, naming
     /// that project ([`ProjectGraphError::InAnotherProject`]): a command that acts on a record of
     /// another project runs in that project's graph, and an id a record holds is followed
-    /// ([`ProjectGraph::follow`]). A record that names a project the node holds no record of is
-    /// not found here, as an id that names nothing is not, nor is one that lacks a component `R`
-    /// names.
+    /// ([`ProjectGraph::follow`]). That is so of one that lacks a component `R` names too, as a
+    /// quotation read as an intention does: whose a record is, is looked at before what it carries.
+    /// A record that names a project the node holds no record of is not found here, as an id that
+    /// names nothing is not, nor is one of this project's that lacks a component `R` names.
     pub async fn get<R: RecordViews>(&self, id: EntityId) -> Result<R, ProjectGraphError> {
-        let read: R = self.by_id(id).await?;
-        let project = read.own().project_id()?;
+        let own: R::Own = self.ctx.get(id).await?;
+        self.refuse_in_another_project(&own).await?;
+        let read: R = self.whole(id, own).await?;
+        // The record may have moved to another project between the two reads, so what is handed out
+        // is checked itself.
+        self.refuse_in_another_project(read.own()).await?;
+        Ok(read)
+    }
+
+    /// Refuses a record of another project, as [`ProjectGraph::get`] says.
+    async fn refuse_in_another_project(&self, own: &impl InProjectView) -> Result<(), ProjectGraphError> {
+        let project = own.project_id()?;
         if project == self.project {
-            return Ok(read);
+            return Ok(());
         }
         match self.whose(project).await? {
             Some(Whose::Other(there)) => {
                 let here: ProjectView = self.ctx.get(self.project).await?;
-                Err(ProjectGraphError::InAnotherProject { record: id, project: there.name, here: here.name()? })
+                Err(ProjectGraphError::InAnotherProject { record: own.id(), project: there.name, here: here.name()? })
             }
-            Some(Whose::This) | None => Err(RetrievalError::EntityNotFound(id).into()),
+            Some(Whose::This) | None => Err(RetrievalError::EntityNotFound(own.id()).into()),
         }
     }
 

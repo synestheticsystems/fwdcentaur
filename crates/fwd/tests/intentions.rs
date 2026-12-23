@@ -1,11 +1,11 @@
 //! `fwd intention` through the CLI, against a scratch daemon of the test's own that hosts two
 //! projects, alpha and beta, made by the person `tester`: an agent records what the person wants,
 //! in their words read whole from standard input; an intention of another project is shown with
-//! its project; the list holds its project's intentions; an agent assigns itself one and
-//! unassigns it, and lists those assigned to any of its principals, past one it cannot read; each
-//! change writes a comment saying what it was, with the caller's note; and a client of the daemon
-//! reads an intention as one record through each of its views, by a list, by its id, followed and
-//! live.
+//! its project; a record of another project that is no intention is refused as that project's;
+//! the list holds its project's intentions; an agent assigns itself one and unassigns it, and
+//! lists those assigned to any of its principals, past one it cannot read; each change writes a
+//! comment saying what it was, with the caller's note; and a client of the daemon reads an
+//! intention as one record through each of its views, by a list, by its id, followed and live.
 
 use ankurah::changes::ChangeSet;
 use ankurah::model::Mutable;
@@ -13,10 +13,11 @@ use ankurah::signals::{Peek, Subscribe};
 use ankurah::EntityId;
 use ankurah_commons::property::Timestamp;
 use ankurah_commons::records::Closed;
+use ankurah_commons::text::QuotationView;
 use anyhow::{anyhow, Result};
 use fwd_core::daemon::{self, Autostart, Client};
 use fwd_core::intentions::IntentionParts;
-use fwd_core::model::PlacementView;
+use fwd_core::model::{PlacementView, RelationKind};
 use fwd_core::project::{NamedProject, Paths};
 use fwd_core::project_graph::{Followed, Whose};
 use serde_json::Value;
@@ -138,6 +139,43 @@ fn an_agent_records_what_the_person_said_and_an_intention_of_another_project_sho
     let theirs = s.made(&s.beta, None, &["intention", "create", "Builds stay under a minute", "--words", ""], "")?;
     let shown = s.json(&s.alpha, None, &["intention", "show", &theirs])?;
     assert_eq!((&shown["from_project"], &shown["title"]), (&"beta".into(), &"Builds stay under a minute".into()));
+    Ok(())
+}
+
+/// A whole id that names no intention is taken as it is, in the project the command runs in. That
+/// of a quotation of beta's, given in alpha to each command that reads an intention of its
+/// project, is refused as a record of beta's, and not as one that does not exist; in beta, whose
+/// it is, no intention is found by it.
+#[tokio::test]
+async fn another_projects_record_that_is_no_intention_is_refused_as_that_projects() -> Result<()> {
+    let s = Scratch::new()?;
+    let create = ["intention", "create", "Builds stay under a minute", "--words", "a minute, no more"];
+    let theirs: EntityId = s.made(&s.beta, None, &create, "")?.parse().map_err(|e| anyhow!("{e:?}"))?;
+    let beta = s.client(&s.beta).await?;
+    let quotes = beta.graph.relations_to(theirs, Some(RelationKind::RelatesTo)).await?;
+    let [quotes] = quotes.as_slice() else { panic!("one quotation, of the words given: {quotes:?}") };
+    let (quotation, _): (PlacementView, QuotationView) = beta.graph.get(quotes.from_id()?).await?;
+    let id = quotation.id().to_base64();
+
+    let refused = |dir: &Path, args: &[&str]| -> Result<String> {
+        let out = s.run(dir, None, args, "")?;
+        assert!(!out.status.success(), "`fwd {}` must be refused", args.join(" "));
+        Ok(String::from_utf8(out.stderr)?)
+    };
+    let of_beta = format!(
+        "`{id}` moved to project `beta` while this command ran in `alpha`; run the command again, and it runs there"
+    );
+    for args in [
+        &["intention", "show", &id][..],
+        &["intention", "reword", &id, "--title", "Builds are quick"],
+        &["intention", "fulfil", &id],
+        &["intention", "withdraw", &id, "--reason", "not ours"],
+    ] {
+        let said = refused(&s.alpha, args)?;
+        assert!(said.contains(&of_beta), "`fwd {}` said: {said}", args.join(" "));
+    }
+    let said = refused(&s.beta, &["intention", "show", &id])?;
+    assert!(said.contains("not found") && !said.contains("moved to project"), "in beta: {said}");
     Ok(())
 }
 
