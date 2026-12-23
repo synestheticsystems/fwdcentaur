@@ -111,8 +111,13 @@ impl Known {
     /// (`ops::locate`); for the start of an id it reads them even where an entity's id starts so,
     /// since a former id of another may start so too, which refuses the name.
     fn unanswered<'a>(&self, typed: &[&'a str]) -> Vec<&'a str> {
-        let held = |text: &str| text.parse::<EntityId>().is_ok_and(|id| self.entities.iter().any(|(e, _)| *e == id));
-        typed.iter().map(|text| text.trim()).filter(|text| self.numbered(text).is_empty() && !held(text)).collect()
+        let holds_whole =
+            |text: &str| text.parse::<EntityId>().is_ok_and(|id| self.entities.iter().any(|(e, _)| *e == id));
+        typed
+            .iter()
+            .map(|text| text.trim())
+            .filter(|text| self.numbered(text).is_empty() && !holds_whole(text))
+            .collect()
     }
 }
 
