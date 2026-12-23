@@ -8,7 +8,7 @@
 
 use super::say;
 use crate::{Cli, Command};
-use clap::error::{ContextKind, ContextValue};
+use clap::error::{ContextKind, ContextValue, ErrorKind};
 use clap::CommandFactory;
 use std::ffi::OsString;
 
@@ -27,17 +27,31 @@ pub(crate) fn say_if_typed(command: &Command) {
     }
 }
 
-/// `error`, the grammar's refusal of a command line, with [`NAME`] taken out of the commands it
-/// suggests: clap answers a word that names no command with every name near it, those the help does
-/// not list among them, and so would offer the old name to whoever mistypes a command. The kind goes
-/// with its last name, since clap prints a tip for an empty list too.
-pub(crate) fn never_suggested(mut error: clap::Error) -> clap::Error {
-    let Some(ContextValue::Strings(names)) = error.get(ContextKind::SuggestedSubcommand) else { return error };
-    let others: Vec<String> = names.iter().filter(|name| *name != NAME).cloned().collect();
-    if others.is_empty() {
-        error.remove(ContextKind::SuggestedSubcommand);
-    } else {
-        error.insert(ContextKind::SuggestedSubcommand, ContextValue::Strings(others));
+/// `error`, the grammar's refusal of a command line, with [`NAME`] taken out of all it offers. clap
+/// takes the names the help does not list for commands like any other, and so would tell its caller
+/// to run the old name in three places: the commands near a mistyped one, the commands there are
+/// where the command line names none, and the advice to take away the `--` before one. What is left
+/// is printed as clap prints it for a grammar that never had the old name.
+pub(crate) fn never_offered(mut error: clap::Error) -> clap::Error {
+    for kind in [ContextKind::SuggestedSubcommand, ContextKind::ValidSubcommand] {
+        let Some(ContextValue::Strings(names)) = error.get(kind) else { continue };
+        let others: Vec<String> = names.iter().filter(|name| *name != NAME).cloned().collect();
+        // The kind goes with its last name, since clap prints a tip for an empty list too.
+        if others.is_empty() {
+            error.remove(kind);
+        } else {
+            error.insert(kind, ContextValue::Strings(others));
+        }
+    }
+    // The advice on a `--` is a finished text, and the only one clap gives where the argument it
+    // refuses is the old name: it goes whole. An empty list of advice goes too, since clap prints a
+    // blank line for it.
+    let after_dashes = error.kind() == ErrorKind::UnknownArgument
+        && matches!(error.get(ContextKind::InvalidArg), Some(ContextValue::String(word)) if word == NAME);
+    let no_advice =
+        matches!(error.get(ContextKind::Suggested), Some(ContextValue::StyledStrs(advice)) if advice.is_empty());
+    if after_dashes || no_advice {
+        error.remove(ContextKind::Suggested);
     }
     error
 }
@@ -48,8 +62,15 @@ pub(crate) fn never_suggested(mut error: clap::Error) -> clap::Error {
 /// it, which refuses the command line for that alone.
 fn typed(args: impl IntoIterator<Item = impl Into<OsString>>) -> bool {
     let args: Vec<OsString> = args.into_iter().map(Into::into).collect();
-    let without_old_name = || Cli::command().mut_subcommand("context", |context| context.alias(None::<&str>));
-    args.iter().any(|word| word == NAME) && without_old_name().try_get_matches_from(args).is_err()
+    args.iter().any(|word| word == NAME) && grammar_without_it().try_get_matches_from(args).is_err()
+}
+
+/// The grammar as it is, its commands in their order, but for [`NAME`], which it does not take.
+fn grammar_without_it() -> clap::Command {
+    Cli::command().mut_subcommands(|command| match command.get_name() {
+        "context" => command.alias(None::<&str>),
+        _ => command,
+    })
 }
 
 #[cfg(test)]
@@ -79,5 +100,31 @@ mod tests {
         }
         assert!(SENTENCE.starts_with(&format!("fwd: took `fwd {NAME}` as `fwd context`, the command's name now")));
         assert!(SENTENCE.ends_with("so call `fwd context`"));
+    }
+
+    /// A refused command line is answered, to the blank line, as a grammar that never had the old
+    /// name answers it: a word near the old name alone, near other commands too, after a `--` or
+    /// near none; a command line that names no command; and advice that is not about the old name,
+    /// which stays.
+    #[test]
+    fn a_refusal_reads_as_it_would_had_the_command_never_had_the_old_name() {
+        for refused in [
+            &["fwd", "prim"][..],
+            &["fwd", "time"],
+            &["fwd", "--", "prim"],
+            &["fwd", "princ"],
+            &["fwd", "price"],
+            &["fwd", "nonsenseword"],
+            &["fwd", "--format", "json"],
+            &["fwd"],
+            &["fwd", "--", "context"],
+        ] {
+            let answer = |grammar: clap::Command| match grammar.try_get_matches_from(refused) {
+                Ok(_) => panic!("{refused:?} is not refused"),
+                Err(error) => error,
+            };
+            let said = never_offered(answer(Cli::command())).render().to_string();
+            assert_eq!(said, answer(grammar_without_it()).render().to_string(), "{refused:?}");
+        }
     }
 }

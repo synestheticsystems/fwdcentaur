@@ -307,20 +307,34 @@ fn the_old_name_prints_what_context_prints_and_says_that_the_command_is_context_
     Ok(())
 }
 
-/// A mistyped command is never answered with the name the command had before: a word near that
-/// name alone is refused with no tip at all, and one near another command's name too is still
-/// offered the other. The refusal is the grammar's, before anything runs.
+/// A command line the grammar refuses is never answered with the name the command had before: not
+/// among the commands near a mistyped one, which are offered without it, or not at all where it is
+/// the only one; not among the commands listed to a command line that names none, whether an
+/// option or the environment gave it something to act on; and not by advice to take away the `--`
+/// before it. The refusal is said on standard error, before anything runs.
 #[test]
-fn a_mistyped_command_is_never_offered_the_old_name() -> Result<()> {
-    for (typed, offered) in [("prim", None), ("time", None), ("princ", Some("'principal'"))] {
-        let out = Command::new(env!("CARGO_BIN_EXE_fwd")).arg(typed).output()?;
+fn a_refused_command_line_is_never_answered_with_the_old_name() -> Result<()> {
+    let none_named = "'fwd' requires a subcommand but one was not provided";
+    for (typed, acts_as, refusal, offered) in [
+        (&["prim"][..], None, "unrecognized subcommand 'prim'", None),
+        (&["time"], None, "unrecognized subcommand 'time'", None),
+        (&["princ"], None, "unrecognized subcommand 'princ'", Some("'principal'")),
+        (&["price"], None, "unrecognized subcommand 'price'", Some("'project', 'principal'")),
+        (&["--format", "json"], None, none_named, Some(", context, graph, ")),
+        (&[], Some("alice"), none_named, Some(", context, graph, ")),
+        (&["--", "prime"], None, "unexpected argument 'prime' found", None),
+    ] {
+        // Nothing of the caller's environment reaches it: no colour, and no option it did not type.
+        let mut command = Command::new(env!("CARGO_BIN_EXE_fwd"));
+        command.args(typed).env_clear().envs(acts_as.map(|name| ("FWD_AS", name)));
+        let out = command.output()?;
         let said = String::from_utf8(out.stderr)?;
-        assert_eq!(out.status.code(), Some(2), "{typed}: {said}");
-        assert!(said.contains(&format!("unrecognized subcommand '{typed}'")), "{said}");
-        assert!(!said.contains("prime"), "{said}");
+        assert_eq!((out.status.code(), out.stdout.len()), (Some(2), 0), "{typed:?}: {said}");
+        assert!(said.contains(refusal), "{typed:?}: {said}");
+        assert!(!said.replace(refusal, "").contains("prime"), "{typed:?}: {said}");
         match offered {
-            Some(other) => assert!(said.contains(other), "{said}"),
-            None => assert!(!said.contains("tip:"), "{said}"),
+            Some(others) => assert!(said.contains(others), "{typed:?}: {said}"),
+            None => assert!(!said.contains("tip:"), "{typed:?}: {said}"),
         }
     }
     Ok(())

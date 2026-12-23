@@ -2442,8 +2442,7 @@ fn format_of(cli: &Cli) -> Format {
 
 /// Parses the command line and runs the command it names.
 async fn run_cli() -> Result<()> {
-    let matches =
-        Cli::command().try_get_matches().unwrap_or_else(|e| agent_context::old_name::never_suggested(e).exit());
+    let matches = Cli::command().try_get_matches().unwrap_or_else(|e| agent_context::old_name::never_offered(e).exit());
     let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
     // The plugin's hook runs before every Bash command of every Claude Code session on the machine,
     // in any directory: it reads its input and prints its answer, and needs no data directory, no
