@@ -38,39 +38,54 @@ pub enum Found {
 
 /// Whose page it is for the route's `named` name: the principal the page acts as when the route
 /// names none, else the principal that name or id names, read as every typed name is
-/// (`fwd_core::naming`), so a name two or more principals share is refused, listing them. A name
-/// the page's standing query of principals does not hold is looked up at the daemon too, which
-/// answers whether any principal has it, so a route naming no one who exists says so instead of
-/// waiting for ever.
+/// (`fwd_core::naming`), so a name two or more principals share is refused, listing them. The
+/// daemon is asked about the name too (`fwd_core::naming::principal_named`), and answers for one
+/// the page's own principals do not ([`found_for`]): with the principal it names by an id that
+/// principal had before it was renumbered, which the daemon reads the project's former ids for,
+/// or that no principal has it, so a route naming no one who exists says so instead of waiting
+/// for ever.
 pub fn found(named: Memo<Option<String>>) -> Memo<Found> {
-    // The last name the daemon found no principal for, or found shared, and why.
-    let missing = RwSignal::new(None::<(String, String)>);
+    // What the daemon last answered, for the name it was asked about.
+    let answered = RwSignal::new(None::<Answered>);
     Effect::new(move |_| {
         let Some(handle) = named.get() else { return };
         spawn_local(async move {
-            let why = match naming::principal_named(&graph(), &handle, None).await {
-                Ok(Some(_)) => return,
-                Ok(None) => format!("No principal has the handle `{handle}`."),
-                Err(e) if e.downcast_ref::<naming::Refused>().is_some() => format!("{e}."),
-                Err(e) => format!("The principal `{handle}` could not be looked up: {e}"),
+            let answer = match naming::principal_named(&graph(), &handle, None).await {
+                Ok(Some(principal)) => Ok(principal.id()),
+                Ok(None) => Err(format!("No principal has the handle `{handle}`.")),
+                Err(e) if e.downcast_ref::<naming::Refused>().is_some() => Err(format!("{e}.")),
+                Err(e) => Err(format!("The principal `{handle}` could not be looked up: {e}")),
             };
-            let _ = missing.try_set(Some((handle, why)));
+            let _ = answered.try_set(Some((handle, answer)));
         });
     });
     Memo::new(move |_| {
         let Some(handle) = named.get() else {
             return session::acting().get().map_or(Found::Waiting, |p| Found::Principal(p.id()));
         };
-        match store::principal_named(&handle) {
-            Ok(Some(p)) => return Found::Principal(p.id()),
-            Err(why) => return Found::Refused(format!("{why}.")),
-            Ok(None) => {}
-        }
-        missing.with(|missing| match missing {
-            Some((gone, why)) if *gone == handle => Found::Refused(why.clone()),
-            _ => Found::Waiting,
-        })
+        let held = store::principal_named(&handle).map(|p| p.map(|p| p.id()));
+        answered.with(|answered| found_for(&handle, held, answered.as_ref()))
     })
+}
+
+/// What the daemon answered for a name a route gave: the name, and the principal it names or why
+/// it names none.
+type Answered = (String, Result<EntityId, String>);
+
+/// Whose page a route naming `handle` shows. The page's own principals answer first, at once and
+/// as they change (`held`: the principal they give for the name, or why they refuse it). For a
+/// name they give no one for, it is what the daemon answered for that name (`answered`), and not
+/// known until the daemon has.
+fn found_for(handle: &str, held: Result<Option<EntityId>, String>, answered: Option<&Answered>) -> Found {
+    match held {
+        Ok(Some(principal)) => Found::Principal(principal),
+        Err(why) => Found::Refused(format!("{why}.")),
+        Ok(None) => match answered {
+            Some((asked, Ok(principal))) if asked == handle => Found::Principal(*principal),
+            Some((asked, Err(why))) if asked == handle => Found::Refused(why.clone()),
+            _ => Found::Waiting,
+        },
+    }
 }
 
 /// Whether the cards on a page showing `whose`'s inbox or questions act, on a page acting as `me`:
@@ -183,8 +198,31 @@ pub fn no_one_to_show(
 
 #[cfg(test)]
 mod tests {
-    use super::{acts, named};
+    use super::{acts, found_for, named, Found};
     use ankurah::EntityId;
+
+    #[test]
+    fn whose_page_is_the_pages_own_principals_answer_else_the_daemons_for_that_name() {
+        let (alice, bob) = (EntityId::from_bytes([1; 32]), EntityId::from_bytes([2; 32]));
+        // The page's own principals answer, whatever the daemon has or has not answered.
+        assert_eq!(found_for("impl-alice", Ok(Some(alice)), None), Found::Principal(alice));
+        let shared = || "2 principals of this project are named `impl`".to_string();
+        assert_eq!(found_for("impl", Err(shared()), None), Found::Refused(format!("{}.", shared())));
+        // A name they give no one for, as an id from before the renumbering: whose page it is is
+        // not known until the daemon has answered for that name, and then it is the principal the
+        // daemon found.
+        let cited = "Zz9Zz9Zz";
+        assert_eq!(found_for(cited, Ok(None), None), Found::Waiting);
+        let for_cited = (cited.to_string(), Ok(bob));
+        assert_eq!(found_for(cited, Ok(None), Some(&for_cited)), Found::Principal(bob));
+        assert_eq!(found_for("another", Ok(None), Some(&for_cited)), Found::Waiting, "not this name's answer");
+        // A name no principal has says so.
+        let no_one = ("nobody".to_string(), Err("No principal has the handle `nobody`.".to_string()));
+        assert_eq!(
+            found_for("nobody", Ok(None), Some(&no_one)),
+            Found::Refused("No principal has the handle `nobody`.".into())
+        );
+    }
 
     #[test]
     fn only_the_acting_principals_own_cards_act() {
