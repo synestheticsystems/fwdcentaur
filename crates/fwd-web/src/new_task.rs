@@ -105,18 +105,20 @@ impl Known {
         }
     }
 
-    /// The names among `typed` into the pickers that nothing the page holds answers, which the
-    /// daemon is asked about: not one that gives the number of a decision the page holds, nor one
-    /// that is the whole id of an entity it holds. A command line reads the former ids for neither
-    /// (`ops::locate`); for the start of an id it reads them even where an entity's id starts so,
-    /// since a former id of another may start so too, which refuses the name.
+    /// The names among `typed` into the pickers that nothing the page holds answers: what is
+    /// handed to the read of the project's former ids (`store::own_former_ids_starting`), which
+    /// asks the daemon about each that may be an id. Not a blank; and not a name that gives the
+    /// number of a decision the page holds, or that is the whole id of an entity it holds, since
+    /// that decision or that entity answers the name. The start of an id is handed on even where
+    /// an entity's id starts so, since a former id of another may start so too, which refuses the
+    /// name.
     fn unanswered<'a>(&self, typed: &[&'a str]) -> Vec<&'a str> {
         let holds_whole =
             |text: &str| text.parse::<EntityId>().is_ok_and(|id| self.entities.iter().any(|(e, _)| *e == id));
         typed
             .iter()
             .map(|text| text.trim())
-            .filter(|text| self.numbered(text).is_empty() && !holds_whole(text))
+            .filter(|text| !text.is_empty() && self.numbered(text).is_empty() && !holds_whole(text))
             .collect()
     }
 }
@@ -206,8 +208,9 @@ fn held() -> Known {
 
 /// What a picker can name once the daemon has answered for the names `typed` into the pickers:
 /// what the page holds ([`held`]), and the project's former ids that start with each name that
-/// nothing of it answers ([`Known::unanswered`]), each read once. For the task an event's callback
-/// starts, where the page can wait for the daemon.
+/// nothing of it answers ([`Known::unanswered`]), one read for each such name that may be an id,
+/// however many pickers hold it. For the task an event's callback starts, where the page can wait
+/// for the daemon.
 async fn known(typed: &[&str]) -> Result<Known, String> {
     let held = held();
     let former_ids = store::own_former_ids_starting(&held.unanswered(typed))
@@ -767,15 +770,17 @@ mod tests {
         assert_eq!(resolve(&cited[..6], CAME_FROM, &read(message)), Ok(message), "where a message is taken");
     }
 
-    /// The daemon is asked about a typed name only when nothing the page holds answers it: not for
-    /// the number of a decision it holds, nor for the whole id of an entity it holds; for the start
-    /// of an id it is asked even where an entity's id starts so.
+    /// A typed name is handed to the read of the project's former ids only when nothing the page
+    /// holds answers it: not a blank, nor the number of a decision the page holds, nor the whole id
+    /// of an entity it holds; the start of an id is handed on even where an entity's id starts so.
+    /// What is handed on is not yet what the daemon is asked: that read asks only about a name
+    /// that may be an id, so not about `D8`, the number of a decision the page does not hold.
     #[test]
-    fn the_daemon_is_asked_about_a_typed_name_that_nothing_the_page_holds_answers() {
+    fn a_typed_name_is_handed_to_the_read_of_former_ids_only_when_nothing_the_page_holds_answers_it() {
         let (held, [a, .., decision]) = known();
         let (whole, cited) = (a.to_base64(), id(40).to_base64());
         let typed = ["D7", " D7 ", &whole, &start(decision), "D8", &start(a), &cited, &cited[..6], " "];
-        assert_eq!(held.unanswered(&typed), vec![&start(decision), "D8", &start(a), &cited, &cited[..6], ""]);
+        assert_eq!(held.unanswered(&typed), vec![&start(decision), "D8", &start(a), &cited, &cited[..6]]);
     }
 
     #[test]
