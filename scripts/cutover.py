@@ -44,7 +44,11 @@ this script started, so the next command starts the previous build's daemon on t
 folder. Once the new daemon has answered, clients may have written to it, so a failure in step 9 is
 reported and the new pair is left in place; going back is the person's decision (`cutover.py back`).
 Run one hop at a time, and go back across the later hop before the earlier one.
-A SIGKILL runs no undo: what it leaves at the step it cut off is finished or undone by hand.
+A SIGKILL runs no undo: what it leaves at the step it cut off is finished or undone by hand. What
+that is at each step of `forward` and of `back`, and the commands that finish or undo it, are read
+in fwd's source at commit bf9443ec: crates/fwd-store-convert/README.md, "Switching a machine over".
+That file names the folders and binaries as the ankurah-main hop does; for the one-store hop, read
+its f8e85d2 as per-project and its 5d8a000b as one-store.
 """
 
 import argparse
@@ -68,6 +72,14 @@ RENAME_SWAP = 0x2  # renamex_np(2): exchange the two paths in one step
 LOCK_WAIT = 60  # seconds to wait for a launcher to let go of the bootstrap lock
 START_WAIT = 120  # seconds the daemon it starts has to open every project and answer
 STOPPING = {signal.SIGINT, signal.SIGTERM, signal.SIGHUP}
+# Where a person reads how to finish or undo a switch by hand, for the run whose undo failed, as
+# the head says it of a SIGKILL: at an earlier commit of fwd's source, since this tree holds no
+# such steps. The file there names the folders and binaries as the ankurah-main hop does.
+BY_HAND = (
+    "fwd's source says how at commit bf9443ec, in crates/fwd-store-convert/README.md under \"Switching a machine "
+    "over\", in the names of the ankurah-main hop; for the one-store hop, read its f8e85d2 as per-project and its "
+    "5d8a000b as one-store"
+)
 
 
 def main():
@@ -374,7 +386,7 @@ def switch(machine, back_up, make_incoming, install, uninstall, resting_folder, 
             undo(machine, lifetime, progress, uninstall, resting_folder, incoming_folder)
         except (Failure, OSError, subprocess.SubprocessError) as undo_error:
             say(f"THE UNDO FAILED: {undo_error}")
-            say(f"{paths_now(machine)}; finish or undo the switch by hand")
+            say(f"{paths_now(machine)}; finish or undo the switch by hand: {BY_HAND}")
             lifetime.release()
             bootstrap.release()
             sys.exit(2)
