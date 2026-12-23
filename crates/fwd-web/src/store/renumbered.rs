@@ -294,7 +294,7 @@ fn told(whole: &str, read: Result<FormerIds, RetrievalError>) -> Answer {
     match read {
         Ok(former) => former.named(whole).map_or(Answer::NotFormer, Answer::Renumbered),
         Err(e) => {
-            tracing::warn!("the read of the former id {whole} failed: {e}");
+            tracing::warn!("the read of the former ids that start with {whole} failed: {e}");
             Answer::Failed(e.to_string())
         }
     }
