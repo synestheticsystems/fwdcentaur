@@ -7,8 +7,7 @@
 //! with it (`fwd_core::project_graph::ProjectGraph::own_former_ids_starting`), one range of their
 //! text, which selects only what starts so.
 //!
-//! Which ids are asked about, what was answered and when an answer is let go is decided here and
-//! nowhere else:
+//! Which ids are asked about, what was answered and when an answer is let go is decided here:
 //!
 //! - A reader meets an id in a closure ([`Renumbered::current`]). The id is asked about once the
 //!   daemon has answered the page's standing queries and none of them lists a record by it
@@ -24,9 +23,17 @@
 //!   holds: what says so of an id asks here first ([`Renumbered::unanswered`]).
 //! - A name typed into a picker is read where the page can wait, in the task its event's callback
 //!   starts ([`own_former_ids_starting`]), and only when it may be an id: a whole id, or its first
-//!   six characters or more ([`may_be_ids`]). A shorter start would select as a read of every
-//!   former id does. Whether what the page holds answers the name already, so that nothing is
-//!   asked, is each picker's to say.
+//!   six characters or more ([`may_be_ids`]). A name of fewer characters is no start of an id by
+//!   the rule every typed id is read by (`fwd_core::ops::MIN_PREFIX`); and the shorter a start is,
+//!   the more former ids a read of it selects, down to no start at all, which selects every one.
+//!
+//! Two things lie outside it. Whose page a route names is asked of the daemon by `whose.rs`,
+//! through the rule every name typed for a principal is read by
+//! (`fwd_core::naming::principal_named`), which reads the former ids that start with the name; the
+//! answer is kept there, for the name the route gives. And which typed names need no read, since
+//! what the page holds answers them already, is each box's to say, where it reads what it offers:
+//! the new-task form's pickers and a task's scope box say it themselves, and the assignee's box
+//! through the store (`store::former_ids_for_principal_named`).
 
 use super::{lock, Arrivals};
 use crate::followed::{self, Leases};
@@ -307,8 +314,9 @@ async fn read(start: &str) -> Result<Vec<FormerIdView>, RetrievalError> {
 
 /// The names among `typed` that the daemon is asked about, each once however many times it was
 /// typed: only what may be an id, a whole id or its first six characters or more in an id's
-/// alphabet (`fwd_core::ops::may_start_an_id`). A shorter start, or none, would select as a read
-/// of every former id does.
+/// alphabet (`fwd_core::ops::may_start_an_id`). A name of fewer characters is no start of an id
+/// by that rule (`fwd_core::ops::MIN_PREFIX`): the shorter a start is, the more former ids a read
+/// of it selects, and no start at all selects every one.
 fn may_be_ids<'a>(typed: &[&'a str]) -> BTreeSet<&'a str> {
     typed.iter().copied().filter(|name| ops::may_start_an_id(name)).collect()
 }
