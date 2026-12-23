@@ -93,6 +93,8 @@ struct Asked {
     /// What the daemon answered of each id it was asked about, [`Answer::Waiting`] until it has:
     /// the ids some reader named when the ids were last settled.
     answers: BTreeMap<EntityId, Answer>,
+    /// The ids whose first reader came since the ids were last settled.
+    named: BTreeSet<EntityId>,
     /// The ids whose last reader went since the ids were last settled.
     gone: BTreeSet<EntityId>,
     /// Whether a settling of the ids is on its way.
@@ -108,6 +110,9 @@ impl Asked {
             return Met::AsItIs;
         }
         let named = self.leases.take(id);
+        if named {
+            self.named.insert(id);
+        }
         Met::Named { settle: self.wants_settling(named) }
     }
 
@@ -129,20 +134,22 @@ impl Asked {
         wanted
     }
 
-    /// The settling on its way arrives. Each id whose last reader went and that no reader names
-    /// now is let go, with what was answered of it, whether or not the daemon was asked about it
-    /// yet; and each id a reader names that the daemon was not asked about is to be asked about
-    /// now, once. A reader that ran again meanwhile, giving its id back and naming it anew, finds
-    /// its answer kept and starts no second read.
+    /// The settling on its way arrives. It goes by the ids whose readers came or went since the
+    /// last one, and not by every id readers name. Each id whose last reader went and that no
+    /// reader names now is let go, with what was answered of it, whether or not the daemon was
+    /// asked about it yet; and each id newly named that a reader still names and the daemon was
+    /// not asked about is to be asked about now, once. A reader that ran again meanwhile, giving
+    /// its id back and naming it anew, finds its answer kept, or its read still under way, and
+    /// starts no second read.
     fn settle(&mut self) -> Settled {
         self.pending = false;
-        let named = self.leases.ids();
-        let gone = std::mem::take(&mut self.gone);
-        let let_go: Vec<EntityId> = gone.into_iter().filter(|id| !named.contains(id)).collect();
+        let (named, gone) = (std::mem::take(&mut self.named), std::mem::take(&mut self.gone));
+        let let_go: Vec<EntityId> = gone.into_iter().filter(|id| !self.leases.names(*id)).collect();
         for id in &let_go {
             self.answers.remove(id);
         }
-        let ask: Vec<EntityId> = named.into_iter().filter(|id| !self.answers.contains_key(id)).collect();
+        let ask: Vec<EntityId> =
+            named.into_iter().filter(|id| self.leases.names(*id) && !self.answers.contains_key(id)).collect();
         for id in &ask {
             self.answers.insert(*id, Answer::Waiting);
         }
@@ -290,6 +297,21 @@ mod tests {
         // read again.
         assert!(!asked.give_back(id(1)));
         assert_eq!(asked.settle(), Settled::default());
+        assert_eq!(asked.answer_for(id(1)), Answer::Renumbered(id(9)));
+    }
+
+    #[test]
+    fn a_reader_that_runs_again_while_its_read_is_under_way_starts_no_second_read() {
+        let mut asked = Asked::default();
+        asked.take(id(1), Standing::NotListed);
+        assert_eq!(asked.settle().ask, vec![id(1)]);
+        // The reader runs again before the daemon has answered, as the router's effect does when
+        // the daemon answers for another id of its route: it gives its id back and names it anew.
+        assert!(asked.give_back(id(1)), "the ids must be settled");
+        assert_eq!(asked.take(id(1), Standing::NotListed), Met::Named { settle: false }, "one is on its way");
+        assert_eq!(asked.settle(), Settled::default(), "neither let go nor asked about again");
+        // The read under way answers for it.
+        asked.answered(id(1), Answer::Renumbered(id(9)));
         assert_eq!(asked.answer_for(id(1)), Answer::Renumbered(id(9)));
     }
 

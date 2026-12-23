@@ -55,6 +55,11 @@ impl Leases {
         gone
     }
 
+    /// Whether some reader names `id`.
+    pub fn names(&self, id: EntityId) -> bool {
+        self.readers.contains_key(&id)
+    }
+
     /// The ids some reader names.
     pub fn ids(&self) -> BTreeSet<EntityId> {
         self.readers.keys().copied().collect()
