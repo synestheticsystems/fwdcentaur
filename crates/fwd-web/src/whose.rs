@@ -19,6 +19,7 @@ use crate::fmt;
 use crate::session::{self, graph};
 use crate::store::{self, Group};
 use ankurah::EntityId;
+use fwd_core::former_ids::FormerIds;
 use fwd_core::naming;
 use leptos::prelude::*;
 use wasm_bindgen_futures::spawn_local;
@@ -63,7 +64,9 @@ pub fn found(named: Memo<Option<String>>) -> Memo<Found> {
         let Some(handle) = named.get() else {
             return session::acting().get().map_or(Found::Waiting, |p| Found::Principal(p.id()));
         };
-        let held = store::principal_named(&handle).map(|p| p.map(|p| p.id()));
+        // Among the page's own principals by their names and ids of now: an id from before the
+        // renumbering is the daemon's to read.
+        let held = store::principal_named(&handle, &FormerIds::default()).map(|p| p.map(|p| p.id()));
         answered.with(|answered| found_for(&handle, held, answered.as_ref()))
     })
 }

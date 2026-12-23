@@ -15,6 +15,11 @@
 //! another, and taking off the last leaves the task in no scope, which tells no one, as attaching a
 //! decision to a scope tells no one (D93).
 //!
+//! An id a scope had before it was renumbered counts as its id. The page holds no collection of
+//! those, so before the box reads a name that is no option of its list, it asks the daemon for the
+//! project's former ids that start with it (`store::former_ids_starting`), and takes the answer
+//! only while it still holds that name.
+//!
 //! What the control shows and which scope the box adds are worked out as data and tested natively,
 //! and so is that a write which leaves the task's scopes as they are draws nothing again
 //! ([`drawn`]).
@@ -83,7 +88,7 @@ fn offered(all: &[(EntityId, String)], has: &[EntityId]) -> Vec<(EntityId, Strin
 
 /// The scope a name typed in the box names, by the rule the command line reads a scope's name by
 /// (`fwd_core::ops::scope_by_name`: its title whatever its case, its whole id or the start of it,
-/// a former id among them):
+/// an id it had before it was renumbered, among `former`, counting as its id):
 /// among the scopes the box offers first ([`left`]), so that a name the task's own scope shares
 /// with one it is not in names the other, then among `all` the project's scopes, whose refusal it
 /// gives when neither reading names one.
@@ -98,11 +103,16 @@ fn scope_named(
         .map_err(|e| e.to_string())
 }
 
+/// The scope whose option in the box reads exactly `text` (`offered`, each scope the box offers
+/// with what its option says, which choosing it writes in the box).
+fn offered_as(text: &str, offered: &[(EntityId, String)]) -> Option<EntityId> {
+    offered.iter().find(|(_, option)| option == text).map(|(id, _)| *id)
+}
+
 /// The scope the text in the box adds when Enter is pressed or the box is left: the one whose
-/// option reads exactly so (`offered`, each scope the box offers with what its option says, which
-/// choosing it writes in the box), else the one the text names (`named`, [`scope_named`]); none
-/// while the box is blank, which closes it. A name that names no scope, or several, is refused with
-/// the sentence the command line gives.
+/// option reads exactly so ([`offered_as`]), else the one the text names (`named`,
+/// [`scope_named`]); none while the box is blank, which closes it. A name that names no scope, or
+/// several, is refused with the sentence the command line gives.
 fn scope_to_add(
     text: &str,
     offered: &[(EntityId, String)],
@@ -112,8 +122,8 @@ fn scope_to_add(
     if text.is_empty() {
         return Ok(None);
     }
-    if let Some((id, _)) = offered.iter().find(|(_, option)| option == text) {
-        return Ok(Some(*id));
+    if let Some(id) = offered_as(text, offered) {
+        return Ok(Some(id));
     }
     named(text).map(Some)
 }
@@ -247,18 +257,32 @@ pub fn TaskScopes(task: EntityId) -> impl IntoView {
     // change, and not at every write that stamps its writer's principal.
     let offers = Memo::new(move |_| offered(&ordered_scopes(), &scopes.get()));
     let take = Callback::new(move |()| {
-        let all = ordered_scopes();
+        let (text, offers, all) = (typed.get_untracked(), offers.get_untracked(), ordered_scopes());
         let not_in = left(&all, &scopes.get_untracked());
-        let former = store::former_ids();
-        let named = |name: &str| scope_named(name, &not_in, &all, &former);
-        match scope_to_add(&typed.get_untracked(), &offers.get_untracked(), named) {
-            Ok(None) => close.run(()),
-            Ok(Some(scope)) => {
-                close.run(());
-                change(vec![scope], Vec::new());
+        spawn_local(async move {
+            // A name that is no option of the box may be an id a scope had before it was
+            // renumbered, which the daemon is asked for.
+            let name = text.trim();
+            let asked = offered_as(name, &offers).is_none().then_some(name);
+            let former = store::former_ids_starting(asked.as_slice()).await;
+            // The daemon's answer is for what the box held: Escape, or another name typed
+            // meanwhile, leaves it behind.
+            if typed.try_get_untracked().as_ref() != Some(&text) {
+                return;
             }
-            Err(why) => error.set(Some(why)),
-        }
+            let added = match former {
+                Ok(former) => scope_to_add(&text, &offers, |name| scope_named(name, &not_in, &all, &former)),
+                Err(e) => Err(format!("`{name}` could not be looked up: {e}")),
+            };
+            match added {
+                Ok(None) => close.run(()),
+                Ok(Some(scope)) => {
+                    close.run(());
+                    change(vec![scope], Vec::new());
+                }
+                Err(why) => error.set(Some(why)),
+            }
+        });
     });
     // The box takes the focus as it opens.
     let field = NodeRef::<leptos::html::Input>::new();
@@ -331,6 +355,40 @@ mod tests {
         // Typed: a title whatever its case, or the start of an id, the spaces around it left out.
         assert_eq!(scope_to_add(" cloud hosting ", &offers, named(vec![])), Ok(Some(id(1))));
         assert_eq!(scope_to_add(&id(4).to_base64()[..8], &offers, named(vec![])), Ok(Some(id(4))));
+    }
+
+    /// An id a scope had before it was renumbered names the scope, whole and by its first six
+    /// characters, given the former ids that one read of those that start with what was typed
+    /// answers; with no such answer it names no scope.
+    #[test]
+    fn a_former_id_typed_whole_or_by_its_first_six_characters_names_the_scope() {
+        let offers = offered(&all(), &[]);
+        let cited = id(40).to_base64();
+        let read: FormerIds = [(cited.clone(), id(4))].into_iter().collect();
+        let named = |former: FormerIds| move |name: &str| scope_named(name, &left(&all(), &[]), &all(), &former);
+        assert_eq!(scope_to_add(&cited, &offers, named(read.clone())), Ok(Some(id(4))), "whole");
+        assert_eq!(scope_to_add(&cited[..6], &offers, named(read.clone())), Ok(Some(id(4))), "its first six");
+        assert_eq!(
+            scope_to_add(&cited, &offers, named(FormerIds::default())),
+            Err(format!("no scope has the id {cited}")),
+            "an id nothing the page holds answers, before the daemon is asked"
+        );
+        // The task is in that scope already: the id still names it, read among all the project's
+        // scopes.
+        let in_it = |name: &str| scope_named(name, &left(&all(), &[id(4)]), &all(), &read);
+        assert_eq!(scope_to_add(&cited[..6], &offered(&all(), &[id(4)]), in_it), Ok(Some(id(4))));
+    }
+
+    /// The daemon is asked about a name only when it is no option of the box: choosing a scope
+    /// from the list, which writes its option in the box, reads no former id.
+    #[test]
+    fn an_option_of_the_box_names_its_scope_and_any_other_text_none() {
+        let offers = offered(&all(), &[]);
+        assert_eq!(offered_as("Open Core", &offers), Some(id(4)));
+        assert_eq!(offered_as(&format!("Docs · {}", fmt::short(id(3))), &offers), Some(id(3)));
+        for text in ["open core", "Docs", &id(4).to_base64()[..8], ""] {
+            assert_eq!(offered_as(text, &offers), None, "{text}");
+        }
     }
 
     /// A name two scopes share names the one the box offers, when the task is in the other: typed

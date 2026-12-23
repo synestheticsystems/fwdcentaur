@@ -26,11 +26,15 @@
 //! a record ([`relations_of`]) are those its project made and those another project made that
 //! touch it, each kept while either read holds it ([`Ends`]).
 //!
-//! An id that a route or a text names and the standing queries list no record by may be one a
-//! record had before the project's records were renumbered: the page asks the daemon about it when
-//! a reader meets it ([`current`], `store/renumbered.rs`).
+//! An id that the standing queries list no record by may be one a record had before the project's
+//! records were renumbered. The page holds no collection of those: it asks the daemon about such an
+//! id when it meets one (`store/renumbered.rs`), a route's or a text's as a reader meets it
+//! ([`current`]), and a name typed into a picker in the task the picker's callback starts
+//! ([`former_ids_starting`]).
 
 mod renumbered;
+
+pub use renumbered::former_ids_starting;
 
 use ankurah::changes::{ChangeSet, ItemChange};
 use ankurah::signals::{Get as AnkurahGet, Subscribe, SubscriptionGuard};
@@ -86,7 +90,6 @@ struct Store {
     messages: Option<Records<MessageView>>,
     anchors: Option<Records<CodeAnchorView>>,
     decisions: Option<Records<DecisionView>>,
-    former_ids: Option<LiveQuery<FormerIdView>>,
     /// Whether the daemon has answered every standing query above (`standing_loaded`).
     answered: ArcRwSignal<bool>,
     /// The ids readers meet that the queries above list no record by, and what the daemon answers
@@ -157,21 +160,12 @@ pub enum Collection {
     Messages,
     Anchors,
     Decisions,
-    /// The ids the project's records had before they were renumbered, which a route, a typed name
-    /// and a text written before then may name (`fwd_core::former_ids`).
-    FormerIds,
 }
 
 impl Collection {
     /// Every collection: the app's pages read them all between them.
-    pub const ALL: [Collection; 6] = [
-        Collection::Scopes,
-        Collection::Principals,
-        Collection::Messages,
-        Collection::Anchors,
-        Collection::Decisions,
-        Collection::FormerIds,
-    ];
+    pub const ALL: [Collection; 5] =
+        [Collection::Scopes, Collection::Principals, Collection::Messages, Collection::Anchors, Collection::Decisions];
 }
 
 static STORE: OnceLock<SendWrapper<Store>> = OnceLock::new();
@@ -232,9 +226,6 @@ pub fn open_with(tasks: Tasks, reads: &[Collection]) -> Result<(), String> {
     let decisions = named(Collection::Decisions)
         .then(|| records(&graph, graph.query_all::<DecisionView>()).map_err(refused("decisions")))
         .transpose()?;
-    let former_ids = named(Collection::FormerIds)
-        .then(|| graph.query_all::<FormerIdView>().map_err(refused("former ids")))
-        .transpose()?;
     // Watched from before any of them answers, so that every arrival is heard.
     let (arrivals, ends) = (Arrivals::default(), Ends::default());
     let mut watching = vec![
@@ -268,7 +259,6 @@ pub fn open_with(tasks: Tasks, reads: &[Collection]) -> Result<(), String> {
         messages,
         anchors,
         decisions,
-        former_ids,
         answered: ArcRwSignal::new(false),
         renumbered: Renumbered::default(),
         arrivals,
@@ -337,12 +327,6 @@ pub fn decisions() -> Vec<DecisionView> {
     found
 }
 
-/// The project's former ids, each with the record it names now, copied whole: read inside a
-/// closure, which then runs again when one arrives.
-pub fn former_ids() -> FormerIds {
-    FormerIds::from_views(&opened(&store().former_ids, Collection::FormerIds).get())
-}
-
 /// The record `id` names now: the one it was renumbered to when it is an id a record of the
 /// project had before, and itself otherwise. An id the standing queries list a record by is taken
 /// as it is; any other is asked of the daemon once they have answered, and is itself until the
@@ -400,9 +384,6 @@ async fn record_the_daemons_answer() {
     }
     if let Some(decisions) = &store.decisions {
         answers.push(("decisions", decisions.listed.wait_durable_answered().await));
-    }
-    if let Some(former_ids) = &store.former_ids {
-        answers.push(("former ids", former_ids.wait_durable_answered().await));
     }
     for (what, answer) in answers {
         if let Err(e) = answer {
@@ -832,12 +813,13 @@ fn held_relations(id: EntityId) -> Vec<RelationView> {
     })
 }
 /// The principal `name` names among the page's principals, active or not, read as every typed name
-/// is (`fwd_core::naming::resolve`: its name, or its id): none while no principal has it, and a
-/// sentence listing them when two or more share it, each with the scopes its work is in
-/// (docs/design/agents-and-inbox.md, "A principal's name").
-pub fn principal_named(name: &str) -> Result<Option<PrincipalView>, String> {
+/// is (`fwd_core::naming::resolve`: its name, or its id, an id it had before it was renumbered,
+/// among `former`, counting as its id): none while no principal has it, and a sentence listing them
+/// when two or more share it, each with the scopes its work is in (docs/design/agents-and-inbox.md,
+/// "A principal's name").
+pub fn principal_named(name: &str, former: &FormerIds) -> Result<Option<PrincipalView>, String> {
     let principals = principals();
-    match naming::resolve(&principals, name, None, &former_ids()) {
+    match naming::resolve(&principals, name, None, former) {
         Named::One(p) => Ok(Some(p.clone())),
         Named::NoOne => Ok(None),
         Named::Shared(several) => {
@@ -849,6 +831,16 @@ pub fn principal_named(name: &str) -> Result<Option<PrincipalView>, String> {
             Err(naming::refusal(name, &several, true, |id| held.scope_titles_of(id)))
         }
     }
+}
+
+/// The project's former ids that a name typed for a principal may be, by which
+/// [`principal_named`] then reads the name: those that start with it, asked of the daemon when no
+/// principal the page holds has the name, as a command reads them
+/// (`fwd_core::naming::principal_named`), and none otherwise. For the task an event's callback
+/// starts, where the page can wait for the daemon.
+pub async fn former_ids_for_principal_named(name: &str) -> Result<FormerIds, ankurah::error::RetrievalError> {
+    let asked = naming::by_name(&principals(), name, None).is_empty().then(|| naming::bare(name));
+    former_ids_starting(asked.as_slice()).await
 }
 
 /// The handle of principal `id` while no other principal of the project has it, which is when the

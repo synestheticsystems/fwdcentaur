@@ -14,6 +14,11 @@
 //! the panel showed the label "assignee", the assignee's lozenge or "unassigned", and a select of
 //! every principal headed "assign", with "no one" first, which showed the assignee again.
 //!
+//! An id a principal had before it was renumbered counts as its id. The page holds no collection
+//! of those, so before the box reads a name that no principal has, it asks the daemon for the
+//! project's former ids that start with it (`store::former_ids_for_principal_named`), and takes
+//! the answer only while it still holds that name.
+//!
 //! What the control shows and whom the box assigns are worked out as data and tested natively, and
 //! so is that a write which leaves the assignee as it is draws nothing again ([`drawn`]).
 
@@ -188,15 +193,30 @@ pub fn TaskAssignee(task: EntityId) -> impl IntoView {
     let offered =
         Memo::new(move |_| store::principal_groups(None).into_iter().flat_map(|g| g.members).collect::<Vec<_>>());
     let take = Callback::new(move |()| {
-        let named = |name: &str| store::principal_named(name).map(|p| p.map(|p| p.id()));
-        match assign_to(&typed.get_untracked(), &offered.get_untracked(), named) {
-            Ok(None) => close.run(()),
-            Ok(Some(chosen)) => {
-                close.run(());
-                assign.run(Some(chosen));
+        let (text, offered) = (typed.get_untracked(), offered.get_untracked());
+        spawn_local(async move {
+            let former = store::former_ids_for_principal_named(&text).await;
+            // The daemon's answer is for what the box held: Escape, or another name typed
+            // meanwhile, leaves it behind.
+            if typed.try_get_untracked().as_ref() != Some(&text) {
+                return;
             }
-            Err(why) => error.set(Some(why)),
-        }
+            let taken = match former {
+                Ok(former) => {
+                    let named = |name: &str| store::principal_named(name, &former).map(|p| p.map(|p| p.id()));
+                    assign_to(&text, &offered, named)
+                }
+                Err(e) => Err(format!("`{}` could not be looked up: {e}", naming::bare(&text))),
+            };
+            match taken {
+                Ok(None) => close.run(()),
+                Ok(Some(chosen)) => {
+                    close.run(());
+                    assign.run(Some(chosen));
+                }
+                Err(why) => error.set(Some(why)),
+            }
+        });
     });
     // The box takes the focus as it opens.
     let field = NodeRef::<leptos::html::Input>::new();

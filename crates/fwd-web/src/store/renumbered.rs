@@ -1,11 +1,11 @@
 //! The ids the page meets that it lists no record by. Each may be an id a record had before the
 //! project's records were renumbered (`fwd_core::former_ids`): a route's, from a bookmark or a
-//! note, or a reference's, in a text written before then. A project keeps a former id for every
-//! id each of its records has had, which can come to more than one read selects, so an id is not
-//! looked up in a list of them all: the page asks the daemon about it when it meets it, by a read
-//! of the project's own former ids that start with it
-//! (`fwd_core::project_graph::ProjectGraph::own_former_ids_starting`), one range of their text,
-//! which selects only what starts so.
+//! note; a reference's, in a text written before then; a name's, typed into a picker. A project
+//! keeps a former id for every id each of its records has had, which can come to more than one
+//! read selects, so the page holds no collection of them and keeps no query on them: it asks the
+//! daemon about an id when it meets one, by a read of the project's own former ids that start
+//! with it (`fwd_core::project_graph::ProjectGraph::own_former_ids_starting`), one range of their
+//! text, which selects only what starts so.
 //!
 //! Which ids are asked about, what was answered and when an answer is let go is decided here and
 //! nowhere else:
@@ -21,15 +21,21 @@
 //!   so the page reads it once and does not listen.
 //! - A read that failed is told apart from the answer that the project keeps no such former id
 //!   ([`Answer`]).
+//! - A name typed into a picker is read where the page can wait, in the task its event's callback
+//!   starts ([`former_ids_starting`]), and only when it may be an id: a whole id, or its first six
+//!   characters or more ([`may_be_ids`]). A shorter start would select as a read of every former
+//!   id does. Whether what the page holds answers the name already, so that nothing is asked, is
+//!   each picker's to say.
 
 use super::{lock, Arrivals};
 use crate::followed::Leases;
 use crate::session::graph;
 use ankurah::error::RetrievalError;
 use ankurah::EntityId;
-use futures::future::join_all;
+use futures::future::{join_all, try_join_all};
 use fwd_core::former_ids::FormerIds;
 use fwd_core::model::FormerIdView;
+use fwd_core::ops;
 use leptos::prelude::{on_cleanup, Owner};
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -230,9 +236,25 @@ fn told(whole: &str, read: Result<FormerIds, RetrievalError>) -> Answer {
     }
 }
 
-/// The project's own former ids that start with `start`, an id: one read of a range.
+/// The project's own former ids that start with `start`, which may be an id: one read of a range.
 async fn read(start: &str) -> Result<Vec<FormerIdView>, RetrievalError> {
     graph().own_former_ids_starting(start).await
+}
+
+/// The names among `typed` that the daemon is asked about: only what may be an id, a whole id or
+/// its first six characters or more in an id's alphabet (`fwd_core::ops::may_start_an_id`). A
+/// shorter start, or none, would select as a read of every former id does.
+fn may_be_ids<'a>(typed: &[&'a str]) -> Vec<&'a str> {
+    typed.iter().copied().filter(|name| ops::may_start_an_id(name)).collect()
+}
+
+/// The project's former ids that the names `typed` may be, each with the record it names now: for
+/// each name that may be an id ([`may_be_ids`]), what one read of the range that starts with it
+/// answers, the reads side by side. For the task an event's callback starts, where the page can
+/// wait for the daemon; nothing of the answer is kept here once the task has it.
+pub async fn former_ids_starting(typed: &[&str]) -> Result<FormerIds, RetrievalError> {
+    let found = try_join_all(may_be_ids(typed).into_iter().map(read)).await?;
+    Ok(FormerIds::from_views(&found.concat()))
 }
 
 #[cfg(test)]
@@ -315,5 +337,12 @@ mod tests {
         // Once the standing queries have answered and none lists it, it is asked about.
         assert_eq!(asked.take(id(2), Standing::NotListed), Met::Named { settle: true });
         assert_eq!(asked.settle().ask, vec![id(2)]);
+    }
+
+    #[test]
+    fn a_name_too_short_to_start_an_id_starts_no_read() {
+        let whole = id(1).to_base64();
+        assert!(may_be_ids(&["", "abcde", "D12", "six or more, but no id's characters"]).is_empty());
+        assert_eq!(may_be_ids(&["abcde", &whole[..6], "D12", &whole]), vec![&whole[..6], whole.as_str()]);
     }
 }
