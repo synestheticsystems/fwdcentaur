@@ -27,6 +27,7 @@
 //! touch it, each kept while either read holds it ([`Ends`]).
 
 use ankurah::changes::{ChangeSet, ItemChange};
+use ankurah::model::ComponentViews;
 use ankurah::signals::{Get as AnkurahGet, Subscribe, SubscriptionGuard};
 use ankurah::{EntityId, LiveQuery, View};
 use fwd_core::dormancy;
@@ -34,7 +35,7 @@ use fwd_core::former_ids::FormerIds;
 use fwd_core::model::*;
 use fwd_core::naming::{self, Named, Work};
 use fwd_core::ops;
-use fwd_core::project_graph::{Followed, InProjectView, ProjectGraph, ProjectRecord, Whose};
+use fwd_core::project_graph::{Followed, InProjectView, ProjectGraph, ProjectRecord, RecordViews, Whose};
 use fwd_core::rules::{self, Readiness, TaskSnapshot};
 use leptos::prelude::{untrack, ArcRwSignal, ArcTrigger, Get, Notify, Set, Track};
 use send_wrapper::SendWrapper;
@@ -48,15 +49,16 @@ use crate::session::graph;
 use crate::thread::Model;
 use std::fmt;
 
-/// One kind of record the page reads: its project's, which its lists show, and those it names and
+/// One kind of record the page reads, each as `R`, the view that names its project alone or beside
+/// the views of its other components: its project's, which its lists show, and those it names and
 /// does not list, wherever in the node they are (`followed.rs`).
-struct Records<V: InProjectView> {
-    listed: LiveQuery<V>,
-    named: Following<V>,
+struct Records<R: RecordViews> {
+    listed: LiveQuery<R>,
+    named: Following<R>,
 }
 
-impl<V: InProjectView + Clone + 'static> Records<V> {
-    fn open(graph: &ProjectGraph, listed: LiveQuery<V>) -> Result<Records<V>, ankurah::error::RetrievalError> {
+impl<R: RecordViews> Records<R> {
+    fn open(graph: &ProjectGraph, listed: LiveQuery<R>) -> Result<Records<R>, ankurah::error::RetrievalError> {
         Ok(Records { listed, named: Following::new(graph.follow_live(&BTreeSet::new())?) })
     }
 }
@@ -186,10 +188,10 @@ pub fn open_with(tasks: Tasks, reads: &[Collection]) -> Result<(), String> {
     // The query of each collection `reads` names, and none for the others.
     let named = |collection| asked.reads.contains(&collection);
     // Each collection's records of the project, and the reads of those of that kind the page names.
-    fn records<V: InProjectView + Clone + 'static>(
+    fn records<R: RecordViews>(
         graph: &ProjectGraph,
-        listed: Result<LiveQuery<V>, ankurah::error::RetrievalError>,
-    ) -> Result<Records<V>, ankurah::error::RetrievalError> {
+        listed: Result<LiveQuery<R>, ankurah::error::RetrievalError>,
+    ) -> Result<Records<R>, ankurah::error::RetrievalError> {
         Records::open(graph, listed?)
     }
     let tasks = records(
@@ -427,33 +429,39 @@ fn moved<I>(change: &ItemChange<I>) -> Option<Moved> {
 pub struct Arrivals(Arc<Mutex<HashMap<EntityId, ArcTrigger>>>);
 
 impl Arrivals {
-    /// Hears what `query` gains and loses, for as long as the guard is kept.
+    /// Hears what `query`, a query of one view, gains and loses, for as long as the guard is kept.
     pub fn watch<V: View + Clone + Send + Sync + 'static>(&self, query: &LiveQuery<V>) -> SubscriptionGuard {
+        self.hear(query, V::id)
+    }
+
+    /// Hears what both reads of a kind of record gain and lose: the project's, and those the page
+    /// names. A change's item is the whole read, whose record is the one its own view names.
+    fn watch_records<R: RecordViews>(&self, records: &Records<R>) -> [SubscriptionGuard; 2] {
+        let id = |read: &R| read.own().id();
+        [self.hear(&records.listed, id), self.hear(records.named.live().live(), id)]
+    }
+
+    /// Hears what `query` gains and loses, `id` giving the id of the record a change's item reads.
+    fn hear<R>(&self, query: &LiveQuery<R>, id: fn(&R) -> EntityId) -> SubscriptionGuard
+    where
+        R: ComponentViews + Clone + Send + Sync + 'static,
+    {
         let arrivals = self.clone();
-        query.subscribe(move |changes: ChangeSet<V>| {
+        query.subscribe(move |changes: ChangeSet<R>| {
             for change in &changes.changes {
                 match moved(change) {
-                    Some(Moved::Arrived) => arrivals.fire(change.entity().id()),
-                    Some(Moved::Left) => arrivals.forget(change.entity().id()),
+                    Some(Moved::Arrived) => arrivals.fire(id(change.entity())),
+                    Some(Moved::Left) => arrivals.forget(id(change.entity())),
                     None => {}
                 }
             }
         })
     }
 
-    /// Hears what both reads of a kind of record gain and lose: the project's, and those the page
-    /// names.
-    fn watch_records<V: InProjectView + Clone + Send + Sync + 'static>(
-        &self,
-        records: &Records<V>,
-    ) -> [SubscriptionGuard; 2] {
-        [self.watch(&records.listed), self.watch(records.named.live().live())]
-    }
-
     /// The member `id` of `query`, a query this watches, found by its id without copying the others:
     /// read inside a closure, which then runs again when it arrives or leaves, and, through the
     /// fields the closure reads, when it changes, but not when another member does.
-    pub fn member<V: View + Clone + 'static>(&self, query: &LiveQuery<V>, id: EntityId) -> Option<V> {
+    pub fn member<R: ComponentViews + Clone + 'static>(&self, query: &LiveQuery<R>, id: EntityId) -> Option<R> {
         self.track(id);
         untrack(|| query.resultset().by_id(&id))
     }
@@ -560,7 +568,7 @@ impl Ends {
 }
 
 /// The member `id` of `query`, one of the standing queries ([`Arrivals::member`]).
-fn member<V: View + Clone + 'static>(query: &LiveQuery<V>, id: EntityId) -> Option<V> {
+fn member<R: ComponentViews + Clone + 'static>(query: &LiveQuery<R>, id: EntityId) -> Option<R> {
     store().arrivals.member(query, id)
 }
 
@@ -568,7 +576,7 @@ fn member<V: View + Clone + 'static>(query: &LiveQuery<V>, id: EntityId) -> Opti
 /// is, which the reader asking names until it runs again or leaves the page (`followed.rs`). Before
 /// the daemon has answered the standing queries, a record of the project may still be on its way,
 /// so nothing is named yet, and the reader runs again once they have answered.
-fn look_up<V: InProjectView + Clone + 'static>(records: fn(&Store) -> &Records<V>, id: EntityId) -> Option<V> {
+fn look_up<R: RecordViews>(records: fn(&Store) -> &Records<R>, id: EntityId) -> Option<R> {
     let store = store();
     if let Some(found) = member(&records(store).listed, id) {
         return Some(found);
@@ -582,10 +590,10 @@ fn look_up<V: InProjectView + Clone + 'static>(records: fn(&Store) -> &Records<V
 
 /// Names `id` in the read `following` gives, for the reader running now, and tells the read when
 /// that changes the ids it reads for.
-fn name<V, F>(following: F, id: EntityId)
+fn name<R, F>(following: F, id: EntityId)
 where
-    V: InProjectView + Clone + 'static,
-    F: Fn(&'static Store) -> &'static Following<V> + Copy + Send + Sync + 'static,
+    R: RecordViews,
+    F: Fn(&'static Store) -> &'static Following<R> + Copy + Send + Sync + 'static,
 {
     let ask = move || Following::ask(move || following(store()));
     let let_go = move || {
@@ -600,7 +608,7 @@ where
 
 /// What the page can say of `id`, a record of the kind `records` reads that a lookup did not find:
 /// read inside a closure, which then runs again when the daemon answers.
-fn answer_for<V: InProjectView + Clone + 'static>(records: fn(&Store) -> &Records<V>, id: EntityId) -> Answer {
+fn answer_for<R: RecordViews>(records: fn(&Store) -> &Records<R>, id: EntityId) -> Answer {
     if !standing_loaded() {
         return Answer::Waiting;
     }
