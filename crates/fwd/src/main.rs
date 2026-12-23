@@ -2825,7 +2825,7 @@ async fn run_cli() -> Result<()> {
     // An agent's working set is read in every project, from any directory (`fwd context`).
     if let Command::Context { session, .. } = &cli.command {
         let agent = match (session, &carried) {
-            (Some(session), _) => Some(agent_context::ContextOf::Session(session.clone())),
+            (Some(named), _) => Some(agent_context::ContextOf::Session(named.clone())),
             (None, Some(ids)) => Some(agent_context::ContextOf::Agent(ids.clone())),
             (None, None) => None,
         };

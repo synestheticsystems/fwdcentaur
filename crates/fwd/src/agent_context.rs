@@ -104,8 +104,8 @@ pub(crate) async fn for_agent(
     let Command::Context { max_chars, include, timeout, .. } = &cli.command else {
         unreachable!("run for fwd context alone")
     };
-    if let ContextOf::Session(session) = &context_of {
-        subject::claude_code(session, subject::MAIN)?;
+    if let ContextOf::Session(named) = &context_of {
+        subject::claude_code(named, subject::MAIN)?;
     }
     let resolved = project_here(cli, &paths)?;
     let directory = directory_project(&paths);
@@ -130,8 +130,8 @@ pub(crate) async fn for_agent(
             }
             (subject, key, None)
         }
-        ContextOf::Session(session) => {
-            let key = client.while_connected(session_key::named(&client.graph, &session)).await?;
+        ContextOf::Session(named) => {
+            let key = client.while_connected(session_key::named(&client.graph, &named)).await?;
             (subject::claude_code(&key.id, subject::MAIN)?, key.clone(), Some(key.id))
         }
     };
@@ -1235,13 +1235,13 @@ mod tests {
             text.lines().last(),
             Some("Use `fwd task next --claim` to take work, `fwd inbox pop` to read notifications.")
         );
-        let mut asked = contents(vec![holding(0, &[(AskedOfYou, 1, 1), (Assigned, 1, 1)])]);
-        let text = asked.text(&asked.fit(None, |_| 0), 0, &[], None);
+        let mut held = contents(vec![holding(0, &[(AskedOfYou, 1, 1), (Assigned, 1, 1)])]);
+        let text = held.text(&held.fit(None, |_| 0), 0, &[], None);
         assert!(text.lines().last().is_some_and(|line| line.starts_with("Keep these lists true")), "{text}");
 
-        asked.holdings = vec![holding(0, &[(AskedOfYou, 1, 1), (YouAsked, 1, 1), (Unread, 20, 31), (Ready, 10, 60)])];
-        asked.holdings[0].sections[3].listed_elsewhere = 2;
-        let text = asked.text(&vec![vec![0, 0, 20, 10]], 0, &[], None);
+        held.holdings = vec![holding(0, &[(AskedOfYou, 1, 1), (YouAsked, 1, 1), (Unread, 20, 31), (Ready, 10, 60)])];
+        held.holdings[0].sections[3].listed_elsewhere = 2;
+        let text = held.text(&vec![vec![0, 0, 20, 10]], 0, &[], None);
         assert_eq!(
             text.lines().last(),
             Some("fwd: 0 of 1 questions asked of you, 0 of 1 questions you asked, 20 of 31 unread notifications and 10 of 60 ready tasks shown; `fwd context --format text`, `fwd inbox --unread` and `fwd task list --ready --limit 62` list the rest")
