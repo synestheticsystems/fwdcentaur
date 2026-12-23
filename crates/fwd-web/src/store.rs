@@ -447,15 +447,19 @@ impl Arrivals {
         R: ComponentViews + Clone + Send + Sync + 'static,
     {
         let arrivals = self.clone();
-        query.subscribe(move |changes: ChangeSet<R>| {
-            for change in &changes.changes {
-                match moved(change) {
-                    Some(Moved::Arrived) => arrivals.fire(id(change.entity())),
-                    Some(Moved::Left) => arrivals.forget(id(change.entity())),
-                    None => {}
-                }
+        query.subscribe(move |changes: ChangeSet<R>| arrivals.run_readers_of(&changes.changes, id))
+    }
+
+    /// Runs again the readers of each record that `changes` say arrived or left, `id` giving the
+    /// id of the record a change's item reads.
+    fn run_readers_of<R>(&self, changes: &[ItemChange<R>], id: fn(&R) -> EntityId) {
+        for change in changes {
+            match moved(change) {
+                Some(Moved::Arrived) => self.fire(id(change.entity())),
+                Some(Moved::Left) => self.forget(id(change.entity())),
+                None => {}
             }
-        })
+        }
     }
 
     /// The member `id` of `query`, a query this watches, found by its id without copying the others:
@@ -1281,6 +1285,36 @@ mod tests {
         arrivals.fire(id(1));
         one.get();
         assert_eq!(runs.load(Ordering::SeqCst), 2, "1 arrived or left: its reader runs again");
+    }
+
+    /// A change's item is a read of a record through several views, whose record is the one that
+    /// one of them names: here a pair of the record's id and its title.
+    #[test]
+    fn a_change_set_runs_again_the_readers_of_the_records_that_arrived_or_left_and_no_others() {
+        type Read = (EntityId, &'static str);
+        let arrivals = Arrivals::default();
+        let looks_up = |n: u8| {
+            let arrivals = arrivals.clone();
+            reader(move || arrivals.track(id(n)))
+        };
+        let (one, two) = (looks_up(1), looks_up(2));
+        let runs = || {
+            one.0.get();
+            two.0.get();
+            (one.1.load(Ordering::SeqCst), two.1.load(Ordering::SeqCst))
+        };
+        let hear = |changes: &[ItemChange<Read>]| arrivals.run_readers_of(changes, |read| read.0);
+        assert_eq!(runs(), (1, 1));
+
+        hear(&[ItemChange::Initial { item: (id(1), "Ship it") }, ItemChange::Initial { item: (id(3), "Name it") }]);
+        assert_eq!(runs(), (2, 1), "1 came in the first answer, beside one no reader looked up");
+        hear(&[ItemChange::Add { item: (id(2), "Test it"), events: vec![] }]);
+        assert_eq!(runs(), (2, 2), "2 arrived");
+        hear(&[ItemChange::Update { item: (id(1), "Ship them"), events: vec![] }]);
+        assert_eq!(runs(), (2, 2), "1 changed and stays: its readers follow the fields they read");
+        hear(&[ItemChange::Remove { item: (id(1), "Ship them"), events: vec![] }]);
+        assert!(!lock(&arrivals.0).contains_key(&id(1)), "1 left: its trigger is forgotten");
+        assert_eq!(runs(), (3, 2), "and its reader ran again");
     }
 
     #[test]
