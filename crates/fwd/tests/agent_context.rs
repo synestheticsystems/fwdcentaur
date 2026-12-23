@@ -299,6 +299,25 @@ fn the_old_name_prints_what_context_prints_and_says_that_the_command_is_context_
     Ok(())
 }
 
+/// A mistyped command is never answered with the name the command had before: a word near that
+/// name alone is refused with no tip at all, and one near another command's name too is still
+/// offered the other. The refusal is the grammar's, before anything runs.
+#[test]
+fn a_mistyped_command_is_never_offered_the_old_name() -> Result<()> {
+    for (typed, offered) in [("prim", None), ("time", None), ("princ", Some("'principal'"))] {
+        let out = Command::new(env!("CARGO_BIN_EXE_fwd")).arg(typed).output()?;
+        let said = String::from_utf8(out.stderr)?;
+        assert_eq!(out.status.code(), Some(2), "{typed}: {said}");
+        assert!(said.contains(&format!("unrecognized subcommand '{typed}'")), "{said}");
+        assert!(!said.contains("prime"), "{said}");
+        match offered {
+            Some(other) => assert!(said.contains(other), "{said}"),
+            None => assert!(!said.contains("tip:"), "{said}"),
+        }
+    }
+    Ok(())
+}
+
 /// What the agent holds comes first, most important first, one line per record by its short id:
 /// the question asked of it, the one it asked, its active tasks, which is the one it started, with
 /// the one it is to start counted as its backlog, its unread notifications, then the ready task it

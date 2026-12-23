@@ -3,10 +3,12 @@
 //! another name of the command, one the help does not list (`crate::Command::Context`), and a
 //! command line that gives it runs as `fwd context` does and prints the same on standard output,
 //! saying on standard error that the command is `fwd context` now ([`SENTENCE`]). It is kept for
-//! those callers alone: once they have moved, this module goes, and the grammar's mention of it.
+//! those callers alone: once they have moved, this module goes, with the grammar's mention of it and
+//! the two calls `crate::run_cli` makes here.
 
 use super::say;
 use crate::{Cli, Command};
+use clap::error::{ContextKind, ContextValue};
 use clap::CommandFactory;
 use std::ffi::OsString;
 
@@ -23,6 +25,21 @@ pub(crate) fn say_if_typed(command: &Command) {
     if matches!(command, Command::Context { .. }) && typed(std::env::args_os()) {
         say(SENTENCE);
     }
+}
+
+/// `error`, the grammar's refusal of a command line, with [`NAME`] taken out of the commands it
+/// suggests: clap answers a word that names no command with every name near it, those the help does
+/// not list among them, and so would offer the old name to whoever mistypes a command. The kind goes
+/// with its last name, since clap prints a tip for an empty list too.
+pub(crate) fn never_suggested(mut error: clap::Error) -> clap::Error {
+    let Some(ContextValue::Strings(names)) = error.get(ContextKind::SuggestedSubcommand) else { return error };
+    let others: Vec<String> = names.iter().filter(|name| *name != NAME).cloned().collect();
+    if others.is_empty() {
+        error.remove(ContextKind::SuggestedSubcommand);
+    } else {
+        error.insert(ContextKind::SuggestedSubcommand, ContextValue::Strings(others));
+    }
+    error
 }
 
 /// Whether the command line `args`, which the grammar reads as `fwd context`, names the command by
