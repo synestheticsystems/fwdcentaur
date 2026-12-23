@@ -17,8 +17,8 @@
 //!
 //! An id a scope had before it was renumbered counts as its id. The page holds no collection of
 //! those, so before the box reads a name that is no option of its list, it asks the daemon for the
-//! project's former ids that start with it (`store::former_ids_starting`), and takes the answer
-//! only while it still holds that name.
+//! project's former ids that start with it (`store::own_former_ids_starting`), and takes the
+//! answer only while it still holds that name.
 //!
 //! What the control shows and which scope the box adds are worked out as data and tested natively,
 //! and so is that a write which leaves the task's scopes as they are draws nothing again
@@ -264,7 +264,7 @@ pub fn TaskScopes(task: EntityId) -> impl IntoView {
             // renumbered, which the daemon is asked for.
             let name = text.trim();
             let asked = offered_as(name, &offers).is_none().then_some(name);
-            let former = store::former_ids_starting(asked.as_slice()).await;
+            let former = store::own_former_ids_starting(asked.as_slice()).await;
             // The daemon's answer is for what the box held: Escape, or another name typed
             // meanwhile, leaves it behind.
             if typed.try_get_untracked().as_ref() != Some(&text) {

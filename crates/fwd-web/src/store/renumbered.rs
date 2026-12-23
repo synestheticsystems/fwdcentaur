@@ -22,10 +22,10 @@
 //! - A read that failed is told apart from the answer that the project keeps no such former id
 //!   ([`Answer`]).
 //! - A name typed into a picker is read where the page can wait, in the task its event's callback
-//!   starts ([`former_ids_starting`]), and only when it may be an id: a whole id, or its first six
-//!   characters or more ([`may_be_ids`]). A shorter start would select as a read of every former
-//!   id does. Whether what the page holds answers the name already, so that nothing is asked, is
-//!   each picker's to say.
+//!   starts ([`own_former_ids_starting`]), and only when it may be an id: a whole id, or its first
+//!   six characters or more ([`may_be_ids`]). A shorter start would select as a read of every
+//!   former id does. Whether what the page holds answers the name already, so that nothing is
+//!   asked, is each picker's to say.
 
 use super::{lock, Arrivals};
 use crate::followed::Leases;
@@ -256,11 +256,11 @@ fn may_be_ids<'a>(typed: &[&'a str]) -> Vec<&'a str> {
     typed.iter().copied().filter(|name| ops::may_start_an_id(name)).collect()
 }
 
-/// The project's former ids that the names `typed` may be, each with the record it names now: for
-/// each name that may be an id ([`may_be_ids`]), what one read of the range that starts with it
-/// answers, the reads side by side. For the task an event's callback starts, where the page can
+/// The project's own former ids that the names `typed` may be, each with the record it names now:
+/// for each name that may be an id ([`may_be_ids`]), what one read of the range that starts with
+/// it answers, the reads side by side. For the task an event's callback starts, where the page can
 /// wait for the daemon; nothing of the answer is kept here once the task has it.
-pub async fn former_ids_starting(typed: &[&str]) -> Result<FormerIds, RetrievalError> {
+pub async fn own_former_ids_starting(typed: &[&str]) -> Result<FormerIds, RetrievalError> {
     let found = try_join_all(may_be_ids(typed).into_iter().map(read)).await?;
     Ok(FormerIds::from_views(&found.concat()))
 }

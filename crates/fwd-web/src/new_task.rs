@@ -205,7 +205,7 @@ fn held() -> Known {
 /// starts, where the page can wait for the daemon.
 async fn known(typed: &[&str]) -> Result<Known, String> {
     let held = held();
-    let former_ids = store::former_ids_starting(&held.unanswered(typed))
+    let former_ids = store::own_former_ids_starting(&held.unanswered(typed))
         .await
         .map_err(|e| format!("what was typed could not be looked up: {e}"))?;
     Ok(Known { former_ids, ..held })

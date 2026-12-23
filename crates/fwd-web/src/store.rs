@@ -30,11 +30,11 @@
 //! records were renumbered. The page holds no collection of those: it asks the daemon about such an
 //! id when it meets one (`store/renumbered.rs`), a route's or a text's as a reader meets it
 //! ([`current`]), and a name typed into a picker in the task the picker's callback starts
-//! ([`former_ids_starting`]).
+//! ([`own_former_ids_starting`]).
 
 mod renumbered;
 
-pub use renumbered::former_ids_starting;
+pub use renumbered::own_former_ids_starting;
 
 use ankurah::changes::{ChangeSet, ItemChange};
 use ankurah::signals::{Get as AnkurahGet, Subscribe, SubscriptionGuard};
@@ -840,7 +840,7 @@ pub fn principal_named(name: &str, former: &FormerIds) -> Result<Option<Principa
 /// starts, where the page can wait for the daemon.
 pub async fn former_ids_for_principal_named(name: &str) -> Result<FormerIds, ankurah::error::RetrievalError> {
     let asked = naming::by_name(&principals(), name, None).is_empty().then(|| naming::bare(name));
-    former_ids_starting(asked.as_slice()).await
+    own_former_ids_starting(asked.as_slice()).await
 }
 
 /// The handle of principal `id` while no other principal of the project has it, which is when the
