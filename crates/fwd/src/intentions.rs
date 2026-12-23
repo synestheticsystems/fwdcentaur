@@ -135,7 +135,7 @@ pub(crate) async fn intention(app: &App, command: IntentionCommand) -> Result<()
             print_made(app, &made).await
         }
         IntentionCommand::List { active: false } => {
-            let mut listed = graph.all_placed::<IntentionParts>().await?;
+            let mut listed = graph.all::<(PlacementView, IntentionParts)>().await?;
             listed.sort_by_key(|(placement, _)| placement.id());
             print_intentions(app, &listed).await
         }
@@ -174,7 +174,7 @@ pub(crate) async fn intention(app: &App, command: IntentionCommand) -> Result<()
         }
         IntentionCommand::Show { id } => {
             let id = app.id(&id, INTENTION).await?;
-            print_intention(app, &graph.get_placed::<IntentionParts>(id).await?).await
+            print_intention(app, &graph.get::<(PlacementView, IntentionParts)>(id).await?).await
         }
         IntentionCommand::Respond { id, text } => {
             let record = followed_intention(app, &id).await?;
@@ -187,7 +187,7 @@ pub(crate) async fn intention(app: &App, command: IntentionCommand) -> Result<()
         }
         IntentionCommand::Reword { id, mut title, mut words, said_by, mut note } => {
             given_texts(app, [title.as_mut(), words.as_mut(), note.as_mut()])?;
-            let record = graph.get_placed::<IntentionParts>(app.id(&id, INTENTION).await?).await?;
+            let record = graph.get::<(PlacementView, IntentionParts)>(app.id(&id, INTENTION).await?).await?;
             let said_by = speaker_named(app, said_by).await?;
             let (title, words, note) = (title.as_deref(), words.as_deref(), note.as_deref());
             intentions::reword(graph, app.me, &record, title, words, said_by, note).await?;
@@ -195,14 +195,14 @@ pub(crate) async fn intention(app: &App, command: IntentionCommand) -> Result<()
         }
         IntentionCommand::Fulfil { id, mut reason, said_by, mut note } => {
             given_texts(app, [reason.as_mut(), note.as_mut()])?;
-            let record = graph.get_placed::<IntentionParts>(app.id(&id, INTENTION).await?).await?;
+            let record = graph.get::<(PlacementView, IntentionParts)>(app.id(&id, INTENTION).await?).await?;
             let said_by = speaker_named(app, said_by).await?;
             intentions::fulfil(graph, app.me, &record, reason.as_deref(), said_by, note.as_deref()).await?;
             print_intention(app, &record).await
         }
         IntentionCommand::Withdraw { id, mut reason, said_by, mut note } => {
             given_texts(app, [Some(&mut reason), note.as_mut()])?;
-            let record = graph.get_placed::<IntentionParts>(app.id(&id, INTENTION).await?).await?;
+            let record = graph.get::<(PlacementView, IntentionParts)>(app.id(&id, INTENTION).await?).await?;
             let said_by = speaker_named(app, said_by).await?;
             intentions::withdraw(graph, app.me, &record, &reason, said_by, note.as_deref()).await?;
             print_intention(app, &record).await
@@ -248,7 +248,7 @@ pub(crate) async fn intention(app: &App, command: IntentionCommand) -> Result<()
 /// taken off from whichever project the command runs in, by a principal of that project.
 async fn followed_intention(app: &App, typed: &str) -> Result<(PlacementView, IntentionParts)> {
     let id = app.id(typed, INTENTION).await?;
-    match app.graph().follow_placed::<IntentionParts>(id).await? {
+    match app.graph().follow::<(PlacementView, IntentionParts)>(id).await? {
         Followed::Held { found, .. } => Ok(found),
         Followed::NotHeld => bail!("{} names no intention the node holds", short_id(&id)),
     }

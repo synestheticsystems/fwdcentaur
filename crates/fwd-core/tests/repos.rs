@@ -8,6 +8,7 @@ use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::Result;
 use fwd_core::anchoring::git;
 use fwd_core::durable;
+use fwd_core::model::PlacementView;
 use fwd_core::ops::{self, repo_key};
 use fwd_core::project_graph::ProjectGraph;
 use serde_json::json;
@@ -50,7 +51,7 @@ async fn clones_and_worktrees_of_one_upstream_share_one_repo() -> Result<()> {
     let from_clone = ops::ensure_repo(&graph, &clone).await?;
     assert_eq!(from_main, from_worktree, "a worktree is the same repository");
     assert_eq!(from_main, from_clone, "another clone spelling the same upstream differently is the same repository");
-    let repos = graph.all_placed::<RepositoryView>().await?;
+    let repos = graph.all::<(PlacementView, RepositoryView)>().await?;
     assert_eq!(repos.len(), 1);
     assert_eq!(repos[0].1.name()?, "simulator", "named after the directory that registered it");
 
@@ -80,7 +81,7 @@ async fn a_repository_with_no_default_branch_is_found_by_its_upstream() -> Resul
     let root = dir.path().join("simulator");
     init_repo(&root, Some("https://example.com/acme/simulator"))?;
     assert_eq!(ops::ensure_repo(&graph, &root).await?, id);
-    assert_eq!(graph.all_placed::<RepositoryView>().await?.len(), 1);
+    assert_eq!(graph.all::<(PlacementView, RepositoryView)>().await?.len(), 1);
     Ok(())
 }
 

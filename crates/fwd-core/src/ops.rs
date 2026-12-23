@@ -8,7 +8,7 @@
 use crate::former_ids::FormerIds;
 use crate::model::*;
 use crate::naming;
-use crate::project_graph::{Followed, InProjectView, ProjectGraph, ProjectTransaction, Referent, Whose};
+use crate::project_graph::{Followed, ProjectGraph, ProjectTransaction, RecordViews, Referent, Whose};
 use crate::query::{with_id, with_ids, with_string};
 use crate::references::Named;
 use crate::rules::{self, DecisionMove, Edge, Readiness, ShownStatus, TaskSnapshot, Verb};
@@ -4674,7 +4674,7 @@ impl Kind {
             Kind::Relation => graph.ids_starting::<RelationView>(prefix, formerly).await?,
             Kind::Notification => graph.ids_starting::<NotificationView>(prefix, formerly).await?,
             Kind::Principal => graph.ids_starting::<PrincipalView>(prefix, formerly).await?,
-            Kind::Intention => graph.placed_ids_starting::<IntentionView>(prefix, formerly).await?,
+            Kind::Intention => graph.ids_starting::<(PlacementView, IntentionView)>(prefix, formerly).await?,
         })
     }
 
@@ -4696,7 +4696,7 @@ impl Kind {
             Kind::Relation => graph.ids_in_every_project::<RelationView>(prefix, formerly).await?,
             Kind::Notification => graph.ids_in_every_project::<NotificationView>(prefix, formerly).await?,
             Kind::Principal => graph.ids_in_every_project::<PrincipalView>(prefix, formerly).await?,
-            Kind::Intention => graph.placed_ids_in_every_project::<IntentionView>(prefix, formerly).await?,
+            Kind::Intention => graph.ids_in_every_project::<(PlacementView, IntentionView)>(prefix, formerly).await?,
         })
     }
 
@@ -4704,17 +4704,8 @@ impl Kind {
     /// (`ProjectGraph::follow`, which reads an id the record had before it was renumbered as its
     /// id): its id now and its project; none when the node holds no record of this kind by it.
     async fn follow(self, graph: &ProjectGraph, id: EntityId) -> Result<Option<(EntityId, Whose)>> {
-        async fn held<V: InProjectView>(graph: &ProjectGraph, id: EntityId) -> Result<Option<(EntityId, Whose)>> {
-            Ok(match graph.follow::<V>(id).await? {
-                Followed::Held { record, project, .. } => Some((record, project)),
-                Followed::NotHeld => None,
-            })
-        }
-        async fn placed<V: ankurah::model::View>(
-            graph: &ProjectGraph,
-            id: EntityId,
-        ) -> Result<Option<(EntityId, Whose)>> {
-            Ok(match graph.follow_placed::<V>(id).await? {
+        async fn held<R: RecordViews>(graph: &ProjectGraph, id: EntityId) -> Result<Option<(EntityId, Whose)>> {
+            Ok(match graph.follow::<R>(id).await? {
                 Followed::Held { record, project, .. } => Some((record, project)),
                 Followed::NotHeld => None,
             })
@@ -4728,7 +4719,7 @@ impl Kind {
             Kind::Relation => held::<RelationView>(graph, id).await,
             Kind::Notification => held::<NotificationView>(graph, id).await,
             Kind::Principal => held::<PrincipalView>(graph, id).await,
-            Kind::Intention => placed::<IntentionView>(graph, id).await,
+            Kind::Intention => held::<(PlacementView, IntentionView)>(graph, id).await,
         }
     }
 }
@@ -5057,7 +5048,7 @@ pub async fn ensure_repo(graph: &ProjectGraph, root: &std::path::Path) -> Result
     let key = repo_key(&remote);
     // Every repository of the project: a handful of entities, matched in Rust because the
     // remote URLs live in a Json list.
-    for (placement, r) in graph.all_placed::<RepositoryView>().await? {
+    for (placement, r) in graph.all::<(PlacementView, RepositoryView)>().await? {
         if repo_upstreams(&r)?.contains(&key) {
             return Ok(placement.id());
         }

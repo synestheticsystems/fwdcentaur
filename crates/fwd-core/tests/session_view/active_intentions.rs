@@ -158,7 +158,7 @@ async fn a_change_to_an_active_intentions_quotation_or_its_relation_alone_wakes_
     assert_eq!(byline(&t.alpha).await?["by"], "Ines");
 
     let trx = t.alpha.begin();
-    trx.edit_placed::<Attribution>(&quotation)?.speaker()?.set(&Some(Ref::new(omar)))?;
+    trx.edit_part::<Attribution>(&quotation).await?.speaker()?.set(&Some(Ref::new(omar)))?;
     trx.commit().await?;
     following.until(&quoted, 2).await;
     assert_eq!(byline(&t.alpha).await?["by"], "Omar");

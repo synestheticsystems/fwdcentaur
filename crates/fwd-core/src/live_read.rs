@@ -11,6 +11,7 @@ use crate::query::with_id;
 use crate::subject;
 use crate::working_set::questions_by_name;
 use ankurah::core::livequery::EntityLiveQuery;
+use ankurah::model::ComponentViews;
 use ankurah::signals::{Listener, ListenerGuard, Signal};
 use ankurah::{EntityId, LiveQuery};
 use ankurah_commons::cognition::IntentionView;
@@ -140,19 +141,18 @@ impl LiveRead {
                 listening(graph.query_relations_to(*principal, Some(RelationKind::AssignedTo))?, listener)
             }
             LiveRead::AssignedIntention(intention) => {
-                listening(graph.query_placed::<IntentionView>(*intention)?, listener)
+                listening(graph.query_followed::<(PlacementView, IntentionView)>(*intention)?, listener)
             }
             LiveRead::QuotationsOf(intention) => {
                 listening(graph.query_relations_to(*intention, Some(RelationKind::RelatesTo))?, listener)
             }
-            LiveRead::Quotation(quotation) => listening(graph.query_placed::<QuotationView>(*quotation)?, listener),
+            LiveRead::Quotation(quotation) => {
+                listening(graph.query_followed::<(PlacementView, QuotationView)>(*quotation)?, listener)
+            }
         })
     }
 }
 
-fn listening<V: ankurah::model::View + Clone + Send + Sync + 'static>(
-    query: LiveQuery<V>,
-    listener: Listener,
-) -> Listening {
+fn listening<R: ComponentViews>(query: LiveQuery<R>, listener: Listener) -> Listening {
     Listening { _listener: query.listen(listener), query: query.into() }
 }

@@ -59,7 +59,7 @@ async fn quoted(
 ) -> Result<Vec<(String, (PlacementView, Quoted))>> {
     let mut found = Vec::new();
     for r in w.alpha.relations_to(placement.id(), Some(RelationKind::RelatesTo)).await? {
-        let quotation: (PlacementView, Quoted) = w.alpha.get_placed(r.from_id()?).await?;
+        let quotation: (PlacementView, Quoted) = w.alpha.get(r.from_id()?).await?;
         found.push((quotation.1 .0.text()?, quotation));
     }
     found.sort_by(|a, b| a.0.cmp(&b.0));
@@ -125,7 +125,7 @@ const DAY: i64 = 86_400_000;
 /// resolution.
 async fn recorded_at(w: &World, quotation: &PlacementView, at: i64) -> Result<()> {
     let trx = w.alpha.begin();
-    trx.edit_placed::<Created>(quotation)?.created()?.set(&Timestamp::from_unix_millis(at))?;
+    trx.edit_part::<Created>(quotation).await?.created()?.set(&Timestamp::from_unix_millis(at))?;
     Ok(trx.commit().await?)
 }
 
@@ -182,7 +182,7 @@ async fn an_ended_intention_is_neither_reworded_nor_ended_again_and_a_withdrawal
 async fn reopen(w: &World, (placement, _): &(PlacementView, IntentionParts)) -> Result<()> {
     let trx = w.alpha.begin();
     {
-        let closed = trx.edit_placed::<Closed>(placement)?;
+        let closed = trx.edit_part::<Closed>(placement).await?;
         closed.closed()?.set(&None)?;
         closed.by()?.set(&None)?;
         closed.outcome()?.set(&None)?;

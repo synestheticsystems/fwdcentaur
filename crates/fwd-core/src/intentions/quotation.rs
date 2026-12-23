@@ -84,7 +84,7 @@ pub async fn quotation_of(graph: &ProjectGraph, joined: &[EntityId]) -> Result<O
     let mut latest: Option<((i64, EntityId), (PlacementView, Quoted))> = None;
     for id in joined {
         // Another record related to the intention is not held as a quotation.
-        let Followed::Held { found, .. } = graph.follow_placed::<Quoted>(*id).await? else { continue };
+        let Followed::Held { found, .. } = graph.follow::<(PlacementView, Quoted)>(*id).await? else { continue };
         let recorded = (found.1 .1.created()?.unix_millis(), found.0.id());
         if latest.as_ref().is_none_or(|(last, _)| recorded > *last) {
             latest = Some((recorded, found));

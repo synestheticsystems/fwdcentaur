@@ -87,7 +87,7 @@ pub async fn reword(
     let now = now_ms();
     let there = graph.graph_of(placement)?;
     let trx = there.begin();
-    let m = trx.edit_placed::<Intention>(placement)?;
+    let m = trx.edit_part::<Intention>(placement).await?;
     if let Some(t) = new_title {
         m.title()?.set(&t.to_string())?;
     }
@@ -174,15 +174,15 @@ async fn close(
         Closed { closed: Some(at(now_ms())), by: Some(principal_ref(by)), outcome: Some(ending.to_string()), reason };
     match carried {
         Some(_) => {
-            let m = trx.edit_placed::<Closed>(placement)?;
+            let m = trx.edit_part::<Closed>(placement).await?;
             m.closed()?.set(&closed.closed)?;
             m.by()?.set(&closed.by)?;
             m.outcome()?.set(&closed.outcome)?;
             m.reason()?.set(&closed.reason)?;
         }
         None => {
-            let m = trx.edit_placed::<Intention>(placement)?;
-            trx.add(Mutable::entity(&*m), &closed).await?;
+            let taken = trx.edit(placement)?;
+            trx.add(Mutable::entity(&*taken), &closed).await?;
         }
     }
     comment.write(&trx).await?;
@@ -275,7 +275,7 @@ async fn record_edit(
     let edit = Edited { edited: at(now), by: Some(principal_ref(by)) };
     match graph.component_of::<EditedView>(placement).await? {
         Some(_) => {
-            let m = trx.edit_placed::<Edited>(placement)?;
+            let m = trx.edit_part::<Edited>(placement).await?;
             m.edited()?.set(&edit.edited)?;
             m.by()?.set(&edit.by)?;
         }

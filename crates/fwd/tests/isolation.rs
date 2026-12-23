@@ -187,7 +187,7 @@ async fn records(graph: &ProjectGraph) -> Result<BTreeMap<EntityId, Value>> {
     for p in graph.all::<PrincipalView>().await? {
         all.insert(p.id(), ops::json_of_principal(&p)?);
     }
-    for (placement, r) in graph.all_placed::<ankurah_commons::git::RepositoryView>().await? {
+    for (placement, r) in graph.all::<(PlacementView, ankurah_commons::git::RepositoryView)>().await? {
         all.insert(
             placement.id(),
             serde_json::json!({"name": r.name()?, "remote_urls": Value::from(r.remote_urls()?)}),

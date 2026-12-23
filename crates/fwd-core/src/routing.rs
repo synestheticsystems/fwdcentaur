@@ -538,7 +538,7 @@ async fn intentions_concerned(graph: &ProjectGraph, msg: &MessageView) -> Result
                 continue;
             }
             if let Followed::Held { record, .. } =
-                graph.follow_placed::<intentions::IntentionParts>(rel.to_id()?).await?
+                graph.follow::<(PlacementView, intentions::IntentionParts)>(rel.to_id()?).await?
             {
                 if !on.contains(&record) {
                     on.push(record);

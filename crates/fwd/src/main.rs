@@ -3609,7 +3609,7 @@ async fn resolve_here(
 ) -> Result<Resolution> {
     let view: CodeAnchorView = graph.get(anchor).await?;
     let spec = ops::spec_of(&view)?;
-    let (_, repo): (PlacementView, RepositoryView) = graph.get_placed(view.repo()?).await?;
+    let (_, repo): (PlacementView, RepositoryView) = graph.get(view.repo()?).await?;
     let upstreams = ops::repo_upstreams(&repo)?;
     let basis = spec.basis_blob.as_deref().or(spec.legacy_blob.as_deref());
     match checkout_for(app, &upstreams, basis, against).await? {

@@ -225,7 +225,7 @@ fn sent_to(done: &str, holders: &[String]) -> String {
 /// The intention `id`, followed wherever it is placed, and the graph of its project, where every
 /// act on it is made, as the document's actions name the person's principal there.
 async fn placed(id: EntityId) -> anyhow::Result<(ProjectGraph, (PlacementView, IntentionParts))> {
-    match graph().follow_placed::<IntentionParts>(id).await? {
+    match graph().follow::<(PlacementView, IntentionParts)>(id).await? {
         Followed::Held { found, .. } => Ok((graph().graph_of(&found.0)?, found)),
         Followed::NotHeld => bail!("this page finds no such intention, so nothing was sent"),
     }

@@ -147,7 +147,7 @@ async fn every_id(graph: &ProjectGraph) -> Result<BTreeSet<EntityId>> {
     }
     let mut all = BTreeSet::new();
     all.extend(ids(graph.all::<PrincipalView>().await?));
-    let repositories = graph.all_placed::<ankurah_commons::git::RepositoryView>().await?;
+    let repositories = graph.all::<(PlacementView, ankurah_commons::git::RepositoryView)>().await?;
     all.extend(repositories.iter().map(|(placement, _)| placement.id()));
     all.extend(ids(graph.all::<TaskView>().await?));
     all.extend(ids(graph.all::<RelationView>().await?));

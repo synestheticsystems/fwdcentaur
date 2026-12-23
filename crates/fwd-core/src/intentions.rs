@@ -208,7 +208,7 @@ pub async fn assigned_to(graph: &ProjectGraph, principal: EntityId) -> Result<Ve
     let mut assigned = Vec::new();
     for (at, _, id) in holding {
         if listed.insert(id) {
-            let intention = graph.follow_placed::<IntentionParts>(id).await?;
+            let intention = graph.follow::<(PlacementView, IntentionParts)>(id).await?;
             assigned.push(Assigned { id, at: Some(at), intention });
         }
     }
