@@ -3,8 +3,12 @@
 //! index gives; a client finds it by the project's UUID, and a UUID the store holds no record of is
 //! refused. And the reads a project's graph makes beyond its own records: an id a record holds,
 //! followed into whichever project its record is in; the relations that touch a record, whichever
-//! project made them, which only that project changes; and the ids of every project, and the former
-//! ids that start with what someone types, which an id someone types may name.
+//! project made them, which only that project changes; the ids of every project, and the former
+//! ids that start with what someone types, which an id someone types may name; and a project's own
+//! former ids that start so, on a store too large to read whole.
+
+// What this suite shares with others of the crate: a store too large to read whole.
+mod common;
 
 use ankurah::{policy::DEFAULT_CONTEXT, Context};
 use ankurah_storage_sqlite::SqliteStorageEngine;
@@ -185,5 +189,57 @@ async fn the_former_ids_a_prefix_may_name_are_those_of_every_project_that_start_
         assert_eq!(found, expected, "the former ids that start with `{prefix}`");
     }
     assert!(alpha.former_ids_starting("Retré").await?.is_empty(), "no id's text holds a character outside ASCII");
+    Ok(())
+}
+
+/// A project's own former ids that start with an id, whole or by its first six characters, are
+/// read as a range too, which selects only what starts so: it answers where the project keeps more
+/// former ids than one statement takes values (`common`) and a read of them all fails, with the
+/// project's own that start so and none that another project keeps, the same id among them. The
+/// page reads a former id so when it meets one (crates/fwd-web/src/store/renumbered.rs).
+#[tokio::test]
+async fn a_projects_own_former_ids_are_read_by_their_start_where_it_keeps_more_than_one_read_takes() -> Result<()> {
+    use ankurah::EntityId;
+    use fwd_core::model::{FormerId, FormerIdView};
+    let (store, cap) = common::store_to_cap().await?;
+    let ctx = durable::open(store).await?.context_async(DEFAULT_CONTEXT).await?;
+    let alpha = ProjectGraph::ensure(ctx.clone(), uuid::Uuid::new_v4(), "alpha").await?;
+    let beta = ProjectGraph::ensure(ctx, uuid::Uuid::new_v4(), "beta").await?;
+
+    // The id people cited, and another that starts with its first six characters.
+    let cited = EntityId::random().to_base64();
+    let start = &cited[..6];
+    let alike = format!("{start}{}", &EntityId::random().to_base64()[6..]);
+    // Ids that start otherwise, more of them than one statement takes values.
+    let apart = if cited.starts_with('A') { 'B' } else { 'A' };
+    let others =
+        (0..common::VALUES_PER_STATEMENT + 8).map(|_| format!("{apart}{}", &EntityId::random().to_base64()[1..]));
+    let (ours, also_ours, theirs) = (EntityId::random(), EntityId::random(), EntityId::random());
+    let trx = alpha.begin();
+    trx.create(&FormerId { project: alpha.project(), former: cited.clone(), record: ours }).await?;
+    trx.create(&FormerId { project: alpha.project(), former: alike.clone(), record: also_ours }).await?;
+    for former in others {
+        trx.create(&FormerId { project: alpha.project(), former, record: EntityId::random() }).await?;
+    }
+    trx.commit().await?;
+    // beta keeps the cited id too, for a record of its own.
+    let trx = beta.begin();
+    trx.create(&FormerId { project: beta.project(), former: cited.clone(), record: theirs }).await?;
+    trx.commit().await?;
+    cap.lower().await?;
+
+    let refused = alpha.all::<FormerIdView>().await.map(|all| all.len()).expect_err("more than one read takes");
+    assert!(refused.to_string().contains("too many SQL variables"), "{refused}");
+    let read = async |graph: &ProjectGraph, start: &str| {
+        let found = graph.own_former_ids_starting(start).await?;
+        let mut kept = found.iter().map(|f| Ok((f.former()?, f.record()?))).collect::<Result<Vec<_>>>()?;
+        kept.sort();
+        anyhow::Ok(kept)
+    };
+    assert_eq!(read(&alpha, &cited).await?, vec![(cited.clone(), ours)], "the whole id: alpha's, and not beta's");
+    let mut started = vec![(cited.clone(), ours), (alike, also_ours)];
+    started.sort();
+    assert_eq!(read(&alpha, start).await?, started, "its first six characters: alpha's two that start so");
+    assert_eq!(read(&beta, &cited).await?, vec![(cited, theirs)], "beta's own");
     Ok(())
 }
