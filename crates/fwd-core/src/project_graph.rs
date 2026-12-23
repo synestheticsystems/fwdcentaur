@@ -1113,10 +1113,10 @@ impl ProjectTransaction {
     /// it, which is checked, and the record changed is that view's own, so that no view of another
     /// record can stand in. A record of another project is refused as [`ProjectTransaction::edit`]
     /// refuses it, before anything is staged, and a component the record does not carry is not
-    /// there to change (`RetrievalError::MissingComponent`). It waits, where `edit` does not: `C`
-    /// is bound first, as a component is before a record is read through it or given it
-    /// ([`ProjectGraph::component_of`], [`ProjectTransaction::add`]), so that the edit does not
-    /// rest on which components the node has bound before.
+    /// there to change (`RetrievalError::MissingComponent`). It waits, where `edit` does not: what
+    /// the store lacks of `C`'s declaration, as a store an older build made lacks a property added
+    /// since, is registered first, where the edit alone would refuse the record
+    /// (`RetrievalError::UnboundDeclaration`).
     pub async fn edit_part<'rec, 'trx: 'rec, C: Model>(
         &'trx self,
         own: &impl InProjectView,

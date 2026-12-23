@@ -200,9 +200,22 @@ async fn an_edit_through_the_view_of_another_projects_record_is_refused_and_its_
     Ok(())
 }
 
+/// A component of a model this suite declares, which no store holds before a test asks for it.
+mod unheld {
+    use ankurah::Model;
+    use serde::{Deserialize, Serialize};
+
+    #[derive(Model, Debug, Clone, Serialize, Deserialize)]
+    #[model(no_ffi)]
+    pub struct Shelved {
+        pub shelf: String,
+    }
+}
+
 /// A node that has read a record through the view that names its project alone changes another of
 /// its components through that view, and none the record does not carry: an intention still open
-/// carries no `Closed`, which is not there to change.
+/// carries no `Closed`, which is not there to change, and no component of a model the store has
+/// never held, which is refused in the same way.
 #[tokio::test]
 async fn a_node_that_read_a_record_by_its_placement_alone_changes_a_component_it_carries_and_no_other() -> Result<()> {
     let dir = tempfile::tempdir()?;
@@ -219,11 +232,14 @@ async fn a_node_that_read_a_record_by_its_placement_alone_changes_a_component_it
     let placement: PlacementView = alpha.get(intention).await?;
     let trx = alpha.begin();
     trx.edit_part::<Intention>(&placement).await?.title()?.set(&"Readers keep their places".to_string())?;
-    let absent = trx.edit_part::<Closed>(&placement).await.map(|_| ()).expect_err("it is still open");
-    assert!(
-        matches!(&absent, ProjectGraphError::Retrieval(e) if matches!(**e, RetrievalError::MissingComponent { .. })),
-        "{absent:?}"
-    );
+    let open = trx.edit_part::<Closed>(&placement).await.map(|_| ()).expect_err("it is still open");
+    let unheard_of = trx.edit_part::<unheld::Shelved>(&placement).await.map(|_| ()).expect_err("nothing carries it");
+    for absent in [open, unheard_of] {
+        assert!(
+            matches!(&absent, ProjectGraphError::Retrieval(e) if matches!(**e, RetrievalError::MissingComponent { .. })),
+            "{absent:?}"
+        );
+    }
     trx.commit().await?;
     let (_, (read, _)): Whole = alpha.get(intention).await?;
     assert_eq!(read.title()?, "Readers keep their places");
