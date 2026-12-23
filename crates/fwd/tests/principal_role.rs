@@ -98,10 +98,10 @@ impl Drop for Scratch {
     }
 }
 
-/// The principal as a build before the fixed roles (2026-09-29) stored it: its role a word,
-/// `supervisor` among them, which this build's `AgentRole` does not read, and none of the fields a
-/// principal has gained since. It is the same collection as `fwd_core::model::Principal`, so what
-/// it writes is what a graph from then holds.
+/// The principal as a build before the fixed roles (2026-09-29) stored it: its role one of the
+/// words that build stored, `supervisor` among them, which this build's `AgentRole` does not read,
+/// and of what a principal has gained since only the project it names. It is the same collection
+/// as `fwd_core::model::Principal`, so what it writes is what a graph from then holds.
 mod before {
     use ankurah::property::Ref;
     use ankurah::Model;
