@@ -16,9 +16,9 @@
 //! decision to a scope tells no one (D93).
 //!
 //! An id a scope had before it was renumbered counts as its id. The page holds no collection of
-//! those, so before the box reads a name that is no option of its list, it asks the daemon for the
-//! project's former ids that start with it (`store::own_former_ids_starting`), and takes the
-//! answer only while it still holds that name.
+//! those, so before the box reads a name that nothing the page holds settles ([`unsettled`]), it
+//! asks the daemon for the project's former ids that start with it
+//! (`store::own_former_ids_starting`), and takes the answer only while it still holds that name.
 //!
 //! What the control shows and which scope the box adds are worked out as data and tested natively,
 //! and so is that a write which leaves the task's scopes as they are draws nothing again
@@ -107,6 +107,23 @@ fn scope_named(
 /// with what its option says, which choosing it writes in the box).
 fn offered_as(text: &str, offered: &[(EntityId, String)]) -> Option<EntityId> {
     offered.iter().find(|(_, option)| option == text).map(|(id, _)| *id)
+}
+
+/// The name in the box, `text` without the spaces around it, when what the page holds does not
+/// settle which scope it names: what the box hands to the read of the project's former ids
+/// (`store::own_former_ids_starting`), which asks the daemon about a name that may be an id. None
+/// for a name that no former id changes the reading of, so that nothing is asked and no failed
+/// read stands in its way: an option of the box ([`offered_as`]), the whole id of a scope among
+/// `all`, and a scope's title, in any case (`fwd_core::ops::scope_titled`), one that several
+/// share too, which is refused as it is; and none for a blank. The start of an id is handed on
+/// even where a scope's id starts so, since an id another scope had before may start so too, which
+/// refuses the name.
+fn unsettled<'a>(text: &'a str, offered: &[(EntityId, String)], all: &[(EntityId, String)]) -> Option<&'a str> {
+    let name = text.trim();
+    let whole_id = name.parse::<EntityId>().is_ok_and(|id| all.iter().any(|(held, _)| *held == id));
+    let title = !matches!(ops::scope_titled(name, all), Ok(None));
+    let settled = name.is_empty() || offered_as(name, offered).is_some() || whole_id || title;
+    (!settled).then_some(name)
 }
 
 /// The scope the text in the box adds when Enter is pressed or the box is left: the one whose
@@ -260,11 +277,9 @@ pub fn TaskScopes(task: EntityId) -> impl IntoView {
         let (text, offers, all) = (typed.get_untracked(), offers.get_untracked(), ordered_scopes());
         let not_in = left(&all, &scopes.get_untracked());
         spawn_local(async move {
-            // A name that is no option of the box may be an id a scope had before it was
+            // A name that nothing the page holds settles may be an id a scope had before it was
             // renumbered, which the daemon is asked for.
-            let name = text.trim();
-            let asked = offered_as(name, &offers).is_none().then_some(name);
-            let former = store::own_former_ids_starting(asked.as_slice()).await;
+            let former = store::own_former_ids_starting(unsettled(&text, &offers, &all).as_slice()).await;
             // The daemon's answer is for what the box held: Escape, or another name typed
             // meanwhile, leaves it behind.
             if typed.try_get_untracked().as_ref() != Some(&text) {
@@ -272,7 +287,7 @@ pub fn TaskScopes(task: EntityId) -> impl IntoView {
             }
             let added = match former {
                 Ok(former) => scope_to_add(&text, &offers, |name| scope_named(name, &not_in, &all, &former)),
-                Err(e) => Err(format!("`{name}` could not be looked up: {e}")),
+                Err(e) => Err(format!("`{}` could not be looked up: {e}", text.trim())),
             };
             match added {
                 Ok(None) => close.run(()),
@@ -379,8 +394,9 @@ mod tests {
         assert_eq!(scope_to_add(&cited[..6], &offered(&all(), &[id(4)]), in_it), Ok(Some(id(4))));
     }
 
-    /// The daemon is asked about a name only when it is no option of the box: choosing a scope
-    /// from the list, which writes its option in the box, reads no former id.
+    /// Choosing a scope from the list writes its option in the box, and only a text that reads
+    /// exactly so is that option: not its title in another case, nor its title alone where the
+    /// option tells two scopes of one title apart, nor the start of its id.
     #[test]
     fn an_option_of_the_box_names_its_scope_and_any_other_text_none() {
         let offers = offered(&all(), &[]);
@@ -389,6 +405,28 @@ mod tests {
         for text in ["open core", "Docs", &id(4).to_base64()[..8], ""] {
             assert_eq!(offered_as(text, &offers), None, "{text}");
         }
+    }
+
+    /// The box hands a name to the read of the project's former ids only when what the page holds
+    /// does not settle it. An option of the box, the whole id of a scope the page holds and a
+    /// scope's title ask nothing; the start of an id and an id from before the renumbering are
+    /// asked about.
+    #[test]
+    fn a_name_is_asked_about_only_when_what_the_page_holds_does_not_settle_it() {
+        let all = all();
+        // The task is in Open Core: the box offers the other three, the two named alike told apart.
+        let offers = offered(&all, &[id(4)]);
+        let asked = |text: &str| unsettled(text, &offers, &all).map(str::to_string);
+        let option = format!("Docs · {}", fmt::short(id(3)));
+        let (offered, has) = (id(1).to_base64(), id(4).to_base64());
+        for text in [option.as_str(), &offered, &has, " cloud hosting ", "OPEN CORE", "docs", " "] {
+            assert_eq!(asked(text), None, "{text}");
+        }
+        let cited = id(40).to_base64();
+        for text in [&offered[..8], cited.as_str(), &cited[..6], "Hostng"] {
+            assert_eq!(asked(text).as_deref(), Some(text), "{text}");
+        }
+        assert_eq!(asked(&format!(" {cited} ")), Some(cited), "without the spaces around it");
     }
 
     /// A name two scopes share names the one the box offers, when the task is in the other: typed

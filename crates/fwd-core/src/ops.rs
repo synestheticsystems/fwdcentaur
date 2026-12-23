@@ -4967,7 +4967,7 @@ pub async fn locate_scope(graph: &ProjectGraph, typed: &str) -> Result<Located> 
 /// The scope among `scopes`, each scope's id and title, whose title is `wanted` without regard to
 /// case or to the spaces around it; none when no title is, a title that could not be read being
 /// held as a blank, which names nothing. A title several scopes share is refused, listing them.
-fn scope_titled(wanted: &str, scopes: &[(EntityId, String)]) -> Result<Option<EntityId>> {
+pub fn scope_titled(wanted: &str, scopes: &[(EntityId, String)]) -> Result<Option<EntityId>> {
     let titled: Vec<EntityId> = scopes
         .iter()
         .filter(|(_, title)| !title.trim().is_empty() && title.trim().eq_ignore_ascii_case(wanted))
