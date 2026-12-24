@@ -9,7 +9,7 @@
 //!
 //! Which ids are asked about, what was answered and when an answer is let go is decided here:
 //!
-//! - A reader meets an id in a closure ([`Renumbered::current`]). The id is asked about once the
+//! - A reader meets an id in a closure ([`FormerIdLookups::current`]). The id is asked about once the
 //!   daemon has answered the page's standing queries and none of them lists a record by it
 //!   ([`Standing`]), as a lookup names a record the page does not list only then
 //!   (`store::look_up`); an id the page lists is taken as it is, with no read.
@@ -23,9 +23,9 @@
 //!   nothing here has it until its readers let it go, and may need the page loaded again.
 //! - A read that failed is told apart from the answer that the project keeps no such former id
 //!   ([`FormerIdAnswer`]), and neither it nor a read still under way is taken for an id that
-//!   nothing holds: what says so of an id asks here first ([`Renumbered::unanswered`]). It is made
+//!   nothing holds: what says so of an id asks here first ([`FormerIdLookups::unanswered`]). It is made
 //!   again once each time the connection to the daemon comes back
-//!   ([`Renumbered::ask_again_on_return`]), and never at a settling: while the connection is down
+//!   ([`FormerIdLookups::ask_again_on_return`]), and never at a settling: while the connection is down
 //!   a read fails at once and runs its readers again, and what they then name would have it made
 //!   again without end.
 //! - A name typed into a picker is read where the page can wait, in the task its event's callback
@@ -128,9 +128,10 @@ struct Asked {
     /// What the daemon answered of each id it was asked about, [`FormerIdAnswer::Waiting`] until
     /// it has: the ids some reader named when the ids were last settled.
     answers: BTreeMap<EntityId, FormerIdAnswer>,
-    /// The ids whose first reader came since the ids were last settled, and those whose read
-    /// failed, once the connection has come back since ([`Asked::ask_again`]).
-    named: BTreeSet<EntityId>,
+    /// The ids for the next settling to ask about: those whose first reader came since the ids
+    /// were last settled, and those whose read failed, once the connection has come back since
+    /// ([`Asked::ask_again`]).
+    to_ask: BTreeSet<EntityId>,
     /// The ids whose last reader went since the ids were last settled.
     gone: BTreeSet<EntityId>,
     /// Whether a settling of the ids is on its way.
@@ -149,7 +150,7 @@ impl Asked {
         }
         let named = self.leases.take(id);
         if named {
-            self.named.insert(id);
+            self.to_ask.insert(id);
         }
         Met::Named { settle: self.wants_settling(named) }
     }
@@ -183,13 +184,13 @@ impl Asked {
         self.pending = false;
         self.settlings += 1;
         let asking = self.settlings;
-        let (named, gone) = (std::mem::take(&mut self.named), std::mem::take(&mut self.gone));
+        let (to_ask, gone) = (std::mem::take(&mut self.to_ask), std::mem::take(&mut self.gone));
         let let_go: Vec<EntityId> = gone.into_iter().filter(|id| !self.leases.names(*id)).collect();
         for id in &let_go {
             self.answers.remove(id);
         }
         let ask: Vec<EntityId> =
-            named.into_iter().filter(|id| self.leases.names(*id) && !self.answers.contains_key(id)).collect();
+            to_ask.into_iter().filter(|id| self.leases.names(*id) && !self.answers.contains_key(id)).collect();
         for id in &ask {
             self.answers.insert(*id, FormerIdAnswer::Waiting(asking));
         }
@@ -220,7 +221,7 @@ impl Asked {
         for id in &failed {
             self.answers.remove(id);
         }
-        self.named.extend(&failed);
+        self.to_ask.extend(&failed);
         let settle = self.wants_settling(!failed.is_empty());
         (failed, settle)
     }
@@ -257,13 +258,13 @@ impl Asked {
 /// The ids the page's readers name that it lists no record by: what the daemon was asked and has
 /// answered of each ([`Asked`]), and the readers to run again when it answers.
 #[derive(Clone, Default)]
-pub(super) struct Renumbered {
+pub(super) struct FormerIdLookups {
     asked: Arc<Mutex<Asked>>,
     /// The readers of each id asked about, run again when the daemon answers for it.
     readers: Arrivals,
 }
 
-impl Renumbered {
+impl FormerIdLookups {
     /// The record `id` names now, as far as the page can tell: `id` itself when the page lists a
     /// record by it (`standing`), and else what the daemon was asked and has answered of it says
     /// ([`Asked::current`]). The reader running now names `id` until it runs again or leaves the
@@ -320,7 +321,7 @@ impl Renumbered {
     }
 
     /// Settles the ids once the readers running now have named what they name
-    /// ([`Renumbered::arrive`]), and asks the daemon about each id it was not asked about, each in
+    /// ([`FormerIdLookups::next_reads`]), and asks the daemon about each id it was not asked about, each in
     /// a read of its own. As a read ends, its answer is kept and the readers of its id are run
     /// again, where the page still waits for that read ([`Asked::answered`]). No read waits for
     /// another: one that is slow, or that the daemon never answers, holds back its own id and no
@@ -328,7 +329,7 @@ impl Renumbered {
     fn settle(&self) {
         let this = self.clone();
         spawn_local(async move {
-            let (asking, ask) = this.arrive();
+            let (asking, ask) = this.next_reads();
             for id in ask {
                 let this = this.clone();
                 spawn_local(async move {
@@ -342,10 +343,10 @@ impl Renumbered {
         });
     }
 
-    /// The settling on its way arrives ([`Asked::settle`]): keeps nothing of the readers of an id
-    /// let go, and gives the ids to ask the daemon about now, with the number their reads are known
-    /// by. The step of a settling that waits for nothing.
-    fn arrive(&self) -> (u64, Vec<EntityId>) {
+    /// The reads the settling on its way is to make ([`Asked::settle`]): the ids to ask the daemon
+    /// about now, with the number their reads are known by. Of the readers of an id let go nothing
+    /// is kept from here on.
+    fn next_reads(&self) -> (u64, Vec<EntityId>) {
         let Settled { asking, ask, let_go } = lock(&self.asked).settle();
         for id in let_go {
             self.readers.forget(id);
@@ -575,11 +576,11 @@ mod tests {
     /// long as the daemon is away, each failure running the readers that put the next on its way.
     #[test]
     fn a_failed_read_is_made_again_once_when_the_connection_comes_back_and_at_no_settling() {
-        let renumbered = Renumbered::default();
-        let asked = || lock(&renumbered.asked);
+        let lookups = FormerIdLookups::default();
+        let asked = || lock(&lookups.asked);
         let failed = || FormerIdAnswer::Failed("the daemon is away".into());
         let connection = Mut::new(true);
-        let _watch = renumbered.ask_again_on_return(&connection.read());
+        let _watch = lookups.ask_again_on_return(&connection.read());
         for n in 1..=3 {
             asked().take(id(n), Standing::NotListed);
         }
@@ -594,8 +595,8 @@ mod tests {
         asked().take(id(4), Standing::NotListed);
         assert_eq!(settled(&mut asked()), (vec![id(4)], vec![]), "the failed reads are not made again");
         let told = ArcMemo::new({
-            let renumbered = renumbered.clone();
-            move |_| renumbered.unanswered(id(1))
+            let lookups = lookups.clone();
+            move |_| lookups.unanswered(id(1))
         });
         assert_eq!(told.get(), Some(followed::Answer::Failed("the daemon is away".into())));
         // The last reader of 2 goes, which puts a settling on its way, and the connection returns.
@@ -633,25 +634,25 @@ mod tests {
     /// of them, so that what it keeps does not grow with its life.
     #[test]
     fn nothing_is_kept_of_the_readers_of_an_id_once_the_last_of_them_let_it_go() {
-        let renumbered = Renumbered::default();
-        let asked = || lock(&renumbered.asked);
-        let kept = || -> BTreeSet<EntityId> { lock(&renumbered.readers.0).keys().copied().collect() };
+        let lookups = FormerIdLookups::default();
+        let asked = || lock(&lookups.asked);
+        let kept = || -> BTreeSet<EntityId> { lock(&lookups.readers.0).keys().copied().collect() };
         // Two readers name 1, and one names 2.
         for n in [1, 1, 2] {
             asked().take(id(n), Standing::NotListed);
         }
         let told = [1, 2].map(|n| {
-            let renumbered = renumbered.clone();
-            ArcMemo::new(move |_| renumbered.unanswered(id(n)))
+            let lookups = lookups.clone();
+            ArcMemo::new(move |_| lookups.unanswered(id(n)))
         });
         let told = || told.each_ref().map(|told| told.get());
         let waiting = Some(followed::Answer::Waiting);
         assert_eq!(told(), [waiting.clone(), waiting.clone()]);
-        assert_eq!(renumbered.arrive().1, vec![id(1), id(2)], "to ask the daemon about, once each");
+        assert_eq!(lookups.next_reads().1, vec![id(1), id(2)], "to ask the daemon about, once each");
         assert_eq!(kept(), [id(1), id(2)].into(), "whose readers run again when it answers");
         asked().give_back(id(1));
         asked().give_back(id(2));
-        assert_eq!(renumbered.arrive().1, vec![]);
+        assert_eq!(lookups.next_reads().1, vec![]);
         assert_eq!(kept(), [id(1)].into(), "a reader names 1 still, and none names 2");
         assert_eq!(told(), [waiting, None], "what read 2 ran again as it went");
     }

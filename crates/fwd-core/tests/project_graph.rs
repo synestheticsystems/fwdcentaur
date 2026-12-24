@@ -197,7 +197,7 @@ async fn the_former_ids_a_prefix_may_name_are_those_of_every_project_that_start_
 /// read as a range too, which selects only what starts so: it answers where the project keeps more
 /// former ids than one statement takes values (`common`) and a read of them all fails, with the
 /// project's own that start so and none that another project keeps, the same id among them. The
-/// page reads a former id so when it meets one (crates/fwd-web/src/store/renumbered.rs).
+/// page reads a former id so when it meets one (crates/fwd-web/src/store/former_id_lookups.rs).
 #[tokio::test]
 async fn a_projects_own_former_ids_are_read_by_their_start_where_it_keeps_more_than_one_read_takes() -> Result<()> {
     use ankurah::EntityId;

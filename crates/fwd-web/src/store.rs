@@ -28,13 +28,13 @@
 //!
 //! An id that the standing queries list no record by may be one a record had before the project's
 //! records were renumbered. The page holds no collection of those: it asks the daemon about such an
-//! id when it meets one (`store/renumbered.rs`), a route's or a text's as a reader meets it
+//! id when it meets one (`store/former_id_lookups.rs`), a route's or a text's as a reader meets it
 //! ([`current`]), and a name typed into a picker in the task the picker's callback starts
 //! ([`own_former_ids_starting`]).
 
-mod renumbered;
+mod former_id_lookups;
 
-pub use renumbered::own_former_ids_starting;
+pub use former_id_lookups::own_former_ids_starting;
 
 use ankurah::changes::{ChangeSet, ItemChange};
 use ankurah::model::ComponentViews;
@@ -57,7 +57,7 @@ use crate::clock;
 use crate::followed::{Answer, Following};
 use crate::session::{self, graph};
 use crate::thread::Model;
-use renumbered::{Renumbered, Standing};
+use former_id_lookups::{FormerIdLookups, Standing};
 use std::fmt;
 
 /// One kind of record the page reads, each as `R`, the view that names its project alone or beside
@@ -96,13 +96,13 @@ struct Store {
     answered: ArcRwSignal<bool>,
     /// The ids readers meet that the queries above list no record by, and what the daemon answers
     /// of each (`current`).
-    renumbered: Renumbered,
+    former_id_lookups: FormerIdLookups,
     /// The readers of each entity looked up by its id in the queries above.
     arrivals: Arrivals,
     /// The relations at each entity (`relations_of`).
     ends: Ends,
-    /// What keeps the two above current, and has a failed read of `renumbered`'s made again when the
-    /// connection comes back, for as long as the page.
+    /// What keeps the two above current, and has a failed read of `former_id_lookups`'s made again
+    /// when the connection comes back, for as long as the page.
     _watching: Vec<SubscriptionGuard>,
     /// What the first open asked for, which holds for as long as the page.
     opened_with: OpenedWith,
@@ -251,9 +251,9 @@ pub fn open_with(tasks: Tasks, reads: &[Collection]) -> Result<(), String> {
     {
         watching.extend(records);
     }
-    let renumbered = Renumbered::default();
+    let former_id_lookups = FormerIdLookups::default();
     let connected = session::client().connection_state().map(|state| state.to_string() == "Connected");
-    watching.push(renumbered.ask_again_on_return(&connected));
+    watching.push(former_id_lookups.ask_again_on_return(&connected));
     let store = Store {
         here: graph.record(),
         tasks,
@@ -266,7 +266,7 @@ pub fn open_with(tasks: Tasks, reads: &[Collection]) -> Result<(), String> {
         anchors,
         decisions,
         answered: ArcRwSignal::new(false),
-        renumbered,
+        former_id_lookups,
         arrivals,
         ends,
         _watching: watching,
@@ -336,8 +336,8 @@ pub fn decisions() -> Vec<DecisionView> {
 /// The record `id` names now: the one it was renumbered to when it is an id a record of the
 /// project had before, and itself otherwise. An id the standing queries list a record by is taken
 /// as it is; any other is asked of the daemon once they have answered, and is itself until the
-/// daemon has answered for it (`store/renumbered.rs`). Read inside a closure, which names the id
-/// until it runs again or leaves the page, and runs again when the daemon answers.
+/// daemon has answered for it (`store/former_id_lookups.rs`). Read inside a closure, which names
+/// the id until it runs again or leaves the page, and runs again when the daemon answers.
 pub fn current(id: EntityId) -> EntityId {
     let store = store();
     // Every standing query is asked: those of the kinds the page draws and, beside them, the
@@ -345,7 +345,7 @@ pub fn current(id: EntityId) -> EntityId {
     let lists_it = kinds_read(store).into_iter().any(|model| listed(store, model, id))
         || member(&store.relations.listed, id).is_some()
         || member(&store.projects, id).is_some();
-    store.renumbered.current(id, Standing::of(lists_it, standing_loaded))
+    store.former_id_lookups.current(id, Standing::of(lists_it, standing_loaded))
 }
 
 /// Whether the daemon has answered every standing query, so that an empty result means none
@@ -432,7 +432,7 @@ fn moved<I>(change: &ItemChange<I>) -> Option<Moved> {
 /// the entities its standing queries hold in full, by which the map grows as they do, by far less;
 /// and it looks up ids it never holds, whose entries stay, since nothing arrives or leaves by them:
 /// those records had before they were renumbered, which a route or a text still names
-/// (`store/renumbered.rs`), and of which there are no more than the project's former ids.
+/// (`store/former_id_lookups.rs`), and of which there are no more than the project's former ids.
 #[derive(Clone, Default)]
 pub struct Arrivals(Arc<Mutex<HashMap<EntityId, ArcTrigger>>>);
 
@@ -722,7 +722,7 @@ pub fn followed_task(id: EntityId) -> Option<Followed<TaskView>> {
 /// read where it failed: that the node holds no record by such an id does not say that it names
 /// none. Read inside a closure, which then runs again when that changes.
 pub fn answer(id: EntityId, model: Option<Model>) -> Answer {
-    if let Some(unanswered) = store().renumbered.unanswered(id) {
+    if let Some(unanswered) = store().former_id_lookups.unanswered(id) {
         return unanswered;
     }
     let of = |model| match model {
