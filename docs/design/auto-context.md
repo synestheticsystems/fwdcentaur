@@ -37,7 +37,7 @@ A review can also end with no hand-over at all. Left there, a session whose turn
 
 ### What the compaction keeps
 
-A hand-over with a working-knowledge section was written to be all the session knows, and a summarizer would reword it. The mod answers that compaction itself: the conversation becomes a short note and the hand-over, kept as the session's own message, and no summarizer runs. A turn can start between the hand-over and the compaction, since the engine lets a background task's queued notification in first, so what was said after the hand-over is kept after it as it stood, up to a bound. A compaction is not handed the text of the skills loaded before it, so the hand-over names the ones still in force and the note has the session load them again.
+A hand-over with a working-knowledge section was written to be all the session knows, and a summarizer would reword it. The mod answers that compaction itself: the conversation becomes a short note and the hand-over, kept as the session's own message, and no summarizer runs. A turn can start between the hand-over and the compaction, since the engine lets a background task's queued notification in first, so what was said after the hand-over is kept after it as it stood, up to a bound. A hand-over that an earlier reset kept is not kept again: the session has gone on from it since, and a compaction that did so would leave the conversation as it is. A compaction is not handed the text of the skills loaded before it, so the hand-over names the ones still in force and the note has the session load them again.
 
 Any other compaction goes to the summarizer, told to open its summary with the intentions. That holds for one that a person or the engine starts as much as for the mod's own.
 

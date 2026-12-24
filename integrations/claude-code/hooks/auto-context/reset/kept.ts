@@ -1,6 +1,7 @@
 import type { SessionMessage } from 'claude-code'
 
 import { carriesHandOver } from '../review/hand-over'
+import { RESET_NOTE } from '../words'
 
 /** The heading of the hand-over's working-knowledge item: a hand-over that has it was written to be all the session knows. */
 const WORKING_KNOWLEDGE = /^[\s\d.#*]*Working knowledge/im
@@ -12,8 +13,8 @@ const WORKING_KNOWLEDGE = /^[\s\d.#*]*Working knowledge/im
  * another session's message) starts before the compaction runs: one ordinary turn, sometimes two,
  * which came to 41,000 to 130,000 characters in the four longest seen. Past the bound the session
  * went on well after its hand-over, and keeping all of it would leave the context large: the
- * compaction goes to the summarizer, as one does that follows a hand-over kept at an earlier reset,
- * and the script that runs after the compaction prints the hand-over after the summary.
+ * compaction goes to the summarizer, and the script that runs after it prints the hand-over after
+ * the summary.
  */
 const KEPT_AFTER_HAND_OVER = 160_000
 
@@ -21,12 +22,17 @@ const KEPT_AFTER_HAND_OVER = 160_000
  * What a compaction keeps in the conversation's place, the hand-over first: the session's last
  * reviewed hand-over, when it has a working-knowledge section, and every message after it, while
  * those come to no more than the bound. One whose message also calls a tool is not kept, since the
- * call would be left without its result.
+ * call would be left without its result. Nor is one that an earlier reset kept, which stands behind
+ * that reset's note: the session has gone on from it since, and a compaction that kept it again
+ * would leave the conversation as it is.
  */
 export function keptFromHandOver(messages: readonly SessionMessage[]): readonly SessionMessage[] | undefined {
   const at = messages.findLastIndex(carriesHandOver)
   const handOver = messages[at]
   if (handOver === undefined || handOver.toolUses.length > 0 || !WORKING_KNOWLEDGE.test(handOver.text)) {
+    return undefined
+  }
+  if (messages[at - 1]?.text.includes(RESET_NOTE)) {
     return undefined
   }
   const after = messages.slice(at + 1)

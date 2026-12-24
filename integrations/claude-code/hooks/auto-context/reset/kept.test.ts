@@ -3,6 +3,7 @@ import type { On, SessionMessage } from 'claude-code'
 
 import { compact, keptHandOver, say, skill, summarizer } from '../testing/conversation'
 import { HAND_OVER, HAND_OVER_WITH_WORKING_KNOWLEDGE, OPTIONS, session } from '../testing/session'
+import type { Engine } from '../testing/session'
 
 test('a compaction that follows a hand-over with working knowledge keeps a note and the hand-over, and no summarizer runs', OPTIONS, async ($, on) => {
   const told = summarizer(on)
@@ -79,6 +80,39 @@ test("the mod's own compaction keeps such a hand-over too, whatever it was to te
   expect(seen.compactions.length).toBe(1)
   expect(summarized).toEqual([])
   expect(conversationNow()[1]?.text).toBe(HAND_OVER_WITH_WORKING_KNOWLEDGE)
+})
+
+test('a hand-over that an earlier reset kept is not kept again: the next compaction goes to the summarizer, told what the person typed with it', OPTIONS, async ($, on) => {
+  const told = summarizer(on)
+  const left = await compact($, [say('user', 'hi'), keptHandOver('row-7')])
+  expect(left.at(-1)).toEqual(keptHandOver('row-7'))
+  const stood = await compact($, [...left, say('user', 'go on'), say('assistant', 'Parity has landed.')], { instructions: 'stress the parser work' })
+  expect(told).toEqual([expect.stringContaining('stress the parser work')])
+  expect(stood.map(message => message.text)).toEqual(['the summary'])
+})
+
+test('at a second reset the hand-over written for it is kept, and not the one the first reset kept', OPTIONS, async ($, on) => {
+  const second = HAND_OVER_WITH_WORKING_KNOWLEDGE.replace('Land parity first', 'Ship the array fix')
+  const left = await compact($, [say('user', 'hi'), keptHandOver('row-7')])
+  const stood = await compact($, [...left, say('user', 'go on'), say('assistant', second)])
+  expect(stood.slice(1).map(message => message.text)).toEqual([second])
+})
+
+test('where two reviews after a reset end without a hand-over, the compaction goes to the summarizer, told so, and the hand-over of the reset before is not kept again', OPTIONS, async ($, on) => {
+  const engine: Engine = { tokens: 512_000 }
+  const { summarized, conversationNow, end, beginReview } = await session($, on, engine)
+  await end('ok')
+  await end(HAND_OVER_WITH_WORKING_KNOWLEDGE)
+  expect(conversationNow().at(-1)?.text).toBe(HAND_OVER_WITH_WORKING_KNOWLEDGE)
+  engine.tokens = 45_000
+  await end('went on from the hand-over')
+  engine.tokens = 512_000
+  await end('and went on')
+  await beginReview()
+  await end('Where the work stands: fourteen of twenty.')
+  await beginReview()
+  await end('Still where it stood.')
+  expect(summarized).toEqual([expect.stringContaining('A record review was asked for twice and never finished')])
 })
 
 /** Stands for the settings hooks beneath the mod, `after-compaction.sh` among them, and records what each SessionStart hands them on standard input. */
