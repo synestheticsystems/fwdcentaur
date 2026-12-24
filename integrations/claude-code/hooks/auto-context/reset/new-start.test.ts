@@ -114,6 +114,25 @@ test("another session's message that enters once the compaction is over does not
   expect(seen.prompts.length).toBe(1)
 })
 
+test("another session's message queued while the compaction ran begins the turn after it, and the new start comes once that turn has ended with an answer", OPTIONS, async ($, on) => {
+  const engine: EngineBehavior = { tokens: 512_000, compactWaits: 1_000 }
+  const { seen, end, turnStarts, turnEnds, clock } = await session($, on, engine)
+  await end('ok')
+  await turnEnds(HAND_OVER)
+  // The message enters as soon as the compaction is over, and its turn begins before the mod has
+  // heard that its /compact made the reset: the write that settles it is answered 500 ms later.
+  engine.nextWriteAnsweredAfter = 500
+  await clock.advance(1_000)
+  expect(seen.compactions.length).toBe(1)
+  await $.prompt.submit({ text: 'Another session reports.', wait: false, origin: { kind: 'peer' } })
+  await turnStarts()
+  await clock.advance(500 + 2 * A_MOMENT)
+  expect(seen.prompts).toEqual([])
+  engine.tokens = 30_000
+  await end('Noted what the other session reports.')
+  expect(seen).toEqual({ reviews: [expect.any(String)], compactions: [expect.any(String)], prompts: [expect.any(String)] })
+})
+
 test("a subagent's own compaction, after the person has written, does not bring back the start their message took the place of", OPTIONS, async ($, on) => {
   const { seen, end, turnEnds, type, clock } = await session($, on, { tokens: 512_000 })
   await end('ok')
