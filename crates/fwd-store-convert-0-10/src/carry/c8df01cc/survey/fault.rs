@@ -3,6 +3,7 @@
 use std::fmt;
 use std::mem::discriminant;
 
+use crate::carry::by_sort::write_by_sort;
 use crate::carry::c8df01cc::shapes::{Id32, ModelId, PropertyId, ShapeError};
 
 /// Two parts of a store that do not agree. Ankurah writes no such store, so one means that the file
@@ -74,23 +75,7 @@ impl Faults {
 }
 
 impl fmt::Display for Faults {
-    /// One line for each sort of fault, with the first met: a store of another format has one for
-    /// every event it holds.
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let mut sorts: Vec<(&Fault, usize)> = Vec::new();
-        for fault in &self.0 {
-            match sorts.iter_mut().find(|(first, _)| discriminant(*first) == discriminant(fault)) {
-                Some((_, met)) => *met += 1,
-                None => sorts.push((fault, 1)),
-            }
-        }
-        for (i, (first, met)) in sorts.into_iter().enumerate() {
-            let line_end = if i == 0 { "" } else { "\n" };
-            match met {
-                1 => write!(f, "{line_end}  {first}")?,
-                _ => write!(f, "{line_end}  {first}, and {} more such", met - 1)?,
-            }
-        }
-        Ok(())
+        write_by_sort(f, &self.0, |a, b| discriminant(a) == discriminant(b))
     }
 }

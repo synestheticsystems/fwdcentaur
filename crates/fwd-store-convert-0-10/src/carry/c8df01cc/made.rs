@@ -14,47 +14,64 @@ pub type Values<'a> = &'a [(PropertyId, Option<Value>)];
 
 /// The events of a store, from which its other rows are worked out as Ankurah works them out.
 pub struct Made {
-    root: Id32,
+    pub root: Id32,
+    /// Who the events written from now on say wrote them.
+    pub author: AuthorId,
+    /// What the events written from now on are attested with.
+    pub attestations: AttestationSet,
     /// Each with the record it is of, in the order they are written.
-    events: Vec<(Id32, Id32, Clock, EventBody)>,
+    events: Vec<(Id32, Id32, Clock, EventBody, AttestationSet)>,
 }
 
 impl Made {
     /// A store that holds a system root and nothing else.
     pub fn with_a_root() -> Self {
-        let mut made = Self { root: Id32([0; 32]), events: Vec::new() };
+        let (author, attestations) = (AuthorId::Unknown, AttestationSet::new());
+        let mut made = Self { root: Id32([0; 32]), author, attestations, events: Vec::new() };
         let item = (PropertyId::System(SystemProperty::Item), Some(Value::String("root".into())));
-        made.root = made.create(None, &[ModelId::System(SystemModel::System)], &[item]);
+        made.root = made.create(None, operations(&[ModelId::System(SystemModel::System)], &[item]));
         made
     }
 
     /// A record as a node makes one.
     pub fn record(&mut self, components: &[ModelId], values: Values) -> Id32 {
-        self.create(Some(self.root), components, values)
+        self.record_of(operations(components, values))
     }
 
-    fn create(&mut self, system: Option<Id32>, components: &[ModelId], values: Values) -> Id32 {
+    /// A record whose creation event holds `operations`.
+    pub fn record_of(&mut self, operations: Vec<Operation>) -> Id32 {
+        self.create(Some(self.root), operations)
+    }
+
+    fn create(&mut self, system: Option<Id32>, operations: Vec<Operation>) -> Id32 {
         let (nonce, timestamp) = self.next();
-        let operations = operations(components, values);
-        let body = EventBody::Genesis { system, nonce, timestamp, author: AuthorId::Unknown, operations };
+        let body = EventBody::Genesis { system, nonce, timestamp, author: self.author, operations };
         let parent = Clock::default();
         let id = event_id(&Id32([0; 32]), &parent, &body);
-        self.events.push((id, id, parent, body));
+        self.events.push((id, id, parent, body, self.attestations.clone()));
         id
     }
 
     /// One event more on `record`, after all that it has.
     pub fn update(&mut self, record: Id32, components: &[ModelId], values: Values) -> Id32 {
-        self.update_after(self.head(&record), record, components, values)
+        self.update_of(record, operations(components, values))
+    }
+
+    /// One event more on `record` that holds `operations`, after all that it has.
+    pub fn update_of(&mut self, record: Id32, operations: Vec<Operation>) -> Id32 {
+        self.follow(self.head(&record), record, operations)
     }
 
     /// One event more on `record`, whose maker knew of the events of `parent` and of no later one.
     pub fn update_after(&mut self, parent: Clock, record: Id32, components: &[ModelId], values: Values) -> Id32 {
+        self.follow(parent, record, operations(components, values))
+    }
+
+    fn follow(&mut self, parent: Clock, record: Id32, operations: Vec<Operation>) -> Id32 {
         let (nonce, timestamp) = self.next();
-        let operations = operations(components, values);
-        let body = EventBody::Update { nonce, timestamp, author: AuthorId::Unknown, operations };
+        let body = EventBody::Update { nonce, timestamp, author: self.author, operations };
         let id = event_id(&record, &parent, &body);
-        self.events.push((id, record, parent, body));
+        self.events.push((id, record, parent, body, self.attestations.clone()));
         id
     }
 
@@ -64,19 +81,27 @@ impl Made {
         self.events.push(written);
     }
 
-    /// The definition of a component, as a node registers one, with its one property.
+    /// The definition of a component, as a node registers one, with one property, of strings.
     pub fn component(&mut self, label: &str, property: &str) -> (ModelId, PropertyId) {
+        let text = |key| (PropertyId::System(key), Some(Value::String(label.into())));
+        let defined = [text(SystemProperty::Label), text(SystemProperty::Name)];
+        let component = ModelId::EntityId(self.record(&[ModelId::System(SystemModel::Model)], &defined));
+        (component, self.property(component, property, "lww", "string"))
+    }
+
+    /// The definition of one property more of `component`, and that the component declares it.
+    pub fn property(&mut self, component: ModelId, name: &str, backend: &str, value_type: &str) -> PropertyId {
+        use SystemProperty::*;
+        let ModelId::EntityId(component) = component else { panic!("a component of Ankurah's own") };
         let text = |key, text: &str| (PropertyId::System(key), Some(Value::String(text.into())));
         let reference = |key, id| (PropertyId::System(key), Some(Value::EntityId(id)));
-        use SystemProperty::*;
-        let component = self.record(&[ModelId::System(SystemModel::Model)], &[text(Label, label), text(Name, label)]);
         let defined =
-            [text(Name, property), reference(MintedFor, component), text(Backend, "lww"), text(ValueType, "string")];
+            [text(Name, name), reference(MintedFor, component), text(Backend, backend), text(ValueType, value_type)];
         let property = self.record(&[ModelId::System(SystemModel::Property)], &defined);
         let optional = (PropertyId::System(Optional), Some(Value::Bool(false)));
         let declared = [reference(Model, component), reference(Property, property), optional];
         self.record(&[ModelId::System(SystemModel::ModelProperty)], &declared);
-        (ModelId::EntityId(component), PropertyId::EntityId(property))
+        PropertyId::EntityId(property)
     }
 
     /// A nonce and a time that no event before had.
@@ -87,12 +112,12 @@ impl Made {
         (nonce, nth)
     }
 
-    fn head(&self, record: &Id32) -> Clock {
+    pub fn head(&self, record: &Id32) -> Clock {
         let of_record = || self.events.iter().filter(|(_, of, ..)| of == record);
-        let followed = |id: &Id32| of_record().any(|(_, _, parent, _)| parent.0.iter().any(|(_, named)| named == id));
+        let followed = |id: &Id32| of_record().any(|(_, _, parent, ..)| parent.0.iter().any(|(_, named)| named == id));
         let mut tips: Vec<(u32, Id32)> = of_record()
             .filter(|(id, ..)| !followed(id))
-            .map(|(id, _, parent, _)| (parent.child_generation(), *id))
+            .map(|(id, _, parent, ..)| (parent.child_generation(), *id))
             .collect();
         tips.sort_by_key(|(_, id)| *id);
         tips.dedup();
@@ -106,7 +131,8 @@ impl Made {
         Survey::read(&OldStore::open(&path)?)
     }
 
-    /// The tables have no keys, so that a row can be there twice.
+    /// A record's state holds its last-writer-wins values and nothing of another backend, which no reader
+    /// of a store looks at. The tables have no keys, so that a row can be there twice.
     fn write(&self, db: &Connection) {
         db.execute_batch(
             r#"CREATE TABLE "_ankurah_meta" ("key", "value");
@@ -118,13 +144,12 @@ impl Made {
             CREATE TABLE "_ankurah_sqlite_column_map" ("model_key", "property_key", "column_name");"#,
         )
         .unwrap();
-        let attestations = bytes(&AttestationSet::new());
         let mut states: Vec<(Id32, BTreeMap<PropertyId, CommittedEntry>)> = Vec::new();
         let mut members: Vec<(Id32, ModelId)> = Vec::new();
-        for (id, record, parent, body) in &self.events {
+        for (id, record, parent, body, attestations) in &self.events {
             db.execute(
                 r#"INSERT INTO "_ankurah_event" VALUES (?, ?, ?, ?, ?)"#,
-                params![id.to_base64(), record.to_base64(), bytes(body), parent.to_json(), attestations],
+                params![id.to_base64(), record.to_base64(), bytes(body), parent.to_json(), bytes(attestations)],
             )
             .unwrap();
             let nth = states.iter().position(|(of, _)| of == record).unwrap_or_else(|| {
@@ -135,6 +160,7 @@ impl Made {
             for operation in body.operations() {
                 match operation {
                     Operation::Membership(Membership::Add(component)) => members.push((*record, *component)),
+                    Operation::Backend { backend, .. } if backend != "lww" => {}
                     Operation::Backend { operations, .. } => {
                         for (property, value) in operations.iter().flat_map(|op| decode_lww_diff(&op.diff).unwrap()) {
                             let rank = WriteRank { generation: parent.child_generation(), event_id: *id };
@@ -152,7 +178,12 @@ impl Made {
             let buffers: StateBuffers = vec![("lww".into(), encode_lww_state(&state))];
             db.execute(
                 r#"INSERT INTO "_ankurah_entity" VALUES (?, ?, ?, ?)"#,
-                params![record.to_base64(), bytes(&buffers), self.head(&record).to_json(), attestations],
+                params![
+                    record.to_base64(),
+                    bytes(&buffers),
+                    self.head(&record).to_json(),
+                    bytes(&AttestationSet::new())
+                ],
             )
             .unwrap();
         }
@@ -169,12 +200,30 @@ impl Made {
 }
 
 fn operations(components: &[ModelId], values: Values) -> Vec<Operation> {
+    // Ankurah writes no change of nothing.
+    let written = (!values.is_empty()).then(|| set(values));
+    written.into_iter().chain(components.iter().map(|component| add(*component))).collect()
+}
+
+/// The one change that writes `values`, in a batch of its own.
+pub fn set(values: Values) -> Operation {
+    batch("lww", vec![change(values)])
+}
+
+/// The last-writer-wins change that writes `values`.
+pub fn change(values: Values) -> Vec<u8> {
     let mut changes: LwwChanges = values.to_vec();
     changes.sort_by_key(|(property, _)| *property);
-    let diff = bytes(&LwwDiff { version: LWW_DIFF_VERSION, data: bytes(&changes) });
-    let written = Operation::Backend { backend: "lww".into(), operations: vec![BackendOperation { diff }] };
-    let added = components.iter().map(|component| Operation::Membership(Membership::Add(*component)));
-    std::iter::once(written).chain(added).collect()
+    bytes(&LwwDiff { version: LWW_DIFF_VERSION, data: bytes(&changes) })
+}
+
+pub fn batch(backend: &str, changes: Vec<Vec<u8>>) -> Operation {
+    let operations = changes.into_iter().map(|diff| BackendOperation { diff }).collect();
+    Operation::Backend { backend: backend.into(), operations }
+}
+
+pub fn add(component: ModelId) -> Operation {
+    Operation::Membership(Membership::Add(component))
 }
 
 pub fn bytes<T: Serialize>(shape: &T) -> Vec<u8> {

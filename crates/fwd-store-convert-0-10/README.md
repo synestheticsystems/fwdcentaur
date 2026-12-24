@@ -52,11 +52,45 @@ property, while a word that earlier events alone hold is listed and refuses noth
 that `placement` places and that carries none, or more than one, of the components that say of which
 kind a placed record is.
 
+What a translation refuses, since no rule says what it becomes:
+
+- an event that is attested or has an author, one that adds a record to no component or to one twice, one
+  of which nothing is left, and one with a change of another backend than Ankurah's two;
+- a value under what is no property, or of another kind than its property's; JSON that `serde_json` would
+  write in other bytes, or that has a record's id for a key;
+- a component, a property, a reference or an id in a value that names a record that is not carried; a
+  reference to a record that is not there, unless the plan names it;
+- a value that stands only because its event has the greater id of two at one generation: the ids change,
+  and with them which of the two is greater. One that a later write settled is carried;
+- a string that becomes a text where two events set it and neither follows the other, or where one event
+  sets it twice or beside a change of a text.
+
+All of it is looked for before the store is refused, and the refusal says each sort once, as above.
+
+## What becomes of an event
+
+`carry::translation` gives, for a store that was read and a plan, every event as one of Ankurah 0.10.2, and
+the new id of each record and event. It writes no store. An event keeps its nonce, its time, its place
+among the others and the order of what it does. What the format forces is changed: a creation event names
+no system root, an unknown author has another number, and so every id is another, wherever an event names
+a component, a property, a record or a parent. An id inside a JSON value is changed where a string is that
+id and nothing else; one in running text stays as it was typed.
+
+The plan (`carry::plan`) says what must be known of one application's store: which records are not carried,
+which definitions another takes the place of, which properties' values move, a last-writer-wins string to a
+collaborative text among them, which components an event adds beside another, which strings hold ids, and
+which ids name nothing. Where values or a component go is given by the new id, or by the old one of a
+definition that is itself carried, whose new id is known only once it is translated.
+
+An id is a hash of what is written, so everything is written the same way every time: a text that the
+conversion writes itself has a writer of a fixed number, no clock is read, and a store is translated twice
+and refused where the two differ.
+
 ## Where things are
 
 | | |
 | --- | --- |
-| `src/carry` | reading a store of one format to write it in another. It names nothing of fwd's or of the Commons': what must be known of fwd's store is given to it as data |
+| `src/carry` | reading a store of one format and translating its events to another. It names nothing of fwd's or of the Commons': what must be known of fwd's store is given to it as data |
 | `src/folder.rs` | what a data folder must be, and the folders a run makes beside it |
 | `src/account.rs` | what `survey` prints |
 

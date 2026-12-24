@@ -1,0 +1,211 @@
+//! One record's events, each become one event of Ankurah 0.10.2.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+use ankurah::proto::{self, BackendOperation, EventId};
+use ankurah::{ComponentId, EntityId, PropertyId, Value};
+
+use super::met::Met;
+use super::new_ids::{is_of, NewIds, Target, To};
+use super::refusal::Refusal;
+use super::value::Values;
+use super::CarriedEvent;
+use crate::carry::c8df01cc::shapes::{self as old, decode_lww_diff, Id32};
+use crate::carry::c8df01cc::store::StoredEvent;
+use crate::carry::c8df01cc::survey::Record;
+use crate::carry::change::{last_writer_wins, rekeyed, text_keys, WrittenText};
+
+/// A record whose events are being translated, and what those translated so far have made of it.
+pub(super) struct Events<'a> {
+    pub record: &'a Record,
+    pub carried: Vec<CarriedEvent>,
+    /// The new id of each event that is carried so far.
+    pub new_ids: HashMap<Id32, EventId>,
+    components: BTreeSet<ComponentId>,
+    /// Each new property that an event wrote under, with the old one it stands for.
+    properties: BTreeMap<PropertyId, old::PropertyId>,
+    /// The strings that become texts.
+    texts: Option<WrittenText>,
+}
+
+impl<'a> Events<'a> {
+    pub fn of(record: &'a Record) -> Self {
+        Self {
+            record,
+            carried: Vec::new(),
+            new_ids: HashMap::new(),
+            components: BTreeSet::new(),
+            properties: BTreeMap::new(),
+            texts: None,
+        }
+    }
+
+    /// Carries `event`, the parents of which come first, and gives the new id of the record.
+    pub fn carry(&mut self, ids: &NewIds, event: &StoredEvent, met: &mut Met) -> Result<EntityId, Refusal> {
+        let new = self.translate(ids, event, met)?;
+        let record = new.entity_id;
+        self.new_ids.insert(event.id, new.id());
+        self.carried.push(CarriedEvent { old: event.id, new });
+        Ok(record)
+    }
+
+    /// The new event for `event`, with its own nonce and its own time.
+    fn translate(&mut self, ids: &NewIds, event: &StoredEvent, met: &mut Met) -> Result<proto::Event, Refusal> {
+        if !event.attestations.is_empty() {
+            return Err(Refusal::Attested);
+        }
+        // Ankurah numbers this case anew, and it has no root any longer.
+        let author = match event.body.author() {
+            old::AuthorId::Unknown => proto::AuthorId::Unknown,
+            old::AuthorId::Root => return Err(Refusal::AuthorIsRoot),
+            old::AuthorId::Id(id) => return Err(Refusal::AuthorIsNamed(id)),
+        };
+        let operations = self.operations(ids, event, met)?;
+        match &event.body {
+            old::EventBody::Genesis { system: _, nonce, timestamp, .. } => {
+                if operations.memberships().next().is_none() {
+                    return Err(Refusal::CreationWithoutComponent);
+                }
+                Ok(proto::Event::genesis_from_parts(*nonce, *timestamp, author, operations))
+            }
+            old::EventBody::Update { nonce, timestamp, .. } => {
+                if operations.is_empty() {
+                    return Err(Refusal::NothingLeft);
+                }
+                let parent = |(generation, id): &(u32, Id32)| match self.new_ids.get(id) {
+                    Some(new) => Ok((*generation, new.clone())),
+                    None => Err(Refusal::ParentNotCarried(*id)),
+                };
+                let parents = event.parent.0.iter().map(parent).collect::<Result<Vec<_>, _>>()?;
+                met.events_with_several_parents += usize::from(parents.len() > 1);
+                Ok(proto::Event {
+                    entity_id: *ids.records.get(&self.record.id).ok_or(Refusal::ParentNotCarried(self.record.id))?,
+                    parent: proto::Clock::new(parents).expect("a clock as old as the generations it was read with"),
+                    body: proto::EventBody::Update { nonce: *nonce, timestamp: *timestamp, author, operations },
+                })
+            }
+        }
+    }
+
+    /// The same operations in the same order, one for one, but for what a component brings and for a
+    /// string that becomes a text.
+    fn operations(&mut self, ids: &NewIds, event: &StoredEvent, met: &mut Met) -> Result<proto::OperationSet, Refusal> {
+        let mut new = Vec::new();
+        let mut backends: Vec<&str> = Vec::new();
+        for operation in event.body.operations() {
+            match operation {
+                old::Operation::Membership(old::Membership::Add(component)) => {
+                    for component in ids.components(component)? {
+                        if !self.components.insert(component) {
+                            return Err(Refusal::ComponentTwice(component.to_string()));
+                        }
+                        new.push(proto::Operation::Membership(proto::Membership::Add(component)));
+                    }
+                }
+                old::Operation::Backend { backend, operations } => {
+                    backends.push(backend);
+                    met.batches_of_several_changes += usize::from(operations.len() > 1);
+                    match backend.as_str() {
+                        "lww" => new.extend(self.last_writer_wins_batch(ids, event, operations, met)?),
+                        "yrs" => new.push(self.text_batch(ids, operations)?),
+                        other => return Err(Refusal::Backend(other.to_owned())),
+                    }
+                }
+            }
+        }
+        backends.sort();
+        met.events_with_several_batches_of_a_backend += usize::from(backends.windows(2).any(|two| two[0] == two[1]));
+        Ok(proto::OperationSet(new))
+    }
+
+    /// The batch for `changes`, and directly after it the one that writes a string of theirs as text. One
+    /// that nothing is left in is left out.
+    fn last_writer_wins_batch(
+        &mut self,
+        ids: &NewIds,
+        event: &StoredEvent,
+        changes: &[old::BackendOperation],
+        met: &mut Met,
+    ) -> Result<Vec<proto::Operation>, Refusal> {
+        let mut new = Vec::new();
+        let mut written = Vec::new();
+        for change in changes {
+            let old_entries = decode_lww_diff(&change.diff)?;
+            if old_entries.is_empty() {
+                return Err(Refusal::EmptyChange);
+            }
+            let mut entries: BTreeMap<PropertyId, Option<Value>> = BTreeMap::new();
+            for (property, value) in &old_entries {
+                let Target { to, backend, value_type } = ids.target(property)?;
+                if backend != "lww" {
+                    return Err(Refusal::BackendNotDeclared { property: *property, backend: "lww" });
+                }
+                let mut values = Values { ids, record: self.record, event: event.id, met };
+                let value = value.as_ref().map(|value| values.translate(property, value)).transpose()?;
+                let not_declared = || Refusal::KindNotDeclared { property: *property, declared: value_type.to_owned() };
+                if value.as_ref().is_some_and(|value| !is_of(value, value_type)) {
+                    return Err(not_declared());
+                }
+                match to {
+                    To::Property(to) => {
+                        self.stands_for(to, *property)?;
+                        entries.insert(to, value);
+                    }
+                    To::Text(to) => {
+                        self.stands_for(to, *property)?;
+                        let string = match value {
+                            Some(Value::String(string)) => string,
+                            Some(_) => return Err(not_declared()),
+                            None => String::new(),
+                        };
+                        let texts = self.texts.get_or_insert_default();
+                        written.extend(texts.replace(&to, &string));
+                        if texts.text(&to) != string {
+                            return Err(Refusal::TextIsNotTheString(*property));
+                        }
+                    }
+                }
+            }
+            if !entries.is_empty() {
+                new.push(last_writer_wins(&entries)?);
+            }
+        }
+        Ok([("lww", new), ("yrs", written)]
+            .into_iter()
+            .filter(|(_, changes)| !changes.is_empty())
+            .map(|(backend, changes)| batch(backend, changes))
+            .collect())
+    }
+
+    fn text_batch(&mut self, ids: &NewIds, changes: &[old::BackendOperation]) -> Result<proto::Operation, Refusal> {
+        let mut new = Vec::new();
+        for change in changes {
+            let mut keys = BTreeMap::new();
+            for key in text_keys(&change.diff)? {
+                let property = old::PropertyId::parse(&key)?;
+                match ids.target(&property)? {
+                    Target { to: To::Property(to), backend: "yrs", .. } => {
+                        self.stands_for(to, property)?;
+                        keys.insert(key, to.to_string());
+                    }
+                    _ => return Err(Refusal::BackendNotDeclared { property, backend: "yrs" }),
+                }
+            }
+            new.push(BackendOperation { diff: rekeyed(&change.diff, &keys)? });
+        }
+        Ok(batch("yrs", new))
+    }
+
+    /// Two old properties of one record must not become one new one: each would write over the other.
+    fn stands_for(&mut self, new: PropertyId, old: old::PropertyId) -> Result<(), Refusal> {
+        let first = *self.properties.entry(new).or_insert(old);
+        match first == old {
+            true => Ok(()),
+            false => Err(Refusal::TwoPropertiesBecomeOne { first, second: old, new }),
+        }
+    }
+}
+
+fn batch(backend: &str, operations: Vec<BackendOperation>) -> proto::Operation {
+    proto::Operation::Backend { backend: backend.to_owned(), operations }
+}
