@@ -197,7 +197,7 @@ async fn the_former_ids_a_prefix_may_name_are_those_of_every_project_that_start_
 /// read as a range too, which selects only what starts so: it answers where the project keeps more
 /// former ids than one statement takes values (`common`) and a read of them all fails, with the
 /// project's own that start so and none that another project keeps, the same id among them. The
-/// page reads a former id so when it meets one (crates/fwd-web/src/store/former_id_lookups.rs).
+/// page reads a name typed into a picker so (crates/fwd-web/src/store/former_id_lookups.rs).
 #[tokio::test]
 async fn a_projects_own_former_ids_are_read_by_their_start_where_it_keeps_more_than_one_read_takes() -> Result<()> {
     use ankurah::EntityId;
@@ -242,5 +242,51 @@ async fn a_projects_own_former_ids_are_read_by_their_start_where_it_keeps_more_t
     started.sort();
     assert_eq!(read(&alpha, start).await?, started, "its first six characters: alpha's two that start so");
     assert_eq!(read(&beta, &cited).await?, vec![(cited, theirs)], "beta's own");
+    Ok(())
+}
+
+/// The record that an id from before a renumbering names now, for a page that shows alpha: the one
+/// alpha's own former ids name, whatever another project keeps under the same id; where alpha keeps
+/// none, the one another project does; and none for an id that no project keeps, or by which other
+/// projects name different records. It is found by the id's start, so also where the other projects
+/// keep more former ids than one statement takes values (`common`) and a read of them all fails.
+#[tokio::test]
+async fn the_record_a_former_id_names_is_the_projects_own_first_and_else_that_of_whichever_project_keeps_it(
+) -> Result<()> {
+    use ankurah::EntityId;
+    use fwd_core::model::{FormerId, FormerIdView};
+    use fwd_core::project_graph::NodeGraph;
+    let (store, cap) = common::store_to_cap().await?;
+    let ctx = durable::open(store).await?.context_async(DEFAULT_CONTEXT).await?;
+    let node = NodeGraph::new(ctx.clone());
+    let alpha = ProjectGraph::ensure(ctx.clone(), uuid::Uuid::new_v4(), "alpha").await?;
+    let beta = ProjectGraph::ensure(ctx.clone(), uuid::Uuid::new_v4(), "beta").await?;
+    let gamma = ProjectGraph::ensure(ctx, uuid::Uuid::new_v4(), "gamma").await?;
+    let keeps = async |graph: &ProjectGraph, former: &[(EntityId, EntityId)]| {
+        let trx = graph.begin();
+        for (former, record) in former {
+            trx.create(&FormerId { project: graph.project(), former: former.to_base64(), record: *record }).await?;
+        }
+        trx.commit().await?;
+        anyhow::Ok(())
+    };
+    let [in_both, theirs, alike, apart, nobodys] = [(); 5].map(|()| EntityId::random());
+    let [ours, a, b, c, d, e] = [(); 6].map(|()| EntityId::random());
+    keeps(&alpha, &[(in_both, ours)]).await?;
+    keeps(&beta, &[(in_both, a), (theirs, b), (alike, c), (apart, d)]).await?;
+    keeps(&gamma, &[(alike, c), (apart, e)]).await?;
+    let others: Vec<_> =
+        (0..common::VALUES_PER_STATEMENT + 8).map(|_| (EntityId::random(), EntityId::random())).collect();
+    keeps(&beta, &others).await?;
+    cap.lower().await?;
+
+    let refused = node.all::<FormerIdView>().await.map(|all| all.len()).expect_err("more than one read takes");
+    assert!(refused.to_string().contains("too many SQL variables"), "{refused}");
+    assert_eq!(alpha.record_formerly(in_both).await?, Some(ours), "alpha's own, and not beta's");
+    assert_eq!(beta.record_formerly(in_both).await?, Some(a), "and in beta, beta's");
+    assert_eq!(alpha.record_formerly(theirs).await?, Some(b), "beta's, where alpha keeps none");
+    assert_eq!(alpha.record_formerly(alike).await?, Some(c), "two projects that name one record");
+    assert_eq!(alpha.record_formerly(apart).await?, None, "two that name different ones");
+    assert_eq!(alpha.record_formerly(nobodys).await?, None, "an id no project keeps");
     Ok(())
 }

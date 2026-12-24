@@ -339,11 +339,12 @@ pub fn decisions() -> Vec<DecisionView> {
     found
 }
 
-/// The record `id` names now: the one it was renumbered to when it is an id a record of the
-/// project had before, and itself otherwise. An id the standing queries list a record by is taken
-/// as it is; any other is asked of the daemon once they have answered, and is itself until the
-/// daemon has answered for it (`store/former_id_lookups.rs`). Read inside a closure, which names
-/// the id until it runs again or leaves the page, and runs again when the daemon answers.
+/// The record `id` names now: the one it was renumbered to when it is an id a record had before,
+/// of this project or, where the project keeps no such former id, of any other, and itself
+/// otherwise. An id the standing queries list a record by is taken as it is; any other is asked of
+/// the daemon once they have answered, and is itself until the daemon has answered for it
+/// (`store/former_id_lookups.rs`). Read inside a closure, which names the id until it runs again or
+/// leaves the page, and runs again when the daemon answers.
 pub fn current(id: EntityId) -> EntityId {
     store().former_id_lookups.current(id, standing_of(id))
 }
@@ -450,9 +451,9 @@ fn moved<I>(change: &ItemChange<I>) -> Option<Moved> {
 /// the entities its standing queries hold in full, by which the map grows as they do, by far less;
 /// and it looks up ids it never holds, whose entries stay, since nothing arrives or leaves by them.
 /// Those are ids that records had before they were renumbered, which a route or a text still names
-/// (`store/former_id_lookups.rs`), of which there are no more than the project's former ids; and
-/// ids that nothing has or had, which a route or a text may hold too, and which nothing bounds but
-/// what the page is given to read.
+/// (`store/former_id_lookups.rs`), of which there are no more than the node's former ids; and ids
+/// that nothing has or had, which a route or a text may hold too, and which nothing bounds but what
+/// the page is given to read.
 #[derive(Clone, Default)]
 pub struct Arrivals(Arc<Mutex<HashMap<EntityId, ArcTrigger>>>);
 

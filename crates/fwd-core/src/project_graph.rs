@@ -49,7 +49,9 @@
 //!   their records hold the ids of through live reads that carry none ([`ProjectGraph::follow_live`],
 //!   [`ProjectGraph::relations_made_elsewhere_live`], [`ProjectGraph::query_messages_about`],
 //!   [`ProjectGraph::query_projects`]): each holds what a reader names by id, so a record of another
-//!   project is shown with its project and its conversation, and no list reads through them.
+//!   project is shown with its project and its conversation, and no list reads through them. An id
+//!   that its records or its address hold from before a renumbering is asked of the project first
+//!   and of every other project then ([`ProjectGraph::record_formerly`]).
 //!
 //! - A record is read through the view of the component that names its project, alone or beside
 //!   the views of its other components, by the same reads and under the same rule (`record`). A
@@ -321,6 +323,19 @@ fn answers_to(message: EntityId) -> anyhow::Result<Selection<Parsed>> {
     // Guarded by IS NOT NULL for Ankurah task g5M3ZVqe, as `open_questions_by` is: a message that
     // opens a thread has neither.
     with_ids("(reply_to IS NOT NULL AND reply_to = ?) OR (thread IS NOT NULL AND thread = ?)", &[message, message])
+}
+
+/// The one record that `kept`, what is kept of one former id, names now: none for nothing kept, and
+/// none where two name different records, which would be a guess.
+fn one_record(kept: &[FormerIdView]) -> Result<Option<EntityId>, PropertyError> {
+    let mut named = kept.iter().map(|f| f.record());
+    let Some(first) = named.next().transpose()? else { return Ok(None) };
+    for other in named {
+        if other? != first {
+            return Ok(None);
+        }
+    }
+    Ok(Some(first))
 }
 
 /// None for a record the node does not hold, or holds as a record of another model.
@@ -597,14 +612,20 @@ impl ProjectGraph {
     async fn renumbered(&self, id: EntityId) -> Result<Option<EntityId>, ProjectGraphError> {
         let kept: Vec<FormerIdView> =
             self.ctx.fetch(selecting(equals("former", Value::String(id.to_base64())))).await?;
-        let mut named = kept.iter().map(|f| f.record());
-        let Some(first) = named.next().transpose()? else { return Ok(None) };
-        for other in named {
-            if other? != first {
-                return Ok(None);
-            }
-        }
-        Ok(Some(first))
+        Ok(one_record(&kept)?)
+    }
+
+    /// The record that `id`, which may be an id a record had before it was renumbered, names now, for
+    /// a page that shows this project and meets the id in its address or in a text: the one the
+    /// project's own former ids name, and, only where the project keeps no such former id, the one
+    /// those of the other projects do, since an id names a record of any project (D181). None when
+    /// no project keeps it, or when what keeps it names different records, which would be a guess.
+    /// Each read selects one range of the ids' text ([`starting`]), in which a whole id stands alone.
+    pub async fn record_formerly(&self, id: EntityId) -> Result<Option<EntityId>, ProjectGraphError> {
+        let whole = id.to_base64();
+        let own = self.own_former_ids_starting(&whole).await?;
+        let kept = if own.is_empty() { self.former_ids_starting(&whole).await? } else { own };
+        Ok(one_record(&kept)?)
     }
 
     /// The record `id` that a record holds, read as `R` wherever in the node it is, with its

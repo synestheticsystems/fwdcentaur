@@ -374,6 +374,28 @@ mod tests {
         assert_eq!(scope_to_add(&cited[..6], &offered(&all(), &[id(4)]), in_it), Ok(Some(id(4))));
     }
 
+    /// The box takes the project's scopes alone, and refuses one of another project in the same words
+    /// by the id it has now and by one it had before it was renumbered, typed whole or by its start,
+    /// whether or not the page was told of the former id.
+    #[test]
+    fn a_scope_of_another_project_is_refused_alike_by_its_id_and_by_one_it_had_before() {
+        let offers = offered(&all(), &[]);
+        let theirs = id(50);
+        let (now, cited) = (theirs.to_base64(), id(40).to_base64());
+        let told: FormerIds = [(cited.clone(), theirs)].into_iter().collect();
+        for (chars, why) in [(now.len(), "no scope has the id"), (8, "or an id starting with"), (6, "starting with")] {
+            let refused = |typed: &str, former: &FormerIds| {
+                let typed = &typed[..chars];
+                let named = |name: &str| scope_named(name, &left(&all(), &[]), &all(), former);
+                scope_to_add(typed, &offers, named).expect_err("another project's").replace(typed, "<typed>")
+            };
+            let by_its_id = refused(&now, &FormerIds::default());
+            assert!(by_its_id.contains(why), "{by_its_id}");
+            assert_eq!(refused(&cited, &FormerIds::default()), by_its_id);
+            assert_eq!(refused(&cited, &told), by_its_id, "told of the former id");
+        }
+    }
+
     /// Choosing a scope from the list writes its option in the box, and only a text that reads
     /// exactly so is that option: not its title in another case, nor its title alone where the
     /// option tells two scopes of one title apart, nor the start of its id.

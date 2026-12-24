@@ -1,11 +1,13 @@
 //! The ids the page meets that it lists no record by. Each may be an id a record had before the
-//! project's records were renumbered (`fwd_core::former_ids`): a route's, from a bookmark or a
-//! note; a reference's, in a text written before then; a name's, typed into a picker. A project
-//! keeps a former id for every id each of its records has had, which can come to more than one
-//! read selects, so the page holds no collection of them and keeps no query on them: it asks the
-//! daemon about an id when it meets one, by a read of the project's own former ids that start
-//! with it (`fwd_core::project_graph::ProjectGraph::own_former_ids_starting`), one range of their
-//! text, which selects only what starts so.
+//! records were renumbered (`fwd_core::former_ids`): a route's, from a bookmark or a note; a
+//! reference's, in a text written before then; a name's, typed into a picker. A project keeps a
+//! former id for every id each of its records has had, which can come to more than one read
+//! selects, so the page holds no collection of them and keeps no query on them: it asks the daemon
+//! about an id when it meets one, by a read of one range of their text, which selects only what
+//! starts with it. A route or a text names a record of any project by a former id as by its present
+//! one, so an id of theirs is looked for among the project's own former ids and, only where the
+//! project keeps no such one, among every project's
+//! (`fwd_core::project_graph::ProjectGraph::record_formerly`).
 //!
 //! Which ids are asked about, what was answered and when an answer is let go is decided here:
 //!
@@ -16,12 +18,10 @@
 //! - An id is asked about once, however many readers name it, and what the daemon answered is
 //!   kept for as long as a reader names the id and no longer ([`Asked`]), as the page keeps a
 //!   record it names and does not list (`followed.rs`), so that nothing here grows with the
-//!   page's life. The page reads it once and does not listen. A project gains former ids in two
-//!   ways: a move that renumbers records writes them, and a task that moves here from another
-//!   project brings its own and those of its messages and relations (`fwd_core::task_move`). So a
-//!   reference already on screen that names one of those by a former id goes on saying that
-//!   nothing here has it until its readers let it go, and may need the page loaded again.
-//! - A read that failed is told apart from the answer that the project keeps no such former id
+//!   page's life. The page reads it once and does not listen. Only a move that renumbers records
+//!   writes former ids, and one that a record takes to another project with it
+//!   (`fwd_core::task_move`) names that record still.
+//! - A read that failed is told apart from the answer that no project keeps such a former id
 //!   ([`FormerIdAnswer`]), and neither it nor a read still under way is taken for an id that
 //!   nothing holds: what says so of an id asks here first ([`FormerIdLookups::unanswered`]). It is
 //!   made again once each time the connection to the daemon comes back
@@ -31,9 +31,12 @@
 //!   end.
 //! - A name typed into a picker is read where the page can wait, in the task its event's callback
 //!   starts ([`own_former_ids_starting`]), and only when it may be an id: a whole id, or its first
-//!   six characters or more ([`may_be_ids`]). A name of fewer characters is no start of an id by
-//!   the rule every typed id is read by (`fwd_core::ops::MIN_PREFIX`); and the shorter a start is,
-//!   the more former ids a read of it selects, down to no start at all, which selects every one.
+//!   six characters or more ([`may_be_ids`]). The project's own former ids are read for it and no
+//!   other project's: a picker takes the project's records alone, and refuses one of another
+//!   project by its present id as by a former one. A name of fewer characters is no start of an id
+//!   by the rule every typed id is read by (`fwd_core::ops::MIN_PREFIX`); and the shorter a start
+//!   is, the more former ids a read of it selects, down to no start at all, which selects every
+//!   one.
 //!
 //! Two things lie outside it. Whose page a route names is asked of the daemon by `whose.rs`,
 //! through the rule every name typed for a principal is read by
@@ -53,6 +56,7 @@ use futures::future::try_join_all;
 use fwd_core::former_ids::FormerIds;
 use fwd_core::model::FormerIdView;
 use fwd_core::ops;
+use fwd_core::project_graph::ProjectGraphError;
 use leptos::prelude::{on_cleanup, Owner};
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
@@ -105,7 +109,8 @@ enum FormerIdAnswer {
     Waiting(u64),
     /// The id is one this record had before it was renumbered.
     Renumbered(EntityId),
-    /// The daemon answered, and the project keeps no such former id.
+    /// The daemon answered: no project keeps such a former id, or those that do name different
+    /// records by it.
     NotFormer,
     /// The read failed, for this reason, so the page cannot tell.
     Failed(String),
@@ -244,7 +249,7 @@ impl Asked {
 
     /// Which record `id`, which a reader names, names now: the record it was renumbered to, once
     /// the daemon has answered that it is an id that record had before, and the record of `id`
-    /// itself once it has answered that the project keeps no such former id.
+    /// itself once it has answered that the id is no record's former one.
     fn names_now(&self, id: EntityId) -> NamesNow {
         match self.answers.get(&id) {
             Some(FormerIdAnswer::Renumbered(record)) => NamesNow::Record(*record),
@@ -395,18 +400,17 @@ impl FormerIdLookups {
 
 /// What the daemon answers of `id`.
 async fn answer(id: EntityId) -> FormerIdAnswer {
-    let whole = id.to_base64();
-    told(&whole, read(&whole).await.map(|found| FormerIds::from_views(&found)))
+    told(id, graph().record_formerly(id).await)
 }
 
-/// What a read of the project's former ids that start with the id `whole` says of it: the record
-/// that the former id of that text names now; that the project keeps no such former id; or, of a
-/// read that failed, that the page cannot tell, and why, which is neither.
-fn told(whole: &str, read: Result<FormerIds, RetrievalError>) -> FormerIdAnswer {
-    match read {
-        Ok(former) => former.named(whole).map_or(FormerIdAnswer::NotFormer, FormerIdAnswer::Renumbered),
+/// What the lookup of the record that `id` was an id of before says of it: that record, of whichever
+/// project; that it was no record's; or, of a lookup that failed, that the page cannot tell, and
+/// why, which is neither.
+fn told(id: EntityId, record: Result<Option<EntityId>, ProjectGraphError>) -> FormerIdAnswer {
+    match record {
+        Ok(record) => record.map_or(FormerIdAnswer::NotFormer, FormerIdAnswer::Renumbered),
         Err(e) => {
-            tracing::warn!("the read of the former ids that start with {whole} failed: {e}");
+            tracing::warn!("the lookup of the record that {id} was an id of before failed: {e}");
             FormerIdAnswer::Failed(e.to_string())
         }
     }

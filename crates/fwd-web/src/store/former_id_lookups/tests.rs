@@ -136,19 +136,16 @@ fn an_id_named_and_let_go_before_the_ids_were_settled_is_let_go_and_never_asked_
 }
 
 #[test]
-fn a_failed_read_is_not_the_answer_that_the_project_keeps_no_such_former_id() {
-    let whole = id(1).to_base64();
-    let kept: FormerIds = [(whole.clone(), id(9))].into_iter().collect();
-    assert_eq!(told(&whole, Ok(kept)), FormerIdAnswer::Renumbered(id(9)));
-    assert_eq!(told(&whole, Ok(FormerIds::default())), FormerIdAnswer::NotFormer, "the read answered: none starts so");
+fn a_failed_read_is_not_the_answer_that_no_project_keeps_such_a_former_id() {
+    assert_eq!(told(id(1), Ok(Some(id(9)))), FormerIdAnswer::Renumbered(id(9)));
+    assert_eq!(told(id(1), Ok(None)), FormerIdAnswer::NotFormer, "the daemon answered: no project keeps it");
     let away = || RetrievalError::Other("the daemon is away".into());
-    let failed = told(&whole, Err(away()));
+    let failed = told(id(1), Err(away().into()));
     assert_eq!(failed, FormerIdAnswer::Failed(away().to_string()), "the page cannot tell, and keeps why");
-    // The read of 1 fails, and the daemon answers that the project keeps no former id 2, which so
-    // names a record of its own, if any. A reader that is to
-    // say whether anything holds the id is told to wait while its read is under way; then, of
-    // 1, that it could not be read and why, and of 2 nothing, which leaves it to the page's
-    // other reads.
+    // The read of 1 fails, and the daemon answers that no project keeps a former id 2. A reader that
+    // is to say whether anything holds the id is told to wait while its read is under way; then, of
+    // 1, that it could not be read and why, and of 2 nothing, which leaves it to the page's other
+    // reads.
     let mut asked = Asked::default();
     asked.take(id(1), Standing::NotListed);
     asked.take(id(2), Standing::NotListed);

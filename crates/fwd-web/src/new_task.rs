@@ -793,6 +793,32 @@ mod tests {
         assert_eq!(resolve(&cited[..6], CAME_FROM, &read(message)), Ok(message), "where a message is taken");
     }
 
+    /// A picker takes the project's records alone, and refuses one of another project in the same
+    /// words by the id it has now and by one it had before it was renumbered, typed whole or by its
+    /// start. The daemon is asked for this project's former ids, among which that one is not; were
+    /// it told of, the record it names would still be none the page holds.
+    #[test]
+    fn a_record_of_another_project_is_refused_alike_by_its_id_and_by_one_it_had_before() {
+        let (held, _) = known();
+        let theirs = id(50);
+        let (now, cited) = (theirs.to_base64(), id(40).to_base64());
+        let told = Known { former_ids: [(cited.clone(), theirs)].into_iter().collect(), ..held.clone() };
+        for slot in [PART_OF, WAITS_ON, CAME_FROM, MOTIVATED_BY] {
+            for (chars, why) in
+                [(now.len(), "is not the id of a"), (8, "has an id starting with"), (6, "starting with")]
+            {
+                let refused = |typed: &str, known: &Known| {
+                    let typed = &typed[..chars];
+                    resolve(typed, slot, known).expect_err("another project's").replace(typed, "<typed>")
+                };
+                let by_its_id = refused(&now, &held);
+                assert!(by_its_id.contains(why), "{}: {by_its_id}", slot.name);
+                assert_eq!(refused(&cited, &held), by_its_id, "{}", slot.name);
+                assert_eq!(refused(&cited, &told), by_its_id, "{}, told of the former id", slot.name);
+            }
+        }
+    }
+
     /// A typed name is handed to the read of the project's former ids only when nothing the page
     /// holds answers it: not a blank, nor the number of a decision the page holds, nor the whole id
     /// of an entity it holds; the start of an id is handed on even where an entity's id starts so.
