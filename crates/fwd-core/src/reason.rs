@@ -87,17 +87,17 @@ impl MessageFacts {
     pub fn of(m: &MessageView) -> MessageFacts {
         let context: Value = m.context().map(Into::into).unwrap_or(Value::Null);
         MessageFacts {
-            author: m.author().ok().map(EntityId::from),
+            author: m.author().ok().and_then(|r| r.id().ok()),
             content: crate::ops::text(m.content()).unwrap_or_default(),
             to: context.get("to").and_then(Value::as_str).map(str::to_string),
             asks_project: context.get(crate::ops::ASKS_KEY).and_then(Value::as_str) == Some(crate::ops::ASKS_PROJECT),
             asks_scope: id_at(&context, crate::ops::ASKS_SCOPE_KEY),
-            reply_to: m.reply_to().ok().flatten().map(EntityId::from),
-            thread: m.thread().ok().flatten().map(EntityId::from),
-            task: m.task().ok().flatten().map(EntityId::from),
-            decision: m.decision().ok().flatten().map(EntityId::from),
-            scope: m.scope().ok().flatten().map(EntityId::from),
-            anchor: m.anchor().ok().flatten().map(EntityId::from),
+            reply_to: m.reply_to().ok().flatten().and_then(|r| r.id().ok()),
+            thread: m.thread().ok().flatten().and_then(|r| r.id().ok()),
+            task: m.task().ok().flatten().and_then(|r| r.id().ok()),
+            decision: m.decision().ok().flatten().and_then(|r| r.id().ok()),
+            scope: m.scope().ok().flatten().and_then(|r| r.id().ok()),
+            anchor: m.anchor().ok().flatten().and_then(|r| r.id().ok()),
         }
     }
 
@@ -949,7 +949,7 @@ impl Names for Fetched {
 /// fetched, and it is built again, until it asks for nothing new (a message's thread is a second
 /// step, its first message's author a third).
 pub async fn gather(graph: &ProjectGraph, n: &NotificationView, reader: Option<EntityId>) -> Result<Vec<Part>> {
-    let recipient: EntityId = n.recipient()?.into();
+    let recipient = n.recipient()?.id()?;
     let reply = reply_id(n.id(), recipient, reader);
     let t = n.notification_type()?;
     let target: Value = n.target()?.into();

@@ -8,12 +8,13 @@
 use crate::former_ids::FormerIds;
 use crate::model::*;
 use crate::naming;
+pub use crate::project_graph::text;
 use crate::project_graph::{Followed, ProjectGraph, ProjectTransaction, RecordViews, Referent, Whose};
 use crate::query::{with_id, with_ids, with_string};
 use crate::references::Named;
 use crate::rules::{self, DecisionMove, Edge, Readiness, ShownStatus, TaskSnapshot, Verb};
 use crate::subject;
-use ankurah::property::{Json, Ref};
+use ankurah::property::{Json, PropertyAccessError, PropertyError, Ref};
 use ankurah::EntityId;
 use ankurah_commons::cognition::IntentionView;
 #[cfg(feature = "native")]
@@ -24,16 +25,6 @@ use serde_json::{json, Value};
 
 fn now() -> i64 {
     crate::now_ms()
-}
-
-/// An empty Yrs text has no stored value, which Ankurah reports as `PropertyError::Missing`;
-/// for prose fields that means "empty", not "absent".
-pub fn text(read: Result<String, ankurah::property::PropertyError>) -> Result<String> {
-    match read {
-        Ok(s) => Ok(s),
-        Err(ankurah::property::PropertyError::Missing) => Ok(String::new()),
-        Err(e) => Err(e.into()),
-    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -658,7 +649,7 @@ pub async fn bind_principal(
             "`@{handle}` is a person, and a person acts from their own terminal, never as a Claude Code agent: an agent names itself, `fwd principal add <name> --role {ROLE_WORDS}`"
         );
     }
-    if let Some(successor) = p.succeeded_by()?.map(EntityId::from) {
+    if let Some(successor) = p.succeeded_by()?.map(|r| r.id()).transpose()? {
         let successor = at_handle(graph, successor).await?;
         bail!(
             "`@{handle}` was succeeded by {successor}, who carries on its job: an agent relaunched to carry it on names itself as the successor of {successor}, `fwd principal add <name> --succeeds {}`",
@@ -709,7 +700,7 @@ pub async fn admin_bind(graph: &ProjectGraph, name: &str, subject: &str) -> Resu
             "`@{handle}` is not a lead that is at work (an agent that holds lead and is not retired): `fwd admin bind` carries only a lead from before automatic attachment over to its thread; any other agent names itself from its thread, `principal_add <name> --role <role>`, or succeeds another, `principal_add <name> --succeeds <its name>`"
         );
     }
-    if let Some(successor) = p.succeeded_by()?.map(EntityId::from) {
+    if let Some(successor) = p.succeeded_by()?.map(|r| r.id()).transpose()? {
         bail!("`@{handle}` was succeeded by {}, who carries on its job", at_handle(graph, successor).await?);
     }
     match p.subject().ok().flatten() {
@@ -958,7 +949,7 @@ async fn predecessor(
             "`@{old_handle}` is a person, and a person is never succeeded: succession hands an agent's job to the agent relaunched to carry it on"
         );
     }
-    if let Some(before) = old.succeeded_by()?.map(EntityId::from) {
+    if let Some(before) = old.succeeded_by()?.map(|r| r.id()).transpose()? {
         let before_handle = at_handle(graph, before).await?;
         if Some(before) == heir {
             bail!("{before_handle} succeeded `@{old_handle}` already");
@@ -1898,7 +1889,7 @@ pub async fn remove_step(
         RelationStatus::Retracted => bail!("that step was taken off the checklist of \"{title}\" already"),
         status => bail!("that step is {status}, so it is not on the checklist of \"{title}\""),
     }
-    let (creator, assignee) = (EntityId::from(view.created_by()?), assignee_of(&view)?);
+    let (creator, assignee) = (view.created_by()?.id()?, assignee_of(&view)?);
     if rules::can_remove_step(creator, assignee, by).is_err() {
         let ask = match assignee.filter(|a| *a != creator) {
             Some(a) => format!("{} or {}", at_handle(graph, creator).await?, at_handle(graph, a).await?),
@@ -2277,7 +2268,7 @@ pub fn scopes_in(task: EntityId, relations: &[RelationView]) -> Vec<EntityId> {
 
 /// Who a task is assigned to, if anyone; a task written before the field existed has no one.
 pub fn assignee_of(task: &TaskView) -> Result<Option<EntityId>> {
-    Ok(task.assignee()?.map(EntityId::from))
+    Ok(task.assignee()?.map(|r| r.id()).transpose()?)
 }
 
 /// The key in a task's `context` naming who last set its assignee (a principal id), so routing
@@ -2687,7 +2678,7 @@ fn append_paragraph(current: &str, addition: &str) -> String {
 pub fn labels_of(task: &TaskView) -> Result<Vec<String>> {
     let stored: Value = match task.labels() {
         Ok(json) => json.into(),
-        Err(ankurah::property::PropertyError::Missing) => return Ok(Vec::new()),
+        Err(PropertyAccessError::Property(PropertyError::Missing)) => return Ok(Vec::new()),
         Err(e) => return Err(e.into()),
     };
     Ok(stored.as_array().into_iter().flatten().filter_map(|l| l.as_str().map(str::to_string)).collect())
@@ -3024,10 +3015,10 @@ impl MessageContext {
         let context: Value = m.context()?.into();
         let id_at = |key: &str| context.get(key).and_then(Value::as_str).and_then(|s| s.parse::<EntityId>().ok());
         Ok(Self {
-            task_id: m.task()?.map(EntityId::from),
-            anchor_id: m.anchor()?.map(EntityId::from),
-            scope_id: m.scope()?.map(EntityId::from),
-            decision_id: m.decision()?.map(EntityId::from),
+            task_id: m.task()?.map(|r| r.id()).transpose()?,
+            anchor_id: m.anchor()?.map(|r| r.id()).transpose()?,
+            scope_id: m.scope()?.map(|r| r.id()).transpose()?,
+            decision_id: m.decision()?.map(|r| r.id()).transpose()?,
             taken_off: match context.get(TAKEN_OFF_KEY) {
                 Some(listed) => principals_listed(m.id(), listed)?,
                 None => Vec::new(),
@@ -3037,7 +3028,7 @@ impl MessageContext {
             asks_scope: id_at(ASKS_SCOPE_KEY),
             written_in: id_at(WRITTEN_IN_KEY),
             first_of_step: id_at(FIRST_OF_STEP_KEY),
-            reply_to: m.reply_to()?.map(EntityId::from),
+            reply_to: m.reply_to()?.map(|r| r.id()).transpose()?,
         })
     }
 }
@@ -3216,7 +3207,7 @@ impl Post {
                 bail!("the message being replied to, {reply_to}, is no message the node holds");
             };
             made_in = graph.graph_of(&parent)?;
-            thread = Some(parent.thread()?.map(EntityId::from).unwrap_or(reply_to));
+            thread = Some(parent.thread()?.map(|r| r.id()).transpose()?.unwrap_or(reply_to));
             let parent_mc = MessageContext::from_view(&parent)?;
             mc.task_id = mc.task_id.or(parent_mc.task_id);
             mc.anchor_id = mc.anchor_id.or(parent_mc.anchor_id);
@@ -3370,7 +3361,7 @@ const NO_LONGER_NAMED: &str = "the message's text no longer names it: an edit of
 /// refused, and a text that stores as the message's own changes nothing, not even `edited`.
 pub async fn edit_message(graph: &ProjectGraph, by: EntityId, message: EntityId, content: &str) -> Result<()> {
     let view: MessageView = graph.get(message).await.context("the message to edit")?;
-    let author: EntityId = view.author()?.into();
+    let author = view.author()?.id()?;
     let successors = crate::routing::Successors::load(graph).await?.chain(author);
     match rules::can_edit_message(author, &successors, by) {
         Err(rules::RuleError::NeitherAuthorNorSuccessor { author, successor }) => {
@@ -3677,8 +3668,8 @@ pub async fn describe(graph: &ProjectGraph, id: EntityId) -> Result<Option<(Kind
 }
 
 /// A record's kind and the name [`describe`] gives it, from what was read of it: an intention's
-/// title read from its view.
-pub fn named(referent: &Referent) -> Result<(Kind, String), ankurah::property::PropertyError> {
+/// title read from the view of it.
+pub fn named(referent: &Referent) -> Result<(Kind, String), PropertyAccessError> {
     Ok(match referent {
         Referent::Task { title, .. } => (Kind::Task, title.clone()),
         Referent::Decision { number, title, .. } => (Kind::Decision, format!("D{number} ({title})")),
@@ -3820,7 +3811,7 @@ pub async fn unresolve_message(graph: &ProjectGraph, by: EntityId, message: Enti
 async fn move_message(graph: &ProjectGraph, by: EntityId, message: EntityId, resolve: bool) -> Result<rules::Changes> {
     let view: MessageView = graph.get(message).await.context("that message")?;
     let (mut messages, relations) = match view.anchor()? {
-        Some(anchor) => highlight_parts(graph, anchor.into()).await?,
+        Some(anchor) => highlight_parts(graph, anchor.id()?).await?,
         None => (Vec::new(), Vec::new()),
     };
     if !messages.iter().any(|m| m.id() == message) {
@@ -3976,7 +3967,7 @@ pub async fn mark_notifications(
 /// ([`rules::can_settle`]), in a sentence naming whose it is and whom the command acts as, then
 /// `instead`, what happened or what to do instead.
 async fn own_notification(graph: &ProjectGraph, view: &NotificationView, by: EntityId, instead: &str) -> Result<()> {
-    let recipient: EntityId = view.recipient()?.into();
+    let recipient = view.recipient()?.id()?;
     match rules::can_settle(view.id(), recipient, by) {
         Err(rules::RuleError::NotTheRecipient { notification, recipient }) => bail!(
             "notification {} is {}'s, not {}'s, and a principal reads, dismisses, replies through or forwards only its own notifications, as the page marks no card of another's read: {instead}",
@@ -4141,7 +4132,7 @@ async fn set_decision_scope(graph: &ProjectGraph, decision: EntityId, scope: Opt
 /// The scope a decision governs; none for one that governs the whole project, as a decision
 /// recorded before decisions had scopes does.
 pub fn governs(decision: &DecisionView) -> Result<Option<EntityId>> {
-    Ok(decision.scope()?.map(EntityId::from))
+    Ok(decision.scope()?.map(|r| r.id()).transpose()?)
 }
 
 /// The key in a message's `context` naming the move whose reason the message gives: on a decision
@@ -4449,13 +4440,13 @@ pub fn standing(r: &RelationView) -> bool {
 /// such record for.
 pub async fn author_of(graph: &ProjectGraph, id: EntityId) -> Result<Option<EntityId>> {
     if let Followed::Held { found, .. } = graph.follow::<TaskView>(id).await? {
-        return Ok(Some(found.created_by()?.into()));
+        return Ok(Some(found.created_by()?.id()?));
     }
     if let Followed::Held { found, .. } = graph.follow::<MessageView>(id).await? {
-        return Ok(Some(found.author()?.into()));
+        return Ok(Some(found.author()?.id()?));
     }
     if let Followed::Held { found, .. } = graph.follow::<DecisionView>(id).await? {
-        return Ok(Some(found.author()?.into()));
+        return Ok(Some(found.author()?.id()?));
     }
     Ok(None)
 }
@@ -4480,7 +4471,7 @@ pub fn json_of_task(t: &TaskView, readiness: Option<&Readiness>) -> Result<Value
         "priority": t.priority()?,
         "labels": Value::from(t.labels()?),
         "context": Value::from(t.context()?),
-        "created_by": EntityId::from(t.created_by()?).to_base64(),
+        "created_by": t.created_by()?.id()?.to_base64(),
         "created": t.created()?,
         "updated": t.updated()?,
         "closed": t.closed()?,
@@ -4510,9 +4501,9 @@ pub fn json_of_relation(r: &RelationView) -> Result<Value> {
         "status": r.status()?.to_string(),
         "note": r.note()?,
         "position": r.position()?,
-        "created_by": EntityId::from(r.created_by()?).to_base64(),
+        "created_by": r.created_by()?.id()?.to_base64(),
         "created": r.created()?,
-        "closed_by": r.closed_by()?.map(|p| EntityId::from(p).to_base64()),
+        "closed_by": r.closed_by()?.map(|r| r.id()).transpose()?.map(|id| id.to_base64()),
         "closed": r.closed()?,
         "closed_reason": r.closed_reason()?,
     }))
@@ -4528,7 +4519,7 @@ pub fn json_of_scope(s: &ScopeView) -> Result<Value> {
         "branches": scope_branches(&Value::from(s.context()?)),
         "started": s.started()?,
         "ended": s.ended()?,
-        "created_by": EntityId::from(s.created_by()?).to_base64(),
+        "created_by": s.created_by()?.id()?.to_base64(),
         "created": s.created()?,
     }))
 }
@@ -4536,28 +4527,28 @@ pub fn json_of_scope(s: &ScopeView) -> Result<Value> {
 pub fn json_of_message(m: &MessageView) -> Result<Value> {
     Ok(json!({
         "id": m.id().to_base64(),
-        "author": EntityId::from(m.author()?).to_base64(),
+        "author": m.author()?.id()?.to_base64(),
         "created": m.created()?,
         "content": text(m.content())?,
         "priority": m.priority()?.to_string(),
         "status": m.status()?.to_string(),
-        "task": m.task()?.map(|r| EntityId::from(r).to_base64()),
-        "anchor": m.anchor()?.map(|r| EntityId::from(r).to_base64()),
-        "scope": m.scope()?.map(|r| EntityId::from(r).to_base64()),
-        "decision": m.decision()?.map(|r| EntityId::from(r).to_base64()),
-        "reply_to": m.reply_to()?.map(|r| EntityId::from(r).to_base64()),
-        "thread": m.thread()?.map(|r| EntityId::from(r).to_base64()),
+        "task": m.task()?.map(|r| r.id()).transpose()?.map(|id| id.to_base64()),
+        "anchor": m.anchor()?.map(|r| r.id()).transpose()?.map(|id| id.to_base64()),
+        "scope": m.scope()?.map(|r| r.id()).transpose()?.map(|id| id.to_base64()),
+        "decision": m.decision()?.map(|r| r.id()).transpose()?.map(|id| id.to_base64()),
+        "reply_to": m.reply_to()?.map(|r| r.id()).transpose()?.map(|id| id.to_base64()),
+        "thread": m.thread()?.map(|r| r.id()).transpose()?.map(|id| id.to_base64()),
         "context": Value::from(m.context()?),
         "edited": m.edited()?,
         // Who last edited its text: its author, or an agent that succeeded its author.
-        "edited_by": m.edited_by()?.map(|p| EntityId::from(p).to_base64()),
+        "edited_by": m.edited_by()?.map(|r| r.id()).transpose()?.map(|id| id.to_base64()),
     }))
 }
 
 pub fn json_of_notification(n: &NotificationView) -> Result<Value> {
     Ok(json!({
         "id": n.id().to_base64(),
-        "recipient": EntityId::from(n.recipient()?).to_base64(),
+        "recipient": n.recipient()?.id()?.to_base64(),
         "type": n.notification_type()?.to_string(),
         "status": n.status()?.to_string(),
         "priority": n.priority()?.to_string(),
@@ -4582,7 +4573,7 @@ pub fn json_of_principal(p: &PrincipalView) -> Result<Value> {
         // The Claude Code agent whose commands act as it (`subject::claude_code`), when one is bound.
         "subject": p.subject().ok().flatten(),
         // The principal that took over its job (`fwd principal succeed`), whom what reaches it reaches.
-        "succeeded_by": p.succeeded_by().ok().flatten().map(|s| EntityId::from(s).to_base64()),
+        "succeeded_by": p.succeeded_by().ok().flatten().and_then(|r| r.id().ok()).map(|id| id.to_base64()),
         // What it answers first for as a triage agent (`Serving`): the ids of the scopes it serves
         // and whether it serves the whole project; null for any other principal.
         "serves": (role_of(p) == Some(AgentRole::Triage)).then(|| {
@@ -4610,14 +4601,14 @@ pub fn json_of_decision(d: &DecisionView) -> Result<Value> {
         "context": text(d.context())?,
         "decision": text(d.decision())?,
         "consequences": text(d.consequences())?,
-        "author": EntityId::from(d.author()?).to_base64(),
-        "decided_by": d.decided_by()?.map(|r| EntityId::from(r).to_base64()),
+        "author": d.author()?.id()?.to_base64(),
+        "decided_by": d.decided_by()?.map(|r| r.id()).transpose()?.map(|id| id.to_base64()),
         "created": d.created()?,
         "decided": d.decided()?,
-        "closed_by": d.closed_by()?.map(|r| EntityId::from(r).to_base64()),
+        "closed_by": d.closed_by()?.map(|r| r.id()).transpose()?.map(|id| id.to_base64()),
         "closed": d.closed()?,
         "closed_reason": d.closed_reason()?,
-        "closed_reason_message": d.closed_reason_message()?.map(|r| EntityId::from(r).to_base64()),
+        "closed_reason_message": d.closed_reason_message()?.map(|r| r.id()).transpose()?.map(|id| id.to_base64()),
     }))
 }
 
@@ -5293,7 +5284,7 @@ fn pieces_of(a: &CodeAnchorView) -> Result<Vec<Piece>> {
     match a.pieces() {
         Ok(pieces) => serde_json::from_value(Value::from(pieces))
             .with_context(|| format!("anchor {} holds pieces that do not read as runs of lines", a.id().to_base64())),
-        Err(ankurah::property::PropertyError::Missing) => Ok(Vec::new()),
+        Err(PropertyAccessError::Property(PropertyError::Missing)) => Ok(Vec::new()),
         Err(e) => Err(e.into()),
     }
 }
@@ -5445,7 +5436,7 @@ pub fn json_of_anchor(a: &CodeAnchorView) -> Result<Value> {
         "blob_sha": a.blob_sha()?,
         "side": side.to_string(),
         "anchored_text": text(a.anchored_text())?,
-        "created_by": EntityId::from(a.created_by()?).to_base64(),
+        "created_by": a.created_by()?.id()?.to_base64(),
         "created": a.created()?,
     }))
 }

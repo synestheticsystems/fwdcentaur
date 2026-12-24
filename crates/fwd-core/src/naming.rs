@@ -392,22 +392,22 @@ pub fn scopes_of(principal: EntityId, work: &Work) -> Vec<EntityId> {
         if ops::assignee_of(t).ok().flatten() == Some(principal) {
             saw(scopes_of_task(t.id()), t.updated().unwrap_or(0));
         }
-        if t.created_by().ok().map(EntityId::from) == Some(principal) {
+        if t.created_by().ok().and_then(|r| r.id().ok()) == Some(principal) {
             saw(scopes_of_task(t.id()), t.created().unwrap_or(0));
         }
     }
     for s in work.scopes {
-        if s.created_by().ok().map(EntityId::from) == Some(principal) {
+        if s.created_by().ok().and_then(|r| r.id().ok()) == Some(principal) {
             saw(vec![s.id()], s.created().unwrap_or(0));
         }
     }
     for m in work.messages {
-        if m.author().ok().map(EntityId::from) != Some(principal) {
+        if m.author().ok().and_then(|r| r.id().ok()) != Some(principal) {
             continue;
         }
         let when = m.created().unwrap_or(0);
-        saw(m.scope().ok().flatten().map(EntityId::from).into_iter().collect(), when);
-        if let Some(task) = m.task().ok().flatten().map(EntityId::from) {
+        saw(m.scope().ok().flatten().and_then(|r| r.id().ok()).into_iter().collect(), when);
+        if let Some(task) = m.task().ok().flatten().and_then(|r| r.id().ok()) {
             saw(scopes_of_task(task), when);
         }
     }

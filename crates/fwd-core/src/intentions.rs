@@ -22,7 +22,7 @@ use crate::ops;
 use crate::project_graph::{Followed, ProjectGraph};
 use crate::rules;
 use ankurah::component::{Mutable, Views};
-use ankurah::property::{PropertyError, Ref};
+use ankurah::property::{PropertyAccessError, PropertyError, Ref};
 use ankurah::EntityId;
 use ankurah_commons::cognition::{Intention, IntentionView};
 use ankurah_commons::identity::Principal as CommonsPrincipal;
@@ -47,7 +47,7 @@ pub enum Outcome {
 /// How the intention whose `Closed` is `closed` ended: none while it is open, which it is until a
 /// closing gives `Closed` a time, and again once a reopening takes the time off. A closed intention
 /// whose outcome is neither word cannot be read as one.
-pub fn outcome(closed: Option<&ClosedView>) -> Result<Option<Outcome>, PropertyError> {
+pub fn outcome(closed: Option<&ClosedView>) -> Result<Option<Outcome>, PropertyAccessError> {
     let Some(closed) = closed else { return Ok(None) };
     if closed.closed()?.is_none() {
         return Ok(None);
@@ -55,7 +55,7 @@ pub fn outcome(closed: Option<&ClosedView>) -> Result<Option<Outcome>, PropertyE
     let word = closed.outcome()?.unwrap_or_default();
     match word.parse() {
         Ok(outcome) => Ok(Some(outcome)),
-        Err(_) => Err(PropertyError::InvalidValue { value: word, ty: "an intention's outcome".into() }),
+        Err(_) => Err(PropertyError::InvalidValue { value: word, ty: "an intention's outcome".into() }.into()),
     }
 }
 
@@ -191,7 +191,7 @@ pub struct Assigned {
 pub async fn assigned_to(graph: &ProjectGraph, principal: EntityId) -> Result<Vec<Assigned>> {
     let (mut holding, mut unreadable) = (Vec::new(), Vec::new());
     for r in graph.relations_to(principal, Some(RelationKind::AssignedTo)).await? {
-        let assignment = || -> Result<Option<(i64, EntityId)>, PropertyError> {
+        let assignment = || -> Result<Option<(i64, EntityId)>, PropertyAccessError> {
             if !rules::holds(RelationKind::AssignedTo, r.status()?) {
                 return Ok(None);
             }

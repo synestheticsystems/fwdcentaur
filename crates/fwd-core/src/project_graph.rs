@@ -366,6 +366,15 @@ fn absent<T>(read: Result<T, RetrievalError>) -> Result<Option<T>, RetrievalErro
     }
 }
 
+/// A collaborative text as a getter gives it, an empty one for an empty text: one made empty has no
+/// stored value, which its getter says is missing, and for prose that means empty, not absent.
+pub fn text(read: Result<String, PropertyAccessError>) -> Result<String, PropertyAccessError> {
+    match read {
+        Err(PropertyAccessError::Property(PropertyError::Missing)) => Ok(String::new()),
+        read => read,
+    }
+}
+
 /// One project's records in the daemon's node: every read and write of fwd's operations.
 #[derive(Clone)]
 pub struct ProjectGraph {
@@ -684,11 +693,7 @@ impl ProjectGraph {
             return at(s.project_id(), Referent::Scope { title: s.title()?, status: s.status()? });
         }
         if let Some(m) = absent(self.ctx.get::<Message>(id).await)? {
-            let content = match m.content() {
-                Err(PropertyAccessError::Property(PropertyError::Missing)) => String::new(),
-                read => read?,
-            };
-            let words = crate::reason::first_words(&content, crate::reason::NAME_WORDS);
+            let words = crate::reason::first_words(&text(m.content())?, crate::reason::NAME_WORDS);
             return at(m.project_id(), Referent::Message { words, status: m.status()? });
         }
         if let Some(a) = absent(self.ctx.get::<CodeAnchor>(id).await)? {

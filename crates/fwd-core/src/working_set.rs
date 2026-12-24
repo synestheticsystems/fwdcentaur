@@ -693,13 +693,13 @@ struct QuestionFacts {
 fn question_facts(m: &MessageView) -> Result<QuestionFacts> {
     let context = MessageContext::from_view(m)?;
     Ok(QuestionFacts {
-        author: m.author()?.into(),
+        author: m.author()?.id()?,
         to: context.to,
         priority: m.priority()?,
         created: m.created()?,
         edited: m.edited()?,
         content: ops::text(m.content())?,
-        about: m.task()?.map(EntityId::from),
+        about: m.task()?.map(|r| r.id()).transpose()?,
     })
 }
 

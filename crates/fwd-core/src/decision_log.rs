@@ -275,7 +275,7 @@ pub async fn entries(graph: &ProjectGraph) -> Result<Vec<Entry>> {
                 let words: String = content.split_whitespace().collect::<Vec<_>>().join(" ");
                 let short: String = words.chars().take(80).collect();
                 let more = if words.chars().count() > 80 { "…" } else { "" };
-                let by = ops::handle_of(graph, m.author()?.into()).await?;
+                let by = ops::handle_of(graph, m.author()?.id()?).await?;
                 decided_in.push(ops::in_project(format!("the message “{short}{more}” by {by}"), &project));
             }
         }
@@ -294,10 +294,10 @@ pub async fn entries(graph: &ProjectGraph) -> Result<Vec<Entry>> {
             context: ops::text(d.context()).unwrap_or_default(),
             decision: ops::text(d.decision()).unwrap_or_default(),
             consequences: ops::text(d.consequences()).unwrap_or_default(),
-            author: d.author().map(|a| handle(a.into())).unwrap_or_default(),
-            decided_by: d.decided_by().ok().flatten().map(|p| handle(p.into())),
+            author: d.author().ok().and_then(|r| r.id().ok()).map(handle).unwrap_or_default(),
+            decided_by: d.decided_by().ok().flatten().and_then(|r| r.id().ok()).map(handle),
             date: d.decided().ok().flatten().unwrap_or(d.created().unwrap_or(0)),
-            closed_by: d.closed_by().ok().flatten().map(|p| handle(p.into())),
+            closed_by: d.closed_by().ok().flatten().and_then(|r| r.id().ok()).map(handle),
             closed: d.closed().ok().flatten(),
             closing_note,
             supersedes: numbered(supersedes.iter().filter(|(f, _)| *f == id).map(|(_, t)| *t).collect()),

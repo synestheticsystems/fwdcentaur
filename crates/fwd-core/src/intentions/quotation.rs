@@ -12,7 +12,7 @@ use crate::ops;
 use crate::project_graph::{Followed, ProjectGraph, ProjectTransaction};
 use crate::rules;
 use ankurah::component::Mutable;
-use ankurah::property::PropertyError;
+use ankurah::property::{PropertyAccessError, PropertyError};
 use ankurah::EntityId;
 use ankurah_commons::records::{Attribution, AttributionView, Created, CreatedView};
 use ankurah_commons::text::{Quotation, QuotationView};
@@ -57,10 +57,10 @@ pub(super) async fn quote_given(
 pub fn speaker(
     created: &CreatedView,
     attribution: Option<&AttributionView>,
-) -> Result<Option<EntityId>, PropertyError> {
+) -> Result<Option<EntityId>, PropertyAccessError> {
     Ok(match attribution {
-        Some(a) => a.speaker()?.map(|speaker| *speaker),
-        None => Some(*created.by()?),
+        Some(a) => a.speaker()?.map(|r| r.id().map_err(PropertyError::from)).transpose()?,
+        None => Some(created.by()?.id().map_err(PropertyError::from)?),
     })
 }
 

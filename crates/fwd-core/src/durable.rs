@@ -6,7 +6,7 @@ use ankurah::{Node, PermissiveAgent};
 use anyhow::{Context as _, Result};
 use std::sync::Arc;
 
-/// A durable node over `storage`, ready: it has read what the store holds of the components it knows.
+/// A durable node over `storage`, ready to read and write.
 pub async fn open<SE>(storage: SE) -> Result<Node<SE, PermissiveAgent>>
 where
     SE: StorageEngine + Send + Sync + 'static,

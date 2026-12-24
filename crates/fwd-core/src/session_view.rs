@@ -394,7 +394,7 @@ pub async fn read(graph: &ProjectGraph, named: &str, reader: Reader<'_>) -> Resu
     for question in waiting {
         let answers = graph.answers_to(question).await?;
         // An answer whose author cannot be read is not known to be the person's.
-        if answers.iter().any(|m| m.author().is_ok_and(|author| person.is(EntityId::from(author)))) {
+        if answers.iter().any(|m| m.author().ok().and_then(|r| r.id().ok()).is_some_and(|author| person.is(author))) {
             person.answered.insert(question);
         }
     }
