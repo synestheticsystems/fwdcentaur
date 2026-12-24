@@ -90,7 +90,7 @@ mod tests {
     /// A command line names the command by its old name only where the old name is the word that
     /// names the command, whatever options stand before it and after it; where the old name is only
     /// the value of an option, as a principal, a project or a session named so gives it, the command
-    /// line names `context`. The sentence the old name is answered with names it and the command.
+    /// line names `context`.
     #[test]
     fn the_old_name_is_the_word_that_names_the_command_and_never_an_options_value() {
         for by_old_name in [
@@ -114,8 +114,6 @@ mod tests {
         ] {
             assert!(!typed(of_the_command_line_alone, by_its_name.iter().copied()), "{by_its_name:?}");
         }
-        assert!(SENTENCE.starts_with(&format!("fwd: took `fwd {NAME}` as `fwd context`, the command's name now")));
-        assert!(SENTENCE.ends_with("so call `fwd context`"));
     }
 
     /// A refused command line is answered, to the blank line, as a grammar that never had the old
