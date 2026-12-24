@@ -3,8 +3,10 @@
 A Claude Code session has a context of limited size. Auto-context resets it before it is full, so that the session goes on by itself with what it needs: the session reviews the record it keeps, writes a short note, the hand-over, is compacted to that note, and is started again. It is part of the fwd plugin for Claude Code (`integrations/claude-code/`) and has three parts:
 
 - **the mod**, `hooks/auto-context/`: a hooks module, code that Claude Code runs inside the session. It decides when a reset is due, asks for the review, compacts and starts the session again.
-- **the skill**, `skills/auto-context/SKILL.md`: the steps of the review and the form of the hand-over.
+- **the skill**, `skills/auto-context/SKILL.md`: the steps of the record review and the form of the hand-over.
 - **the scripts**, `skills/auto-context/scripts/`: `review-inputs.sh` prints what a review reads first, `user-messages.sh` the user's own words from a transcript, and `after-compaction.sh` what a session is told after a compaction.
+
+A second skill, `skills/handoff/SKILL.md`, runs the same review for work that passes to another agent or a fresh session ("Passing the work on", below).
 
 ## Why the reset is managed
 
@@ -51,21 +53,27 @@ A review is what a reset waits for, so the turn it runs in is neither told to en
 
 - the mod's own, from the words it asked with, which the skill's text carries;
 - the person's, from the command raised just before the text is expanded;
-- the agent's own, from the main loop's call of the Skill tool.
+- the agent's own, from the main loop's call of the Skill tool, which names the skill too.
 
 The mod compacts after its own review. After the agent's own it does so where the turn had been told to end, or where it was waiting for a review it had asked for. Who started the review is kept in the session's state and forgotten when the turn ends.
+
+## Passing the work on
+
+A handoff is not a reset: the work goes to another agent or a fresh session, whose reader has nothing but the hand-over, and what becomes of this session is the person's to decide. So the skill `fwd:handoff`, typed `/handoff`, is a skill of its own, and the mod leaves all that follows it to the person, as it does after a review they typed. That holds as well when the session's own agent loads the skill, even in a turn that was told to end: the mod knows by the skill's name that this review is not one a reset waits for.
+
+The steps of the review stand once, in the text of the `auto-context` skill. The automatic review is the frequent one and runs with the context at its fullest, so it has them without a request spent on reading them; the handoff skill has its agent read that file. A file that is read is not filled in as a loaded skill is, so the handoff skill gives the values of the two placeholders in the steps. It never has its agent load the other skill, since the mod would take that review for one of the agent's own, which a reset can follow. What holds only for a session that goes on after its own reset stands in the `auto-context` skill under a last heading, outside the steps.
 
 ## What is the person's
 
 The mod keeps out of three things.
 
 - **A turn the person stopped** is followed by no review, compaction or new start, whatever the mod had under way. A `/compact` already queued is left out when its turn comes, and the mod lets the context grow by 100,000 tokens before it asks again.
-- **A review the person started** leaves the compaction to them. It takes over one that the mod or the agent had started, and the mod says that its own reset is dropped. The mod then waits for the same growth.
+- **A review the person started, and a handoff whoever started it,** leave the compaction to them, and a new start that an earlier reset still owes is not brought. Such a review takes over one that the mod or the agent had started, and the mod says that its own reset is dropped. The mod then waits for the same growth.
 - **The start, once the person has written** since a `/compact` of the mod's was queued: their message starts the session, and the mod's own start is left out. What they type while the compaction runs is held by the engine until it is over, and enters only after the compaction's result has come back to the mod. So the start stays owed until the session has stood idle for a moment, and goes in only then.
 
 ## What the review is given
 
-A review re-reads the whole conversation with every request it makes, so it should spend none on fetching what it reads first. As the skill loads, the mod runs `review-inputs.sh` and puts what it prints at the end of the skill's text: the time, the session's Active Intentions as fwd holds them (`fwd context`), the user's own messages since the last review, and the state of the repository in the working directory. The skill's text runs no command of its own, so a script that fails cannot keep it from loading; the review then runs the script itself. The script is run only for the skill that comes with this plugin, since a repository can ship a skill of the same name.
+A review re-reads the whole conversation with every request it makes, so it should spend none on fetching what it reads first. As the skill of a review loads, `auto-context` or `handoff`, the mod runs `review-inputs.sh` and puts what it prints at the end of the skill's text: the time, the session's Active Intentions as fwd holds them (`fwd context`), the user's own messages since the last review, and the state of the repository in the working directory. The skill's text runs no command of its own, so a script that fails cannot keep it from loading; the review then runs the script itself. The script is run only for these two skills as this plugin brings them, since a repository can ship a skill of the same name.
 
 ## What is held where
 

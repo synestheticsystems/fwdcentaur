@@ -10,6 +10,9 @@ type Origin = Pick<SkillPromptArgs, 'source' | 'pluginName' | 'path'>
 /** The review's skill as the fwd plugin brings it. */
 const PLUGINS_SKILL: Origin = { source: 'plugin', pluginName: 'fwd', path: '/home/dana/fwd/skills/auto-context/SKILL.md' }
 
+/** The skill that passes the work on, as the fwd plugin brings it. */
+const HANDOFF_SKILL: Origin = { ...PLUGINS_SKILL, path: '/home/dana/fwd/skills/handoff/SKILL.md' }
+
 /** The skill's text as the engine expands it, the words typed after its command last. */
 const SKILL_TEXT = '# The review\n\n## 2. Read what the user said since the last review\nIt stands at the end of this message.\n\nARGUMENTS: next: the array case'
 
@@ -53,6 +56,13 @@ async function load($: TestEngine, from: Origin, skill = 'fwd:auto-context'): Pr
 test("as the auto-context skill loads, its script is run for this session and what it prints stands at the end of the skill's text", OPTIONS, async ($, on) => {
   const { ran, toasts } = engine(on, { exitCode: 0, stdout: INPUTS })
   expect(await load($, PLUGINS_SKILL)).toBe(`${SKILL_TEXT}\n\n## Gathered for this review\n\n${INPUTS.trimEnd()}`)
+  expect(ran).toEqual([['/home/dana/fwd/skills/auto-context/scripts/review-inputs.sh', 'session-1']])
+  expect(toasts).toEqual([])
+})
+
+test("as the handoff skill loads, the review's inputs stand at the end of its text", OPTIONS, async ($, on) => {
+  const { ran, toasts } = engine(on, { exitCode: 0, stdout: INPUTS })
+  expect(await load($, HANDOFF_SKILL, 'fwd:handoff')).toBe(`${SKILL_TEXT}\n\n## Gathered for this review\n\n${INPUTS.trimEnd()}`)
   expect(ran).toEqual([['/home/dana/fwd/skills/auto-context/scripts/review-inputs.sh', 'session-1']])
   expect(toasts).toEqual([])
 })

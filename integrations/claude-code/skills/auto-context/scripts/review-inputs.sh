@@ -4,8 +4,8 @@
 # session's last review, and the state of the repository in the working directory. The intentions
 # are printed from fwd because a review that states them from memory rewords them a little at
 # every reset and loses some; the review states them as recorded. The auto-context mod runs it as
-# the auto-context skill loads and puts what it prints at the end of the skill's text; a review that
-# finds nothing gathered runs it itself. One input that cannot be read must not cost the review the
+# the auto-context or the handoff skill loads and puts what it prints at the end of the skill's
+# text; a review that finds nothing gathered runs it itself. One input that cannot be read must not cost the review the
 # others, so it always exits 0 and says in its output what it could not do. The engine keeps about
 # 28,000 characters of a command's output whole and replaces anything longer with a short preview,
 # so the intentions take what they need, up to the bound fwd is given, and the messages are cut to

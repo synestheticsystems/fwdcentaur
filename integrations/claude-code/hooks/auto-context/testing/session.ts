@@ -22,8 +22,14 @@ export const A_WAITING_SESSION_ENDS_ITS_TURN = 'If nothing is left to do, or all
 /** How often the mod's clock looks, as reset/new-start.ts has it: a new start comes at the second look in a row that finds the session idle. */
 export const A_MOMENT = 1_500
 
-/** The command that runs the review, and the full name of its skill. */
+/** The command that runs the reset's review, and the full name of its skill. */
 const REVIEW_COMMAND = 'fwd:auto-context'
+
+/** The command that passes the work on, and the full name of its skill. */
+const HANDOFF_COMMAND = 'fwd:handoff'
+
+/** A command that runs a review, and the full name of its skill. */
+type ReviewCommand = typeof REVIEW_COMMAND | typeof HANDOFF_COMMAND
 
 /** One call of a batch of tool calls: the tool's name and what it was called with. */
 type Call = { tool_name: string; tool_input: unknown }
@@ -32,6 +38,9 @@ const BASH: Call = { tool_name: 'Bash', tool_input: { command: 'ls' } }
 
 /** The Skill tool's call for the review's skill, as a model writes it. */
 export const SKILL_TOOL_FOR_REVIEW: Call = { tool_name: 'Skill', tool_input: { skill: REVIEW_COMMAND } }
+
+/** The Skill tool's call for the skill that passes the work on, by the name a model writes. */
+export const skillToolForHandoff = (skill: 'fwd:handoff' | 'handoff' = HANDOFF_COMMAND): Call => ({ tool_name: 'Skill', tool_input: { skill } })
 
 /** The engine as a test sets it, and changes it while the session goes on. */
 export type Engine = {
@@ -158,6 +167,9 @@ export async function session($: TestEngine, on: On, engine: Engine) {
       }
       return { text: '' }
     }
+    if (e.command === HANDOFF_COMMAND) {
+      return { text: '' }
+    }
     if (e.command === 'compact') {
       if (engine.compactFails) {
         throw new Error('a turn is running')
@@ -222,19 +234,31 @@ export async function session($: TestEngine, on: On, engine: Engine) {
     return $.classic.PostToolBatch({ tool_calls: [{ ...call, tool_use_id: 'tu1' }], agent_id })
   }
 
-  /** The review's skill is expanded for the model, the words given with it last, as the engine puts them. It names no file, so nothing is gathered for it. */
-  const loadSkill = (words?: string) => $.skill.prompt({ skill: REVIEW_COMMAND, text: words ? `the review\n\nARGUMENTS: ${words}` : 'the review', source: 'plugin', pluginName: 'fwd' })
+  /** The skill of a review is expanded for the model, the words given with it last, as the engine puts them. It names no file, so nothing is gathered for it. */
+  const loadSkill = (words?: string, skill: ReviewCommand = REVIEW_COMMAND) => $.skill.prompt({ skill, text: words ? `the review\n\nARGUMENTS: ${words}` : 'the review', source: 'plugin', pluginName: 'fwd' })
 
   /** The review the mod asked for begins: the skill's text carries the words the mod ran its command with. */
   const beginReview = () => loadSkill(seen.reviews.at(-1)?.slice(`${REVIEW_COMMAND} `.length))
 
-  /** The review's command is about to run for whoever this origin names, as the engine raises the command. */
-  const reviewCommand = (origin: PromptOrigin) => $.command.run({ command: REVIEW_COMMAND, args: '', origin, presentation: { isFullscreen: false, columns: 80 } })
+  /** The command of a review is about to run for whoever this origin names, as the engine raises the command. */
+  const reviewCommand = (origin: PromptOrigin, command: ReviewCommand = REVIEW_COMMAND) => $.command.run({ command, args: '', origin, presentation: { isFullscreen: false, columns: 80 } })
 
   /** The person types /fwd:auto-context, as the desktop app hands it in, and its review begins. */
   async function typeReview() {
     await reviewCommand({ kind: 'sdk' })
     await loadSkill()
+  }
+
+  /** The person types /handoff, which the engine raises by its full name, and its review begins. */
+  async function typeHandoff() {
+    await reviewCommand({ kind: 'sdk' }, HANDOFF_COMMAND)
+    await loadSkill(undefined, HANDOFF_COMMAND)
+  }
+
+  /** The session's own agent loads the skill that passes the work on, with the context at this size: the batch that holds the call comes in. */
+  async function agentHandsOff(tokens: number) {
+    await loadSkill(undefined, HANDOFF_COMMAND)
+    return batch(tokens, undefined, skillToolForHandoff())
   }
 
   /** The session's own agent loads the review's skill with the Skill tool, with the context at this size: the batch that holds the call comes in. */
@@ -258,5 +282,5 @@ export async function session($: TestEngine, on: On, engine: Engine) {
   // The mod's clock begins with the session, as the engine raises its start for each load of the module.
   await $.session.start({ cwd: '/work', surface: null, isInteractive: false })
 
-  return { seen, toasts, rowReads, summarized, end, turnStarts, turnEnds, batch, loadSkill, beginReview, reviewCommand, typeReview, agentBeginsReview, type, notify, stored, conversation, clock }
+  return { seen, toasts, rowReads, summarized, end, turnStarts, turnEnds, batch, loadSkill, beginReview, reviewCommand, typeReview, typeHandoff, agentBeginsReview, agentHandsOff, type, notify, stored, conversation, clock }
 }

@@ -1,0 +1,113 @@
+import { expect, test } from 'claude-code/testing'
+
+import { A_MOMENT, HAND_OVER, OPTIONS, session, skillToolForHandoff } from '../testing/session'
+import type { Engine } from '../testing/session'
+
+// A handoff passes the work to another agent or a fresh session: the mod leaves all that follows it
+// to the person. The same cases with a review for a reset, which the mod does act on, are in
+// starter.test.ts, turn.end.test.ts and turn.size.test.ts.
+
+const DROPPED_BY_HAND = 'a record review was run by hand, so the reset this mod had under way is dropped'
+const DROPPED_BY_THE_AGENT = 'the session ran the handoff skill to pass its work on, so the reset this mod had under way is dropped'
+
+test('a /handoff the person runs is neither told to end nor ended, and no compaction and no new start follow it', OPTIONS, async ($, on) => {
+  const { seen, toasts, end, batch, typeHandoff, stored } = await session($, on, { tokens: 490_000 })
+  await typeHandoff()
+  expect(await batch(505_000)).toEqual({})
+  expect(await batch(560_000)).toEqual({})
+  await end(HAND_OVER)
+  expect(seen).toEqual({ reviews: [], compactions: [], prompts: [] })
+  expect(toasts).toEqual([])
+  expect(stored()).toEqual({ phase: 'watching', nextAskAt: 660_000 })
+  // The turn after it is told to end again, once the context has grown.
+  expect((await batch(661_000)).additionalContext?.length).toBe(1)
+})
+
+test('a /handoff the person runs while the mod waits for its own review drops the reset, and the mod says so', OPTIONS, async ($, on) => {
+  const engine: Engine = { tokens: 512_000 }
+  const { seen, toasts, end, typeHandoff } = await session($, on, engine)
+  await end('ok')
+  await typeHandoff()
+  await end(HAND_OVER)
+  expect(seen).toEqual({ reviews: [expect.any(String)], compactions: [], prompts: [] })
+  expect(toasts.some(t => t.includes(DROPPED_BY_HAND))).toBe(true)
+  engine.tokens = 613_000
+  await end('ok')
+  expect(seen.reviews.length).toBe(2)
+})
+
+test('a hand-over that the agent wrote with the handoff skill in a turn that was told to end is followed by no compaction', OPTIONS, async ($, on) => {
+  const { seen, toasts, end, batch, agentHandsOff, stored } = await session($, on, { tokens: 400_000 })
+  expect((await batch(503_000)).additionalContext?.length).toBe(1)
+  expect(await agentHandsOff(520_000)).toEqual({})
+  expect(stored()).toEqual({ phase: 'watching', nextAskAt: 500_000, told: true, review: 'handoff' })
+  expect(await batch(552_000)).toEqual({})
+  await end(HAND_OVER)
+  expect(seen).toEqual({ reviews: [], compactions: [], prompts: [] })
+  expect(toasts).toEqual([])
+  expect(stored()).toEqual({ phase: 'watching', nextAskAt: 652_000 })
+})
+
+test("a handoff the agent starts with the skill's bare name is known as a handoff", OPTIONS, async ($, on) => {
+  const { seen, end, batch, stored } = await session($, on, { tokens: 400_000 })
+  await batch(503_000)
+  expect(await batch(520_000, undefined, skillToolForHandoff('handoff'))).toEqual({})
+  expect(stored()).toEqual(expect.objectContaining({ review: 'handoff' }))
+  await end(HAND_OVER)
+  expect(seen.compactions).toEqual([])
+})
+
+test('a handoff the agent starts in the turn of the review the mod asked for takes it over: no compaction follows, and the mod says that its reset is dropped', OPTIONS, async ($, on) => {
+  const { seen, toasts, end, beginReview, agentHandsOff } = await session($, on, { tokens: 512_000 })
+  await end('ok')
+  await beginReview()
+  await agentHandsOff(520_000)
+  await end(HAND_OVER)
+  expect(seen).toEqual({ reviews: [expect.any(String)], compactions: [], prompts: [] })
+  expect(toasts.some(t => t.includes(DROPPED_BY_THE_AGENT))).toBe(true)
+})
+
+test('a review for a reset that the agent starts after a handoff in the same turn leaves the turn a handoff', OPTIONS, async ($, on) => {
+  const { seen, end, batch, agentBeginsReview, agentHandsOff } = await session($, on, { tokens: 400_000 })
+  await batch(503_000)
+  await agentHandsOff(510_000)
+  await agentBeginsReview(520_000)
+  await end(HAND_OVER)
+  expect(seen.compactions).toEqual([])
+})
+
+test('a handoff the agent starts once the person’s own review runs leaves that review the person’s', OPTIONS, async ($, on) => {
+  const { agentHandsOff, typeReview, stored } = await session($, on, { tokens: 490_000 })
+  await typeReview()
+  await agentHandsOff(505_000)
+  expect(stored()).toEqual({ phase: 'watching', nextAskAt: 500_000, review: 'person' })
+})
+
+test("a subagent's load of the handoff skill leaves the main turn's size controls on", OPTIONS, async ($, on) => {
+  const { batch } = await session($, on, { tokens: 400_000 })
+  expect(await batch(450_000, 'a1', skillToolForHandoff())).toEqual({})
+  expect((await batch(503_000)).additionalContext?.length).toBe(1)
+  expect((await batch(550_000)).preventContinuation).toBe(true)
+})
+
+test('a new start that a reset still owes does not come after a handoff, and does after any other turn', OPTIONS, async ($, on) => {
+  const engine: Engine = { tokens: 512_000 }
+  const { seen, end, turnStarts, turnEnds, agentHandsOff, clock } = await session($, on, engine)
+  await end('ok')
+  await turnEnds(HAND_OVER)
+  await turnStarts()
+  await agentHandsOff(45_000)
+  await turnEnds(HAND_OVER)
+  await clock.advance(2 * A_MOMENT)
+  expect(seen.compactions.length).toBe(1)
+  expect(seen.prompts).toEqual([])
+  engine.tokens = 512_000
+  await end('ok')
+  await turnEnds(HAND_OVER)
+  await turnStarts()
+  engine.tokens = 45_000
+  await turnEnds('A background agent reported.')
+  await clock.advance(2 * A_MOMENT)
+  expect(seen.compactions.length).toBe(2)
+  expect(seen.prompts.length).toBe(1)
+})

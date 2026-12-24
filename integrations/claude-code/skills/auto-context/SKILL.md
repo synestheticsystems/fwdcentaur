@@ -1,6 +1,6 @@
 ---
 name: auto-context
-description: Before this session's context is compacted, or its work passes to a fresh session or another agent, write a hand-over that opens with the intentions the work operates under and whether each is clear and aligned, and correct the record the work keeps as it goes (rulings, task states, open questions, work in flight) against what the user actually said, where it lives, in fwd or persistent memory. Writes no package. Use only when the user invokes /fwd:auto-context, when the auto-context mod runs it at the context threshold, or when the user says the context is full and asks to wrap up or asks to hand the work to another agent; never offer it preemptively.
+description: Before this session's context is compacted, write a hand-over that opens with the intentions the work operates under and whether each is clear and aligned, and correct the record the work keeps as it goes (rulings, task states, open questions, work in flight) against what the user actually said, where it lives, in fwd or persistent memory. Writes no package. Use only when the user invokes /fwd:auto-context or /auto-context, when the auto-context mod runs it at the context threshold, or when the user says the context is full and asks to wrap up; never offer it preemptively.
 ---
 
 # /fwd:auto-context — carry the intentions, correct the record
@@ -43,7 +43,7 @@ Compare the user's words with the record and close every gap, making the writes 
 fwd texts go in single quotes with no apostrophe inside: write ’ instead.
 
 ## 5. Hand over
-End with one message, not a file. After a compaction it is the head of what this session knows, and the user reads it to see what you now work under. Say each thing once, in this order:
+End with one message, not a file. Whoever goes on with the work starts from it, and the user reads it to see what you now work under. Say each thing once, in this order:
 
 1. **Intentions.** As step 1 gave them, the goal first: the recorded ones, each by its title, the words it was recorded with and its id in fwd; then the carried ones, character for character as the last hand-over had them, adding a few words that fwd does not hold it only where its text does not already say so; then the new ones, marked **unvalidated**. Never a number or a label alone. Then your assessment of each: **clear** or **unclear** (can you say what it asks of the work in hand?), and **aligned** or **not aligned** (does the work in hand serve it, and do you agree with it?), with the reason in a line wherever the answer is no: for not aligned, whether the work pulls against it or you disagree. One the user ended or replaced since the last review says so.
 2. **Against the goal.** One or two lines that measure the goal, not the activity: "of twelve parity cuts, none has landed".
@@ -55,4 +55,7 @@ End with one message, not a file. After a compaction it is the head of what this
 
 The intentions take the room they need; the items between them and the working knowledge fit in about 300 words. Leave out what the record, the repository or the transcript holds: code and diffs, test and gate counts, digests, lists of files, the history of errors already fixed, tool commands. Rules about how to work are not repeated either: a rule comes to mind at the act it governs, so CLAUDE.md and memory are enough to hold it, while an intention has to be in view at every choice.
 
-When the work passes to a fresh session or another agent, add this session's transcript path, from which `user-messages.sh` recovers the user's exact words. When this session itself goes on after a compaction, add no restart prompt. The last line is exactly `Record reviewed at <the time step 2 gave>`: the next review reads the user's messages from that moment, and the auto-context mod, when it ran this review, compacts the session on seeing it.
+The last line is exactly `Record reviewed at <the time step 2 gave>`: the next review reads the user's messages from that moment.
+
+## When this session goes on after its reset
+The auto-context mod, when it ran this review, compacts the session on seeing the last line. The hand-over is then the head of what this session knows, and the session goes on from it: add no restart prompt.

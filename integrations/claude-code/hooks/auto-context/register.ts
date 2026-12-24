@@ -6,6 +6,14 @@ import { withReviewInputs } from './review/inputs'
 import { isTheModsOwn, reviewBegins, reviewRaisedByHand } from './review/starter'
 import { mainTurnCompleted, sizeControlled } from './turn'
 
+/**
+ * The plugin's two skills that run a record review, and their commands: the reset's own, and the
+ * one for work that passes to another agent or a fresh session. The engine raises a command typed
+ * by its bare name, /handoff, by its full one, and names the skill so as it expands its text. The
+ * list stands in this file, where `claude plugin validate` can read what the hooks match.
+ */
+const REVIEWS = ['fwd:auto-context', 'fwd:handoff'] as const
+
 // Auto-context, the one reset a session's context gets: when the context has passed a set size, the
 // session reviews its record, writes a hand-over, is compacted to it and goes on by itself.
 // docs/design/auto-context.md gives the whole of the design with its reasons. This file registers
@@ -44,12 +52,11 @@ export const register: Register = (on, options) => {
     return result
   })
 
-  // A run of the review's command by anyone but this mod is the person's: typed by them, or run for
+  // A run of a review's command by anyone but this mod is the person's: typed by them, or run for
   // them by another plugin. The Skill tool raises no command. The mod's own run names the mod as
   // its origin: the engine hands it to this hook when it is made inside another hook, by its types,
-  // and does not when it is made from a timer, as it is here. A command typed by its bare name,
-  // /auto-context, is raised by its full one.
-  on('command.run', { command: 'fwd:auto-context' }, async ($, e, next) => {
+  // and does not when it is made from a timer, as it is here.
+  on('command.run', { command: REVIEWS }, async ($, e, next) => {
     if (!isTheModsOwn(e.origin)) {
       await reviewRaisedByHand($, threshold)
     }
@@ -63,7 +70,7 @@ export const register: Register = (on, options) => {
 
   // The review begins as the engine expands the skill's text for the model, however the skill was
   // started: its command typed, this mod's own run, or the Skill tool, by either of its names.
-  on('skill.prompt', { skill: 'fwd:auto-context' }, async ($, e, next) => {
+  on('skill.prompt', { skill: REVIEWS }, async ($, e, next) => {
     const prompt = await next(e)
     await reviewBegins($, prompt.text, threshold)
     return withReviewInputs($, prompt, e)

@@ -2,10 +2,10 @@ import type { EngineInterface, EventResult, SessionContextUsage, TurnCompleteRea
 
 import type { AutoContextState } from '../../types'
 import { afterFailedCompaction, compactAfterThisHook, isCompactionQueued, sayIfGivenUp } from './reset/compaction'
-import { mainTurnEnded } from './reset/new-start'
+import { dropNewStart, mainTurnEnded } from './reset/new-start'
 import { handOverSince, isReviewedHandOver } from './review/hand-over'
 import { askForReview } from './review/request'
-import { forgetReview, loadsReviewSkill, reviewRuns } from './review/starter'
+import { forgetReview, isLeftToThePerson, reviewRuns, withAgentsReview } from './review/starter'
 import type { ToolCall } from './review/starter'
 import { ASK_AGAIN_AFTER, changeStored, moveTo, standing, stored, waitingForGrowth, watchingFrom } from './state'
 import type { Phase } from './state'
@@ -36,16 +36,15 @@ type EndedTurn = { readonly answer: string; readonly reason: TurnCompleteReason 
  */
 export async function sizeControlled($: EngineInterface, calls: readonly ToolCall[], result: BatchResult, threshold: number): Promise<BatchResult> {
   const { context } = await $.session.usage()
-  const startsReview = calls.some(loadsReviewSkill)
   const current = standing(await stored($), threshold)
-  const moved = afterBatch(current, startsReview, context.tokens, threshold)
+  const moved = afterBatch(current, calls, context.tokens, threshold)
   if (moved !== current) {
     // The agent has started a review, or the size a compaction left has been read: where the
     // mod stands has moved, and no such batch is one to tell a turn to end at, or to end it at.
     if (current.phase === 'measuring' && context.tokens !== undefined) {
       await sayIfGivenUp($, current, context.tokens, threshold)
     }
-    await changeStored($, held => afterBatch(standing(held, threshold), startsReview, context.tokens, threshold))
+    await changeStored($, held => afterBatch(standing(held, threshold), calls, context.tokens, threshold))
     return result
   }
   // The size is watched for a review still to be asked for, and never under a running one.
@@ -69,8 +68,8 @@ export async function sizeControlled($: EngineInterface, calls: readonly ToolCal
  * agent started in it, and with what the first size read after a compaction says of the reset.
  * The same state when the batch changes neither.
  */
-function afterBatch(current: AutoContextState, startsReview: boolean, size: number | undefined, threshold: number): AutoContextState {
-  const marked: AutoContextState = startsReview && current.review === undefined ? { ...current, review: 'agent' } : current
+function afterBatch(current: AutoContextState, calls: readonly ToolCall[], size: number | undefined, threshold: number): AutoContextState {
+  const marked = withAgentsReview(current, calls)
   return marked.phase === 'measuring' && size !== undefined ? measured(marked, size, threshold) : marked
 }
 
@@ -113,6 +112,10 @@ async function decideWhatFollows($: EngineInterface, turn: EndedTurn, threshold:
     current = measured(before, context.tokens, threshold)
   }
   const tokens = context.tokens ?? 0
+  if (isLeftToThePerson(current)) {
+    // Nor is a start brought that an earlier reset still owes.
+    dropNewStart()
+  }
 
   if (current.phase === 'measuring') {
     // No response has given the size a compaction left, so what the reset came to is not decided
@@ -126,13 +129,19 @@ async function decideWhatFollows($: EngineInterface, turn: EndedTurn, threshold:
     // The person stopped the turn with a review or a reset under way: none of it is run now, and
     // the context grows before the mod asks again.
     await moveTo($, waitingForGrowth(tokens, threshold))
-  } else if (current.review === 'person' || current.review === 'raised') {
-    // A review the person ran leaves the compaction to them, whatever its turn's last answer is:
-    // a hand-over that the turn wrote before it went on with other input is not seen here. One
-    // that was raised and has not begun by the turn's end is still to come behind this turn, or
-    // never loaded: neither way is a review of the mod's own due on top of it.
+  } else if (isLeftToThePerson(current)) {
+    // A review the person ran leaves the compaction to them, and so does a handoff, whoever ran it,
+    // whatever its turn's last answer is: a hand-over that the turn wrote before it went on with
+    // other input is not seen here. One that was raised and has not begun by the turn's end is
+    // still to come behind this turn, or never loaded: neither way is a review of the mod's own due
+    // on top of it.
     if (current.phase !== 'watching') {
-      await notice($, 'a record review was run by hand, so the reset this mod had under way is dropped: whether to compact is left to whoever ran it')
+      await notice(
+        $,
+        current.review === 'handoff'
+          ? 'the session ran the handoff skill to pass its work on, so the reset this mod had under way is dropped: whether to compact is left to you'
+          : 'a record review was run by hand, so the reset this mod had under way is dropped: whether to compact is left to whoever ran it',
+      )
     }
     await moveTo($, waitingForGrowth(tokens, threshold))
   } else if (current.phase === 'compacting') {

@@ -14,19 +14,20 @@
  * no further /compact, and the mod waits for it to grow.
  *
  * `review` is there while a review of the main conversation runs, from its start to the end of its
- * turn, and says who started it: this mod, by the command it ran; the person, by a run of the
- * command that was not the mod's; or the session's own agent, by loading the skill with the Skill
- * tool. Before the person's review runs it reads `raised`, from the moment their command is raised
- * until its skill's text is expanded, which is when the review begins. A review of the person's
- * takes the mark from one the mod or the agent started. It is kept here, where it outlives a reload
- * of the module.
+ * turn, and says who started it: this mod, by the command it ran; the person, by a run of a review's
+ * command that was not the mod's; or the session's own agent, by loading a review's skill with the
+ * Skill tool: `agent` for the reset's own review, `handoff` for the one by which the agent passes
+ * the work on. Before the person's review runs it reads `raised`, from the moment their command is
+ * raised until its skill's text is expanded, which is when the review begins. A review of the
+ * person's takes the mark from one the mod or the agent started, and a handoff from one the mod or
+ * the agent started for a reset. It is kept here, where it outlives a reload of the module.
  */
 export type AutoContextState = (
   | { phase: 'watching'; nextAskAt: number; told?: true }
   | { phase: 'reviewing'; askedAt: number; attempt: number; askedAfter?: string }
   | { phase: 'compacting'; reviewed: boolean; attempt: number }
   | { phase: 'measuring'; reviewed: boolean; attempt: number; stopped?: true }
-) & { review?: 'raised' | 'person' | 'agent' | 'mod' }
+) & { review?: 'raised' | 'person' | 'agent' | 'handoff' | 'mod' }
 
 declare module 'claude-code' {
   interface PluginState {

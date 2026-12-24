@@ -4,8 +4,13 @@ import type { AutoContextState } from '../../../types'
 import { changeStored, PLUGIN, standing, stored } from '../state'
 import { reviewOpening } from '../words'
 
-/** The names the Skill tool takes the review's skill by: the skill's full one, and the bare one, which works while no other command has it. */
-const REVIEW_SKILL_NAMES: readonly unknown[] = ['fwd:auto-context', 'auto-context']
+/** What the review is that the session's own agent starts by a skill, by the names the Skill tool takes the skill by: its full one, and the bare one, which works while no other command has it. */
+const STARTED_BY_SKILL: ReadonlyMap<unknown, 'agent' | 'handoff'> = new Map([
+  ['fwd:auto-context', 'agent'],
+  ['auto-context', 'agent'],
+  ['fwd:handoff', 'handoff'],
+  ['handoff', 'handoff'],
+])
 
 /** One call of a batch of tool calls: the tool's name and what it was called with. */
 export type ToolCall = { readonly tool_name: string; readonly tool_input: unknown }
@@ -16,7 +21,7 @@ export function isTheModsOwn(origin: PromptOrigin): boolean {
 }
 
 /**
- * Notes that the review's command has been raised by someone other than the mod: the review that
+ * Notes that a review's command has been raised by someone other than the mod: the review that
  * begins when its skill's text is expanded is the person's. Until then nothing runs, and a command
  * that never comes to a review must not pass for one. It takes over a review the mod or the agent
  * started in the turn it is taken up in: what follows that turn is then the person's to decide.
@@ -55,12 +60,27 @@ export async function reviewBegins($: EngineInterface, skillText: string, thresh
 }
 
 /**
- * Whether a tool call loads the review's skill: in a batch of the main loop's, the session's own
- * agent has started a review. The call names the skill as the agent wrote it, by either name.
+ * The state with the review that the session's own agent started in a batch of the main loop's tool
+ * calls, or the same state where it started none. A review for a reset leaves the mark of one that
+ * runs already. A handoff takes it over from the mod's and the agent's own, since the work then
+ * passes on, and leaves the person's: either way what follows is theirs.
  */
-export function loadsReviewSkill(call: ToolCall): boolean {
-  const input = call.tool_input
-  return call.tool_name === 'Skill' && typeof input === 'object' && input !== null && 'skill' in input && REVIEW_SKILL_NAMES.includes(input.skill)
+export function withAgentsReview(current: AutoContextState, calls: readonly ToolCall[]): AutoContextState {
+  const started = calls.map(call => STARTED_BY_SKILL.get(skillLoadedBy(call)))
+  if (started.includes('handoff') && !isLeftToThePerson(current)) {
+    return { ...current, review: 'handoff' }
+  }
+  return started.includes('agent') && current.review === undefined ? { ...current, review: 'agent' } : current
+}
+
+/** The name of the skill that a call of the Skill tool loads, as the agent wrote it. */
+function skillLoadedBy({ tool_name, tool_input }: ToolCall): unknown {
+  return tool_name === 'Skill' && typeof tool_input === 'object' && tool_input !== null && 'skill' in tool_input ? tool_input.skill : undefined
+}
+
+/** Whether what follows the review is the person's to decide: one they ran or have raised, and any that passes the work on. */
+export function isLeftToThePerson({ review }: AutoContextState): boolean {
+  return review === 'person' || review === 'raised' || review === 'handoff'
 }
 
 /** Whether a review runs in the main conversation's turn: one whose command is raised and whose skill's text is still to be expanded has not begun. */

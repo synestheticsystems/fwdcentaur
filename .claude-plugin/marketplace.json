@@ -1,6 +1,6 @@
 {
   "name": "fwdcentaur",
-  "description": "The fwd plugin for Claude Code, read from this fwdcentaur checkout: each agent's fwd commands act as its own user, the skills for each role, and auto-context, the automatic reset of a session's context.",
+  "description": "The fwd plugin for Claude Code, read from this fwdcentaur checkout: each agent's fwd commands act as its own user, the skills for each role, the skill for handing work to another agent, and auto-context, the automatic reset of a session's context.",
   "owner": {
     "name": "Daniel Norman"
   },
@@ -8,7 +8,7 @@
     {
       "name": "fwd",
       "source": "./integrations/claude-code",
-      "description": "Stamps each command made only of fwd with the ids of the Claude Code session and agent that run it, so that it acts as the agent's own user, and approves that command without a permission prompt; brings the fwd-lead, fwd-triage and fwd-implementer skills; and brings auto-context, which resets a session whose context has passed a set size: the session reviews its record, writes a hand-over, is compacted to it and goes on by itself."
+      "description": "Stamps each command made only of fwd with the ids of the Claude Code session and agent that run it, so that it acts as the agent's own user, and approves that command without a permission prompt; brings the fwd-lead, fwd-triage and fwd-implementer skills; brings the handoff skill, for work that passes to another agent or a fresh session; and brings auto-context, which resets a session whose context has passed a set size: the session reviews its record, writes a hand-over, is compacted to it and goes on by itself."
     }
   ]
 }
