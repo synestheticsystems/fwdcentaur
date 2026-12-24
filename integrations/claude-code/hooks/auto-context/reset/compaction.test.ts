@@ -1,7 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
 import type { AutoContextState } from '../../../types'
-import { compactByHand, summarizer } from '../testing/conversation'
 import { A_MOMENT, HAND_OVER, HAND_OVER_WITH_WORKING_KNOWLEDGE, OPTIONS, session } from '../testing/session'
 import type { Engine } from '../testing/session'
 
@@ -214,23 +213,4 @@ test('with no size to read, a /compact that is to come waits for one', OPTIONS, 
   engine.tokens = 512_000
   await end('ok')
   expect(seen.compactions.length).toBe(1)
-})
-
-test('a compaction the person starts is told what the summary opens with, after the words typed with it', OPTIONS, async ($, on) => {
-  const told = summarizer(on)
-  await compactByHand($, 'stress the parser work')
-  expect(told[0]?.slice(0, 66)).toBe('stress the parser work\n\nOpen the summary with what the work is for')
-})
-
-test('a compaction started with no words of its own is told what the summary opens with', OPTIONS, async ($, on) => {
-  const told = summarizer(on)
-  await compactByHand($)
-  expect(told[0]?.slice(0, 42)).toBe('Open the summary with what the work is for')
-})
-
-test("the mod's own compaction is not told twice", OPTIONS, async ($, on) => {
-  const { seen, summarized, end } = await session($, on, { tokens: 512_000 })
-  await end('ok')
-  await end(HAND_OVER)
-  expect(summarized).toEqual([seen.compactions[0]])
 })

@@ -105,7 +105,8 @@ In `integrations/claude-code/hooks/auto-context/`, each file with its tests besi
 | `review/starter.ts` | whose review it is |
 | `review/hand-over.ts` | finding the hand-over that a review wrote |
 | `review/inputs.ts` | gathering what the review reads first |
-| `reset/compaction.ts` | queueing a compaction, settling it, and answering one |
+| `reset/compaction.ts` | queueing the mod's own `/compact`, and what it came to |
+| `reset/answer.ts` | what any compaction is answered or told, and what one by another hand ends |
 | `reset/kept.ts` | what a compaction keeps |
 | `reset/new-start.ts` | the new start and its clock |
 | `words.ts` | everything the mod says to the session, the summarizer and the person |

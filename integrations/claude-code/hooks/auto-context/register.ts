@@ -1,6 +1,6 @@
 import type { Register } from 'claude-code'
 
-import { answerCompaction, conversationCompacted, summarizerInstructions, takeKeptRow } from './reset/compaction'
+import { answerCompaction, conversationCompacted, summarizerInstructions, takeKeptRow } from './reset/answer'
 import { IDLE_MOMENT, mainTurnStarted, promptEntered, startIfIdle } from './reset/new-start'
 import { withReviewInputs } from './review/inputs'
 import { isTheModsOwn, reviewRaisedByHand, skillExpanded } from './review/starter'
