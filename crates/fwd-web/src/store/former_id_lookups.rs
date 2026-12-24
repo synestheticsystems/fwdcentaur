@@ -5,8 +5,8 @@
 //! selects, so the page holds no collection of them and keeps no query on them: it asks the daemon
 //! about an id when it meets one, by a read of one range of their text, which selects only what
 //! starts with it. A route or a text names a record of any project by a former id as by its present
-//! one, so an id of theirs is looked for among the project's own former ids and, only where the
-//! project keeps no such one, among every project's
+//! one, so an id of theirs is looked for among every project's former ids, by one read, and the
+//! project's own decide where it keeps such a one
 //! (`fwd_core::project_graph::ProjectGraph::record_formerly`).
 //!
 //! Which ids are asked about, what was answered and when an answer is let go is decided here:

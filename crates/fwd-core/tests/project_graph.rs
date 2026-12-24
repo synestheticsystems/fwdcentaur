@@ -4,7 +4,8 @@
 //! refused. And the reads a project's graph makes beyond its own records: an id a record holds,
 //! followed into whichever project its record is in; the relations that touch a record, whichever
 //! project made them, which only that project changes; the ids of every project, and the former
-//! ids that start with what someone types, which an id someone types may name. Last, a read of
+//! ids that start with what someone types, which an id someone types may name; and the record that
+//! an id from before a renumbering names now, the project's own before another's. Last, a read of
 //! the project's own: its former ids that start with an id, which answers on a store too large to
 //! read whole, with none of another project's.
 
@@ -12,11 +13,12 @@
 mod common;
 
 use ankurah::{policy::DEFAULT_CONTEXT, Context};
-use ankurah_storage_sqlite::SqliteStorageEngine;
+use ankurah_storage_sqlite::{SqliteConnectionManager, SqliteStorageEngine};
 use anyhow::Result;
 use fwd_core::durable;
 use fwd_core::model::ProjectView;
 use fwd_core::project_graph::{ProjectGraph, ProjectGraphError};
+use std::sync::Mutex;
 
 /// A context on a store in memory.
 async fn store() -> Result<Context> {
@@ -245,18 +247,40 @@ async fn a_projects_own_former_ids_are_read_by_their_start_where_it_keeps_more_t
     Ok(())
 }
 
+/// The statements that the stores under [`trace`] have run, each with its values written in.
+static STATEMENTS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Keeps every statement that `store` runs from now on in [`STATEMENTS`].
+async fn trace(store: &bb8::Pool<SqliteConnectionManager>) -> Result<()> {
+    let connection = store.get().await?;
+    connection
+        .with_connection_mut(|c| {
+            c.trace(Some(|statement| STATEMENTS.lock().unwrap().push(statement.to_string())));
+            Ok(())
+        })
+        .await?;
+    Ok(())
+}
+
+/// How many statements a store under [`trace`] ran that name `id`: other tests' stores name none
+/// of this one's.
+fn statements_naming(id: ankurah::EntityId) -> usize {
+    STATEMENTS.lock().unwrap().iter().filter(|statement| statement.contains(&id.to_base64())).count()
+}
+
 /// The record that an id from before a renumbering names now, for a page that shows alpha: the one
 /// alpha's own former ids name, whatever another project keeps under the same id; where alpha keeps
 /// none, the one another project does; and none for an id that no project keeps, or by which other
-/// projects name different records. It is found by the id's start, so also where the other projects
-/// keep more former ids than one statement takes values (`common`) and a read of them all fails.
+/// projects name different records. Each costs one read, whichever project keeps the id and where
+/// none does. It is found by the id's start, so also where the other projects keep more former ids
+/// than one statement takes values (`common`) and a read of them all fails.
 #[tokio::test]
-async fn the_record_a_former_id_names_is_the_projects_own_first_and_else_that_of_whichever_project_keeps_it(
-) -> Result<()> {
+async fn one_read_finds_the_record_a_former_id_names_the_projects_own_before_any_other_projects() -> Result<()> {
     use ankurah::EntityId;
     use fwd_core::model::{FormerId, FormerIdView};
     use fwd_core::project_graph::NodeGraph;
     let (store, cap) = common::store_to_cap().await?;
+    let pool = store.pool().clone();
     let ctx = durable::open(store).await?.context_async(DEFAULT_CONTEXT).await?;
     let node = NodeGraph::new(ctx.clone());
     let alpha = ProjectGraph::ensure(ctx.clone(), uuid::Uuid::new_v4(), "alpha").await?;
@@ -282,11 +306,17 @@ async fn the_record_a_former_id_names_is_the_projects_own_first_and_else_that_of
 
     let refused = node.all::<FormerIdView>().await.map(|all| all.len()).expect_err("more than one read takes");
     assert!(refused.to_string().contains("too many SQL variables"), "{refused}");
-    assert_eq!(alpha.record_formerly(in_both).await?, Some(ours), "alpha's own, and not beta's");
-    assert_eq!(beta.record_formerly(in_both).await?, Some(a), "and in beta, beta's");
-    assert_eq!(alpha.record_formerly(theirs).await?, Some(b), "beta's, where alpha keeps none");
-    assert_eq!(alpha.record_formerly(alike).await?, Some(c), "two projects that name one record");
-    assert_eq!(alpha.record_formerly(apart).await?, None, "two that name different ones");
-    assert_eq!(alpha.record_formerly(nobodys).await?, None, "an id no project keeps");
+    trace(&pool).await?;
+    for (former, names, case) in [
+        (in_both, Some(ours), "alpha's own, and not beta's"),
+        (theirs, Some(b), "beta's, where alpha keeps none"),
+        (alike, Some(c), "two projects that name one record"),
+        (apart, None, "two that name different ones"),
+        (nobodys, None, "an id no project keeps"),
+    ] {
+        assert_eq!(alpha.record_formerly(former).await?, names, "{case}");
+        assert_eq!(statements_naming(former), 1, "{case}: one read");
+    }
+    assert_eq!(beta.record_formerly(in_both).await?, Some(a), "and in beta, beta's own");
     Ok(())
 }

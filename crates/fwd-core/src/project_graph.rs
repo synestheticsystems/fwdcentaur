@@ -50,8 +50,9 @@
 //!   [`ProjectGraph::relations_made_elsewhere_live`], [`ProjectGraph::query_messages_about`],
 //!   [`ProjectGraph::query_projects`]): each holds what a reader names by id, so a record of another
 //!   project is shown with its project and its conversation, and no list reads through them. An id
-//!   that its records or its address hold from before a renumbering is asked of the project first
-//!   and of every other project then ([`ProjectGraph::record_formerly`]).
+//!   that its records or its address hold from before a renumbering is looked for among the former
+//!   ids of every project, of which the project's own decide
+//!   ([`ProjectGraph::record_formerly`]).
 //!
 //! - A record is read through the view of the component that names its project, alone or beside
 //!   the views of its other components, by the same reads and under the same rule (`record`). A
@@ -617,15 +618,16 @@ impl ProjectGraph {
 
     /// The record that `id`, which may be an id a record had before it was renumbered, names now, for
     /// a page that shows this project and meets the id in its address or in a text: the one the
-    /// project's own former ids name, and, only where the project keeps no such former id, the one
-    /// those of the other projects do, since an id names a record of any project (D181). None when
-    /// no project keeps it, or when what keeps it names different records, which would be a guess.
-    /// Each read selects one range of the ids' text ([`starting`]), in which a whole id stands alone.
+    /// project's own former ids name, and, where the project keeps no such former id, the one those
+    /// of the other projects do, since an id names a record of any project (D181). None when no
+    /// project keeps it, or when those that decide name different records, which would be a guess.
+    /// One read answers for every project ([`ProjectGraph::former_ids_starting`]), since most of the
+    /// ids a page asks about are none that its project keeps, such as the present id of another
+    /// project's record. It selects one range of the ids' text, in which a whole id stands alone.
     pub async fn record_formerly(&self, id: EntityId) -> Result<Option<EntityId>, ProjectGraphError> {
-        let whole = id.to_base64();
-        let own = self.own_former_ids_starting(&whole).await?;
-        let kept = if own.is_empty() { self.former_ids_starting(&whole).await? } else { own };
-        Ok(one_record(&kept)?)
+        let kept = self.former_ids_starting(&id.to_base64()).await?;
+        let (own, others): (Vec<FormerIdView>, Vec<FormerIdView>) = kept.into_iter().partition(|f| self.owns(f));
+        Ok(one_record(if own.is_empty() { &others } else { &own })?)
     }
 
     /// The record `id` that a record holds, read as `R` wherever in the node it is, with its

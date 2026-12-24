@@ -78,6 +78,7 @@ uniffi = { version = "0.29", features = ["tokio"], optional = true }
 
 [dev-dependencies]
 # `limits` lets a test lower SQLite's cap on the values one statement takes on a store's connection
-# (tests/common/mod.rs).
-rusqlite = { workspace = true, features = ["limits"] }
+# (tests/common/mod.rs), and `trace` lets one count the statements a read runs there
+# (tests/project_graph.rs).
+rusqlite = { workspace = true, features = ["limits", "trace"] }
 tempfile = { workspace = true }
