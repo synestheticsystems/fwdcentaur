@@ -389,6 +389,7 @@ async fn an_agent_renames_itself_and_keeps_its_id_and_everything_that_refers_to_
 async fn what_the_principals_settle_of_a_name_is_the_rules_answer_whatever_the_former_ids_hold() -> Result<()> {
     let graph = project().await?;
     let daniel = ops::ensure_principal(&graph, "dnorman", "Daniel", PrincipalKind::Human, None).await?;
+    let carol = made(&graph, "carol", PrincipalKind::Human, None).await?;
     let alice = ops::add_principal(&graph, "impl-alice", Some(AgentRole::Implementer), None, None, None, None).await?;
     let one = ops::add_principal(&graph, "implementer", Some(AgentRole::Implementer), None, None, None, None).await?;
     let other = made(&graph, "implementer", PrincipalKind::Agent, Some(AgentRole::Reviewer)).await?;
@@ -404,11 +405,12 @@ async fn what_the_principals_settle_of_a_name_is_the_rules_answer_whatever_the_f
         whom.sort();
         (says, whom)
     }
-    // Former ids of Daniel's: one that is the name itself, and one that starts with it.
-    let whole_for = |name: &str| -> FormerIds { [(naming::bare(name).to_string(), daniel)].into_iter().collect() };
+    // Former ids of Carol's, whom none of the names below names: one that is the name itself, and
+    // one that starts with it.
+    let whole_for = |name: &str| -> FormerIds { [(naming::bare(name).to_string(), carol)].into_iter().collect() };
     let starting_with = |name: &str| -> FormerIds {
         let more = &EntityId::random().to_base64()[..8];
-        [(format!("{}{more}", naming::bare(name)), daniel)].into_iter().collect()
+        [(format!("{}{more}", naming::bare(name)), carol)].into_iter().collect()
     };
     let resolved = |name: &str, kind, former: &FormerIds| said(naming::resolve(&principals, name, kind, former));
 
@@ -447,12 +449,19 @@ async fn what_the_principals_settle_of_a_name_is_the_rules_answer_whatever_the_f
     // had an id that starts so.
     for name in ["nobody", stranger.as_str()] {
         assert_eq!(resolved(name, None, &FormerIds::default()), ("no one", vec![]), "{name}");
-        assert_eq!(resolved(name, None, &whole_for(name)), ("one", vec![daniel]), "{name}");
+        assert_eq!(resolved(name, None, &whole_for(name)), ("one", vec![carol]), "{name}");
     }
     assert_eq!(resolved(start, None, &FormerIds::default()), ("one", vec![alice]));
-    let mut both = vec![alice, daniel];
+    let mut both = vec![alice, carol];
     both.sort();
     assert_eq!(resolved(start, None, &starting_with(start)), ("started", both));
-    assert_eq!(resolved("impl-alice", people, &whole_for("impl-alice")), ("one", vec![daniel]));
+    for name in ["impl-alice", &whole] {
+        assert_eq!(resolved(name, people, &FormerIds::default()), ("no one", vec![]), "{name}");
+        assert_eq!(resolved(name, people, &whole_for(name)), ("one", vec![carol]), "{name}");
+    }
+    // So the former ids are read for an agent's name where a person is asked for, and not where
+    // anyone is, whom it names already.
+    assert_eq!(naming::former_id_start(&principals, "@impl-alice", people), Some("impl-alice"));
+    assert_eq!(naming::former_id_start(&principals, "@impl-alice", None), None);
     Ok(())
 }
