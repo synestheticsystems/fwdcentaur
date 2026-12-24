@@ -3,16 +3,16 @@
 use super::*;
 
 /// What the view listens to: the projects, the records of the conversation the view was asked for
-/// by, while none says the session it belongs to, every project's principals of the session, each
+/// by, which say the session it belongs to, every project's principals of the session, each
 /// principal's working set, the thread of each question that asks the person, answered or not, the
 /// intentions assigned to the principal of the session's own thread, each of those intentions, one
 /// that could not be read included, with the relations that join its quotations to it, and each
-/// record they join. Asked for by a recorded conversation, or by the key of a session some
-/// conversation is recorded for, it listens to no conversation's records. The task a question is
-/// about is listened to where fwd holds it, which is read from a node, in
-/// crates/fwd-core/tests/session_view/; one fwd cannot find gives nothing to listen to. The tasks
-/// of the session's retired principals are listened to as one read, those of a principal that left
-/// nothing on hold among them, and a retired principal's working set is not.
+/// record they join. Asked for by the key of a session some conversation is recorded for, it
+/// listens to no conversation's records. The task a question is about is listened to where fwd
+/// holds it, which is read from a node, in crates/fwd-core/tests/session_view/; one fwd cannot
+/// find gives nothing to listen to. The tasks of the session's retired principals are listened to
+/// as one read, those of a principal that left nothing on hold among them, and a retired
+/// principal's working set is not.
 #[test]
 fn the_live_reads_cover_what_the_document_is_made_from() {
     let mut about_a_task = ask(11, by(to(30)), 0);

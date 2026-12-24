@@ -59,10 +59,10 @@ fn told(planned: &[routing::Planned]) -> Vec<(EntityId, NotificationType, String
     out
 }
 
-/// The principal as a build before 2026-09-29 wrote it: its role a word, `supervisor` among them,
-/// which this build's `AgentRole` does not read, and nothing said about belonging; and the project
-/// it names. It is the same collection as `fwd_core::model::Principal`, so what it writes is what
-/// an older graph holds.
+/// An agent as a build before 2026-09-29 wrote it: its role one of the words that build stored,
+/// `supervisor` among them, which this build's `AgentRole` does not read, and nothing said about
+/// belonging; and the project it names. It is the same collection as
+/// `fwd_core::model::Principal`, so what it writes is what an older graph holds.
 mod before {
     use ankurah::{Context, Model, Ref};
     use fwd_core::model::Project;
@@ -84,24 +84,24 @@ mod before {
         pub active: bool,
     }
 
-    /// A principal as a build before 2026-09-29 made it: an agent with `role` as it stored it, or
-    /// with no role a person.
+    /// An agent as a build before 2026-09-29 made it, its role the word `role` as that build
+    /// stored it.
     pub async fn made(
         ctx: &Context,
         project: Ref<Project>,
         handle: &str,
-        role: Option<&str>,
+        role: &str,
     ) -> anyhow::Result<ankurah::EntityId> {
         use fwd_core::model::PrincipalKind;
         let trx = ctx.begin();
         let id = trx
             .create(&Principal {
                 project,
-                kind: if role.is_some() { PrincipalKind::Agent } else { PrincipalKind::Human },
+                kind: PrincipalKind::Agent,
                 handle: handle.into(),
                 display_name: handle.into(),
                 auth_subject: None,
-                agent_role: role.map(str::to_string),
+                agent_role: Some(role.into()),
                 active: true,
             })
             .await?
@@ -431,7 +431,7 @@ async fn a_principal_belongs_from_its_first_write_or_its_addition_until_it_is_re
 #[tokio::test]
 async fn a_stored_role_outside_the_set_reads_as_none_and_a_principal_that_says_nothing_belongs() -> Result<()> {
     let (ctx, graph) = older_project().await?;
-    let supervisor = before::made(&ctx, graph.project(), "supervisor", Some("supervisor")).await?;
+    let supervisor = before::made(&ctx, graph.project(), "supervisor", "supervisor").await?;
     let old = principal(&graph, supervisor).await?;
     assert!(old.agent_role().is_err(), "this build does not read the role `supervisor`");
     assert_eq!(ops::role_of(&old), None);

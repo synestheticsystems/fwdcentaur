@@ -1,8 +1,10 @@
 //! The view asked for by a conversation's id: one no command has recorded, followed on a store too
-//! large to read whole, and a recorded one, which listens to no conversation's records.
+//! large to read whole, and a recorded one, followed through a record that gives the conversation
+//! to another session.
 
 use super::*;
-use fwd_core::session_key::{self, AppRecord};
+use fwd_core::session_key::{self, AppRecord, SessionsDisagree};
+use fwd_core::session_view::Held;
 
 /// Records the conversation `conversation` for the session the desktop app's id `app` names, as the
 /// first command that carries the two does where the app's record of the session lists the
@@ -52,21 +54,61 @@ async fn the_view_of_an_unrecorded_conversation_follows_it_on_a_store_too_large_
     Ok(())
 }
 
-/// The view asked for by the id of a conversation a record names reads the session under its key,
-/// as the view asked for by that key does, and neither listens to a conversation's records: the
-/// record that names the session is the one such a view waits for.
+/// The view asked for by a conversation's id listens to that conversation's records once one names
+/// its session too, since they say which session it shows. A second record then gives the
+/// conversation to another session, as two first commands at once can leave one. It changes no
+/// principal and nothing else the view listens to, so it wakes the view through the conversation's
+/// records alone: read again, the view is refused as a fresh read of it is, fwd not guessing which
+/// session the conversation belongs to. The view asked for by the session's key shows the session
+/// still, and listens to no conversation's records.
 #[tokio::test]
-async fn the_view_asked_for_by_a_recorded_conversation_listens_to_no_conversations_records() -> Result<()> {
+async fn the_view_asked_for_by_a_recorded_conversation_hears_a_record_give_it_to_another_session() -> Result<()> {
     let t = two().await?;
-    let (conversation, app) = ("33333333-3333-4333-8333-333333333333", "local_x");
+    let (conversation, app, other) = ("33333333-3333-4333-8333-333333333333", "local_x", "local_y");
     record(&t.alpha, conversation, app).await?;
+    let subject = format!("claude-code:{app}/main");
+    ops::add_principal(&t.alpha, "lead-kim", Some(AgentRole::Lead), None, None, None, Some(&subject)).await?;
+    let read = async |named: &str| session_view::read(&t.alpha, named, Reader::Identity("tester")).await;
+    // The session a view reads, and the names of the principals it shows.
+    let shown = |held: &Held| {
+        let names: Vec<String> = held.document(PAGE).principals.into_iter().map(|group| group.title).collect();
+        (held.session.clone(), names)
+    };
+    let the_session_with_its_lead = (app.to_string(), vec!["lead-kim".to_string()]);
+    let records = LiveRead::session_of_conversation(&t.alpha, conversation).await?;
+    let alpha = t.alpha.projects().await?.into_iter().find(|p| p.name == "alpha").expect("alpha");
+    let principals = LiveRead::SessionPrincipals { project: alpha, session: app.into() };
+
+    let held = read(conversation).await?;
+    assert_eq!(shown(&held), the_session_with_its_lead);
+    let reads = held.live_reads();
+    assert!(reads.contains(&records), "the view does not listen to its conversation's records: {reads:?}");
+    assert!(reads.contains(&principals), "{reads:?}");
+    let mut following = Following::open(&t.alpha, reads.clone())?;
+    for read in &reads {
+        following.until(read, 1).await;
+    }
+    // Made in beta, as a command run there makes it: the view, read through alpha, hears the
+    // conversation's records of every project.
+    let trx = t.beta.begin();
+    let second = SessionConversation {
+        project: t.beta.project(),
+        conversation: conversation.into(),
+        session: other.into(),
+        first_carried: Some(1),
+    };
+    trx.create(&second).await?;
+    trx.commit().await?;
+    let woke = following.next().await.expect("the conversation's second record wakes the view");
+    assert_eq!(woke, records);
+    let refused = read(conversation).await.expect_err("two sessions claim the conversation");
+    assert!(refused.is::<SessionsDisagree>(), "{refused:#}");
+
+    let by_key = read(app).await?;
+    assert_eq!(shown(&by_key), the_session_with_its_lead);
     let of_a_conversation =
         |read: &LiveRead| matches!(read, LiveRead::SessionOfConversation(_) | LiveRead::AnySessionConversation);
-    for named in [conversation, app] {
-        let held = session_view::read(&t.alpha, named, Reader::Identity("tester")).await?;
-        assert_eq!(held.session, app, "asked for by {named}");
-        let reads = held.live_reads();
-        assert!(!reads.iter().any(of_a_conversation), "asked for by {named}, it listens to {reads:?}");
-    }
+    let reads = by_key.live_reads();
+    assert!(!reads.iter().any(of_a_conversation), "asked for by its session's key, the view listens to {reads:?}");
     Ok(())
 }
