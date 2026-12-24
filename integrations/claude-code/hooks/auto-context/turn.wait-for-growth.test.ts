@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { HAND_OVER, OPTIONS, session } from './testing/session'
-import type { EngineBehavior } from './testing/session'
+import type { EngineBehavior } from './testing/engine'
 
 // After a review or a handoff that was left to the person, and after what else it steps back from,
 // the mod waits for the context to grow by 100,000 tokens. What it steps back from is in the tests

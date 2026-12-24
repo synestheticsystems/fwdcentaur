@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 import type { AutoContextState } from '../../../types'
 import { A_MOMENT, HAND_OVER, HAND_OVER_WITH_WORKING_KNOWLEDGE, OPTIONS, session } from '../testing/session'
-import type { EngineBehavior } from '../testing/session'
+import type { EngineBehavior } from '../testing/engine'
 
 test('the last line of the requested review runs /compact, with the hand-over as the opening of the summary, and then the session is started again, once', OPTIONS, async ($, on) => {
   const engine: EngineBehavior = { tokens: 512_000 }

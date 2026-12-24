@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 import type { AutoContextState } from '../../../types'
 import { A_WAITING_SESSION_ENDS_ITS_TURN, HAND_OVER, OPTIONS, session } from '../testing/session'
-import type { EngineBehavior } from '../testing/session'
+import type { EngineBehavior } from '../testing/engine'
 
 test('a review that was asked for and never began is asked for again once the context has grown, and after the second the mod compacts without one', OPTIONS, async ($, on) => {
   const engine: EngineBehavior = { tokens: 512_000 }

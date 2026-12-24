@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 import { compact, say } from './testing/conversation'
 import { A_MOMENT, HAND_OVER, OPTIONS, session } from './testing/session'
-import type { EngineBehavior } from './testing/session'
+import type { EngineBehavior } from './testing/engine'
 import { summaryInstructions } from './words'
 
 /** What the mod says as a turn that is cut off drops the reset. */

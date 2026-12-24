@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 import type { AutoContextState } from '../../../types'
 import { HAND_OVER, OPTIONS, session } from '../testing/session'
-import type { EngineBehavior } from '../testing/session'
+import type { EngineBehavior } from '../testing/engine'
 import { REVIEW_DROPPED, reviewArgs } from '../words'
 
 // The command of a review the mod asked for stays in the queue when its reset is dropped. As the

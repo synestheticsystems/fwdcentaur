@@ -1,7 +1,8 @@
 import { expect, test } from 'claude-code/testing'
 
 import { A_MOMENT, HAND_OVER, OPTIONS, session, skillToolForHandoff } from '../testing/session'
-import type { EngineBehavior, HandoffName } from '../testing/session'
+import type { EngineBehavior } from '../testing/engine'
+import type { HandoffName } from '../testing/session'
 
 // A handoff passes the work to another agent or a fresh session: the mod leaves all that follows it
 // to the person. The same cases with a review for a reset, which the mod does act on, are in

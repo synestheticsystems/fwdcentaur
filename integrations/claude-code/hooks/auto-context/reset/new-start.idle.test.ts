@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { A_MOMENT, HAND_OVER, OPTIONS, session } from '../testing/session'
-import type { EngineBehavior } from '../testing/session'
+import type { EngineBehavior } from '../testing/engine'
 
 test('a start owed just after a look comes two moments on, at the second look that finds the session idle, when no prompt of the person’s own has entered by then', OPTIONS, async ($, on) => {
   const { seen, end, turnEnds, clock } = await session($, on, { tokens: 512_000 })

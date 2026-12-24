@@ -3,7 +3,7 @@ import type { On, SessionMessage } from 'claude-code'
 
 import { compact, keptHandOver, say, skill, summarizer } from '../testing/conversation'
 import { HAND_OVER, HAND_OVER_WITH_WORKING_KNOWLEDGE, OPTIONS, session } from '../testing/session'
-import type { EngineBehavior } from '../testing/session'
+import type { EngineBehavior } from '../testing/engine'
 
 test('a compaction that follows a hand-over with working knowledge keeps a note and the hand-over, and no summarizer runs', OPTIONS, async ($, on) => {
   const told = summarizer(on)

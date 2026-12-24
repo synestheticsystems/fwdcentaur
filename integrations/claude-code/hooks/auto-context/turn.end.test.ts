@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { HAND_OVER, OPTIONS, session } from './testing/session'
-import type { EngineBehavior } from './testing/session'
+import type { EngineBehavior } from './testing/engine'
 
 test('below the threshold the mod does nothing, and at it the review is asked for', OPTIONS, async ($, on) => {
   const engine: EngineBehavior = { tokens: 499_999 }

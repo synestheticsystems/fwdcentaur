@@ -2,7 +2,8 @@ import { expect, test } from 'claude-code/testing'
 
 import { compact, say } from '../testing/conversation'
 import { A_MOMENT, A_WAITING_SESSION_ENDS_ITS_TURN, HAND_OVER, OPTIONS, session } from '../testing/session'
-import type { EngineBehavior, PersonsOrigin } from '../testing/session'
+import type { EngineBehavior } from '../testing/engine'
+import type { PersonsOrigin } from '../testing/session'
 
 test('the words that start a session again tell one whose work all waits on the person to say so and end its turn', OPTIONS, async ($, on) => {
   const { seen, end } = await session($, on, { tokens: 512_000 })

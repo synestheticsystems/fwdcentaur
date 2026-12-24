@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 import type { SessionMessage } from 'claude-code'
 
 import { HAND_OVER, HAND_OVER_WITH_WORKING_KNOWLEDGE, OPTIONS, session } from '../testing/session'
-import type { EngineBehavior } from '../testing/session'
+import type { EngineBehavior } from '../testing/engine'
 
 test('a hand-over the review wrote before its turn went on with input queued meanwhile is followed by the reset, with no second review', OPTIONS, async ($, on) => {
   const engine: EngineBehavior = { tokens: 512_000 }

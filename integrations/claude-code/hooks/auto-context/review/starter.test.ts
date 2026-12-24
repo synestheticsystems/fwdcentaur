@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { BASH, HAND_OVER, OPTIONS, session, SKILL_TOOL_FOR_REVIEW } from '../testing/session'
-import type { EngineBehavior } from '../testing/session'
+import type { EngineBehavior } from '../testing/engine'
 
 test('a /fwd:auto-context typed by hand is not compacted, and the mod waits before asking', OPTIONS, async ($, on) => {
   const engine: EngineBehavior = { tokens: 520_000 }

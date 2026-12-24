@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { HAND_OVER, OPTIONS, session } from './testing/session'
-import type { EngineBehavior } from './testing/session'
+import type { EngineBehavior } from './testing/engine'
 
 test('while the size a compaction left is awaited, a batch of tool calls neither tells the turn to end nor ends it, and one that shows the context still as large leads to one more /compact at that turn’s end', OPTIONS, async ($, on) => {
   const { seen, end, batch, stored } = await session($, on, { tokens: 512_000 })
