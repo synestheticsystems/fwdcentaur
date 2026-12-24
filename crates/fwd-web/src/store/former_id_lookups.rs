@@ -9,7 +9,7 @@
 //!
 //! Which ids are asked about, what was answered and when an answer is let go is decided here:
 //!
-//! - A reader meets an id in a closure ([`FormerIdLookups::current`]). The id is asked about once
+//! - A reader meets an id in a closure ([`FormerIdLookups::names_now`]). The id is asked about once
 //!   the daemon has answered the page's standing queries and none of them lists a record by it
 //!   ([`Standing`]), as a lookup names a record the page does not list only then
 //!   (`store::look_up`); an id the page lists is taken as it is, with no read.
@@ -83,6 +83,18 @@ impl Standing {
             Standing::Loading
         }
     }
+}
+
+/// Which record an id names now, as far as the page can tell ([`FormerIdLookups::names_now`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NamesNow {
+    /// This one: the record the id was renumbered to, and else the record of the id itself, whether
+    /// or not anything holds it.
+    Record(EntityId),
+    /// The daemon has yet to answer the page's standing queries, or for the id.
+    Waiting,
+    /// The read of the id failed. It is made again when the connection comes back.
+    Failed,
 }
 
 /// What the page can say of an id it asked the daemon about.
@@ -230,14 +242,15 @@ impl Asked {
         (failed, settle)
     }
 
-    /// The record `id` names now, as far as the page can tell: the record it was renumbered to,
-    /// once the daemon has answered that it is an id that record had before, and `id` itself
-    /// otherwise: until the daemon has answered, when the project keeps no such former id, and
-    /// when its read failed.
-    fn current(&self, id: EntityId) -> EntityId {
+    /// Which record `id`, which a reader names, names now: the record it was renumbered to, once
+    /// the daemon has answered that it is an id that record had before, and the record of `id`
+    /// itself once it has answered that the project keeps no such former id.
+    fn names_now(&self, id: EntityId) -> NamesNow {
         match self.answers.get(&id) {
-            Some(FormerIdAnswer::Renumbered(record)) => *record,
-            Some(FormerIdAnswer::Waiting(_) | FormerIdAnswer::NotFormer | FormerIdAnswer::Failed(_)) | None => id,
+            Some(FormerIdAnswer::Renumbered(record)) => NamesNow::Record(*record),
+            Some(FormerIdAnswer::NotFormer) => NamesNow::Record(id),
+            Some(FormerIdAnswer::Failed(_)) => NamesNow::Failed,
+            Some(FormerIdAnswer::Waiting(_)) | None => NamesNow::Waiting,
         }
     }
 
@@ -269,17 +282,32 @@ pub(super) struct FormerIdLookups {
 }
 
 impl FormerIdLookups {
-    /// The record `id` names now, as far as the page can tell: `id` itself when the page lists a
-    /// record by it (`standing`), and else what the daemon was asked and has answered of it says
-    /// ([`Asked::current`]). The reader running now names `id` until it runs again or leaves the
-    /// page, and runs again when the daemon answers for it.
+    /// The record `id` names now where the page can tell, and `id` itself where it cannot, for a
+    /// reader that shows the id as it is meanwhile. It names `id` as [`FormerIdLookups::names_now`]
+    /// does.
     pub(super) fn current(&self, id: EntityId, standing: Standing) -> EntityId {
+        match self.names_now(id, standing) {
+            NamesNow::Record(record) => record,
+            NamesNow::Waiting | NamesNow::Failed => id,
+        }
+    }
+
+    /// Which record `id` names now: its own when the page lists a record by it (`standing`), and
+    /// else what the daemon was asked and has answered of it says ([`Asked::names_now`]). The reader
+    /// running now names `id` until it runs again or leaves the page, and runs again when the daemon
+    /// answers for it.
+    pub(super) fn names_now(&self, id: EntityId, standing: Standing) -> NamesNow {
         // A lookup made outside any reader, as in an event handler, names nothing, since nothing
         // would give the id back.
         if Owner::current().is_none() {
-            return id;
+            return NamesNow::Record(id);
         }
-        let Met::Named { settle } = lock(&self.asked).take(id, standing) else { return id };
+        let met = lock(&self.asked).take(id, standing);
+        let settle = match met {
+            Met::Named { settle } => settle,
+            Met::AsItIs if standing == Standing::Loading => return NamesNow::Waiting,
+            Met::AsItIs => return NamesNow::Record(id),
+        };
         let this = self.clone();
         on_cleanup(move || {
             if lock(&this.asked).give_back(id) {
@@ -290,7 +318,7 @@ impl FormerIdLookups {
             self.settle();
         }
         self.readers.track(id);
-        lock(&self.asked).current(id)
+        lock(&self.asked).names_now(id)
     }
 
     /// What the page says of `id`, which it holds no record by, while it cannot tell whether the

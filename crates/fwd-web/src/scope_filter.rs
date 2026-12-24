@@ -20,9 +20,12 @@
 //! its route with the new choice. The page also keeps the last choice a route named for as long as
 //! it lives, so the choice follows the person from page to page ([`follow`]): the nav's links carry
 //! it, and a route that names none (a link naming a task or a ruling alone) takes it. While the page
-//! has none yet, a route that names none opens on the scope [`start_on`] picks.
+//! has none yet, a route that names none opens on the scope [`start_on`] picks, by the task or the
+//! ruling the route names, once the page can tell which record that is: an address written before the
+//! project's records were renumbered names it by the id it had then.
 
 use crate::route::{self, Route};
+use crate::store::NamesNow;
 use crate::{fmt, session, store};
 use ankurah::EntityId;
 use fwd_core::model::ScopeStatus;
@@ -174,8 +177,8 @@ enum Settle {
     Take(ScopeChoice),
     /// The route names none: put the page's choice, this one, in it.
     FillIn(ScopeChoice),
-    /// The route names none and the page has no choice yet: pick the one it opens on, once the
-    /// daemon has answered, and put that in it.
+    /// The route names none and the page has no choice yet: pick the one it opens on
+    /// ([`start_on`]), once the daemon has answered, and put that in it.
     Pick,
 }
 
@@ -197,9 +200,11 @@ fn settle(here: &Route, kept: Option<ScopeChoice>) -> Settle {
 /// browser's history, so a reload and a link copied from the address bar keep it; while the page
 /// has none yet, it picks the one it opens on ([`start_on`]) once the daemon has answered the
 /// standing queries (their first answer, from the browser's own storage, which starts empty, would
-/// say the project had no scopes). Called once, by the shell.
+/// say the project had no scopes) and for the id the route names. Called once, by the shell.
 pub fn follow(route: ArcRwSignal<Route>) -> Memo<Option<ScopeChoice>> {
     let kept = RwSignal::from(kept());
+    // What the page lists by while it has no choice and cannot tell which record its route names.
+    let for_now = RwSignal::new(None::<ScopeChoice>);
     Effect::new({
         let route = route.clone();
         move |_| {
@@ -214,9 +219,15 @@ pub fn follow(route: ArcRwSignal<Route>) -> Memo<Option<ScopeChoice>> {
                 Settle::FillIn(choice) => route::replace(here.with_scope(choice)),
                 Settle::Pick => {
                     if store::standing_loaded() {
-                        let choice = untrack(|| start_on(&here));
-                        kept.set(Some(choice));
-                        route::replace(here.with_scope(choice));
+                        let (scope_of, opening) = (|item| untrack(|| scope_of(item)), || untrack(opening_scope));
+                        match start_on(&here, store::names_now, scope_of, opening) {
+                            Start::Waits => {}
+                            Start::ForNow(choice) => for_now.set(Some(choice)),
+                            Start::On(choice) => {
+                                kept.set(Some(choice));
+                                route::replace(here.with_scope(choice));
+                            }
+                        }
                     }
                 }
             }
@@ -224,25 +235,80 @@ pub fn follow(route: ArcRwSignal<Route>) -> Memo<Option<ScopeChoice>> {
     });
     // The route's choice, else the page's: the page's until the page has put it in the route, so
     // that a page reached by a route that names none lists by it at once.
-    Memo::new(move |_| route.with(Route::scope).or_else(|| kept.get()))
+    Memo::new(move |_| route.with(Route::scope).or_else(|| kept.get()).or_else(|| for_now.get()))
 }
 
-/// The choice a page opens on when its route names none and the page has none yet. A route naming
-/// a task the page holds opens on a scope it is worked in, the first of them (`store::task_scopes`),
-/// or on "no scope" when it is worked in none, so that the Tasks page lists it and the Graph draws
-/// it; one naming a decision attached to a scope opens on that scope, so that the Decisions page
-/// lists its line; any other opens on the scope [`opening_scope`] picks for the principal the page
-/// acts as. A question the route names is listed whatever the scope, so it has no say.
-fn start_on(here: &Route) -> ScopeChoice {
-    let named = match here {
-        Route::Tasks { task: Some(task), .. } | Route::Graph { task: Some(task), .. } => store::task(*task)
-            .map(|_| store::scopes_of_task(*task).first().copied().map_or(ScopeChoice::NoScope, ScopeChoice::Scope)),
-        Route::Decisions { decision: Some(decision), .. } => {
-            store::decision(*decision).and_then(|d| ops::governs(&d).ok().flatten()).map(ScopeChoice::Scope)
+/// What a route names that has a say in the scope the page opens on. A question has none: it is
+/// listed whatever the scope.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Item {
+    Task(EntityId),
+    Decision(EntityId),
+}
+
+impl Item {
+    fn named_by(here: &Route) -> Option<Item> {
+        match here {
+            Route::Tasks { task, .. } | Route::Graph { task, .. } => task.map(Item::Task),
+            Route::Decisions { decision, .. } => decision.map(Item::Decision),
+            _ => None,
         }
-        _ => None,
-    };
-    named.unwrap_or_else(opening_scope)
+    }
+
+    fn id(self) -> EntityId {
+        match self {
+            Item::Task(id) | Item::Decision(id) => id,
+        }
+    }
+}
+
+/// Where a page starts whose route names no choice, the page having none yet ([`start_on`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Start {
+    /// The page cannot pick yet.
+    Waits,
+    /// The page lists by this choice and keeps it nowhere, so that it picks once it can.
+    ForNow(ScopeChoice),
+    /// The page opens on this choice, which is its own from then on.
+    On(ScopeChoice),
+}
+
+/// The choice a page opens on when its route, `here`, names none and the page has none yet: that of
+/// the task or the decision the route names (`scope_of`, [`scope_of`] on the page), and for a route
+/// that names neither, or one that says nothing of a scope, `opening` ([`opening_scope`]).
+///
+/// The choice is made once, so it is made only from a route that names its item by the id the item
+/// has now (`names_now`, `store::names_now`). It waits while the daemon has yet to answer for the
+/// id, and where the id is one a record had before it was renumbered: the shell is putting the route
+/// that names the record in place of this one. Where the read of the id failed, the list shows by
+/// `opening` meanwhile, since that read says nothing of the list. A scope that a person chooses
+/// before then is in the route, and the page takes it from there ([`settle`]).
+fn start_on(
+    here: &Route,
+    names_now: impl FnOnce(EntityId) -> NamesNow,
+    scope_of: impl FnOnce(Item) -> Option<ScopeChoice>,
+    opening: impl FnOnce() -> ScopeChoice,
+) -> Start {
+    let Some(item) = Item::named_by(here) else { return Start::On(opening()) };
+    match names_now(item.id()) {
+        NamesNow::Record(record) if record == item.id() => Start::On(scope_of(item).unwrap_or_else(opening)),
+        NamesNow::Record(_) | NamesNow::Waiting => Start::Waits,
+        NamesNow::Failed => Start::ForNow(opening()),
+    }
+}
+
+/// The choice under which a page lists `item`: for a task the page holds, a scope it is worked in,
+/// the first of them (`store::task_scopes`), or "no scope" when it is worked in none, so that the
+/// Tasks page lists it and the Graph draws it; for a decision attached to a scope, that scope, so
+/// that the Decisions page lists its line; and none for any other.
+fn scope_of(item: Item) -> Option<ScopeChoice> {
+    match item {
+        Item::Task(task) => store::task(task)
+            .map(|_| store::scopes_of_task(task).first().copied().map_or(ScopeChoice::NoScope, ScopeChoice::Scope)),
+        Item::Decision(decision) => {
+            store::decision(decision).and_then(|d| ops::governs(&d).ok().flatten()).map(ScopeChoice::Scope)
+        }
+    }
 }
 
 /// The choice a page opens on when neither its route nor what the route names says:
@@ -302,8 +368,9 @@ fn starting_scope(scopes: &[ScopeFacts], working: &[(i64, EntityId)]) -> ScopeCh
 #[cfg(test)]
 mod tests {
     use super::ScopeChoice::{self, *};
-    use super::{name, settle, starting_scope, Keeps, ScopeFacts, Settle};
+    use super::{name, settle, start_on, starting_scope, Item, Keeps, ScopeFacts, Settle, Start};
     use crate::route::{Route, ScopePanel};
+    use crate::store::NamesNow;
     use ankurah::EntityId;
 
     fn id(n: u8) -> EntityId {
@@ -397,6 +464,92 @@ mod tests {
         {
             assert_eq!(settle(&elsewhere, Some(a)), Settle::Stay, "{}", elsewhere.hash());
             assert_eq!(settle(&elsewhere, None), Settle::Stay, "{}", elsewhere.hash());
+        }
+    }
+
+    /// The records a page holds: the task 20, worked in scope 2; the decision 30, attached to scope
+    /// 3; the task 21, worked in none; and the decision 31, which governs the whole project.
+    fn scope_of(item: Item) -> Option<ScopeChoice> {
+        match item {
+            Item::Task(task) if task == id(20) => Some(Scope(id(2))),
+            Item::Task(task) if task == id(21) => Some(NoScope),
+            Item::Decision(decision) if decision == id(30) => Some(Scope(id(3))),
+            _ => None,
+        }
+    }
+
+    /// Where a page with no choice starts on the route `here`, which names none, the page being
+    /// told `names_now` of the id the route names: else on scope 1.
+    fn starts(here: &Route, names_now: NamesNow) -> Start {
+        assert_eq!(settle(here, None), Settle::Pick, "{}", here.hash());
+        start_on(here, |_| names_now, scope_of, || Scope(id(1)))
+    }
+
+    /// A page loaded on an address written before the renumbering, which names a task or a decision
+    /// by the id it had then, opens on the scope of the record that id comes to name, on each page
+    /// that shows one: it picks none while the daemon has yet to answer for the id, nor from the
+    /// answer itself, but from the route that names the record, which the shell then puts in place.
+    #[test]
+    fn a_page_loaded_on_a_former_id_opens_on_the_scope_of_the_task_or_the_decision_it_names() {
+        let former = id(40);
+        let graph = |task| Route::Graph { task: Some(task), scope: None };
+        for (route, record, scope) in [
+            (Route::task as fn(EntityId) -> Route, id(20), Scope(id(2))),
+            (graph, id(20), Scope(id(2))),
+            (Route::task, id(21), NoScope),
+            (Route::decision, id(30), Scope(id(3))),
+            (Route::decision, id(31), Scope(id(1))),
+        ] {
+            let loaded = route(former);
+            let case = format!("{} for {record}", loaded.hash());
+            assert_eq!(starts(&loaded, NamesNow::Waiting), Start::Waits, "{case}");
+            assert_eq!(starts(&loaded, NamesNow::Record(record)), Start::Waits, "{case}: its route is on its way");
+            let now = loaded.with_ids(|id| if id == former { record } else { id });
+            assert_eq!(starts(&now, NamesNow::Record(record)), Start::On(scope), "{case}");
+        }
+    }
+
+    /// An id that nothing holds, once the daemon has said so, has no scope for the page to open on;
+    /// and a route that names no task and no decision has none either, and asks nothing.
+    #[test]
+    fn a_route_that_names_nothing_with_a_scope_starts_where_the_acting_principal_works() {
+        let nothing = id(50);
+        for here in [Route::task(nothing), Route::decision(nothing)] {
+            assert_eq!(starts(&here, NamesNow::Record(nothing)), Start::On(Scope(id(1))), "{}", here.hash());
+        }
+        for here in [Route::tasks(None, None), Route::NewTask { scope: None }, Route::question(id(20))] {
+            let start = start_on(&here, |_| panic!("asked about an id"), scope_of, || Scope(id(1)));
+            assert_eq!(start, Start::On(Scope(id(1))), "{}", here.hash());
+        }
+    }
+
+    /// Where the daemon could not be asked for the id, the list shows all the same, by a choice the
+    /// page does not keep: once the connection is back and the daemon has answered, the page opens
+    /// where it would have.
+    #[test]
+    fn a_failed_read_of_the_routes_id_holds_back_no_list_and_settles_no_choice() {
+        let loaded = Route::task(id(40));
+        assert_eq!(starts(&loaded, NamesNow::Failed), Start::ForNow(Scope(id(1))));
+        assert_eq!(starts(&loaded, NamesNow::Waiting), Start::Waits, "the read is made again");
+        assert_eq!(starts(&Route::task(id(20)), NamesNow::Record(id(20))), Start::On(Scope(id(2))));
+    }
+
+    /// A person chooses a scope in the header while the daemon has yet to answer for the id the
+    /// route names: the choice is the page's, and is still when the route is replaced by the one
+    /// that names the record, whose own scope is another. So is a scope that the address names.
+    #[test]
+    fn a_scope_chosen_or_named_before_the_daemon_answers_for_the_routes_id_stands() {
+        let (former, chosen) = (id(40), Scope(id(7)));
+        for (route, record) in [(Route::task as fn(EntityId) -> Route, id(20)), (Route::decision, id(30))] {
+            let loaded = route(former);
+            assert_eq!(starts(&loaded, NamesNow::Waiting), Start::Waits, "{}", loaded.hash());
+            let chose = loaded.with_scope(chosen);
+            assert_eq!(settle(&chose, None), Settle::Take(chosen), "{}", chose.hash());
+            let now = chose.with_ids(|id| if id == former { record } else { id });
+            assert_eq!(now, route(record).with_scope(chosen), "the route that names the record keeps the choice");
+            assert_eq!(settle(&now, Some(chosen)), Settle::Take(chosen), "{}", now.hash());
+            // A later route to the record that names no scope takes the choice too.
+            assert_eq!(settle(&route(record), Some(chosen)), Settle::FillIn(chosen), "{}", now.hash());
         }
     }
 

@@ -34,7 +34,7 @@
 
 mod former_id_lookups;
 
-pub use former_id_lookups::own_former_ids_starting;
+pub use former_id_lookups::{own_former_ids_starting, NamesNow};
 
 use ankurah::changes::{ChangeSet, ItemChange};
 use ankurah::model::ComponentViews;
@@ -345,13 +345,25 @@ pub fn decisions() -> Vec<DecisionView> {
 /// daemon has answered for it (`store/former_id_lookups.rs`). Read inside a closure, which names
 /// the id until it runs again or leaves the page, and runs again when the daemon answers.
 pub fn current(id: EntityId) -> EntityId {
+    store().former_id_lookups.current(id, standing_of(id))
+}
+
+/// Which record `id` names now, and whether the page can tell yet: as [`current`], for a reader
+/// that does something once from the answer and must not take an id still being asked about for the
+/// record's own.
+pub fn names_now(id: EntityId) -> NamesNow {
+    store().former_id_lookups.names_now(id, standing_of(id))
+}
+
+/// What the standing queries say of `id`, which a reader meets.
+fn standing_of(id: EntityId) -> Standing {
     let store = store();
     // Every standing query is asked: those of the kinds the page draws and, beside them, the
     // project's relations and the node's projects, whose ids a text may hold too.
     let lists_it = kinds_read(store).into_iter().any(|model| listed(store, model, id))
         || member(&store.relations.listed, id).is_some()
         || member(&store.projects, id).is_some();
-    store.former_id_lookups.current(id, Standing::of(lists_it, standing_loaded))
+    Standing::of(lists_it, standing_loaded)
 }
 
 /// Whether the daemon has answered every standing query, so that an empty result means none

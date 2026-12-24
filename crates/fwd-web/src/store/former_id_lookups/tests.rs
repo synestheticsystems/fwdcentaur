@@ -1,7 +1,7 @@
 use super::*;
 use ankurah::signals::Mut;
 use futures::executor::block_on;
-use leptos::prelude::{ArcMemo, Get};
+use leptos::prelude::{ArcMemo, Get, RwSignal, Set};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 fn id(n: u8) -> EntityId {
@@ -21,20 +21,20 @@ fn two_readers_of_one_id_start_one_read_whose_answer_stays_while_either_names_th
     assert_eq!(asked.take(id(1), Standing::NotListed), Met::Named { settle: false }, "the second");
     let Settled { asking, ask, let_go } = asked.settle();
     assert_eq!((ask, let_go), (vec![id(1)], vec![]), "one read");
-    assert_eq!(asked.current(id(1)), id(1), "asked, not answered: the id as it is");
+    assert_eq!(asked.names_now(id(1)), NamesNow::Waiting, "asked, not answered");
     assert_eq!(asked.unanswered(id(1)), Some(followed::Answer::Waiting), "of which the page cannot tell yet");
     // While that read is under way a reader names another id: the settling it starts asks
     // about that one alone, and not again about the id the daemon has yet to answer for.
     assert_eq!(asked.take(id(2), Standing::NotListed), Met::Named { settle: true });
     assert_eq!(settled(&mut asked), (vec![id(2)], vec![]), "1 is asked about once");
     assert!(asked.answered(id(1), asking, FormerIdAnswer::Renumbered(id(9))));
-    assert_eq!(asked.current(id(1)), id(9), "what either reader is told");
+    assert_eq!(asked.names_now(id(1)), NamesNow::Record(id(9)), "what either reader is told");
     assert_eq!(asked.unanswered(id(1)), None, "the daemon has answered");
     // One of the two goes: the other still names the id, so its answer stays and nothing is
     // read again.
     assert!(!asked.give_back(id(1)));
     assert_eq!(settled(&mut asked), (vec![], vec![]));
-    assert_eq!(asked.current(id(1)), id(9));
+    assert_eq!(asked.names_now(id(1)), NamesNow::Record(id(9)));
 }
 
 #[test]
@@ -50,7 +50,7 @@ fn a_reader_that_runs_again_while_its_read_is_under_way_starts_no_second_read() 
     assert_eq!(settled(&mut asked), (vec![], vec![]), "neither let go nor asked about again");
     // The read under way answers for it.
     assert!(asked.answered(id(1), asking, FormerIdAnswer::Renumbered(id(9))));
-    assert_eq!(asked.current(id(1)), id(9));
+    assert_eq!(asked.names_now(id(1)), NamesNow::Record(id(9)));
 }
 
 #[test]
@@ -68,7 +68,7 @@ fn an_answer_is_let_go_with_its_last_reader_and_kept_for_a_reader_that_runs_agai
     assert_eq!(asked.take(id(1), Standing::NotListed), Met::Named { settle: false }, "one is on its way");
     assert!(!asked.give_back(id(2)));
     assert_eq!(settled(&mut asked), (vec![], vec![id(2)]), "1 is not read again, and 2 is let go");
-    assert_eq!(asked.current(id(1)), id(9), "kept");
+    assert_eq!(asked.names_now(id(1)), NamesNow::Record(id(9)), "kept");
     assert_eq!(asked.answers.keys().copied().collect::<Vec<_>>(), vec![id(1)], "nothing is kept of 2");
     // A reader that names 2 later starts a read of its own.
     assert_eq!(asked.take(id(2), Standing::NotListed), Met::Named { settle: true });
@@ -144,8 +144,8 @@ fn a_failed_read_is_not_the_answer_that_the_project_keeps_no_such_former_id() {
     let away = || RetrievalError::Other("the daemon is away".into());
     let failed = told(&whole, Err(away()));
     assert_eq!(failed, FormerIdAnswer::Failed(away().to_string()), "the page cannot tell, and keeps why");
-    // The read of 1 fails, and the daemon answers that the project keeps no former id 2. A
-    // reader that asks which record either names is told the id as it is. A reader that is to
+    // The read of 1 fails, and the daemon answers that the project keeps no former id 2, which so
+    // names a record of its own, if any. A reader that is to
     // say whether anything holds the id is told to wait while its read is under way; then, of
     // 1, that it could not be read and why, and of 2 nothing, which leaves it to the page's
     // other reads.
@@ -158,7 +158,7 @@ fn a_failed_read_is_not_the_answer_that_the_project_keeps_no_such_former_id() {
     assert_eq!((asked.unanswered(id(1)), asked.unanswered(id(2))), (waiting.clone(), waiting), "asked about");
     assert!(asked.answered(id(1), asking, failed));
     assert!(asked.answered(id(2), asking, FormerIdAnswer::NotFormer));
-    assert_eq!((asked.current(id(1)), asked.current(id(2))), (id(1), id(2)));
+    assert_eq!((asked.names_now(id(1)), asked.names_now(id(2))), (NamesNow::Failed, NamesNow::Record(id(2))));
     assert_eq!(asked.unanswered(id(1)), Some(followed::Answer::Failed(away().to_string())));
     assert_eq!(asked.unanswered(id(2)), None);
     // Nothing is said here of an id no reader names: one the daemon was never asked about, and
@@ -266,7 +266,7 @@ fn the_end_of_a_read_runs_again_each_reader_of_its_id_and_no_other() {
     assert_eq!((told(), runs()), ([waiting(), waiting(), waiting()], [1, 1, 1]), "dropped");
     lookups.read_ended(id(1), asking, FormerIdAnswer::Renumbered(id(9)));
     assert_eq!((told(), runs()), ([None, None, waiting()], [2, 2, 1]), "both readers of 1, and not that of 2");
-    assert_eq!(lock(&lookups.asked).current(id(1)), id(9), "kept");
+    assert_eq!(lock(&lookups.asked).names_now(id(1)), NamesNow::Record(id(9)), "kept");
 }
 
 /// A reader that asks which record an id names now names the id while it stands, and is told
@@ -296,6 +296,42 @@ fn a_reader_of_the_record_an_id_names_now_hears_the_answer_and_gives_the_id_back
     assert!(names(1), "and names the id still, having given it back and named it anew");
     drop((now, owner));
     assert!(!names(1), "the reader is gone, and has given back what it named");
+}
+
+/// A reader that does something once from the record an id names is told when the page cannot tell
+/// it, where [`FormerIdLookups::current`] gives the id as it is: before the standing queries have
+/// answered, while the read of the id is under way, and where it failed.
+#[test]
+fn a_reader_is_told_that_the_page_cannot_tell_which_record_an_id_names_until_it_can() {
+    let lookups = FormerIdLookups::default();
+    // A settling is on its way whenever the ids change, so that none is started, which only a
+    // browser can do.
+    let on_its_way = |n: u8| lock(&lookups.asked).take(id(n), Standing::NotListed);
+    on_its_way(5);
+    let standing = RwSignal::new(Standing::Loading);
+    let owner = Owner::new();
+    let told = owner.with(|| {
+        let (now, current) = (lookups.clone(), lookups.clone());
+        let now = ArcMemo::new(move |_| now.names_now(id(1), standing.get()));
+        let current = ArcMemo::new(move |_| current.current(id(1), standing.get()));
+        move || (now.get(), current.get())
+    });
+    assert_eq!(told(), (NamesNow::Waiting, id(1)), "a record of the project may be on its way");
+    standing.set(Standing::Listed);
+    assert_eq!(told(), (NamesNow::Record(id(1)), id(1)), "the page lists a record by it");
+    standing.set(Standing::NotListed);
+    assert_eq!(told(), (NamesNow::Waiting, id(1)), "the daemon is to be asked");
+    let (asking, _) = lookups.next_reads();
+    on_its_way(6);
+    lookups.read_ended(id(1), asking, FormerIdAnswer::Failed("the daemon is away".into()));
+    assert_eq!(told(), (NamesNow::Failed, id(1)));
+    assert!(!lookups.came_back(), "the settling on its way serves");
+    assert_eq!(told(), (NamesNow::Waiting, id(1)), "asked again");
+    let (asking, ask) = lookups.next_reads();
+    assert_eq!(ask, vec![id(1), id(6)]);
+    on_its_way(7);
+    lookups.read_ended(id(1), asking, FormerIdAnswer::Renumbered(id(9)));
+    assert_eq!(told(), (NamesNow::Record(id(9)), id(9)));
 }
 
 #[test]
