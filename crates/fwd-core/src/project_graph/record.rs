@@ -1,26 +1,24 @@
 //! A record of several components. A record of fwd's is one entity, and one of its components
-//! names its project: fwd's own model of the kind (`Task`, `Scope`), or, for a record built on the
-//! Commons' models, which name no project, the [`Placement`] fwd puts on it. The graph reads a
-//! record through the view of that component, alone or beside the views of its other components
-//! ([`RecordViews`], [`Parts`]), by one family of reads and under one rule: a list reads the
-//! components in one selection that carries the project, and a record read by its id is the
-//! project's, or followed into whichever project it is in. A component that only some records
-//! carry is read from the record ([`ProjectGraph::component_of`]), and a component other than the
-//! one that names the project is changed through the view that names it
-//! ([`ProjectTransaction::edit_part`]). A record built on the Commons' models is made placed in
-//! its transaction's project, and given its other components before its id is first asked for
-//! ([`ProjectTransaction::create_placed`], [`ProjectTransaction::add`]).
+//! names its project: fwd's own component of the kind (`Task`, `Scope`), or, for a record built on
+//! the Commons' components, which name no project, the [`Placement`](crate::model::Placement) fwd
+//! puts on it. The graph reads a record through the view of that component, alone or beside the
+//! views of its other components ([`RecordViews`], [`Parts`]), by one family of reads and under one
+//! rule: a list reads the components in one selection that carries the project, and a record read by
+//! its id is the project's, or followed into whichever project it is in. A record is made with every
+//! component of its kind at once, the one that names the project first ([`NewRecord`]). A component
+//! that only some records carry is read from the record ([`ProjectGraph::component_of`]), and a
+//! component other than the one that names the project is changed through the view that names it
+//! ([`ProjectTransaction::edit_part`](super::ProjectTransaction::edit_part)).
 
-use super::{InProjectView, ProjectGraph, ProjectGraphError, ProjectTransaction};
-use crate::model::Placement;
-use ankurah::component::{MutableBorrow, Views};
-use ankurah::entity::LocalTrxEntity;
+use super::{InProject, InProjectView, ProjectGraph};
+use crate::model::Project;
+use ankurah::component::{Component, Components, Projection, Views};
 use ankurah::error::RetrievalError;
-use ankurah::{Model, View};
-use ankurah_commons::cognition::IntentionView;
-use ankurah_commons::git::RepositoryView;
-use ankurah_commons::records::CreatedView;
-use ankurah_commons::text::QuotationView;
+use ankurah::{Ref, View};
+use ankurah_commons::cognition::{Intention, IntentionView};
+use ankurah_commons::git::{Repository, RepositoryView};
+use ankurah_commons::records::{Created, CreatedView, Description, DescriptionView, Title, TitleView};
+use ankurah_commons::text::{Quotation, QuotationView};
 
 /// What a read of the graph hands out for one record: the view that names the record's project,
 /// alone (`TaskView`) or beside the views of the record's other components
@@ -29,37 +27,28 @@ use ankurah_commons::text::QuotationView;
 pub trait RecordViews: Views + Clone + Send + Sync + 'static {
     /// The view that names the record's project.
     type Own: InProjectView;
+    /// The components these are the views of, which is what Ankurah's reads name.
+    type Select: Projection<Views = Self>;
 
     /// The view that names the record's project.
     fn own(&self) -> &Self::Own;
-
-    /// The read that is `own` and no other view; none for a read that names other components.
-    /// Ankurah reads a record by its id through one component, so the graph asks this to know
-    /// whether that one read is the whole of it ([`ProjectGraph::get`]).
-    fn from_own(own: Self::Own) -> Option<Self>;
 }
 
 impl<V: InProjectView> RecordViews for V {
     type Own = V;
+    type Select = V::Model;
 
     fn own(&self) -> &V {
         self
-    }
-
-    fn from_own(own: V) -> Option<V> {
-        Some(own)
     }
 }
 
 impl<V: InProjectView, R: Parts> RecordViews for (V, R) {
     type Own = V;
+    type Select = (V::Model, R::Components);
 
     fn own(&self) -> &V {
         &self.0
-    }
-
-    fn from_own(_: V) -> Option<(V, R)> {
-        None
     }
 }
 
@@ -68,67 +57,85 @@ impl<V: InProjectView, R: Parts> RecordViews for (V, R) {
 /// the one that names the project is listed once, below, and none of them names a project: the
 /// graph adds the project to a list's selection as a bare name, which Ankurah refuses where two
 /// of a read's components declare it as different properties.
-pub trait Parts: Views + Clone + Send + Sync + 'static {}
+pub trait Parts: Views + Clone + Send + Sync + 'static {
+    /// The components these are the views of.
+    type Components: Projection<Views = Self>;
+}
 
 macro_rules! parts {
-    ($($view:ty),* $(,)?) => {$(
-        impl Parts for $view {}
+    ($($component:ty => $view:ty),* $(,)?) => {$(
+        impl Parts for $view {
+            type Components = $component;
+        }
     )*};
 }
 
-parts!(IntentionView, CreatedView, QuotationView, RepositoryView);
+parts!(
+    Intention => IntentionView,
+    Title => TitleView,
+    Description => DescriptionView,
+    Created => CreatedView,
+    Quotation => QuotationView,
+    Repository => RepositoryView,
+);
 
 /// A tuple of parts is the parts of one record that a read names. A read may name up to eleven, so
 /// with the component that names the project it reads at most twelve of a record's; the record may
 /// carry more.
 macro_rules! parts_of_tuples {
     ($first:ident, $($rest:ident),+) => {
-        impl<$first: Parts, $($rest: Parts),+> Parts for ($first, $($rest),+) {}
+        impl<$first: Parts, $($rest: Parts),+> Parts for ($first, $($rest),+) {
+            type Components = ($first::Components, $($rest::Components),+);
+        }
         parts_of_tuples!($($rest),+);
     };
     ($last:ident) => {};
 }
 parts_of_tuples!(A, B, C, D, E, F, G, H, I, J, K);
 
+/// What one creation makes: a component that names its project (`Message`), or a flat tuple of a
+/// record's components whose first does
+/// ([`ProjectTransaction::create`](super::ProjectTransaction::create)). Ankurah makes one entity of
+/// it, by one event that carries every component.
+pub trait NewRecord: Components {
+    /// The project the record names.
+    fn project_ref(&self) -> Ref<Project>;
+}
+
+impl<C: InProject> NewRecord for C {
+    fn project_ref(&self) -> Ref<Project> {
+        InProject::project_ref(self)
+    }
+}
+
+/// A record is made of up to twelve components, as many as one creation of Ankurah's takes.
+macro_rules! new_records_of_tuples {
+    ($first:ident $(, $rest:ident)*) => {
+        impl<Own: InProject, $first: Component $(, $rest: Component)*> NewRecord for (Own, $first $(, $rest)*) {
+            fn project_ref(&self) -> Ref<Project> {
+                InProject::project_ref(&self.0)
+            }
+        }
+        new_records_of_tuples!($($rest),*);
+    };
+    () => {};
+}
+new_records_of_tuples!(B, C, D, E, F, G, H, I, J, K, L);
+
 impl ProjectGraph {
     /// The component `V` of the record `record` is a view of; none when the record does not carry
     /// it, as a record carries `Edited` only once edited and `Attribution` only when someone else
     /// wrote its words down.
-    pub async fn component_of<V: View>(&self, record: &impl View) -> Result<Option<V>, RetrievalError> {
-        // A view of a model the node has not bound is refused before it looks at the record.
+    pub async fn component_of<V>(&self, record: &impl View) -> Result<Option<V>, RetrievalError>
+    where
+        V: View<Model: Component<View = V>>,
+    {
+        // A view of a component the node has not bound is refused before it looks at the record.
         self.ctx.resolve_model_id::<V::Model>().await?;
-        match V::from_entity(record.entity().clone()) {
+        match record.entity().cast::<V>(&self.ctx) {
             Ok(component) => Ok(Some(component)),
             Err(RetrievalError::MissingComponent { .. }) => Ok(None),
             Err(e) => Err(e),
         }
-    }
-}
-
-impl ProjectTransaction {
-    /// Makes a record of `model`, one of the Commons' models, placed in the transaction's project.
-    /// Its other components are added with [`ProjectTransaction::add`] before its id is first
-    /// asked for, so that the event that makes the record carries them all.
-    pub async fn create_placed<'rec, 'trx: 'rec, M: Model>(
-        &'trx self,
-        model: &M,
-    ) -> Result<MutableBorrow<'rec, M::Mutable>, ProjectGraphError> {
-        // Bound before the record is made, so that nothing that can fail comes between making the
-        // record and placing it.
-        let placement = self.ctx.resolve_model_id::<Placement>().await.map_err(RetrievalError::from)?;
-        let made = self.trx.create(model).await?;
-        let record = ankurah::component::Mutable::entity(&*made);
-        Placement { project: self.project() }.initialize_new_entity(record, placement, record.system_epoch())?;
-        Ok(made)
-    }
-
-    /// Adds `component` to `record`, a record this transaction makes or changes, which must not
-    /// carry it yet: a component's values once carried are changed through its own view.
-    pub async fn add<M: Model>(&self, record: &LocalTrxEntity, component: &M) -> Result<(), ProjectGraphError> {
-        let model = self.ctx.resolve_model_id::<M>().await.map_err(RetrievalError::from)?;
-        if record.has_membership(&model) {
-            return Err(ProjectGraphError::AlreadyCarried { label: M::descriptor().label });
-        }
-        Ok(component.initialize_new_entity(record, model, record.system_epoch())?)
     }
 }

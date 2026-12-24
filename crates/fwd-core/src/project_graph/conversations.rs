@@ -19,7 +19,7 @@
 //! here a reader opens, and nothing outside the crate opens either.
 
 use super::{equals, selecting, ProjectGraph};
-use crate::model::SessionConversationView;
+use crate::model::{SessionConversation, SessionConversationView};
 use ankurah::ankql::ast::{Parsed, Predicate, Selection};
 use ankurah::error::RetrievalError;
 use ankurah::{LiveQuery, Value};
@@ -53,7 +53,8 @@ impl ProjectGraph {
         &self,
         conversation: &str,
     ) -> Result<LiveQuery<SessionConversationView>, RetrievalError> {
-        self.ctx.query(selecting(equals("conversation", Value::String(conversation.to_string()))))
+        self.ctx
+            .query::<SessionConversation>(selecting(equals("conversation", Value::String(conversation.to_string()))))
     }
 
     /// The records of the conversations of the session whose key is `session`, of every project.
@@ -71,7 +72,7 @@ impl ProjectGraph {
     pub(crate) fn query_every_session_conversation(
         &self,
     ) -> Result<LiveQuery<SessionConversationView>, RetrievalError> {
-        self.ctx.query(selecting(Predicate::True))
+        self.ctx.query::<SessionConversation>(selecting(Predicate::True))
     }
 
     /// Whether the node holds a record of a conversation of a session, in any project: yes
@@ -85,7 +86,7 @@ impl ProjectGraph {
             return Ok(true);
         }
         let any: Selection<Parsed> = Selection { predicate: Predicate::True, order_by: None, limit: Some(1) };
-        let held = !self.ctx.fetch::<SessionConversationView>(any).await?.is_empty();
+        let held = !self.ctx.fetch::<SessionConversation>(any).await?.is_empty();
         if held {
             known.store(true, Ordering::Relaxed);
         }
@@ -101,6 +102,6 @@ impl ProjectGraph {
         if !self.holds_session_conversations().await? {
             return Ok(Vec::new());
         }
-        self.ctx.fetch(selecting(predicate)).await
+        self.ctx.fetch::<SessionConversation>(selecting(predicate)).await
     }
 }
