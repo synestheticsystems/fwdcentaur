@@ -75,7 +75,7 @@ fn a_general_component_that_is_not_as_it_was_minted_is_a_fault() {
 }
 
 #[test]
-fn each_component_that_fwd_writes_is_missed_where_the_new_catalog_lacks_it() {
+fn each_component_that_fwd_writes_is_missed_though_no_carried_record_is_in_it() {
     let general = ["title", "description", "reason", "criteria", "priority", "labels"].map(|name| general(name).0);
     let listed = [
         "cognition.intention",
@@ -88,8 +88,12 @@ fn each_component_that_fwd_writes_is_missed_where_the_new_catalog_lacks_it() {
         "records.attribution",
     ];
     for component in general.into_iter().chain(listed.map(commons_component)) {
-        let found = faults_after(|new| new.events.retain(|event| event.id != component));
-        assert!(found.contains(&Check::DefinitionMissing), "{component} {found:?}");
+        let mut new = carried(&OLD);
+        new.events.retain(|event| event.id != component);
+        let mut findings = Findings::default();
+        check_required(&TABLE, &OLD, |_| false, &new.store(), &mut findings);
+        let missed: Vec<_> = findings.into_parts().0.into_iter().map(|finding| (finding.check, finding.new)).collect();
+        assert_eq!(missed, [(Check::DefinitionMissing, Some(component))]);
     }
 }
 
