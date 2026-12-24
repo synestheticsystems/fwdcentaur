@@ -625,8 +625,16 @@ impl ProjectGraph {
     /// project keeps no former id for, as the present id of another project's record is, costs no
     /// second one. It selects one range of the ids' text, in which a whole id stands alone.
     pub async fn record_formerly(&self, id: EntityId) -> Result<Option<EntityId>, ProjectGraphError> {
-        let kept = self.former_ids_starting(&id.to_base64()).await?;
-        let (own, others): (Vec<FormerIdView>, Vec<FormerIdView>) = kept.into_iter().partition(|f| self.owns(f));
+        let (mut own, mut others) = (Vec::new(), Vec::new());
+        for kept in self.former_ids_starting(&id.to_base64()).await? {
+            // One whose project cannot be read may be the project's own, so it fails the lookup
+            // rather than leave the answer to the others.
+            if kept.project_id()? == self.project {
+                own.push(kept);
+            } else {
+                others.push(kept);
+            }
+        }
         Ok(one_record(if own.is_empty() { &others } else { &own })?)
     }
 

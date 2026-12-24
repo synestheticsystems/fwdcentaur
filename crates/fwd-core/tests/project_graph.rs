@@ -320,3 +320,43 @@ async fn one_read_finds_the_record_a_former_id_names_the_projects_own_before_any
     assert_eq!(beta.record_formerly(in_both).await?, Some(a), "and in beta, beta's own");
     Ok(())
 }
+
+/// A former id as no writer makes one: it names no project.
+mod without_a_project {
+    use ankurah::{EntityId, Model};
+    use serde::{Deserialize, Serialize};
+
+    #[derive(Model, Debug, Clone, Serialize, Deserialize)]
+    pub struct FormerId {
+        pub former: String,
+        pub record: EntityId,
+    }
+}
+
+/// A former id whose project cannot be read may be alpha's own, whose say comes before any other
+/// project's: the lookup fails, and neither takes it for another project's nor answers what beta
+/// keeps under the same id.
+#[tokio::test]
+async fn a_former_id_whose_project_cannot_be_read_fails_the_lookup_of_the_record_it_names() -> Result<()> {
+    use ankurah::EntityId;
+    use fwd_core::model::FormerId;
+    let ctx = store().await?;
+    let alpha = ProjectGraph::ensure(ctx.clone(), uuid::Uuid::new_v4(), "alpha").await?;
+    let beta = ProjectGraph::ensure(ctx.clone(), uuid::Uuid::new_v4(), "beta").await?;
+    let [alone, beside_betas] = [(); 2].map(|()| EntityId::random());
+    let trx = ctx.begin();
+    for former in [alone, beside_betas] {
+        let kept = without_a_project::FormerId { former: former.to_base64(), record: EntityId::random() };
+        trx.create(&kept).await?;
+    }
+    trx.commit().await?;
+    let trx = beta.begin();
+    let betas = FormerId { project: beta.project(), former: beside_betas.to_base64(), record: EntityId::random() };
+    trx.create(&betas).await?;
+    trx.commit().await?;
+    for former in [alone, beside_betas] {
+        let answered = alpha.record_formerly(former).await;
+        assert!(matches!(answered, Err(ProjectGraphError::Property(_))), "{answered:?}");
+    }
+    Ok(())
+}
