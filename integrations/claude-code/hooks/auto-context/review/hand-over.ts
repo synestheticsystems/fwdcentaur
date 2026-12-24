@@ -2,13 +2,17 @@ import type { EngineInterface, SessionMessage } from 'claude-code'
 
 import { notice } from '../words'
 
-/** The last line of the hand-over a review prints; the skill fixes its form. */
-const RECORD_REVIEWED = /^Record reviewed at \d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?Z\s*$/m
+/**
+ * The last line of the hand-over a review prints; the skill fixes its form. It is the last line of the
+ * message that is not blank: a line quoted in a sentence, or shown in an example with something after
+ * it, makes no hand-over.
+ */
+const RECORD_REVIEWED = /(?:^|\n)Record reviewed at \d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?Z\s*$/
 
 /** What a look for a review's hand-over came to: one found, none in what was looked through, or why the mod could not look. */
 export type HandOverSearch = 'found' | 'none' | { unread: string }
 
-/** Whether a text is a hand-over that a review finished: it holds the review's last line. */
+/** Whether a text is a hand-over that a review finished: it ends with the review's last line. */
 export function isReviewedHandOver(text: string): boolean {
   return RECORD_REVIEWED.test(text)
 }

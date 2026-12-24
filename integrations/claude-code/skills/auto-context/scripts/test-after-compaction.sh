@@ -108,6 +108,17 @@ check 'a half-written last line, as in a live transcript, is skipped' grep -qF '
 
 check 'with no transcript to read it prints nothing and does not fail' test -z "$(after "$work/missing.jsonl")"
 
+t=$work/quoted.jsonl
+assistant "$t" "$handover"
+assistant "$t" $'The next one ends so:\n```\nRecord reviewed at 2026-11-13T09:00Z\n```\nShall I write it?'
+assistant "$t" 'The last one ends with: Record reviewed at 2026-11-13T02:06Z'
+out=$(after "$t")
+check 'neither an example of a hand-over nor a sentence that quotes its last line is taken for the hand-over' test "${out#*came after it.$'\n\n'}" = "$handover"
+
+t=$work/to-the-second.jsonl
+assistant "$t" $'**Intentions**\n1. Land parity.\n\nRecord reviewed at 2026-11-13T02:06:07Z\n'
+check 'a hand-over whose last line gives the time to the second is known, blank lines after it or not' grep -qx 'Record reviewed at 2026-11-13T02:06:07Z' <<< "$(after "$t")"
+
 # A hand-over of some 14,000 characters: forty paragraphs, the review's line last.
 long=$(for i in $(seq 1 40); do printf 'Intention %s. %s\n\n' "$i" "$(printf 'words of it %.0s' $(seq 1 28))"; done; printf 'Record reviewed at 2026-11-13T02:06Z')
 t=$work/long.jsonl

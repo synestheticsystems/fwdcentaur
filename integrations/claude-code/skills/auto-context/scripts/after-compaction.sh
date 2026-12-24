@@ -35,7 +35,7 @@ room=9800
 hand_over() {  # hand_over WHEN TRANSCRIPT [KEPT_ROW]
   jq -R -n -r --arg when "$1" --arg kept "${3:-}" '
     def text: if type == "string" then . else [.[]? | select(.type == "text") | .text] | join("\n") end;
-    def reviewed: test("(^|\\n)Record reviewed at [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(:[0-9]{2})?Z[ \\t]*(\\n|$)");
+    def reviewed: test("(^|\\n)Record reviewed at [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(:[0-9]{2})?Z\\s*\\z");
     reduce (inputs | fromjson? | select(.isSidechain | not)) as $r ({since: null, handover: null, row: null, followed: false};
       if $when == "after-compaction" and $r.subtype == "compact_boundary" then
         {since: ($r.timestamp // ""), handover: null, row: null, followed: false}

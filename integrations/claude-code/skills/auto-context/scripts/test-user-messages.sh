@@ -49,6 +49,22 @@ check 'last-review starts after the last line of the previous review, not at the
 grep -v 'Recorded the trailing-comma ruling' "$transcript" > "$work/no-review.jsonl"
 check 'last-review with no previous review prints every message' test "$("$scripts/user-messages.sh" "$work/no-review.jsonl" last-review | wc -l | tr -d ' ')" = 5
 
+
+# Two reviews of a session's own, the second to the second, and after it what is no review of its own.
+again=$work/two-reviews.jsonl
+cp "$transcript" "$again"
+transcript=$again
+assistant 2026-10-27T10:40:07.500Z $'Recorded the arrays ruling.\n\nRecord reviewed at 2026-10-27T10:40:07Z\n'
+user 2026-10-27T10:45:00.000Z human 'Report the position too.'
+only_the_last=$'2026-10-27T10:45:00.000Z\tturn\tReport the position too.'
+check 'last-review starts after the latest of two reviews, whose last line gives the time to the second' test "$("$scripts/user-messages.sh" "$again" last-review)" = "$only_the_last"
+assistant 2026-10-27T10:50:00.000Z 'The other session ended with: Record reviewed at 2026-10-27T10:49Z'
+assistant 2026-10-27T10:51:00.000Z $'The next one ends so:\n```\nRecord reviewed at 2026-10-28T09:00Z\n```\nShall I write it?'
+check 'neither a sentence that quotes the last line of a review nor an example of one is taken for a review' test "$("$scripts/user-messages.sh" "$again" last-review)" = "$only_the_last"
+row --arg t 2026-10-27T10:52:00.000Z '{type: "assistant", isSidechain: true, timestamp: $t, message: {role: "assistant", content: [{type: "text", text: "Record reviewed at 2026-10-27T10:52Z"}]}}'
+check 'nor is a review that a subagent ran' test "$("$scripts/user-messages.sh" "$again" last-review)" = "$only_the_last"
+transcript=$work/session.jsonl
+
 row --arg t 2026-10-27T10:30:00.000Z '{type: "user", timestamp: $t, message: {role: "user", content: "auto-context: this session was reset; what follows was kept."}}'
 check 'what the mod writes is not taken for the user’s words' test "$("$scripts/user-messages.sh" "$transcript")" = "$messages"
 row --arg t 2026-10-27T10:31:00.000Z '{type: "user", timestamp: $t, message: {role: "user", content: "auto-handoff: this session was reset; what follows was kept."}}'

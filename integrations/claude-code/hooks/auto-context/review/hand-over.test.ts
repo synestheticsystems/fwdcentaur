@@ -141,9 +141,24 @@ test('a hand-over whose last line gives the time to the second is known', OPTION
   expect(seen.compactions.length).toBe(1)
 })
 
-test('a sentence that quotes the last line of a hand-over makes none of the answer it stands in', OPTIONS, async ($, on) => {
+/** Answers that hold the last line of a hand-over and are none. */
+const NO_HAND_OVERS = [
+  ['a sentence that quotes the last line of a hand-over', 'The one before ends with: Record reviewed at 2026-11-03T21:40Z'],
+  ['a hand-over shown as an example in a code block', `It looks so:\n\n\`\`\`\n${HAND_OVER}\n\`\`\`\n\nShall I write it so?`],
+] as const
+
+for (const [what, answer] of NO_HAND_OVERS) {
+  test(`${what} makes none of the answer it stands in`, OPTIONS, async ($, on) => {
+    const { seen, end } = await session($, on, { tokens: 512_000 })
+    await end('ok')
+    await end(answer)
+    expect(seen.compactions).toEqual([])
+  })
+}
+
+test('a hand-over with blank lines after its last line is known', OPTIONS, async ($, on) => {
   const { seen, end } = await session($, on, { tokens: 512_000 })
   await end('ok')
-  await end('The one before ends with: Record reviewed at 2026-11-03T21:40Z')
-  expect(seen.compactions).toEqual([])
+  await end(`${HAND_OVER}\n\n`)
+  expect(seen.compactions.length).toBe(1)
 })

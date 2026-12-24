@@ -28,11 +28,12 @@ fi
 since=${1:-}
 
 if [ "$since" = last-review ]; then
-  # Only the assistant's own text counts: a skill body that shows the line as an example is a
-  # user-role record, and must not be taken for a review that happened.
+  # Only the assistant's own text counts, and there the line only where it is the last that is not
+  # blank: a skill's body that gives it as an example is a user-role record, and the session can
+  # quote it. Neither is a review that happened.
   since=$(jq -R -r 'fromjson? | select(.type == "assistant" and (.isSidechain | not))
     | .message.content[]? | select(.type == "text") | .text
-    | capture("Record reviewed at (?<t>[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(:[0-9]{2})?Z)").t' "$transcript" | tail -1)
+    | capture("(^|\\n)Record reviewed at (?<t>[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(:[0-9]{2})?Z)\\s*\\z").t' "$transcript" | tail -1)
 fi
 
 # Transcripts time each row to the millisecond; SINCE may stop at the minute.
