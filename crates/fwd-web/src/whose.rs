@@ -328,6 +328,7 @@ mod tests {
             found_for("nobody", None, Some(&no_one)),
             Found::Refused("No principal has the handle `nobody`.".into())
         );
+        assert_eq!(found_for("another", None, Some(&no_one)), Found::Waiting, "not this name's refusal");
     }
 
     #[test]
@@ -346,9 +347,10 @@ mod tests {
         lookup.keep(("Aa1Aa1Aa".into(), Answer::Principal(alice)));
         assert_eq!(shown("Bb2Bb2Bb"), Found::Principal(bob), "the late answer for the first is dropped");
         // Or it answers for the first before it answers for the second.
+        lookup.answered.set(None);
         route.set(Some("Cc3Cc3Cc".into()));
         lookup.keep(("Bb2Bb2Bb".into(), Answer::Principal(bob)));
-        assert_eq!(shown("Cc3Cc3Cc"), Found::Waiting, "of the name the route gives now nothing is known yet");
+        assert_eq!(lookup.answered.get_untracked(), None, "nothing is kept of a name the route has left");
         lookup.keep(("Cc3Cc3Cc".into(), Answer::Principal(alice)));
         assert_eq!(shown("Cc3Cc3Cc"), Found::Principal(alice));
     }
