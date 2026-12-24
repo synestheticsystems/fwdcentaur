@@ -76,10 +76,11 @@ fn grammar_without_it() -> clap::Command {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use clap::Parser;
 
     /// A command line names the command by its old name only where the old name is the word that
-    /// names the command, whatever options stand before it and after it; where the old name is the
-    /// value of an option, as a principal, a project or a session named so gives it, the command
+    /// names the command, whatever options stand before it and after it; where the old name is only
+    /// the value of an option, as a principal, a project or a session named so gives it, the command
     /// line names `context`. The sentence the old name is answered with names it and the command.
     #[test]
     fn the_old_name_is_the_word_that_names_the_command_and_never_an_options_value() {
@@ -88,6 +89,9 @@ mod tests {
             &["fwd", "--format", "json", "prime", "--timeout", "3"],
             &["fwd", "--as", "prime", "prime", "--session", "prime"],
         ] {
+            // A command line that no grammar takes would count as one by the old name too.
+            let read = Cli::try_parse_from(by_old_name).map(|cli| cli.command);
+            assert!(matches!(read, Ok(Command::Context { .. })), "{by_old_name:?}: {:?}", read.err());
             assert!(typed(by_old_name.iter().copied()), "{by_old_name:?}");
         }
         for by_its_name in [

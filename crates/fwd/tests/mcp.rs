@@ -5,7 +5,7 @@
 
 use anyhow::{anyhow, Result};
 use fwd_core::anchoring::git;
-use rmcp::model::{CallToolRequestParams, CallToolResult, RequestMetaObject};
+use rmcp::model::{CallToolRequestParams, CallToolResult, ErrorCode, RequestMetaObject};
 use rmcp::service::{RunningService, ServiceError};
 use rmcp::transport::StreamableHttpClientTransport;
 use rmcp::{RoleClient, ServiceExt};
@@ -323,6 +323,7 @@ async fn a_call_fwd_cannot_attribute_is_refused_and_runs_nothing() -> Result<()>
         let Err(ServiceError::McpError(error)) = unknown else {
             return Err(anyhow!("{name} is not refused as a protocol error: {unknown:?}"));
         };
+        assert_eq!(error.code, ErrorCode::INVALID_PARAMS, "{name}");
         assert_eq!(error.message, format!("no tool is named `{name}`"));
     }
     Ok(())
