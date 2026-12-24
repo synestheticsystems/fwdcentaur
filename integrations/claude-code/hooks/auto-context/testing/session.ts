@@ -1,6 +1,6 @@
 import { mock } from 'claude-code/testing'
 import type { Engine as TestEngine } from 'claude-code/testing'
-import type { On, PromptOrigin, SessionMessage } from 'claude-code'
+import type { On, PromptOrigin, SessionCompactTrigger, SessionMessage } from 'claude-code'
 
 import type { AutoContextState } from '../../../types'
 
@@ -68,6 +68,8 @@ export type Engine = {
   compactWaits?: number
   /** Another mod answers the compaction that a /compact raises, and the mod under test never hears of it. */
   compactionAnsweredElsewhere?: boolean
+  /** A settings hook beneath the mod leaves every compaction out, for this reason. */
+  compactionBlocked?: string
   /** The engine refuses the prompt that would start the session again, for this reason. */
   startRefused?: string
   /** The prompt that would start the session again rejects. */
@@ -80,8 +82,7 @@ export type Engine = {
   since?: SessionMessage[]
   /** The read of those rows is refused. */
   denyRows?: boolean
-  /** The conversation a /compact runs over, when it matters what it holds. */
-  conversation?: SessionMessage[]
+
   /** What the session's state holds as the test begins: what the mod stored before a reload. */
   stored?: AutoContextState
 }
@@ -97,7 +98,7 @@ export async function session($: TestEngine, on: On, engine: Engine) {
   const toasts: string[] = []
   const rowReads: string[] = []
   const summarized: string[] = []
-  let stands: readonly SessionMessage[] = []
+  let conversation: readonly SessionMessage[] = [{ role: 'user', text: 'earlier talk', toolUses: [] }]
   let held = engine.stored ?? null
   const clock = mock.clock(on)
   on('session.start', (_, e) => ({ cwd: e.cwd }))
@@ -182,22 +183,20 @@ export async function session($: TestEngine, on: On, engine: Engine) {
       if (engine.compactWaits !== undefined) {
         await clock.sleep(engine.compactWaits)
       }
-      const messages = engine.conversation ?? [{ role: 'user' as const, text: 'earlier talk', toolUses: [] }]
-      const compaction = engine.compactionAnsweredElsewhere ? { messages } : await $.session.compact({ trigger: 'manual', messages, instructions: e.args })
-      if (compaction.skip !== undefined) {
-        return { text: compaction.skip }
+      const skipped = engine.compactionAnsweredElsewhere ? compacted(conversation) : await compactAs('manual', e.args)
+      if (skipped !== undefined) {
+        return { text: skipped }
       }
       seen.compactions.push(e.args)
-      stands = compaction.messages
-      if (!engine.compactLeavesContext) {
-        engine.tokens = undefined
-      }
       return { text: 'Compacted' }
     }
     throw new Error(`unexpected command ${e.command}`)
   })
   // The summarizer beneath the mod: what each compaction that reached it was told.
   on('session.compact', (_, e) => {
+    if (engine.compactionBlocked !== undefined) {
+      return { skip: engine.compactionBlocked }
+    }
     summarized.push(e.instructions ?? '')
     return { messages: [{ role: 'user', text: 'the summary', toolUses: [] }] }
   })
@@ -219,11 +218,31 @@ export async function session($: TestEngine, on: On, engine: Engine) {
   on('classic.PostToolBatch', () => (engine.afterBatch === undefined ? {} : { additionalContext: [engine.afterBatch] }))
   on('skill.prompt', (_, e) => ({ text: e.text }))
 
+  /** The conversation is compacted to these messages: no size to read is left, unless the test says that the context stands as it was. */
+  function compacted(messages: readonly SessionMessage[]) {
+    conversation = messages
+    if (!engine.compactLeavesContext) {
+      engine.tokens = undefined
+    }
+  }
+
+  /** The conversation, as the session has written it, is compacted as the engine does it; a compaction that a hook leaves out answers why. One computed ahead of time installs nothing. */
+  async function compactAs(trigger: SessionCompactTrigger, instructions?: string) {
+    const { skip, messages } = await $.session.compact({ trigger, messages: conversation, instructions })
+    if (messages !== undefined && trigger !== 'precompute') {
+      compacted(messages)
+    }
+    return skip
+  }
+
   /** A turn of the main conversation begins, or a subagent's. */
   const turnStarts = (agentId?: string) => $.turn.start({ text: '', turnId: 't', agentId })
 
   /** A turn ends, and what the mod put off to its end runs as far as it can with the clock standing still. */
   async function turnEnds(answer: string, reason: 'answer' | 'aborted' | 'error' = 'answer', agentId?: string) {
+    if (agentId === undefined && answer !== '') {
+      conversation = [...conversation, { role: 'assistant', text: answer, toolUses: [] }]
+    }
     await $.turn.complete({ answer, reason, turnId: 't', durationMs: 1, isAborted: reason === 'aborted', agentId })
     await clock.settle()
   }
@@ -282,11 +301,14 @@ export async function session($: TestEngine, on: On, engine: Engine) {
   /** What the session's state holds now. */
   const stored = () => held
 
-  /** The conversation as the last compaction left it. */
-  const conversation = () => stands
+  /** The person types /compact, with these words after it, and it has its turn. */
+  const typeCompact = (words?: string) => compactAs('manual', words)
+
+  /** The conversation as it stands: what the session has written since the last compaction, after what that one left. */
+  const conversationNow = () => conversation
 
   // The mod's clock begins with the session, as the engine raises its start for each load of the module.
   await $.session.start({ cwd: '/work', surface: null, isInteractive: false })
 
-  return { seen, toasts, rowReads, summarized, end, turnStarts, turnEnds, batch, loadSkill, beginReview, reviewCommand, typeReview, typeHandoff, agentBeginsReview, agentHandsOff, type, notify, stored, conversation, clock }
+  return { seen, toasts, rowReads, summarized, end, turnStarts, turnEnds, batch, loadSkill, beginReview, reviewCommand, typeReview, typeHandoff, agentBeginsReview, agentHandsOff, type, notify, typeCompact, compactAs, stored, conversationNow, clock }
 }

@@ -1,11 +1,12 @@
 import type { EngineInterface, SessionCompactInput, SessionCompactResult } from 'claude-code'
 
 import type { AutoContextState } from '../../../types'
+import { keepingReview } from '../review/starter'
 import { changeStored, moveTo, stored, waitingForGrowth, watchingFrom } from '../state'
 import type { Phase } from '../state'
 import { notice, RESET_DROPPED, RESET_NOTE, SUMMARY_SHAPE, summaryInstructions, thousands } from '../words'
 import { keptFromHandOver } from './kept'
-import { compactionBegan, startAfter, startIsOwed, startIsToCome } from './new-start'
+import { compactionBegan, dropNewStart, startAfter, startIsOwed, startIsToCome } from './new-start'
 import type { NewStart } from './new-start'
 
 /** Compactions that left the context as large as before, before the mod gives up on this reset. */
@@ -171,6 +172,22 @@ export async function answerCompaction($: EngineInterface, compaction: SessionCo
   // token: should it stop being the row's id, the script matches no row and prints the hand-over.
   keptRow = kept?.[0]?.handle
   return kept === undefined ? undefined : { messages: [{ role: 'user', text: RESET_NOTE, toolUses: [] }, ...kept] }
+}
+
+/**
+ * Ends the mod's reset, wherever it stood, where another hand has compacted the main conversation:
+ * the person's /compact or the engine's own compaction. The mod watches from the threshold again,
+ * a /compact of its own that still waits is left out when its turn comes, and no new start comes:
+ * what follows is not the mod's to begin. The mark of a review that runs meanwhile stays until its
+ * turn ends. One that was left out changes nothing, and neither does one computed ahead of time,
+ * which installs nothing.
+ */
+export async function conversationCompacted($: EngineInterface, compaction: SessionCompactInput, result: SessionCompactResult, threshold: number): Promise<void> {
+  if (compaction.agentId !== undefined || compaction.trigger === 'precompute' || result.skip !== undefined || isTheModsCompaction(compaction)) {
+    return
+  }
+  dropNewStart()
+  await changeStored($, held => (held === null ? held : keepingReview(watchingFrom(threshold), held)))
 }
 
 /** Whether a compaction is one that a /compact of this mod's raised: the main conversation's, started with the words the mod runs /compact with, which nobody types. */

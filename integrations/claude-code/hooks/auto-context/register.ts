@@ -1,6 +1,6 @@
 import type { Register } from 'claude-code'
 
-import { answerCompaction, summarizerInstructions, takeKeptRow } from './reset/compaction'
+import { answerCompaction, conversationCompacted, summarizerInstructions, takeKeptRow } from './reset/compaction'
 import { IDLE_MOMENT, mainTurnStarted, promptEntered, startIfIdle } from './reset/new-start'
 import { withReviewInputs } from './review/inputs'
 import { isTheModsOwn, reviewRaisedByHand, skillExpanded } from './review/starter'
@@ -82,9 +82,12 @@ export const register: Register = (on, options) => {
   })
 
   // A compaction the mod does not answer itself, the person's and the engine's as much as its own,
-  // is told what its summary opens with and passed on to the summarizer.
+  // is told what its summary opens with and passed on to the summarizer. One that went through and is
+  // not the mod's own ends the reset the mod had under way.
   on('session.compact', async ($, e, next) => {
-    return (await answerCompaction($, e)) ?? next({ ...e, instructions: summarizerInstructions(e) })
+    const result = (await answerCompaction($, e)) ?? (await next({ ...e, instructions: summarizerInstructions(e) }))
+    await conversationCompacted($, e, result, threshold)
+    return result
   })
 
   // `after-compaction.sh`, the SessionStart hook that follows a compaction, prints the hand-over

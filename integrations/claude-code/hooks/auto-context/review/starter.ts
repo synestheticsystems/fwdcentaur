@@ -99,6 +99,11 @@ export function reviewRuns(current: AutoContextState): boolean {
   return current.review !== undefined && current.review !== 'raised'
 }
 
+/** Where the mod stands next, with the mark of the review that is raised or runs meanwhile, which only its turn's end takes away. */
+export function keepingReview(next: AutoContextState, { review }: AutoContextState): AutoContextState {
+  return review === undefined ? next : { ...next, review }
+}
+
 /** Forgets the review that ran in the turn that ended, or was raised in it, where nothing else of the state changes. */
 export async function forgetReview($: EngineInterface): Promise<void> {
   await changeStored($, held => {

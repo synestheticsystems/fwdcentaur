@@ -73,12 +73,12 @@ test("a subagent's own compaction is left to the summarizer", OPTIONS, async ($,
 })
 
 test("the mod's own compaction keeps such a hand-over too, whatever it was to tell the summarizer", OPTIONS, async ($, on) => {
-  const { seen, summarized, conversation, end } = await session($, on, { tokens: 512_000, conversation: [say('user', 'hi'), say('assistant', HAND_OVER_WITH_WORKING_KNOWLEDGE)] })
+  const { seen, summarized, conversationNow, end } = await session($, on, { tokens: 512_000 })
   await end('ok')
   await end(HAND_OVER_WITH_WORKING_KNOWLEDGE)
   expect(seen.compactions.length).toBe(1)
   expect(summarized).toEqual([])
-  expect(conversation()[1]?.text).toBe(HAND_OVER_WITH_WORKING_KNOWLEDGE)
+  expect(conversationNow()[1]?.text).toBe(HAND_OVER_WITH_WORKING_KNOWLEDGE)
 })
 
 /** Stands for the settings hooks beneath the mod, `after-compaction.sh` among them, and records what each SessionStart hands them on standard input. */

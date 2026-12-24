@@ -5,7 +5,7 @@ import { afterFailedCompaction, compactAfterThisHook, isCompactionQueued, sayIfG
 import { dropNewStart, mainTurnEnded } from './reset/new-start'
 import { handOverSince, isReviewedHandOver } from './review/hand-over'
 import { askForReview } from './review/request'
-import { forgetReview, isLeftToThePerson, reviewRuns, withAgentsReview } from './review/starter'
+import { forgetReview, isLeftToThePerson, keepingReview, reviewRuns, withAgentsReview } from './review/starter'
 import type { ToolCall } from './review/starter'
 import { ASK_AGAIN_AFTER, changeStored, moveTo, standing, stored, waitingForGrowth, watchingAfterDrop, watchingFrom } from './state'
 import type { Phase } from './state'
@@ -82,7 +82,7 @@ function afterBatch(current: AutoContextState, calls: readonly ToolCall[], size:
 function measured(awaited: Phase<'measuring'>, tokens: number, threshold: number): AutoContextState {
   const stillLarge = awaited.stopped ? waitingForGrowth(tokens, threshold) : afterFailedCompaction(awaited, tokens, threshold)
   const reset = tokens < threshold ? watchingFrom(threshold) : stillLarge
-  return awaited.review === undefined ? reset : { ...reset, review: awaited.review }
+  return keepingReview(reset, awaited)
 }
 
 /**
@@ -159,7 +159,7 @@ async function decideWhatFollows($: EngineInterface, turn: EndedTurn, threshold:
   } else if (current.phase === 'compacting') {
     await turnEndedCompacting($, current, context.tokens, threshold)
   } else if (current.phase === 'reviewing') {
-    await turnEndedReviewing($, current, turn.answer, tokens, threshold)
+    await turnEndedReviewing($, current, turn.answer, context.tokens, threshold)
   } else {
     await turnEndedWatching($, current, current !== before, turn, context, threshold)
   }
@@ -189,9 +189,16 @@ async function turnEndedCompacting($: EngineInterface, pending: Phase<'compactin
  * followed by the reset, whether the mod's review wrote it or the agent did of its own accord.
  * With none, the mod's review has failed if it ran in this turn, and so has one that never began
  * once the context has grown: it is asked for once more, and after the last time the reset runs
- * without one. Any other turn ran ahead of the review, which is still to come.
+ * without one. Any other turn ran ahead of the review, which is still to come. Below the threshold
+ * another hand has made the reset, and nothing is run or started: the mod watches again.
  */
-async function turnEndedReviewing($: EngineInterface, asked: Phase<'reviewing'>, answer: string, tokens: number, threshold: number): Promise<void> {
+async function turnEndedReviewing($: EngineInterface, asked: Phase<'reviewing'>, answer: string, size: number | undefined, threshold: number): Promise<void> {
+  if (size !== undefined && size < threshold) {
+    await moveTo($, watchingFrom(threshold))
+    return
+  }
+  // No size is known where no response has come since a compaction or a /clear.
+  const tokens = size ?? 0
   const search = isReviewedHandOver(answer) ? 'found' : await handOverSince($, asked.askedAfter)
   if (search === 'found') {
     await compactAfterThisHook($, { reviewed: true, attempt: 1 }, tokens, threshold)
