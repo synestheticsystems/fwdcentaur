@@ -15,9 +15,10 @@
 //! every principal headed "assign", with "no one" first, which showed the assignee again.
 //!
 //! An id a principal had before it was renumbered counts as its id. The page holds no collection
-//! of those, so before the box reads a name that no principal has, it asks the daemon for the
-//! project's former ids that start with it (`store::former_ids_for_principal_named`). What becomes
-//! of the answer when the box, or whom the page acts as, has changed meanwhile is `name_box.rs`'s.
+//! of those, so before the box reads a name that no principal has and that may be an id, it asks
+//! the daemon for the project's former ids that start with it
+//! (`store::former_ids_for_principal_named`). What becomes of the answer when the box, or whom the
+//! page acts as, has changed meanwhile is `name_box.rs`'s.
 //!
 //! What the control shows and whom the box assigns are worked out as data and tested natively, and
 //! so is that a write which leaves the assignee as it is draws nothing again ([`drawn`]).

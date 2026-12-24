@@ -9,8 +9,8 @@
 //!
 //! Which ids are asked about, what was answered and when an answer is let go is decided here:
 //!
-//! - A reader meets an id in a closure ([`FormerIdLookups::current`]). The id is asked about once the
-//!   daemon has answered the page's standing queries and none of them lists a record by it
+//! - A reader meets an id in a closure ([`FormerIdLookups::current`]). The id is asked about once
+//!   the daemon has answered the page's standing queries and none of them lists a record by it
 //!   ([`Standing`]), as a lookup names a record the page does not list only then
 //!   (`store::look_up`); an id the page lists is taken as it is, with no read.
 //! - An id is asked about once, however many readers name it, and what the daemon answered is
@@ -23,11 +23,12 @@
 //!   nothing here has it until its readers let it go, and may need the page loaded again.
 //! - A read that failed is told apart from the answer that the project keeps no such former id
 //!   ([`FormerIdAnswer`]), and neither it nor a read still under way is taken for an id that
-//!   nothing holds: what says so of an id asks here first ([`FormerIdLookups::unanswered`]). It is made
-//!   again once each time the connection to the daemon comes back
-//!   ([`FormerIdLookups::ask_again_on_return`]), and never at a settling: while the connection is down
-//!   a read fails at once and runs its readers again, and what they then name would have it made
-//!   again without end.
+//!   nothing holds: what says so of an id asks here first ([`FormerIdLookups::unanswered`]). It is
+//!   made again once each time the connection to the daemon comes back
+//!   ([`FormerIdLookups::ask_again_on_return`]): the return puts its id among those the next
+//!   settling asks about. No settling does so by itself: while the connection is down a read fails
+//!   at once and runs its readers again, and what they then name would have it made again without
+//!   end.
 //! - A name typed into a picker is read where the page can wait, in the task its event's callback
 //!   starts ([`own_former_ids_starting`]), and only when it may be an id: a whole id, or its first
 //!   six characters or more ([`may_be_ids`]). A name of fewer characters is no start of an id by
@@ -127,7 +128,8 @@ struct Settled {
 struct Asked {
     leases: Leases,
     /// What the daemon answered of each id it was asked about, [`FormerIdAnswer::Waiting`] until
-    /// it has: the ids some reader named when the ids were last settled.
+    /// it has: the ids some reader named when the ids were last settled, less those that a return
+    /// of the connection has since put among the ids to ask about again ([`Asked::ask_again`]).
     answers: BTreeMap<EntityId, FormerIdAnswer>,
     /// The ids for the next settling to ask about: those whose first reader came since the ids
     /// were last settled, and those whose read failed, once the connection has come back since
@@ -175,12 +177,13 @@ impl Asked {
     }
 
     /// The settling on its way arrives. It goes by the ids whose readers came or went since the
-    /// last one, and not by every id readers name. Each id whose last reader went and that no
-    /// reader names now is let go, with what was answered of it, whether or not the daemon was
-    /// asked about it yet; and each id newly named that a reader still names and the daemon was
-    /// not asked about is to be asked about now, once. A reader that ran again meanwhile, giving
-    /// its id back and naming it anew, finds its answer kept, or its read still under way, and
-    /// starts no second read.
+    /// last one and those a return of the connection put up to be asked about again
+    /// ([`Asked::ask_again`]), and not by every id readers name. Each id whose last reader went and
+    /// that no reader names now is let go, with what was answered of it, whether or not the daemon
+    /// was asked about it yet; and each id newly named, or put up again, that a reader still names
+    /// and that has neither an answer nor a read under way is to be asked about now, once. A reader
+    /// that ran again meanwhile, giving its id back and naming it anew, finds its answer kept, or
+    /// its read still under way, and starts no second read.
     fn settle(&mut self) -> Settled {
         self.pending = false;
         self.settlings += 1;

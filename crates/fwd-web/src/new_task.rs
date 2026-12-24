@@ -307,7 +307,7 @@ impl Pick {
         }
     }
 
-    /// Whether the box holds `typed` still; not once the form is gone.
+    /// Whether the box holds `typed` still; not once the draft is gone.
     fn holds(self, typed: &str) -> bool {
         self.typed.try_get_untracked().as_deref() == Some(typed)
     }

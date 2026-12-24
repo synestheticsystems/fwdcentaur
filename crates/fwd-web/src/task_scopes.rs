@@ -117,9 +117,10 @@ fn offered_as(text: &str, offered: &[(EntityId, String)]) -> Option<EntityId> {
 /// for a name that no former id changes the reading of, so that nothing is asked and no failed
 /// read stands in its way: an option of the box ([`offered_as`]), the whole id of a scope among
 /// `all`, and a scope's title, in any case (`fwd_core::ops::scope_titled`), one that several
-/// share too, which is refused as it is; and none for a blank. The start of an id is handed on
-/// even where a scope's id starts so, since an id another scope had before may start so too, which
-/// refuses the name.
+/// share too, which names the one the box offers where the task is in the others, and else is
+/// refused ([`scope_named`]); and none for a blank. The start of an id is handed on even where a
+/// scope's id starts so, since an id another scope had before may start so too, which refuses the
+/// name.
 fn unsettled<'a>(text: &'a str, offered: &[(EntityId, String)], all: &[(EntityId, String)]) -> Option<&'a str> {
     let name = text.trim();
     let whole_id = name.parse::<EntityId>().is_ok_and(|id| all.iter().any(|(held, _)| *held == id));

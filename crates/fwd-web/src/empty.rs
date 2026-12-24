@@ -57,19 +57,21 @@ pub enum Nothing {
     AllNotYetDue,
     /// The Scopes page: no scope.
     Scopes,
-    /// A task's panel, for an id no task has.
+    /// A task's panel, for an id the page holds no task by: one that is still on its way, that
+    /// could not be read, or that there is none of, by what the daemon answered ([`says`]). So it
+    /// is with the three after it.
     Task(EntityId),
-    /// A decision's panel, for an id no decision has.
+    /// A decision's panel, for an id the page holds no decision by.
     Decision(EntityId),
-    /// A scope's panel on the Scopes page, for an id no scope has.
+    /// A scope's panel on the Scopes page, for an id the page holds no scope by.
     Scope(EntityId),
-    /// A highlight's page, for an id no highlight has.
+    /// A highlight's page, for an id the page holds no highlight by.
     Highlight(EntityId),
 }
 
 impl Nothing {
-    /// The record there is none of, for the panel of one: the id its route names and its kind.
-    /// The daemon answers for that id by itself, beside the standing queries.
+    /// The record the page does not hold, for the panel of one: the id its route names and its
+    /// kind. The daemon answers for that id by itself, beside the standing queries.
     fn record(&self) -> Option<(EntityId, Model)> {
         match self {
             Nothing::Task(id) => Some((*id, Model::Task)),

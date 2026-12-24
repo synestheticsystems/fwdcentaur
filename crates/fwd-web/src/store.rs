@@ -436,9 +436,11 @@ fn moved<I>(change: &ItemChange<I>) -> Option<Moved> {
 /// whether a trigger has a reader left, so a trigger whose readers are all gone stays until then:
 /// the map holds at most one small entry for each id the page has looked up. The page looks up
 /// the entities its standing queries hold in full, by which the map grows as they do, by far less;
-/// and it looks up ids it never holds, whose entries stay, since nothing arrives or leaves by them:
-/// those records had before they were renumbered, which a route or a text still names
-/// (`store/former_id_lookups.rs`), and of which there are no more than the project's former ids.
+/// and it looks up ids it never holds, whose entries stay, since nothing arrives or leaves by them.
+/// Those are ids that records had before they were renumbered, which a route or a text still names
+/// (`store/former_id_lookups.rs`), of which there are no more than the project's former ids; and
+/// ids that nothing has or had, which a route or a text may hold too, and which nothing bounds but
+/// what the page is given to read.
 #[derive(Clone, Default)]
 pub struct Arrivals(Arc<Mutex<HashMap<EntityId, ArcTrigger>>>);
 
@@ -726,7 +728,9 @@ pub fn followed_task(id: EntityId) -> Option<Followed<TaskView>> {
 /// the node holds no such record. An id that a reader also asked the daemon about as one a record
 /// may have had before ([`current`]) is loading until that read has answered too, and could not be
 /// read where it failed: that the node holds no record by such an id does not say that it names
-/// none. Read inside a closure, which then runs again when that changes.
+/// none. Read inside a closure, which then runs again when that changes. Of such an id's read it
+/// hears only where a reader has named the id through [`current`] first: a closure that asks here
+/// before any has is not run again when one does.
 pub fn answer(id: EntityId, model: Option<Model>) -> Answer {
     if let Some(unanswered) = store().former_id_lookups.unanswered(id) {
         return unanswered;
