@@ -1,20 +1,13 @@
-use crate::carried::{carried, creation, faults_after, general, judged, partner, OLD};
+use super::left::{Account, Reason, Tally};
+use crate::carried::{carried, creation, faults_after, general, judged, OLD};
 use crate::findings::{Check, Finding};
-use crate::store::{Component, Entries, Id, Operation, Origin};
+use crate::store::{Entries, Id, Operation, Origin};
 
 #[test]
 fn the_fixture_carried_over_by_the_rules_has_no_fault_and_its_known_counts() {
     let (found, counts, comparison) = judged(&OLD, &carried(&OLD).store());
     assert_eq!(found, Vec::<Finding>::new());
     for (what, number) in [
-        ("old records: carried", 462),
-        ("old records: system root", 1),
-        ("old records: minted definition", 209),
-        ("old records: minted kind of edge", 20),
-        ("old records: moved definition", 36),
-        ("old records: undone session record", 1),
-        ("old events: carried", 659),
-        ("old events: undone session record", 3),
         ("pairs of records", 462),
         ("pairs of events", 659),
         ("entries under a task's hold", 41),
@@ -24,24 +17,21 @@ fn the_fixture_carried_over_by_the_rules_has_no_fault_and_its_known_counts() {
     ] {
         assert_eq!(counts.get(what), Some(&number), "{what}");
     }
-    let accounted = |of: &str| -> u64 {
-        counts.iter().filter(|(what, _)| what.starts_with(&format!("old {of}: "))).map(|(_, number)| number).sum()
+    let tally = |records, events| Tally { records, events };
+    let left = [
+        (Reason::SystemRoot, tally(1, 1)),
+        (Reason::MintedDefinition, tally(209, 209)),
+        (Reason::MintedKindOfEdge, tally(20, 20)),
+        (Reason::MovedDefinition, tally(36, 36)),
+        (Reason::UndoneSessionRecord, tally(1, 3)),
+    ];
+    assert_eq!(comparison.account, Account { carried: tally(462, 659), left: left.into() });
+    assert_eq!((OLD.records.len(), OLD.events.len()), (729, 928));
+    let [reference] = &comparison.carried_as_it_is.absent_references[..] else {
+        panic!("{:?}", comparison.carried_as_it_is.absent_references)
     };
-    assert_eq!((accounted("records"), accounted("events")), (729, 928));
-    let [reference] = &comparison.absent_references[..] else { panic!("{:?}", comparison.absent_references) };
     assert_eq!((reference.property.as_str(), reference.known_by_a_former_id), ("relation.to_id", true));
     assert!(comparison.row_order.iter().all(|order| order.out_of_place.is_empty()));
-}
-
-#[test]
-fn a_new_record_that_no_old_one_became_is_a_fault() {
-    let found = faults_after(|new| {
-        let notification = OLD.catalog.labelled("notification").next().unwrap();
-        let mut event = creation(Id([9; 32]));
-        event.operations.push(Operation::Membership(Component::Defined(partner(notification))));
-        new.events.push(event);
-    });
-    assert_eq!(found, [Check::NewRecordWithoutPartner].into());
 }
 
 #[test]

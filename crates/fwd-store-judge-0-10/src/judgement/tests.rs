@@ -3,18 +3,19 @@ use std::path::{Path, PathBuf};
 
 use rusqlite::Connection;
 
-use super::{judge, Judgement};
-use crate::carried::{carried, judged as judged_in_memory, OLD, TABLE};
+use super::{judge_folders, judge_stores, Judgement};
+use crate::carried::{carried, fixture_folder, judged as judged_in_memory, OLD, TABLE};
 use crate::findings::Check;
+use crate::folder::{DataFolder, NEW_STORE, OLD_STORE};
 use crate::published_file::Things;
 use crate::store::{Component, Operation, Property, StoreFile, Value};
 
 fn fixture() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/store-c8df01cc/migrated/store.sqlite")
+    fixture_folder("migrated").join(OLD_STORE)
 }
 
 fn judged(old: &Path, new: &Path) -> Judgement {
-    judge(&StoreFile::open(old).unwrap(), &StoreFile::open(new).unwrap(), &TABLE).unwrap()
+    judge_stores(&StoreFile::open(old).unwrap(), &StoreFile::open(new).unwrap(), &TABLE).unwrap()
 }
 
 /// The fixture's store beside one that nothing of it was carried into, which has a fault of its own.
@@ -103,4 +104,22 @@ fn nothing_is_compared_with_an_old_store_that_does_not_hold_together() {
     let checks: Vec<Check> = judgement.findings.iter().map(|finding| finding.check).collect();
     assert_eq!(checks, [Check::Attested]);
     assert!(judgement.to_string().ends_with("so nothing was compared\n"));
+}
+
+#[test]
+fn a_folder_is_judged_by_its_store_and_by_its_files_and_both_are_named() {
+    let scratch = tempfile::tempdir().unwrap();
+    let stranger = Things::new().write(scratch.path());
+    let new = scratch.path().join("new");
+    std::fs::create_dir(&new).unwrap();
+    std::fs::rename(stranger, new.join(NEW_STORE)).unwrap();
+    let read = |path: &Path| DataFolder::read(path).unwrap();
+    let judge = || judge_folders(&read(&fixture_folder("migrated")), &read(&new), &TABLE).unwrap();
+    let judgement = judge();
+    let failed = judgement.failed_checks();
+    for check in [Check::SignpostMissing, Check::FileMissing, Check::OldRecordWithoutPartner, Check::MarkNotDefined] {
+        assert_eq!(failed.contains_key(&check), check != Check::MarkNotDefined, "{check:?}");
+    }
+    assert!(!judgement.passes());
+    assert_eq!(judge().to_string(), judgement.to_string());
 }

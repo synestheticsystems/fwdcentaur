@@ -1,0 +1,107 @@
+use std::collections::BTreeSet;
+use std::fs;
+use std::path::Path;
+
+use super::{ReportError, ReportFolder, VERDICT};
+use crate::carried::{carried, fixture_folder, judged, partner, record, OLD, TABLE};
+use crate::folder::{DataFolder, NEW_STORE};
+use crate::judgement::Judgement;
+
+/// The judgement on the fixture's store and the one it was carried over to in memory.
+fn good() -> Judgement {
+    let (findings, counts, comparison) = judged(&OLD, &carried(&OLD).store());
+    Judgement { findings, counts, comparison: Some(comparison) }
+}
+
+/// Writes the report on `judgement` into a folder, with a file in the place of the new store.
+fn write(judgement: &Judgement, scratch: &Path) -> std::path::PathBuf {
+    let new = scratch.join("new");
+    fs::create_dir_all(&new).unwrap();
+    fs::write(new.join(NEW_STORE), "abc").unwrap();
+    let (old, report) = (fixture_folder("migrated"), scratch.join("made/for/the/report"));
+    let folder = ReportFolder::make(&report, [&old, &new]).unwrap();
+    folder.write(judgement, (&DataFolder::read(&old).unwrap(), &DataFolder::read(&new).unwrap()), &TABLE).unwrap();
+    report
+}
+
+/// The lines of a file of columns, without its heading.
+fn rows(report: &Path, name: &str, heading: &str) -> Vec<String> {
+    let text = fs::read_to_string(report.join(name)).unwrap();
+    assert!(text.ends_with('\n') && !text.contains('\r'));
+    let mut lines = text.lines().map(str::to_owned);
+    assert_eq!(lines.next().as_deref(), Some(heading));
+    let lines: Vec<String> = lines.collect();
+    assert!(lines.is_sorted(), "{name}");
+    lines
+}
+
+#[test]
+fn the_verdict_says_whether_the_folder_passed_and_of_which_stores() {
+    let scratch = tempfile::tempdir().unwrap();
+    let mut judgement = good();
+    let said = |judgement: &Judgement| fs::read_to_string(write(judgement, scratch.path()).join(VERDICT)).unwrap();
+    let verdict: serde_json::Value = serde_json::from_str(&said(&judgement)).unwrap();
+    let expected = serde_json::json!({
+        "passed": true,
+        "old_store_sha256": "82ddff776e872875039e76f7af97354a7555e94f81166a7e8ad552d19c066775",
+        "new_store_sha256": "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+    });
+    assert_eq!(verdict, expected);
+    judgement.comparison = None;
+    assert!(said(&judgement).contains("\"passed\":false"), "a judgement that compared nothing");
+}
+
+#[test]
+fn the_maps_name_every_pair_and_the_records_left_have_their_reason() {
+    let scratch = tempfile::tempdir().unwrap();
+    let report = write(&good(), scratch.path());
+    let records = rows(&report, "record-map.tsv", "old record\tnew record");
+    let task = record("Sweep the pier");
+    assert_eq!(records.len(), 462);
+    assert!(records.contains(&format!("{task}\t{}", partner(task))));
+
+    let events = rows(&report, "event-map.tsv", "old event\tnew event\tgeneration\told record\tnew record");
+    assert_eq!(events.len(), 659);
+    let board = record("Draw and hang the north pier's board");
+    let last = OLD.events_of(&OLD.records[&board]).last().unwrap();
+    let line = [last.id, partner(last.id)].map(|id| id.to_string()).join("\t");
+    let line = format!("{line}\t{}\t{board}\t{}", last.generation(), partner(board));
+    assert!(last.generation() > 1 && events.contains(&line), "{line}");
+
+    let left = rows(&report, "not-carried.tsv", "old record\treason\tnew id");
+    assert_eq!(left.len(), 267);
+    let reasons: BTreeSet<&str> = left.iter().map(|line| line.split('\t').nth(1).unwrap()).collect();
+    let five = ["system root", "minted definition", "minted kind of edge", "moved definition", "undone session record"];
+    assert_eq!(reasons, five.into());
+    // The table gives a minted definition an id, and has none for one of fwd's own that moved.
+    let quotation = TABLE.component("text.quotation").unwrap();
+    let line = format!("{}\tminted definition\t{}", quotation.old_id, quotation.new_id.unwrap());
+    assert!(left.contains(&line), "{line}");
+    let title = crate::carried::own_property(&OLD, "task", "title");
+    assert!(left.contains(&format!("{title}\tmoved definition\t")));
+}
+
+#[test]
+fn a_report_in_a_folder_that_is_judged_is_refused_and_nothing_is_made_there() {
+    let scratch = tempfile::tempdir().unwrap();
+    let [old, new] = ["old", "new"].map(|name| scratch.path().join(name));
+    for folder in [&old, &new] {
+        fs::create_dir(folder).unwrap();
+    }
+    for folder in [&old, &new] {
+        for report in [folder.clone(), folder.join("a/report")] {
+            let refused = ReportFolder::make(&report, [&old, &new]);
+            assert!(matches!(refused, Err(ReportError::InAJudgedFolder(found)) if found == *folder));
+        }
+        assert_eq!(fs::read_dir(folder).unwrap().count(), 0);
+    }
+}
+
+#[test]
+fn an_earlier_verdict_is_gone_before_the_next_judgement_begins() {
+    let scratch = tempfile::tempdir().unwrap();
+    let report = write(&good(), scratch.path());
+    assert!(report.join(VERDICT).exists());
+    ReportFolder::make(&report, [&fixture_folder("migrated"), &scratch.path().join("new")]).unwrap();
+    assert!(!report.join(VERDICT).exists() && report.join("report.txt").exists());
+}

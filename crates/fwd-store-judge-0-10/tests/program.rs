@@ -1,0 +1,52 @@
+//! What a program or a script that runs the judge goes by: its arguments, its last words and its status.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+fn fixture() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/store-c8df01cc/migrated")
+}
+
+fn run(arguments: &[(&str, &Path)]) -> Output {
+    let mut judge = Command::new(env!("CARGO_BIN_EXE_fwd-store-judge-0-10"));
+    for (name, path) in arguments {
+        judge.arg(name).arg(path);
+    }
+    judge.output().unwrap()
+}
+
+fn definitions() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("src/definitions/definitions.tsv")
+}
+
+#[test]
+fn the_version_is_told_alone_and_with_no_other_argument() {
+    let judge = Path::new(env!("CARGO_BIN_EXE_fwd-store-judge-0-10"));
+    let told = Command::new(judge).arg("--version").output().unwrap();
+    assert!(told.status.success());
+    let version = concat!("fwd-store-judge-0-10 ", env!("CARGO_PKG_VERSION"), "\n");
+    assert_eq!(String::from_utf8(told.stdout).unwrap(), version);
+    assert_eq!(Command::new(judge).args(["--version", "--old"]).output().unwrap().status.code(), Some(2));
+}
+
+#[test]
+fn a_folder_that_does_not_pass_ends_with_1_and_one_that_cannot_be_judged_with_2() {
+    let scratch = tempfile::tempdir().unwrap();
+    let (new, report) = (scratch.path().join("new"), scratch.path().join("report"));
+    std::fs::create_dir(&new).unwrap();
+    // A store in the former format stands where one in the new format must.
+    std::fs::copy(fixture().join("store.sqlite"), new.join("store-0.10.sqlite")).unwrap();
+    let (old, table) = (fixture(), definitions());
+    let arguments = [("--old", &*old), ("--new", &*new), ("--definitions", &*table), ("--report", &*report)];
+    let judged = run(&arguments);
+    let said = String::from_utf8(judged.stdout).unwrap();
+    assert_eq!(judged.status.code(), Some(1), "{said}");
+    assert!(said.ends_with("The new folder does not pass\n"), "{said}");
+    assert!(std::fs::read_to_string(report.join("verdict.json")).unwrap().contains("\"passed\":false"));
+
+    std::fs::write(new.join("store-0.10.sqlite-wal"), "").unwrap();
+    let judged = run(&arguments);
+    assert_eq!(judged.status.code(), Some(2));
+    assert!(String::from_utf8(judged.stderr).unwrap().contains("store-0.10.sqlite-wal"));
+    assert!(!report.join("verdict.json").exists(), "a verdict of the run before");
+}

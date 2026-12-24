@@ -7,17 +7,40 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use crate::findings::{Check, Findings, Pair, Side};
 use crate::store::{Clock, Event, Id, Store};
 
+#[derive(Default)]
 pub struct Pairing {
     /// Each old event with its partner.
     pub events: BTreeMap<Id, Id>,
     /// Each old record with its partner.
     pub records: BTreeMap<Id, Id>,
+    new_events: BTreeSet<Id>,
     new_records: BTreeSet<Id>,
+}
+
+/// An old event and its partner, with the records they are events of.
+pub struct EventPair {
+    pub old: Id,
+    pub new: Id,
+    /// The generation that the new event stands at.
+    pub generation: u32,
+    pub old_record: Id,
+    pub new_record: Id,
+}
+
+impl EventPair {
+    pub fn of((old, new): (&Event, &Event)) -> Self {
+        Self { old: old.id, new: new.id, generation: new.generation(), old_record: old.record, new_record: new.record }
+    }
 }
 
 impl Pairing {
     pub fn has_new_record(&self, new: Id) -> bool {
         self.new_records.contains(&new)
+    }
+
+    /// The events of a new record that no old event became, in the order of its history.
+    pub fn added_events<'a>(&'a self, new: &'a Store, record: Id) -> impl Iterator<Item = &'a Event> {
+        new.events_of(&new.records[&record]).filter(|event| !self.new_events.contains(&event.id))
     }
 
     /// Every pair of events, in the order the old ones were stored.
@@ -35,14 +58,16 @@ impl Pairing {
 }
 
 /// Makes the pairs, and checks that what is paired is one kind of event of one record at one time and in
-/// one place of its history.
-pub fn pair(old: &Store, new: &Store, findings: &mut Findings) -> Pairing {
+/// one place of its history. A new record has as many events as the old one, and one more where `has_one_more`
+/// says so of the old one.
+pub fn pair(old: &Store, new: &Store, has_one_more: impl Fn(Id) -> bool, findings: &mut Findings) -> Pairing {
     let new_by_nonce = by_nonce(new, Side::New, Check::NewNonceShared, findings);
     let old_by_nonce = by_nonce(old, Side::Old, Check::OldNonceShared, findings);
-    let mut pairing = Pairing { events: BTreeMap::new(), records: BTreeMap::new(), new_records: BTreeSet::new() };
+    let mut pairing = Pairing::default();
     for (nonce, event) in old_by_nonce {
         let Some(partner) = new_by_nonce.get(nonce) else { continue };
         pairing.events.insert(event.id, partner.id);
+        pairing.new_events.insert(partner.id);
         if event.is_creation() && partner.is_creation() {
             pairing.records.insert(event.record, partner.record);
             pairing.new_records.insert(partner.record);
@@ -64,7 +89,7 @@ pub fn pair(old: &Store, new: &Store, findings: &mut Findings) -> Pairing {
         }
     }
     for (record, partner) in &pairing.records {
-        if old.records[record].events.len() != new.records[partner].events.len() {
+        if old.records[record].events.len() + usize::from(has_one_more(*record)) != new.records[partner].events.len() {
             findings.between(Check::NumberOfEventsDiffers, Pair { old: *record, new: *partner });
         }
     }

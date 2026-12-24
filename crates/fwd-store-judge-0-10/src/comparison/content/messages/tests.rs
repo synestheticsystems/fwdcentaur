@@ -248,7 +248,7 @@ fn a_message_resolved_by_its_status_alone_is_carried_so_and_listed() {
     change(&mut old, message, message, &[("status", status("resolved"))]);
     let old = old.store();
     let (found, _, comparison) = judged(&old, &carried(&old).store());
-    assert_eq!((found, comparison.resolved_at_no_time), (vec![], vec![message]));
+    assert_eq!((found, comparison.carried_as_it_is.resolved_at_no_time), (vec![], vec![message]));
 }
 
 #[test]

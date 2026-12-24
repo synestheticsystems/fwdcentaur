@@ -5,8 +5,8 @@
 use std::collections::{BTreeMap, HashMap};
 
 use super::pairing::Pairing;
-use crate::definitions::Translation;
-use crate::store::{Id, Store};
+use crate::definitions::{own_component, Translation};
+use crate::store::{Component, Id, Store};
 
 /// The rows of one component's table that have partners, held against the old table's.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -16,7 +16,14 @@ pub struct TableOrder {
     /// The fewest rows that would have to move for the partners to stand in the old order, by their old and
     /// new ids.
     pub out_of_place: Vec<(Id, Id)>,
+    /// The rows of added records that stand before one of the partners, for the two components of which the
+    /// added records stand last: the comments of holds after every message, and the former ids after those that
+    /// were there. Of where they stand in another table nothing is asked.
+    pub added_before: Option<Vec<Id>>,
 }
+
+/// The labels of those two.
+const ADDED_LAST: [&str; 2] = ["message", "formerid"];
 
 /// Compares the tables that a component has in both stores, found through each engine's own map. A table
 /// that is missing, or that lacks a row, is found where the new store is looked at by itself.
@@ -38,10 +45,15 @@ pub fn compare(old: &Store, new: &Store, pairing: &Pairing, translation: &Transl
         for at in kept {
             out_of_place.remove(&rows[at].0);
         }
+        let is_added_last =
+            ADDED_LAST.iter().any(|label| own_component(old, label).map(Component::Defined) == Some(*component));
+        let last_partner = new_table.ids.iter().rposition(|new| olds.contains_key(new)).unwrap_or(0);
+        let before = new_table.ids[..last_partner].iter().filter(|new| !olds.contains_key(new)).copied();
         orders.push(TableOrder {
             component: old.catalog.name_of_component(*component),
             rows: rows.len(),
             out_of_place: out_of_place.into_values().collect(),
+            added_before: is_added_last.then(|| before.collect()),
         });
     }
     orders

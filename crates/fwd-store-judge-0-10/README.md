@@ -1,19 +1,30 @@
 # fwd-store-judge-0-10
 
-Decides whether a store of fwd's that was carried over from the format of Ankurah `c8df01cc` to that of
-Ankurah 0.10.2 holds what the old one held.
+Decides whether a data folder of fwd's whose store was carried over from the format of Ankurah `c8df01cc` to
+that of Ankurah 0.10.2 may be used: whether it holds what the old one held, and nothing that the old one does
+not account for.
 
 ```
-fwd-store-judge-0-10 --old <old store file> --new <new store file> --definitions <the table>
+fwd-store-judge-0-10 --old <old data folder> --new <new data folder> --definitions <the table> --report <folder>
 ```
 
 It ends with status 0 only if every check holds, with 1 if one does not, and with 2 if it could not judge.
-It prints every check with the number of places where it does not hold, and each place by its old id, its
-new id and the name of the property, never by a value. Two runs on the same files print the same.
+It prints each check that does not hold with the number of places where it does not, and writes the whole
+into the report's folder, which it makes. That folder cannot stand in one of the two that are judged, since
+both are only read. Two runs on the same folders write the same report.
 
-**It judges a store and not a data folder.** Every record that is new in the new store must be a definition
-of the Commons' mint. The records that carrying a whole folder over adds beside those, former ids among
-them, are faults to it, and it looks at no other file of a folder.
+| File of the report | What it holds |
+| --- | --- |
+| `verdict.json` | `passed`, and the SHA-256 of the two stores: `old_store_sha256`, `new_store_sha256`. It is written last, and a judgement that comes to no end leaves none. |
+| `record-map.tsv` | every old record that has a partner, with it |
+| `event-map.tsv` | every old event that has a partner, with it, their generation and their records |
+| `not-carried.tsv` | every old record that is not carried, with the reason, and the id that a definition has in the Commons now |
+| `report.txt` | the rest: every count, every check with the number of places where it does not hold, and each place by its old id, its new id and the name of the property, the component or the file, never by a value |
+
+With no `--report`, `--old` and `--new` are two store files. That form judges a store to which every record was
+carried and nothing added yet but the Commons' definitions; its last line says that it is not the whole judge.
+
+`--version` alone prints the version.
 
 ## What it rests on
 
@@ -21,8 +32,8 @@ them, are faults to it, and it looks at no other file of a folder.
   that program did. It works out from the old store what the new one must hold, and pairs the two by the
   nonces of their events, which are carried as they are.
 - It reads both files with plain SQLite, as files that nobody writes, and opens no engine: an engine writes
-  beside the file it opens. A store with a write-ahead log, a shared-memory file or a journal beside it is
-  refused, since what the log holds would be missed.
+  beside the file it opens. A folder with a write-ahead log, a shared-memory file or a journal beside a
+  database is refused, since what the log holds would be missed.
 - The old format is read by shapes written out here (`src/store/format/former.rs`), since no published
   Ankurah reads it. The new one is read by the types that 0.10.2 publishes.
 - `--definitions` is the table that gives each definition the Commons minted, by its id in the old store,
@@ -66,12 +77,35 @@ event adds beside one another are held as a set, since no reader goes by their o
 And at present each record is in the components, at the head, and with the values and the texts that follow,
 each value written by the partner of the event that wrote it.
 
+**That the files are as they must be.** In the place of the old store stands a file that begins with the line
+`fwd store: store-0.10.sqlite`, by which a build of fwd tells that the store has moved; what follows the line is
+for a person. A project's `checkouts.json` is the same but for the ids in it, and its `anchors.sqlite` is not
+there, since fwd makes it anew. Every other file is the same byte for byte, and there is no other.
+
+## What was added
+
+Every record of the new store that no old one became is one of these, and has its creation event alone. Each is
+worked out from the old store, and is compared whole: its memberships, its values, its text and its time.
+
+- **The definitions of the Commons' present mint.** The new catalog must have those of every component that fwd
+  writes or that a carried record is in.
+- **The definition of the mark**, a component labelled `migrated`, where the old store does not have it.
+- **A former id** for every old record that is of a project and is no former id itself, by which fwd finds the
+  record under the id it had. An old record that names no project, or two, is a fault. Every former id, those that
+  were there among them, leads to one record alone: by the whole of it in the whole store, and by its first eight
+  characters in its project.
+- **The comment of a hold** for every task whose `hold` has a reason: a message on the task with that reason, by
+  whoever has the task or else made it, at the time it was held.
+
+And a held task that was open or in progress has one event more, after all others, which sets its status to
+`on_hold`. No other event is without a partner. What was added bears the time of the old store's latest event, but
+for the comments of holds.
+
 ## What may differ
 
 - **Old records without a partner**: the old system's root; the definitions and the kinds of edge that the
   Commons minted; the definitions and declarations of the eighteen properties of fwd's that moved; and the
   record of a conversation that was undone. Each is listed with its reason, and one that holds more than its
   reason accounts for is a fault.
-- **New records without a partner**: the definitions of the Commons' present mint. The new catalog must have
-  those of every component that fwd writes or that a carried record is in.
-- **The order of the rows** in a component's table is counted and listed, and fails nothing.
+- **The order of the rows** in a component's table is counted and listed, and fails nothing. So are the former
+  ids and the comments of holds that stand before what was there.

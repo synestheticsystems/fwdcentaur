@@ -21,6 +21,11 @@ impl<'a> Translation<'a> {
         Self { table, partners, moved: places.properties(), brought: places.components_brought() }
     }
 
+    /// Each old record that has a partner, with it.
+    pub fn partners(&self) -> &'a BTreeMap<Id, Id> {
+        self.partners
+    }
+
     /// The partner of a record, which a minted definition does not have.
     pub fn record(&self, old: Id) -> Option<Id> {
         self.partners.get(&old).copied()

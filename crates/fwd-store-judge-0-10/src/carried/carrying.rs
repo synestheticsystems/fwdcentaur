@@ -4,7 +4,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use sha2::{Digest, Sha256};
 
-use super::{commons, creation, general, own_property, partner, rewrite, sorted, Events, Rows, TABLE};
+use super::{
+    commons, commons_component, creation, general, own_property, partner, rewrite, sorted, Events, Rows, TABLE,
+};
 use crate::definitions::{Kind, GENERAL};
 use crate::store::{
     BuiltInComponent, BuiltInProperty, Component, Entries, Event, Id, Operation, Origin, Property, Store, TextChange,
@@ -37,8 +39,8 @@ const OF_A_MESSAGE: [(&str, &str, &str); 9] = [
 ];
 
 pub struct Carrying<'a> {
-    old: &'a Store,
-    left: BTreeSet<Id>,
+    pub(super) old: &'a Store,
+    pub(super) left: BTreeSet<Id>,
     /// What each key and each reference to a definition becomes where it is not the partner.
     definitions: BTreeMap<Id, Id>,
     /// The old component by its id, with the new ones it brings.
@@ -347,12 +349,7 @@ impl<'a> Carrying<'a> {
     }
 }
 
-/// The present id of a component that the Commons minted for the old stores already, by its old label.
-fn commons_component(label: &str) -> Id {
-    TABLE.component(label).unwrap().new_id.unwrap()
-}
-
-fn definition(id: Id, kind: BuiltInComponent, entries: BTreeMap<BuiltInProperty, Option<Value>>) -> Event {
+pub(super) fn definition(id: Id, kind: BuiltInComponent, entries: BTreeMap<BuiltInProperty, Option<Value>>) -> Event {
     let entries = entries.into_iter().map(|(property, value)| (Property::BuiltIn(property), value)).collect();
     Event {
         operations: vec![Operation::Changes(vec![entries]), Operation::Membership(Component::BuiltIn(kind))],

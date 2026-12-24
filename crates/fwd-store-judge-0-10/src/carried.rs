@@ -4,13 +4,13 @@
 //! and the tables follow, or makes it wrong in a state alone.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use sha2::{Digest, Sha256};
 use yrs::{ReadTxn, Text, Transact};
 
-use crate::comparison::{compare, Comparison};
+use crate::comparison::{compare, Comparison, Stage};
 use crate::definitions::{Table, GENERAL};
 use crate::findings::{Check, Finding, Findings, Side};
 use crate::store::Table as Rows;
@@ -19,15 +19,29 @@ use crate::store::{
     TextChange, Texts, Value, Written,
 };
 
+mod adding;
 mod carrying;
 
-pub static OLD: LazyLock<Store> = LazyLock::new(|| {
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/store-c8df01cc/migrated/store.sqlite");
+pub use adding::added;
+
+pub static OLD: LazyLock<Store> = LazyLock::new(|| fixture("migrated"));
+
+/// The fixture's store of before fwd's own migration ran on it, which does not define the mark.
+pub static UNMIGRATED: LazyLock<Store> = LazyLock::new(|| fixture("unmigrated"));
+
+/// One of the two data folders of the fixture.
+pub fn fixture_folder(name: &str) -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/store-c8df01cc").join(name)
+}
+
+fn fixture(folder: &str) -> Store {
+    let path = fixture_folder(folder);
     let mut findings = Findings::default();
-    let store = read::<Former>(&StoreFile::open(&path).unwrap(), Side::Old, &mut findings).unwrap();
+    let file = StoreFile::open(&path.join("store.sqlite")).unwrap();
+    let store = read::<Former>(&file, Side::Old, &mut findings).unwrap();
     assert!(findings.are_none(), "{:?}", findings.into_parts().0);
     store
-});
+}
 
 pub static TABLE: LazyLock<Table> =
     LazyLock::new(|| Table::read(include_bytes!("definitions/definitions.tsv")).unwrap());
@@ -35,7 +49,7 @@ pub static TABLE: LazyLock<Table> =
 /// Compares `new` with `old` and gives what was found.
 pub fn judged(old: &Store, new: &Store) -> (Vec<Finding>, BTreeMap<String, u64>, Comparison) {
     let mut findings = Findings::default();
-    let comparison = compare(old, new, &TABLE, &mut findings);
+    let comparison = compare(old, new, &TABLE, Stage::Finished, &mut findings);
     let (found, counts) = findings.into_parts();
     (found, counts, comparison)
 }
@@ -147,9 +161,17 @@ fn state(mut events: Vec<&Event>) -> State {
     state
 }
 
+/// The old store's events as they must be carried, with all that the new store gets besides.
+pub fn carried(old: &Store) -> Events {
+    let carrying = carrying::Carrying::of(old);
+    let mut new = carrying.events();
+    carrying.add_to(&mut new);
+    new
+}
+
 /// The old store's events as they must be carried, and what else the new store holds before anything is
 /// added to it: the definitions of the Commons' mint.
-pub fn carried(old: &Store) -> Events {
+pub fn carried_alone(old: &Store) -> Events {
     carrying::Carrying::of(old).events()
 }
 
@@ -167,6 +189,11 @@ pub fn own_property(store: &Store, label: &str, name: &str) -> Id {
 pub fn general(name: &str) -> (Id, Id) {
     let general = GENERAL.iter().find(|general| general.name == name).unwrap();
     (general.component, general.property)
+}
+
+/// The present id of a component that the Commons minted for the old stores already, by its old label.
+pub fn commons_component(label: &str) -> Id {
+    TABLE.component(label).unwrap().new_id.unwrap()
 }
 
 /// The present id of a property that the Commons minted for the old stores already, by the old label of its
@@ -214,6 +241,15 @@ pub fn rewrite(document: &yrs::Doc, text: &str) -> Option<TextChange> {
     description.insert(&mut transaction, 0, text);
     drop(transaction);
     Some(TextChange::read(document.transact().encode_diff_v2(&before)).unwrap())
+}
+
+/// The edit that writes `text` as a new text under `key`.
+pub fn text_written(key: Id, text: &str) -> TextChange {
+    let document = yrs::Doc::with_client_id(1);
+    let place = document.get_or_insert_text(key.to_string().as_str());
+    place.insert(&mut document.transact_mut(), 0, text);
+    let edit = document.transact().encode_diff_v2(&yrs::StateVector::default());
+    TextChange::read(edit).unwrap()
 }
 
 fn sorted(mut clock: Clock) -> Clock {

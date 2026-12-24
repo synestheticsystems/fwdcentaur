@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 
-use super::pairing::Pairing;
+use crate::comparison::pairing::Pairing;
 use crate::definitions::{Table, DESCRIPTION, GENERAL, INTENTION};
 use crate::findings::{Check, Findings, Pair, Side};
 use crate::store::{Event, Id, Property, Record, Store, TextError, Texts, Value};

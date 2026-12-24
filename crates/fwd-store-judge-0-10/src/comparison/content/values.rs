@@ -10,8 +10,11 @@ use crate::findings::{Check, Findings, Pair};
 use crate::store::{Event, Id, Property, Store, Value};
 
 mod anchor_keys;
+mod json;
 
 use anchor_keys::AnchorProperties;
+use json::each_string;
+pub use json::JsonIds;
 
 /// A reference to a record that the old store does not hold, which is carried as it stands.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -27,6 +30,7 @@ pub struct AbsentReference {
 pub struct ValueRules<'a> {
     old: &'a Store,
     translation: &'a Translation<'a>,
+    json: JsonIds<'a>,
     /// Properties of fwd's own whose values have a rule of their own, where the old catalog has them.
     serves: Option<Property>,
     hold: Option<Property>,
@@ -41,6 +45,7 @@ impl<'a> ValueRules<'a> {
         Self {
             old,
             translation,
+            json: JsonIds::new(old, translation.partners()),
             serves: own_property(old, "principal", "serves"),
             hold: own_property(old, "task", "hold"),
             anchor: AnchorProperties::of(old),
@@ -165,16 +170,14 @@ impl<'a> ValueRules<'a> {
     }
 
     fn check_json(&self, pair: Pair, property: Property, old: &Json, new: &Json, findings: &mut Findings) {
-        let mut faults = Vec::new();
-        self.json_faults(old, Some(new), &mut faults);
-        for check in faults {
+        for check in self.json.faults(old, Some(new)) {
             self.differs(check, pair, property, findings);
         }
     }
 
     /// The scopes that a principal answers for stand as JSON in a string.
     fn check_serves(&self, pair: Pair, property: Property, old: &str, new: &Value, findings: &mut Findings) {
-        let parsed = serde_json::from_str::<Json>(old).ok().filter(|json| self.holds_an_old_id(json));
+        let parsed = serde_json::from_str::<Json>(old).ok().filter(|json| self.json.holds_an_old_id(json));
         let Some(parsed) = parsed else {
             if new.as_text() != Some(old) {
                 self.differs(Check::ValueDiffers, pair, property, findings);
@@ -210,94 +213,26 @@ impl<'a> ValueRules<'a> {
     }
 
     fn check_names_no_left_record(&self, old: &Value, pair: Pair, property: Property, findings: &mut Findings) {
-        let mut faults = Vec::new();
         let is_left = |id| self.old.records.contains_key(&id) && self.translation.record(id).is_none();
-        match (property, old) {
-            (Property::Defined(_), Value::Reference(id)) if is_left(*id) => faults.push(Check::NamesALeftRecord),
-            (_, Value::Json(json)) => self.json_faults(json, None, &mut faults),
-            _ => {}
-        }
+        let faults = match (property, old) {
+            (Property::Defined(_), Value::Reference(id)) if is_left(*id) => vec![Check::NamesALeftRecord],
+            (_, Value::Json(json)) => self.json.faults(json, None),
+            _ => Vec::new(),
+        };
         for check in faults.into_iter().filter(|check| *check == Check::NamesALeftRecord) {
             self.differs(check, pair, property, findings);
         }
     }
 
-    /// What is wrong with `new` as what `old` has become. The ids that `old` holds are looked at though
-    /// `new` has nothing in their place.
-    fn json_faults(&self, old: &Json, new: Option<&Json>, faults: &mut Vec<Check>) {
-        match old {
-            Json::String(text) => match self.old_record(text) {
-                Some(id) => match self.translation.record(id) {
-                    None => faults.push(Check::NamesALeftRecord),
-                    Some(partner) if new.and_then(Json::as_str) != Some(&partner.to_string()) => {
-                        faults.push(Check::JsonIdDiffers);
-                    }
-                    Some(_) => {}
-                },
-                None if new != Some(old) => faults.push(Check::ValueDiffers),
-                None => {}
-            },
-            Json::Array(items) => {
-                let new = new.and_then(Json::as_array);
-                if new.map(Vec::len) != Some(items.len()) {
-                    faults.push(Check::ValueDiffers);
-                }
-                for (at, item) in items.iter().enumerate() {
-                    self.json_faults(item, new.and_then(|new| new.get(at)), faults);
-                }
-            }
-            Json::Object(members) => {
-                let new = new.and_then(Json::as_object);
-                if !new.is_some_and(|new| new.keys().eq(members.keys())) {
-                    faults.push(Check::ValueDiffers);
-                }
-                for (key, member) in members {
-                    if self.old_record(key).is_some() {
-                        faults.push(Check::JsonKeyIsAnId);
-                    }
-                    self.json_faults(member, new.and_then(|new| new.get(key)), faults);
-                }
-            }
-            Json::Null | Json::Bool(_) | Json::Number(_) if new != Some(old) => faults.push(Check::ValueDiffers),
-            Json::Null | Json::Bool(_) | Json::Number(_) => {}
-        }
-    }
-
-    /// The old record that `text` is, whole, the id of.
-    fn old_record(&self, text: &str) -> Option<Id> {
-        Id::from_text(text).filter(|id| self.old.records.contains_key(id))
-    }
-
-    fn holds_an_old_id(&self, json: &Json) -> bool {
-        let mut found = false;
-        each_string(json, &mut |text| found |= self.old_record(text).is_some());
-        found
-    }
-
     fn count_strings_like_ids(&self, property: Property, json: &Json, findings: &mut Findings) {
         let mut strangers = 0;
         each_string(json, &mut |text| {
-            strangers += u64::from(Id::shapes(text) && self.old_record(text).is_none());
+            strangers += u64::from(Id::shapes(text) && self.json.old_record(text).is_none());
         });
         if strangers > 0 {
             let property = self.old.catalog.name_of(property);
             findings.count(format!("strings of an id's shape that name no old record: {property}"), strangers);
         }
-    }
-}
-
-/// Every string in a JSON value, its keys among them.
-fn each_string(json: &Json, seen: &mut impl FnMut(&str)) {
-    match json {
-        Json::String(text) => seen(text),
-        Json::Array(items) => items.iter().for_each(|item| each_string(item, seen)),
-        Json::Object(members) => {
-            for (key, member) in members {
-                seen(key);
-                each_string(member, seen);
-            }
-        }
-        Json::Null | Json::Bool(_) | Json::Number(_) => {}
     }
 }
 

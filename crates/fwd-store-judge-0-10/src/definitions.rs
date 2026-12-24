@@ -11,12 +11,14 @@ use crate::store::Id;
 mod check;
 mod general;
 mod moved;
+mod projects;
 mod table;
 mod translation;
 
 pub use check::{check_lines, check_required};
 pub use general::GENERAL;
 pub use moved::{commons_component, commons_property, moved_properties, own_component, own_property};
+pub use projects::Projects;
 pub use table::{Kind, Line, Road, Table, TableError};
 pub use translation::Translation;
 

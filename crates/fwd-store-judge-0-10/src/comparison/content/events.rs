@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::descriptions::Descriptions;
 use super::messages::Messages;
-use super::pairing::Pairing;
 use super::values::ValueRules;
+use crate::comparison::pairing::Pairing;
 use crate::definitions::Translation;
 use crate::findings::{Check, Findings, Pair};
 use crate::store::{Component, Entries, Event, Operation, Property, Store, TextChange, Value};

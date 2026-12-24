@@ -5,8 +5,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::descriptions::Descriptions;
 use super::messages::Messages;
-use super::pairing::Pairing;
 use super::values::ValueRules;
+use crate::comparison::added::{Holds, ON_HOLD};
+use crate::comparison::pairing::Pairing;
 use crate::definitions::Translation;
 use crate::findings::{Check, Findings, Pair};
 use crate::store::{Component, Id, Property, Record, State, Store, Value, Written};
@@ -16,7 +17,7 @@ pub fn check(
     new: &Store,
     pairing: &Pairing,
     translation: &Translation<'_>,
-    (descriptions, messages): (&Descriptions, &Messages),
+    (descriptions, messages, holds): (&Descriptions, &Messages, &Holds<'_>),
     values: &ValueRules<'_>,
     findings: &mut Findings,
 ) {
@@ -27,10 +28,22 @@ pub fn check(
         if let (Some(state), Some(new_state)) = (&record.state, &new_record.state) {
             let pair = Pair { old: *id, new: *partner };
             present.check_components(pair, record, new_record);
-            if pairing.clock(&state.head).as_ref() != Some(&new_state.head) {
+            // Where a task was put on hold, the event that did it stands last and has written the status.
+            let on_hold = holds.puts_on_hold(*id).then(|| pairing.added_events(new, *partner).next()).flatten();
+            let head = match on_hold {
+                Some(event) => Some(vec![(event.generation(), event.id)]),
+                None => pairing.clock(&state.head),
+            };
+            if head.as_ref() != Some(&new_state.head) {
                 present.findings.between(Check::HeadsDiffer, pair);
             }
-            present.check_values(pair, state, new_state);
+            let status = on_hold.map(|event| Written {
+                value: Some(Value::Text(ON_HOLD.to_owned())),
+                generation: event.generation(),
+                event: event.id,
+            });
+            let replaces = |property| status.as_ref().filter(|_| holds.is_status(property));
+            present.check_values(pair, state, new_state, replaces);
             present.check_texts(pair, state, new_state);
         }
     }
@@ -62,7 +75,14 @@ impl PresentCheck<'_, '_> {
         }
     }
 
-    fn check_values(&mut self, pair: Pair, old: &State, new: &State) {
+    /// `replaces` gives what stands in the place of an old value that an added event wrote anew.
+    fn check_values<'w>(
+        &mut self,
+        pair: Pair,
+        old: &State,
+        new: &State,
+        replaces: impl Fn(Property) -> Option<&'w Written>,
+    ) {
         let mut unmatched: BTreeSet<Property> = new.values.keys().copied().collect();
         for (property, written) in old.values.iter().filter(|(property, _)| !self.descriptions.is(**property)) {
             if self.messages.leaves_out(written.event, *property, written.value.as_ref()) {
@@ -74,6 +94,12 @@ impl PresentCheck<'_, '_> {
             }
             let key = self.translation.property(*property).filter(|key| unmatched.remove(key));
             match key.and_then(|key| new.values.get(&key)) {
+                Some(new_written) if replaces(*property).is_some() => {
+                    if replaces(*property) != Some(new_written) {
+                        let name = self.old.catalog.name_of(*property);
+                        self.findings.between_named(Check::ValueDiffers, pair, name);
+                    }
+                }
                 Some(new_written) => self.check_value(pair, *property, written, new_written),
                 None => {
                     let name = self.old.catalog.name_of(*property);

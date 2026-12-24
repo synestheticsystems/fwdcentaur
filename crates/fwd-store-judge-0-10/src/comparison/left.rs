@@ -45,6 +45,29 @@ impl fmt::Display for Reason {
     }
 }
 
+/// How many of the old store's records and events were carried, and how many were not for each reason. The two
+/// add up to the store.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Account {
+    pub carried: Tally,
+    /// Of every reason, those too that nothing was left for.
+    pub left: BTreeMap<Reason, Tally>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Tally {
+    pub records: u64,
+    pub events: u64,
+}
+
+impl Account {
+    /// What became of the records, each with how many there were.
+    pub fn lines(&self) -> impl Iterator<Item = (String, Tally)> + '_ {
+        let left = self.left.iter().map(|(reason, tally)| (reason.to_string(), *tally));
+        std::iter::once(("carried".to_owned(), self.carried)).chain(left)
+    }
+}
+
 /// The records that must not be carried, by what the old store says of them.
 pub fn records_left(old: &Store, table: &Table) -> BTreeMap<Id, Reason> {
     let mut left = BTreeMap::new();
@@ -88,23 +111,20 @@ fn is_system_root(old: &Store, record: &Record) -> bool {
 }
 
 /// Whether the records without a partner are those that must have none, and hold no more than the reason
-/// for leaving them accounts for. Counts what was carried and what was left, which adds up to the store.
-pub fn check(old: &Store, pairing: &Pairing, left: &BTreeMap<Id, Reason>, findings: &mut Findings) {
-    // The account names every reason, those too that nothing was left for.
-    for reason in Reason::ALL {
-        findings.count(format!("old records: {reason}"), 0);
-        findings.count(format!("old events: {reason}"), 0);
-    }
+/// for leaving them accounts for.
+pub fn check(old: &Store, pairing: &Pairing, left: &BTreeMap<Id, Reason>, findings: &mut Findings) -> Account {
+    let mut account =
+        Account { left: Reason::ALL.map(|reason| (reason, Tally::default())).into(), ..Account::default() };
     for (id, record) in &old.records {
         let partner = pairing.records.get(id).map(|new| Pair { old: *id, new: *new });
-        let account = match (left.get(id), partner) {
-            (None, partner) => {
+        let tally = match left.get(id) {
+            None => {
                 if partner.is_none() {
                     findings.in_store(Check::OldRecordWithoutPartner, Side::Old, Some(*id), None);
                 }
-                "carried".to_owned()
+                &mut account.carried
             }
-            (Some(reason), partner) => {
+            Some(reason) => {
                 if let Some(pair) = partner {
                     findings.between_named(Check::LeftRecordWithPartner, pair, reason.to_string());
                 }
@@ -113,11 +133,11 @@ pub fn check(old: &Store, pairing: &Pairing, left: &BTreeMap<Id, Reason>, findin
                     let name = Some(reason.to_string());
                     findings.in_store(Check::LeftRecordHoldsMore, Side::Old, Some(*id), name);
                 }
-                reason.to_string()
+                account.left.entry(*reason).or_default()
             }
         };
-        findings.count(format!("old records: {account}"), 1);
-        findings.count(format!("old events: {account}"), record.events.len() as u64);
+        tally.records += 1;
+        tally.events += record.events.len() as u64;
         for event in old.events_of(record) {
             match (left.get(id), pairing.events.get(&event.id)) {
                 (None, None) => findings.in_store(Check::OldEventWithoutPartner, Side::Old, Some(event.id), None),
@@ -129,6 +149,7 @@ pub fn check(old: &Store, pairing: &Pairing, left: &BTreeMap<Id, Reason>, findin
             }
         }
     }
+    account
 }
 
 #[cfg(test)]

@@ -25,11 +25,14 @@ const FIXED_TABLES: [&str; 7] = [META, COMPONENT_TABLES, PROPERTY_COLUMNS, RECOR
 /// What both Ankurahs write into a store they make, and refuse a store without.
 const PROTOCOL_VERSION: &str = "1";
 
+/// What the names of the files end in that SQLite keeps beside a database which is not closed.
+pub const SIDECARS: [&str; 3] = ["-wal", "-shm", "-journal"];
+
 #[derive(Debug, thiserror::Error)]
 pub enum FileError {
     #[error("{0} is not there")]
     Absent(PathBuf),
-    #[error("{0} stands beside the store: what it holds would be missed")]
+    #[error("{0} stands beside a database: what it holds would be missed")]
     NotClosed(PathBuf),
     #[error("{path}: {source}")]
     Sqlite { path: PathBuf, source: rusqlite::Error },
@@ -69,7 +72,7 @@ impl StoreFile {
         if !path.is_file() {
             return Err(FileError::Absent(path.to_owned()));
         }
-        for ending in ["-wal", "-shm", "-journal"] {
+        for ending in SIDECARS {
             let mut beside = path.as_os_str().to_owned();
             beside.push(ending);
             let beside = PathBuf::from(beside);

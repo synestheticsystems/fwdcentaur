@@ -1,6 +1,7 @@
 //! What the judge finds: which check does not hold, and where. A finding never says a value.
 
 use std::collections::BTreeMap;
+use std::path::Path;
 
 use crate::store::Id;
 
@@ -52,6 +53,14 @@ checks! {
     PresentValueWithoutColumn => "a present value has no column in a component's table",
     NamedAfterAnId => "a table or a column is named after an id",
 
+    // The folder around the store.
+    SignpostMissing => "the file that tells a build of fwd where the store is now does not begin as it must",
+    FileMissing => "a file of the old folder is not in the new one",
+    FileDiffers => "a file of the new folder is not the old one byte for byte",
+    FileAdded => "the new folder holds a file that the old one does not account for",
+    CheckoutsNotJson => "a list of checkouts is no JSON",
+    NeitherFileNorFolder => "something in a folder is neither a file nor a folder, and nothing says what becomes of it",
+
     // The definitions, in the old catalog and in the new.
     OldDefinitionNotAsListed => "a minted definition of the old catalog is not what the table says of it",
     NewDefinitionNotAsListed => "a minted definition of the new catalog is not what the table says of it",
@@ -68,13 +77,29 @@ checks! {
     TimestampsDiffer => "partners bear different timestamps",
     RecordsNotPartners => "partners are events of records that are not partners",
     ParentsNotPartners => "the parents of partners are not partners at the same generations",
-    NumberOfEventsDiffers => "partnered records have different numbers of events",
+    NumberOfEventsDiffers => "a carried record has not as many events as the old one, or one more to put it on hold",
     OldRecordWithoutPartner => "an old record that must be carried has no partner",
     OldEventWithoutPartner => "an event of a carried record has no partner",
     LeftRecordWithPartner => "an old record that must not be carried has a partner",
     LeftRecordHoldsMore => "an old record that is not carried has a second event or a second component",
     NewRecordWithoutPartner => "a new record has no partner and is none that may be added",
+    NewEventWithoutPartner => "an event of a carried record has no partner and is none that may be added",
+
+    // What was added.
     AddedRecordWithSecondEvent => "an added record has more than its creation event",
+    AddedRecordNotOfItsShape => "an added record's event is not one change, one edit and the memberships of its kind",
+    AddedValueDiffers => "a value or a text of an added record is not what the old store gives for it",
+    AddedAtAnotherTime => "an added event bears another time than the old store gives for it",
+    MarkNotDefined => "the mark of what fwd's own programs added is not defined, where the old store does not define it",
+    NotOfOneProject => "an old record names no project, or two, so no former id could lead to what it became",
+    FormerIdMissing => "nothing in the new store leads from the id of an old record",
+    FormerIdTwice => "two added former ids hold the id of one old record",
+    FormerIdOfNothing => "an added former id holds no id of an old record that needs one",
+    FormerIdNotItsOwn => "a former id is the id of a record too, or leads to two",
+    FormerIdBeginsAsAnother => "the first characters of a former id lead to two records of its project",
+    NotOneCommentOfAHold => "a held task does not have one comment that says why",
+    CommentOfNoHold => "a comment that says why a task was held is on one that was not",
+    StatusEventDiffers => "the event that puts a task on hold does something else, or does not follow all others",
 
     // What an event does.
     MembershipsDiffer => "the new event does not add the memberships that the old one's become",
@@ -151,6 +176,11 @@ impl Findings {
             Side::New => (None, id),
         };
         self.found.push(Finding { check, old, new, name });
+    }
+
+    /// What is wrong with a file of a data folder, by its path from there.
+    pub fn in_folder(&mut self, check: Check, side: Side, file: &Path) {
+        self.in_store(check, side, None, Some(file.to_string_lossy().into_owned()));
     }
 
     pub fn between(&mut self, check: Check, pair: Pair) {
