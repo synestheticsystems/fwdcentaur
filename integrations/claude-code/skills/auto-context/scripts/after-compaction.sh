@@ -59,7 +59,6 @@ else
   intro='The hand-over this session wrote just before the compaction, exactly as written. It opens with the intentions the work operates under. Where what is above differs from it, this stands.'
 fi
 reviewed_at=${handover##*Record reviewed at }
-reviewed_at=${reviewed_at%%Z*}Z
 rest=$(printf 'The hand-over is longer than a hook may add to the context, and stops here at the end of a paragraph. Print all of it with: %q %q %s' "$scripts/hand-over.sh" "$transcript" "$reviewed_at")
 if [ $(( ${#where} + ${#intro} + ${#handover} + 4 )) -le "$room" ]; then
   printf '\n%s\n\n%s\n' "$intro" "$handover"

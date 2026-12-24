@@ -87,6 +87,13 @@ check 'and that what is above stands on what came after it' grep -qF 'this stand
 check 'but after what the user said there' grep -qF 'What the user said after it comes first.' <<< "$out"
 check 'a hand-over a mod kept with the turn after it prints only where the transcript is' test "$(after "$t" row-2 | wc -l | tr -d ' ')" = 1
 
+t=$work/reviewed-again.jsonl
+assistant "$t" $'**Intentions**\n1. Land parity.\n\nRecord reviewed at 2026-11-13T01:00Z'
+user "$t" 'Look again.'
+assistant "$t" "$handover"
+out=$(after "$t")
+check 'of two hand-overs in the stretch the later is printed, as the last thing said' test "${out#*this stands.$'\n\n'}" = "$handover"
+
 # What else shows that the conversation went on after the hand-over, with nothing said by the session.
 went_on() { local t=$work/$1.jsonl; assistant "$t" "$handover"; cat >> "$t"; local out; out=$(after "$t"); test "${out#*came after it.$'\n\n'}" = "$handover"; }
 check 'a correction of the user’s that the session did not answer counts as said after it' went_on corrected \
