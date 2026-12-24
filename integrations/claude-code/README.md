@@ -44,11 +44,11 @@ claude plugin marketplace add /path/to/fwdcentaur   # the checkout, not a worktr
 claude plugin install fwd@fwdcentaur               # user scope: every project on this machine
 ```
 
-`claude plugin install` copies the plugin into Claude Code's plugin cache (`~/.claude/plugins/cache/fwdcentaur/fwd/<version>`), and sessions run that copy, not the checkout (Claude Code 2.1.269 to 2.1.284, checked 2026-09-30), so a change to the plugin reaches them only once the copy is refreshed ("Updating", below). Nothing is added to any project's repository. If the skills were copied into `~/.claude/skills/` before the plugin existed, remove those copies (`fwd-lead`, `fwd-triage`, `fwd-implementer`), since the plugin brings them.
+**The checkout is the install.** Claude Code reads a plugin that a marketplace added from a local folder lists by a relative path, as this one is, in place, from that folder and not from a copy (code.claude.com/docs/en/plugins/loading, "In-place and copied plugins"; seen on Claude Code 2.1.355). So each session that starts loads the plugin from the checkout's working tree, whatever branch or commit it stands at ("Updating", below). Nothing is added to any project's repository. If the skills were copied into `~/.claude/skills/` before the plugin existed, remove those copies (`fwd-lead`, `fwd-triage`, `fwd-implementer`), since the plugin brings them.
 
 ## Checking it works
 
-1. `claude plugin list` shows `fwd@fwdcentaur` enabled, and `claude plugin details fwd` lists the hooks and the five skills. `scripts/refresh-plugin.sh --check`, from the checkout, says whether the copy sessions run matches the checkout ("Updating", below).
+1. `claude plugin list` shows `fwd@fwdcentaur` enabled, with the checkout's `integrations/claude-code` after `Read from:`, and `claude plugin details fwd` lists the hooks and the five skills.
 2. The hook alone, from the checkout, with no Claude Code involved: a command made only of fwd is stamped and approved, any other is left alone. Claude Code runs the call with the hook's `updatedInput` as its whole input, so the stamp gives back the call's other arguments as they came, such as `run_in_background` here, and changes only the command.
    ```sh
    echo '{"hook_event_name":"PreToolUse","session_id":"s1","agent_id":"a1","tool_name":"Bash","tool_input":{"command":"fwd watch --count 1","run_in_background":true}}' | integrations/claude-code/hooks/stamp
@@ -60,22 +60,11 @@ claude plugin install fwd@fwdcentaur               # user scope: every project o
 
 ## Updating
 
-Sessions run the copy of the plugin in Claude Code's plugin cache, not the checkout ("Installing", above), so after pulling a fwdcentaur that changes the plugin (its hook or its skills), refresh the copy, from the checkout:
+To update the plugin, bring the checkout to the commit you want: the next session loads what stands there, a change that is not committed included. A running session goes on with the plugin as it loaded it until `/reload-plugins`, but the scripts that its hooks and skills run are read from the checkout each time. So keep in that working tree only what every session on the machine may run, and work on the plugin in a worktree of its own.
 
-```sh
-scripts/refresh-plugin.sh           # claude plugin update fwd@fwdcentaur, then the copy compared with the checkout
-scripts/refresh-plugin.sh --check   # the comparison alone, which changes nothing
-```
+`.claude-plugin/plugin.json` names no version, for whoever adds the marketplace from a git host rather than from a checkout. Claude Code then runs a copy of the plugin, which `claude plugin update fwd@fwdcentaur` replaces only when the plugin's version has changed, and with none named it takes the commit as the version (the same page, "Versions and updates"). A version named there would have to be changed with every commit that changes the plugin, or no copy would be replaced (task dcAEY3Wz). `claude plugin validate` warns that no version is specified, which is accepted.
 
-The script runs `claude plugin update fwd@fwdcentaur`, then compares the copy Claude Code records for the plugin with `integrations/claude-code` in the checkout the marketplace was added from, file by file, leaving out the markers Claude Code writes into a copy (`.in_use`, `.orphaned_at`); it names each file that differs and exits 1 if one does. A new session loads the new copy as it starts, and a running session goes on with the copy it loaded until `/reload-plugins`.
-
-The update makes a new copy only when the plugin's version has changed, and `.claude-plugin/plugin.json` names no version so that the version changes with every commit: with none named, Claude Code takes the commit the checkout is on as the version (code.claude.com/docs/en/plugins/loading, "Versions and updates", read 2026-09-30). Until 2026-09-30 the manifest named 0.1.0, so the version never changed: `claude plugin update` said the plugin was at the latest version and left the copy as it was first installed (task dcAEY3Wz). Leaving the version out costs three things, each accepted:
-
-- Every update after a commit makes a new directory in the cache, named after the commit's first 12 characters, and Claude Code deletes the directory it replaced 14 days later.
-- `claude plugin validate` warns that no version is specified.
-- An edit to the plugin that is not committed moves no version, so the update leaves the copy as it was; the script's comparison then names the edited files, to be committed before it runs again.
-
-The same page of Claude Code's docs ("In-place and copied plugins") says that a plugin at a relative path in a marketplace added from a local directory, as this one is, loads in place from the checkout, with no copy to refresh. The builds named under "Installing" made a copy and ran it, so the copy needs refreshing until a build that loads the plugin in place is installed.
+Claude Code 2.1.269 to 2.1.284 ran a copy for a local checkout too (checked 2026-09-30). `scripts/refresh-plugin.sh` refreshes that copy and compares it with the checkout, which only those builds need.
 
 ## An agent's first commands
 
