@@ -1353,15 +1353,18 @@ mod tests {
         let hear = |changes: &[ItemChange<Read>]| arrivals.run_readers_of(changes, |read| read.0);
         assert_eq!(runs(), (1, 1));
 
-        hear(&[ItemChange::Initial { item: (id(1), "Ship it") }, ItemChange::Initial { item: (id(3), "Name it") }]);
-        assert_eq!(runs(), (2, 1), "1 came in the first answer, beside one no reader looked up");
-        hear(&[ItemChange::Add { item: (id(2), "Test it"), events: vec![] }]);
-        assert_eq!(runs(), (2, 2), "2 arrived");
+        hear(&[ItemChange::Initial { item: (id(3), "Name it") }, ItemChange::Initial { item: (id(1), "Ship it") }]);
+        assert_eq!(runs(), (2, 1), "1 came in the first answer, after one no reader looked up");
         hear(&[ItemChange::Update { item: (id(1), "Ship them"), events: vec![] }]);
-        assert_eq!(runs(), (2, 2), "1 changed and stays: its readers follow the fields they read");
-        hear(&[ItemChange::Remove { item: (id(1), "Ship them"), events: vec![] }]);
+        assert_eq!(runs(), (2, 1), "1 changed and stays: its readers follow the fields they read");
+        // One set names a record no reader looked up, then that 2 arrived and that 1 left.
+        hear(&[
+            ItemChange::Add { item: (id(4), "Sign it"), events: vec![] },
+            ItemChange::Add { item: (id(2), "Test it"), events: vec![] },
+            ItemChange::Remove { item: (id(1), "Ship them"), events: vec![] },
+        ]);
         assert!(!lock(&arrivals.0).contains_key(&id(1)), "1 left: its trigger is forgotten");
-        assert_eq!(runs(), (3, 2), "and its reader ran again");
+        assert_eq!(runs(), (3, 2), "and the readers of both ran again");
     }
 
     #[test]
