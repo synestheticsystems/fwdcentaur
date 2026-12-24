@@ -39,6 +39,25 @@ pub enum Named<'a> {
     Started(Vec<&'a PrincipalView>),
 }
 
+/// What a typed name names among a project's principals whatever ids they had before they were
+/// renumbered ([`settled`]).
+#[derive(Debug)]
+pub enum Settled<'a> {
+    /// The one principal that has it as its name, or whose whole id it is.
+    One(&'a PrincipalView),
+    /// Two or more principals have it as their name, so it names none of them.
+    Shared(Vec<&'a PrincipalView>),
+}
+
+impl<'a> From<Settled<'a>> for Named<'a> {
+    fn from(settled: Settled<'a>) -> Named<'a> {
+        match settled {
+            Settled::One(p) => Named::One(p),
+            Settled::Shared(several) => Named::Shared(several),
+        }
+    }
+}
+
 /// A typed name without its at-sign and the spaces around it: `@impl-alice` is `impl-alice`.
 pub fn bare(name: &str) -> &str {
     name.trim().trim_start_matches('@')
@@ -56,22 +75,21 @@ pub fn by_name<'a>(principals: &'a [PrincipalView], name: &str, kind: Option<Pri
 }
 
 /// What `name` names among `principals`, of `kind` when one is given, whatever ids the project's
-/// records had before they were renumbered: the principals that have it as their name, one
-/// ([`Named::One`]) or several ([`Named::Shared`]), else the one whose whole id it is. These are
-/// the first steps of [`resolve`], and no former id changes what they answer. None where the
-/// former ids have their say, so that a reader that holds none of them cannot tell and must have
-/// them read: a name that no principal has by its name or by its whole id may be an id one of them
-/// had before, and the start of one principal's id may start an id another had before too, which
-/// names neither.
-pub fn settled<'a>(principals: &'a [PrincipalView], name: &str, kind: Option<PrincipalKind>) -> Option<Named<'a>> {
+/// records had before they were renumbered: the principals that have it as their name, one or
+/// several, else the one whose whole id it is. These are the first steps of [`resolve`], and no
+/// former id changes what they answer. None where the former ids have their say, so that a reader
+/// that holds none of them cannot tell and must have them read: a name that no principal has by
+/// its name or by its whole id may be an id one of them had before, and the start of one
+/// principal's id may start an id another had before too, which names neither.
+pub fn settled<'a>(principals: &'a [PrincipalView], name: &str, kind: Option<PrincipalKind>) -> Option<Settled<'a>> {
     let name = bare(name);
     match by_name(principals, name, kind).as_slice() {
         [] => {}
-        [one] => return Some(Named::One(one)),
-        several => return Some(Named::Shared(several.to_vec())),
+        [one] => return Some(Settled::One(one)),
+        several => return Some(Settled::Shared(several.to_vec())),
     }
     let whole = name.parse::<EntityId>().ok()?;
-    principals.iter().filter(|p| kind.is_none() || p.kind().ok() == kind).find(|p| p.id() == whole).map(Named::One)
+    principals.iter().filter(|p| kind.is_none() || p.kind().ok() == kind).find(|p| p.id() == whole).map(Settled::One)
 }
 
 /// What `name` names among `principals`, of `kind` when one is given, retired principals
@@ -86,8 +104,8 @@ pub fn resolve<'a>(
     kind: Option<PrincipalKind>,
     former: &FormerIds,
 ) -> Named<'a> {
-    if let Some(named) = settled(principals, name, kind) {
-        return named;
+    if let Some(settled) = settled(principals, name, kind) {
+        return settled.into();
     }
     let name = bare(name);
     let of_kind = || principals.iter().filter(|p| kind.is_none() || p.kind().ok() == kind);

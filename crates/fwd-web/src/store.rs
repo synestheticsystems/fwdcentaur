@@ -43,7 +43,7 @@ use ankurah::{EntityId, LiveQuery, View};
 use fwd_core::dormancy;
 use fwd_core::former_ids::FormerIds;
 use fwd_core::model::*;
-use fwd_core::naming::{self, Named, Work};
+use fwd_core::naming::{self, Named, Settled, Work};
 use fwd_core::ops;
 use fwd_core::project_graph::{Followed, InProjectView, ProjectGraph, ProjectRecord, RecordViews, Whose};
 use fwd_core::rules::{self, Readiness, TaskSnapshot};
@@ -865,12 +865,10 @@ pub fn principal_named(name: &str, former: &FormerIds) -> Result<Option<Principa
 /// principal has by its name or by its whole id, the start of an id among them.
 pub fn principal_settled(name: &str) -> Option<Result<EntityId, String>> {
     let principals = principals();
-    match naming::settled(&principals, name, None)? {
-        Named::One(p) => Some(Ok(p.id())),
-        Named::Shared(several) => Some(Err(refusal(name, &several, false))),
-        // The answers the former ids have a say in, neither of which is settled.
-        Named::NoOne | Named::Started(_) => None,
-    }
+    Some(match naming::settled(&principals, name, None)? {
+        Settled::One(p) => Ok(p.id()),
+        Settled::Shared(several) => Err(refusal(name, &several, false)),
+    })
 }
 
 /// The sentence that refuses `name`, which the `several` principals share, or whose ids it starts

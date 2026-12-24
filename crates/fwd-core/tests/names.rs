@@ -424,7 +424,11 @@ async fn what_the_principals_settle_of_a_name_is_the_rules_answer_whatever_the_f
         ("implementer", None, ("shared", shared)),
         ("dnorman", people, ("one", vec![daniel])),
     ] {
-        assert_eq!(naming::settled(&principals, name, kind).map(said), Some(settled.clone()), "{name}");
+        assert_eq!(
+            naming::settled(&principals, name, kind).map(|settled| said(settled.into())),
+            Some(settled.clone()),
+            "{name}"
+        );
         for former in [FormerIds::default(), whole_for(name), starting_with(name)] {
             assert_eq!(resolved(name, kind, &former), settled, "{name}, whatever the former ids: {former:?}");
         }
