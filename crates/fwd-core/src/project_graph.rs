@@ -450,7 +450,10 @@ impl ProjectGraph {
         self.ctx.query(self.everything())
     }
 
-    /// The record `id` read as `R`, wherever in the node it is.
+    /// The record `id` read as `R`, wherever in the node it is, for [`ProjectGraph::follow`]. The
+    /// first read is there so that a read of one view is a `get` and no more: where `R` names
+    /// several, what it read is thrown away, and the fetch [`ProjectGraph::whole`] makes reads the
+    /// record again.
     async fn by_id<R: RecordViews>(&self, id: EntityId) -> Result<R, RetrievalError> {
         let own: R::Own = self.ctx.get(id).await?;
         self.whole(id, own).await
