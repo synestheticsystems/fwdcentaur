@@ -1,5 +1,6 @@
 //! The data folders in `crates/fixtures/store-c8df01cc`, whose README says what each holds.
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -62,4 +63,19 @@ pub fn alter_store(store: &Path, alter: impl FnOnce(&Connection)) {
     // plain SQLite does not have, at every write to the table.
     db.execute_batch(r#"PRAGMA journal_mode = DELETE; DROP INDEX "_ankurah_entity_id_bytes_idx";"#).unwrap();
     alter(&db);
+}
+
+/// Every file under `folder`, with its bytes, and every folder, with none.
+pub fn everything_in(folder: &Path) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
+    let mut found = BTreeMap::new();
+    for path in fs::read_dir(folder).unwrap().map(|entry| entry.unwrap().path()) {
+        if path.is_dir() {
+            found.extend(everything_in(&path));
+            found.insert(path, None);
+        } else {
+            let bytes = fs::read(&path).unwrap();
+            found.insert(path, Some(bytes));
+        }
+    }
+    found
 }
