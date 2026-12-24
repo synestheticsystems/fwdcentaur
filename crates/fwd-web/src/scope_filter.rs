@@ -31,6 +31,7 @@ use crate::{fmt, session, store};
 use ankurah::EntityId;
 use fwd_core::model::ScopeStatus;
 use fwd_core::ops;
+use fwd_core::project_graph::{InProjectView, Whose};
 use fwd_core::rules::ShownStatus;
 use leptos::prelude::*;
 use std::sync::OnceLock;
@@ -354,15 +355,24 @@ fn start_on(
 /// The choice under which a page lists the record `named`: for a task the page holds, a scope it is
 /// worked in, the first of them (`store::task_scopes`), or "no scope" when it is worked in none, so
 /// that the Tasks page lists it and the Graph draws it; for a decision attached to a scope, that
-/// scope, so that the Decisions page lists its line; and none for any other.
+/// scope, so that the Decisions page lists its line; and none for any other. None for a record of
+/// another project too, which the page's panel may have read already: this page lists nothing by
+/// its scopes, and one pinned to its project, as the VS Code webview is, stays on it.
 fn scope_of(named: RouteRecord) -> Option<ScopeChoice> {
     match named {
         RouteRecord::Task(task) => store::task(task)
+            .filter(is_this_projects)
             .map(|_| store::scopes_of_task(task).first().copied().map_or(ScopeChoice::NoScope, ScopeChoice::Scope)),
-        RouteRecord::Decision(decision) => {
-            store::decision(decision).and_then(|d| ops::governs(&d).ok().flatten()).map(ScopeChoice::Scope)
-        }
+        RouteRecord::Decision(decision) => store::decision(decision)
+            .filter(is_this_projects)
+            .and_then(|d| ops::governs(&d).ok().flatten())
+            .map(ScopeChoice::Scope),
     }
+}
+
+/// Whether `record` is one of the project the page shows.
+fn is_this_projects<V: InProjectView>(record: &V) -> bool {
+    store::whose(record) == Some(Whose::This)
 }
 
 /// The choice a page opens on when neither its route nor what the route names says:
