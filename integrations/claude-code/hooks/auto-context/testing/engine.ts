@@ -57,7 +57,7 @@ export type EngineBehavior = {
   stored?: AutoContextState
 }
 
-/** What the engine carried out of what the mod asked for: the words of each review that ran and of each /compact that compacted, and each prompt that started the session again. */
+/** What the engine carried out of what the mod asked for: the words of each review that ran and of each /compact that it answered as done, and each prompt that started the session again. */
 type CarriedOut = { reviews: string[]; compactions: string[]; prompts: string[] }
 
 /**
