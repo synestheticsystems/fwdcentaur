@@ -28,8 +28,8 @@ transcript=$(jq -r '.transcript_path // empty' <<< "$input" 2>/dev/null || true)
 kept=$(jq -r '.auto_context_kept_row // empty' <<< "$input" 2>/dev/null || true)
 [ -n "$transcript" ] && [ -f "$transcript" ] || exit 0
 
-where=$(printf 'This session was just compacted: what is above replaced the conversation, but the full transcript, with everything said before the compaction, is still at %s. When you need the user’s exact words from before it, print them with: %s/user-messages.sh %q' \
-  "$transcript" "$scripts" "$transcript")
+where=$(printf 'This session was just compacted: what is above replaced the conversation, but the full transcript, with everything said before the compaction, is still at %s. When you need the user’s exact words from before it, print them with: %q %q' \
+  "$transcript" "$scripts/user-messages.sh" "$transcript")
 printf '%s\n' "$where"
 
 # A mod that kept the hand-over as the session's own message says so in what this hook is handed:
@@ -51,7 +51,7 @@ else
 fi
 reviewed_at=${handover##*Record reviewed at }
 reviewed_at=${reviewed_at%%Z*}Z
-rest=$(printf 'The hand-over is longer than a hook may add to the context, and stops here at the end of a paragraph. Print all of it with: %s/hand-over.sh %q %s' "$scripts" "$transcript" "$reviewed_at")
+rest=$(printf 'The hand-over is longer than a hook may add to the context, and stops here at the end of a paragraph. Print all of it with: %q %q %s' "$scripts/hand-over.sh" "$transcript" "$reviewed_at")
 if [ $(( ${#where} + ${#intro} + ${#handover} + 4 )) -le "$room" ]; then
   printf '\n%s\n\n%s\n' "$intro" "$handover"
 else

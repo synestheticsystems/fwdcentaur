@@ -37,7 +37,8 @@ out=$(cd "$work/plain" && "$scripts/review-inputs.sh" long)
 check 'more messages than fit are cut at a whole message, under what the engine keeps whole' test "$(printf '%s' "$out" | wc -c | tr -d ' ')" -lt 28000
 shown=$(grep -c $'\tturn\tmessage ' <<< "$out")
 check 'and the rest are counted, with the command that prints them from the first one left out' grep -qF "$((60 - shown)) more did not fit here, from $(minute "$shown") on. Print them with: $scripts/user-messages.sh --session long $(minute "$shown")" <<< "$out"
-check 'that command prints exactly the messages left out' test "$("$scripts/user-messages.sh" --session long "$(minute "$shown")" | wc -l | tr -d ' ')" = "$((60 - shown))"
+printed_command() { sed -n "s/.*$1: //p" | sed 's/)$//'; }   # the command that stands after these words at the end of a line
+check 'that command prints exactly the messages left out' test "$(bash -c "$(printed_command 'Print them with' <<< "$out")" | wc -l | tr -d ' ')" = "$((60 - shown))"
 
 # fwd's answer for the session: its Active Intentions, then what else its agent holds, which the
 # review reads on its own; guidance for agents goes to standard error.
@@ -99,6 +100,16 @@ check 'the messages give them the room: fewer fit, cut at a whole message, and t
 
 check 'a session with no transcript still exits 0, and says what to run' bash -c 'cd "$1" && out=$("$0" nosuch) && grep -q "could not be read" <<< "$out"' "$scripts/review-inputs.sh" "$work/plain"
 check 'and why it could not be read' grep -qF '(could not be read: user-messages.sh: no transcript for session nosuch. Run it yourself: ' <<< "$(cd "$work/plain" && "$scripts/review-inputs.sh" nosuch)"
+
+# A checkout whose path holds what a shell would take apart.
+odd="$work/a \"checkout\" with \$HOME in it"
+mkdir -p "$odd" && cp "$scripts"/* "$odd"
+out=$(cd "$work/plain" && "$odd/review-inputs.sh" long)
+check 'from a checkout with a space in its path the command that prints the rest of the messages runs' \
+  test "$(bash -c "$(printed_command 'Print them with' <<< "$out")" | wc -l | tr -d ' ')" = "$((60 - $(grep -c $'\tturn\tmessage ' <<< "$out")))"
+out=$(cd "$work/plain" && "$odd/review-inputs.sh" nosuch)
+check 'and so does the one that prints the messages where they could not be read' \
+  grep -qx 'user-messages.sh: no transcript for session nosuch' <<< "$(bash -c "$(printed_command 'Run it yourself' <<< "$out")" 2>&1)"
 
 mkdir -p "$work/repo" && git -C "$work/repo" init -q && touch "$work/repo/new-file"
 check 'inside a repository it prints its state' grep -q '?? new-file' <<< "$(cd "$work/repo" && "$scripts/review-inputs.sh" short)"

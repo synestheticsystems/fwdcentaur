@@ -15,6 +15,7 @@ set -uo pipefail
 export LC_ALL=C   # sizes below are bytes, never fewer than the characters the engine counts
 scripts=$(cd "$(dirname "$0")" && pwd)
 id=${1:-}
+messages=$(printf '%q --session %q' "$scripts/user-messages.sh" "$id")   # as the review can run it, whatever stands in the path
 room=24000
 
 echo "Time now: $(date -u +%Y-%m-%dT%H:%MZ)"
@@ -62,12 +63,12 @@ if rows=$("$scripts/user-messages.sh" --session "$id" last-review 2>&1); then
   if [ -z "$rows" ]; then
     echo "(none)"
   else
-    printf '%s\n' "$rows" | awk -F'\t' -v max="$room" -v again="$scripts/user-messages.sh --session $id" '
+    printf '%s\n' "$rows" | again=$messages awk -F'\t' -v max="$room" '
       { used += length($0) + 1; if (used > max) { if (!left) from = $1; left++ } else print }
-      END { if (left) printf "\n%d more did not fit here, from %s on. Print them with: %s %s\n", left, from, again, from }'
+      END { if (left) printf "\n%d more did not fit here, from %s on. Print them with: %s %s\n", left, from, ENVIRON["again"], from }'   # through the environment, since -v takes the backslashes out
   fi
 else
-  echo "(could not be read: $rows. Run it yourself: $scripts/user-messages.sh --session $id last-review)"
+  echo "(could not be read: $rows. Run it yourself: $messages last-review)"
 fi
 
 echo

@@ -146,4 +146,14 @@ check 'one with more said after it is cut to fit as well, under its longer first
 check 'and it too ends with the command that prints all of it' grep -qF "hand-over.sh $t 2026-11-13T02:06Z" <<< "$(tail -1 <<< "$out")"
 check 'that command prints the whole hand-over exactly, even after more was said' test "$(tail -1 <<< "$out" | sed 's/.*Print all of it with: //' | bash)" = "$long"
 
+# A checkout and a transcript whose paths hold what a shell would take apart.
+odd="$work/a \"checkout\" with \$HOME in it"
+mkdir -p "$odd" && cp "$scripts"/* "$odd"
+t="$odd/long.jsonl"
+assistant "$t" "$long"
+out=$(hook_input "$t" | CLAUDE_PLUGIN_OPTION_AUTOCONTEXT=true "$odd/after-compaction.sh")
+check 'from a checkout with a space in its path the command that prints the whole hand-over runs' test "$(bash -c "$(sed -n 's/.*Print all of it with: //p' <<< "$out")")" = "$long"
+printf '%s' '{"type":"user","timestamp":"2026-11-13T01:00:00.000Z","message":{"role":"user","content":"Land parity first."}}' > "$t"
+check 'and so does the one that prints the user’s words' test "$(bash -c "$(sed -n 's/.*print them with: //p' <<< "$out")" | cut -f 3)" = 'Land parity first.'
+
 [ "$failures" -eq 0 ] && echo 'all checks pass' || { echo "$failures failing"; exit 1; }
