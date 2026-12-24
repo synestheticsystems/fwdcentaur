@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
-use fwd_store_convert_0_10::account::Account;
+use fwd_store_convert_0_10::run;
 
 /// Carries a fwd data folder whose store Ankurah c8df01cc wrote to the stored format of Ankurah 0.10.
 /// The folder is only read.
@@ -15,19 +15,23 @@ struct Args {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Reads a data folder and prints what its store holds, or why it is refused.
+    /// Reads a data folder, works out what its store becomes, and writes a report of that or of why the
+    /// folder is refused. Makes no store.
     Survey {
         /// The data folder (stop its daemon first).
         #[arg(long)]
         from: PathBuf,
+        /// The folder to make for the report. It names the folder's records by their ids.
+        #[arg(long)]
+        report: PathBuf,
     },
 }
 
 fn main() -> ExitCode {
-    let Args { command: Command::Survey { from } } = Args::parse();
-    match Account::of(&from) {
-        Ok(account) => {
-            print!("{account}");
+    let Args { command: Command::Survey { from, report } } = Args::parse();
+    match run::survey(&from, &report) {
+        Ok(text) => {
+            print!("{text}");
             ExitCode::SUCCESS
         }
         Err(refusal) => {

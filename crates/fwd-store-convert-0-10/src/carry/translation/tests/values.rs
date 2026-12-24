@@ -149,9 +149,12 @@ fn a_records_id_for_the_key_of_an_object_is_refused() {
 fn json_that_would_be_written_otherwise_or_does_not_parse_is_refused() {
     let Store { mut made, kind, json, .. } = a_store();
     let mut record = |bytes: &[u8]| made.record(&[kind], &[(json, Some(old::Value::Json(bytes.to_vec())))]);
-    let (spaced, broken) = (record(b"{\"a\": 1}"), record(b"{"));
+    let otherwise = [record(b"{\"a\": 1}"), record(br#"{"b":1,"a":2}"#)];
+    let broken = record(b"{");
     let mut refused = refusals(&made.survey().unwrap(), &root_aside(made.root));
-    assert_refused!(refused.remove(0), spaced, Refusal::JsonNotAsWritten { property } if *property == json);
+    for written in otherwise {
+        assert_refused!(refused.remove(0), written, Refusal::JsonNotAsWritten { property } if *property == json);
+    }
     assert_refused!(refused.remove(0), broken, Refusal::Json { property, .. } if *property == json);
     assert!(refused.is_empty());
 }
@@ -165,6 +168,7 @@ fn a_string_that_is_json_as_text_is_written_anew_only_where_it_names_a_record() 
     let itself = record(&named.to_string());
     let translation = carried(&made, &plan_with(&made, word, HoldsIds::JsonAsText));
     let new = |record| new_value(&translation, record, word);
+    // In the order of the keys, as fwd writes such a text: neither is built to keep the order they came in.
     let rewritten = format!(r#"{{"a":["{}"],"b":1}}"#, translation.record_ids[&named]);
     assert_eq!(new(names), new_string(&rewritten));
     assert_eq!(new(names_none), new_string("{ \"b\": 1, \"a\": [ ] }"));

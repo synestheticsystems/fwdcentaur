@@ -18,15 +18,30 @@ fn version_is_printed_with_no_other_argument() {
 }
 
 #[test]
-fn survey_prints_what_a_folder_holds_and_fails_with_the_reason_where_it_is_refused() {
+fn survey_prints_what_becomes_of_a_folder_and_fails_with_the_reason_where_it_is_refused() {
     let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/store-c8df01cc");
-    let read = run(&["survey", "--from", fixtures.join("migrated").to_str().unwrap()]);
+    let scratch = tempfile::TempDir::new().unwrap();
+    let survey = |folder: &str, report: &str| {
+        let (from, report) = (fixtures.join(folder), scratch.path().join(report));
+        run(&["survey", "--from", from.to_str().unwrap(), "--report", report.to_str().unwrap()])
+    };
+    let read = survey("migrated", "of-migrated");
     assert!(read.status.success(), "{}", String::from_utf8_lossy(&read.stderr));
-    assert!(String::from_utf8(read.stdout).unwrap().starts_with("729 records, 928 events\n"));
+    let text = String::from_utf8(read.stdout).unwrap();
+    assert!(
+        text.starts_with("729 records, 928 events\n") && text.contains("what is carried and what is not"),
+        "{text}"
+    );
+    assert!(scratch.path().join("of-migrated/record-map.tsv").is_file());
 
-    let refused = run(&["survey", "--from", fixtures.join("recipe").to_str().unwrap()]);
-    assert!(!refused.status.success());
-    assert!(refused.stdout.is_empty());
-    let reason = String::from_utf8(refused.stderr).unwrap();
-    assert!(reason.contains("recipe has no projects.toml, so it is not a fwd data folder"), "{reason}");
+    for (folder, why) in [
+        ("recipe", "recipe has no projects.toml, so it is not a fwd data folder"),
+        ("unmigrated", "is of no kind that fwd writes, and 3 more such"),
+    ] {
+        let refused = survey(folder, folder);
+        assert!(!refused.status.success());
+        assert!(refused.stdout.is_empty());
+        let reason = String::from_utf8(refused.stderr).unwrap();
+        assert!(reason.contains(why), "{reason}");
+    }
 }

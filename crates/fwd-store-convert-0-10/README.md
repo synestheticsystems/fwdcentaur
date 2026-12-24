@@ -15,11 +15,24 @@ Stop the daemon that serves the folder first, and keep it stopped: what is looke
 starts is no lock.
 
 ```
-fwd-store-convert-0-10 survey --from <data folder>
+fwd-store-convert-0-10 survey --from <data folder> --report <a folder that is not there>
 ```
 
-prints how many records and events the store holds, how many records are in each component, and the
-words under each property that fwd reads as one of a fixed set, or says why the folder is refused.
+reads the store, works out everything it becomes, writes that into the report's folder and prints what a
+person needs of it, or says why the folder is refused. It makes no store.
+
+## The report
+
+Its folder can be read by its owner alone. It names records by their ids and says how many there are of
+what, and holds nothing of what a record says. A second run on the same folder gives the same files.
+
+| File | Holds |
+| --- | --- |
+| `report.txt` | what the store holds, what is carried and what is not, the records of each kind in each project as they are and as they will be, the holds, the messages, and whatever was met that is carried and should be known of |
+| `record-map.tsv`, `event-map.tsv` | the new id of every record and every event that is carried |
+| `not-carried.tsv` | every other record, with the reason, and the id that the new store has in its place, if it has one |
+| `counts.tsv` | the counts that a judgment of the conversion makes too |
+| `refusals.txt` | where the store is refused, each thing it is refused for. The tables are not there then |
 
 ## What is refused
 
@@ -46,11 +59,21 @@ A store:
   is not what the last write of it gave or that names another event as that write. The refusal says
   each sort of fault once, with the first one met and how many more there are.
 
-`Survey::require_known` refuses what a conversion has no translation for, by lists it is given: a
-record in a component that is not among them; a present value that is none of the words given for its
-property, while a word that earlier events alone hold is listed and refuses nothing; and a record
-that `placement` places and that carries none, or more than one, of the components that say of which
-kind a placed record is.
+A store of fwd's:
+
+- with a record in a component that no build on the former pin had; with a present value that is not one of
+  the words fwd reads there, while a word that earlier events alone hold is listed and refuses nothing;
+- that lacks one of the definitions that the Commons minted, or has a record that is not carried and holds
+  more than its creation event, which would be lost;
+- with a record of no kind that fwd writes, or of two; one that names no project that is carried, or two;
+- with a task on hold whose reason is blank, or a message that says already that it is such a reason;
+- with a record that no list of fwd's would find once it is carried, or that fwd could not read: a task
+  without a title or with labels that are no array of strings, a message without an author, a time or a text;
+- with more than 30,000 records of a kind in a project, or, of the kinds that the daemon reads over all
+  projects at once, in all of them together, what the conversion makes among them: no read selects more than
+  32,766;
+- of more than 32,766 records in which no message holds a value for one of the properties by which fwd
+  selects messages: Ankurah puts such a selection aside and loads the whole store.
 
 What a translation refuses, since no rule says what it becomes:
 
@@ -90,6 +113,13 @@ A component can also come with a value, such as the time of an edit: a record is
 first gives the value on, and not before. The old store cleared such values from the start on nearly every
 record; those entries are left out, since the component's absence says as much, and are counted.
 
+fwd's own plan (`fwd::plan`) moves six properties of a task, the titles of a scope and of a decision, and ten
+of a message to the Commons' components and to fwd's `placement`. What becomes of each definition that the
+Commons minted stands in `src/fwd/commons/definitions.tsv`, which was made by comparing the mints of the two
+commits, and which is refused if the linked Commons is not of the second. The definitions of properties that
+moved are not carried, nor is a record of a session's conversation that was undone. The entries of a hold stay as
+they are.
+
 An id is a hash of what is written, so everything is written the same way every time: a text that the
 conversion writes itself has a writer of a fixed number, no clock is read, and a store is translated twice
 and refused where the two differ.
@@ -99,7 +129,9 @@ and refused where the two differ.
 | | |
 | --- | --- |
 | `src/carry` | reading a store of one format and translating its events to another. It names nothing of fwd's or of the Commons': what must be known of fwd's store is given to it as data |
+| `src/fwd` | what must be known of fwd's store: what it kept (`former`), what the Commons has (`commons`), the plan, and what the new store will hold (`expected`) |
 | `src/folder.rs` | what a data folder must be, and the folders a run makes beside it |
-| `src/account.rs` | what `survey` prints |
+| `src/run.rs` | the steps of a run, in their order |
+| `src/report.rs` | the files of the report |
 
 The tests read the folders in `crates/fixtures/store-c8df01cc`, whose README says what each holds.
