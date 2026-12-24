@@ -544,6 +544,8 @@ fn the_inbox_hooks_act_for_the_agent_whose_hook_fired() -> Result<()> {
         started.contains("no agent serves the whole project, so no triage agent answers"),
         "the lead is told how to create one: {started}"
     );
+    // A hook written before D296 calls the command by its old name, and prints the same.
+    assert_eq!(hook("fwd prime --format hook", "SessionStart", None)?, started);
     let stop: Value = serde_json::from_str(&hook(stop_check, "Stop", None)?)?;
     assert_eq!(stop["decision"], "block");
     let reason = stop["reason"].as_str().expect("the reason");
