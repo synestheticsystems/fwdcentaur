@@ -87,29 +87,15 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
-      # crates/fwd-host takes ankurah-storage-sqlite-node by path from ../ankurah-storage-node-sqlite,
-      # Daniel's Ankurah worktree on the branch feat/storage-node-sqlite-wasm, and no public Ankurah
-      # ref carries that crate yet. This clones the branch there from GitHub; until the branch is on
-      # GitHub with the crate, the job says so in a notice and runs nothing more. Once fwd-host takes
-      # every Ankurah crate from git (its Cargo.toml says when), nothing needs cloning.
-      #
-      # fwd-host builds fwd-core against that branch's Ankurah, so the branch must hold the Ankurah
-      # revision the workspace pins. While it does not, fwd-core cannot compile there and the
-      # extension is out of service (docs/DECISIONS.md, D172): the job says so in a notice and runs
-      # nothing more, and runs again by itself once the branch holds the pin.
+      # The extension host (crates/fwd-host) runs its node on a SQLite engine for Node.js, which no
+      # published Ankurah carries yet: it takes that engine by path from a checkout beside this one,
+      # ../ankurah-storage-node-sqlite. Until a published Ankurah carries one, the extension is out of
+      # service, and the job says so in a notice and runs nothing more. It runs again by itself once
+      # the host's manifest takes the engine from there.
       - id: deps
         run: |
-          pinned=$(sed -n 's/^ankurah  *= .*rev = "\([0-9a-f]*\)".*/\1/p' Cargo.toml)
-          [ -n "$pinned" ] || { echo "::error::Cargo.toml names no Ankurah revision for the workspace"; exit 1; }
-          branch=../ankurah-storage-node-sqlite
-          if ! grep -q '"\.\./\.\./\.\./ankurah-storage-node-sqlite/' crates/fwd-host/Cargo.toml; then
-            echo "ready=true" >> "$GITHUB_OUTPUT"
-          elif ! { git clone --quiet --filter=blob:none --branch feat/storage-node-sqlite-wasm https://github.com/ankurah/ankurah "$branch" &&
-                   [ -d "$branch/storage/sqlite-node" ]; }; then
-            echo "::notice title=VS Code extension suite not run::crates/fwd-host takes ankurah-storage-sqlite-node by path from ../ankurah-storage-node-sqlite, and github.com/ankurah/ankurah has no branch feat/storage-node-sqlite-wasm with storage/sqlite-node yet"
-            echo "ready=false" >> "$GITHUB_OUTPUT"
-          elif ! git -C "$branch" merge-base --is-ancestor "$pinned" HEAD 2>/dev/null; then
-            echo "::notice title=VS Code extension suite not run::the extension is out of service (docs/DECISIONS.md, D172): crates/fwd-host builds fwd-core against Ankurah's branch feat/storage-node-sqlite-wasm, which does not hold Ankurah $pinned, the revision the workspace pins"
+          if grep -q '"\.\./\.\./\.\./ankurah-storage-node-sqlite/' crates/fwd-host/Cargo.toml; then
+            echo "::notice title=VS Code extension suite not run::the extension is out of service until a published Ankurah carries a SQLite engine for Node.js: crates/fwd-host takes that engine by path from ../ankurah-storage-node-sqlite"
             echo "ready=false" >> "$GITHUB_OUTPUT"
           else
             echo "ready=true" >> "$GITHUB_OUTPUT"
