@@ -61,6 +61,8 @@ A review is what a reset waits for, so the turn it runs in is neither told to en
 
 The mod compacts after its own review. After the agent's own it does so where the turn had been told to end, or where it was waiting for a review it had asked for. Who started the review is kept in the session's state and forgotten when the turn ends.
 
+The command of a review that the mod asked for cannot be taken back out of the queue. Where its reset is dropped, or goes on without it, before the review has begun, the review would run whole, with the context at its fullest, and no reset would follow its hand-over. So the mod answers it with one line in place of the skill's text: the review is no longer due, do nothing for it, end the turn. The mod knows the review by the size it was asked at, which those words name, so the line answers an earlier request as well where the review has been asked for again.
+
 ## Passing the work on
 
 A handoff is not a reset: the work goes to another agent or a fresh session, whose reader has nothing but the hand-over, and what becomes of this session is the person's to decide. So the skill `fwd:handoff`, typed `/handoff`, is a skill of its own, and the mod leaves all that follows it to the person, as it does after a review they typed. That holds as well when the session's own agent loads the skill, even in a turn that was told to end: the mod knows by the skill's name that this review is not one a reset waits for. One gap stays open: where another mod answers a typed `/handoff` with a skill of another name, no compaction and no start follow, but that turn is still told to end, and ended, as any other is, since a subagent's load of any skill would otherwise pass for the person's review.

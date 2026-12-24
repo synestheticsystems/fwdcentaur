@@ -2,7 +2,7 @@ import type { EngineInterface, PromptOrigin } from 'claude-code'
 
 import type { AutoContextState } from '../../../types'
 import { changeStored, PLUGIN, standing, stored } from '../state'
-import { reviewOpening } from '../words'
+import { sizeAskedAt, thousands } from '../words'
 
 /**
  * The plugin's skills that run a review, each with what that review is when the session's own agent
@@ -51,23 +51,33 @@ export async function reviewRaisedByHand($: EngineInterface, threshold: number):
  * just before, and by the name, since any other skill can be loaded in between. Any other expansion
  * is left unrecorded here: a subagent's load of a review's skill is no review of the main
  * conversation, and the agent's own is taken from the main loop's call of the Skill tool.
+ *
+ * Answers whether the text goes on to the model. It does not where the mod asked for the review and
+ * no longer waits for it: a command cannot be taken back out of the queue, and the review would run
+ * whole, at the fullest context, for a reset that does not follow it.
  */
-export async function skillExpanded($: EngineInterface, skill: string, text: string, threshold: number): Promise<void> {
+export async function skillExpanded($: EngineInterface, skill: string, text: string): Promise<boolean> {
+  const askedAt = sizeAskedAt(text)
+  const isAwaited = (current: AutoContextState | null) => current?.phase === 'reviewing' && thousands(current.askedAt) === askedAt
   // The person's comes first: once their command is raised or their review runs, no expansion
   // makes the review the mod's.
   const starter = (current: AutoContextState | null) => {
     if (current?.review === 'raised') {
       return isReviewSkill(skill) ? 'person' : undefined
     }
-    return current?.review !== 'person' && current?.phase === 'reviewing' && text.includes(reviewOpening(current.askedAt, threshold)) ? 'mod' : undefined
+    return current?.review !== 'person' && isAwaited(current) ? 'mod' : undefined
   }
-  if (starter(await stored($)) === undefined) {
-    return
+  const current = await stored($)
+  if (askedAt !== undefined && !isAwaited(current)) {
+    return false
   }
-  await changeStored($, held => {
-    const review = starter(held)
-    return held === null || review === undefined ? held : { ...held, review }
-  })
+  if (starter(current) !== undefined) {
+    await changeStored($, held => {
+      const review = starter(held)
+      return held === null || review === undefined ? held : { ...held, review }
+    })
+  }
+  return true
 }
 
 /**

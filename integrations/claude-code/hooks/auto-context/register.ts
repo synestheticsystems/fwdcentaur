@@ -5,6 +5,7 @@ import { IDLE_MOMENT, mainTurnStarted, promptEntered, startIfIdle } from './rese
 import { withReviewInputs } from './review/inputs'
 import { isTheModsOwn, reviewRaisedByHand, skillExpanded } from './review/starter'
 import { mainTurnCompleted, sizeControlled } from './turn'
+import { REVIEW_DROPPED } from './words'
 
 /**
  * The commands of the plugin's two skills that run a record review: the reset's own, and the one
@@ -75,10 +76,10 @@ export const register: Register = (on, options) => {
   // A review begins as the engine expands its skill's text for the model, however the skill was
   // started: its command typed, this mod's own run, or the Skill tool, by either of its names. Every
   // skill is heard, since another mod can answer the command this one runs with a skill of its own.
+  // A review the mod asked for and no longer waits for is answered with a line in its text's place.
   on('skill.prompt', async ($, e, next) => {
     const prompt = await next(e)
-    await skillExpanded($, e.skill, prompt.text, threshold)
-    return withReviewInputs($, prompt, e)
+    return (await skillExpanded($, e.skill, prompt.text)) ? withReviewInputs($, prompt, e) : { text: REVIEW_DROPPED }
   })
 
   // A compaction the mod does not answer itself, the person's and the engine's as much as its own,

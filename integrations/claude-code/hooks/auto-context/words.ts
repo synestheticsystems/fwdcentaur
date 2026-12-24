@@ -81,12 +81,18 @@ export function endedHere(tokens: number): string {
   )
 }
 
+/** How the request for a review this mod runs opens, before the size the review is asked at. */
+const REVIEW_OPENING = `${PREFIX}this session's context reached `
+
+/** Those words with the size after them, as a skill's text carries them. */
+const REVIEW_ASKED_AT = new RegExp(`${REVIEW_OPENING}(\\d+k) tokens`)
+
 /**
- * How the request for a review this mod runs opens. The mod knows the review it asked for by these
- * words where the skill's text carries them: they name the size the review was asked at.
+ * The size a review was asked at, as the mod says it, where a skill's text carries the words the mod
+ * asks with. The mod knows a review it asked for by them, and which one it is.
  */
-export function reviewOpening(tokens: number, threshold: number): string {
-  return `${PREFIX}this session's context reached ${thousands(tokens)} tokens (its threshold is ${thousands(threshold)}). `
+export function sizeAskedAt(skillText: string): string | undefined {
+  return REVIEW_ASKED_AT.exec(skillText)?.[1]
 }
 
 /**
@@ -97,13 +103,18 @@ export function reviewOpening(tokens: number, threshold: number): string {
  */
 export function reviewArgs(tokens: number, threshold: number, endedWithoutHandOver: boolean): string {
   return (
-    reviewOpening(tokens, threshold) +
+    `${REVIEW_OPENING}${thousands(tokens)} tokens (its threshold is ${thousands(threshold)}). ` +
     (endedWithoutHandOver ? 'The review asked for before this one ended without its hand-over: do the review now and print the hand-over whole, down to its last line. ' : '') +
     'The turn before this review may have ended early for it, with work under way: the hand-over says exactly where that work stands. ' +
     "This same session compacts as soon as the hand-over's last line is printed, with the hand-over at the head of what it then knows, " +
     'and goes on by itself from the next step and what is in flight there: write no restart prompt.'
   )
 }
+
+/** What stands in place of a review's text where the mod asked for the review and no longer waits for it. */
+export const REVIEW_DROPPED =
+  `${PREFIX}the review that was asked for here is no longer due, since the reset it was for has been dropped or has gone on without it. ` +
+  'Do nothing for it: gather nothing, correct nothing, write no hand-over, and end this turn.'
 
 /** Why a /compact the mod had queued is left out when its turn comes. */
 export const RESET_DROPPED = `${PREFIX}the reset this /compact was queued for has been dropped since`

@@ -3,6 +3,7 @@ import type { Engine as TestEngine } from 'claude-code/testing'
 import type { On, SkillPromptArgs } from 'claude-code'
 
 import { OPTIONS } from '../testing/session'
+import { REVIEW_DROPPED, reviewArgs } from '../words'
 
 /** Where a skill comes from, as the engine says it of the skill it expands. */
 type Origin = Pick<SkillPromptArgs, 'source' | 'pluginName' | 'path'>
@@ -48,8 +49,8 @@ function engine(on: On, run: Run) {
 }
 
 /** Loads a skill as the engine does when it expands the skill's text for the model, and answers the text the model reads. */
-async function load($: TestEngine, from: Origin, skill = 'fwd:auto-context'): Promise<string> {
-  const { text } = await $.skill.prompt({ skill, text: SKILL_TEXT, ...from })
+async function load($: TestEngine, from: Origin, skill = 'fwd:auto-context', skillText = SKILL_TEXT): Promise<string> {
+  const { text } = await $.skill.prompt({ skill, text: skillText, ...from })
   return text
 }
 
@@ -95,6 +96,14 @@ test('a skill of the same name that does not come from the fwd plugin is left al
   for (const from of elsewhere) {
     expect(await load($, from)).toBe(SKILL_TEXT)
   }
+  expect(ran).toEqual([])
+  await load($, PLUGINS_SKILL)
+  expect(ran.length).toBe(1)
+})
+
+test('for a review the mod asked for and no longer waits for, no script is run, and a line stands in place of the text', OPTIONS, async ($, on) => {
+  const { ran } = engine(on, { exitCode: 0, stdout: INPUTS })
+  expect(await load($, PLUGINS_SKILL, 'fwd:auto-context', `${SKILL_TEXT}\n\nARGUMENTS: ${reviewArgs(512_000, 500_000, false)}`)).toBe(REVIEW_DROPPED)
   expect(ran).toEqual([])
   await load($, PLUGINS_SKILL)
   expect(ran.length).toBe(1)
