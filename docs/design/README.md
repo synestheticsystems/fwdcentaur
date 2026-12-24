@@ -48,4 +48,4 @@ Adopted as contracts: daemon startup and lifecycle, relations-as-entities, inter
 
 ## Reading order
 
-`data-model.md`, `daemon.md`, `cli.md`, `anchoring.md`, `agents-and-inbox.md`, `vscode-extension.md`, `roadmap.md`.
+`data-model.md`, `daemon.md`, `cli.md`, `anchoring.md`, `agents-and-inbox.md`, `auto-context.md`, `vscode-extension.md`, `roadmap.md`.

@@ -1,0 +1,106 @@
+#!/usr/bin/env bash
+# Tests review-inputs.sh against made-up transcripts in a throwaway folder and a made-up fwd;
+# nothing under ~/.claude is read or written, and no fwd daemon is reached.
+# usage: test-review-inputs.sh   (prints one line per check, exits 1 if any fails)
+set -uo pipefail
+scripts=$(cd "$(dirname "$0")" && pwd)
+work=$(mktemp -d) || exit 1
+trap 'rm -rf "$work"' EXIT
+failures=0
+export CLAUDE_CONFIG_DIR=$work/config
+mkdir -p "$CLAUDE_CONFIG_DIR/projects/p" "$work/plain"
+# No fwd of this machine's stays on the PATH, since the script would read its daemon: a case that
+# wants one puts a made-up fwd first.
+PATH=$(tr ':' '\n' <<< "$PATH" | while read -r dir; do [ -x "$dir/fwd" ] || printf '%s:' "$dir"; done)
+export PATH=${PATH%:}
+
+check() {  # check DESCRIPTION COMMAND...: passes when the command succeeds
+  local description=$1; shift
+  if "$@" >/dev/null 2>&1; then echo "pass  $description"; else echo "FAIL  $description"; failures=$((failures + 1)); fi
+}
+said() { jq -cn --arg t "$2" --arg text "$3" '{type: "user", timestamp: $t, origin: {kind: "human"}, message: {role: "user", content: $text}}' >> "$CLAUDE_CONFIG_DIR/projects/p/$1.jsonl"; }
+fake_fwd() { mkdir -p "$work/$1" && printf '#!/bin/sh\n%s\n' "$2" > "$work/$1/fwd" && chmod +x "$work/$1/fwd"; }   # fake_fwd NAME BODY
+with() { local fwd=$1; shift; (cd "$work/plain" && PATH="$work/$fwd:$PATH" "$scripts/review-inputs.sh" "$@"); }   # with FAKE SESSION
+intentions() { awk '/^This session.s Active Intentions, as fwd holds them:$/ {on = 1; next} on && /^$/ {exit} on'; }   # that part of the output
+
+said short 2026-11-13T05:00:00.000Z 'Land parity first.'
+said short 2026-11-13T05:10:00.000Z 'And keep the core small.'
+out=$(cd "$work/plain" && "$scripts/review-inputs.sh" short)
+check 'it gives the time for the hand-over’s last line' grep -qE '^Time now: [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}Z$' <<< "$out"
+check 'it prints the user’s messages since the last review' grep -q $'turn\tAnd keep the core small\\.' <<< "$out"
+check 'outside a repository it says so' grep -qx '(not a git repository)' <<< "$out"
+check 'without fwd it says this work keeps no intentions in fwd' test "$(intentions <<< "$out")" = '(fwd is not installed here, so this work keeps no intentions in fwd)'
+
+minute() { printf '2026-11-13T05:%02d:00.000Z' "$1"; }   # sixty messages, a minute apart
+for i in $(seq 0 59); do said long "$(minute "$i")" "message $i $(printf 'padding %.0s' $(seq 1 80))"; done
+out=$(cd "$work/plain" && "$scripts/review-inputs.sh" long)
+check 'more messages than fit are cut at a whole message, under what the engine keeps whole' test "$(printf '%s' "$out" | wc -c | tr -d ' ')" -lt 28000
+shown=$(grep -c $'\tturn\tmessage ' <<< "$out")
+check 'and the rest are counted, with the command that prints them from the first one left out' grep -qF "$((60 - shown)) more did not fit here, from $(minute "$shown") on. Print them with: $scripts/user-messages.sh --session long $(minute "$shown")" <<< "$out"
+check 'that command prints exactly the messages left out' test "$("$scripts/user-messages.sh" --session long "$(minute "$shown")" | wc -l | tr -d ' ')" = "$((60 - shown))"
+
+# fwd's answer for the session: its Active Intentions, then what else its agent holds, which the
+# review reads on its own; guidance for agents goes to standard error.
+fake_fwd held '[ "$1 $2 $3" = "context --session short" ] || exit 3
+echo "fwd: This command works in no scope." >&2
+cat <<EOF
+Active Intentions (1):
+Ab12Cd34 Readers keep their place
+  @dana, 2026-11-13:
+    The list stays where I left it.
+fwdcentaur context for lead-demo (lead) in demo.
+Assigned to you (1):
+Ef56Gh78 Retry on disconnect [in_progress]
+EOF'
+out=$(with held short)
+check 'it prints the session’s intentions as fwd holds them, up to the line that opens the rest, without fwd’s guidance' \
+  test "$(intentions <<< "$out")" = $'Active Intentions (1):\nAb12Cd34 Readers keep their place\n  @dana, 2026-11-13:\n    The list stays where I left it.'
+check 'the intentions come before the user’s messages' test "$(grep -m1 -oE 'Readers keep their place|And keep the core small' <<< "$out")" = 'Readers keep their place'
+
+fake_fwd none 'printf "fwdcentaur context for lead-demo (lead) in demo.\nUse \`fwd inbox pop\` to read notifications.\n"'
+check 'with no intentions recorded for the session it says (none)' test "$(intentions <<< "$(with none short)")" = '(none)'
+
+fake_fwd unbound 'echo "fwd: nothing to show: no principal is bound to the Claude Code agent claude-code:short/main in any project; name yourself with \`fwd principal add <name> --role <role>\`"'
+check 'a session with no principal in fwd is said not to use it, with no hint to join a project' \
+  test "$(intentions <<< "$(with unbound short)")" = '(none: this session has no principal in fwd)'
+
+fake_fwd down 'echo "fwd: the daemon is not running" >&2; echo "Usage: fwd daemon start" >&2; exit 1'
+out=$(with down short); status=$?
+check 'when fwd fails, it still exits 0 and says the intentions could not be read, why, and what to run' \
+  test "$status $(intentions <<< "$out")" = '0 (could not be read: fwd: the daemon is not running. Run it yourself: fwd context --session short)'
+fake_fwd late 'echo "fwd: nothing to show: it did not finish within 10s"'
+check 'when fwd runs out of time, it says so the same way' \
+  test "$(intentions <<< "$(with late short)")" = '(could not be read: it did not finish within 10s. Run it yourself: fwd context --session short)'
+
+# Past its bound fwd keeps every title but leaves out the last intentions' words, and its answer's
+# last line, after the rest of what the agent holds, says how many kept theirs.
+fake_fwd wordless 'cat <<EOF
+Active Intentions (2):
+Ab12Cd34 Readers keep their place
+  @dana, 2026-11-13:
+    The list stays where I left it.
+Ij90Kl12 Pages open without a wait
+fwdcentaur context for lead-demo (lead) in demo.
+fwd: 1 of 2 active intentions with their words and 0 of 2 unread notifications shown; \`fwd context --format text\` and \`fwd inbox --unread\` list the rest
+EOF'
+check 'when fwd left out some intentions’ words, it says how many kept theirs and what prints them all' \
+  test "$(intentions <<< "$(with wordless short)")" = $'Active Intentions (2):\nAb12Cd34 Readers keep their place\n  @dana, 2026-11-13:\n    The list stays where I left it.\nIj90Kl12 Pages open without a wait\n(1 of these 2 intentions are shown with their words; fwd left out the others\' words to keep within its bound. Print all of them with: fwd context --session short --format text)'
+
+# Intentions at the bound fwd is given, 8,000 bytes in eighty lines, before the sixty long messages.
+for i in $(seq -w 1 80); do printf '  intention %s %084d\n' "$i" 0; done > "$work/many"
+fake_fwd bound "[ \"\$1 \$2 \$3\" = 'context --session long' ] || exit 3; cat '$work/many'; echo 'fwdcentaur context for lead-demo (lead) in demo.'"
+out=$(with bound long)
+alone=$shown
+shown=$(grep -c $'\tturn\tmessage ' <<< "$out")
+whole_and_under() { [ "$(intentions <<< "$out")" = "$(cat "$work/many")" ] && [ "$(printf '%s' "$out" | wc -c | tr -d ' ')" -lt 28000 ]; }
+check 'intentions at their bound are printed whole, and the whole stays under what the engine keeps whole' whole_and_under
+gave_way() { [ "$shown" -lt "$alone" ] && grep -qF "$((60 - shown)) more did not fit here, from $(minute "$shown") on. Print them with: $scripts/user-messages.sh --session long $(minute "$shown")" <<< "$out"; }
+check 'the messages give them the room: fewer fit, cut at a whole message, and the rest are counted with the command that prints them' gave_way
+
+check 'a session with no transcript still exits 0, and says what to run' bash -c 'cd "$1" && out=$("$0" nosuch) && grep -q "could not be read" <<< "$out"' "$scripts/review-inputs.sh" "$work/plain"
+check 'and why it could not be read' grep -qF '(could not be read: user-messages.sh: no transcript for session nosuch. Run it yourself: ' <<< "$(cd "$work/plain" && "$scripts/review-inputs.sh" nosuch)"
+
+mkdir -p "$work/repo" && git -C "$work/repo" init -q && touch "$work/repo/new-file"
+check 'inside a repository it prints its state' grep -q '?? new-file' <<< "$(cd "$work/repo" && "$scripts/review-inputs.sh" short)"
+
+[ "$failures" -eq 0 ] && echo 'all checks pass' || { echo "$failures failing"; exit 1; }

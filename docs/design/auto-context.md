@@ -1,0 +1,95 @@
+# Auto-context: the automatic reset of a session's context
+
+A Claude Code session has a context of limited size. Auto-context resets it before it is full, so that the session goes on by itself with what it needs: the session reviews the record it keeps, writes a short note, the hand-over, is compacted to that note, and is started again. It is part of the fwd plugin for Claude Code (`integrations/claude-code/`) and has three parts:
+
+- **the mod**, `hooks/auto-context/`: a hooks module, code that Claude Code runs inside the session. It decides when a reset is due, asks for the review, compacts and starts the session again.
+- **the skill**, `skills/auto-context/SKILL.md`: the steps of the review and the form of the hand-over.
+- **the scripts**, `skills/auto-context/scripts/`: `review-inputs.sh` prints what a review reads first, `user-messages.sh` the user's own words from a transcript, and `after-compaction.sh` what a session is told after a compaction.
+
+## Why the reset is managed
+
+A plain compaction summary cannot tell a ruling from a remark, cannot correct a note that went stale, and says what the work is for in a line. The session that wakes up on it follows its rules and has stopped steering by its aims. So plain auto-compaction is off for an agent session and this reset is the one it gets (`../DECISIONS.md`, D197, "No agent session runs plain auto-compaction: the managed reset is the only one"). The review corrects the record where it lives, in fwd and in memory (D196), and the hand-over opens with the intentions the work operates under and an assessment of each (D198).
+
+## One reset, from start to end
+
+1. **The size is reached.** The plugin's option `autoContextThreshold` sets the context size at which a review is due. The mod reads the size as each turn of the main conversation ends and after each batch of its tool calls. A session whose context window is no larger than the threshold is left alone.
+2. **The review.** At a turn's end past the threshold the mod runs the skill's command. The review corrects the record and prints the hand-over, whose last line is `Record reviewed at <time>`.
+3. **The compaction.** On that line the mod runs `/compact`, once.
+4. **The new start.** The mod starts the session again, to go on from its hand-over.
+
+Where the mod stands is one value of the session's state, `AutoContextState` in `types/index.d.ts`: watching, reviewing, compacting or measuring. It outlives a reload of the module.
+
+### A turn that runs past the size
+
+One turn can run for hours, far past the size where the reset is due. Twice between 2026-11-15 and 2026-12-16 one ran to where the review no longer fit in the window: nothing was handed over, and the session answered nothing until something compacted it. So a running turn that passes the size is told, once, to bring its work to a point where it can be left and end. One that runs on is ended, 50,000 tokens further.
+
+### Finding the hand-over
+
+A hand-over is not always its turn's last answer. Input queued while the review ran, a person's message or a subagent's report, is taken up as the hand-over's response ends, and the turn goes on with it. Were the last answer read alone, such a hand-over would get no compaction. So at a review's end the hand-over is looked for in everything the session wrote since the review was asked for.
+
+A review can also end with no hand-over at all. Left there, a session whose turn the mod ended would stand with its work cut off. So the review is asked for once more at once, and after the second the reset runs without one: its compaction goes to the summarizer, told that the record may not match the conversation.
+
+### What the compaction keeps
+
+A hand-over with a working-knowledge section was written to be all the session knows, and a summarizer would reword it. The mod answers that compaction itself: the conversation becomes a short note and the hand-over, kept as the session's own message, and no summarizer runs. A turn can start between the hand-over and the compaction, since the engine lets a background task's queued notification in first, so what was said after the hand-over is kept after it as it stood, up to a bound. A compaction is not handed the text of the skills loaded before it, so the hand-over names the ones still in force and the note has the session load them again.
+
+Any other compaction goes to the summarizer, told to open its summary with the intentions. That holds for one that a person or the engine starts as much as for the mod's own.
+
+After every compaction `after-compaction.sh`, a `SessionStart` hook of the plugin, says where the transcript is and prints the hand-over the session wrote before it. It would print a kept one a second time, so the mod tells it which transcript row was kept, in the field `auto_context_kept_row` of what the hook reads. A row it is not told of, or cannot match, it prints: a hand-over said twice, never one lost.
+
+### Whether the compaction worked
+
+What a compaction left cannot be read as it ends: the context's size is absent until the next response. Read as nothing, it would call every compaction done, and a context that was still large would bring the next review with the first turn and the next compaction after it, with nothing to end the round. So the reset stays open until a size is read. The session is started, since only a response gives one, and the first size says which it was. Below the threshold the reset is done. At the threshold still, the compaction left the context as large as before, and is tried once more; after the second the mod gives up, says so, and waits for the context to grow. A compaction that failed outright is treated the same way.
+
+### The new start
+
+A reset often comes with work in flight that only the session looks after, and a session left to wait there stands still until somebody writes: of 213 resets from 2026-11-15 to 2026-12-16, a person had to start 107 again, 35 of them with nothing but a full stop. So the mod starts the session after a compaction that it ran. A session with nothing to do says so in a line. After a `/compact` the person typed, what comes next is theirs.
+
+## Whose review it is
+
+A review is what a reset waits for, so the turn it runs in is neither told to end nor ended, and who started it decides what follows its hand-over. The engine expands the skill's text the same way for the main conversation and for a subagent and does not say which, so each start is taken from where it can be told apart:
+
+- the mod's own, from the words it asked with, which the skill's text carries;
+- the person's, from the command raised just before the text is expanded;
+- the agent's own, from the main loop's call of the Skill tool.
+
+The mod compacts after its own review. After the agent's own it does so where the turn had been told to end, or where it was waiting for a review it had asked for. Who started the review is kept in the session's state and forgotten when the turn ends.
+
+## What is the person's
+
+The mod keeps out of three things.
+
+- **A turn the person stopped** is followed by no review, compaction or new start, whatever the mod had under way. A `/compact` already queued is left out when its turn comes, and the mod lets the context grow by 100,000 tokens before it asks again.
+- **A review the person started** leaves the compaction to them. It takes over one that the mod or the agent had started, and the mod says that its own reset is dropped. The mod then waits for the same growth.
+- **The start, once the person has written** since a `/compact` of the mod's was queued: their message starts the session, and the mod's own start is left out. What they type while the compaction runs is held by the engine until it is over, and enters only after the compaction's result has come back to the mod. So the start stays owed until the session has stood idle for a moment, and goes in only then.
+
+## What the review is given
+
+A review re-reads the whole conversation with every request it makes, so it should spend none on fetching what it reads first. As the skill loads, the mod runs `review-inputs.sh` and puts what it prints at the end of the skill's text: the time, the session's Active Intentions as fwd holds them (`fwd context`), the user's own messages since the last review, and the state of the repository in the working directory. The skill's text runs no command of its own, so a script that fails cannot keep it from loading; the review then runs the script itself. The script is run only for the skill that comes with this plugin, since a repository can ship a skill of the same name.
+
+## What is held where
+
+The session's state holds what must outlive a reload of the module: the phase, and whose review runs. The module's own variables hold what a copy of the module has heard for itself: whether a turn runs, how many prompts of the person's have entered, the start that is owed, whether a `/compact` is queued, and which row was kept. Each is lost at a reload, and the comment on each says what that costs. The new start is decided on these variables alone, with nothing awaited, so that nothing changes between the look and the start; and only the module's one clock brings it, since the engine stops that clock when it replaces the copy.
+
+The engine knows the mod by the plugin's name: the session's state stands under `fwd`, a command or a prompt of the mod's has the plugin `fwd` as its origin, and its option is stored with the plugin's.
+
+## Where the code is
+
+In `integrations/claude-code/hooks/auto-context/`, each file with its tests beside it:
+
+| File | What it holds |
+|---|---|
+| `register.ts` | the hooks, and nothing more |
+| `state.ts` | where the mod stands, in the session's state |
+| `turn.ts` | what the context's size means for a running turn, and what a turn's end leads to |
+| `review/request.ts` | asking for a review |
+| `review/starter.ts` | whose review it is |
+| `review/hand-over.ts` | finding the hand-over that a review wrote |
+| `review/inputs.ts` | gathering what the review reads first |
+| `reset/compaction.ts` | queueing a compaction, settling it, and answering one |
+| `reset/kept.ts` | what a compaction keeps |
+| `reset/new-start.ts` | the new start and its clock |
+| `words.ts` | everything the mod says to the session, the summarizer and the person |
+| `testing/` | the stand-in engine and conversation that the tests share |
+
+`claude plugin validate integrations/claude-code` reads the module as the engine will, and `claude plugin test integrations/claude-code` runs its tests in the engine. Run both before a change is committed: a module that the engine refuses does not load, the plugin's other hooks and its skills still work, and the session then looks normal and has no reset. The scripts carry their own tests, which `cargo test -p fwd --test plugin` runs.

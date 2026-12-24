@@ -1,0 +1,67 @@
+#!/usr/bin/env bash
+# Tests user-messages.sh against a made-up transcript in a throwaway folder; nothing under
+# ~/.claude is read or written.
+# usage: test-user-messages.sh   (prints one line per check, exits 1 if any fails)
+set -uo pipefail
+scripts=$(cd "$(dirname "$0")" && pwd)
+work=$(mktemp -d) || exit 1
+trap 'rm -rf "$work"' EXIT
+transcript=$work/session.jsonl
+failures=0
+
+check() {  # check DESCRIPTION COMMAND...: passes when the command succeeds
+  local description=$1; shift
+  if "$@" >/dev/null 2>&1; then echo "pass  $description"; else echo "FAIL  $description"; failures=$((failures + 1)); fi
+}
+
+# Appends one transcript row; the JSON is built by jq so the text needs no escaping by hand.
+row() { jq -cn "$@" >> "$transcript"; }
+user() { row --arg t "$1" --arg kind "$2" --arg text "$3" '{type: "user", timestamp: $t, origin: {kind: $kind}, message: {role: "user", content: [{type: "text", text: $text}]}}'; }
+assistant() { row --arg t "$1" --arg text "$2" '{type: "assistant", timestamp: $t, message: {id: $t, role: "assistant", content: [{type: "text", text: $text}]}}'; }
+skill_body() { row --arg t "$1" --arg text "$2" '{type: "user", timestamp: $t, isMeta: true, message: {role: "user", content: [{type: "text", text: $text}]}}'; }
+
+row --arg t 2026-10-27T10:00:00.000Z '{type: "user", timestamp: $t, origin: {kind: "human"}, message: {role: "user", content: [
+  {type: "text", text: "<system-reminder>\napp context\n</system-reminder>"},
+  {type: "text", text: "Make the parser strict about trailing commas."},
+  {type: "image", source: {type: "base64", data: "AAAA"}}]}}'
+row --arg t 2026-10-27T10:04:00.000Z '{type: "user", timestamp: $t, origin: {kind: "human"}, message: {role: "user", content: "<system-reminder>\nctx\n</system-reminder>\nShip the array fix first."}}'
+user 2026-10-27T10:05:00.000Z peer 'Another Claude session sent a message: a subagent report'
+row --arg t 2026-10-27T10:06:00.000Z '{type: "attachment", timestamp: $t, attachment: {type: "queued_command", commandMode: "task-notification", origin: {kind: "task-notification"}, prompt: "<task-notification>done</task-notification>"}}'
+row --arg t 2026-10-27T10:07:30.000Z '{type: "attachment", timestamp: $t, attachment: {type: "queued_command", commandMode: "prompt", origin: {kind: "human"}, prompt: "Never auto-fix user input; report it."}}'
+user 2026-10-27T10:09:00.000Z human '<command-name>/handoff</command-name><command-args>next: the array case</command-args>'
+assistant 2026-10-27T10:20:00.000Z $'Recorded the trailing-comma ruling.\n\nRecord reviewed at 2026-10-27T10:20Z'
+skill_body 2026-10-27T10:22:00.000Z 'Base directory for this skill: /x. The last line is exactly Record reviewed at 2026-10-28T09:00Z, for example.'
+user 2026-10-27T10:25:00.000Z human 'Allow trailing commas in arrays only.'
+
+messages=$("$scripts/user-messages.sh" "$transcript")
+check 'user words in a block beside a system reminder are kept' grep -qxF $'2026-10-27T10:00:00.000Z\tturn\tMake the parser strict about trailing commas.\\n[image]' <<< "$messages"
+check 'user words in the same text as a system reminder are kept, the reminder is cut' grep -qxF $'2026-10-27T10:04:00.000Z\tturn\tShip the array fix first.' <<< "$messages"
+check 'a message typed mid-turn is kept' grep -q $'mid-turn\tNever auto-fix' <<< "$messages"
+check 'slash-command arguments are kept' grep -q $'command\t/handoff next: the array case' <<< "$messages"
+check 'peer reports, task notifications and skill bodies are left out' test "$(wc -l <<< "$messages" | tr -d ' ')" = 5
+
+check 'SINCE to the minute keeps a message within that minute' grep -q 'Never auto-fix' <<< "$("$scripts/user-messages.sh" "$transcript" 2026-10-27T10:07Z)"
+check 'SINCE drops earlier messages' test "$("$scripts/user-messages.sh" "$transcript" 2026-10-27T10:07Z | wc -l | tr -d ' ')" = 3
+check 'a SINCE that is not a time is refused' bash -c '! "$0" "$1" yesterday' "$scripts/user-messages.sh" "$transcript"
+
+check 'last-review starts after the last line of the previous review, not at the example in a later skill body' \
+  test "$("$scripts/user-messages.sh" "$transcript" last-review)" = $'2026-10-27T10:25:00.000Z\tturn\tAllow trailing commas in arrays only.'
+grep -v 'Recorded the trailing-comma ruling' "$transcript" > "$work/no-review.jsonl"
+check 'last-review with no previous review prints every message' test "$("$scripts/user-messages.sh" "$work/no-review.jsonl" last-review | wc -l | tr -d ' ')" = 5
+
+row --arg t 2026-10-27T10:30:00.000Z '{type: "user", timestamp: $t, message: {role: "user", content: "auto-handoff: this session was reset; what follows was kept."}}'
+check 'the note a reset leaves in the conversation is not taken for the user'"'"'s words' bash -c '! "$0" "$1" | grep -q "this session was reset"' "$scripts/user-messages.sh" "$transcript"
+
+printf '{"type": "user", "timestamp": "2026-10-27T10:59:59.000Z", "message": {"con' >> "$transcript"
+check 'a half-written last line, as in a live transcript, is skipped' test "$("$scripts/user-messages.sh" "$transcript")" = "$messages"
+
+# A session whose folder was renamed: an old copy of its transcript, and the live one.
+config=$work/config; mkdir -p "$config/projects/old-folder" "$config/projects/new-folder"
+grep -v 'Allow trailing commas in arrays only' "$transcript" > "$config/projects/old-folder/abc.jsonl"
+touch -t 202611030000 "$config/projects/old-folder/abc.jsonl"
+cp "$transcript" "$config/projects/new-folder/abc.jsonl"
+check 'a session named by its id is read from the copy written to last' grep -q 'Allow trailing commas in arrays only' <<< "$(CLAUDE_CONFIG_DIR=$config "$scripts/user-messages.sh" --session abc last-review)"
+check 'a session with no transcript is refused' bash -c '! CLAUDE_CONFIG_DIR=$1 "$0" --session nosuch' "$scripts/user-messages.sh" "$config"
+check 'and the refusal says why' bash -c 'CLAUDE_CONFIG_DIR=$1 "$0" --session nosuch 2>&1 | grep -qx "user-messages.sh: no transcript for session nosuch"' "$scripts/user-messages.sh" "$config"
+
+[ "$failures" -eq 0 ] && echo 'all checks pass' || { echo "$failures failing"; exit 1; }

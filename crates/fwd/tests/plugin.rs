@@ -6,7 +6,9 @@
 //! crates/fwd/src/claude_code.rs, and binding and the subject's precedence in fwd-core's
 //! tests/agents.rs; these tests hold the script, the manifests and fwd together. The inbox hooks
 //! (integrations/claude-code/settings.example.json) are run the same way, given their event's JSON
-//! on standard input, and act for the agent whose hook fired.
+//! on standard input, and act for the agent whose hook fired. The scripts of the automatic reset
+//! (integrations/claude-code/skills/auto-context/scripts) are run by the tests they carry; its
+//! module's own tests run in Claude Code's engine (`claude plugin test integrations/claude-code`).
 
 use anyhow::{anyhow, Result};
 use fwd_core::anchoring::git;
@@ -148,13 +150,20 @@ fn the_hook_leaves_every_other_command_alone_and_never_blocks_one() {
 }
 
 #[test]
-fn the_manifests_name_the_plugin_its_hook_and_its_skills() {
+fn the_manifests_name_the_plugin_its_hooks_its_module_and_its_skills() {
     let read = |path: PathBuf| -> Value {
         serde_json::from_str(&std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display())))
             .expect("JSON")
     };
     let manifest = read(plugin().join(".claude-plugin/plugin.json"));
     assert_eq!(manifest["name"], "fwd", "the skills are fwd:fwd-lead and the rest, and the install id fwd@fwdcentaur");
+    assert_eq!(
+        manifest.get("version"),
+        None,
+        "with no version named, Claude Code takes the commit as the plugin's version, so a change to the plugin is a new version with nothing to remember (task 4eqBqXck; the plugin's README, \"Updating\")"
+    );
+    assert!(plugin().join(manifest["types"].as_str().expect("the module's types")).is_file());
+    assert_eq!(manifest["userConfig"]["autoContextThreshold"]["default"], 675_000);
     let marketplace = read(checkout().join(".claude-plugin/marketplace.json"));
     assert_eq!(marketplace["name"], "fwdcentaur");
     assert_eq!(marketplace["plugins"][0]["name"], manifest["name"], "the entry's name is the manifest's");
@@ -163,8 +172,30 @@ fn the_manifests_name_the_plugin_its_hook_and_its_skills() {
     let bash = &hooks["hooks"]["PreToolUse"][0];
     assert_eq!(bash["matcher"], "Bash");
     assert_eq!(bash["hooks"][0]["command"], "${CLAUDE_PLUGIN_ROOT}/hooks/stamp");
-    for skill in ["fwd-lead", "fwd-triage", "fwd-implementer"] {
+    let compacted = &hooks["hooks"]["SessionStart"][0];
+    assert_eq!(compacted["matcher"], "compact");
+    let after_compaction = &compacted["hooks"][0];
+    assert_eq!(after_compaction["command"], "${CLAUDE_PLUGIN_ROOT}/skills/auto-context/scripts/after-compaction.sh");
+    assert_eq!(after_compaction["args"], json!([]), "with args no shell reads the path, which may hold a space");
+    assert!(plugin().join("skills/auto-context/scripts/after-compaction.sh").is_file());
+    assert_eq!(hooks["modules"], json!(["./auto-context/register.ts"]), "Claude Code loads one module of a plugin");
+    assert!(plugin().join("hooks/auto-context/register.ts").is_file());
+    for skill in ["fwd-lead", "fwd-triage", "fwd-implementer", "auto-context"] {
         assert!(plugin().join("skills").join(skill).join("SKILL.md").is_file(), "{skill}");
+    }
+}
+
+/// The scripts of the auto-context skill carry their own tests, against made-up transcripts and a
+/// made-up fwd: `after-compaction.sh`, `review-inputs.sh` and `user-messages.sh`.
+#[test]
+fn the_reset_scripts_pass_their_own_checks() {
+    for test in ["test-after-compaction.sh", "test-review-inputs.sh", "test-user-messages.sh"] {
+        let out = Command::new(plugin().join("skills/auto-context/scripts").join(test))
+            .output()
+            .unwrap_or_else(|e| panic!("{test}: {e}"));
+        let said = String::from_utf8_lossy(&out.stdout);
+        let failed: Vec<&str> = said.lines().filter(|line| !line.starts_with("pass")).collect();
+        assert!(out.status.success(), "{test}: {}\n{}", failed.join("\n"), String::from_utf8_lossy(&out.stderr));
     }
 }
 

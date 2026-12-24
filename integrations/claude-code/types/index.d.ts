@@ -1,0 +1,35 @@
+/**
+ * Where auto-context, the automatic reset of a session's context, stands in the main conversation:
+ * watching the context grow; waiting for the review it asked for to print its last line;
+ * compacting (tried again at a turn's end if the first attempt did not shrink the context); or
+ * measuring: a /compact ran, and the context's size, which is absent until the next response, is
+ * still to be read. `nextAskAt` is the size at which the review is next due, `askedAt` the size it
+ * was asked for at, and `reviewed` whether a review came before the reset's /compact. `attempt`
+ * counts the reviews asked for, or the /compacts of one reset.
+ *
+ * `told` is there once the running turn has been told to end. `askedAfter` is the conversation's
+ * newest row when the review was asked for: its hand-over is looked for in what the session wrote
+ * after it. A review whose row could not be read has none. `stopped` is there once the person has
+ * stopped a turn while the size was still awaited: a context found as large as before then leads to
+ * no further /compact, and the mod waits for it to grow.
+ *
+ * `review` is there while a review of the main conversation runs, from its start to the end of its
+ * turn, and says who started it: this mod, by the command it ran; the person, by a run of the
+ * command that was not the mod's; or the session's own agent, by loading the skill with the Skill
+ * tool. Before the person's review runs it reads `raised`, from the moment their command is raised
+ * until its skill's text is expanded, which is when the review begins. A review of the person's
+ * takes the mark from one the mod or the agent started. It is kept here, where it outlives a reload
+ * of the module.
+ */
+export type AutoContextState = (
+  | { phase: 'watching'; nextAskAt: number; told?: true }
+  | { phase: 'reviewing'; askedAt: number; attempt: number; askedAfter?: string }
+  | { phase: 'compacting'; reviewed: boolean; attempt: number }
+  | { phase: 'measuring'; reviewed: boolean; attempt: number; stopped?: true }
+) & { review?: 'raised' | 'person' | 'agent' | 'mod' }
+
+declare module 'claude-code' {
+  interface PluginState {
+    fwd: { autoContext: AutoContextState | null }
+  }
+}

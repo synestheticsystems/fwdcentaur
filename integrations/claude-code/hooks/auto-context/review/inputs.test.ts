@@ -1,0 +1,95 @@
+import { expect, test } from 'claude-code/testing'
+import type { Engine as TestEngine } from 'claude-code/testing'
+import type { On, SkillPromptArgs } from 'claude-code'
+
+import { OPTIONS } from '../testing/session'
+
+/** Where a skill comes from, as the engine says it of the skill it expands. */
+type Origin = Pick<SkillPromptArgs, 'source' | 'pluginName' | 'path'>
+
+/** The review's skill as the fwd plugin brings it. */
+const PLUGINS_SKILL: Origin = { source: 'plugin', pluginName: 'fwd', path: '/home/dana/fwd/skills/auto-context/SKILL.md' }
+
+/** The skill's text as the engine expands it, the words typed after its command last. */
+const SKILL_TEXT = '# The review\n\n## 2. Read what the user said since the last review\nIt stands at the end of this message.\n\nARGUMENTS: next: the array case'
+
+/** What `review-inputs.sh` prints. */
+const INPUTS =
+  "Time now: 2026-11-13T23:32Z\n\nThe user's own messages since the last review, oldest first (time, kind, text):\n" +
+  '2026-11-13T23:30:00.000Z\tturn\tLand parity first.\n\nRepository in the working directory:\n(not a git repository)\n'
+
+/** How a run of the script ends: with a status and what it printed, or without ever starting. */
+type Run = { exitCode: number; stdout: string } | { cannotStart: string }
+
+/**
+ * Stands for the engine beneath the mod: expands a skill to the text it was given, answers the
+ * session's id, and in the script's place records each command line and ends the run as `run` says.
+ */
+function engine(on: On, run: Run) {
+  const ran: (readonly string[])[] = []
+  const toasts: string[] = []
+  on('ui.toast', (_, e) => {
+    toasts.push(JSON.stringify(e))
+    return { value: undefined }
+  })
+  on('session.id', () => ({ value: 'session-1' }))
+  on('skill.prompt', (_, e) => ({ text: e.text }))
+  on('process.run', (_, e) => {
+    ran.push(e.argv)
+    if ('cannotStart' in run) {
+      throw new Error(run.cannotStart)
+    }
+    return { value: { ...run, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  return { ran, toasts }
+}
+
+/** Loads a skill as the engine does when it expands the skill's text for the model, and answers the text the model reads. */
+async function load($: TestEngine, from: Origin, skill = 'fwd:auto-context'): Promise<string> {
+  const { text } = await $.skill.prompt({ skill, text: SKILL_TEXT, ...from })
+  return text
+}
+
+test("as the auto-context skill loads, its script is run for this session and what it prints stands at the end of the skill's text", OPTIONS, async ($, on) => {
+  const { ran, toasts } = engine(on, { exitCode: 0, stdout: INPUTS })
+  expect(await load($, PLUGINS_SKILL)).toBe(`${SKILL_TEXT}\n\n## Gathered for this review\n\n${INPUTS.trimEnd()}`)
+  expect(ran).toEqual([['/home/dana/fwd/skills/auto-context/scripts/review-inputs.sh', 'session-1']])
+  expect(toasts).toEqual([])
+})
+
+test("a script that cannot be run leaves the skill's text as it was, and the mod says so", OPTIONS, async ($, on) => {
+  const { toasts } = engine(on, { cannotStart: 'ENOENT' })
+  expect(await load($, PLUGINS_SKILL)).toBe(SKILL_TEXT)
+  expect(toasts.some(toast => toast.includes('review-inputs.sh did not run') && toast.includes('the review fetches its inputs itself'))).toBe(true)
+})
+
+test('a script that fails leaves the text as it was, whatever it printed, and the mod says so', OPTIONS, async ($, on) => {
+  const { toasts } = engine(on, { exitCode: 2, stdout: 'Time now: 2026-11-13T23:32Z\n' })
+  expect(await load($, PLUGINS_SKILL)).toBe(SKILL_TEXT)
+  expect(toasts.some(toast => toast.includes('review-inputs.sh gave nothing to read (exit status 2)'))).toBe(true)
+})
+
+test('a script that prints nothing leaves the text as it was, and the mod says so', OPTIONS, async ($, on) => {
+  const { toasts } = engine(on, { exitCode: 0, stdout: '\n' })
+  expect(await load($, PLUGINS_SKILL)).toBe(SKILL_TEXT)
+  expect(toasts.some(toast => toast.includes('review-inputs.sh gave nothing to read (exit status 0)'))).toBe(true)
+})
+
+test('a skill of the same name that does not come from the fwd plugin is left alone, and its script is not run', OPTIONS, async ($, on) => {
+  const { ran } = engine(on, { exitCode: 0, stdout: INPUTS })
+  const elsewhere: Origin[] = [
+    { source: 'projectSettings', path: '/work/repo/.claude/skills/auto-context/SKILL.md' },
+    { source: 'projectSettings', pluginName: 'fwd', path: '/work/repo/.claude/skills/auto-context/SKILL.md' },
+    { source: 'plugin', pluginName: 'another-plugin', path: '/home/dana/another-plugin/skills/auto-context/SKILL.md' },
+  ]
+  for (const from of elsewhere) {
+    expect(await load($, from)).toBe(SKILL_TEXT)
+  }
+  expect(ran).toEqual([])
+})
+
+test('another skill of the fwd plugin is left alone, and no script is run for it', OPTIONS, async ($, on) => {
+  const { ran } = engine(on, { exitCode: 0, stdout: INPUTS })
+  expect(await load($, { ...PLUGINS_SKILL, path: '/home/dana/fwd/skills/fwd-lead/SKILL.md' }, 'fwd:fwd-lead')).toBe(SKILL_TEXT)
+  expect(ran).toEqual([])
+})
