@@ -105,7 +105,13 @@ fn a_review_for_which_nothing_was_gathered_is_told_so_before_its_first_step() {
 /// made-up fwd.
 #[test]
 fn the_reset_scripts_pass_their_own_checks() {
-    for test in ["test-after-compaction.sh", "test-hand-over.sh", "test-review-inputs.sh", "test-user-messages.sh"] {
+    for test in [
+        "test-after-compaction.sh",
+        "test-hand-over.sh",
+        "test-review-inputs.sh",
+        "test-transcript.sh",
+        "test-user-messages.sh",
+    ] {
         let out = Command::new(skills().join("auto-context/scripts").join(test))
             .output()
             .unwrap_or_else(|e| panic!("{test}: {e}"));

@@ -3,6 +3,7 @@ import type { SessionMessage } from 'claude-code'
 
 import { HAND_OVER, HAND_OVER_WITH_WORKING_KNOWLEDGE, OPTIONS, session } from '../testing/session'
 import type { EngineBehavior } from '../testing/engine'
+import { LAST_LINE_CASES } from './hand-over.cases'
 
 test('a hand-over the review wrote before its turn went on with input queued meanwhile is followed by the reset, with no second review', OPTIONS, async ($, on) => {
   const engine: EngineBehavior = { tokens: 512_000 }
@@ -134,31 +135,11 @@ test('when the read of what the session wrote since the review throws, the mod s
   expect(seen.reviews.length).toBe(2)
 })
 
-test('a hand-over whose last line gives the time to the second is known', OPTIONS, async ($, on) => {
-  const { seen, end } = await session($, on, { tokens: 512_000 })
-  await end('ok')
-  await end(HAND_OVER.replace('T21:40Z', 'T21:40:07Z'))
-  expect(seen.compactions.length).toBe(1)
-})
-
-/** Answers that hold the last line of a hand-over and are none. */
-const NO_HAND_OVERS = [
-  ['a sentence that quotes the last line of a hand-over', 'The one before ends with: Record reviewed at 2026-11-03T21:40Z'],
-  ['a hand-over shown as an example in a code block', `It looks so:\n\n\`\`\`\n${HAND_OVER}\n\`\`\`\n\nShall I write it so?`],
-] as const
-
-for (const [what, answer] of NO_HAND_OVERS) {
-  test(`${what} makes none of the answer it stands in`, OPTIONS, async ($, on) => {
+for (const { what, text, reviewedAt } of LAST_LINE_CASES) {
+  test(`${what} ${reviewedAt === null ? 'is no hand-over, and no reset follows it' : 'is a hand-over, and the reset follows it'}`, OPTIONS, async ($, on) => {
     const { seen, end } = await session($, on, { tokens: 512_000 })
     await end('ok')
-    await end(answer)
-    expect(seen.compactions).toEqual([])
+    await end(text)
+    expect(seen.compactions.length).toBe(reviewedAt === null ? 0 : 1)
   })
 }
-
-test('a hand-over with blank lines after its last line is known', OPTIONS, async ($, on) => {
-  const { seen, end } = await session($, on, { tokens: 512_000 })
-  await end('ok')
-  await end(`${HAND_OVER}\n\n`)
-  expect(seen.compactions.length).toBe(1)
-})
