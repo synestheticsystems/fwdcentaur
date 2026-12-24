@@ -16,8 +16,10 @@
 //!
 //! An id a principal had before it was renumbered counts as its id. The page holds no collection
 //! of those, so before the box reads a name that no principal has, it asks the daemon for the
-//! project's former ids that start with it (`store::former_ids_for_principal_named`), and takes
-//! the answer only while it still holds that name.
+//! project's former ids that start with it (`store::former_ids_for_principal_named`). It takes the
+//! answer only where the box was neither typed in nor closed meanwhile, and the assignment is made
+//! by whoever the page acted as when the name was taken, though the header's `as` has changed
+//! since.
 //!
 //! What the control shows and whom the box assigns are worked out as data and tested natively, and
 //! so is that a write which leaves the assignee as it is draws nothing again ([`drawn`]).
@@ -90,6 +92,9 @@ struct Moves {
     open: RwSignal<bool>,
     /// What is typed in the box.
     typed: RwSignal<String>,
+    /// How many times the box was typed in or closed: by it the daemon's answer for a name taken
+    /// from the box knows whether the box is as it was ([`TaskAssignee`]).
+    touched: StoredValue<u64>,
     /// Why the last move was refused.
     error: RwSignal<Option<String>>,
     /// The box, which takes the focus as it opens.
@@ -109,7 +114,7 @@ struct Moves {
 /// (`fwd_core::dormancy::wrote`), draws nothing again, and the keyboard's focus stays on the
 /// button and an open preview of the lozenge stays open.
 fn drawn(showing: Memo<Shows>, moves: Moves, list: String) -> impl Fn() -> AnyView + Send + Sync + 'static {
-    let Moves { open, typed, error, field, assign, take, close } = moves;
+    let Moves { open, typed, touched, error, field, assign, take, close } = moves;
     move || match showing.get() {
         Shows::Assignee(person) => view! {
             <span class="picked">
@@ -132,6 +137,7 @@ fn drawn(showing: Memo<Shows>, moves: Moves, list: String) -> impl Fn() -> AnyVi
                 prop:value=move || typed.get()
                 on:input=move |ev| {
                     typed.set(event_target_value(&ev));
+                    touched.update_value(|times| *times += 1);
                     error.set(None);
                 }
                 on:keydown=move |ev| {
@@ -161,22 +167,28 @@ fn drawn(showing: Memo<Shows>, moves: Moves, list: String) -> impl Fn() -> AnyVi
 pub fn TaskAssignee(task: EntityId) -> impl IntoView {
     let error = RwSignal::new(None::<String>);
     let assignee = Memo::new(move |_| store::task(task).and_then(|t| ops::assignee_of(&t).ok().flatten()));
-    // Whether the box is open in place of "+ assign", and what is typed in it.
+    // Whether the box is open in place of "+ assign", what is typed in it, and how many times it
+    // was typed in or closed.
     let open = RwSignal::new(false);
     let typed = RwSignal::new(String::new());
-    let close = Callback::new(move |()| {
+    let touched = StoredValue::new(0u64);
+    // The box closes, empty.
+    let shut = move || {
         open.set(false);
         typed.set(String::new());
+        touched.update_value(|times| *times += 1);
+    };
+    let close = Callback::new(move |()| {
+        shut();
         error.set(None);
     });
     // A new assignee, set here or anywhere else, closes the box.
     Effect::new(move |_| {
         assignee.track();
-        open.set(false);
-        typed.set(String::new());
+        shut();
     });
-    let assign = Callback::new(move |chosen: Option<EntityId>| {
-        let Some(me) = session::me() else { return };
+    // Assigns the task to the principal given, or to no one, as `me`.
+    let assign_as = move |me: EntityId, chosen: Option<EntityId>| {
         spawn_local(async move {
             match ops::assign(&graph(), me, task, chosen).await {
                 Ok(()) => {
@@ -186,6 +198,11 @@ pub fn TaskAssignee(task: EntityId) -> impl IntoView {
                 Err(e) => error.try_set(Some(e.to_string())),
             };
         });
+    };
+    let assign = Callback::new(move |chosen: Option<EntityId>| {
+        if let Some(me) = session::me() {
+            assign_as(me, chosen);
+        }
     });
     // The principals the box offers, each with what its option says, in the pickers' order: drawn
     // again only when they change, and not at every write that stamps its writer's principal
@@ -193,12 +210,16 @@ pub fn TaskAssignee(task: EntityId) -> impl IntoView {
     let offered =
         Memo::new(move |_| store::principal_groups(None).into_iter().flat_map(|g| g.members).collect::<Vec<_>>());
     let take = Callback::new(move |()| {
+        // Whoever the page acts as now makes the move, and the box is taken as it stands now,
+        // whatever happens to either while the daemon is asked.
+        let (me, asked) = (session::me(), touched.get_value());
         let (text, offered) = (typed.get_untracked(), offered.get_untracked());
         spawn_local(async move {
             let former = store::former_ids_for_principal_named(&text).await;
-            // The daemon's answer is for what the box held: Escape, or another name typed
-            // meanwhile, leaves it behind.
-            if typed.try_get_untracked().as_ref() != Some(&text) {
+            // The daemon's answer is for the box as it stood. Typed in or closed meanwhile, it
+            // leaves the answer behind, though it holds the same name again: that name is taken
+            // when its writer takes it.
+            if touched.try_get_value() != Some(asked) {
                 return;
             }
             let taken = match former {
@@ -212,7 +233,9 @@ pub fn TaskAssignee(task: EntityId) -> impl IntoView {
                 Ok(None) => close.run(()),
                 Ok(Some(chosen)) => {
                     close.run(());
-                    assign.run(Some(chosen));
+                    if let Some(me) = me {
+                        assign_as(me, Some(chosen));
+                    }
                 }
                 Err(why) => error.set(Some(why)),
             }
@@ -226,7 +249,7 @@ pub fn TaskAssignee(task: EntityId) -> impl IntoView {
         }
     });
     let list = format!("assignees-for-{}", fmt::short(task));
-    let moves = Moves { open, typed, error, field, assign, take, close };
+    let moves = Moves { open, typed, touched, error, field, assign, take, close };
     let shown = drawn(showing(assignee, open), moves, list.clone());
     view! {
         <span class="field-label">"assignee"</span>
@@ -267,6 +290,7 @@ mod tests {
         let moves = Moves {
             open,
             typed: RwSignal::new(String::new()),
+            touched: StoredValue::new(0),
             error: RwSignal::new(None),
             field: NodeRef::new(),
             assign: Callback::new(|_| {}),

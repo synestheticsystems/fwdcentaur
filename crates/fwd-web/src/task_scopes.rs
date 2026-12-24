@@ -18,7 +18,9 @@
 //! An id a scope had before it was renumbered counts as its id. The page holds no collection of
 //! those, so before the box reads a name that nothing the page holds settles ([`unsettled`]), it
 //! asks the daemon for the project's former ids that start with it
-//! (`store::own_former_ids_starting`), and takes the answer only while it still holds that name.
+//! (`store::own_former_ids_starting`). It takes the answer only where the box was neither typed in
+//! nor closed meanwhile, and the scope is added by whoever the page acted as when the name was
+//! taken, though the header's `as` has changed since.
 //!
 //! What the control shows and which scope the box adds are worked out as data and tested natively,
 //! and so is that a write which leaves the task's scopes as they are draws nothing again
@@ -159,6 +161,9 @@ struct Moves {
     open: RwSignal<bool>,
     /// What is typed in the box.
     typed: RwSignal<String>,
+    /// How many times the box was typed in or closed: by it the daemon's answer for a name taken
+    /// from the box knows whether the box is as it was ([`TaskScopes`]).
+    touched: StoredValue<u64>,
     /// Why the last move was refused.
     error: RwSignal<Option<String>>,
     /// The box, which takes the focus as it opens.
@@ -178,7 +183,7 @@ struct Moves {
 /// (`fwd_core::dormancy::wrote`), draws nothing again, and the keyboard's focus stays on a button
 /// and an open preview of a lozenge stays open.
 fn drawn(showing: Memo<Shows>, moves: Moves, list: String) -> impl Fn() -> AnyView + Send + Sync + 'static {
-    let Moves { open, typed, error, field, take_off, take, close } = moves;
+    let Moves { open, typed, touched, error, field, take_off, take, close } = moves;
     move || {
         let (scopes, is_open) = match showing.get() {
             Shows::Loading => return view! { <span class="muted">{empty::LOADING}</span> }.into_any(),
@@ -216,6 +221,7 @@ fn drawn(showing: Memo<Shows>, moves: Moves, list: String) -> impl Fn() -> AnyVi
                     prop:value=move || typed.get()
                     on:input=move |ev| {
                         typed.set(event_target_value(&ev));
+                        touched.update_value(|times| *times += 1);
                         error.set(None);
                     }
                     on:keydown=move |ev| {
@@ -248,17 +254,19 @@ pub fn TaskScopes(task: EntityId) -> impl IntoView {
     let error = RwSignal::new(None::<String>);
     let scopes = Memo::new(move |_| store::scopes_of_task(task));
     let loaded = Signal::derive(store::standing_loaded);
-    // Whether the box is open in place of "+ scope", and what is typed in it.
+    // Whether the box is open in place of "+ scope", what is typed in it, and how many times it
+    // was typed in or closed.
     let open = RwSignal::new(false);
     let typed = RwSignal::new(String::new());
+    let touched = StoredValue::new(0u64);
     let close = Callback::new(move |()| {
         open.set(false);
         typed.set(String::new());
+        touched.update_value(|times| *times += 1);
         error.set(None);
     });
-    // One write per move (`ops::change_scopes`), as whoever the page acts as.
-    let change = move |add: Vec<EntityId>, take_off: Vec<EntityId>| {
-        let Some(me) = session::me() else { return };
+    // One write per move (`ops::change_scopes`), as `me`.
+    let change_as = move |me: EntityId, add: Vec<EntityId>, take_off: Vec<EntityId>| {
         spawn_local(async move {
             match ops::change_scopes(&graph(), me, task, &add, &take_off).await {
                 Ok(()) => {
@@ -269,20 +277,28 @@ pub fn TaskScopes(task: EntityId) -> impl IntoView {
             };
         });
     };
-    let take_off = Callback::new(move |scope: EntityId| change(Vec::new(), vec![scope]));
+    let take_off = Callback::new(move |scope: EntityId| {
+        if let Some(me) = session::me() {
+            change_as(me, Vec::new(), vec![scope]);
+        }
+    });
     // The scopes the box offers, each with what its option says: drawn again only when they
     // change, and not at every write that stamps its writer's principal.
     let offers = Memo::new(move |_| offered(&ordered_scopes(), &scopes.get()));
     let take = Callback::new(move |()| {
+        // Whoever the page acts as now makes the move, and the box is taken as it stands now,
+        // whatever happens to either while the daemon is asked.
+        let (me, asked) = (session::me(), touched.get_value());
         let (text, offers, all) = (typed.get_untracked(), offers.get_untracked(), ordered_scopes());
         let not_in = left(&all, &scopes.get_untracked());
         spawn_local(async move {
             // A name that nothing the page holds settles may be an id a scope had before it was
             // renumbered, which the daemon is asked for.
             let former = store::own_former_ids_starting(unsettled(&text, &offers, &all).as_slice()).await;
-            // The daemon's answer is for what the box held: Escape, or another name typed
-            // meanwhile, leaves it behind.
-            if typed.try_get_untracked().as_ref() != Some(&text) {
+            // The daemon's answer is for the box as it stood. Typed in or closed meanwhile, it
+            // leaves the answer behind, though it holds the same name again: that name is taken
+            // when its writer takes it.
+            if touched.try_get_value() != Some(asked) {
                 return;
             }
             let added = match former {
@@ -293,7 +309,9 @@ pub fn TaskScopes(task: EntityId) -> impl IntoView {
                 Ok(None) => close.run(()),
                 Ok(Some(scope)) => {
                     close.run(());
-                    change(vec![scope], Vec::new());
+                    if let Some(me) = me {
+                        change_as(me, vec![scope], Vec::new());
+                    }
                 }
                 Err(why) => error.set(Some(why)),
             }
@@ -307,7 +325,7 @@ pub fn TaskScopes(task: EntityId) -> impl IntoView {
         }
     });
     let list = format!("scopes-for-{}", fmt::short(task));
-    let moves = Moves { open, typed, error, field, take_off, take, close };
+    let moves = Moves { open, typed, touched, error, field, take_off, take, close };
     let shown = drawn(showing(loaded, scopes, open), moves, list.clone());
     view! {
         <span class="field-label">{move || field_label(scopes.with(Vec::len))}</span>
@@ -467,6 +485,7 @@ mod tests {
         let moves = Moves {
             open,
             typed: RwSignal::new(String::new()),
+            touched: StoredValue::new(0),
             error: RwSignal::new(None),
             field: NodeRef::new(),
             take_off: Callback::new(|_| {}),
