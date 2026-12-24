@@ -163,7 +163,9 @@ fn the_manifests_name_the_plugin_its_hooks_its_module_and_its_skills() {
         "with no version named, Claude Code takes the commit as the plugin's version, so a change to the plugin is a new version with nothing to remember (task 4eqBqXck; the plugin's README, \"Updating\")"
     );
     assert!(plugin().join(manifest["types"].as_str().expect("the module's types")).is_file());
-    assert_eq!(manifest["userConfig"]["autoContextThreshold"]["default"], 675_000);
+    let options = &manifest["userConfig"];
+    assert_eq!(options["autoContext"]["default"], false, "a plugin takes over no session's context unasked");
+    assert_eq!(options["autoContextThreshold"]["default"], 675_000);
     let marketplace = read(checkout().join(".claude-plugin/marketplace.json"));
     assert_eq!(marketplace["name"], "fwdcentaur");
     assert_eq!(marketplace["plugins"][0]["name"], manifest["name"], "the entry's name is the manifest's");
@@ -177,7 +179,9 @@ fn the_manifests_name_the_plugin_its_hooks_its_module_and_its_skills() {
     let after_compaction = &compacted["hooks"][0];
     assert_eq!(after_compaction["command"], "${CLAUDE_PLUGIN_ROOT}/skills/auto-context/scripts/after-compaction.sh");
     assert_eq!(after_compaction["args"], json!([]), "with args no shell reads the path, which may hold a space");
-    assert!(plugin().join("skills/auto-context/scripts/after-compaction.sh").is_file());
+    let script = std::fs::read_to_string(plugin().join("skills/auto-context/scripts/after-compaction.sh")).expect("it");
+    let switch = format!("CLAUDE_PLUGIN_OPTION_{}", "autoContext".to_uppercase());
+    assert!(script.contains(&format!("${{{switch}:-}}")), "it reads the switch by the name Claude Code hands it under");
     assert_eq!(hooks["modules"], json!(["./auto-context/register.ts"]), "Claude Code loads one module of a plugin");
     assert!(plugin().join("hooks/auto-context/register.ts").is_file());
     for skill in ["fwd-lead", "fwd-triage", "fwd-implementer", "auto-context", "handoff"] {

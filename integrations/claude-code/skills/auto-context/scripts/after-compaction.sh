@@ -12,6 +12,9 @@
 # The engine adds at most 10,000 characters of a hook's output to the context and drops the rest,
 # so a hand-over too long for that is printed up to its last whole paragraph that fits, followed
 # by the command that prints all of it.
+# The hook prints only where the plugin's option autoContext turns the reset on. The engine hands a
+# plugin's hook each option that a person has set, as CLAUDE_PLUGIN_OPTION_<KEY> with the key in
+# capitals, and none that stands at its default, which for this one is off.
 # usage: after-compaction.sh < the hook's JSON ({"transcript_path": "...", "auto_context_kept_row": "..."})
 #        after-compaction.sh --hand-over TRANSCRIPT.jsonl   (prints the latest hand-over, whole)
 set -euo pipefail
@@ -53,6 +56,8 @@ if [ "${1:-}" = --hand-over ]; then
   hand_over any "${2:?usage: after-compaction.sh --hand-over TRANSCRIPT.jsonl}"
   exit
 fi
+
+[ "${CLAUDE_PLUGIN_OPTION_AUTOCONTEXT:-}" = true ] || exit 0
 
 input=$(cat)
 transcript=$(jq -r '.transcript_path // empty' <<< "$input" 2>/dev/null || true)

@@ -1,6 +1,6 @@
 {
   "name": "fwd",
-  "description": "fwdcentaur for Claude Code: a hook that stamps each command made only of fwd with the ids of the session and agent that run it, so that each agent acts as its own user, and approves that command without a permission prompt (README.md says why); the skills for each role, lead, triage and implementer; the skill handoff, which reviews the record and writes a hand-over when a session's work passes to another agent or a fresh session; and auto-context, the automatic reset of a session's context: when the context passes a set size, the session reviews the record it keeps (fwd tasks and decisions, memory) and writes a hand-over that opens with the intentions the work operates under, is compacted to that hand-over, and goes on by itself.",
+  "description": "fwdcentaur for Claude Code: a hook that stamps each command made only of fwd with the ids of the session and agent that run it, so that each agent acts as its own user, and approves that command without a permission prompt (README.md says why); the skills for each role, lead, triage and implementer; the skill handoff, which reviews the record and writes a hand-over when a session's work passes to another agent or a fresh session; and auto-context, the automatic reset of a session's context, which is off until the option autoContext turns it on: when the context passes a set size, the session reviews the record it keeps (fwd tasks and decisions, memory) and writes a hand-over that opens with the intentions the work operates under, is compacted to that hand-over, and goes on by itself.",
   "author": {
     "name": "Daniel Norman"
   },
@@ -9,6 +9,12 @@
   "keywords": ["fwdcentaur", "intention-graph", "agents"],
   "types": "./types/index.d.ts",
   "userConfig": {
+    "autoContext": {
+      "type": "boolean",
+      "title": "Auto-context: reset a session's context before it is full",
+      "description": "Turns on the automatic reset: at the size below, the session reviews its record, writes a hand-over, is compacted to it and goes on by itself. Off, none of this happens, and the skills fwd:auto-context and fwd:handoff can still be run by hand. Plain auto-compaction is a setting of its own (autoCompactEnabled), which this one does not change.",
+      "default": false
+    },
     "autoContextThreshold": {
       "type": "number",
       "title": "Auto-context: the context size, in tokens, at which a session is reset",

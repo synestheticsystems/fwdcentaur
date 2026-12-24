@@ -42,9 +42,10 @@ test('a running turn 50,000 tokens past the threshold is ended, told to end befo
 })
 
 test('the review the mod asked for is neither told to end nor ended', OPTIONS, async ($, on) => {
-  const { end, batch, beginReview } = await session($, on, { tokens: 512_000 })
+  const { end, batch, beginReview, stored } = await session($, on, { tokens: 512_000 })
   await end('ok')
   await beginReview()
+  expect(stored()).toEqual(expect.objectContaining({ phase: 'reviewing', review: 'mod' }))
   expect(await batch(530_000)).toEqual({})
   expect(await batch(700_000)).toEqual({})
 })
@@ -63,6 +64,7 @@ test('a review typed by hand is neither told to end nor ended, and the turn afte
 test("a subagent's batch is left alone, whatever the size of the session's context", OPTIONS, async ($, on) => {
   const { batch } = await session($, on, { tokens: 400_000 })
   expect(await batch(560_000, 'a1')).toEqual({})
+  expect((await batch(560_000)).preventContinuation).toBe(true)
 })
 
 test('what the hooks beneath hand the model after a batch is kept', OPTIONS, async ($, on) => {
@@ -101,9 +103,12 @@ test('while the mod waits after a /fwd:auto-context typed by hand, a running tur
   expect((await batch(621_000)).additionalContext?.length).toBe(1)
 })
 
-test('a running turn in a session whose window is no larger than the threshold is left alone, even at the threshold', { options: { autoContextThreshold: 200_000 } }, async ($, on) => {
-  const { batch } = await session($, on, { tokens: 100_000, window: 200_000 })
+test('a running turn in a session whose window is no larger than the threshold is left alone, even at the threshold', { options: { autoContext: true, autoContextThreshold: 200_000 } }, async ($, on) => {
+  const engine: Engine = { tokens: 100_000, window: 200_000 }
+  const { batch } = await session($, on, engine)
   expect(await batch(200_000)).toEqual({})
+  engine.window = 1_000_000
+  expect((await batch(200_000)).additionalContext?.length).toBe(1)
 })
 
 test('a turn that was told to end before a reload is not told a second time after it, and its end forgets the telling', OPTIONS, async ($, on) => {

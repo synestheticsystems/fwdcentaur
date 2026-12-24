@@ -12,6 +12,10 @@ A second skill, `skills/handoff/SKILL.md`, runs the same review for work that pa
 
 A plain compaction summary cannot tell a ruling from a remark, cannot correct a note that went stale, and says what the work is for in a line. The session that wakes up on it follows its rules and has stopped steering by its aims. So plain auto-compaction is off for an agent session and this reset is the one it gets (`../DECISIONS.md`, D197, "No agent session runs plain auto-compaction: the managed reset is the only one"). The review corrects the record where it lives, in fwd and in memory (D196), and the hand-over opens with the intentions the work operates under and an assessment of each (D198).
 
+## Off until it is turned on
+
+The plugin's option `autoContext` turns the reset on, and it is off by default: a plugin that someone installs for its other parts does not take over their sessions' context unasked. While it is off, the module registers no hook, so a session is asked for nothing and its compactions are passed on as they came, and `after-compaction.sh` prints nothing. The engine hands a plugin's hook the options that a person has set, as `CLAUDE_PLUGIN_OPTION_<KEY>`, and none that stands at its default, so the script takes a missing one for off. Both skills can still be run by hand: they say how to gather what the mod would have gathered.
+
 ## One reset, from start to end
 
 1. **The size is reached.** The plugin's option `autoContextThreshold` sets the context size at which a review is due. The mod reads the size as each turn of the main conversation ends and after each batch of its tool calls. A session whose context window is no larger than the threshold is left alone.
@@ -79,7 +83,7 @@ A review re-reads the whole conversation with every request it makes, so it shou
 
 The session's state holds what must outlive a reload of the module: the phase, and whose review runs. The module's own variables hold what a copy of the module has heard for itself: whether a turn runs, how many prompts of the person's have entered, the start that is owed, whether a `/compact` is queued, and which row was kept. Each is lost at a reload, and the comment on each says what that costs. The new start is decided on these variables alone, with nothing awaited, so that nothing changes between the look and the start; and only the module's one clock brings it, since the engine stops that clock when it replaces the copy.
 
-The engine knows the mod by the plugin's name: the session's state stands under `fwd`, a command or a prompt of the mod's has the plugin `fwd` as its origin, and its option is stored with the plugin's.
+The engine knows the mod by the plugin's name: the session's state stands under `fwd`, a command or a prompt of the mod's has the plugin `fwd` as its origin, and its options, `autoContext` and `autoContextThreshold`, stand among the plugin's, which is why their names say whose they are.
 
 ## Where the code is
 
@@ -87,7 +91,7 @@ In `integrations/claude-code/hooks/auto-context/`, each file with its tests besi
 
 | File | What it holds |
 |---|---|
-| `register.ts` | the hooks, and nothing more |
+| `register.ts` | the switch and the hooks, and nothing more |
 | `state.ts` | where the mod stands, in the session's state |
 | `turn.ts` | what the context's size means for a running turn, and what a turn's end leads to |
 | `review/request.ts` | asking for a review |

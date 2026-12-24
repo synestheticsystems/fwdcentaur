@@ -96,10 +96,14 @@ test('a skill of the same name that does not come from the fwd plugin is left al
     expect(await load($, from)).toBe(SKILL_TEXT)
   }
   expect(ran).toEqual([])
+  await load($, PLUGINS_SKILL)
+  expect(ran.length).toBe(1)
 })
 
 test('another skill of the fwd plugin is left alone, and no script is run for it', OPTIONS, async ($, on) => {
   const { ran } = engine(on, { exitCode: 0, stdout: INPUTS })
   expect(await load($, { ...PLUGINS_SKILL, path: '/home/dana/fwd/skills/fwd-lead/SKILL.md' }, 'fwd:fwd-lead')).toBe(SKILL_TEXT)
   expect(ran).toEqual([])
+  await load($, PLUGINS_SKILL)
+  expect(ran.length).toBe(1)
 })

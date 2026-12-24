@@ -22,9 +22,12 @@ user() { jq -cn --arg text "$2" '{type: "user", message: {role: "user", content:
 summary() { jq -cn --arg text "$2" '{type: "user", isCompactSummary: true, message: {role: "user", content: $text}}' >> "$1"; }
 # The row an earlier compaction began the next stretch with, stamped with the time it ran.
 boundary() { jq -cn --arg time "$2" '{type: "system", subtype: "compact_boundary", content: "Conversation compacted", timestamp: $time}' >> "$1"; }
-# Runs the script as the hook does after a compaction of the transcript FILE; a second word is the
-# row a mod says it kept.
-after() { jq -cn --arg p "$1" --arg kept "${2:-}" '{transcript_path: $p, source: "compact"} | if $kept == "" then . else .auto_context_kept_row = $kept end' | "$scripts/after-compaction.sh"; }
+# What the engine hands the hook after a compaction of the transcript FILE; a second word is the row
+# a mod says it kept.
+hook_input() { jq -cn --arg p "$1" --arg kept "${2:-}" '{transcript_path: $p, source: "compact"} | if $kept == "" then . else .auto_context_kept_row = $kept end'; }
+# Runs the script as the hook does, on the same words, with the reset turned on
+# unless `switch` says otherwise.
+after() { hook_input "$@" | CLAUDE_PLUGIN_OPTION_AUTOCONTEXT=${switch-true} "$scripts/after-compaction.sh"; }
 
 # A hand-over with what a shell would mangle: quotes, backticks, a dollar sign, a blank line.
 handover=$'**Intentions**\n1. Land parity on main. "we DO need to get it live soon" (11 Nov, `D223`). Clear; aligned.\n\nCost so far: $40.\n\nRecord reviewed at 2026-11-13T02:06Z'
@@ -38,6 +41,9 @@ assistant "$t" "$handover" '' 2026-11-13T02:06:00.000Z
 out=$(after "$t")
 check 'it says where the transcript is' grep -qF "is still at $t." <<< "$out"
 check 'a hand-over the session wrote last in the stretch is printed exactly as written' test "${out#*this stands.$'\n\n'}" = "$handover"
+check 'with the reset turned off, the script that runs after a compaction prints nothing for the same transcript' test -z "$(switch=false after "$t")"
+check 'nor where nobody has set the switch' test -z "$(unset CLAUDE_PLUGIN_OPTION_AUTOCONTEXT; hook_input "$t" | "$scripts/after-compaction.sh")"
+check 'and the command that prints a whole hand-over still does' test "$("$scripts/after-compaction.sh" --hand-over "$t")" = "$handover"
 
 t=$work/no-review.jsonl
 assistant "$t" "$handover" '' 2026-11-13T02:06:00.000Z

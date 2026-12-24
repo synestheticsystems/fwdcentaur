@@ -50,26 +50,26 @@ test('a turn as long as the longest seen after a hand-over, 130,000 characters, 
 test('a hand-over followed by more than the bound is left to the summarizer', OPTIONS, async ($, on) => {
   const told = summarizer(on)
   await compact($, [say('user', 'hi'), keptHandOver('row-7'), ...notificationTurn('x'.repeat(160_000))])
-  expect(told.length).toBe(1)
+  expect(told).toEqual([expect.stringContaining('Open the summary with what the work is for')])
 })
 
 test('a hand-over that never got its last line is left to the summarizer', OPTIONS, async ($, on) => {
   const told = summarizer(on)
   await compact($, [say('user', 'hi'), say('assistant', '1. **Intentions.** Land parity first.\n\n6. **Working knowledge**, the scheduler lives in core.')])
-  expect(told.length).toBe(1)
+  expect(told).toEqual([expect.stringContaining('Open the summary with what the work is for')])
 })
 
 test('a hand-over whose message also calls a tool is left to the summarizer', OPTIONS, async ($, on) => {
   const told = summarizer(on)
   const calling = { ...say('assistant', HAND_OVER_WITH_WORKING_KNOWLEDGE), toolUses: [{ tool_use_id: 'tu1', tool: 'Bash', input: { command: 'date -u' } }] }
   await compact($, [say('user', 'hi'), calling])
-  expect(told.length).toBe(1)
+  expect(told).toEqual([expect.stringContaining('Open the summary with what the work is for')])
 })
 
 test("a subagent's own compaction is left to the summarizer", OPTIONS, async ($, on) => {
   const told = summarizer(on)
   await compact($, [say('user', 'hi'), say('assistant', HAND_OVER_WITH_WORKING_KNOWLEDGE)], { agentId: 'a1' })
-  expect(told.length).toBe(1)
+  expect(told).toEqual([expect.stringContaining('Open the summary with what the work is for')])
 })
 
 test("the mod's own compaction keeps such a hand-over too, whatever it was to tell the summarizer", OPTIONS, async ($, on) => {
@@ -116,7 +116,7 @@ test('they are told once: the hooks of a later compaction hear nothing of it', O
 test('a compaction left to the summarizer forgets the row an earlier one kept, and its hooks are told nothing', OPTIONS, async ($, on) => {
   const handed = settingsHooks(on)
   summarizer(on)
-  await compact($, [say('user', 'hi'), keptHandOver('row-7')])
+  expect(await compact($, [say('user', 'hi'), keptHandOver('row-7')])).toContainEqual(keptHandOver('row-7'))
   await compact($, [say('user', 'hi'), say('assistant', HAND_OVER)])
   await $.classic.SessionStart({ source: 'compact' })
   expect(handed[0]).not.toHaveProperty('auto_context_kept_row')

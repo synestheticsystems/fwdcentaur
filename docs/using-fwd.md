@@ -15,6 +15,8 @@ claude plugin marketplace add /path/to/fwdcentaur    # the checkout; its .claude
 claude plugin install fwd@fwdcentaur                 # for every project on this machine
 ```
 
+The plugin can also reset a session before its context is full: the session reviews what it recorded in fwd against what you said, writes a hand-over, is compacted to it and goes on by itself. This is auto-context, and it is off until you set the plugin's option `autoContext` to `true`. `/fwd:auto-context` runs that review by hand, before a `/compact` of your own, and `/handoff` runs it when the work passes to another agent or a fresh session. `integrations/claude-code/README.md`, "Auto-context", says how to turn it on and what it does.
+
 The repository needs an `origin` remote. fwd knows a repository by its upstream, the host and path of that remote (`git@github.com:acme/widgets.git` and `https://github.com/acme/widgets.git` are both `github.com/acme/widgets`), never by a directory, so every clone and worktree of it belongs to the same project.
 
 ## Setting up a project

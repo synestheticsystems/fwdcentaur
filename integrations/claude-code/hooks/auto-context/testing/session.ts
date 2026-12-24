@@ -4,8 +4,8 @@ import type { On, PromptOrigin, SessionMessage } from 'claude-code'
 
 import type { AutoContextState } from '../../../types'
 
-/** The threshold every test sets, unless it is about another. */
-export const OPTIONS = { options: { autoContextThreshold: 500_000 } }
+/** The reset turned on, which it is not by default, at the threshold every test sets unless it is about another. */
+export const OPTIONS = { options: { autoContext: true, autoContextThreshold: 500_000 } }
 
 /** A reviewed hand-over with no working-knowledge section: its compaction is left to the summarizer. */
 export const HAND_OVER =

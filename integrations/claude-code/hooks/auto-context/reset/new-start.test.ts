@@ -174,7 +174,7 @@ test('a new start still owed when the person writes into the turn that runs is l
   await type('Hold on: is the login code still 4411?')
   engine.tokens = 30_000
   await end('It is.')
-  expect(seen.prompts).toEqual([])
+  expect(seen).toEqual({ reviews: [expect.any(String)], compactions: [expect.any(String)], prompts: [] })
 })
 
 test('a turn the person stops while a new start is still owed is followed by no start', OPTIONS, async ($, on) => {
@@ -187,7 +187,7 @@ test('a turn the person stops while a new start is still owed is followed by no 
   await clock.advance(2 * A_MOMENT)
   engine.tokens = 30_000
   await end('', 'aborted')
-  expect(seen.prompts).toEqual([])
+  expect(seen).toEqual({ reviews: [expect.any(String)], compactions: [expect.any(String)], prompts: [] })
 })
 
 test("a turn the person stops is followed by no start even where what its end leads to could not be decided", OPTIONS, async ($, on) => {
@@ -199,7 +199,7 @@ test("a turn the person stops is followed by no start even where what its end le
   await turnStarts()
   engine.sizeFails = true
   await end('', 'aborted')
-  expect(seen.prompts).toEqual([])
+  expect(seen).toEqual({ reviews: [expect.any(String)], compactions: [expect.any(String)], prompts: [] })
 })
 
 test('a start is not owed where the person stopped a turn before the mod had heard that its /compact made the reset', OPTIONS, async ($, on) => {

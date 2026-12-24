@@ -68,10 +68,11 @@ test('a handoff the agent starts in the turn of the review the mod asked for tak
 })
 
 test('a review for a reset that the agent starts after a handoff in the same turn leaves the turn a handoff', OPTIONS, async ($, on) => {
-  const { seen, end, batch, agentBeginsReview, agentHandsOff } = await session($, on, { tokens: 400_000 })
+  const { seen, end, batch, agentBeginsReview, agentHandsOff, stored } = await session($, on, { tokens: 400_000 })
   await batch(503_000)
   await agentHandsOff(510_000)
   await agentBeginsReview(520_000)
+  expect(stored()).toEqual(expect.objectContaining({ review: 'handoff' }))
   await end(HAND_OVER)
   expect(seen.compactions).toEqual([])
 })

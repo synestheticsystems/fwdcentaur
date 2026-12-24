@@ -41,9 +41,10 @@ test('a /fwd:auto-context by hand whose skill never loads is no review: the turn
 })
 
 test('a /fwd:auto-context that another plugin runs is a review of its own too: neither told to end nor ended, and its hand-over left to whoever ran it', OPTIONS, async ($, on) => {
-  const { seen, end, batch, reviewCommand, loadSkill } = await session($, on, { tokens: 490_000 })
+  const { seen, end, batch, reviewCommand, loadSkill, stored } = await session($, on, { tokens: 490_000 })
   await reviewCommand({ kind: 'plugin', name: 'another-mod' })
   await loadSkill()
+  expect(stored()).toEqual({ phase: 'watching', nextAskAt: 500_000, review: 'person' })
   expect(await batch(560_000)).toEqual({})
   await end(HAND_OVER)
   expect(seen).toEqual({ reviews: [], compactions: [], prompts: [] })
@@ -122,6 +123,7 @@ test('after a reload in the middle of a review the person typed, the review is n
   await end(HAND_OVER)
   expect(seen).toEqual({ reviews: [], compactions: [], prompts: [] })
   expect(await batch(659_000)).toEqual({})
+  expect((await batch(661_000)).additionalContext?.length).toBe(1)
 })
 
 test('after a reload in the middle of a review the agent started when told to end, the review is not ended and its hand-over is followed by the reset', OPTIONS, async ($, on) => {

@@ -20,6 +20,10 @@ const REVIEWS = ['fwd:auto-context', 'fwd:handoff'] as const
 // the hooks; each event is decided in the file that its import names. An event may be hooked once
 // here without a matcher: the engine does not load a module that does it twice.
 export const register: Register = (on, options) => {
+  // Off unless the person has turned it on: a plugin does not take over a session's context unasked.
+  if (options.autoContext !== true) {
+    return
+  }
   const threshold = Number(options.autoContextThreshold)
 
   on('classic.PostToolBatch', async ($, e, next) => {

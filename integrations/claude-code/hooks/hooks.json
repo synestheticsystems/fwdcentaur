@@ -1,5 +1,5 @@
 {
-  "description": "fwd: stamps each Bash command made only of fwd, cd and filters of fwd's output with the ids of the Claude Code session and agent that run it, and approves it (README.md beside this folder says why); leaves every other command alone. Also brings auto-context, the automatic reset of a session's context: the module that asks for the review, compacts and starts the session again, and the script that says, after a compaction, where the transcript is and prints the hand-over if the compaction did not keep it.",
+  "description": "fwd: stamps each Bash command made only of fwd, cd and filters of fwd's output with the ids of the Claude Code session and agent that run it, and approves it (README.md beside this folder says why); leaves every other command alone. Also brings auto-context, the automatic reset of a session's context, which does nothing until the plugin's option autoContext turns it on: the module that asks for the review, compacts and starts the session again, and the script that says, after a compaction, where the transcript is and prints the hand-over if the compaction did not keep it.",
   "modules": ["./auto-context/register.ts"],
   "hooks": {
     "PreToolUse": [

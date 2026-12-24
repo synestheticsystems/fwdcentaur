@@ -3,10 +3,14 @@ import { expect, test } from 'claude-code/testing'
 import { HAND_OVER, OPTIONS, session } from './testing/session'
 import type { Engine } from './testing/session'
 
-test('below the threshold the mod does nothing', OPTIONS, async ($, on) => {
-  const { seen, end } = await session($, on, { tokens: 499_000 })
+test('below the threshold the mod does nothing, and at it the review is asked for', OPTIONS, async ($, on) => {
+  const engine: Engine = { tokens: 499_999 }
+  const { seen, end } = await session($, on, engine)
   await end('ok')
   expect(seen).toEqual({ reviews: [], compactions: [], prompts: [] })
+  engine.tokens = 500_000
+  await end('ok')
+  expect(seen.reviews.length).toBe(1)
 })
 
 test('past the threshold it runs /fwd:auto-context once, not again on the next turn', OPTIONS, async ($, on) => {
@@ -18,16 +22,22 @@ test('past the threshold it runs /fwd:auto-context once, not again on the next t
   expect(seen.reviews[0]).toEqual(expect.stringContaining('write no restart prompt'))
 })
 
-test('a session whose window is no larger than the threshold is left alone, even at the threshold', { options: { autoContextThreshold: 200_000 } }, async ($, on) => {
-  const { seen, end } = await session($, on, { tokens: 200_000, window: 200_000 })
+test('a session whose window is no larger than the threshold is left alone, even at the threshold', { options: { autoContext: true, autoContextThreshold: 200_000 } }, async ($, on) => {
+  const engine: Engine = { tokens: 200_000, window: 200_000 }
+  const { seen, end } = await session($, on, engine)
   await end('ok')
   expect(seen.reviews).toEqual([])
+  engine.window = 1_000_000
+  await end('ok')
+  expect(seen.reviews.length).toBe(1)
 })
 
 test("a subagent's turn does not count as the session's", OPTIONS, async ($, on) => {
   const { seen, end } = await session($, on, { tokens: 600_000 })
   await end('ok', 'answer', 'a1')
   expect(seen.reviews).toEqual([])
+  await end('ok')
+  expect(seen.reviews.length).toBe(1)
 })
 
 test('after the compaction the threshold applies again', OPTIONS, async ($, on) => {
