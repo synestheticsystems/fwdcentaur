@@ -3,7 +3,7 @@
 //! touched, and an assignment that cannot be followed.
 
 use super::*;
-use ankurah::model::Mutable;
+use ankurah::component::Mutable;
 use ankurah_commons::cognition::Intention;
 use ankurah_commons::property::Timestamp;
 use ankurah_commons::records::{Attribution, Closed, ClosedView, EditedView};
@@ -212,13 +212,13 @@ async fn a_change_to_an_active_intention_alone_calls_the_views_read_of_it() -> R
 /// is read by, with fewer properties.
 mod sparse {
     use ankurah::property::{Json, Ref};
-    use ankurah::{EntityId, Model};
+    use ankurah::{Component, EntityId};
     use fwd_core::model::{Principal, Project, RelationKind, RelationStatus};
     use serde::{Deserialize, Serialize};
 
     /// A relation with no creation time.
-    #[derive(Model, Debug, Clone, Serialize, Deserialize)]
-    #[model(no_ffi)]
+    #[derive(Component, Debug, Clone, Serialize, Deserialize)]
+    #[component(no_ffi)]
     pub struct Relation {
         pub project: Ref<Project>,
         #[active_type(LWW)]

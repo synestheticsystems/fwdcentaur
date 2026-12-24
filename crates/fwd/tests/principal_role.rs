@@ -104,12 +104,12 @@ impl Drop for Scratch {
 /// as `fwd_core::model::Principal`, so what it writes is what a graph from then holds.
 mod before {
     use ankurah::property::Ref;
-    use ankurah::Model;
+    use ankurah::Component;
     use fwd_core::model::{PrincipalKind, Project};
     use serde::{Deserialize, Serialize};
 
-    #[derive(Model, Debug, Clone, Serialize, Deserialize)]
-    #[model(no_ffi)]
+    #[derive(Component, Debug, Clone, Serialize, Deserialize)]
+    #[component(no_ffi)]
     pub struct Principal {
         pub project: Ref<Project>,
         #[active_type(LWW)]

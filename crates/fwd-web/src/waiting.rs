@@ -1589,8 +1589,8 @@ mod tests {
 
     impl ankurah::core::selection::filter::ValueLookup<ankurah::ankql::ast::Parsed> for Stored {
         fn value_at(&self, path: &ankurah::ankql::ast::PathExpr) -> Option<ankurah::Value> {
-            match path.property() {
-                "recipient" => Some(ankurah::Value::EntityId(self.recipient)),
+            match path.to_string().as_str() {
+                "recipient" => Some(ankurah::Value::Ref(self.recipient)),
                 "status" => Some(ankurah::Value::String(self.status.to_string())),
                 "notification_type" => Some(ankurah::Value::String(self.t.to_string())),
                 _ => None,

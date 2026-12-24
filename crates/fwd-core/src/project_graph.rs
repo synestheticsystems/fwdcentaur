@@ -76,8 +76,8 @@ use crate::model::*;
 use crate::ops::{ASKS_KEY, ASKS_PROJECT};
 use crate::query::{with_id, with_ids, with_string};
 use ankurah::ankql::ast::{ComparisonOperator, Expr, Parsed, PathExpr, Predicate, Selection};
+use ankurah::component::MutableBorrow;
 use ankurah::error::{MutationError, RetrievalError};
-use ankurah::model::MutableBorrow;
 use ankurah::property::PropertyError;
 use ankurah::transaction::Transaction;
 use ankurah::{Context, EntityId, LiveQuery, MatchArgs, Model, Ref, Value, View};
@@ -211,7 +211,7 @@ fn ids(records: &[EntityId]) -> String {
 /// `Ref` field misses live updates (Ankurah issue #259).
 fn comparing(field: &str, operator: ComparisonOperator, value: Value) -> Predicate<Parsed> {
     Predicate::Comparison {
-        left: Box::new(Expr::Path(PathExpr { component: None, steps: vec![field.to_string()] })),
+        left: Box::new(Expr::Path(PathExpr::simple(field))),
         operator,
         right: Box::new(Expr::Literal(value)),
     }
@@ -229,9 +229,9 @@ fn among(field: &str, ids: &BTreeSet<EntityId>) -> Predicate<Parsed> {
         return Predicate::False;
     }
     Predicate::Comparison {
-        left: Box::new(Expr::Path(PathExpr { component: None, steps: vec![field.to_string()] })),
+        left: Box::new(Expr::Path(PathExpr::simple(field))),
         operator: ComparisonOperator::In,
-        right: Box::new(Expr::ExprList(ids.iter().map(|id| Expr::Literal(Value::EntityId(*id))).collect())),
+        right: Box::new(Expr::ExprList(ids.iter().map(|id| Expr::Literal(Value::Ref(*id))).collect())),
     }
 }
 
@@ -254,8 +254,8 @@ fn starting(field: &str, prefix: &str) -> Predicate<Parsed> {
 fn named_by_start(prefix: &str, formerly: &[EntityId]) -> Selection<Parsed> {
     let started = match EntityId::base64_prefix_range(prefix) {
         Ok(ids) => Predicate::And(
-            Box::new(comparing("id", ComparisonOperator::GreaterThanOrEqual, Value::EntityId(*ids.start()))),
-            Box::new(comparing("id", ComparisonOperator::LessThanOrEqual, Value::EntityId(*ids.end()))),
+            Box::new(comparing("id", ComparisonOperator::GreaterThanOrEqual, Value::Ref(*ids.start()))),
+            Box::new(comparing("id", ComparisonOperator::LessThanOrEqual, Value::Ref(*ids.end()))),
         ),
         // A character outside an id's alphabet, more characters than an id has, or a 43rd character
         // no id ends in: no id starts so.
@@ -263,7 +263,7 @@ fn named_by_start(prefix: &str, formerly: &[EntityId]) -> Selection<Parsed> {
     };
     let named = formerly
         .iter()
-        .fold(started, |any, record| Predicate::Or(Box::new(any), Box::new(equals("id", Value::EntityId(*record)))));
+        .fold(started, |any, record| Predicate::Or(Box::new(any), Box::new(equals("id", Value::Ref(*record)))));
     selecting(named)
 }
 
@@ -274,7 +274,7 @@ fn selecting(predicate: Predicate<Parsed>) -> Selection<Parsed> {
 
 /// The relations whose `end` (`from_id` or `to_id`) is `id`, of `kind` when one is given.
 fn touching(end: &str, id: EntityId, kind: Option<RelationKind>) -> Selection<Parsed> {
-    let at = equals(end, Value::EntityId(id));
+    let at = equals(end, Value::Ref(id));
     selecting(match kind {
         Some(kind) => Predicate::And(Box::new(at), Box::new(equals("kind", Value::String(kind.to_string())))),
         None => at,
@@ -426,14 +426,14 @@ impl ProjectGraph {
     /// `args` narrowed to the project's records.
     fn scoped(&self, args: MatchArgs<Parsed>) -> MatchArgs<Parsed> {
         let MatchArgs { selection, cache_policy } = args;
-        let in_project = equals("project", Value::EntityId(self.project));
+        let in_project = equals("project", Value::Ref(self.project));
         let predicate = Predicate::And(Box::new(in_project), Box::new(selection.predicate));
         MatchArgs { selection: Selection { predicate, ..selection }, cache_policy }
     }
 
     /// Every record of the project's.
     fn everything(&self) -> Selection<Parsed> {
-        selecting(equals("project", Value::EntityId(self.project)))
+        selecting(equals("project", Value::Ref(self.project)))
     }
 
     /// The project's records that `args` selects, each read as `R`: the view that names its
@@ -484,7 +484,7 @@ impl ProjectGraph {
         if let Some(read) = R::from_own(own) {
             return Ok(read);
         }
-        let found: Vec<R> = self.ctx.fetch(selecting(equals("id", Value::EntityId(id)))).await?;
+        let found: Vec<R> = self.ctx.fetch(selecting(equals("id", Value::Ref(id)))).await?;
         found.into_iter().next().ok_or(RetrievalError::EntityNotFound(id))
     }
 
@@ -557,7 +557,7 @@ impl ProjectGraph {
     /// record `about`, whichever project wrote them: a message about a record is a connection to it,
     /// as a relation is, so it shows on the record wherever it was written (D176).
     pub async fn messages_about(&self, field: &str, about: EntityId) -> Result<Vec<MessageView>, RetrievalError> {
-        self.ctx.fetch(selecting(equals(field, Value::EntityId(about)))).await
+        self.ctx.fetch(selecting(equals(field, Value::Ref(about)))).await
     }
 
     /// The relation `id`, whichever project made it, as a record's relations hold it
@@ -741,7 +741,7 @@ impl ProjectGraph {
     /// to another project takes with it, so that what cited it by an id it had still finds it
     /// there (`task_move`).
     pub async fn former_ids_of(&self, records: &[EntityId]) -> Result<Vec<FormerIdView>, RetrievalError> {
-        let mut each = records.iter().map(|id| equals("record", Value::EntityId(*id)));
+        let mut each = records.iter().map(|id| equals("record", Value::Ref(*id)));
         let Some(first) = each.next() else { return Ok(Vec::new()) };
         let any = each.fold(first, |any, one| Predicate::Or(Box::new(any), Box::new(one)));
         self.ctx.fetch(selecting(any)).await
@@ -899,7 +899,7 @@ impl ProjectGraph {
     /// [`ProjectGraph::messages_about`] reads it, so that a record of another project shows with its
     /// own conversation.
     pub fn query_messages_about(&self, field: &str, about: EntityId) -> Result<LiveQuery<MessageView>, RetrievalError> {
-        self.ctx.query(selecting(equals(field, Value::EntityId(about))))
+        self.ctx.query(selecting(equals(field, Value::Ref(about))))
     }
 
     /// A live query on every project of the node: the names by which a page names a record of
@@ -948,7 +948,7 @@ impl ProjectGraph {
     /// the id names, in whichever of its components, its move to another project among them. An
     /// id the node holds no record of as `R` gives it no result.
     pub fn query_followed<R: RecordViews>(&self, id: EntityId) -> Result<LiveQuery<R>, RetrievalError> {
-        self.ctx.query(selecting(equals("id", Value::EntityId(id))))
+        self.ctx.query(selecting(equals("id", Value::Ref(id))))
     }
 }
 
@@ -970,7 +970,7 @@ impl Reads {
         match self {
             Reads::Records => among("id", ids),
             Reads::RelationsMadeElsewhere { here } => {
-                let elsewhere = comparing("project", ComparisonOperator::NotEqual, Value::EntityId(here));
+                let elsewhere = comparing("project", ComparisonOperator::NotEqual, Value::Ref(here));
                 let touching = Predicate::Or(Box::new(among("from_id", ids)), Box::new(among("to_id", ids)));
                 Predicate::And(Box::new(elsewhere), Box::new(touching))
             }
@@ -1197,7 +1197,7 @@ mod tests {
     #[test]
     fn the_questions_by_and_to_a_principal_skip_a_message_without_the_paths_they_compare() {
         let principal = EntityId::from_bytes([1; 32]);
-        let mine = || [("author", Value::EntityId(principal)), ("status", Value::String("active".into()))];
+        let mine = || [("author", Value::Ref(principal)), ("status", Value::String("active".into()))];
         let reply = mine();
         let [author, status] = mine();
         let asking = [author.clone(), status.clone(), ("context.to", Value::String(principal.to_base64()))];
@@ -1220,13 +1220,13 @@ mod tests {
         let status = |status: &str| ("status", Value::String(status.into()));
         assert_eq!(evaluate(&assigned, &[status("open")]), Ok(false), "assigned to no one");
         for principal in [id(1), id(2)] {
-            let theirs = |at: &str| [status(at), ("assignee", Value::EntityId(principal))];
+            let theirs = |at: &str| [status(at), ("assignee", Value::Ref(principal))];
             assert_eq!(evaluate(&assigned, &theirs("in_progress")), Ok(true));
             for finished in ["done", "cancelled", "rejected"] {
                 assert_eq!(evaluate(&assigned, &theirs(finished)), Ok(false), "{finished}");
             }
         }
-        assert_eq!(evaluate(&assigned, &[status("open"), ("assignee", Value::EntityId(id(3)))]), Ok(false));
+        assert_eq!(evaluate(&assigned, &[status("open"), ("assignee", Value::Ref(id(3)))]), Ok(false));
     }
 
     /// The answers in a question's thread skip a message that opens a thread, which has no
@@ -1238,7 +1238,7 @@ mod tests {
         let answers = answers_to(question).expect("a selection");
         let status = || ("status", Value::String("active".into()));
         assert_eq!(evaluate(&answers, &[status()]), Ok(false));
-        assert_eq!(evaluate(&answers, &[status(), ("reply_to", Value::EntityId(question))]), Ok(true));
-        assert_eq!(evaluate(&answers, &[status(), ("thread", Value::EntityId(question))]), Ok(true));
+        assert_eq!(evaluate(&answers, &[status(), ("reply_to", Value::Ref(question))]), Ok(true));
+        assert_eq!(evaluate(&answers, &[status(), ("thread", Value::Ref(question))]), Ok(true));
     }
 }

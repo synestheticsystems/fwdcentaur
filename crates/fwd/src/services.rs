@@ -16,7 +16,7 @@
 //! first, after a restart as before it, and an item routed twice is held once (`routing::apply`).
 
 use ankurah::changes::{ChangeSet, ItemChange};
-use ankurah::model::ComponentViews;
+use ankurah::component::Views;
 use ankurah::signals::Subscribe;
 use ankurah::{EntityId, LiveQuery};
 use anyhow::{anyhow, Result};
@@ -189,7 +189,7 @@ pub async fn start(node: NodeGraph) -> Result<Routing> {
 /// that comes to match a query in an update is added too: one does when an update gives it the
 /// components a query reads, and telling of it would tell everyone of a record made long since. A
 /// record made carries its creation in the events that add it.
-fn made<R: ComponentViews + Clone>(cs: &ChangeSet<R>) -> Vec<R> {
+fn made<R: Views + Clone>(cs: &ChangeSet<R>) -> Vec<R> {
     cs.changes
         .iter()
         .filter_map(|change| match change {
@@ -1066,7 +1066,7 @@ mod tests {
     #[tokio::test]
     async fn a_record_that_an_update_gives_a_querys_components_is_added_but_only_a_record_made_is_routed() -> Result<()>
     {
-        use ankurah::model::Mutable;
+        use ankurah::component::Mutable;
         use ankurah::property::Ref;
         use ankurah_commons::property::Timestamp;
         use ankurah_commons::records::{Created, CreatedView};

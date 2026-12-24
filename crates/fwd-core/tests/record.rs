@@ -78,7 +78,7 @@ async fn an_intention_made_in_one_transaction_is_listed_in_its_project_alone_and
                 description: "When I come back, the list is where I left it.".into(),
             })
             .await?;
-        let record = ankurah::model::Mutable::entity(&*made);
+        let record = ankurah::component::Mutable::entity(&*made);
         let written = Timestamp::from_unix_millis(1_700_000_000_000);
         trx.add(record, &Created { created: written, by: Ref::new(person) }).await?;
         let twice = trx.add(record, &Created { created: written, by: Ref::new(agent) }).await;
@@ -202,11 +202,11 @@ async fn an_edit_through_the_view_of_another_projects_record_is_refused_and_its_
 
 /// A component of a model this suite declares, which no store holds before a test asks for it.
 mod unheld {
-    use ankurah::Model;
+    use ankurah::Component;
     use serde::{Deserialize, Serialize};
 
-    #[derive(Model, Debug, Clone, Serialize, Deserialize)]
-    #[model(no_ffi)]
+    #[derive(Component, Debug, Clone, Serialize, Deserialize)]
+    #[component(no_ffi)]
     pub struct Shelved {
         pub shelf: String,
     }

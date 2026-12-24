@@ -8,7 +8,7 @@
 //! intention as one record through each of its views, by a list, by its id, followed and live.
 
 use ankurah::changes::ChangeSet;
-use ankurah::model::Mutable;
+use ankurah::component::Mutable;
 use ankurah::signals::{Peek, Subscribe};
 use ankurah::EntityId;
 use ankurah_commons::property::Timestamp;

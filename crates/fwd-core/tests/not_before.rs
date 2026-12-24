@@ -25,11 +25,11 @@ async fn older_project() -> Result<(Context, ProjectGraph)> {
 /// name, so that the test can write what a graph from then holds.
 mod before_the_field {
     use ankurah::property::{Json, Ref};
-    use ankurah::Model;
+    use ankurah::Component;
     use fwd_core::model::{Principal, Project, TaskStatus};
     use serde::{Deserialize, Serialize};
 
-    #[derive(Model, Debug, Clone, Serialize, Deserialize)]
+    #[derive(Component, Debug, Clone, Serialize, Deserialize)]
     pub struct Task {
         pub project: Ref<Project>,
         #[active_type(LWW)]

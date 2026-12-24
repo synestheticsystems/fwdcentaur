@@ -3,8 +3,8 @@
 //! typed reverse queries and a JSON-path query. Every record names its project, and a former id
 //! names the record it was renumbered to.
 
-use ankurah::model::Mutable;
-use ankurah::Model;
+use ankurah::component::Mutable;
+use ankurah::Component;
 use ankurah::{
     policy::DEFAULT_CONTEXT,
     property::{Json, Ref},

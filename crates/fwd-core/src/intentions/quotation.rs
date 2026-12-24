@@ -11,7 +11,7 @@ use crate::model::{PlacementView, RelationKind, RelationStatus};
 use crate::ops;
 use crate::project_graph::{Followed, ProjectGraph, ProjectTransaction};
 use crate::rules;
-use ankurah::model::Mutable;
+use ankurah::component::Mutable;
 use ankurah::property::PropertyError;
 use ankurah::EntityId;
 use ankurah_commons::records::{Attribution, AttributionView, Created, CreatedView};

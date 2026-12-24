@@ -13,9 +13,9 @@
 
 use super::{InProjectView, ProjectGraph, ProjectGraphError, ProjectTransaction};
 use crate::model::Placement;
+use ankurah::component::{MutableBorrow, Views};
 use ankurah::entity::LocalTrxEntity;
 use ankurah::error::RetrievalError;
-use ankurah::model::{ComponentViews, MutableBorrow};
 use ankurah::{Model, View};
 use ankurah_commons::cognition::IntentionView;
 use ankurah_commons::git::RepositoryView;
@@ -26,7 +26,7 @@ use ankurah_commons::text::QuotationView;
 /// alone (`TaskView`) or beside the views of the record's other components
 /// (`(PlacementView, IntentionParts)`). A record must carry every component the read names to be
 /// found by it.
-pub trait RecordViews: ComponentViews + Clone + Send + Sync + 'static {
+pub trait RecordViews: Views + Clone + Send + Sync + 'static {
     /// The view that names the record's project.
     type Own: InProjectView;
 
@@ -68,7 +68,7 @@ impl<V: InProjectView, R: Parts> RecordViews for (V, R) {
 /// the one that names the project is listed once, below, and none of them names a project: the
 /// graph adds the project to a list's selection as a bare name, which Ankurah refuses where two
 /// of a read's components declare it as different properties.
-pub trait Parts: ComponentViews + Clone + Send + Sync + 'static {}
+pub trait Parts: Views + Clone + Send + Sync + 'static {}
 
 macro_rules! parts {
     ($($view:ty),* $(,)?) => {$(
@@ -117,7 +117,7 @@ impl ProjectTransaction {
         // record and placing it.
         let placement = self.ctx.resolve_model_id::<Placement>().await.map_err(RetrievalError::from)?;
         let made = self.trx.create(model).await?;
-        let record = ankurah::model::Mutable::entity(&*made);
+        let record = ankurah::component::Mutable::entity(&*made);
         Placement { project: self.project() }.initialize_new_entity(record, placement, record.system_epoch())?;
         Ok(made)
     }

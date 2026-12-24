@@ -908,7 +908,7 @@ fn the_command_that_prints_the_rest_reads_the_same_working_set() -> Result<()> {
 /// names and fewer properties make them.
 mod sparse {
     use ankurah::property::{Json, Ref};
-    use ankurah::{EntityId, Model};
+    use ankurah::{Component, EntityId};
     use fwd_core::model::{
         MessagePriority, NotificationStatus, NotificationType, Principal, Project, RelationKind, RelationStatus,
         TaskStatus,
@@ -916,8 +916,8 @@ mod sparse {
     use serde::{Deserialize, Serialize};
 
     /// A relation with no creation time.
-    #[derive(Model, Debug, Clone, Serialize, Deserialize)]
-    #[model(no_ffi)]
+    #[derive(Component, Debug, Clone, Serialize, Deserialize)]
+    #[component(no_ffi)]
     pub struct Relation {
         pub project: Ref<Project>,
         #[active_type(LWW)]
@@ -931,8 +931,8 @@ mod sparse {
     }
 
     /// A task with no creation time.
-    #[derive(Model, Debug, Clone, Serialize, Deserialize)]
-    #[model(no_ffi)]
+    #[derive(Component, Debug, Clone, Serialize, Deserialize)]
+    #[component(no_ffi)]
     pub struct Task {
         pub project: Ref<Project>,
         #[active_type(LWW)]
@@ -953,8 +953,8 @@ mod sparse {
     }
 
     /// A notification with no creation time.
-    #[derive(Model, Debug, Clone, Serialize, Deserialize)]
-    #[model(no_ffi)]
+    #[derive(Component, Debug, Clone, Serialize, Deserialize)]
+    #[component(no_ffi)]
     pub struct Notification {
         pub project: Ref<Project>,
         pub recipient: Ref<Principal>,

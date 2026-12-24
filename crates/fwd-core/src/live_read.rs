@@ -10,8 +10,8 @@ use crate::project_graph::{ProjectGraph, ProjectRecord};
 use crate::query::with_id;
 use crate::subject;
 use crate::working_set::questions_by_name;
+use ankurah::component::Views;
 use ankurah::core::livequery::EntityLiveQuery;
-use ankurah::model::ComponentViews;
 use ankurah::signals::{Listener, ListenerGuard, Signal};
 use ankurah::{EntityId, LiveQuery};
 use ankurah_commons::cognition::IntentionView;
@@ -155,6 +155,6 @@ impl LiveRead {
     }
 }
 
-fn listening<R: ComponentViews>(query: LiveQuery<R>, listener: Listener) -> Listening {
+fn listening<R: Views>(query: LiveQuery<R>, listener: Listener) -> Listening {
     Listening { _listener: query.listen(listener), query: query.into() }
 }

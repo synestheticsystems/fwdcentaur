@@ -21,7 +21,7 @@ use crate::now_ms;
 use crate::ops;
 use crate::project_graph::{Followed, ProjectGraph};
 use crate::rules;
-use ankurah::model::{ComponentViews, Mutable};
+use ankurah::component::{Mutable, Views};
 use ankurah::property::{PropertyError, Ref};
 use ankurah::EntityId;
 use ankurah_commons::cognition::{Intention, IntentionView};

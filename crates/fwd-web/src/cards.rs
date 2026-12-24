@@ -759,8 +759,8 @@ mod tests {
 
     impl ValueLookup<Parsed> for Stored {
         fn value_at(&self, path: &PathExpr) -> Option<ankurah::Value> {
-            match path.property() {
-                "recipient" => Some(ankurah::Value::EntityId(self.recipient)),
+            match path.to_string().as_str() {
+                "recipient" => Some(ankurah::Value::Ref(self.recipient)),
                 "status" => Some(ankurah::Value::String(self.status.to_string())),
                 _ => None,
             }

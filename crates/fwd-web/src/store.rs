@@ -37,7 +37,7 @@ mod former_id_lookups;
 pub use former_id_lookups::{own_former_ids_starting, NamesNow};
 
 use ankurah::changes::{ChangeSet, ItemChange};
-use ankurah::model::ComponentViews;
+use ankurah::component::Views;
 use ankurah::signals::{Get as AnkurahGet, Subscribe, SubscriptionGuard};
 use ankurah::{EntityId, LiveQuery, View};
 use fwd_core::dormancy;
@@ -473,7 +473,7 @@ impl Arrivals {
     /// Hears what `query` gains and loses, `id` giving the id of the record a change's item reads.
     fn hear<R>(&self, query: &LiveQuery<R>, id: fn(&R) -> EntityId) -> SubscriptionGuard
     where
-        R: ComponentViews + Clone + Send + Sync + 'static,
+        R: Views + Clone + Send + Sync + 'static,
     {
         let arrivals = self.clone();
         query.subscribe(move |changes: ChangeSet<R>| arrivals.run_readers_of(&changes.changes, id))
@@ -494,7 +494,7 @@ impl Arrivals {
     /// The member `id` of `query`, a query this watches, found by its id without copying the others:
     /// read inside a closure, which then runs again when it arrives or leaves, and, through the
     /// fields the closure reads, when it changes, but not when another member does.
-    pub fn member<R: ComponentViews + Clone + 'static>(&self, query: &LiveQuery<R>, id: EntityId) -> Option<R> {
+    pub fn member<R: Views + Clone + 'static>(&self, query: &LiveQuery<R>, id: EntityId) -> Option<R> {
         self.track(id);
         untrack(|| query.resultset().by_id(&id))
     }
@@ -601,7 +601,7 @@ impl Ends {
 }
 
 /// The member `id` of `query`, one of the standing queries ([`Arrivals::member`]).
-fn member<R: ComponentViews + Clone + 'static>(query: &LiveQuery<R>, id: EntityId) -> Option<R> {
+fn member<R: Views + Clone + 'static>(query: &LiveQuery<R>, id: EntityId) -> Option<R> {
     store().arrivals.member(query, id)
 }
 
