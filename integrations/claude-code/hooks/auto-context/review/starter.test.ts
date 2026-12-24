@@ -145,7 +145,7 @@ test('a /fwd:auto-context the person typed that runs before the review the mod a
   await typeReview()
   await end(HAND_OVER)
   expect(seen).toEqual({ reviews: [expect.any(String)], compactions: [], prompts: [] })
-  expect(toasts.some(t => t.includes('a /handoff was run by hand, so the reset this mod had under way is dropped'))).toBe(true)
+  expect(toasts.some(t => t.includes('a record review was run by hand, so the reset this mod had under way is dropped'))).toBe(true)
   engine.tokens = 560_000
   await end('ok')
   expect(seen).toEqual({ reviews: [expect.any(String)], compactions: [], prompts: [] })
@@ -160,7 +160,7 @@ test('a /fwd:auto-context the person types into the turn of the review the mod a
   expect(stored()).toEqual(expect.objectContaining({ review: 'person' }))
   await end(HAND_OVER)
   expect(seen).toEqual({ reviews: [expect.any(String)], compactions: [], prompts: [] })
-  expect(toasts.some(t => t.includes('a /handoff was run by hand, so the reset this mod had under way is dropped'))).toBe(true)
+  expect(toasts.some(t => t.includes('a record review was run by hand, so the reset this mod had under way is dropped'))).toBe(true)
 })
 
 test('a /fwd:auto-context the person types into a turn in which the agent started a review when told to end takes the review over: no compaction follows', OPTIONS, async ($, on) => {

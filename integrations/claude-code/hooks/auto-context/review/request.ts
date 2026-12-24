@@ -21,17 +21,17 @@ export async function askForReview($: EngineInterface, tokens: number, threshold
   await notice(
     $,
     before === undefined
-      ? `the context is at ${thousands(tokens)} tokens; running /handoff to review the record, then /compact`
+      ? `the context is at ${thousands(tokens)} tokens; running /fwd:auto-context to review the record, then /compact`
       : before === 'none'
-        ? 'no hand-over came of the review asked for; running /handoff once more, then /compact'
-        : `no hand-over is in the turn's last answer, and what the session wrote before that answer could not be read (${before.unread}); running /handoff once more, then /compact`,
+        ? 'no hand-over came of the review asked for; running /fwd:auto-context once more, then /compact'
+        : `no hand-over is in the turn's last answer, and what the session wrote before that answer could not be read (${before.unread}); running /fwd:auto-context once more, then /compact`,
   )
   if ('unread' in newest) {
     await notice($, `the conversation's newest row could not be read (${newest.unread}): a hand-over that this review writes before its turn goes on with other input will not be found`)
   }
   $.clock.after(0, () => {
     $.command.run({ command: 'fwd:auto-context', args: reviewArgs(tokens, threshold, before === 'none') }).catch(async (error: unknown) => {
-      await notice($, `/handoff did not run (${String(error)})`)
+      await notice($, `/fwd:auto-context did not run (${String(error)})`)
       // Only while the state still waits for this review: the person may have stopped a turn since.
       await changeStored($, held =>
         held?.phase === 'reviewing' && held.askedAt === tokens && held.attempt === attempt ? waitingForGrowth(tokens, threshold) : held,

@@ -14,7 +14,7 @@ test('past the threshold it runs /fwd:auto-context once, not again on the next t
   await end('ok')
   await end('a background agent reported')
   expect(seen.reviews.length).toBe(1)
-  expect(seen.reviews[0]).toEqual(expect.stringContaining('fwd:auto-context auto-handoff: this session'))
+  expect(seen.reviews[0]).toEqual(expect.stringContaining('fwd:auto-context auto-context: this session'))
   expect(seen.reviews[0]).toEqual(expect.stringContaining('write no restart prompt'))
 })
 

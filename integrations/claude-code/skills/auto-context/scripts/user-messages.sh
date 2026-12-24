@@ -53,11 +53,14 @@ jq -R -r --argjson from "$from" "$epoch"'
      elif type == "array" then [.[] | if .type == "text" then .text elif .type == "image" then "[image]" else empty end]
      else [tostring] end)
     | map(gsub("(?s)<system-reminder>.*?</system-reminder>\\s*"; "")) | map(select(. != ""));
+  # What the auto-context mod writes begins with its name. The mod had another name before,
+  # auto-handoff, and transcripts keep what it wrote then: without that prefix here those rows
+  # would be printed as the user said them.
   def machine_text:
     test("^<(local-command|command-|task-notification|system-reminder|agent-message|cross-session-message|side-sessions-event|ci-monitor-event)")
     or startswith("Base directory for this skill")
     or startswith("Another Claude session sent a message")
-    or test("^(## Context Usage|\\[Request interrupted|auto-handoff: )");
+    or test("^(## Context Usage|\\[Request interrupted|auto-(context|handoff): )");
   def own_text: map(select(machine_text | not)) | join("\n");
   fromjson?
   | select(.timestamp != null and ($from == 0 or (.timestamp | try epoch catch 0) >= $from))

@@ -1,7 +1,7 @@
 import type { EngineInterface } from 'claude-code'
 
 /** What every text of the mod's begins with, by which the skill's text tells an agent whose words they are, and `user-messages.sh` leaves them out of the user's own at the next review. */
-const PREFIX = 'auto-handoff: '
+const PREFIX = 'auto-context: '
 
 /**
  * What every compaction of the conversation tells its summarizer, whoever starts it. Left to its
@@ -11,7 +11,7 @@ const PREFIX = 'auto-handoff: '
  */
 export const SUMMARY_SHAPE =
   'Open the summary with what the work is for, before any other section. ' +
-  'When the conversation ends with a hand-over from a handoff review (an assistant message whose last line reads "Record reviewed at <time>"), ' +
+  'When the conversation ends with a hand-over from a record review (an assistant message whose last line reads "Record reviewed at <time>"), ' +
   'copy that hand-over whole as the opening, character for character: do not shorten it, reorder it, renumber it or merge its entries, and keep every quotation in it exact. ' +
   'If it does not begin with the intentions the work operates under, write them above it, as described next. ' +
   'When there is no such hand-over, write the opening yourself. First the intentions the work operates under, the goal and then the principles that decide between ways of reaching it: ' +
@@ -31,7 +31,7 @@ export const SUMMARY_SHAPE =
 export function summaryInstructions(reviewed: boolean): string {
   const unreviewed = reviewed
     ? ''
-    : 'A handoff review was asked for twice and never finished, so the record may not match this conversation: say so first, and name what the next review must check. '
+    : 'A record review was asked for twice and never finished, so the record may not match this conversation: say so first, and name what the next review must check. '
   return unreviewed + SUMMARY_SHAPE
 }
 
@@ -53,7 +53,7 @@ export function goOn(reviewed: boolean): string {
     `${PREFIX}the reset is done, so go on with the work in hand. ` +
     (reviewed
       ? ''
-      : 'It ran without a handoff review, and none is asked of you now: the /compact command above is the reset itself, and its arguments were written for the summarizer, not for you. ') +
+      : 'It ran without a record review, and none is asked of you now: the /compact command above is the reset itself, and its arguments were written for the summarizer, not for you. ') +
     'Start from the next step named above, and look at everything listed above as in flight: it may have moved on, or be about to run out of time. ' +
     'An agent or a task that still runs reports by itself. ' +
     `Do what does not need the user; ${reviewed ? 'what the user has said since the review' : 'what the user said last'} comes first. ` +
@@ -64,7 +64,7 @@ export function goOn(reviewed: boolean): string {
 /** What a running turn is told once its session's review is due. */
 export function endSoon(tokens: number, endedAt: number): string {
   return (
-    `${PREFIX}this session's context is at ${thousands(tokens)} tokens, so its handoff review and reset are due. They come when this turn ends. ` +
+    `${PREFIX}this session's context is at ${thousands(tokens)} tokens, so its record review and reset are due. They come when this turn ends. ` +
     'Bring the work in hand to a point where it can be left, start nothing new, and end this turn with a line that says where the work stands. ' +
     `After the reset you go on from the next step your hand-over names. At ${thousands(endedAt)} tokens the turn is ended where it stands.`
   )
@@ -76,7 +76,7 @@ export function endSoon(tokens: number, endedAt: number): string {
  */
 export function endedHere(tokens: number): string {
   return (
-    `${PREFIX}the turn that was running ended here, at ${thousands(tokens)} tokens, since the handoff review was due. ` +
+    `${PREFIX}the turn that was running ended here, at ${thousands(tokens)} tokens, since the record review was due. ` +
     'The review comes next, in a turn of its own that nothing cuts short, and after the reset the session goes on.'
   )
 }

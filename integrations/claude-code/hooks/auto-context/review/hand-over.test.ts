@@ -50,7 +50,7 @@ for (const [newestRow, comesToNothing, why] of NEWEST_ROW_UNREAD) {
     await end('The report is read and answered.')
     expect(seen.reviews.length).toBe(2)
     expect(seen.reviews[1]).toBe(seen.reviews[0])
-    expect(toasts.some(t => t.includes('could not be read (no row to read on from was kept when the review was asked for); running /handoff once more'))).toBe(true)
+    expect(toasts.some(t => t.includes('could not be read (no row to read on from was kept when the review was asked for); running /fwd:auto-context once more'))).toBe(true)
     expect(toasts.some(t => t.includes('no hand-over came of the review asked for'))).toBe(false)
   })
 }
@@ -60,7 +60,7 @@ test('when what the session wrote since the review cannot be read, the mod says 
   await end('ok')
   await beginReview()
   await end('The report is read and answered.')
-  expect(toasts.some(t => t.includes('could not be read (no row the-newest-row); running /handoff once more'))).toBe(true)
+  expect(toasts.some(t => t.includes('could not be read (no row the-newest-row); running /fwd:auto-context once more'))).toBe(true)
   expect(toasts.some(t => t.includes('no hand-over came of the review asked for'))).toBe(false)
   expect(seen.reviews.length).toBe(2)
   expect(seen.reviews[1]).toBe(seen.reviews[0])

@@ -132,7 +132,7 @@ async function decideWhatFollows($: EngineInterface, turn: EndedTurn, threshold:
     // that was raised and has not begun by the turn's end is still to come behind this turn, or
     // never loaded: neither way is a review of the mod's own due on top of it.
     if (current.phase !== 'watching') {
-      await notice($, 'a /handoff was run by hand, so the reset this mod had under way is dropped: whether to compact is left to whoever ran it')
+      await notice($, 'a record review was run by hand, so the reset this mod had under way is dropped: whether to compact is left to whoever ran it')
     }
     await moveTo($, waitingForGrowth(tokens, threshold))
   } else if (current.phase === 'compacting') {

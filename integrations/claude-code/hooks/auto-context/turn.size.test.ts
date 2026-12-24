@@ -22,7 +22,7 @@ test('a running turn that passes the threshold is told to end, once, and runs on
   const told = await batch(503_000)
   expect(told.preventContinuation).toBeUndefined()
   expect(told.additionalContext?.length).toBe(1)
-  expect(told.additionalContext?.[0]?.startsWith("auto-handoff: this session's context is at 503k tokens, so its handoff review and reset are due.")).toBe(true)
+  expect(told.additionalContext?.[0]?.startsWith("auto-context: this session's context is at 503k tokens, so its record review and reset are due.")).toBe(true)
   expect(told.additionalContext?.[0]).toEqual(expect.stringContaining('At 550k tokens the turn is ended where it stands.'))
   expect(await batch(549_000)).toEqual({})
   expect(seen).toEqual({ reviews: [], compactions: [], prompts: [] })

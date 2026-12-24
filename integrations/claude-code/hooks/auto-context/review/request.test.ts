@@ -19,7 +19,7 @@ test('a review that was asked for and never began is asked for again once the co
   await end('and again')
   expect(seen.reviews.length).toBe(2)
   expect(seen.compactions.length).toBe(1)
-  expect(seen.compactions[0]?.startsWith('A handoff review was asked for twice and never finished')).toBe(true)
+  expect(seen.compactions[0]?.startsWith('A record review was asked for twice and never finished')).toBe(true)
   expect(seen.compactions[0]).toEqual(expect.stringContaining('Open the summary with what the work is for'))
   expect(toasts.some(t => t.includes('compacting without one'))).toBe(true)
   expect(seen.prompts.length).toBe(1)
@@ -38,12 +38,12 @@ test("a review whose own turn ends with no hand-over is asked for once more at o
   await end('Still where it stood.')
   expect(seen.reviews.length).toBe(2)
   expect(seen.compactions.length).toBe(1)
-  expect(seen.compactions[0]?.startsWith('A handoff review was asked for twice and never finished')).toBe(true)
+  expect(seen.compactions[0]?.startsWith('A record review was asked for twice and never finished')).toBe(true)
   expect(seen.prompts.length).toBe(1)
   // Started again after a reset with no review, the session is told that none is asked now: the
   // /compact arguments above it say that one never finished.
-  expect(seen.prompts[0]?.startsWith('auto-handoff: the reset is done, so go on')).toBe(true)
-  expect(seen.prompts[0]).toEqual(expect.stringContaining('It ran without a handoff review, and none is asked of you now'))
+  expect(seen.prompts[0]?.startsWith('auto-context: the reset is done, so go on')).toBe(true)
+  expect(seen.prompts[0]).toEqual(expect.stringContaining('It ran without a record review, and none is asked of you now'))
   expect(seen.prompts[0]).toEqual(expect.stringContaining('what the user said last comes first'))
   expect(seen.prompts[0]).toEndWith(A_WAITING_SESSION_ENDS_ITS_TURN)
 })
@@ -61,7 +61,7 @@ test('a /fwd:auto-context that cannot run says so, and is asked for again only a
   const engine: Engine = { tokens: 512_000, refuseReview: true }
   const { seen, toasts, end } = await session($, on, engine)
   await end('ok')
-  expect(toasts.some(t => t.includes('/handoff did not run'))).toBe(true)
+  expect(toasts.some(t => t.includes('/fwd:auto-context did not run'))).toBe(true)
   engine.refuseReview = false
   engine.tokens = 560_000
   await end('ok')
@@ -79,7 +79,7 @@ test('a /fwd:auto-context of the mod’s that is refused only after the person h
   engine.tokens = 530_000
   await turnEnds(HAND_OVER)
   await clock.advance(1_000)
-  expect(toasts.some(t => t.includes('/handoff did not run'))).toBe(true)
+  expect(toasts.some(t => t.includes('/fwd:auto-context did not run'))).toBe(true)
   expect(stored()).toEqual({ phase: 'watching', nextAskAt: 630_000 })
 })
 

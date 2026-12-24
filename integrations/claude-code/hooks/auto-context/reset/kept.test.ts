@@ -9,7 +9,7 @@ test('a compaction that follows a hand-over with working knowledge keeps a note 
   const stood = await compact($, [say('user', 'hi'), skill('/x/skills/fwd-lead', 'a skill body'), say('assistant', HAND_OVER_WITH_WORKING_KNOWLEDGE)])
   expect(told).toEqual([])
   expect(stood.map(message => message.role)).toEqual(['user', 'assistant'])
-  expect(stood[0]?.text.startsWith('auto-handoff: this session was reset.')).toBe(true)
+  expect(stood[0]?.text.startsWith('auto-context: this session was reset.')).toBe(true)
   expect(stood[0]?.text).toEqual(expect.stringContaining('load that skill again with the Skill tool'))
   expect(stood[1]?.text).toBe(HAND_OVER_WITH_WORKING_KNOWLEDGE)
 })
@@ -35,7 +35,7 @@ test('what was said after the hand-over is kept after it, each message as the en
   const after = notificationTurn('The token is MARIGOLD-7319.')
   const stood = await compact($, [say('user', 'hi'), keptHandOver('row-7'), ...after])
   expect(told).toEqual([])
-  expect(stood[0]?.text.startsWith('auto-handoff: this session was reset.')).toBe(true)
+  expect(stood[0]?.text.startsWith('auto-context: this session was reset.')).toBe(true)
   expect(stood.slice(1)).toEqual([keptHandOver('row-7'), ...after])
 })
 

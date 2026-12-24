@@ -83,7 +83,7 @@ check 'a hand-over a mod kept with the turn after it prints only where the trans
 t=$work/kept.jsonl
 assistant "$t" "$handover" row-2 2026-11-13T02:06:00.000Z
 boundary "$t" 2026-11-13T02:06:00.150Z
-user "$t" 'auto-handoff: this session was reset.'
+user "$t" 'auto-context: this session was reset.'
 assistant "$t" "$handover" row-5 2026-11-13T02:06:00.000Z
 check 'a hand-over a mod kept at the last compaction is not printed again at the next, though its copy was the last thing said' test "$(after "$t" | wc -l | tr -d ' ')" = 1
 assistant "$t" 'Work went on in the new stretch, with no review.' row-6 2026-11-13T03:00:00.000Z

@@ -14,9 +14,9 @@ test('the last line of the requested review runs /compact, with the hand-over as
   expect(seen.compactions[0]?.startsWith('Open the summary with what the work is for')).toBe(true)
   expect(seen.compactions[0]).toEqual(expect.stringContaining('copy that hand-over whole as the opening, character for character'))
   expect(seen.prompts.length).toBe(1)
-  expect(seen.prompts[0]?.startsWith('auto-handoff: the reset is done, so go on')).toBe(true)
+  expect(seen.prompts[0]?.startsWith('auto-context: the reset is done, so go on')).toBe(true)
   expect(seen.prompts[0]).toEqual(expect.stringContaining('what the user has said since the review comes first'))
-  expect(seen.prompts[0]).not.toEqual(expect.stringContaining('without a handoff review'))
+  expect(seen.prompts[0]).not.toEqual(expect.stringContaining('without a record review'))
   engine.tokens = 30_000
   await end('Everything waits on you: the login code.')
   expect(seen.prompts.length).toBe(1)
@@ -138,7 +138,7 @@ test('a /fwd:auto-context the person typed that runs ahead of the queued /compac
   await turnEnds(HAND_OVER)
   await clock.advance(1_000 + 2 * A_MOMENT)
   expect(seen).toEqual({ reviews: [expect.any(String)], compactions: [], prompts: [] })
-  expect(toasts.some(t => t.includes('a /handoff was run by hand, so the reset this mod had under way is dropped'))).toBe(true)
+  expect(toasts.some(t => t.includes('a record review was run by hand, so the reset this mod had under way is dropped'))).toBe(true)
   expect(stored()).toEqual({ phase: 'watching', nextAskAt: 612_000 })
 })
 

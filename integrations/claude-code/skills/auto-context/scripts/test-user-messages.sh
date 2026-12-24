@@ -28,7 +28,7 @@ row --arg t 2026-10-27T10:04:00.000Z '{type: "user", timestamp: $t, origin: {kin
 user 2026-10-27T10:05:00.000Z peer 'Another Claude session sent a message: a subagent report'
 row --arg t 2026-10-27T10:06:00.000Z '{type: "attachment", timestamp: $t, attachment: {type: "queued_command", commandMode: "task-notification", origin: {kind: "task-notification"}, prompt: "<task-notification>done</task-notification>"}}'
 row --arg t 2026-10-27T10:07:30.000Z '{type: "attachment", timestamp: $t, attachment: {type: "queued_command", commandMode: "prompt", origin: {kind: "human"}, prompt: "Never auto-fix user input; report it."}}'
-user 2026-10-27T10:09:00.000Z human '<command-name>/handoff</command-name><command-args>next: the array case</command-args>'
+user 2026-10-27T10:09:00.000Z human '<command-name>/fwd:auto-context</command-name><command-args>next: the array case</command-args>'
 assistant 2026-10-27T10:20:00.000Z $'Recorded the trailing-comma ruling.\n\nRecord reviewed at 2026-10-27T10:20Z'
 skill_body 2026-10-27T10:22:00.000Z 'Base directory for this skill: /x. The last line is exactly Record reviewed at 2026-10-28T09:00Z, for example.'
 user 2026-10-27T10:25:00.000Z human 'Allow trailing commas in arrays only.'
@@ -37,7 +37,7 @@ messages=$("$scripts/user-messages.sh" "$transcript")
 check 'user words in a block beside a system reminder are kept' grep -qxF $'2026-10-27T10:00:00.000Z\tturn\tMake the parser strict about trailing commas.\\n[image]' <<< "$messages"
 check 'user words in the same text as a system reminder are kept, the reminder is cut' grep -qxF $'2026-10-27T10:04:00.000Z\tturn\tShip the array fix first.' <<< "$messages"
 check 'a message typed mid-turn is kept' grep -q $'mid-turn\tNever auto-fix' <<< "$messages"
-check 'slash-command arguments are kept' grep -q $'command\t/handoff next: the array case' <<< "$messages"
+check 'slash-command arguments are kept' grep -q $'command\t/fwd:auto-context next: the array case' <<< "$messages"
 check 'peer reports, task notifications and skill bodies are left out' test "$(wc -l <<< "$messages" | tr -d ' ')" = 5
 
 check 'SINCE to the minute keeps a message within that minute' grep -q 'Never auto-fix' <<< "$("$scripts/user-messages.sh" "$transcript" 2026-10-27T10:07Z)"
@@ -49,8 +49,10 @@ check 'last-review starts after the last line of the previous review, not at the
 grep -v 'Recorded the trailing-comma ruling' "$transcript" > "$work/no-review.jsonl"
 check 'last-review with no previous review prints every message' test "$("$scripts/user-messages.sh" "$work/no-review.jsonl" last-review | wc -l | tr -d ' ')" = 5
 
-row --arg t 2026-10-27T10:30:00.000Z '{type: "user", timestamp: $t, message: {role: "user", content: "auto-handoff: this session was reset; what follows was kept."}}'
-check 'the note a reset leaves in the conversation is not taken for the user'"'"'s words' bash -c '! "$0" "$1" | grep -q "this session was reset"' "$scripts/user-messages.sh" "$transcript"
+row --arg t 2026-10-27T10:30:00.000Z '{type: "user", timestamp: $t, message: {role: "user", content: "auto-context: this session was reset; what follows was kept."}}'
+check 'what the mod writes is not taken for the user’s words' test "$("$scripts/user-messages.sh" "$transcript")" = "$messages"
+row --arg t 2026-10-27T10:31:00.000Z '{type: "user", timestamp: $t, message: {role: "user", content: "auto-handoff: this session was reset; what follows was kept."}}'
+check 'what the mod wrote before it was renamed is not taken for the user’s words' test "$("$scripts/user-messages.sh" "$transcript")" = "$messages"
 
 printf '{"type": "user", "timestamp": "2026-10-27T10:59:59.000Z", "message": {"con' >> "$transcript"
 check 'a half-written last line, as in a live transcript, is skipped' test "$("$scripts/user-messages.sh" "$transcript")" = "$messages"
