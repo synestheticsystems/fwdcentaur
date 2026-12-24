@@ -42,10 +42,10 @@ found=$("$scripts/hand-over.sh" --before-compaction "$transcript" "$kept")
 [ -n "$found" ] || exit 0
 handover=${found#*$'\n'}
 
-# What is above covers what the session said after the hand-over, and the hand-over does not: the
-# first line then says which of the two stands on what.
+# What is above covers what was said after the hand-over, and the hand-over does not: the first line
+# then says which of the two stands on what, and that the user's later words stand over both.
 if [ "${found%%$'\n'*}" = followed ]; then
-  intro='The hand-over this session wrote, exactly as written; more was said after it. Where what is above differs, this stands on the intentions and the record, and what is above on what came after it.'
+  intro='The hand-over this session wrote, exactly as written; more was said after it. What the user said after it comes first. Beyond that, where what is above differs, this stands on the intentions and the record, and what is above on what came after it.'
 else
   intro='The hand-over this session wrote just before the compaction, exactly as written. It opens with the intentions the work operates under. Where what is above differs from it, this stands.'
 fi

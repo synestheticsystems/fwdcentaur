@@ -62,6 +62,9 @@ assistant "$t" "$handover"
 user "$t" '<command-name>/model</command-name>'
 out=$(after "$t")
 check 'a command the person ran after it, which the session did not answer, leaves it printed as the last thing said' test "${out#*this stands.$'\n\n'}" = "$handover"
+user "$t" '<command-name>/model</command-name><command-args>opus</command-args>'
+out=$(after "$t")
+check 'and so does one with words of its own' test "${out#*this stands.$'\n\n'}" = "$handover"
 
 t=$work/told.jsonl
 assistant "$t" 'earlier work' row-1
@@ -81,7 +84,17 @@ out=$(after "$t")
 check 'a hand-over followed by a turn, with no word from a mod, is printed exactly as written' test "${out#*came after it.$'\n\n'}" = "$handover"
 check 'under a first line that says more was said after it' grep -qF 'exactly as written; more was said after it.' <<< "$out"
 check 'and that what is above stands on what came after it' grep -qF 'this stands on the intentions and the record, and what is above on what came after it.' <<< "$out"
+check 'but after what the user said there' grep -qF 'What the user said after it comes first.' <<< "$out"
 check 'a hand-over a mod kept with the turn after it prints only where the transcript is' test "$(after "$t" row-2 | wc -l | tr -d ' ')" = 1
+
+# What else shows that the conversation went on after the hand-over, with nothing said by the session.
+went_on() { local t=$work/$1.jsonl; assistant "$t" "$handover"; cat >> "$t"; local out; out=$(after "$t"); test "${out#*came after it.$'\n\n'}" = "$handover"; }
+check 'a correction of the user’s that the session did not answer counts as said after it' went_on corrected \
+  <<< '{"type": "user", "origin": {"kind": "human"}, "message": {"role": "user", "content": "No: drop parity, ship search first."}}'
+check 'and so does one typed while a turn ran' went_on corrected-mid-turn \
+  <<< '{"type": "attachment", "attachment": {"type": "queued_command", "commandMode": "prompt", "origin": {"kind": "human"}, "prompt": "No: drop parity."}}'
+check 'and so does a tool that the session called with no word' went_on tool-call \
+  <<< '{"type": "assistant", "message": {"role": "assistant", "content": [{"type": "tool_use", "id": "tu1", "name": "Bash", "input": {"command": "ls"}}]}}'
 
 # What a mod that kept the hand-over leaves: the compaction's boundary, its note, and the
 # hand-over again under a row of its own, stamped with the time it was first written.
