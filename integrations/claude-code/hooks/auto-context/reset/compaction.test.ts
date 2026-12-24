@@ -28,9 +28,10 @@ test('a /compact that leaves the context as it was is tried once more at the nex
   await end('ok')
   await end(HAND_OVER)
   expect(seen.compactions.length).toBe(1)
+  expect(toasts.at(-1)).toEqual(expect.stringContaining("no reset came of this mod's /compact (the context is still at 512k tokens (Compacted)), so the session is not started again"))
   await end('ok')
   expect(seen.compactions.length).toBe(2)
-  expect(toasts.some(t => t.includes('did not compact after 2 attempts'))).toBe(true)
+  expect(toasts.at(-1)).toEqual(expect.stringContaining('did not compact after 2 attempts'))
   expect(seen.prompts).toEqual([])
   engine.tokens = 560_000
   await end('ok')
@@ -54,17 +55,20 @@ test('a turn that a queued notification starts before the /compact runs queues n
   expect(seen.compactions.length).toBe(1)
 })
 
-test('a /compact that rejects is tried once more at the next turn, works when the session is idle, and is followed by the new start', OPTIONS, async ($, on) => {
+test('a /compact that rejects is said, with the reason and when it is tried again, is tried once more at the next turn, works when the session is idle, and is followed by the new start', OPTIONS, async ($, on) => {
   const engine: Engine = { tokens: 512_000, compactFails: true }
   const { seen, toasts, end } = await session($, on, engine)
   await end('ok')
   await end(HAND_OVER)
   expect(seen).toEqual(expect.objectContaining({ compactions: [], prompts: [] }))
+  const said = toasts.length
+  // The kit answers a hook that throws with an error of its own.
+  expect(toasts.at(-1)).toEqual(expect.stringMatching(/no reset came of this mod's \/compact \(HooksError: .+\), so the session is not started again\. The \/compact is tried once more at the end of the next turn, unless the context is below 500k tokens by then/))
   engine.compactFails = false
   await end('ok')
   expect(seen.compactions.length).toBe(1)
   expect(seen.prompts.length).toBe(1)
-  expect(toasts.some(t => t.includes('did not compact'))).toBe(false)
+  expect(toasts.length).toBe(said)
 })
 
 test('a compaction whose size cannot be read yet is followed by the new start, and the first size read below the threshold ends the reset', OPTIONS, async ($, on) => {

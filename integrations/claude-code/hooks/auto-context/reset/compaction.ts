@@ -85,8 +85,8 @@ export async function compactAfterThisHook($: EngineInterface, reset: Reset, tok
  * The size a compaction left is absent until the next response: the reset is then measuring, and
  * the session is started, which the person's own /compact does not do, unless a prompt of the
  * person's has entered since the compaction began. A /compact that left the context as large as
- * before, or was refused, is tried once more at the next turn's end; after the last attempt the mod
- * says so and waits before acting again.
+ * before, or was refused, brings no start: the mod says so, with the outcome, and tries once more
+ * at the next turn's end. After the last attempt it waits before acting again.
  *
  * What the /compact came to moves the reset on only while the state still waits for one. It no
  * longer does once a turn has been cut off or the person has run a review of their own meanwhile,
@@ -110,8 +110,14 @@ async function runCompaction($: EngineInterface, compaction: QueuedCompaction, t
     failed = { outcome: String(error), tokens: compaction.tokens }
   }
   const { reset } = compaction
-  if ((await settleCompaction($, afterFailedCompaction(reset, failed.tokens, threshold))) && isLastAttempt(reset)) {
-    await notice($, givenUp(reset, failed.outcome))
+  if (await settleCompaction($, afterFailedCompaction(reset, failed.tokens, threshold))) {
+    // No start follows either way, so the session stands idle, and nothing else says why.
+    await notice(
+      $,
+      isLastAttempt(reset)
+        ? givenUp(reset, failed.outcome)
+        : `no reset came of this mod's /compact (${failed.outcome}), so the session is not started again. The /compact is tried once more at the end of the next turn, unless the context is below ${thousands(threshold)} tokens by then`,
+    )
   }
 }
 
