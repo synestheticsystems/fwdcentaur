@@ -111,7 +111,36 @@ out=$(cd "$work/plain" && "$odd/review-inputs.sh" nosuch)
 check 'and so does the one that prints the messages where they could not be read' \
   grep -qx 'user-messages.sh: no transcript for session nosuch' <<< "$(bash -c "$(printed_command 'Run it yourself' <<< "$out")" 2>&1)"
 
-mkdir -p "$work/repo" && git -C "$work/repo" init -q && touch "$work/repo/new-file"
-check 'inside a repository it prints its state' grep -q '?? new-file' <<< "$(cd "$work/repo" && "$scripts/review-inputs.sh" short)"
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1   # what this machine's git is set to changes neither the commits here nor the status
+state() { awk 'on; /^Repository in the working directory:$/ {on = 1}'; }   # that part of the output
+in_repo() { (cd "$work/repo" && "$scripts/review-inputs.sh" short); }
+commit() { git -C "$work/repo" -c user.name=t -c user.email=t@example.com commit -q --allow-empty -m "$1"; }
+git init -q --bare "$work/upstream" && git init -q -b main "$work/repo"
+touch "$work/repo/new-file"
+check 'inside a repository it prints its status, and says where its branch has no upstream' \
+  test "$(in_repo | state)" = $'## No commits yet on main\n?? new-file\nCommits not yet pushed:\n(no upstream branch)'
+commit 'Pushed already' && git -C "$work/repo" push -q "$work/upstream" main && git -C "$work/repo" remote add origin "$work/upstream" &&
+  git -C "$work/repo" fetch -q origin && git -C "$work/repo" branch -q --set-upstream-to origin/main
+check 'where every commit is pushed it says so' test "$(in_repo | state | tail -2)" = $'Commits not yet pushed:\n(none)'
+commit 'Not pushed yet'
+check 'and otherwise it lists the ones that are not' test "$(in_repo | state | tail -2 | sed 's/^[0-9a-f]* //')" = $'Commits not yet pushed:\nNot pushed yet'
+
+for i in $(seq 1 24); do commit "Commit $i"; done
+for i in $(seq 1 60); do touch "$work/repo/file-$i"; done
+out=$(in_repo | state)
+left_out() { [ "$(grep -c '^??' <<< "$out")" -eq 39 ] && grep -qxF '(22 more left out. Print them all with: git status --short --branch)' <<< "$out"; }
+check 'a long status is cut, with how many lines are left out and the command that prints them' left_out
+check 'and so are many commits' grep -qxF "(5 more left out. Print them all with: git log --oneline '@{u}..')" <<< "$out"
+
+# Each part at its longest: forty paths of 700 bytes, twenty commits of 200, and the intentions and
+# the messages of the cases above.
+long_name=$(printf 'directory-%.0s' $(seq 1 23))
+for i in $(seq 1 40); do mkdir -p "$work/repo/$long_name$i/$long_name/$long_name" && touch "$work/repo/$long_name$i/$long_name/$long_name/f"; done
+git -C "$work/repo" add -A
+for i in $(seq 1 20); do git -C "$work/repo" -c user.name=t -c user.email=t@example.com commit -q --allow-empty --only -m "Commit $(printf 'of many words %.0s' $(seq 1 14))"; done
+out=$(cd "$work/repo" && PATH="$work/bound:$PATH" "$scripts/review-inputs.sh" long)
+each_cut() { [ "$(intentions <<< "$out")" = "$(cat "$work/many")" ] && [ "$(grep -c 'more did not fit here\|more left out\. Print them all with: git' <<< "$out")" -eq 3 ]; }
+check 'with long paths, long commits and many messages each of them is cut, and the intentions are whole' each_cut
+check 'and the whole stays under what the engine keeps whole' test "$(printf '%s' "$out" | wc -c | tr -d ' ')" -lt 28000
 
 [ "$failures" -eq 0 ] && echo 'all checks pass' || { echo "$failures failing"; exit 1; }

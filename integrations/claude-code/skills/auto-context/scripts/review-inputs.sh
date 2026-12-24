@@ -5,11 +5,12 @@
 # are printed from fwd because a review that states them from memory rewords them a little at
 # every reset and loses some; the review states them as recorded. The auto-context mod runs it as
 # the auto-context or the handoff skill loads and puts what it prints at the end of the skill's
-# text; a review that finds nothing gathered runs it itself. One input that cannot be read must not cost the review the
-# others, so it always exits 0 and says in its output what it could not do. The engine keeps about
-# 28,000 characters of a command's output whole and replaces anything longer with a short preview,
-# so the intentions take what they need, up to the bound fwd is given, and the messages are cut to
-# fit what is left at a whole message, followed by the command that prints the rest.
+# text; a review that finds nothing gathered runs it itself. One input that cannot be read must not
+# cost the review the others, so it always exits 0 and says in its output what it could not do.
+# The engine keeps about 28,000 characters of a command's output whole and replaces anything longer
+# with a short preview. So the intentions take what they need, up to the bound fwd is given, the
+# repository's state has a bound of its own, and the messages are cut to fit what those two leave.
+# Each cut falls at a whole message or line, and says how many are left out and what prints them.
 # usage: review-inputs.sh SESSION_ID
 set -uo pipefail
 export LC_ALL=C   # sizes below are bytes, never fewer than the characters the engine counts
@@ -17,6 +18,31 @@ scripts=$(cd "$(dirname "$0")" && pwd)
 id=${1:-}
 messages=$(printf '%q --session %q' "$scripts/user-messages.sh" "$id")   # as the review can run it, whatever stands in the path
 room=24000
+
+# Prints the lines it reads up to a number of them and of bytes, and then how many it left out and the
+# command that prints them all.
+first_lines() {  # first_lines LINES BYTES COMMAND
+  awk -v lines="$1" -v bytes="$2" -v all="$3" '
+    { used += length($0) + 1; if (NR > lines || used > bytes) left++; else print }
+    END { if (left) printf "(%d more left out. Print them all with: %s)\n", left, all }'
+}
+
+repository_state() {
+  if ! git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
+    echo "(not a git repository)"
+    return
+  fi
+  git status --short --branch 2>&1 | first_lines 40 3000 'git status --short --branch'
+  echo "Commits not yet pushed:"
+  local commits
+  if commits=$(git log --oneline '@{u}..' 2>/dev/null); then
+    printf '%s\n' "${commits:-(none)}" | first_lines 20 2000 "git log --oneline '@{u}..'"
+  else
+    echo "(no upstream branch)"
+  fi
+}
+repository=$(repository_state)
+room=$((room - ${#repository}))
 
 echo "Time now: $(date -u +%Y-%m-%dT%H:%MZ)"
 echo
@@ -73,11 +99,5 @@ fi
 
 echo
 echo "Repository in the working directory:"
-if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
-  git status --short --branch 2>&1 | head -40
-  echo "Commits not yet pushed:"
-  { git log --oneline '@{u}..' 2>/dev/null || echo "(no upstream branch)"; } | head -20
-else
-  echo "(not a git repository)"
-fi
+printf '%s\n' "$repository"
 exit 0
