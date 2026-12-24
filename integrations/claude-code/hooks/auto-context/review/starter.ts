@@ -3,6 +3,7 @@ import type { EngineInterface, PromptOrigin } from 'claude-code'
 import type { AutoContextState } from '../../../types'
 import { changeStored, PLUGIN, standing, stored } from '../state'
 import { sizeAskedAt, thousands } from '../words'
+import { rowBeforeReview } from './hand-over'
 
 /**
  * The plugin's skills that run a review, each with what that review is when the session's own agent
@@ -80,18 +81,33 @@ export async function skillExpanded($: EngineInterface, skill: string, text: str
   return true
 }
 
-/**
- * The state with the review that the session's own agent started in a batch of the main loop's tool
- * calls, or the same state where it started none. A review for a reset leaves the mark of one that
- * runs already. A handoff takes it over from the mod's and the agent's own, since the work then
- * passes on, and leaves the person's: either way what follows is theirs.
- */
-export function withAgentsReview(current: AutoContextState, calls: readonly ToolCall[]): AutoContextState {
+/** A review that the session's own agent has started: one for a reset, with the row it writes its hand-over after where that could be read, or a handoff. */
+type AgentsReview = { review: 'agent'; reviewAfter?: string } | { review: 'handoff' }
+
+/** The review that the session's own agent started in a batch of the main loop's tool calls, if it did. */
+export async function reviewStartedIn($: EngineInterface, calls: readonly ToolCall[]): Promise<AgentsReview | undefined> {
   const started = calls.map(call => REVIEW_SKILLS.get(skillLoadedBy(call)))
-  if (started.includes('handoff') && !isLeftToThePerson(current)) {
-    return { ...current, review: 'handoff' }
+  if (started.includes('handoff')) {
+    return { review: 'handoff' }
   }
-  return started.includes('agent') && current.review === undefined ? { ...current, review: 'agent' } : current
+  if (!started.includes('agent')) {
+    return undefined
+  }
+  const reviewAfter = await rowBeforeReview($)
+  return { review: 'agent', ...(reviewAfter === undefined ? {} : { reviewAfter }) }
+}
+
+/**
+ * The state with a review that the session's own agent has started, or the same state without one. A
+ * review for a reset leaves the mark of one that runs already. A handoff takes it over from the
+ * mod's and the agent's own, since the work then passes on, and leaves the person's: either way what
+ * follows is theirs.
+ */
+export function withAgentsReview(current: AutoContextState, started: AgentsReview | undefined): AutoContextState {
+  if (started?.review === 'handoff') {
+    return isLeftToThePerson(current) ? current : { ...current, ...started }
+  }
+  return started !== undefined && current.review === undefined ? { ...current, ...started } : current
 }
 
 /** The name of the skill that a call of the Skill tool loads, as the agent wrote it. */
@@ -110,8 +126,8 @@ export function reviewRuns(current: AutoContextState): boolean {
 }
 
 /** Where the mod stands next, with the mark of the review that is raised or runs meanwhile, which only its turn's end takes away. */
-export function keepingReview(next: AutoContextState, { review }: AutoContextState): AutoContextState {
-  return review === undefined ? next : { ...next, review }
+export function keepingReview(next: AutoContextState, { review, reviewAfter }: AutoContextState): AutoContextState {
+  return review === undefined ? next : { ...next, review, ...(reviewAfter === undefined ? {} : { reviewAfter }) }
 }
 
 /** Forgets the review that ran in the turn that ended, or was raised in it, where nothing else of the state changes. */
@@ -120,7 +136,7 @@ export async function forgetReview($: EngineInterface): Promise<void> {
     if (held === null) {
       return held
     }
-    const { review: _over, ...rest } = held
+    const { review: _over, reviewAfter: _row, ...rest } = held
     return rest
   })
 }

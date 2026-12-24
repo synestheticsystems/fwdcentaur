@@ -31,7 +31,7 @@ One turn can run for hours, far past the size where the reset is due. Twice betw
 
 ### Finding the hand-over
 
-A hand-over is not always its turn's last answer. Input queued while the review ran, a person's message or a subagent's report, is taken up as the hand-over's response ends, and the turn goes on with it. Were the last answer read alone, such a hand-over would get no compaction. So at a review's end the hand-over is looked for in everything the session wrote since the review was asked for.
+A hand-over is not always its turn's last answer. Input queued while the review ran, a person's message or a subagent's report, is taken up as the hand-over's response ends, and the turn goes on with it. Were the last answer read alone, such a hand-over would get no compaction. So at a review's end the hand-over is looked for in everything the session wrote since the review was asked for, or since the agent started one of its own accord.
 
 A review can also end with no hand-over at all. Left there, a session whose turn the mod ended would stand with its work cut off. So the review is asked for once more at once, and after the second the reset runs without one: its compaction goes to the summarizer, told that the record may not match the conversation.
 

@@ -13,13 +13,14 @@ test('below the threshold the mod does nothing, and at it the review is asked fo
   expect(seen.reviews.length).toBe(1)
 })
 
-test('past the threshold it runs /fwd:auto-context once, not again on the next turn', OPTIONS, async ($, on) => {
-  const { seen, end } = await session($, on, { tokens: 512_000 })
+test('past the threshold it runs /fwd:auto-context once, not again on the next turn, and says so in one notice', OPTIONS, async ($, on) => {
+  const { seen, toasts, end } = await session($, on, { tokens: 512_000 })
   await end('ok')
   await end('a background agent reported')
   expect(seen.reviews.length).toBe(1)
   expect(seen.reviews[0]).toEqual(expect.stringContaining('fwd:auto-context auto-context: this session'))
   expect(seen.reviews[0]).toEqual(expect.stringContaining('write no restart prompt'))
+  expect(toasts).toEqual([expect.stringContaining('the context is at 512k tokens; running /fwd:auto-context to review the record, then /compact')])
 })
 
 test('a session whose window is no larger than the threshold is left alone, even at the threshold', { options: { autoContext: true, autoContextThreshold: 200_000 } }, async ($, on) => {
@@ -86,7 +87,19 @@ test('a review the agent starts in the batch that gives the first size after a c
   await end('ok')
   await end(HAND_OVER)
   expect(await agentBeginsReview(45_000)).toEqual({})
-  expect(stored()).toEqual({ phase: 'watching', nextAskAt: 500_000, review: 'agent' })
+  expect(stored()).toEqual({ phase: 'watching', nextAskAt: 500_000, review: 'agent', reviewAfter: 'the-newest-row' })
+})
+
+test('a review the agent starts before any response has given the size a compaction left is kept as the size settles the reset, and is over with its turn where none is read in it', OPTIONS, async ($, on) => {
+  const { end, batch, agentBeginsReview, stored } = await session($, on, { tokens: 512_000 })
+  await end('ok')
+  await end(HAND_OVER)
+  await agentBeginsReview(undefined)
+  await end('', 'error')
+  expect(stored()).toEqual({ phase: 'measuring', reviewed: true, attempt: 1 })
+  await agentBeginsReview(undefined)
+  await batch(45_000)
+  expect(stored()).toEqual({ phase: 'watching', nextAskAt: 500_000, review: 'agent', reviewAfter: 'the-newest-row' })
 })
 
 test('a turn that was told to end and ran the review itself is followed by the reset, with no second review', OPTIONS, async ($, on) => {

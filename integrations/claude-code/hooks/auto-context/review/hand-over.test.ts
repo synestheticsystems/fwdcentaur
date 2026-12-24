@@ -1,4 +1,5 @@
 import { expect, test } from 'claude-code/testing'
+import type { SessionMessage } from 'claude-code'
 
 import { HAND_OVER, HAND_OVER_WITH_WORKING_KNOWLEDGE, OPTIONS, session } from '../testing/session'
 import type { Engine } from '../testing/session'
@@ -50,7 +51,7 @@ for (const [newestRow, comesToNothing, why] of NEWEST_ROW_UNREAD) {
     await end('The report is read and answered.')
     expect(seen.reviews.length).toBe(2)
     expect(seen.reviews[1]).toBe(seen.reviews[0])
-    expect(toasts.some(t => t.includes('could not be read (no row to read on from was kept when the review was asked for); running /fwd:auto-context once more'))).toBe(true)
+    expect(toasts.some(t => t.includes('could not be read (no row to read on from was kept for the review); running /fwd:auto-context once more'))).toBe(true)
     expect(toasts.some(t => t.includes('no hand-over came of the review asked for'))).toBe(false)
   })
 }
@@ -80,4 +81,46 @@ test('after two reviews whose turns could not be looked through, the mod compact
   expect(seen.compactions.length).toBe(1)
   expect(toasts.some(t => t.includes('no hand-over was found after 2 reviews') && t.includes('could not be read (no row the-newest-row); compacting without one'))).toBe(true)
   expect(toasts.some(t => t.includes('reviews ended without a hand-over'))).toBe(false)
+})
+
+/** What an agent wrote that ran the review itself: the hand-over, and then the answer to a report that came meanwhile. */
+const WENT_ON: SessionMessage[] = [
+  { role: 'assistant', text: HAND_OVER, toolUses: [] },
+  { role: 'user', text: "a subagent's report, queued while the review ran", toolUses: [] },
+  { role: 'assistant', text: 'The report is read and answered.', toolUses: [] },
+]
+
+test('a hand-over the agent wrote in a turn that was told to end, before that turn went on with other input, is followed by the reset, with no second review', OPTIONS, async ($, on) => {
+  const { seen, rowReads, end, batch, agentBeginsReview } = await session($, on, { tokens: 400_000, since: WENT_ON })
+  await batch(503_000)
+  await agentBeginsReview(520_000)
+  await end('The report is read and answered.')
+  expect(seen).toEqual({ reviews: [], compactions: [expect.any(String)], prompts: [expect.any(String)] })
+  expect(rowReads).toEqual([JSON.stringify({ last: 1 }), JSON.stringify({ after: 'the-newest-row' })])
+})
+
+test('such a hand-over in a turn that was not told to end is left alone, and the mod waits before it asks', OPTIONS, async ($, on) => {
+  const { seen, end, agentBeginsReview, stored } = await session($, on, { tokens: 490_000, since: WENT_ON })
+  await agentBeginsReview(505_000)
+  await end('The report is read and answered.')
+  expect(seen).toEqual({ reviews: [], compactions: [], prompts: [] })
+  expect(stored()).toEqual({ phase: 'watching', nextAskAt: 605_000 })
+})
+
+test('a review the agent ran that wrote no hand-over is followed by the one the mod asks for', OPTIONS, async ($, on) => {
+  const { seen, toasts, end, batch, agentBeginsReview } = await session($, on, { tokens: 400_000, since: [{ role: 'assistant', text: 'Where the work stands.', toolUses: [] }] })
+  await batch(503_000)
+  await agentBeginsReview(520_000)
+  await end('Where the work stands.')
+  expect(seen.reviews.length).toBe(1)
+  expect(toasts).toEqual([expect.stringContaining('the context is at 520k tokens; running /fwd:auto-context')])
+})
+
+test('when what the agent wrote since it began its review cannot be read, the mod says so with the reason as it asks for a review', OPTIONS, async ($, on) => {
+  const { seen, toasts, end, batch, agentBeginsReview } = await session($, on, { tokens: 400_000, denyRows: true })
+  await batch(503_000)
+  await agentBeginsReview(520_000)
+  await end('The report is read and answered.')
+  expect(seen.reviews.length).toBe(1)
+  expect(toasts).toEqual([expect.stringContaining('could not be read (no row the-newest-row); running /fwd:auto-context once more')])
 })

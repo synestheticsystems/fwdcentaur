@@ -24,13 +24,15 @@
  * raised until its skill's text is expanded, which is when the review begins. A review of the
  * person's takes the mark from one the mod or the agent started, and a handoff from one the mod or
  * the agent started for a reset. It is kept here, where it outlives a reload of the module.
+ * `reviewAfter` goes with the mark `agent`, as `askedAfter` goes with a review the mod asked for: it
+ * is the conversation's newest row when the agent started its review, where that could be read.
  */
 export type AutoContextState = (
   | { phase: 'watching'; nextAskAt: number; roomFrom?: number; told?: true }
   | { phase: 'reviewing'; askedAt: number; attempt: number; askedAfter?: string }
   | { phase: 'compacting'; reviewed: boolean; attempt: number }
   | { phase: 'measuring'; reviewed: boolean; attempt: number; dropped?: 'cutOff' | 'byHand' }
-) & { review?: 'raised' | 'person' | 'agent' | 'handoff' | 'mod' }
+) & { review?: 'raised' | 'person' | 'agent' | 'handoff' | 'mod'; reviewAfter?: string }
 
 declare module 'claude-code' {
   interface PluginState {

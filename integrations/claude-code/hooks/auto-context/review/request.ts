@@ -3,7 +3,7 @@ import type { EngineInterface } from 'claude-code'
 import { dropNewStart } from '../reset/new-start'
 import { changeStored, moveTo, waitingForGrowth } from '../state'
 import { notice, reviewArgs, thousands } from '../words'
-import { newestRow } from './hand-over'
+import { rowBeforeReview } from './hand-over'
 import type { HandOverSearch } from './hand-over'
 import { isLeftToThePerson } from './starter'
 
@@ -17,8 +17,8 @@ import { isLeftToThePerson } from './starter'
 export async function askForReview($: EngineInterface, tokens: number, threshold: number, attempt: number, before?: Exclude<HandOverSearch, 'found'>): Promise<void> {
   // The start an earlier reset still owes is overtaken by this one.
   dropNewStart()
-  const newest = await newestRow($)
-  await moveTo($, { phase: 'reviewing', askedAt: tokens, attempt, ...('row' in newest ? { askedAfter: newest.row } : {}) })
+  const askedAfter = await rowBeforeReview($)
+  await moveTo($, { phase: 'reviewing', askedAt: tokens, attempt, ...(askedAfter === undefined ? {} : { askedAfter }) })
   await notice(
     $,
     before === undefined
@@ -27,9 +27,6 @@ export async function askForReview($: EngineInterface, tokens: number, threshold
         ? 'no hand-over came of the review asked for; running /fwd:auto-context once more, then /compact'
         : `no hand-over is in the turn's last answer, and what the session wrote before that answer could not be read (${before.unread}); running /fwd:auto-context once more, then /compact`,
   )
-  if ('unread' in newest) {
-    await notice($, `the conversation's newest row could not be read (${newest.unread}): a hand-over that this review writes before its turn goes on with other input will not be found`)
-  }
   $.clock.after(0, () => {
     $.command.run({ command: 'fwd:auto-context', args: reviewArgs(tokens, threshold, before === 'none') }).catch(async (error: unknown) => {
       await notice($, `/fwd:auto-context did not run (${String(error)})`)

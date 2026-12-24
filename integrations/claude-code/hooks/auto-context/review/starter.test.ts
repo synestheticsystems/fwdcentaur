@@ -95,7 +95,7 @@ test("a review the agent starts with the skill's bare name is known as the agent
   const { batch, loadSkill, stored } = await session($, on, { tokens: 490_000 })
   await loadSkill()
   expect(await batch(505_000, undefined, { tool_name: 'Skill', tool_input: { skill: 'auto-context' } })).toEqual({})
-  expect(stored()).toEqual({ phase: 'watching', nextAskAt: 500_000, review: 'agent' })
+  expect(stored()).toEqual({ phase: 'watching', nextAskAt: 500_000, review: 'agent', reviewAfter: 'the-newest-row' })
   expect(await batch(560_000)).toEqual({})
 })
 
@@ -129,7 +129,7 @@ test("a review's start is kept in the session's state with who started it, the p
   await end('The review typed by hand is done.')
   expect(stored()).toEqual({ phase: 'watching', nextAskAt: 500_000 })
   await agentBeginsReview(310_000)
-  expect(stored()).toEqual({ phase: 'watching', nextAskAt: 500_000, review: 'agent' })
+  expect(stored()).toEqual({ phase: 'watching', nextAskAt: 500_000, review: 'agent', reviewAfter: 'the-newest-row' })
   await end('The review the agent ran is done.')
   expect(stored()).toEqual({ phase: 'watching', nextAskAt: 500_000 })
   engine.tokens = 512_000

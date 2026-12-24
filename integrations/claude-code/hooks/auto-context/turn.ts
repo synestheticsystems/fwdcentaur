@@ -5,7 +5,7 @@ import { compactAfterThisHook, dropCutOffReset, isCompactionQueued, settleByFirs
 import { dropNewStart, mainTurnEnded } from './reset/new-start'
 import { handOverSince, isReviewedHandOver } from './review/hand-over'
 import { askForReview } from './review/request'
-import { forgetReview, isLeftToThePerson, keepingReview, reviewRuns, withAgentsReview } from './review/starter'
+import { forgetReview, isLeftToThePerson, keepingReview, reviewRuns, reviewStartedIn, withAgentsReview } from './review/starter'
 import type { ToolCall } from './review/starter'
 import { ASK_AGAIN_AFTER, changeStored, moveTo, standing, stored, waitingForGrowth, watchingFrom } from './state'
 import type { Phase } from './state'
@@ -38,11 +38,12 @@ export async function sizeControlled($: EngineInterface, calls: readonly ToolCal
   const { context } = await $.session.usage()
   const current = standing(await stored($), threshold)
   const settled = await settledBySize($, current, context.tokens, threshold)
-  if (withAgentsReview(settled, calls) !== current) {
+  const started = await reviewStartedIn($, calls)
+  if (withAgentsReview(settled, started) !== current) {
     // The agent has started a review, or the size a compaction left has been read: where the
     // mod stands has moved, and no such batch is one to tell a turn to end at, or to end it at.
     // The person can raise a review of their own meanwhile, whose mark then stands.
-    await changeStored($, held => withAgentsReview(keepingReview(settled, standing(held, threshold)), calls))
+    await changeStored($, held => withAgentsReview(keepingReview(settled, standing(held, threshold)), started))
     return result
   }
   // The size is watched for a review still to be asked for, and never under a running one.
@@ -198,7 +199,8 @@ async function turnEndedReviewing($: EngineInterface, asked: Phase<'reviewing'>,
  * the middle of a review having been dealt with before. A hand-over is followed by the reset only
  * when the turn was told to end and the session's own agent is known to have started the review
  * that wrote it. Any other is left alone as one the person asked for: the mod lets the context
- * grow before it asks. With no hand-over, the review is asked for once the context has reached the
+ * grow before it asks. The agent's review can have written its hand-over before the turn went on
+ * with other input, so it is looked for from the review's start on. With no hand-over, the review is asked for once the context has reached the
  * size it is due at. `unstored` says that the mod came to be watching at this very turn's end, by
  * the size it read: that is stored here too, where nothing else is.
  */
@@ -211,19 +213,21 @@ async function turnEndedWatching(
   threshold: number,
 ): Promise<void> {
   const tokens = context.tokens ?? 0
-  if (isReviewedHandOver(turn.answer)) {
-    if (watching.review === 'agent' && watching.told) {
+  const { told, review, reviewAfter, ...lasting } = watching
+  const search = isReviewedHandOver(turn.answer) ? 'found' : review === 'agent' ? await handOverSince($, reviewAfter) : 'none'
+  if (search === 'found') {
+    if (review === 'agent' && told) {
       await compactAfterThisHook($, { reviewed: true, attempt: 1 }, tokens, threshold)
     } else {
       await moveTo($, waitingForGrowth(tokens, threshold))
     }
     return
   }
-  const { told, review, ...lasting } = watching
   // A compaction or /clear by hand shrinks the context; the threshold applies again from there.
   const next = tokens < threshold ? watchingFrom(threshold) : lasting
   if (turn.reason === 'answer' && context.window > threshold && tokens >= next.nextAskAt) {
-    await askForReview($, tokens, threshold, 1)
+    // Where the agent's own review could not be looked through, the request says so.
+    await askForReview($, tokens, threshold, 1, search === 'none' ? undefined : search)
   } else if (unstored || told || review !== undefined || next.nextAskAt !== lasting.nextAskAt || next.roomFrom !== lasting.roomFrom) {
     await moveTo($, next)
   }

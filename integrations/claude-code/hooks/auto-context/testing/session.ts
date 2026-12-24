@@ -78,7 +78,7 @@ export type Engine = {
   afterBatch?: string
   /** How the read of the conversation's newest row ends, when not with the row. */
   newestRow?: 'refused' | 'throws' | 'empty'
-  /** What the session has written since the row a review was asked after. */
+  /** What the session has written since the row that stood before a review. */
   since?: SessionMessage[]
   /** The read of those rows is refused. */
   denyRows?: boolean
@@ -287,7 +287,7 @@ export async function session($: TestEngine, on: On, engine: Engine) {
   }
 
   /** The session's own agent loads the review's skill with the Skill tool, with the context at this size: the batch that holds the call comes in. */
-  async function agentBeginsReview(tokens: number) {
+  async function agentBeginsReview(tokens: number | undefined) {
     await loadSkill()
     return batch(tokens, undefined, SKILL_TOOL_FOR_REVIEW)
   }
