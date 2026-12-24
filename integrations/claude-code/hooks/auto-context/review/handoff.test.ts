@@ -41,6 +41,58 @@ for (const name of RAISED_AS) {
   })
 }
 
+test('a /handoff that is cut off while the mod waits for its own review drops the reset with the notice too, and the mod asks again once the context has grown', OPTIONS, async ($, on) => {
+  const engine: Engine = { tokens: 512_000 }
+  const { seen, toasts, end, typeHandoff } = await session($, on, engine)
+  await end('ok')
+  await typeHandoff()
+  await end('', 'aborted')
+  expect(toasts.at(-1)).toEqual(expect.stringContaining(DROPPED_BY_HAND))
+  engine.tokens = 611_000
+  await end('ok')
+  expect(seen.reviews.length).toBe(1)
+  engine.tokens = 612_000
+  await end('ok')
+  expect(seen.reviews.length).toBe(2)
+})
+
+test('a /handoff whose turn dies before any response has given the size a compaction left drops the reset, and the mod says so once: a context then found as large as before is followed by no second /compact and no new start, and the mod waits for it to grow', OPTIONS, async ($, on) => {
+  const engine: Engine = { tokens: 512_000 }
+  const { seen, toasts, end, turnEnds, typeHandoff, stored, clock } = await session($, on, engine)
+  await end('ok')
+  await turnEnds(HAND_OVER)
+  await typeHandoff()
+  await turnEnds('', 'error')
+  await typeHandoff()
+  await turnEnds('', 'error')
+  expect(toasts.filter(t => t.includes(DROPPED_BY_HAND)).length).toBe(1)
+  expect(stored()).toEqual({ phase: 'measuring', reviewed: true, attempt: 1, dropped: 'byHand' })
+  // A turn cut off after it changes nothing of whose the session is.
+  await turnEnds('', 'aborted')
+  const said = toasts.length
+  engine.tokens = 512_000
+  await turnEnds('ok')
+  await clock.advance(2 * A_MOMENT)
+  expect(seen).toEqual({ reviews: [expect.any(String)], compactions: [expect.any(String)], prompts: [] })
+  expect(toasts.length).toBe(said)
+  expect(stored()).toEqual({ phase: 'watching', nextAskAt: 612_000 })
+})
+
+test('a handoff in the turn that first shows a compaction useless leaves all to the person, though a turn was cut off before it: the one notice is that of the handoff', OPTIONS, async ($, on) => {
+  const engine: Engine = { tokens: 512_000 }
+  const { seen, toasts, end, typeHandoff, stored } = await session($, on, engine)
+  await end('ok')
+  await end(HAND_OVER)
+  await end('', 'aborted')
+  const said = toasts.length
+  await typeHandoff()
+  engine.tokens = 512_000
+  await end(HAND_OVER)
+  expect(toasts.slice(said)).toEqual([expect.stringContaining(DROPPED_BY_HAND)])
+  expect(seen.reviews.length).toBe(1)
+  expect(stored()).toEqual({ phase: 'watching', nextAskAt: 612_000 })
+})
+
 test('a hand-over that the agent wrote with the handoff skill in a turn that was told to end is followed by no compaction', OPTIONS, async ($, on) => {
   const { seen, toasts, end, batch, agentHandsOff, stored } = await session($, on, { tokens: 400_000 })
   expect((await batch(503_000)).additionalContext?.length).toBe(1)

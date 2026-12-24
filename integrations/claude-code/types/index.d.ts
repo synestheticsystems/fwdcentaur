@@ -7,13 +7,14 @@
  * was asked for at, and `reviewed` whether a review came before the reset's /compact. `attempt`
  * counts the reviews asked for, or the /compacts of one reset.
  *
- * `told` is there once the running turn has been told to end. `roomFrom` is there once a reset has
- * been dropped while its /compact waited its turn, and is the size from which the room that a
- * running turn has to come to an end is then counted, in place of `nextAskAt`. `askedAfter` is the
+ * `told` is there once the running turn has been told to end. `roomFrom` is there once a turn that
+ * was cut off has dropped a reset, and is the size from which the room that a running turn has to
+ * come to an end is then counted, in place of `nextAskAt`. `askedAfter` is the
  * conversation's newest row when the review was asked for: its hand-over is looked for in what the
- * session wrote after it. A review whose row could not be read has none. `stopped` is there once
- * the person has stopped a turn while the size was still awaited: a context found as large as
- * before then leads to no further /compact, and the mod waits for it to grow.
+ * session wrote after it. A review whose row could not be read has none. `dropped` is there once
+ * the reset was dropped while the size was still awaited, and says by what: a turn that was cut off,
+ * or a review or a handoff that is left to the person. A context found as large as before then leads
+ * to no further /compact.
  *
  * `review` is there while a review of the main conversation runs, from its start to the end of its
  * turn, and says who started it: this mod, by the words it asked with; the person, by a run of a review's
@@ -28,7 +29,7 @@ export type AutoContextState = (
   | { phase: 'watching'; nextAskAt: number; roomFrom?: number; told?: true }
   | { phase: 'reviewing'; askedAt: number; attempt: number; askedAfter?: string }
   | { phase: 'compacting'; reviewed: boolean; attempt: number }
-  | { phase: 'measuring'; reviewed: boolean; attempt: number; stopped?: true }
+  | { phase: 'measuring'; reviewed: boolean; attempt: number; dropped?: 'cutOff' | 'byHand' }
 ) & { review?: 'raised' | 'person' | 'agent' | 'handoff' | 'mod' }
 
 declare module 'claude-code' {

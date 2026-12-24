@@ -1,8 +1,8 @@
 import type { EngineInterface, SessionCompactInput, SessionCompactResult } from 'claude-code'
 
 import type { AutoContextState } from '../../../types'
-import { keepingReview } from '../review/starter'
-import { changeStored, moveTo, stored, waitingForGrowth, watchingFrom } from '../state'
+import { isLeftToThePerson, keepingReview } from '../review/starter'
+import { changeStored, moveTo, stored, waitingForGrowth, watchingAfterDrop, watchingFrom } from '../state'
 import type { Phase } from '../state'
 import { notice, RESET_DROPPED, RESET_NOTE, SUMMARY_SHAPE, summaryInstructions, thousands } from '../words'
 import { keptFromHandOver } from './kept'
@@ -26,9 +26,7 @@ type QueuedCompaction = { reset: Reset; start: NewStart; tokens: number }
  * state, since a reload can drop the call that would clear it, and a mark left in the state would
  * stop every later attempt. A reload that loses it while the /compact is still to run costs a second
  * /compact, queued at the next turn's end if the context is still at the threshold then; of the two,
- * only one that the state still waits for compacts, moves the reset on and starts the session. A
- * turn cut off after such a reload drops the reset with no notice, and the mod waits for the
- * context to grow.
+ * only one that the state still waits for compacts, moves the reset on and starts the session.
  */
 let queued: QueuedCompaction | undefined
 
@@ -146,17 +144,43 @@ function afterFailedCompaction(reset: Reset, tokens: number, threshold: number):
  * still, that compaction left the context as large as before: it is tried once more at the turn's
  * end, or after the last attempt given up on. That is said, since nothing else tells the person that
  * the context was left as large as before, and the start that the last attempt still owes is
- * dropped: it would say that the reset is done. A review that runs meanwhile goes on running.
+ * dropped: it would say that the reset is done.
+ *
+ * A reset that was dropped before the size was known is tried no more. Where a review by hand
+ * dropped it, that was said, and the context grows from here before the mod asks again. Where a turn
+ * that was cut off did, it is said now, unless this turn's review leaves all to the person: then its
+ * end drops the reset. A review that runs meanwhile goes on running.
  */
 export async function settleByFirstSize($: EngineInterface, awaited: Phase<'measuring'>, size: number, threshold: number): Promise<AutoContextState> {
   if (size < threshold) {
     return keepingReview(watchingFrom(threshold), awaited)
   }
+  if (awaited.dropped === 'byHand') {
+    return keepingReview(waitingForGrowth(size, threshold), awaited)
+  }
   if (isLastAttempt(awaited)) {
     dropNewStart()
     await notice($, givenUp(awaited, `the context is still at ${thousands(size)} tokens`))
+  } else if (awaited.dropped === 'cutOff' && !isLeftToThePerson(awaited)) {
+    return keepingReview(await dropCutOffReset($, size, threshold), awaited)
   }
-  return keepingReview(awaited.stopped ? waitingForGrowth(size, threshold) : afterFailedCompaction(awaited, size, threshold), awaited)
+  return keepingReview(afterFailedCompaction(awaited, size, threshold), awaited)
+}
+
+/**
+ * Drops a reset that is still to be made because a turn was cut off, says so, and answers where the
+ * mod then stands, for the caller to store. Its /compact may wait in the queue, and is then left out
+ * when its turn comes, or be still to be tried again. The notice does not say that the person
+ * stopped the turn: the engine names no cause, and input that arrives while a turn runs may end it
+ * so too.
+ */
+export async function dropCutOffReset($: EngineInterface, tokens: number, threshold: number): Promise<AutoContextState> {
+  await notice(
+    $,
+    "a turn was cut off before this mod's /compact had reset the session, so the reset is dropped. " +
+      `The record review is asked for again at the end of the first turn after it that ends with an answer, unless the context is below ${thousands(threshold)} tokens by then`,
+  )
+  return watchingAfterDrop(tokens, threshold)
 }
 
 /** Whether a reset has no /compact left to try once this one has left the context as large as before. */

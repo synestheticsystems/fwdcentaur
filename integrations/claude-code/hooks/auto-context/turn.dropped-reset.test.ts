@@ -7,8 +7,8 @@ import { summaryInstructions } from './words'
 
 /** What the mod says as a turn that is cut off drops the reset. */
 const DROPPED =
-  "auto-context: the turn was cut off while this mod's /compact waited to run, so the reset is dropped. " +
-  'The record review is asked for again at the end of the next turn that ends with an answer, unless the context is below 500k tokens by then'
+  "auto-context: a turn was cut off before this mod's /compact had reset the session, so the reset is dropped. " +
+  'The record review is asked for again at the end of the first turn after it that ends with an answer, unless the context is below 500k tokens by then'
 
 test("a turn cut off while the mod's /compact waits its turn leaves one notice that says the reset was dropped and when the review is asked for again", OPTIONS, async ($, on) => {
   const appended: string[] = []
@@ -166,4 +166,66 @@ test('a review the person typed that is cut off ahead of the queued /compact, be
   expect(seen.reviews.length).toBe(2)
   expect(toasts.some(t => t.includes(DROPPED))).toBe(false)
   expect(seen).toEqual(expect.objectContaining({ compactions: [], prompts: [] }))
+})
+
+// The /compact need not wait in the queue: it can be still to be tried a second time, or have run
+// and left a size that no response has shown yet.
+
+test('a turn cut off while a second /compact is still to be tried drops the reset with the same notice: no /compact follows, and the review is asked for at the next turn’s end', OPTIONS, async ($, on) => {
+  const engine: Engine = { tokens: 512_000, compactLeavesContext: true }
+  const { seen, toasts, end, stored } = await session($, on, engine)
+  await end('ok')
+  await end(HAND_OVER)
+  await end('', 'aborted')
+  expect(toasts.at(-1)).toEqual(expect.stringContaining(DROPPED))
+  expect(stored()).toEqual({ phase: 'watching', nextAskAt: 500_000, roomFrom: 512_000 })
+  await end('ok')
+  expect(seen).toEqual({ reviews: [expect.any(String), expect.any(String)], compactions: [expect.any(String)], prompts: [] })
+})
+
+test('so does one whose own size is the first to show that the compaction left the context as large as before', OPTIONS, async ($, on) => {
+  const engine: Engine = { tokens: 512_000 }
+  const { seen, toasts, end, stored } = await session($, on, engine)
+  await end('ok')
+  await end(HAND_OVER)
+  engine.tokens = 512_000
+  await end('', 'aborted')
+  expect(seen.compactions.length).toBe(1)
+  expect(toasts.at(-1)).toEqual(expect.stringContaining(DROPPED))
+  expect(stored()).toEqual({ phase: 'watching', nextAskAt: 500_000, roomFrom: 512_000 })
+})
+
+test('a turn cut off before any response has given the size a compaction left is kept in mind: a turn’s end that then shows the context as large as before says that the reset is dropped, and is followed by the review and by no /compact', OPTIONS, async ($, on) => {
+  const engine: Engine = { tokens: 512_000 }
+  const { seen, toasts, end, stored } = await session($, on, engine)
+  await end('ok')
+  await end(HAND_OVER)
+  await end('', 'aborted')
+  expect(stored()).toEqual({ phase: 'measuring', reviewed: true, attempt: 1, dropped: 'cutOff' })
+  expect(toasts.some(t => t.includes(DROPPED))).toBe(false)
+  engine.tokens = 512_000
+  await end('ok')
+  expect(toasts.filter(t => t.includes(DROPPED)).length).toBe(1)
+  expect(seen.compactions.length).toBe(1)
+  expect(seen.reviews.length).toBe(2)
+})
+
+test('where a batch gives that size, the turn it runs in has its room from there', OPTIONS, async ($, on) => {
+  const { toasts, end, batch } = await session($, on, { tokens: 512_000 })
+  await end('ok')
+  await end(HAND_OVER)
+  await end('', 'aborted')
+  expect(await batch(600_000)).toEqual({})
+  expect(toasts.at(-1)).toEqual(expect.stringContaining(DROPPED))
+  expect((await batch(601_000)).additionalContext?.length).toBe(1)
+  expect(await batch(649_999)).toEqual({})
+  expect((await batch(650_000)).preventContinuation).toBe(true)
+})
+
+test('where the first size after a turn that was cut off shows the second /compact useless too, the mod gives the reset up, and asks again only once the context has grown', OPTIONS, async ($, on) => {
+  const { seen, toasts, end } = await session($, on, { tokens: 512_000, stored: { phase: 'measuring', reviewed: true, attempt: 2, dropped: 'cutOff' } })
+  await end('ok')
+  expect(toasts).toEqual([expect.stringContaining('/compact did not compact after 2 attempts')])
+  await end('ok')
+  expect(seen).toEqual({ reviews: [], compactions: [], prompts: [] })
 })

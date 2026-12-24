@@ -122,30 +122,6 @@ test('a turn the person stops after it was told to end, ran the review itself an
   expect(seen.reviews.length).toBe(1)
 })
 
-test('a turn the person stops while the size a compaction left is awaited leads to no further /compact, though it shows the context still as large', OPTIONS, async ($, on) => {
-  const engine: Engine = { tokens: 512_000 }
-  const { seen, end, stored } = await session($, on, engine)
-  await end('ok')
-  await end(HAND_OVER)
-  engine.tokens = 512_000
-  await end('', 'aborted')
-  expect(seen.compactions.length).toBe(1)
-  expect(stored()).toEqual({ phase: 'watching', nextAskAt: 612_000 })
-})
-
-test('a turn the person stops before any response has given the size a compaction left is kept in mind: a context found as large as before then brings no further /compact, and the mod waits for it to grow', OPTIONS, async ($, on) => {
-  const engine: Engine = { tokens: 512_000 }
-  const { seen, end, stored } = await session($, on, engine)
-  await end('ok')
-  await end(HAND_OVER)
-  await end('', 'aborted')
-  expect(stored()).toEqual({ phase: 'measuring', reviewed: true, attempt: 1, stopped: true })
-  engine.tokens = 512_000
-  await end('ok')
-  expect(seen.compactions.length).toBe(1)
-  expect(stored()).toEqual({ phase: 'watching', nextAskAt: 612_000 })
-})
-
 test('a turn the person stops before the size a compaction left is known changes nothing where the context is then found small', OPTIONS, async ($, on) => {
   const engine: Engine = { tokens: 512_000 }
   const { end, stored } = await session($, on, engine)

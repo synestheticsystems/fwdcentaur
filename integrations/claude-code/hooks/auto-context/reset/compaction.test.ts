@@ -133,21 +133,6 @@ for (const [readAt, reads] of [
   })
 }
 
-test('a turn the person stops while a second /compact is to come is followed by no /compact', OPTIONS, async ($, on) => {
-  const engine: Engine = { tokens: 512_000, compactLeavesContext: true }
-  const { seen, toasts, end } = await session($, on, engine)
-  await end('ok')
-  await end(HAND_OVER)
-  await end('', 'aborted')
-  engine.tokens = 560_000
-  await end('ok')
-  expect(seen).toEqual({ reviews: [expect.any(String)], compactions: [expect.any(String)], prompts: [] })
-  expect(toasts.some(t => t.includes('did not compact'))).toBe(false)
-  engine.tokens = 613_000
-  await end('ok')
-  expect(seen.reviews.length).toBe(2)
-})
-
 test('a turn cut off before the queued /compact has run is followed by no compaction and no new start: the /compact is left out when its turn comes', OPTIONS, async ($, on) => {
   const { seen, summarized, end, turnEnds, stored, clock } = await session($, on, { tokens: 512_000, compactWaits: 1_000 })
   await end('ok')

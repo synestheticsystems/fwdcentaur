@@ -1,15 +1,15 @@
 import type { EngineInterface, EventResult, SessionContextUsage, TurnCompleteReason } from 'claude-code'
 
 import type { AutoContextState } from '../../types'
-import { compactAfterThisHook, isCompactionQueued, settleByFirstSize } from './reset/compaction'
+import { compactAfterThisHook, dropCutOffReset, isCompactionQueued, settleByFirstSize } from './reset/compaction'
 import { dropNewStart, mainTurnEnded } from './reset/new-start'
 import { handOverSince, isReviewedHandOver } from './review/hand-over'
 import { askForReview } from './review/request'
 import { forgetReview, isLeftToThePerson, keepingReview, reviewRuns, withAgentsReview } from './review/starter'
 import type { ToolCall } from './review/starter'
-import { ASK_AGAIN_AFTER, changeStored, moveTo, standing, stored, waitingForGrowth, watchingAfterDrop, watchingFrom } from './state'
+import { ASK_AGAIN_AFTER, changeStored, moveTo, standing, stored, waitingForGrowth, watchingFrom } from './state'
 import type { Phase } from './state'
-import { endedHere, endSoon, notice, thousands } from './words'
+import { endedHere, endSoon, notice } from './words'
 
 /**
  * How far past the size where a review is due, or where a reset was dropped, a running turn may go
@@ -90,49 +90,23 @@ async function decideWhatFollows($: EngineInterface, turn: EndedTurn, threshold:
   const current = await settledBySize($, before, context.tokens, threshold)
   const tokens = context.tokens ?? 0
   const cutOff = turn.reason === 'aborted'
-  const compactionWaits = current.phase === 'compacting' && isCompactionQueued()
-  if (isLeftToThePerson(current)) {
-    // Nor is a start brought that an earlier reset still owes.
-    dropNewStart()
-  }
 
-  if (current.phase === 'measuring') {
-    // No response has given the size a compaction left, so what the reset came to is not decided
-    // here. A Stop of the person's is kept for when it is: no further /compact follows it.
-    if (cutOff && !current.stopped) {
-      await moveTo($, { phase: 'measuring', reviewed: current.reviewed, attempt: current.attempt, stopped: true })
-    } else if (current.review !== undefined) {
+  if (isLeftToThePerson(current)) {
+    await leaveToThePerson($, current, tokens, threshold)
+  } else if (cutOff && current.phase === 'measuring') {
+    // No response has given the size a compaction left, so what the reset came to is not known
+    // here: the first size read decides, and tries no further /compact.
+    await moveTo($, { phase: 'measuring', reviewed: current.reviewed, attempt: current.attempt, dropped: current.dropped ?? 'cutOff' })
+  } else if (cutOff && current.phase === 'compacting') {
+    await moveTo($, await dropCutOffReset($, tokens, threshold))
+  } else if (cutOff && (current.phase === 'reviewing' || current.review !== undefined)) {
+    // The turn was cut off with a review running or asked for: the context grows before the mod
+    // asks again.
+    await moveTo($, waitingForGrowth(tokens, threshold))
+  } else if (current.phase === 'measuring') {
+    if (current.review !== undefined) {
       await forgetReview($)
     }
-  } else if (cutOff && !compactionWaits && (current.phase !== 'watching' || current.review !== undefined)) {
-    // The turn was cut off with a review running or asked for, or with a second /compact still to
-    // be queued: none of it is run now, and the context grows before the mod asks again.
-    await moveTo($, waitingForGrowth(tokens, threshold))
-  } else if (isLeftToThePerson(current)) {
-    // A review the person ran leaves the compaction to them, and so does a handoff, whoever ran it,
-    // whatever its turn's last answer is: a hand-over that the turn wrote before it went on with
-    // other input is not seen here. One that was raised and has not begun by the turn's end is
-    // still to come behind this turn, or never loaded: neither way is a review of the mod's own due
-    // on top of it.
-    if (current.phase !== 'watching') {
-      await notice(
-        $,
-        current.review === 'handoff'
-          ? 'the session ran the handoff skill to pass its work on, so the reset this mod had under way is dropped: whether to compact is left to you'
-          : 'a record review was run by hand, so the reset this mod had under way is dropped: whether to compact is left to whoever ran it',
-      )
-    }
-    await moveTo($, waitingForGrowth(tokens, threshold))
-  } else if (cutOff && compactionWaits) {
-    // The reset is dropped, and its /compact is left out when its turn comes. The notice does not
-    // say that the person stopped the turn: the engine names no cause, and input that arrives while
-    // a turn runs may end it so too.
-    await moveTo($, watchingAfterDrop(tokens, threshold))
-    await notice(
-      $,
-      "the turn was cut off while this mod's /compact waited to run, so the reset is dropped. " +
-        `The record review is asked for again at the end of the next turn that ends with an answer, unless the context is below ${thousands(threshold)} tokens by then`,
-    )
   } else if (current.phase === 'compacting') {
     await turnEndedCompacting($, current, context.tokens, threshold)
   } else if (current.phase === 'reviewing') {
@@ -140,6 +114,29 @@ async function decideWhatFollows($: EngineInterface, turn: EndedTurn, threshold:
   } else {
     await turnEndedWatching($, current, current !== before, turn, context, threshold)
   }
+}
+
+/**
+ * A turn's end after which all is the person's: they ran a review in it or raised one, or passed the
+ * work on, whoever ran the handoff, and whether the turn was cut off or not. The mod's own reset is
+ * dropped, which it says once, and no start is brought that an earlier reset still owes. The turn's
+ * last answer decides nothing: a hand-over that the turn wrote before it went on with other input
+ * is not seen here. A review that was raised and has not begun by the turn's end is still to come
+ * behind this turn, or never loaded: neither way is a review of the mod's own due on top of it.
+ */
+async function leaveToThePerson($: EngineInterface, current: AutoContextState, tokens: number, threshold: number): Promise<void> {
+  dropNewStart()
+  const isMeasuring = current.phase === 'measuring'
+  if (current.phase !== 'watching' && !(isMeasuring && current.dropped === 'byHand')) {
+    await notice(
+      $,
+      current.review === 'handoff'
+        ? 'the session ran the handoff skill to pass its work on, so the reset this mod had under way is dropped: whether to compact is left to you'
+        : 'a record review was run by hand, so the reset this mod had under way is dropped: whether to compact is left to whoever ran it',
+    )
+  }
+  // With no size read since a compaction, the wait for growth is counted from the first one that is.
+  await moveTo($, isMeasuring ? { phase: 'measuring', reviewed: current.reviewed, attempt: current.attempt, dropped: 'byHand' } : waitingForGrowth(tokens, threshold))
 }
 
 /**

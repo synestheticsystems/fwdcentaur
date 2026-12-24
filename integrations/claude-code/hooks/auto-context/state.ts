@@ -12,7 +12,7 @@ export const PLUGIN = state.ref.plugin
 /** The state in one of its phases. */
 export type Phase<P extends AutoContextState['phase']> = Extract<AutoContextState, { phase: P }>
 
-/** How far the context grows past a turn cut off with a review running or a second /compact still to be queued, a review that never began or that the person ran, or a compaction that failed, before the mod acts again. */
+/** How far the context grows past a review that was cut off, that never began or that was left to the person, or past the last attempt of a reset, before the mod acts again. */
 export const ASK_AGAIN_AFTER = 100_000
 
 /** The state as stored, or as it stands before anything was: watching from the threshold. */
@@ -31,8 +31,8 @@ export function waitingForGrowth(tokens: number, threshold: number): AutoContext
 }
 
 /**
- * Watching, with the review still due at the threshold: where the mod stands once a reset has been
- * dropped while its /compact waited its turn. The session can stand far past the threshold by then,
+ * Watching, with the review still due at the threshold: where the mod stands once a turn that was cut
+ * off has dropped a reset. The session can stand far past the threshold by then,
  * so the next running turn has its room from the size of the drop: counted from the threshold, it
  * could be ended with no warning.
  */

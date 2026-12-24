@@ -112,13 +112,13 @@ test('a turn the person stops after it was told to end starts no review, and the
 
 // Read at a turn's end, a size below the threshold puts the review back at the threshold whatever
 // stood before, so a wait for growth kept by mistake shows only where a batch gives the size.
-test('where a batch gives the first size after a turn the person stopped, and it is below the threshold, the review is due at the threshold again, not after a wait for growth', OPTIONS, async ($, on) => {
+test('where a batch gives the first size after a turn that was cut off, and it is below the threshold, the review is due at the threshold again, not after a wait for growth', OPTIONS, async ($, on) => {
   const engine: Engine = { tokens: 512_000 }
   const { end, batch, stored } = await session($, on, engine)
   await end('ok')
   await end(HAND_OVER)
   await end('', 'aborted')
-  expect(stored()).toEqual({ phase: 'measuring', reviewed: true, attempt: 1, stopped: true })
+  expect(stored()).toEqual({ phase: 'measuring', reviewed: true, attempt: 1, dropped: 'cutOff' })
   await batch(450_000)
   expect(stored()).toEqual({ phase: 'watching', nextAskAt: 500_000 })
 })
