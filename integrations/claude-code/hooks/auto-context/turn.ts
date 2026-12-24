@@ -48,7 +48,9 @@ export async function batchCompleted($: EngineInterface, calls: readonly ToolCal
     await changeStored($, held => withAgentsReview(keepingReview(settled, standing(held)), started))
     return result
   }
-  // The size is watched for a review still to be asked for, and never under a running one.
+  // The size is watched for a review still to be asked for, and never under a running one. From the
+  // moment a review is asked for until its reset is settled, no turn is told or ended: not even one
+  // that queued input starts ahead of the review, and that can run on to the window's edge.
   const tokens = context.tokens ?? 0
   if (current.phase !== 'watching' || reviewRuns(current) || context.window <= threshold || tokens < nextAskAt(current, threshold)) {
     return result

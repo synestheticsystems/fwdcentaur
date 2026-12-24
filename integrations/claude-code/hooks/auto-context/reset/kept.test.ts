@@ -133,11 +133,11 @@ test('where two reviews after a reset end without a hand-over, the compaction go
   await end('Where the work stands: fourteen of twenty.')
   await beginReview()
   await end('Still where it stood.')
-  expect(summarized).toEqual([expect.stringContaining('A record review was asked for twice and never finished')])
+  expect(summarized).toEqual([expect.stringContaining('A record review was asked for twice and no hand-over from either was found')])
 })
 
-/** Stands for the settings hooks beneath the mod, `after-compaction.sh` among them, and records what each SessionStart hands them on standard input. */
-function settingsHooks(on: On): unknown[] {
+/** Stands for the command hooks beneath the mod, the plugin's own `after-compaction.sh` among them, and records what each SessionStart hands them on standard input. */
+function commandHooks(on: On): unknown[] {
   const handed: unknown[] = []
   on('classic.SessionStart', (_, e) => {
     handed.push(e)
@@ -147,21 +147,21 @@ function settingsHooks(on: On): unknown[] {
 }
 
 test('the hooks that follow a compaction that kept the hand-over are told which row was kept', OPTIONS, async ($, on) => {
-  const handed = settingsHooks(on)
+  const handed = commandHooks(on)
   await compact($, [say('user', 'hi'), keptHandOver('row-7')])
   await $.classic.SessionStart({ source: 'compact' })
   expect(handed).toEqual([expect.objectContaining({ source: 'compact', auto_context_kept_row: 'row-7' })])
 })
 
 test('the row they are told of is the hand-over’s when what followed it was kept too', OPTIONS, async ($, on) => {
-  const handed = settingsHooks(on)
+  const handed = commandHooks(on)
   await compact($, [say('user', 'hi'), keptHandOver('row-7'), ...notificationTurn('The token is MARIGOLD-7319.')])
   await $.classic.SessionStart({ source: 'compact' })
   expect(handed).toEqual([expect.objectContaining({ auto_context_kept_row: 'row-7' })])
 })
 
 test('they are told once: the hooks of a later compaction hear nothing of it', OPTIONS, async ($, on) => {
-  const handed = settingsHooks(on)
+  const handed = commandHooks(on)
   await compact($, [say('user', 'hi'), keptHandOver('row-7')])
   await $.classic.SessionStart({ source: 'compact' })
   await $.classic.SessionStart({ source: 'compact' })
@@ -169,7 +169,7 @@ test('they are told once: the hooks of a later compaction hear nothing of it', O
 })
 
 test('a compaction left to the summarizer forgets the row an earlier one kept, and its hooks are told nothing', OPTIONS, async ($, on) => {
-  const handed = settingsHooks(on)
+  const handed = commandHooks(on)
   summarizer(on)
   expect(await compact($, [say('user', 'hi'), keptHandOver('row-7')])).toContainEqual(keptHandOver('row-7'))
   await compact($, [say('user', 'hi'), say('assistant', HAND_OVER)])
@@ -178,7 +178,7 @@ test('a compaction left to the summarizer forgets the row an earlier one kept, a
 })
 
 test('a session start that follows no compaction is told nothing', OPTIONS, async ($, on) => {
-  const handed = settingsHooks(on)
+  const handed = commandHooks(on)
   await compact($, [say('user', 'hi'), keptHandOver('row-7')])
   await $.classic.SessionStart({ source: 'clear' })
   expect(handed[0]).not.toHaveProperty('auto_context_kept_row')

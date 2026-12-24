@@ -40,7 +40,7 @@ test('where another skill answers both reviews the mod asked for and neither end
   await beginReview(ANOTHER_REVIEW)
   await end('Still where it stood.')
   expect(seen).toEqual({ reviews: [expect.any(String), expect.any(String)], compactions: [expect.any(String)], prompts: [expect.any(String)] })
-  expect(seen.compactions[0]?.startsWith('A record review was asked for twice and never finished')).toBe(true)
+  expect(seen.compactions[0]?.startsWith('A record review was asked for twice and no hand-over from either was found')).toBe(true)
 })
 
 test('another skill that is loaded without those words is taken for no review', OPTIONS, async ($, on) => {

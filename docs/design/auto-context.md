@@ -10,7 +10,7 @@ A second skill, `skills/handoff/SKILL.md`, runs the same review for work that pa
 
 ## Why the reset is managed
 
-A plain compaction summary cannot tell a ruling from a remark, cannot correct a note that went stale, and says what the work is for in a line. The session that wakes up on it follows its rules and has stopped steering by its aims. So plain auto-compaction is off for an agent session and this reset is the one it gets (`../DECISIONS.md`, D197, "No agent session runs plain auto-compaction: the managed reset is the only one"). The review corrects the record where it lives, in fwd and in memory (D196), and the hand-over opens with the intentions the work operates under and an assessment of each (D198).
+A plain compaction summary cannot tell a ruling from a remark, cannot correct a note that went stale, and says what the work is for in a line. The session that wakes up on it follows its rules and has stopped steering by its aims. So this project's rule for its own agents is that plain auto-compaction is off and this reset is the one they get (`../DECISIONS.md`, D197, "No agent session runs plain auto-compaction: the managed reset is the only one"). The plugin itself changes no setting of Claude Code's. The review corrects the record where it lives, in fwd and in memory (D196), and the hand-over opens with the intentions the work operates under and an assessment of each (D198).
 
 ## Off until it is turned on
 
@@ -18,7 +18,7 @@ The plugin's option `autoContext` turns the reset on, and it is off by default: 
 
 ## One reset, from start to end
 
-1. **The size is reached.** The plugin's option `autoContextThreshold` sets the context size at which a review is due. The mod reads the size as each turn of the main conversation ends and after each batch of its tool calls. A session whose context window is no larger than the threshold is left alone.
+1. **The size is reached.** The plugin's option `autoContextThreshold` sets the context size at which a review is due. The mod reads the size as each turn of the main conversation ends and after each batch of its tool calls. In a session whose context window is no larger than the threshold no review is asked for, and no turn is told to end or ended. Its compactions are answered or instructed like any other's ("What the compaction keeps", below).
 2. **The review.** At a turn's end past the threshold the mod runs the skill's command. The review corrects the record and prints the hand-over, whose last line is `Record reviewed at <time>`.
 3. **The compaction.** On that line the mod runs `/compact`, once.
 4. **The new start.** The mod starts the session again, to go on from its hand-over.
@@ -28,6 +28,8 @@ Where the mod stands is one value of the session's state, `AutoContextState` in 
 ### A turn that runs past the size
 
 One turn can run for hours, far past the size where the reset is due. Twice between 2026-11-15 and 2026-12-16 one ran to where the review no longer fit in the window: nothing was handed over, and the session answered nothing until something compacted it. So a running turn that passes the size is told, once, to bring its work to a point where it can be left and end. One that runs on is ended, 50,000 tokens further. After a dropped reset the 50,000 are counted from the size at which it was dropped ("What is the person's", below).
+
+One limit is left open. The size is not watched from the moment a review is asked for until its reset is settled, so that the review is neither told to end nor ended. A turn that queued input starts ahead of the review is not told or ended either, however long it runs, and it can come to the window's edge, as one has in a real session.
 
 ### Finding the hand-over
 
@@ -41,7 +43,7 @@ A hand-over with a working-knowledge section was written to be all the session k
 
 Any other compaction goes to the summarizer, told to open its summary with the intentions. That holds for one that a person or the engine starts as much as for the mod's own.
 
-After every compaction `after-compaction.sh`, a `SessionStart` hook of the plugin, says where the transcript is and prints the hand-over the session wrote before it. It would print a kept one a second time, so the mod tells it which transcript row was kept, in the field `auto_context_kept_row` of what the hook reads. A row it is not told of, or cannot match, it prints: a hand-over said twice, never one lost.
+After every compaction `after-compaction.sh`, a `SessionStart` hook of the plugin, says where the transcript is and prints the hand-over the session wrote before it. It would print a kept one a second time, so the mod tells it which transcript row was kept, in the field `auto_context_kept_row` of what the hook reads. A row it is not told of, or cannot match, it prints: a hand-over said twice, never one lost. Where the conversation went on after the hand-over, it says so first, and that what the user said there takes precedence over it. Where it cannot read the transcript, it says why.
 
 ### Whether the compaction worked
 
@@ -69,7 +71,7 @@ A handoff is not a reset: the work goes to another agent or a fresh session, who
 
 The hand-over ends with a line that starts the other agent, which holds the command that prints the hand-over. That command names it by the time on its last line, since this session can go on and write another before the other agent starts.
 
-The steps of the review stand once, in the text of the `auto-context` skill. The automatic review is the frequent one and runs with the context at its fullest, so it has them without a request spent on reading them; the handoff skill has its agent read that file. A file that is read is not filled in as a loaded skill is, so the handoff skill gives the values of the two placeholders in the steps. It never has its agent load the other skill, since the mod would take that review for one of the agent's own, which a reset can follow. What holds only for a session that goes on after its own reset stands in the `auto-context` skill under a last heading, outside the steps.
+The steps of the review stand once, in the text of the `auto-context` skill. The automatic review is the frequent one and runs with the context at its fullest, so it has them without a request spent on reading them; the handoff skill has its agent read that file. A file that is read is not filled in as a loaded skill is, so the handoff skill gives the values of the two placeholders in the steps. It never has its agent load the other skill: that would bring the steps, and what is gathered for a review, into the context a second time, with a last heading that does not hold for a handoff. What holds only for a session that goes on after its own reset stands in the `auto-context` skill under a last heading, outside the steps.
 
 ## What is the person's
 
@@ -98,7 +100,7 @@ The engine knows the mod by the plugin's name: the session's state stands under 
 
 ## Where the code is
 
-In `integrations/claude-code/hooks/auto-context/`, each file with its tests beside it:
+In `integrations/claude-code/hooks/auto-context/`, each file with its tests beside it, but for `state.ts` and `words.ts`, which the tests of the files that use them hold:
 
 | File | What it holds |
 |---|---|
@@ -113,7 +115,7 @@ In `integrations/claude-code/hooks/auto-context/`, each file with its tests besi
 | `reset/answer.ts` | what any compaction is answered or told, and what one by another hand ends |
 | `reset/kept.ts` | what a compaction keeps |
 | `reset/new-start.ts` | the new start and its clock |
-| `words.ts` | everything the mod says to the session, the summarizer and the person |
+| `words.ts` | what the mod tells the session and the summarizer, and how it shows the person a notice, whose words stand where it is given |
 | `testing/` | the stand-in engine and conversation that the tests share |
 
 `claude plugin validate integrations/claude-code` reads the module as the engine will, and `claude plugin test integrations/claude-code` runs its tests in the engine. Run both before a change is committed: a module that the engine refuses does not load, the plugin's other hooks and its skills still work, and the session then looks normal and has no reset. The scripts carry their own tests, which `cargo test -p fwd --test auto_context` runs, with a test of what the text of one skill relies on in the other's.

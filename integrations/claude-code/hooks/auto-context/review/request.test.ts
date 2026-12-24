@@ -19,7 +19,7 @@ test('a review that was asked for and never began is asked for again once the co
   await end('and again')
   expect(seen.reviews.length).toBe(2)
   expect(seen.compactions.length).toBe(1)
-  expect(seen.compactions[0]?.startsWith('A record review was asked for twice and never finished')).toBe(true)
+  expect(seen.compactions[0]?.startsWith('A record review was asked for twice and no hand-over from either was found')).toBe(true)
   expect(seen.compactions[0]).toEqual(expect.stringContaining('Open the summary with what the work is for'))
   expect(toasts.some(t => t.includes('compacting without one'))).toBe(true)
   expect(seen.prompts.length).toBe(1)
@@ -38,10 +38,10 @@ test("a review whose own turn ends with no hand-over is asked for once more at o
   await end('Still where it stood.')
   expect(seen.reviews.length).toBe(2)
   expect(seen.compactions.length).toBe(1)
-  expect(seen.compactions[0]?.startsWith('A record review was asked for twice and never finished')).toBe(true)
+  expect(seen.compactions[0]?.startsWith('A record review was asked for twice and no hand-over from either was found')).toBe(true)
   expect(seen.prompts.length).toBe(1)
   // Started again after a reset with no review, the session is told that none is asked now: the
-  // /compact arguments above it say that one never finished.
+  // /compact arguments above it say that no hand-over from either review was found.
   expect(seen.prompts[0]?.startsWith('auto-context: the reset is done, so go on')).toBe(true)
   expect(seen.prompts[0]).toEqual(expect.stringContaining('It ran without a record review, and none is asked of you now'))
   expect(seen.prompts[0]).toEqual(expect.stringContaining('what the user said last comes first'))

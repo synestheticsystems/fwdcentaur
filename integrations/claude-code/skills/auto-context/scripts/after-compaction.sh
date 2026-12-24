@@ -7,8 +7,8 @@
 # the conversation as the session's own message. Input queued during the review (a message typed
 # meanwhile, a background task's notification) can start a turn that runs before the compaction:
 # the hand-over is printed all the same, under a first line that says what is above also covers
-# what came after it. It always says where the transcript is, with everything said before the
-# compaction.
+# what came after it. It says where the transcript is, with everything said before the compaction,
+# or why that could not be read.
 # The engine adds at most 10,000 characters of a hook's output to the context and drops the rest,
 # so a hand-over too long for that is printed up to its last whole paragraph that fits, followed
 # by the command that prints all of it.

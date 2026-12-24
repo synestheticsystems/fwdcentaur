@@ -1,6 +1,10 @@
 import type { EngineInterface } from 'claude-code'
 
-/** What every text of the mod's begins with, by which the skill's text tells an agent whose words they are, and `user-messages.sh` leaves them out of the user's own at the next review. */
+/**
+ * What each notice, request and note of the mod's begins with, by which the skill's text tells an agent
+ * whose words they are, and the scripts leave them out of the user's own at the next review. The words
+ * of its /compact are for the summarizer and do not begin so.
+ */
 const PREFIX = 'auto-context: '
 
 /**
@@ -27,11 +31,11 @@ export const SUMMARY_SHAPE =
   'and rules about how to work that CLAUDE.md or memory already hold. ' +
   "Do not list the user's messages: quote one only where a line above needs its exact words. The transcript keeps everything, and the session is told where it is."
 
-/** What the mod's own /compact tells the summarizer: the shape of every summary, and first, where no review came before the reset, that none did. */
+/** What the mod's own /compact tells the summarizer: the shape of every summary, and first, where the reset runs with no hand-over of a review, that none was found. */
 export function summaryInstructions(reviewed: boolean): string {
   const unreviewed = reviewed
     ? ''
-    : 'A record review was asked for twice and never finished, so the record may not match this conversation: say so first, and name what the next review must check. '
+    : 'A record review was asked for twice and no hand-over from either was found, so the record may not match this conversation: say so first, and name what the next review must check. '
   return unreviewed + SUMMARY_SHAPE
 }
 
@@ -45,8 +49,8 @@ export const RESET_NOTE =
 /**
  * What starts the session again after a reset. It names no hand-over, since what stands above may
  * be a summary. After a reset that ran with no review it says that none is asked now: the /compact
- * command stands in the conversation with its arguments, which tell the summarizer that a review
- * never finished, and an agent started again took them for a request to run one.
+ * command stands in the conversation with its arguments, which tell the summarizer that no
+ * hand-over was found, and an agent started again took them for a request to run a review.
  */
 export function goOn(reviewed: boolean): string {
   return (

@@ -15,7 +15,7 @@ import { REVIEW_DROPPED } from './words'
  */
 const REVIEW_COMMANDS = ['fwd:auto-context', 'auto-context', 'fwd:handoff', 'handoff'] as const
 
-// Auto-context, the one reset a session's context gets: when the context has passed a set size, the
+// Auto-context, the automatic reset of a session's context: when the context has passed a set size, the
 // session reviews its record, writes a hand-over, is compacted to it and goes on by itself.
 // docs/design/auto-context.md gives the whole of the design with its reasons. This file registers
 // the hooks; each event is decided in the file that its import names. An event may be hooked once
