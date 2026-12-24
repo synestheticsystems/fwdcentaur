@@ -18,6 +18,10 @@ scripts=$(cd "$(dirname "$0")" && pwd)
 id=${1:-}
 messages=$(printf '%q --session %q' "$scripts/user-messages.sh" "$id")   # as the review can run it, whatever stands in the path
 room=24000
+# How many seconds fwd may take to answer. On a loaded machine this read took 8 to 15, and one that
+# gives up costs the review one more request at a full context. The mod gives the whole script two
+# minutes.
+fwd_answers_within=30
 
 # Prints the lines it reads up to a number of them and of bytes, and then how many it left out and the
 # command that prints them all.
@@ -58,7 +62,7 @@ if ! command -v fwd >/dev/null 2>&1; then
 else
   errors=$(mktemp)
   trap 'rm -f "$errors"' EXIT
-  intentions=$(fwd context --session "$id" --no-autostart --timeout 10 --max-chars 8000 --format text 2>"$errors")
+  intentions=$(fwd context --session "$id" --no-autostart --timeout "$fwd_answers_within" --max-chars 8000 --format text 2>"$errors")
   status=$?
   if [ "$status" -ne 0 ]; then
     why=$(head -1 "$errors")
