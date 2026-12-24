@@ -3,8 +3,9 @@
  * watching the context grow; waiting for the review it asked for to print its last line;
  * compacting (tried again at a turn's end if the first attempt did not shrink the context); or
  * measuring: a /compact ran, and the context's size, which is absent until the next response, is
- * still to be read. `askedAt` is the size the review was asked for at, and `reviewed` whether a review came before the reset's /compact. `attempt`
- * counts the reviews asked for, or the /compacts of one reset.
+ * still to be read. `askedAt` is the size the review was asked for at, and `reviewed` whether a
+ * review came before the reset's /compact. `attempt` counts the reviews asked for, or the /compacts
+ * of one reset.
  *
  * While the mod watches, the review is due at the threshold. `steppedBackAt` is there where the mod
  * waits for the context to grow before it asks, and is the size that the growth is counted from.
