@@ -12,10 +12,11 @@ import type { Phase } from './state'
 import { endedHere, endSoon, notice } from './words'
 
 /**
- * How far past the size where a review is due, or where a reset was dropped, a running turn may go
- * before the mod ends it, in tokens: the room an agent told to end has to reach a point where its
- * work can be left. One step, a response and its tools' results, adds 2,000 at the median, and
- * 34,000 at most in all but one of a thousand (49,000 steps from 2026-11-15 to 2026-12-16).
+ * How far past the size where a review is due, or where a reset was dropped or a wait for growth
+ * ended, a running turn may go before the mod ends it, in tokens: the room an agent told to end has
+ * to reach a point where its work can be left. One step, a response and its tools' results, adds
+ * 2,000 at the median, and 34,000 at most in all but one of a thousand (49,000 steps from
+ * 2026-11-15 to 2026-12-16).
  */
 const ENDED_AFTER = 50_000
 

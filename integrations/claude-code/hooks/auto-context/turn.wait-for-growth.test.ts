@@ -58,6 +58,35 @@ for (const [readAt, reads] of [
   })
 }
 
+for (const review of ['a /handoff', 'a review that was cut off'] as const) {
+  test(`where a small rewind ends the wait after ${review} far past the threshold, the running turn is told to end at the next look, and is ended only 50,000 tokens past the size that ended the wait`, OPTIONS, async ($, on) => {
+    const { end, batch, typeHandoff, beginReview, stored } = await session($, on, { tokens: 560_000 })
+    if (review === 'a /handoff') {
+      await typeHandoff()
+      await end(HAND_OVER)
+    } else {
+      await end('ok')
+      await beginReview()
+      await end('', 'aborted')
+    }
+    expect(stored()).toEqual({ phase: 'watching', steppedBackAt: 560_000 })
+    expect(await batch(555_000)).toEqual({})
+    const told = await batch(556_000)
+    expect(told.preventContinuation).toBeUndefined()
+    expect(told.additionalContext).toEqual([expect.stringContaining('At 605k tokens the turn is ended where it stands.')])
+    expect(await batch(604_999)).toEqual({})
+    expect((await batch(605_000)).preventContinuation).toBe(true)
+  })
+}
+
+test('where the size that ends the wait far past the threshold is read as a turn is cut off, the next running turn is told to end and not ended', OPTIONS, async ($, on) => {
+  const { end, batch } = await session($, on, { tokens: 555_000, stored: { phase: 'watching', steppedBackAt: 560_000 } })
+  await end('', 'aborted')
+  const told = await batch(556_000)
+  expect(told.preventContinuation).toBeUndefined()
+  expect(told.additionalContext?.length).toBe(1)
+})
+
 test('a review of the agent’s own that ends with no hand-over while the mod waits leaves the wait as it was', OPTIONS, async ($, on) => {
   const engine: EngineBehavior = { tokens: 520_000 }
   const { seen, end, typeReview, agentBeginsReview, stored } = await session($, on, engine)

@@ -46,17 +46,17 @@ export function nextAskAt({ steppedBackAt }: Phase<'watching'>, threshold: numbe
 /**
  * What a size just read leaves of a watching state, the same state where it changes nothing. The
  * wait for growth is over once the context has shrunk below the size it is counted from, by a
- * compaction, a rewind or a /clear: the review is then due at the threshold again. The room counted
- * from a dropped reset is over below the threshold.
+ * compaction, a rewind or a /clear: the review is then due at the threshold again. A rewind can
+ * leave the context far past the threshold, so the next running turn has its room from the size
+ * just read, as after a dropped reset. That room is over below the threshold. A state holds the size
+ * of a wait or that of a room, never both.
  */
 export function watchingAt(watching: Phase<'watching'>, size: number, threshold: number): Phase<'watching'> {
   const { steppedBackAt, roomFrom, ...rest } = watching
-  const waits = steppedBackAt !== undefined && size >= steppedBackAt
-  const hasRoom = roomFrom !== undefined && size >= threshold
-  if (waits === (steppedBackAt !== undefined) && hasRoom === (roomFrom !== undefined)) {
-    return watching
+  if (steppedBackAt !== undefined && size < steppedBackAt) {
+    return size < threshold ? rest : { ...rest, roomFrom: size }
   }
-  return { ...rest, ...(waits ? { steppedBackAt } : {}), ...(hasRoom ? { roomFrom } : {}) }
+  return roomFrom !== undefined && size < threshold ? rest : watching
 }
 
 /** What the session's state holds of where the mod stands, or nothing before the mod has stored any. */

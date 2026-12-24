@@ -10,13 +10,14 @@
  * While the mod watches, the review is due at the threshold. `steppedBackAt` is there where the mod
  * waits for the context to grow before it asks, and is the size that the growth is counted from.
  * `told` is there once the running turn has been told to end. `roomFrom` is there once a turn that
- * was cut off has dropped a reset, and is the size from which the room that a running turn has to
- * come to an end is then counted, in place of the size at which the review is due. `askedAfter` is the
- * conversation's newest row when the review was asked for: its hand-over is looked for in what the
- * session wrote after it. A review whose row could not be read has none. `dropped` is there once
- * the reset was dropped while the size was still awaited, and says by what: a turn that was cut off,
- * or a review or a handoff that is left to the person. A context found as large as before then leads
- * to no further /compact.
+ * was cut off has dropped a reset, or once the context has shrunk below `steppedBackAt` and is still
+ * past the threshold, as a small rewind leaves it. It is the size from which the room that a running
+ * turn has to come to an end is then counted, in place of the size at which the review is due.
+ * `askedAfter` is the conversation's newest row when the review was asked for: its hand-over is
+ * looked for in what the session wrote after it. A review whose row could not be read has none.
+ * `dropped` is there once the reset was dropped while the size was still awaited, and says by what:
+ * a turn that was cut off, or a review or a handoff that is left to the person. A context found as
+ * large as before then leads to no further /compact.
  *
  * `review` is there while a review of the main conversation runs, from its start to the end of its
  * turn, and says who started it: this mod, by the words it asked with; the person, by a run of a review's
