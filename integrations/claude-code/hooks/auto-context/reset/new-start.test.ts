@@ -299,6 +299,29 @@ test('the review the mod asks for next overtakes a new start still owed from the
   expect(seen.prompts).toEqual([])
 })
 
+test('a new start that a reset still owes does not come after a review the person typed, and does after one the agent ran', OPTIONS, async ($, on) => {
+  const engine: Engine = { tokens: 512_000 }
+  const { seen, end, turnStarts, turnEnds, typeReview, agentBeginsReview, clock } = await session($, on, engine)
+  await end('ok')
+  await turnEnds(HAND_OVER)
+  await turnStarts()
+  await typeReview()
+  engine.tokens = 45_000
+  await turnEnds(HAND_OVER)
+  await clock.advance(2 * A_MOMENT)
+  expect(seen.compactions.length).toBe(1)
+  expect(seen.prompts).toEqual([])
+  engine.tokens = 512_000
+  await end('ok')
+  await turnEnds(HAND_OVER)
+  await turnStarts()
+  await agentBeginsReview(45_000)
+  await turnEnds(HAND_OVER)
+  await clock.advance(2 * A_MOMENT)
+  expect(seen.compactions.length).toBe(2)
+  expect(seen.prompts.length).toBe(1)
+})
+
 test('a new start still owed when a second /compact is tried is overtaken by it: where that one leaves the context as it was, no start follows', OPTIONS, async ($, on) => {
   const engine: Engine = { tokens: 512_000 }
   const { seen, toasts, end, turnStarts, turnEnds, notify, clock } = await session($, on, engine)
