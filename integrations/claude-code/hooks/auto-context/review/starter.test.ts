@@ -19,7 +19,7 @@ test('a /fwd:auto-context typed by hand is not compacted, and the mod waits befo
 test('a review the person typed is theirs where the engine raises its command by the bare name', OPTIONS, async ($, on) => {
   const { seen, end, batch, typeReview, stored } = await session($, on, { tokens: 490_000 })
   await typeReview('auto-context')
-  expect(stored()).toEqual({ phase: 'watching', nextAskAt: 500_000, review: 'person' })
+  expect(stored()).toEqual({ phase: 'watching', review: 'person' })
   expect(await batch(560_000)).toEqual({})
   await end(HAND_OVER)
   expect(seen).toEqual({ reviews: [], compactions: [], prompts: [] })
@@ -35,7 +35,7 @@ test('a /fwd:auto-context the person types as the first turn after a compaction 
   expect(stored()).toEqual({ phase: 'measuring', reviewed: true, attempt: 1, review: 'person' })
   engine.tokens = 45_000
   await end(HAND_OVER)
-  expect(stored()).toEqual({ phase: 'watching', nextAskAt: 500_000 })
+  expect(stored()).toEqual({ phase: 'watching', steppedBackAt: 45_000 })
   expect(seen.compactions.length).toBe(1)
 })
 
@@ -49,25 +49,25 @@ test('a /fwd:auto-context the person types as the first turn after a compaction 
   await end(HAND_OVER)
   expect(seen.compactions.length).toBe(1)
   expect(toasts.at(-1)).toEqual(expect.stringContaining('a record review was run by hand, so the reset this mod had under way is dropped'))
-  expect(stored()).toEqual({ phase: 'watching', nextAskAt: 612_000 })
+  expect(stored()).toEqual({ phase: 'watching', steppedBackAt: 512_000 })
 })
 
 test('a /fwd:auto-context by hand whose skill never loads is no review: the turn that follows is told to end and ended as any other, and the mod asks for no review of its own on top of it', OPTIONS, async ($, on) => {
   const { seen, end, batch, reviewCommand, stored } = await session($, on, { tokens: 490_000 })
   await reviewCommand({ kind: 'sdk' })
-  expect(stored()).toEqual({ phase: 'watching', nextAskAt: 500_000, review: 'raised' })
+  expect(stored()).toEqual({ phase: 'watching', review: 'raised' })
   expect((await batch(503_000)).additionalContext?.length).toBe(1)
   expect((await batch(550_000)).preventContinuation).toBe(true)
   await end('')
   expect(seen).toEqual({ reviews: [], compactions: [], prompts: [] })
-  expect(stored()).toEqual({ phase: 'watching', nextAskAt: 650_000 })
+  expect(stored()).toEqual({ phase: 'watching', steppedBackAt: 550_000 })
 })
 
 test('a /fwd:auto-context that another plugin runs is a review of its own too: neither told to end nor ended, and its hand-over left to whoever ran it', OPTIONS, async ($, on) => {
   const { seen, end, batch, reviewCommand, loadSkill, stored } = await session($, on, { tokens: 490_000 })
   await reviewCommand({ kind: 'plugin', name: 'another-mod' })
   await loadSkill()
-  expect(stored()).toEqual({ phase: 'watching', nextAskAt: 500_000, review: 'person' })
+  expect(stored()).toEqual({ phase: 'watching', review: 'person' })
   expect(await batch(560_000)).toEqual({})
   await end(HAND_OVER)
   expect(seen).toEqual({ reviews: [], compactions: [], prompts: [] })
@@ -95,7 +95,7 @@ test("a review the agent starts with the skill's bare name is known as the agent
   const { batch, loadSkill, stored } = await session($, on, { tokens: 490_000 })
   await loadSkill()
   expect(await batch(505_000, undefined, { tool_name: 'Skill', tool_input: { skill: 'auto-context' } })).toEqual({})
-  expect(stored()).toEqual({ phase: 'watching', nextAskAt: 500_000, review: 'agent', reviewAfter: 'the-newest-row' })
+  expect(stored()).toEqual({ phase: 'watching', review: 'agent', reviewAfter: 'the-newest-row' })
   expect(await batch(560_000)).toEqual({})
 })
 
@@ -125,13 +125,13 @@ test("a review's start is kept in the session's state with who started it, the p
   const engine: Engine = { tokens: 300_000 }
   const { end, typeReview, agentBeginsReview, beginReview, stored } = await session($, on, engine)
   await typeReview()
-  expect(stored()).toEqual({ phase: 'watching', nextAskAt: 500_000, review: 'person' })
+  expect(stored()).toEqual({ phase: 'watching', review: 'person' })
   await end('The review typed by hand is done.')
-  expect(stored()).toEqual({ phase: 'watching', nextAskAt: 500_000 })
+  expect(stored()).toEqual({ phase: 'watching', steppedBackAt: 300_000 })
   await agentBeginsReview(310_000)
-  expect(stored()).toEqual({ phase: 'watching', nextAskAt: 500_000, review: 'agent', reviewAfter: 'the-newest-row' })
+  expect(stored()).toEqual({ phase: 'watching', steppedBackAt: 300_000, review: 'agent', reviewAfter: 'the-newest-row' })
   await end('The review the agent ran is done.')
-  expect(stored()).toEqual({ phase: 'watching', nextAskAt: 500_000 })
+  expect(stored()).toEqual({ phase: 'watching', steppedBackAt: 300_000 })
   engine.tokens = 512_000
   await end('ok')
   await beginReview()
@@ -141,7 +141,7 @@ test("a review's start is kept in the session's state with who started it, the p
 })
 
 test('after a reload in the middle of a review the person typed, the review is not ended where a turn would be, and the compaction is left to the person', OPTIONS, async ($, on) => {
-  const { seen, end, batch } = await session($, on, { tokens: 520_000, stored: { phase: 'watching', nextAskAt: 500_000, review: 'person' } })
+  const { seen, end, batch } = await session($, on, { tokens: 520_000, stored: { phase: 'watching', review: 'person' } })
   expect(await batch(560_000)).toEqual({})
   await end(HAND_OVER)
   expect(seen).toEqual({ reviews: [], compactions: [], prompts: [] })
@@ -150,17 +150,17 @@ test('after a reload in the middle of a review the person typed, the review is n
 })
 
 test('after a reload in the middle of a review the agent started when told to end, the review is not ended and its hand-over is followed by the reset', OPTIONS, async ($, on) => {
-  const { seen, end, batch } = await session($, on, { tokens: 520_000, stored: { phase: 'watching', nextAskAt: 500_000, told: true, review: 'agent' } })
+  const { seen, end, batch } = await session($, on, { tokens: 520_000, stored: { phase: 'watching', told: true, review: 'agent' } })
   expect(await batch(552_000)).toEqual({})
   await end(HAND_OVER)
   expect(seen).toEqual({ reviews: [], compactions: [expect.any(String)], prompts: [expect.any(String)] })
 })
 
 test('a review the person typed is left to the person even in a turn that was told to end', OPTIONS, async ($, on) => {
-  const { seen, end, stored } = await session($, on, { tokens: 520_000, stored: { phase: 'watching', nextAskAt: 500_000, told: true, review: 'person' } })
+  const { seen, end, stored } = await session($, on, { tokens: 520_000, stored: { phase: 'watching', told: true, review: 'person' } })
   await end(HAND_OVER)
   expect(seen).toEqual({ reviews: [], compactions: [], prompts: [] })
-  expect(stored()).toEqual({ phase: 'watching', nextAskAt: 620_000 })
+  expect(stored()).toEqual({ phase: 'watching', steppedBackAt: 520_000 })
 })
 
 test('a /fwd:auto-context the person typed that runs before the review the mod asked for leaves the compaction to the person, and the mod says that its own reset is dropped', OPTIONS, async ($, on) => {

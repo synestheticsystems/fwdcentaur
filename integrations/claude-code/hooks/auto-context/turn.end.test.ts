@@ -87,7 +87,7 @@ test('a review the agent starts in the batch that gives the first size after a c
   await end('ok')
   await end(HAND_OVER)
   expect(await agentBeginsReview(45_000)).toEqual({})
-  expect(stored()).toEqual({ phase: 'watching', nextAskAt: 500_000, review: 'agent', reviewAfter: 'the-newest-row' })
+  expect(stored()).toEqual({ phase: 'watching', review: 'agent', reviewAfter: 'the-newest-row' })
 })
 
 test('a review the agent starts before any response has given the size a compaction left is kept as the size settles the reset, and is over with its turn where none is read in it', OPTIONS, async ($, on) => {
@@ -99,7 +99,7 @@ test('a review the agent starts before any response has given the size a compact
   expect(stored()).toEqual({ phase: 'measuring', reviewed: true, attempt: 1 })
   await agentBeginsReview(undefined)
   await batch(45_000)
-  expect(stored()).toEqual({ phase: 'watching', nextAskAt: 500_000, review: 'agent', reviewAfter: 'the-newest-row' })
+  expect(stored()).toEqual({ phase: 'watching', review: 'agent', reviewAfter: 'the-newest-row' })
 })
 
 test('a turn that was told to end and ran the review itself is followed by the reset, with no second review', OPTIONS, async ($, on) => {
@@ -118,7 +118,7 @@ test('a hand-over printed in a turn that was told to end, with no review that th
   await batch(503_000)
   await end(HAND_OVER)
   expect(seen).toEqual({ reviews: [], compactions: [], prompts: [] })
-  expect(stored()).toEqual({ phase: 'watching', nextAskAt: 603_000 })
+  expect(stored()).toEqual({ phase: 'watching', steppedBackAt: 503_000 })
 })
 
 test('a turn the person stops after it was told to end, ran the review itself and printed its hand-over is followed by no compaction and no new start', OPTIONS, async ($, on) => {
@@ -143,5 +143,5 @@ test('a turn the person stops before the size a compaction left is known changes
   await end('', 'aborted')
   engine.tokens = 30_000
   await end('ok')
-  expect(stored()).toEqual({ phase: 'watching', nextAskAt: 500_000 })
+  expect(stored()).toEqual({ phase: 'watching' })
 })

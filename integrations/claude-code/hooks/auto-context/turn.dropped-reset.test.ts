@@ -96,7 +96,7 @@ test('a /compact queued for a reset with no review that makes one with a review 
 })
 
 test('after a reload that lost the dropped /compact, that /compact is still left out when its turn comes', OPTIONS, async ($, on) => {
-  const { summarized } = await session($, on, { tokens: 512_000, stored: { phase: 'watching', nextAskAt: 500_000, roomFrom: 512_000 } })
+  const { summarized } = await session($, on, { tokens: 512_000, stored: { phase: 'watching', roomFrom: 512_000 } })
   await compact($, [say('user', 'earlier talk')], { instructions: summaryInstructions(true) })
   expect(summarized).toEqual([])
 })
@@ -178,7 +178,7 @@ test('a turn cut off while a second /compact is still to be tried drops the rese
   await end(HAND_OVER)
   await end('', 'aborted')
   expect(toasts.at(-1)).toEqual(expect.stringContaining(DROPPED))
-  expect(stored()).toEqual({ phase: 'watching', nextAskAt: 500_000, roomFrom: 512_000 })
+  expect(stored()).toEqual({ phase: 'watching', roomFrom: 512_000 })
   await end('ok')
   expect(seen).toEqual({ reviews: [expect.any(String), expect.any(String)], compactions: [expect.any(String)], prompts: [] })
 })
@@ -192,7 +192,7 @@ test('so does one whose own size is the first to show that the compaction left t
   await end('', 'aborted')
   expect(seen.compactions.length).toBe(1)
   expect(toasts.at(-1)).toEqual(expect.stringContaining(DROPPED))
-  expect(stored()).toEqual({ phase: 'watching', nextAskAt: 500_000, roomFrom: 512_000 })
+  expect(stored()).toEqual({ phase: 'watching', roomFrom: 512_000 })
 })
 
 test('a turn cut off before any response has given the size a compaction left is kept in mind: a turn’s end that then shows the context as large as before says that the reset is dropped, and is followed by the review and by no /compact', OPTIONS, async ($, on) => {

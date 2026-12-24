@@ -22,7 +22,7 @@ for (const name of RAISED_AS) {
     await end(HAND_OVER)
     expect(seen).toEqual({ reviews: [], compactions: [], prompts: [] })
     expect(toasts).toEqual([])
-    expect(stored()).toEqual({ phase: 'watching', nextAskAt: 660_000 })
+    expect(stored()).toEqual({ phase: 'watching', steppedBackAt: 560_000 })
     // The turn after it is told to end again, once the context has grown.
     expect((await batch(661_000)).additionalContext?.length).toBe(1)
   })
@@ -75,7 +75,7 @@ test('a /handoff whose turn dies before any response has given the size a compac
   await clock.advance(2 * A_MOMENT)
   expect(seen).toEqual({ reviews: [expect.any(String)], compactions: [expect.any(String)], prompts: [] })
   expect(toasts.length).toBe(said)
-  expect(stored()).toEqual({ phase: 'watching', nextAskAt: 612_000 })
+  expect(stored()).toEqual({ phase: 'watching', steppedBackAt: 512_000 })
 })
 
 test('a handoff in the turn that first shows a compaction useless leaves all to the person, though a turn was cut off before it: the one notice is that of the handoff', OPTIONS, async ($, on) => {
@@ -90,19 +90,19 @@ test('a handoff in the turn that first shows a compaction useless leaves all to 
   await end(HAND_OVER)
   expect(toasts.slice(said)).toEqual([expect.stringContaining(DROPPED_BY_HAND)])
   expect(seen.reviews.length).toBe(1)
-  expect(stored()).toEqual({ phase: 'watching', nextAskAt: 612_000 })
+  expect(stored()).toEqual({ phase: 'watching', steppedBackAt: 512_000 })
 })
 
 test('a hand-over that the agent wrote with the handoff skill in a turn that was told to end is followed by no compaction', OPTIONS, async ($, on) => {
   const { seen, toasts, end, batch, agentHandsOff, stored } = await session($, on, { tokens: 400_000 })
   expect((await batch(503_000)).additionalContext?.length).toBe(1)
   expect(await agentHandsOff(520_000)).toEqual({})
-  expect(stored()).toEqual({ phase: 'watching', nextAskAt: 500_000, told: true, review: 'handoff' })
+  expect(stored()).toEqual({ phase: 'watching', told: true, review: 'handoff' })
   expect(await batch(552_000)).toEqual({})
   await end(HAND_OVER)
   expect(seen).toEqual({ reviews: [], compactions: [], prompts: [] })
   expect(toasts).toEqual([])
-  expect(stored()).toEqual({ phase: 'watching', nextAskAt: 652_000 })
+  expect(stored()).toEqual({ phase: 'watching', steppedBackAt: 552_000 })
 })
 
 test("a handoff the agent starts with the skill's bare name is known as a handoff", OPTIONS, async ($, on) => {
@@ -178,7 +178,7 @@ test('a handoff the agent starts once the person’s own review runs leaves that
   const { agentHandsOff, typeReview, stored } = await session($, on, { tokens: 490_000 })
   await typeReview()
   await agentHandsOff(505_000)
-  expect(stored()).toEqual({ phase: 'watching', nextAskAt: 500_000, review: 'person' })
+  expect(stored()).toEqual({ phase: 'watching', review: 'person' })
 })
 
 test("a subagent's load of the handoff skill leaves the main turn's size controls on", OPTIONS, async ($, on) => {

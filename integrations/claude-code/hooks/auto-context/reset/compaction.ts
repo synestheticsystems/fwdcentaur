@@ -2,7 +2,7 @@ import type { EngineInterface, SessionCompactInput, SessionCompactResult } from 
 
 import type { AutoContextState } from '../../../types'
 import { isLeftToThePerson, keepingReview } from '../review/starter'
-import { changeStored, moveTo, stored, waitingForGrowth, watchingAfterDrop, watchingFrom } from '../state'
+import { changeStored, moveTo, stored, waitingForGrowth, watchingAfterDrop, WATCHING } from '../state'
 import type { Phase } from '../state'
 import { notice, RESET_DROPPED, RESET_NOTE, SUMMARY_SHAPE, summaryInstructions, thousands } from '../words'
 import { keptFromHandOver } from './kept'
@@ -15,8 +15,8 @@ const COMPACTION_ATTEMPTS = 2
 /** A reset as its /compact is queued: whether a review came before it, and which attempt this is. */
 type Reset = Pick<Phase<'compacting'>, 'reviewed' | 'attempt'>
 
-/** A /compact of the mod's that has yet to settle: the reset it is to make, the start that comes after it, and the context's size as it was called for. */
-type QueuedCompaction = { reset: Reset; start: NewStart; tokens: number }
+/** A /compact of the mod's that has yet to settle: the reset it is to make, the start that comes after it, and the context's size as it was called for, if that could be read. */
+type QueuedCompaction = { reset: Reset; start: NewStart; size: number | undefined }
 
 /**
  * The /compact this mod has queued and that has yet to settle. One waits at a time: the turn a
@@ -56,9 +56,9 @@ export function takeKeptRow(): string | undefined {
  * runs, and a turn is still running when its `turn.complete` hooks fire). Where one of the mod's
  * still waits, queued for a reset that has been dropped since, it is left to make this one.
  */
-export async function compactAfterThisHook($: EngineInterface, reset: Reset, tokens: number, threshold: number): Promise<void> {
+export async function compactAfterThisHook($: EngineInterface, reset: Reset, size: number | undefined, threshold: number): Promise<void> {
   // The start is this reset's own, in place of any that an earlier one still owes.
-  const called: QueuedCompaction = { reset, start: startAfter(reset.reviewed), tokens }
+  const called: QueuedCompaction = { reset, start: startAfter(reset.reviewed), size }
   await moveTo($, { phase: 'compacting', reviewed: reset.reviewed, attempt: reset.attempt })
   startIsToCome(called.start)
   if (queued !== undefined) {
@@ -92,23 +92,23 @@ export async function compactAfterThisHook($: EngineInterface, reset: Reset, tok
  * and nothing is stored, said or started here.
  */
 async function runCompaction($: EngineInterface, compaction: QueuedCompaction, threshold: number): Promise<void> {
-  let failed: { outcome: string; tokens: number }
+  let failed: { outcome: string; size: number | undefined }
   try {
     const { text } = await $.command.run({ command: 'compact', args: summaryInstructions(compaction.reset.reviewed) })
     const after = (await $.session.usage()).context.tokens
     if (after === undefined || after < threshold) {
       const { reset, start } = compaction
-      if (await settleCompaction($, after === undefined ? { phase: 'measuring', reviewed: reset.reviewed, attempt: reset.attempt } : watchingFrom(threshold))) {
+      if (await settleCompaction($, after === undefined ? { phase: 'measuring', reviewed: reset.reviewed, attempt: reset.attempt } : WATCHING)) {
         startIsOwed(start)
       }
       return
     }
-    failed = { outcome: `the context is still at ${thousands(after)} tokens${text ? ` (${text})` : ''}`, tokens: after }
+    failed = { outcome: `the context is still at ${thousands(after)} tokens${text ? ` (${text})` : ''}`, size: after }
   } catch (error) {
-    failed = { outcome: String(error), tokens: compaction.tokens }
+    failed = { outcome: String(error), size: compaction.size }
   }
   const { reset } = compaction
-  if (await settleCompaction($, afterFailedCompaction(reset, failed.tokens, threshold))) {
+  if (await settleCompaction($, afterFailedCompaction(reset, failed.size))) {
     // No start follows either way, so the session stands idle, and nothing else says why.
     await notice(
       $,
@@ -138,8 +138,8 @@ async function settleCompaction($: EngineInterface, next: AutoContextState): Pro
 }
 
 /** Where a reset stands once its /compact has left the context as large as before: one more attempt to come, or after the last, the wait before the mod acts again. */
-function afterFailedCompaction(reset: Reset, tokens: number, threshold: number): AutoContextState {
-  return isLastAttempt(reset) ? waitingForGrowth(tokens, threshold) : { phase: 'compacting', reviewed: reset.reviewed, attempt: reset.attempt + 1 }
+function afterFailedCompaction(reset: Reset, size: number | undefined): AutoContextState {
+  return isLastAttempt(reset) ? waitingForGrowth(size) : { phase: 'compacting', reviewed: reset.reviewed, attempt: reset.attempt + 1 }
 }
 
 /**
@@ -157,10 +157,10 @@ function afterFailedCompaction(reset: Reset, tokens: number, threshold: number):
  */
 export async function settleByFirstSize($: EngineInterface, awaited: Phase<'measuring'>, size: number, threshold: number): Promise<AutoContextState> {
   if (size < threshold) {
-    return keepingReview(watchingFrom(threshold), awaited)
+    return keepingReview(WATCHING, awaited)
   }
   if (awaited.dropped === 'byHand') {
-    return keepingReview(waitingForGrowth(size, threshold), awaited)
+    return keepingReview(waitingForGrowth(size), awaited)
   }
   if (isLastAttempt(awaited)) {
     dropNewStart()
@@ -168,7 +168,7 @@ export async function settleByFirstSize($: EngineInterface, awaited: Phase<'meas
   } else if (awaited.dropped === 'cutOff' && !isLeftToThePerson(awaited)) {
     return keepingReview(await dropCutOffReset($, size, threshold), awaited)
   }
-  return keepingReview(afterFailedCompaction(awaited, size, threshold), awaited)
+  return keepingReview(afterFailedCompaction(awaited, size), awaited)
 }
 
 /**
@@ -178,13 +178,13 @@ export async function settleByFirstSize($: EngineInterface, awaited: Phase<'meas
  * stopped the turn: the engine names no cause, and input that arrives while a turn runs may end it
  * so too.
  */
-export async function dropCutOffReset($: EngineInterface, tokens: number, threshold: number): Promise<AutoContextState> {
+export async function dropCutOffReset($: EngineInterface, size: number | undefined, threshold: number): Promise<AutoContextState> {
   await notice(
     $,
     "a turn was cut off before this mod's /compact had reset the session, so the reset is dropped. " +
       `The record review is asked for again at the end of the first turn after it that ends with an answer, unless the context is below ${thousands(threshold)} tokens by then`,
   )
-  return watchingAfterDrop(tokens, threshold)
+  return watchingAfterDrop(size)
 }
 
 /** Whether a reset has no /compact left to try once this one has left the context as large as before. */
@@ -228,12 +228,12 @@ export async function answerCompaction($: EngineInterface, compaction: SessionCo
  * turn ends. One that was left out changes nothing, and neither does one computed ahead of time,
  * which installs nothing.
  */
-export async function conversationCompacted($: EngineInterface, compaction: SessionCompactInput, result: SessionCompactResult, threshold: number): Promise<void> {
+export async function conversationCompacted($: EngineInterface, compaction: SessionCompactInput, result: SessionCompactResult): Promise<void> {
   if (compaction.agentId !== undefined || compaction.trigger === 'precompute' || result.skip !== undefined || isTheModsCompaction(compaction)) {
     return
   }
   dropNewStart()
-  await changeStored($, held => (held === null ? held : keepingReview(watchingFrom(threshold), held)))
+  await changeStored($, held => (held === null ? held : keepingReview(WATCHING, held)))
 }
 
 /** Whether a compaction is one that a /compact of this mod's raised: the main conversation's, started with the words the mod runs /compact with, which nobody types. */

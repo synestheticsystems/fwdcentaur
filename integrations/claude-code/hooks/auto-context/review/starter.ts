@@ -36,9 +36,9 @@ export function isTheModsOwn(origin: PromptOrigin): boolean {
  * that never comes to a review must not pass for one. It takes over a review the mod or the agent
  * started in the turn it is taken up in: what follows that turn is then the person's to decide.
  */
-export async function reviewRaisedByHand($: EngineInterface, threshold: number): Promise<void> {
+export async function reviewRaisedByHand($: EngineInterface): Promise<void> {
   await changeStored($, held => {
-    const current = standing(held, threshold)
+    const current = standing(held)
     return current.review === 'person' || current.review === 'raised' ? current : { ...current, review: 'raised' }
   })
 }

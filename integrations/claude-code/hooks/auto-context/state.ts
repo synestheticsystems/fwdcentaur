@@ -15,29 +15,48 @@ export type Phase<P extends AutoContextState['phase']> = Extract<AutoContextStat
 /** How far the context grows past a review that was cut off, that never began or that was left to the person, or past the last attempt of a reset, before the mod acts again. */
 export const ASK_AGAIN_AFTER = 100_000
 
-/** The state as stored, or as it stands before anything was: watching from the threshold. */
-export function standing(stored: AutoContextState | null, threshold: number): AutoContextState {
-  return stored ?? watchingFrom(threshold)
-}
-
 /** Watching for the context to reach the threshold: where a session starts, and where a reset that is done leaves it. */
-export function watchingFrom(threshold: number): Phase<'watching'> {
-  return { phase: 'watching', nextAskAt: threshold }
+export const WATCHING: Phase<'watching'> = { phase: 'watching' }
+
+/** The state as stored, or as it stands before anything was: watching from the threshold. */
+export function standing(stored: AutoContextState | null): AutoContextState {
+  return stored ?? WATCHING
 }
 
-/** Watching, and asking again only once the context has grown: where the mod stands after what it steps back from. */
-export function waitingForGrowth(tokens: number, threshold: number): AutoContextState {
-  return { phase: 'watching', nextAskAt: Math.max(threshold, tokens + ASK_AGAIN_AFTER) }
+/** Watching, and asking again only once the context has grown past this size: where the mod stands after what it steps back from. With no size to count from there is no wait. */
+export function waitingForGrowth(size: number | undefined): Phase<'watching'> {
+  return size === undefined ? WATCHING : { ...WATCHING, steppedBackAt: size }
 }
 
 /**
  * Watching, with the review still due at the threshold: where the mod stands once a turn that was cut
- * off has dropped a reset. The session can stand far past the threshold by then,
- * so the next running turn has its room from the size of the drop: counted from the threshold, it
- * could be ended with no warning.
+ * off has dropped a reset. The session can stand far past the threshold by then, so the next running
+ * turn has its room from the size of the drop: counted from the threshold, it could be ended with no
+ * warning.
  */
-export function watchingAfterDrop(tokens: number, threshold: number): Phase<'watching'> {
-  return { ...watchingFrom(threshold), roomFrom: Math.max(threshold, tokens) }
+export function watchingAfterDrop(size: number | undefined): Phase<'watching'> {
+  return size === undefined ? WATCHING : { ...WATCHING, roomFrom: size }
+}
+
+/** The size at which the review is next due. The threshold is not stored, so it is always the one that is set now. */
+export function nextAskAt({ steppedBackAt }: Phase<'watching'>, threshold: number): number {
+  return steppedBackAt === undefined ? threshold : Math.max(threshold, steppedBackAt + ASK_AGAIN_AFTER)
+}
+
+/**
+ * What a size just read leaves of a watching state, the same state where it changes nothing. The
+ * wait for growth is over once the context has shrunk below the size it is counted from, by a
+ * compaction, a rewind or a /clear: the review is then due at the threshold again. The room counted
+ * from a dropped reset is over below the threshold.
+ */
+export function watchingAt(watching: Phase<'watching'>, size: number, threshold: number): Phase<'watching'> {
+  const { steppedBackAt, roomFrom, ...rest } = watching
+  const waits = steppedBackAt !== undefined && size >= steppedBackAt
+  const hasRoom = roomFrom !== undefined && size >= threshold
+  if (waits === (steppedBackAt !== undefined) && hasRoom === (roomFrom !== undefined)) {
+    return watching
+  }
+  return { ...rest, ...(waits ? { steppedBackAt } : {}), ...(hasRoom ? { roomFrom } : {}) }
 }
 
 /** What the session's state holds of where the mod stands, or nothing before the mod has stored any. */

@@ -41,7 +41,7 @@ test('a review the person raises while the mod is still saying what a batch’s 
   await reviewCommand({ kind: 'sdk' })
   taken()
   await answered
-  expect(stored()).toEqual({ phase: 'watching', nextAskAt: 612_000, review: 'raised' })
+  expect(stored()).toEqual({ phase: 'watching', steppedBackAt: 512_000, review: 'raised' })
 })
 
 test('a running turn that passes the threshold is told to end, once, and runs on', OPTIONS, async ($, on) => {
@@ -110,8 +110,6 @@ test('a turn the person stops after it was told to end starts no review, and the
   expect((await batch(506_000)).additionalContext?.length).toBe(1)
 })
 
-// Read at a turn's end, a size below the threshold puts the review back at the threshold whatever
-// stood before, so a wait for growth kept by mistake shows only where a batch gives the size.
 test('where a batch gives the first size after a turn that was cut off, and it is below the threshold, the review is due at the threshold again, not after a wait for growth', OPTIONS, async ($, on) => {
   const engine: Engine = { tokens: 512_000 }
   const { end, batch, stored } = await session($, on, engine)
@@ -120,7 +118,7 @@ test('where a batch gives the first size after a turn that was cut off, and it i
   await end('', 'aborted')
   expect(stored()).toEqual({ phase: 'measuring', reviewed: true, attempt: 1, dropped: 'cutOff' })
   await batch(450_000)
-  expect(stored()).toEqual({ phase: 'watching', nextAskAt: 500_000 })
+  expect(stored()).toEqual({ phase: 'watching' })
 })
 
 test('while the mod waits after a /fwd:auto-context typed by hand, a running turn is not told to end', OPTIONS, async ($, on) => {
@@ -140,7 +138,7 @@ test('a running turn in a session whose window is no larger than the threshold i
 })
 
 test('a turn that was told to end before a reload is not told a second time after it, and its end forgets the telling', OPTIONS, async ($, on) => {
-  const { end, batch } = await session($, on, { tokens: 520_000, stored: { phase: 'watching', nextAskAt: 500_000, told: true } })
+  const { end, batch } = await session($, on, { tokens: 520_000, stored: { phase: 'watching', told: true } })
   expect(await batch(530_000)).toEqual({})
   await end('', 'aborted')
   expect((await batch(531_000)).additionalContext?.length).toBe(1)

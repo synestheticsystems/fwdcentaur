@@ -80,7 +80,7 @@ test('a compaction whose size cannot be read yet is followed by the new start, a
   expect(await batch(undefined)).toEqual({})
   expect(stored()).toEqual({ phase: 'measuring', reviewed: true, attempt: 1 })
   expect(await batch(45_000)).toEqual({})
-  expect(stored()).toEqual({ phase: 'watching', nextAskAt: 500_000 })
+  expect(stored()).toEqual({ phase: 'watching' })
   expect((await batch(503_000)).additionalContext?.length).toBe(1)
 })
 
@@ -141,7 +141,7 @@ test('a turn cut off before the queued /compact has run is followed by no compac
   await clock.advance(1_000 + 2 * A_MOMENT)
   expect(seen).toEqual({ reviews: [expect.any(String)], compactions: [], prompts: [] })
   expect(summarized).toEqual([])
-  expect(stored()).toEqual({ phase: 'watching', nextAskAt: 500_000, roomFrom: 512_000 })
+  expect(stored()).toEqual({ phase: 'watching', roomFrom: 512_000 })
 })
 
 test('a /fwd:auto-context the person typed that runs ahead of the queued /compact drops the reset: the /compact is left out, and the session is not started', OPTIONS, async ($, on) => {
@@ -153,7 +153,7 @@ test('a /fwd:auto-context the person typed that runs ahead of the queued /compac
   await clock.advance(1_000 + 2 * A_MOMENT)
   expect(seen).toEqual({ reviews: [expect.any(String)], compactions: [], prompts: [] })
   expect(toasts.some(t => t.includes('a record review was run by hand, so the reset this mod had under way is dropped'))).toBe(true)
-  expect(stored()).toEqual({ phase: 'watching', nextAskAt: 612_000 })
+  expect(stored()).toEqual({ phase: 'watching', steppedBackAt: 512_000 })
 })
 
 test('a reset the person made by hand settles the /compact the mod had to come: none is run, and the session is not started', OPTIONS, async ($, on) => {
@@ -177,7 +177,7 @@ test('after a reload that lost the queued /compact once it had run, the next tur
   const { seen, end, stored } = await session($, on, { tokens: 38_000, stored: COMPACTION_OF_THE_MODS_QUEUED })
   await end('ok')
   expect(seen).toEqual({ reviews: [], compactions: [], prompts: [] })
-  expect(stored()).toEqual({ phase: 'watching', nextAskAt: 500_000 })
+  expect(stored()).toEqual({ phase: 'watching' })
 })
 
 test('after a reload that lost the queued /compact before it ran, the next turn runs it, and one new start follows', OPTIONS, async ($, on) => {

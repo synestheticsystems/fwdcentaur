@@ -63,7 +63,7 @@ export const register: Register = (on, options) => {
   // and does not when it is made from a timer, as it is here.
   on('command.run', { command: REVIEW_COMMANDS }, async ($, e, next) => {
     if (!isTheModsOwn(e.origin)) {
-      await reviewRaisedByHand($, threshold)
+      await reviewRaisedByHand($)
     }
     return next(e)
   })
@@ -87,7 +87,7 @@ export const register: Register = (on, options) => {
   // not the mod's own ends the reset the mod had under way.
   on('session.compact', async ($, e, next) => {
     const result = (await answerCompaction($, e)) ?? (await next({ ...e, instructions: summarizerInstructions(e) }))
-    await conversationCompacted($, e, result, threshold)
+    await conversationCompacted($, e, result)
     return result
   })
 

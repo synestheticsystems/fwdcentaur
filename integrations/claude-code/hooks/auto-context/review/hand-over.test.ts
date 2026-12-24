@@ -104,7 +104,7 @@ test('such a hand-over in a turn that was not told to end is left alone, and the
   await agentBeginsReview(505_000)
   await end('The report is read and answered.')
   expect(seen).toEqual({ reviews: [], compactions: [], prompts: [] })
-  expect(stored()).toEqual({ phase: 'watching', nextAskAt: 605_000 })
+  expect(stored()).toEqual({ phase: 'watching', steppedBackAt: 505_000 })
 })
 
 test('a review the agent ran that wrote no hand-over is followed by the one the mod asks for', OPTIONS, async ($, on) => {

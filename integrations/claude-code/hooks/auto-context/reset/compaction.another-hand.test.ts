@@ -13,7 +13,7 @@ test('a /compact of the person’s that has its turn before the review the mod a
   const { seen, end, typeCompact, beginReview, stored } = await session($, on, engine)
   await end('ok')
   await typeCompact()
-  expect(stored()).toEqual({ phase: 'watching', nextAskAt: 500_000 })
+  expect(stored()).toEqual({ phase: 'watching' })
   await beginReview()
   engine.tokens = 48_000
   await end(HAND_OVER)
@@ -28,7 +28,7 @@ test('a /compact of the person’s that has its turn before the mod’s ends the
   await clock.advance(1_000 + 2 * A_MOMENT)
   expect(summarized).toEqual([expect.stringContaining('stress the parser work')])
   expect(seen).toEqual({ reviews: [expect.any(String)], compactions: [], prompts: [] })
-  expect(stored()).toEqual({ phase: 'watching', nextAskAt: 500_000 })
+  expect(stored()).toEqual({ phase: 'watching' })
 })
 
 test('where the review the mod asked for never comes and the person has compacted meanwhile, the next turn that passes the threshold is told to end, and is ended', OPTIONS, async ($, on) => {
@@ -64,7 +64,7 @@ test('a compaction the engine starts in the middle of a review the person typed 
   await end('ok')
   await typeReview()
   await compactAs('auto')
-  expect(stored()).toEqual({ phase: 'watching', nextAskAt: 500_000, review: 'person' })
+  expect(stored()).toEqual({ phase: 'watching', review: 'person' })
   expect(await batch(560_000)).toEqual({})
 })
 

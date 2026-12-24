@@ -34,7 +34,7 @@ export async function askForReview($: EngineInterface, tokens: number, threshold
       // review asked for once more. One of the person's, or a handoff, that runs meanwhile decides
       // at its turn's end.
       await changeStored($, held =>
-        held?.phase === 'reviewing' && held.askedAt === tokens && !isLeftToThePerson(held) ? waitingForGrowth(tokens, threshold) : held,
+        held?.phase === 'reviewing' && held.askedAt === tokens && !isLeftToThePerson(held) ? waitingForGrowth(tokens) : held,
       )
     })
   })

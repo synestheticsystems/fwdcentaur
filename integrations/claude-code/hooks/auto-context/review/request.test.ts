@@ -59,9 +59,10 @@ test('a review that dies on an error, as one that no longer fits the window does
 
 test('a /fwd:auto-context that cannot run says so, and is asked for again only after the context grows', OPTIONS, async ($, on) => {
   const engine: Engine = { tokens: 512_000, refuseReview: true }
-  const { seen, toasts, end } = await session($, on, engine)
+  const { seen, toasts, end, stored } = await session($, on, engine)
   await end('ok')
   expect(toasts.some(t => t.includes('/fwd:auto-context did not run'))).toBe(true)
+  expect(stored()).toEqual({ phase: 'watching', steppedBackAt: 512_000 })
   engine.refuseReview = false
   engine.tokens = 560_000
   await end('ok')
@@ -80,7 +81,7 @@ test('a /fwd:auto-context of the mod’s that is refused only after the person h
   await turnEnds(HAND_OVER)
   await clock.advance(1_000)
   expect(toasts.some(t => t.includes('/fwd:auto-context did not run'))).toBe(true)
-  expect(stored()).toEqual({ phase: 'watching', nextAskAt: 630_000 })
+  expect(stored()).toEqual({ phase: 'watching', steppedBackAt: 530_000 })
 })
 
 test('a /fwd:auto-context of the mod’s that is refused only after the review has been asked for once more leaves the second to come', OPTIONS, async ($, on) => {

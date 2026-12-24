@@ -7,7 +7,7 @@ import { handOverSince, isReviewedHandOver } from './review/hand-over'
 import { askForReview } from './review/request'
 import { forgetReview, isLeftToThePerson, keepingReview, reviewRuns, reviewStartedIn, withAgentsReview } from './review/starter'
 import type { ToolCall } from './review/starter'
-import { ASK_AGAIN_AFTER, changeStored, moveTo, standing, stored, waitingForGrowth, watchingFrom } from './state'
+import { ASK_AGAIN_AFTER, changeStored, moveTo, nextAskAt, standing, stored, waitingForGrowth, WATCHING, watchingAt } from './state'
 import type { Phase } from './state'
 import { endedHere, endSoon, notice } from './words'
 
@@ -36,22 +36,22 @@ type EndedTurn = { readonly answer: string; readonly reason: TurnCompleteReason 
  */
 export async function sizeControlled($: EngineInterface, calls: readonly ToolCall[], result: BatchResult, threshold: number): Promise<BatchResult> {
   const { context } = await $.session.usage()
-  const current = standing(await stored($), threshold)
+  const current = standing(await stored($))
   const settled = await settledBySize($, current, context.tokens, threshold)
   const started = await reviewStartedIn($, calls)
   if (withAgentsReview(settled, started) !== current) {
-    // The agent has started a review, or the size a compaction left has been read: where the
+    // The agent has started a review, or the size has settled a reset or ended a wait: where the
     // mod stands has moved, and no such batch is one to tell a turn to end at, or to end it at.
     // The person can raise a review of their own meanwhile, whose mark then stands.
-    await changeStored($, held => withAgentsReview(keepingReview(settled, standing(held, threshold)), started))
+    await changeStored($, held => withAgentsReview(keepingReview(settled, standing(held)), started))
     return result
   }
   // The size is watched for a review still to be asked for, and never under a running one.
   const tokens = context.tokens ?? 0
-  if (current.phase !== 'watching' || reviewRuns(current) || context.window <= threshold || tokens < current.nextAskAt) {
+  if (current.phase !== 'watching' || reviewRuns(current) || context.window <= threshold || tokens < nextAskAt(current, threshold)) {
     return result
   }
-  const endedAt = (current.roomFrom ?? current.nextAskAt) + ENDED_AFTER
+  const endedAt = Math.max(nextAskAt(current, threshold), current.roomFrom ?? 0) + ENDED_AFTER
   if (tokens >= endedAt) {
     return { ...result, preventContinuation: true, stopReason: endedHere(tokens) }
   }
@@ -62,9 +62,15 @@ export async function sizeControlled($: EngineInterface, calls: readonly ToolCal
   return { ...result, additionalContext: [...(result.additionalContext ?? []), endSoon(tokens, endedAt)] }
 }
 
-/** Where the mod stands once a size has been read, or the same state where that decides nothing: the first one after a compaction settles the reset that awaited it. */
+/** Where the mod stands once a size has been read, or the same state where that decides nothing: the first one after a compaction settles the reset that awaited it, and one below the size that the mod waits for growth from ends that wait. */
 async function settledBySize($: EngineInterface, current: AutoContextState, size: number | undefined, threshold: number): Promise<AutoContextState> {
-  return current.phase === 'measuring' && size !== undefined ? settleByFirstSize($, current, size, threshold) : current
+  if (size === undefined) {
+    return current
+  }
+  if (current.phase === 'measuring') {
+    return settleByFirstSize($, current, size, threshold)
+  }
+  return current.phase === 'watching' ? watchingAt(current, size, threshold) : current
 }
 
 /**
@@ -87,31 +93,31 @@ export async function mainTurnCompleted($: EngineInterface, turn: EndedTurn, thr
  */
 async function decideWhatFollows($: EngineInterface, turn: EndedTurn, threshold: number): Promise<void> {
   const { context } = await $.session.usage()
-  const before = standing(await stored($), threshold)
-  const current = await settledBySize($, before, context.tokens, threshold)
-  const tokens = context.tokens ?? 0
+  const before = standing(await stored($))
+  const size = context.tokens
+  const current = await settledBySize($, before, size, threshold)
   const cutOff = turn.reason === 'aborted'
 
   if (isLeftToThePerson(current)) {
-    await leaveToThePerson($, current, tokens, threshold)
+    await leaveToThePerson($, current, size)
   } else if (cutOff && current.phase === 'measuring') {
     // No response has given the size a compaction left, so what the reset came to is not known
     // here: the first size read decides, and tries no further /compact.
     await moveTo($, { phase: 'measuring', reviewed: current.reviewed, attempt: current.attempt, dropped: current.dropped ?? 'cutOff' })
   } else if (cutOff && current.phase === 'compacting') {
-    await moveTo($, await dropCutOffReset($, tokens, threshold))
+    await moveTo($, await dropCutOffReset($, size, threshold))
   } else if (cutOff && (current.phase === 'reviewing' || current.review !== undefined)) {
     // The turn was cut off with a review running or asked for: the context grows before the mod
     // asks again.
-    await moveTo($, waitingForGrowth(tokens, threshold))
+    await moveTo($, waitingForGrowth(size))
   } else if (current.phase === 'measuring') {
     if (current.review !== undefined) {
       await forgetReview($)
     }
   } else if (current.phase === 'compacting') {
-    await turnEndedCompacting($, current, context.tokens, threshold)
+    await turnEndedCompacting($, current, size, threshold)
   } else if (current.phase === 'reviewing') {
-    await turnEndedReviewing($, current, turn.answer, context.tokens, threshold)
+    await turnEndedReviewing($, current, turn.answer, size, threshold)
   } else {
     await turnEndedWatching($, current, current !== before, turn, context, threshold)
   }
@@ -125,7 +131,7 @@ async function decideWhatFollows($: EngineInterface, turn: EndedTurn, threshold:
  * is not seen here. A review that was raised and has not begun by the turn's end is still to come
  * behind this turn, or never loaded: neither way is a review of the mod's own due on top of it.
  */
-async function leaveToThePerson($: EngineInterface, current: AutoContextState, tokens: number, threshold: number): Promise<void> {
+async function leaveToThePerson($: EngineInterface, current: AutoContextState, size: number | undefined): Promise<void> {
   dropNewStart()
   const isMeasuring = current.phase === 'measuring'
   if (current.phase !== 'watching' && !(isMeasuring && current.dropped === 'byHand')) {
@@ -137,7 +143,7 @@ async function leaveToThePerson($: EngineInterface, current: AutoContextState, t
     )
   }
   // With no size read since a compaction, the wait for growth is counted from the first one that is.
-  await moveTo($, isMeasuring ? { phase: 'measuring', reviewed: current.reviewed, attempt: current.attempt, dropped: 'byHand' } : waitingForGrowth(tokens, threshold))
+  await moveTo($, isMeasuring ? { phase: 'measuring', reviewed: current.reviewed, attempt: current.attempt, dropped: 'byHand' } : waitingForGrowth(size))
 }
 
 /**
@@ -153,7 +159,7 @@ async function turnEndedCompacting($: EngineInterface, pending: Phase<'compactin
       await forgetReview($)
     }
   } else if (size < threshold) {
-    await moveTo($, watchingFrom(threshold))
+    await moveTo($, WATCHING)
   } else {
     await compactAfterThisHook($, { reviewed: pending.reviewed, attempt: pending.attempt }, size, threshold)
   }
@@ -169,11 +175,11 @@ async function turnEndedCompacting($: EngineInterface, pending: Phase<'compactin
  */
 async function turnEndedReviewing($: EngineInterface, asked: Phase<'reviewing'>, answer: string, size: number | undefined, threshold: number): Promise<void> {
   if (size !== undefined && size < threshold) {
-    await moveTo($, watchingFrom(threshold))
+    await moveTo($, WATCHING)
     return
   }
-  // No size is known where no response has come since a compaction or a /clear.
-  const tokens = size ?? 0
+  // With no size to read, the one the review was asked for at is the last that is known.
+  const tokens = size ?? asked.askedAt
   const search = isReviewedHandOver(answer) ? 'found' : await handOverSince($, asked.askedAfter)
   if (search === 'found') {
     await compactAfterThisHook($, { reviewed: true, attempt: 1 }, tokens, threshold)
@@ -200,9 +206,9 @@ async function turnEndedReviewing($: EngineInterface, asked: Phase<'reviewing'>,
  * when the turn was told to end and the session's own agent is known to have started the review
  * that wrote it. Any other is left alone as one the person asked for: the mod lets the context
  * grow before it asks. The agent's review can have written its hand-over before the turn went on
- * with other input, so it is looked for from the review's start on. With no hand-over, the review is asked for once the context has reached the
- * size it is due at. `unstored` says that the mod came to be watching at this very turn's end, by
- * the size it read: that is stored here too, where nothing else is.
+ * with other input, so it is looked for from the review's start on. With no hand-over, the review is
+ * asked for once the context has reached the size it is due at. `unstored` says that the size read at
+ * this very turn's end has moved where the mod stands: that is stored here too, where nothing else is.
  */
 async function turnEndedWatching(
   $: EngineInterface,
@@ -212,23 +218,21 @@ async function turnEndedWatching(
   context: SessionContextUsage,
   threshold: number,
 ): Promise<void> {
-  const tokens = context.tokens ?? 0
+  const size = context.tokens
   const { told, review, reviewAfter, ...lasting } = watching
   const search = isReviewedHandOver(turn.answer) ? 'found' : review === 'agent' ? await handOverSince($, reviewAfter) : 'none'
   if (search === 'found') {
     if (review === 'agent' && told) {
-      await compactAfterThisHook($, { reviewed: true, attempt: 1 }, tokens, threshold)
+      await compactAfterThisHook($, { reviewed: true, attempt: 1 }, size, threshold)
     } else {
-      await moveTo($, waitingForGrowth(tokens, threshold))
+      await moveTo($, waitingForGrowth(size))
     }
     return
   }
-  // A compaction or /clear by hand shrinks the context; the threshold applies again from there.
-  const next = tokens < threshold ? watchingFrom(threshold) : lasting
-  if (turn.reason === 'answer' && context.window > threshold && tokens >= next.nextAskAt) {
+  if (turn.reason === 'answer' && context.window > threshold && size !== undefined && size >= nextAskAt(lasting, threshold)) {
     // Where the agent's own review could not be looked through, the request says so.
-    await askForReview($, tokens, threshold, 1, search === 'none' ? undefined : search)
-  } else if (unstored || told || review !== undefined || next.nextAskAt !== lasting.nextAskAt || next.roomFrom !== lasting.roomFrom) {
-    await moveTo($, next)
+    await askForReview($, size, threshold, 1, search === 'none' ? undefined : search)
+  } else if (unstored || told || review !== undefined) {
+    await moveTo($, lasting)
   }
 }

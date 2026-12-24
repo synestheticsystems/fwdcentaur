@@ -58,7 +58,7 @@ test("another skill that is loaded between the person's /fwd:auto-context and it
   const { batch, loadSkill, reviewCommand, stored } = await session($, on, { tokens: 490_000 })
   await reviewCommand({ kind: 'sdk' })
   await loadSkill(undefined, NO_REVIEW)
-  expect(stored()).toEqual({ phase: 'watching', nextAskAt: 500_000, review: 'raised' })
+  expect(stored()).toEqual({ phase: 'watching', review: 'raised' })
   expect((await batch(503_000)).additionalContext?.length).toBe(1)
   await loadSkill()
   expect(stored()).toEqual(expect.objectContaining({ review: 'person' }))

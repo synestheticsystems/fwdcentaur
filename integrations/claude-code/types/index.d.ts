@@ -3,13 +3,14 @@
  * watching the context grow; waiting for the review it asked for to print its last line;
  * compacting (tried again at a turn's end if the first attempt did not shrink the context); or
  * measuring: a /compact ran, and the context's size, which is absent until the next response, is
- * still to be read. `nextAskAt` is the size at which the review is next due, `askedAt` the size it
- * was asked for at, and `reviewed` whether a review came before the reset's /compact. `attempt`
+ * still to be read. `askedAt` is the size the review was asked for at, and `reviewed` whether a review came before the reset's /compact. `attempt`
  * counts the reviews asked for, or the /compacts of one reset.
  *
+ * While the mod watches, the review is due at the threshold. `steppedBackAt` is there where the mod
+ * waits for the context to grow before it asks, and is the size that the growth is counted from.
  * `told` is there once the running turn has been told to end. `roomFrom` is there once a turn that
  * was cut off has dropped a reset, and is the size from which the room that a running turn has to
- * come to an end is then counted, in place of `nextAskAt`. `askedAfter` is the
+ * come to an end is then counted, in place of the size at which the review is due. `askedAfter` is the
  * conversation's newest row when the review was asked for: its hand-over is looked for in what the
  * session wrote after it. A review whose row could not be read has none. `dropped` is there once
  * the reset was dropped while the size was still awaited, and says by what: a turn that was cut off,
@@ -28,7 +29,7 @@
  * is the conversation's newest row when the agent started its review, where that could be read.
  */
 export type AutoContextState = (
-  | { phase: 'watching'; nextAskAt: number; roomFrom?: number; told?: true }
+  | { phase: 'watching'; steppedBackAt?: number; roomFrom?: number; told?: true }
   | { phase: 'reviewing'; askedAt: number; attempt: number; askedAfter?: string }
   | { phase: 'compacting'; reviewed: boolean; attempt: number }
   | { phase: 'measuring'; reviewed: boolean; attempt: number; dropped?: 'cutOff' | 'byHand' }
