@@ -270,8 +270,9 @@ fn statements_naming(id: ankurah::EntityId) -> usize {
 
 /// The record that an id from before a renumbering names now, for a page that shows alpha: the one
 /// alpha's own former ids name, whatever another project keeps under the same id; where alpha keeps
-/// none, the one another project does; and none for an id that no project keeps, or by which other
-/// projects name different records. Each costs one read, whichever project keeps the id and where
+/// none, the one another project does; and none for an id that no project keeps, by which other
+/// projects name different records, or by which alpha's own do, whatever another project keeps
+/// under it. Each costs one read, whichever project keeps the id and where
 /// none does. It is found by the id's start, so also where the other projects keep more former ids
 /// than one statement takes values (`common`) and a read of them all fails.
 #[tokio::test]
@@ -294,10 +295,10 @@ async fn one_read_finds_the_record_a_former_id_names_the_projects_own_before_any
         trx.commit().await?;
         anyhow::Ok(())
     };
-    let [in_both, theirs, alike, apart, nobodys] = [(); 5].map(|()| EntityId::random());
-    let [ours, a, b, c, d, e] = [(); 6].map(|()| EntityId::random());
-    keeps(&alpha, &[(in_both, ours)]).await?;
-    keeps(&beta, &[(in_both, a), (theirs, b), (alike, c), (apart, d)]).await?;
+    let [in_both, theirs, alike, apart, ours_apart, nobodys] = [(); 6].map(|()| EntityId::random());
+    let [ours, a, b, c, d, e, f, g, h] = [(); 9].map(|()| EntityId::random());
+    keeps(&alpha, &[(in_both, ours), (ours_apart, f), (ours_apart, g)]).await?;
+    keeps(&beta, &[(in_both, a), (theirs, b), (alike, c), (apart, d), (ours_apart, h)]).await?;
     keeps(&gamma, &[(alike, c), (apart, e)]).await?;
     let others: Vec<_> =
         (0..common::VALUES_PER_STATEMENT + 8).map(|_| (EntityId::random(), EntityId::random())).collect();
@@ -312,6 +313,7 @@ async fn one_read_finds_the_record_a_former_id_names_the_projects_own_before_any
         (theirs, Some(b), "beta's, where alpha keeps none"),
         (alike, Some(c), "two projects that name one record"),
         (apart, None, "two that name different ones"),
+        (ours_apart, None, "alpha's own name different ones, whatever beta's names"),
         (nobodys, None, "an id no project keeps"),
     ] {
         assert_eq!(alpha.record_formerly(former).await?, names, "{case}");
