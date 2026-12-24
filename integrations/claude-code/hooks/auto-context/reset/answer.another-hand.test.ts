@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { compact, say } from '../testing/conversation'
+import { compact, say } from '../testing/raised-compaction'
 import { A_MOMENT, HAND_OVER, OPTIONS, session } from '../testing/session'
 import type { EngineBehavior } from '../testing/engine'
 import { summaryInstructions } from '../words'

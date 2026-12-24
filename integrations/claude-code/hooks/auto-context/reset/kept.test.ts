@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 import type { On, SessionMessage } from 'claude-code'
 
-import { compact, keptHandOver, say, skill, summarizer } from '../testing/conversation'
+import { compact, keptHandOver, say, skill, summarizer } from '../testing/raised-compaction'
 import { HAND_OVER, HAND_OVER_WITH_WORKING_KNOWLEDGE, OPTIONS, session } from '../testing/session'
 import type { EngineBehavior } from '../testing/engine'
 

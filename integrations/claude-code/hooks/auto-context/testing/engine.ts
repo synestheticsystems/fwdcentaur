@@ -57,36 +57,36 @@ export type EngineBehavior = {
   stored?: AutoContextState
 }
 
-/** What the mod asked the engine for: the words of each review and of each /compact that compacted, and each prompt that starts the session again. */
-type Asked = { reviews: string[]; compactions: string[]; prompts: string[] }
+/** What the engine carried out of what the mod asked for: the words of each review that ran and of each /compact that compacted, and each prompt that started the session again. */
+type CarriedOut = { reviews: string[]; compactions: string[]; prompts: string[] }
 
 /**
- * Stands for the engine beneath the mod: answers its calls as `engine` says, and records what it
- * asked for. A /compact raises the compaction as the engine's does, and one that works leaves no
- * size to read until the next response.
+ * Stands for the engine beneath the mod: answers its calls as `behavior` says, and records what it
+ * carried out of them. A /compact raises the compaction as the engine's does, and one that works
+ * leaves no size to read until the next response.
  */
-export function engineBeneath($: Engine, on: On, engine: EngineBehavior) {
-  const seen: Asked = { reviews: [], compactions: [], prompts: [] }
+export function engineBeneath($: Engine, on: On, behavior: EngineBehavior) {
+  const seen: CarriedOut = { reviews: [], compactions: [], prompts: [] }
   const clock = mock.clock(on)
-  passTurnsAndTextsOn(on, engine, clock)
-  answerSize(on, engine, clock)
-  const conversation = holdConversation($, on, engine)
-  runCommands(on, engine, clock, seen, conversation)
-  takePrompts(on, engine, seen)
-  return { seen, clock, conversation, toasts: showToasts(on), stored: keepState(on, engine, clock) }
+  answerPassedOnEvents(on, behavior, clock)
+  answerSize(on, behavior, clock)
+  const conversation = holdConversation($, on, behavior)
+  runCommands(on, behavior, clock, seen, conversation)
+  takePrompts(on, behavior, seen)
+  return { seen, clock, conversation, toasts: showToasts(on), rowReads: answerRowReads(on, behavior), stored: keepState(on, behavior, clock) }
 }
 
-/** What the hooks beneath the mod answer where a session or a turn starts or ends, a batch of tool calls is in, or a skill's text is expanded. */
-function passTurnsAndTextsOn(on: On, engine: EngineBehavior, clock: MockClock): void {
+/** Answers the events that the mod hears and passes on: where a session or a turn starts or ends, a batch of tool calls is in, or a skill's text is expanded. */
+function answerPassedOnEvents(on: On, behavior: EngineBehavior, clock: MockClock): void {
   on('session.start', async (_, e) => {
-    if (engine.sessionStartWaits !== undefined) {
-      await clock.sleep(engine.sessionStartWaits)
+    if (behavior.sessionStartWaits !== undefined) {
+      await clock.sleep(behavior.sessionStartWaits)
     }
     return { cwd: e.cwd }
   })
   on('turn.start', (_, e) => ({ turnId: e.turnId }))
   on('turn.complete', (_, e) => ({ text: e.answer }))
-  on('classic.PostToolBatch', () => (engine.afterBatch === undefined ? {} : { additionalContext: [engine.afterBatch] }))
+  on('classic.PostToolBatch', () => (behavior.afterBatch === undefined ? {} : { additionalContext: [behavior.afterBatch] }))
   on('skill.prompt', (_, e) => ({ text: e.text }))
 }
 
@@ -101,35 +101,71 @@ function showToasts(on: On): string[] {
 }
 
 /** Answers the context's size, as late as the test says, or not at all. */
-function answerSize(on: On, engine: EngineBehavior, clock: MockClock): void {
+function answerSize(on: On, behavior: EngineBehavior, clock: MockClock): void {
   on('session.usage', async () => {
-    if (engine.sizeFails) {
+    if (behavior.sizeFails) {
       throw new Error('no usage to read')
     }
-    if (engine.sizeWaits !== undefined) {
-      await clock.sleep(engine.sizeWaits)
+    if (behavior.sizeWaits !== undefined) {
+      await clock.sleep(behavior.sizeWaits)
     }
     return {
-      value: { startedAt: 0, context: { ...(engine.tokens === undefined ? {} : { tokens: engine.tokens }), window: engine.window ?? 1_000_000 }, rateLimits: [] },
+      value: { startedAt: 0, context: { ...(behavior.tokens === undefined ? {} : { tokens: behavior.tokens }), window: behavior.window ?? 1_000_000 }, rateLimits: [] },
     }
   })
 }
 
+/**
+ * Answers the mod's reads of the conversation's rows with what the test says, and not from the
+ * conversation that is held, and answers the list of the reads.
+ */
+function answerRowReads(on: On, behavior: EngineBehavior): string[] {
+  const rowReads: string[] = []
+  // A read of the newest row answers two, as the engine does when one would part a call from its
+  // result; a read of the rows after one answers what the test says was written since.
+  on('session.messages', (_, e) => {
+    rowReads.push(JSON.stringify({ last: e.last, after: e.after }))
+    if (e.after !== undefined) {
+      if (behavior.rowsSince === 'throws') {
+        return { deny: 'the transcript is locked' }
+      }
+      return { value: behavior.rowsSince === 'refused' ? { deny: `no row ${e.after}` } : (behavior.since ?? []) }
+    }
+    // A refusal answered in the rows' place resolves the mod's call; a hook's own refusal rejects it.
+    if (behavior.newestRow === 'refused') {
+      return { value: { deny: 'the conversation is being swapped' } }
+    }
+    if (behavior.newestRow === 'throws') {
+      return { deny: 'the transcript is locked' }
+    }
+    if (behavior.newestRow === 'empty') {
+      return { value: [] }
+    }
+    return {
+      value: [
+        { role: 'user', text: 'a tool result', toolUses: [], uuid: 'the-row-before' },
+        { role: 'assistant', text: 'ok', toolUses: [], uuid: 'the-newest-row' },
+      ],
+    }
+  })
+  return rowReads
+}
+
 /** Keeps the session's state, and answers what reads it as it stands now. */
-function keepState(on: On, engine: EngineBehavior, clock: MockClock): () => AutoContextState | null {
-  let held = engine.stored ?? null
+function keepState(on: On, behavior: EngineBehavior, clock: MockClock): () => AutoContextState | null {
+  let held = behavior.stored ?? null
   // The kit keeps the session's state. Until the mod has written one, a read answers what the test
   // says was stored before it began.
   on('state.get', async (_, e, next) => {
     const read = await next(e)
-    return engine.stored !== undefined && read.value?.version === 0 ? { value: { value: engine.stored, version: 0 } } : read
+    return behavior.stored !== undefined && read.value?.version === 0 ? { value: { value: behavior.stored, version: 0 } } : read
   })
   on('state.set', async (_, e, next) => {
     held = e.value
     const answer = await next(e)
-    const waits = engine.nextWriteAnsweredAfter
+    const waits = behavior.nextWriteAnsweredAfter
     if (waits !== undefined) {
-      engine.nextWriteAnsweredAfter = undefined
+      behavior.nextWriteAnsweredAfter = undefined
       await clock.sleep(waits)
     }
     return answer
@@ -138,15 +174,15 @@ function keepState(on: On, engine: EngineBehavior, clock: MockClock): () => Auto
 }
 
 /** Runs the commands that the mod and the person run: the reviews' and /compact. */
-function runCommands(on: On, engine: EngineBehavior, clock: MockClock, seen: Asked, conversation: HeldConversation): void {
+function runCommands(on: On, behavior: EngineBehavior, clock: MockClock, seen: CarriedOut, conversation: HeldConversation): void {
   on('command.run', async (_, e) => {
     if (e.command === REVIEW_COMMAND) {
       // Only the mod's own run counts among the reviews it asked for.
       if (e.origin.kind === 'plugin' && e.origin.name === 'fwd') {
-        if (engine.reviewWaits !== undefined) {
-          await clock.sleep(engine.reviewWaits)
+        if (behavior.reviewWaits !== undefined) {
+          await clock.sleep(behavior.reviewWaits)
         }
-        if (engine.refuseReview) {
+        if (behavior.refuseReview) {
           throw new Error('unknown command')
         }
         seen.reviews.push(`${e.command} ${e.args}`)
@@ -157,13 +193,13 @@ function runCommands(on: On, engine: EngineBehavior, clock: MockClock, seen: Ask
       return { text: '' }
     }
     if (e.command === 'compact') {
-      if (engine.compactFails) {
+      if (behavior.compactFails) {
         throw new Error('a turn is running')
       }
-      if (engine.compactWaits !== undefined) {
-        await clock.sleep(engine.compactWaits)
+      if (behavior.compactWaits !== undefined) {
+        await clock.sleep(behavior.compactWaits)
       }
-      const skipped = engine.compactionAnsweredElsewhere ? conversation.compactedElsewhere() : await conversation.compactAs('manual', e.args)
+      const skipped = behavior.compactionAnsweredElsewhere ? conversation.compactedElsewhere() : await conversation.compactAs('manual', e.args)
       if (skipped !== undefined) {
         return { text: skipped }
       }
@@ -175,16 +211,16 @@ function runCommands(on: On, engine: EngineBehavior, clock: MockClock, seen: Ask
 }
 
 /** Takes the prompts that enter the session, and refuses the mod's own where the test says so. */
-function takePrompts(on: On, engine: EngineBehavior, seen: Asked): void {
+function takePrompts(on: On, behavior: EngineBehavior, seen: CarriedOut): void {
   // Only the mod's own prompt is counted: the one that starts the session again.
   on('prompt.submit', (_, e) => {
     if (e.origin.kind !== 'plugin') {
       return { text: e.text }
     }
-    if (engine.startRefused !== undefined) {
-      return { drop: engine.startRefused }
+    if (behavior.startRefused !== undefined) {
+      return { drop: behavior.startRefused }
     }
-    if (engine.startFails) {
+    if (behavior.startFails) {
       throw new Error('no session to start')
     }
     seen.prompts.push(e.text)

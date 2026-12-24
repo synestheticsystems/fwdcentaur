@@ -44,18 +44,17 @@ export const SKILL_TOOL_FOR_REVIEW: Call = { tool_name: 'Skill', tool_input: { s
 export const skillToolForHandoff = (skill: HandoffName = HANDOFF_COMMAND): Call => ({ tool_name: 'Skill', tool_input: { skill } })
 
 /**
- * A session with the mod in it, above the stand-in engine that behaves as `engine` says: what a test
- * has happen in it, and what the mod and the engine then did. `seen.compactions` holds the words of
- * each /compact that compacted.
+ * A session with the mod in it, above the stand-in engine that behaves as `behavior` says: what a test
+ * has happen in it, and what the mod and the engine then did.
  */
-export async function session($: Engine, on: On, engine: EngineBehavior) {
-  const { seen, clock, conversation, toasts, stored } = engineBeneath($, on, engine)
-  const { rowReads, summarized, compactAs, now: conversationNow } = conversation
-  const turns = turnsOf($, engine, clock, conversation)
+export async function session($: Engine, on: On, behavior: EngineBehavior) {
+  const { seen, clock, conversation, toasts, rowReads, stored } = engineBeneath($, on, behavior)
+  const { summarized, compactAs, now: conversationNow } = conversation
+  const turns = turnsOf($, behavior, clock, conversation)
 
   // The mod's clock begins with the session, as the engine raises its start for each load of the module.
   const started = $.session.start({ cwd: '/work', surface: null, isInteractive: false })
-  await (engine.sessionStartWaits === undefined ? started : clock.settle())
+  await (behavior.sessionStartWaits === undefined ? started : clock.settle())
 
   return {
     seen,
@@ -75,7 +74,7 @@ export async function session($: Engine, on: On, engine: EngineBehavior) {
 }
 
 /** How the session's turns run: where one starts, what a batch of its tool calls gives, and how it ends. */
-function turnsOf($: Engine, engine: EngineBehavior, clock: MockClock, conversation: HeldConversation) {
+function turnsOf($: Engine, behavior: EngineBehavior, clock: MockClock, conversation: HeldConversation) {
   /** A turn of the main conversation begins, or a subagent's. */
   const turnStarts = (agentId?: string) => $.turn.start({ text: '', turnId: 't', agentId })
 
@@ -96,7 +95,7 @@ function turnsOf($: Engine, engine: EngineBehavior, clock: MockClock, conversati
 
   /** The results of a batch of tool calls are in, the main loop's or a subagent's, with the context at this size, or with no size to read yet: what the mod answers. */
   function batch(tokens: number | undefined, agent_id?: string, ...calls: Call[]) {
-    engine.tokens = tokens
+    behavior.tokens = tokens
     return $.classic.PostToolBatch({ tool_calls: (calls.length === 0 ? [BASH] : calls).map((call, at) => ({ ...call, tool_use_id: `tu${at}` })), agent_id })
   }
 

@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 import type { Engine } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
-import { compact, keptHandOver, say, summarizer } from './testing/conversation'
+import { compact, keptHandOver, say, summarizer } from './testing/raised-compaction'
 import { HAND_OVER, HAND_OVER_WITH_WORKING_KNOWLEDGE, OPTIONS, session } from './testing/session'
 
 /** Takes a session past the threshold and through all that the mod acts on, and answers what came of it. */

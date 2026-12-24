@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { compactByHand, summarizer } from '../testing/conversation'
+import { compactByHand, summarizer } from '../testing/raised-compaction'
 import { HAND_OVER, OPTIONS, session } from '../testing/session'
 
 // What a compaction that goes to the summarizer tells it. One that the mod answers by itself is in
