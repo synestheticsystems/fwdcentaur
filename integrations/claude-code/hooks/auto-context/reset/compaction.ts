@@ -20,9 +20,10 @@ type Reset = Pick<Phase<'compacting'>, 'reviewed' | 'attempt'>
  * in the session's state, since a reload can drop the call that would clear it, and a mark left in
  * the state would stop every later attempt. A reload that loses it while the /compact is still to
  * run costs a second /compact, queued at the next turn's end if the context is still at the
- * threshold then, and the first is no longer left out where the person's Stop or a review of their
- * own has dropped the reset; of the two, only one that the state still waits for moves the reset on
- * and starts the session.
+ * threshold then, and the first is no longer left out where a turn that was cut off or a review of
+ * the person's own has dropped the reset; of the two, only one that the state still waits for moves
+ * the reset on and starts the session. A turn cut off after such a reload drops the reset with no
+ * notice, and the mod waits for the context to grow.
  */
 let compactionQueued = false
 
@@ -58,9 +59,9 @@ export function takeKeptRow(): string | undefined {
  * says so and waits before acting again.
  *
  * What the /compact came to moves the reset on only while the state still waits for this attempt.
- * It no longer does once the person has stopped a turn or run a review of their own meanwhile, or
- * another hand has settled the reset: the compaction itself is then left out where it is raised,
- * and nothing is stored, said or started here.
+ * It no longer does once a turn has been cut off or the person has run a review of their own
+ * meanwhile, or another hand has settled the reset: the compaction itself is then left out where it
+ * is raised, and nothing is stored, said or started here.
  */
 export async function compactAfterThisHook($: EngineInterface, reset: Reset, tokens: number, threshold: number): Promise<void> {
   // The start is this reset's own, in place of any that an earlier one still owes.
@@ -143,8 +144,8 @@ export async function answerCompaction($: EngineInterface, compaction: SessionCo
   if (isQueuedCompaction(compaction)) {
     compactionBegan()
     // The /compact this mod queued is for a reset the state still waits for. It no longer does
-    // once the person has stopped a turn or run a review of their own since it was queued, and
-    // the command cannot be taken back out of the queue: the conversation is left as it is here.
+    // once a turn has been cut off or the person has run a review of their own since it was queued,
+    // and the command cannot be taken back out of the queue: the conversation is left as it is here.
     if ((await stored($))?.phase !== 'compacting') {
       return { skip: RESET_DROPPED }
     }

@@ -7,15 +7,15 @@ import { handOverSince, isReviewedHandOver } from './review/hand-over'
 import { askForReview } from './review/request'
 import { forgetReview, isLeftToThePerson, reviewRuns, withAgentsReview } from './review/starter'
 import type { ToolCall } from './review/starter'
-import { ASK_AGAIN_AFTER, changeStored, moveTo, standing, stored, waitingForGrowth, watchingFrom } from './state'
+import { ASK_AGAIN_AFTER, changeStored, moveTo, standing, stored, waitingForGrowth, watchingAfterDrop, watchingFrom } from './state'
 import type { Phase } from './state'
-import { endedHere, endSoon, notice } from './words'
+import { endedHere, endSoon, notice, thousands } from './words'
 
 /**
- * How far past the size where a review is due a running turn may go before the mod ends it, in
- * tokens: the room an agent told to end has to reach a point where its work can be left. One step,
- * a response and its tools' results, adds 2,000 at the median, and 34,000 at most in all but one of
- * a thousand (49,000 steps from 2026-11-15 to 2026-12-16).
+ * How far past the size where a review is due, or where a reset was dropped, a running turn may go
+ * before the mod ends it, in tokens: the room an agent told to end has to reach a point where its
+ * work can be left. One step, a response and its tools' results, adds 2,000 at the median, and
+ * 34,000 at most in all but one of a thousand (49,000 steps from 2026-11-15 to 2026-12-16).
  */
 const ENDED_AFTER = 50_000
 
@@ -52,7 +52,7 @@ export async function sizeControlled($: EngineInterface, calls: readonly ToolCal
   if (current.phase !== 'watching' || reviewRuns(current) || context.window <= threshold || tokens < current.nextAskAt) {
     return result
   }
-  const endedAt = current.nextAskAt + ENDED_AFTER
+  const endedAt = (current.roomFrom ?? current.nextAskAt) + ENDED_AFTER
   if (tokens >= endedAt) {
     return { ...result, preventContinuation: true, stopReason: endedHere(tokens) }
   }
@@ -112,6 +112,8 @@ async function decideWhatFollows($: EngineInterface, turn: EndedTurn, threshold:
     current = measured(before, context.tokens, threshold)
   }
   const tokens = context.tokens ?? 0
+  const cutOff = turn.reason === 'aborted'
+  const compactionWaits = current.phase === 'compacting' && isCompactionQueued()
   if (isLeftToThePerson(current)) {
     // Nor is a start brought that an earlier reset still owes.
     dropNewStart()
@@ -120,14 +122,14 @@ async function decideWhatFollows($: EngineInterface, turn: EndedTurn, threshold:
   if (current.phase === 'measuring') {
     // No response has given the size a compaction left, so what the reset came to is not decided
     // here. A Stop of the person's is kept for when it is: no further /compact follows it.
-    if (turn.reason === 'aborted' && !current.stopped) {
+    if (cutOff && !current.stopped) {
       await moveTo($, { phase: 'measuring', reviewed: current.reviewed, attempt: current.attempt, stopped: true })
     } else if (current.review !== undefined) {
       await forgetReview($)
     }
-  } else if (turn.reason === 'aborted' && (current.phase !== 'watching' || current.review !== undefined)) {
-    // The person stopped the turn with a review or a reset under way: none of it is run now, and
-    // the context grows before the mod asks again.
+  } else if (cutOff && !compactionWaits && (current.phase !== 'watching' || current.review !== undefined)) {
+    // The turn was cut off with a review running or asked for, or with a second /compact still to
+    // be queued: none of it is run now, and the context grows before the mod asks again.
     await moveTo($, waitingForGrowth(tokens, threshold))
   } else if (isLeftToThePerson(current)) {
     // A review the person ran leaves the compaction to them, and so does a handoff, whoever ran it,
@@ -144,6 +146,16 @@ async function decideWhatFollows($: EngineInterface, turn: EndedTurn, threshold:
       )
     }
     await moveTo($, waitingForGrowth(tokens, threshold))
+  } else if (cutOff && compactionWaits) {
+    // The reset is dropped, and its /compact is left out when its turn comes. The notice does not
+    // say that the person stopped the turn: the engine names no cause, and input that arrives while
+    // a turn runs may end it so too.
+    await moveTo($, watchingAfterDrop(tokens, threshold))
+    await notice(
+      $,
+      "the turn was cut off while this mod's /compact waited to run, so the reset is dropped. " +
+        `The record review is asked for again at the end of the next turn that ends with an answer, unless the context is below ${thousands(threshold)} tokens by then`,
+    )
   } else if (current.phase === 'compacting') {
     await turnEndedCompacting($, current, context.tokens, threshold)
   } else if (current.phase === 'reviewing') {
@@ -201,7 +213,7 @@ async function turnEndedReviewing($: EngineInterface, asked: Phase<'reviewing'>,
 }
 
 /**
- * A turn's end while the mod watches the context, the person's own review and a turn stopped in
+ * A turn's end while the mod watches the context, the person's own review and a turn cut off in
  * the middle of a review having been dealt with before. A hand-over is followed by the reset only
  * when the turn was told to end and the session's own agent is known to have started the review
  * that wrote it. Any other is left alone as one the person asked for: the mod lets the context
@@ -226,11 +238,12 @@ async function turnEndedWatching(
     }
     return
   }
+  const { told, review, ...lasting } = watching
   // A compaction or /clear by hand shrinks the context; the threshold applies again from there.
-  const nextAskAt = tokens < threshold ? threshold : watching.nextAskAt
-  if (turn.reason === 'answer' && context.window > threshold && tokens >= nextAskAt) {
+  const next = tokens < threshold ? watchingFrom(threshold) : lasting
+  if (turn.reason === 'answer' && context.window > threshold && tokens >= next.nextAskAt) {
     await askForReview($, tokens, threshold, 1)
-  } else if (unstored || nextAskAt !== watching.nextAskAt || watching.told || watching.review !== undefined) {
-    await moveTo($, { phase: 'watching', nextAskAt })
+  } else if (unstored || told || review !== undefined || next.nextAskAt !== lasting.nextAskAt || next.roomFrom !== lasting.roomFrom) {
+    await moveTo($, next)
   }
 }

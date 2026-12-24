@@ -7,11 +7,13 @@
  * was asked for at, and `reviewed` whether a review came before the reset's /compact. `attempt`
  * counts the reviews asked for, or the /compacts of one reset.
  *
- * `told` is there once the running turn has been told to end. `askedAfter` is the conversation's
- * newest row when the review was asked for: its hand-over is looked for in what the session wrote
- * after it. A review whose row could not be read has none. `stopped` is there once the person has
- * stopped a turn while the size was still awaited: a context found as large as before then leads to
- * no further /compact, and the mod waits for it to grow.
+ * `told` is there once the running turn has been told to end. `roomFrom` is there once a reset has
+ * been dropped while its /compact waited its turn, and is the size from which the room that a
+ * running turn has to come to an end is then counted, in place of `nextAskAt`. `askedAfter` is the
+ * conversation's newest row when the review was asked for: its hand-over is looked for in what the
+ * session wrote after it. A review whose row could not be read has none. `stopped` is there once
+ * the person has stopped a turn while the size was still awaited: a context found as large as
+ * before then leads to no further /compact, and the mod waits for it to grow.
  *
  * `review` is there while a review of the main conversation runs, from its start to the end of its
  * turn, and says who started it: this mod, by the words it asked with; the person, by a run of a review's
@@ -23,7 +25,7 @@
  * the agent started for a reset. It is kept here, where it outlives a reload of the module.
  */
 export type AutoContextState = (
-  | { phase: 'watching'; nextAskAt: number; told?: true }
+  | { phase: 'watching'; nextAskAt: number; roomFrom?: number; told?: true }
   | { phase: 'reviewing'; askedAt: number; attempt: number; askedAfter?: string }
   | { phase: 'compacting'; reviewed: boolean; attempt: number }
   | { phase: 'measuring'; reviewed: boolean; attempt: number; stopped?: true }

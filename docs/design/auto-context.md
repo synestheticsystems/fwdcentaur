@@ -27,7 +27,7 @@ Where the mod stands is one value of the session's state, `AutoContextState` in 
 
 ### A turn that runs past the size
 
-One turn can run for hours, far past the size where the reset is due. Twice between 2026-11-15 and 2026-12-16 one ran to where the review no longer fit in the window: nothing was handed over, and the session answered nothing until something compacted it. So a running turn that passes the size is told, once, to bring its work to a point where it can be left and end. One that runs on is ended, 50,000 tokens further.
+One turn can run for hours, far past the size where the reset is due. Twice between 2026-11-15 and 2026-12-16 one ran to where the review no longer fit in the window: nothing was handed over, and the session answered nothing until something compacted it. So a running turn that passes the size is told, once, to bring its work to a point where it can be left and end. One that runs on is ended, 50,000 tokens further. After a dropped reset the 50,000 are counted from the size at which it was dropped ("What is the person's", below).
 
 ### Finding the hand-over
 
@@ -71,8 +71,10 @@ The steps of the review stand once, in the text of the `auto-context` skill. The
 
 The mod keeps out of three things.
 
-- **A turn the person stopped** is followed by no review, compaction or new start, whatever the mod had under way. A `/compact` already queued is left out when its turn comes, and the mod lets the context grow by 100,000 tokens before it asks again.
-- **A review the person started, and a handoff whoever started it,** leave the compaction to them, and a new start that an earlier reset still owes is not brought. Such a review takes over one that the mod or the agent had started, and the mod says that its own reset is dropped. The mod then waits for the same growth.
+- **A turn that was cut off** is followed by no review, compaction or new start, whatever the mod had under way. The engine reports such a turn as aborted and names no cause: the person's Stop does it, and input that arrives while the turn runs may do it too. What the mod does next turns on how far the reset had come.
+  - Where its `/compact` waited to run, the reset is dropped, and that `/compact` is left out when its turn comes. Nothing else would show the person why no compaction followed the hand-over, so the mod says it in one notice, which names no cause either. The reset is still due, so the review is asked for again at the end of the next turn that ends with an answer. The session can stand far past the threshold by then: the next running turn is told to end at the mod's first look, and is ended 50,000 tokens past the size at which the reset was dropped. Counted from the threshold, that turn could be ended with no warning.
+  - Where a review was running or asked for, or a second `/compact` was still to be queued, the mod says nothing and lets the context grow by 100,000 tokens before it asks again.
+- **A review the person started, and a handoff whoever started it,** leave the compaction to them, and a new start that an earlier reset still owes is not brought. Such a review takes over one that the mod or the agent had started, and the mod says that its own reset is dropped. The mod then waits for the same growth of 100,000 tokens. That holds too where the turn of such a review is cut off while the mod's `/compact` waits to run.
 - **The start, once the person has written** since the compaction began: their message starts the session, and the mod's own start is left out. A message that entered earlier, while the `/compact` waited its turn, was answered before the compaction and starts nothing after it, so the mod's start still comes. What the person types while the compaction runs is held by the engine until it is over, and enters only after the compaction's result has come back to the mod. So the start stays owed until the session has stood idle for a moment, and goes in only then.
 
 ## What the review is given

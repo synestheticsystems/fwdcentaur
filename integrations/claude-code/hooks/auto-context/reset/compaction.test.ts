@@ -119,7 +119,7 @@ test('a turn the person stops while a second /compact is to come is followed by 
   expect(seen.reviews.length).toBe(2)
 })
 
-test('a turn the person stops before the queued /compact has run is followed by no compaction and no new start: the /compact is left out when its turn comes', OPTIONS, async ($, on) => {
+test('a turn cut off before the queued /compact has run is followed by no compaction and no new start: the /compact is left out when its turn comes', OPTIONS, async ($, on) => {
   const { seen, summarized, end, turnEnds, stored, clock } = await session($, on, { tokens: 512_000, compactWaits: 1_000 })
   await end('ok')
   await turnEnds(HAND_OVER)
@@ -127,7 +127,7 @@ test('a turn the person stops before the queued /compact has run is followed by 
   await clock.advance(1_000 + 2 * A_MOMENT)
   expect(seen).toEqual({ reviews: [expect.any(String)], compactions: [], prompts: [] })
   expect(summarized).toEqual([])
-  expect(stored()).toEqual({ phase: 'watching', nextAskAt: 612_000 })
+  expect(stored()).toEqual({ phase: 'watching', nextAskAt: 500_000, roomFrom: 512_000 })
 })
 
 test('a /fwd:auto-context the person typed that runs ahead of the queued /compact drops the reset: the /compact is left out, and the session is not started', OPTIONS, async ($, on) => {

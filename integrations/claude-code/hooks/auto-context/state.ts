@@ -12,7 +12,7 @@ export const PLUGIN = state.ref.plugin
 /** The state in one of its phases. */
 export type Phase<P extends AutoContextState['phase']> = Extract<AutoContextState, { phase: P }>
 
-/** How far the context grows past a turn the person stopped with a review or a reset under way, a review that never began or that the person ran, or a compaction that failed, before the mod acts again. */
+/** How far the context grows past a turn cut off with a review running or a second /compact still to be queued, a review that never began or that the person ran, or a compaction that failed, before the mod acts again. */
 export const ASK_AGAIN_AFTER = 100_000
 
 /** The state as stored, or as it stands before anything was: watching from the threshold. */
@@ -21,13 +21,23 @@ export function standing(stored: AutoContextState | null, threshold: number): Au
 }
 
 /** Watching for the context to reach the threshold: where a session starts, and where a reset that is done leaves it. */
-export function watchingFrom(threshold: number): AutoContextState {
+export function watchingFrom(threshold: number): Phase<'watching'> {
   return { phase: 'watching', nextAskAt: threshold }
 }
 
 /** Watching, and asking again only once the context has grown: where the mod stands after what it steps back from. */
 export function waitingForGrowth(tokens: number, threshold: number): AutoContextState {
   return { phase: 'watching', nextAskAt: Math.max(threshold, tokens + ASK_AGAIN_AFTER) }
+}
+
+/**
+ * Watching, with the review still due at the threshold: where the mod stands once a reset has been
+ * dropped while its /compact waited its turn. The session can stand far past the threshold by then,
+ * so the next running turn has its room from the size of the drop: counted from the threshold, it
+ * could be ended with no warning.
+ */
+export function watchingAfterDrop(tokens: number, threshold: number): Phase<'watching'> {
+  return { ...watchingFrom(threshold), roomFrom: Math.max(threshold, tokens) }
 }
 
 /** What the session's state holds of where the mod stands, or nothing before the mod has stored any. */

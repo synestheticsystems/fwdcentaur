@@ -65,12 +65,13 @@ test('a hand-over that no review is known to have written is left alone as one t
   expect(seen.reviews.length).toBe(1)
 })
 
-test('a review the person stops is asked for again only after the context grows', OPTIONS, async ($, on) => {
+test('a review that is cut off leaves no notice of a dropped reset, and is asked for again once the context has grown', OPTIONS, async ($, on) => {
   const engine: Engine = { tokens: 512_000 }
-  const { seen, end, beginReview } = await session($, on, engine)
+  const { seen, toasts, end, beginReview } = await session($, on, engine)
   await end('ok')
   await beginReview()
   await end('', 'aborted')
+  expect(toasts.some(t => t.includes('dropped'))).toBe(false)
   expect(seen.reviews.length).toBe(1)
   engine.tokens = 530_000
   await end('ok')
