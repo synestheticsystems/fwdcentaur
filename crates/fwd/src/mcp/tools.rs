@@ -12,8 +12,8 @@
 //! commands and arguments that read a file in a checkout (`anchor`, `scope attach-dir`, `--path`,
 //! `--lines`, `--against`, `--side`), the watch, which never ends by itself, the hooks' commands
 //! (`session`), `capabilities`, and `principal bind`, which takes over another principal and is the
-//! person's (`fwd admin bind`). No tool takes `--as`, nor `prime`'s `--session`: the caller is the
-//! thread that calls.
+//! person's (`fwd admin bind`). No tool takes `--as`, nor the `--session` of `fwd context`: the
+//! caller is the thread that calls.
 
 use clap::{ArgAction, CommandFactory};
 use serde_json::{json, Map, Value};
@@ -91,14 +91,14 @@ pub const OFFERED: &[&str] = &[
     "inbox pop",
     "read",
     "dismiss",
-    "prime",
+    "context",
     "graph",
 ];
 
 /// The arguments no tool takes: those that read a file in a checkout, which the daemon has none
-/// of, the hook's, and `prime`'s session, a call being the calling thread's, and deadline, the
-/// daemon answering a call itself. Every other argument of an offered command is a property of its
-/// tool.
+/// of, the hook's, and the session of `fwd context`, a call being the calling thread's, and its
+/// deadline, the daemon answering a call itself. Every other argument of an offered command is a
+/// property of its tool.
 const LEFT_OUT: &[&str] = &["path", "lines", "against", "side", "hook_event", "heartbeat", "session", "timeout"];
 
 /// The arguments every project tool takes besides its command's, which the CLI takes as global

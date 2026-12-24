@@ -67,7 +67,7 @@ After pulling a fwdcentaur that changes the plugin, run `codex plugin add fwd@fw
 
 ## Who a thread is
 
-A thread's first call that acts as it, a write or a read of its own inbox or tasks (`prime`, `inbox`, `inbox_pop`, `task_next`, `task_list` of its own), gives it a principal of its own: an implementer named `codex-` and part of the thread's id, whether the thread is a top-level one or a subagent. It then selects another role with `principal_role` and takes a name with `principal_rename`, keeping one principal. Or it names itself first with `principal_add`, which the skills tell it to do. Each subagent is its own caller. A thread resumed later is still the same principal. No tool takes a user to act as. Discovery (`project_list`, `whoami`) makes no one.
+A thread's first call that acts as it, a write or a read of its own inbox or tasks (`context`, `inbox`, `inbox_pop`, `task_next`, `task_list` of its own), gives it a principal of its own: an implementer named `codex-` and part of the thread's id, whether the thread is a top-level one or a subagent. It then selects another role with `principal_role` and takes a name with `principal_rename`, keeping one principal. Or it names itself first with `principal_add`, which the skills tell it to do. Each subagent is its own caller. A thread resumed later is still the same principal. No tool takes a user to act as. Discovery (`project_list`, `whoami`) makes no one.
 
 A call Codex did not make for a thread, one without the thread and turn Codex attaches to a model's call, is refused rather than attributed to anyone.
 

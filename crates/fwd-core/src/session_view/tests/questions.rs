@@ -73,7 +73,7 @@ fn a_question_that_goes_on_after_its_first_line_is_titled_by_that_line_whole() {
     let first = "Should the primer name the page in every project the session works in?";
     let rest = "It costs every session about forty characters.\n\nI would name it.";
     let long_line = "word ".repeat(TITLE_LIMIT);
-    let code_first = "```\nfwd prime --format hook\n```\nIs that the command the hook runs at the start?";
+    let code_first = "```\nfwd context --format hook\n```\nIs that the command the hook runs at the start?";
     let questions = vec![
         question(10, &format!("{first}\n\n{rest}\n")),
         question(11, "Should the primer name the page in every project the session works in, or in one?"),
@@ -90,7 +90,7 @@ fn a_question_that_goes_on_after_its_first_line_is_titled_by_that_line_whole() {
     for (row, title) in [
         (&rows[1], "Should the primer name the page in every…"),
         (&rows[2], "word word word word word word word word…"),
-        (&rows[3], "``` fwd prime --format hook ``` Is that…"),
+        (&rows[3], "``` fwd context --format hook ``` Is that…"),
     ] {
         assert_eq!((&row["title"], &row["title_is_cut"]), (&json!(title), &json!(true)), "{row}");
         assert_eq!(row["lines"].as_array().map(Vec::len), Some(1), "its whole text: {row}");

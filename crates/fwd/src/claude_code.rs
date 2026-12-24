@@ -809,6 +809,9 @@ mod tests {
             "fwd --as claude principal bind claude",
             "fwd task list --format json </dev/null",
             "fwd whoami &>/dev/null",
+            "fwd context --format text",
+            // The name `fwd context` had before is an agent's command as it is.
+            "fwd prime --format text",
             "fwd",
         ] {
             assert!(stampable(command), "stamped: {command}");

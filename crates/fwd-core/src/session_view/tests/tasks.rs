@@ -4,7 +4,7 @@
 use super::*;
 
 /// A task assigned to the principal stands in one of three sections by the status it is shown
-/// with, as `fwd prime` lists it: among its active tasks while in progress or in review; in its
+/// with, as `fwd context` lists it: among its active tasks while in progress or in review; in its
 /// backlog while open or proposed; and on hold. Each is tagged by its status, but one on hold,
 /// whose heading says so: its row carries the first words of the reason of its hold, as many as
 /// that field takes, which are none of its tags, and its first line gives the reason whole, before

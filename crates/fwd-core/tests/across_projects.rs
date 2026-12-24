@@ -344,8 +344,9 @@ async fn an_intention_is_named_by_the_start_of_its_id_in_any_project() -> Result
     Ok(())
 }
 
-/// An intention named in a text by the first eight characters of its id, as prime prints it, is the
-/// intention the text names, in its own project and from another, whose name a reader gives beside it.
+/// An intention named in a text by the first eight characters of its id, as `fwd context` prints
+/// it, is the intention the text names, in its own project and from another, whose name a reader
+/// gives beside it.
 #[tokio::test]
 async fn an_intention_named_in_a_text_by_the_start_of_its_id_is_named_in_any_project() -> Result<()> {
     let t = two().await?;

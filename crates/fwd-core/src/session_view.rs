@@ -9,11 +9,11 @@
 //! session").
 //!
 //! First, at its root, the session's active intentions: those assigned to the principals bound to
-//! its own thread, of any project, read as `fwd prime` reads them (`intentions::assigned_to`), each
-//! with what the person can do with it, so that they can answer an intention, correct it or cross
-//! it out where they read it, and the agents that hold it hear at once. Then
+//! its own thread, of any project, read as `fwd context` reads them (`intentions::assigned_to`),
+//! each with what the person can do with it, so that they can answer an intention, correct it or
+//! cross it out where they read it, and the agents that hold it hear at once. Then
 //! the principals bound to the session's own thread, in every project, then those bound to its
-//! subagents, each by project name, then by name, read by the one working-set read `fwd prime`
+//! subagents, each by project name, then by name, read by the one working-set read `fwd context`
 //! makes (`working_set`), so that the two cannot disagree about what a session holds. The view is
 //! the agent's status panel (D284, "The session view is the agent's status panel: Active Tasks, On
 //! Hold, and under Waiting On You what its agents actually wait on the person for"), so for each
@@ -22,7 +22,7 @@
 //! active tasks, the questions asked of it and then the tasks assigned to it that it works on now;
 //! its backlog, the tasks assigned to it that are next up; its tasks on hold; and what waits on
 //! others, the open questions it asked of anyone else or of no one in particular. Which of the
-//! three a task stands in is `fwd prime`'s rule too (`ShownStatus::listed_as`). Its unread
+//! three a task stands in is `fwd context`'s rule too (`ShownStatus::listed_as`). Its unread
 //! notifications are counted on its group, and the ready tasks are not in the view. A retired
 //! principal is left out, but for the tasks it left on hold, which stand in a group of its own
 //! after the others, so that work an agent parked before its job ended stays in view until someone
