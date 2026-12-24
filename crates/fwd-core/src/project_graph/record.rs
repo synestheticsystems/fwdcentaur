@@ -78,8 +78,9 @@ macro_rules! parts {
 
 parts!(IntentionView, CreatedView, QuotationView, RepositoryView);
 
-/// A tuple of parts is the parts of one record. fwd takes up to eleven of them, a record of at most
-/// twelve components with the one that names its project.
+/// A tuple of parts is the parts of one record that a read names. A read may name up to eleven, so
+/// with the component that names the project it reads at most twelve of a record's; the record may
+/// carry more.
 macro_rules! parts_of_tuples {
     ($first:ident, $($rest:ident),+) => {
         impl<$first: Parts, $($rest: Parts),+> Parts for ($first, $($rest),+) {}

@@ -13,8 +13,8 @@
 //! The rule itself reads the principals it is handed ([`resolve`], [`by_name`]), so the page
 //! applies it to its standing queries and a command to what it fetched ([`principal_named`]). The
 //! page holds none of the ids its records had before they were renumbered, so the rule also says
-//! which of its answers no such id changes ([`settled`]): those the page gives at once, and for
-//! any other name it has the former ids read.
+//! which of its answers no such id changes ([`settled`]), which the page gives at once. For any
+//! other name the former ids are read where it may be an id ([`former_id_start`]).
 
 use crate::dormancy;
 use crate::former_ids::FormerIds;
@@ -77,10 +77,11 @@ pub fn by_name<'a>(principals: &'a [PrincipalView], name: &str, kind: Option<Pri
 /// What `name` names among `principals`, of `kind` when one is given, whatever ids the project's
 /// records had before they were renumbered: the principals that have it as their name, one or
 /// several, else the one whose whole id it is. These are the first steps of [`resolve`], and no
-/// former id changes what they answer. None where the former ids have their say, so that a reader
-/// that holds none of them cannot tell and must have them read: a name that no principal has by
-/// its name or by its whole id may be an id one of them had before, and the start of one
-/// principal's id may start an id another had before too, which names neither.
+/// former id changes what they answer. None for any other name. Where such a name may be an id, a
+/// reader that holds none of the former ids cannot tell and must have them read
+/// ([`former_id_start`]): it may be an id one of the principals had before, and the start of one
+/// principal's id may start an id another had before too, which names neither. Where it can start no
+/// id, it names no one.
 pub fn settled<'a>(principals: &'a [PrincipalView], name: &str, kind: Option<PrincipalKind>) -> Option<Settled<'a>> {
     let name = bare(name);
     match by_name(principals, name, kind).as_slice() {

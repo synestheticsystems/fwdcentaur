@@ -477,6 +477,8 @@ impl ProjectGraph {
     /// another project runs in that project's graph, and an id a record holds is followed
     /// ([`ProjectGraph::follow`]). That is so of one that lacks a component `R` names too, as a
     /// quotation read as an intention does: whose a record is, is looked at before what it carries.
+    /// It is looked at through the view that names the project ([`RecordViews::own`]), so another
+    /// project's record that lacks that one, as a task read as an intention does, is not found.
     /// A record that names a project the node holds no record of is not found here, as an id that
     /// names nothing is not, nor is one of this project's that lacks a component `R` names.
     pub async fn get<R: RecordViews>(&self, id: EntityId) -> Result<R, ProjectGraphError> {
