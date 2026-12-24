@@ -10,9 +10,9 @@ import { isLeftToThePerson } from './starter'
 /**
  * Runs the review's command once this hook has returned: `$.command.run` refuses a call made inside
  * a hook the turn waits on, and the command waits for the session to go idle in any case. `before`
- * is what the look for the hand-over of the review asked for before this one came to, when there was
- * one: the notice and the request say that it ended without a hand-over only where the mod could
- * look.
+ * is what the look for the hand-over of the review before this one came to: of one the mod asked
+ * for, or of one the agent ran, which is named only where the mod could not look. The notice and the
+ * request say that a review ended without a hand-over only where the mod could.
  */
 export async function askForReview($: EngineInterface, tokens: number, threshold: number, attempt: number, before?: Exclude<HandOverSearch, 'found'>): Promise<void> {
   // The start an earlier reset still owes is overtaken by this one.

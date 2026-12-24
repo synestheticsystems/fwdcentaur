@@ -18,7 +18,7 @@
     "autoContextThreshold": {
       "type": "number",
       "title": "Auto-context: the context size, in tokens, at which a session is reset",
-      "description": "When a session's context reaches this many tokens, a running turn is told to end, the session reviews its record and writes a hand-over, and its context is compacted to it. A session whose context window is no larger is left alone.",
+      "description": "When a session's context reaches this many tokens, a running turn is told to end, the session reviews its record and writes a hand-over, and its context is compacted to it. In a session whose context window is no larger, no review is asked for and no turn is ended.",
       "default": 675000
     }
   }
