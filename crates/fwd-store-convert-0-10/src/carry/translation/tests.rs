@@ -9,12 +9,11 @@ mod whole;
 
 use std::collections::BTreeMap;
 
-use ankurah::core::property::backend::{PropertyBackend, YrsBackend};
 use ankurah::proto;
 use ankurah::{ComponentId, EntityId, PropertyId, Value};
 
 use super::*;
-use crate::carry::c8df01cc::made::Made;
+use crate::carry::c8df01cc::made::{text, Made};
 use crate::carry::c8df01cc::shapes as old;
 use crate::carry::change::last_writer_wins;
 use crate::carry::plan::Plan;
@@ -107,13 +106,6 @@ fn sets<const N: usize>(entries: [(PropertyId, Option<Value>); N]) -> proto::Ope
 
 fn batch(backend: &str, operations: Vec<proto::BackendOperation>) -> proto::Operation {
     proto::Operation::Backend { backend: backend.into(), operations }
-}
-
-/// The change that writes `text` under `property`, as Ankurah wrote it into the old store.
-fn text(property: old::PropertyId, text: &str) -> Vec<u8> {
-    let backend = YrsBackend::new();
-    backend.insert(&PropertyId::EntityId(EntityId::from_bytes(id_of(property).0)), 0, text).unwrap();
-    backend.to_operations().unwrap().unwrap().remove(0).diff
 }
 
 fn string(string: &str) -> Option<old::Value> {

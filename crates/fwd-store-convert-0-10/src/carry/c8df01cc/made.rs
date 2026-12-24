@@ -2,6 +2,7 @@
 
 use std::collections::BTreeMap;
 
+use ankurah::core::property::backend::{PropertyBackend, YrsBackend};
 use rusqlite::{params, Connection};
 use serde::Serialize;
 use tempfile::TempDir;
@@ -253,6 +254,14 @@ pub fn change(values: Values) -> Vec<u8> {
 pub fn batch(backend: &str, changes: Vec<Vec<u8>>) -> Operation {
     let operations = changes.into_iter().map(|diff| BackendOperation { diff }).collect();
     Operation::Backend { backend: backend.into(), operations }
+}
+
+/// The change that writes `text` under `property`, as Ankurah wrote it.
+pub fn text(property: PropertyId, text: &str) -> Vec<u8> {
+    let backend = YrsBackend::new();
+    let key = property.to_string().parse().expect("a property is spelled alike in both formats");
+    backend.insert(&key, 0, text).unwrap();
+    backend.to_operations().unwrap().unwrap().remove(0).diff
 }
 
 pub fn add(component: ModelId) -> Operation {

@@ -1,0 +1,202 @@
+use super::*;
+use crate::carry::c8df01cc::shapes::Id32;
+use crate::carry::c8df01cc::survey::Survey;
+use crate::fixture;
+use crate::fwd::made_store::{id, json, number, string, MadeStore};
+use crate::fwd::Refusal;
+
+#[test]
+fn the_fixtures_new_store_is_what_is_carried_with_what_is_made() {
+    let store = MadeStore::new();
+    let conversion = store.converted();
+    let Inventory { by_kind, .. } = &conversion.expected.inventory;
+    let inventory = Inventory { by_kind: Default::default(), ..conversion.expected.inventory.clone() };
+    let expected = Inventory {
+        carried_records: 462,
+        carried_events: 659,
+        // One for each of the fourteen, and two for each of their properties.
+        commons_definitions: commons::written_by_fwd().iter().map(|of| 1 + 2 * of.properties.len()).sum(),
+        mark_definitions: 0,
+        former_ids: 171,
+        without_a_former_id: [
+            ("former ids that were there", 8),
+            ("records of projects", 2),
+            ("definitions that a node made", 281),
+        ],
+        comments_of_holds: 14,
+        events_of_holds: 9,
+        by_kind: Default::default(),
+    };
+    assert_eq!(inventory, expected);
+    let without: usize = inventory.without_a_former_id.iter().map(|(_, count)| count).sum();
+    assert_eq!(inventory.former_ids + without, inventory.carried_records, "each carried record is of one of the two");
+    assert_eq!((inventory.records(), inventory.events()), (462 + 62 + 171 + 14, 659 + 62 + 171 + 14 + 9));
+
+    // Every kind stands in both projects, also where there is none; one task on hold is in the second.
+    assert_eq!(by_kind.len(), 2 * Kind::ALL.len());
+    let of = |kind| by_kind.iter().filter(|((of, _), _)| *of == kind).map(|(_, count)| *count).collect::<Vec<_>>();
+    assert_eq!((of(Kind::Message), of(Kind::FormerId)), (vec![22 + 13, 5 + 1], vec![7 + 158, 1 + 13]));
+    assert_eq!((of(Kind::Task), of(Kind::Scope)), (vec![21, 1], vec![3, 0]));
+}
+
+#[test]
+fn a_store_whose_catalog_has_no_mark_gets_its_three_definitions() {
+    let mut store = MadeStore::new();
+    let marked = store.component("migrated");
+    let is_out = without(&store.fixture, "migrated", |record| record.memberships.contains(&marked));
+    store.made.take_out(|record| is_out.contains(record));
+    assert_eq!(store.converted().expected.inventory.mark_definitions, 3);
+}
+
+/// The definitions of the component labelled `label`, with every record that `is_out`.
+fn without(
+    survey: &Survey,
+    label: &str,
+    is_out: impl Fn(&crate::carry::c8df01cc::survey::Record) -> bool,
+) -> Vec<Id32> {
+    let own = Own::of(&survey.catalog).unwrap();
+    let component = own.component(label).unwrap();
+    let declarations = survey.catalog.declarations.iter().filter(|declaration| declaration.model == component);
+    let definitions = declarations.flat_map(|declaration| [declaration.id, declaration.property]).chain([component]);
+    definitions.chain(survey.records.iter().filter(|record| is_out(record)).map(|record| record.id)).collect()
+}
+
+/// The former definitions give a place for a message's project only where some build made that component.
+#[test]
+fn a_store_that_holds_messages_and_no_placement_is_refused_and_one_without_messages_is_not() {
+    let mut store = MadeStore::new();
+    let (placement, message) = (store.component("placement"), store.component("message"));
+    let is_out = without(&store.fixture, "placement", |record| record.memberships.contains(&placement));
+    store.made.take_out(|record| is_out.contains(record));
+    let refused = store.refused();
+    assert!(refused.iter().any(|refusal| matches!(refusal, Refusal::MessagesAndNoPlacement)), "{refused:?}");
+
+    let is_message = |id: &Id32| store.fixture.record(id).is_some_and(|record| record.memberships.contains(&message));
+    let messages: Vec<Id32> = store.fixture.records.iter().map(|record| record.id).filter(is_message).collect();
+    store.made.take_out(|record| messages.contains(record));
+    store.converted();
+}
+
+#[test]
+fn the_messages_of_the_fixture_that_hold_each_property_are_counted_with_the_comments_of_holds() {
+    let messages = MadeStore::new().converted().expected.messages;
+    assert_eq!((messages.edited, messages.closed), (2, 1));
+    let counts: Vec<_> = messages.selections.counts().collect();
+    let expected = [
+        ("project", 27 + 14),
+        ("by", 27 + 14),
+        ("status", 27 + 14),
+        ("context", 27 + 14),
+        ("task", 12 + 14),
+        ("anchor", 3),
+        ("scope", 0),
+        ("decision", 4),
+        ("reply_to", 3),
+        ("thread", 3),
+    ];
+    assert_eq!(counts, expected);
+}
+
+#[test]
+fn a_reference_to_a_record_that_is_not_there_is_told_with_the_record_that_a_former_id_leads_to() {
+    let mut store = MadeStore::new();
+    let nowhere = Id32([3; 32]);
+    let task = store.task(&[("task.assignee", id(nowhere))]);
+    let conversion = store.converted();
+    let [of_the_fixture, of_the_task] = conversion.expected.absent.as_slice() else {
+        panic!("{:?}", conversion.expected.absent)
+    };
+    let [had_by] = of_the_fixture.had_by.as_slice() else { panic!("{of_the_fixture:?}") };
+    let record = conversion.translation.records.iter().find(|record| record.new == *had_by).unwrap();
+    let told = format!("the id `{}`, which a former id says `{}` had", of_the_fixture.reference.to, record.old);
+    assert!(fixture::readme_of("migrated").contains(&told), "the README does not say: {told}");
+    assert_eq!((of_the_task.reference.record, of_the_task.reference.to), (task, nowhere));
+    assert!(of_the_task.had_by.is_empty());
+}
+
+#[test]
+fn an_intention_a_quotation_and_a_repository_that_would_be_in_no_list_are_refused() {
+    let mut store = MadeStore::new();
+    let project = id(store.project);
+    let intention = [("placement.project", project.clone()), ("cognition.intention.title", string("Ropes hold"))];
+    let intention = store.record(&["placement", "cognition.intention"], &intention, &[]);
+    let quotation = store.record(&["placement", "text.quotation"], &[("placement.project", project.clone())], &[]);
+    // The old component of a repository names its project, so nothing else refuses this one.
+    let repository = store.record(&["repo", "git.repository"], &[("repo.project", project)], &[]);
+    let refused: Vec<(Id32, &str)> = store
+        .refused()
+        .iter()
+        .map(|refusal| match refusal {
+            Refusal::LacksComponent { record, component, .. } => (*record, *component),
+            other => panic!("{other}"),
+        })
+        .collect();
+    assert_eq!(refused, [(intention, "Created"), (quotation, "Created"), (repository, "placement")]);
+}
+
+#[test]
+fn a_record_without_a_value_that_fwd_reads_of_each_is_refused() {
+    let mut store = MadeStore::new();
+    let (project, principal) = (id(store.project), id(store.principal));
+    let intention = [
+        ("placement.project", project.clone()),
+        ("records.created.created", number(1)),
+        ("records.created.by", principal),
+    ];
+    let without_text = store.of_a_message(&[]);
+    let expected = [
+        (store.task(&[("task.title", None)]), "title"),
+        (store.task(&[("task.labels", None)]), "labels"),
+        (store.record(&["scope"], &[("scope.project", project.clone())], &[]), "title"),
+        (store.record(&["decision"], &[("decision.project", project)], &[]), "title"),
+        (store.record(&["placement", "cognition.intention", "records.created"], &intention, &[]), "title"),
+        (store.message(&[("message.author", None)]), "author"),
+        (store.message(&[("message.created", None)]), "time"),
+        (store.record(&["message"], &without_text, &[]), "text"),
+    ];
+    let refused: Vec<(Id32, &str)> = store
+        .refused()
+        .iter()
+        .map(|refusal| match refusal {
+            Refusal::LacksValue { record, property, .. } => (*record, *property),
+            other => panic!("{other}"),
+        })
+        .collect();
+    assert_eq!(refused, expected);
+}
+
+#[test]
+fn labels_that_are_no_array_of_strings_are_refused() {
+    let mut store = MadeStore::new();
+    store.task(&[("task.labels", json(r#"["bug"]"#))]);
+    let odd = [r#""bug""#, r#"["bug",1]"#, r#"{"bug":true}"#, "null"];
+    let odd = odd.map(|labels| store.task(&[("task.labels", json(labels))]));
+    let refused: Vec<Id32> = store
+        .refused()
+        .iter()
+        .map(|refusal| match refusal {
+            Refusal::LabelsAreNoStrings { record } => *record,
+            other => panic!("{other}"),
+        })
+        .collect();
+    assert_eq!(refused, odd);
+}
+
+#[test]
+fn a_message_in_another_component_beside_fwds_own_is_refused() {
+    let mut store = MadeStore::new();
+    let message = store.message(&[]);
+    store.update(message, &["records.edited"], &[]);
+    let refused = store.refused();
+    assert!(matches!(refused[0], Refusal::MessageInAnotherComponent { record } if record == message), "{refused:?}");
+}
+
+#[test]
+fn a_component_that_fwd_does_not_write_is_bound_where_a_record_is_in_it() {
+    let mut store = MadeStore::new();
+    let task = store.task(&[]);
+    store.update(task, &["records.note"], &[]);
+    let bound = store.converted().expected.inventory.commons_definitions;
+    let note = commons::linked_as("records.note").unwrap();
+    assert_eq!(bound, 62 + 1 + 2 * note.properties.len());
+}

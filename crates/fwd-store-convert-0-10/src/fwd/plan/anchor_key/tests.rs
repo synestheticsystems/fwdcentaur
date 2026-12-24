@@ -1,0 +1,58 @@
+use super::*;
+use crate::carry::c8df01cc::shapes::Id32;
+use crate::carry::translation::Refusal as NotCarried;
+use crate::fwd::made_store::{id, number, string, Given, MadeStore};
+use crate::fwd::Refusal;
+
+/// An anchor on these lines of the fixture's repository, with this key.
+fn anchor(store: &mut MadeStore, key: &str, others: &[Given]) -> Id32 {
+    let (project, repo) = (store.project, store.first_in("git.repository"));
+    let values = [
+        ("codeanchor.project", id(project)),
+        ("codeanchor.repo", id(repo)),
+        ("codeanchor.path", string("tides.txt")),
+        ("codeanchor.anchor_key", string(key)),
+        ("codeanchor.start_line", number(2)),
+        ("codeanchor.end_line", number(3)),
+    ];
+    store.record(&["codeanchor"], &[values.as_slice(), others].concat(), &[])
+}
+
+fn hash(parts: &str) -> String {
+    let bytes = Sha256::digest(parts);
+    PREFIX.to_owned() + &bytes.iter().map(|byte| format!("{byte:02x}")).collect::<String>()
+}
+
+#[test]
+fn a_key_is_made_again_for_the_repositorys_new_id_and_a_whole_files_has_no_lines() {
+    let mut store = MadeStore::new();
+    let repo = store.first_in("git.repository");
+    let basis = ("codeanchor.basis_blob", string("b10b"));
+    let whole = ("codeanchor.whole_file", Some(Old::Bool(true)));
+    let lines = anchor(&mut store, &hash(&format!("{repo}\0tides.txt\0b10b\02-3\0")), std::slice::from_ref(&basis));
+    let file = anchor(&mut store, &hash(&format!("{repo}\0tides.txt\0b10b\0\0")), &[basis, whole]);
+    let translation = store.converted().translation;
+    let PropertyId::EntityId(key) = store.property("codeanchor.anchor_key") else { unreachable!() };
+    let key = ankurah::PropertyId::EntityId(translation.record_ids[&key]);
+    let repo = translation.record_ids[&repo].to_base64();
+    for (anchor, lines) in [(lines, "2-3"), (file, "")] {
+        let carried = translation.records.iter().find(|record| record.old == anchor).unwrap();
+        let expected = hash(&format!("{repo}\0tides.txt\0b10b\0{lines}\0"));
+        assert_eq!(carried.present().value(&key), Some(&New::String(expected)));
+    }
+}
+
+#[test]
+fn a_key_that_the_rule_does_not_give_and_one_without_a_part_are_refused() {
+    let basis = ("codeanchor.basis_blob", string("b10b"));
+    for (others, expected) in
+        [(vec![basis], AnchorKeyError::NotItsKey), (Vec::new(), AnchorKeyError::Lacks("basis_blob"))]
+    {
+        let mut store = MadeStore::new();
+        let of = anchor(&mut store, &hash("another"), &others);
+        let refusal = store.refusal();
+        let Refusal::Carrying(refused) = &refusal else { panic!("{refusal}") };
+        let NotCarried::NotWorkedOut { error, .. } = &refused.refusal else { panic!("{refusal}") };
+        assert_eq!((refused.record, error.downcast_ref()), (of, Some(&expected)));
+    }
+}

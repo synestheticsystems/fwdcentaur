@@ -4,7 +4,7 @@ use std::fmt::{self, Display};
 
 /// One line for each sort of `found`, with the first met and how many more there are: a store can have
 /// one for every event it holds. A line begins a new one but for the first.
-pub(super) fn write_by_sort<T: Display>(
+pub(crate) fn write_by_sort<T: Display>(
     f: &mut fmt::Formatter<'_>,
     found: &[T],
     of_one_sort: impl Fn(&T, &T) -> bool,

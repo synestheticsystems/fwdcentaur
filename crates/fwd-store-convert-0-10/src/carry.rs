@@ -2,7 +2,7 @@
 //! of the Commons': what must be known of one application's store is given to it as data, so that it
 //! could carry another's.
 
-mod by_sort;
+pub(crate) mod by_sort;
 pub mod c8df01cc;
 pub mod change;
 pub mod plan;
