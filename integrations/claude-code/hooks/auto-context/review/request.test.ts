@@ -132,7 +132,7 @@ test('after a reload in the middle of the review, one that dies on an error is a
   expect(seen.reviews.length).toBe(1)
 })
 
-test('after a reload in the middle of the review, one the person stops is asked for again only after the context grows', OPTIONS, async ($, on) => {
+test('after a reload in the middle of the review, one that is cut off is asked for again only after the context grows', OPTIONS, async ($, on) => {
   const engine: Engine = { tokens: 512_000, stored: REVIEW_OF_THE_MODS_RUNNING }
   const { seen, end } = await session($, on, engine)
   await end('', 'aborted')

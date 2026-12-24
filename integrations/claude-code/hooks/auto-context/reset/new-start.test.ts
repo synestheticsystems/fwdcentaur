@@ -137,7 +137,7 @@ test('a new start still owed when the person writes into the turn that runs is l
   expect(seen).toEqual({ reviews: [expect.any(String)], compactions: [expect.any(String)], prompts: [] })
 })
 
-test('a turn the person stops while a new start is still owed is followed by no start', OPTIONS, async ($, on) => {
+test('a turn cut off while a new start is still owed is followed by no start', OPTIONS, async ($, on) => {
   const engine: Engine = { tokens: 512_000 }
   const { seen, end, turnStarts, turnEnds, notify, clock } = await session($, on, engine)
   await end('ok')
@@ -160,7 +160,7 @@ test('a new start still owed comes after a turn that died on an error', OPTIONS,
   expect(seen.prompts.length).toBe(1)
 })
 
-test("a turn the person stops is followed by no start even where what its end leads to could not be decided", OPTIONS, async ($, on) => {
+test("a turn that is cut off is followed by no start even where what its end leads to could not be decided", OPTIONS, async ($, on) => {
   const engine: Engine = { tokens: 512_000 }
   const { seen, end, turnStarts, turnEnds, notify } = await session($, on, engine)
   await end('ok')
@@ -172,7 +172,7 @@ test("a turn the person stops is followed by no start even where what its end le
   expect(seen).toEqual({ reviews: [expect.any(String)], compactions: [expect.any(String)], prompts: [] })
 })
 
-test('a start is not owed where the person stopped a turn before the mod had heard that its /compact made the reset', OPTIONS, async ($, on) => {
+test('a start is not owed where a turn was cut off before the mod had heard that its /compact made the reset', OPTIONS, async ($, on) => {
   const engine: Engine = { tokens: 512_000, compactWaits: 1_000 }
   const { seen, end, turnStarts, turnEnds, notify, stored, clock } = await session($, on, engine)
   await end('ok')

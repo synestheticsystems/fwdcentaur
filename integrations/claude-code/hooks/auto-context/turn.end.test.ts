@@ -121,7 +121,7 @@ test('a hand-over printed in a turn that was told to end, with no review that th
   expect(stored()).toEqual({ phase: 'watching', steppedBackAt: 503_000 })
 })
 
-test('a turn the person stops after it was told to end, ran the review itself and printed its hand-over is followed by no compaction and no new start', OPTIONS, async ($, on) => {
+test('a turn that is cut off after it was told to end, ran the review itself and printed its hand-over is followed by no compaction and no new start', OPTIONS, async ($, on) => {
   const engine: Engine = { tokens: 400_000 }
   const { seen, end, batch, agentBeginsReview } = await session($, on, engine)
   await batch(503_000)
@@ -135,7 +135,7 @@ test('a turn the person stops after it was told to end, ran the review itself an
   expect(seen.reviews.length).toBe(1)
 })
 
-test('a turn the person stops before the size a compaction left is known changes nothing where the context is then found small', OPTIONS, async ($, on) => {
+test('a turn cut off before the size a compaction left is known changes nothing where the context is then found small', OPTIONS, async ($, on) => {
   const engine: Engine = { tokens: 512_000 }
   const { end, stored } = await session($, on, engine)
   await end('ok')

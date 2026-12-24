@@ -49,13 +49,15 @@ let personsPrompts = 0
  * The new start of the latest reset, from the moment its /compact is queued: still to come while
  * that /compact has yet to make the reset, and owed once it has. An owed start goes in once the
  * session has stood idle for a moment with no prompt of the person's entered since the compaction
- * began. It is dropped by one that has, by a turn the person stops and by the next review or
- * reset; and one dropped while still to come is never owed, however late the word that its
- * /compact made the reset comes back, as one whose /compact does not make it never is. Held here and
- * not in the session's state, with all it turns on: this module starts over when its files or its
- * options change and when the engine replaces its copy, and only the copy that is the session's
- * brings a start, on what that copy has heard. A start owed or to come at that moment is lost,
- * and the session then waits for the person, as after a /compact they typed.
+ * began. It is dropped by one that has, by a turn that is cut off, by a compaction of another hand's,
+ * by a size that gives the reset up, by a review or a handoff left to the person, and by the next
+ * review the mod asks for or the next reset; and one dropped while still to come is never owed,
+ * however late the word that its /compact made the reset comes back, as one whose /compact does not
+ * make it never is. Held here and not in the session's state, with all it turns on: this module
+ * starts over when its files or its options change and when the engine replaces its copy, and only
+ * the copy that is the session's brings a start, on what that copy has heard. A start owed or to
+ * come at that moment is lost, and the session then waits for the person, as after a /compact they
+ * typed.
  */
 let newStart: NewStart | undefined
 
@@ -74,7 +76,7 @@ export function mainTurnStarted(): void {
 
 /**
  * Notes that a turn of the main conversation has ended and that what its end leads to is decided.
- * A start still owed was not this turn's to bring. The person's Stop drops it, and one still to
+ * A start still owed was not this turn's to bring. A turn that was cut off drops it, and one still to
  * come with it; after any other end it waits again, from here, for the session to have stood idle.
  */
 export function mainTurnEnded(reason: TurnCompleteReason): void {
@@ -119,8 +121,8 @@ export function compactionBegan(): void {
 
 /**
  * Notes that the /compact of `start` has made its reset. The start is owed only while it is still
- * the one to come: the person's Stop and the next review or reset drop it, and either can come
- * before the word that the reset was made has come back to the mod.
+ * the one to come: what drops it, as a turn that is cut off does, can come before the word that the
+ * reset was made has come back to the mod.
  */
 export function startIsOwed(start: NewStart): void {
   if (newStart === start) {

@@ -108,7 +108,7 @@ test('what the hooks beneath hand the model is kept where the turn is ended, and
   expect(await agentBeginsReview(561_000)).toEqual({ additionalContext: ['from a settings hook'] })
 })
 
-test('a turn the person stops after it was told to end starts no review, and the next turn is told again', OPTIONS, async ($, on) => {
+test('a turn cut off after it was told to end starts no review, and the next turn is told again', OPTIONS, async ($, on) => {
   const { seen, end, batch } = await session($, on, { tokens: 400_000 })
   await batch(503_000)
   await end('', 'aborted')
