@@ -43,11 +43,12 @@ impl Taken {
     }
 }
 
-/// The move a taking of the box comes to: principal `by` moves the task to the record `named`.
+/// The move a taking of the box comes to: principal `by` moves the task to `record`, the one the
+/// name in the box names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Move {
+pub struct NamedMove {
     pub by: EntityId,
-    pub named: EntityId,
+    pub record: EntityId,
 }
 
 impl NameBox {
@@ -117,14 +118,14 @@ impl NameBox {
     /// typed in, closed or taken again since, or is gone from the page. Else a refusal is said and
     /// leaves the name to mend, and anything else closes the box. Gives the move to make, if any.
     #[must_use = "the move is the caller's to make"]
-    pub fn answered(self, taken: Taken, named: Result<Option<EntityId>, String>) -> Option<Move> {
+    pub fn answered(self, taken: Taken, named: Result<Option<EntityId>, String>) -> Option<NamedMove> {
         if self.changes.try_get_value() != Some(taken.changes) {
             return None;
         }
         match named {
             Ok(named) => {
                 self.dismiss();
-                Some(Move { by: taken.by?, named: named? })
+                Some(NamedMove { by: taken.by?, record: named? })
             }
             Err(why) => {
                 self.refused.set(Some(why));
@@ -176,7 +177,7 @@ mod tests {
         let owner = Owner::new();
         owner.set();
         let (name_box, taken) = taken();
-        assert_eq!(name_box.answered(taken, Ok(Some(id(NAMED)))), Some(Move { by: id(ME), named: id(NAMED) }));
+        assert_eq!(name_box.answered(taken, Ok(Some(id(NAMED)))), Some(NamedMove { by: id(ME), record: id(NAMED) }));
         assert_eq!(shown(name_box), (false, String::new(), None), "and closes the box");
         // The write that makes the move may be refused itself, and a later one is not.
         name_box.moved(Err("the daemon is away".into()));
@@ -239,7 +240,7 @@ mod tests {
     fn a_box_taken_twice_is_moved_once_by_whoever_took_it_last() {
         let owner = Owner::new();
         owner.set();
-        let by_the_second = Some(Move { by: id(2), named: id(NAMED) });
+        let by_the_second = Some(NamedMove { by: id(2), record: id(NAMED) });
         for first_arrives_first in [true, false] {
             let (name_box, first) = taken();
             let second = name_box.take(Some(id(2)));

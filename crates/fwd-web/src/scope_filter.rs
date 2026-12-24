@@ -219,7 +219,7 @@ pub fn follow(route: ArcRwSignal<Route>) -> Memo<Option<ScopeChoice>> {
                 Settle::FillIn(choice) => route::replace(here.with_scope(choice)),
                 Settle::Pick => {
                     if store::standing_loaded() {
-                        let (scope_of, opening) = (|item| untrack(|| scope_of(item)), || untrack(opening_scope));
+                        let (scope_of, opening) = (|named| untrack(|| scope_of(named)), || untrack(opening_scope));
                         match start_on(&here, store::names_now, scope_of, opening) {
                             Start::Waits => {}
                             Start::ForNow(choice) => for_now.set(Some(choice)),
@@ -238,26 +238,26 @@ pub fn follow(route: ArcRwSignal<Route>) -> Memo<Option<ScopeChoice>> {
     Memo::new(move |_| route.with(Route::scope).or_else(|| kept.get()).or_else(|| for_now.get()))
 }
 
-/// What a route names that has a say in the scope the page opens on. A question has none: it is
+/// The record a route names that has a say in the scope the page opens on. A question has none: it is
 /// listed whatever the scope.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Item {
+enum RouteRecord {
     Task(EntityId),
     Decision(EntityId),
 }
 
-impl Item {
-    fn named_by(here: &Route) -> Option<Item> {
+impl RouteRecord {
+    fn named_by(here: &Route) -> Option<RouteRecord> {
         match here {
-            Route::Tasks { task, .. } | Route::Graph { task, .. } => task.map(Item::Task),
-            Route::Decisions { decision, .. } => decision.map(Item::Decision),
+            Route::Tasks { task, .. } | Route::Graph { task, .. } => task.map(RouteRecord::Task),
+            Route::Decisions { decision, .. } => decision.map(RouteRecord::Decision),
             _ => None,
         }
     }
 
     fn id(self) -> EntityId {
         match self {
-            Item::Task(id) | Item::Decision(id) => id,
+            RouteRecord::Task(id) | RouteRecord::Decision(id) => id,
         }
     }
 }
@@ -277,35 +277,35 @@ enum Start {
 /// the task or the decision the route names (`scope_of`, [`scope_of`] on the page), and for a route
 /// that names neither, or one that says nothing of a scope, `opening` ([`opening_scope`]).
 ///
-/// The choice is made once, so it is made only from a route that names its item by the id the item
-/// has now (`names_now`, `store::names_now`). It waits while the daemon has yet to answer for the
-/// id, and where the id is one a record had before it was renumbered: the shell is putting the route
-/// that names the record in place of this one. Where the read of the id failed, the list shows by
-/// `opening` meanwhile, since that read says nothing of the list. A scope that a person chooses
-/// before then is in the route, and the page takes it from there ([`settle`]).
+/// The choice is made once, so it is made only from a route that names its record by the id the
+/// record has now (`names_now`, `store::names_now`). It waits while the daemon has yet to answer
+/// for the id, and where the id is one a record had before it was renumbered: the shell is putting
+/// the route that names the record in place of this one. Where the read of the id failed, the list
+/// shows by `opening` meanwhile, since that read says nothing of the list. A scope that a person
+/// chooses before then is in the route, and the page takes it from there ([`settle`]).
 fn start_on(
     here: &Route,
     names_now: impl FnOnce(EntityId) -> NamesNow,
-    scope_of: impl FnOnce(Item) -> Option<ScopeChoice>,
+    scope_of: impl FnOnce(RouteRecord) -> Option<ScopeChoice>,
     opening: impl FnOnce() -> ScopeChoice,
 ) -> Start {
-    let Some(item) = Item::named_by(here) else { return Start::On(opening()) };
-    match names_now(item.id()) {
-        NamesNow::Record(record) if record == item.id() => Start::On(scope_of(item).unwrap_or_else(opening)),
+    let Some(named) = RouteRecord::named_by(here) else { return Start::On(opening()) };
+    match names_now(named.id()) {
+        NamesNow::Record(now) if now == named.id() => Start::On(scope_of(named).unwrap_or_else(opening)),
         NamesNow::Record(_) | NamesNow::Waiting => Start::Waits,
         NamesNow::Failed => Start::ForNow(opening()),
     }
 }
 
-/// The choice under which a page lists `item`: for a task the page holds, a scope it is worked in,
-/// the first of them (`store::task_scopes`), or "no scope" when it is worked in none, so that the
-/// Tasks page lists it and the Graph draws it; for a decision attached to a scope, that scope, so
-/// that the Decisions page lists its line; and none for any other.
-fn scope_of(item: Item) -> Option<ScopeChoice> {
-    match item {
-        Item::Task(task) => store::task(task)
+/// The choice under which a page lists the record `named`: for a task the page holds, a scope it is
+/// worked in, the first of them (`store::task_scopes`), or "no scope" when it is worked in none, so
+/// that the Tasks page lists it and the Graph draws it; for a decision attached to a scope, that
+/// scope, so that the Decisions page lists its line; and none for any other.
+fn scope_of(named: RouteRecord) -> Option<ScopeChoice> {
+    match named {
+        RouteRecord::Task(task) => store::task(task)
             .map(|_| store::scopes_of_task(task).first().copied().map_or(ScopeChoice::NoScope, ScopeChoice::Scope)),
-        Item::Decision(decision) => {
+        RouteRecord::Decision(decision) => {
             store::decision(decision).and_then(|d| ops::governs(&d).ok().flatten()).map(ScopeChoice::Scope)
         }
     }
@@ -368,7 +368,7 @@ fn starting_scope(scopes: &[ScopeFacts], working: &[(i64, EntityId)]) -> ScopeCh
 #[cfg(test)]
 mod tests {
     use super::ScopeChoice::{self, *};
-    use super::{name, settle, start_on, starting_scope, Item, Keeps, ScopeFacts, Settle, Start};
+    use super::{name, settle, start_on, starting_scope, Keeps, RouteRecord, ScopeFacts, Settle, Start};
     use crate::route::{Route, ScopePanel};
     use crate::store::NamesNow;
     use ankurah::EntityId;
@@ -469,11 +469,11 @@ mod tests {
 
     /// The records a page holds: the task 20, worked in scope 2; the decision 30, attached to scope
     /// 3; the task 21, worked in none; and the decision 31, which governs the whole project.
-    fn scope_of(item: Item) -> Option<ScopeChoice> {
-        match item {
-            Item::Task(task) if task == id(20) => Some(Scope(id(2))),
-            Item::Task(task) if task == id(21) => Some(NoScope),
-            Item::Decision(decision) if decision == id(30) => Some(Scope(id(3))),
+    fn scope_of(named: RouteRecord) -> Option<ScopeChoice> {
+        match named {
+            RouteRecord::Task(task) if task == id(20) => Some(Scope(id(2))),
+            RouteRecord::Task(task) if task == id(21) => Some(NoScope),
+            RouteRecord::Decision(decision) if decision == id(30) => Some(Scope(id(3))),
             _ => None,
         }
     }

@@ -25,7 +25,7 @@
 //! and so is that a write which leaves the task's scopes as they are draws nothing again
 //! ([`drawn`]).
 
-use crate::name_box::{Move, NameBox};
+use crate::name_box::{NameBox, NamedMove};
 use crate::referents::{Mode, Models};
 use crate::scope_filter::ordered_scopes;
 use crate::session::{self, graph};
@@ -274,8 +274,8 @@ pub fn TaskScopes(task: EntityId) -> impl IntoView {
                 Ok(former) => scope_to_add(taken.text(), &offers, |name| scope_named(name, &not_in, &all, &former)),
                 Err(e) => Err(format!("`{}` could not be looked up: {e}", taken.text().trim())),
             };
-            if let Some(Move { by, named }) = name_box.answered(taken, named) {
-                change_as(by, vec![named], Vec::new());
+            if let Some(NamedMove { by, record }) = name_box.answered(taken, named) {
+                change_as(by, vec![record], Vec::new());
             }
         });
     });

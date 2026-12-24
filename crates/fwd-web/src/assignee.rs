@@ -23,7 +23,7 @@
 //! What the control shows and whom the box assigns are worked out as data and tested natively, and
 //! so is that a write which leaves the assignee as it is draws nothing again ([`drawn`]).
 
-use crate::name_box::{Move, NameBox};
+use crate::name_box::{NameBox, NamedMove};
 use crate::referents::{Mode, Models};
 use crate::session::{self, graph};
 use crate::thread::Model;
@@ -191,8 +191,8 @@ pub fn TaskAssignee(task: EntityId) -> impl IntoView {
                 }
                 Err(e) => Err(format!("`{}` could not be looked up: {e}", naming::bare(taken.text()))),
             };
-            if let Some(Move { by, named }) = name_box.answered(taken, named) {
-                assign_as(by, Some(named));
+            if let Some(NamedMove { by, record }) = name_box.answered(taken, named) {
+                assign_as(by, Some(record));
             }
         });
     });
