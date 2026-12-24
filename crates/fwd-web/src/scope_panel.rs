@@ -305,7 +305,7 @@ fn ScopeForm(scope: Option<EntityId>, draft: Draft) -> impl IntoView {
             <button class="btn subtle panel-close" title="Close the panel"
                 on:click=move |_| route::go(Route::Scopes(None))>"Close"</button>
             {move || head(scope)}
-            {move || (scope.is_some() && stored.get().is_none()).then(|| view! { <Empty nothing=Nothing::Scope/> })}
+            {move || scope.filter(|_| stored.get().is_none()).map(|id| view! { <Empty nothing=Nothing::Scope(id)/> })}
             <div class="form" hidden=move || stored.get().is_none()>
                 <label class="form-field">
                     <span class="field-name">"Name"</span>

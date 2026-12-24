@@ -370,7 +370,7 @@ pub fn TaskDetail(id: EntityId) -> impl IntoView {
     // status that task has.
     let head = move || {
         let Some(t) = store::task(id) else {
-            return view! { <Empty nothing=Nothing::Task/> }.into_any();
+            return view! { <Empty nothing=Nothing::Task(id)/> }.into_any();
         };
         let status = ops::shown_status(&t).ok().filter(|status| *status != ShownStatus::OnHold);
         let hold = t.hold().unwrap_or(None);

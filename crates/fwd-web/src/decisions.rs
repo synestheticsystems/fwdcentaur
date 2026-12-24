@@ -426,7 +426,7 @@ fn DecisionDetail(id: EntityId) -> impl IntoView {
     // The head and the record, each redrawn whenever the decision changes.
     let head = move || {
         let Some(d) = store::decision(id) else {
-            return view! { <Empty nothing=Nothing::Decision/> }.into_any();
+            return view! { <Empty nothing=Nothing::Decision(id)/> }.into_any();
         };
         view! {
             <header class="detail-head">

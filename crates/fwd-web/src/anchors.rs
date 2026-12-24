@@ -39,7 +39,7 @@ fn AnchorDetail(id: EntityId) -> impl IntoView {
     // Everything above its references and threads, redrawn when the anchor arrives.
     let summary = move || {
         let Some(a) = store::anchor(id) else {
-            return view! { <Empty nothing=Nothing::Highlight/> }.into_any();
+            return view! { <Empty nothing=Nothing::Highlight(id)/> }.into_any();
         };
         let shown = anchor_row::Shown::of(&a);
         let made_by = a.created_by().ok().map(|p| store::handle_of(EntityId::from(p))).unwrap_or_default();
