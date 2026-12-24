@@ -20,6 +20,7 @@ export const LAST_LINE_CASES: readonly { what: string; text: string; reviewedAt:
   { "what": "a last line whose time names no zone", "text": "Next: land parity.\n\nRecord reviewed at 2026-11-03T21:40", "reviewedAt": null },
   { "what": "a last line that gives the day alone", "text": "Next: land parity.\n\nRecord reviewed at 2026-11-03", "reviewedAt": null },
   { "what": "a hand-over with spaces after the time, on its last line", "text": "Next: land parity.\n\nRecord reviewed at 2026-11-03T21:40Z  ", "reviewedAt": "2026-11-03T21:40Z" },
+  { "what": "a hand-over with a tab after the time, on a last line that ends in a carriage return and a line feed", "text": "Next: land parity.\n\nRecord reviewed at 2026-11-03T21:40Z\t\r\n", "reviewedAt": "2026-11-03T21:40Z" },
   { "what": "a last line whose time gives an offset", "text": "Next: land parity.\n\nRecord reviewed at 2026-11-03T21:40+00:00", "reviewedAt": null },
   { "what": "a last line whose time gives parts of a second", "text": "Next: land parity.\n\nRecord reviewed at 2026-11-03T21:40:07.123Z", "reviewedAt": null },
   { "what": "a last line in bold", "text": "Next: land parity.\n\n**Record reviewed at 2026-11-03T21:40Z**", "reviewedAt": null },
