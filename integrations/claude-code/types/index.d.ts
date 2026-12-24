@@ -14,7 +14,7 @@
  * no further /compact, and the mod waits for it to grow.
  *
  * `review` is there while a review of the main conversation runs, from its start to the end of its
- * turn, and says who started it: this mod, by the command it ran; the person, by a run of a review's
+ * turn, and says who started it: this mod, by the words it asked with; the person, by a run of a review's
  * command that was not the mod's; or the session's own agent, by loading a review's skill with the
  * Skill tool: `agent` for the reset's own review, `handoff` for the one by which the agent passes
  * the work on. Before the person's review runs it reads `raised`, from the moment their command is

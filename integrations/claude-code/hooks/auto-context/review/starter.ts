@@ -4,8 +4,12 @@ import type { AutoContextState } from '../../../types'
 import { changeStored, PLUGIN, standing, stored } from '../state'
 import { reviewOpening } from '../words'
 
-/** What the review is that the session's own agent starts by a skill, by the names the Skill tool takes the skill by: its full one, and the bare one, which works while no other command has it. */
-const STARTED_BY_SKILL: ReadonlyMap<unknown, 'agent' | 'handoff'> = new Map([
+/**
+ * The plugin's skills that run a review, each with what that review is when the session's own agent
+ * starts it. A skill stands here by the names it can be loaded by: its full one, and the bare one,
+ * which works while no other command has it.
+ */
+const REVIEW_SKILLS: ReadonlyMap<unknown, 'agent' | 'handoff'> = new Map([
   ['fwd:auto-context', 'agent'],
   ['auto-context', 'agent'],
   ['fwd:handoff', 'handoff'],
@@ -14,6 +18,11 @@ const STARTED_BY_SKILL: ReadonlyMap<unknown, 'agent' | 'handoff'> = new Map([
 
 /** One call of a batch of tool calls: the tool's name and what it was called with. */
 export type ToolCall = { readonly tool_name: string; readonly tool_input: unknown }
+
+/** Whether a skill, by its name, is one of the plugin's that run a review. */
+export function isReviewSkill(skill: string): boolean {
+  return REVIEW_SKILLS.has(skill)
+}
 
 /** Whether a command run comes from this mod, which the engine knows by its plugin's name. */
 export function isTheModsOwn(origin: PromptOrigin): boolean {
@@ -34,22 +43,24 @@ export async function reviewRaisedByHand($: EngineInterface, threshold: number):
 }
 
 /**
- * Records the review that begins as its skill's text is expanded, where the expansion can be told
- * to be the main conversation's. The engine expands the text the same way for the main conversation
- * and for a subagent and does not say which: the mod's own review is known by the words the mod
- * asked with, which the text then carries, and the person's by the command raised for it just
- * before. Any other expansion is left unrecorded here: a subagent's load of the skill is no review
- * of the main conversation, and the agent's own is taken from the main loop's call of the Skill tool.
+ * Records the review that begins as a skill's text is expanded, where one does and the expansion can
+ * be told to be the main conversation's. The engine expands the text the same way for the main
+ * conversation and for a subagent and does not say which. The mod's own review is known by the
+ * words the mod asked with, which the text then carries, and not by the skill's name: another mod
+ * can answer the command with a skill of its own. The person's is known by the command raised for it
+ * just before, and by the name, since any other skill can be loaded in between. Any other expansion
+ * is left unrecorded here: a subagent's load of a review's skill is no review of the main
+ * conversation, and the agent's own is taken from the main loop's call of the Skill tool.
  */
-export async function reviewBegins($: EngineInterface, skillText: string, threshold: number): Promise<void> {
+export async function skillExpanded($: EngineInterface, skill: string, text: string, threshold: number): Promise<void> {
   // The person's comes first: once their command is raised or their review runs, no expansion
   // makes the review the mod's.
-  const starter = (current: AutoContextState | null) =>
-    current?.review === 'raised'
-      ? 'person'
-      : current?.review !== 'person' && current?.phase === 'reviewing' && skillText.includes(reviewOpening(current.askedAt, threshold))
-        ? 'mod'
-        : undefined
+  const starter = (current: AutoContextState | null) => {
+    if (current?.review === 'raised') {
+      return isReviewSkill(skill) ? 'person' : undefined
+    }
+    return current?.review !== 'person' && current?.phase === 'reviewing' && text.includes(reviewOpening(current.askedAt, threshold)) ? 'mod' : undefined
+  }
   if (starter(await stored($)) === undefined) {
     return
   }
@@ -66,7 +77,7 @@ export async function reviewBegins($: EngineInterface, skillText: string, thresh
  * passes on, and leaves the person's: either way what follows is theirs.
  */
 export function withAgentsReview(current: AutoContextState, calls: readonly ToolCall[]): AutoContextState {
-  const started = calls.map(call => STARTED_BY_SKILL.get(skillLoadedBy(call)))
+  const started = calls.map(call => REVIEW_SKILLS.get(skillLoadedBy(call)))
   if (started.includes('handoff') && !isLeftToThePerson(current)) {
     return { ...current, review: 'handoff' }
   }

@@ -2,21 +2,22 @@ import type { EngineInterface, SkillPromptInput, SkillPromptResult } from 'claud
 
 import { PLUGIN } from '../state'
 import { notice } from '../words'
+import { isReviewSkill } from './starter'
 
 /** The heading the gathered inputs stand under at the end of a review's text; the steps of the review name it, and the handoff skill does. */
 const GATHERED_HEADING = '## Gathered for this review'
 
 /**
- * Puts what a review reads first at the end of its skill's text, so that the review, which
- * re-reads the whole conversation with every request it makes, spends none on fetching it. The
- * skill's text runs no command of its own, so nothing here can keep it from loading: when the
+ * Puts what a review reads first at the end of the text of a review's skill, so that the review,
+ * which re-reads the whole conversation with every request it makes, spends none on fetching it.
+ * The skill's text runs no command of its own, so nothing here can keep it from loading: when the
  * script cannot be run, the text goes on as it was, and it tells the review to run the script.
  */
 export async function withReviewInputs($: EngineInterface, prompt: SkillPromptResult, skill: SkillPromptInput): Promise<SkillPromptResult> {
-  // Only for a skill that comes with this plugin. One of the same name can come from elsewhere, a
-  // repository's own skills folder among the places: a script found by its path would be run here
-  // with nobody asked.
-  if (skill.source !== 'plugin' || skill.pluginName !== PLUGIN || skill.path === undefined) {
+  // Only for a review's skill that comes with this plugin. One of the same name can come from
+  // elsewhere, a repository's own skills folder among the places: a script found by its path would
+  // be run here with nobody asked.
+  if (!isReviewSkill(skill.skill) || skill.source !== 'plugin' || skill.pluginName !== PLUGIN || skill.path === undefined) {
     return prompt
   }
   const gathered = await reviewInputs($, skill.path)

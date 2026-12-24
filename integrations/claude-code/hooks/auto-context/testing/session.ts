@@ -237,11 +237,12 @@ export async function session($: TestEngine, on: On, engine: Engine) {
     return $.classic.PostToolBatch({ tool_calls: [{ ...call, tool_use_id: 'tu1' }], agent_id })
   }
 
-  /** The skill of a review is expanded for the model, the words given with it last, as the engine puts them. It names no file, so nothing is gathered for it. */
-  const loadSkill = (words?: string, skill: ReviewCommand = REVIEW_COMMAND) => $.skill.prompt({ skill, text: words ? `the review\n\nARGUMENTS: ${words}` : 'the review', source: 'plugin', pluginName: 'fwd' })
+  /** A plugin's skill, a review's unless the test names another, is expanded for the model, the words given with it last, as the engine puts them. It names no file, so nothing is gathered for it. */
+  const loadSkill = (words?: string, skill: `${string}:${string}` = REVIEW_COMMAND) =>
+    $.skill.prompt({ skill, text: words ? `the skill's text\n\nARGUMENTS: ${words}` : "the skill's text", source: 'plugin', pluginName: skill.split(':')[0] })
 
-  /** The review the mod asked for begins: the skill's text carries the words the mod ran its command with. */
-  const beginReview = () => loadSkill(seen.reviews.at(-1)?.slice(`${REVIEW_COMMAND} `.length))
+  /** The review the mod asked for begins: the text of the skill that answers the command carries the words the mod ran it with. */
+  const beginReview = (skill?: `${string}:${string}`) => loadSkill(seen.reviews.at(-1)?.slice(`${REVIEW_COMMAND} `.length), skill)
 
   /** The command of a review is about to run for whoever this origin names, as the engine raises the command. */
   const reviewCommand = (origin: PromptOrigin, command: ReviewCommand = REVIEW_COMMAND) => $.command.run({ command, args: '', origin, presentation: { isFullscreen: false, columns: 80 } })

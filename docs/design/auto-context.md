@@ -55,8 +55,8 @@ A reset often comes with work in flight that only the session looks after, and a
 
 A review is what a reset waits for, so the turn it runs in is neither told to end nor ended, and who started it decides what follows its hand-over. The engine expands the skill's text the same way for the main conversation and for a subagent and does not say which, so each start is taken from where it can be told apart:
 
-- the mod's own, from the words it asked with, which the skill's text carries;
-- the person's, from the command raised just before the text is expanded;
+- the mod's own, from the words it asked with, which the skill's text carries, whatever the skill is called: another mod can answer the command with a skill of its own;
+- the person's, from the command raised just before the text of a review's skill is expanded;
 - the agent's own, from the main loop's call of the Skill tool, which names the skill too.
 
 The mod compacts after its own review. After the agent's own it does so where the turn had been told to end, or where it was waiting for a review it had asked for. Who started the review is kept in the session's state and forgotten when the turn ends.
