@@ -29,17 +29,42 @@ fn a_task_without_its_membership_in_the_title_is_a_fault() {
         let event = creation_of(new, "Sweep the pier");
         event.operations.retain(|operation| !matches!(operation, Operation::Membership(added) if *added == title));
     });
-    assert_eq!(found, [Check::MembershipsDiffer, Check::OperationsDiffer, Check::ComponentsDiffer].into());
+    assert_eq!(found, [Check::MembershipsDiffer, Check::ComponentsDiffer].into());
+}
+
+/// Where the first membership of the event stands.
+fn first_membership(event: &Event) -> usize {
+    event.operations.iter().position(|operation| matches!(operation, Operation::Membership(_))).unwrap()
 }
 
 #[test]
-fn memberships_in_another_order_are_a_fault() {
+fn memberships_in_another_order_among_themselves_are_no_fault() {
     let found = faults_after(|new| {
         let event = creation_of(new, "Sweep the pier");
-        let first = event.operations.iter().position(|operation| matches!(operation, Operation::Membership(_)));
-        event.operations.swap(first.unwrap(), first.unwrap() + 1);
+        let first = first_membership(event);
+        event.operations[first..].reverse();
+    });
+    assert_eq!(found, [].into());
+}
+
+#[test]
+fn a_membership_that_an_event_adds_twice_is_a_fault() {
+    let found = faults_after(|new| {
+        let event = creation_of(new, "Sweep the pier");
+        let first = event.operations[first_membership(event)].clone();
+        event.operations.push(first);
     });
     assert_eq!(found, [Check::MembershipsDiffer].into());
+}
+
+#[test]
+fn a_membership_on_the_other_side_of_a_batch_is_a_fault() {
+    let found = faults_after(|new| {
+        let event = creation_of(new, "Sweep the pier");
+        let first = event.operations.remove(first_membership(event));
+        event.operations.insert(0, first);
+    });
+    assert_eq!(found, [Check::OperationsDiffer].into());
 }
 
 #[test]

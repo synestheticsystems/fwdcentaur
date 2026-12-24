@@ -1,7 +1,7 @@
 //! What each event does, one pair at a time: the new event has the old one's operations in their order,
 //! each with its ids replaced, and nothing else.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::descriptions::Descriptions;
 use super::pairing::Pairing;
@@ -60,16 +60,7 @@ impl EventCheck<'_, '_> {
         if expected.is_empty() {
             self.findings.between(Check::EventLeftWithNothing, pair);
         }
-        let memberships = expected.iter().filter_map(|expected| match expected {
-            Expected::Membership(component) => Some(*component),
-            _ => None,
-        });
-        if !memberships.eq(partner.memberships().map(Some)) {
-            self.findings.between(Check::MembershipsDiffer, pair);
-        }
-        if !expected.iter().map(kind_expected).eq(partner.operations.iter().map(kind)) {
-            self.findings.between(Check::OperationsDiffer, pair);
-        }
+        self.check_order(pair, &expected, &partner.operations);
         // One operation too many or too few says nothing of the others, so the batches of each kind are
         // still compared in their order.
         let changes = expected.iter().filter_map(|expected| match expected {
@@ -98,6 +89,32 @@ impl EventCheck<'_, '_> {
                 Expected::Edits(edits) => self.check_edits(pair, edits, new_edits),
                 _ => self.check_description(pair, new_edits),
             }
+        }
+    }
+
+    /// The memberships that an event adds between two of its batches are a set: Ankurah writes them in the order
+    /// of the components' ids, and no reader goes by it. Every other operation has its place.
+    fn check_order(&mut self, pair: Pair, expected: &[Expected<'_>], found: &[Operation]) {
+        let mut added = BTreeSet::new();
+        // Two components can bring one and the same, which the record comes to be in once.
+        let once = expected.iter().filter_map(|expected| match expected {
+            Expected::Membership(component) => added.insert(*component).then_some(Step::Memberships(vec![*component])),
+            Expected::Changes(_) => Some(Step::Changes),
+            Expected::Edits(_) | Expected::Description => Some(Step::Edits),
+        });
+        let expected = steps(once);
+        let found = steps(found.iter().map(|operation| match operation {
+            Operation::Membership(component) => Step::Memberships(vec![Some(*component)]),
+            Operation::Changes(_) => Step::Changes,
+            Operation::Edits(_) => Step::Edits,
+        }));
+        if memberships(&expected) != memberships(&found) {
+            self.findings.between(Check::MembershipsDiffer, pair);
+            if !expected.iter().map(std::mem::discriminant).eq(found.iter().map(std::mem::discriminant)) {
+                self.findings.between(Check::OperationsDiffer, pair);
+            }
+        } else if expected != found {
+            self.findings.between(Check::OperationsDiffer, pair);
         }
     }
 
@@ -192,28 +209,38 @@ impl EventCheck<'_, '_> {
     }
 }
 
-/// The kinds of operation, to compare their order by.
+/// An operation by its kind, and the memberships that stand next to one another as one, in the order of the
+/// components.
 #[derive(PartialEq)]
-enum OperationKind {
-    Membership,
+enum Step {
+    Memberships(Vec<Option<Component>>),
     Changes,
     Edits,
 }
 
-fn kind(operation: &Operation) -> OperationKind {
-    match operation {
-        Operation::Membership(_) => OperationKind::Membership,
-        Operation::Changes(_) => OperationKind::Changes,
-        Operation::Edits(_) => OperationKind::Edits,
+fn steps(operations: impl Iterator<Item = Step>) -> Vec<Step> {
+    let mut steps: Vec<Step> = Vec::new();
+    for operation in operations {
+        match (steps.last_mut(), operation) {
+            (Some(Step::Memberships(together)), Step::Memberships(more)) => together.extend(more),
+            (_, operation) => steps.push(operation),
+        }
     }
+    for step in &mut steps {
+        if let Step::Memberships(together) = step {
+            together.sort_unstable();
+        }
+    }
+    steps
 }
 
-fn kind_expected(expected: &Expected<'_>) -> OperationKind {
-    match expected {
-        Expected::Membership(_) => OperationKind::Membership,
-        Expected::Changes(_) => OperationKind::Changes,
-        Expected::Edits(_) | Expected::Description => OperationKind::Edits,
-    }
+/// Every membership of an event, wherever it stands in it.
+fn memberships(steps: &[Step]) -> Vec<Option<Component>> {
+    let all =
+        steps.iter().filter_map(|step| if let Step::Memberships(together) = step { Some(together) } else { None });
+    let mut all: Vec<_> = all.flatten().copied().collect();
+    all.sort_unstable();
+    all
 }
 
 #[cfg(test)]

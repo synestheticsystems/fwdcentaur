@@ -44,7 +44,8 @@ they are made again; SQLite finds the file whole; and the tables that fwd's list
 states say, row by row and column by column, with no table and no column named after an id.
 
 **That the two correspond.** Each old event has one partner, with the same nonce, the same time, the partners
-of its parents and the same operations in the same order, each with its ids replaced:
+of its parents and the same operations in the same order, each with its ids replaced. The memberships that an
+event adds beside one another are held as a set, since no reader goes by their order.
 
 - A record's id becomes its partner's: in a reference, in a string of a JSON value that is an id whole, and in
   the scopes a principal serves. A reference to a record that the old store does not hold stays as it is and
