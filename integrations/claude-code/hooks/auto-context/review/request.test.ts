@@ -32,7 +32,7 @@ test("a review whose own turn ends with no hand-over is asked for once more at o
   await end('Where the work stands: fourteen of twenty.')
   expect(seen.reviews.length).toBe(2)
   expect(seen.reviews[1]).toEqual(expect.stringContaining('ended without its hand-over: do the review now'))
-  expect(toasts.some(t => t.includes('no hand-over came of the review asked for'))).toBe(true)
+  expect(toasts.some(t => t.includes('no hand-over came of the review asked for; running /fwd:auto-context once more'))).toBe(true)
   expect(seen.compactions).toEqual([])
   await beginReview()
   await end('Still where it stood.')

@@ -60,6 +60,15 @@ test('with the reset turned on, the same session is told to end, ended, reviewed
   expect(toasts.length).toBeGreaterThan(0)
 })
 
+test('all that the mod says as it resets a session names it auto-context, and nothing calls the reset or its review a handoff', OPTIONS, async ($, on) => {
+  const { seen, toasts, told, ended } = await pastTheThreshold($, on)
+  const notices = toasts.map(toast => JSON.parse(toast).text as string)
+  const said = [...notices, ...(told.additionalContext ?? []), ended.stopReason ?? '', ...seen.prompts]
+  expect(said.length).toBe(4)
+  expect(said.filter(text => !text.startsWith('auto-context: '))).toEqual([])
+  expect([...said, ...seen.reviews, ...seen.compactions].filter(text => /handoff/i.test(text))).toEqual([])
+})
+
 test('with the reset turned on, the same compaction keeps the hand-over, and the hooks after it are told so', OPTIONS, async ($, on) => {
   const { told, stood, handed } = await compactedAfterAHandOver($, on)
   expect(told).toEqual([])
