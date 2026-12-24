@@ -621,9 +621,9 @@ impl ProjectGraph {
     /// project's own former ids name, and, where the project keeps no such former id, the one those
     /// of the other projects do, since an id names a record of any project (D181). None when no
     /// project keeps it, or when those that decide name different records, which would be a guess.
-    /// One read answers for every project ([`ProjectGraph::former_ids_starting`]), since most of the
-    /// ids a page asks about are none that its project keeps, such as the present id of another
-    /// project's record. It selects one range of the ids' text, in which a whole id stands alone.
+    /// One read answers for every project ([`ProjectGraph::former_ids_starting`]), so that an id the
+    /// project keeps no former id for, as the present id of another project's record is, costs no
+    /// second one. It selects one range of the ids' text, in which a whole id stands alone.
     pub async fn record_formerly(&self, id: EntityId) -> Result<Option<EntityId>, ProjectGraphError> {
         let kept = self.former_ids_starting(&id.to_base64()).await?;
         let (own, others): (Vec<FormerIdView>, Vec<FormerIdView>) = kept.into_iter().partition(|f| self.owns(f));
