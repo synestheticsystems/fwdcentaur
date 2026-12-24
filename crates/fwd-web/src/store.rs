@@ -859,12 +859,12 @@ fn refusal(name: &str, several: &[&PrincipalView], started: bool) -> String {
 
 /// The project's former ids that a name typed for a principal may be, by which
 /// [`principal_named`] then reads the name: those that start with it, asked of the daemon when no
-/// principal the page holds has the name, as a command reads them
-/// (`fwd_core::naming::principal_named`), and none otherwise. For the task an event's callback
-/// starts, where the page can wait for the daemon.
+/// principal the page holds has the name and it may be an id, by the condition a command reads
+/// them on (`fwd_core::naming::former_id_start`), and none otherwise. For the task an event's
+/// callback starts, where the page can wait for the daemon.
 pub async fn former_ids_for_principal_named(name: &str) -> Result<FormerIds, ankurah::error::RetrievalError> {
-    let asked = naming::by_name(&principals(), name, None).is_empty().then(|| naming::bare(name));
-    own_former_ids_starting(asked.as_slice()).await
+    let principals = principals();
+    own_former_ids_starting(naming::former_id_start(&principals, name, None).as_slice()).await
 }
 
 /// The handle of principal `id` while no other principal of the project has it, which is when the

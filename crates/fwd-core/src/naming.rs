@@ -112,6 +112,21 @@ pub fn resolve<'a>(
     }
 }
 
+/// The text by which the project's former ids are read for `name`, typed for a principal among
+/// `principals`, of `kind` when one is given: the name without its at-sign, when no principal has
+/// it as its name and it may be an id, whole or by its first six characters or more
+/// (`ops::may_start_an_id`). None for any other name, for which no former id is read. A command
+/// reads so ([`principal_named`]), and so does the page's box for a task's assignee, before either
+/// hands [`resolve`] what was read.
+pub fn former_id_start<'a>(
+    principals: &[PrincipalView],
+    name: &'a str,
+    kind: Option<PrincipalKind>,
+) -> Option<&'a str> {
+    let name = bare(name);
+    (by_name(principals, name, kind).is_empty() && ops::may_start_an_id(name)).then_some(name)
+}
+
 /// The principal `name` names in the project's graph, by [`resolve`]'s rule, of `kind` when one is
 /// given: none when no principal has the name or an id it names, and a refusal ([`Refused`]) when
 /// it names several, listing each with the scopes its work is in. The caller words what none
@@ -122,11 +137,9 @@ pub async fn principal_named(
     kind: Option<PrincipalKind>,
 ) -> Result<Option<PrincipalView>> {
     let principals = ops::principals(graph).await?;
-    // The former ids are read only for a name no principal has that may be an id.
-    let former = if by_name(&principals, name, kind).is_empty() && ops::may_start_an_id(bare(name)) {
-        FormerIds::from_views(&graph.own_former_ids_starting(bare(name)).await?)
-    } else {
-        FormerIds::default()
+    let former = match former_id_start(&principals, name, kind) {
+        Some(start) => FormerIds::from_views(&graph.own_former_ids_starting(start).await?),
+        None => FormerIds::default(),
     };
     match resolve(&principals, name, kind, &former) {
         Named::One(p) => Ok(Some(p.clone())),
