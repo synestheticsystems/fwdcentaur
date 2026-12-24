@@ -21,13 +21,20 @@ check() {  # check DESCRIPTION COMMAND...: passes when the command succeeds
 said() { jq -cn --arg t "$2" --arg text "$3" '{type: "user", timestamp: $t, origin: {kind: "human"}, message: {role: "user", content: $text}}' >> "$CLAUDE_CONFIG_DIR/projects/p/$1.jsonl"; }
 fake_fwd() { mkdir -p "$work/$1" && printf '#!/bin/sh\n%s\n' "$2" > "$work/$1/fwd" && chmod +x "$work/$1/fwd"; }   # fake_fwd NAME BODY
 with() { local fwd=$1; shift; (cd "$work/plain" && PATH="$work/$fwd:$PATH" "$scripts/review-inputs.sh" "$@"); }   # with FAKE SESSION
+messages() { awk '/^The user.s own messages since the last review/ {on = 1; next} on && /^$/ {exit} on'; }   # that part of the output
 intentions() { awk '/^This session.s Active Intentions, as fwd holds them:$/ {on = 1; next} on && /^$/ {exit} on'; }   # that part of the output
 
+reviewed() { jq -cn --arg t "$2" --arg at "$3" '{type: "assistant", timestamp: $t, message: {role: "assistant", content: [{type: "text", text: "Next: land parity.\n\nRecord reviewed at \($at)"}]}}' >> "$CLAUDE_CONFIG_DIR/projects/p/$1.jsonl"; }
+
 said short 2026-11-13T05:00:00.000Z 'Land parity first.'
+reviewed short 2026-11-13T05:06:00.000Z 2026-11-13T05:05Z
 said short 2026-11-13T05:10:00.000Z 'And keep the core small.'
 out=$(cd "$work/plain" && "$scripts/review-inputs.sh" short)
 check 'it gives the time for the hand-over’s last line' grep -qE '^Time now: [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}Z$' <<< "$out"
-check 'it prints the user’s messages since the last review' grep -q $'turn\tAnd keep the core small\\.' <<< "$out"
+check 'it prints the user’s messages since the last review, and no earlier one' test "$(messages <<< "$out")" = $'2026-11-13T05:10:00.000Z\tturn\tAnd keep the core small.'
+said quiet 2026-11-13T05:00:00.000Z 'Land parity first.'
+reviewed quiet 2026-11-13T05:06:00.000Z 2026-11-13T05:05Z
+check 'where the user has said nothing since then it says (none)' test "$(cd "$work/plain" && "$scripts/review-inputs.sh" quiet | messages)" = '(none)'
 check 'outside a repository it says so' grep -qx '(not a git repository)' <<< "$out"
 check 'without fwd it says this work keeps no intentions in fwd' test "$(intentions <<< "$out")" = '(fwd is not installed here, so this work keeps no intentions in fwd)'
 
@@ -41,8 +48,9 @@ printed_command() { sed -n "s/.*$1: //p" | sed 's/)$//'; }   # the command that 
 check 'that command prints exactly the messages left out' test "$(bash -c "$(printed_command 'Print them with' <<< "$out")" | wc -l | tr -d ' ')" = "$((60 - shown))"
 
 # fwd's answer for the session: its Active Intentions, then what else its agent holds, which the
-# review reads on its own; guidance for agents goes to standard error.
-fake_fwd held '[ "$1 $2 $3" = "context --session short" ] || exit 3
+# review reads on its own; guidance for agents goes to standard error. It is asked for them with no
+# daemon started for it, within ten seconds, up to 8,000 characters, and as text.
+fake_fwd held '[ "$*" = "context --session short --no-autostart --timeout 10 --max-chars 8000 --format text" ] || exit 3
 echo "fwd: This command works in no scope." >&2
 cat <<EOF
 Active Intentions (1):
@@ -89,7 +97,7 @@ check 'when fwd left out some intentions’ words, it says how many kept theirs 
 
 # Intentions at the bound fwd is given, 8,000 bytes in eighty lines, before the sixty long messages.
 for i in $(seq -w 1 80); do printf '  intention %s %084d\n' "$i" 0; done > "$work/many"
-fake_fwd bound "[ \"\$1 \$2 \$3\" = 'context --session long' ] || exit 3; cat '$work/many'; echo 'fwdcentaur context for lead-demo (lead) in demo.'"
+fake_fwd bound "cat '$work/many'; echo 'fwdcentaur context for lead-demo (lead) in demo.'"
 out=$(with bound long)
 alone=$shown
 shown=$(grep -c $'\tturn\tmessage ' <<< "$out")

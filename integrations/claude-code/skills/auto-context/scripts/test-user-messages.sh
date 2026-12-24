@@ -50,19 +50,21 @@ grep -v 'Recorded the trailing-comma ruling' "$transcript" > "$work/no-review.js
 check 'last-review with no previous review prints every message' test "$("$scripts/user-messages.sh" "$work/no-review.jsonl" last-review | wc -l | tr -d ' ')" = 5
 
 
-# Two reviews of a session's own, the second to the second, and after it what is no review of its own.
+# Two reviews of a session's own, the second with its time to the second and a message typed while it
+# ran, and after it what is no review of its own.
 again=$work/two-reviews.jsonl
 cp "$transcript" "$again"
 transcript=$again
-assistant 2026-10-27T10:40:07.500Z $'Recorded the arrays ruling.\n\nRecord reviewed at 2026-10-27T10:40:07Z\n'
+user 2026-10-27T10:40:07.200Z human 'And name the row.'
+assistant 2026-10-27T10:41:00.000Z $'Recorded the arrays ruling.\n\nRecord reviewed at 2026-10-27T10:40:07Z\n'
 user 2026-10-27T10:45:00.000Z human 'Report the position too.'
-only_the_last=$'2026-10-27T10:45:00.000Z\tturn\tReport the position too.'
-check 'last-review starts after the latest of two reviews, whose last line gives the time to the second' test "$("$scripts/user-messages.sh" "$again" last-review)" = "$only_the_last"
+since_the_last=$'2026-10-27T10:40:07.200Z\tturn\tAnd name the row.\n2026-10-27T10:45:00.000Z\tturn\tReport the position too.'
+check 'last-review starts at the time on the last line of the latest of two reviews, given to the second, with what was typed while that review ran' test "$("$scripts/user-messages.sh" "$again" last-review)" = "$since_the_last"
 assistant 2026-10-27T10:50:00.000Z 'The other session ended with: Record reviewed at 2026-10-27T10:49Z'
 assistant 2026-10-27T10:51:00.000Z $'The next one ends so:\n```\nRecord reviewed at 2026-10-28T09:00Z\n```\nShall I write it?'
-check 'neither a sentence that quotes the last line of a review nor an example of one is taken for a review' test "$("$scripts/user-messages.sh" "$again" last-review)" = "$only_the_last"
+check 'neither a sentence that quotes the last line of a review nor an example of one is taken for a review' test "$("$scripts/user-messages.sh" "$again" last-review)" = "$since_the_last"
 row --arg t 2026-10-27T10:52:00.000Z '{type: "assistant", isSidechain: true, timestamp: $t, message: {role: "assistant", content: [{type: "text", text: "Record reviewed at 2026-10-27T10:52Z"}]}}'
-check 'nor is a review that a subagent ran' test "$("$scripts/user-messages.sh" "$again" last-review)" = "$only_the_last"
+check 'nor is a review that a subagent ran' test "$("$scripts/user-messages.sh" "$again" last-review)" = "$since_the_last"
 transcript=$work/session.jsonl
 
 row --arg t 2026-10-27T10:30:00.000Z '{type: "user", timestamp: $t, message: {role: "user", content: "auto-context: this session was reset; what follows was kept."}}'
@@ -75,6 +77,21 @@ jq -cn '{type: "user", timestamp: "2026-10-27T11:00:00.000Z", origin: {kind: "hu
   {type: "attachment", timestamp: "2026-10-27T11:01:00.000Z", attachment: {type: "queued_command", commandMode: "prompt", origin: {kind: "human"}, prompt: "auto-context: and leave it off."}}' > "$named"
 check 'a message that names the user as its origin is theirs, though it begins as what the mod writes does' \
   test "$("$scripts/user-messages.sh" "$named" | cut -f 2,3)" = $'turn\tauto-context: turn it off for this session.\nmid-turn\tauto-context: and leave it off.'
+
+# For each rule on what is not the user's, a row that this rule alone catches: its words are ordinary,
+# or it names no origin.
+others=$work/others.jsonl
+check 'the words of another session, of a subagent, of a compaction’s summary and of a skill’s body are not the user’s, nor is what others have queued' test -z "$(
+  jq -cn '{type: "user", timestamp: "2026-10-27T11:20:00.000Z", message: {role: "user", content: "Land the parser first."}} as $row
+    | {type: "attachment", timestamp: "2026-10-27T11:21:00.000Z", attachment: {type: "queued_command", commandMode: "prompt", prompt: "Land the parser first."}} as $queued
+    | $row + {origin: {kind: "peer"}},
+      $row + {isSidechain: true},
+      $row + {isCompactSummary: true},
+      $row + {isMeta: true},
+      ($row | .message.content = "Base directory for this skill: /x. Land the parser first."),
+      ($queued | .attachment.origin = {kind: "peer"}),
+      ($queued | .attachment.commandMode = "task-notification")' > "$others"
+  "$scripts/user-messages.sh" "$others")"
 
 quoting=$work/quoting.jsonl
 jq -cn '{type: "user", timestamp: "2026-10-27T11:10:00.000Z", origin: {kind: "human"}, message: {role: "user", content: "Leave rows with \"type\": \"tool_result\" out."}},
@@ -90,11 +107,12 @@ check 'a row that the transcript holds twice is printed once, and the same words
 printf '{"type": "user", "timestamp": "2026-10-27T10:59:59.000Z", "message": {"con' >> "$transcript"
 check 'a half-written last line, as in a live transcript, is skipped' test "$("$scripts/user-messages.sh" "$transcript")" = "$messages"
 
-# A session whose folder was renamed: an old copy of its transcript, and the live one.
-config=$work/config; mkdir -p "$config/projects/old-folder" "$config/projects/new-folder"
-grep -v 'Allow trailing commas in arrays only' "$transcript" > "$config/projects/old-folder/abc.jsonl"
-touch -t 202611030000 "$config/projects/old-folder/abc.jsonl"
-cp "$transcript" "$config/projects/new-folder/abc.jsonl"
+# A session whose folder was renamed: an old copy of its transcript, in
+# the folder that is listed first, and the live one.
+config=$work/config; mkdir -p "$config/projects/a-folder" "$config/projects/its-new-name"
+grep -v 'Allow trailing commas in arrays only' "$transcript" > "$config/projects/a-folder/abc.jsonl"
+touch -t 202611030000 "$config/projects/a-folder/abc.jsonl"
+cp "$transcript" "$config/projects/its-new-name/abc.jsonl"
 check 'a session named by its id is read from the copy written to last' grep -q 'Allow trailing commas in arrays only' <<< "$(CLAUDE_CONFIG_DIR=$config "$scripts/user-messages.sh" --session abc last-review)"
 check 'a session with no transcript is refused' bash -c '! CLAUDE_CONFIG_DIR=$1 "$0" --session nosuch' "$scripts/user-messages.sh" "$config"
 check 'and the refusal says why' bash -c 'CLAUDE_CONFIG_DIR=$1 "$0" --session nosuch 2>&1 | grep -qx "user-messages.sh: no transcript for session nosuch"' "$scripts/user-messages.sh" "$config"
