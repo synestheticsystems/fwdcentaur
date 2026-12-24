@@ -24,3 +24,11 @@ test("the mod's own compaction is not told twice", OPTIONS, async ($, on) => {
   await end(HAND_OVER)
   expect(summarized).toEqual([seen.compactions[0]])
 })
+
+test("the mod's own compaction is known for it where another mod has added words to it: the reset goes on to its new start, and the summarizer is told those words too", OPTIONS, async ($, on) => {
+  const { seen, summarized, end } = await session($, on, { tokens: 512_000, compactionWordsAdded: 'Name the branch.' })
+  await end('ok')
+  await end(HAND_OVER)
+  expect(summarized).toEqual([`${seen.compactions[0]}\n\nName the branch.`])
+  expect(seen.prompts.length).toBe(1)
+})

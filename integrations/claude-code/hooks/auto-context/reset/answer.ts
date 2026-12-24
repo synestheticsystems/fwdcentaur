@@ -62,9 +62,18 @@ export async function conversationCompacted($: EngineInterface, compaction: Sess
   await changeStored($, held => (held === null ? held : keepingReview(WATCHING, held)))
 }
 
-/** Whether a compaction is one that a /compact of this mod's raised: the main conversation's, started with the words the mod runs /compact with, which nobody types. */
-function isTheModsCompaction({ agentId, instructions }: SessionCompactInput): boolean {
-  return agentId === undefined && (instructions === summaryInstructions(true) || instructions === summaryInstructions(false))
+/** Whether a compaction is one that a /compact of this mod's raised. */
+function isTheModsCompaction(compaction: SessionCompactInput): boolean {
+  return wordsOfTheMods(compaction) !== undefined
+}
+
+/**
+ * The words that a /compact of this mod's was started with, or nothing where a compaction is none of
+ * its own: a subagent's, or one that does not begin with the words the mod runs /compact with, which
+ * nobody types. Another mod that hears the compaction first may have added words of its own.
+ */
+function wordsOfTheMods({ agentId, instructions }: SessionCompactInput): string | undefined {
+  return agentId === undefined ? [summaryInstructions(true), summaryInstructions(false)].find(words => instructions?.startsWith(words)) : undefined
 }
 
 /**
@@ -73,10 +82,11 @@ function isTheModsCompaction({ agentId, instructions }: SessionCompactInput): bo
  * makes, which say whether a review came before it: it may have been queued for another.
  */
 export function summarizerInstructions(compaction: SessionCompactInput): string {
-  const reviewed = isTheModsCompaction(compaction) ? isQueuedResetReviewed() : undefined
-  if (reviewed !== undefined) {
-    return summaryInstructions(reviewed)
-  }
   const given = compaction.instructions
+  const words = wordsOfTheMods(compaction)
+  const reviewed = isQueuedResetReviewed()
+  if (given !== undefined && words !== undefined && reviewed !== undefined) {
+    return summaryInstructions(reviewed) + given.slice(words.length)
+  }
   return given?.includes(SUMMARY_SHAPE) ? given : [given, summaryInstructions(true)].filter(Boolean).join('\n\n')
 }

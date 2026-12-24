@@ -73,6 +73,8 @@ export type Engine = {
   compactWaits?: number
   /** Another mod answers the compaction that a /compact raises, and the mod under test never hears of it. */
   compactionAnsweredElsewhere?: boolean
+  /** Words that another mod, which hears each compaction before this one, adds to what it was started with. */
+  compactionWordsAdded?: string
   /** A settings hook beneath the mod leaves every compaction out, for this reason. */
   compactionBlocked?: string
   /** The engine refuses the prompt that would start the session again, for this reason. */
@@ -241,7 +243,8 @@ export async function session($: TestEngine, on: On, engine: Engine) {
 
   /** The conversation, as the session has written it, is compacted as the engine does it; a compaction that a hook leaves out answers why. One computed ahead of time installs nothing. */
   async function compactAs(trigger: SessionCompactTrigger, instructions?: string) {
-    const { skip, messages } = await $.session.compact({ trigger, messages: conversation, instructions })
+    const words = [instructions, engine.compactionWordsAdded].filter(Boolean).join('\n\n')
+    const { skip, messages } = await $.session.compact({ trigger, messages: conversation, ...(words === '' ? {} : { instructions: words }) })
     if (messages !== undefined && trigger !== 'precompute') {
       compacted(messages)
     }
