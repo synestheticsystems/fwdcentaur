@@ -45,7 +45,7 @@ Compare the user's words with the record and close every gap, making the writes 
 fwd texts go in single quotes with no apostrophe inside: write ’ instead.
 
 ## 5. Hand over
-End with one message, not a file. Whoever goes on with the work starts from it, and the user reads it to see what you now work under. Say each thing once, in this order, and name each file by its whole path, or name the working folder by its whole path once, before the first file:
+End with one message, not a file. Whoever goes on with the work starts from it, and the user reads it to see what you now work under. Say each thing once, in this order, and name each file by its whole path; where several lie under one folder, that folder's whole path, given once before the first of them, is enough:
 
 1. **Intentions.** As step 1 gave them, the goal first: the recorded ones, each by its title, the words it was recorded with and its id in fwd; then the carried ones, character for character as the last hand-over had them, adding a few words that fwd does not hold it only where its text does not already say so; then the new ones, marked **unvalidated**. Never a number or a label alone. Then your assessment of each: **clear** or **unclear** (can you say what it asks of the work in hand?), and **aligned** or **not aligned** (does the work in hand serve it, and do you agree with it?), with the reason in a line wherever the answer is no: for not aligned, whether the work pulls against it or you disagree. One the user ended or replaced since the last review says so.
 2. **Against the goal.** One or two lines that measure the goal, not the activity: "of twelve parity cuts, none has landed".
