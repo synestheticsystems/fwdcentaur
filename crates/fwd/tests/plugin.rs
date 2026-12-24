@@ -261,10 +261,10 @@ fn the_handoff_skill_sends_its_reader_to_the_steps_and_loads_no_other_skill() {
 }
 
 /// The scripts of the auto-context skill carry their own tests, against made-up transcripts and a
-/// made-up fwd: `after-compaction.sh`, `review-inputs.sh` and `user-messages.sh`.
+/// made-up fwd.
 #[test]
 fn the_reset_scripts_pass_their_own_checks() {
-    for test in ["test-after-compaction.sh", "test-review-inputs.sh", "test-user-messages.sh"] {
+    for test in ["test-after-compaction.sh", "test-hand-over.sh", "test-review-inputs.sh", "test-user-messages.sh"] {
         let out = Command::new(plugin().join("skills/auto-context/scripts").join(test))
             .output()
             .unwrap_or_else(|e| panic!("{test}: {e}"));

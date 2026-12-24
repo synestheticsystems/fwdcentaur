@@ -16,46 +16,10 @@
 # plugin's hook each option that a person has set, as CLAUDE_PLUGIN_OPTION_<KEY> with the key in
 # capitals, and none that stands at its default, which for this one is off.
 # usage: after-compaction.sh < the hook's JSON ({"transcript_path": "...", "auto_context_kept_row": "..."})
-#        after-compaction.sh --hand-over TRANSCRIPT.jsonl   (prints the latest hand-over, whole)
 set -euo pipefail
 export LC_ALL=C   # sizes below are bytes, never fewer than the characters the engine counts
 scripts=$(cd "$(dirname "$0")" && pwd)
 room=9800
-
-# Prints a hand-over from a transcript: a message the session itself wrote whose last line is the
-# review's. With `any`, the latest in the transcript. With `after-compaction`, the latest the session
-# wrote in the stretch the compaction replaced, unless a mod kept it (a mod that did names its row in
-# KEPT_ROW), after a first line that says whether the session said more after it: `followed` or
-# `last`. The engine writes a compaction's own rows (its boundary, then its summary or what a mod
-# kept) only once this hook has run, so that stretch is all that follows the last boundary in the
-# transcript. A mod that kept the previous stretch's hand-over wrote it again after that boundary,
-# stamped with the time it was first written: only a row stamped later than the boundary was written
-# in the stretch. -R with fromjson? skips a half-written last line; reduce keeps one hand-over in
-# memory, whatever the transcript's size.
-hand_over() {  # hand_over WHEN TRANSCRIPT [KEPT_ROW]
-  jq -R -n -r --arg when "$1" --arg kept "${3:-}" '
-    def text: if type == "string" then . else [.[]? | select(.type == "text") | .text] | join("\n") end;
-    def reviewed: test("(^|\\n)Record reviewed at [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(:[0-9]{2})?Z\\s*\\z");
-    reduce (inputs | fromjson? | select(.isSidechain | not)) as $r ({since: null, handover: null, row: null, followed: false};
-      if $when == "after-compaction" and $r.subtype == "compact_boundary" then
-        {since: ($r.timestamp // ""), handover: null, row: null, followed: false}
-      elif $r.type == "assistant" and (.since == null or ($r.timestamp // "") > .since) then
-        (($r.message.content | text) as $t
-         | if $t == "" then .
-           elif ($t | reviewed) then .handover = $t | .row = $r.uuid | .followed = false
-           elif .handover != null then .followed = true
-           else . end)
-      else . end)
-    | select(.handover != null)
-    | if $when == "after-compaction" then
-        select(.row != $kept) | (if .followed then "followed" else "last" end), .handover
-      else .handover end' "$2"
-}
-
-if [ "${1:-}" = --hand-over ]; then
-  hand_over any "${2:?usage: after-compaction.sh --hand-over TRANSCRIPT.jsonl}"
-  exit
-fi
 
 [ "${CLAUDE_PLUGIN_OPTION_AUTOCONTEXT:-}" = true ] || exit 0
 
@@ -74,7 +38,7 @@ printf '%s\n' "$where"
 # Where a mod kept it and no such word arrived, it is printed below a second time, so what this
 # script prints says "what is above" and names neither a summary nor a kept hand-over. It is
 # worded no longer than it has to be: every byte of it comes out of the room for the hand-over.
-found=$(hand_over after-compaction "$transcript" "$kept")
+found=$("$scripts/hand-over.sh" --before-compaction "$transcript" "$kept")
 [ -n "$found" ] || exit 0
 handover=${found#*$'\n'}
 
@@ -85,7 +49,9 @@ if [ "${found%%$'\n'*}" = followed ]; then
 else
   intro='The hand-over this session wrote just before the compaction, exactly as written. It opens with the intentions the work operates under. Where what is above differs from it, this stands.'
 fi
-rest=$(printf 'The hand-over is longer than a hook may add to the context, and stops here at the end of a paragraph. Print all of it with: %s/after-compaction.sh --hand-over %q' "$scripts" "$transcript")
+reviewed_at=${handover##*Record reviewed at }
+reviewed_at=${reviewed_at%%Z*}Z
+rest=$(printf 'The hand-over is longer than a hook may add to the context, and stops here at the end of a paragraph. Print all of it with: %s/hand-over.sh %q %s' "$scripts" "$transcript" "$reviewed_at")
 if [ $(( ${#where} + ${#intro} + ${#handover} + 4 )) -le "$room" ]; then
   printf '\n%s\n\n%s\n' "$intro" "$handover"
 else

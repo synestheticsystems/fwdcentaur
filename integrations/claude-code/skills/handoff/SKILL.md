@@ -24,6 +24,6 @@ What `## 2. Read what the user said since the last review` reads is gathered as 
 Write it in the form that `## 5. Hand over` gives, for a reader who knows neither this conversation nor the names it gave to things. After the last item there, and before the last line, add two:
 
 8. **Transcript.** The path of this session's transcript, which `ls -t "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"/projects/*/${CLAUDE_SESSION_ID}.jsonl | head -1` prints, and the command that recovers the user's exact words from it, written out with that path: `"${CLAUDE_SKILL_DIR}/../auto-context/scripts/user-messages.sh" "<the transcript's path>"`.
-9. **To start the reader.** One line that the user can give the other agent as its first message, and that needs nothing beside it: what it takes over, the command that prints this hand-over whole, `"${CLAUDE_SKILL_DIR}/../auto-context/scripts/after-compaction.sh" --hand-over "<the transcript's path>"`, written out, and that it goes on from the next step named there.
+9. **To start the reader.** One line that the user can give the other agent as its first message, and that needs nothing beside it: what it takes over, the command that prints this hand-over whole, `"${CLAUDE_SKILL_DIR}/../auto-context/scripts/hand-over.sh" "<the transcript's path>" <the time on this hand-over's last line>`, written out, and that it goes on from the next step named there.
 
 The last line stays exactly `Record reviewed at <the time that was gathered>`: a later review of this session reads the user's messages from that moment.

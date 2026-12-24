@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Tests after-compaction.sh against made-up transcripts in a throwaway folder; nothing under
-# ~/.claude is read or written. Each transcript stands as the hook finds it: the compaction that
-# just ran has written none of its rows yet.
+# Tests after-compaction.sh, and hand-over.sh as it calls it, against made-up transcripts in a
+# throwaway folder; nothing under ~/.claude is read or written. Each transcript stands as the hook
+# finds it: the compaction that just ran has written none of its rows yet.
 # usage: test-after-compaction.sh   (prints one line per check, exits 1 if any fails)
 set -uo pipefail
 scripts=$(cd "$(dirname "$0")" && pwd)
@@ -43,7 +43,6 @@ check 'it says where the transcript is' grep -qF "is still at $t." <<< "$out"
 check 'a hand-over the session wrote last in the stretch is printed exactly as written' test "${out#*this stands.$'\n\n'}" = "$handover"
 check 'with the reset turned off, the script that runs after a compaction prints nothing for the same transcript' test -z "$(switch=false after "$t")"
 check 'nor where nobody has set the switch' test -z "$(unset CLAUDE_PLUGIN_OPTION_AUTOCONTEXT; hook_input "$t" | "$scripts/after-compaction.sh")"
-check 'and the command that prints a whole hand-over still does' test "$("$scripts/after-compaction.sh" --hand-over "$t")" = "$handover"
 
 t=$work/no-review.jsonl
 assistant "$t" "$handover" '' 2026-11-13T02:06:00.000Z
@@ -127,11 +126,11 @@ out=$(after "$t")
 check 'a hand-over too long for a hook is cut to fit what the engine adds to the context' test "$(printf '%s' "$out" | wc -c | tr -d ' ')" -le 10000
 check 'the cut falls at the end of a paragraph, the first intention first' grep -qx 'Intention 1\. words of it .*' <<< "$out"
 check 'and no paragraph is printed in part' test "$(grep -c '^Intention [0-9]*\. \(words of it \)\{28\}$' <<< "$out")" = "$(grep -c '^Intention ' <<< "$out")"
-check 'and it ends with the command that prints all of it' grep -qF "after-compaction.sh --hand-over $t" <<< "$(tail -1 <<< "$out")"
+check 'and it ends with the command that prints all of it' grep -qF "hand-over.sh $t 2026-11-13T02:06Z" <<< "$(tail -1 <<< "$out")"
 assistant "$t" 'Work went on after the hand-over.'
 out=$(after "$t")
 check 'one with more said after it is cut to fit as well, under its longer first line' test "$(printf '%s' "$out" | wc -c | tr -d ' ')" -le 10000
-check 'and it too ends with the command that prints all of it' grep -qF "after-compaction.sh --hand-over $t" <<< "$(tail -1 <<< "$out")"
-check 'that command prints the whole hand-over exactly, even after more was said' test "$("$scripts/after-compaction.sh" --hand-over "$t")" = "$long"
+check 'and it too ends with the command that prints all of it' grep -qF "hand-over.sh $t 2026-11-13T02:06Z" <<< "$(tail -1 <<< "$out")"
+check 'that command prints the whole hand-over exactly, even after more was said' test "$(tail -1 <<< "$out" | sed 's/.*Print all of it with: //' | bash)" = "$long"
 
 [ "$failures" -eq 0 ] && echo 'all checks pass' || { echo "$failures failing"; exit 1; }

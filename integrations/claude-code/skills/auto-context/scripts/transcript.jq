@@ -9,6 +9,7 @@
 # A row that holds a tool's result holds nothing else, so none of those, the longest of all, is parsed.
 def could_be_persons: (contains("\"user\"") and (contains("\"tool_result\"") | not)) or contains("\"queued_command\"");
 def could_be_hand_over: contains("Record reviewed at ") and contains("\"assistant\"");
+def could_be_boundary: contains("\"compact_boundary\"");
 
 # The row a line holds. The last line can be half written, since the transcript may still be being
 # written: it is a row that says nothing.
