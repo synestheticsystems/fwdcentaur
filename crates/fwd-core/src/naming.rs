@@ -11,7 +11,10 @@
 //! scopes beside such a name ([`shows_scopes`]).
 //!
 //! The rule itself reads the principals it is handed ([`resolve`], [`by_name`]), so the page
-//! applies it to its standing queries and a command to what it fetched ([`principal_named`]).
+//! applies it to its standing queries and a command to what it fetched ([`principal_named`]). The
+//! page holds none of the ids its records had before they were renumbered, so the rule also says
+//! which of its answers no such id changes ([`settled`]): those the page gives at once, and for
+//! any other name it has the former ids read.
 
 use crate::dormancy;
 use crate::former_ids::FormerIds;
@@ -52,29 +55,44 @@ pub fn by_name<'a>(principals: &'a [PrincipalView], name: &str, kind: Option<Pri
         .collect()
 }
 
+/// What `name` names among `principals`, of `kind` when one is given, whatever ids the project's
+/// records had before they were renumbered: the principals that have it as their name, one
+/// ([`Named::One`]) or several ([`Named::Shared`]), else the one whose whole id it is. These are
+/// the first steps of [`resolve`], and no former id changes what they answer. None where the
+/// former ids have their say, so that a reader that holds none of them cannot tell and must have
+/// them read: a name that no principal has by its name or by its whole id may be an id one of them
+/// had before, and the start of one principal's id may start an id another had before too, which
+/// names neither.
+pub fn settled<'a>(principals: &'a [PrincipalView], name: &str, kind: Option<PrincipalKind>) -> Option<Named<'a>> {
+    let name = bare(name);
+    match by_name(principals, name, kind).as_slice() {
+        [] => {}
+        [one] => return Some(Named::One(one)),
+        several => return Some(Named::Shared(several.to_vec())),
+    }
+    let whole = name.parse::<EntityId>().ok()?;
+    principals.iter().filter(|p| kind.is_none() || p.kind().ok() == kind).find(|p| p.id() == whole).map(Named::One)
+}
+
 /// What `name` names among `principals`, of `kind` when one is given, retired principals
 /// included: first the principals that have it as their name, one or several; else the principal
 /// whose whole id, or one of whose ids before it was renumbered (`former`), it is; else, for six
 /// characters or more, the principals whose id, or a former id, it starts, each once. The name
-/// comes first so that a name that happens to read as an id still names its principal.
+/// comes first so that a name that happens to read as an id still names its principal. The steps
+/// that `former` has no part in are [`settled`]'s.
 pub fn resolve<'a>(
     principals: &'a [PrincipalView],
     name: &str,
     kind: Option<PrincipalKind>,
     former: &FormerIds,
 ) -> Named<'a> {
-    let name = bare(name);
-    match by_name(principals, name, kind).as_slice() {
-        [] => {}
-        [one] => return Named::One(one),
-        several => return Named::Shared(several.to_vec()),
+    if let Some(named) = settled(principals, name, kind) {
+        return named;
     }
+    let name = bare(name);
     let of_kind = || principals.iter().filter(|p| kind.is_none() || p.kind().ok() == kind);
-    let whole = name.parse::<EntityId>().ok().into_iter().chain(former.named(name));
-    for id in whole {
-        if let Some(p) = of_kind().find(|p| p.id() == id) {
-            return Named::One(p);
-        }
+    if let Some(p) = former.named(name).and_then(|id| of_kind().find(|p| p.id() == id)) {
+        return Named::One(p);
     }
     if !ops::may_start_an_id(name) {
         return Named::NoOne;
@@ -94,6 +112,21 @@ pub fn resolve<'a>(
     }
 }
 
+/// The text by which the project's former ids are read for `name`, typed for a principal among
+/// `principals`, of `kind` when one is given: the name without its at-sign, when no principal has
+/// it as its name and it may be an id, whole or by its first six characters or more
+/// (`ops::may_start_an_id`). None for any other name, for which no former id is read. A command
+/// reads so ([`principal_named`]), and so does the page's box for a task's assignee, before either
+/// hands [`resolve`] what was read.
+pub fn former_id_start<'a>(
+    principals: &[PrincipalView],
+    name: &'a str,
+    kind: Option<PrincipalKind>,
+) -> Option<&'a str> {
+    let name = bare(name);
+    (by_name(principals, name, kind).is_empty() && ops::may_start_an_id(name)).then_some(name)
+}
+
 /// The principal `name` names in the project's graph, by [`resolve`]'s rule, of `kind` when one is
 /// given: none when no principal has the name or an id it names, and a refusal ([`Refused`]) when
 /// it names several, listing each with the scopes its work is in. The caller words what none
@@ -104,11 +137,9 @@ pub async fn principal_named(
     kind: Option<PrincipalKind>,
 ) -> Result<Option<PrincipalView>> {
     let principals = ops::principals(graph).await?;
-    // The former ids are read only for a name no principal has that may be an id.
-    let former = if by_name(&principals, name, kind).is_empty() && ops::may_start_an_id(bare(name)) {
-        FormerIds::from_views(&graph.own_former_ids_starting(bare(name)).await?)
-    } else {
-        FormerIds::default()
+    let former = match former_id_start(&principals, name, kind) {
+        Some(start) => FormerIds::from_views(&graph.own_former_ids_starting(start).await?),
+        None => FormerIds::default(),
     };
     match resolve(&principals, name, kind, &former) {
         Named::One(p) => Ok(Some(p.clone())),

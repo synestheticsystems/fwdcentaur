@@ -139,7 +139,9 @@ async fn a_text_names_a_record_by_a_former_id_whether_written_before_the_renumbe
 
 /// A principal named by a former id, whole or by its start: `--as`, `?as=` and `#/inbox?for=` all
 /// read a name so (`naming::principal_named`). A handle comes first, and a start that a principal's
-/// current id and another's former id share names neither.
+/// current id and another's former id share names neither. The former ids are read for a name no
+/// principal has that may be an id, and for no other (`naming::former_id_start`), which the page's
+/// box for a task's assignee asks too.
 #[tokio::test]
 async fn a_principal_is_named_by_a_former_id_after_its_handle_and_a_shared_start_names_none() -> Result<()> {
     let graph = project().await?;
@@ -153,7 +155,17 @@ async fn a_principal_is_named_by_a_former_id_after_its_handle_and_a_shared_start
     };
     assert_eq!(named(cited.clone()).await?, Some(alice), "whole");
     assert_eq!(named(cited[..8].to_string()).await?, Some(alice), "its start");
+    assert_eq!(named(cited[..6].to_string()).await?, Some(alice), "its first six characters");
     assert_eq!(named(format!("@{}", &cited[..8])).await?, Some(alice), "with an at-sign, as `--as` is typed");
+    // What the former ids are read by: the name without its at-sign, where it may be an id and
+    // no principal has it as its name.
+    let principals = ops::principals(&graph).await?;
+    let read_by = |name: &str| naming::former_id_start(&principals, name, None).map(str::to_string);
+    assert_eq!(read_by(&cited), Some(cited.clone()), "a whole id");
+    assert_eq!(read_by(&format!(" @{} ", &cited[..6])), Some(cited[..6].to_string()), "six characters of one");
+    assert_eq!(read_by(&cited[..5]), None, "too short to start an id");
+    assert_eq!(read_by("@impl-alice"), None, "a name a principal has");
+    assert_eq!(read_by("someone else"), None, "no id's characters");
     // A handle that is also the start of a former id names the principal that has the handle.
     let shadow = ops::add_principal(&graph, "Zz9Zz9", Some(AgentRole::Reviewer), None, None, None, None).await?;
     renumbered(&graph, &starting("Zz9Zz9"), alice).await?;

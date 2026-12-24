@@ -78,29 +78,36 @@ pub fn resolve<I>(text: &str, id: impl Fn(&str) -> Option<I>, handle: impl Fn(&s
 }
 
 /// What `text` draws as, from the page's standing queries: any id that reads as one is its
-/// entity's, held or not, an id an entity had before it was renumbered being that entity's
-/// (`store::current`), and a handle is the principal's who has it, while no other principal of the
-/// project has it too (`fwd_core::naming::by_name`).
+/// entity's, held or not, and a handle is the principal's who has it, while no other principal of
+/// the project has it too (`fwd_core::naming::by_name`). An id is given as the text holds it: it
+/// may be one an entity had before it was renumbered, and whatever draws it asks which record it
+/// names now (`store::current`), an answer the page may have to wait for.
 fn resolved(text: &str) -> Vec<Drawn<EntityId>> {
     let handle = |name: &str| match fwd_core::naming::by_name(&store::principals(), name, None).as_slice() {
         [one] => Some(one.id()),
         _ => None,
     };
-    resolve(text, |inner| inner.parse::<EntityId>().ok().map(store::current), handle)
+    resolve(text, |inner| inner.parse::<EntityId>().ok(), handle)
 }
 
-/// A message's text with each reference drawn as the lozenge of what it names. Each lozenge
-/// looks its entity up in its own closure, so the text around it does not redraw when that
+/// A message's text with each reference drawn as the lozenge of what it names. Each lozenge asks
+/// which record its id names now and looks that entity up in its own closure, so the text around
+/// it does not redraw when the daemon answers for an id from before the renumbering, or when the
 /// entity arrives or changes.
 pub fn content(text: &str) -> AnyView {
     resolved(text)
         .into_iter()
         .map(|drawn| match drawn {
             Drawn::Text(text) => text.into_any(),
-            Drawn::Entity(id) => {
-                (move || modes::draw(Mode::Embedded, Mode::Lozenge, id, &modes::models_of(id))).into_any()
+            Drawn::Entity(id) => (move || {
+                let id = store::current(id);
+                modes::draw(Mode::Embedded, Mode::Lozenge, id, &modes::models_of(id))
+            })
+            .into_any(),
+            Drawn::File(id, version) => {
+                let version = FileVersion::of(&version);
+                (move || lozenges::single(Target::File(store::current(id), version))).into_any()
             }
-            Drawn::File(id, version) => lozenges::single(Target::File(id, FileVersion::of(&version))),
         })
         .collect::<Vec<_>>()
         .into_any()
@@ -134,6 +141,7 @@ pub fn plain(text: &str) -> String {
         .map(|drawn| match drawn {
             Drawn::Text(text) => text,
             Drawn::Entity(id) => {
+                let id = store::current(id);
                 let models = modes::models_of(id);
                 match Target::by_models(id, &models) {
                     Target::Principal(id) => {
@@ -149,6 +157,7 @@ pub fn plain(text: &str) -> String {
                 }
             }
             Drawn::File(id, version) => {
+                let id = store::current(id);
                 format!("[{}]", anchor_row::file_name(id, &version).unwrap_or_else(|| fmt::short(id)))
             }
         })

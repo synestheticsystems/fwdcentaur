@@ -12,6 +12,10 @@
 //! that motivates it. A picker takes each of those from its list, or from the start of an id (six
 //! characters or more) typed in its box, by the rule a command line runs (`ops::name_to_id`).
 //!
+//! An id an entity had before it was renumbered counts as its id. The page holds no collection of
+//! those, so before a typed name is read, the daemon is asked for the project's former ids that
+//! start with it, unless something the page holds answers the name ([`known`]).
+//!
 //! "Create task" (or Ctrl+Enter in any field) writes the task through `ops::create_task`, as
 //! `fwd task create` does, as whoever the page acts as and worked in the scope the header's
 //! selector chose, where the command's task is worked in the scope the command works in; the panel
@@ -82,13 +86,41 @@ pub struct Filled {
     pub motivated_by: Picked,
 }
 
-/// What the pickers can name, from the page's standing queries: each entity with its kind, each
-/// decision's number, and the ids entities had before they were renumbered.
+/// What the pickers can name: from the page's standing queries, each entity with its kind and each
+/// decision's number; and, of the ids entities had before they were renumbered, those the daemon
+/// answered for the names typed ([`known`]).
 #[derive(Clone, Debug, Default)]
 pub struct Known {
     pub entities: Vec<(EntityId, Kind)>,
     pub numbers: Vec<(EntityId, i64)>,
     pub former_ids: FormerIds,
+}
+
+impl Known {
+    /// The decisions that have the number `text` gives, when it reads as one (`D12`).
+    fn numbered(&self, text: &str) -> Vec<EntityId> {
+        match rules::decision_number(text) {
+            Some(n) => self.numbers.iter().filter(|(_, number)| *number == n).map(|(id, _)| *id).collect(),
+            None => Vec::new(),
+        }
+    }
+
+    /// The names among `typed` into the pickers that nothing the page holds answers: what is
+    /// handed to the read of the project's former ids (`store::own_former_ids_starting`), which
+    /// asks the daemon about each that may be an id. Not a blank; and not a name that gives the
+    /// number of a decision the page holds, or that is the whole id of an entity it holds, since
+    /// that decision or that entity answers the name. The start of an id is handed on even where
+    /// an entity's id starts so, since a former id of another may start so too, which refuses the
+    /// name.
+    fn unanswered<'a>(&self, typed: &[&'a str]) -> Vec<&'a str> {
+        let holds_whole =
+            |text: &str| text.parse::<EntityId>().is_ok_and(|id| self.entities.iter().any(|(e, _)| *e == id));
+        typed
+            .iter()
+            .map(|text| text.trim())
+            .filter(|text| !text.is_empty() && self.numbered(text).is_empty() && !holds_whole(text))
+            .collect()
+    }
 }
 
 /// The entity a name typed into a picker stands for, by the rule a command line runs
@@ -97,10 +129,7 @@ pub struct Known {
 /// id as it is; the picker takes only one of the kinds it offers.
 pub fn resolve(text: &str, slot: Slot, known: &Known) -> Result<EntityId, String> {
     let text = text.trim();
-    let numbered: Vec<EntityId> = match rules::decision_number(text) {
-        Some(n) => known.numbers.iter().filter(|(_, number)| *number == n).map(|(id, _)| *id).collect(),
-        None => Vec::new(),
-    };
+    let numbered = known.numbered(text);
     let id = ops::name_to_id(text, slot.kinds, &numbered, &known.entities, &known.former_ids, &|_| None)
         .map_err(|e| e.to_string())?;
     if known.entities.iter().any(|(held, kind)| *held == id && slot.kinds.contains(kind)) {
@@ -129,6 +158,13 @@ pub fn picked(p: &Picked, slot: Slot, known: &Known) -> Result<Vec<EntityId>, St
         }
     }
     Ok(once)
+}
+
+impl Filled {
+    /// The names typed into the pickers' boxes and not chosen yet.
+    fn typed(&self) -> [&str; 4] {
+        [&self.part_of, &self.waits_on, &self.came_from, &self.motivated_by].map(|picked| picked.typed.as_str())
+    }
 }
 
 /// The task the form describes, or why it cannot be made: it needs a title, and each name typed
@@ -161,13 +197,26 @@ pub fn spec(filled: &Filled, known: &Known, scope: Option<ScopeChoice>) -> Resul
 }
 
 /// What the page's standing queries hold that a picker can name.
-fn known() -> Known {
+fn held() -> Known {
     let decisions = store::decisions();
     let mut entities: Vec<(EntityId, Kind)> = store::tasks().iter().map(|t| (t.id(), Kind::Task)).collect();
     entities.extend(store::messages().iter().map(|m| (m.id(), Kind::Message)));
     entities.extend(decisions.iter().map(|d| (d.id(), Kind::Decision)));
     let numbers = decisions.iter().filter_map(|d| Some((d.id(), d.number().ok()?))).collect();
-    Known { entities, numbers, former_ids: store::former_ids() }
+    Known { entities, numbers, former_ids: FormerIds::default() }
+}
+
+/// What a picker can name once the daemon has answered for the names `typed` into the pickers:
+/// what the page holds ([`held`]), and the project's former ids that start with each name that
+/// nothing of it answers ([`Known::unanswered`]), one read for each such name that may be an id,
+/// however many pickers hold it. For the task an event's callback starts, where the page can wait
+/// for the daemon.
+async fn known(typed: &[&str]) -> Result<Known, String> {
+    let held = held();
+    let former_ids = store::own_former_ids_starting(&held.unanswered(typed))
+        .await
+        .map_err(|e| format!("what was typed could not be looked up: {e}"))?;
+    Ok(Known { former_ids, ..held })
 }
 
 /// How many messages a picker's list offers, the newest; the start of any message's id names it.
@@ -246,20 +295,46 @@ impl Pick {
         self.refused.set(None);
     }
 
+    /// Takes `id` as chosen from the picker's list. In a picker of one the choice takes the place
+    /// of what the box holds too, as it does of what was chosen before: the box is emptied, so that
+    /// a name typed there earlier neither comes back as the choice when the daemon answers for it
+    /// ([`Pick::take_typed`]) nor takes the choice's place when the task is made ([`picked`]). A
+    /// picker of several keeps the name beside the choice, since it takes both.
+    fn choose_listed(self, slot: Slot, id: EntityId) {
+        self.choose(slot, id);
+        if !slot.several {
+            self.typed.set(String::new());
+        }
+    }
+
+    /// Whether the box holds `typed` still; not once the form is gone.
+    fn holds(self, typed: &str) -> bool {
+        self.typed.try_get_untracked().as_deref() == Some(typed)
+    }
+
     /// Chooses what the name typed in the box stands for and empties the box, or says why it
-    /// stands for nothing and leaves it there to mend.
+    /// stands for nothing and leaves it there to mend, once the daemon has answered for the name
+    /// ([`known`]).
     fn take_typed(self, slot: Slot) {
         let typed = self.typed.get_untracked();
         if typed.trim().is_empty() {
             return;
         }
-        match resolve(&typed, slot, &known()) {
-            Ok(id) => {
-                self.choose(slot, id);
-                self.typed.set(String::new());
+        spawn_local(async move {
+            let known = known(&[typed.as_str()]).await;
+            // The daemon's answer is for what the box held: another name typed meanwhile, a choice
+            // from the list of a picker of one, or the form cleared, leaves it behind.
+            if !self.holds(&typed) {
+                return;
             }
-            Err(why) => self.refused.set(Some(why)),
-        }
+            match known.and_then(|known| resolve(&typed, slot, &known)) {
+                Ok(id) => {
+                    self.choose(slot, id);
+                    self.typed.set(String::new());
+                }
+                Err(why) => self.refused.set(Some(why)),
+            }
+        });
     }
 }
 
@@ -342,17 +417,18 @@ pub fn NewTask(draft: Draft, scope: Memo<Option<ScopeChoice>>) -> impl IntoView 
         if busy.get_untracked() {
             return;
         }
-        let scope = scope.get_untracked();
-        let spec = match spec(&draft.read(), &known(), scope) {
-            Ok(spec) => spec,
-            Err(why) => {
-                error.set(Some(why));
-                return;
-            }
-        };
+        let (filled, scope) = (draft.read(), scope.get_untracked());
         busy.set(true);
         spawn_local(async move {
-            let made = ops::create_task(&graph(), me, spec).await;
+            // The names typed into the pickers are read once the daemon has answered for them.
+            let spec = match known(&filled.typed()).await {
+                Ok(known) => spec(&filled, &known, scope),
+                Err(why) => Err(why),
+            };
+            let made = match spec {
+                Ok(spec) => ops::create_task(&graph(), me, spec).await.map_err(|e| e.to_string()),
+                Err(why) => Err(why),
+            };
             busy.try_set(false);
             match made {
                 Ok(id) => {
@@ -361,8 +437,8 @@ pub fn NewTask(draft: Draft, scope: Memo<Option<ScopeChoice>>) -> impl IntoView 
                     draft.clear();
                     route::go(Route::tasks(Some(id), scope));
                 }
-                Err(e) => {
-                    error.try_set(Some(e.to_string()));
+                Err(why) => {
+                    error.try_set(Some(why));
                 }
             }
         });
@@ -496,7 +572,7 @@ fn Picker(of: Slot, pick: Pick, hint: &'static str, choose: &'static str) -> imp
     let list = NodeRef::<leptos::html::Select>::new();
     let on_list = move |ev: leptos::ev::Event| {
         if let Ok(id) = event_target_value(&ev).parse::<EntityId>() {
-            pick.choose(slot, id);
+            pick.choose_listed(slot, id);
         }
         // Back to its first line, ready for another choice.
         if let Some(list) = list.get_untracked() {
@@ -687,6 +763,69 @@ mod tests {
         assert!(refused(&whole).contains("is not the id of a task this page holds"), "{}", refused(&whole));
         // A name that fits the picker goes through, the chosen ones first.
         assert_eq!(spec(&with(&start(c)), &known, None).map(|t| t.after), Ok(vec![a, c]));
+    }
+
+    /// An id a task had before it was renumbered names the task, whole and by its first six
+    /// characters, given the former ids that one read of those that start with what was typed
+    /// answers; what it names must still be an entity the picker takes.
+    #[test]
+    fn a_former_id_typed_whole_or_by_its_first_six_characters_names_the_record() {
+        let (held, [a, _, c, message, _]) = known();
+        let cited = id(40).to_base64();
+        let read =
+            |record: EntityId| Known { former_ids: [(cited.clone(), record)].into_iter().collect(), ..held.clone() };
+        assert_eq!(resolve(&cited, PART_OF, &read(c)), Ok(c), "whole");
+        assert_eq!(resolve(&cited[..6], PART_OF, &read(c)), Ok(c), "its first six characters");
+        let waits_on = Picked { chosen: vec![a], typed: cited[..8].into() };
+        assert_eq!(picked(&waits_on, WAITS_ON, &read(c)), Ok(vec![a, c]), "beside what was chosen");
+        // Before the daemon is asked, the id names nothing the page holds.
+        assert!(resolve(&cited, PART_OF, &held).unwrap_err().contains("is not the id of a task this page holds"));
+        assert!(resolve(&cited[..6], PART_OF, &held).unwrap_err().contains("no task has an id starting with"));
+        // A former id of a message is no task's, in a picker that takes only tasks.
+        let refused = resolve(&cited, PART_OF, &read(message)).unwrap_err();
+        assert!(refused.contains("is not the id of a task this page holds"), "{refused}");
+        assert_eq!(resolve(&cited[..6], CAME_FROM, &read(message)), Ok(message), "where a message is taken");
+    }
+
+    /// A typed name is handed to the read of the project's former ids only when nothing the page
+    /// holds answers it: not a blank, nor the number of a decision the page holds, nor the whole id
+    /// of an entity it holds; the start of an id is handed on even where an entity's id starts so.
+    /// What is handed on is not yet what the daemon is asked: that read asks only about a name
+    /// that may be an id, so not about `D8`, the number of a decision the page does not hold.
+    #[test]
+    fn a_typed_name_is_handed_to_the_read_of_former_ids_only_when_nothing_the_page_holds_answers_it() {
+        let (held, [a, .., decision]) = known();
+        let (whole, cited) = (a.to_base64(), id(40).to_base64());
+        let typed = ["D7", " D7 ", &whole, &start(decision), "D8", &start(a), &cited, &cited[..6], " "];
+        assert_eq!(held.unanswered(&typed), vec![&start(decision), "D8", &start(a), &cited, &cited[..6]]);
+    }
+
+    /// A person types a name into a picker of one and, before the daemon has answered for it,
+    /// chooses another entity from the picker's list: the later choice stands. The box is emptied,
+    /// so the task is made with the choice, and the answer still to come for the typed name finds
+    /// that the box no longer holds it. In a picker of several both are wanted, and the box keeps
+    /// its name.
+    #[test]
+    fn a_choice_from_the_list_of_a_picker_of_one_takes_the_place_of_what_its_box_holds() {
+        let owner = Owner::new();
+        owner.set();
+        let (known, [a, _, c, ..]) = known();
+        let typed = start(c);
+        let one = Pick::empty();
+        one.typed.set(typed.clone());
+        one.refused.set(Some("no task has an id starting with it".into()));
+        one.choose_listed(PART_OF, a);
+        assert_eq!(one.read(), Picked { chosen: vec![a], typed: String::new() });
+        assert_eq!(one.refused.get_untracked(), None, "nor does the refusal of the name stay");
+        assert_eq!(picked(&one.read(), PART_OF, &known), Ok(vec![a]), "the task is made with the choice");
+        assert!(!one.holds(&typed), "the daemon's answer for the name is left behind");
+
+        let several = Pick::empty();
+        several.typed.set(typed.clone());
+        several.choose_listed(WAITS_ON, a);
+        assert_eq!(several.read(), Picked { chosen: vec![a], typed: typed.clone() });
+        assert!(several.holds(&typed), "the answer for the name is still awaited");
+        assert_eq!(picked(&several.read(), WAITS_ON, &known), Ok(vec![a, c]));
     }
 
     #[test]

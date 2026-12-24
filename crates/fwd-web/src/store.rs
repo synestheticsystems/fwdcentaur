@@ -25,6 +25,16 @@
 //! the page names a record of another project with its project's name ([`named`]). The relations at
 //! a record ([`relations_of`]) are those its project made and those another project made that
 //! touch it, each kept while either read holds it ([`Ends`]).
+//!
+//! An id that the standing queries list no record by may be one a record had before the project's
+//! records were renumbered. The page holds no collection of those: it asks the daemon about such an
+//! id when it meets one (`store/renumbered.rs`), a route's or a text's as a reader meets it
+//! ([`current`]), and a name typed into a picker in the task the picker's callback starts
+//! ([`own_former_ids_starting`]).
+
+mod renumbered;
+
+pub use renumbered::own_former_ids_starting;
 
 use ankurah::changes::{ChangeSet, ItemChange};
 use ankurah::model::ComponentViews;
@@ -47,6 +57,7 @@ use crate::clock;
 use crate::followed::{Answer, Following};
 use crate::session::graph;
 use crate::thread::Model;
+use renumbered::{Renumbered, Standing};
 use std::fmt;
 
 /// One kind of record the page reads, each as `R`, the view that names its project alone or beside
@@ -81,9 +92,11 @@ struct Store {
     messages: Option<Records<MessageView>>,
     anchors: Option<Records<CodeAnchorView>>,
     decisions: Option<Records<DecisionView>>,
-    former_ids: Option<LiveQuery<FormerIdView>>,
     /// Whether the daemon has answered every standing query above (`standing_loaded`).
     answered: ArcRwSignal<bool>,
+    /// The ids readers meet that the queries above list no record by, and what the daemon answers
+    /// of each (`current`).
+    renumbered: Renumbered,
     /// The readers of each entity looked up by its id in the queries above.
     arrivals: Arrivals,
     /// The relations at each entity (`relations_of`).
@@ -149,21 +162,12 @@ pub enum Collection {
     Messages,
     Anchors,
     Decisions,
-    /// The ids the project's records had before they were renumbered, which a route, a typed name
-    /// and a text written before then may name (`fwd_core::former_ids`).
-    FormerIds,
 }
 
 impl Collection {
     /// Every collection: the app's pages read them all between them.
-    pub const ALL: [Collection; 6] = [
-        Collection::Scopes,
-        Collection::Principals,
-        Collection::Messages,
-        Collection::Anchors,
-        Collection::Decisions,
-        Collection::FormerIds,
-    ];
+    pub const ALL: [Collection; 5] =
+        [Collection::Scopes, Collection::Principals, Collection::Messages, Collection::Anchors, Collection::Decisions];
 }
 
 static STORE: OnceLock<SendWrapper<Store>> = OnceLock::new();
@@ -224,9 +228,6 @@ pub fn open_with(tasks: Tasks, reads: &[Collection]) -> Result<(), String> {
     let decisions = named(Collection::Decisions)
         .then(|| records(&graph, graph.query_all::<DecisionView>()).map_err(refused("decisions")))
         .transpose()?;
-    let former_ids = named(Collection::FormerIds)
-        .then(|| graph.query_all::<FormerIdView>().map_err(refused("former ids")))
-        .transpose()?;
     // Watched from before any of them answers, so that every arrival is heard.
     let (arrivals, ends) = (Arrivals::default(), Ends::default());
     let mut watching = vec![
@@ -260,8 +261,8 @@ pub fn open_with(tasks: Tasks, reads: &[Collection]) -> Result<(), String> {
         messages,
         anchors,
         decisions,
-        former_ids,
         answered: ArcRwSignal::new(false),
+        renumbered: Renumbered::default(),
         arrivals,
         ends,
         _watching: watching,
@@ -328,16 +329,26 @@ pub fn decisions() -> Vec<DecisionView> {
     found
 }
 
-/// The project's former ids, each with the record it names now, copied whole: read inside a
-/// closure, which then runs again when one arrives.
-pub fn former_ids() -> FormerIds {
-    FormerIds::from_views(&opened(&store().former_ids, Collection::FormerIds).get())
-}
-
-/// The record `id` names now: the one it was renumbered to when it is a former id, and itself
-/// otherwise.
+/// The record `id` names now: the one it was renumbered to when it is an id a record of the
+/// project had before, and itself otherwise. An id the standing queries list a record by is taken
+/// as it is; any other is asked of the daemon once they have answered, and is itself until the
+/// daemon has answered for it (`store/renumbered.rs`). Read inside a closure, which names the id
+/// until it runs again or leaves the page, and runs again when the daemon answers.
 pub fn current(id: EntityId) -> EntityId {
-    former_ids().named(&id.to_base64()).unwrap_or(id)
+    let store = store();
+    // Every standing query is asked: those of the kinds the page draws and, beside them, the
+    // project's relations and the node's projects, whose ids a text may hold too.
+    let lists_it = kinds_read(store).into_iter().any(|model| listed(store, model, id))
+        || member(&store.relations.listed, id).is_some()
+        || member(&store.projects, id).is_some();
+    let standing = if lists_it {
+        Standing::Listed
+    } else if !standing_loaded() {
+        Standing::Loading
+    } else {
+        Standing::NotListed
+    };
+    store.renumbered.current(id, standing)
 }
 
 /// Whether the daemon has answered every standing query, so that an empty result means none
@@ -380,9 +391,6 @@ async fn record_the_daemons_answer() {
     }
     if let Some(decisions) = &store.decisions {
         answers.push(("decisions", decisions.listed.wait_durable_answered().await));
-    }
-    if let Some(former_ids) = &store.former_ids {
-        answers.push(("former ids", former_ids.wait_durable_answered().await));
     }
     for (what, answer) in answers {
         if let Err(e) = answer {
@@ -709,8 +717,14 @@ pub fn followed_task(id: EntityId) -> Option<Followed<TaskView>> {
 
 /// What the page can say of `id`, which it looked up as a record of the kind `model` names and did
 /// not find, or of every kind for none: loading, until the daemon has answered for it, then that
-/// the node holds no such record. Read inside a closure, which then runs again when that changes.
+/// the node holds no such record. An id that a reader also asked the daemon about as one a record
+/// may have had before ([`current`]) is loading until that read has answered too, and could not be
+/// read where it failed: that the node holds no record by such an id does not say that it names
+/// none. Read inside a closure, which then runs again when that changes.
 pub fn answer(id: EntityId, model: Option<Model>) -> Answer {
+    if let Some(unanswered) = store().renumbered.unanswered(id) {
+        return unanswered;
+    }
     let of = |model| match model {
         Model::Task => answer_for(task_records, id),
         Model::Decision => answer_for(decision_records, id),
@@ -780,8 +794,10 @@ fn in_project(name: String, here: bool, whose: Option<Whose>) -> String {
 }
 
 /// How the page names `id`, a record of the kind `model` names (of any kind for none) that it does
-/// not hold: the start of its id while the daemon has not answered for it, then the start of its id
-/// and that it cannot be followed here (`fwd_core::ops::not_followed`), as the command line names it.
+/// not hold: the start of its id alone while the daemon has not answered for it, and where a read
+/// of it failed; then, once the daemon has answered that the node holds no such record, the start
+/// of its id and that it cannot be followed here (`fwd_core::ops::not_followed`), as the command
+/// line names it.
 pub fn unheld(id: EntityId, model: Option<Model>) -> String {
     match answer(id, model) {
         Answer::NotHeld => ops::not_followed(&id.to_base64()),
@@ -822,23 +838,50 @@ fn held_relations(id: EntityId) -> Vec<RelationView> {
     })
 }
 /// The principal `name` names among the page's principals, active or not, read as every typed name
-/// is (`fwd_core::naming::resolve`: its name, or its id): none while no principal has it, and a
-/// sentence listing them when two or more share it, each with the scopes its work is in
-/// (docs/design/agents-and-inbox.md, "A principal's name").
-pub fn principal_named(name: &str) -> Result<Option<PrincipalView>, String> {
+/// is (`fwd_core::naming::resolve`: its name, or its id, an id it had before it was renumbered,
+/// among `former`, counting as its id): none while no principal has it, and a sentence listing them
+/// when two or more share it, each with the scopes its work is in (docs/design/agents-and-inbox.md,
+/// "A principal's name").
+pub fn principal_named(name: &str, former: &FormerIds) -> Result<Option<PrincipalView>, String> {
     let principals = principals();
-    match naming::resolve(&principals, name, None, &former_ids()) {
+    match naming::resolve(&principals, name, None, former) {
         Named::One(p) => Ok(Some(p.clone())),
         Named::NoOne => Ok(None),
-        Named::Shared(several) => {
-            let held = Held::now();
-            Err(naming::refusal(name, &several, false, |id| held.scope_titles_of(id)))
-        }
-        Named::Started(several) => {
-            let held = Held::now();
-            Err(naming::refusal(name, &several, true, |id| held.scope_titles_of(id)))
-        }
+        Named::Shared(several) => Err(refusal(name, &several, false)),
+        Named::Started(several) => Err(refusal(name, &several, true)),
     }
+}
+
+/// What `name` names among the page's principals whatever ids they had before they were
+/// renumbered, of which the page holds none (`fwd_core::naming::settled`): the principal that has
+/// the name or whose whole id it is, or the sentence that refuses a name two or more share. None
+/// where the answer waits for the project's former ids, which the daemon reads: for a name no
+/// principal has by its name or by its whole id, the start of an id among them.
+pub fn principal_settled(name: &str) -> Option<Result<EntityId, String>> {
+    let principals = principals();
+    match naming::settled(&principals, name, None)? {
+        Named::One(p) => Some(Ok(p.id())),
+        Named::Shared(several) => Some(Err(refusal(name, &several, false))),
+        // The answers the former ids have a say in, neither of which is settled.
+        Named::NoOne | Named::Started(_) => None,
+    }
+}
+
+/// The sentence that refuses `name`, which the `several` principals share, or whose ids it starts
+/// (`started`), each listed with the scopes its work is in, from the page's standing queries.
+fn refusal(name: &str, several: &[&PrincipalView], started: bool) -> String {
+    let held = Held::now();
+    naming::refusal(name, several, started, |id| held.scope_titles_of(id))
+}
+
+/// The project's former ids that a name typed for a principal may be, by which
+/// [`principal_named`] then reads the name: those that start with it, asked of the daemon when no
+/// principal the page holds has the name and it may be an id, by the condition a command reads
+/// them on (`fwd_core::naming::former_id_start`), and none otherwise. For the task an event's
+/// callback starts, where the page can wait for the daemon.
+pub async fn former_ids_for_principal_named(name: &str) -> Result<FormerIds, ankurah::error::RetrievalError> {
+    let principals = principals();
+    own_former_ids_starting(naming::former_id_start(&principals, name, None).as_slice()).await
 }
 
 /// The handle of principal `id` while no other principal of the project has it, which is when the

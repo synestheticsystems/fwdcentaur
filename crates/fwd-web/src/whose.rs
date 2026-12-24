@@ -38,39 +38,57 @@ pub enum Found {
 
 /// Whose page it is for the route's `named` name: the principal the page acts as when the route
 /// names none, else the principal that name or id names, read as every typed name is
-/// (`fwd_core::naming`), so a name two or more principals share is refused, listing them. A name
-/// the page's standing query of principals does not hold is looked up at the daemon too, which
-/// answers whether any principal has it, so a route naming no one who exists says so instead of
-/// waiting for ever.
+/// (`fwd_core::naming`), so a name two or more principals share is refused, listing them. The
+/// daemon is asked about the name too (`fwd_core::naming::principal_named`), and answers for one
+/// the page's own principals do not settle ([`found_for`]): with the principal it names by an id
+/// that principal had before it was renumbered, or by the start of an id, for both of which the
+/// daemon reads the project's former ids, or that no principal has it, so a route naming no one
+/// who exists says so instead of waiting for ever.
 pub fn found(named: Memo<Option<String>>) -> Memo<Found> {
-    // The last name the daemon found no principal for, or found shared, and why.
-    let missing = RwSignal::new(None::<(String, String)>);
+    // What the daemon last answered, for the name it was asked about.
+    let answered = RwSignal::new(None::<Answered>);
     Effect::new(move |_| {
         let Some(handle) = named.get() else { return };
         spawn_local(async move {
-            let why = match naming::principal_named(&graph(), &handle, None).await {
-                Ok(Some(_)) => return,
-                Ok(None) => format!("No principal has the handle `{handle}`."),
-                Err(e) if e.downcast_ref::<naming::Refused>().is_some() => format!("{e}."),
-                Err(e) => format!("The principal `{handle}` could not be looked up: {e}"),
+            let answer = match naming::principal_named(&graph(), &handle, None).await {
+                Ok(Some(principal)) => Ok(principal.id()),
+                Ok(None) => Err(format!("No principal has the handle `{handle}`.")),
+                Err(e) if e.downcast_ref::<naming::Refused>().is_some() => Err(format!("{e}.")),
+                Err(e) => Err(format!("The principal `{handle}` could not be looked up: {e}")),
             };
-            let _ = missing.try_set(Some((handle, why)));
+            let _ = answered.try_set(Some((handle, answer)));
         });
     });
     Memo::new(move |_| {
         let Some(handle) = named.get() else {
             return session::acting().get().map_or(Found::Waiting, |p| Found::Principal(p.id()));
         };
-        match store::principal_named(&handle) {
-            Ok(Some(p)) => return Found::Principal(p.id()),
-            Err(why) => return Found::Refused(format!("{why}.")),
-            Ok(None) => {}
-        }
-        missing.with(|missing| match missing {
-            Some((gone, why)) if *gone == handle => Found::Refused(why.clone()),
-            _ => Found::Waiting,
-        })
+        let held = store::principal_settled(&handle);
+        answered.with(|answered| found_for(&handle, held, answered.as_ref()))
     })
+}
+
+/// What the daemon answered for a name a route gave: the name, and the principal it names or why
+/// it names none.
+type Answered = (String, Result<EntityId, String>);
+
+/// Whose page a route naming `handle` shows. What the page's own principals settle of the name
+/// comes first, at once and as they change (`held`, `store::principal_settled`: the principal
+/// that has the name or the whole id, or why a name several of them share is refused). Any other
+/// name is the daemon's to read, with the ids principals had before, which the page does not
+/// hold: an id from before the renumbering, and the start of an id, which an id another principal
+/// had before may start too. For such a name it is what the daemon answered for that name
+/// (`answered`), and not known until the daemon has.
+fn found_for(handle: &str, held: Option<Result<EntityId, String>>, answered: Option<&Answered>) -> Found {
+    match held {
+        Some(Ok(principal)) => Found::Principal(principal),
+        Some(Err(why)) => Found::Refused(format!("{why}.")),
+        None => match answered {
+            Some((asked, Ok(principal))) if asked == handle => Found::Principal(*principal),
+            Some((asked, Err(why))) if asked == handle => Found::Refused(why.clone()),
+            _ => Found::Waiting,
+        },
+    }
 }
 
 /// Whether the cards on a page showing `whose`'s inbox or questions act, on a page acting as `me`:
@@ -183,8 +201,45 @@ pub fn no_one_to_show(
 
 #[cfg(test)]
 mod tests {
-    use super::{acts, named};
+    use super::{acts, found_for, named, Found};
     use ankurah::EntityId;
+
+    #[test]
+    fn whose_page_is_the_pages_own_principals_answer_else_the_daemons_for_that_name() {
+        let (alice, bob) = (EntityId::from_bytes([1; 32]), EntityId::from_bytes([2; 32]));
+        // What the page's own principals settle of a name: the principal that has it, or the
+        // refusal of a name several share. It stands whatever the daemon has or has not answered
+        // for the same name: its refusal against their principal, and its principal against their
+        // refusal.
+        assert_eq!(found_for("impl-alice", Some(Ok(alice)), None), Found::Principal(alice));
+        let refused = ("impl-alice".to_string(), Err("No principal has the handle `impl-alice`.".to_string()));
+        assert_eq!(found_for("impl-alice", Some(Ok(alice)), Some(&refused)), Found::Principal(alice));
+        let shared = || "2 principals of this project are named `impl`".to_string();
+        assert_eq!(found_for("impl", Some(Err(shared())), None), Found::Refused(format!("{}.", shared())));
+        let theirs = ("impl".to_string(), Ok(bob));
+        assert_eq!(found_for("impl", Some(Err(shared())), Some(&theirs)), Found::Refused(format!("{}.", shared())));
+        // A name they do not settle, since the ids principals had before have a say in it
+        // (`fwd_core::naming::settled`): an id from before the renumbering, and the start of an
+        // id, of one of the page's own principals too. Whose page it is is not known until the
+        // daemon has answered for that name, and then it is the principal the daemon found.
+        let start = &alice.to_base64()[..8];
+        for cited in ["Zz9Zz9Zz", start] {
+            assert_eq!(found_for(cited, None, None), Found::Waiting, "{cited}");
+            let for_cited = (cited.to_string(), Ok(bob));
+            assert_eq!(found_for(cited, None, Some(&for_cited)), Found::Principal(bob), "{cited}");
+            assert_eq!(found_for("another", None, Some(&for_cited)), Found::Waiting, "not this name's answer");
+        }
+        // Or it is the daemon's refusal: of a start that the id of one principal and an id another
+        // had before both begin with, and of a name no principal has.
+        let two = format!("`{start}` starts the ids of 2 principals of this project.");
+        let neither = (start.to_string(), Err(two.clone()));
+        assert_eq!(found_for(start, None, Some(&neither)), Found::Refused(two));
+        let no_one = ("nobody".to_string(), Err("No principal has the handle `nobody`.".to_string()));
+        assert_eq!(
+            found_for("nobody", None, Some(&no_one)),
+            Found::Refused("No principal has the handle `nobody`.".into())
+        );
+    }
 
     #[test]
     fn only_the_acting_principals_own_cards_act() {
