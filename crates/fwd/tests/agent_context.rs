@@ -1,7 +1,7 @@
-//! `fwd prime` as an agent gets it back when its context starts over: run by the agent itself, by
-//! its session's hook, or by a skill as it loads, which names the session since nothing stamps its
-//! command. Each test runs the CLI against a scratch daemon of its own, which hosts two projects,
-//! alpha and beta, that the person `tester` made.
+//! `fwd context` as an agent gets it back when its context starts over: run by the agent itself,
+//! by its session's hook, or by a skill as it loads, which names the session since nothing stamps
+//! its command. Each test runs the CLI against a scratch daemon of its own, which hosts two
+//! projects, alpha and beta, that the person `tester` made.
 
 use ankurah::property::{Json, Ref};
 use ankurah::EntityId;
@@ -47,15 +47,17 @@ impl Scratch {
     }
 
     /// `fwd <args>` in `dir`, reaching this scratch daemon only, with none of the caller's settings
-    /// that would choose another project, principal or agent; stamped, as the fwd plugin stamps a
-    /// command, with the session's agent `agent` (`main` for its own thread) when one is given.
+    /// that would choose another project, principal or agent, colour what clap writes or put log
+    /// lines on standard error; stamped, as the fwd plugin stamps a command, with the session's
+    /// agent `agent` (`main` for its own thread) when one is given.
     fn command(&self, dir: &Path, agent: Option<&str>, args: &[&str]) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_fwd"));
         command
             .current_dir(dir)
             .env("FWD_RUNTIME_DIR", self.dir.path().join("run"))
             .env("FWD_DATA_DIR", self.dir.path().join("data"))
-            .env("FWD_DEV_RUNNER_DIR", self.dir.path().join("dev-runner"));
+            .env("FWD_DEV_RUNNER_DIR", self.dir.path().join("dev-runner"))
+            .env("NO_COLOR", "1");
         for name in [
             "FWD_PROJECT",
             "FWD_AS",
@@ -67,6 +69,7 @@ impl Scratch {
             "FWD_CLAUDE_APP_SESSION",
             "CLAUDE_CODE_SESSION_ID",
             "CLAUDE_CODE_HOST_SESSION_ID",
+            "RUST_LOG",
         ] {
             command.env_remove(name);
         }
@@ -84,6 +87,19 @@ impl Scratch {
             return Err(anyhow!("fwd {} failed: {}", args.join(" "), String::from_utf8_lossy(&out.stderr)));
         }
         Ok(String::from_utf8(out.stdout)?)
+    }
+
+    /// What `fwd <args>`, which must succeed, prints and what it says on standard error, in the order
+    /// it wrote them, as a terminal shows them: both streams go to one file.
+    fn as_a_terminal_shows(&self, dir: &Path, agent: Option<&str>, args: &[&str]) -> Result<String> {
+        let path = self.dir.path().join("both.txt");
+        let both = std::fs::File::create(&path)?;
+        let status = self.command(dir, agent, args).stdout(both.try_clone()?).stderr(both).status()?;
+        let shown = std::fs::read_to_string(&path)?;
+        if !status.success() {
+            return Err(anyhow!("fwd {} failed: {shown}", args.join(" ")));
+        }
+        Ok(shown)
     }
 
     /// The JSON `fwd --format json <args>` prints, which must succeed.
@@ -123,8 +139,8 @@ impl Drop for Scratch {
     }
 }
 
-/// What prime tells an agent of keeping its lists true, where its tasks and its questions are both
-/// among them.
+/// What `fwd context` tells an agent of keeping its lists true, where its tasks and its questions
+/// are both among them.
 const UPKEEP: &str = "Keep these lists true as you work, not at the end: `fwd task hold <id> --reason <why>` when you stop working on a task, `fwd task release <id>` when you go on, `fwd task submit <id> --evidence <what shows it>` once it is merged or finished; `fwd message resolve <id>` when a question you asked is answered, `fwd ask` for a new one; `fwd intention unassign <id>` when an intention no longer guides the work. The person reads them beside your chat as what is current.";
 
 /// What alpha holds for the session's own thread, `impl-sam`, once [`one_of_each`] has run.
@@ -173,7 +189,7 @@ fn ids(p: &Value, section: &str) -> Vec<String> {
 }
 
 /// One read covers the agent in every project: bound to `impl-sam` in alpha and to `lead-sam` in
-/// beta, the agent's `fwd prime` run in alpha lists both, alpha first, each with its project's id
+/// beta, the agent's `fwd context` run in alpha lists both, alpha first, each with its project's id
 /// and name and its own project's records, and the ready tasks of alpha alone, where it works.
 #[test]
 fn one_read_covers_each_principal_bound_to_the_agent_in_every_project() -> Result<()> {
@@ -186,8 +202,8 @@ fn one_read_covers_each_principal_bound_to_the_agent_in_every_project() -> Resul
     s.json(&s.beta, None, &["task", "assign", &held_in_beta, "lead-sam"])?;
     s.json(&s.beta, Some("main"), &["task", "start", &held_in_beta])?;
 
-    let primed = s.json(&s.alpha, Some("main"), &["prime"])?;
-    let principals = primed["principals"].as_array().ok_or_else(|| anyhow!("no principals in {primed}"))?;
+    let printed = s.json(&s.alpha, Some("main"), &["context"])?;
+    let principals = printed["principals"].as_array().ok_or_else(|| anyhow!("no principals in {printed}"))?;
     let named: Vec<(&str, &str, &str)> = principals
         .iter()
         .map(|p| {
@@ -198,12 +214,12 @@ fn one_read_covers_each_principal_bound_to_the_agent_in_every_project() -> Resul
             )
         })
         .collect();
-    assert_eq!(named, [("alpha", "impl-sam", "implementer"), ("beta", "lead-sam", "lead")], "{primed}");
+    assert_eq!(named, [("alpha", "impl-sam", "implementer"), ("beta", "lead-sam", "lead")], "{printed}");
     for (p, checkout) in principals.iter().zip([&s.alpha, &s.beta]) {
         assert_eq!(p["project"]["id"], s.json(checkout, None, &["project", "show"])?["id"], "{p}");
     }
-    assert_eq!(ids(&principals[0], "ready"), [ready_in_alpha], "{primed}");
-    assert_eq!(ids(&principals[1], "assigned"), [held_in_beta], "{primed}");
+    assert_eq!(ids(&principals[0], "ready"), [ready_in_alpha], "{printed}");
+    assert_eq!(ids(&principals[1], "assigned"), [held_in_beta], "{printed}");
     let beta_sections: Vec<&str> =
         principals[1]["sections"].as_array().into_iter().flatten().filter_map(|s| s["section"].as_str()).collect();
     assert_eq!(
@@ -216,19 +232,19 @@ fn one_read_covers_each_principal_bound_to_the_agent_in_every_project() -> Resul
 
 /// A skill names the session on the command, since nothing stamps a command it runs as it loads:
 /// `--session` reads what the session's own thread holds, whoever runs it, a subagent's stamp
-/// included, and writes nothing, and only `fwd prime` takes it. A session no principal is bound to
-/// gets one line saying how its agent comes to hold work, exit 0, and in JSON a state that says so
-/// with the same commands.
+/// included, and writes nothing, and only `fwd context` takes it. A session no principal is bound
+/// to gets one line saying how its agent comes to hold work, exit 0, and in JSON a state that says
+/// so with the same commands.
 #[test]
 fn a_session_named_on_the_command_reads_as_its_own_thread_whoever_runs_it_and_writes_nothing() -> Result<()> {
     let s = Scratch::new()?;
     one_of_each(&s)?;
     s.json(&s.alpha, Some("a1"), &["principal", "add", "impl-other", "--role", "implementer"])?;
-    let stamped = s.json(&s.alpha, Some("main"), &["prime"])?;
+    let stamped = s.json(&s.alpha, Some("main"), &["context"])?;
     let before =
         (s.json(&s.alpha, None, &["principal", "list", "--all"])?, s.json(&s.alpha, Some("main"), &["inbox"])?);
-    assert_eq!(s.json(&s.alpha, None, &["prime", "--session", SESSION])?, stamped);
-    assert_eq!(s.json(&s.alpha, Some("a1"), &["prime", "--session", SESSION])?, stamped, "it wins over a stamp");
+    assert_eq!(s.json(&s.alpha, None, &["context", "--session", SESSION])?, stamped);
+    assert_eq!(s.json(&s.alpha, Some("a1"), &["context", "--session", SESSION])?, stamped, "it wins over a stamp");
     let after = (s.json(&s.alpha, None, &["principal", "list", "--all"])?, s.json(&s.alpha, Some("main"), &["inbox"])?);
     assert_eq!(after, before, "nothing was written: no principal stamped, no notification read");
 
@@ -240,17 +256,111 @@ fn a_session_named_on_the_command_reads_as_its_own_thread_whoever_runs_it_and_wr
 
     let outside = s.dir.path();
     let nobody = "0b5e55ed-1d1e-4c0a-9d2e-5ca1ab1e0002";
-    let line = s.text(outside, None, &["prime", "--session", nobody, "--format", "text"])?;
+    let line = s.text(outside, None, &["context", "--session", nobody, "--format", "text"])?;
     assert_eq!(
         line,
         format!("fwd: nothing to show: no principal is bound to the Claude Code agent claude-code:{nobody}/main in any project; name yourself with `fwd principal add <name> --role <role>`, or `fwd principal add <name> --succeeds <old name>` when this session carries on another's work\n")
     );
-    let state = s.json(outside, None, &["prime", "--session", nobody])?;
+    let state = s.json(outside, None, &["context", "--session", nobody])?;
     assert_eq!(state["state"], "unbound");
     assert_eq!(
         state["fix"],
         "fwd principal add <name> --role <role>, or fwd principal add <name> --succeeds <old name> when this session carries on another's work"
     );
+    Ok(())
+}
+
+/// The command still runs by the name it had before, `fwd prime`, which hooks, skills and scripts
+/// kept outside this repository call: given the same flags it prints on standard output what
+/// `fwd context` prints, byte for byte, and ends as it ends, and on standard error it says first,
+/// once, that the command is `fwd context` now, and then what `fwd context` says there, for a
+/// command refused before its agent is known as for one that answers. The sentence is written before
+/// the answer, so that a terminal shows it above. Under its own name the command does not say so,
+/// for a session named `prime` either, and `fwd --help` lists `context` among the commands and has
+/// the old name nowhere.
+#[test]
+fn the_old_name_prints_what_context_prints_and_says_that_the_command_is_context_now() -> Result<()> {
+    let s = Scratch::new()?;
+    one_of_each(&s)?;
+    let sentence = "fwd: took `fwd prime` as `fwd context`, the command's name now: the old name is read only until the hooks, skills and scripts that call it have moved, so call `fwd context`".to_string();
+    // What a command printed, the lines it said on standard error, and how it ended.
+    let ran = |agent: &str, args: &[&str]| -> Result<(String, Vec<String>, Option<i32>)> {
+        let out = s.command(&s.alpha, Some(agent), args).output()?;
+        let said = String::from_utf8(out.stderr)?.lines().map(str::to_string).collect();
+        Ok((String::from_utf8(out.stdout)?, said, out.status.code()))
+    };
+    // The last row's stamp gives an agent's id that is none, which refuses the command.
+    for (agent, flags, answers) in [
+        ("main", &["--format", "text"][..], true),
+        ("main", &["--format", "hook", "--timeout", "10"], true),
+        ("main", &["--format", "json", "--include", "questions,assigned", "--max-chars", "400"], true),
+        ("main", &["--format", "text", "--session", SESSION], true),
+        ("no/such", &["--format", "text"], false),
+    ] {
+        let (printed, said, ended) = ran(agent, &[&["context"], flags].concat())?;
+        if answers {
+            assert!(printed.contains("impl-sam") && ended == Some(0), "{flags:?}: {printed}");
+        } else {
+            let refused = said.iter().any(|line| line.contains("`no/such` is not a Claude Code agent id"));
+            assert!(printed.is_empty() && refused && ended == Some(1), "{printed}{said:?}{ended:?}");
+        }
+        assert!(!said.contains(&sentence), "{flags:?}: {said:?}");
+        let by_old_name = ran(agent, &[&["prime"], flags].concat())?;
+        let said_by_old_name = [vec![sentence.clone()], said].concat();
+        assert_eq!(by_old_name, (printed, said_by_old_name, ended), "{flags:?}");
+    }
+    let answer = s.text(&s.alpha, Some("main"), &["context", "--format", "text"])?;
+    let shown = s.as_a_terminal_shows(&s.alpha, Some("main"), &["prime", "--format", "text"])?;
+    assert_eq!(shown, format!("{sentence}\n{answer}"));
+
+    let (printed, said, ended) = ran("main", &["context", "--session", "prime", "--format", "text"])?;
+    assert_eq!(ended, Some(0), "{said:?}");
+    assert!(printed.contains("claude-code:prime/main") && !said.contains(&sentence), "{printed}{said:?}");
+
+    let help = s.text(s.dir.path(), None, &["--help"])?;
+    let commands: Vec<&str> = help
+        .lines()
+        .skip_while(|line| *line != "Commands:")
+        .skip(1)
+        .take_while(|line| !line.is_empty())
+        .filter_map(|line| line.split_whitespace().next())
+        .collect();
+    assert!(commands.contains(&"context") && !help.contains("prime"), "{help}");
+    Ok(())
+}
+
+/// A command line the grammar refuses is never answered with the name the command had before: not
+/// among the commands near a mistyped one, which are offered without it, or not at all where it is
+/// the only one; not among the commands listed to a command line that names none, whether an
+/// option or the environment gave it something to act on, nor in the help a bare `fwd` is answered
+/// with; and not by advice to take away the `--` before it. The refusal is said on standard error,
+/// before anything runs.
+#[test]
+fn a_refused_command_line_is_never_answered_with_the_old_name() -> Result<()> {
+    let none_named = "'fwd' requires a subcommand but one was not provided";
+    for (typed, acts_as, refusal, offered) in [
+        (&["prim"][..], None, "unrecognized subcommand 'prim'", None),
+        (&["time"], None, "unrecognized subcommand 'time'", None),
+        (&["princ"], None, "unrecognized subcommand 'princ'", Some("'principal'")),
+        (&["price"], None, "unrecognized subcommand 'price'", Some("'project', 'principal'")),
+        (&["--format", "json"], None, none_named, Some(", context, graph, ")),
+        (&[], Some("alice"), none_named, Some(", context, graph, ")),
+        (&[], None, "Usage: fwd [OPTIONS] <COMMAND>", Some("\n  context ")),
+        (&["--", "prime"], None, "unexpected argument 'prime' found", None),
+    ] {
+        // Nothing of the caller's environment reaches it: no colour, and no option it did not type.
+        let mut command = Command::new(env!("CARGO_BIN_EXE_fwd"));
+        command.args(typed).env_clear().envs(acts_as.map(|name| ("FWD_AS", name)));
+        let out = command.output()?;
+        let said = String::from_utf8(out.stderr)?;
+        assert_eq!((out.status.code(), out.stdout.len()), (Some(2), 0), "{typed:?}: {said}");
+        assert!(said.contains(refusal), "{typed:?}: {said}");
+        assert!(!said.replace(refusal, "").contains("prime"), "{typed:?}: {said}");
+        match offered {
+            Some(others) => assert!(said.contains(others), "{typed:?}: {said}"),
+            None => assert!(!said.contains("tip:"), "{typed:?}: {said}"),
+        }
+    }
     Ok(())
 }
 
@@ -268,8 +378,8 @@ fn what_the_agent_holds_is_listed_most_important_first_one_line_each() -> Result
     assert_eq!(notified.len(), 3, "{unread}");
     let short = |id: &str| -> Result<String> { Ok(short_id(&id.parse::<EntityId>()?)) };
 
-    let primed = s.text(&s.alpha, Some("main"), &["prime", "--format", "hook"])?;
-    let lines: Vec<&str> = primed.lines().collect();
+    let printed = s.text(&s.alpha, Some("main"), &["context", "--format", "hook"])?;
+    let lines: Vec<&str> = printed.lines().collect();
     let held_and_asked = [
         "fwdcentaur context for impl-sam (implementer) in alpha.".to_string(),
         "Questions asked of you (1):".into(),
@@ -281,10 +391,10 @@ fn what_the_agent_holds_is_listed_most_important_first_one_line_each() -> Result
         "Backlog: 1".into(),
         "Unread notifications (3):".into(),
     ];
-    assert_eq!(lines[..9], held_and_asked, "{primed}");
+    assert_eq!(lines[..9], held_and_asked, "{printed}");
     // The notifications' lines are the inbox's sentences, in the inbox's order.
     for (line, id) in lines[9..12].iter().zip(&notified) {
-        assert!(line.starts_with(&format!("{} ", short(id)?)), "{primed}");
+        assert!(line.starts_with(&format!("{} ", short(id)?)), "{printed}");
     }
     assert_eq!(
         lines[12..],
@@ -294,14 +404,15 @@ fn what_the_agent_holds_is_listed_most_important_first_one_line_each() -> Result
             UPKEEP.into(),
             "Use `fwd task next --claim` to take work, `fwd inbox pop` to read notifications.".into(),
         ],
-        "{primed}"
+        "{printed}"
     );
     Ok(())
 }
 
-/// Prime lists as active the tasks the agent works on now and counts the others (D287, "Active
-/// Tasks lists only what is being worked on now; what is next up for the session is its backlog,
-/// shown as a count"; D281, "A task on hold has the status on hold: it is in progress nowhere"):
+/// `fwd context` lists as active the tasks the agent works on now and counts the others (D287,
+/// "Active Tasks lists only what is being worked on now; what is next up for the session is its
+/// backlog, shown as a count"; D281, "A task on hold has the status on hold: it is in progress
+/// nowhere"):
 /// the task it started is listed, the one it is to start is counted as its backlog, and one on
 /// hold as on hold, in the text and in the JSON, a count of none left out of the text. Released,
 /// a task is listed again, and one that is started leaves the backlog for the list.
@@ -313,9 +424,9 @@ fn the_backlog_and_the_tasks_on_hold_are_counted_and_not_listed_among_the_active
     let started = format!("{} Retry on disconnect [in_progress]", short(&held.started)?);
     // The lines after the one saying who the agent is, and the section of its tasks in the JSON:
     // the ids it lists, then how many it counts as listed, in the backlog and on hold.
-    let primed = || -> Result<(Vec<String>, Vec<String>, [Value; 3])> {
-        let text = s.text(&s.alpha, Some("main"), &["prime", "--format", "text", "--include", "assigned"])?;
-        let json = s.json(&s.alpha, Some("main"), &["prime", "--include", "assigned"])?;
+    let tasks = || -> Result<(Vec<String>, Vec<String>, [Value; 3])> {
+        let text = s.text(&s.alpha, Some("main"), &["context", "--format", "text", "--include", "assigned"])?;
+        let json = s.json(&s.alpha, Some("main"), &["context", "--include", "assigned"])?;
         let principal = &json["principals"][0];
         let section = &principal["sections"][0];
         assert_eq!((&section["section"], &section["shown"]), (&json!("assigned"), &section["of"]), "{principal}");
@@ -325,19 +436,19 @@ fn the_backlog_and_the_tasks_on_hold_are_counted_and_not_listed_among_the_active
     let told = UPKEEP
         .replace("; `fwd message resolve <id>` when a question you asked is answered, `fwd ask` for a new one", "");
 
-    let (lines, listed, counts) = primed()?;
+    let (lines, listed, counts) = tasks()?;
     assert_eq!(lines, ["Active tasks (1):", started.as_str(), "Backlog: 1", told.as_str()]);
     assert_eq!((listed, counts), (vec![held.started.clone()], [json!(1), json!(1), json!(0)]));
 
     let reason = "waits for the merge of pull request 12";
     s.json(&s.alpha, Some("main"), &["task", "hold", &held.started, "--reason", reason])?;
-    let (lines, listed, counts) = primed()?;
+    let (lines, listed, counts) = tasks()?;
     assert_eq!(lines, ["Backlog: 1", "On hold: 1", told.as_str()], "no heading over no active task");
     assert_eq!((listed, counts), (Vec::new(), [json!(0), json!(1), json!(1)]));
 
     s.json(&s.alpha, Some("main"), &["task", "release", &held.started])?;
     s.json(&s.alpha, Some("main"), &["task", "start", &held.to_start])?;
-    let (lines, listed, counts) = primed()?;
+    let (lines, listed, counts) = tasks()?;
     let now_started = format!("{} Log each retry [in_progress]", short(&held.to_start)?);
     assert_eq!(lines, ["Active tasks (2):", started.as_str(), now_started.as_str(), told.as_str()]);
     assert_eq!((listed, counts), (vec![held.started.clone(), held.to_start.clone()], [json!(2), json!(0), json!(0)]));
@@ -398,7 +509,7 @@ async fn the_text_is_the_same_byte_for_byte_while_what_it_shows_is_unchanged() -
     trx.commit().await?;
     drop(client);
 
-    let whole = || s.text(&s.alpha, Some("main"), &["prime", "--format", "text"]);
+    let whole = || s.text(&s.alpha, Some("main"), &["context", "--format", "text"]);
     let first = whole()?;
     assert_eq!(whole()?, first);
     let listed: Vec<String> = first.lines().filter_map(|line| line.split(' ').next()).map(str::to_string).collect();
@@ -409,7 +520,7 @@ async fn the_text_is_the_same_byte_for_byte_while_what_it_shows_is_unchanged() -
         assert_eq!(order, shorts.iter().collect::<Vec<_>>(), "listed by id: {first}");
     }
 
-    let held = || s.text(&s.alpha, Some("main"), &["prime", "--format", "text", "--include", "questions,assigned"]);
+    let held = || s.text(&s.alpha, Some("main"), &["context", "--format", "text", "--include", "questions,assigned"]);
     let held_before = held()?;
     for left_out in ["Unread notifications", "Ready to start", "Use `fwd"] {
         assert!(!held_before.contains(left_out), "{held_before}");
@@ -427,8 +538,8 @@ async fn the_text_is_the_same_byte_for_byte_while_what_it_shows_is_unchanged() -
 fn the_json_holds_the_records_the_text_lists() -> Result<()> {
     let s = Scratch::new()?;
     one_of_each(&s)?;
-    let text = s.text(&s.alpha, Some("main"), &["prime", "--format", "text"])?;
-    let json = s.json(&s.alpha, Some("main"), &["prime"])?;
+    let text = s.text(&s.alpha, Some("main"), &["context", "--format", "text"])?;
+    let json = s.json(&s.alpha, Some("main"), &["context"])?;
     let principal = &json["principals"][0];
     let alpha: uuid::Uuid = principal["project"]["id"].as_str().unwrap_or_default().parse()?;
     let mut as_lines = Vec::new();
@@ -484,7 +595,7 @@ fn work_moved_to_another_project_is_still_held_and_names_where_it_is() -> Result
     let asked_of_it = s.made(&s.alpha, None, &["ask", "--to", "impl-sam", "--about", &task, "how long a wait?"])?;
     s.json(&s.alpha, None, &["task", "move", "--to", "beta", &task])?;
 
-    let json = s.json(&s.alpha, Some("main"), &["prime"])?;
+    let json = s.json(&s.alpha, Some("main"), &["context"])?;
     let principal = &json["principals"][0];
     assert_eq!(principal["project"]["name"], "alpha", "{json}");
     let project_id = |dir: &Path| -> Result<String> {
@@ -506,7 +617,7 @@ fn work_moved_to_another_project_is_still_held_and_names_where_it_is() -> Result
     let (moved, kept) = (json!(format!("?p={beta}#/tasks/{task}")), json!(format!("?p={alpha}#/tasks/{stayed}")));
     let beta_named = json!({"id": beta, "name": "beta"});
     assert_eq!(paths, [(&json!(stayed), &Value::Null, &kept), (&json!(task), &beta_named, &moved)], "{json}");
-    let text = s.text(&s.alpha, Some("main"), &["prime", "--format", "text"])?;
+    let text = s.text(&s.alpha, Some("main"), &["context", "--format", "text"])?;
     let line = format!("{} Retry on disconnect [in_progress] in beta", short_id(&task.parse()?));
     assert!(text.lines().any(|l| l == line), "{text}");
     Ok(())
@@ -520,7 +631,7 @@ fn a_retired_own_thread_gets_no_one_elses_context_from_fwd_as() -> Result<()> {
     let s = Scratch::new()?;
     s.json(&s.alpha, Some("main"), &["principal", "add", "lead-sam", "--role", "lead"])?;
     s.json(&s.alpha, Some("main"), &["principal", "retire", "lead-sam"])?;
-    let mut hook = s.command(&s.alpha, None, &["prime", "--format", "hook"]);
+    let mut hook = s.command(&s.alpha, None, &["context", "--format", "hook"]);
     let mut child = hook.env("FWD_AS", "tester").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn()?;
     let input = json!({"session_id": SESSION, "hook_event_name": "SessionStart"}).to_string();
     child.stdin.take().ok_or_else(|| anyhow!("no stdin"))?.write_all(input.as_bytes())?;
@@ -548,7 +659,7 @@ fn exited_within(mut child: Child, limit: Duration) -> Result<(Output, Duration)
         Ok((out, printed)) => Ok((Output { stdout: printed, ..out? }, began.elapsed())),
         Err(_) => {
             let _ = Command::new("kill").args(["-9", &pid.to_string()]).status();
-            Err(anyhow!("fwd prime had not exited {}s after it began", limit.as_secs()))
+            Err(anyhow!("fwd context had not exited {}s after it began", limit.as_secs()))
         }
     }
 }
@@ -592,7 +703,7 @@ fn with_a_deadline_nothing_outlasts_it_and_a_reader_gone_costs_no_failure() -> R
     let limit = Duration::from_secs(20);
 
     let (out, _) = exited_within(
-        fwd(&["--no-autostart", "prime", "--session", SESSION, "--timeout", "5", "--format", "text"]).spawn()?,
+        fwd(&["--no-autostart", "context", "--session", SESSION, "--timeout", "5", "--format", "text"]).spawn()?,
         limit,
     )?;
     assert_eq!(out.status.code(), Some(0));
@@ -612,8 +723,10 @@ fn with_a_deadline_nothing_outlasts_it_and_a_reader_gone_costs_no_failure() -> R
         ("text", "fwd: nothing to show: it did not finish within 2s\n".to_string()),
         ("json", format!("{}\n", json!({"state": "unavailable", "reason": "it did not finish within 2s"}))),
     ] {
-        let (out, took) =
-            exited_within(fwd(&["prime", "--session", SESSION, "--timeout", "2", "--format", format]).spawn()?, limit)?;
+        let (out, took) = exited_within(
+            fwd(&["context", "--session", SESSION, "--timeout", "2", "--format", format]).spawn()?,
+            limit,
+        )?;
         assert_eq!(out.status.code(), Some(0), "{format}");
         assert_eq!(String::from_utf8(out.stdout)?, said);
         assert!(took < Duration::from_secs(6), "{format}: it ended {took:?} after it began");
@@ -621,7 +734,7 @@ fn with_a_deadline_nothing_outlasts_it_and_a_reader_gone_costs_no_failure() -> R
     drop(held);
 
     // A hook's command reads its standard input before anything else, and here it never closes.
-    let mut waiting = fwd(&["prime", "--format", "hook", "--timeout", "1"]).stdin(Stdio::piped()).spawn()?;
+    let mut waiting = fwd(&["context", "--format", "hook", "--timeout", "1"]).stdin(Stdio::piped()).spawn()?;
     let open = waiting.stdin.take();
     let (out, took) = exited_within(waiting, limit)?;
     assert_eq!(
@@ -630,7 +743,7 @@ fn with_a_deadline_nothing_outlasts_it_and_a_reader_gone_costs_no_failure() -> R
     );
     assert!(took < Duration::from_secs(5), "it ended {took:?} after it began");
     // And its reader is gone by the time it says so.
-    let mut unread = fwd(&["prime", "--format", "hook", "--timeout", "1"]).stdin(Stdio::piped()).spawn()?;
+    let mut unread = fwd(&["context", "--format", "hook", "--timeout", "1"]).stdin(Stdio::piped()).spawn()?;
     let still_open = unread.stdin.take();
     drop(unread.stdout.take());
     let (out, _) = exited_within(unread, limit)?;
@@ -679,8 +792,8 @@ async fn the_deadline_ends_the_command_while_its_answer_waits_to_be_read() -> Re
     trx.commit().await?;
     drop(client);
 
-    let mut primed = s.command(&s.alpha, Some("main"), &["prime", "--format", "text", "--timeout", "3"]);
-    let mut child = primed.stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
+    let mut command = s.command(&s.alpha, Some("main"), &["context", "--format", "text", "--timeout", "3"]);
+    let mut child = command.stdout(Stdio::piped()).stderr(Stdio::null()).spawn()?;
     let never_read = child.stdout.take();
     let (out, _) = exited_within(child, Duration::from_secs(30))?;
     assert_eq!(out.status.code(), Some(0));
@@ -688,18 +801,26 @@ async fn the_deadline_ends_the_command_while_its_answer_waits_to_be_read() -> Re
     Ok(())
 }
 
-/// Given `--timeout`, a standard error with no reader left fails nothing: the lead's guidance said
-/// beside the answer cannot be written, and the command exits 0.
+/// Given `--timeout`, a standard error with no reader left fails nothing: neither the lead's
+/// guidance said beside the answer nor, by the name the command had before, the sentence said ahead
+/// of it can be written, and the command prints its answer and exits 0 under either name.
 #[test]
 fn with_a_deadline_a_standard_error_gone_fails_nothing() -> Result<()> {
     let s = Scratch::new()?;
     s.json(&s.alpha, None, &["--as", "lead-x", "principal", "add", "lead-x", "--role", "lead"])?;
-    let mut primed = s.command(&s.alpha, None, &["--as", "lead-x", "prime", "--format", "text", "--timeout", "20"]);
-    let mut child = primed.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
-    drop(child.stderr.take());
-    let (out, _) = exited_within(child, Duration::from_secs(30))?;
-    assert_eq!(out.status.code(), Some(0));
-    assert!(String::from_utf8(out.stdout)?.starts_with("fwdcentaur context for lead-x (lead) in alpha."));
+    let printed = |name: &str| -> Result<String> {
+        // The reader is gone before the command starts, so that the first line it says finds none.
+        let (reader, unread) = std::io::pipe()?;
+        drop(reader);
+        let mut command = s.command(&s.alpha, None, &["--as", "lead-x", name, "--format", "text", "--timeout", "20"]);
+        let child = command.stdout(Stdio::piped()).stderr(unread).spawn()?;
+        let (out, _) = exited_within(child, Duration::from_secs(30))?;
+        assert_eq!(out.status.code(), Some(0), "{name}");
+        Ok(String::from_utf8(out.stdout)?)
+    };
+    let by_its_name = printed("context")?;
+    assert!(by_its_name.starts_with("fwdcentaur context for lead-x (lead) in alpha."), "{by_its_name}");
+    assert_eq!(printed("prime")?, by_its_name);
     Ok(())
 }
 
@@ -720,7 +841,7 @@ async fn a_question_asked_by_name_is_found_however_the_name_is_written() -> Resu
         asked.push(fwd_core::ops::post_message(graph, tester, text, Priority::Now, by_name).await?.to_base64());
     }
     drop(client);
-    let json = s.json(&s.alpha, Some("main"), &["prime"])?;
+    let json = s.json(&s.alpha, Some("main"), &["context"])?;
     let mut found = ids(&json["principals"][0], "asked_of_you");
     found.sort();
     asked.sort();
@@ -736,7 +857,7 @@ fn a_question_found_two_ways_is_listed_once() -> Result<()> {
     let id = s.json(&s.alpha, Some("main"), &["whoami"])?["principal"]["id"].as_str().unwrap_or_default().to_string();
     s.json(&s.alpha, Some("main"), &["principal", "rename", &id])?;
     let question = s.made(&s.alpha, None, &["ask", "--to", &id, "does the retry hold?"])?;
-    let json = s.json(&s.alpha, Some("main"), &["prime"])?;
+    let json = s.json(&s.alpha, Some("main"), &["context"])?;
     let principal = &json["principals"][0];
     assert_eq!(ids(principal, "asked_of_you"), [question], "{json}");
     assert_eq!(principal["sections"][0]["of"], 1, "{json}");
@@ -754,7 +875,7 @@ fn a_project_named_on_the_command_is_read_where_the_directory_finds_several() ->
     std::fs::remove_file(s.alpha.join(".fwd/project.toml"))?;
     let alone = s.command(&s.alpha, None, &["--format", "json", "task", "list"]).output()?;
     assert!(!alone.status.success(), "the directory alone finds no one project");
-    let json = s.json(&s.alpha, Some("main"), &["--project", "beta", "prime"])?;
+    let json = s.json(&s.alpha, Some("main"), &["--project", "beta", "context"])?;
     assert_eq!(json["principals"][0]["name"], "lead-sam", "{json}");
     Ok(())
 }
@@ -772,12 +893,12 @@ fn the_command_that_prints_the_rest_reads_the_same_working_set() -> Result<()> {
     let text = s.text(
         &s.alpha,
         None,
-        &["--project", "beta", "--as", "lead-b", "prime", "--format", "text", "--max-chars", "200"],
+        &["--project", "beta", "--as", "lead-b", "context", "--format", "text", "--max-chars", "200"],
     )?;
     let last = text.lines().last().unwrap_or_default();
     assert!(
         last.contains("0 of 3 active tasks")
-            && last.contains("`fwd --project 'beta' --as 'lead-b' prime --format text`"),
+            && last.contains("`fwd --project 'beta' --as 'lead-b' context --format text`"),
         "{text}"
     );
     Ok(())
@@ -847,12 +968,12 @@ mod sparse {
     }
 }
 
-/// What prime printed for sparse records it prints the same: a question with no text is one line
-/// that ends at its colon, a ready task with no creation time is listed by its title, and a
-/// notification with no creation time by its sentence, none of them failing the read or left out
-/// as unreadable for a fact only the person's view shows.
+/// `fwd context` prints sparse records as it did: a question with no text is one line that ends at
+/// its colon, a ready task with no creation time is listed by its title, and a notification with
+/// no creation time by its sentence, none of them failing the read or left out as unreadable for a
+/// fact only the person's view shows.
 #[tokio::test]
-async fn sparse_records_prime_as_they_did() -> Result<()> {
+async fn sparse_records_print_as_they_did() -> Result<()> {
     let s = Scratch::new()?;
     s.json(&s.alpha, Some("main"), &["principal", "add", "impl-sam", "--role", "implementer"])?;
     let client = s.client(&s.alpha).await?;
@@ -896,7 +1017,8 @@ async fn sparse_records_prime_as_they_did() -> Result<()> {
     trx.commit().await?;
     drop(client);
 
-    let text = s.text(&s.alpha, Some("main"), &["prime", "--format", "text", "--include", "questions,unread,ready"])?;
+    let text =
+        s.text(&s.alpha, Some("main"), &["context", "--format", "text", "--include", "questions,unread,ready"])?;
     let lines: Vec<&str> = text.lines().collect();
     assert!(lines.contains(&format!("{} from @tester:", short_id(&empty)).as_str()), "{text}");
     assert!(lines.contains(&format!("{} Cap the backoff", short_id(&ready)).as_str()), "{text}");
@@ -933,7 +1055,7 @@ fn the_hook_prints_the_agents_active_intentions_first_in_their_speakers_words() 
     let day = fwd_core::decision_log::date(shown["created"].as_i64().ok_or_else(|| anyhow!("no created"))?);
     let short = |id: &String| short_id(&id.parse::<EntityId>().expect("an id"));
 
-    let hook = s.text(&s.alpha, Some("main"), &["prime", "--format", "hook"])?;
+    let hook = s.text(&s.alpha, Some("main"), &["context", "--format", "hook"])?;
     let expected = format!(
         "Active Intentions (3):
 {} Readers keep their place
@@ -957,7 +1079,7 @@ fwdcentaur context for impl-sam (implementer) in alpha",
     assert!(hook.starts_with(&expected), "{hook}");
     assert!(!hook.contains("Draw the panel"), "unassigned: {hook}");
 
-    let json = s.json(&s.alpha, Some("main"), &["prime"])?;
+    let json = s.json(&s.alpha, Some("main"), &["context"])?;
     let section = &json["sections"][0];
     assert_eq!(section["section"], "active_intentions", "{json}");
     let records = section["records"].as_array().ok_or_else(|| anyhow!("no records in {json}"))?;
@@ -1019,7 +1141,7 @@ async fn an_assignment_that_cannot_be_followed_is_counted_and_the_rest_printed()
     trx.commit().await?;
     drop(client);
 
-    let text = s.text(&s.alpha, Some("main"), &["prime", "--format", "text"])?;
+    let text = s.text(&s.alpha, Some("main"), &["context", "--format", "text"])?;
     assert!(
         text.starts_with(&format!("Active Intentions (1):\n{} Readers keep their place\n", short_id(&ours))),
         "{text}"

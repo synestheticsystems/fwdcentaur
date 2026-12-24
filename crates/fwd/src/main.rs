@@ -30,13 +30,13 @@ use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+mod agent_context;
 mod claude_code;
 mod dev_runner;
 mod intentions;
 mod mcp;
 mod mcp_stdio;
 mod moved;
-mod prime;
 mod runs_in;
 mod serve;
 mod services;
@@ -449,7 +449,9 @@ enum Command {
     /// command acts as, in its project. The text, and the JSON a panel draws, list each record on
     /// one line by its id, the most important first, and end, when something was left out, with a
     /// line naming what and the command that prints it.
-    Prime {
+    // The name it had before is read as it, and listed nowhere (`agent_context::old_name`).
+    #[command(alias = agent_context::old_name::NAME)]
+    Context {
         /// A Claude Code session's id: read for the session's own thread, whoever runs the command,
         /// stamped or not, for a command nothing stamps, such as one a skill runs as it loads. Only
         /// this command takes it, and it only reads.
@@ -465,7 +467,7 @@ enum Command {
         /// those it asked), `assigned`, `unread` and `ready`; all of them unless given. Who the agent
         /// is is always printed, and `questions,assigned` changes only when what the agent holds does.
         #[arg(long, value_delimiter = ',', value_enum)]
-        include: Vec<prime::Section>,
+        include: Vec<agent_context::Section>,
         /// Seconds within which the process ends with exit 0, whatever it is doing then: when the
         /// daemon cannot be reached, no principal is bound to the agent, or the time passes first,
         /// it prints one line saying why there is nothing to show.
@@ -1769,7 +1771,7 @@ impl App {
         self.session_key.as_ref().filter(|_| self.subject.is_none()).map(|key| key.id.as_str())
     }
 
-    /// Whose working set the command reads (`fwd prime`, `fwd intention list --active`): every
+    /// Whose working set the command reads (`fwd context`, `fwd intention list --active`): every
     /// principal bound to the agent its subject names, in every project, else the principal it acts
     /// as.
     fn holder(&self) -> Holder<'_> {
@@ -2315,7 +2317,7 @@ const JOINING: &[(&str, Writes)] = &[
     ("read", Writes::No),
     ("dismiss", Writes::No),
     ("watch", Writes::No),
-    ("prime", Writes::No),
+    ("context", Writes::No),
     ("graph", Writes::No),
     ("session stop-check", Writes::No),
     ("session stamp", Writes::No),
@@ -2361,8 +2363,8 @@ async fn main() -> Result<()> {
     if parsed.is_some_and(|cli| pane && !pane_runs(&cli.command)) {
         fail_in_one_line(anyhow!(PANE_ONLY))
     }
-    if let Some(deadline) = prime::deadline() {
-        prime::within(deadline, run_cli()).await
+    if let Some(deadline) = agent_context::deadline() {
+        agent_context::within(deadline, run_cli()).await
     }
     match run_cli().await {
         Err(error) if pane => fail_in_one_line(error),
@@ -2440,7 +2442,7 @@ fn format_of(cli: &Cli) -> Format {
 
 /// Parses the command line and runs the command it names.
 async fn run_cli() -> Result<()> {
-    let matches = Cli::command().get_matches();
+    let matches = Cli::command().try_get_matches().unwrap_or_else(|e| agent_context::old_name::never_offered(e).exit());
     let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| e.exit());
     // The plugin's hook runs before every Bash command of every Claude Code session on the machine,
     // in any directory: it reads its input and prints its answer, and needs no data directory, no
@@ -2454,6 +2456,7 @@ async fn run_cli() -> Result<()> {
         }
         return Ok(());
     }
+    agent_context::old_name::say_if_typed(&cli.command);
     let joining = joins(&matches);
     // The `--as` typed on the command line, told apart from FWD_AS, which is not read where the fwd
     // plugin stamped the command with a Claude Code agent (`fwd_core::subject`), and which does not
@@ -2818,16 +2821,16 @@ async fn run_cli() -> Result<()> {
         Some(ids) => Some(ids),
         None => stamped_here()?,
     };
-    // An agent's working set is read in every project, from any directory (`prime`).
-    if let Command::Prime { session, .. } = &cli.command {
-        let primed = match (session, &carried) {
-            (Some(named), _) => Some(prime::Primed::Session(named.clone())),
-            (None, Some(ids)) => Some(prime::Primed::Agent(ids.clone())),
+    // An agent's working set is read in every project, from any directory (`fwd context`).
+    if let Command::Context { session, .. } = &cli.command {
+        let agent = match (session, &carried) {
+            (Some(named), _) => Some(agent_context::ContextOf::Session(named.clone())),
+            (None, Some(ids)) => Some(agent_context::ContextOf::Agent(ids.clone())),
             (None, None) => None,
         };
-        if let Some(primed) = primed {
+        if let Some(agent) = agent {
             let typed = typed_as.as_deref();
-            return prime::for_agent(&cli, paths, format, primed, thread_hook && session.is_none(), typed).await;
+            return agent_context::for_agent(&cli, paths, format, agent, thread_hook && session.is_none(), typed).await;
         }
     }
     let resolved = resolve_project(&cli, &paths)?;
@@ -3407,14 +3410,14 @@ fn stamps(joining: bool, words: &str) -> bool {
 
 /// Whether `command` reads about the principal it acts as, which a command that acts as no one is
 /// refused rather than run for the person (task JFASz_E2): `inbox` and `watch` for no one else
-/// (`--for` naming no one, or `me`), `prime`, `session stop-check`, `task list --mine`, and `task
+/// (`--for` naming no one, or `me`), `context`, `session stop-check`, `task list --mine`, and `task
 /// next`, which offers the caller's own tasks first. `--for` naming someone says whose inbox it
 /// reads, so that read runs.
 fn reads_about_caller(command: &Command) -> bool {
     let own = |whose: &Option<String>| whose.as_deref().is_none_or(|w| w == "me");
     match command {
         Command::Inbox { for_handle, .. } | Command::Watch { for_handle, .. } => own(for_handle),
-        Command::Prime { .. } | Command::Session { command: SessionCommand::StopCheck } => true,
+        Command::Context { .. } | Command::Session { command: SessionCommand::StopCheck } => true,
         Command::Task { command: TaskCommand::List { mine, .. } } => *mine,
         Command::Task { command: TaskCommand::Next { .. } } => true,
         _ => false,
@@ -3431,7 +3434,7 @@ fn reads_about_caller(command: &Command) -> bool {
 /// FWD_AS ([`caller`]), its reads of its own inbox and tasks ([`refuse_unstamped`]); a hook's
 /// command carries the subject of the agent whose hook fired, in the hook's JSON
 /// ([`hook_ids_here`]). Inside a desktop session fwd knows whose record in the app does not list
-/// the agent's conversation yet, the refusal says what `fwd prime` says then, that the session's
+/// the agent's conversation yet, the refusal says what `fwd context` says then, that the session's
 /// own agents wait (`session_key::Origin::awaiting_the_app`). A retired principal writes nothing
 /// but `principal add`, which, run as it, brings it back ([`refuse_retired`]), and reads as before.
 pub(crate) async fn refuse_by_identity(app: &App, command: &Command, writes: bool) -> Result<()> {
@@ -3443,7 +3446,7 @@ pub(crate) async fn refuse_by_identity(app: &App, command: &Command, writes: boo
             );
             if (writes && !names_itself) || reads_about_caller(command) {
                 // Inside a desktop session fwd knows whose record does not list the conversation yet,
-                // the agent waits rather than naming itself, as `fwd prime` tells it.
+                // the agent waits rather than naming itself, as `fwd context` tells it.
                 match app.session_key.as_ref().and_then(|key| key.origin.awaiting_the_app()) {
                     Some(words) => bail!(
                         "this command runs as {}, which acts as no principal yet: {words}",
@@ -4116,7 +4119,7 @@ async fn project_of<V: InProjectView>(graph: &ProjectGraph, id: EntityId) -> Res
 /// nothing reaches that agent for its role and the two commands that change it
 /// (`fwd_core::guidance::unbound`): on every command while the condition holds, since nothing
 /// records that it was told, as the lead's guidance is said on every inbox read. Not for a hook's
-/// command, whose output is the hook's JSON: `fwd prime` puts it in the hook's context.
+/// command, whose output is the hook's JSON: `fwd context` puts it in the hook's context.
 async fn say_unbound(app: &App) -> Result<()> {
     if app.format == Format::Hook || app.acting.is_none() {
         return Ok(());
@@ -6449,7 +6452,7 @@ async fn run(app: &App, command: Command) -> Result<()> {
                 "me": app.acting.map(|me| me.to_base64()),
             }))
         }
-        Command::Prime { max_chars, include, .. } => prime::for_app(app, max_chars, &include).await,
+        Command::Context { max_chars, include, .. } => agent_context::for_app(app, max_chars, &include).await,
         Command::Session { command } => match command {
             SessionCommand::StopCheck => {
                 let unread = ops::inbox(graph, app.me, true).await?;
@@ -7061,7 +7064,7 @@ mod tests {
             &["read", "N1"],
             &["dismiss", "N1"],
             &["watch"],
-            &["prime"],
+            &["context"],
             &["whoami"],
             &["graph"],
             &["principal", "add", "impl-bob"],
@@ -7073,6 +7076,33 @@ mod tests {
         if std::env::var_os("FWD_AS").is_none() {
             assert!(!joins_for(&["ui"]));
         }
+    }
+
+    /// The name `fwd context` had before is another name of the one command, and no command of its
+    /// own: the grammar reads it, with every argument, as `context`, so that whatever tells a
+    /// command by its words (`JOINING`, `WRITES_TOO`, `stamps`) or by what it parsed to
+    /// (`reads_about_caller`, the dispatch) gives the old name the answers the command gets: it
+    /// writes nothing, stamps no one, and reads about its caller.
+    #[test]
+    fn the_name_context_had_before_is_read_as_context_with_every_argument() {
+        let flags = ["--session", "s1", "--max-chars", "200", "--include", "questions,ready", "--timeout", "3"];
+        let read = |name: &str| {
+            let argv = ["fwd", name].into_iter().chain(flags);
+            let matches = Cli::command().try_get_matches_from(argv).unwrap_or_else(|e| panic!("{name}: {e}"));
+            let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|e| panic!("{name}: {e}"));
+            let words = command_words(&matches).0;
+            let writes = joins(&matches) || WRITES_TOO.contains(&words.as_str());
+            let stamping = stamps(joins(&matches), &words);
+            (words, writes, stamping, reads_about_caller(&cli.command), format!("{:?}", cli.command))
+        };
+        let (words, writes, stamping, about_caller, parsed) = read("context");
+        assert_eq!((words.as_str(), writes, stamping, about_caller), ("context", false, false, true));
+        for given in
+            ["session: Some(\"s1\")", "max_chars: Some(200)", "include: [Questions, Ready]", "timeout: Some(3)"]
+        {
+            assert!(parsed.contains(given), "{given}: {parsed}");
+        }
+        assert_eq!(read(agent_context::old_name::NAME), (words, writes, stamping, about_caller, parsed));
     }
 
     /// A command that writes work into the project or changes a principal records that the

@@ -202,9 +202,9 @@ fn stamped<'a>(conversation: &'a str, agent: &'a str) -> [(&'static str, &'a str
 }
 
 /// The rewind: the lead and a subagent named in the session's first and only conversation, whose
-/// record in the app lists no earlier one, act as themselves in the next, and `fwd prime --session`
-/// and the session view print the same whichever of the session's conversations or its key they
-/// are given, as a skill or a pane names the session.
+/// record in the app lists no earlier one, act as themselves in the next, and
+/// `fwd context --session` and the session view print the same whichever of the session's
+/// conversations or its key they are given, as a skill or a pane names the session.
 #[test]
 fn a_session_keeps_its_principals_across_a_rewind_and_reads_the_same_by_any_of_its_ids() -> Result<()> {
     let s = Scratch::new()?;
@@ -221,13 +221,13 @@ fn a_session_keeps_its_principals_across_a_rewind_and_reads_the_same_by_any_of_i
     let task = task["record"]["id"].as_str().ok_or_else(|| anyhow!("no task id"))?.to_string();
     s.json(&s.alpha, &stamped(C2, "main"), &["task", "start", &task])?;
 
-    let primed: Vec<String> = [C1, C2, X]
+    let printed: Vec<String> = [C1, C2, X]
         .iter()
-        .map(|named| s.text(&s.alpha, &[], &["prime", "--session", named, "--format", "text"]))
+        .map(|named| s.text(&s.alpha, &[], &["context", "--session", named, "--format", "text"]))
         .collect::<Result<_>>()?;
-    assert!(primed[0].contains("lead-sam") && primed[0].contains("Keep the session"), "{}", primed[0]);
-    assert_eq!(primed[1], primed[0], "by the later conversation");
-    assert_eq!(primed[2], primed[0], "by the key");
+    assert!(printed[0].contains("lead-sam") && printed[0].contains("Keep the session"), "{}", printed[0]);
+    assert_eq!(printed[1], printed[0], "by the later conversation");
+    assert_eq!(printed[2], printed[0], "by the key");
     let views: Vec<String> = [C1, C2, X]
         .iter()
         .map(|named| s.text(s.dir.path(), &[], &["session", "view", named]))
@@ -241,19 +241,19 @@ fn a_session_keeps_its_principals_across_a_rewind_and_reads_the_same_by_any_of_i
 }
 
 /// After a `/clear`, the session's start hook names a conversation no command has carried yet, and
-/// primes the session's principal, the app's record vouching for it; a conversation the record
-/// does not list is keyed by its own id, and primes no one.
+/// reads for the session's principal, the app's record vouching for it; a conversation the record
+/// does not list is keyed by its own id, and the hook reads for no one.
 #[test]
-fn the_start_hook_of_a_new_conversation_primes_the_sessions_principal() -> Result<()> {
+fn the_start_hook_of_a_new_conversation_reads_for_the_sessions_principal() -> Result<()> {
     let s = Scratch::new()?;
     s.app_lists(C1, &[])?;
     s.json(&s.alpha, &stamped(C1, "main"), &["principal", "add", "lead-sam", "--role", "lead"])?;
     s.app_lists(C3, &[C1])?;
     let start =
         |conversation: &str| json!({"session_id": conversation, "hook_event_name": "SessionStart", "source": "clear"});
-    let primed = s.hook(&start(C3), &["prime", "--format", "hook", "--timeout", "10"])?;
-    assert!(primed.contains("lead-sam"), "{primed}");
-    let unlisted = s.hook(&start(NESTED), &["prime", "--format", "hook", "--timeout", "10"])?;
+    let listed = s.hook(&start(C3), &["context", "--format", "hook", "--timeout", "10"])?;
+    assert!(listed.contains("lead-sam"), "{listed}");
+    let unlisted = s.hook(&start(NESTED), &["context", "--format", "hook", "--timeout", "10"])?;
     assert!(unlisted.contains(&format!("claude-code:{NESTED}/main")) && !unlisted.contains("lead-sam"), "{unlisted}");
     Ok(())
 }
@@ -329,7 +329,7 @@ fn a_resumed_subagents_retired_principal_is_named_refused_and_comes_back_under_t
 
 /// An engine an agent starts from inside the session inherits its app id, with a conversation of
 /// its own the app's record does not list: it is not the session, and is keyed by its own
-/// conversation, as an unknown conversation named to `fwd prime --session` is.
+/// conversation, as an unknown conversation named to `fwd context --session` is.
 #[test]
 fn an_engine_started_from_inside_the_session_is_not_the_session() -> Result<()> {
     let s = Scratch::new()?;
@@ -338,8 +338,8 @@ fn an_engine_started_from_inside_the_session_is_not_the_session() -> Result<()> 
     let nested = s.json(&s.alpha, &stamped(NESTED, "main"), &["whoami"])?;
     assert_eq!(nested["principal"], Value::Null, "{nested}");
     assert_eq!(nested["subject"], format!("claude-code:{NESTED}/main"));
-    let primed = s.text(&s.alpha, &[], &["prime", "--session", NESTED, "--format", "text"])?;
-    assert!(primed.contains(&format!("claude-code:{NESTED}/main")) && !primed.contains("lead-sam"), "{primed}");
+    let printed = s.text(&s.alpha, &[], &["context", "--session", NESTED, "--format", "text"])?;
+    assert!(printed.contains(&format!("claude-code:{NESTED}/main")) && !printed.contains("lead-sam"), "{printed}");
     Ok(())
 }
 
@@ -351,31 +351,31 @@ fn an_engine_started_from_inside_the_session_is_not_the_session() -> Result<()> 
 fn an_unbound_agent_is_told_what_fwd_knows_of_its_session() -> Result<()> {
     let s = Scratch::new()?;
     s.app_lists(C1, &[])?;
-    let kept = s.text(&s.alpha, &stamped(C1, "main"), &["prime", "--format", "text"])?;
+    let kept = s.text(&s.alpha, &stamped(C1, "main"), &["context", "--format", "text"])?;
     assert!(kept.contains(&format!("claude-code:{X}/main")) && kept.contains("name yourself"), "{kept}");
     assert!(!kept.contains("--succeeds"), "{kept}");
-    let awaiting = s.text(&s.alpha, &stamped(C2, "main"), &["prime", "--format", "text"])?;
+    let awaiting = s.text(&s.alpha, &stamped(C2, "main"), &["context", "--format", "text"])?;
     let notice = format!("this conversation runs inside the desktop session {X}, whose agents fwd knows, but the desktop app's record of that session does not list this conversation");
     assert!(awaiting.contains(&notice) && !awaiting.contains("--succeeds"), "{awaiting}");
-    let fix = s.json(&s.alpha, &stamped(C2, "main"), &["prime"])?["fix"].as_str().unwrap_or_default().to_string();
+    let fix = s.json(&s.alpha, &stamped(C2, "main"), &["context"])?["fix"].as_str().unwrap_or_default().to_string();
     assert!(fix.starts_with(&format!("this conversation runs inside the desktop session {X}")), "{fix}");
     let terminal = [("FWD_CLAUDE_SESSION", NESTED), ("FWD_CLAUDE_AGENT", "main")];
-    let own = s.text(&s.alpha, &terminal, &["prime", "--format", "text"])?;
+    let own = s.text(&s.alpha, &terminal, &["context", "--format", "text"])?;
     assert!(own.contains(&format!("claude-code:{NESTED}/main")) && own.contains("--succeeds"), "{own}");
     Ok(())
 }
 
-/// `fwd prime --session` says the same of a session no principal is bound to whether it is named by
-/// its key or by one of its conversations: the key says where it comes from, which the strings named
-/// by do not.
+/// `fwd context --session` says the same of a session no principal is bound to whether it is named
+/// by its key or by one of its conversations: the key says where it comes from, which the strings
+/// named by do not.
 #[test]
 fn an_unbound_session_reads_the_same_by_its_key_and_by_its_conversation() -> Result<()> {
     let s = Scratch::new()?;
     s.app_lists(C1, &[])?;
     s.json(&s.alpha, &stamped(C1, "main"), &["whoami"])?;
     for format in ["text", "json"] {
-        let by_key = s.text(&s.alpha, &[], &["prime", "--session", X, "--format", format])?;
-        let by_conversation = s.text(&s.alpha, &[], &["prime", "--session", C1, "--format", format])?;
+        let by_key = s.text(&s.alpha, &[], &["context", "--session", X, "--format", format])?;
+        let by_conversation = s.text(&s.alpha, &[], &["context", "--session", C1, "--format", format])?;
         assert_eq!(by_key, by_conversation, "{format}");
         assert!(!by_key.contains("--succeeds"), "{by_key}");
     }
@@ -695,9 +695,9 @@ fn a_threads_hook_awaiting_the_app_acts_for_no_one() -> Result<()> {
 }
 
 /// An agent waiting for the app to write its new conversation down is refused a write with what
-/// `fwd prime` tells it then, not with the advice to name itself or take a principal over.
+/// `fwd context` tells it then, not with the advice to name itself or take a principal over.
 #[test]
-fn a_write_awaiting_the_app_is_refused_with_what_prime_says() -> Result<()> {
+fn a_write_awaiting_the_app_is_refused_with_what_context_says() -> Result<()> {
     let s = Scratch::new()?;
     s.app_lists(C1, &[])?;
     s.json(&s.alpha, &stamped(C1, "main"), &["principal", "add", "lead-sam", "--role", "lead"])?;
@@ -711,7 +711,7 @@ fn a_write_awaiting_the_app_is_refused_with_what_prime_says() -> Result<()> {
         "{words}"
     );
     assert!(!refused.contains("principal bind") && !refused.contains("take over"), "{refused}");
-    let primed = s.text(&s.alpha, &stamped(C2, "main"), &["prime", "--format", "text"])?;
-    assert!(primed.trim().ends_with(&format!("; {words}")), "prime says the same: {primed}");
+    let told = s.text(&s.alpha, &stamped(C2, "main"), &["context", "--format", "text"])?;
+    assert!(told.trim().ends_with(&format!("; {words}")), "fwd context says the same: {told}");
     Ok(())
 }

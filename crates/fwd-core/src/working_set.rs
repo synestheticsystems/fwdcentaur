@@ -1,7 +1,7 @@
 //! What an agent holds, read in one go so that an agent whose context was reset (a new session, a
-//! compaction) gets back what it was working on without a command for each part (`fwd prime`), and
-//! so that the person sees what a session holds (`session_view`). For each principal bound to the
-//! agent, in every project of the node, it holds the questions that wait on the principal, the
+//! compaction) gets back what it was working on without a command for each part (`fwd context`),
+//! and so that the person sees what a session holds (`session_view`). For each principal bound to
+//! the agent, in every project of the node, it holds the questions that wait on the principal, the
 //! questions the principal asked that wait on someone else, the tasks assigned to it that are not
 //! finished, its unread notifications, and, where the reader works, the ready tasks it could start:
 //! each a [`Section`], most important first, each a list of records with what a reader names and
@@ -610,7 +610,8 @@ impl Read<'_> {
         let mut records = Vec::new();
         let mut unreadable = Vec::new();
         for t in ready.iter().take(self.extent.ready) {
-            // Prime lists a ready task by its title; what else it is, a reader takes where it reads.
+            // `fwd context` lists a ready task by its title; what else it is, a reader takes where
+            // it reads.
             match t.title() {
                 Ok(title) => records.push(self.record(
                     t.id(),

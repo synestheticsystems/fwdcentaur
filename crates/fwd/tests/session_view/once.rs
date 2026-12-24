@@ -318,8 +318,10 @@ fn a_reply_takes_its_text_from_standard_input_whole_and_pane_is_for_actions_alon
         String::from_utf8_lossy(&moved.stderr)
     );
 
-    // Refused before anything runs, a hook's command and a deadline's included, in one line.
-    let refused = [&["task", "list"][..], &["session", "stamp"], &["prime", "--timeout", "5"]];
+    // Refused before anything runs, a hook's command and a deadline's included, in one line: by the
+    // name `fwd context` had before as well, whose sentence is not said.
+    let refused =
+        [&["task", "list"][..], &["session", "stamp"], &["context", "--timeout", "5"], &["prime", "--timeout", "5"]];
     for command in refused {
         let mut run = s.command(&s.alpha, None, &[&["--format", "pane"][..], command].concat());
         let out = run.stdin(Stdio::null()).output()?;

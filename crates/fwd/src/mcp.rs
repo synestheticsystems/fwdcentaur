@@ -405,7 +405,7 @@ fn help(args: &Map<String, Value>) -> Result<Value> {
 
 /// The commands that read the caller's own inbox or tasks (`crate::reads_about_caller`), and so
 /// make the caller's principal on a thread's first call: `task list` with `mine`, the rest always.
-const CALLER_READS: &[&str] = &["inbox", "inbox pop", "prime", "task next", "task list"];
+const CALLER_READS: &[&str] = &["inbox", "inbox pop", "context", "task next", "task list"];
 
 /// Refuses a call from a thread that a principal is bound to under another session than the one
 /// this call carries: Codex keeps a thread's session across resumes in the build tested, and should

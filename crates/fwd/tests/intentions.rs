@@ -151,9 +151,9 @@ fn the_list_holds_the_intentions_of_the_project_it_runs_in_alone() -> Result<()>
     Ok(())
 }
 
-/// `list --active` reads every principal bound to the agent, as `fwd prime` does: run in alpha, it
-/// lists an intention assigned to the agent's principal of beta alone, and one both its principals
-/// hold once.
+/// `list --active` reads every principal bound to the agent, as `fwd context` does: run in alpha,
+/// it lists an intention assigned to the agent's principal of beta alone, and one both its
+/// principals hold once.
 #[test]
 fn the_active_list_covers_every_principal_bound_to_the_agent() -> Result<()> {
     let s = Scratch::new()?;

@@ -342,7 +342,7 @@ async fn every_list_in_one_project_prints_its_own_records_a_typed_id_reaches_the
         vec!["message", "show", &a.question],
         vec!["step", "list", &a.retry],
         vec!["whoami"],
-        vec!["--as", "impl-alice", "prime"],
+        vec!["--as", "impl-alice", "context"],
     ];
     for command in &reads {
         let printed = daemon.output(&daemon.alpha, command)?.map_err(|e| anyhow!("fwd {}: {e}", command.join(" ")))?;
