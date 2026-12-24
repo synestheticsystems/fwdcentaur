@@ -91,8 +91,8 @@ struct Moves {
     name_box: NameBox,
     /// The box's element, which takes the focus as it opens.
     field: NodeRef<leptos::html::Input>,
-    /// Assigns the task to the principal given, or to no one.
-    assign: Callback<Option<EntityId>>,
+    /// Assigns the task to no one.
+    unassign: Callback<()>,
     /// Assigns the task to whom the box names, or closes it when it is blank ([`assign_to`]).
     take: Callback<()>,
 }
@@ -104,14 +104,14 @@ struct Moves {
 /// (`fwd_core::dormancy::wrote`), draws nothing again, and the keyboard's focus stays on the
 /// button and an open preview of the lozenge stays open.
 fn drawn(showing: Memo<Shows>, moves: Moves, list: String) -> impl Fn() -> AnyView + Send + Sync + 'static {
-    let Moves { name_box, field, assign, take } = moves;
+    let Moves { name_box, field, unassign, take } = moves;
     move || match showing.get() {
         Shows::Assignee(person) => view! {
             <span class="picked">
                 {modes::draw(Mode::Full, Mode::Lozenge, person, &Models::one(Model::Principal))}
                 <button class="btn subtle tiny" title="Unassign the task"
                     aria-label=move || format!("unassign {}", store::handle_of(person))
-                    on:click=move |_| assign.run(None)>"×"</button>
+                    on:click=move |_| unassign.run(())>"×"</button>
             </span>
         }
         .into_any(),
@@ -168,9 +168,9 @@ pub fn TaskAssignee(task: EntityId) -> impl IntoView {
             name_box.moved(assigned.map_err(|e| e.to_string()));
         });
     };
-    let assign = Callback::new(move |chosen: Option<EntityId>| {
+    let unassign = Callback::new(move |()| {
         if let Some(me) = session::me() {
-            assign_as(me, chosen);
+            assign_as(me, None);
         }
     });
     // The principals the box offers, each with what its option says, in the pickers' order: drawn
@@ -203,7 +203,7 @@ pub fn TaskAssignee(task: EntityId) -> impl IntoView {
         }
     });
     let list = format!("assignees-for-{}", fmt::short(task));
-    let moves = Moves { name_box, field, assign, take };
+    let moves = Moves { name_box, field, unassign, take };
     let shown = drawn(showing(assignee, name_box), moves, list.clone());
     view! {
         <span class="field-label">"assignee"</span>
@@ -242,7 +242,7 @@ mod tests {
         let assignee = Memo::new(move |_| answered.get());
         let name_box = NameBox::new();
         let moves =
-            Moves { name_box, field: NodeRef::new(), assign: Callback::new(|_| {}), take: Callback::new(|()| {}) };
+            Moves { name_box, field: NodeRef::new(), unassign: Callback::new(|()| {}), take: Callback::new(|()| {}) };
         let draw = drawn(showing(assignee, name_box), moves, "assignees".into());
         // How many times the control has been drawn, counted as the page draws it: again whenever
         // something that drawing it read has changed. No standing query is open here, so a drawing
