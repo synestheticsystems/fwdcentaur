@@ -830,15 +830,31 @@ pub fn principal_named(name: &str, former: &FormerIds) -> Result<Option<Principa
     match naming::resolve(&principals, name, None, former) {
         Named::One(p) => Ok(Some(p.clone())),
         Named::NoOne => Ok(None),
-        Named::Shared(several) => {
-            let held = Held::now();
-            Err(naming::refusal(name, &several, false, |id| held.scope_titles_of(id)))
-        }
-        Named::Started(several) => {
-            let held = Held::now();
-            Err(naming::refusal(name, &several, true, |id| held.scope_titles_of(id)))
-        }
+        Named::Shared(several) => Err(refusal(name, &several, false)),
+        Named::Started(several) => Err(refusal(name, &several, true)),
     }
+}
+
+/// What `name` names among the page's principals whatever ids they had before they were
+/// renumbered, of which the page holds none (`fwd_core::naming::settled`): the principal that has
+/// the name or whose whole id it is, or the sentence that refuses a name two or more share. None
+/// where the answer waits for the project's former ids, which the daemon reads: for a name no
+/// principal has by its name or by its whole id, the start of an id among them.
+pub fn principal_settled(name: &str) -> Option<Result<EntityId, String>> {
+    let principals = principals();
+    match naming::settled(&principals, name, None)? {
+        Named::One(p) => Some(Ok(p.id())),
+        Named::Shared(several) => Some(Err(refusal(name, &several, false))),
+        // The answers the former ids have a say in, neither of which is settled.
+        Named::NoOne | Named::Started(_) => None,
+    }
+}
+
+/// The sentence that refuses `name`, which the `several` principals share, or whose ids it starts
+/// (`started`), each listed with the scopes its work is in, from the page's standing queries.
+fn refusal(name: &str, several: &[&PrincipalView], started: bool) -> String {
+    let held = Held::now();
+    naming::refusal(name, several, started, |id| held.scope_titles_of(id))
 }
 
 /// The project's former ids that a name typed for a principal may be, by which

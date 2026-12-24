@@ -378,3 +378,76 @@ async fn an_agent_renames_itself_and_keeps_its_id_and_everything_that_refers_to_
     assert_eq!(graph.get::<PrincipalView>(alice).await?.handle()?, "impl-alice-2");
     Ok(())
 }
+
+/// What a name names by the steps of the rule that no former id changes (`naming::settled`), and
+/// the names that are left for the former ids to decide. Of the first the rule answers alike with
+/// no former ids and with former ids that would give the name to another principal; of the second
+/// its answer is theirs to change. The page, which holds no former ids, gives the first at once
+/// and waits for the daemon's reading of the second.
+#[tokio::test]
+async fn what_the_principals_settle_of_a_name_is_the_rules_answer_whatever_the_former_ids_hold() -> Result<()> {
+    let graph = project().await?;
+    let daniel = ops::ensure_principal(&graph, "dnorman", "Daniel", PrincipalKind::Human, None).await?;
+    let alice = ops::add_principal(&graph, "impl-alice", Some(AgentRole::Implementer), None, None, None, None).await?;
+    let one = ops::add_principal(&graph, "implementer", Some(AgentRole::Implementer), None, None, None, None).await?;
+    let other = made(&graph, "implementer", PrincipalKind::Agent, Some(AgentRole::Reviewer)).await?;
+    let principals = ops::principals(&graph).await?;
+    // A reading as what it says and whom it names, in the order of their ids.
+    fn said(named: Named) -> (&'static str, Vec<EntityId>) {
+        let (says, mut whom): (_, Vec<EntityId>) = match named {
+            Named::One(p) => ("one", vec![p.id()]),
+            Named::NoOne => ("no one", vec![]),
+            Named::Shared(several) => ("shared", several.iter().map(|p| p.id()).collect()),
+            Named::Started(several) => ("started", several.iter().map(|p| p.id()).collect()),
+        };
+        whom.sort();
+        (says, whom)
+    }
+    // Former ids of Daniel's: one that is the name itself, and one that starts with it.
+    let whole_for = |name: &str| -> FormerIds { [(naming::bare(name).to_string(), daniel)].into_iter().collect() };
+    let starting_with = |name: &str| -> FormerIds {
+        let more = &EntityId::random().to_base64()[..8];
+        [(format!("{}{more}", naming::bare(name)), daniel)].into_iter().collect()
+    };
+    let resolved = |name: &str, kind, former: &FormerIds| said(naming::resolve(&principals, name, kind, former));
+
+    // Settled: a principal's name, its at-sign and the spaces around it optional; its whole id; a
+    // name two share; and, where a person is asked for, a person's name.
+    let whole = alice.to_base64();
+    let (mut shared, people) = (vec![one, other], Some(PrincipalKind::Human));
+    shared.sort();
+    for (name, kind, settled) in [
+        ("impl-alice", None, ("one", vec![alice])),
+        (" @impl-alice ", None, ("one", vec![alice])),
+        (whole.as_str(), None, ("one", vec![alice])),
+        ("implementer", None, ("shared", shared)),
+        ("dnorman", people, ("one", vec![daniel])),
+    ] {
+        assert_eq!(naming::settled(&principals, name, kind).map(said), Some(settled.clone()), "{name}");
+        for former in [FormerIds::default(), whole_for(name), starting_with(name)] {
+            assert_eq!(resolved(name, kind, &former), settled, "{name}, whatever the former ids: {former:?}");
+        }
+    }
+
+    // Left for the former ids: a name no principal has, an id no principal has, the start of a
+    // principal's id, and, where a person is asked for, an agent's name and its whole id.
+    let (start, stranger) = (&whole[..8], EntityId::random().to_base64());
+    for (name, kind) in
+        [("nobody", None), (stranger.as_str(), None), (start, None), ("impl-alice", people), (&whole, people)]
+    {
+        assert!(naming::settled(&principals, name, kind).is_none(), "{name}");
+    }
+    // And they decide. A name no principal has names no one, or the principal that had it as its
+    // id; the start of one principal's id names that principal, or neither of two once another
+    // had an id that starts so.
+    for name in ["nobody", stranger.as_str()] {
+        assert_eq!(resolved(name, None, &FormerIds::default()), ("no one", vec![]), "{name}");
+        assert_eq!(resolved(name, None, &whole_for(name)), ("one", vec![daniel]), "{name}");
+    }
+    assert_eq!(resolved(start, None, &FormerIds::default()), ("one", vec![alice]));
+    let mut both = vec![alice, daniel];
+    both.sort();
+    assert_eq!(resolved(start, None, &starting_with(start)), ("started", both));
+    assert_eq!(resolved("impl-alice", people, &whole_for("impl-alice")), ("one", vec![daniel]));
+    Ok(())
+}
