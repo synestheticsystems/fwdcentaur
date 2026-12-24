@@ -60,6 +60,11 @@ jq -cn '{type: "user", timestamp: "2026-10-27T11:00:00.000Z", origin: {kind: "hu
 check 'a message that names the user as its origin is theirs, though it begins as what the mod writes does' \
   test "$("$scripts/user-messages.sh" "$named" | cut -f 2,3)" = $'turn\tauto-context: turn it off for this session.\nmid-turn\tauto-context: and leave it off.'
 
+answers=$work/answers.jsonl
+for time in 06:10 06:10 06:12; do jq -cn --arg t "2026-10-27T$time:00.000Z" '{type: "user", timestamp: $t, origin: {kind: "human"}, message: {role: "user", content: "yes"}}'; done > "$answers"
+check 'a row that the transcript holds twice is printed once, and the same words said at another time are printed again' \
+  test "$("$scripts/user-messages.sh" "$answers")" = $'2026-10-27T06:10:00.000Z\tturn\tyes\n2026-10-27T06:12:00.000Z\tturn\tyes'
+
 printf '{"type": "user", "timestamp": "2026-10-27T10:59:59.000Z", "message": {"con' >> "$transcript"
 check 'a half-written last line, as in a live transcript, is skipped' test "$("$scripts/user-messages.sh" "$transcript")" = "$messages"
 

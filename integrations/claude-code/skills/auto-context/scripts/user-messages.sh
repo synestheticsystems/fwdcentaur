@@ -9,7 +9,8 @@
 # alone. With SINCE, a UTC time to the minute or second (2026-10-27T06:13Z), only messages at or
 # after it are printed. With SINCE "last-review", they are printed from the time on the last line
 # of this session's previous review ("Record reviewed at <time>"), or all of them when there was
-# none.
+# none. A transcript can hold a row twice, with one time and one text, and such a row is printed
+# once; the same words said at another time are another message, and are printed again.
 # The transcript is named by its path, or by `--session ID`: then it is the copy of that session's
 # transcript written to last. A session whose folder was renamed has several copies under one id,
 # and only the newest holds what was said since.
@@ -87,4 +88,4 @@ jq -R -r --argjson from "$from" "$epoch"'
           | [.timestamp, "turn", $t]
         end
     else empty end
-  | @tsv' "$transcript" | awk -F'\t' '!seen[$3]++'
+  | @tsv' "$transcript" | awk -F'\t' '!seen[$1 FS $3]++'
