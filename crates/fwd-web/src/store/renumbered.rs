@@ -64,6 +64,21 @@ pub(super) enum Standing {
     NotListed,
 }
 
+impl Standing {
+    /// `lists_it` says whether one of them lists a record by the id, and `answered` whether the
+    /// daemon has answered them, asked only where none does: a record a query lists is the page's
+    /// whatever is still to come.
+    pub(super) fn of(lists_it: bool, answered: impl FnOnce() -> bool) -> Standing {
+        if lists_it {
+            Standing::Listed
+        } else if answered() {
+            Standing::NotListed
+        } else {
+            Standing::Loading
+        }
+    }
+}
+
 /// What the page can say of an id it asked the daemon about.
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Answer {
@@ -300,19 +315,16 @@ impl Renumbered {
         })
     }
 
-    /// Settles the ids ([`Asked::settle`]) once the readers running now have named what they
-    /// name: keeps nothing of the readers of an id let go, and asks the daemon about each id it
-    /// was not asked about, each in a read of its own. As a read ends, its answer is kept and the
-    /// readers of its id are run again, where the page still waits for that read
-    /// ([`Asked::answered`]). No read waits for another: one that is slow, or that the daemon
-    /// never answers, holds back its own id and no other.
+    /// Settles the ids once the readers running now have named what they name
+    /// ([`Renumbered::arrive`]), and asks the daemon about each id it was not asked about, each in
+    /// a read of its own. As a read ends, its answer is kept and the readers of its id are run
+    /// again, where the page still waits for that read ([`Asked::answered`]). No read waits for
+    /// another: one that is slow, or that the daemon never answers, holds back its own id and no
+    /// other.
     fn settle(&self) {
         let this = self.clone();
         spawn_local(async move {
-            let Settled { asking, ask, let_go } = lock(&this.asked).settle();
-            for id in let_go {
-                this.readers.forget(id);
-            }
+            let (asking, ask) = this.arrive();
             for id in ask {
                 let this = this.clone();
                 spawn_local(async move {
@@ -324,6 +336,17 @@ impl Renumbered {
                 });
             }
         });
+    }
+
+    /// The settling on its way arrives ([`Asked::settle`]): keeps nothing of the readers of an id
+    /// let go, and gives the ids to ask the daemon about now, with the number their reads are known
+    /// by. The step of a settling that waits for nothing.
+    fn arrive(&self) -> (u64, Vec<EntityId>) {
+        let Settled { asking, ask, let_go } = lock(&self.asked).settle();
+        for id in let_go {
+            self.readers.forget(id);
+        }
+        (asking, ask)
     }
 }
 
@@ -592,6 +615,40 @@ mod tests {
         // Once the standing queries have answered and none lists it, it is asked about.
         assert_eq!(asked.take(id(2), Standing::NotListed), Met::Named { settle: true });
         assert_eq!(settled(&mut asked), (vec![id(2)], vec![]));
+    }
+
+    /// The page keeps a trigger for the readers of each id it asks about, which goes with the last
+    /// of them, so that what it keeps does not grow with its life.
+    #[test]
+    fn nothing_is_kept_of_the_readers_of_an_id_once_the_last_of_them_let_it_go() {
+        let renumbered = Renumbered::default();
+        let asked = || lock(&renumbered.asked);
+        let kept = || -> BTreeSet<EntityId> { lock(&renumbered.readers.0).keys().copied().collect() };
+        // Two readers name 1, and one names 2.
+        for n in [1, 1, 2] {
+            asked().take(id(n), Standing::NotListed);
+        }
+        let told = [1, 2].map(|n| {
+            let renumbered = renumbered.clone();
+            ArcMemo::new(move |_| renumbered.unanswered(id(n)))
+        });
+        let told = || told.each_ref().map(|told| told.get());
+        let waiting = Some(followed::Answer::Waiting);
+        assert_eq!(told(), [waiting.clone(), waiting.clone()]);
+        assert_eq!(renumbered.arrive().1, vec![id(1), id(2)], "to ask the daemon about, once each");
+        assert_eq!(kept(), [id(1), id(2)].into(), "whose readers run again when it answers");
+        asked().give_back(id(1));
+        asked().give_back(id(2));
+        assert_eq!(renumbered.arrive().1, vec![]);
+        assert_eq!(kept(), [id(1)].into(), "a reader names 1 still, and none names 2");
+        assert_eq!(told(), [waiting, None], "what read 2 ran again as it went");
+    }
+
+    #[test]
+    fn a_record_a_standing_query_lists_is_listed_and_no_other_is_judged_before_the_daemon_has_answered() {
+        assert_eq!(Standing::of(true, || panic!("not asked")), Standing::Listed, "before and after alike");
+        assert_eq!(Standing::of(false, || false), Standing::Loading, "its record may be on its way");
+        assert_eq!(Standing::of(false, || true), Standing::NotListed);
     }
 
     #[test]

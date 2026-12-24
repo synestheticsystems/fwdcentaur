@@ -345,14 +345,7 @@ pub fn current(id: EntityId) -> EntityId {
     let lists_it = kinds_read(store).into_iter().any(|model| listed(store, model, id))
         || member(&store.relations.listed, id).is_some()
         || member(&store.projects, id).is_some();
-    let standing = if lists_it {
-        Standing::Listed
-    } else if !standing_loaded() {
-        Standing::Loading
-    } else {
-        Standing::NotListed
-    };
-    store.renumbered.current(id, standing)
+    store.renumbered.current(id, Standing::of(lists_it, standing_loaded))
 }
 
 /// Whether the daemon has answered every standing query, so that an empty result means none
