@@ -446,7 +446,8 @@ fn hunk_header(header: &str) -> Result<(usize, usize, usize)> {
 /// The anchor's identity (the proposal's section 3.1): `fwd-anchor:1:` and the SHA-256 of the
 /// repository entity's id, the path, the basis blob, the line range (empty for a whole-file
 /// anchor) and the columns (empty until columns exist), NUL-separated. The same lines of the same
-/// content in the same repository give the same key on any machine.
+/// content give the same key on any machine under one record of the repository; a repository
+/// recorded anew, as in another store, has another id and gives other keys.
 pub fn anchor_key(repo: &str, path: &str, basis_blob: &str, lines: Option<(i64, i64)>) -> String {
     let range = lines.map(|(start, end)| format!("{start}-{end}")).unwrap_or_default();
     let columns = "";
