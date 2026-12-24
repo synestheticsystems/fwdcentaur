@@ -303,8 +303,7 @@ impl FormerIdLookups {
 
     /// Asks again about the ids whose read failed each time the connection to the daemon comes back
     /// ([`FormerIdLookups::came_back`]), for as long as the guard is kept. `connected` says whether
-    /// the connection is up: the socket client tells its listeners so once for each connection,
-    /// when the daemon can be asked.
+    /// the connection is up (`store::connected`).
     pub(super) fn ask_again_on_return(&self, connected: &impl Subscribe<bool>) -> SubscriptionGuard {
         let this = self.clone();
         connected.subscribe(move |up: bool| {
@@ -317,6 +316,7 @@ impl FormerIdLookups {
     /// The connection to the daemon came back: the ids whose read failed are to be asked about
     /// again ([`Asked::ask_again`]), and their readers run again, which then wait for the answer.
     /// True when a settling must be put on its way for them.
+    #[must_use = "the readers wait for good where no settling makes the reads again"]
     fn came_back(&self) -> bool {
         let (asked_again, settle) = lock(&self.asked).ask_again();
         for id in asked_again {

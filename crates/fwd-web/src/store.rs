@@ -252,8 +252,7 @@ pub fn open_with(tasks: Tasks, reads: &[Collection]) -> Result<(), String> {
         watching.extend(records);
     }
     let former_id_lookups = FormerIdLookups::default();
-    let connected = session::client().connection_state().map(|state| state.to_string() == "Connected");
-    watching.push(former_id_lookups.ask_again_on_return(&connected));
+    watching.push(former_id_lookups.ask_again_on_return(&connected()));
     let store = Store {
         here: graph.record(),
         tasks,
@@ -275,6 +274,13 @@ pub fn open_with(tasks: Tasks, reads: &[Collection]) -> Result<(), String> {
     STORE.set(SendWrapper::new(store)).ok();
     spawn_local(record_the_daemons_answer());
     Ok(())
+}
+
+/// Whether the page is connected to the daemon, for what asks the daemon again when the connection
+/// comes back: the socket client tells its listeners that it is up once for each connection, when
+/// the daemon can be asked.
+pub fn connected() -> impl Subscribe<bool> {
+    session::client().connection_state().map(|state| state.to_string() == "Connected")
 }
 
 fn store() -> &'static Store {
