@@ -27,9 +27,8 @@ ankurah-websocket-client = { git = "https://github.com/ankurah/ankurah", rev = "
 # revision as the lines above: crates of two revisions would not share Ankurah's types. Its models
 # declare the ids of their kept mint, which every durable node fwd opens imports first
 # (`fwd_core::durable`). `text` holds the quotation that says whose words an intention's description
-# holds; `git`, `graph`, `messaging` and `work` hold what fwd's own models move onto, one kind of
-# record at a time (D223).
-ankurah-commons        = { git = "https://github.com/ankurah/commons", rev = "f1ef03a3f085f5ee729d410193ad6ee5a2ae4570", default-features = false, features = ["cognition", "git", "graph", "identity", "messaging", "records", "text", "work"] }
+# holds; `git` holds the repository a project records.
+ankurah-commons        = { git = "https://github.com/ankurah/commons", rev = "f1ef03a3f085f5ee729d410193ad6ee5a2ae4570", default-features = false, features = ["cognition", "git", "identity", "records", "text"] }
 # The connection pool ankurah-storage-sqlite is built on, the same major: the CLI builds the pool
 # of its in-memory store itself (crates/fwd-core/src/daemon.rs, `ephemeral_store`).
 bb8                    = "0.9"
