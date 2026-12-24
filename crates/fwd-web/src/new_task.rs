@@ -322,19 +322,25 @@ impl Pick {
         }
         spawn_local(async move {
             let known = known(&[typed.as_str()]).await;
-            // The daemon's answer is for what the box held: another name typed meanwhile, a choice
-            // from the list of a picker of one, or the form cleared, leaves it behind.
-            if !self.holds(&typed) {
-                return;
-            }
-            match known.and_then(|known| resolve(&typed, slot, &known)) {
-                Ok(id) => {
-                    self.choose(slot, id);
-                    self.typed.set(String::new());
-                }
-                Err(why) => self.refused.set(Some(why)),
-            }
+            self.answered(&typed, slot, known);
         });
+    }
+
+    /// The daemon has answered for `typed`, the name the box held when it was asked: with `known`,
+    /// what the picker can name now, or why it could not be looked up. The answer is for that name:
+    /// another typed meanwhile, a choice from the list of a picker of one, or the form cleared,
+    /// leaves it behind.
+    fn answered(self, typed: &str, slot: Slot, known: Result<Known, String>) {
+        if !self.holds(typed) {
+            return;
+        }
+        match known.and_then(|known| resolve(typed, slot, &known)) {
+            Ok(id) => {
+                self.choose(slot, id);
+                self.typed.set(String::new());
+            }
+            Err(why) => self.refused.set(Some(why)),
+        }
     }
 }
 
@@ -802,9 +808,9 @@ mod tests {
 
     /// A person types a name into a picker of one and, before the daemon has answered for it,
     /// chooses another entity from the picker's list: the later choice stands. The box is emptied,
-    /// so the task is made with the choice, and the answer still to come for the typed name finds
-    /// that the box no longer holds it. In a picker of several both are wanted, and the box keeps
-    /// its name.
+    /// so the task is made with the choice, and the answer for the typed name, once it comes,
+    /// changes nothing, whether the daemon found the name or could not be asked. In a picker of
+    /// several both are wanted, so the box keeps its name, and the answer chooses what it names.
     #[test]
     fn a_choice_from_the_list_of_a_picker_of_one_takes_the_place_of_what_its_box_holds() {
         let owner = Owner::new();
@@ -818,14 +824,23 @@ mod tests {
         assert_eq!(one.read(), Picked { chosen: vec![a], typed: String::new() });
         assert_eq!(one.refused.get_untracked(), None, "nor does the refusal of the name stay");
         assert_eq!(picked(&one.read(), PART_OF, &known), Ok(vec![a]), "the task is made with the choice");
-        assert!(!one.holds(&typed), "the daemon's answer for the name is left behind");
+        for answer in [Ok(known.clone()), Err("what was typed could not be looked up".into())] {
+            one.answered(&typed, PART_OF, answer);
+            assert_eq!(one.read(), Picked { chosen: vec![a], typed: String::new() }, "the choice stands");
+            assert_eq!(one.refused.get_untracked(), None, "and nothing is said of the name");
+        }
 
         let several = Pick::empty();
         several.typed.set(typed.clone());
         several.choose_listed(WAITS_ON, a);
         assert_eq!(several.read(), Picked { chosen: vec![a], typed: typed.clone() });
-        assert!(several.holds(&typed), "the answer for the name is still awaited");
         assert_eq!(picked(&several.read(), WAITS_ON, &known), Ok(vec![a, c]));
+        several.answered(&typed, WAITS_ON, Err("what was typed could not be looked up".into()));
+        assert_eq!(several.read(), Picked { chosen: vec![a], typed: typed.clone() }, "the name stays, to be mended");
+        assert_eq!(several.refused.get_untracked().as_deref(), Some("what was typed could not be looked up"));
+        several.answered(&typed, WAITS_ON, Ok(known));
+        assert_eq!(several.read(), Picked { chosen: vec![a, c], typed: String::new() });
+        assert_eq!(several.refused.get_untracked(), None);
     }
 
     #[test]
