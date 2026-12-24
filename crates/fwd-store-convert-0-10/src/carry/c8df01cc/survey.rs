@@ -4,12 +4,14 @@
 
 mod catalog;
 mod fault;
+mod known;
 mod present;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 pub use catalog::{Catalog, ComponentName, Declaration, ModelDef, PropertyDef};
 pub use fault::{Fault, Faults};
+pub use known::{FixedWords, Holders, Known, PlacedKinds, StoredWords, Unknown, UnknownKinds};
 pub use present::Write;
 
 use super::shapes::{
