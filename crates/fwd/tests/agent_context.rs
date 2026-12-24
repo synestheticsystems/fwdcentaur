@@ -338,6 +338,8 @@ fn the_old_name_prints_what_context_prints_and_says_that_the_command_is_context_
 #[test]
 fn a_refused_command_line_is_never_answered_with_the_old_name() -> Result<()> {
     let none_named = "'fwd' requires a subcommand but one was not provided";
+    // Were one of these command lines taken, it would run on these folders and no one's own.
+    let dir = tempfile::tempdir()?;
     for (typed, acts_as, refusal, offered) in [
         (&["prim"][..], None, "unrecognized subcommand 'prim'", None),
         (&["time"], None, "unrecognized subcommand 'time'", None),
@@ -350,7 +352,13 @@ fn a_refused_command_line_is_never_answered_with_the_old_name() -> Result<()> {
     ] {
         // Nothing of the caller's environment reaches it: no colour, and no option it did not type.
         let mut command = Command::new(env!("CARGO_BIN_EXE_fwd"));
-        command.args(typed).env_clear().envs(acts_as.map(|name| ("FWD_AS", name)));
+        command
+            .args(typed)
+            .env_clear()
+            .env("FWD_RUNTIME_DIR", dir.path().join("run"))
+            .env("FWD_DATA_DIR", dir.path().join("data"))
+            .env("FWD_DEV_RUNNER_DIR", dir.path().join("dev-runner"))
+            .envs(acts_as.map(|name| ("FWD_AS", name)));
         let out = command.output()?;
         let said = String::from_utf8(out.stderr)?;
         assert_eq!((out.status.code(), out.stdout.len()), (Some(2), 0), "{typed:?}: {said}");
