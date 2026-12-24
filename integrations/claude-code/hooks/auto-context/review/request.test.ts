@@ -143,3 +143,11 @@ test('after a reload in the middle of the review, one the person stops is asked 
   await end('ok')
   expect(seen.reviews.length).toBe(1)
 })
+
+test('a review the agent ran that ends with no hand-over while the mod’s is still to come is not taken for the mod’s: none is asked for once more', OPTIONS, async ($, on) => {
+  const { seen, end, agentBeginsReview } = await session($, on, { tokens: 512_000 })
+  await end('ok')
+  await agentBeginsReview(513_000)
+  await end('Where the work stands.')
+  expect(seen.reviews.length).toBe(1)
+})

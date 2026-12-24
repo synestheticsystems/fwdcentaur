@@ -1,7 +1,8 @@
 import { expect, test } from 'claude-code/testing'
 
+import { compact, say } from '../testing/conversation'
 import { A_MOMENT, A_WAITING_SESSION_ENDS_ITS_TURN, HAND_OVER, OPTIONS, session } from '../testing/session'
-import type { Engine } from '../testing/session'
+import type { Engine, PersonsOrigin } from '../testing/session'
 
 test('the words that start a session again tell one whose work all waits on the person to say so and end its turn', OPTIONS, async ($, on) => {
   const { seen, end } = await session($, on, { tokens: 512_000 })
@@ -10,20 +11,25 @@ test('the words that start a session again tell one whose work all waits on the 
   expect(seen.prompts[0]).toEndWith(A_WAITING_SESSION_ENDS_ITS_TURN)
 })
 
-test('what the person typed while the compaction ran enters once it is over, and is followed by no new start', OPTIONS, async ($, on) => {
-  const engine: Engine = { tokens: 512_000, compactWaits: 1_000 }
-  const { seen, end, turnEnds, type, clock } = await session($, on, engine)
-  await end('ok')
-  await turnEnds(HAND_OVER)
-  await clock.advance(1_000)
-  expect(seen.compactions.length).toBe(1)
-  await type('And what was the login code?')
-  await clock.advance(2 * A_MOMENT)
-  expect(seen.prompts).toEqual([])
-  engine.tokens = 30_000
-  await end('The login code is 4411.')
-  expect(seen.prompts).toEqual([])
-})
+/** Each way a prompt of the person's own enters: the terminal, Remote Control, the desktop app and a ping from Slack. */
+const ENTERS_BY: readonly PersonsOrigin[] = ['composer', 'bridge', 'sdk', 'slack-ping']
+
+for (const kind of ENTERS_BY) {
+  test(`what the person typed while the compaction ran enters once it is over, and is followed by no new start: entered by ${kind}`, OPTIONS, async ($, on) => {
+    const engine: Engine = { tokens: 512_000, compactWaits: 1_000 }
+    const { seen, end, turnEnds, type, clock } = await session($, on, engine)
+    await end('ok')
+    await turnEnds(HAND_OVER)
+    await clock.advance(1_000)
+    expect(seen.compactions.length).toBe(1)
+    await type('And what was the login code?', kind)
+    await clock.advance(2 * A_MOMENT)
+    expect(seen.prompts).toEqual([])
+    engine.tokens = 30_000
+    await end('The login code is 4411.')
+    expect(seen.prompts).toEqual([])
+  })
+}
 
 test('a message the person wrote after the /compact was queued, and that was answered before the compaction began, does not hold the new start back', OPTIONS, async ($, on) => {
   const { seen, end, turnStarts, turnEnds, type, clock } = await session($, on, { tokens: 512_000, compactWaits: 1_000 })
@@ -98,6 +104,25 @@ test("a background task's notice that enters once the compaction is over does no
   expect(seen.prompts.length).toBe(1)
 })
 
+test("another session's message that enters once the compaction is over does not hold the new start back", OPTIONS, async ($, on) => {
+  const { seen, end, turnEnds, clock } = await session($, on, { tokens: 512_000 })
+  await end('ok')
+  await turnEnds(HAND_OVER)
+  await $.prompt.submit({ text: 'Another session reports.', wait: false, origin: { kind: 'peer' } })
+  await clock.advance(2 * A_MOMENT)
+  expect(seen.prompts.length).toBe(1)
+})
+
+test("a subagent's own compaction, after the person has written, does not bring back the start their message took the place of", OPTIONS, async ($, on) => {
+  const { seen, end, turnEnds, type, clock } = await session($, on, { tokens: 512_000 })
+  await end('ok')
+  await turnEnds(HAND_OVER)
+  await type('And what was the login code?')
+  await compact($, [say('user', 'its task')], { agentId: 'a1', instructions: seen.compactions[0] })
+  await clock.advance(2 * A_MOMENT)
+  expect(seen.prompts).toEqual([])
+})
+
 test('a new start still owed when the person writes into the turn that runs is left out', OPTIONS, async ($, on) => {
   const engine: Engine = { tokens: 512_000 }
   const { seen, end, turnStarts, turnEnds, notify, type, clock } = await session($, on, engine)
@@ -123,6 +148,16 @@ test('a turn the person stops while a new start is still owed is followed by no 
   engine.tokens = 30_000
   await end('', 'aborted')
   expect(seen).toEqual({ reviews: [expect.any(String)], compactions: [expect.any(String)], prompts: [] })
+})
+
+test('a new start still owed comes after a turn that died on an error', OPTIONS, async ($, on) => {
+  const { seen, end, turnStarts, turnEnds, notify } = await session($, on, { tokens: 512_000 })
+  await end('ok')
+  await turnEnds(HAND_OVER)
+  await notify()
+  await turnStarts()
+  await end('', 'error')
+  expect(seen.prompts.length).toBe(1)
 })
 
 test("a turn the person stops is followed by no start even where what its end leads to could not be decided", OPTIONS, async ($, on) => {

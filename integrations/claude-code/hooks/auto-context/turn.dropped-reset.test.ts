@@ -95,6 +95,27 @@ test('a /compact queued for a reset with no review that makes one with a review 
   expect(seen.prompts[0]).not.toEqual(expect.stringContaining('without a record review'))
 })
 
+test('a dropped reset that had no review leaves its /compact out too', OPTIONS, async ($, on) => {
+  const { seen, end, turnEnds, beginReview, clock } = await session($, on, { tokens: 512_000, compactWaits: 1_000 })
+  await end('ok')
+  await beginReview()
+  await end('Where the work stands: fourteen of twenty.')
+  await beginReview()
+  await turnEnds('Still where it stood.')
+  await turnEnds('', 'aborted')
+  await clock.advance(1_000 + 2 * A_MOMENT)
+  expect(seen).toEqual(expect.objectContaining({ compactions: [], prompts: [] }))
+})
+
+test('a /compact the person types after such a drop is not left out while the dropped one still waits', OPTIONS, async ($, on) => {
+  const { summarized, end, turnEnds, typeCompact } = await session($, on, { tokens: 512_000, compactWaits: 1_000 })
+  await end('ok')
+  await turnEnds(HAND_OVER)
+  await turnEnds('', 'aborted')
+  await typeCompact('stress the parser work')
+  expect(summarized).toEqual([expect.stringContaining('stress the parser work')])
+})
+
 test('after a reload that lost the dropped /compact, that /compact is still left out when its turn comes', OPTIONS, async ($, on) => {
   const { summarized } = await session($, on, { tokens: 512_000, stored: { phase: 'watching', roomFrom: 512_000 } })
   await compact($, [say('user', 'earlier talk')], { instructions: summaryInstructions(true) })

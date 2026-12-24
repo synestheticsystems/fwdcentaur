@@ -93,15 +93,15 @@ test("a look that falls while a turn's end is still being decided brings no star
   await notify()
   await turnStarts()
   // The turn ends 100 ms before the next look, and the size its end reads, which shows the
-  // context as large as before, takes 200 ms to come.
+  // context as large as before, takes longer to come than two looks are apart.
   await clock.advance(A_MOMENT - 100)
   engine.tokens = 512_000
-  engine.sizeWaits = 200
+  engine.sizeWaits = 3 * A_MOMENT
   const ending = turnEnds('The background check passed.')
   await clock.settle()
-  await clock.advance(200)
-  await ending
   engine.sizeWaits = undefined
+  await clock.advance(3 * A_MOMENT)
+  await ending
   expect(seen.prompts).toEqual([])
   expect(seen.compactions.length).toBe(2)
   await clock.advance(2 * A_MOMENT)
@@ -125,6 +125,16 @@ test("a subagent's turn that runs when the new start comes due does not hold it 
   await end('ok')
   await turnEnds(HAND_OVER)
   await turnStarts('a1')
+  await clock.advance(2 * A_MOMENT)
+  expect(seen.prompts.length).toBe(1)
+})
+
+test('the clock begins with the session, and not only once the hooks beneath the mod have answered its start', OPTIONS, async ($, on) => {
+  const engine: Engine = { tokens: 512_000, sessionStartWaits: 60 * A_MOMENT }
+  const { seen, end, turnEnds, clock } = await session($, on, engine)
+  await end('ok')
+  await turnEnds(HAND_OVER)
+  expect(seen.compactions.length).toBe(1)
   await clock.advance(2 * A_MOMENT)
   expect(seen.prompts.length).toBe(1)
 })

@@ -48,16 +48,37 @@ test('a turn as long as the longest seen after a hand-over, 130,000 characters, 
   expect(stood.slice(1)).toEqual([keptHandOver('row-7'), ...after])
 })
 
-test('a hand-over followed by more than the bound is left to the summarizer', OPTIONS, async ($, on) => {
-  const told = summarizer(on)
-  await compact($, [say('user', 'hi'), keptHandOver('row-7'), ...notificationTurn('x'.repeat(160_000))])
-  expect(told).toEqual([expect.stringContaining('Open the summary with what the work is for')])
-})
+/** What can stand after a hand-over in bulk, each past the bound by itself. */
+const PAST_THE_BOUND: readonly (readonly [string, SessionMessage[]])[] = [
+  ['tool output', notificationTurn('x'.repeat(160_000))],
+  ['text', [say('assistant', 'x'.repeat(160_001))]],
+  ['tool input', [{ ...say('assistant', ''), toolUses: [{ tool_use_id: 'tu1', tool: 'Write', input: { content: 'x'.repeat(160_000) } }] }]],
+]
+
+for (const [what, after] of PAST_THE_BOUND) {
+  test(`a hand-over followed by more ${what} than the bound is left to the summarizer`, OPTIONS, async ($, on) => {
+    const told = summarizer(on)
+    await compact($, [say('user', 'hi'), keptHandOver('row-7'), ...after])
+    expect(told).toEqual([expect.stringContaining('Open the summary with what the work is for')])
+  })
+}
 
 test('a hand-over that never got its last line is left to the summarizer', OPTIONS, async ($, on) => {
   const told = summarizer(on)
   await compact($, [say('user', 'hi'), say('assistant', '1. **Intentions.** Land parity first.\n\n6. **Working knowledge**, the scheduler lives in core.')])
   expect(told).toEqual([expect.stringContaining('Open the summary with what the work is for')])
+})
+
+test('a hand-over that names working knowledge only inside a sentence is left to the summarizer', OPTIONS, async ($, on) => {
+  const told = summarizer(on)
+  await compact($, [say('user', 'hi'), say('assistant', HAND_OVER.replace('In flight: nothing.', 'In flight: the list of working knowledge.'))])
+  expect(told.length).toBe(1)
+})
+
+test('a hand-over that the person pasted is not kept as the session’s own', OPTIONS, async ($, on) => {
+  const told = summarizer(on)
+  await compact($, [say('user', HAND_OVER_WITH_WORKING_KNOWLEDGE), say('assistant', 'Read.')])
+  expect(told.length).toBe(1)
 })
 
 test('a hand-over whose message also calls a tool is left to the summarizer', OPTIONS, async ($, on) => {

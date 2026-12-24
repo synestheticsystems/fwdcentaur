@@ -102,6 +102,12 @@ test('what the hooks beneath hand the model after a batch is kept', OPTIONS, asy
   expect(told.additionalContext?.[0]).toBe('from a settings hook')
 })
 
+test('what the hooks beneath hand the model is kept where the turn is ended, and where a review begins', OPTIONS, async ($, on) => {
+  const { batch, agentBeginsReview } = await session($, on, { tokens: 400_000, afterBatch: 'from a settings hook' })
+  expect(await batch(560_000)).toEqual({ additionalContext: ['from a settings hook'], preventContinuation: true, stopReason: expect.any(String) })
+  expect(await agentBeginsReview(561_000)).toEqual({ additionalContext: ['from a settings hook'] })
+})
+
 test('a turn the person stops after it was told to end starts no review, and the next turn is told again', OPTIONS, async ($, on) => {
   const { seen, end, batch } = await session($, on, { tokens: 400_000 })
   await batch(503_000)

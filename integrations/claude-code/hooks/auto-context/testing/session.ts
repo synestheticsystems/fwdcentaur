@@ -34,10 +34,13 @@ type ReviewName = typeof REVIEW_COMMAND | 'auto-context'
 /** The names a handoff is raised by when the person types its command, and that a model loads its skill by. */
 export type HandoffName = typeof HANDOFF_COMMAND | 'handoff'
 
+/** The ways a prompt of the person's own enters a session, in the engine's words. */
+export type PersonsOrigin = 'composer' | 'bridge' | 'sdk' | 'slack-ping'
+
 /** One call of a batch of tool calls: the tool's name and what it was called with. */
 type Call = { tool_name: string; tool_input: unknown }
 
-const BASH: Call = { tool_name: 'Bash', tool_input: { command: 'ls' } }
+export const BASH: Call = { tool_name: 'Bash', tool_input: { command: 'ls' } }
 
 /** The Skill tool's call for the review's skill, as a model writes it. */
 export const SKILL_TOOL_FOR_REVIEW: Call = { tool_name: 'Skill', tool_input: { skill: REVIEW_COMMAND } }
@@ -51,6 +54,8 @@ export type Engine = {
   tokens: number | undefined
   /** The size is answered only once the clock has moved this far: a look can fall while a turn's end still waits for it. */
   sizeWaits?: number
+  /** The hooks beneath the mod answer the session's start only once the clock has moved this far. */
+  sessionStartWaits?: number
   /** The size cannot be read: what a turn's end leads to is then not decided. */
   sizeFails?: boolean
   /** The next write of the session's state lands at once and is answered only once the clock has moved this far: what it settled can be overtaken before the mod hears of it. */
@@ -80,8 +85,8 @@ export type Engine = {
   newestRow?: 'refused' | 'throws' | 'empty'
   /** What the session has written since the row that stood before a review. */
   since?: SessionMessage[]
-  /** The read of those rows is refused. */
-  denyRows?: boolean
+  /** How the read of those rows ends, when not with the rows. */
+  rowsSince?: 'refused' | 'throws'
 
   /** What the session's state holds as the test begins: what the mod stored before a reload. */
   stored?: AutoContextState
@@ -101,7 +106,12 @@ export async function session($: TestEngine, on: On, engine: Engine) {
   let conversation: readonly SessionMessage[] = [{ role: 'user', text: 'earlier talk', toolUses: [] }]
   let held = engine.stored ?? null
   const clock = mock.clock(on)
-  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  on('session.start', async (_, e) => {
+    if (engine.sessionStartWaits !== undefined) {
+      await clock.sleep(engine.sessionStartWaits)
+    }
+    return { cwd: e.cwd }
+  })
   on('turn.start', (_, e) => ({ turnId: e.turnId }))
   on('turn.complete', (_, e) => ({ text: e.answer }))
   on('ui.toast', (_, e) => {
@@ -140,7 +150,10 @@ export async function session($: TestEngine, on: On, engine: Engine) {
   on('session.messages', (_, e) => {
     rowReads.push(JSON.stringify({ last: e.last, after: e.after }))
     if (e.after !== undefined) {
-      return { value: engine.denyRows ? { deny: `no row ${e.after}` } : (engine.since ?? []) }
+      if (engine.rowsSince === 'throws') {
+        return { deny: 'the transcript is locked' }
+      }
+      return { value: engine.rowsSince === 'refused' ? { deny: `no row ${e.after}` } : (engine.since ?? []) }
     }
     // A refusal answered in the rows' place resolves the mod's call; a hook's own refusal rejects it.
     if (engine.newestRow === 'refused') {
@@ -254,9 +267,9 @@ export async function session($: TestEngine, on: On, engine: Engine) {
   }
 
   /** The results of a batch of tool calls are in, the main loop's or a subagent's, with the context at this size, or with no size to read yet: what the mod answers. */
-  function batch(tokens: number | undefined, agent_id?: string, call: Call = BASH) {
+  function batch(tokens: number | undefined, agent_id?: string, ...calls: Call[]) {
     engine.tokens = tokens
-    return $.classic.PostToolBatch({ tool_calls: [{ ...call, tool_use_id: 'tu1' }], agent_id })
+    return $.classic.PostToolBatch({ tool_calls: (calls.length === 0 ? [BASH] : calls).map((call, at) => ({ ...call, tool_use_id: `tu${at}` })), agent_id })
   }
 
   /** A skill, a review's unless the test names another, is expanded for the model, the words given with it last, as the engine puts them. It names no file, so nothing is gathered for it. */
@@ -292,8 +305,8 @@ export async function session($: TestEngine, on: On, engine: Engine) {
     return batch(tokens, undefined, SKILL_TOOL_FOR_REVIEW)
   }
 
-  /** A prompt of the person's own enters the session, as the desktop app hands it in. One typed while a compaction runs enters only once the compaction is over: the engine holds it until then. */
-  const type = (text: string) => $.prompt.submit({ text, wait: false, origin: { kind: 'sdk' } })
+  /** A prompt of the person's own enters the session, as the desktop app hands it in unless the test names another way. One typed while a compaction runs enters only once the compaction is over: the engine holds it until then. */
+  const type = (text: string, kind: PersonsOrigin = 'sdk') => $.prompt.submit({ text, wait: false, origin: { kind } })
 
   /** A background task's notice is taken from the queue. */
   const notify = () => $.prompt.submit({ text: '<task-notification><task-id>b1</task-id><status>completed</status></task-notification>', wait: false, isMeta: true, origin: { kind: 'task-notification' } })
@@ -308,7 +321,8 @@ export async function session($: TestEngine, on: On, engine: Engine) {
   const conversationNow = () => conversation
 
   // The mod's clock begins with the session, as the engine raises its start for each load of the module.
-  await $.session.start({ cwd: '/work', surface: null, isInteractive: false })
+  const started = $.session.start({ cwd: '/work', surface: null, isInteractive: false })
+  await (engine.sessionStartWaits === undefined ? started : clock.settle())
 
   return { seen, toasts, rowReads, summarized, end, turnStarts, turnEnds, batch, loadSkill, beginReview, reviewCommand, typeReview, typeHandoff, agentBeginsReview, agentHandsOff, type, notify, typeCompact, compactAs, stored, conversationNow, clock }
 }

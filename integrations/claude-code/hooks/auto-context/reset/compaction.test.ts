@@ -156,6 +156,26 @@ test('a /fwd:auto-context the person typed that runs ahead of the queued /compac
   expect(stored()).toEqual({ phase: 'watching', steppedBackAt: 512_000 })
 })
 
+for (const [shown, compactLeavesContext] of [
+  ['by a size it could read at once', true],
+  ['by the next response', false],
+] as const) {
+  test(`the second /compact of a reset with no review tells the summarizer that there was none, as the first did: the first shown useless ${shown}`, OPTIONS, async ($, on) => {
+    const engine: Engine = { tokens: 512_000, compactLeavesContext }
+    const { seen, end, beginReview } = await session($, on, engine)
+    await end('ok')
+    await beginReview()
+    await end('Where the work stands: fourteen of twenty.')
+    await beginReview()
+    await end('Still where it stood.')
+    engine.tokens = 512_000
+    await end('ok')
+    expect(seen.compactions.length).toBe(2)
+    expect(seen.compactions[0]?.startsWith('A record review was asked for twice')).toBe(true)
+    expect(seen.compactions[1]).toBe(seen.compactions[0])
+  })
+}
+
 test('a reset the person made by hand settles the /compact the mod had to come: none is run, and the session is not started', OPTIONS, async ($, on) => {
   const engine: Engine = { tokens: 512_000, compactLeavesContext: true }
   const { seen, end } = await session($, on, engine)

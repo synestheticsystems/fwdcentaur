@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 
-import { HAND_OVER, OPTIONS, session, SKILL_TOOL_FOR_REVIEW } from '../testing/session'
+import { BASH, HAND_OVER, OPTIONS, session, SKILL_TOOL_FOR_REVIEW } from '../testing/session'
 import type { Engine } from '../testing/session'
 
 test('a /fwd:auto-context typed by hand is not compacted, and the mod waits before asking', OPTIONS, async ($, on) => {
@@ -96,6 +96,19 @@ test("a review the agent starts with the skill's bare name is known as the agent
   await loadSkill()
   expect(await batch(505_000, undefined, { tool_name: 'Skill', tool_input: { skill: 'auto-context' } })).toEqual({})
   expect(stored()).toEqual({ phase: 'watching', review: 'agent', reviewAfter: 'the-newest-row' })
+  expect(await batch(560_000)).toEqual({})
+})
+
+test('a review the agent starts in a batch that holds another call before it is known as the agent’s', OPTIONS, async ($, on) => {
+  const { batch, stored } = await session($, on, { tokens: 490_000 })
+  expect(await batch(505_000, undefined, BASH, SKILL_TOOL_FOR_REVIEW)).toEqual({})
+  expect(stored()).toEqual(expect.objectContaining({ review: 'agent' }))
+})
+
+test('a second review command raised while the person’s review runs leaves that review neither told to end nor ended', OPTIONS, async ($, on) => {
+  const { batch, typeReview, reviewCommand } = await session($, on, { tokens: 490_000 })
+  await typeReview()
+  await reviewCommand({ kind: 'sdk' })
   expect(await batch(560_000)).toEqual({})
 })
 

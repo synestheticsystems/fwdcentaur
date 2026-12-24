@@ -57,7 +57,7 @@ for (const [newestRow, comesToNothing, why] of NEWEST_ROW_UNREAD) {
 }
 
 test('when what the session wrote since the review cannot be read, the mod says that it could not look, and asks again in words that claim nothing of the review', OPTIONS, async ($, on) => {
-  const { seen, toasts, end, beginReview } = await session($, on, { tokens: 512_000, denyRows: true })
+  const { seen, toasts, end, beginReview } = await session($, on, { tokens: 512_000, rowsSince: 'refused' })
   await end('ok')
   await beginReview()
   await end('The report is read and answered.')
@@ -72,7 +72,7 @@ test('when what the session wrote since the review cannot be read, the mod says 
 })
 
 test('after two reviews whose turns could not be looked through, the mod compacts without a hand-over and says that it could not look', OPTIONS, async ($, on) => {
-  const { seen, toasts, end, beginReview } = await session($, on, { tokens: 512_000, denyRows: true })
+  const { seen, toasts, end, beginReview } = await session($, on, { tokens: 512_000, rowsSince: 'refused' })
   await end('ok')
   await beginReview()
   await end('The report is read and answered.')
@@ -117,10 +117,33 @@ test('a review the agent ran that wrote no hand-over is followed by the one the 
 })
 
 test('when what the agent wrote since it began its review cannot be read, the mod says so with the reason as it asks for a review', OPTIONS, async ($, on) => {
-  const { seen, toasts, end, batch, agentBeginsReview } = await session($, on, { tokens: 400_000, denyRows: true })
+  const { seen, toasts, end, batch, agentBeginsReview } = await session($, on, { tokens: 400_000, rowsSince: 'refused' })
   await batch(503_000)
   await agentBeginsReview(520_000)
   await end('The report is read and answered.')
   expect(seen.reviews.length).toBe(1)
   expect(toasts).toEqual([expect.stringContaining('could not be read (no row the-newest-row); running /fwd:auto-context once more')])
+})
+
+test('when the read of what the session wrote since the review throws, the mod says that it could not look, with the reason, and asks again', OPTIONS, async ($, on) => {
+  const { seen, toasts, end, beginReview } = await session($, on, { tokens: 512_000, rowsSince: 'throws' })
+  await end('ok')
+  await beginReview()
+  await end('The report is read and answered.')
+  expect(toasts.at(-1)).toEqual(expect.stringMatching(/could not be read \(.*the transcript is locked.*\); running \/fwd:auto-context once more/))
+  expect(seen.reviews.length).toBe(2)
+})
+
+test('a hand-over whose last line gives the time to the second is known', OPTIONS, async ($, on) => {
+  const { seen, end } = await session($, on, { tokens: 512_000 })
+  await end('ok')
+  await end(HAND_OVER.replace('T21:40Z', 'T21:40:07Z'))
+  expect(seen.compactions.length).toBe(1)
+})
+
+test('a sentence that quotes the last line of a hand-over makes none of the answer it stands in', OPTIONS, async ($, on) => {
+  const { seen, end } = await session($, on, { tokens: 512_000 })
+  await end('ok')
+  await end('The one before ends with: Record reviewed at 2026-11-03T21:40Z')
+  expect(seen.compactions).toEqual([])
 })
