@@ -81,8 +81,9 @@ test('a compaction of a subagent’s own, one computed ahead of time and one tha
   expect(seen).toEqual({ reviews: [expect.any(String)], compactions: [expect.any(String)], prompts: [expect.any(String)] })
 })
 
-test('a /compact of the mod’s own whose reload lost what it was queued for is not taken for the person’s: the next turn’s end settles its reset', OPTIONS, async ($, on) => {
-  const { stored } = await session($, on, { tokens: 512_000, stored: { phase: 'compacting', reviewed: true, attempt: 1 } })
+test('a /compact of the mod’s own whose reload lost what it was queued for is not taken for the person’s: the summarizer is told its words once, and the next turn’s end settles its reset', OPTIONS, async ($, on) => {
+  const { summarized, stored } = await session($, on, { tokens: 512_000, stored: { phase: 'compacting', reviewed: true, attempt: 1 } })
   await compact($, [say('user', 'earlier talk')], { instructions: summaryInstructions(true) })
+  expect(summarized).toEqual([summaryInstructions(true)])
   expect(stored()).toEqual({ phase: 'compacting', reviewed: true, attempt: 1 })
 })

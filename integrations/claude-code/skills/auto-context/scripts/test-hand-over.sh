@@ -36,4 +36,13 @@ check 'where no hand-over gives the time it prints none, says so in one line and
 check 'a hand-over that the person pasted is not the session’s' refused "$transcript" 2026-11-13T06:00Z
 check 'nor is one that a subagent wrote' refused "$transcript" 2026-11-13T06:30Z
 
+# The time is that at which the review's inputs were gathered, so a hand-over that the session
+# corrects and prints again carries the same one.
+transcript=$work/corrected.jsonl
+corrected=${handed_over/Land parity on main/Land parity on the release branch}
+row assistant "$handed_over"
+row user 'Not on main: on the release branch.'
+row assistant "$corrected"
+check 'of two hand-overs with the same time, the later is printed' test "$("$scripts/hand-over.sh" "$transcript" 2026-11-13T02:06Z)" = "$corrected"
+
 [ "$failures" -eq 0 ] && echo 'all checks pass' || { echo "$failures failing"; exit 1; }

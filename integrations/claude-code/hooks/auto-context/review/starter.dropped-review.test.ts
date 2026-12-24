@@ -8,13 +8,16 @@ import { REVIEW_DROPPED, reviewArgs } from '../words'
 // The command of a review the mod asked for stays in the queue when its reset is dropped. As the
 // review then begins, a line stands in place of its text.
 
-test('a review the mod asked for whose reset was dropped, since the turn ahead of it was cut off, is answered with one line in place of its text, and nothing follows it', OPTIONS, async ($, on) => {
+test('a review the mod asked for whose reset was dropped, since the turn ahead of it was cut off, is answered with one line in place of its text, which has the session do nothing for it and end the turn, and nothing follows it', OPTIONS, async ($, on) => {
   const engine: EngineBehavior = { tokens: 512_000 }
   const { seen, end, beginReview, stored } = await session($, on, engine)
   await end('ok')
   await end('', 'aborted')
   const before = stored()
-  expect(await beginReview()).toEqual({ text: REVIEW_DROPPED })
+  const begun = await beginReview()
+  expect(begun).toEqual({ text: REVIEW_DROPPED })
+  expect(begun.text).toEqual(expect.stringContaining('Do nothing for it'))
+  expect(begun.text).toEqual(expect.stringContaining('end this turn'))
   expect(stored()).toEqual(before)
   await end('The review is no longer due.')
   expect(seen).toEqual({ reviews: [expect.any(String)], compactions: [], prompts: [] })
