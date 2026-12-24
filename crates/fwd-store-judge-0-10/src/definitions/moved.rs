@@ -8,26 +8,37 @@ use super::{Label, Table, COMMONS, INTENTION};
 use crate::store::{Id, Property, Store};
 use Label::{Commons, Own};
 
-/// Each property of fwd's own that moved, by its component and its name, with where its values stand now.
-const MOVED: [((&str, &str), (Label, &str)); 18] = [
-    (("task", "title"), (Commons("records.title"), "title")),
-    (("scope", "title"), (Commons("records.title"), "title")),
-    (("decision", "title"), (Commons("records.title"), "title")),
-    (("task", "what"), (Commons("records.description"), "description")),
-    (("task", "why"), (Commons("records.reason"), "reason")),
-    (("task", "done_when"), (Commons("records.acceptance_criteria"), "criteria")),
-    (("task", "priority"), (Commons("records.priority"), "priority")),
-    (("task", "labels"), (Commons("records.labels"), "labels")),
-    (("message", "project"), (Own("placement"), "project")),
-    (("message", "author"), (Commons("records.created"), "by")),
-    (("message", "created"), (Commons("records.created"), "created")),
-    (("message", "content"), (Commons("messaging.message"), "content")),
-    (("message", "reply_to"), (Commons("messaging.message"), "reply_to")),
-    (("message", "thread"), (Commons("messaging.message"), "thread")),
-    (("message", "edited"), (Commons("records.edited"), "edited")),
-    (("message", "edited_by"), (Commons("records.edited"), "by")),
-    (("message", "resolved"), (Commons("records.closed"), "closed")),
-    (("message", "resolved_by"), (Commons("records.closed"), "by")),
+/// A property of fwd's own that moved: its component and its name, and where its values stand now.
+struct Moved {
+    label: &'static str,
+    name: &'static str,
+    label_now: Label,
+    name_now: &'static str,
+}
+
+const fn moved(label: &'static str, name: &'static str, label_now: Label, name_now: &'static str) -> Moved {
+    Moved { label, name, label_now, name_now }
+}
+
+const MOVED: [Moved; 18] = [
+    moved("task", "title", Commons("records.title"), "title"),
+    moved("scope", "title", Commons("records.title"), "title"),
+    moved("decision", "title", Commons("records.title"), "title"),
+    moved("task", "what", Commons("records.description"), "description"),
+    moved("task", "why", Commons("records.reason"), "reason"),
+    moved("task", "done_when", Commons("records.acceptance_criteria"), "criteria"),
+    moved("task", "priority", Commons("records.priority"), "priority"),
+    moved("task", "labels", Commons("records.labels"), "labels"),
+    moved("message", "project", Own("placement"), "project"),
+    moved("message", "author", Commons("records.created"), "by"),
+    moved("message", "created", Commons("records.created"), "created"),
+    moved("message", "content", Commons("messaging.message"), "content"),
+    moved("message", "reply_to", Commons("messaging.message"), "reply_to"),
+    moved("message", "thread", Commons("messaging.message"), "thread"),
+    moved("message", "edited", Commons("records.edited"), "edited"),
+    moved("message", "edited_by", Commons("records.edited"), "by"),
+    moved("message", "resolved", Commons("records.closed"), "closed"),
+    moved("message", "resolved_by", Commons("records.closed"), "by"),
 ];
 
 /// The components that a record comes to be in with one of fwd's own.
@@ -52,7 +63,7 @@ const BROUGHT_BY_AN_INTENTION: [Label; 2] = [Commons("records.title"), Commons("
 /// The moved properties that the old catalog defines. Such a definition's id is another in every store, so
 /// each is found by its label and its name among those made in a node.
 pub fn moved_properties(old: &Store) -> impl Iterator<Item = Id> + '_ {
-    MOVED.iter().filter_map(|((label, name), _)| property_made_for(old, label, name))
+    MOVED.iter().filter_map(|moved| property_made_for(old, moved.label, moved.name))
 }
 
 /// Where definitions stand now that no partner says: `None` for one that the new store has nowhere, since the
@@ -66,12 +77,12 @@ pub(super) struct Places<'a> {
 impl Places<'_> {
     /// Each moved property of the old catalog, with the one that has its values now.
     pub fn properties(&self) -> BTreeMap<Id, Option<Id>> {
-        let placed = MOVED.iter().filter_map(|((label, name), (home, name_now))| {
-            let now = match home {
-                Commons(home) => commons_property(self.table, home, name_now),
-                Own(home) => property_made_for(self.old, home, name_now).and_then(|id| self.partner(id)),
+        let placed = MOVED.iter().filter_map(|moved| {
+            let now = match moved.label_now {
+                Commons(label) => commons_property(self.table, label, moved.name_now),
+                Own(label) => property_made_for(self.old, label, moved.name_now).and_then(|id| self.partner(id)),
             };
-            Some((property_made_for(self.old, label, name)?, now))
+            Some((property_made_for(self.old, moved.label, moved.name)?, now))
         });
         placed.collect()
     }
