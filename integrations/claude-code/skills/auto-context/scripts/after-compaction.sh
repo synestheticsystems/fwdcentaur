@@ -23,10 +23,19 @@ room=9800
 
 [ "${CLAUDE_PLUGIN_OPTION_AUTOCONTEXT:-}" = true ] || exit 0
 
+# Says why the session is not given what this script brings, and ends the script. It exits 0, since a
+# hook that fails has nothing of what it printed added to the context.
+unread() {  # unread WHY
+  printf 'Whether this session wrote a hand-over before it was compacted just now could not be read: %s\n' "$1"
+  exit 0
+}
+
+command -v jq >/dev/null 2>&1 || unread 'jq, which reads the transcript, is not on the PATH.'
 input=$(cat)
-transcript=$(jq -r '.transcript_path // empty' <<< "$input" 2>/dev/null || true)
-kept=$(jq -r '.auto_context_kept_row // empty' <<< "$input" 2>/dev/null || true)
-[ -n "$transcript" ] && [ -f "$transcript" ] || exit 0
+transcript=$(jq -r '.transcript_path // empty' <<< "$input" 2>&1) || unread "what Claude Code handed this hook is not the JSON it should be ($transcript)."
+kept=$(jq -r '.auto_context_kept_row // empty' <<< "$input")
+[ -n "$transcript" ] || exit 0
+[ -f "$transcript" ] || unread "there is no transcript at $transcript."
 
 where=$(printf 'This session was just compacted: what is above replaced the conversation, but the full transcript, with everything said before the compaction, is still at %s. When you need the user’s exact words from before it, print them with: %q %q' \
   "$transcript" "$scripts/user-messages.sh" "$transcript")
@@ -38,7 +47,7 @@ printf '%s\n' "$where"
 # Where a mod kept it and no such word arrived, it is printed below a second time, so what this
 # script prints says "what is above" and names neither a summary nor a kept hand-over. It is
 # worded no longer than it has to be: every byte of it comes out of the room for the hand-over.
-found=$("$scripts/hand-over.sh" --before-compaction "$transcript" "$kept")
+found=$("$scripts/hand-over.sh" --before-compaction "$transcript" "$kept" 2>&1) || { echo; unread "$found"; }
 [ -n "$found" ] || exit 0
 handover=${found#*$'\n'}
 

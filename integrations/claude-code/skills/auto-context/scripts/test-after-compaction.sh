@@ -118,7 +118,20 @@ assistant "$t" "$handover"
 printf '{"type": "user", "isCompactSummary": true, "message": {"con' >> "$t"
 check 'a half-written last line, as in a live transcript, is skipped' grep -qF 'Record reviewed at 2026-11-13T02:06Z' <<< "$(after "$t")"
 
-check 'with no transcript to read it prints nothing and does not fail' test -z "$(after "$work/missing.jsonl")"
+says() { local said status; said=$("${@:2}"); status=$?; [ "$status" -eq 0 ] && [ "$said" = "$1" ]; }   # says WORDS COMMAND...: it prints these words alone, and does not fail
+unread='Whether this session wrote a hand-over before it was compacted just now could not be read:'
+on_input() { printf '%s' "$1" | CLAUDE_PLUGIN_OPTION_AUTOCONTEXT=true "$scripts/after-compaction.sh"; }
+check 'where the hook is handed no transcript it prints nothing and does not fail' says '' on_input '{"source": "compact"}'
+check 'where the transcript it is handed is not there it says so in one line and does not fail' says "$unread there is no transcript at $work/missing.jsonl." after "$work/missing.jsonl"
+said=$(on_input 'no JSON'); status=$?
+check 'and so where what it is handed is no JSON' test "$status $(wc -l <<< "$said" | tr -d ' ') ${said%%(*}" = "0 1 $unread what Claude Code handed this hook is not the JSON it should be "
+t=$work/no-rows.jsonl
+printf '["assistant", "Record reviewed at "]\n' > "$t"
+said=$(after "$t"); status=$?
+check 'where the transcript cannot be read it says so after the line on where that is, and does not fail' test "$status $(grep -c "is still at $t\." <<< "$said") $(grep -c "^$unread jq: error" <<< "$said")" = '0 1 1'
+mkdir -p "$work/no-jq" && ln -s "$(command -v bash)" "$(command -v dirname)" "$work/no-jq/"
+without_jq() { hook_input "$1" | (PATH=$work/no-jq CLAUDE_PLUGIN_OPTION_AUTOCONTEXT=true "$BASH" "$scripts/after-compaction.sh"); }
+check 'and so where jq is not on the PATH' says "$unread jq, which reads the transcript, is not on the PATH." without_jq "$work/last.jsonl"
 
 t=$work/quoted.jsonl
 assistant "$t" "$handover"
