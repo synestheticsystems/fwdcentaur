@@ -54,6 +54,7 @@ use fwd_core::model::FormerIdView;
 use fwd_core::ops;
 use leptos::prelude::{on_cleanup, Owner};
 use std::collections::{BTreeMap, BTreeSet};
+use std::future::Future;
 use std::sync::{Arc, Mutex};
 use wasm_bindgen_futures::spawn_local;
 
@@ -395,18 +396,29 @@ fn may_be_ids<'a>(typed: &[&'a str]) -> BTreeSet<&'a str> {
 }
 
 /// The project's own former ids that the names `typed` may be, each with the record it names now:
-/// for each name that may be an id, once ([`may_be_ids`]), what one read of the range that starts
-/// with it answers, the reads side by side. For the task an event's callback starts, where the
-/// page can wait for the daemon; nothing of the answer is kept here once the task has it.
+/// what [`read_each`] answers for them. For the task an event's callback starts, where the page
+/// can wait for the daemon; nothing of the answer is kept here once the task has it.
 pub async fn own_former_ids_starting(typed: &[&str]) -> Result<FormerIds, RetrievalError> {
-    let found = try_join_all(may_be_ids(typed).into_iter().map(read)).await?;
-    Ok(FormerIds::from_views(&found.concat()))
+    Ok(FormerIds::from_views(&read_each(typed, read).await?.concat()))
+}
+
+/// What `read` answers for each of the names `typed` that may be an id, one read for each, once
+/// ([`may_be_ids`]), the reads side by side.
+async fn read_each<'a, Read, Found>(
+    typed: &[&'a str],
+    read: impl FnMut(&'a str) -> Read,
+) -> Result<Vec<Found>, RetrievalError>
+where
+    Read: Future<Output = Result<Found, RetrievalError>>,
+{
+    try_join_all(may_be_ids(typed).into_iter().map(read)).await
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use ankurah::signals::Mut;
+    use futures::executor::block_on;
     use leptos::prelude::{ArcMemo, Get};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -754,19 +766,28 @@ mod tests {
         assert_eq!(Standing::of(false, || true), Standing::NotListed);
     }
 
+    /// The names a read is made for, in turn, of those `typed`.
+    fn read_for<'a>(typed: &[&'a str]) -> Vec<&'a str> {
+        let mut read = Vec::new();
+        let found = block_on(read_each(typed, |start| {
+            read.push(start);
+            async move { Ok(start) }
+        }));
+        assert_eq!(found.ok().as_ref(), Some(&read), "and each read's answer is given");
+        read
+    }
+
     #[test]
     fn a_name_too_short_to_start_an_id_starts_no_read() {
         let whole = id(1).to_base64();
-        assert!(may_be_ids(&["", "abcde", "D12", "six or more, but no id's characters"]).is_empty());
-        let asked: Vec<&str> = may_be_ids(&["abcde", &whole[..6], "D12", &whole]).into_iter().collect();
-        assert_eq!(asked, vec![&whole[..6], whole.as_str()]);
+        assert!(read_for(&["", "abcde", "D12", "six or more, but no id's characters"]).is_empty());
+        assert_eq!(read_for(&["abcde", &whole[..6], "D12", &whole]), vec![&whole[..6], whole.as_str()]);
     }
 
     #[test]
     fn a_name_typed_more_than_once_starts_one_read() {
         let whole = id(1).to_base64();
         // As one id typed into two pickers of a form, and its start into a third.
-        let asked: Vec<&str> = may_be_ids(&[&whole, &whole[..6], &whole]).into_iter().collect();
-        assert_eq!(asked, vec![&whole[..6], whole.as_str()]);
+        assert_eq!(read_for(&[&whole, &whole[..6], &whole]), vec![&whole[..6], whole.as_str()]);
     }
 }
