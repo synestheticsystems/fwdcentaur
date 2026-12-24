@@ -16,14 +16,13 @@
 //!
 //! An id a principal had before it was renumbered counts as its id. The page holds no collection
 //! of those, so before the box reads a name that no principal has, it asks the daemon for the
-//! project's former ids that start with it (`store::former_ids_for_principal_named`). It takes the
-//! answer only where the box was neither typed in nor closed meanwhile, and the assignment is made
-//! by whoever the page acted as when the name was taken, though the header's `as` has changed
-//! since.
+//! project's former ids that start with it (`store::former_ids_for_principal_named`). What becomes
+//! of the answer when the box, or whom the page acts as, has changed meanwhile is `name_box.rs`'s.
 //!
 //! What the control shows and whom the box assigns are worked out as data and tested natively, and
 //! so is that a write which leaves the assignee as it is draws nothing again ([`drawn`]).
 
+use crate::name_box::{Move, NameBox};
 use crate::referents::{Mode, Models};
 use crate::session::{self, graph};
 use crate::thread::Model;
@@ -81,30 +80,21 @@ fn assign_to(
 
 /// What the control shows, as a memo of the task's assignee and of whether the box is open, so that
 /// the control is drawn again only when what it shows changes ([`drawn`]).
-fn showing(assignee: Memo<Option<EntityId>>, open: RwSignal<bool>) -> Memo<Shows> {
-    Memo::new(move |_| shows(assignee.get(), open.get()))
+fn showing(assignee: Memo<Option<EntityId>>, name_box: NameBox) -> Memo<Shows> {
+    Memo::new(move |_| shows(assignee.get(), name_box.is_open()))
 }
 
 /// What the control's elements read and do, besides what it shows.
 #[derive(Clone, Copy)]
 struct Moves {
-    /// Whether the box is open in place of "+ assign".
-    open: RwSignal<bool>,
-    /// What is typed in the box.
-    typed: RwSignal<String>,
-    /// How many times the box was typed in or closed: by it the daemon's answer for a name taken
-    /// from the box knows whether the box is as it was ([`TaskAssignee`]).
-    touched: StoredValue<u64>,
-    /// Why the last move was refused.
-    error: RwSignal<Option<String>>,
-    /// The box, which takes the focus as it opens.
+    /// The box, open in place of "+ assign", and why the last move was refused.
+    name_box: NameBox,
+    /// The box's element, which takes the focus as it opens.
     field: NodeRef<leptos::html::Input>,
     /// Assigns the task to the principal given, or to no one.
     assign: Callback<Option<EntityId>>,
     /// Assigns the task to whom the box names, or closes it when it is blank ([`assign_to`]).
     take: Callback<()>,
-    /// Closes the box, empty.
-    close: Callback<()>,
 }
 
 /// The control as `showing` says, `list` being the element id of the list the box offers. Drawing
@@ -114,7 +104,7 @@ struct Moves {
 /// (`fwd_core::dormancy::wrote`), draws nothing again, and the keyboard's focus stays on the
 /// button and an open preview of the lozenge stays open.
 fn drawn(showing: Memo<Shows>, moves: Moves, list: String) -> impl Fn() -> AnyView + Send + Sync + 'static {
-    let Moves { open, typed, touched, error, field, assign, take, close } = moves;
+    let Moves { name_box, field, assign, take } = moves;
     move || match showing.get() {
         Shows::Assignee(person) => view! {
             <span class="picked">
@@ -126,7 +116,7 @@ fn drawn(showing: Memo<Shows>, moves: Moves, list: String) -> impl Fn() -> AnyVi
         }
         .into_any(),
         Shows::Assign => view! {
-            <button class="btn subtle tiny" title="Assign the task to someone" on:click=move |_| open.set(true)>
+            <button class="btn subtle tiny" title="Assign the task to someone" on:click=move |_| name_box.open()>
                 "+ assign"
             </button>
         }
@@ -134,12 +124,8 @@ fn drawn(showing: Memo<Shows>, moves: Moves, list: String) -> impl Fn() -> AnyVi
         Shows::Box => view! {
             <input type="text" node_ref=field list=list.clone() aria-label="assign the task to"
                 placeholder="a name, or the start of an id"
-                prop:value=move || typed.get()
-                on:input=move |ev| {
-                    typed.set(event_target_value(&ev));
-                    touched.update_value(|times| *times += 1);
-                    error.set(None);
-                }
+                prop:value=move || name_box.typed()
+                on:input=move |ev| name_box.type_in(event_target_value(&ev))
                 on:keydown=move |ev| {
                     if keys::is_send(&ev) {
                         ev.prevent_default();
@@ -147,13 +133,13 @@ fn drawn(showing: Memo<Shows>, moves: Moves, list: String) -> impl Fn() -> AnyVi
                     } else if ev.key() == "Escape" {
                         // Used here, so the panel leaves the key alone (`panel.rs`).
                         ev.prevent_default();
-                        close.run(());
+                        name_box.dismiss();
                     }
                 }
                 on:change=move |_| take.run(())
                 on:blur=move |_| {
-                    if typed.get_untracked().trim().is_empty() {
-                        close.run(());
+                    if name_box.is_blank() {
+                        name_box.dismiss();
                     }
                 }/>
         }
@@ -165,38 +151,21 @@ fn drawn(showing: Memo<Shows>, moves: Moves, list: String) -> impl Fn() -> AnyVi
 /// was refused.
 #[component]
 pub fn TaskAssignee(task: EntityId) -> impl IntoView {
-    let error = RwSignal::new(None::<String>);
+    let name_box = NameBox::new();
     let assignee = Memo::new(move |_| store::task(task).and_then(|t| ops::assignee_of(&t).ok().flatten()));
-    // Whether the box is open in place of "+ assign", what is typed in it, and how many times it
-    // was typed in or closed.
-    let open = RwSignal::new(false);
-    let typed = RwSignal::new(String::new());
-    let touched = StoredValue::new(0u64);
-    // The box closes, empty.
-    let shut = move || {
-        open.set(false);
-        typed.set(String::new());
-        touched.update_value(|times| *times += 1);
-    };
-    let close = Callback::new(move |()| {
-        shut();
-        error.set(None);
-    });
     // A new assignee, set here or anywhere else, closes the box.
     Effect::new(move |_| {
         assignee.track();
-        shut();
+        name_box.close();
     });
     // Assigns the task to the principal given, or to no one, as `me`.
     let assign_as = move |me: EntityId, chosen: Option<EntityId>| {
         spawn_local(async move {
-            match ops::assign(&graph(), me, task, chosen).await {
-                Ok(()) => {
-                    session::wrote(me);
-                    error.try_set(None)
-                }
-                Err(e) => error.try_set(Some(e.to_string())),
-            };
+            let assigned = ops::assign(&graph(), me, task, chosen).await;
+            if assigned.is_ok() {
+                session::wrote(me);
+            }
+            name_box.moved(assigned.map_err(|e| e.to_string()));
         });
     };
     let assign = Callback::new(move |chosen: Option<EntityId>| {
@@ -212,32 +181,17 @@ pub fn TaskAssignee(task: EntityId) -> impl IntoView {
     let take = Callback::new(move |()| {
         // Whoever the page acts as now makes the move, and the box is taken as it stands now,
         // whatever happens to either while the daemon is asked.
-        let (me, asked) = (session::me(), touched.get_value());
-        let (text, offered) = (typed.get_untracked(), offered.get_untracked());
+        let (taken, offered) = (name_box.take(session::me()), offered.get_untracked());
         spawn_local(async move {
-            let former = store::former_ids_for_principal_named(&text).await;
-            // The daemon's answer is for the box as it stood. Typed in or closed meanwhile, it
-            // leaves the answer behind, though it holds the same name again: that name is taken
-            // when its writer takes it.
-            if touched.try_get_value() != Some(asked) {
-                return;
-            }
-            let taken = match former {
+            let named = match store::former_ids_for_principal_named(taken.text()).await {
                 Ok(former) => {
                     let named = |name: &str| store::principal_named(name, &former).map(|p| p.map(|p| p.id()));
-                    assign_to(&text, &offered, named)
+                    assign_to(taken.text(), &offered, named)
                 }
-                Err(e) => Err(format!("`{}` could not be looked up: {e}", naming::bare(&text))),
+                Err(e) => Err(format!("`{}` could not be looked up: {e}", naming::bare(taken.text()))),
             };
-            match taken {
-                Ok(None) => close.run(()),
-                Ok(Some(chosen)) => {
-                    close.run(());
-                    if let Some(me) = me {
-                        assign_as(me, Some(chosen));
-                    }
-                }
-                Err(why) => error.set(Some(why)),
+            if let Some(Move { by, named }) = name_box.answered(taken, named) {
+                assign_as(by, Some(named));
             }
         });
     });
@@ -249,13 +203,13 @@ pub fn TaskAssignee(task: EntityId) -> impl IntoView {
         }
     });
     let list = format!("assignees-for-{}", fmt::short(task));
-    let moves = Moves { open, typed, touched, error, field, assign, take, close };
-    let shown = drawn(showing(assignee, open), moves, list.clone());
+    let moves = Moves { name_box, field, assign, take };
+    let shown = drawn(showing(assignee, name_box), moves, list.clone());
     view! {
         <span class="field-label">"assignee"</span>
         {shown}
         {labels::datalist(list, move || offered.get().into_iter().map(|(_, option)| option).collect())}
-        {move || error.get().map(|e| view! { <span class="error">{e}</span> })}
+        {move || name_box.refusal().map(|why| view! { <span class="error">{why}</span> })}
     }
 }
 
@@ -286,18 +240,10 @@ mod tests {
         // every write to a task, and whether the box is open.
         let answered = RwSignal::new(Some(id(1)));
         let assignee = Memo::new(move |_| answered.get());
-        let open = RwSignal::new(false);
-        let moves = Moves {
-            open,
-            typed: RwSignal::new(String::new()),
-            touched: StoredValue::new(0),
-            error: RwSignal::new(None),
-            field: NodeRef::new(),
-            assign: Callback::new(|_| {}),
-            take: Callback::new(|()| {}),
-            close: Callback::new(|()| {}),
-        };
-        let draw = drawn(showing(assignee, open), moves, "assignees".into());
+        let name_box = NameBox::new();
+        let moves =
+            Moves { name_box, field: NodeRef::new(), assign: Callback::new(|_| {}), take: Callback::new(|()| {}) };
+        let draw = drawn(showing(assignee, name_box), moves, "assignees".into());
         // How many times the control has been drawn, counted as the page draws it: again whenever
         // something that drawing it read has changed. No standing query is open here, so a drawing
         // that read one, which the page would draw again at every write, such as the stamp each
@@ -311,14 +257,14 @@ mod tests {
         // closes it on a new assignee leaves it: nothing is drawn again, so the keyboard's focus
         // stays on the button that unassigns and an open preview of the lozenge stays open.
         answered.set(Some(id(1)));
-        open.set(false);
+        name_box.close();
         assert_eq!(draws.get(), 1);
         // A new assignee is drawn, and so are unassigning and opening the box.
         answered.set(Some(id(2)));
         assert_eq!(draws.get(), 2);
         answered.set(None);
         assert_eq!(draws.get(), 3);
-        open.set(true);
+        name_box.open();
         assert_eq!(draws.get(), 4);
     }
 
