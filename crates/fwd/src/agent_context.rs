@@ -505,9 +505,9 @@ impl Contents {
     /// with records shown, one line each, a record of another project than its principal's naming
     /// that project, after its active tasks how many tasks it has in its backlog and how many on
     /// hold, when it has any, and what of each section could not be read; then what the agent is
-    /// told of keeping these lists true
-    /// ([`Contents::upkeep`]), `notices`, how to go on, and the last line: what was left out, and,
-    /// given `over` (the text's length and the budget), that it is longer than the budget.
+    /// told of keeping these lists true ([`Contents::upkeep`]), `notices`, how to go on, and the
+    /// last line: what was left out, and, given `over` (the text's length and the budget), that it
+    /// is longer than the budget.
     fn text(&self, shown: &Shown, words: usize, notices: &[String], over: Option<(usize, usize)>) -> String {
         if self.holdings.is_empty() {
             return [Some(self.unbound_line()), self.last_line(shown, words, over)]
