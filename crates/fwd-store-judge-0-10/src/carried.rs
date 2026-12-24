@@ -112,7 +112,8 @@ impl Events {
             ids.extend(members.iter().filter(|id| !ids.contains(id)).copied().collect::<Vec<_>>());
             (component, Rows { name: format!("{component:?}"), ids })
         };
-        Store::new(events, states, members.into_iter().map(table).collect())
+        let memberships = members.iter().map(|(component, ids)| (*component, ids.iter().copied().collect())).collect();
+        Store::new(events, states, members.into_iter().map(table).collect(), memberships)
     }
 
     pub fn event(&mut self, id: Id) -> &mut Event {
@@ -183,6 +184,15 @@ pub fn partner(old: Id) -> Id {
 pub fn own_property(store: &Store, label: &str, name: &str) -> Id {
     let component = store.catalog.labelled(label).find(|id| store.catalog.property_of(*id, name).is_some()).unwrap();
     store.catalog.property_of(component, name).unwrap()
+}
+
+/// What fwd's own component with this label has become, and what a property of it has that did not move.
+pub fn new_component(label: &str) -> Component {
+    Component::Defined(partner(OLD.catalog.labelled(label).next().unwrap()))
+}
+
+pub fn new_property(label: &str, name: &str) -> Property {
+    Property::Defined(partner(own_property(&OLD, label, name)))
 }
 
 /// The general component whose property is called `name`, and that property.

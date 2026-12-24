@@ -169,3 +169,6 @@ impl Holds<'_> {
         findings.count("new events without a partner in carried records: a task put on hold", 1);
     }
 }
+
+#[cfg(test)]
+mod tests;

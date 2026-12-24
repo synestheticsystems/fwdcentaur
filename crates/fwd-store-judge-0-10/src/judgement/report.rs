@@ -1,5 +1,6 @@
-//! The judge's report on two data folders, in a folder of its own. Four of its files have a form that the
-//! program which carries a store over writes too, so that what the two say can be held to each other.
+//! The judge's report on two data folders, in a folder of its own. The program that carries a store over goes by
+//! its verdict, and writes four of its files too, in the same form, so that what the two say can be held to each
+//! other.
 
 use std::fs;
 use std::io;
@@ -67,6 +68,7 @@ impl ReportFolder {
         self.file("record-map.tsv", &record_map(judgement))?;
         self.file("event-map.tsv", &event_map(judgement))?;
         self.file("not-carried.tsv", &not_carried(judgement, table))?;
+        self.file("counts.tsv", &counts(judgement))?;
         let verdict = json!({ "passed": passed, "old_store_sha256": old_sha256, "new_store_sha256": new_sha256 });
         self.file(VERDICT, &format!("{verdict}\n"))
     }
@@ -124,6 +126,21 @@ fn not_carried(judgement: &Judgement, table: &Table) -> String {
     let left = judgement.comparison.iter().flat_map(|comparison| &comparison.left);
     let new_id = |old| table.line_of(old).and_then(|line| line.new_id).map(|id| id.to_string()).unwrap_or_default();
     tsv(&["old record", "reason", "new id"], left.map(|(old, reason)| format!("{old}\t{reason}\t{}", new_id(*old))))
+}
+
+/// The counts that both programs make. One that is 0 has its line too.
+fn counts(judgement: &Judgement) -> String {
+    let row = |count: &str, kind: &str, project: &str, number: u64| format!("{count}\t{kind}\t{project}\t{number}");
+    let census = judgement.census.iter();
+    let by_project = census.clone().flat_map(|census| &census.by_project);
+    let by_project = by_project.map(|((kind, project), number)| row("new records", kind, project, *number));
+    let whole = census.flat_map(|census| &census.over_the_node);
+    let whole = whole.map(|(kind, number)| row("new records over the node", kind, "", *number));
+    let old = judgement.comparison.iter().flat_map(|comparison| comparison.account.lines());
+    let old = old.flat_map(|(what, tally)| {
+        [row("old records", &what, "", tally.records), row("old events", &what, "", tally.events)]
+    });
+    tsv(&["count", "kind", "project", "number"], by_project.chain(whole).chain(old))
 }
 
 #[cfg(test)]

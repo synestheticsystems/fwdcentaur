@@ -24,7 +24,7 @@ pub fn check_tables(store: &Store, file: &StoreFile, side: Side, findings: &mut 
 /// Whether the new store's rows say what its events and states do: which record is in which component,
 /// and in each component's table every present value of every member.
 pub fn check_rows(store: &Store, file: &StoreFile, findings: &mut Findings) -> Result<(), FileError> {
-    check_memberships(store, file, findings)?;
+    check_memberships(store, findings);
     let columns = columns_by_component(file, findings)?;
     let none = BTreeMap::new();
     let mut members: BTreeMap<Component, BTreeSet<Id>> = BTreeMap::new();
@@ -50,23 +50,16 @@ pub fn check_rows(store: &Store, file: &StoreFile, findings: &mut Findings) -> R
     Ok(())
 }
 
-fn check_memberships(store: &Store, file: &StoreFile, findings: &mut Findings) -> Result<(), FileError> {
-    let mut listed: BTreeSet<(Id, Component)> = BTreeSet::new();
-    for (id, key) in file.memberships()? {
-        match (Id::from_text(&id), Published::component(&key)) {
-            (Some(id), Ok(component)) => {
-                listed.insert((id, component));
-            }
-            (id, _) => findings.in_store(Check::Undecodable, Side::New, id, Some("a membership".to_owned())),
-        }
-    }
+fn check_memberships(store: &Store, findings: &mut Findings) {
+    let listed = store.memberships.iter();
+    let listed: BTreeSet<(Id, Component)> =
+        listed.flat_map(|(component, ids)| ids.iter().map(|id| (*id, *component))).collect();
     let records = store.records.iter();
     let added = records.flat_map(|(id, record)| record.components.iter().map(|component| (*id, *component))).collect();
     for (id, component) in listed.symmetric_difference(&added) {
         let name = store.catalog.name_of_component(*component);
         findings.in_store(Check::MembershipRowsNotOfEvents, Side::New, Some(*id), Some(name));
     }
-    Ok(())
 }
 
 /// The column of each property in the table of each component. The record's own id has one everywhere,

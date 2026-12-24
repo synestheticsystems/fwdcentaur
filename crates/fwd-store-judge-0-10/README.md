@@ -19,6 +19,7 @@ both are only read. Two runs on the same folders write the same report.
 | `record-map.tsv` | every old record that has a partner, with it |
 | `event-map.tsv` | every old event that has a partner, with it, their generation and their records |
 | `not-carried.tsv` | every old record that is not carried, with the reason, and the id that a definition has in the Commons now |
+| `counts.tsv` | the new records of each kind in each project, and over every project of the kinds that fwd reads so; and the old records and events, those that were carried and those left for each reason |
 | `report.txt` | the rest: every count, every check with the number of places where it does not hold, and each place by its old id, its new id and the name of the property, the component or the file, never by a value |
 
 With no `--report`, `--old` and `--new` are two store files. That form judges a store to which every record was
@@ -100,6 +101,17 @@ worked out from the old store, and is compared whole: its memberships, its value
 And a held task that was open or in progress has one event more, after all others, which sets its status to
 `on_hold`. No other event is without a partner. What was added bears the time of the old store's latest event, but
 for the comments of holds.
+
+## What fwd can read
+
+- fwd lists a kind of record by a read over several components, which passes over a record that is not in all of
+  them. So each kind is counted by the components that mark it and by those of its whole read, and the two are the
+  same records. Every record that is placed in a project is an intention, a quotation, a repository or a message.
+- No kind has more than 30,000 records in a project, and none that the daemon reads whole at its start has more
+  over all of them.
+- The messages that say they were edited, or resolved, are those that some old event edited or resolved.
+- In a store of more than 32,766 records, each of the ten properties that fwd selects messages by has a value in
+  some message. Without one the engine answers the selection by loading the whole store, and fails.
 
 ## What may differ
 

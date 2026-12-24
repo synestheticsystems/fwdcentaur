@@ -138,3 +138,6 @@ fn check_leads(rules: &Rules<'_>, places: &Places, added: &Added<'_>, findings: 
 fn beginning(id: &str) -> String {
     id.chars().take(PREFIX).collect()
 }
+
+#[cfg(test)]
+mod tests;

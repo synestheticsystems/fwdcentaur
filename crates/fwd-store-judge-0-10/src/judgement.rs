@@ -11,7 +11,10 @@ use crate::folder::{self, DataFolder, FolderError, NEW_STORE, OLD_STORE};
 use crate::soundness;
 use crate::store::{read, FileError, Former, Id, Published, Store, StoreFile};
 
+mod census;
 pub mod report;
+
+use census::Census;
 
 pub struct Judgement {
     findings: Vec<Finding>,
@@ -19,6 +22,8 @@ pub struct Judgement {
     /// Missing where the old store does not hold together: then the judge does not read it rightly, and
     /// nothing said of the new one would mean anything.
     comparison: Option<Comparison>,
+    /// Missing there too, and where two stores were judged and not two folders.
+    census: Option<Census>,
 }
 
 /// Judges the store in the new format in `new` against the one in the former format in `old`, as a store that
@@ -26,7 +31,7 @@ pub struct Judgement {
 pub fn judge_stores(old: &StoreFile, new: &StoreFile, table: &Table) -> Result<Judgement, FileError> {
     let mut findings = Findings::default();
     let compared = compare_stores(old, new, table, Stage::Carried, &mut findings)?;
-    Ok(Judgement::new(findings, compared.map(|compared| compared.comparison)))
+    Ok(Judgement::new(findings, compared.map(|compared| compared.comparison), None))
 }
 
 /// Judges the data folder `new` as the one that `old` was carried over to.
@@ -36,12 +41,16 @@ pub fn judge_folders(old: &DataFolder, new: &DataFolder, table: &Table) -> Resul
     let compared = compare_stores(&old_store, &new_store, table, Stage::Finished, &mut findings)?;
     let ids = compared.as_ref().map(|compared| JsonIds::new(&compared.old, &compared.comparison.pairing.records));
     folder::check(old, new, ids.as_ref(), &mut findings)?;
-    Ok(Judgement::new(findings, compared.map(|compared| compared.comparison)))
+    let census = compared
+        .as_ref()
+        .map(|compared| census::take(&compared.old, &compared.new, &compared.comparison.pairing, &mut findings));
+    Ok(Judgement::new(findings, compared.map(|compared| compared.comparison), census))
 }
 
 /// Two stores that were read, and how they compare.
 struct Compared {
     old: Store,
+    new: Store,
     comparison: Comparison,
 }
 
@@ -69,13 +78,13 @@ fn compare_stores(
     findings.count("new records", new_store.records.len() as u64);
     findings.count("new events", new_store.events.len() as u64);
     let comparison = compare(&old_store, &new_store, table, stage, findings);
-    Ok(Some(Compared { old: old_store, comparison }))
+    Ok(Some(Compared { old: old_store, new: new_store, comparison }))
 }
 
 impl Judgement {
-    fn new(findings: Findings, comparison: Option<Comparison>) -> Self {
+    fn new(findings: Findings, comparison: Option<Comparison>, census: Option<Census>) -> Self {
         let (findings, counts) = findings.into_parts();
-        Self { findings, counts, comparison }
+        Self { findings, counts, comparison, census }
     }
 
     pub fn passes(&self) -> bool {

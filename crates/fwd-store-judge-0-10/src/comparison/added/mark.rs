@@ -57,3 +57,6 @@ pub fn check<'a>(rules: &Rules<'_>, added: Added<'a>, findings: &mut Findings) -
     let others = added.into_iter().filter(|(id, _)| !ids.contains(id)).collect();
     (Mark { component: component.map(Component::Defined), migration: property.map(Property::Defined) }, others)
 }
+
+#[cfg(test)]
+mod tests;

@@ -59,7 +59,7 @@ fn a_report_on_values_that_differ_says_none_of_them() {
     }
     let (findings, counts, comparison) = judged_in_memory(&OLD, &new.store());
     let differ = findings.iter().filter(|finding| finding.check == Check::ValueDiffers).count();
-    let report = Judgement { findings, counts, comparison: Some(comparison) }.to_string();
+    let report = Judgement { findings, counts, comparison: Some(comparison), census: None }.to_string();
     let mut said = 0;
     for record in OLD.records.values().filter(|record| matches!(record.components.first(), Some(Component::Defined(_))))
     {

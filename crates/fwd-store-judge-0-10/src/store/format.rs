@@ -2,7 +2,7 @@
 //! here; how each encodes an event, a value and a key is in a module of its own. Whatever is stored must
 //! decode and must encode back to the very bytes that stand there.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -97,7 +97,17 @@ pub fn read<F: Format>(file: &StoreFile, side: Side, findings: &mut Findings) ->
         }
         tables.insert(component, Table { name, ids });
     }
-    Ok(Store::new(events, states, tables))
+    let mut memberships: BTreeMap<Component, BTreeSet<Id>> = BTreeMap::new();
+    for (id, key) in file.memberships()? {
+        match (Id::from_text(&id), F::component(&key)) {
+            (Some(record), Ok(component)) => {
+                memberships.entry(component).or_default().insert(record);
+            }
+            (None, _) => unreadable(&id, "a membership", DecodeError::Id),
+            (_, Err(error)) => unreadable(&id, "a membership", error),
+        }
+    }
+    Ok(Store::new(events, states, tables, memberships))
 }
 
 fn state<F: Format>(row: &StateRow) -> Result<(Id, State), DecodeError> {

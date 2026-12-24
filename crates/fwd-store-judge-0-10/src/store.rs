@@ -136,12 +136,19 @@ pub struct Store {
     pub events: Vec<Event>,
     pub records: BTreeMap<Id, Record>,
     pub tables: BTreeMap<Component, Table>,
+    /// The records that the engine lists as in each component.
+    pub memberships: BTreeMap<Component, BTreeSet<Id>>,
     pub catalog: Catalog,
     by_id: HashMap<Id, usize>,
 }
 
 impl Store {
-    pub fn new(events: Vec<Event>, states: BTreeMap<Id, State>, tables: BTreeMap<Component, Table>) -> Self {
+    pub fn new(
+        events: Vec<Event>,
+        states: BTreeMap<Id, State>,
+        tables: BTreeMap<Component, Table>,
+        memberships: BTreeMap<Component, BTreeSet<Id>>,
+    ) -> Self {
         let mut records: BTreeMap<Id, Record> = BTreeMap::new();
         for (id, state) in states {
             records.entry(id).or_default().state = Some(state);
@@ -156,7 +163,7 @@ impl Store {
         }
         let by_id = events.iter().enumerate().map(|(at, event)| (event.id, at)).collect();
         let catalog = Catalog::of(&records);
-        Self { events, records, tables, catalog, by_id }
+        Self { events, records, tables, memberships, catalog, by_id }
     }
 
     pub fn event(&self, id: Id) -> Option<&Event> {

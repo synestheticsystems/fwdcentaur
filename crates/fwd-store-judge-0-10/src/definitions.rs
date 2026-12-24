@@ -5,6 +5,7 @@
 //! judgement alike. So every line is held against what both catalogs say.
 
 use std::collections::BTreeSet;
+use std::fmt;
 
 use crate::store::Id;
 
@@ -32,6 +33,15 @@ pub enum Label {
     Commons(&'static str),
     /// The label of one of fwd's own.
     Own(&'static str),
+}
+
+impl fmt::Display for Label {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Label::Commons(label) => write!(f, "{COMMONS}{label}"),
+            Label::Own(label) => f.write_str(label),
+        }
+    }
 }
 
 /// The label of an intention's component in the old catalog, and the name of its description there.

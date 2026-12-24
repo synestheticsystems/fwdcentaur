@@ -4,13 +4,16 @@ use std::path::Path;
 
 use super::{ReportError, ReportFolder, VERDICT};
 use crate::carried::{carried, fixture_folder, judged, partner, record, OLD, TABLE};
+use crate::findings::Findings;
 use crate::folder::{DataFolder, NEW_STORE};
-use crate::judgement::Judgement;
+use crate::judgement::{census, Judgement};
 
 /// The judgement on the fixture's store and the one it was carried over to in memory.
 fn good() -> Judgement {
-    let (findings, counts, comparison) = judged(&OLD, &carried(&OLD).store());
-    Judgement { findings, counts, comparison: Some(comparison) }
+    let new = carried(&OLD).store();
+    let (findings, counts, comparison) = judged(&OLD, &new);
+    let census = census::take(&OLD, &new, &comparison.pairing, &mut Findings::default());
+    Judgement { findings, counts, comparison: Some(comparison), census: Some(census) }
 }
 
 /// Writes the report on `judgement` into a folder, with a file in the place of the new store.
@@ -79,6 +82,23 @@ fn the_maps_name_every_pair_and_the_records_left_have_their_reason() {
     assert!(left.contains(&line), "{line}");
     let title = crate::carried::own_property(&OLD, "task", "title");
     assert!(left.contains(&format!("{title}\tmoved definition\t")));
+}
+
+#[test]
+fn the_counts_that_both_programs_make_have_a_line_each_and_one_for_a_kind_that_a_project_has_none_of() {
+    let scratch = tempfile::tempdir().unwrap();
+    let counts = rows(&write(&good(), scratch.path()), "counts.tsv", "count\tkind\tproject\tnumber");
+    // Thirteen kinds in two projects, five over both, and six accounts of records and of events.
+    assert_eq!(counts.len(), 26 + 5 + 12);
+    for line in [
+        "new records\tdecision\tb24e7d08-95a1-4f36-9c60-7e18d3a2f54b\t0",
+        "new records\tmessage\t6f1c2a90-3b5d-4c7e-8a21-0d9e4b7c5f13\t35",
+        "new records over the node\tmessage\t\t41",
+        "old events\tundone session record\t\t3",
+        "old records\tcarried\t\t462",
+    ] {
+        assert!(counts.iter().any(|count| count == line), "{line}");
+    }
 }
 
 #[test]
