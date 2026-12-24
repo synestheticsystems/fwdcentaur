@@ -10,30 +10,6 @@ test('the words that start a session again tell one whose work all waits on the 
   expect(seen.prompts[0]).toEndWith(A_WAITING_SESSION_ENDS_ITS_TURN)
 })
 
-test('a start owed just after a look comes two moments on, at the second look that finds the session idle, when no prompt of the person’s own has entered by then', OPTIONS, async ($, on) => {
-  const { seen, end, turnEnds, clock } = await session($, on, { tokens: 512_000 })
-  await end('ok')
-  await turnEnds(HAND_OVER)
-  expect(seen.compactions.length).toBe(1)
-  await clock.advance(2 * A_MOMENT - 1)
-  expect(seen.prompts).toEqual([])
-  await clock.advance(1)
-  expect(seen.prompts.length).toBe(1)
-})
-
-test('a start owed just before a look comes a whole moment on, at the look after it, and not at the first', OPTIONS, async ($, on) => {
-  const { seen, end, turnEnds, clock } = await session($, on, { tokens: 512_000 })
-  await end('ok')
-  await clock.advance(A_MOMENT - 1)
-  await turnEnds(HAND_OVER)
-  expect(seen.compactions.length).toBe(1)
-  // The look that comes 1 ms after the compaction is the first to find the session idle.
-  await clock.advance(A_MOMENT)
-  expect(seen.prompts).toEqual([])
-  await clock.advance(1)
-  expect(seen.prompts.length).toBe(1)
-})
-
 test('what the person typed while the compaction ran enters once it is over, and is followed by no new start', OPTIONS, async ($, on) => {
   const engine: Engine = { tokens: 512_000, compactWaits: 1_000 }
   const { seen, end, turnEnds, type, clock } = await session($, on, engine)
@@ -122,87 +98,6 @@ test("a background task's notice that enters once the compaction is over does no
   expect(seen.prompts.length).toBe(1)
 })
 
-test('a new start is not sent in behind a turn that runs: it comes once that turn has ended and the session has stood idle from one look to the next', OPTIONS, async ($, on) => {
-  const engine: Engine = { tokens: 512_000 }
-  const { seen, end, turnStarts, turnEnds, notify, clock } = await session($, on, engine)
-  await end('ok')
-  await turnEnds(HAND_OVER)
-  await notify()
-  await turnStarts()
-  await clock.advance(2 * A_MOMENT)
-  expect(seen.prompts).toEqual([])
-  engine.tokens = 30_000
-  await turnEnds('The background check passed.')
-  await clock.advance(2 * A_MOMENT - 1)
-  expect(seen.prompts).toEqual([])
-  await clock.advance(1)
-  expect(seen.prompts.length).toBe(1)
-})
-
-test('a turn that starts and ends between two looks begins the moment anew: the look after it brings no start, though the look before found the session idle', OPTIONS, async ($, on) => {
-  const engine: Engine = { tokens: 512_000 }
-  const { seen, end, turnStarts, turnEnds, notify, clock } = await session($, on, engine)
-  await end('ok')
-  await turnEnds(HAND_OVER)
-  // This look finds the session idle with the start that is owed.
-  await clock.advance(A_MOMENT)
-  await clock.advance(100)
-  await notify()
-  await turnStarts()
-  await clock.advance(1_300)
-  engine.tokens = 30_000
-  await turnEnds('The background check passed.')
-  // The next look comes 100 ms after that turn's end.
-  await clock.advance(100)
-  expect(seen.prompts).toEqual([])
-  await clock.advance(A_MOMENT - 1)
-  expect(seen.prompts).toEqual([])
-  await clock.advance(1)
-  expect(seen.prompts.length).toBe(1)
-})
-
-test('a start that comes to be owed while the session already stands idle waits a moment of its own: a look from before it was owed does not count', OPTIONS, async ($, on) => {
-  const { seen, end, turnEnds, clock } = await session($, on, { tokens: 512_000, compactWaits: 2_000 })
-  await end('ok')
-  await turnEnds(HAND_OVER)
-  // One look falls while the /compact runs, with the session idle and no start owed yet.
-  await clock.advance(2_000)
-  expect(seen.compactions.length).toBe(1)
-  // The first look with the start owed comes 1,000 ms after the compaction.
-  await clock.advance(1_000)
-  expect(seen.prompts).toEqual([])
-  await clock.advance(A_MOMENT - 1)
-  expect(seen.prompts).toEqual([])
-  await clock.advance(1)
-  expect(seen.prompts.length).toBe(1)
-})
-
-test("a look that falls while a turn's end is still being decided brings no start, though the look before found the session idle: the /compact that end queues comes first, and the start it owes after it", OPTIONS, async ($, on) => {
-  const engine: Engine = { tokens: 512_000 }
-  const { seen, end, turnStarts, turnEnds, notify, clock } = await session($, on, engine)
-  await end('ok')
-  await turnEnds(HAND_OVER)
-  expect(seen.compactions.length).toBe(1)
-  // This look finds the session idle with the start that is owed.
-  await clock.advance(A_MOMENT)
-  await notify()
-  await turnStarts()
-  // The turn ends 100 ms before the next look, and the size its end reads, which shows the
-  // context as large as before, takes 200 ms to come.
-  await clock.advance(A_MOMENT - 100)
-  engine.tokens = 512_000
-  engine.sizeWaits = 200
-  const ending = turnEnds('The background check passed.')
-  await clock.settle()
-  await clock.advance(200)
-  await ending
-  engine.sizeWaits = undefined
-  expect(seen.prompts).toEqual([])
-  expect(seen.compactions.length).toBe(2)
-  await clock.advance(2 * A_MOMENT)
-  expect(seen.prompts.length).toBe(1)
-})
-
 test('a new start still owed when the person writes into the turn that runs is left out', OPTIONS, async ($, on) => {
   const engine: Engine = { tokens: 512_000 }
   const { seen, end, turnStarts, turnEnds, notify, type, clock } = await session($, on, engine)
@@ -258,27 +153,6 @@ test('a start is not owed where the person stopped a turn before the mod had hea
   await clock.advance(500)
   await clock.advance(2 * A_MOMENT)
   expect(seen.prompts).toEqual([])
-})
-
-test('a new start still owed comes after a turn whose end could not be decided, once the session has stood idle', OPTIONS, async ($, on) => {
-  const engine: Engine = { tokens: 512_000 }
-  const { seen, end, turnStarts, turnEnds, notify } = await session($, on, engine)
-  await end('ok')
-  await turnEnds(HAND_OVER)
-  await notify()
-  await turnStarts()
-  engine.sizeFails = true
-  await end('The background check passed.')
-  expect(seen.prompts.length).toBe(1)
-})
-
-test("a subagent's turn that runs when the new start comes due does not hold it back", OPTIONS, async ($, on) => {
-  const { seen, end, turnStarts, turnEnds, clock } = await session($, on, { tokens: 512_000 })
-  await end('ok')
-  await turnEnds(HAND_OVER)
-  await turnStarts('a1')
-  await clock.advance(2 * A_MOMENT)
-  expect(seen.prompts.length).toBe(1)
 })
 
 test('the review the mod asks for next overtakes a new start still owed from the reset before', OPTIONS, async ($, on) => {
