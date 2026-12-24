@@ -16,8 +16,11 @@
 //! - An id is asked about once, however many readers name it, and what the daemon answered is
 //!   kept for as long as a reader names the id and no longer ([`Asked`]), as the page keeps a
 //!   record it names and does not list (`followed.rs`), so that nothing here grows with the
-//!   page's life. A former id is written by the move that renumbers records and by nothing else,
-//!   so the page reads it once and does not listen.
+//!   page's life. The page reads it once and does not listen. A project gains former ids in two
+//!   ways: a move that renumbers records writes them, and a task that moves here from another
+//!   project brings its own and those of its messages and relations (`fwd_core::task_move`). So a
+//!   reference already on screen that names one of those by a former id goes on saying that
+//!   nothing here has it until its readers let it go, and may need the page loaded again.
 //! - A read that failed is told apart from the answer that the project keeps no such former id
 //!   ([`FormerIdAnswer`]), and neither it nor a read still under way is taken for an id that
 //!   nothing holds: what says so of an id asks here first ([`Renumbered::unanswered`]). It is made
