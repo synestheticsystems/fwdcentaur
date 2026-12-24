@@ -131,6 +131,8 @@ fn from_the_first_value_on_every_write_of_it_is_carried_with_its_constant() {
         vec![written(None, None, "open")],
         vec![written(Some(4), None, "closed")],
     ];
+    let creation = translation.event(&record).operations();
+    assert_eq!(creation.0, [translation.adds(note)], "a change of which nothing is left is left out");
     for (event, expected) in events.iter().zip(expected) {
         assert_eq!(translation.event(event).operations().0, expected);
     }
@@ -171,8 +173,8 @@ fn a_value_that_must_stay_and_is_cleared_is_refused() {
 
 #[test]
 fn a_write_that_neither_follows_the_first_value_nor_comes_before_it_is_refused() {
-    // Between two that both give the value first, and between one that does and one that clears it; the
-    // second is each time of a later generation, so that no generation decides it.
+    // Beside the first value, another that gives one, one that clears it and one that sets what says more of
+    // it. Each is of a later generation than the first, which does not say that it comes after.
     for (beside, name) in [(at(2), None), (None, None), (None, string("a"))] {
         let Store { mut made, plan, note, status, edited, editor, .. } = a_store();
         let record = made.record(&[note], &[]);
@@ -184,6 +186,15 @@ fn a_write_that_neither_follows_the_first_value_nor_comes_before_it_is_refused()
         assert_refused!(refusal(&made, &plan), later,
             Refusal::BesideTheFirstValue { property, first: of } if (*property, *of) == (written.0, first));
     }
+
+    // Nor does an earlier generation say that it comes before.
+    let Store { mut made, plan, note, status, edited, .. } = a_store();
+    let record = made.record(&[note], &[]);
+    let between = made.update(record, &[], &[(status, string("open"))]);
+    let first = made.update_after(Clock(vec![(2, between)]), record, &[], &[(edited, at(1))]);
+    let clearing = made.update_after(Clock(vec![(1, record)]), record, &[], &[(edited, None)]);
+    assert_refused!(refusal(&made, &plan), clearing,
+        Refusal::BesideTheFirstValue { property, first: of } if (*property, *of) == (edited, first));
 }
 
 #[test]

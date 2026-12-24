@@ -58,7 +58,8 @@ enum Place {
     Before,
     /// In that event or after it.
     FromThenOn,
-    /// On another branch than that event, whose id this is.
+    /// On another branch than that event, whose id this is. Even a cleared value cannot be left out there: of
+    /// a later generation it stood over the first one.
     Beside(Id32),
 }
 
