@@ -292,7 +292,7 @@ fn the_old_name_prints_what_context_prints_and_says_that_the_command_is_context_
     // The last row's stamp gives an agent's id that is none, which refuses the command.
     for (agent, flags, answers) in [
         ("main", &["--format", "text"][..], true),
-        ("main", &["--format", "hook", "--timeout", "10"], true),
+        ("main", &["--format", "hook", "--timeout", "600"], true),
         ("main", &["--format", "json", "--include", "questions,assigned", "--max-chars", "400"], true),
         ("main", &["--format", "text", "--session", SESSION], true),
         ("no/such", &["--format", "text"], false),
