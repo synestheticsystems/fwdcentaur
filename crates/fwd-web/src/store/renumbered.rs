@@ -20,7 +20,10 @@
 //!   so the page reads it once and does not listen.
 //! - A read that failed is told apart from the answer that the project keeps no such former id
 //!   ([`Answer`]), and neither it nor a read still under way is taken for an id that nothing
-//!   holds: what says so of an id asks here first ([`Renumbered::unanswered`]).
+//!   holds: what says so of an id asks here first ([`Renumbered::unanswered`]). It is made again
+//!   once each time the connection to the daemon comes back ([`Renumbered::ask_again_on_return`]),
+//!   and never at a settling: while the connection is down a read fails at once and runs its
+//!   readers again, and what they then name would have it made again without end.
 //! - A name typed into a picker is read where the page can wait, in the task its event's callback
 //!   starts ([`own_former_ids_starting`]), and only when it may be an id: a whole id, or its first
 //!   six characters or more ([`may_be_ids`]). A name of fewer characters is no start of an id by
@@ -39,6 +42,7 @@ use super::{lock, Arrivals};
 use crate::followed::{self, Leases};
 use crate::session::graph;
 use ankurah::error::RetrievalError;
+use ankurah::signals::{Subscribe, SubscriptionGuard};
 use ankurah::EntityId;
 use futures::future::try_join_all;
 use fwd_core::former_ids::FormerIds;
@@ -105,7 +109,8 @@ struct Asked {
     /// What the daemon answered of each id it was asked about, [`Answer::Waiting`] until it has:
     /// the ids some reader named when the ids were last settled.
     answers: BTreeMap<EntityId, Answer>,
-    /// The ids whose first reader came since the ids were last settled.
+    /// The ids whose first reader came since the ids were last settled, and those whose read
+    /// failed, once the connection has come back since ([`Asked::ask_again`]).
     named: BTreeSet<EntityId>,
     /// The ids whose last reader went since the ids were last settled.
     gone: BTreeSet<EntityId>,
@@ -187,6 +192,20 @@ impl Asked {
         }
     }
 
+    /// The connection to the daemon came back: each id whose read failed is taken as one newly
+    /// named, which the next settling asks about, once, and whose answer the page waits for
+    /// meanwhile. Gives those ids, and whether a settling must be put on its way for them.
+    fn ask_again(&mut self) -> (Vec<EntityId>, bool) {
+        let failed = self.answers.iter().filter(|(_, answer)| matches!(answer, Answer::Failed(_)));
+        let failed: Vec<EntityId> = failed.map(|(id, _)| *id).collect();
+        for id in &failed {
+            self.answers.remove(id);
+        }
+        self.named.extend(&failed);
+        let settle = self.wants_settling(!failed.is_empty());
+        (failed, settle)
+    }
+
     /// The record `id` names now, as far as the page can tell: the record it was renumbered to,
     /// once the daemon has answered that it is an id that record had before, and `id` itself
     /// otherwise: until the daemon has answered, when the project keeps no such former id, and
@@ -261,6 +280,26 @@ impl Renumbered {
         Some(unanswered)
     }
 
+    /// Asks again about the ids whose read failed each time the connection to the daemon comes back
+    /// ([`Asked::ask_again`]), for as long as the guard is kept, and runs their readers again, which
+    /// then wait for the answer. `connected` says whether the connection is up: the socket client
+    /// tells its listeners so once for each connection, when the daemon can be asked.
+    pub(super) fn ask_again_on_return(&self, connected: &impl Subscribe<bool>) -> SubscriptionGuard {
+        let this = self.clone();
+        connected.subscribe(move |up: bool| {
+            if !up {
+                return;
+            }
+            let (asked_again, settle) = lock(&this.asked).ask_again();
+            if settle {
+                this.settle();
+            }
+            for id in asked_again {
+                this.readers.fire(id);
+            }
+        })
+    }
+
     /// Settles the ids ([`Asked::settle`]) once the readers running now have named what they
     /// name: keeps nothing of the readers of an id let go, and asks the daemon about each id it
     /// was not asked about, each in a read of its own. As a read ends, its answer is kept and the
@@ -333,6 +372,8 @@ pub async fn own_former_ids_starting(typed: &[&str]) -> Result<FormerIds, Retrie
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ankurah::signals::Mut;
+    use leptos::prelude::{ArcMemo, Get};
 
     fn id(n: u8) -> EntityId {
         EntityId::from_bytes([n; 32])
@@ -492,6 +533,53 @@ mod tests {
         assert_eq!(asked.unanswered(id(3)), None);
         asked.give_back(id(1));
         assert_eq!(asked.unanswered(id(1)), None);
+    }
+
+    /// A read that failed is made again once at each return of the connection, for an id a reader
+    /// still names, and at no settling between: a settling that made it again would do so for as
+    /// long as the daemon is away, each failure running the readers that put the next on its way.
+    #[test]
+    fn a_failed_read_is_made_again_once_when_the_connection_comes_back_and_at_no_settling() {
+        let renumbered = Renumbered::default();
+        let asked = || lock(&renumbered.asked);
+        let failed = || Answer::Failed("the daemon is away".into());
+        let connection = Mut::new(true);
+        let _watch = renumbered.ask_again_on_return(&connection.read());
+        for n in 1..=3 {
+            asked().take(id(n), Standing::NotListed);
+        }
+        let asking = asked().settle().asking;
+        connection.set(false);
+        assert!(asked().answered(id(1), asking, failed()));
+        assert!(asked().answered(id(2), asking, failed()));
+        assert!(asked().answered(id(3), asking, Answer::NotFormer));
+        // Its reader runs again, as it does when its answer arrives, and another id is named.
+        asked().give_back(id(1));
+        asked().take(id(1), Standing::NotListed);
+        asked().take(id(4), Standing::NotListed);
+        assert_eq!(settled(&mut asked()), (vec![id(4)], vec![]), "the failed reads are not made again");
+        let told = ArcMemo::new({
+            let renumbered = renumbered.clone();
+            move |_| renumbered.unanswered(id(1))
+        });
+        assert_eq!(told.get(), Some(followed::Answer::Failed("the daemon is away".into())));
+        // The last reader of 2 goes, which puts a settling on its way, and the connection returns.
+        asked().give_back(id(2));
+        connection.set(true);
+        assert_eq!(told.get(), Some(followed::Answer::Waiting), "its reader runs again, and waits again");
+        let Settled { asking, ask, let_go } = asked().settle();
+        assert_eq!((ask, let_go), (vec![id(1)], vec![id(2)]), "1 alone: 2 has no reader, 3 and 4 no failed read");
+        // It fails again: no settling makes it again until the connection has come back once more.
+        assert!(asked().answered(id(1), asking, failed()));
+        assert_eq!(settled(&mut asked()), (vec![], vec![]));
+        connection.set(false);
+        assert_eq!(settled(&mut asked()), (vec![], vec![]), "a connection that is lost asks nothing");
+        assert_eq!(asked().ask_again(), (vec![id(1)], true), "a return puts a settling on its way");
+        let Settled { asking, ask, .. } = asked().settle();
+        assert_eq!(ask, vec![id(1)]);
+        assert!(asked().answered(id(1), asking, Answer::Renumbered(id(9))));
+        assert_eq!(asked().current(id(1)), id(9), "the daemon has answered");
+        assert_eq!(asked().ask_again(), (vec![], false), "and nothing is left to ask again");
     }
 
     #[test]

@@ -55,7 +55,7 @@ use wasm_bindgen_futures::spawn_local;
 
 use crate::clock;
 use crate::followed::{Answer, Following};
-use crate::session::graph;
+use crate::session::{self, graph};
 use crate::thread::Model;
 use renumbered::{Renumbered, Standing};
 use std::fmt;
@@ -101,7 +101,8 @@ struct Store {
     arrivals: Arrivals,
     /// The relations at each entity (`relations_of`).
     ends: Ends,
-    /// What keeps the two above current, for as long as the page.
+    /// What keeps the two above current, and has a failed read of `renumbered`'s made again when the
+    /// connection comes back, for as long as the page.
     _watching: Vec<SubscriptionGuard>,
     /// What the first open asked for, which holds for as long as the page.
     opened_with: OpenedWith,
@@ -250,6 +251,9 @@ pub fn open_with(tasks: Tasks, reads: &[Collection]) -> Result<(), String> {
     {
         watching.extend(records);
     }
+    let renumbered = Renumbered::default();
+    let connected = session::client().connection_state().map(|state| state.to_string() == "Connected");
+    watching.push(renumbered.ask_again_on_return(&connected));
     let store = Store {
         here: graph.record(),
         tasks,
@@ -262,7 +266,7 @@ pub fn open_with(tasks: Tasks, reads: &[Collection]) -> Result<(), String> {
         anchors,
         decisions,
         answered: ArcRwSignal::new(false),
-        renumbered: Renumbered::default(),
+        renumbered,
         arrivals,
         ends,
         _watching: watching,
