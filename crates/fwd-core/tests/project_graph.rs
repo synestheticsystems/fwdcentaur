@@ -4,10 +4,10 @@
 //! refused. And the reads a project's graph makes beyond its own records: an id a record holds,
 //! followed into whichever project its record is in; the relations that touch a record, whichever
 //! project made them, which only that project changes; the ids of every project, and the former
-//! ids that start with what someone types, which an id someone types may name; and the record that
-//! an id from before a renumbering names now, the project's own before another's. Last, a read of
-//! the project's own: its former ids that start with an id, which answers on a store too large to
-//! read whole, with none of another project's.
+//! ids that start with what someone types, which an id someone types may name; a read of the
+//! project's own, its former ids that start with an id, which answers on a store too large to read
+//! whole, with none of another project's; and last, the record that an id from before a renumbering
+//! names now, the project's own before another's.
 
 // What this suite shares with others of the crate: a store too large to read whole.
 mod common;
