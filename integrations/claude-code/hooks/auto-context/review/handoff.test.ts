@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { A_MOMENT, HAND_OVER, OPTIONS, session, skillToolForHandoff } from '../testing/session'
-import type { Engine } from '../testing/session'
+import type { Engine, HandoffName } from '../testing/session'
 
 // A handoff passes the work to another agent or a fresh session: the mod leaves all that follows it
 // to the person. The same cases with a review for a reset, which the mod does act on, are in
@@ -10,31 +10,36 @@ import type { Engine } from '../testing/session'
 const DROPPED_BY_HAND = 'a record review was run by hand, so the reset this mod had under way is dropped'
 const DROPPED_BY_THE_AGENT = 'the session ran the handoff skill to pass its work on, so the reset this mod had under way is dropped'
 
-test('a /handoff the person runs is neither told to end nor ended, and no compaction and no new start follow it', OPTIONS, async ($, on) => {
-  const { seen, toasts, end, batch, typeHandoff, stored } = await session($, on, { tokens: 490_000 })
-  await typeHandoff()
-  expect(await batch(505_000)).toEqual({})
-  expect(await batch(560_000)).toEqual({})
-  await end(HAND_OVER)
-  expect(seen).toEqual({ reviews: [], compactions: [], prompts: [] })
-  expect(toasts).toEqual([])
-  expect(stored()).toEqual({ phase: 'watching', nextAskAt: 660_000 })
-  // The turn after it is told to end again, once the context has grown.
-  expect((await batch(661_000)).additionalContext?.length).toBe(1)
-})
+/** The names an engine may raise a typed /handoff by. */
+const RAISED_AS: readonly HandoffName[] = ['fwd:handoff', 'handoff']
 
-test('a /handoff the person runs while the mod waits for its own review drops the reset, and the mod says so', OPTIONS, async ($, on) => {
-  const engine: Engine = { tokens: 512_000 }
-  const { seen, toasts, end, typeHandoff } = await session($, on, engine)
-  await end('ok')
-  await typeHandoff()
-  await end(HAND_OVER)
-  expect(seen).toEqual({ reviews: [expect.any(String)], compactions: [], prompts: [] })
-  expect(toasts.some(t => t.includes(DROPPED_BY_HAND))).toBe(true)
-  engine.tokens = 613_000
-  await end('ok')
-  expect(seen.reviews.length).toBe(2)
-})
+for (const name of RAISED_AS) {
+  test(`a /handoff the person runs is neither told to end nor ended, and no compaction and no new start follow it: raised as ${name}`, OPTIONS, async ($, on) => {
+    const { seen, toasts, end, batch, typeHandoff, stored } = await session($, on, { tokens: 490_000 })
+    await typeHandoff(name)
+    expect(await batch(505_000)).toEqual({})
+    expect(await batch(560_000)).toEqual({})
+    await end(HAND_OVER)
+    expect(seen).toEqual({ reviews: [], compactions: [], prompts: [] })
+    expect(toasts).toEqual([])
+    expect(stored()).toEqual({ phase: 'watching', nextAskAt: 660_000 })
+    // The turn after it is told to end again, once the context has grown.
+    expect((await batch(661_000)).additionalContext?.length).toBe(1)
+  })
+
+  test(`a /handoff the person runs while the mod waits for its own review drops the reset, and the mod says so: raised as ${name}`, OPTIONS, async ($, on) => {
+    const engine: Engine = { tokens: 512_000 }
+    const { seen, toasts, end, typeHandoff } = await session($, on, engine)
+    await end('ok')
+    await typeHandoff(name)
+    await end(HAND_OVER)
+    expect(seen).toEqual({ reviews: [expect.any(String)], compactions: [], prompts: [] })
+    expect(toasts.some(t => t.includes(DROPPED_BY_HAND))).toBe(true)
+    engine.tokens = 613_000
+    await end('ok')
+    expect(seen.reviews.length).toBe(2)
+  })
+}
 
 test('a hand-over that the agent wrote with the handoff skill in a turn that was told to end is followed by no compaction', OPTIONS, async ($, on) => {
   const { seen, toasts, end, batch, agentHandsOff, stored } = await session($, on, { tokens: 400_000 })

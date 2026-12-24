@@ -16,6 +16,16 @@ test('a /fwd:auto-context typed by hand is not compacted, and the mod waits befo
   expect(seen.reviews.length).toBe(1)
 })
 
+test('a review the person typed is theirs where the engine raises its command by the bare name', OPTIONS, async ($, on) => {
+  const { seen, end, batch, typeReview, stored } = await session($, on, { tokens: 490_000 })
+  await typeReview('auto-context')
+  expect(stored()).toEqual({ phase: 'watching', nextAskAt: 500_000, review: 'person' })
+  expect(await batch(560_000)).toEqual({})
+  await end(HAND_OVER)
+  expect(seen).toEqual({ reviews: [], compactions: [], prompts: [] })
+  expect((await batch(661_000)).additionalContext?.length).toBe(1)
+})
+
 test('a /fwd:auto-context the person types as the first turn after a compaction is theirs, and the reset is done by the size that turn shows', OPTIONS, async ($, on) => {
   const engine: Engine = { tokens: 512_000 }
   const { seen, end, typeReview, stored } = await session($, on, engine)

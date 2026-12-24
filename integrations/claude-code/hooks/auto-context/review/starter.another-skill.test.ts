@@ -68,7 +68,7 @@ test("another skill that is loaded between the person's /fwd:auto-context and it
 test("a subagent's load of any skill is taken for no review", OPTIONS, async ($, on) => {
   const { seen, end, batch, loadSkill } = await session($, on, { tokens: 400_000 })
   const subagentLoadsEach = async () => {
-    for (const skill of ['fwd:auto-context', 'fwd:handoff', ANOTHER_REVIEW, NO_REVIEW] as const) {
+    for (const skill of ['fwd:auto-context', 'fwd:handoff', ANOTHER_REVIEW, NO_REVIEW]) {
       await loadSkill(undefined, skill)
       expect(await batch(450_000, 'a1', { tool_name: 'Skill', tool_input: { skill } })).toEqual({})
     }

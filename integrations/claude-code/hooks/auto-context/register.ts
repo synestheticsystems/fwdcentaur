@@ -8,11 +8,11 @@ import { mainTurnCompleted, sizeControlled } from './turn'
 
 /**
  * The commands of the plugin's two skills that run a record review: the reset's own, and the one
- * for work that passes to another agent or a fresh session. The engine raises a command typed by
- * its bare name, /handoff, by its full one. The list stands in this file, where `claude plugin
- * validate` can read what the hook matches.
+ * for work that passes to another agent or a fresh session. Each stands here by its bare name too,
+ * since an engine may raise a command by the name it was typed by. The list stands in this file,
+ * where `claude plugin validate` can read what the hook matches.
  */
-const REVIEW_COMMANDS = ['fwd:auto-context', 'fwd:handoff'] as const
+const REVIEW_COMMANDS = ['fwd:auto-context', 'auto-context', 'fwd:handoff', 'handoff'] as const
 
 // Auto-context, the one reset a session's context gets: when the context has passed a set size, the
 // session reviews its record, writes a hand-over, is compacted to it and goes on by itself.
