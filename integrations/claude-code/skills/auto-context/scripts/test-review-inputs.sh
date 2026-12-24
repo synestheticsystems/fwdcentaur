@@ -49,8 +49,9 @@ check 'that command prints exactly the messages left out' test "$(bash -c "$(pri
 
 # fwd's answer for the session: its Active Intentions, then what else its agent holds, which the
 # review reads on its own; guidance for agents goes to standard error. It is asked for them with no
-# daemon started for it, within thirty seconds, up to 8,000 characters, and as text.
-fake_fwd held '[ "$*" = "context --session short --no-autostart --timeout 30 --max-chars 8000 --format text" ] || exit 3
+# daemon started for it, within thirty seconds, up to 8,000 characters, and as text. The arguments are
+# counted too, since a flag quoted together with its value reads the same once they are joined.
+fake_fwd held '[ $# -eq 10 ] && [ "$*" = "context --session short --no-autostart --timeout 30 --max-chars 8000 --format text" ] || exit 3
 echo "fwd: This command works in no scope." >&2
 cat <<EOF
 Active Intentions (1):
@@ -78,8 +79,9 @@ out=$(with down short); status=$?
 check 'when fwd fails, it still exits 0 and says the intentions could not be read, why, and what to run' \
   test "$status $(intentions <<< "$out")" = '0 (could not be read: fwd: the daemon is not running. Run it yourself: fwd context --session short)'
 fake_fwd late 'echo "fwd: nothing to show: it did not finish within 30s"'
-check 'when fwd runs out of time, it says so the same way' \
-  test "$(intentions <<< "$(with late short)")" = '(could not be read: it did not finish within 30s. Run it yourself: fwd context --session short)'
+out=$(with late short); status=$?
+check 'when fwd runs out of time, it still exits 0 and says so the same way' \
+  test "$status $(intentions <<< "$out")" = '0 (could not be read: it did not finish within 30s. Run it yourself: fwd context --session short)'
 
 # Past its bound fwd keeps every title but leaves out the last intentions' words, and its answer's
 # last line, after the rest of what the agent holds, says how many kept theirs.

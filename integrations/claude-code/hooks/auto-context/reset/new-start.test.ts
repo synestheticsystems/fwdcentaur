@@ -124,7 +124,8 @@ test("another session's message queued while the compaction ran begins the turn 
   engine.nextWriteAnsweredAfter = 500
   await clock.advance(1_000)
   expect(seen.compactions.length).toBe(1)
-  await $.prompt.submit({ text: 'Another session reports.', wait: false, origin: { kind: 'peer' } })
+  const entered = await $.prompt.submit({ text: 'Another session reports.', wait: false, origin: { kind: 'peer' } })
+  expect(entered.text).toBe('Another session reports.')
   await turnStarts()
   await clock.advance(500 + 2 * A_MOMENT)
   expect(seen.prompts).toEqual([])
