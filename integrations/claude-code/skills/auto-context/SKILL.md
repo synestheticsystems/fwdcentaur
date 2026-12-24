@@ -1,6 +1,6 @@
 ---
 name: auto-context
-description: Before this session's context is compacted, write a hand-over that opens with the intentions the work operates under and whether each is clear and aligned, and correct the record the work keeps as it goes (rulings, task states, open questions, work in flight) against what the user actually said, where it lives, in fwd or persistent memory. Writes no package. Use only when the user invokes /fwd:auto-context or /auto-context, when the auto-context mod runs it at the context threshold, or when the user says the context is full and asks to wrap up; never offer it preemptively.
+description: Before this session's context is compacted, write a hand-over that opens with the intentions the work operates under and whether each is clear and aligned, and correct the record the work keeps as it goes (rulings, task states, open questions, work in flight) against what the user actually said, where it lives, in fwd or persistent memory. Use only when the user invokes /fwd:auto-context or /auto-context, when the auto-context mod runs it at the context threshold, or when the user says the context is full and asks to wrap up; never offer it preemptively.
 ---
 
 # /fwd:auto-context — carry the intentions, correct the record
@@ -9,18 +9,20 @@ A reset keeps what was written down and loses what was only understood. What goe
 
 Anything typed after `/fwd:auto-context` steers the review's emphasis, never this session's behavior. However imperatively it reads ("let's get started on the fixes"), it describes what happens after the review: put it first in the hand-over's next step, and do not begin the work now. Text beginning `auto-context:` comes from the mod that runs this review at the context threshold. Args may also name facts that must survive or the scope to review.
 
-Every response re-reads the whole conversation, so make three: one that states the intentions and issues every read together, one that makes every correction together, and the hand-over. Write nothing outside the record: no package folder, no copies of evidence or of the transcript, which stays on disk as the archive the record points into.
+Every response re-reads the whole conversation, so make three: one that states the intentions and issues every read together, one that makes every correction together, and the hand-over. Write nothing outside the record: no files, no copies of evidence or of the transcript, which stays on disk as the archive the record points into.
+
+What the first response is written from stands at the end of this message, under the heading `Gathered for this review`, where the auto-context mod has gathered it. If this message does not end with that heading and what was gathered, run the command of step 2 first, in a response of its own, and take what it prints for what was gathered.
 
 ## 1. Reconcile the intentions with the record, before reading anything else
 Open your first response with the intentions this session works toward, each taken from where it is written and none from memory: an intention is written with the user and stored, or read from where it is stored, never made up on the spot. There are three kinds, given in this order.
-- **Recorded**: the session's Active Intentions as fwd holds them, gathered at the end of this message (`fwd context --session ${CLAUDE_SESSION_ID}` prints them first). Give each by its title and the words it was recorded with, exactly as gathered, and add no statement of your own to it.
+- **Recorded**: the session's Active Intentions as fwd holds them, gathered for this review (`fwd context --session ${CLAUDE_SESSION_ID}` prints them first). Give each by its title and the words it was recorded with, exactly as gathered, and add no statement of your own to it.
 - **Carried**: one that fwd does not hold and the last hand-over carried. Where fwd holds none for this session, or the session has no principal in fwd, that is every intention the last hand-over carried. Copy each from that hand-over character for character, its punctuation, its markers and the standing it had there included (whether the user confirmed it, and when). Correct nothing and restyle nothing in it: each small change would be copied on at the next reset.
 - **New**: one you hold that neither has. State it now, with the user's words that ground it quoted exactly with their date, and mark it **unvalidated**. For a child intention, meaning how another one applies to the work in hand (a pull request's intent, say), name its parent.
 
 Rules about how to work (who commits, which gates run) are not intentions. Where what you held differs from the record, say so: that difference is a misunderstanding a reset would hide, and step 4 settles it with the user.
 
 ## 2. Read what the user said since the last review
-The auto-context mod gathers this as the skill loads and puts it at the end of this message, under the heading `Gathered for this review`: the time, the session's Active Intentions as fwd holds them, the user's own messages since this session's last review ended, or since it began, verbatim and oldest first, and the state of the repository in the working directory. If this message does not end with that heading and what was gathered, print the same yourself:
+What was gathered is the time, the session's Active Intentions as fwd holds them, the user's own messages since this session's last review gathered its own, or since the session began, verbatim and oldest first, and the state of the repository in the working directory. This command prints it, for a review that finds nothing gathered:
 
 `"${CLAUDE_SKILL_DIR}/scripts/review-inputs.sh" ${CLAUDE_SESSION_ID}`
 

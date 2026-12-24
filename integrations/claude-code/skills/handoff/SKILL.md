@@ -1,6 +1,6 @@
 ---
 name: handoff
-description: When this session's work passes to another agent or to a fresh session, correct the record the work keeps (rulings, task states, open questions, work in flight) against what the user actually said, and write a hand-over for a reader who has nothing else, with the intentions the work operates under, the next step, where this session's transcript is and a line to start the reader with. Writes no package. Use only when the user invokes /handoff or asks to hand the work to another agent or to a fresh session; never offer it preemptively.
+description: When this session's work passes to another agent or to a fresh session, correct the record the work keeps (rulings, task states, open questions, work in flight) against what the user actually said, and write a hand-over for a reader who has nothing else, with the intentions the work operates under, the next step, where this session's transcript is and a line to start the reader with. Use only when the user invokes /handoff or asks to hand the work to another agent or to a fresh session; never offer it preemptively.
 ---
 
 # /handoff — pass the work on
@@ -16,7 +16,7 @@ The file names two values by placeholders, a dollar sign and a name in braces, w
 - `CLAUDE_SESSION_ID` is `${CLAUDE_SESSION_ID}`.
 - `CLAUDE_SKILL_DIR` is `${CLAUDE_SKILL_DIR}/../auto-context`.
 
-What `## 2. Read what the user said since the last review` reads is gathered as this skill loads and stands at the end of this message, under the heading `Gathered for this review`. If this message does not end with that heading and what was gathered, print the same yourself:
+What the steps read first is gathered as this skill loads and stands at the end of this message, under the heading `Gathered for this review`. If this message does not end with that heading and what was gathered, print the same yourself, in the response that reads the steps:
 
 `"${CLAUDE_SKILL_DIR}/../auto-context/scripts/review-inputs.sh" ${CLAUDE_SESSION_ID}`
 
