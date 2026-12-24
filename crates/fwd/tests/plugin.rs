@@ -6,9 +6,8 @@
 //! crates/fwd/src/claude_code.rs, and binding and the subject's precedence in fwd-core's
 //! tests/agents.rs; these tests hold the script, the manifests and fwd together. The inbox hooks
 //! (integrations/claude-code/settings.example.json) are run the same way, given their event's JSON
-//! on standard input, and act for the agent whose hook fired. The scripts of the automatic reset
-//! (integrations/claude-code/skills/auto-context/scripts) are run by the tests they carry; its
-//! module's own tests run in Claude Code's engine (`claude plugin test integrations/claude-code`).
+//! on standard input, and act for the agent whose hook fired. The texts and the scripts of the
+//! plugin's automatic reset are tested in auto_context.rs.
 
 use anyhow::{anyhow, Result};
 use fwd_core::anchoring::git;
@@ -186,91 +185,6 @@ fn the_manifests_name_the_plugin_its_hooks_its_module_and_its_skills() {
     assert!(plugin().join("hooks/auto-context/register.ts").is_file());
     for skill in ["fwd-lead", "fwd-triage", "fwd-implementer", "auto-context", "handoff"] {
         assert!(plugin().join("skills").join(skill).join("SKILL.md").is_file(), "{skill}");
-    }
-}
-
-/// The steps of a record review stand once, in the auto-context skill, and the handoff skill has its
-/// agent read them there. A file that is read is not filled in as a loaded skill is, so the handoff
-/// skill gives the values of the placeholders in the steps. It must not have its agent load the
-/// other skill: the module would take the review for one that a reset follows.
-#[test]
-fn the_handoff_skill_sends_its_reader_to_the_steps_and_loads_no_other_skill() {
-    let read = |skill: &str| {
-        std::fs::read_to_string(plugin().join("skills").join(skill).join("SKILL.md")).expect("the skill's text")
-    };
-    let (handoff, review) = (read("handoff"), read("auto-context"));
-    // What stands between backticks in a text, on one line.
-    let quoted = |text: &str| -> Vec<String> {
-        text.lines()
-            .flat_map(|line| line.split('`').skip(1).step_by(2).map(str::to_owned).collect::<Vec<_>>())
-            .collect()
-    };
-    let beside = "${CLAUDE_SKILL_DIR}/../auto-context";
-
-    let steps_file = format!("`{beside}/SKILL.md`");
-    assert!(
-        handoff.lines().any(|line| line.contains("with the Read tool") && line.contains(&steps_file)),
-        "it has the steps read as a file, by their path beside its own folder"
-    );
-    let named_files: Vec<String> = handoff
-        .split(&format!("{beside}/"))
-        .skip(1)
-        .map(|rest| rest.chars().take_while(|c| !matches!(c, '`' | '"' | ' ')).collect())
-        .collect();
-    assert!(named_files.iter().any(|file| file == "scripts/review-inputs.sh"), "{named_files:?}");
-    for file in &named_files {
-        assert!(plugin().join("skills/handoff/../auto-context").join(file).is_file(), "{file}");
-    }
-
-    let headings: Vec<&str> = review.lines().filter(|line| line.starts_with("## ")).collect();
-    let named_headings: Vec<String> = quoted(&handoff).into_iter().filter(|text| text.starts_with("## ")).collect();
-    for heading in &named_headings {
-        assert!(
-            headings.contains(&heading.as_str()),
-            "the auto-context skill has no heading {heading:?}: {headings:?}"
-        );
-    }
-    let (after_the_reset, steps) = headings.split_last().expect("headings");
-    assert!(steps.iter().zip(1..).all(|(step, n)| step.starts_with(&format!("## {n}. "))), "{steps:?}");
-    for named in [steps.last().expect("steps"), after_the_reset] {
-        assert!(named_headings.iter().any(|heading| heading == named), "it says where the steps end: {named:?}");
-    }
-    let gathered = "Gathered for this review";
-    for text in [&handoff, &review] {
-        assert!(quoted(text).iter().any(|heading| heading == gathered), "the heading of the gathered inputs");
-    }
-
-    let first_step = review.find("\n## 1. ").expect("the first step");
-    let end_of_steps = review.find(after_the_reset).expect("the last heading");
-    let placeholders: Vec<&str> = review[first_step..end_of_steps]
-        .split("${")
-        .skip(1)
-        .map(|rest| rest.split('}').next().expect("a closing brace"))
-        .collect();
-    assert!(placeholders.contains(&"CLAUDE_SESSION_ID"), "{placeholders:?}");
-    for name in placeholders {
-        assert!(
-            handoff.lines().any(|line| line.starts_with(&format!("- `{name}` is `${{"))),
-            "the steps hold the placeholder {name}, and the handoff skill gives no value for it"
-        );
-    }
-
-    for loading in ["Skill tool", "fwd:auto-context", "`/auto-context"] {
-        assert!(!handoff.contains(loading), "it names {loading:?}, by which its agent could load the other skill");
-    }
-}
-
-/// The scripts of the auto-context skill carry their own tests, against made-up transcripts and a
-/// made-up fwd.
-#[test]
-fn the_reset_scripts_pass_their_own_checks() {
-    for test in ["test-after-compaction.sh", "test-hand-over.sh", "test-review-inputs.sh", "test-user-messages.sh"] {
-        let out = Command::new(plugin().join("skills/auto-context/scripts").join(test))
-            .output()
-            .unwrap_or_else(|e| panic!("{test}: {e}"));
-        let said = String::from_utf8_lossy(&out.stdout);
-        let failed: Vec<&str> = said.lines().filter(|line| !line.starts_with("pass")).collect();
-        assert!(out.status.success(), "{test}: {}\n{}", failed.join("\n"), String::from_utf8_lossy(&out.stderr));
     }
 }
 
