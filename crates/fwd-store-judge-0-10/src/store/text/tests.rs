@@ -44,13 +44,13 @@ fn an_edit_that_builds_on_one_that_is_not_there_is_refused() {
 }
 
 #[test]
-fn characters_written_one_by_one_and_at_once_are_one_edit() {
-    let at_once = edits(3, &[&|t, x| t.push(x, "a\u{1F6A2}b")]);
-    let one_by_one = Texts::new();
-    for edit in edits(3, &[&|t, x| t.push(x, "a"), &|t, x| t.push(x, "\u{1F6A2}"), &|t, x| t.push(x, "b")]) {
-        one_by_one.apply(&edit).unwrap();
-    }
-    assert_eq!(read(&at_once[0]), read(&one_by_one.state()));
+fn edits_put_together_without_being_made_are_the_one_they_amount_to() {
+    // `yrs` keeps the pieces of such an edit apart, where a document joins them, and counts the ship as two.
+    let one_by_one = edits(3, &[&|t, x| t.push(x, "a"), &|t, x| t.push(x, "\u{1F6A2}"), &|t, x| t.push(x, "c")]);
+    let together = yrs::merge_updates_v2(&one_by_one).unwrap();
+    let at_once = edits(3, &[&|t, x| t.push(x, "a\u{1F6A2}c")]);
+    assert_ne!(together, at_once[0]);
+    assert_eq!(read(&together), read(&at_once[0]));
 }
 
 #[test]

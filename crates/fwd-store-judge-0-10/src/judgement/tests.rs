@@ -39,6 +39,8 @@ fn every_check_that_does_not_hold_is_named_and_not_the_first_alone() {
         assert!(report.contains(&format!("  {places}\t{}\n", check.says())), "{report}");
     }
     assert!(report.contains("  -\t-\tstray\t"), "{report}");
+    let missing = format!("\t-\t-\t{}", Check::OldRecordWithoutPartner.says());
+    assert_eq!(report.lines().filter(|line| line.ends_with(&missing)).count(), 482, "each place has a line");
 }
 
 #[test]

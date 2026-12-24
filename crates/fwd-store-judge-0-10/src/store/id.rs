@@ -52,6 +52,7 @@ mod tests {
         assert_eq!(Id::from_text(&text), Some(id));
         for other in [&text[..42], &format!("{text}A"), &text.replace('B', "+"), ""] {
             assert_eq!(Id::from_text(other), None, "{other:?}");
+            assert!(!Id::shapes(other), "{other:?}");
         }
     }
 }

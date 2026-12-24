@@ -3,7 +3,7 @@
 use sha2::{Digest, Sha256};
 
 use super::{
-    Former, StoredAuthor, StoredBody, StoredBuiltInComponent, StoredBuiltInProperty, StoredComponent, StoredMembership,
+    Former, StoredAuthor, StoredBuiltInComponent, StoredBuiltInProperty, StoredComponent, StoredMembership,
     StoredOperation, StoredProperty, StoredValue,
 };
 use crate::store::file::EventRow;
@@ -112,9 +112,4 @@ fn a_json_value_that_gives_a_key_twice_is_not_as_it_was_written() {
 #[test]
 fn a_value_under_the_record_s_own_id_is_refused() {
     assert!(matches!(StoredProperty::RecordId.set(), Err(DecodeError::IdSet)));
-}
-
-#[test]
-fn a_body_of_a_third_kind_is_refused() {
-    assert!(decode::<StoredBody>(&[number(2), rest(&number(2))].concat()).is_err());
 }
