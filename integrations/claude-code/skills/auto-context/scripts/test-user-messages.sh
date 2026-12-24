@@ -76,6 +76,12 @@ jq -cn '{type: "user", timestamp: "2026-10-27T11:00:00.000Z", origin: {kind: "hu
 check 'a message that names the user as its origin is theirs, though it begins as what the mod writes does' \
   test "$("$scripts/user-messages.sh" "$named" | cut -f 2,3)" = $'turn\tauto-context: turn it off for this session.\nmid-turn\tauto-context: and leave it off.'
 
+quoting=$work/quoting.jsonl
+jq -cn '{type: "user", timestamp: "2026-10-27T11:10:00.000Z", origin: {kind: "human"}, message: {role: "user", content: "Leave rows with \"type\": \"tool_result\" out."}},
+  {type: "user", timestamp: "2026-10-27T11:11:00.000Z", message: {role: "user", content: [{type: "tool_result", tool_use_id: "tu1", content: [{type: "text", text: "12 rows"}]}]}}' > "$quoting"
+check 'a message that names a kind of row in quotes is printed, and a tool’s result is not' \
+  test "$("$scripts/user-messages.sh" "$quoting" | cut -f 3)" = 'Leave rows with "type": "tool_result" out.'
+
 answers=$work/answers.jsonl
 for time in 06:10 06:10 06:12; do jq -cn --arg t "2026-10-27T$time:00.000Z" '{type: "user", timestamp: $t, origin: {kind: "human"}, message: {role: "user", content: "yes"}}'; done > "$answers"
 check 'a row that the transcript holds twice is printed once, and the same words said at another time are printed again' \

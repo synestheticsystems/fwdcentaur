@@ -4,7 +4,7 @@ A Claude Code session has a context of limited size. Auto-context resets it befo
 
 - **the mod**, `hooks/auto-context/`: a hooks module, code that Claude Code runs inside the session. It decides when a reset is due, asks for the review, compacts and starts the session again.
 - **the skill**, `skills/auto-context/SKILL.md`: the steps of the record review and the form of the hand-over.
-- **the scripts**, `skills/auto-context/scripts/`: `review-inputs.sh` prints what a review reads first, `user-messages.sh` the user's own words from a transcript, and `after-compaction.sh` what a session is told after a compaction.
+- **the scripts**, `skills/auto-context/scripts/`: `review-inputs.sh` prints what a review reads first, `user-messages.sh` the user's own words from a transcript, and `after-compaction.sh` what a session is told after a compaction. `transcript.jq` says for all of them which rows of a transcript are the user's own words, and what a hand-over is known by.
 
 A second skill, `skills/handoff/SKILL.md`, runs the same review for work that passes to another agent or a fresh session ("Passing the work on", below).
 
@@ -85,6 +85,8 @@ The mod keeps out of four things.
 ## What the review is given
 
 A review re-reads the whole conversation with every request it makes, so it should spend none on fetching what it reads first. As the skill of a review loads, `auto-context` or `handoff`, the mod runs `review-inputs.sh` and puts what it prints at the end of the skill's text: the time, the session's Active Intentions as fwd holds them (`fwd context`), the user's own messages since the last review, and the state of the repository in the working directory. The skill's text runs no command of its own, so a script that fails cannot keep it from loading; the review then runs the script itself. The script is run only for these two skills as this plugin brings them, since a repository can ship a skill of the same name.
+
+The transcript of a long session runs to hundreds of megabytes, and what the review needs of it is a few kilobytes. So the script goes through it once, and parses only the lines that can hold the user's words or a review's last line. The mod gives it two minutes, four times what the engine would, since a busy machine can hold up even that; a script that is still running then is stopped, and the review fetches its inputs itself.
 
 ## What is held where
 

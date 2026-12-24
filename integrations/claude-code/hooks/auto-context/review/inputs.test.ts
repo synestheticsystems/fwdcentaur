@@ -1,9 +1,10 @@
-import { expect, test } from 'claude-code/testing'
+import { expect, mock, test } from 'claude-code/testing'
 import type { Engine as TestEngine } from 'claude-code/testing'
 import type { On, SkillPromptArgs } from 'claude-code'
 
 import { OPTIONS } from '../testing/session'
 import { REVIEW_DROPPED, reviewArgs } from '../words'
+import { INPUTS_GATHERED_WITHIN } from './inputs'
 
 /** Where a skill comes from, as the engine says it of the skill it expands. */
 type Origin = Pick<SkillPromptArgs, 'source' | 'pluginName' | 'path'>
@@ -22,8 +23,11 @@ const INPUTS =
   "Time now: 2026-11-13T23:32Z\n\nThe user's own messages since the last review, oldest first (time, kind, text):\n" +
   '2026-11-13T23:30:00.000Z\tturn\tLand parity first.\n\nRepository in the working directory:\n(not a git repository)\n'
 
-/** How a run of the script ends: with a status and what it printed, or without ever starting. */
-type Run = { exitCode: number; stdout: string } | { cannotStart: string }
+/** How long the engine lets a script run that is given no limit, in milliseconds. */
+const ENGINES_OWN_LIMIT = 30_000
+
+/** How a run of the script ends: with a status and what it printed, without ever starting, or not before the time it is given is over, when the engine stops it. */
+type Run = { exitCode: number; stdout: string } | { cannotStart: string } | 'neverEnds'
 
 /**
  * Stands for the engine beneath the mod: expands a skill to the text it was given, answers the
@@ -32,20 +36,25 @@ type Run = { exitCode: number; stdout: string } | { cannotStart: string }
 function engine(on: On, run: Run) {
   const ran: (readonly string[])[] = []
   const toasts: string[] = []
+  const clock = mock.clock(on)
   on('ui.toast', (_, e) => {
     toasts.push(JSON.stringify(e))
     return { value: undefined }
   })
   on('session.id', () => ({ value: 'session-1' }))
   on('skill.prompt', (_, e) => ({ text: e.text }))
-  on('process.run', (_, e) => {
+  on('process.run', async (_, e) => {
     ran.push(e.argv)
+    if (run === 'neverEnds') {
+      await clock.sleep(e.init?.timeoutMs ?? ENGINES_OWN_LIMIT)
+      throw new Error('it is still running')
+    }
     if ('cannotStart' in run) {
       throw new Error(run.cannotStart)
     }
     return { value: { ...run, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
-  return { ran, toasts }
+  return { ran, toasts, clock }
 }
 
 /** Loads a skill as the engine does when it expands the skill's text for the model, and answers the text the model reads. */
@@ -72,6 +81,16 @@ test("a script that cannot be run leaves the skill's text as it was, and the mod
   const { toasts } = engine(on, { cannotStart: 'ENOENT' })
   expect(await load($, PLUGINS_SKILL)).toBe(SKILL_TEXT)
   expect(toasts.some(toast => toast.includes('review-inputs.sh did not run') && toast.includes('the review fetches its inputs itself'))).toBe(true)
+})
+
+test('a script that is still running after the two minutes it is given is not waited for, and the mod says that it did not finish', OPTIONS, async ($, on) => {
+  const { toasts, clock } = engine(on, 'neverEnds')
+  const loading = load($, PLUGINS_SKILL)
+  await clock.advance(INPUTS_GATHERED_WITHIN - 1)
+  expect(toasts).toEqual([])
+  await clock.advance(1)
+  expect(await loading).toBe(SKILL_TEXT)
+  expect(toasts).toEqual([expect.stringContaining('review-inputs.sh did not finish within 120 seconds; the review fetches its inputs itself')])
 })
 
 test('a script that fails leaves the text as it was, whatever it printed, and the mod says so', OPTIONS, async ($, on) => {
