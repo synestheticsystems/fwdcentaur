@@ -66,6 +66,16 @@ fn a_comment_of_a_hold_that_gives_another_reason_is_a_fault() {
 }
 
 #[test]
+fn a_hold_for_no_reason_gets_a_comment_that_says_nothing() {
+    let hold = own_property(&OLD, "task", "hold");
+    let mut old = Events::of(&OLD);
+    let held = OLD.records[&record(HELD)].state.as_ref().unwrap().values[&Property::Defined(hold)].event;
+    *old.values(hold).find(|(event, _)| *event == held).unwrap().1 = text("");
+    let old = old.store();
+    assert_eq!(faults(&old, &carried(&old).store()), [].into());
+}
+
+#[test]
 fn a_comment_of_a_hold_made_wrong_and_put_right_by_a_second_event_is_a_fault() {
     let status = new_property("message", "status");
     let found = faults_after(|new| {

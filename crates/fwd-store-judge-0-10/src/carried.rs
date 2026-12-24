@@ -186,11 +186,12 @@ pub fn own_property(store: &Store, label: &str, name: &str) -> Id {
     store.catalog.property_of(component, name).unwrap()
 }
 
-/// What fwd's own component with this label has become, and what a property of it has that did not move.
+/// What fwd's own component with this label has become.
 pub fn new_component(label: &str) -> Component {
     Component::Defined(partner(OLD.catalog.labelled(label).next().unwrap()))
 }
 
+/// What a property of fwd's own that did not move has become.
 pub fn new_property(label: &str, name: &str) -> Property {
     Property::Defined(partner(own_property(&OLD, label, name)))
 }

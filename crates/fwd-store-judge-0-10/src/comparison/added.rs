@@ -3,12 +3,12 @@
 //! every task that was on hold the comment that gives the reason, with the event that puts the task on hold.
 //! Every one of them is worked out from the old store, and the new one must hold just these.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use super::pairing::Pairing;
 use crate::definitions::{minted_ids, own_component, own_property, Table, Translation};
 use crate::findings::{Check, Findings, Side};
-use crate::store::{Component, Entries, Id, Operation, Property, Record, Store, Texts, Value};
+use crate::store::{Component, Entries, Event, Id, Operation, Property, Record, Store, TextChange, Texts, Value};
 
 mod former_ids;
 mod holds;
@@ -118,38 +118,44 @@ impl Rules<'_> {
         }
     }
 
-    /// Checks the creation event of an added record: one change of values, one edit of a text, and then its
-    /// memberships.
+    /// Checks the creation event of an added record against what it must be.
     fn check_making(&self, id: Id, record: &Record, making: &Making, findings: &mut Findings) {
         let Some(event) = self.new.creation_of(record) else { return };
         if event.timestamp != making.time {
             findings.in_store(Check::AddedAtAnotherTime, Side::New, Some(event.id), None);
         }
-        let mut fails = |check, property: Property| {
-            findings.in_store(check, Side::New, Some(id), Some(self.new.catalog.name_of(property)));
+        let Some((entries, edit)) = made_in(event, &making.components) else {
+            return findings.in_store(Check::AddedRecordNotOfItsShape, Side::New, Some(id), None);
         };
-        if let [Operation::Changes(changes), Operation::Edits(edits), memberships @ ..] = &event.operations[..] {
-            let added: Vec<Component> = event.memberships().collect();
-            let once = added.len() == making.components.len() && added.len() == memberships.len();
-            if let ([entries], [edit], true) =
-                (&changes[..], &edits[..], once && added.iter().copied().collect::<BTreeSet<_>>() == making.components)
-            {
-                let properties: BTreeSet<&Property> = entries.keys().chain(making.entries.keys()).collect();
-                for property in properties {
-                    if entries.get(property) != making.entries.get(property) {
-                        fails(Check::AddedValueDiffers, *property);
-                    }
-                }
-                let written = Texts::of_state(&edit.bytes).and_then(|texts| texts.read()).ok();
-                let (key, text) = &making.text;
-                if written != Some(BTreeMap::from([(*key, text.clone())])) {
-                    fails(Check::AddedValueDiffers, Property::Defined(*key));
-                }
-                return;
-            }
+        let properties: BTreeSet<&Property> = entries.keys().chain(making.entries.keys()).collect();
+        let mut differ: Vec<Property> = properties
+            .into_iter()
+            .filter(|property| entries.get(property) != making.entries.get(property))
+            .copied()
+            .collect();
+        let (key, text) = &making.text;
+        let mut written = Texts::of_state(&edit.bytes).and_then(|texts| texts.read()).unwrap_or_default();
+        // A text that nothing was written to is not there, and says what an empty one says.
+        if written.remove(key).unwrap_or_default() != *text || !written.is_empty() {
+            differ.push(Property::Defined(*key));
         }
-        findings.in_store(Check::AddedRecordNotOfItsShape, Side::New, Some(id), None);
+        for property in differ {
+            let name = self.new.catalog.name_of(property);
+            findings.in_store(Check::AddedValueDiffers, Side::New, Some(id), Some(name));
+        }
     }
+}
+
+/// The one change of values and the one edit of a text that a record is made with, where the event has these, in
+/// this order, and after them a membership in each of `components` and in no other.
+fn made_in<'a>(event: &'a Event, components: &BTreeSet<Component>) -> Option<(&'a Entries, &'a TextChange)> {
+    let [Operation::Changes(changes), Operation::Edits(edits), memberships @ ..] = &event.operations[..] else {
+        return None;
+    };
+    let ([entries], [edit]) = (&changes[..], &edits[..]) else { return None };
+    let added: BTreeSet<Component> = event.memberships().collect();
+    // As many operations as components: each is a membership, and none is there twice.
+    (added == *components && memberships.len() == components.len()).then_some((entries, edit))
 }
 
 fn text(text: &str) -> Option<Value> {
