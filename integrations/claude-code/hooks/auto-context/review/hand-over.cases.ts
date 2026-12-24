@@ -17,5 +17,11 @@ export const LAST_LINE_CASES: readonly { what: string; text: string; reviewedAt:
   { "what": "a last line with words after the time", "text": "Next: land parity.\n\nRecord reviewed at 2026-11-03T21:40Z, in haste", "reviewedAt": null },
   { "what": "a last line that is indented", "text": "Next: land parity.\n\n  Record reviewed at 2026-11-03T21:40Z", "reviewedAt": null },
   { "what": "a last line whose time names no zone", "text": "Next: land parity.\n\nRecord reviewed at 2026-11-03T21:40", "reviewedAt": null },
-  { "what": "a last line that gives the day alone", "text": "Next: land parity.\n\nRecord reviewed at 2026-11-03", "reviewedAt": null }
+  { "what": "a last line that gives the day alone", "text": "Next: land parity.\n\nRecord reviewed at 2026-11-03", "reviewedAt": null },
+  { "what": "a hand-over with spaces after the time, on its last line", "text": "Next: land parity.\n\nRecord reviewed at 2026-11-03T21:40Z  ", "reviewedAt": "2026-11-03T21:40Z" },
+  { "what": "a last line whose time gives an offset", "text": "Next: land parity.\n\nRecord reviewed at 2026-11-03T21:40+00:00", "reviewedAt": null },
+  { "what": "a last line whose time gives parts of a second", "text": "Next: land parity.\n\nRecord reviewed at 2026-11-03T21:40:07.123Z", "reviewedAt": null },
+  { "what": "a last line in bold", "text": "Next: land parity.\n\n**Record reviewed at 2026-11-03T21:40Z**", "reviewedAt": null },
+  { "what": "a last line with a byte order mark after the time", "text": "Next: land parity.\n\nRecord reviewed at 2026-11-03T21:40Z\ufeff", "reviewedAt": null },
+  { "what": "a last line with a next-line character after the time", "text": "Next: land parity.\n\nRecord reviewed at 2026-11-03T21:40Z\u0085", "reviewedAt": null }
 ]

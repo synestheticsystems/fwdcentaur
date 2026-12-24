@@ -20,8 +20,9 @@ def text: if type == "string" then . else [.[]? | select(.type == "text") | .tex
 # The time on the last line of a hand-over from a record review, and nothing for any other text. The
 # line must be the last that is not blank: one quoted in a sentence, or shown in an example, makes no
 # hand-over. The auto-context mod reads it by the same rule (hooks/auto-context/review/hand-over.ts),
-# and hand-over.cases.ts beside that file holds both to it.
-def reviewed_at: capture("(^|\\n)Record reviewed at (?<time>[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(:[0-9]{2})?Z)\\s*\\z").time;
+# and hand-over.cases.ts beside that file holds both to it. The blanks are written out, since \s is not
+# the same set in the two languages.
+def reviewed_at: capture("(^|\\n)Record reviewed at (?<time>[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}(:[0-9]{2})?Z)[ \\t\\r\\n]*\\z").time;
 
 # What a row holds in the person's own words, as [kind, text], and nothing where it holds none. kind
 # is "turn" for an ordinary message, "mid-turn" for one typed while a turn was running, and "command"

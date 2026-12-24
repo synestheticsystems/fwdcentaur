@@ -6,9 +6,10 @@ import { notice } from '../words'
  * The last line of the hand-over a review prints; the skill fixes its form. It is the last line of the
  * message that is not blank: a line quoted in a sentence, or shown in an example with something after
  * it, makes no hand-over. The scripts read it by the same rule (`reviewed_at` in
- * skills/auto-context/scripts/transcript.jq), and hand-over.cases.ts holds both to it.
+ * skills/auto-context/scripts/transcript.jq), and hand-over.cases.ts holds both to it. The blanks are
+ * written out, since `\s` is not the same set in the two languages.
  */
-const RECORD_REVIEWED = /(?:^|\n)Record reviewed at \d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?Z\s*$/
+const RECORD_REVIEWED = /(?:^|\n)Record reviewed at \d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2})?Z[ \t\r\n]*$/
 
 /** What a look for a review's hand-over came to: one found, none in what was looked through, or why the mod could not look. */
 export type HandOverSearch = 'found' | 'none' | { unread: string }
