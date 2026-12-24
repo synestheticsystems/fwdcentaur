@@ -54,6 +54,18 @@ impl Record {
     pub fn value(&self, property: &PropertyId) -> Option<&Value> {
         self.present.get(property)?.value.as_ref()
     }
+
+    /// The events of the record that `event` follows, whatever stands between them. Generations do not
+    /// tell: of two events on different branches one can have the lower generation and not come before.
+    pub fn before(&self, event: &Id32) -> HashSet<Id32> {
+        let parents: HashMap<&Id32, &Clock> = self.events.iter().map(|event| (&event.id, &event.parent)).collect();
+        let mut before = HashSet::new();
+        let mut open = vec![event];
+        while let Some(event) = open.pop() {
+            open.extend(parents[event].0.iter().map(|(_, parent)| parent).filter(|parent| before.insert(**parent)));
+        }
+        before
+    }
 }
 
 pub fn memberships_of(body: &EventBody) -> Vec<ModelId> {

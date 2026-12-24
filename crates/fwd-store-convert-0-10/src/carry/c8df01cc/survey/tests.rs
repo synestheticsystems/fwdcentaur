@@ -351,6 +351,30 @@ fn of_two_writes_at_one_generation_the_one_with_the_greater_event_id_gives_the_p
 }
 
 #[test]
+fn an_event_is_told_those_before_it_and_the_values_it_left_without_what_is_beside_it() {
+    let mut made = Made::with_a_root();
+    let (kind, word) = made.component("kind", "word");
+    let (_, other) = made.component("other", "other");
+    let value = |text: &str| Value::String(text.into());
+    let record = made.record(&[kind], &[(word, Some(value("a"))), (other, Some(value("a")))]);
+    let creation = Clock(vec![(1, record)]);
+    let one = made.update_after(creation.clone(), record, &[], &[(word, Some(value("b")))]);
+    let after_one = made.update_after(Clock(vec![(2, one)]), record, &[], &[(word, Some(value("c")))]);
+    let beside = made.update_after(creation, record, &[], &[(other, None)]);
+    let joining = made.update(record, &[], &[(word, Some(value("d")))]);
+
+    let survey = made.survey().unwrap();
+    let record = survey.record(&record).unwrap();
+    assert_eq!(record.before(&record.id), [].into());
+    assert_eq!(record.before(&after_one), [record.id, one].into());
+    assert_eq!(record.before(&beside), [record.id].into());
+    assert_eq!(record.before(&joining), [record.id, one, after_one, beside].into());
+    assert_eq!(record.values_after(&after_one), [(word, &value("c")), (other, &value("a"))].into());
+    assert_eq!(record.values_after(&beside), [(word, &value("a"))].into());
+    assert_eq!(record.values_after(&joining), [(word, &value("d"))].into());
+}
+
+#[test]
 fn a_present_value_that_the_last_write_does_not_give_is_a_fault() {
     let survey = fixture::survey("migrated");
     let (record, written) = written_twice(&survey);

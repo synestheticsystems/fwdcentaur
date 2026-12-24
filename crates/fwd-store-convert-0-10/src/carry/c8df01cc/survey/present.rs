@@ -2,7 +2,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use super::{Fault, Faults};
+use super::{Fault, Faults, Record};
 use crate::carry::c8df01cc::shapes::{decode_lww_diff, CommittedEntry, Id32, Operation, PropertyId, Value, WriteRank};
 use crate::carry::c8df01cc::store::StoredEvent;
 
@@ -41,8 +41,29 @@ pub(super) fn writes_of(events: &[StoredEvent], generations: &HashMap<Id32, u32>
 }
 
 /// Ankurah ranks the writes of a property by generation and then by event id
-/// (`core/src/property/backend/lww.rs`). The highest gives the present value and is named as its
-/// writer; of two in one event, the later one stands.
+/// (`core/src/property/backend/lww.rs`), and the highest stands; of two in one event, the later one.
+fn standing<'a>(writes: impl Iterator<Item = &'a Write>) -> BTreeMap<PropertyId, &'a Write> {
+    let mut standing: BTreeMap<PropertyId, &Write> = BTreeMap::new();
+    for write in writes {
+        let highest = standing.entry(write.property).or_insert(write);
+        if (write.generation, write.event) >= (highest.generation, highest.event) {
+            *highest = write;
+        }
+    }
+    standing
+}
+
+impl Record {
+    /// The last-writer-wins values of the record as `event` left them for whoever wrote it, who knew of
+    /// the events before it and of no other. A cleared value is not among them.
+    pub fn values_after(&self, event: &Id32) -> BTreeMap<PropertyId, &Value> {
+        let before = self.before(event);
+        let known = self.writes.iter().filter(|write| write.event == *event || before.contains(&write.event));
+        standing(known).into_iter().filter_map(|(property, write)| Some((property, write.value.as_ref()?))).collect()
+    }
+}
+
+/// A present value must be what the write that stands gives, and must name that write.
 pub(super) fn check(
     record: &Id32,
     present: &BTreeMap<PropertyId, CommittedEntry>,
@@ -50,16 +71,10 @@ pub(super) fn check(
     faults: &mut Faults,
 ) {
     let record = *record;
-    let mut last: BTreeMap<PropertyId, &Write> = BTreeMap::new();
-    for write in writes {
-        let highest = last.entry(write.property).or_insert(write);
-        if (write.generation, write.event) >= (highest.generation, highest.event) {
-            *highest = write;
-        }
-    }
+    let mut standing = standing(writes.iter());
     for (property, CommittedEntry { value, rank }) in present {
         let property = *property;
-        let Some(write) = last.remove(&property) else {
+        let Some(write) = standing.remove(&property) else {
             faults.add(Fault::PresentValueNeverWritten { record, property });
             continue;
         };
@@ -76,7 +91,7 @@ pub(super) fn check(
             faults.add(Fault::PresentValueDiffers { record, property });
         }
     }
-    for property in last.into_keys() {
+    for property in standing.into_keys() {
         faults.add(Fault::WrittenValueNotPresent { record, property });
     }
 }
