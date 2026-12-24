@@ -17,7 +17,7 @@ pub enum Reason {
     /// The new store has the Commons' present mint instead.
     MintedDefinition,
     MintedKindOfEdge,
-    /// A property of fwd's own whose values stand under a general component's now, or its declaration.
+    /// A property of fwd's own whose values stand under another component's now, or its declaration.
     MovedDefinition,
     /// The record of a conversation that its session was undone from, which nothing reads.
     UndoneSessionRecord,
@@ -54,7 +54,7 @@ pub fn records_left(old: &Store, table: &Table) -> BTreeMap<Id, Reason> {
             left.insert(line.old_id, if edge { Reason::MintedKindOfEdge } else { Reason::MintedDefinition });
         }
     }
-    let moved: BTreeSet<Id> = moved_properties(old).into_iter().map(|property| property.old).collect();
+    let moved: BTreeSet<Id> = moved_properties(old).collect();
     left.extend(moved.iter().map(|id| (*id, Reason::MovedDefinition)));
     for (id, declaration) in &old.catalog.declarations {
         if declaration.property.is_some_and(|property| moved.contains(&property)) {

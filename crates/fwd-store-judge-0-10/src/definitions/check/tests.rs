@@ -116,3 +116,12 @@ fn a_kind_of_edge_in_the_new_store_is_a_fault() {
         assert_eq!(found, [Check::EdgeKindInNewStore].into());
     }
 }
+
+#[test]
+fn messages_in_a_store_that_does_not_define_a_record_s_place_are_a_fault() {
+    let mut old = Events::of(&OLD);
+    let placement = OLD.catalog.labelled("placement").next().unwrap();
+    redefine(old.event(placement), BuiltInProperty::Label, "place");
+    let found = faults(&TABLE, &old.store(), &carried(&OLD).store());
+    assert_eq!(found, [Check::PlacementNotDefined].into());
+}

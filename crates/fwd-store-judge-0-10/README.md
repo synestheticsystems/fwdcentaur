@@ -54,6 +54,11 @@ event adds beside one another are held as a set, since no reader goes by their o
 - The title of a task, a scope and a decision, and a task's `what`, `why`, `done_when`, priority and labels
   stand under the Commons' general components, which the record is a member of besides its own. So do an
   intention's title and description.
+- What a message says, what it answers and its thread, who wrote it and when stand under the Commons' components,
+  and its project under the component that places a record. When it was edited and by whom stands in a component
+  that it is in from its first edit on, and when it was resolved in another. Until then the old store holds
+  cleared values there, which say that nothing had happened and are left out: each is counted. A message that was
+  resolved has a word for how that came out, which no old value gives.
 - An intention's description was a value and is a text. After each event that set it, the text must be what
   the event set.
 - Every other value is the same, a task's `hold` among them, and every edit of a text is the same edit.
@@ -64,7 +69,7 @@ each value written by the partner of the event that wrote it.
 ## What may differ
 
 - **Old records without a partner**: the old system's root; the definitions and the kinds of edge that the
-  Commons minted; the definitions and declarations of the eight properties of fwd's that moved; and the
+  Commons minted; the definitions and declarations of the eighteen properties of fwd's that moved; and the
   record of a conversation that was undone. Each is listed with its reason, and one that holds more than its
   reason accounts for is a fault.
 - **New records without a partner**: the definitions of the Commons' present mint. The new catalog must have

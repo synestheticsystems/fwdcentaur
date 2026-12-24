@@ -58,6 +58,7 @@ checks! {
     NewDefinitionNotAsMinted => "a definition of the new catalog is not what its mint file says",
     DefinitionMissing => "the new catalog lacks a definition that it must hold",
     DroppedPropertyHeld => "the old store holds something under a property that the new Commons does not have",
+    PlacementNotDefined => "the old store holds messages and does not define what places a record in a project",
     EdgeKindInNewStore => "the new store holds a kind of edge",
 
     // The pairs.
@@ -84,6 +85,13 @@ checks! {
     TextEditDiffers => "the new event does not make the old one's edit of the texts",
     DescriptionSetTwice => "an old event sets a description twice, or beside an edit of a text",
     DescriptionDiffers => "a description after an event is not what the old event set",
+
+    // A message's edit and its resolving.
+    MessageInAnotherComponent => "an old message is in a component besides its own",
+    NameWithoutTime => "an old message says who edited or resolved it and not when",
+    EditCleared => "an old event takes back that a message was edited",
+    FirstTimeTwice => "two old events each edit or resolve a message first",
+    ResolvedInAnotherStatus => "an old message was resolved at a time and has another status",
 
     // What a value says.
     ValueDiffers => "a value is not the old one",

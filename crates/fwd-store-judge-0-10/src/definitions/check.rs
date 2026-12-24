@@ -3,7 +3,8 @@
 
 use std::collections::BTreeSet;
 
-use super::moved::general_component;
+use super::general::GeneralComponent;
+use super::moved::{general_component, own_component};
 use super::{Kind, Line, Road, Table, COMMONS, GENERAL};
 use crate::findings::{Check, Findings, Pair, Side};
 use crate::store::{Component, Id, Property, Store, Value};
@@ -16,9 +17,10 @@ const SCOPE_NOW: &str = "org.ankurah.commons.scopes.scope";
 const EDGE_KIND: &str = "graph.edge_kind";
 
 /// The components of the old mint that fwd writes, whatever the store holds. With the six general ones
-/// they are the thirteen that the new catalog always has.
-const WRITTEN_BY_FWD: [&str; 7] = [
+/// they are the fourteen that the new catalog always has.
+const WRITTEN_BY_FWD: [&str; 8] = [
     super::INTENTION,
+    "messaging.message",
     "text.quotation",
     "git.repository",
     "records.created",
@@ -47,6 +49,7 @@ pub fn check_lines(table: &Table, old: &Store, new: &Store, findings: &mut Findi
     }
     check_dropped(table, old, findings);
     check_general(new, findings);
+    check_placement(old, findings);
     if let Some(edge_kind) = table.component(EDGE_KIND).and_then(|line| line.new_id) {
         for (id, record) in &new.records {
             if record.components.contains(&Component::Defined(edge_kind)) {
@@ -84,7 +87,7 @@ fn old_says(table: &Table, old: &Store, line: &Line) -> bool {
 /// Whether the new catalog's record of the line's new id, `id`, is what the old one has become.
 fn new_says(table: &Table, old: &Store, new: &Store, line: &Line, id: Id) -> bool {
     let component = match line.road {
-        Road::Moved => Some(general_component(&line.name).component),
+        Road::Moved => home_of(line).map(|general| general.component),
         _ => table.component(&line.label).and_then(|line| line.new_id),
     };
     match line.kind {
@@ -102,7 +105,7 @@ fn new_says(table: &Table, old: &Store, new: &Store, line: &Line, id: Id) -> boo
             };
             // A description was a value and is a text; every other property is kept as it was.
             let backend = match line.road {
-                Road::Moved => Some(general_component(&line.name).backend),
+                Road::Moved => home_of(line).map(|general| general.backend),
                 _ => before.backend.as_deref(),
             };
             now.name.as_ref() == Some(&line.name)
@@ -115,6 +118,21 @@ fn new_says(table: &Table, old: &Store, new: &Store, line: &Line, id: Id) -> boo
             declaration.component == component && declaration.property == property
         }),
         Kind::Edge => false,
+    }
+}
+
+/// The general component that has a moved property of the Commons' own, which it is named after.
+fn home_of(line: &Line) -> Option<&'static GeneralComponent> {
+    general_component(&format!("records.{}", line.name))
+}
+
+/// Whether the old catalog defines where a message's project stands now, which fwd's own components make and
+/// no mint does.
+fn check_placement(old: &Store, findings: &mut Findings) {
+    let Some(message) = own_component(old, "message") else { return };
+    let has_messages = old.records.values().any(|record| record.components.contains(&Component::Defined(message)));
+    if has_messages && own_component(old, "placement").is_none() {
+        findings.in_store(Check::PlacementNotDefined, Side::Old, Some(message), None);
     }
 }
 
@@ -167,7 +185,9 @@ pub fn check_required(
         WRITTEN_BY_FWD.contains(&line.label.as_str())
             || table.component(&line.label).is_some_and(|line| used.contains(&Component::Defined(line.old_id)))
     };
-    let listed = table.lines().iter().filter(|line| line.kind != Kind::Edge && required(line));
+    // What moved is a general component's now, and asked for with it.
+    let is_the_component_s = |line: &&Line| line.kind != Kind::Edge && line.road != Road::Moved;
+    let listed = table.lines().iter().filter(is_the_component_s).filter(|line| required(line));
     let listed = listed.filter_map(|line| Some((line.new_id?, format!("{}.{}", line.label, line.name))));
     let general = GENERAL.iter().flat_map(|general| general.ids().map(|id| (id, general.label.to_owned())));
     for (id, name) in listed.chain(general) {

@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::descriptions::Descriptions;
+use super::messages::Messages;
 use super::pairing::Pairing;
 use super::values::ValueRules;
 use crate::definitions::Translation;
@@ -23,8 +24,16 @@ enum Expected<'a> {
 /// The entries of one change that stay in it: each old one by the key it must stand under.
 struct ExpectedEntries<'a> {
     by_key: BTreeMap<Property, (Property, Option<&'a Value>)>,
+    /// The entries that no old one gives, which stand beside one that has moved.
+    beside: Entries,
     /// The properties that have become nothing.
     without_key: Vec<Property>,
+}
+
+impl ExpectedEntries<'_> {
+    fn is_empty(&self) -> bool {
+        self.by_key.is_empty() && self.without_key.is_empty()
+    }
 }
 
 pub fn check(
@@ -32,11 +41,11 @@ pub fn check(
     new: &Store,
     pairing: &Pairing,
     translation: &Translation<'_>,
-    descriptions: &Descriptions,
+    (descriptions, messages): (&Descriptions, &Messages),
     values: &mut ValueRules<'_>,
     findings: &mut Findings,
 ) {
-    let mut events = EventCheck { old, new, translation, descriptions, values, findings };
+    let mut events = EventCheck { old, new, translation, descriptions, messages, values, findings };
     for (event, partner) in pairing.of_events(old, new) {
         if !descriptions.is_unruled(event.id) {
             events.check(event, partner);
@@ -49,6 +58,7 @@ struct EventCheck<'a, 'v> {
     new: &'a Store,
     translation: &'a Translation<'a>,
     descriptions: &'a Descriptions,
+    messages: &'a Messages,
     values: &'a mut ValueRules<'v>,
     findings: &'a mut Findings,
 }
@@ -118,22 +128,25 @@ impl EventCheck<'_, '_> {
         }
     }
 
-    fn expected<'a>(&self, event: &'a Event) -> Vec<Expected<'a>> {
+    fn expected<'a>(&mut self, event: &'a Event) -> Vec<Expected<'a>> {
         let mut expected = Vec::with_capacity(event.operations.len());
         for operation in &event.operations {
             match operation {
                 Operation::Membership(component) => {
                     expected.push(Expected::Membership(self.translation.component(*component)));
                     let brought = self.translation.brought_by(*component);
-                    expected.extend(brought.map(|component| Expected::Membership(Some(component))));
+                    expected.extend(brought.map(Expected::Membership));
                 }
                 Operation::Changes(changes) => {
-                    let left = changes.iter().filter(|entries| {
-                        entries.is_empty() || entries.keys().any(|property| !self.descriptions.is(*property))
-                    });
-                    let left: Vec<_> = left.map(|entries| self.expected_entries(entries)).collect();
-                    if !left.is_empty() {
-                        expected.push(Expected::Changes(left));
+                    let mut kept = Vec::with_capacity(changes.len());
+                    for entries in changes {
+                        let expected = self.expected_entries(event, entries);
+                        if entries.is_empty() || !expected.is_empty() {
+                            kept.push(expected);
+                        }
+                    }
+                    if !kept.is_empty() {
+                        expected.push(Expected::Changes(kept));
                     }
                     let describes = changes.iter().flatten().any(|(property, _)| self.descriptions.is(*property));
                     if describes && self.descriptions.step(event.id).is_some_and(|step| step.edits) {
@@ -143,12 +156,19 @@ impl EventCheck<'_, '_> {
                 Operation::Edits(edits) => expected.push(Expected::Edits(edits)),
             }
         }
+        expected.extend(self.messages.entered_with(event.id).map(Expected::Membership));
         expected
     }
 
-    fn expected_entries<'a>(&self, entries: &'a Entries) -> ExpectedEntries<'a> {
-        let mut expected = ExpectedEntries { by_key: BTreeMap::new(), without_key: Vec::new() };
+    fn expected_entries<'a>(&mut self, event: &Event, entries: &'a Entries) -> ExpectedEntries<'a> {
+        let mut expected = ExpectedEntries { by_key: BTreeMap::new(), beside: Entries::new(), without_key: Vec::new() };
         for (property, value) in entries.iter().filter(|(property, _)| !self.descriptions.is(**property)) {
+            if self.messages.leaves_out(event.id, *property, value.as_ref()) {
+                let name = self.old.catalog.name_of(*property);
+                self.findings.count(format!("cleared entries that said a message had none, left out: {name}"), 1);
+                continue;
+            }
+            expected.beside.extend(self.messages.beside(*property, value.as_ref()));
             match self.translation.property(*property) {
                 // Two old properties under one new key leave one of them without a place.
                 Some(key) if !expected.by_key.contains_key(&key) => {
@@ -176,7 +196,16 @@ impl EventCheck<'_, '_> {
                 }
             }
         }
-        for key in found.keys().filter(|key| !expected.by_key.contains_key(key)) {
+        for (key, value) in &expected.beside {
+            let check = match found.get(key) {
+                Some(found) if found == value => continue,
+                Some(_) => Check::ValueDiffers,
+                None => Check::EntryMissing,
+            };
+            self.findings.between_named(check, pair, self.new.catalog.name_of(*key));
+        }
+        let is_expected = |key: &Property| expected.by_key.contains_key(key) || expected.beside.contains_key(key);
+        for key in found.keys().filter(|key| !is_expected(key)) {
             self.findings.between_named(Check::EntryAdded, pair, self.new.catalog.name_of(*key));
         }
     }

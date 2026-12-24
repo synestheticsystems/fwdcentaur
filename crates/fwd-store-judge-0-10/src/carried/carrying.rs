@@ -4,15 +4,15 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use sha2::{Digest, Sha256};
 
-use super::{creation, general, own_property, partner, rewrite, sorted, Events, Rows, TABLE};
+use super::{commons, creation, general, own_property, partner, rewrite, sorted, Events, Rows, TABLE};
 use crate::definitions::{Kind, GENERAL};
 use crate::store::{
     BuiltInComponent, BuiltInProperty, Component, Entries, Event, Id, Operation, Origin, Property, Store, TextChange,
     Value,
 };
 
-/// fwd's properties that moved, each with the name of the general one it became.
-const MOVED: [(&str, &str, &str); 8] = [
+/// fwd's properties that moved to a general component, each with the name of the one it became.
+const TO_GENERAL: [(&str, &str, &str); 8] = [
     ("task", "title", "title"),
     ("scope", "title", "title"),
     ("decision", "title", "title"),
@@ -23,13 +23,26 @@ const MOVED: [(&str, &str, &str); 8] = [
     ("task", "labels", "labels"),
 ];
 
+/// A message's that moved to a component the old store had already, by the old label of it.
+const OF_A_MESSAGE: [(&str, &str, &str); 9] = [
+    ("author", "records.created", "by"),
+    ("created", "records.created", "created"),
+    ("content", "messaging.message", "content"),
+    ("reply_to", "messaging.message", "reply_to"),
+    ("thread", "messaging.message", "thread"),
+    ("edited", "records.edited", "edited"),
+    ("edited_by", "records.edited", "by"),
+    ("resolved", "records.closed", "closed"),
+    ("resolved_by", "records.closed", "by"),
+];
+
 pub struct Carrying<'a> {
     old: &'a Store,
     left: BTreeSet<Id>,
     /// What each key and each reference to a definition becomes where it is not the partner.
     definitions: BTreeMap<Id, Id>,
-    /// The old component by its id, with the general ones it brings.
-    brings: BTreeMap<Id, Vec<&'static str>>,
+    /// The old component by its id, with the new ones it brings.
+    brings: BTreeMap<Id, Vec<Id>>,
     description: Id,
 }
 
@@ -41,9 +54,12 @@ impl<'a> Carrying<'a> {
             left.insert(line.old_id);
             definitions.extend(line.new_id.map(|new| (line.old_id, new)));
         }
-        for (label, name, general_name) in MOVED {
+        let general_moves = TO_GENERAL.map(|(label, name, now)| (label, name, general(now).1));
+        let message_moves = OF_A_MESSAGE.map(|(name, label, now)| ("message", name, commons(label, now)));
+        let placed = ("message", "project", partner(own_property(old, "placement", "project")));
+        for (label, name, now) in general_moves.into_iter().chain(message_moves).chain([placed]) {
             let property = own_property(old, label, name);
-            definitions.insert(property, general(general_name).1);
+            definitions.insert(property, now);
             left.insert(property);
             let declarations = old.catalog.declarations.iter();
             left.extend(declarations.filter(|(_, declares)| declares.property == Some(property)).map(|(id, _)| *id));
@@ -56,11 +72,18 @@ impl<'a> Carrying<'a> {
             }
         }
         let labelled = |label| old.catalog.labelled(label).next().unwrap();
+        let general = |names: &[&str]| names.iter().map(|name| general(name).0).collect();
+        let of_a_message = vec![
+            partner(labelled("placement")),
+            commons_component("messaging.message"),
+            commons_component("records.created"),
+        ];
         let brings = BTreeMap::from([
-            (labelled("task"), vec!["title", "description", "reason", "criteria", "priority", "labels"]),
-            (labelled("scope"), vec!["title"]),
-            (labelled("decision"), vec!["title"]),
-            (labelled("cognition.intention"), vec!["title", "description"]),
+            (labelled("task"), general(&["title", "description", "reason", "criteria", "priority", "labels"])),
+            (labelled("scope"), general(&["title"])),
+            (labelled("decision"), general(&["title"])),
+            (labelled("cognition.intention"), general(&["title", "description"])),
+            (labelled("message"), of_a_message),
         ]);
         let description = own_property(old, "cognition.intention", "description");
         Self { old, left, definitions, brings, description }
@@ -103,13 +126,13 @@ impl<'a> Carrying<'a> {
                     operations.push(Operation::Membership(self.component(*component).unwrap()));
                     let Component::Defined(id) = component else { continue };
                     let brought = self.brings.get(id).into_iter().flatten();
-                    operations.extend(brought.map(|name| Operation::Membership(Component::Defined(general(name).0))));
+                    operations.extend(brought.map(|id| Operation::Membership(Component::Defined(*id))));
                 }
                 Operation::Changes(changes) => {
                     let mut description = None;
                     let mut kept = Vec::new();
                     for entries in changes {
-                        let mut entries = entries.clone();
+                        let mut entries = self.without_what_never_happened(old, entries);
                         description = entries.remove(&Property::Defined(self.description)).or(description);
                         if !entries.is_empty() {
                             kept.push(self.entries(old, &entries));
@@ -128,6 +151,11 @@ impl<'a> Carrying<'a> {
                 Operation::Edits(edits) => {
                     operations.push(Operation::Edits(edits.iter().map(|edit| self.rekeyed(edit)).collect()));
                 }
+            }
+        }
+        for (time, _, component) in self.happenings() {
+            if self.sets(old, time) && !self.has_happened_before(old, time) {
+                operations.push(Operation::Membership(Component::Defined(component)));
             }
         }
         Event {
@@ -155,7 +183,42 @@ impl<'a> Carrying<'a> {
                 (Property::Defined(self.definition(*id)), value)
             }
         };
-        entries.iter().map(entry).collect()
+        let mut new: Entries = entries.iter().map(entry).collect();
+        let resolved = Property::Defined(own_property(self.old, "message", "resolved"));
+        if let Some(time) = entries.get(&resolved) {
+            let outcome = time.as_ref().map(|_| Value::Text("resolved".to_owned()));
+            new.insert(Property::Defined(commons("records.closed", "outcome")), outcome);
+        }
+        new
+    }
+
+    /// What can happen to a message: the old property that says when, the one that says who did it, and the
+    /// component that the message is in since.
+    fn happenings(&self) -> [(Property, Property, Id); 2] {
+        let old = |name| Property::Defined(own_property(self.old, "message", name));
+        [
+            (old("edited"), old("edited_by"), commons_component("records.edited")),
+            (old("resolved"), old("resolved_by"), commons_component("records.closed")),
+        ]
+    }
+
+    fn sets(&self, event: &Event, property: Property) -> bool {
+        event.entries().any(|(set, value)| *set == property && value.is_some())
+    }
+
+    fn has_happened_before(&self, event: &Event, time: Property) -> bool {
+        let mut parents = event.parents.iter().map(|(_, parent)| self.old.event(*parent).unwrap());
+        parents.any(|parent| self.sets(parent, time) || self.has_happened_before(parent, time))
+    }
+
+    fn without_what_never_happened(&self, event: &Event, entries: &Entries) -> Entries {
+        let mut kept = entries.clone();
+        for (time, by, _) in self.happenings() {
+            if !self.sets(event, time) && !self.has_happened_before(event, time) {
+                kept.retain(|property, value| value.is_some() || ![time, by].contains(property));
+            }
+        }
+        kept
     }
 
     fn value(&self, event: &Event, property: Id, value: &Value) -> Value {
@@ -282,6 +345,11 @@ impl<'a> Carrying<'a> {
         }
         events
     }
+}
+
+/// The present id of a component that the Commons minted for the old stores already, by its old label.
+fn commons_component(label: &str) -> Id {
+    TABLE.component(label).unwrap().new_id.unwrap()
 }
 
 fn definition(id: Id, kind: BuiltInComponent, entries: BTreeMap<BuiltInProperty, Option<Value>>) -> Event {

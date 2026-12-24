@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::descriptions::Descriptions;
+use super::messages::Messages;
 use super::pairing::Pairing;
 use super::values::ValueRules;
 use crate::definitions::Translation;
@@ -15,11 +16,11 @@ pub fn check(
     new: &Store,
     pairing: &Pairing,
     translation: &Translation<'_>,
-    descriptions: &Descriptions,
+    (descriptions, messages): (&Descriptions, &Messages),
     values: &ValueRules<'_>,
     findings: &mut Findings,
 ) {
-    let mut present = PresentCheck { old, new, pairing, translation, descriptions, values, findings };
+    let mut present = PresentCheck { old, new, pairing, translation, descriptions, messages, values, findings };
     for (id, partner) in &pairing.records {
         let (record, new_record) = (&old.records[id], &new.records[partner]);
         // A record without a state is found where each store is looked at by itself.
@@ -41,6 +42,7 @@ struct PresentCheck<'a, 'v> {
     pairing: &'a Pairing,
     translation: &'a Translation<'a>,
     descriptions: &'a Descriptions,
+    messages: &'a Messages,
     values: &'a ValueRules<'v>,
     findings: &'a mut Findings,
 }
@@ -50,7 +52,10 @@ impl PresentCheck<'_, '_> {
         let mut expected: BTreeSet<Option<Component>> = BTreeSet::new();
         for component in &old.components {
             expected.insert(self.translation.component(*component));
-            expected.extend(self.translation.brought_by(*component).map(Some));
+            expected.extend(self.translation.brought_by(*component));
+        }
+        for event in self.old.events_of(old) {
+            expected.extend(self.messages.entered_with(event.id));
         }
         if expected != new.components.iter().copied().map(Some).collect() {
             self.findings.between(Check::ComponentsDiffer, pair);
@@ -60,6 +65,13 @@ impl PresentCheck<'_, '_> {
     fn check_values(&mut self, pair: Pair, old: &State, new: &State) {
         let mut unmatched: BTreeSet<Property> = new.values.keys().copied().collect();
         for (property, written) in old.values.iter().filter(|(property, _)| !self.descriptions.is(**property)) {
+            if self.messages.leaves_out(written.event, *property, written.value.as_ref()) {
+                continue;
+            }
+            if let Some((key, value)) = self.messages.beside(*property, written.value.as_ref()) {
+                unmatched.remove(&key);
+                self.check_beside(pair, key, value, written, new);
+            }
             let key = self.translation.property(*property).filter(|key| unmatched.remove(key));
             match key.and_then(|key| new.values.get(&key)) {
                 Some(new_written) => self.check_value(pair, *property, written, new_written),
@@ -74,9 +86,25 @@ impl PresentCheck<'_, '_> {
         }
     }
 
+    /// Checks a value that no old one gives and that stands beside what `old` has become, written with it.
+    fn check_beside(&mut self, pair: Pair, key: Property, value: Option<Value>, old: &Written, new: &State) {
+        let check = match new.values.get(&key) {
+            None => Check::PresentValueMissing,
+            Some(found) if found.value != value => Check::ValueDiffers,
+            Some(found) if !self.is_written_with(old, found) => Check::PresentValueByAnotherEvent,
+            Some(_) => return,
+        };
+        self.findings.between_named(check, pair, self.new.catalog.name_of(key));
+    }
+
+    /// Whether the partner of the event that wrote `old` wrote `new`.
+    fn is_written_with(&self, old: &Written, new: &Written) -> bool {
+        (new.generation, Some(&new.event)) == (old.generation, self.pairing.events.get(&old.event))
+    }
+
     fn check_value(&mut self, pair: Pair, property: Property, old: &Written, new: &Written) {
         self.findings.count("present last-writer-wins values compared", 1);
-        if (new.generation, Some(&new.event)) != (old.generation, self.pairing.events.get(&old.event)) {
+        if !self.is_written_with(old, new) {
             let name = self.old.catalog.name_of(property);
             self.findings.between_named(Check::PresentValueByAnotherEvent, pair, name);
         }

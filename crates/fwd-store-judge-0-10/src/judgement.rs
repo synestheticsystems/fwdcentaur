@@ -86,6 +86,10 @@ impl fmt::Display for Comparison {
             let known = if reference.known_by_a_former_id { "known" } else { "not known" };
             writeln!(f, "  {}\t{}\t{}\t{known}", reference.old_event, reference.new_event, reference.property)?;
         }
+        writeln!(f, "Old messages that are resolved by their status and at no time, carried so")?;
+        for id in &self.resolved_at_no_time {
+            writeln!(f, "  {id}")?;
+        }
         writeln!(f, "Rows out of the old order, which fail nothing: the component, how many of its rows")?;
         for order in &self.row_order {
             writeln!(f, "  {}\t{} of {}", order.component, order.out_of_place.len(), order.rows)?;

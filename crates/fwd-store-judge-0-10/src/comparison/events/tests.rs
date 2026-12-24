@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use crate::carried::{faults_after, general, own_property, partner, record, rewrite, Events, OLD};
+use crate::carried::{entries, faults_after, general, own_property, partner, record, rewrite, Events, OLD};
 use crate::findings::Check;
 use crate::store::{Component, Entries, Event, Id, Operation, Property, TextChange, Value};
 
@@ -8,14 +8,6 @@ use crate::store::{Component, Entries, Event, Id, Operation, Property, TextChang
 fn creation_of<'a>(new: &'a mut Events, name: &str) -> &'a mut Event {
     let id = partner(record(name));
     new.event(id)
-}
-
-fn entries(event: &mut Event) -> &mut Entries {
-    let changes = event.operations.iter_mut().find_map(|operation| match operation {
-        Operation::Changes(changes) => Some(changes),
-        _ => None,
-    });
-    &mut changes.unwrap()[0]
 }
 
 fn has(found: &BTreeSet<Check>, check: Check) {

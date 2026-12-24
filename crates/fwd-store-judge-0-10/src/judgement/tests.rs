@@ -32,7 +32,7 @@ fn every_check_that_does_not_hold_is_named_and_not_the_first_alone() {
     let report = judgement.to_string();
     for (check, places) in [
         (Check::TableOfNoComponent, 1),
-        (Check::OldRecordWithoutPartner, 482),
+        (Check::OldRecordWithoutPartner, 462),
         (Check::NewRecordWithoutPartner, 9),
         (Check::TimestampsDiffer, 0),
     ] {
@@ -40,7 +40,7 @@ fn every_check_that_does_not_hold_is_named_and_not_the_first_alone() {
     }
     assert!(report.contains("  -\t-\tstray\t"), "{report}");
     let missing = format!("\t-\t-\t{}", Check::OldRecordWithoutPartner.says());
-    assert_eq!(report.lines().filter(|line| line.ends_with(&missing)).count(), 482, "each place has a line");
+    assert_eq!(report.lines().filter(|line| line.ends_with(&missing)).count(), 462, "each place has a line");
 }
 
 #[test]

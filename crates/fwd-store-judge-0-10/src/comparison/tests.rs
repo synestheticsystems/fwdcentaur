@@ -7,16 +7,16 @@ fn the_fixture_carried_over_by_the_rules_has_no_fault_and_its_known_counts() {
     let (found, counts, comparison) = judged(&OLD, &carried(&OLD).store());
     assert_eq!(found, Vec::<Finding>::new());
     for (what, number) in [
-        ("old records: carried", 482),
+        ("old records: carried", 462),
         ("old records: system root", 1),
         ("old records: minted definition", 209),
         ("old records: minted kind of edge", 20),
-        ("old records: moved definition", 16),
+        ("old records: moved definition", 36),
         ("old records: undone session record", 1),
-        ("old events: carried", 679),
+        ("old events: carried", 659),
         ("old events: undone session record", 3),
-        ("pairs of records", 482),
-        ("pairs of events", 679),
+        ("pairs of records", 462),
+        ("pairs of events", 659),
         ("entries under a task's hold", 41),
         ("references to records that the old store does not hold", 1),
         ("strings of an id's shape that name no old record: notification.originator", 1),

@@ -15,8 +15,8 @@ use crate::definitions::{Table, GENERAL};
 use crate::findings::{Check, Finding, Findings, Side};
 use crate::store::Table as Rows;
 use crate::store::{
-    read, Clock, Component, Edit, Event, Former, Id, Operation, Origin, Property, State, Store, StoreFile, TextChange,
-    Texts, Value, Written,
+    read, Clock, Component, Edit, Entries, Event, Former, Id, Operation, Origin, Property, State, Store, StoreFile,
+    TextChange, Texts, Value, Written,
 };
 
 mod carrying;
@@ -167,6 +167,21 @@ pub fn own_property(store: &Store, label: &str, name: &str) -> Id {
 pub fn general(name: &str) -> (Id, Id) {
     let general = GENERAL.iter().find(|general| general.name == name).unwrap();
     (general.component, general.property)
+}
+
+/// The present id of a property that the Commons minted for the old stores already, by the old label of its
+/// component.
+pub fn commons(label: &str, name: &str) -> Id {
+    TABLE.property(label, name).unwrap().new_id.unwrap()
+}
+
+/// The first change of last-writer-wins values that the event makes.
+pub fn entries(event: &mut Event) -> &mut Entries {
+    let changes = event.operations.iter_mut().find_map(|operation| match operation {
+        Operation::Changes(changes) => Some(changes),
+        _ => None,
+    });
+    &mut changes.unwrap()[0]
 }
 
 /// The creation event of a new record that does nothing yet.

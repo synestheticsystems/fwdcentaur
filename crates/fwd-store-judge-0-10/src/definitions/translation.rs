@@ -3,22 +3,22 @@
 
 use std::collections::BTreeMap;
 
-use super::{moved_properties, Table};
+use super::moved::Places;
+use super::Table;
 use crate::store::{Component, Id, Property, Store};
 
 pub struct Translation<'a> {
     table: &'a Table,
     /// Each old record that has a partner, with it.
     partners: &'a BTreeMap<Id, Id>,
-    moved: BTreeMap<Id, Id>,
-    brought: BTreeMap<Id, Vec<Id>>,
+    moved: BTreeMap<Id, Option<Id>>,
+    brought: BTreeMap<Id, Vec<Option<Id>>>,
 }
 
 impl<'a> Translation<'a> {
     pub fn new(old: &Store, table: &'a Table, partners: &'a BTreeMap<Id, Id>) -> Self {
-        let moved = moved_properties(old).into_iter().map(|property| (property.old, property.new)).collect();
-        let brought = super::moved::components_brought(old, table).into_iter().collect();
-        Self { table, partners, moved, brought }
+        let places = Places { old, table, partners };
+        Self { table, partners, moved: places.properties(), brought: places.components_brought() }
     }
 
     /// The partner of a record, which a minted definition does not have.
@@ -41,13 +41,14 @@ impl<'a> Translation<'a> {
         }
     }
 
-    /// The components that a record comes to be in with `old`, beside what `old` itself has become.
-    pub fn brought_by(&self, old: Component) -> impl Iterator<Item = Component> + '_ {
+    /// The components that a record comes to be in with `old`, beside what `old` itself has become; `None` for
+    /// one that the new store has nowhere.
+    pub fn brought_by(&self, old: Component) -> impl Iterator<Item = Option<Component>> + '_ {
         let brought = match old {
             Component::Defined(id) => self.brought.get(&id),
             Component::BuiltIn(_) => None,
         };
-        brought.into_iter().flatten().map(|id| Component::Defined(*id))
+        brought.into_iter().flatten().map(|id| id.map(Component::Defined))
     }
 
     pub fn property(&self, old: Property) -> Option<Property> {
@@ -58,6 +59,6 @@ impl<'a> Translation<'a> {
     }
 
     pub fn text_key(&self, old: Id) -> Option<Id> {
-        self.moved.get(&old).copied().or_else(|| self.definition(old))
+        self.moved.get(&old).copied().unwrap_or_else(|| self.definition(old))
     }
 }

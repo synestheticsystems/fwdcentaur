@@ -16,12 +16,21 @@ mod translation;
 
 pub use check::{check_lines, check_required};
 pub use general::GENERAL;
-pub use moved::{moved_properties, own_component, own_property};
+pub use moved::{commons_component, commons_property, moved_properties, own_component, own_property};
 pub use table::{Kind, Line, Road, Table, TableError};
 pub use translation::Translation;
 
 /// What the Commons' labels begin with in the new catalog.
 pub const COMMONS: &str = "org.ankurah.commons.";
+
+/// The label of a component that the new catalog has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Label {
+    /// What stands after `COMMONS` in the label of one of the Commons'.
+    Commons(&'static str),
+    /// The label of one of fwd's own.
+    Own(&'static str),
+}
 
 /// The label of an intention's component in the old catalog, and the name of its description there.
 pub const INTENTION: &str = "cognition.intention";
