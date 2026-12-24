@@ -331,6 +331,22 @@ fn a_reader_is_told_that_the_page_cannot_tell_which_record_an_id_names_until_it_
     assert_eq!(told(), (NamesNow::Record(id(9)), id(9)));
 }
 
+/// A lookup made where no reader runs, as in an event handler, has nothing to give the id back when
+/// it is done, so it names none and starts no read. It is told so, and not that the id is its
+/// record's own, unless the page lists a record by it. A settling is on its way, which would ask
+/// about the id, were it named.
+#[test]
+fn a_lookup_made_outside_a_reader_names_no_id_and_cannot_tell_of_one_the_page_does_not_list() {
+    let lookups = FormerIdLookups::default();
+    lock(&lookups.asked).take(id(5), Standing::NotListed);
+    assert_eq!(lookups.names_now(id(1), Standing::Loading), NamesNow::Waiting);
+    assert_eq!(lookups.names_now(id(1), Standing::NotListed), NamesNow::Waiting, "nothing was asked");
+    assert_eq!(lookups.names_now(id(1), Standing::Listed), NamesNow::Record(id(1)));
+    assert_eq!(lookups.current(id(1), Standing::NotListed), id(1), "as it is");
+    assert!(!lock(&lookups.asked).leases.names(id(1)), "nothing would give it back");
+    assert_eq!(lookups.next_reads().1, vec![id(5)]);
+}
+
 #[test]
 fn an_id_the_page_lists_or_cannot_yet_tell_of_starts_no_read() {
     let mut asked = Asked::default();
