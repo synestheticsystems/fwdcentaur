@@ -1,0 +1,213 @@
+# Finishing or undoing the switch to Ankurah 0.10 by hand
+
+`cutover.py --hop ankurah-0.10` undoes what it switched when it fails or is stopped by a signal. It
+cannot when it is killed outright (SIGKILL, a crash, a power cut), and an undo can fail too. This file
+says what each of these leaves and how a person finishes or undoes it. `cutover.py --help` numbers the
+steps that the tables below name. The locks go with the script's process, so any `fwd` command may
+meanwhile start the daemon of whichever build is installed on whichever folder is in place. A build
+on the other build's folder refuses it and leaves its store as it was; the old build tries for about
+thirty seconds first.
+
+**The step is not told by the last line on the screen.** Between two of its renames the script has the
+original folder at `<data>.ankurah-0.10`, the very name a finished conversion has, and it says nothing
+until after the second. So do the three things that follow before anything else, in this order.
+
+## 1. Name the paths
+
+Each command below is pasted into the shell in which these are set. `new_fwd` and `backups` are what
+the run was given as `--staged` and `--backups`; `scripts` is the folder of `cutover.py`. If the run
+was given `--data-dir` or `--installed`, `data` or `fwd` is that; if it was given `--runtime-dir`, set
+and export `FWD_RUNTIME_DIR` to it as well.
+
+```sh
+data="$HOME/Library/Application Support/fwd"
+fwd="$HOME/.cargo/bin/fwd"
+new_fwd="<new fwd>"
+backups="<backups>"
+scripts="<scripts>"
+export FWD_DATA_DIR="$data"
+unset FWD_PROJECT FWD_AS FWD_SCOPE
+```
+
+## 2. End what still runs
+
+What the script started can outlive it.
+
+```sh
+ps -axww -o pid=,command= | grep -F -e cutover.py -e "$data" -e "$backups" | grep -v -F grep
+```
+
+- `cutover.py`: the script is not dead. Everything here waits until it is.
+- `fwd admin backup`: let it end, or `kill` it.
+- The converter (`--from "$data"`): let it end, or `kill` it once and wait until it is gone. It then
+  removes what it was making, and ends the judge and the daemon it had started. Only if it does not
+  end is it killed with `kill -9`, and then these are ended one by one:
+  - the judge (`--old "$data"`);
+  - a daemon whose `--data-dir` lies in `<data>.ankurah-0.10.check-<pid>`, the converter's copy.
+- A daemon whose `--data-dir` is `$data` itself is the installed build's. It stays.
+
+## 3. Look into each folder
+
+Go by what a folder's `store.sqlite` begins with, and never by the folder's name.
+
+```sh
+for folder in "$data" "$data.c8df01cc" "$data.ankurah-0.10"; do
+  [ -d "$folder" ] && { printf '%s: ' "$folder"; head -c 15 "$folder/store.sqlite"; echo; }
+done
+for binary in "$fwd" "$fwd.c8df01cc" "$fwd.ankurah-0.10"; do
+  [ -e "$binary" ] && shasum -a 256 "$binary"
+done
+```
+
+- `SQLite format 3` is **the original. No command of this file removes it**, whatever name it has.
+- `fwd store: stor` is a converted folder. It is moved aside and never removed: a daemon can have
+  served it, and then what was written to it is nowhere else.
+- Anything else is a state this file does not know. Change nothing, and ask.
+
+Which build a binary is, its SHA-256 says: `forward` printed those of the installed and the staged
+`fwd` before it changed anything.
+
+## A kill during `forward`
+
+| Killed during | Left behind | To finish or undo |
+| --- | --- | --- |
+| steps 0 to 4 | The original at `$data`, the old `$fwd`, maybe no daemon, and maybe a stopped backup's `.partial` folder in `$backups`. | [Clear a stopped backup](#clear-a-stopped-backup) and run `forward` again. |
+| step 5, or after a second signal, which kills the converter | The original at `$data` and the old `$fwd`. Beside them, maybe: a converted folder at `$data.ankurah-0.10`; the converter's copy of the data folder, `$data.ankurah-0.10.check-<pid>`, which begins with `SQLite format 3` too; what it was making, `$data.ankurah-0.10.partial-<pid>`; its report's folder, maybe with a copy of the new store, which no `fwd` reads. | [Clear what the converter left](#clear-what-the-converter-left), [move the converted folder aside](#move-a-converted-folder-aside), and run `forward` again with another `--report`. Where the look shows the original at `$data.ankurah-0.10`, this is the next row. |
+| step 6 | The converted folder at `$data`, the original at `$data.ankurah-0.10` or at `$data.c8df01cc`, the old `$fwd`. | [Finish `forward`](#finish-forward) or [undo `forward`](#undo-forward), then [the check](#check-what-the-daemon-hosts). |
+| step 7 | The same, with the original at `$data.c8df01cc`, and maybe `$fwd.incoming` and `$fwd.c8df01cc`, a link to the old binary. `$fwd` is the new build once the step is done. | As for step 6. |
+| steps 8 to 10 | The new pair in place, with the original at `$data.c8df01cc` and the old binary at `$fwd.c8df01cc`. The daemon the script started keeps running. | Nothing is to be moved. [The check](#check-what-the-daemon-hosts). |
+| the undo, or an undo that failed | The undo puts back the binary, then the folder's name, then the folder. Until the last of these the look shows the converted folder at `$data`: a state of step 6 or 7. After it the original is at `$data` with the old `$fwd`, and the converted folder at `$data.ankurah-0.10`. | As for step 6 or 7. After the last, [move the converted folder aside](#move-a-converted-folder-aside). |
+
+Finishing and then `cutover.py back` also undoes a `forward`, but `back` asks for a daemon that
+answers. Where the new build's daemon does not start, undo by hand.
+
+## A kill during `back`
+
+`back` makes no backup and no folder, so nothing is to be removed in any row.
+
+| Killed during | Left behind | To finish or undo |
+| --- | --- | --- |
+| steps 0 to 3 | The converted folder at `$data` and the new `$fwd`, with `$data.c8df01cc` and `$fwd.c8df01cc` beside them, and maybe no daemon. | Keep everything. Any `fwd` command starts the daemon again; then run `back` again. |
+| step 6 | The original at `$data`, the converted folder at `$data.c8df01cc` or at `$data.ankurah-0.10`, the new `$fwd`, and `$fwd.c8df01cc`. | [Finish `back`](#finish-back), then [the check](#check-what-the-daemon-hosts). |
+| step 7 | The same, with the converted folder at `$data.ankurah-0.10`, and maybe `$fwd.ankurah-0.10`, a link to the new binary. `$fwd` is the old build once the step is done. | As for step 6. |
+| steps 8 to 10 | The old pair in place, with the converted folder at `$data.ankurah-0.10` and the new binary at `$fwd.ankurah-0.10`. The daemon the script started keeps running. | Nothing is to be moved. [The check](#check-what-the-daemon-hosts). |
+| the undo, or an undo that failed | Until its last step the look shows the original at `$data`: a state of step 6 or 7. After it, the state of steps 0 to 3. | As for that row. |
+
+## The commands
+
+### Clear a stopped backup
+
+Once no backup runs, by its one whole name, as `ls "$backups"` lists it. A backup without `.partial`
+at the end of its name is whole, and is kept.
+
+```sh
+rm -rf "$backups/<name>.partial"
+```
+
+### Clear what the converter left
+
+Once no converter runs, and only with the original seen at `$data`. `ls "$(dirname "$data")"` lists
+the names; each folder is removed by its one whole name. No step gives the original either name.
+
+```sh
+rm -rf "$data.ankurah-0.10.check-<pid>"
+rm -rf "$data.ankurah-0.10.partial-<pid>"
+```
+
+### Move a converted folder aside
+
+```sh
+if [ "$(head -c 15 "$data.ankurah-0.10/store.sqlite")" = "fwd store: stor" ]; then
+  mv "$data.ankurah-0.10" "$data.aside-$(date +%Y-%m-%dT%H%M%S)"
+else
+  echo "nothing changed: $data.ankurah-0.10 is not a converted folder"
+fi
+```
+
+### Finish `forward`
+
+```sh
+if [ "$(head -c 15 "$data/store.sqlite")" = "fwd store: stor" ]; then
+  [ -e "$data.c8df01cc" ] || mv "$data.ankurah-0.10" "$data.c8df01cc"
+  [ -e "$fwd.c8df01cc" ] || ln "$fwd" "$fwd.c8df01cc"
+  rm -f "$fwd.incoming"
+  cp "$new_fwd" "$fwd.incoming" && mv "$fwd.incoming" "$fwd"
+  "$fwd" daemon stop
+else
+  echo "nothing changed: $data is not the converted folder"
+fi
+```
+
+### Undo `forward`
+
+The two folders are exchanged by the script's own function, in one step: were `$data` to name nothing
+for a moment, a command could make an empty folder there. The converted folder is then moved aside.
+
+```sh
+original="$data.c8df01cc"
+[ -e "$original" ] || original="$data.ankurah-0.10"
+if [ "$(head -c 15 "$data/store.sqlite")" = "fwd store: stor" ] &&
+  [ "$(head -c 15 "$original/store.sqlite")" = "SQLite format 3" ] &&
+  "$fwd" daemon stop; then
+  [ ! -e "$fwd.c8df01cc" ] || { mv "$fwd.c8df01cc" "$fwd" && rm -f "$fwd.c8df01cc"; }
+  rm -f "$fwd.incoming"
+  python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); from cutover import swap; swap(*sys.argv[2:])' "$scripts" "$data" "$original" &&
+    mv "$original" "$data.aside-$(date +%Y-%m-%dT%H%M%S)"
+  "$fwd" daemon stop
+else
+  echo "nothing changed: the folders are not as this undo needs them, or the daemon did not stop"
+fi
+```
+
+### Finish `back`
+
+```sh
+if [ "$(head -c 15 "$data/store.sqlite")" = "SQLite format 3" ]; then
+  [ -e "$data.ankurah-0.10" ] || mv "$data.c8df01cc" "$data.ankurah-0.10"
+  if [ -e "$fwd.c8df01cc" ]; then
+    [ -e "$fwd.ankurah-0.10" ] || ln "$fwd" "$fwd.ankurah-0.10"
+    mv "$fwd.c8df01cc" "$fwd" && rm -f "$fwd.c8df01cc"
+  fi
+  "$fwd" daemon stop
+else
+  echo "nothing changed: $data is not the original folder"
+fi
+```
+
+In each of these three, a `daemon stop` that says no command reaches a daemon names its process and
+the line that ends it. End it, and run `"$fwd" daemon stop` again.
+
+### Check what the daemon hosts
+
+The script checks this in its step 9, and a switch finished or undone by hand has skipped it. The
+first command says so if the daemon is still opening its projects; run it again until it answers.
+
+```sh
+"$fwd" daemon start
+"$fwd" daemon status | jq -r '.projects[] | "\(.id) \(.error // "no error")"'
+grep '^id' "$data/projects.toml"
+for id in $("$fwd" daemon status | jq -r '.projects[].id'); do
+  "$fwd" --project "$id" graph | jq -r --arg id "$id" '"\($id): tasks \(.tasks | length), relations \(.relations | length)"'
+  "$fwd" --project "$id" decision list | jq -r --arg id "$id" '"\($id): decisions \(length)"'
+done
+```
+
+The daemon hosts every project that `projects.toml` lists, none with an error, and no number is below
+the one the script printed for that project before it stopped the daemon. `fwd graph` lists the tasks
+that are not closed, so a task finished since then lowers its number; `graph --all` has those too.
+Where the script's lines are gone, `counts.tsv` in the report's folder has each project's `task` and
+`decision` records as the conversion left them: held against `graph --all` and `decision list`, and
+not against `graph`, which leaves out the closed tasks and the relations that are not in force.
+
+## Going forward again after `back`
+
+Three names are cleared first. The converted folder that rests at `$data.ankurah-0.10` is
+[moved aside](#move-a-converted-folder-aside): what was written between the two switches is only
+there. The link to the new binary goes, since `forward` does not look for it and the next `back` stops
+on it:
+
+```sh
+rm -f "$fwd.ankurah-0.10"
+```
+
+And `forward` is given another `--report`.

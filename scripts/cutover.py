@@ -8,6 +8,13 @@ the old one, which `forward` is given (`--converter`):
                                           main at 5d8a000b
   one-store     per-project -> one-store  every project's store into the daemon's one store
                                           (docs/DECISIONS.md, D174)
+  ankurah-0.10  c8df01cc -> ankurah-0.10  Ankurah c8df01cc's stored format into that of the
+                                          published Ankurah 0.10.2
+
+The tool of ankurah-0.10 is given three things more, which `forward` takes for it: the installed
+fwd, by which it checks that the old build has nothing left to migrate; the program that judges the
+folder it made (`--judge`); and the folder its report goes into, which does not exist yet
+(`--report`).
 
 Other sessions keep running fwd commands throughout, and a command that finds no daemon starts
 one. A command starts a daemon only while it holds the bootstrap lock in the runtime folder, and a
@@ -19,8 +26,11 @@ next daemon itself: meanwhile no daemon of either build, however started, can se
 The folders are exchanged and the binary installed by renames, while both locks are held.
 
 forward:
-   0. confirm that the daemon answering through the runtime folder serves the data folder (its
-      command line names it), and read the projects it hosts and each one's counts
+   0. check that every program runs and that every name this run needs is free, and print each
+      binary's SHA-256, which tells the two builds apart whatever they are named afterwards; then
+      confirm that the daemon answering through the runtime folder serves the data folder (its
+      command line names it), and print the projects it hosts and each one's counts. Keep what is
+      printed here: a switch that has to be finished or undone by hand goes by it
    1. take the bootstrap lock (no command can start a daemon from here on)
    2. stop the daemon; `fwd daemon stop` returns once its process has exited
    3. take the lifetime lock (no daemon can serve the folder from here on)
@@ -41,14 +51,17 @@ incoming folder then rests as <data>.<new>. What was written after the cutover i
 
 A failure, SIGINT, SIGTERM or SIGHUP up to step 8 undoes whatever was switched and ends the daemon
 this script started, so the next command starts the previous build's daemon on the previous
-folder. Once the new daemon has answered, clients may have written to it, so a failure in step 9 is
+folder. A command can have reached that daemon before this script did, so the folder it served can
+hold a write that is nowhere else: it is moved aside when its name is needed, and never removed. A
+signal while the hop's tool works is passed on to the tool, and this script waits until the tool
+has cleaned up and ended, however long that takes; another signal kills the tool.
+Once the new daemon has answered, clients may have written to it, so a failure in step 9 is
 reported and the new pair is left in place; going back is the person's decision (`cutover.py back`).
 Run one hop at a time, and go back across the later hop before the earlier one.
 A SIGKILL runs no undo: what it leaves at the step it cut off is finished or undone by hand. What
 that is at each step of `forward` and of `back`, and the commands that finish or undo it, are read
+for ankurah-0.10 in cutover-ankurah-0.10-by-hand.md beside this file, and for the two hops before it
 in fwd's source at commit bf9443ec: crates/fwd-store-convert/README.md, "Switching a machine over".
-That file names the folders and binaries as the ankurah-main hop does; for the one-store hop, read
-its f8e85d2 as per-project and its 5d8a000b as one-store.
 """
 
 import argparse
@@ -64,22 +77,41 @@ import sys
 import tempfile
 import time
 from contextlib import contextmanager
+from dataclasses import dataclass
 from pathlib import Path
 
-# Each hop's old and new layouts, by the names their folders and binaries rest under.
-HOPS = {"ankurah-main": ("f8e85d2", "5d8a000b"), "one-store": ("per-project", "one-store")}
+
+@dataclass(frozen=True)
+class Hop:
+    """What one hop has of its own, so that no step asks which hop it is."""
+
+    old: str  # the name the old layout's folder and binary rest under
+    new: str  # the name the new layout's folder and binary rest under
+    by_hand: str  # where a person reads how to finish or undo a switch that this script could not
+    judged: bool = False  # its tool has the folder it made judged: it takes --old-fwd, --judge and --report too
+
+    def finishing_by_hand(self):
+        return f"{self.by_hand}; in this hop the old folder and binary rest under the name {self.old}, the new ones under {self.new}"
+
+
+# The steps of the two hops of November 2026 are in no later tree. Their first row removes by a glob
+# that also matches the original folder, in the state a kill between two renames leaves.
+NOVEMBERS_STEPS = (
+    "read how in fwd's source at commit bf9443ec, crates/fwd-store-convert/README.md, \"Switching a machine over\", and "
+    "before any `rm` there see which folder holds the original, whatever its name"
+)
+HOPS = {
+    "ankurah-main": Hop("f8e85d2", "5d8a000b", NOVEMBERS_STEPS),
+    "one-store": Hop("per-project", "one-store", NOVEMBERS_STEPS),
+    "ankurah-0.10": Hop(
+        "c8df01cc", "ankurah-0.10", f"read how in {Path(__file__).resolve().with_name('cutover-ankurah-0.10-by-hand.md')}",
+        judged=True,
+    ),
+}
 RENAME_SWAP = 0x2  # renamex_np(2): exchange the two paths in one step
 LOCK_WAIT = 60  # seconds to wait for a launcher to let go of the bootstrap lock
 START_WAIT = 120  # seconds the daemon it starts has to open every project and answer
 STOPPING = {signal.SIGINT, signal.SIGTERM, signal.SIGHUP}
-# Where a person reads how to finish or undo a switch by hand, for the run whose undo failed, as
-# the head says it of a SIGKILL: at an earlier commit of fwd's source, since this tree holds no
-# such steps. The file there names the folders and binaries as the ankurah-main hop does.
-BY_HAND = (
-    "fwd's source says how at commit bf9443ec, in crates/fwd-store-convert/README.md under \"Switching a machine "
-    "over\", in the names of the ankurah-main hop; for the one-store hop, read its f8e85d2 as per-project and its "
-    "5d8a000b as one-store"
-)
 
 
 def main():
@@ -91,15 +123,23 @@ def main():
     parser.add_argument("--installed", type=Path, default=Path.home() / ".cargo/bin/fwd", help="the fwd other sessions run")
     parser.add_argument("--staged", type=Path, help="forward: the fwd built for the new layout, to install")
     parser.add_argument("--converter", type=Path, help="forward: the hop's tool, run as `<tool> --from <data folder> --to <incoming folder>`")
+    parser.add_argument("--judge", type=Path, help="forward: the program by which the hop's tool has the folder it made judged")
+    parser.add_argument("--report", type=Path, help="forward: the folder the hop's tool makes for its report")
     parser.add_argument("--backups", type=Path, help="forward: the folder `fwd admin backup` writes into")
     args = parser.parse_args()
+    hop = HOPS[args.hop]
     machine = Machine(args.data_dir.absolute(), args.runtime_dir.absolute(), args.installed.absolute())
     if args.direction == "forward":
         if not (args.staged and args.converter and args.backups):
             parser.error("forward needs --staged, --converter and --backups")
-        forward(machine, HOPS[args.hop], args.staged.absolute(), args.converter.absolute(), args.backups.absolute())
+        if any((given is not None) != hop.judged for given in (args.judge, args.report)):
+            parser.error(f"the tool of {args.hop} {'needs' if hop.judged else 'takes neither'} --judge {'and' if hop.judged else 'nor'} --report")
+        forward(
+            machine, hop, args.staged.absolute(), args.converter.absolute(), args.backups.absolute(),
+            judge=args.judge and args.judge.absolute(), report=args.report and args.report.absolute(),
+        )
     else:
-        back(machine, HOPS[args.hop])
+        back(machine, hop)
 
 
 def default_data_dir():
@@ -232,24 +272,40 @@ def uninterrupted():
 
 
 def stop_by_signal(signum, _frame):
+    """Ends the run at the first signal. The next ones do nothing, one that came together with the
+    first among them: raised in turn, it would cut short the undo that the first set off."""
+    for stopping in STOPPING:
+        signal.signal(stopping, signal.SIG_IGN)
     raise Failure(f"received {signal.Signals(signum).name}")
 
 
-def forward(machine, hop, staged, converter, backups):
-    old, new = hop
-    converted, old_rest = machine.resting(machine.data, new), machine.resting(machine.data, old)
-    old_binary = machine.resting(machine.installed, old)
+def take_received_signals():
+    """The names of the stopping signals that came while they are held back, or None, taken so that
+    they are not delivered later. Those that came together count as one request to stop: a terminal
+    that closes can send several."""
+    received = [signal.Signals(signal.sigwait({pending})).name for pending in signal.sigpending() & STOPPING]
+    return " and ".join(sorted(received)) or None
+
+
+def forward(machine, hop, staged, converter, backups, judge, report):
+    converted, old_rest = machine.resting(machine.data, hop.new), machine.resting(machine.data, hop.old)
+    old_binary = machine.resting(machine.installed, hop.old)
     for path in (converted, old_rest, old_binary):
         if path.exists():
             raise SystemExit(f"{path} exists already; move it aside first")
-    for binary in (staged, converter):
-        if run([str(binary), "--version"]).returncode != 0:
+    if report is not None and report.exists():
+        raise SystemExit(f"{report} exists already; name a folder for the report that does not")
+    given = [binary for binary in (staged, converter, judge) if binary is not None]
+    for binary in given:
+        if not runs(binary):
             raise SystemExit(f"{binary} does not run")
+    for binary in (machine.installed, *given):
+        say(f"SHA-256 {sha256(binary)}  {binary}")
 
     def install(progress):
         incoming = machine.installed.with_name(f"{machine.installed.name}.incoming")
-        shutil.copy2(staged, incoming)
         try:
+            shutil.copy2(staged, incoming)
             os.link(machine.installed, old_binary)
             with uninterrupted():
                 os.replace(incoming, machine.installed)
@@ -262,8 +318,9 @@ def forward(machine, hop, staged, converter, backups):
 
     switch(
         machine,
+        hop,
         back_up=lambda: back_up(machine, backups),
-        make_incoming=lambda: convert(converter, machine.data, converted),
+        make_incoming=lambda: convert(machine, hop, converter, converted, judge, report),
         install=install,
         uninstall=lambda: os.replace(old_binary, machine.installed),
         resting_folder=old_rest,
@@ -272,9 +329,8 @@ def forward(machine, hop, staged, converter, backups):
 
 
 def back(machine, hop):
-    old, new = hop
-    old_rest, converted = machine.resting(machine.data, old), machine.resting(machine.data, new)
-    old_binary, new_binary = machine.resting(machine.installed, old), machine.resting(machine.installed, new)
+    old_rest, converted = machine.resting(machine.data, hop.old), machine.resting(machine.data, hop.new)
+    old_binary, new_binary = machine.resting(machine.installed, hop.old), machine.resting(machine.installed, hop.new)
     for path in (old_rest, old_binary):
         if not path.exists():
             raise SystemExit(f"{path} is missing, so there is nothing to go back to")
@@ -283,14 +339,14 @@ def back(machine, hop):
             raise SystemExit(f"{path} exists already; move it aside first")
 
     def install(progress):
-        os.link(machine.installed, new_binary)
         try:
+            os.link(machine.installed, new_binary)
             with uninterrupted():
                 os.replace(old_binary, machine.installed)
                 progress.installed = True
         except BaseException:
             if not progress.installed:
-                new_binary.unlink()
+                new_binary.unlink(missing_ok=True)
             raise
 
     def uninstall():
@@ -299,6 +355,7 @@ def back(machine, hop):
 
     switch(
         machine,
+        hop,
         back_up=lambda: None,
         make_incoming=lambda: None,
         install=install,
@@ -313,16 +370,55 @@ def back_up(machine, backups):
     machine.fwd("admin", "backup", "--to", str(backups), "--keep", "100000")
 
 
-def convert(converter, data, converted):
-    say(f"converting {data} into {converted}")
-    done = run([str(converter), "--from", str(data), "--to", str(converted)])
-    for line in done.stdout.splitlines():
-        say(line)
-    if done.returncode != 0:
-        raise Failure(f"the conversion failed: {first_line(done.stderr) or 'a store was refused'}")
+def convert(machine, hop, converter, converted, judge, report):
+    say(f"converting {machine.data} into {converted}")
+    command = [str(converter), "--from", str(machine.data), "--to", str(converted)]
+    if hop.judged:
+        command += ["--old-fwd", str(machine.installed), "--judge", str(judge), "--report", str(report)]
+    status, errors = run_tool(command, hop)
+    if status != 0:
+        raise Failure(f"the conversion failed: {first_line(errors) or 'a store was refused'}")
 
 
-def switch(machine, back_up, make_incoming, install, uninstall, resting_folder, incoming_folder):
+def run_tool(command, hop):
+    """Runs the hop's tool to its end, prints its output, and gives back its status and its errors.
+
+    A signal must not kill the tool outright, as it does the other programs this script runs: the
+    tool can have a copy of the database, with a daemon on it, that nothing else removes. So the tool
+    runs in a session of its own, where a Ctrl-C or a closed terminal reaches this script alone, and
+    this script asks it to end and waits. It prints to files and not to pipes, so that it goes on
+    undisturbed when this script is killed, and so that a program it leaves running cannot keep this
+    script waiting."""
+    with uninterrupted(), tempfile.TemporaryFile() as output, tempfile.TemporaryFile() as errors:
+        tool = subprocess.Popen(
+            command, stdin=subprocess.DEVNULL, stdout=output, stderr=errors, start_new_session=True,
+            preexec_fn=unblock_stopping_signals,
+        )
+        stopped = None
+        while tool.poll() is None:
+            received = take_received_signals()
+            if received and stopped is None:
+                stopped = f"received {received}"
+                tool.terminate()
+                say(f"{stopped}: asked the hop's tool (pid {tool.pid}) to end, and waiting until it has cleaned up; another signal kills it")
+            elif received:
+                os.killpg(tool.pid, signal.SIGKILL)
+                tool.wait()
+                stopped += (
+                    f" and then {received}, which killed the hop's tool: beside the data folder it can have left what it was "
+                    f"making, a copy of the data folder and a daemon on that copy; to remove them, {hop.finishing_by_hand()}"
+                )
+            time.sleep(0.1)
+        output.seek(0)
+        for line in output.read().decode(errors="replace").splitlines():
+            say(line)
+        if stopped is not None:
+            raise Failure(stopped)
+        errors.seek(0)
+        return tool.returncode, errors.read().decode(errors="replace")
+
+
+def switch(machine, hop, back_up, make_incoming, install, uninstall, resting_folder, incoming_folder):
     """Steps 0 to 10 for either direction: `make_incoming` makes `incoming_folder` from the data
     folder, which then rests as `resting_folder` while `incoming_folder` takes its place, and
     `install` puts the binary for it in place."""
@@ -337,6 +433,8 @@ def switch(machine, back_up, make_incoming, install, uninstall, resting_folder, 
         raise SystemExit(f"the daemon (pid {status['pid']}) that answers through {machine.runtime} does not name --data-dir {machine.data}: {serving.strip()}")
     projects = {project["id"] for project in status.get("projects", [])}
     before = machine.counts(projects)
+    for project, counts in before.items():
+        say(f"  {project}: tasks, relations, decisions {counts}")
 
     bootstrap = Lock(machine.runtime / "daemon.bootstrap.lock", "bootstrap")
     lifetime = Lock(machine.runtime / "daemon.lock", "lifetime")
@@ -370,8 +468,8 @@ def switch(machine, back_up, make_incoming, install, uninstall, resting_folder, 
         status = machine.await_answer(progress)
         say(f"the daemon it started (pid {status['pid']}) answers")
         check_projects(machine, status, projects, before)
-    except (Failure, OSError, subprocess.SubprocessError, KeyboardInterrupt) as error:
-        # A second signal must not cut short what follows.
+    except Exception as error:  # an answer of the new build that this script cannot read among them
+        # A signal must not cut short what follows, whatever this error came of.
         signal.pthread_sigmask(signal.SIG_BLOCK, STOPPING)
         if progress.answered:
             # Clients may have written to the new daemon since it answered: undoing now would
@@ -386,7 +484,7 @@ def switch(machine, back_up, make_incoming, install, uninstall, resting_folder, 
             undo(machine, lifetime, progress, uninstall, resting_folder, incoming_folder)
         except (Failure, OSError, subprocess.SubprocessError) as undo_error:
             say(f"THE UNDO FAILED: {undo_error}")
-            say(f"{paths_now(machine)}; finish or undo the switch by hand: {BY_HAND}")
+            say(f"{paths_now(machine, hop)}; finish or undo the switch by hand: {hop.finishing_by_hand()}")
             lifetime.release()
             bootstrap.release()
             sys.exit(2)
@@ -439,6 +537,8 @@ def undo(machine, lifetime, progress, uninstall, resting_folder, incoming_folder
     swap(machine.data, incoming_folder)
     progress.exchanged = False
     say(f"undone: {machine.data} and {machine.installed} are as they were; the folder that was to replace it is at {incoming_folder}")
+    if progress.daemon is not None:
+        say(f"a daemon was started on {incoming_folder}, so a command can have written to it: move it aside if its name is needed, and never remove it")
 
 
 def swap(a, b):
@@ -452,23 +552,28 @@ def swap(a, b):
 
 def files_beside_stores(folder):
     """Every file in the data folder but the stores, which only a daemon writes, by its SHA-256:
-    each project's own store in the per-project layout, the one store in the other."""
+    each project's own store in the per-project layout, else the one store, by the name each format
+    gives it."""
 
     def store(path):
         relative = path.relative_to(folder)
-        return relative == Path("store.sqlite") or (path.name == "project.sqlite" and path.parent.parent == folder / "projects")
+        one_store = relative in (Path("store.sqlite"), Path("store-0.10.sqlite"))
+        return one_store or (path.name == "project.sqlite" and path.parent.parent == folder / "projects")
 
     return {
-        path.relative_to(folder): hashlib.sha256(path.read_bytes()).hexdigest()
+        path.relative_to(folder): sha256(path)
         for path in sorted(folder.rglob("*"))
         if path.is_file() and not store(path)
     }
 
 
-def paths_now(machine):
-    """Which of the names a switch moves things to exist now, and which build is installed."""
-    layouts = sorted({layout for hop in HOPS.values() for layout in hop})
-    names = [machine.resting(path, layout) for path in (machine.data, machine.installed) for layout in layouts]
+def sha256(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def paths_now(machine, hop):
+    """Which of the names this hop's switch moves things to exist now, and which build is installed."""
+    names = [machine.resting(path, layout) for path in (machine.data, machine.installed) for layout in (hop.old, hop.new)]
     names.append(machine.installed.with_name(f"{machine.installed.name}.incoming"))
     present = [str(name) for name in names if name.exists()]
     try:
@@ -476,6 +581,13 @@ def paths_now(machine):
     except OSError as error:
         installed = f"unreadable ({error})"
     return f"present now: {', '.join(present) or 'none of the resting names'}; {machine.installed} is {installed}"
+
+
+def runs(binary):
+    try:
+        return run([str(binary), "--version"]).returncode == 0
+    except OSError:
+        return False
 
 
 def run(args, **kwargs):
