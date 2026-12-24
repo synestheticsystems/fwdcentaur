@@ -65,8 +65,8 @@ fn Shell() -> impl IntoView {
     // which each of their routes carries: none until the page has picked the one it opens on.
     let scope = scope_filter::follow(route.clone());
     // A route naming an id a record had before it was renumbered, from a bookmark or a note, is
-    // put in place of by the route naming the record now, once the daemon has answered for each
-    // id of the route that the page lists no record by (`store::current`).
+    // put in place of by the route naming the record now, as the daemon answers for each id of the
+    // route that the page lists no record by (`store::current`): one naming two is replaced twice.
     Effect::new({
         let route = route.clone();
         move |_| {
