@@ -19,8 +19,9 @@ pub(crate) const NAME: &str = "prime";
 const SENTENCE: &str = "fwd: took `fwd prime` as `fwd context`, the command's name now: the old name is read only until the hooks, skills and scripts that call it have moved, so call `fwd context`";
 
 /// Says [`SENTENCE`] where the command line, which the grammar read as `command`, names
-/// `fwd context` by [`NAME`]: before the command runs, so that it is said whatever becomes of the
-/// command.
+/// `fwd context` by [`NAME`]: before the command runs, so that an answer or an error it gives comes
+/// after it. A command line the grammar refuses, `--help` and the refusal of `--format pane` end
+/// before this and say nothing of it, as does a run that `--timeout` ends before it comes this far.
 pub(crate) fn say_if_typed(command: &Command) {
     if matches!(command, Command::Context { .. }) && typed(std::env::args_os()) {
         say(SENTENCE);
