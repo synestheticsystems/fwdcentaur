@@ -89,6 +89,19 @@ impl Scratch {
         Ok(String::from_utf8(out.stdout)?)
     }
 
+    /// What `fwd <args>`, which must succeed, prints and what it says on standard error, in the order
+    /// it wrote them, as a terminal shows them: both streams go to one file.
+    fn as_a_terminal_shows(&self, dir: &Path, agent: Option<&str>, args: &[&str]) -> Result<String> {
+        let path = self.dir.path().join("both.txt");
+        let both = std::fs::File::create(&path)?;
+        let status = self.command(dir, agent, args).stdout(both.try_clone()?).stderr(both).status()?;
+        let shown = std::fs::read_to_string(&path)?;
+        if !status.success() {
+            return Err(anyhow!("fwd {} failed: {shown}", args.join(" ")));
+        }
+        Ok(shown)
+    }
+
     /// The JSON `fwd --format json <args>` prints, which must succeed.
     fn json(&self, dir: &Path, agent: Option<&str>, args: &[&str]) -> Result<Value> {
         Ok(serde_json::from_str(&self.text(dir, agent, &[&["--format", "json"][..], args].concat())?)?)
@@ -261,9 +274,10 @@ fn a_session_named_on_the_command_reads_as_its_own_thread_whoever_runs_it_and_wr
 /// kept outside this repository call: given the same flags it prints on standard output what
 /// `fwd context` prints, byte for byte, and ends as it ends, and on standard error it says first,
 /// once, that the command is `fwd context` now, and then what `fwd context` says there, for a
-/// command refused before its agent is known as for one that answers. Under its own name the command
-/// does not say so, for a session named `prime` either, and `fwd --help` lists `context` among the
-/// commands and has the old name nowhere.
+/// command refused before its agent is known as for one that answers. The sentence is written before
+/// the answer, so that a terminal shows it above. Under its own name the command does not say so,
+/// for a session named `prime` either, and `fwd --help` lists `context` among the commands and has
+/// the old name nowhere.
 #[test]
 fn the_old_name_prints_what_context_prints_and_says_that_the_command_is_context_now() -> Result<()> {
     let s = Scratch::new()?;
@@ -295,6 +309,10 @@ fn the_old_name_prints_what_context_prints_and_says_that_the_command_is_context_
         let said_by_old_name = [vec![sentence.clone()], said].concat();
         assert_eq!(by_old_name, (printed, said_by_old_name, ended), "{flags:?}");
     }
+    let answer = s.text(&s.alpha, Some("main"), &["context", "--format", "text"])?;
+    let shown = s.as_a_terminal_shows(&s.alpha, Some("main"), &["prime", "--format", "text"])?;
+    assert_eq!(shown, format!("{sentence}\n{answer}"));
+
     let (printed, said, ended) = ran("main", &["context", "--session", "prime", "--format", "text"])?;
     assert_eq!(ended, Some(0), "{said:?}");
     assert!(printed.contains("claude-code:prime/main") && !said.contains(&sentence), "{printed}{said:?}");
