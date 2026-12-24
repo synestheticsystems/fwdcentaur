@@ -2,10 +2,10 @@ import { expect, test } from 'claude-code/testing'
 import type { SessionMessage } from 'claude-code'
 
 import { HAND_OVER, HAND_OVER_WITH_WORKING_KNOWLEDGE, OPTIONS, session } from '../testing/session'
-import type { Engine } from '../testing/session'
+import type { EngineBehavior } from '../testing/session'
 
 test('a hand-over the review wrote before its turn went on with input queued meanwhile is followed by the reset, with no second review', OPTIONS, async ($, on) => {
-  const engine: Engine = { tokens: 512_000 }
+  const engine: EngineBehavior = { tokens: 512_000 }
   const { seen, rowReads, end, beginReview } = await session($, on, engine)
   await end('ok')
   engine.since = [
@@ -23,7 +23,7 @@ test('a hand-over the review wrote before its turn went on with input queued mea
 })
 
 test('a turn that ran ahead of the review and wrote no hand-over is not taken for the review', OPTIONS, async ($, on) => {
-  const engine: Engine = { tokens: 512_000 }
+  const engine: EngineBehavior = { tokens: 512_000 }
   const { seen, end } = await session($, on, engine)
   await end('ok')
   engine.since = [{ role: 'assistant', text: 'A background agent reported.', toolUses: [] }]
@@ -41,7 +41,7 @@ const NEWEST_ROW_UNREAD = [
 
 for (const [newestRow, comesToNothing, why] of NEWEST_ROW_UNREAD) {
   test(`when the read of the conversation's newest row ${comesToNothing} as the review is asked for, the mod says so with the reason, and a review whose turn ends in other words is asked for again in words that claim nothing of it`, OPTIONS, async ($, on) => {
-    const engine: Engine = { tokens: 512_000, newestRow }
+    const engine: EngineBehavior = { tokens: 512_000, newestRow }
     const { seen, toasts, end, beginReview } = await session($, on, engine)
     await end('ok')
     expect(toasts.some(t => t.includes("the conversation's newest row could not be read (") && t.includes(`${why})`))).toBe(true)

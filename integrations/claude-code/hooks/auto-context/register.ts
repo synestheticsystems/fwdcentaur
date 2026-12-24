@@ -4,7 +4,7 @@ import { answerCompaction, conversationCompacted, summarizerInstructions, takeKe
 import { IDLE_MOMENT, mainTurnStarted, promptEntered, startIfIdle } from './reset/new-start'
 import { withReviewInputs } from './review/inputs'
 import { isTheModsOwn, reviewRaisedByHand, skillExpanded } from './review/starter'
-import { mainTurnCompleted, sizeControlled } from './turn'
+import { mainTurnCompleted, batchCompleted } from './turn'
 import { REVIEW_DROPPED } from './words'
 
 /**
@@ -29,7 +29,7 @@ export const register: Register = (on, options) => {
 
   on('classic.PostToolBatch', async ($, e, next) => {
     const result = await next(e)
-    return e.agent_id === undefined ? sizeControlled($, e.tool_calls, result, threshold) : result
+    return e.agent_id === undefined ? batchCompleted($, e.tool_calls, result, threshold) : result
   })
 
   // The one clock of this copy of the module, and the only thing that brings a new start. It is

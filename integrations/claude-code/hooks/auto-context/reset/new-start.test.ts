@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 import { compact, say } from '../testing/conversation'
 import { A_MOMENT, A_WAITING_SESSION_ENDS_ITS_TURN, HAND_OVER, OPTIONS, session } from '../testing/session'
-import type { Engine, PersonsOrigin } from '../testing/session'
+import type { EngineBehavior, PersonsOrigin } from '../testing/session'
 
 test('the words that start a session again tell one whose work all waits on the person to say so and end its turn', OPTIONS, async ($, on) => {
   const { seen, end } = await session($, on, { tokens: 512_000 })
@@ -16,7 +16,7 @@ const ENTERS_BY: readonly PersonsOrigin[] = ['composer', 'bridge', 'sdk', 'slack
 
 for (const kind of ENTERS_BY) {
   test(`what the person typed while the compaction ran enters once it is over, and is followed by no new start: entered by ${kind}`, OPTIONS, async ($, on) => {
-    const engine: Engine = { tokens: 512_000, compactWaits: 1_000 }
+    const engine: EngineBehavior = { tokens: 512_000, compactWaits: 1_000 }
     const { seen, end, turnEnds, type, clock } = await session($, on, engine)
     await end('ok')
     await turnEnds(HAND_OVER)
@@ -44,7 +44,7 @@ test('a message the person wrote after the /compact was queued, and that was ans
 })
 
 test('a message typed while the compaction ran that enters before the mod has heard that its /compact made the reset is followed by no new start', OPTIONS, async ($, on) => {
-  const engine: Engine = { tokens: 512_000, compactWaits: 1_000 }
+  const engine: EngineBehavior = { tokens: 512_000, compactWaits: 1_000 }
   const { seen, end, turnEnds, type, clock } = await session($, on, engine)
   await end('ok')
   await turnEnds(HAND_OVER)
@@ -72,7 +72,7 @@ test('where two messages came, one answered before the compaction and one typed 
 })
 
 test('a compaction that another mod answers, so that this one never hears it begin, is followed by the new start, and by none where the person has written since', OPTIONS, async ($, on) => {
-  const engine: Engine = { tokens: 512_000, compactionAnsweredElsewhere: true }
+  const engine: EngineBehavior = { tokens: 512_000, compactionAnsweredElsewhere: true }
   const { seen, end, turnEnds, type, clock } = await session($, on, engine)
   await end('ok')
   await end(HAND_OVER)
@@ -124,7 +124,7 @@ test("a subagent's own compaction, after the person has written, does not bring 
 })
 
 test('a new start still owed when the person writes into the turn that runs is left out', OPTIONS, async ($, on) => {
-  const engine: Engine = { tokens: 512_000 }
+  const engine: EngineBehavior = { tokens: 512_000 }
   const { seen, end, turnStarts, turnEnds, notify, type, clock } = await session($, on, engine)
   await end('ok')
   await turnEnds(HAND_OVER)
@@ -138,7 +138,7 @@ test('a new start still owed when the person writes into the turn that runs is l
 })
 
 test('a turn cut off while a new start is still owed is followed by no start', OPTIONS, async ($, on) => {
-  const engine: Engine = { tokens: 512_000 }
+  const engine: EngineBehavior = { tokens: 512_000 }
   const { seen, end, turnStarts, turnEnds, notify, clock } = await session($, on, engine)
   await end('ok')
   await turnEnds(HAND_OVER)
@@ -161,7 +161,7 @@ test('a new start still owed comes after a turn that died on an error', OPTIONS,
 })
 
 test("a turn that is cut off is followed by no start even where what its end leads to could not be decided", OPTIONS, async ($, on) => {
-  const engine: Engine = { tokens: 512_000 }
+  const engine: EngineBehavior = { tokens: 512_000 }
   const { seen, end, turnStarts, turnEnds, notify } = await session($, on, engine)
   await end('ok')
   await turnEnds(HAND_OVER)
@@ -173,7 +173,7 @@ test("a turn that is cut off is followed by no start even where what its end lea
 })
 
 test('a start is not owed where a turn was cut off before the mod had heard that its /compact made the reset', OPTIONS, async ($, on) => {
-  const engine: Engine = { tokens: 512_000, compactWaits: 1_000 }
+  const engine: EngineBehavior = { tokens: 512_000, compactWaits: 1_000 }
   const { seen, end, turnStarts, turnEnds, notify, stored, clock } = await session($, on, engine)
   await end('ok')
   await turnEnds(HAND_OVER)
@@ -191,7 +191,7 @@ test('a start is not owed where a turn was cut off before the mod had heard that
 })
 
 test('the review the mod asks for next overtakes a new start still owed from the reset before', OPTIONS, async ($, on) => {
-  const engine: Engine = { tokens: 512_000 }
+  const engine: EngineBehavior = { tokens: 512_000 }
   const { seen, end, turnStarts, turnEnds, notify, clock } = await session($, on, engine)
   await end('ok')
   await turnEnds(HAND_OVER)
@@ -209,7 +209,7 @@ test('the review the mod asks for next overtakes a new start still owed from the
 })
 
 test('a new start that a reset still owes does not come after a review the person typed, and does after one the agent ran', OPTIONS, async ($, on) => {
-  const engine: Engine = { tokens: 512_000 }
+  const engine: EngineBehavior = { tokens: 512_000 }
   const { seen, end, turnStarts, turnEnds, typeReview, agentBeginsReview, clock } = await session($, on, engine)
   await end('ok')
   await turnEnds(HAND_OVER)
@@ -232,7 +232,7 @@ test('a new start that a reset still owes does not come after a review the perso
 })
 
 test('a new start still owed when a second /compact is tried is overtaken by it: where that one leaves the context as it was, no start follows', OPTIONS, async ($, on) => {
-  const engine: Engine = { tokens: 512_000 }
+  const engine: EngineBehavior = { tokens: 512_000 }
   const { seen, toasts, end, turnStarts, turnEnds, notify, clock } = await session($, on, engine)
   await end('ok')
   await turnEnds(HAND_OVER)
@@ -257,7 +257,7 @@ test('a prompt the person submitted before the /compact was queued does not hold
 })
 
 test('a prompt the person submitted before a second /compact was queued, and that the turn before it answered, does not hold the new start back', OPTIONS, async ($, on) => {
-  const engine: Engine = { tokens: 512_000, compactFails: true }
+  const engine: EngineBehavior = { tokens: 512_000, compactFails: true }
   const { seen, end, type } = await session($, on, engine)
   await end('ok')
   await end(HAND_OVER)

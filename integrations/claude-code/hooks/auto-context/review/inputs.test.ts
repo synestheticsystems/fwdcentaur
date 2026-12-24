@@ -1,5 +1,5 @@
 import { expect, mock, test } from 'claude-code/testing'
-import type { Engine as TestEngine } from 'claude-code/testing'
+import type { Engine } from 'claude-code/testing'
 import type { On, SkillPromptArgs } from 'claude-code'
 
 import { OPTIONS } from '../testing/session'
@@ -58,7 +58,7 @@ function engine(on: On, run: Run) {
 }
 
 /** Loads a skill as the engine does when it expands the skill's text for the model, and answers the text the model reads. */
-async function load($: TestEngine, from: Origin, skill = 'fwd:auto-context', skillText = SKILL_TEXT): Promise<string> {
+async function load($: Engine, from: Origin, skill = 'fwd:auto-context', skillText = SKILL_TEXT): Promise<string> {
   const { text } = await $.skill.prompt({ skill, text: skillText, ...from })
   return text
 }

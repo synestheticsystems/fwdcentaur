@@ -29,12 +29,14 @@ type BatchResult = EventResult<'classic.PostToolBatch'>
 type EndedTurn = { readonly answer: string; readonly reason: TurnCompleteReason }
 
 /**
- * Looks at the context's size once a batch of the main loop's tool calls is in. One turn can run
- * for hours, far past the size where the reset is due, to where the review no longer fits in the
- * window. So a running turn that passes that size is told, once, to bring its work to a point where
- * it can be left and end; one that runs on is ended.
+ * Answers a batch of the main loop's tool calls, once its results are in. A review that the agent
+ * started in it is recorded, and the size read here settles a reset that awaited one, or ends a wait.
+ * Where neither moves the state, the size is watched. One turn can run for hours, far past the size
+ * where the reset is due, to where the review no longer fits in the window. So a running turn that
+ * passes that size is told, once, to bring its work to a point where it can be left and end; one that
+ * runs on is ended.
  */
-export async function sizeControlled($: EngineInterface, calls: readonly ToolCall[], result: BatchResult, threshold: number): Promise<BatchResult> {
+export async function batchCompleted($: EngineInterface, calls: readonly ToolCall[], result: BatchResult, threshold: number): Promise<BatchResult> {
   const { context } = await $.session.usage()
   const current = standing(await stored($))
   const settled = await settledBySize($, current, context.tokens, threshold)
@@ -137,7 +139,7 @@ async function leaveToThePerson($: EngineInterface, current: AutoContextState, s
   if (current.phase !== 'watching' && !(isMeasuring && current.dropped === 'byHand')) {
     await notice(
       $,
-      current.review === 'handoff'
+      current.review === 'agent-handoff'
         ? 'the session ran the handoff skill to pass its work on, so the reset this mod had under way is dropped: whether to compact is left to you'
         : 'a record review was run by hand, so the reset this mod had under way is dropped: whether to compact is left to whoever ran it',
     )

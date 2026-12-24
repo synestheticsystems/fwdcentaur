@@ -2,14 +2,14 @@ import { expect, test } from 'claude-code/testing'
 
 import { compact, say } from '../testing/conversation'
 import { A_MOMENT, HAND_OVER, OPTIONS, session } from '../testing/session'
-import type { Engine } from '../testing/session'
+import type { EngineBehavior } from '../testing/session'
 import { summaryInstructions } from '../words'
 
 // A compaction that is not the mod's own, the person's /compact or the engine's, ends the reset the
 // mod had under way. The mod's own /compact is in compaction.test.ts.
 
 test('a /compact of the person’s that has its turn before the review the mod asked for ends the reset: the hand-over of that review is followed by no compaction and no new start', OPTIONS, async ($, on) => {
-  const engine: Engine = { tokens: 512_000 }
+  const engine: EngineBehavior = { tokens: 512_000 }
   const { seen, end, typeCompact, beginReview, stored } = await session($, on, engine)
   await end('ok')
   await typeCompact()
@@ -40,7 +40,7 @@ test('where the review the mod asked for never comes and the person has compacte
 })
 
 test('a turn that ends below the threshold while the mod waits for its review ends the reset, though no compaction was heard: its hand-over is followed by nothing, and the next turn that passes the threshold is told to end', OPTIONS, async ($, on) => {
-  const engine: Engine = { tokens: 512_000 }
+  const engine: EngineBehavior = { tokens: 512_000 }
   const { seen, end, batch } = await session($, on, engine)
   await end('ok')
   engine.tokens = 38_000
@@ -69,7 +69,7 @@ test('a compaction the engine starts in the middle of a review the person typed 
 })
 
 test('a compaction of a subagent’s own, one computed ahead of time and one that a settings hook leaves out change nothing: the review the mod asked for is followed by its reset', OPTIONS, async ($, on) => {
-  const engine: Engine = { tokens: 512_000 }
+  const engine: EngineBehavior = { tokens: 512_000 }
   const { seen, end, compactAs } = await session($, on, engine)
   await end('ok')
   await compact($, [say('user', 'its task')], { agentId: 'a1' })

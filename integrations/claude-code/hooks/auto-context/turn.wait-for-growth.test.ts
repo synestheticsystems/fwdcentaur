@@ -1,14 +1,14 @@
 import { expect, test } from 'claude-code/testing'
 
 import { HAND_OVER, OPTIONS, session } from './testing/session'
-import type { Engine } from './testing/session'
+import type { EngineBehavior } from './testing/session'
 
 // After a review or a handoff that was left to the person, and after what else it steps back from,
 // the mod waits for the context to grow by 100,000 tokens. What it steps back from is in the tests
 // of each; how long the wait stands is here.
 
 test('the wait that begins below the threshold stands above it: after a /handoff at 490,000 tokens no turn is told to end and no review is asked for until 590,000', OPTIONS, async ($, on) => {
-  const engine: Engine = { tokens: 490_000 }
+  const engine: EngineBehavior = { tokens: 490_000 }
   const { seen, end, batch, typeHandoff } = await session($, on, engine)
   await typeHandoff()
   await end(HAND_OVER)
@@ -25,7 +25,7 @@ test('the wait that begins below the threshold stands above it: after a /handoff
 })
 
 test('a wait that would be over below the threshold asks for nothing there', OPTIONS, async ($, on) => {
-  const engine: Engine = { tokens: 300_000 }
+  const engine: EngineBehavior = { tokens: 300_000 }
   const { seen, end, batch, typeReview } = await session($, on, engine)
   await typeReview()
   await end(HAND_OVER)
@@ -40,7 +40,7 @@ for (const [readAt, reads] of [
   ['in a batch of tool calls', 'batch'],
 ] as const) {
   test(`the wait is over once a size read ${readAt} is below the one at which the mod stepped back: the review is due at the threshold again`, OPTIONS, async ($, on) => {
-    const engine: Engine = { tokens: 560_000 }
+    const engine: EngineBehavior = { tokens: 560_000 }
     const { seen, end, batch, typeReview, stored } = await session($, on, engine)
     await typeReview()
     await end(HAND_OVER)
@@ -59,7 +59,7 @@ for (const [readAt, reads] of [
 }
 
 test('a review of the agent’s own that ends with no hand-over while the mod waits leaves the wait as it was', OPTIONS, async ($, on) => {
-  const engine: Engine = { tokens: 520_000 }
+  const engine: EngineBehavior = { tokens: 520_000 }
   const { seen, end, typeReview, agentBeginsReview, stored } = await session($, on, engine)
   await typeReview()
   await end(HAND_OVER)
@@ -86,7 +86,7 @@ test('a session that was reset under a higher threshold takes a lowered one up: 
 })
 
 test('a wait for growth is counted from where the mod stepped back, whatever the threshold is by then', LOWERED, async ($, on) => {
-  const engine: Engine = { tokens: 330_000, stored: { phase: 'watching', steppedBackAt: 320_000 } }
+  const engine: EngineBehavior = { tokens: 330_000, stored: { phase: 'watching', steppedBackAt: 320_000 } }
   const { seen, end } = await session($, on, engine)
   await end('ok')
   engine.tokens = 419_999

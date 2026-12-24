@@ -1,4 +1,4 @@
-import type { Engine as TestEngine } from 'claude-code/testing'
+import type { Engine } from 'claude-code/testing'
 import type { On, SessionMessage } from 'claude-code'
 
 import { HAND_OVER_WITH_WORKING_KNOWLEDGE } from './session'
@@ -23,12 +23,12 @@ export const skill = (folder: string, body: string) => say('user', `Base directo
 export const keptHandOver = (row: string): SessionMessage => ({ ...say('assistant', HAND_OVER_WITH_WORKING_KNOWLEDGE), handle: row })
 
 /** Raises a compaction of a conversation as the engine does, with the whole of the event's input, and answers what stood afterwards. */
-export async function compact($: TestEngine, messages: SessionMessage[], rest: { instructions?: string; agentId?: string } = {}) {
+export async function compact($: Engine, messages: SessionMessage[], rest: { instructions?: string; agentId?: string } = {}) {
   const { messages: stood } = await $.session.compact({ trigger: 'manual', messages, ...rest })
   return stood ?? []
 }
 
 /** Raises a compaction the mod did not start, of a conversation that holds no hand-over. */
-export function compactByHand($: TestEngine, instructions?: string) {
+export function compactByHand($: Engine, instructions?: string) {
   return compact($, [say('user', 'earlier talk')], { instructions })
 }

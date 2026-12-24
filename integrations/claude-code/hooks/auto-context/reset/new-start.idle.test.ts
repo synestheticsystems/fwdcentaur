@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { A_MOMENT, HAND_OVER, OPTIONS, session } from '../testing/session'
-import type { Engine } from '../testing/session'
+import type { EngineBehavior } from '../testing/session'
 
 test('a start owed just after a look comes two moments on, at the second look that finds the session idle, when no prompt of the person’s own has entered by then', OPTIONS, async ($, on) => {
   const { seen, end, turnEnds, clock } = await session($, on, { tokens: 512_000 })
@@ -28,7 +28,7 @@ test('a start owed just before a look comes a whole moment on, at the look after
 })
 
 test('a new start is not sent in behind a turn that runs: it comes once that turn has ended and the session has stood idle from one look to the next', OPTIONS, async ($, on) => {
-  const engine: Engine = { tokens: 512_000 }
+  const engine: EngineBehavior = { tokens: 512_000 }
   const { seen, end, turnStarts, turnEnds, notify, clock } = await session($, on, engine)
   await end('ok')
   await turnEnds(HAND_OVER)
@@ -45,7 +45,7 @@ test('a new start is not sent in behind a turn that runs: it comes once that tur
 })
 
 test('a turn that starts and ends between two looks begins the moment anew: the look after it brings no start, though the look before found the session idle', OPTIONS, async ($, on) => {
-  const engine: Engine = { tokens: 512_000 }
+  const engine: EngineBehavior = { tokens: 512_000 }
   const { seen, end, turnStarts, turnEnds, notify, clock } = await session($, on, engine)
   await end('ok')
   await turnEnds(HAND_OVER)
@@ -83,7 +83,7 @@ test('a start that comes to be owed while the session already stands idle waits 
 })
 
 test("a look that falls while a turn's end is still being decided brings no start, though the look before found the session idle: the /compact that end queues comes first, and the start it owes after it", OPTIONS, async ($, on) => {
-  const engine: Engine = { tokens: 512_000 }
+  const engine: EngineBehavior = { tokens: 512_000 }
   const { seen, end, turnStarts, turnEnds, notify, clock } = await session($, on, engine)
   await end('ok')
   await turnEnds(HAND_OVER)
@@ -109,7 +109,7 @@ test("a look that falls while a turn's end is still being decided brings no star
 })
 
 test('a new start still owed comes after a turn whose end could not be decided, once the session has stood idle', OPTIONS, async ($, on) => {
-  const engine: Engine = { tokens: 512_000 }
+  const engine: EngineBehavior = { tokens: 512_000 }
   const { seen, end, turnStarts, turnEnds, notify } = await session($, on, engine)
   await end('ok')
   await turnEnds(HAND_OVER)
@@ -130,7 +130,7 @@ test("a subagent's turn that runs when the new start comes due does not hold it 
 })
 
 test('the clock begins with the session, and not only once the hooks beneath the mod have answered its start', OPTIONS, async ($, on) => {
-  const engine: Engine = { tokens: 512_000, sessionStartWaits: 60 * A_MOMENT }
+  const engine: EngineBehavior = { tokens: 512_000, sessionStartWaits: 60 * A_MOMENT }
   const { seen, end, turnEnds, clock } = await session($, on, engine)
   await end('ok')
   await turnEnds(HAND_OVER)

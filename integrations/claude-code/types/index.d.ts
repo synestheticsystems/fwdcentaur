@@ -21,11 +21,12 @@
  * `review` is there while a review of the main conversation runs, from its start to the end of its
  * turn, and says who started it: this mod, by the words it asked with; the person, by a run of a review's
  * command that was not the mod's; or the session's own agent, by loading a review's skill with the
- * Skill tool: `agent` for the reset's own review, `handoff` for the one by which the agent passes
- * the work on. Before the person's review runs it reads `raised`, from the moment their command is
- * raised until its skill's text is expanded, which is when the review begins. A review of the
- * person's takes the mark from one the mod or the agent started, and a handoff from one the mod or
- * the agent started for a reset. It is kept here, where it outlives a reload of the module.
+ * Skill tool: `agent` for the reset's own review, `agent-handoff` for the one by which the agent
+ * passes the work on. A handoff that the person typed is theirs, and reads `person`. Before the
+ * person's review runs it reads `raised`, from the moment their command is raised until its skill's
+ * text is expanded, which is when the review begins. A review of the person's takes the mark from one
+ * the mod or the agent started, and a handoff from one the mod or the agent started for a reset. It is
+ * kept here, where it outlives a reload of the module.
  * `reviewAfter` goes with the mark `agent`, as `askedAfter` goes with a review the mod asked for: it
  * is the conversation's newest row when the agent started its review, where that could be read.
  */
@@ -34,7 +35,7 @@ export type AutoContextState = (
   | { phase: 'reviewing'; askedAt: number; attempt: number; askedAfter?: string }
   | { phase: 'compacting'; reviewed: boolean; attempt: number }
   | { phase: 'measuring'; reviewed: boolean; attempt: number; dropped?: 'cutOff' | 'byHand' }
-) & { review?: 'raised' | 'person' | 'agent' | 'handoff' | 'mod'; reviewAfter?: string }
+) & { review?: 'raised' | 'person' | 'agent' | 'agent-handoff' | 'mod'; reviewAfter?: string }
 
 declare module 'claude-code' {
   interface PluginState {

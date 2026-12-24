@@ -1,10 +1,10 @@
 import { expect, test } from 'claude-code/testing'
 
 import { BASH, HAND_OVER, OPTIONS, session, SKILL_TOOL_FOR_REVIEW } from '../testing/session'
-import type { Engine } from '../testing/session'
+import type { EngineBehavior } from '../testing/session'
 
 test('a /fwd:auto-context typed by hand is not compacted, and the mod waits before asking', OPTIONS, async ($, on) => {
-  const engine: Engine = { tokens: 520_000 }
+  const engine: EngineBehavior = { tokens: 520_000 }
   const { seen, end, typeReview } = await session($, on, engine)
   await typeReview()
   await end(HAND_OVER)
@@ -27,7 +27,7 @@ test('a review the person typed is theirs where the engine raises its command by
 })
 
 test('a /fwd:auto-context the person types as the first turn after a compaction is theirs, and the reset is done by the size that turn shows', OPTIONS, async ($, on) => {
-  const engine: Engine = { tokens: 512_000 }
+  const engine: EngineBehavior = { tokens: 512_000 }
   const { seen, end, typeReview, stored } = await session($, on, engine)
   await end('ok')
   await end(HAND_OVER)
@@ -40,7 +40,7 @@ test('a /fwd:auto-context the person types as the first turn after a compaction 
 })
 
 test('a /fwd:auto-context the person types as the first turn after a compaction that left the context as large as before drops the reset, with the notice, and no second /compact follows', OPTIONS, async ($, on) => {
-  const engine: Engine = { tokens: 512_000 }
+  const engine: EngineBehavior = { tokens: 512_000 }
   const { seen, toasts, end, typeReview, stored } = await session($, on, engine)
   await end('ok')
   await end(HAND_OVER)
@@ -135,7 +135,7 @@ test("a subagent's load of the review's skill while the review the mod asked for
 })
 
 test("a review's start is kept in the session's state with who started it, the person, the agent or the mod, and its turn's end forgets it", OPTIONS, async ($, on) => {
-  const engine: Engine = { tokens: 300_000 }
+  const engine: EngineBehavior = { tokens: 300_000 }
   const { end, typeReview, agentBeginsReview, beginReview, stored } = await session($, on, engine)
   await typeReview()
   expect(stored()).toEqual({ phase: 'watching', review: 'person' })
@@ -177,7 +177,7 @@ test('a review the person typed is left to the person even in a turn that was to
 })
 
 test('a /fwd:auto-context the person typed that runs before the review the mod asked for leaves the compaction to the person, and the mod says that its own reset is dropped', OPTIONS, async ($, on) => {
-  const engine: Engine = { tokens: 512_000 }
+  const engine: EngineBehavior = { tokens: 512_000 }
   const { seen, toasts, end, typeReview } = await session($, on, engine)
   await end('ok')
   await typeReview()

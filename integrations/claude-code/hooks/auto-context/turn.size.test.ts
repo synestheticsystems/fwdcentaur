@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { HAND_OVER, OPTIONS, session } from './testing/session'
-import type { Engine } from './testing/session'
+import type { EngineBehavior } from './testing/session'
 
 test('while the size a compaction left is awaited, a batch of tool calls neither tells the turn to end nor ends it, and one that shows the context still as large leads to one more /compact at that turn’s end', OPTIONS, async ($, on) => {
   const { seen, end, batch, stored } = await session($, on, { tokens: 512_000 })
@@ -29,7 +29,7 @@ test('a review the person raises while the mod is still saying what a batch’s 
     }
     return next(e)
   })
-  const engine: Engine = { tokens: 512_000 }
+  const engine: EngineBehavior = { tokens: 512_000 }
   const { end, turnEnds, batch, reviewCommand, stored, clock } = await session($, on, engine)
   await end('ok')
   await end(HAND_OVER)
@@ -117,7 +117,7 @@ test('a turn cut off after it was told to end starts no review, and the next tur
 })
 
 test('where a batch gives the first size after a turn that was cut off, and it is below the threshold, the review is due at the threshold again, not after a wait for growth', OPTIONS, async ($, on) => {
-  const engine: Engine = { tokens: 512_000 }
+  const engine: EngineBehavior = { tokens: 512_000 }
   const { end, batch, stored } = await session($, on, engine)
   await end('ok')
   await end(HAND_OVER)
@@ -136,7 +136,7 @@ test('while the mod waits after a /fwd:auto-context typed by hand, a running tur
 })
 
 test('a running turn in a session whose window is no larger than the threshold is left alone, even at the threshold', { options: { autoContext: true, autoContextThreshold: 200_000 } }, async ($, on) => {
-  const engine: Engine = { tokens: 100_000, window: 200_000 }
+  const engine: EngineBehavior = { tokens: 100_000, window: 200_000 }
   const { batch } = await session($, on, engine)
   expect(await batch(200_000)).toEqual({})
   engine.window = 1_000_000

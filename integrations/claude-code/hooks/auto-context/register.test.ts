@@ -1,12 +1,12 @@
 import { expect, test } from 'claude-code/testing'
-import type { Engine as TestEngine } from 'claude-code/testing'
+import type { Engine } from 'claude-code/testing'
 import type { On } from 'claude-code'
 
 import { compact, keptHandOver, say, summarizer } from './testing/conversation'
 import { HAND_OVER, HAND_OVER_WITH_WORKING_KNOWLEDGE, OPTIONS, session } from './testing/session'
 
 /** Takes a session past the threshold and through all that the mod acts on, and answers what came of it. */
-async function pastTheThreshold($: TestEngine, on: On) {
+async function pastTheThreshold($: Engine, on: On) {
   const { seen, toasts, end, batch, stored } = await session($, on, { tokens: 400_000 })
   const told = await batch(503_000)
   const ended = await batch(560_000)
@@ -16,7 +16,7 @@ async function pastTheThreshold($: TestEngine, on: On) {
 }
 
 /** Compacts a conversation that ends with a hand-over, and answers what the summarizer was told, what stood afterwards, and what the hooks that follow were handed. */
-async function compactedAfterAHandOver($: TestEngine, on: On) {
+async function compactedAfterAHandOver($: Engine, on: On) {
   const handed: unknown[] = []
   on('classic.SessionStart', (_, e) => {
     handed.push(e)

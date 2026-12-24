@@ -3,7 +3,7 @@ import type { On, SessionMessage } from 'claude-code'
 
 import { compact, keptHandOver, say, skill, summarizer } from '../testing/conversation'
 import { HAND_OVER, HAND_OVER_WITH_WORKING_KNOWLEDGE, OPTIONS, session } from '../testing/session'
-import type { Engine } from '../testing/session'
+import type { EngineBehavior } from '../testing/session'
 
 test('a compaction that follows a hand-over with working knowledge keeps a note and the hand-over, and no summarizer runs', OPTIONS, async ($, on) => {
   const told = summarizer(on)
@@ -120,7 +120,7 @@ test('at a second reset the hand-over written for it is kept, and not the one th
 })
 
 test('where two reviews after a reset end without a hand-over, the compaction goes to the summarizer, told so, and the hand-over of the reset before is not kept again', OPTIONS, async ($, on) => {
-  const engine: Engine = { tokens: 512_000 }
+  const engine: EngineBehavior = { tokens: 512_000 }
   const { summarized, conversationNow, end, beginReview } = await session($, on, engine)
   await end('ok')
   await end(HAND_OVER_WITH_WORKING_KNOWLEDGE)

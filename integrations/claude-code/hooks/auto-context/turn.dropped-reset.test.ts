@@ -2,7 +2,7 @@ import { expect, test } from 'claude-code/testing'
 
 import { compact, say } from './testing/conversation'
 import { A_MOMENT, HAND_OVER, OPTIONS, session } from './testing/session'
-import type { Engine } from './testing/session'
+import type { EngineBehavior } from './testing/session'
 import { summaryInstructions } from './words'
 
 /** What the mod says as a turn that is cut off drops the reset. */
@@ -38,7 +38,7 @@ test("after such a drop the review is asked for at the next turn's end", OPTIONS
 })
 
 test('after such a drop a turn that fails brings no review, and the next one that ends with an answer does, though the context is smaller than at the drop', OPTIONS, async ($, on) => {
-  const engine: Engine = { tokens: 540_000, compactWaits: 1_000 }
+  const engine: EngineBehavior = { tokens: 540_000, compactWaits: 1_000 }
   const { seen, end, turnEnds } = await session($, on, engine)
   await end('ok')
   await turnEnds(HAND_OVER)
@@ -135,7 +135,7 @@ test('after a reset dropped far above the threshold, the next running turn is to
 })
 
 test('the room counted from the size of a dropped reset stands for the turn after one that was cut off too, and is gone once a turn has ended below the threshold', OPTIONS, async ($, on) => {
-  const engine: Engine = { tokens: 700_000, compactWaits: 1_000 }
+  const engine: EngineBehavior = { tokens: 700_000, compactWaits: 1_000 }
   const { end, turnEnds, batch } = await session($, on, engine)
   await end('ok')
   await turnEnds(HAND_OVER)
@@ -154,7 +154,7 @@ test('the room counted from the size of a dropped reset stands for the turn afte
 })
 
 test('where the context had no size to read as its reset was dropped, a running turn has its room from the threshold', OPTIONS, async ($, on) => {
-  const engine: Engine = { tokens: 512_000, compactWaits: 1_000 }
+  const engine: EngineBehavior = { tokens: 512_000, compactWaits: 1_000 }
   const { end, turnEnds, batch } = await session($, on, engine)
   await end('ok')
   await turnEnds(HAND_OVER)
@@ -165,7 +165,7 @@ test('where the context had no size to read as its reset was dropped, a running 
 })
 
 test('a review the person typed that is cut off ahead of the queued /compact, begun or still to begin, drops the reset with the notice of a review run by hand, and the mod asks again once the context has grown', OPTIONS, async ($, on) => {
-  const engine: Engine = { tokens: 512_000, compactWaits: 1_000 }
+  const engine: EngineBehavior = { tokens: 512_000, compactWaits: 1_000 }
   const { seen, toasts, end, turnEnds, typeReview, reviewCommand } = await session($, on, engine)
   const byHand = () => toasts.filter(t => t.includes('a record review was run by hand, so the reset this mod had under way is dropped')).length
   await end('ok')
@@ -193,7 +193,7 @@ test('a review the person typed that is cut off ahead of the queued /compact, be
 // and left a size that no response has shown yet.
 
 test('a turn cut off while a second /compact is still to be tried drops the reset with the same notice: no /compact follows, and the review is asked for at the next turn’s end', OPTIONS, async ($, on) => {
-  const engine: Engine = { tokens: 512_000, compactLeavesContext: true }
+  const engine: EngineBehavior = { tokens: 512_000, compactLeavesContext: true }
   const { seen, toasts, end, stored } = await session($, on, engine)
   await end('ok')
   await end(HAND_OVER)
@@ -205,7 +205,7 @@ test('a turn cut off while a second /compact is still to be tried drops the rese
 })
 
 test('so does one whose own size is the first to show that the compaction left the context as large as before', OPTIONS, async ($, on) => {
-  const engine: Engine = { tokens: 512_000 }
+  const engine: EngineBehavior = { tokens: 512_000 }
   const { seen, toasts, end, stored } = await session($, on, engine)
   await end('ok')
   await end(HAND_OVER)
@@ -217,7 +217,7 @@ test('so does one whose own size is the first to show that the compaction left t
 })
 
 test('a turn cut off before any response has given the size a compaction left is kept in mind: a turn’s end that then shows the context as large as before says that the reset is dropped, and is followed by the review and by no /compact', OPTIONS, async ($, on) => {
-  const engine: Engine = { tokens: 512_000 }
+  const engine: EngineBehavior = { tokens: 512_000 }
   const { seen, toasts, end, stored } = await session($, on, engine)
   await end('ok')
   await end(HAND_OVER)

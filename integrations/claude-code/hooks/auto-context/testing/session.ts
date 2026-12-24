@@ -1,5 +1,5 @@
 import { mock } from 'claude-code/testing'
-import type { Engine as TestEngine } from 'claude-code/testing'
+import type { Engine } from 'claude-code/testing'
 import type { On, PromptOrigin, SessionCompactTrigger, SessionMessage } from 'claude-code'
 
 import type { AutoContextState } from '../../../types'
@@ -48,8 +48,8 @@ export const SKILL_TOOL_FOR_REVIEW: Call = { tool_name: 'Skill', tool_input: { s
 /** The Skill tool's call for the skill that passes the work on, by the name a model writes. */
 export const skillToolForHandoff = (skill: HandoffName = HANDOFF_COMMAND): Call => ({ tool_name: 'Skill', tool_input: { skill } })
 
-/** The engine as a test sets it, and changes it while the session goes on. */
-export type Engine = {
+/** How the stand-in engine behaves, as a test sets it, and changes it while the session goes on. */
+export type EngineBehavior = {
   /** The context's size as the last response gave it; none after a /compact that worked, until the test says what the next response gave. */
   tokens: number | undefined
   /** The size is answered only once the clock has moved this far: a look can fall while a turn's end still waits for it. */
@@ -95,12 +95,12 @@ export type Engine = {
 }
 
 /**
- * Stands for the engine beneath the mod: answers its calls from `engine`, records what it asked
+ * Stands for the engine beneath the mod: answers its calls as `engine` says, records what it asked
  * for, and ends turns the way the main loop does, letting the mod's deferred calls run. A /compact
  * raises the compaction as the engine's does, and one that works leaves no size to read until the
  * next response. `seen.compactions` holds the words of each /compact that compacted.
  */
-export async function session($: TestEngine, on: On, engine: Engine) {
+export async function session($: Engine, on: On, engine: EngineBehavior) {
   const seen = { reviews: [] as string[], compactions: [] as string[], prompts: [] as string[] }
   const toasts: string[] = []
   const rowReads: string[] = []

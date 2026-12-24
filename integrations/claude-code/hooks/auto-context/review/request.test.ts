@@ -2,10 +2,10 @@ import { expect, test } from 'claude-code/testing'
 
 import type { AutoContextState } from '../../../types'
 import { A_WAITING_SESSION_ENDS_ITS_TURN, HAND_OVER, OPTIONS, session } from '../testing/session'
-import type { Engine } from '../testing/session'
+import type { EngineBehavior } from '../testing/session'
 
 test('a review that was asked for and never began is asked for again once the context has grown, and after the second the mod compacts without one', OPTIONS, async ($, on) => {
-  const engine: Engine = { tokens: 512_000 }
+  const engine: EngineBehavior = { tokens: 512_000 }
   const { seen, toasts, end } = await session($, on, engine)
   await end('ok')
   engine.tokens = 560_000
@@ -58,7 +58,7 @@ test('a review that dies on an error, as one that no longer fits the window does
 })
 
 test('a /fwd:auto-context that cannot run says so, and is asked for again only after the context grows', OPTIONS, async ($, on) => {
-  const engine: Engine = { tokens: 512_000, refuseReview: true }
+  const engine: EngineBehavior = { tokens: 512_000, refuseReview: true }
   const { seen, toasts, end, stored } = await session($, on, engine)
   await end('ok')
   expect(toasts.some(t => t.includes('/fwd:auto-context did not run'))).toBe(true)
@@ -73,7 +73,7 @@ test('a /fwd:auto-context that cannot run says so, and is asked for again only a
 })
 
 test('a /fwd:auto-context of the mod’s that is refused only after the person has run one of their own changes nothing of where the mod then stands', OPTIONS, async ($, on) => {
-  const engine: Engine = { tokens: 512_000, refuseReview: true, reviewWaits: 1_000 }
+  const engine: EngineBehavior = { tokens: 512_000, refuseReview: true, reviewWaits: 1_000 }
   const { toasts, turnEnds, typeReview, stored, clock } = await session($, on, engine)
   await turnEnds('ok')
   await typeReview()
@@ -85,7 +85,7 @@ test('a /fwd:auto-context of the mod’s that is refused only after the person h
 })
 
 test('a /fwd:auto-context of the mod’s that is refused only after the review has been asked for once more leaves the second to come', OPTIONS, async ($, on) => {
-  const engine: Engine = { tokens: 512_000, refuseReview: true, reviewWaits: 1_000 }
+  const engine: EngineBehavior = { tokens: 512_000, refuseReview: true, reviewWaits: 1_000 }
   const { seen, toasts, turnEnds, stored, clock } = await session($, on, engine)
   await turnEnds('ok')
   engine.tokens = 613_000
@@ -133,7 +133,7 @@ test('after a reload in the middle of the review, one that dies on an error is a
 })
 
 test('after a reload in the middle of the review, one that is cut off is asked for again only after the context grows', OPTIONS, async ($, on) => {
-  const engine: Engine = { tokens: 512_000, stored: REVIEW_OF_THE_MODS_RUNNING }
+  const engine: EngineBehavior = { tokens: 512_000, stored: REVIEW_OF_THE_MODS_RUNNING }
   const { seen, end } = await session($, on, engine)
   await end('', 'aborted')
   engine.tokens = 530_000

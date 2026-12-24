@@ -2,10 +2,10 @@ import { expect, test } from 'claude-code/testing'
 
 import type { AutoContextState } from '../../../types'
 import { A_MOMENT, HAND_OVER, HAND_OVER_WITH_WORKING_KNOWLEDGE, OPTIONS, session } from '../testing/session'
-import type { Engine } from '../testing/session'
+import type { EngineBehavior } from '../testing/session'
 
 test('the last line of the requested review runs /compact, with the hand-over as the opening of the summary, and then the session is started again, once', OPTIONS, async ($, on) => {
-  const engine: Engine = { tokens: 512_000 }
+  const engine: EngineBehavior = { tokens: 512_000 }
   const { seen, end } = await session($, on, engine)
   await end('ok')
   await end(HAND_OVER)
@@ -22,7 +22,7 @@ test('the last line of the requested review runs /compact, with the hand-over as
 })
 
 test('a /compact that leaves the context as it was is tried once more at the next turn, then given up on', OPTIONS, async ($, on) => {
-  const engine: Engine = { tokens: 512_000, compactLeavesContext: true }
+  const engine: EngineBehavior = { tokens: 512_000, compactLeavesContext: true }
   const { seen, toasts, end } = await session($, on, engine)
   await end('ok')
   await end(HAND_OVER)
@@ -42,7 +42,7 @@ test('a /compact that leaves the context as it was is tried once more at the nex
 })
 
 test('a turn that a queued notification starts before the /compact runs queues no second /compact', OPTIONS, async ($, on) => {
-  const engine: Engine = { tokens: 512_000, compactWaits: 1_000 }
+  const engine: EngineBehavior = { tokens: 512_000, compactWaits: 1_000 }
   const { seen, end, turnEnds, clock } = await session($, on, engine)
   await end('ok')
   await turnEnds(HAND_OVER_WITH_WORKING_KNOWLEDGE)
@@ -55,7 +55,7 @@ test('a turn that a queued notification starts before the /compact runs queues n
 })
 
 test('a /compact that rejects is said, with the reason and when it is tried again, is tried once more at the next turn, works when the session is idle, and is followed by the new start', OPTIONS, async ($, on) => {
-  const engine: Engine = { tokens: 512_000, compactFails: true }
+  const engine: EngineBehavior = { tokens: 512_000, compactFails: true }
   const { seen, toasts, end } = await session($, on, engine)
   await end('ok')
   await end(HAND_OVER)
@@ -84,7 +84,7 @@ test('a compaction whose size cannot be read yet is followed by the new start, a
 })
 
 test('a compaction that left the context as large as before, which only the next response shows, is tried once more with no new review, and after the second the mod gives up: no further review, /compact or new start follows until the context has grown', OPTIONS, async ($, on) => {
-  const engine: Engine = { tokens: 512_000 }
+  const engine: EngineBehavior = { tokens: 512_000 }
   const { seen, toasts, end } = await session($, on, engine)
   await end('ok')
   await end(HAND_OVER)
@@ -112,7 +112,7 @@ for (const [readAt, reads] of [
   ['a turn’s end', 'end'],
 ] as const) {
   test(`where ${readAt} in a background task’s turn shows that the second /compact left the context as large as before, the mod says that it gives up, and the new start still owed does not come`, OPTIONS, async ($, on) => {
-    const engine: Engine = { tokens: 512_000 }
+    const engine: EngineBehavior = { tokens: 512_000 }
     const { seen, toasts, end, turnStarts, turnEnds, batch, clock } = await session($, on, engine)
     await end('ok')
     await end(HAND_OVER)
@@ -160,7 +160,7 @@ for (const [shown, compactLeavesContext] of [
   ['by the next response', false],
 ] as const) {
   test(`the second /compact of a reset with no review tells the summarizer that there was none, as the first did: the first shown useless ${shown}`, OPTIONS, async ($, on) => {
-    const engine: Engine = { tokens: 512_000, compactLeavesContext }
+    const engine: EngineBehavior = { tokens: 512_000, compactLeavesContext }
     const { seen, end, beginReview } = await session($, on, engine)
     await end('ok')
     await beginReview()
@@ -176,7 +176,7 @@ for (const [shown, compactLeavesContext] of [
 }
 
 test('a reset the person made by hand settles the /compact the mod had to come: none is run, and the session is not started', OPTIONS, async ($, on) => {
-  const engine: Engine = { tokens: 512_000, compactLeavesContext: true }
+  const engine: EngineBehavior = { tokens: 512_000, compactLeavesContext: true }
   const { seen, end } = await session($, on, engine)
   await end('ok')
   await end(HAND_OVER)
@@ -206,7 +206,7 @@ test('after a reload that lost the queued /compact before it ran, the next turn 
 })
 
 test('with no size to read, a /compact that is to come waits for one', OPTIONS, async ($, on) => {
-  const engine: Engine = { tokens: undefined, stored: COMPACTION_OF_THE_MODS_QUEUED }
+  const engine: EngineBehavior = { tokens: undefined, stored: COMPACTION_OF_THE_MODS_QUEUED }
   const { seen, end } = await session($, on, engine)
   await end('', 'error')
   expect(seen).toEqual({ reviews: [], compactions: [], prompts: [] })

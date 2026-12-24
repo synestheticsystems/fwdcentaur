@@ -2,14 +2,14 @@ import { expect, test } from 'claude-code/testing'
 
 import type { AutoContextState } from '../../../types'
 import { HAND_OVER, OPTIONS, session } from '../testing/session'
-import type { Engine } from '../testing/session'
+import type { EngineBehavior } from '../testing/session'
 import { REVIEW_DROPPED, reviewArgs } from '../words'
 
 // The command of a review the mod asked for stays in the queue when its reset is dropped. As the
 // review then begins, a line stands in place of its text.
 
 test('a review the mod asked for whose reset was dropped, since the turn ahead of it was cut off, is answered with one line in place of its text, and nothing follows it', OPTIONS, async ($, on) => {
-  const engine: Engine = { tokens: 512_000 }
+  const engine: EngineBehavior = { tokens: 512_000 }
   const { seen, end, beginReview, stored } = await session($, on, engine)
   await end('ok')
   await end('', 'aborted')
@@ -40,7 +40,7 @@ test('a dropped review that begins while a review the person has raised is still
 })
 
 test('where a review that never began was asked for once more, the first of the two is answered with that line as it begins, and the second runs', OPTIONS, async ($, on) => {
-  const engine: Engine = { tokens: 512_000 }
+  const engine: EngineBehavior = { tokens: 512_000 }
   const { seen, end, loadSkill, beginReview, stored } = await session($, on, engine)
   await end('ok')
   engine.tokens = 613_000

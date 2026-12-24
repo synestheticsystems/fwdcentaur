@@ -10,11 +10,11 @@ import { rowBeforeReview } from './hand-over'
  * starts it. A skill stands here by the names it can be loaded by: its full one, and the bare one,
  * which works while no other command has it.
  */
-const REVIEW_SKILLS: ReadonlyMap<unknown, 'agent' | 'handoff'> = new Map([
+const REVIEW_SKILLS: ReadonlyMap<unknown, 'agent' | 'agent-handoff'> = new Map([
   ['fwd:auto-context', 'agent'],
   ['auto-context', 'agent'],
-  ['fwd:handoff', 'handoff'],
-  ['handoff', 'handoff'],
+  ['fwd:handoff', 'agent-handoff'],
+  ['handoff', 'agent-handoff'],
 ])
 
 /** One call of a batch of tool calls: the tool's name and what it was called with. */
@@ -82,13 +82,13 @@ export async function skillExpanded($: EngineInterface, skill: string, text: str
 }
 
 /** A review that the session's own agent has started: one for a reset, with the row it writes its hand-over after where that could be read, or a handoff. */
-type AgentsReview = { review: 'agent'; reviewAfter?: string } | { review: 'handoff' }
+type AgentsReview = { review: 'agent'; reviewAfter?: string } | { review: 'agent-handoff' }
 
 /** The review that the session's own agent started in a batch of the main loop's tool calls, if it did. */
 export async function reviewStartedIn($: EngineInterface, calls: readonly ToolCall[]): Promise<AgentsReview | undefined> {
   const started = calls.map(call => REVIEW_SKILLS.get(skillLoadedBy(call)))
-  if (started.includes('handoff')) {
-    return { review: 'handoff' }
+  if (started.includes('agent-handoff')) {
+    return { review: 'agent-handoff' }
   }
   if (!started.includes('agent')) {
     return undefined
@@ -104,7 +104,7 @@ export async function reviewStartedIn($: EngineInterface, calls: readonly ToolCa
  * follows is theirs.
  */
 export function withAgentsReview(current: AutoContextState, started: AgentsReview | undefined): AutoContextState {
-  if (started?.review === 'handoff') {
+  if (started?.review === 'agent-handoff') {
     return isLeftToThePerson(current) ? current : { ...current, ...started }
   }
   return started !== undefined && current.review === undefined ? { ...current, ...started } : current
@@ -117,7 +117,7 @@ function skillLoadedBy({ tool_name, tool_input }: ToolCall): unknown {
 
 /** Whether what follows the review is the person's to decide: one they ran or have raised, and any that passes the work on. */
 export function isLeftToThePerson({ review }: AutoContextState): boolean {
-  return review === 'person' || review === 'raised' || review === 'handoff'
+  return review === 'person' || review === 'raised' || review === 'agent-handoff'
 }
 
 /** Whether a review runs in the main conversation's turn: one whose command is raised and whose skill's text is still to be expanded has not begun. */

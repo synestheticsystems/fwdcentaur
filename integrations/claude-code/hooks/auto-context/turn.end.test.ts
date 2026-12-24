@@ -1,10 +1,10 @@
 import { expect, test } from 'claude-code/testing'
 
 import { HAND_OVER, OPTIONS, session } from './testing/session'
-import type { Engine } from './testing/session'
+import type { EngineBehavior } from './testing/session'
 
 test('below the threshold the mod does nothing, and at it the review is asked for', OPTIONS, async ($, on) => {
-  const engine: Engine = { tokens: 499_999 }
+  const engine: EngineBehavior = { tokens: 499_999 }
   const { seen, end } = await session($, on, engine)
   await end('ok')
   expect(seen).toEqual({ reviews: [], compactions: [], prompts: [] })
@@ -24,7 +24,7 @@ test('past the threshold it runs /fwd:auto-context once, not again on the next t
 })
 
 test('a session whose window is no larger than the threshold is left alone, even at the threshold', { options: { autoContext: true, autoContextThreshold: 200_000 } }, async ($, on) => {
-  const engine: Engine = { tokens: 200_000, window: 200_000 }
+  const engine: EngineBehavior = { tokens: 200_000, window: 200_000 }
   const { seen, end } = await session($, on, engine)
   await end('ok')
   expect(seen.reviews).toEqual([])
@@ -42,7 +42,7 @@ test("a subagent's turn does not count as the session's", OPTIONS, async ($, on)
 })
 
 test('after the compaction the threshold applies again', OPTIONS, async ($, on) => {
-  const engine: Engine = { tokens: 512_000 }
+  const engine: EngineBehavior = { tokens: 512_000 }
   const { seen, end } = await session($, on, engine)
   await end('ok')
   await end(HAND_OVER)
@@ -55,7 +55,7 @@ test('after the compaction the threshold applies again', OPTIONS, async ($, on) 
 })
 
 test('a hand-over that no review is known to have written is left alone as one typed by hand is', OPTIONS, async ($, on) => {
-  const engine: Engine = { tokens: 520_000 }
+  const engine: EngineBehavior = { tokens: 520_000 }
   const { seen, end } = await session($, on, engine)
   await end(HAND_OVER)
   engine.tokens = 560_000
@@ -67,7 +67,7 @@ test('a hand-over that no review is known to have written is left alone as one t
 })
 
 test('a review that is cut off leaves no notice of a dropped reset, and is asked for again once the context has grown', OPTIONS, async ($, on) => {
-  const engine: Engine = { tokens: 512_000 }
+  const engine: EngineBehavior = { tokens: 512_000 }
   const { seen, toasts, end, beginReview } = await session($, on, engine)
   await end('ok')
   await beginReview()
@@ -122,7 +122,7 @@ test('a hand-over printed in a turn that was told to end, with no review that th
 })
 
 test('a turn that is cut off after it was told to end, ran the review itself and printed its hand-over is followed by no compaction and no new start', OPTIONS, async ($, on) => {
-  const engine: Engine = { tokens: 400_000 }
+  const engine: EngineBehavior = { tokens: 400_000 }
   const { seen, end, batch, agentBeginsReview } = await session($, on, engine)
   await batch(503_000)
   await agentBeginsReview(520_000)
@@ -136,7 +136,7 @@ test('a turn that is cut off after it was told to end, ran the review itself and
 })
 
 test('a turn cut off before the size a compaction left is known changes nothing where the context is then found small', OPTIONS, async ($, on) => {
-  const engine: Engine = { tokens: 512_000 }
+  const engine: EngineBehavior = { tokens: 512_000 }
   const { end, stored } = await session($, on, engine)
   await end('ok')
   await end(HAND_OVER)

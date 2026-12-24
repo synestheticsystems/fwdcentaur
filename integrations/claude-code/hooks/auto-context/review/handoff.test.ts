@@ -1,7 +1,7 @@
 import { expect, test } from 'claude-code/testing'
 
 import { A_MOMENT, HAND_OVER, OPTIONS, session, skillToolForHandoff } from '../testing/session'
-import type { Engine, HandoffName } from '../testing/session'
+import type { EngineBehavior, HandoffName } from '../testing/session'
 
 // A handoff passes the work to another agent or a fresh session: the mod leaves all that follows it
 // to the person. The same cases with a review for a reset, which the mod does act on, are in
@@ -28,7 +28,7 @@ for (const name of RAISED_AS) {
   })
 
   test(`a /handoff the person runs while the mod waits for its own review drops the reset, and the mod says so: raised as ${name}`, OPTIONS, async ($, on) => {
-    const engine: Engine = { tokens: 512_000 }
+    const engine: EngineBehavior = { tokens: 512_000 }
     const { seen, toasts, end, typeHandoff } = await session($, on, engine)
     await end('ok')
     await typeHandoff(name)
@@ -42,7 +42,7 @@ for (const name of RAISED_AS) {
 }
 
 test('a /handoff that is cut off while the mod waits for its own review drops the reset with the notice too, and the mod asks again once the context has grown', OPTIONS, async ($, on) => {
-  const engine: Engine = { tokens: 512_000 }
+  const engine: EngineBehavior = { tokens: 512_000 }
   const { seen, toasts, end, typeHandoff } = await session($, on, engine)
   await end('ok')
   await typeHandoff()
@@ -57,7 +57,7 @@ test('a /handoff that is cut off while the mod waits for its own review drops th
 })
 
 test('a /handoff whose turn dies before any response has given the size a compaction left drops the reset, and the mod says so once: a context then found as large as before is followed by no second /compact and no new start, and the mod waits for it to grow', OPTIONS, async ($, on) => {
-  const engine: Engine = { tokens: 512_000 }
+  const engine: EngineBehavior = { tokens: 512_000 }
   const { seen, toasts, end, turnEnds, typeHandoff, stored, clock } = await session($, on, engine)
   await end('ok')
   await turnEnds(HAND_OVER)
@@ -79,7 +79,7 @@ test('a /handoff whose turn dies before any response has given the size a compac
 })
 
 test('a handoff in the turn that first shows a compaction useless leaves all to the person, though a turn was cut off before it: the one notice is that of the handoff', OPTIONS, async ($, on) => {
-  const engine: Engine = { tokens: 512_000 }
+  const engine: EngineBehavior = { tokens: 512_000 }
   const { seen, toasts, end, typeHandoff, stored } = await session($, on, engine)
   await end('ok')
   await end(HAND_OVER)
@@ -97,7 +97,7 @@ test('a hand-over that the agent wrote with the handoff skill in a turn that was
   const { seen, toasts, end, batch, agentHandsOff, stored } = await session($, on, { tokens: 400_000 })
   expect((await batch(503_000)).additionalContext?.length).toBe(1)
   expect(await agentHandsOff(520_000)).toEqual({})
-  expect(stored()).toEqual({ phase: 'watching', told: true, review: 'handoff' })
+  expect(stored()).toEqual({ phase: 'watching', told: true, review: 'agent-handoff' })
   expect(await batch(552_000)).toEqual({})
   await end(HAND_OVER)
   expect(seen).toEqual({ reviews: [], compactions: [], prompts: [] })
@@ -109,7 +109,7 @@ test("a handoff the agent starts with the skill's bare name is known as a handof
   const { seen, end, batch, stored } = await session($, on, { tokens: 400_000 })
   await batch(503_000)
   expect(await batch(520_000, undefined, skillToolForHandoff('handoff'))).toEqual({})
-  expect(stored()).toEqual(expect.objectContaining({ review: 'handoff' }))
+  expect(stored()).toEqual(expect.objectContaining({ review: 'agent-handoff' }))
   await end(HAND_OVER)
   expect(seen.compactions).toEqual([])
 })
@@ -129,7 +129,7 @@ test('the review the mod asked for that begins in a turn the agent has made a ha
   await end('ok')
   await agentHandsOff(520_000)
   await beginReview()
-  expect(stored()).toEqual(expect.objectContaining({ phase: 'reviewing', review: 'handoff' }))
+  expect(stored()).toEqual(expect.objectContaining({ phase: 'reviewing', review: 'agent-handoff' }))
   await end(HAND_OVER)
   expect(seen.compactions).toEqual([])
 })
@@ -146,7 +146,7 @@ test('a /handoff that runs as the review the mod asked for is refused stays the 
 })
 
 test('a /handoff that begins before the mod has read what its /compact left stays the person’s as the reset is settled: no new start follows it', OPTIONS, async ($, on) => {
-  const engine: Engine = { tokens: 512_000, compactWaits: 1_000 }
+  const engine: EngineBehavior = { tokens: 512_000, compactWaits: 1_000 }
   const { seen, end, turnStarts, turnEnds, typeHandoff, stored, clock } = await session($, on, engine)
   await end('ok')
   await turnEnds(HAND_OVER)
@@ -169,7 +169,7 @@ test('a review for a reset that the agent starts after a handoff in the same tur
   await batch(503_000)
   await agentHandsOff(510_000)
   await agentBeginsReview(520_000)
-  expect(stored()).toEqual(expect.objectContaining({ review: 'handoff' }))
+  expect(stored()).toEqual(expect.objectContaining({ review: 'agent-handoff' }))
   await end(HAND_OVER)
   expect(seen.compactions).toEqual([])
 })
@@ -189,7 +189,7 @@ test("a subagent's load of the handoff skill leaves the main turn's size control
 })
 
 test('a new start that a reset still owes does not come after a handoff, and does after any other turn', OPTIONS, async ($, on) => {
-  const engine: Engine = { tokens: 512_000 }
+  const engine: EngineBehavior = { tokens: 512_000 }
   const { seen, end, turnStarts, turnEnds, agentHandsOff, clock } = await session($, on, engine)
   await end('ok')
   await turnEnds(HAND_OVER)
