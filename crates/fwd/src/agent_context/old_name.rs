@@ -28,11 +28,13 @@ pub(crate) fn say_if_typed(command: &Command) {
     }
 }
 
-/// `error`, the grammar's refusal of a command line, with [`NAME`] taken out of all it offers. clap
+/// `error`, the grammar's refusal of a command line, with every offer of [`NAME`] taken out. clap
 /// takes the names the help does not list for commands like any other, and so would tell its caller
 /// to run the old name in three places: the commands near a mistyped one, the commands there are
-/// where the command line names none, and the advice to take away the `--` before one. What is left
-/// is printed as clap prints it for a grammar that never had the old name.
+/// where the command line names none, and the advice to take away the `--` before one. The refusal
+/// stays clap's own in all else: its kind, the word it refuses and whatever else it offers. So
+/// `fwd -- prime` is refused as an unexpected argument, as `fwd -- context` is, where a grammar that
+/// never had the old name would call the word an unrecognized subcommand.
 pub(crate) fn never_offered(mut error: clap::Error) -> clap::Error {
     for kind in [ContextKind::SuggestedSubcommand, ContextKind::ValidSubcommand] {
         let Some(ContextValue::Strings(names)) = error.get(kind) else { continue };
@@ -47,11 +49,11 @@ pub(crate) fn never_offered(mut error: clap::Error) -> clap::Error {
     // The advice on a `--` is a finished text, and the only one clap gives where the argument it
     // refuses is the old name: it goes whole. An empty list of advice goes too, since clap prints a
     // blank line for it.
-    let after_dashes = error.kind() == ErrorKind::UnknownArgument
+    let refuses_name_as_argument = error.kind() == ErrorKind::UnknownArgument
         && matches!(error.get(ContextKind::InvalidArg), Some(ContextValue::String(word)) if word == NAME);
     let no_advice =
         matches!(error.get(ContextKind::Suggested), Some(ContextValue::StyledStrs(advice)) if advice.is_empty());
-    if after_dashes || no_advice {
+    if refuses_name_as_argument || no_advice {
         error.remove(ContextKind::Suggested);
     }
     error
@@ -108,11 +110,12 @@ mod tests {
     }
 
     /// A refused command line is answered, to the blank line, as a grammar that never had the old
-    /// name answers it: a word near the old name alone, near other commands too, after a `--` or
-    /// near none; a command line that names no command; and advice that is not about the old name,
-    /// which stays.
+    /// name answers it, but where the word refused is the old name after a `--`, which the next test
+    /// has: a word near the old name alone, near other commands too, after a `--` or near none; a
+    /// command line that names no command; the old name as an argument of the command; and advice
+    /// that is not about the old name, which stays.
     #[test]
-    fn a_refusal_reads_as_it_would_had_the_command_never_had_the_old_name() {
+    fn a_refusal_reads_as_it_would_without_the_old_name_unless_it_refuses_that_name_after_dashes() {
         for refused in [
             &["fwd", "prim"][..],
             &["fwd", "time"],
@@ -122,6 +125,7 @@ mod tests {
             &["fwd", "nonsenseword"],
             &["fwd", "--format", "json"],
             &["fwd"],
+            &["fwd", "context", "prime"],
             &["fwd", "--", "context"],
         ] {
             let answer = |grammar: clap::Command| match grammar.try_get_matches_from(refused) {
@@ -131,5 +135,16 @@ mod tests {
             let said = never_offered(answer(Cli::command())).render().to_string();
             assert_eq!(said, answer(grammar_without_it()).render().to_string(), "{refused:?}");
         }
+    }
+
+    /// The old name after a `--` is refused as the unexpected argument it is, quoted as it was
+    /// typed, and the advice to take away the `--` and run it is left out with no gap in its place.
+    #[test]
+    fn the_old_name_after_dashes_is_refused_as_an_unexpected_argument_and_without_advice() {
+        let refused = Cli::command().try_get_matches_from(["fwd", "--", "prime"]).map(drop).map_err(never_offered);
+        assert_eq!(
+            refused.map_err(|error| error.render().to_string()),
+            Err("error: unexpected argument 'prime' found\n\nUsage: fwd [OPTIONS] <COMMAND>\n\nFor more information, try '--help'.\n".to_string())
+        );
     }
 }
