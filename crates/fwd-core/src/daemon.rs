@@ -451,10 +451,10 @@ pub async fn connect(paths: &Paths, pf: &PortFile, project: &NamedProject, timeo
         .await
         .map_err(|_| anyhow!("timed out connecting to the daemon on port {port}"))?
         .map_err(|e| anyhow!("daemon connection failed: {e}"))?;
-    tokio::time::timeout(timeout, node.system.wait_system_ready())
+    tokio::time::timeout(timeout, node.wait_ready())
         .await
-        .map_err(|_| anyhow!("timed out waiting for the daemon's system on port {port}"))?
-        .map_err(|e| anyhow!("the daemon's system is not ready: {e}"))?;
+        .map_err(|_| anyhow!("timed out waiting for the daemon on port {port}"))?
+        .map_err(|e| anyhow!("the daemon is not ready: {e}"))?;
     let port_file = paths.port_file();
     let opened = async {
         let ctx = node.context_async(DEFAULT_CONTEXT).await?;

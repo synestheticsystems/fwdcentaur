@@ -8,7 +8,7 @@ use super::{pane_action, Act, Action, Byline, Input, Person, Row, RowKind, Tag, 
 use crate::decision_log::date;
 use crate::intentions::{self, Assigned, IntentionParts};
 use crate::model::{PlacementView, PrincipalKind, PrincipalView};
-use crate::ops::and_list;
+use crate::ops::{and_list, text};
 use crate::project_graph::{Followed, ProjectGraph, ProjectRecord, Whose};
 use crate::subject;
 use crate::working_set::Holding;
@@ -97,7 +97,7 @@ impl HeldIntention {
         names: &HashMap<EntityId, String>,
         quoted: &mut Vec<EntityId>,
     ) -> Result<Row> {
-        let (there, (placement, (intention, made))) = (&self.there, record);
+        let (there, (placement, (_, title, description, made))) = (&self.there, record);
         let placed_in = match project {
             Whose::This => &self.read_in,
             Whose::Other(p) => p,
@@ -121,7 +121,7 @@ impl HeldIntention {
             attribution = Some(Byline { by: name, at: date(recorded.created()?.unix_millis()) });
             speaker = Some(said_by);
         }
-        let mut lines: Vec<String> = unpaged_block(&intention.description()?).into_iter().collect();
+        let mut lines: Vec<String> = unpaged_block(&text(description.description())?).into_iter().collect();
         let closed = there.component_of::<ClosedView>(placement).await?;
         let ended = intentions::outcome(closed.as_ref())?;
         if let (Some(ended), Some(closed)) = (ended, &closed) {
@@ -146,7 +146,7 @@ impl HeldIntention {
         Ok(Row {
             id: placement.id(),
             kind: RowKind::Intention,
-            title: plain(&intention.title()?, TITLE_LIMIT),
+            title: plain(&title.title()?, TITLE_LIMIT),
             title_is_cut: false,
             about: None,
             hold_reason: None,

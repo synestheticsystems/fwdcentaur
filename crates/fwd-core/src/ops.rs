@@ -3680,7 +3680,7 @@ pub fn named(referent: &Referent) -> Result<(Kind, String), PropertyAccessError>
         Referent::Message { words, .. } => (Kind::Message, format!("“{words}”")),
         Referent::Relation { kind } => (Kind::Relation, format!("a {kind} relation")),
         Referent::Principal { handle } => (Kind::Principal, format!("@{handle}")),
-        Referent::Intention(intention) => (Kind::Intention, intention.title()?),
+        Referent::Intention(title) => (Kind::Intention, title.title()?),
     })
 }
 
@@ -5036,19 +5036,25 @@ pub async fn ensure_repo(graph: &ProjectGraph, root: &std::path::Path) -> Result
     };
     let key = repo_key(&remote);
     // Every repository of the project: a handful of entities, matched in Rust because the
-    // remote URLs live in a Json list.
+    // remote URLs live in a Json list. Two commands at once can each record one upstream, and no
+    // read promises an order, so of several it is the one with the least id, for every caller.
+    let mut recorded = Vec::new();
     for (placement, r) in graph.all::<(PlacementView, RepositoryView)>().await? {
         if repo_upstreams(&r)?.contains(&key) {
-            return Ok(placement.id());
+            recorded.push(placement.id());
         }
+    }
+    if let Some(least) = recorded.into_iter().min() {
+        return Ok(least);
     }
     let default_branch = crate::anchoring::git(root, &["symbolic-ref", "--short", "HEAD"])
         .ok()
         .map(|s| s.trim().to_string())
         .unwrap_or("main".into());
+    let repository = Repository { name, remote_urls: Json::new(json!([remote])), default_branch };
     let trx = graph.begin();
-    let id =
-        trx.create_placed(&Repository { name, remote_urls: Json::new(json!([remote])), default_branch }).await?.id();
+    let (placement, _) = trx.create(&(Placement { project: trx.project() }, repository)).await?;
+    let id = placement.id();
     trx.commit().await?;
     Ok(id)
 }

@@ -31,6 +31,8 @@ pub mod guidance;
 pub mod intentions;
 pub mod labels;
 pub mod live_read;
+#[cfg(feature = "native")]
+mod minted;
 pub mod model;
 pub mod naming;
 pub mod not_before;

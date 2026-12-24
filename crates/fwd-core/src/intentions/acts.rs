@@ -17,12 +17,9 @@ use crate::ops::{self, MessageContext, Post};
 use crate::project_graph::{ProjectGraph, ProjectTransaction};
 use crate::references;
 use crate::rules;
-use ankurah::component::Mutable;
-use ankurah::entity::LocalTrxEntity;
 use ankurah::property::Ref;
 use ankurah::EntityId;
-use ankurah_commons::cognition::Intention;
-use ankurah_commons::records::{Closed, ClosedView, Edited, EditedView};
+use ankurah_commons::records::{Closed, ClosedView, Description, Edited, EditedView, Title};
 use anyhow::{bail, Result};
 
 /// Responds to the intention as `by`: a comment on it, `text` as given, its references resolved in
@@ -51,7 +48,7 @@ pub async fn respond(
 pub async fn reword(
     graph: &ProjectGraph,
     by: EntityId,
-    (placement, (intention, _)): &(PlacementView, IntentionParts),
+    (placement, (_, its_title, its_words, _)): &(PlacementView, IntentionParts),
     title: Option<&str>,
     words: Option<&str>,
     said_by: Option<EntityId>,
@@ -65,7 +62,7 @@ pub async fn reword(
     if title.is_some_and(str::is_empty) {
         bail!("an intention's title cannot be blank");
     }
-    let (now_title, now_words) = (intention.title()?, intention.description()?);
+    let (now_title, now_words) = (its_title.title()?, ops::text(its_words.description())?);
     let new_title = title.filter(|t| *t != now_title);
     let new_words = words.filter(|w| *w != now_words);
     if new_title.is_none() && new_words.is_none() {
@@ -87,15 +84,14 @@ pub async fn reword(
     let now = now_ms();
     let there = graph.graph_of(placement)?;
     let trx = there.begin();
-    let m = trx.edit_part::<Intention>(placement).await?;
     if let Some(t) = new_title {
-        m.title()?.set(&t.to_string())?;
+        trx.edit_part::<Title>(placement).await?.title()?.set(&t.to_string())?;
     }
     if let Some(w) = new_words {
-        m.description()?.set(&w.to_string())?;
+        trx.edit_part::<Description>(placement).await?.description()?.replace(w)?;
         quotation::quote_given(&trx, placement.id(), w.to_string(), written_for, by, now).await?;
     }
-    record_edit(&there, &trx, placement, Mutable::entity(&*m), by, now).await?;
+    record_edit(&there, &trx, placement, by, now).await?;
     comment.write(&trx).await?;
     trx.commit().await?;
     Ok(true)
@@ -181,8 +177,7 @@ async fn close(
             m.reason()?.set(&closed.reason)?;
         }
         None => {
-            let taken = trx.edit(placement)?;
-            trx.add(Mutable::entity(&*taken), &closed).await?;
+            trx.edit(placement)?.add_components(closed).await?;
         }
     }
     comment.write(&trx).await?;
@@ -262,13 +257,12 @@ async fn in_speakers_words(
     Ok(written_for)
 }
 
-/// Records in `trx` that `by` changed the words of the placed record `placement` is on at `now`,
-/// which `record` changes in it: its `Edited`, added at its first edit.
+/// Records in `trx` that `by` changed the words of the placed record `placement` is on at `now`: its
+/// `Edited`, added at its first edit.
 async fn record_edit(
     graph: &ProjectGraph,
     trx: &ProjectTransaction,
     placement: &PlacementView,
-    record: &LocalTrxEntity,
     by: EntityId,
     now: i64,
 ) -> Result<()> {
@@ -279,7 +273,9 @@ async fn record_edit(
             m.edited()?.set(&edit.edited)?;
             m.by()?.set(&edit.by)?;
         }
-        None => trx.add(record, &edit).await?,
+        None => {
+            trx.edit(placement)?.add_components(edit).await?;
+        }
     }
     Ok(())
 }

@@ -59,8 +59,8 @@ pub enum LiveRead {
     /// The intentions assigned to a principal, of any project: an assignment made or taken off.
     IntentionsAssignedTo(EntityId),
     /// An intention assigned to a principal, wherever it is: its title, its description, or its
-    /// ending, which a component of its own records, since a change to any component of the entity
-    /// changes the query's result.
+    /// ending, each of which a component of its own records, since a change to any component of the
+    /// entity changes the query's result.
     AssignedIntention(EntityId),
     /// The `relates_to` relations to an assigned intention, which join its quotations to it: one
     /// made or retracted.

@@ -185,10 +185,6 @@ pub enum ProjectGraphError {
     /// ends with this, and runs there when it is run again.
     #[error("{} is a record of project `{project}`, not of `{here}`, whose graph read it by its id", .record.to_base64())]
     InAnotherProject { record: EntityId, project: String, here: String },
-    /// A component was to be added to a record that carries it already
-    /// ([`ProjectTransaction::add`]).
-    #[error("the record carries `{label}` already")]
-    AlreadyCarried { label: &'static str },
     #[error(transparent)]
     Retrieval(Box<RetrievalError>),
     #[error(transparent)]
@@ -1170,8 +1166,9 @@ impl ProjectTransaction {
         &'trx self,
         own: &impl InProjectView,
     ) -> Result<MutableBorrow<'rec, C::Mutable>, ProjectGraphError> {
-        self.refuse_of_another_project(own)?;
+        // Looked at after the wait, so that a record moved to another project meanwhile is refused.
         self.ctx.resolve_model_id::<C>().await.map_err(RetrievalError::from)?;
+        self.refuse_of_another_project(own)?;
         Ok(self.trx.edit::<C>(own.entity())?)
     }
 
