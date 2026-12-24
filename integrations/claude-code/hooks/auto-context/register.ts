@@ -84,7 +84,7 @@ export const register: Register = (on, options) => {
   // A compaction the mod does not answer itself, the person's and the engine's as much as its own,
   // is told what its summary opens with and passed on to the summarizer.
   on('session.compact', async ($, e, next) => {
-    return (await answerCompaction($, e)) ?? next({ ...e, instructions: summarizerInstructions(e.instructions) })
+    return (await answerCompaction($, e)) ?? next({ ...e, instructions: summarizerInstructions(e) })
   })
 
   // `after-compaction.sh`, the SessionStart hook that follows a compaction, prints the hand-over

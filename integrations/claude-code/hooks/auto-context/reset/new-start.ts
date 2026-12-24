@@ -27,7 +27,7 @@ const THE_PERSONS_OWN: readonly PromptOrigin['kind'][] = ['composer', 'bridge', 
  * and again as its compaction begins. The first count is the one that stands where another mod
  * answers the compaction and this one never hears it begin.
  */
-type NewStart = { readonly reviewed: boolean; enteredBefore: number; readonly owed: boolean }
+export type NewStart = { readonly reviewed: boolean; enteredBefore: number; readonly owed: boolean }
 
 /**
  * Whether a turn of the main conversation runs, as this copy of the module has heard it begin and

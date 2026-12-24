@@ -1,7 +1,9 @@
 import { expect, test } from 'claude-code/testing'
 
+import { compact, say } from './testing/conversation'
 import { A_MOMENT, HAND_OVER, OPTIONS, session } from './testing/session'
 import type { Engine } from './testing/session'
+import { summaryInstructions } from './words'
 
 /** What the mod says as a turn that is cut off drops the reset. */
 const DROPPED =
@@ -61,6 +63,42 @@ test('a review asked for again before the dropped /compact has had its turn does
   await clock.advance(1_000 + 2 * A_MOMENT)
   expect(seen.compactions.length).toBe(1)
   expect(seen.prompts.length).toBe(1)
+})
+
+test('where the agent, told to end after such a drop, runs the review itself before the dropped /compact has had its turn, that /compact makes the new reset: one compaction and one new start', OPTIONS, async ($, on) => {
+  const { seen, end, turnStarts, turnEnds, batch, agentBeginsReview, clock } = await session($, on, { tokens: 512_000, compactWaits: 5_000 })
+  await end('ok')
+  await turnEnds(HAND_OVER)
+  await turnEnds('', 'aborted')
+  await turnStarts()
+  expect((await batch(530_000)).additionalContext?.length).toBe(1)
+  await agentBeginsReview(531_000)
+  await turnEnds(HAND_OVER)
+  await clock.advance(10_000 + 2 * A_MOMENT)
+  expect(seen).toEqual({ reviews: [expect.any(String)], compactions: [expect.any(String)], prompts: [expect.any(String)] })
+})
+
+test('a /compact queued for a reset with no review that makes one with a review tells the summarizer the words of the reset it makes, and so does the new start', OPTIONS, async ($, on) => {
+  const { seen, summarized, end, turnEnds, batch, beginReview, agentBeginsReview, clock } = await session($, on, { tokens: 512_000, compactWaits: 5_000 })
+  await end('ok')
+  await beginReview()
+  await end('Where the work stands: fourteen of twenty.')
+  await beginReview()
+  await turnEnds('Still where it stood.')
+  await turnEnds('', 'aborted')
+  await batch(530_000)
+  await agentBeginsReview(531_000)
+  await turnEnds(HAND_OVER)
+  await clock.advance(5_000 + 2 * A_MOMENT)
+  expect(summarized).toEqual([summaryInstructions(true)])
+  expect(seen.prompts.length).toBe(1)
+  expect(seen.prompts[0]).not.toEqual(expect.stringContaining('without a record review'))
+})
+
+test('after a reload that lost the dropped /compact, that /compact is still left out when its turn comes', OPTIONS, async ($, on) => {
+  const { summarized } = await session($, on, { tokens: 512_000, stored: { phase: 'watching', nextAskAt: 500_000, roomFrom: 512_000 } })
+  await compact($, [say('user', 'earlier talk')], { instructions: summaryInstructions(true) })
+  expect(summarized).toEqual([])
 })
 
 test('after a reset dropped far above the threshold, the next running turn is told to end at its first look, goes on just below the size of the drop plus 50,000, and is ended just at it', OPTIONS, async ($, on) => {

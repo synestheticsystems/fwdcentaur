@@ -6,6 +6,7 @@ import type { Phase } from '../state'
 import { notice, RESET_DROPPED, RESET_NOTE, SUMMARY_SHAPE, summaryInstructions, thousands } from '../words'
 import { keptFromHandOver } from './kept'
 import { compactionBegan, startAfter, startIsOwed, startIsToCome } from './new-start'
+import type { NewStart } from './new-start'
 
 /** Compactions that left the context as large as before, before the mod gives up on this reset. */
 const COMPACTION_ATTEMPTS = 2
@@ -13,19 +14,22 @@ const COMPACTION_ATTEMPTS = 2
 /** A reset as its /compact is queued: whether a review came before it, and which attempt this is. */
 type Reset = Pick<Phase<'compacting'>, 'reviewed' | 'attempt'>
 
+/** A /compact of the mod's that has yet to settle: the reset it is to make, the start that comes after it, and the context's size as it was called for. */
+type QueuedCompaction = { reset: Reset; start: NewStart; tokens: number }
+
 /**
- * Whether a /compact this mod queued has yet to settle: the turn a queued notification starts can
- * end before that /compact runs, and its end must not queue a second one; and a compaction raised
- * meanwhile with the mod's own words is known by it for the one the mod queued. Held here and not
- * in the session's state, since a reload can drop the call that would clear it, and a mark left in
- * the state would stop every later attempt. A reload that loses it while the /compact is still to
- * run costs a second /compact, queued at the next turn's end if the context is still at the
- * threshold then, and the first is no longer left out where a turn that was cut off or a review of
- * the person's own has dropped the reset; of the two, only one that the state still waits for moves
- * the reset on and starts the session. A turn cut off after such a reload drops the reset with no
- * notice, and the mod waits for the context to grow.
+ * The /compact this mod has queued and that has yet to settle. One waits at a time: the turn a
+ * queued notification starts can end before that /compact runs, and its end must not queue a second
+ * one. Where a reset was dropped and the next one is due before the dropped one's /compact has had
+ * its turn, that /compact makes the next reset in its place. Held here and not in the session's
+ * state, since a reload can drop the call that would clear it, and a mark left in the state would
+ * stop every later attempt. A reload that loses it while the /compact is still to run costs a second
+ * /compact, queued at the next turn's end if the context is still at the threshold then; of the two,
+ * only one that the state still waits for compacts, moves the reset on and starts the session. A
+ * turn cut off after such a reload drops the reset with no notice, and the mod waits for the
+ * context to grow.
  */
-let compactionQueued = false
+let queued: QueuedCompaction | undefined
 
 /**
  * The transcript row of the hand-over the compaction just answered kept, until the hooks that
@@ -37,7 +41,7 @@ let keptRow: string | undefined
 
 /** Whether a /compact of the mod's is queued or runs, and what it came to is still to be settled. */
 export function isCompactionQueued(): boolean {
-  return compactionQueued
+  return queued !== undefined
 }
 
 /** Answers the row the latest compaction kept its hand-over from, once: a later compaction's hooks are told nothing of it. */
@@ -50,7 +54,32 @@ export function takeKeptRow(): string | undefined {
 /**
  * Stores that the reset is compacting and runs its /compact once this hook has returned, through
  * `$.command.run`, which waits for the session to go idle (`$.session.compact` rejects while a turn
- * runs, and a turn is still running when its `turn.complete` hooks fire).
+ * runs, and a turn is still running when its `turn.complete` hooks fire). Where one of the mod's
+ * still waits, queued for a reset that has been dropped since, it is left to make this one.
+ */
+export async function compactAfterThisHook($: EngineInterface, reset: Reset, tokens: number, threshold: number): Promise<void> {
+  // The start is this reset's own, in place of any that an earlier one still owes.
+  const called: QueuedCompaction = { reset, start: startAfter(reset.reviewed), tokens }
+  await moveTo($, { phase: 'compacting', reviewed: reset.reviewed, attempt: reset.attempt })
+  startIsToCome(called.start)
+  if (queued !== undefined) {
+    Object.assign(queued, called)
+    return
+  }
+  queued = called
+  $.clock.after(0, async () => {
+    try {
+      await runCompaction($, called, threshold)
+    } finally {
+      // Settled only once the state says what comes next, so a turn's end in between reads both.
+      queued = undefined
+    }
+  })
+}
+
+/**
+ * Runs a /compact of the mod's and settles the reset it was to make, which is read only once the
+ * /compact has come back: another may have taken the place of the one it was queued for.
  *
  * The size a compaction left is absent until the next response: the reset is then measuring, and
  * the session is started, which the person's own /compact does not do, unless a prompt of the
@@ -58,55 +87,42 @@ export function takeKeptRow(): string | undefined {
  * before, or was refused, is tried once more at the next turn's end; after the last attempt the mod
  * says so and waits before acting again.
  *
- * What the /compact came to moves the reset on only while the state still waits for this attempt.
- * It no longer does once a turn has been cut off or the person has run a review of their own
- * meanwhile, or another hand has settled the reset: the compaction itself is then left out where it
- * is raised, and nothing is stored, said or started here.
+ * What the /compact came to moves the reset on only while the state still waits for one. It no
+ * longer does once a turn has been cut off or the person has run a review of their own meanwhile,
+ * or another hand has settled the reset: the compaction itself is then left out where it is raised,
+ * and nothing is stored, said or started here.
  */
-export async function compactAfterThisHook($: EngineInterface, reset: Reset, tokens: number, threshold: number): Promise<void> {
-  // The start is this reset's own, in place of any that an earlier one still owes.
-  const toCome = startAfter(reset.reviewed)
-  await moveTo($, { phase: 'compacting', reviewed: reset.reviewed, attempt: reset.attempt })
-  compactionQueued = true
-  startIsToCome(toCome)
-  $.clock.after(0, async () => {
-    try {
-      let failed: { outcome: string; tokens: number }
-      try {
-        const { text } = await $.command.run({ command: 'compact', args: summaryInstructions(reset.reviewed) })
-        const after = (await $.session.usage()).context.tokens
-        if (after === undefined || after < threshold) {
-          const settled = await settleCompaction($, reset, after === undefined ? { phase: 'measuring', reviewed: reset.reviewed, attempt: reset.attempt } : watchingFrom(threshold))
-          if (settled) {
-            startIsOwed(toCome)
-          }
-          return
-        }
-        failed = { outcome: `the context is still at ${thousands(after)} tokens${text ? ` (${text})` : ''}`, tokens: after }
-      } catch (error) {
-        failed = { outcome: String(error), tokens }
+async function runCompaction($: EngineInterface, compaction: QueuedCompaction, threshold: number): Promise<void> {
+  let failed: { outcome: string; tokens: number }
+  try {
+    const { text } = await $.command.run({ command: 'compact', args: summaryInstructions(compaction.reset.reviewed) })
+    const after = (await $.session.usage()).context.tokens
+    if (after === undefined || after < threshold) {
+      const { reset, start } = compaction
+      if (await settleCompaction($, after === undefined ? { phase: 'measuring', reviewed: reset.reviewed, attempt: reset.attempt } : watchingFrom(threshold))) {
+        startIsOwed(start)
       }
-      const settled = await settleCompaction($, reset, afterFailedCompaction(reset, failed.tokens, threshold))
-      if (settled && isLastAttempt(reset)) {
-        await notice($, givenUp(reset, failed.outcome))
-      }
-    } finally {
-      // Settled only once the state says what comes next, so a turn's end in between reads both.
-      compactionQueued = false
+      return
     }
-  })
+    failed = { outcome: `the context is still at ${thousands(after)} tokens${text ? ` (${text})` : ''}`, tokens: after }
+  } catch (error) {
+    failed = { outcome: String(error), tokens: compaction.tokens }
+  }
+  const { reset } = compaction
+  if ((await settleCompaction($, afterFailedCompaction(reset, failed.tokens, threshold))) && isLastAttempt(reset)) {
+    await notice($, givenUp(reset, failed.outcome))
+  }
 }
 
 /**
- * Moves the reset on from the /compact that was queued for `reset`, and answers whether it did:
- * when the state no longer waits for that /compact, it is left alone. Decided on the state as it
- * stands when the write lands: one reset is moved on once, however many copies of its /compact a
- * reload left behind.
+ * Moves the reset on from its /compact, and answers whether it did: when the state no longer waits
+ * for a /compact, it is left alone. Decided on the state as it stands when the write lands: one
+ * reset is moved on once, however many copies of its /compact a reload left behind.
  */
-async function settleCompaction($: EngineInterface, reset: Reset, next: AutoContextState): Promise<boolean> {
+async function settleCompaction($: EngineInterface, next: AutoContextState): Promise<boolean> {
   let waited = false
   await changeStored($, held => {
-    waited = held?.phase === 'compacting' && held.attempt === reset.attempt
+    waited = held?.phase === 'compacting'
     return waited ? next : held
   })
   return waited
@@ -141,7 +157,7 @@ function givenUp(reset: Reset, outcome: string): string {
  * message as the engine handed it in, so they stay the session's own, whole.
  */
 export async function answerCompaction($: EngineInterface, compaction: SessionCompactInput): Promise<SessionCompactResult | undefined> {
-  if (isQueuedCompaction(compaction)) {
+  if (isTheModsCompaction(compaction)) {
     compactionBegan()
     // The /compact this mod queued is for a reset the state still waits for. It no longer does
     // once a turn has been cut off or the person has run a review of their own since it was queued,
@@ -157,12 +173,20 @@ export async function answerCompaction($: EngineInterface, compaction: SessionCo
   return kept === undefined ? undefined : { messages: [{ role: 'user', text: RESET_NOTE, toolUses: [] }, ...kept] }
 }
 
-/** Whether a compaction is the /compact this mod has queued: one is still to settle, and this is the main conversation's, started with the words the mod runs /compact with, which nobody types. */
-function isQueuedCompaction({ agentId, instructions }: SessionCompactInput): boolean {
-  return compactionQueued && agentId === undefined && (instructions === summaryInstructions(true) || instructions === summaryInstructions(false))
+/** Whether a compaction is one that a /compact of this mod's raised: the main conversation's, started with the words the mod runs /compact with, which nobody types. */
+function isTheModsCompaction({ agentId, instructions }: SessionCompactInput): boolean {
+  return agentId === undefined && (instructions === summaryInstructions(true) || instructions === summaryInstructions(false))
 }
 
-/** What a compaction tells its summarizer: the words it was started with, and after them what every summary opens with, unless they say it already. */
-export function summarizerInstructions(given: string | undefined): string {
+/**
+ * What a compaction tells its summarizer: the words it was started with, and after them what every
+ * summary opens with, unless they say it already. The mod's own is told the words of the reset it
+ * makes, which say whether a review came before it: it may have been queued for another.
+ */
+export function summarizerInstructions(compaction: SessionCompactInput): string {
+  if (queued !== undefined && isTheModsCompaction(compaction)) {
+    return summaryInstructions(queued.reset.reviewed)
+  }
+  const given = compaction.instructions
   return given?.includes(SUMMARY_SHAPE) ? given : [given, summaryInstructions(true)].filter(Boolean).join('\n\n')
 }
