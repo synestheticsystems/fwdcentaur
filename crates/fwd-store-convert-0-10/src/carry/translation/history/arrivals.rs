@@ -52,6 +52,16 @@ impl<'a> Arrivals<'a> {
     }
 }
 
+/// Where a write stands to the event that first gives the value.
+enum Place {
+    /// Before it, or in a record that never has the value.
+    Before,
+    /// In that event or after it.
+    FromThenOn,
+    /// On another branch than that event, whose id this is.
+    Beside(Id32),
+}
+
 impl<'a> Arrival<'a> {
     fn of(of: &'a ComesWith, record: &Record, met: &mut Met, refused: &mut Vec<Refused>) -> Self {
         let writes = || record.writes.iter().filter(|write| is_of(of, &write.property));
@@ -60,25 +70,29 @@ impl<'a> Arrival<'a> {
         let first = writes().find(|write| is(&of.value, &write.property) && write.value.is_some());
         let event = first.map(|write| write.event);
         let before_first = event.map(|event| record.before(&event)).unwrap_or_default();
+        let place = |of_write: &Id32| match &event {
+            None => Place::Before,
+            Some(first) if of_write == first || record.before(of_write).contains(first) => Place::FromThenOn,
+            Some(_) if before_first.contains(of_write) => Place::Before,
+            Some(first) => Place::Beside(*first),
+        };
         let mut too_early = HashSet::new();
         for Write { property, value, event: of_write, .. } in writes() {
             let property = *property;
-            let has_come =
-                event == Some(*of_write) || event.is_some_and(|event| record.before(of_write).contains(&event));
-            let refusal = match (event, value) {
-                (_, None) if has_come && is(&of.value, &property) && !of.can_be_cleared => {
-                    Refusal::ValueCleared { property }
-                }
-                _ if has_come => continue,
-                (Some(first), _) if !before_first.contains(of_write) => {
-                    Refusal::BesideTheFirstValue { property, first }
-                }
-                (_, Some(_)) => Refusal::NoValueToSayMoreOf { property, value: PropertyId::EntityId(of.value) },
-                (_, None) => {
+            let refusal = match (place(of_write), value) {
+                (Place::Before, None) => {
                     *met.cleared_before_a_value.entry(property).or_default() += 1;
                     too_early.insert(*of_write);
                     continue;
                 }
+                (Place::Before, Some(_)) => {
+                    Refusal::NoValueToSayMoreOf { property, value: PropertyId::EntityId(of.value) }
+                }
+                (Place::FromThenOn, None) if is(&of.value, &property) && !of.can_be_cleared => {
+                    Refusal::ValueCleared { property }
+                }
+                (Place::FromThenOn, _) => continue,
+                (Place::Beside(first), _) => Refusal::BesideTheFirstValue { property, first },
             };
             refused.push(Refused { record: record.id, event: Some(*of_write), refusal });
         }

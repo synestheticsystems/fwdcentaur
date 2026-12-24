@@ -71,6 +71,8 @@ pub enum Refusal {
     NotWorkedOut { property: PropertyId, error: Box<dyn Error + Send + Sync> },
 
     // Of a string that becomes a text.
+    #[error("it sets {0}, which is to become a text and is no string")]
+    NoStringForText(PropertyId),
     #[error("it sets a string that becomes a text beside a change of a text")]
     StringBesideText,
     #[error("it sets a string that becomes a text more than once")]

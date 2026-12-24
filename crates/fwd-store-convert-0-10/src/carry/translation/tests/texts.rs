@@ -157,5 +157,5 @@ fn a_value_that_is_no_string_is_refused_where_a_text_is_to_be() {
     let record = made.record(&[kind], &[(count, Some(old::Value::I64(1)))]);
     let mut plan = root_aside(made.root);
     plan.moved = [(id_of(count), Moved::ToText(NewDefinition::Of(new_id(TEXT))))].into();
-    assert_refused!(refusal(&made, &plan), record, Refusal::KindNotDeclared { property, .. } if *property == count);
+    assert_refused!(refusal(&made, &plan), record, Refusal::NoStringForText(property) if *property == count);
 }

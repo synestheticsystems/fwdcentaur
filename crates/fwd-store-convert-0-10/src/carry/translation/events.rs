@@ -157,9 +157,8 @@ impl<'a> Events<'a> {
                 }
                 let mut values = Values { ids, record: self.record, event: event.id, met };
                 let value = value.as_ref().map(|value| values.translate(property, value)).transpose()?;
-                let not_declared = || Refusal::KindNotDeclared { property: *property, declared: value_type.to_owned() };
                 if value.as_ref().is_some_and(|value| !is_of(value, value_type)) {
-                    return Err(not_declared());
+                    return Err(Refusal::KindNotDeclared { property: *property, declared: value_type.to_owned() });
                 }
                 if let Some(Constant { property: beside, value: constant }) = self.arrivals.constant_beside(property) {
                     let beside = ids.new_property(beside)?;
@@ -173,16 +172,7 @@ impl<'a> Events<'a> {
                     }
                     To::Text(to) => {
                         self.stands_for(to, *property)?;
-                        let string = match value {
-                            Some(Value::String(string)) => string,
-                            Some(_) => return Err(not_declared()),
-                            None => String::new(),
-                        };
-                        let texts = self.texts.get_or_insert_default();
-                        written.extend(texts.replace(&to, &string));
-                        if texts.text(&to) != string {
-                            return Err(Refusal::TextIsNotTheString(*property));
-                        }
+                        written.extend(self.string_as_text(property, &to, value)?);
                     }
                 }
             }
@@ -195,6 +185,26 @@ impl<'a> Events<'a> {
             .filter(|(_, changes)| !changes.is_empty())
             .map(|(backend, changes)| batch(backend, changes))
             .collect())
+    }
+
+    /// The change that makes `value`, a string or none, the text of `to`; none where that is its text.
+    fn string_as_text(
+        &mut self,
+        property: &old::PropertyId,
+        to: &PropertyId,
+        value: Option<Value>,
+    ) -> Result<Option<BackendOperation>, Refusal> {
+        let string = match value {
+            Some(Value::String(string)) => string,
+            Some(_) => return Err(Refusal::NoStringForText(*property)),
+            None => String::new(),
+        };
+        let texts = self.texts.get_or_insert_default();
+        let change = texts.replace(to, &string);
+        match texts.text(to) == string {
+            true => Ok(change),
+            false => Err(Refusal::TextIsNotTheString(*property)),
+        }
     }
 
     fn text_batch(&mut self, ids: &NewIds, changes: &[old::BackendOperation]) -> Result<proto::Operation, Refusal> {
