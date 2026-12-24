@@ -1,0 +1,5 @@
+//! Carrying a store of one format into another, event by event. Nothing here names a type of fwd's or
+//! of the Commons': what must be known of one application's store is given to it as data, so that it
+//! could carry another's.
+
+pub mod c8df01cc;

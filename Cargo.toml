@@ -3,8 +3,11 @@ resolver = "2"
 members = ["crates/fwd-core", "crates/fwd"]
 # The web UI and the extension host's node target wasm32 only and are their own workspaces
 # (crates/fwd-web/Cargo.toml, crates/fwd-host/Cargo.toml), so the native
-# `cargo build|test|clippy --workspace` never tries to build them for this machine.
-exclude = ["crates/fwd-web", "crates/fwd-host"]
+# `cargo build|test|clippy --workspace` never tries to build them for this machine. The tool that
+# carries a store to the format of Ankurah 0.10 is a workspace of its own too, since it belongs to
+# the published Ankurah 0.10.2 and this one is pinned to an earlier revision
+# (crates/fwd-store-convert-0-10/Cargo.toml).
+exclude = ["crates/fwd-web", "crates/fwd-host", "crates/fwd-store-convert-0-10"]
 
 [workspace.package]
 version = "0.0.1"

@@ -1,0 +1,65 @@
+//! The data folders in `crates/fixtures/store-c8df01cc`, whose README says what each holds.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use rusqlite::Connection;
+use tempfile::TempDir;
+
+use crate::carry::c8df01cc::store::OldStore;
+use crate::carry::c8df01cc::survey::{Survey, SurveyError};
+
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/store-c8df01cc")
+}
+
+/// What the README says of the folder `name`.
+pub fn readme_of(name: &str) -> String {
+    let readme = fs::read_to_string(root().join("README.md")).unwrap();
+    let (_, section) = readme.split_once(&format!("\n### `{name}`\n")).expect("a section for the folder");
+    section.split("\n### ").next().unwrap().to_owned()
+}
+
+pub fn store(name: &str) -> OldStore {
+    OldStore::open(&root().join(name).join("store.sqlite")).unwrap()
+}
+
+pub fn survey(name: &str) -> Survey {
+    Survey::read(&store(name)).unwrap()
+}
+
+/// A copy of the folder `name`, at `data` in a folder of its own.
+pub fn copy(name: &str) -> (TempDir, PathBuf) {
+    let scratch = TempDir::new().unwrap();
+    let data = scratch.path().join("data");
+    copy_folder(&root().join(name), &data);
+    (scratch, data)
+}
+
+fn copy_folder(from: &Path, to: &Path) {
+    fs::create_dir(to).unwrap();
+    for entry in fs::read_dir(from).unwrap().map(Result::unwrap) {
+        let to = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_folder(&entry.path(), &to);
+        } else {
+            fs::copy(entry.path(), to).unwrap();
+        }
+    }
+}
+
+/// The store of `migrated` as it reads once `alter` has changed rows of it by plain SQLite.
+pub fn altered(alter: impl FnOnce(&Connection)) -> Result<Survey, SurveyError> {
+    let (_scratch, data) = copy("migrated");
+    let store = data.join("store.sqlite");
+    alter_store(&store, alter);
+    Survey::read(&OldStore::open(&store)?)
+}
+
+pub fn alter_store(store: &Path, alter: impl FnOnce(&Connection)) {
+    let db = Connection::open(store).unwrap();
+    // The first leaves no write-ahead log behind. The index calls a function of Ankurah's engine, which
+    // plain SQLite does not have, at every write to the table.
+    db.execute_batch(r#"PRAGMA journal_mode = DELETE; DROP INDEX "_ankurah_entity_id_bytes_idx";"#).unwrap();
+    alter(&db);
+}
