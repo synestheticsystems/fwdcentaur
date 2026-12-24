@@ -45,7 +45,7 @@ pub enum Found {
 /// daemon reads the project's former ids, or that no principal has it, so a route naming no one
 /// who exists says so instead of waiting for ever.
 pub fn found(named: Memo<Option<String>>) -> Memo<Found> {
-    // What the daemon last answered, for the name it was asked about.
+    // What the daemon last answered for a name the route gave at that moment ([`keep`]).
     let answered = RwSignal::new(None::<Answered>);
     Effect::new(move |_| {
         let Some(handle) = named.get() else { return };
@@ -56,7 +56,7 @@ pub fn found(named: Memo<Option<String>>) -> Memo<Found> {
                 Err(e) if e.downcast_ref::<naming::Refused>().is_some() => Err(format!("{e}.")),
                 Err(e) => Err(format!("The principal `{handle}` could not be looked up: {e}")),
             };
-            let _ = answered.try_set(Some((handle, answer)));
+            keep(answered, named, (handle, answer));
         });
     });
     Memo::new(move |_| {
@@ -71,6 +71,16 @@ pub fn found(named: Memo<Option<String>>) -> Memo<Found> {
 /// What the daemon answered for a name a route gave: the name, and the principal it names or why
 /// it names none.
 type Answered = (String, Result<EntityId, String>);
+
+/// Keeps `answer`, which the daemon gave just now, in `answered` when the route still gives the
+/// name it is for (`named`). The daemon may answer for an earlier name after it answered for the
+/// one the route gives now, and in that one's place the late answer would leave the page waiting
+/// for good, since a name is asked about once. Nothing is kept once the page is gone.
+fn keep(answered: RwSignal<Option<Answered>>, named: Memo<Option<String>>, answer: Answered) {
+    if named.try_get_untracked().flatten().as_ref() == Some(&answer.0) {
+        let _ = answered.try_set(Some(answer));
+    }
+}
 
 /// Whose page a route naming `handle` shows. What the page's own principals settle of the name
 /// comes first, at once and as they change (`held`, `store::principal_settled`: the principal
@@ -201,8 +211,9 @@ pub fn no_one_to_show(
 
 #[cfg(test)]
 mod tests {
-    use super::{acts, found_for, named, Found};
+    use super::{acts, found_for, keep, named, Found};
     use ankurah::EntityId;
+    use leptos::prelude::*;
 
     #[test]
     fn whose_page_is_the_pages_own_principals_answer_else_the_daemons_for_that_name() {
@@ -239,6 +250,30 @@ mod tests {
             found_for("nobody", None, Some(&no_one)),
             Found::Refused("No principal has the handle `nobody`.".into())
         );
+    }
+
+    #[test]
+    fn an_answer_for_an_earlier_name_never_takes_the_place_of_the_one_for_the_name_the_route_gives() {
+        let owner = Owner::new();
+        owner.set();
+        let (alice, bob) = (EntityId::from_bytes([1; 32]), EntityId::from_bytes([2; 32]));
+        let route = RwSignal::new(Some("Aa1Aa1Aa".to_string()));
+        let named = Memo::new(move |_| route.get());
+        let answered = RwSignal::new(None);
+        let shown = |name: &str| answered.with_untracked(|answered| found_for(name, None, answered.as_ref()));
+        // The route's name changes while the daemon is asked about the first, and the daemon
+        // answers for the second before it answers for the first.
+        route.set(Some("Bb2Bb2Bb".into()));
+        keep(answered, named, ("Bb2Bb2Bb".into(), Ok(bob)));
+        assert_eq!(shown("Bb2Bb2Bb"), Found::Principal(bob));
+        keep(answered, named, ("Aa1Aa1Aa".into(), Ok(alice)));
+        assert_eq!(shown("Bb2Bb2Bb"), Found::Principal(bob), "the late answer for the first is dropped");
+        // Or it answers for the first before it answers for the second.
+        route.set(Some("Cc3Cc3Cc".into()));
+        keep(answered, named, ("Bb2Bb2Bb".into(), Ok(bob)));
+        assert_eq!(shown("Cc3Cc3Cc"), Found::Waiting, "of the name the route gives now nothing is known yet");
+        keep(answered, named, ("Cc3Cc3Cc".into(), Ok(alice)));
+        assert_eq!(shown("Cc3Cc3Cc"), Found::Principal(alice));
     }
 
     #[test]
