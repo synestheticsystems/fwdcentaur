@@ -12,6 +12,7 @@ mod events;
 mod history;
 mod met;
 mod new_ids;
+mod present;
 mod refusal;
 mod value;
 
@@ -29,6 +30,7 @@ use super::c8df01cc::survey::{Record, Survey};
 use super::plan::Plan;
 
 pub use met::{AbsentReference, IdsInValues, Met, MissingValue};
+pub use present::Present;
 pub use refusal::{Refusal, Refusals, Refused, Role};
 
 #[derive(Debug)]

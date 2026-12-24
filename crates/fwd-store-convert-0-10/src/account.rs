@@ -4,6 +4,7 @@
 use std::fmt;
 use std::path::Path;
 
+use crate::carry::c8df01cc::shapes::PropertyId;
 use crate::carry::c8df01cc::store::OldStore;
 use crate::carry::c8df01cc::survey::{ComponentName, StoredWords, Survey, SurveyError};
 use crate::folder::{DataFolder, FolderError};
@@ -68,7 +69,8 @@ impl Account {
         let words = WORDED.iter().flat_map(|(label, property)| {
             let labelled = catalog.models.iter().filter(move |(_, definition)| definition.label == *label);
             labelled
-                .filter_map(move |(component, _)| catalog.declared(*component, property))
+                .flat_map(move |(component, _)| catalog.declarations(*component, property))
+                .map(|declaration| PropertyId::EntityId(declaration.property))
                 .map(|id| (catalog.property_label(&id), survey.words_of(&id)))
         });
         Self { records: survey.records.len(), events: survey.event_count(), components, words: words.collect() }

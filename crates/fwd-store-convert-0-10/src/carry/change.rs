@@ -5,6 +5,6 @@ mod last_writer_wins;
 mod rekeyed_text;
 mod written_text;
 
-pub use last_writer_wins::{last_writer_wins, WriteError};
+pub use last_writer_wins::{entries_of, last_writer_wins, WriteError};
 pub use rekeyed_text::{rekeyed, text_keys, TextError};
 pub use written_text::{WrittenText, NEW_TEXT_WRITER};

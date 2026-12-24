@@ -5,6 +5,8 @@ use std::collections::BTreeMap;
 use rusqlite::{params, Connection};
 use serde::Serialize;
 use tempfile::TempDir;
+use yrs::updates::decoder::Decode;
+use yrs::{Doc, ReadTxn, StateVector, Transact, Update};
 
 use super::shapes::*;
 use super::store::OldStore;
@@ -31,6 +33,30 @@ impl Made {
         let item = (PropertyId::System(SystemProperty::Item), Some(Value::String("root".into())));
         made.root = made.create(None, operations(&[ModelId::System(SystemModel::System)], &[item]));
         made
+    }
+
+    /// The store of `survey`, to which events can be added.
+    pub fn of(survey: &Survey) -> Self {
+        let root = survey.records.iter().find(|record| record.system_model() == Some(SystemModel::System)).unwrap();
+        let mut events: Vec<_> = survey.records.iter().flat_map(|record| &record.events).cloned().collect();
+        events.sort_by_key(|event| event.row);
+        let events = events.into_iter().map(|e| (e.id, e.entity_id, e.parent, e.body, e.attestations)).collect();
+        Self { root: root.id, author: AuthorId::Unknown, attestations: AttestationSet::new(), events }
+    }
+
+    /// Takes out every event of the records that `is_out`.
+    pub fn take_out(&mut self, is_out: impl Fn(&Id32) -> bool) {
+        self.events.retain(|(_, record, ..)| !is_out(record));
+    }
+
+    /// A record as one that comes from outside a node, whose creation event names no system root.
+    pub fn record_from_outside(&mut self, components: &[ModelId], values: Values) -> Id32 {
+        self.create(None, operations(components, values))
+    }
+
+    /// A record whose creation event names `root` as the system root.
+    pub fn record_of_the_root(&mut self, root: Id32, components: &[ModelId], values: Values) -> Id32 {
+        self.create(Some(root), operations(components, values))
     }
 
     /// A record as a node makes one.
@@ -131,11 +157,10 @@ impl Made {
         Survey::read(&OldStore::open(&path)?)
     }
 
-    /// A record's state holds its last-writer-wins values and nothing of another backend, which no reader
-    /// of a store looks at. The tables have no keys, so that a row can be there twice.
+    /// A record's state holds its last-writer-wins values and its texts, and nothing of another backend. The tables have no keys, so that a row can be there twice.
     fn write(&self, db: &Connection) {
         db.execute_batch(
-            r#"CREATE TABLE "_ankurah_meta" ("key", "value");
+            r#"PRAGMA synchronous = OFF; BEGIN; CREATE TABLE "_ankurah_meta" ("key", "value");
             INSERT INTO "_ankurah_meta" VALUES ('protocol_version', '1');
             CREATE TABLE "_ankurah_event" ("id", "entity_id", "body", "parent", "attestations");
             CREATE TABLE "_ankurah_entity" ("id", "state_buffer", "head", "attestations");
@@ -144,7 +169,7 @@ impl Made {
             CREATE TABLE "_ankurah_sqlite_column_map" ("model_key", "property_key", "column_name");"#,
         )
         .unwrap();
-        let mut states: Vec<(Id32, BTreeMap<PropertyId, CommittedEntry>)> = Vec::new();
+        let mut states: Vec<(Id32, BTreeMap<PropertyId, CommittedEntry>, Option<Doc>)> = Vec::new();
         let mut members: Vec<(Id32, ModelId)> = Vec::new();
         for (id, record, parent, body, attestations) in &self.events {
             db.execute(
@@ -152,14 +177,19 @@ impl Made {
                 params![id.to_base64(), record.to_base64(), bytes(body), parent.to_json(), bytes(attestations)],
             )
             .unwrap();
-            let nth = states.iter().position(|(of, _)| of == record).unwrap_or_else(|| {
-                states.push((*record, BTreeMap::new()));
+            let nth = states.iter().position(|(of, ..)| of == record).unwrap_or_else(|| {
+                states.push((*record, BTreeMap::new(), None));
                 states.len() - 1
             });
-            let state = &mut states[nth].1;
+            let (_, state, texts) = &mut states[nth];
             for operation in body.operations() {
                 match operation {
                     Operation::Membership(Membership::Add(component)) => members.push((*record, *component)),
+                    Operation::Backend { backend, operations } if backend == "yrs" => {
+                        for update in operations.iter().filter_map(|op| Update::decode_v2(&op.diff).ok()) {
+                            texts.get_or_insert_with(Doc::new).transact_mut().apply_update(update).unwrap();
+                        }
+                    }
                     Operation::Backend { backend, .. } if backend != "lww" => {}
                     Operation::Backend { operations, .. } => {
                         for (property, value) in operations.iter().flat_map(|op| decode_lww_diff(&op.diff).unwrap()) {
@@ -173,9 +203,11 @@ impl Made {
                 }
             }
         }
-        for (record, state) in states {
+        for (record, state, texts) in states {
             let state: LwwState = state.into_iter().collect();
-            let buffers: StateBuffers = vec![("lww".into(), encode_lww_state(&state))];
+            let mut buffers: StateBuffers = vec![("lww".into(), encode_lww_state(&state))];
+            let whole = |doc: Doc| doc.transact().encode_state_as_update_v2(&StateVector::default());
+            buffers.extend(texts.map(|texts| ("yrs".into(), whole(texts))));
             db.execute(
                 r#"INSERT INTO "_ankurah_entity" VALUES (?, ?, ?, ?)"#,
                 params![
@@ -196,6 +228,7 @@ impl Made {
             )
             .unwrap();
         }
+        db.execute_batch("COMMIT").unwrap();
     }
 }
 

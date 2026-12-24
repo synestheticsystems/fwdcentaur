@@ -34,6 +34,12 @@ pub fn last_writer_wins(entries: &BTreeMap<PropertyId, Option<Value>>) -> Result
     Ok(written)
 }
 
+/// What [`last_writer_wins`] wrote, read back.
+pub fn entries_of(written: &BackendOperation) -> BTreeMap<PropertyId, Option<Value>> {
+    let decode = |bytes| bincode::deserialize::<LwwDiff>(bytes).and_then(|change| bincode::deserialize(&change.data));
+    decode(&written.diff).expect("a change in the wrapper that each is held to as it is written")
+}
+
 /// Ankurah keeps the wrapper of such a change to itself and promises nothing of it. The old changes were
 /// read through a copy of it made by hand, so the two must agree, or that reading is not to be trusted.
 fn require_known_wrapper(
@@ -63,8 +69,7 @@ mod tests {
     #[test]
     fn a_change_sets_and_clears_what_it_is_given() {
         let change = last_writer_wins(&entries()).unwrap();
-        let LwwDiff { data, .. } = bincode::deserialize(&change.diff).unwrap();
-        assert_eq!(bincode::deserialize::<BTreeMap<PropertyId, Option<Value>>>(&data).unwrap(), entries());
+        assert_eq!(entries_of(&change), entries());
     }
 
     #[test]

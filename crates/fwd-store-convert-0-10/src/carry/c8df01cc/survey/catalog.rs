@@ -120,13 +120,25 @@ impl Catalog {
         self.models.keys().copied().filter(move |id| self.component_name(&ModelId::EntityId(*id)) == *name)
     }
 
-    /// The property that a component declares under `name`.
-    pub fn declared(&self, component: Id32, name: &str) -> Option<PropertyId> {
-        self.declarations
-            .iter()
-            .filter(|declaration| declaration.model == component)
-            .find(|declaration| self.properties.get(&declaration.property).is_some_and(|def| def.name == name))
-            .map(|declaration| PropertyId::EntityId(declaration.property))
+    /// That a component declares a property under `name`: more than once where two properties have that name.
+    pub fn declarations<'a: 'b, 'b>(
+        &'a self,
+        component: Id32,
+        name: &'b str,
+    ) -> impl Iterator<Item = &'a Declaration> + 'b {
+        let of_component = self.declarations.iter().filter(move |declaration| declaration.model == component);
+        of_component
+            .filter(move |declaration| self.properties.get(&declaration.property).is_some_and(|def| def.name == name))
+    }
+
+    /// The properties that the components `component` names declare under `name`.
+    pub fn properties_named<'a>(
+        &'a self,
+        component: &'a ComponentName,
+        name: &'a str,
+    ) -> impl Iterator<Item = PropertyId> + 'a {
+        let declarations = self.named(component).flat_map(move |component| self.declarations(component, name));
+        declarations.map(|declaration| PropertyId::EntityId(declaration.property))
     }
 
     /// A component as a message names it.

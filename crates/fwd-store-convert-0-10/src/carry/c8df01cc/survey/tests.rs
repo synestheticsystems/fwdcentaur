@@ -10,9 +10,9 @@ use crate::fixture;
 /// The property that the component labelled `label` declares as `name`.
 fn property(survey: &Survey, label: &str, name: &str) -> PropertyId {
     let named = ComponentName::NodeMade(label.into());
-    let mut named = survey.catalog.named(&named);
-    let (Some(component), None) = (named.next(), named.next()) else { panic!("not one component labelled {label}") };
-    survey.catalog.declared(component, name).unwrap()
+    let mut named = survey.catalog.properties_named(&named, name);
+    let (Some(property), None) = (named.next(), named.next()) else { panic!("not one property {label}.{name}") };
+    property
 }
 
 #[test]

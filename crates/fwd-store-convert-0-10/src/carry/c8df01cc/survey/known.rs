@@ -97,7 +97,7 @@ impl Survey {
             }
         }
         for FixedWords { component, property, words } in &known.words {
-            for id in self.catalog.named(component).filter_map(|id| self.catalog.declared(id, property)) {
+            for id in self.catalog.properties_named(component, property) {
                 for (word, Holders { records, first }) in self.words_of(&id).present {
                     if !words.contains(&word) {
                         let property = self.catalog.property_label(&id);

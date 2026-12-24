@@ -6,6 +6,7 @@ mod catalog;
 mod fault;
 mod known;
 mod present;
+mod text;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -13,6 +14,7 @@ pub use catalog::{Catalog, ComponentName, Declaration, ModelDef, PropertyDef};
 pub use fault::{Fault, Faults};
 pub use known::{FixedWords, Holders, Known, PlacedKinds, StoredWords, Unknown, UnknownKinds};
 pub use present::Write;
+pub use text::StateTextError;
 
 use super::shapes::{
     decode_lww_state, event_id, Clock, CommittedEntry, EventBody, Id32, Membership, ModelId, Operation, PropertyId,

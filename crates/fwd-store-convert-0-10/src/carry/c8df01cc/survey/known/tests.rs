@@ -134,8 +134,8 @@ fn a_word_that_is_not_given_is_refused_with_its_property_and_the_count_of_the_re
 fn a_word_that_earlier_events_alone_hold_is_listed_and_refuses_nothing() {
     let survey = fixture::survey("migrated");
     let known = known(&survey);
-    let principal = survey.catalog.named(&node_made("principal")).next().unwrap();
-    let words = survey.words_of(&survey.catalog.declared(principal, "agent_role").unwrap());
+    let role = survey.catalog.properties_named(&node_made("principal"), "agent_role").next().unwrap();
+    let words = survey.words_of(&role);
     let present: Vec<(&str, usize)> = words.present.iter().map(|(word, held)| (word.as_str(), held.records)).collect();
     assert_eq!(present, [("implementer", 3), ("lead", 1), ("reviewer", 2), ("triage", 1)]);
     assert_eq!(words.in_earlier_events_alone, BTreeMap::from([("supervisor".to_owned(), 2)]));

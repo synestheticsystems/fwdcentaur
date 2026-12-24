@@ -4,8 +4,6 @@ use std::cell::Cell;
 use std::collections::BTreeSet;
 
 use ankurah::core::property::backend::{PropertyBackend, YrsBackend};
-use yrs::updates::decoder::Decode;
-use yrs::{Doc, ReadTxn, StateVector, Transact, Update};
 
 use super::*;
 use crate::carry::plan::HoldsIds;
@@ -60,27 +58,12 @@ fn the_new_events_of_a_store_give_the_values_and_the_texts_that_the_old_ones_gav
     };
     let mut texts = 0;
     for (record, old) in translation.records.iter().map(|record| (record, survey.record(&record.old).unwrap())) {
-        // By Ankurah's rule for them: the highest generation, and then the highest event id.
-        let mut present = BTreeMap::new();
-        let read = Doc::new();
-        for event in record.events.iter().map(|event| &event.new) {
-            for change in event.operations().backend_operations("lww") {
-                let old::LwwDiff { data, .. } = bincode::deserialize(&change.diff).unwrap();
-                for (property, value) in bincode::deserialize::<BTreeMap<PropertyId, Option<Value>>>(&data).unwrap() {
-                    let rank = (event.generation(), event.id());
-                    if present.get(&property.to_string()).is_none_or(|(last, _)| *last < rank) {
-                        present.insert(property.to_string(), (rank, value));
-                    }
-                }
-            }
-            for change in event.operations().backend_operations("yrs") {
-                read.transact_mut().apply_update(Update::decode_v2(&change.diff).unwrap()).unwrap();
-            }
-        }
-        let expected = old.present.iter().map(|(property, entry)| (new_property(property), &entry.value));
-        assert_eq!(expected.clone().count(), present.len());
-        for (property, expected) in expected {
-            let value = &present[&property].1;
+        let present = record.present();
+        let given: BTreeMap<String, &Value> =
+            present.values.iter().map(|(property, value)| (property.to_string(), value)).collect();
+        assert_eq!(old.present.values().filter(|entry| entry.value.is_some()).count(), given.len());
+        for (property, expected) in old.present.iter().map(|(property, entry)| (new_property(property), &entry.value)) {
+            let value = &given.get(&property).copied().cloned();
             match (expected, value) {
                 (Some(old::Value::EntityId(id)), Some(Value::Ref(to))) => assert_eq!(*to, new_id(id)),
                 // Whether each id in it is another is for the tests of values.
@@ -92,19 +75,13 @@ fn the_new_events_of_a_store_give_the_values_and_the_texts_that_the_old_ones_gav
         }
 
         let Some((_, buffer)) = old.state.buffers.iter().find(|(backend, _)| backend == "yrs") else { continue };
-        let old_texts = YrsBackend::from_state_buffer(buffer).unwrap().property_values();
-        let state = read.transact().encode_state_as_update_v2(&StateVector::default());
-        let new_texts = YrsBackend::from_state_buffer(&state).unwrap().property_values();
-        texts += new_texts.len();
         // Ankurah's old and new ids of properties are read alike, being 32 bytes each.
-        let expected = old_texts
-            .into_iter()
-            .map(|(property, text)| (new_property(&old::PropertyId::parse(&property.to_string()).unwrap()), text));
-        let expected: BTreeMap<_, _> = expected.collect();
-        assert_eq!(
-            new_texts.into_iter().map(|(key, text)| (key.to_string(), text)).collect::<BTreeMap<_, _>>(),
-            expected
-        );
+        for (property, expected) in YrsBackend::from_state_buffer(buffer).unwrap().property_values() {
+            let property = new_property(&old::PropertyId::parse(&property.to_string()).unwrap());
+            let text = present.text(&property.parse().unwrap()).map(Value::String);
+            assert_eq!(text, expected);
+            texts += 1;
+        }
     }
     assert!(texts > 50, "{texts} texts");
 }
