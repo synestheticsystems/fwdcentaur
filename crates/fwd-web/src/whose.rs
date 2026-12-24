@@ -208,10 +208,16 @@ mod tests {
     fn whose_page_is_the_pages_own_principals_answer_else_the_daemons_for_that_name() {
         let (alice, bob) = (EntityId::from_bytes([1; 32]), EntityId::from_bytes([2; 32]));
         // What the page's own principals settle of a name: the principal that has it, or the
-        // refusal of a name several share.
+        // refusal of a name several share. It stands whatever the daemon has or has not answered
+        // for the same name: its refusal against their principal, and its principal against their
+        // refusal.
         assert_eq!(found_for("impl-alice", Some(Ok(alice)), None), Found::Principal(alice));
+        let refused = ("impl-alice".to_string(), Err("No principal has the handle `impl-alice`.".to_string()));
+        assert_eq!(found_for("impl-alice", Some(Ok(alice)), Some(&refused)), Found::Principal(alice));
         let shared = || "2 principals of this project are named `impl`".to_string();
         assert_eq!(found_for("impl", Some(Err(shared())), None), Found::Refused(format!("{}.", shared())));
+        let theirs = ("impl".to_string(), Ok(bob));
+        assert_eq!(found_for("impl", Some(Err(shared())), Some(&theirs)), Found::Refused(format!("{}.", shared())));
         // A name they do not settle, since the ids principals had before have a say in it
         // (`fwd_core::naming::settled`): an id from before the renumbering, and the start of an
         // id, of one of the page's own principals too. Whose page it is is not known until the
@@ -226,8 +232,8 @@ mod tests {
         // Or it is the daemon's refusal: of a start that the id of one principal and an id another
         // had before both begin with, and of a name no principal has.
         let two = format!("`{start}` starts the ids of 2 principals of this project.");
-        let refused = (start.to_string(), Err(two.clone()));
-        assert_eq!(found_for(start, None, Some(&refused)), Found::Refused(two));
+        let neither = (start.to_string(), Err(two.clone()));
+        assert_eq!(found_for(start, None, Some(&neither)), Found::Refused(two));
         let no_one = ("nobody".to_string(), Err("No principal has the handle `nobody`.".to_string()));
         assert_eq!(
             found_for("nobody", None, Some(&no_one)),
