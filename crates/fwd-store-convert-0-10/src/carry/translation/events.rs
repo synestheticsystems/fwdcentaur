@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use ankurah::proto::{self, BackendOperation, EventId};
 use ankurah::{ComponentId, EntityId, PropertyId, Value};
 
+use super::history::Arrivals;
 use super::met::Met;
 use super::new_ids::{is_of, NewIds, Target, To};
 use super::refusal::Refusal;
@@ -14,6 +15,7 @@ use crate::carry::c8df01cc::shapes::{self as old, decode_lww_diff, Id32};
 use crate::carry::c8df01cc::store::StoredEvent;
 use crate::carry::c8df01cc::survey::Record;
 use crate::carry::change::{last_writer_wins, rekeyed, text_keys, WrittenText};
+use crate::carry::plan::Constant;
 
 /// A record whose events are being translated, and what those translated so far have made of it.
 pub(super) struct Events<'a> {
@@ -21,6 +23,7 @@ pub(super) struct Events<'a> {
     pub carried: Vec<CarriedEvent>,
     /// The new id of each event that is carried so far.
     pub new_ids: HashMap<Id32, EventId>,
+    arrivals: Arrivals<'a>,
     components: BTreeSet<ComponentId>,
     /// Each new property that an event wrote under, with the old one it stands for.
     properties: BTreeMap<PropertyId, old::PropertyId>,
@@ -29,11 +32,12 @@ pub(super) struct Events<'a> {
 }
 
 impl<'a> Events<'a> {
-    pub fn of(record: &'a Record) -> Self {
+    pub fn of(record: &'a Record, arrivals: Arrivals<'a>) -> Self {
         Self {
             record,
             carried: Vec::new(),
             new_ids: HashMap::new(),
+            arrivals,
             components: BTreeSet::new(),
             properties: BTreeMap::new(),
             texts: None,
@@ -87,8 +91,8 @@ impl<'a> Events<'a> {
         }
     }
 
-    /// The same operations in the same order, one for one, but for what a component brings and for a
-    /// string that becomes a text.
+    /// The same operations in the same order, one for one, but for what a component brings, for a string
+    /// that becomes a text, and for a component that comes with a value, which is added last.
     fn operations(&mut self, ids: &NewIds, event: &StoredEvent, met: &mut Met) -> Result<proto::OperationSet, Refusal> {
         let mut new = Vec::new();
         let mut backends: Vec<&str> = Vec::new();
@@ -96,10 +100,7 @@ impl<'a> Events<'a> {
             match operation {
                 old::Operation::Membership(old::Membership::Add(component)) => {
                     for component in ids.components(component)? {
-                        if !self.components.insert(component) {
-                            return Err(Refusal::ComponentTwice(component.to_string()));
-                        }
-                        new.push(proto::Operation::Membership(proto::Membership::Add(component)));
+                        new.push(self.add_to(component)?);
                     }
                 }
                 old::Operation::Backend { backend, operations } => {
@@ -113,9 +114,20 @@ impl<'a> Events<'a> {
                 }
             }
         }
+        let arriving: Vec<_> = self.arrivals.at(&event.id).collect();
+        for component in arriving {
+            new.push(self.add_to(ComponentId::EntityId(ids.new_component(component)?))?);
+        }
         backends.sort();
         met.events_with_several_batches_of_a_backend += usize::from(backends.windows(2).any(|two| two[0] == two[1]));
         Ok(proto::OperationSet(new))
+    }
+
+    fn add_to(&mut self, component: ComponentId) -> Result<proto::Operation, Refusal> {
+        match self.components.insert(component) {
+            true => Ok(proto::Operation::Membership(proto::Membership::Add(component))),
+            false => Err(Refusal::ComponentTwice(component.to_string())),
+        }
     }
 
     /// The batch for `changes`, and directly after it the one that writes a string of theirs as text. One
@@ -140,11 +152,19 @@ impl<'a> Events<'a> {
                 if backend != "lww" {
                     return Err(Refusal::BackendNotDeclared { property: *property, backend: "lww" });
                 }
+                if self.arrivals.leave_out(property, &event.id) {
+                    continue;
+                }
                 let mut values = Values { ids, record: self.record, event: event.id, met };
                 let value = value.as_ref().map(|value| values.translate(property, value)).transpose()?;
                 let not_declared = || Refusal::KindNotDeclared { property: *property, declared: value_type.to_owned() };
                 if value.as_ref().is_some_and(|value| !is_of(value, value_type)) {
                     return Err(not_declared());
+                }
+                if let Some(Constant { property: beside, value: constant }) = self.arrivals.constant_beside(property) {
+                    let beside = ids.new_property(beside)?;
+                    self.stands_for(beside, *property)?;
+                    entries.insert(beside, value.is_some().then(|| constant.clone()));
                 }
                 match to {
                     To::Property(to) => {

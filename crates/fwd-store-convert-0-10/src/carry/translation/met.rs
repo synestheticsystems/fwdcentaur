@@ -13,6 +13,10 @@ pub struct Met {
     /// Strings that should be JSON and are not, by property. Each is carried as it is.
     pub no_json: BTreeMap<PropertyId, usize>,
     pub absent_references: Vec<AbsentReference>,
+    /// Entries that clear a value which a component comes with, or what says more of it, before there was
+    /// one, by property. Each is left out.
+    pub cleared_before_a_value: BTreeMap<PropertyId, usize>,
+    pub missing_values: Vec<MissingValue>,
     pub events_with_several_parents: usize,
     pub events_with_several_batches_of_a_backend: usize,
     pub batches_of_several_changes: usize,
@@ -29,6 +33,13 @@ pub struct IdsInValues {
     pub of_events: usize,
     /// Those that have an id's shape and name nothing in the store. Each is carried as it is.
     pub of_nothing: usize,
+}
+
+/// That a record has no value for a property where another says that it should. It is carried without.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MissingValue {
+    pub record: Id32,
+    pub property: PropertyId,
 }
 
 /// A reference to a record that the store does not hold.

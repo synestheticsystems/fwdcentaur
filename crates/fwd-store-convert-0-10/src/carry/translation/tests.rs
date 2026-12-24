@@ -1,5 +1,6 @@
 //! Stores written row by row, and the fixture's, translated under plans written by hand.
 
+mod arrivals;
 mod definitions;
 mod events;
 mod texts;

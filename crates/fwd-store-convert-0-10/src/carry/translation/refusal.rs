@@ -80,6 +80,16 @@ pub enum Refusal {
     #[error("the text it writes under {0} does not read as the string it stands for")]
     TextIsNotTheString(PropertyId),
 
+    // Of a component that comes with a value.
+    #[error("it writes {property} and neither follows {first}, which first gives the value that a component comes with, nor comes before it")]
+    BesideTheFirstValue { property: PropertyId, first: Id32 },
+    #[error("it sets {property}, which says more of a value of {value}, and there is none yet")]
+    NoValueToSayMoreOf { property: PropertyId, value: PropertyId },
+    #[error("it clears {property}, which cannot be none once it was given")]
+    ValueCleared { property: PropertyId },
+    #[error("it has a value for {property}, and {other} is not what it must be beside one")]
+    ValueWithoutItsCondition { property: PropertyId, other: PropertyId },
+
     // Of a record as a whole.
     #[error("its state is attested, and an attestation signs bytes that change")]
     StateAttested,

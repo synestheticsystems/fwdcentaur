@@ -1,7 +1,11 @@
 //! What the writes of one record must be for their outcome to be carried with them. Between two writes
 //! that do not know of each other Ankurah decides by their events' ids, and those change.
 
+mod arrivals;
+
 use std::collections::{BTreeMap, BTreeSet};
+
+pub(super) use arrivals::Arrivals;
 
 use super::met::Met;
 use super::refusal::{Refusal, Refused};

@@ -71,7 +71,7 @@ impl<'a> NewIds<'a> {
         }
     }
 
-    fn new_component(&self, component: &NewDefinition) -> Result<EntityId, Refusal> {
+    pub fn new_component(&self, component: &NewDefinition) -> Result<EntityId, Refusal> {
         match component {
             NewDefinition::Of(id) => Ok(*id),
             NewDefinition::InPlaceOf(old) => self.old_component(old),
@@ -82,7 +82,7 @@ impl<'a> NewIds<'a> {
         self.survey.catalog.properties.get(id).ok_or(Refusal::NotDefined { role: Role::Property, id: *id })
     }
 
-    fn new_property(&self, property: &NewDefinition) -> Result<PropertyId, Refusal> {
+    pub fn new_property(&self, property: &NewDefinition) -> Result<PropertyId, Refusal> {
         Ok(PropertyId::EntityId(match property {
             NewDefinition::Of(id) => *id,
             NewDefinition::InPlaceOf(old) => {

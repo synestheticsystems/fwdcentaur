@@ -25,6 +25,10 @@ fn needs(ids: &NewIds, record: &Record) -> Vec<usize> {
         if let PropertyId::EntityId(id) = property {
             needs.push(*id);
             needs.extend(ids.plan.moved.get(id).and_then(|moved| moved.to().old()));
+            for coming in ids.plan.comes_with.iter().filter(|coming| coming.value == *id) {
+                needs.extend(coming.component.old());
+                needs.extend(coming.constant.as_ref().and_then(|constant| constant.property.old()));
+            }
         }
     };
     for write in record.writes.iter().filter(|write| write.event == creation.id) {

@@ -21,13 +21,14 @@ use ankurah::proto::{self, EventId};
 use ankurah::EntityId;
 
 use self::events::Events;
+use self::history::Arrivals;
 use self::new_ids::NewIds;
 use super::c8df01cc::shapes::Id32;
 use super::c8df01cc::store::StoredEvent;
 use super::c8df01cc::survey::{Record, Survey};
 use super::plan::Plan;
 
-pub use met::{AbsentReference, IdsInValues, Met};
+pub use met::{AbsentReference, IdsInValues, Met, MissingValue};
 pub use refusal::{Refusal, Refusals, Refused, Role};
 
 #[derive(Debug)]
@@ -80,14 +81,16 @@ impl Translation {
         let mut met = Met::default();
         let mut refused = Vec::new();
         let carried: Vec<&Record> = survey.records.iter().filter(|record| ids.is_carried(&record.id)).collect();
+        let mut translating: HashMap<Id32, Events> = HashMap::new();
         for record in &carried {
             refused.extend(of_the_state(record));
             refused.extend(history::decided_by_ids(plan, record, &mut met));
             refused.extend(history::strings_that_become_text(plan, record));
+            let (arrivals, refused_for_them) = Arrivals::of(plan, record, &mut met);
+            refused.extend(refused_for_them);
+            translating.insert(record.id, Events::of(record, arrivals));
         }
 
-        let mut translating: HashMap<Id32, Events> =
-            carried.iter().map(|record| (record.id, Events::of(record))).collect();
         let mut carry = |ids: &NewIds, record: &Record, event: &StoredEvent| {
             let events = translating.get_mut(&record.id).expect("a carried record");
             let new_id = events.carry(ids, event, &mut met);

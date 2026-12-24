@@ -21,6 +21,9 @@ pub struct Plan {
     pub moved: HashMap<Id32, Moved>,
     /// The components that an event adds beside another one, directly after it and in this order.
     pub brings: HashMap<Id32, Vec<NewDefinition>>,
+    /// The components that a record comes into with the first value of a property. Where one event adds
+    /// several, in this order.
+    pub comes_with: Vec<ComesWith>,
     /// The properties whose values hold ids though their kind does not say so. A JSON value needs no
     /// entry: every one is searched for ids.
     pub holds_ids: HashMap<Id32, HoldsIds>,
@@ -64,6 +67,29 @@ impl Moved {
             Self::To(to) | Self::ToText(to) => to,
         }
     }
+}
+
+/// A component whose being there says that a value was given, so that a record that never had one is not in
+/// it. Where the values go is said by [`Plan::moved`], as for any other.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ComesWith {
+    pub component: NewDefinition,
+    /// The property whose first value adds the component, last of all that the event does.
+    pub value: Id32,
+    /// Those that say more of that value, and that have none before it.
+    pub beside: Vec<Id32>,
+    /// Written wherever the value is given, and cleared wherever it is cleared.
+    pub constant: Option<Constant>,
+    /// Whether the value can be none again once it was given.
+    pub can_be_cleared: bool,
+    /// Another property, and what it is on every record that now has the value.
+    pub only_where: Option<(Id32, old::Value)>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Constant {
+    pub property: NewDefinition,
+    pub value: Value,
 }
 
 /// How a property's strings hold ids.

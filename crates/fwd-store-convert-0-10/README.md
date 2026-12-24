@@ -63,7 +63,11 @@ What a translation refuses, since no rule says what it becomes:
 - a value that stands only because its event has the greater id of two at one generation: the ids change,
   and with them which of the two is greater. One that a later write settled is carried;
 - a string that becomes a text where two events set it and neither follows the other, or where one event
-  sets it twice or beside a change of a text.
+  sets it twice or beside a change of a text;
+- of a value that a component comes with: a write of it that neither follows the first nor comes before it;
+  something said of it before it is there; its being cleared, where the plan says that it cannot be; and a
+  present one where another property is not what the plan says it must be;
+- a record whose state is attested or holds a buffer of another backend than those two.
 
 All of it is looked for before the store is refused, and the refusal says each sort once, as above.
 
@@ -78,9 +82,13 @@ id and nothing else; one in running text stays as it was typed.
 
 The plan (`carry::plan`) says what must be known of one application's store: which records are not carried,
 which definitions another takes the place of, which properties' values move, a last-writer-wins string to a
-collaborative text among them, which components an event adds beside another, which strings hold ids, and
-which ids name nothing. Where values or a component go is given by the new id, or by the old one of a
+collaborative text among them, which components an event adds beside another or with the first value of a
+property, which strings hold ids, and which ids name nothing. Where values or a component go is given by the new id, or by the old one of a
 definition that is itself carried, whose new id is known only once it is translated.
+
+A component can also come with a value, such as the time of an edit: a record is in it from the event that
+first gives the value on, and not before. The old store cleared such values from the start on nearly every
+record; those entries are left out, since the component's absence says as much, and are counted.
 
 An id is a hash of what is written, so everything is written the same way every time: a text that the
 conversion writes itself has a writer of a fixed number, no clock is read, and a store is translated twice
