@@ -22,8 +22,11 @@ pub struct NameBox {
     open: RwSignal<bool>,
     /// What is typed in it.
     typed: RwSignal<String>,
-    /// Why the control's last move was refused, which it says after itself.
-    refused: RwSignal<Option<String>>,
+    /// Why the name the box holds was refused, for as long as it holds that name.
+    refused_name: RwSignal<Option<String>>,
+    /// Why the control's last move was refused, which may be one the box had no part in, such as
+    /// taking the task out of a scope: how it ended says nothing of the name in the box.
+    refused_move: RwSignal<Option<String>>,
     /// How many times the box was typed in, closed or taken: by it an answer knows whether the box
     /// is as it was when it was taken.
     changes: StoredValue<u64>,
@@ -57,7 +60,8 @@ impl NameBox {
         NameBox {
             open: RwSignal::new(false),
             typed: RwSignal::new(String::new()),
-            refused: RwSignal::new(None),
+            refused_name: RwSignal::new(None),
+            refused_move: RwSignal::new(None),
             changes: StoredValue::new(0),
         }
     }
@@ -77,9 +81,10 @@ impl NameBox {
         self.typed.with_untracked(|typed| typed.trim().is_empty())
     }
 
-    /// Why the control's last move was refused; the closure asking runs again when that changes.
-    pub fn refusal(self) -> Option<String> {
-        self.refused.get()
+    /// Why the name in the box was refused, then why the control's last move was, of which the
+    /// control says each after itself; the closure asking runs again when either changes.
+    pub fn refusals(self) -> Vec<String> {
+        [self.refused_name.get(), self.refused_move.get()].into_iter().flatten().collect()
     }
 
     pub fn open(self) {
@@ -90,20 +95,23 @@ impl NameBox {
     pub fn type_in(self, text: String) {
         self.typed.set(text);
         self.changed();
-        self.refused.set(None);
+        self.refused_name.set(None);
+        self.refused_move.set(None);
     }
 
-    /// Closes the box, empty, and leaves standing why the last move was refused.
+    /// Closes the box, empty, with why its name was refused, and leaves standing why the last move
+    /// was.
     pub fn close(self) {
         self.open.set(false);
         self.typed.set(String::new());
         self.changed();
+        self.refused_name.set(None);
     }
 
-    /// Closes the box, empty, and says no more of a refusal: the person is done with both.
+    /// Closes the box, empty, and says no more of any refusal: the person is done with it all.
     pub fn dismiss(self) {
         self.close();
-        self.refused.set(None);
+        self.refused_move.set(None);
     }
 
     /// Takes the box as it stands, for `by`, the principal the page acts as now. An earlier taking
@@ -128,16 +136,16 @@ impl NameBox {
                 Some(NamedMove { by: taken.by?, record: named? })
             }
             Err(why) => {
-                self.refused.set(Some(why));
+                self.refused_name.set(Some(why));
                 None
             }
         }
     }
 
-    /// A move of the control's ended: why it was refused, or nothing more of the last refusal. The
-    /// page may be gone by then.
+    /// A move of the control's ended: why it was refused, or nothing more of the last move's
+    /// refusal. Why a name still in the box was refused stands. The page may be gone by then.
     pub fn moved(self, moved: Result<(), String>) {
-        self.refused.try_set(moved.err());
+        self.refused_move.try_set(moved.err());
     }
 
     fn changed(self) {
@@ -167,9 +175,10 @@ mod tests {
         (name_box, taken)
     }
 
-    /// What the box shows: whether it is open, what it holds, and why the last move was refused.
-    fn shown(name_box: NameBox) -> (bool, String, Option<String>) {
-        (name_box.is_open(), name_box.typed(), name_box.refusal())
+    /// What the box shows: whether it is open, what it holds, and why its name or the last move was
+    /// refused.
+    fn shown(name_box: NameBox) -> (bool, String, Vec<String>) {
+        (name_box.is_open(), name_box.typed(), name_box.refusals())
     }
 
     #[test]
@@ -178,12 +187,12 @@ mod tests {
         owner.set();
         let (name_box, taken) = taken();
         assert_eq!(name_box.answered(taken, Ok(Some(id(NAMED)))), Some(NamedMove { by: id(ME), record: id(NAMED) }));
-        assert_eq!(shown(name_box), (false, String::new(), None), "and closes the box");
+        assert_eq!(shown(name_box), (false, String::new(), vec![]), "and closes the box");
         // The write that makes the move may be refused itself, and a later one is not.
         name_box.moved(Err("the daemon is away".into()));
-        assert_eq!(shown(name_box), (false, String::new(), Some("the daemon is away".into())));
+        assert_eq!(shown(name_box), (false, String::new(), vec!["the daemon is away".into()]));
         name_box.moved(Ok(()));
-        assert_eq!(name_box.refusal(), None);
+        assert!(name_box.refusals().is_empty());
     }
 
     #[test]
@@ -192,14 +201,36 @@ mod tests {
         owner.set();
         let (name_box, refused) = taken();
         assert_eq!(name_box.answered(refused, Err("no scope has that name".into())), None);
-        assert_eq!(shown(name_box), (true, "docs".into(), Some("no scope has that name".into())));
+        assert_eq!(shown(name_box), (true, "docs".into(), vec!["no scope has that name".into()]));
         assert!(!name_box.is_blank());
         name_box.type_in("  ".into());
-        assert_eq!(shown(name_box), (true, "  ".into(), None), "typing on, the person has read why");
+        assert_eq!(shown(name_box), (true, "  ".into(), vec![]), "typing on, the person has read why");
         assert!(name_box.is_blank());
         let blank = name_box.take(Some(id(ME)));
         assert_eq!(name_box.answered(blank, Ok(None)), None);
-        assert_eq!(shown(name_box), (false, String::new(), None));
+        assert_eq!(shown(name_box), (false, String::new(), vec![]));
+    }
+
+    /// The control makes moves the box has no part in, as taking the task out of one scope while a
+    /// refused name for another waits to be mended: how such a move ends is said beside why the
+    /// name was refused, and never in its place.
+    #[test]
+    fn why_the_name_in_the_box_was_refused_stands_however_another_move_of_the_controls_ends() {
+        let owner = Owner::new();
+        owner.set();
+        let (name_box, refused) = taken();
+        let why = || "no scope has that name".to_string();
+        assert_eq!(name_box.answered(refused, Err(why())), None);
+        name_box.moved(Ok(()));
+        assert_eq!(shown(name_box), (true, "docs".into(), vec![why()]), "the task taken out of a scope");
+        name_box.moved(Err("the daemon is away".into()));
+        assert_eq!(shown(name_box), (true, "docs".into(), vec![why(), "the daemon is away".into()]));
+        // A new assignee closes the box: why its name was refused goes with the name, and why the
+        // last move was refused stays. Closed by the person, it says neither.
+        name_box.close();
+        assert_eq!(shown(name_box), (false, String::new(), vec!["the daemon is away".into()]));
+        name_box.dismiss();
+        assert_eq!(shown(name_box), (false, String::new(), vec![]));
     }
 
     /// What a person does while the daemon is asked leaves its answer behind, whatever it is: no
@@ -247,7 +278,7 @@ mod tests {
             let named = || Ok(Some(id(NAMED)));
             if first_arrives_first {
                 assert_eq!(name_box.answered(first, named()), None);
-                assert_eq!(shown(name_box), (true, "docs".into(), None), "the box waits for the second");
+                assert_eq!(shown(name_box), (true, "docs".into(), vec![]), "the box waits for the second");
                 assert_eq!(name_box.answered(second, named()), by_the_second);
             } else {
                 assert_eq!(name_box.answered(second, named()), by_the_second);

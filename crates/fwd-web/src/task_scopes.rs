@@ -158,7 +158,7 @@ fn showing(loaded: Signal<bool>, scopes: Memo<Vec<EntityId>>, name_box: NameBox)
 /// What the control's elements read and do, besides what it shows.
 #[derive(Clone, Copy)]
 struct Moves {
-    /// The box, open in place of "+ scope", and why the last move was refused.
+    /// The box, open in place of "+ scope", and why its name or the last move was refused.
     name_box: NameBox,
     /// The box's element, which takes the focus as it opens.
     field: NodeRef<leptos::html::Input>,
@@ -236,7 +236,7 @@ fn drawn(showing: Memo<Shows>, moves: Moves, list: String) -> impl Fn() -> AnyVi
 }
 
 /// The scopes control on `task`'s panel, beside the words "scope" (or "scopes"), and after it why
-/// a move was refused.
+/// a name or a move was refused.
 #[component]
 pub fn TaskScopes(task: EntityId) -> impl IntoView {
     let name_box = NameBox::new();
@@ -293,7 +293,7 @@ pub fn TaskScopes(task: EntityId) -> impl IntoView {
         <span class="field-label">{move || field_label(scopes.with(Vec::len))}</span>
         {shown}
         {labels::datalist(list, move || offers.get().into_iter().map(|(_, option)| option).collect())}
-        {move || name_box.refusal().map(|why| view! { <span class="error">{why}</span> })}
+        {move || name_box.refusals().into_iter().map(|why| view! { <span class="error">{why}</span> }).collect_view()}
     }
 }
 
