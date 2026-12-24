@@ -182,7 +182,8 @@ pub fn TaskAssignee(task: EntityId) -> impl IntoView {
     let take = Callback::new(move |()| {
         // Whoever the page acts as now makes the move, and the box is taken as it stands now,
         // whatever happens to either while the daemon is asked.
-        let (taken, offered) = (name_box.take(session::me()), offered.get_untracked());
+        let Some(me) = session::me() else { return };
+        let (taken, offered) = (name_box.take(me), offered.get_untracked());
         spawn_local(async move {
             let named = match store::former_ids_for_principal_named(taken.text()).await {
                 Ok(former) => {

@@ -263,7 +263,8 @@ pub fn TaskScopes(task: EntityId) -> impl IntoView {
     let take = Callback::new(move |()| {
         // Whoever the page acts as now makes the move, and the box is taken as it stands now,
         // whatever happens to either while the daemon is asked.
-        let taken = name_box.take(session::me());
+        let Some(me) = session::me() else { return };
+        let taken = name_box.take(me);
         let (offers, all) = (offers.get_untracked(), ordered_scopes());
         let not_in = left(&all, &scopes.get_untracked());
         spawn_local(async move {

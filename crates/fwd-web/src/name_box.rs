@@ -36,7 +36,7 @@ pub struct NameBox {
 /// comes back out with the answer alone ([`NameBox::answered`]).
 pub struct Taken {
     text: String,
-    by: Option<EntityId>,
+    by: EntityId,
     changes: u64,
 }
 
@@ -116,7 +116,7 @@ impl NameBox {
 
     /// Takes the box as it stands, for `by`, the principal the page acts as now. An earlier taking
     /// whose answer is still to come no longer stands.
-    pub fn take(self, by: Option<EntityId>) -> Taken {
+    pub fn take(self, by: EntityId) -> Taken {
         self.changed();
         Taken { text: self.typed.get_untracked(), by, changes: self.changes.get_value() }
     }
@@ -133,7 +133,7 @@ impl NameBox {
         match named {
             Ok(named) => {
                 self.dismiss();
-                Some(NamedMove { by: taken.by?, record: named? })
+                Some(NamedMove { by: taken.by, record: named? })
             }
             Err(why) => {
                 self.refused_name.set(Some(why));
@@ -170,7 +170,7 @@ mod tests {
         let name_box = NameBox::new();
         name_box.open();
         name_box.type_in("docs".into());
-        let taken = name_box.take(Some(id(ME)));
+        let taken = name_box.take(id(ME));
         assert_eq!(taken.text(), "docs");
         (name_box, taken)
     }
@@ -206,7 +206,7 @@ mod tests {
         name_box.type_in("  ".into());
         assert_eq!(shown(name_box), (true, "  ".into(), vec![]), "typing on, the person has read why");
         assert!(name_box.is_blank());
-        let blank = name_box.take(Some(id(ME)));
+        let blank = name_box.take(id(ME));
         assert_eq!(name_box.answered(blank, Ok(None)), None);
         assert_eq!(shown(name_box), (false, String::new(), vec![]));
     }
@@ -274,7 +274,7 @@ mod tests {
         let by_the_second = Some(NamedMove { by: id(2), record: id(NAMED) });
         for first_arrives_first in [true, false] {
             let (name_box, first) = taken();
-            let second = name_box.take(Some(id(2)));
+            let second = name_box.take(id(2));
             let named = || Ok(Some(id(NAMED)));
             if first_arrives_first {
                 assert_eq!(name_box.answered(first, named()), None);
