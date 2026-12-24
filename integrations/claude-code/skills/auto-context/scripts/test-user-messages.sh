@@ -54,6 +54,12 @@ check 'what the mod writes is not taken for the user’s words' test "$("$script
 row --arg t 2026-10-27T10:31:00.000Z '{type: "user", timestamp: $t, message: {role: "user", content: "auto-handoff: this session was reset; what follows was kept."}}'
 check 'what the mod wrote before it was renamed is not taken for the user’s words' test "$("$scripts/user-messages.sh" "$transcript")" = "$messages"
 
+named=$work/named.jsonl
+jq -cn '{type: "user", timestamp: "2026-10-27T11:00:00.000Z", origin: {kind: "human"}, message: {role: "user", content: "auto-context: turn it off for this session."}},
+  {type: "attachment", timestamp: "2026-10-27T11:01:00.000Z", attachment: {type: "queued_command", commandMode: "prompt", origin: {kind: "human"}, prompt: "auto-context: and leave it off."}}' > "$named"
+check 'a message that names the user as its origin is theirs, though it begins as what the mod writes does' \
+  test "$("$scripts/user-messages.sh" "$named" | cut -f 2,3)" = $'turn\tauto-context: turn it off for this session.\nmid-turn\tauto-context: and leave it off.'
+
 printf '{"type": "user", "timestamp": "2026-10-27T10:59:59.000Z", "message": {"con' >> "$transcript"
 check 'a half-written last line, as in a live transcript, is skipped' test "$("$scripts/user-messages.sh" "$transcript")" = "$messages"
 

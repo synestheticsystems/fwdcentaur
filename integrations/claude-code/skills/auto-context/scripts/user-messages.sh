@@ -61,17 +61,20 @@ jq -R -r --argjson from "$from" "$epoch"'
     or startswith("Base directory for this skill")
     or startswith("Another Claude session sent a message")
     or test("^(## Context Usage|\\[Request interrupted|auto-(context|handoff): )");
-  def own_text: map(select(machine_text | not)) | join("\n");
+  # A row that names its origin is told by that alone: what the user typed is theirs, however it begins.
+  def own_text($origin): map(select($origin != null or (machine_text | not))) | join("\n");
   fromjson?
   | select(.timestamp != null and ($from == 0 or (.timestamp | try epoch catch 0) >= $from))
   | if .type == "attachment" and .attachment.type == "queued_command" then
       select((.attachment.origin.kind | human) and (.attachment.commandMode // "prompt") == "prompt")
-      | (.attachment.prompt | blocks | own_text) as $t
+      | .attachment.origin.kind as $origin
+      | (.attachment.prompt | blocks | own_text($origin)) as $t
       | select($t != "")
       | [.timestamp, "mid-turn", $t]
     elif .type == "user" and (.isSidechain | not) and (.isCompactSummary | not) and (.isMeta | not)
          and (.origin.kind | human) then
-      (.message.content | blocks) as $blocks
+      .origin.kind as $origin
+      | (.message.content | blocks) as $blocks
       | ($blocks | map(select(test("^<command-(name|message)>"))) | first) as $command
       | if $command != null then
           ($command | capture("<command-name>(?<n>[^<]*)</command-name>").n) as $n
@@ -79,7 +82,7 @@ jq -R -r --argjson from "$from" "$epoch"'
           | select($a != "")
           | [.timestamp, "command", "\($n) \($a)"]
         else
-          ($blocks | own_text) as $t
+          ($blocks | own_text($origin)) as $t
           | select($t != "")
           | [.timestamp, "turn", $t]
         end
