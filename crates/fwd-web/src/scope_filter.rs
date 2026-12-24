@@ -203,8 +203,8 @@ impl RouteChoice {
 /// the page holding `kept` ([`follow`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Settle {
-    /// The choice stays as it is, for the nav's links: the route's page lists nothing by scope, or
-    /// the page cannot tell yet which scope the route names.
+    /// The choice stays as it is: the route's page lists nothing by scope, and the nav's links carry
+    /// the choice; or the page cannot tell yet which scope the route names.
     Stay,
     /// The route names this choice, which is the page's from now on.
     Take(ScopeChoice),
@@ -293,8 +293,8 @@ pub fn follow(route: ArcRwSignal<Route>) -> Memo<Option<ScopeChoice>> {
     Memo::new(move |_| lists_by(named.get(), kept.get(), for_now.get()))
 }
 
-/// The record a route names that has a say in the scope the page opens on. A question has none: it is
-/// listed whatever the scope.
+/// The record a route names that has a say in the scope the page opens on. A question has none: it
+/// is listed whatever the scope.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum RouteRecord {
     Task(EntityId),
