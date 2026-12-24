@@ -69,7 +69,8 @@ class ScratchMachine:
         store.write_bytes(DATABASE + json.dumps(content).encode())
 
     def arrange(self, stands):
-        """Lays the folders and binaries out as `standing` names them."""
+        """Lays the folders and binaries out as `standing` names them, two names of one build as two
+        links to one file, as cutover.py leaves them."""
         programs = {"old": self.fwd.read_bytes(), "new": self.staged.read_bytes()}
         incoming = self.data.with_name("arranged")
         os.rename(self.data, self.home / "original")
@@ -77,13 +78,17 @@ class ScratchMachine:
             [self.converter, "--from", self.home / "original", "--to", incoming, *self.judging_options()],
             env=self.env(), check=True, capture_output=True,
         )
+        laid = {}
         for name, stands_there in stands.items():
             path = self.path(name)
             if name.startswith("data"):
                 os.rename(self.home / "original" if stands_there == "original" else incoming, path)
+            elif stands_there in laid:
+                os.link(laid[stands_there], path)
             else:
                 path.write_bytes(programs[stands_there])
                 path.chmod(0o755)
+                laid[stands_there] = path
 
     def judging_options(self):
         return ["--old-fwd", self.fwd, "--judge", self.judge, "--report", self.report] if self.judged else []
