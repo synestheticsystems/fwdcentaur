@@ -152,9 +152,17 @@ fn check_general(new: &Store, findings: &mut Findings) {
 }
 
 /// Whether the new catalog holds, with all its properties and their declarations, each component that fwd
-/// writes and each minted one that an old record is in.
-pub fn check_required(table: &Table, old: &Store, new: &Store, findings: &mut Findings) {
-    let used: BTreeSet<Component> = old.records.values().flat_map(|record| record.components.iter().copied()).collect();
+/// writes and each minted one that a record of the old store's is in that `is_carried`. One that is not carried
+/// asks for nothing: no kind of edge is, so their component is not missed.
+pub fn check_required(
+    table: &Table,
+    old: &Store,
+    is_carried: impl Fn(Id) -> bool,
+    new: &Store,
+    findings: &mut Findings,
+) {
+    let carried = old.records.iter().filter(|(id, _)| is_carried(**id));
+    let used: BTreeSet<Component> = carried.flat_map(|(_, record)| record.components.iter().copied()).collect();
     let required = |line: &Line| {
         WRITTEN_BY_FWD.contains(&line.label.as_str())
             || table.component(&line.label).is_some_and(|line| used.contains(&Component::Defined(line.old_id)))

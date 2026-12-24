@@ -68,5 +68,5 @@ each value written by the partner of the event that wrote it.
   record of a conversation that was undone. Each is listed with its reason, and one that holds more than its
   reason accounts for is a fault.
 - **New records without a partner**: the definitions of the Commons' present mint. The new catalog must have
-  those of every component that fwd writes or that an old record is in.
+  those of every component that fwd writes or that a carried record is in.
 - **The order of the rows** in a component's table is counted and listed, and fails nothing.

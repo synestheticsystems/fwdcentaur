@@ -9,7 +9,7 @@ use crate::store::{BuiltInProperty, Component, Entries, Event, Id, Operation, Pr
 fn faults(table: &Table, old: &Store, new: &Store) -> BTreeSet<Check> {
     let mut findings = Findings::default();
     check_lines(table, old, new, &mut findings);
-    check_required(table, old, new, &mut findings);
+    check_required(table, old, |id| old.made_in_a_node(id), new, &mut findings);
     findings.into_parts().0.into_iter().map(|finding| finding.check).collect()
 }
 
@@ -85,10 +85,13 @@ fn a_component_that_fwd_writes_and_the_new_catalog_lacks_is_a_fault() {
 }
 
 #[test]
-fn a_component_that_nothing_is_in_may_be_missing_with_all_that_is_its() {
-    let lines = TABLE.lines().iter().filter(|line| line.label == "text.fragment");
-    let fragment: BTreeSet<Id> = lines.filter_map(|line| line.new_id).collect();
-    assert_eq!(faults_after(|new| new.events.retain(|event| !fragment.contains(&event.id))), [].into());
+fn a_component_that_no_carried_record_is_in_may_be_missing_with_all_that_is_its() {
+    // Nothing is a fragment, and the kinds of edge are records of the old store that are not carried.
+    for label in ["text.fragment", "graph.edge_kind"] {
+        let lines = TABLE.lines().iter().filter(|line| line.label == label);
+        let definitions: BTreeSet<Id> = lines.filter_map(|line| line.new_id).collect();
+        assert_eq!(faults_after(|new| new.events.retain(|event| !definitions.contains(&event.id))), [].into());
+    }
 }
 
 #[test]

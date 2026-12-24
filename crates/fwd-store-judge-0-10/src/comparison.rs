@@ -34,8 +34,8 @@ pub fn compare(old: &Store, new: &Store, table: &Table, findings: &mut Findings)
     let pairing = pairing::pair(old, new, findings);
     let translation = Translation::new(old, table, &pairing.records);
     check_lines(table, old, new, findings);
-    check_required(table, old, new, findings);
     let left = left::records_left(old, table);
+    check_required(table, old, |id| !left.contains_key(&id), new, findings);
     left::check(old, &pairing, &left, findings);
     check_added(new, &pairing, table, findings);
 
