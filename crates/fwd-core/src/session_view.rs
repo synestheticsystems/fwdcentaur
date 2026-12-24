@@ -373,10 +373,10 @@ pub async fn read(graph: &ProjectGraph, named: &str, reader: Reader<'_>) -> Resu
     // Named by a conversation, the view listens to that conversation's records, whether or not one
     // names its session yet. They are what `session_key::named` reads to say which session the
     // view shows, and a second record that gives the conversation to another session, as two
-    // first commands at once can leave one (`session_key::Recording::write`), turns a fresh read
-    // into a refusal (`session_key::SessionsDisagree`). Such a record changes no principal and
-    // nothing else the view listens to, so the conversation's records alone wake a followed view
-    // to the refusal. Named by the key of a session some conversation is recorded for, the view
+    // first commands at once can leave one, turns a fresh read into a refusal
+    // (`session_key::SessionsDisagree`). Such a record changes no principal and nothing else the
+    // view listens to, so the conversation's records alone wake a followed view to the refusal.
+    // Named by the key of a session some conversation is recorded for, the view
     // shows the session of that key, and listens to no conversation's records; a key that none is
     // recorded for is taken for a conversation's id (`session_key::named`).
     let named_by_key = key.origin == session_key::Origin::App && key.id == named;
