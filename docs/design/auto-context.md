@@ -73,7 +73,7 @@ The mod keeps out of three things.
 
 - **A turn the person stopped** is followed by no review, compaction or new start, whatever the mod had under way. A `/compact` already queued is left out when its turn comes, and the mod lets the context grow by 100,000 tokens before it asks again.
 - **A review the person started, and a handoff whoever started it,** leave the compaction to them, and a new start that an earlier reset still owes is not brought. Such a review takes over one that the mod or the agent had started, and the mod says that its own reset is dropped. The mod then waits for the same growth.
-- **The start, once the person has written** since a `/compact` of the mod's was queued: their message starts the session, and the mod's own start is left out. What they type while the compaction runs is held by the engine until it is over, and enters only after the compaction's result has come back to the mod. So the start stays owed until the session has stood idle for a moment, and goes in only then.
+- **The start, once the person has written** since the compaction began: their message starts the session, and the mod's own start is left out. A message that entered earlier, while the `/compact` waited its turn, was answered before the compaction and starts nothing after it, so the mod's start still comes. What the person types while the compaction runs is held by the engine until it is over, and enters only after the compaction's result has come back to the mod. So the start stays owed until the session has stood idle for a moment, and goes in only then.
 
 ## What the review is given
 

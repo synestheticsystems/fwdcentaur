@@ -5,7 +5,7 @@ import { changeStored, moveTo, stored, waitingForGrowth, watchingFrom } from '..
 import type { Phase } from '../state'
 import { notice, RESET_DROPPED, RESET_NOTE, SUMMARY_SHAPE, summaryInstructions, thousands } from '../words'
 import { keptFromHandOver } from './kept'
-import { startAfter, startIsOwed, startIsToCome } from './new-start'
+import { compactionBegan, startAfter, startIsOwed, startIsToCome } from './new-start'
 
 /** Compactions that left the context as large as before, before the mod gives up on this reset. */
 const COMPACTION_ATTEMPTS = 2
@@ -52,10 +52,10 @@ export function takeKeptRow(): string | undefined {
  * runs, and a turn is still running when its `turn.complete` hooks fire).
  *
  * The size a compaction left is absent until the next response: the reset is then measuring, and
- * the session is started, which the person's own /compact does not do, unless the person has
- * written since this /compact was queued. A /compact that left the context as large as before, or
- * was refused, is tried once more at the next turn's end; after the last attempt the mod says so
- * and waits before acting again.
+ * the session is started, which the person's own /compact does not do, unless a prompt of the
+ * person's has entered since the compaction began. A /compact that left the context as large as
+ * before, or was refused, is tried once more at the next turn's end; after the last attempt the mod
+ * says so and waits before acting again.
  *
  * What the /compact came to moves the reset on only while the state still waits for this attempt.
  * It no longer does once the person has stopped a turn or run a review of their own meanwhile, or
@@ -140,11 +140,14 @@ function givenUp(reset: Reset, outcome: string): string {
  * message as the engine handed it in, so they stay the session's own, whole.
  */
 export async function answerCompaction($: EngineInterface, compaction: SessionCompactInput): Promise<SessionCompactResult | undefined> {
-  // The /compact this mod queued is for a reset the state still waits for. It no longer does
-  // once the person has stopped a turn or run a review of their own since it was queued, and
-  // the command cannot be taken back out of the queue: the conversation is left as it is here.
-  if (isQueuedCompaction(compaction) && (await stored($))?.phase !== 'compacting') {
-    return { skip: RESET_DROPPED }
+  if (isQueuedCompaction(compaction)) {
+    compactionBegan()
+    // The /compact this mod queued is for a reset the state still waits for. It no longer does
+    // once the person has stopped a turn or run a review of their own since it was queued, and
+    // the command cannot be taken back out of the queue: the conversation is left as it is here.
+    if ((await stored($))?.phase !== 'compacting') {
+      return { skip: RESET_DROPPED }
+    }
   }
   const kept = compaction.agentId === undefined ? keptFromHandOver(compaction.messages) : undefined
   // A message's handle is the id of its transcript row. The engine's types call it an opaque

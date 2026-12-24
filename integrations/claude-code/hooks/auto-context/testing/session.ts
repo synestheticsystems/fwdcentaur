@@ -63,6 +63,8 @@ export type Engine = {
   compactFails?: boolean
   /** /compact runs only once the clock has moved this far: a turn can start and end before it. */
   compactWaits?: number
+  /** Another mod answers the compaction that a /compact raises, and the mod under test never hears of it. */
+  compactionAnsweredElsewhere?: boolean
   /** The engine refuses the prompt that would start the session again, for this reason. */
   startRefused?: string
   /** The prompt that would start the session again rejects. */
@@ -177,7 +179,8 @@ export async function session($: TestEngine, on: On, engine: Engine) {
       if (engine.compactWaits !== undefined) {
         await clock.sleep(engine.compactWaits)
       }
-      const compaction = await $.session.compact({ trigger: 'manual', messages: engine.conversation ?? [{ role: 'user', text: 'earlier talk', toolUses: [] }], instructions: e.args })
+      const messages = engine.conversation ?? [{ role: 'user' as const, text: 'earlier talk', toolUses: [] }]
+      const compaction = engine.compactionAnsweredElsewhere ? { messages } : await $.session.compact({ trigger: 'manual', messages, instructions: e.args })
       if (compaction.skip !== undefined) {
         return { text: compaction.skip }
       }

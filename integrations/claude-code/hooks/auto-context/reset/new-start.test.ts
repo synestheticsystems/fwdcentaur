@@ -49,18 +49,58 @@ test('what the person typed while the compaction ran enters once it is over, and
   expect(seen.prompts).toEqual([])
 })
 
-test('a prompt of the person’s own that enters after the /compact was queued and before it has run is followed by no new start', OPTIONS, async ($, on) => {
+test('a message the person wrote after the /compact was queued, and that was answered before the compaction began, does not hold the new start back', OPTIONS, async ($, on) => {
+  const { seen, end, turnStarts, turnEnds, type, clock } = await session($, on, { tokens: 512_000, compactWaits: 1_000 })
+  await end('ok')
+  await turnEnds(HAND_OVER)
+  await type('And what was the login code?')
+  await turnStarts()
+  await turnEnds('The login code is 4411.')
+  expect(seen.compactions).toEqual([])
+  await clock.advance(1_000 + 2 * A_MOMENT)
+  expect(seen).toEqual({ reviews: [expect.any(String)], compactions: [expect.any(String)], prompts: [expect.any(String)] })
+})
+
+test('a message typed while the compaction ran that enters before the mod has heard that its /compact made the reset is followed by no new start', OPTIONS, async ($, on) => {
   const engine: Engine = { tokens: 512_000, compactWaits: 1_000 }
   const { seen, end, turnEnds, type, clock } = await session($, on, engine)
   await end('ok')
   await turnEnds(HAND_OVER)
-  await type('And what was the login code?')
-  await clock.advance(1_000 + 2 * A_MOMENT)
+  // The write that settles the /compact lands, and its answer takes 500 ms to come back.
+  engine.nextWriteAnsweredAfter = 500
+  await clock.advance(1_000)
   expect(seen.compactions.length).toBe(1)
+  await type('And what was the login code?')
+  await clock.advance(500 + 2 * A_MOMENT)
   expect(seen.prompts).toEqual([])
-  engine.tokens = 30_000
-  await end('The login code is 4411.')
+})
+
+test('where two messages came, one answered before the compaction and one typed while it ran, no new start follows', OPTIONS, async ($, on) => {
+  const { seen, end, turnStarts, turnEnds, type, clock } = await session($, on, { tokens: 512_000, compactWaits: 1_000 })
+  await end('ok')
+  await turnEnds(HAND_OVER)
+  await type('And what was the login code?')
+  await turnStarts()
+  await turnEnds('The login code is 4411.')
+  await clock.advance(1_000)
+  expect(seen.compactions.length).toBe(1)
+  await type('Does it still work?')
+  await clock.advance(2 * A_MOMENT)
   expect(seen.prompts).toEqual([])
+})
+
+test('a compaction that another mod answers, so that this one never hears it begin, is followed by the new start, and by none where the person has written since', OPTIONS, async ($, on) => {
+  const engine: Engine = { tokens: 512_000, compactionAnsweredElsewhere: true }
+  const { seen, end, turnEnds, type, clock } = await session($, on, engine)
+  await end('ok')
+  await end(HAND_OVER)
+  expect(seen).toEqual({ reviews: [expect.any(String)], compactions: [expect.any(String)], prompts: [expect.any(String)] })
+  engine.tokens = 512_000
+  await turnEnds('went on from the hand-over')
+  expect(seen.compactions.length).toBe(2)
+  await type('And what was the login code?')
+  await clock.advance(2 * A_MOMENT)
+  expect(seen.prompts.length).toBe(1)
 })
 
 test("a background task's notice that enters before the compaction has run does not hold the new start back", OPTIONS, async ($, on) => {

@@ -22,10 +22,12 @@ const THE_PERSONS_OWN: readonly PromptOrigin['kind'][] = ['composer', 'bridge', 
 
 /**
  * The new start of a reset: whether a review came before the reset, how many prompts of the
- * person's own had entered when its /compact was queued, and whether that /compact has made the
- * reset yet, which is when the start is owed.
+ * person's own had entered before its compaction began, and whether its /compact has made the
+ * reset yet, which is when the start is owed. The prompts are counted as the /compact is queued,
+ * and again as its compaction begins. The first count is the one that stands where another mod
+ * answers the compaction and this one never hears it begin.
  */
-type NewStart = { readonly reviewed: boolean; readonly enteredBefore: number; readonly owed: boolean }
+type NewStart = { readonly reviewed: boolean; enteredBefore: number; readonly owed: boolean }
 
 /**
  * Whether a turn of the main conversation runs, as this copy of the module has heard it begin and
@@ -37,7 +39,7 @@ let mainTurnRuns = false
 
 /**
  * How many prompts of the person's own have entered the session, as this copy of the module has
- * heard them: a reset's new start is left out where one has entered since its /compact was queued.
+ * heard them: a reset's new start is left out where one has entered since its compaction began.
  * Counted here and not in the session's state, so that a start is decided on what one moment
  * holds: a read of the state is awaited, and a turn can begin while it is.
  */
@@ -46,8 +48,8 @@ let personsPrompts = 0
 /**
  * The new start of the latest reset, from the moment its /compact is queued: still to come while
  * that /compact has yet to make the reset, and owed once it has. An owed start goes in once the
- * session has stood idle for a moment with no prompt of the person's entered since the /compact
- * was queued. It is dropped by one that has, by a turn the person stops and by the next review or
+ * session has stood idle for a moment with no prompt of the person's entered since the compaction
+ * began. It is dropped by one that has, by a turn the person stops and by the next review or
  * reset; and one dropped while still to come is never owed, however late the word that its
  * /compact made the reset comes back, as one whose /compact does not make it never is. Held here and
  * not in the session's state, with all it turns on: this module starts over when its files or its
@@ -84,8 +86,8 @@ export function mainTurnEnded(reason: TurnCompleteReason): void {
 }
 
 /**
- * Counts a prompt that enters where it is the person's own: one that has entered since a /compact
- * of the mod's was queued starts the session after that reset, and the mod's own start is left out.
+ * Counts a prompt that enters where it is the person's own: one that has entered since a reset's
+ * compaction began starts the session after it, and the mod's own start is left out.
  */
 export function promptEntered(origin: PromptOrigin): void {
   if (THE_PERSONS_OWN.includes(origin.kind)) {
@@ -101,6 +103,18 @@ export function startAfter(reviewed: boolean): NewStart {
 /** Notes that the /compact of `start` is queued: the start is to come, in place of any that an earlier reset still owes. */
 export function startIsToCome(start: NewStart): void {
   newStart = start
+}
+
+/**
+ * Notes that the compaction of the reset whose start is to come has begun. The /compact waits for
+ * the turns that run ahead of it, so what the person wrote until now has been answered and starts
+ * nothing once the session is compacted. Only a prompt that enters from here on takes the place of
+ * the mod's start.
+ */
+export function compactionBegan(): void {
+  if (newStart !== undefined) {
+    newStart.enteredBefore = personsPrompts
+  }
 }
 
 /**
@@ -124,7 +138,7 @@ export function dropNewStart(): void {
  * stood idle from one look to the next. A turn that runs at a look keeps the start owed, and its
  * end begins the moment anew: sent in behind a running turn the start would wait there, whatever
  * the person then wrote into that turn. Where a prompt of the person's own has entered since the
- * reset's /compact was queued, their message has started the session and the start is dropped: it
+ * reset's compaction began, their message has started the session and the start is dropped: it
  * would run after their turn as one more that nobody asked for. The moment is for what they typed
  * while the compaction ran, which the engine hands in only when it is over. Nothing is awaited
  * between the look at where the session stands and the start, so nothing changes in between.
