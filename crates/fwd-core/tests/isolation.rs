@@ -413,7 +413,6 @@ impl Standing {
             Opened::on("messages", graph.query_all::<MessageView>()?),
             Opened::on("anchors", graph.query_all::<CodeAnchorView>()?),
             Opened::on("decisions", graph.query_all::<DecisionView>()?),
-            Opened::on("former ids", graph.query_all::<FormerIdView>()?),
             Opened::on("the inbox", graph.query::<NotificationView>(inbox)?),
             Opened::on("a reader's messages", graph.query::<MessageView>(with_id("author = ?", reader)?)?),
             Opened::on("the wallboard's tasks", graph.query::<TaskView>(wallboard)?),
