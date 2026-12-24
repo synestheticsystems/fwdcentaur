@@ -1,6 +1,8 @@
 use std::collections::BTreeSet;
 
-use crate::carried::{entries, faults_after, general, own_property, partner, record, rewrite, Events, OLD};
+use crate::carried::{
+    carried, entries, faults, faults_after, general, own_property, partner, record, rewrite, Events, OLD,
+};
 use crate::findings::Check;
 use crate::store::{Component, Entries, Event, Id, Operation, Property, TextChange, Value};
 
@@ -47,6 +49,23 @@ fn a_membership_that_an_event_adds_twice_is_a_fault() {
         event.operations.push(first);
     });
     assert_eq!(found, [Check::MembershipsDiffer].into());
+}
+
+#[test]
+fn a_component_that_two_others_bring_is_entered_once() {
+    // A scope has a title too, so a task that is one besides has two reasons to be in the title.
+    let task = record("Sweep the pier");
+    let mut old = Events::of(&OLD);
+    let scope = Component::Defined(OLD.catalog.labelled("scope").next().unwrap());
+    old.event(task).operations.push(Operation::Membership(scope));
+    let old = old.store();
+    let title = Component::Defined(general("title").0);
+    let mut new = carried(&old);
+    new.event(partner(task)).operations.retain(|does| !matches!(does, Operation::Membership(id) if *id == title));
+    new.event(partner(task)).operations.push(Operation::Membership(title));
+    assert_eq!(faults(&old, &new.store()), [].into());
+    new.event(partner(task)).operations.push(Operation::Membership(title));
+    assert_eq!(faults(&old, &new.store()), [Check::MembershipsDiffer].into());
 }
 
 #[test]

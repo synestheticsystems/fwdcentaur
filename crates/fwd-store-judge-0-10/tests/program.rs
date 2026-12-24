@@ -1,5 +1,6 @@
 //! What a program or a script that runs the judge goes by: its arguments, its last words and its status.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -17,6 +18,20 @@ fn run(arguments: &[(&str, &Path)]) -> Output {
 
 fn definitions() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("src/definitions/definitions.tsv")
+}
+
+/// Every file of the folder with what is in it.
+fn listing(folder: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
+    let mut files = BTreeMap::new();
+    for entry in std::fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            files.extend(listing(&path));
+        } else {
+            files.insert(path.clone(), std::fs::read(&path).unwrap());
+        }
+    }
+    files
 }
 
 #[test]
@@ -38,7 +53,12 @@ fn a_folder_that_does_not_pass_ends_with_1_and_one_that_cannot_be_judged_with_2(
     std::fs::copy(fixture().join("store.sqlite"), new.join("store-0.10.sqlite")).unwrap();
     let (old, table) = (fixture(), definitions());
     let arguments = [("--old", &*old), ("--new", &*new), ("--definitions", &*table), ("--report", &*report)];
+    let before = (listing(&old), listing(&new));
     let judged = run(&arguments);
+    assert!((listing(&old), listing(&new)) == before, "a folder that was judged is not as it was");
+    let first = listing(&report);
+    run(&arguments);
+    assert!(listing(&report) == first, "two runs on one pair do not write one report");
     let said = String::from_utf8(judged.stdout).unwrap();
     assert_eq!(judged.status.code(), Some(1), "{said}");
     assert!(said.ends_with("The new folder does not pass\n"), "{said}");

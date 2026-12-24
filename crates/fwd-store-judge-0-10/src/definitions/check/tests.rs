@@ -1,7 +1,7 @@
 use std::collections::BTreeSet;
 
 use super::{check_lines, check_required};
-use crate::carried::{carried, creation, general, Events, OLD, TABLE};
+use crate::carried::{carried, commons_component, creation, general, Events, OLD, TABLE};
 use crate::definitions::Table;
 use crate::findings::{Check, Findings};
 use crate::store::{BuiltInProperty, Component, Entries, Event, Id, Operation, Property, Store, Value};
@@ -75,12 +75,21 @@ fn a_general_component_that_is_not_as_it_was_minted_is_a_fault() {
 }
 
 #[test]
-fn a_component_that_fwd_writes_and_the_new_catalog_lacks_is_a_fault() {
-    let labels = general("labels").0;
-    let closed = TABLE.component("records.closed").unwrap().new_id.unwrap();
-    for component in [labels, closed] {
+fn each_component_that_fwd_writes_is_missed_where_the_new_catalog_lacks_it() {
+    let general = ["title", "description", "reason", "criteria", "priority", "labels"].map(|name| general(name).0);
+    let listed = [
+        "cognition.intention",
+        "text.quotation",
+        "git.repository",
+        "messaging.message",
+        "records.created",
+        "records.edited",
+        "records.closed",
+        "records.attribution",
+    ];
+    for component in general.into_iter().chain(listed.map(commons_component)) {
         let found = faults_after(|new| new.events.retain(|event| event.id != component));
-        assert!(found.contains(&Check::DefinitionMissing), "{found:?}");
+        assert!(found.contains(&Check::DefinitionMissing), "{component} {found:?}");
     }
 }
 
