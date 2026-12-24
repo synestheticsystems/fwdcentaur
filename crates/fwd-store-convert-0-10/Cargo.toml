@@ -13,6 +13,9 @@ publish = false
 
 [dependencies]
 ankurah = { version = "=0.10.2", default-features = false, features = ["core"] }
+# The components that fwd stores its records in beside its own, at the commit whose ids `definitions.tsv`
+# gives, with every feature of which fwd stores a component. The Commons is not published.
+ankurah-commons = { git = "https://github.com/ankurah/commons", rev = "0af4df6df043e6662bb06644abcd71ce98a82d40", default-features = false, features = ["cognition", "git", "identity", "messaging", "records", "text", "no-ffi"] }
 # The encoding Ankurah stores its binary columns and state buffers in; the same major as its own.
 bincode = "1.3.3"
 base64 = "0.22"

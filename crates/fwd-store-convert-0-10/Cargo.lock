@@ -40,7 +40,7 @@ dependencies = [
  "pest",
  "pest_derive",
  "serde",
- "strum",
+ "strum 0.27.2",
  "thiserror 2.0.24",
 ]
 
@@ -60,6 +60,20 @@ dependencies = [
  "serde",
  "serde_json",
  "tracing",
+]
+
+[[package]]
+name = "ankurah-commons"
+version = "0.0.0"
+source = "git+https://github.com/ankurah/commons?rev=0af4df6df043e6662bb06644abcd71ce98a82d40#0af4df6df043e6662bb06644abcd71ce98a82d40"
+dependencies = [
+ "ankurah",
+ "base64",
+ "getrandom 0.2.17",
+ "serde",
+ "sha2",
+ "strum 0.26.3",
+ "ulid",
 ]
 
 [[package]]
@@ -112,7 +126,7 @@ dependencies = [
  "rand 0.9.5",
  "serde",
  "serde_json",
- "strum",
+ "strum 0.27.2",
  "thiserror 1.0.69",
 ]
 
@@ -181,7 +195,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
- "strum",
+ "strum 0.27.2",
  "thiserror 1.0.69",
  "ulid",
  "web-time",
@@ -833,6 +847,7 @@ name = "fwd-store-convert-0-10"
 version = "0.0.1"
 dependencies = [
  "ankurah",
+ "ankurah-commons",
  "base64",
  "bincode",
  "clap",
@@ -874,8 +889,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ff2abc00be7fca6ebc474524697ae276ad847ad0a6b3faa4bcb027e9a4614ad0"
 dependencies = [
  "cfg-if",
+ "js-sys",
  "libc",
  "wasi",
+ "wasm-bindgen",
 ]
 
 [[package]]
@@ -1623,11 +1640,33 @@ checksum = "7da8b5736845d9f2fcb837ea5d9e2628564b3b043a70948a3f0b778838c5fb4f"
 
 [[package]]
 name = "strum"
+version = "0.26.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8fec0f0aef304996cf250b31b5a10dee7980c85da9d759361292b8bca5a18f06"
+dependencies = [
+ "strum_macros 0.26.4",
+]
+
+[[package]]
+name = "strum"
 version = "0.27.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "af23d6f6c1a224baef9d3f61e287d2761385a5b88fdab4eb4c6f11aeb54c4bcf"
 dependencies = [
- "strum_macros",
+ "strum_macros 0.27.2",
+]
+
+[[package]]
+name = "strum_macros"
+version = "0.26.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4c6bee85a5a24955dc440386795aa378cd9cf82acd5f764469152d2270e581be"
+dependencies = [
+ "heck",
+ "proc-macro2",
+ "quote",
+ "rustversion",
+ "syn 2.0.119",
 ]
 
 [[package]]
