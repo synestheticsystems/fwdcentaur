@@ -10,7 +10,7 @@ use ankurah::policy::DEFAULT_CONTEXT;
 use anyhow::{anyhow, Result};
 use fwd_core::anchoring::git;
 use fwd_core::daemon::{self, Autostart, Client};
-use fwd_core::model::PrincipalKind;
+use fwd_core::model::{PrincipalKind, PrincipalView};
 use fwd_core::ops;
 use fwd_core::project::{NamedProject, Paths};
 use serde_json::Value;
@@ -147,22 +147,32 @@ async fn an_agent_that_never_selected_a_role_reads_but_writes_nothing_until_it_s
 async fn an_agent_whose_stored_role_is_outside_the_set_reads_but_writes_nothing_until_it_selects_one() -> Result<()> {
     let s = Scratch::new()?;
     let client = s.client().await?;
-    client
+    let agent = client
         .while_writing(async {
             let trx = client.node.context_async(DEFAULT_CONTEXT).await?.begin();
-            trx.create(&before::Principal {
-                project: client.graph.project(),
-                kind: PrincipalKind::Agent,
-                handle: "supervisor-old".into(),
-                display_name: "supervisor-old".into(),
-                auth_subject: None,
-                agent_role: Some("supervisor".into()),
-                active: true,
-            })
-            .await?;
-            Ok(trx.commit().await?)
+            let made = trx
+                .create(&before::Principal {
+                    project: client.graph.project(),
+                    kind: PrincipalKind::Agent,
+                    handle: "supervisor-old".into(),
+                    display_name: "supervisor-old".into(),
+                    auth_subject: None,
+                    agent_role: Some("supervisor".into()),
+                    active: true,
+                })
+                .await?
+                .id();
+            trx.commit().await?;
+            Ok(made)
         })
         .await?;
+    drop(client);
+    // The daemon holds the word, as a client that did not write it reads it: an agent with no role
+    // stored would be refused, and let in once it selects one, just as this one is.
+    let client = s.client().await?;
+    let stored: PrincipalView = client.graph.get(agent).await?;
+    let unread = stored.agent_role().expect_err("this build reads the stored role").to_string();
+    assert!(unread.contains("supervisor"), "the word it does not read: {unread}");
     drop(client);
     reads_but_writes_nothing_until_it_selects_a_role(&s, "supervisor-old")
 }
