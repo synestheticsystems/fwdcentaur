@@ -180,3 +180,14 @@ fn an_old_id_for_the_key_of_a_json_value_is_a_fault() {
     }
     assert_eq!(faults(&old.store(), &new.store()), [Check::JsonKeyIsAnId].into());
 }
+
+#[test]
+fn the_id_of_a_record_that_is_not_carried_is_a_fault_though_the_new_store_has_no_value_in_its_place() {
+    let mut old = Events::of(&OLD);
+    let mut new = carried(&OLD);
+    let key = own_property(&OLD, "relation", "from_id");
+    let event = old.values(key).next().unwrap().0;
+    *old.values(key).next().unwrap().1 = Some(Value::Reference(left()));
+    *new.values(partner(key)).find(|(id, _)| *id == partner(event)).unwrap().1 = None;
+    assert_eq!(faults(&old.store(), &new.store()), [Check::ValueDiffers, Check::NamesALeftRecord].into());
+}

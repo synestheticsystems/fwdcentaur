@@ -5,10 +5,13 @@ use std::collections::BTreeMap;
 
 use serde_json::Value as Json;
 
-use super::anchor_keys::AnchorProperties;
 use crate::definitions::{own_property, Translation};
 use crate::findings::{Check, Findings, Pair};
 use crate::store::{Event, Id, Property, Store, Value};
+
+mod anchor_keys;
+
+use anchor_keys::AnchorProperties;
 
 /// A reference to a record that the old store does not hold, which is carried as it stands.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -208,11 +211,10 @@ impl<'a> ValueRules<'a> {
 
     fn check_names_no_left_record(&self, old: &Value, pair: Pair, property: Property, findings: &mut Findings) {
         let mut faults = Vec::new();
-        match old {
-            Value::Reference(id) if self.old.records.contains_key(id) && self.translation.record(*id).is_none() => {
-                faults.push(Check::NamesALeftRecord);
-            }
-            Value::Json(json) => self.json_faults(json, None, &mut faults),
+        let is_left = |id| self.old.records.contains_key(&id) && self.translation.record(id).is_none();
+        match (property, old) {
+            (Property::Defined(_), Value::Reference(id)) if is_left(*id) => faults.push(Check::NamesALeftRecord),
+            (_, Value::Json(json)) => self.json_faults(json, None, &mut faults),
             _ => {}
         }
         for check in faults.into_iter().filter(|check| *check == Check::NamesALeftRecord) {

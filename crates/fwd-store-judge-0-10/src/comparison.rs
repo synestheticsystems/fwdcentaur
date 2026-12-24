@@ -8,7 +8,6 @@ use crate::definitions::{check_lines, check_required, minted_ids, Table, Transla
 use crate::findings::{Check, Findings, Side};
 use crate::store::{Id, Store};
 
-mod anchor_keys;
 mod descriptions;
 mod events;
 mod left;
