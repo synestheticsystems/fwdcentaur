@@ -124,6 +124,46 @@ test('a handoff the agent starts in the turn of the review the mod asked for tak
   expect(toasts.some(t => t.includes(DROPPED_BY_THE_AGENT))).toBe(true)
 })
 
+test('the review the mod asked for that begins in a turn the agent has made a handoff leaves it a handoff', OPTIONS, async ($, on) => {
+  const { seen, end, beginReview, agentHandsOff, stored } = await session($, on, { tokens: 512_000 })
+  await end('ok')
+  await agentHandsOff(520_000)
+  await beginReview()
+  expect(stored()).toEqual(expect.objectContaining({ phase: 'reviewing', review: 'handoff' }))
+  await end(HAND_OVER)
+  expect(seen.compactions).toEqual([])
+})
+
+test('a /handoff that runs as the review the mod asked for is refused stays the person’s: it is neither told to end nor ended, and its end drops the reset with the notice', OPTIONS, async ($, on) => {
+  const { toasts, end, turnEnds, typeHandoff, batch, clock } = await session($, on, { tokens: 512_000, refuseReview: true, reviewWaits: 1_000 })
+  await turnEnds('ok')
+  await typeHandoff()
+  await clock.advance(1_000)
+  expect(toasts.at(-1)).toEqual(expect.stringContaining('/fwd:auto-context did not run'))
+  expect(await batch(700_000)).toEqual({})
+  await end(HAND_OVER)
+  expect(toasts.at(-1)).toEqual(expect.stringContaining(DROPPED_BY_HAND))
+})
+
+test('a /handoff that begins before the mod has read what its /compact left stays the person’s as the reset is settled: no new start follows it', OPTIONS, async ($, on) => {
+  const engine: Engine = { tokens: 512_000, compactWaits: 1_000 }
+  const { seen, end, turnStarts, turnEnds, typeHandoff, stored, clock } = await session($, on, engine)
+  await end('ok')
+  await turnEnds(HAND_OVER)
+  engine.sizeWaits = 500
+  await clock.advance(1_000)
+  expect(seen.compactions.length).toBe(1)
+  await turnStarts()
+  await typeHandoff()
+  await clock.advance(500)
+  engine.sizeWaits = undefined
+  expect(stored()).toEqual({ phase: 'measuring', reviewed: true, attempt: 1, review: 'person' })
+  engine.tokens = 45_000
+  await turnEnds(HAND_OVER)
+  await clock.advance(2 * A_MOMENT)
+  expect(seen.prompts).toEqual([])
+})
+
 test('a review for a reset that the agent starts after a handoff in the same turn leaves the turn a handoff', OPTIONS, async ($, on) => {
   const { seen, end, batch, agentBeginsReview, agentHandsOff, stored } = await session($, on, { tokens: 400_000 })
   await batch(503_000)

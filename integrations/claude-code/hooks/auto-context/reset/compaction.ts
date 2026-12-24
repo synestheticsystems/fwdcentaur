@@ -122,13 +122,17 @@ async function runCompaction($: EngineInterface, compaction: QueuedCompaction, t
 /**
  * Moves the reset on from its /compact, and answers whether it did: when the state no longer waits
  * for a /compact, it is left alone. Decided on the state as it stands when the write lands: one
- * reset is moved on once, however many copies of its /compact a reload left behind.
+ * reset is moved on once, however many copies of its /compact a reload left behind. A review that
+ * has been raised or runs by then goes on being whose it is.
  */
 async function settleCompaction($: EngineInterface, next: AutoContextState): Promise<boolean> {
   let waited = false
   await changeStored($, held => {
-    waited = held?.phase === 'compacting'
-    return waited ? next : held
+    if (held?.phase !== 'compacting') {
+      return held
+    }
+    waited = true
+    return keepingReview(next, held)
   })
   return waited
 }

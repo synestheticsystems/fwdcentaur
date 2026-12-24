@@ -59,13 +59,13 @@ export async function reviewRaisedByHand($: EngineInterface, threshold: number):
 export async function skillExpanded($: EngineInterface, skill: string, text: string): Promise<boolean> {
   const askedAt = sizeAskedAt(text)
   const isAwaited = (current: AutoContextState | null) => current?.phase === 'reviewing' && thousands(current.askedAt) === askedAt
-  // The person's comes first: once their command is raised or their review runs, no expansion
-  // makes the review the mod's.
+  // The person's comes first: once their command is raised, or a review runs whose outcome is left
+  // to them, no expansion makes the review the mod's.
   const starter = (current: AutoContextState | null) => {
     if (current?.review === 'raised') {
       return isReviewSkill(skill) ? 'person' : undefined
     }
-    return current?.review !== 'person' && isAwaited(current) ? 'mod' : undefined
+    return current !== null && !isLeftToThePerson(current) && isAwaited(current) ? 'mod' : undefined
   }
   const current = await stored($)
   if (askedAt !== undefined && !isAwaited(current)) {

@@ -5,6 +5,7 @@ import { changeStored, moveTo, waitingForGrowth } from '../state'
 import { notice, reviewArgs, thousands } from '../words'
 import { newestRow } from './hand-over'
 import type { HandOverSearch } from './hand-over'
+import { isLeftToThePerson } from './starter'
 
 /**
  * Runs the review's command once this hook has returned: `$.command.run` refuses a call made inside
@@ -32,9 +33,11 @@ export async function askForReview($: EngineInterface, tokens: number, threshold
   $.clock.after(0, () => {
     $.command.run({ command: 'fwd:auto-context', args: reviewArgs(tokens, threshold, before === 'none') }).catch(async (error: unknown) => {
       await notice($, `/fwd:auto-context did not run (${String(error)})`)
-      // Only while the state still waits for this review: the person may have stopped a turn since.
+      // Only while the state still waits for this review: a turn may have been cut off since, or the
+      // review asked for once more. One of the person's, or a handoff, that runs meanwhile decides
+      // at its turn's end.
       await changeStored($, held =>
-        held?.phase === 'reviewing' && held.askedAt === tokens && held.attempt === attempt ? waitingForGrowth(tokens, threshold) : held,
+        held?.phase === 'reviewing' && held.askedAt === tokens && !isLeftToThePerson(held) ? waitingForGrowth(tokens, threshold) : held,
       )
     })
   })

@@ -83,6 +83,21 @@ test('a /fwd:auto-context of the mod’s that is refused only after the person h
   expect(stored()).toEqual({ phase: 'watching', nextAskAt: 630_000 })
 })
 
+test('a /fwd:auto-context of the mod’s that is refused only after the review has been asked for once more leaves the second to come', OPTIONS, async ($, on) => {
+  const engine: Engine = { tokens: 512_000, refuseReview: true, reviewWaits: 1_000 }
+  const { seen, toasts, turnEnds, stored, clock } = await session($, on, engine)
+  await turnEnds('ok')
+  engine.tokens = 613_000
+  await clock.advance(500)
+  await turnEnds('a turn that ran ahead of the review')
+  await clock.advance(500)
+  expect(toasts.filter(t => t.includes('/fwd:auto-context did not run')).length).toBe(1)
+  engine.refuseReview = false
+  await clock.advance(500)
+  expect(seen.reviews.length).toBe(1)
+  expect(stored()).toEqual({ phase: 'reviewing', askedAt: 613_000, attempt: 2, askedAfter: 'the-newest-row' })
+})
+
 /** What the state holds while the review the mod asked for runs: all a reload in the middle of it leaves, the module's variables being gone. */
 const REVIEW_OF_THE_MODS_RUNNING: AutoContextState = { phase: 'reviewing', askedAt: 512_000, attempt: 1, askedAfter: 'the-newest-row', review: 'mod' }
 
