@@ -9,10 +9,12 @@ scripts=$(cd "$(dirname "$0")" && pwd)
 cases=$scripts/../../../hooks/auto-context/review/hand-over.cases.ts
 
 # The file is TypeScript whose one value is written as JSON, from the bracket after its equals sign on.
-sed -n '/^export const LAST_LINE_CASES/,$p' "$cases" | sed '1s/.*= //' | jq -r -L "$scripts" 'include "transcript";
-  if type != "array" or length == 0 then error("no cases") else .[] end
+report=$(sed -n '/^export const LAST_LINE_CASES/,$p' "$cases" | sed '1s/^[^=]*= //' | jq -rs -L "$scripts" 'include "transcript";
+  if length != 1 or (.[0] | type != "array" or length == 0) then error("not one list of cases") else .[0][] end
   | [.text | reviewed_at] as $read
   | if $read == [.reviewedAt | values] then "pass  \(.what)"
-    else "FAIL  \(.what): \($read | tojson) in place of \(.reviewedAt)" end' | awk '
-  { print } /^FAIL/ { failing++ }
-  END { if (NR && !failing) print "all cases pass"; else { print (NR ? failing : "all") " failing"; exit 1 } }'
+    else "FAIL  \(.what): \($read | tojson) in place of \(.reviewedAt)" end') || {
+  printf '%s\n' "$report" "the cases could not all be read, for the reason that jq gives: hand-over.cases.ts says how they are written"
+  exit 1
+}
+awk '{ print } /^FAIL/ { failing++ } END { if (failing) { print failing " failing"; exit 1 } print "all cases pass" }' <<< "$report"

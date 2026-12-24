@@ -3,7 +3,8 @@
  * none where the text is no hand-over. The rule stands twice, in the mod (hand-over.ts beside this
  * file) and in the scripts (skills/auto-context/scripts/transcript.jq), and each is held to these.
  * The scripts' test, test-transcript.sh, reads what stands after the equals sign as JSON, so it is
- * written as JSON: quoted keys, no comment, no comma after the last of a list.
+ * written as JSON: quoted keys, no comment, no comma after the last of a list, and nothing after its
+ * closing bracket.
  */
 export const LAST_LINE_CASES: readonly { what: string; text: string; reviewedAt: string | null }[] = [
   { "what": "a hand-over whose last line gives the time to the minute", "text": "Next: land parity.\n\nRecord reviewed at 2026-11-03T21:40Z", "reviewedAt": "2026-11-03T21:40Z" },
