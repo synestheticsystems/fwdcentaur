@@ -16,6 +16,34 @@ test('while the size a compaction left is awaited, a batch of tool calls neither
   expect(seen.reviews.length).toBe(1)
 })
 
+test('a review the person raises while the mod is still saying what a batch’s size decided stays theirs', OPTIONS, async ($, on) => {
+  let holds = false
+  let taken = () => {}
+  const untilTaken = new Promise<void>(resolve => {
+    taken = resolve
+  })
+  // A notice the mod writes is taken by the session only once the test says so.
+  on('session.append', async (_, e, next) => {
+    if (holds) {
+      await untilTaken
+    }
+    return next(e)
+  })
+  const engine: Engine = { tokens: 512_000 }
+  const { end, turnEnds, batch, reviewCommand, stored, clock } = await session($, on, engine)
+  await end('ok')
+  await end(HAND_OVER)
+  engine.tokens = 512_000
+  await turnEnds('went on from the hand-over')
+  holds = true
+  const answered = batch(512_000)
+  await clock.settle()
+  await reviewCommand({ kind: 'sdk' })
+  taken()
+  await answered
+  expect(stored()).toEqual({ phase: 'watching', nextAskAt: 612_000, review: 'raised' })
+})
+
 test('a running turn that passes the threshold is told to end, once, and runs on', OPTIONS, async ($, on) => {
   const { seen, batch } = await session($, on, { tokens: 400_000 })
   expect(await batch(499_000)).toEqual({})

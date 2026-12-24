@@ -136,15 +136,27 @@ async function settleCompaction($: EngineInterface, next: AutoContextState): Pro
 }
 
 /** Where a reset stands once its /compact has left the context as large as before: one more attempt to come, or after the last, the wait before the mod acts again. */
-export function afterFailedCompaction(reset: Reset, tokens: number, threshold: number): AutoContextState {
+function afterFailedCompaction(reset: Reset, tokens: number, threshold: number): AutoContextState {
   return isLastAttempt(reset) ? waitingForGrowth(tokens, threshold) : { phase: 'compacting', reviewed: reset.reviewed, attempt: reset.attempt + 1 }
 }
 
-/** Says so when the first size read after a compaction gives its reset up: nothing else tells the person that the context was left as large as before. */
-export async function sayIfGivenUp($: EngineInterface, awaited: Phase<'measuring'>, tokens: number, threshold: number): Promise<void> {
-  if (tokens >= threshold && isLastAttempt(awaited)) {
-    await notice($, givenUp(awaited, `the context is still at ${thousands(tokens)} tokens`))
+/**
+ * Settles the reset that awaited the first size read after its compaction, and answers where the mod
+ * then stands, for the caller to store. Below the threshold the reset is done. At the threshold
+ * still, that compaction left the context as large as before: it is tried once more at the turn's
+ * end, or after the last attempt given up on. That is said, since nothing else tells the person that
+ * the context was left as large as before, and the start that the last attempt still owes is
+ * dropped: it would say that the reset is done. A review that runs meanwhile goes on running.
+ */
+export async function settleByFirstSize($: EngineInterface, awaited: Phase<'measuring'>, size: number, threshold: number): Promise<AutoContextState> {
+  if (size < threshold) {
+    return keepingReview(watchingFrom(threshold), awaited)
   }
+  if (isLastAttempt(awaited)) {
+    dropNewStart()
+    await notice($, givenUp(awaited, `the context is still at ${thousands(size)} tokens`))
+  }
+  return keepingReview(awaited.stopped ? waitingForGrowth(size, threshold) : afterFailedCompaction(awaited, size, threshold), awaited)
 }
 
 /** Whether a reset has no /compact left to try once this one has left the context as large as before. */

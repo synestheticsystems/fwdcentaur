@@ -39,6 +39,19 @@ test('a /fwd:auto-context the person types as the first turn after a compaction 
   expect(seen.compactions.length).toBe(1)
 })
 
+test('a /fwd:auto-context the person types as the first turn after a compaction that left the context as large as before drops the reset, with the notice, and no second /compact follows', OPTIONS, async ($, on) => {
+  const engine: Engine = { tokens: 512_000 }
+  const { seen, toasts, end, typeReview, stored } = await session($, on, engine)
+  await end('ok')
+  await end(HAND_OVER)
+  await typeReview()
+  engine.tokens = 512_000
+  await end(HAND_OVER)
+  expect(seen.compactions.length).toBe(1)
+  expect(toasts.at(-1)).toEqual(expect.stringContaining('a record review was run by hand, so the reset this mod had under way is dropped'))
+  expect(stored()).toEqual({ phase: 'watching', nextAskAt: 612_000 })
+})
+
 test('a /fwd:auto-context by hand whose skill never loads is no review: the turn that follows is told to end and ended as any other, and the mod asks for no review of its own on top of it', OPTIONS, async ($, on) => {
   const { seen, end, batch, reviewCommand, stored } = await session($, on, { tokens: 490_000 })
   await reviewCommand({ kind: 'sdk' })

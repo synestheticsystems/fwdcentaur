@@ -1,7 +1,7 @@
 import type { EngineInterface, EventResult, SessionContextUsage, TurnCompleteReason } from 'claude-code'
 
 import type { AutoContextState } from '../../types'
-import { afterFailedCompaction, compactAfterThisHook, isCompactionQueued, sayIfGivenUp } from './reset/compaction'
+import { compactAfterThisHook, isCompactionQueued, settleByFirstSize } from './reset/compaction'
 import { dropNewStart, mainTurnEnded } from './reset/new-start'
 import { handOverSince, isReviewedHandOver } from './review/hand-over'
 import { askForReview } from './review/request'
@@ -37,14 +37,12 @@ type EndedTurn = { readonly answer: string; readonly reason: TurnCompleteReason 
 export async function sizeControlled($: EngineInterface, calls: readonly ToolCall[], result: BatchResult, threshold: number): Promise<BatchResult> {
   const { context } = await $.session.usage()
   const current = standing(await stored($), threshold)
-  const moved = afterBatch(current, calls, context.tokens, threshold)
-  if (moved !== current) {
+  const settled = await settledBySize($, current, context.tokens, threshold)
+  if (withAgentsReview(settled, calls) !== current) {
     // The agent has started a review, or the size a compaction left has been read: where the
     // mod stands has moved, and no such batch is one to tell a turn to end at, or to end it at.
-    if (current.phase === 'measuring' && context.tokens !== undefined) {
-      await sayIfGivenUp($, current, context.tokens, threshold)
-    }
-    await changeStored($, held => afterBatch(standing(held, threshold), calls, context.tokens, threshold))
+    // The person can raise a review of their own meanwhile, whose mark then stands.
+    await changeStored($, held => withAgentsReview(keepingReview(settled, standing(held, threshold)), calls))
     return result
   }
   // The size is watched for a review still to be asked for, and never under a running one.
@@ -63,26 +61,9 @@ export async function sizeControlled($: EngineInterface, calls: readonly ToolCal
   return { ...result, additionalContext: [...(result.additionalContext ?? []), endSoon(tokens, endedAt)] }
 }
 
-/**
- * Where the mod stands once a batch of the main loop's tool calls is in: with the review the
- * agent started in it, and with what the first size read after a compaction says of the reset.
- * The same state when the batch changes neither.
- */
-function afterBatch(current: AutoContextState, calls: readonly ToolCall[], size: number | undefined, threshold: number): AutoContextState {
-  const marked = withAgentsReview(current, calls)
-  return marked.phase === 'measuring' && size !== undefined ? measured(marked, size, threshold) : marked
-}
-
-/**
- * What the first size read after a compaction makes of the reset that awaited it. Below the
- * threshold the reset is done. At the threshold still, that compaction left the context as large
- * as before: it is tried once more at the turn's end, or after the last attempt given up on. A
- * review that runs meanwhile goes on running.
- */
-function measured(awaited: Phase<'measuring'>, tokens: number, threshold: number): AutoContextState {
-  const stillLarge = awaited.stopped ? waitingForGrowth(tokens, threshold) : afterFailedCompaction(awaited, tokens, threshold)
-  const reset = tokens < threshold ? watchingFrom(threshold) : stillLarge
-  return keepingReview(reset, awaited)
+/** Where the mod stands once a size has been read, or the same state where that decides nothing: the first one after a compaction settles the reset that awaited it. */
+async function settledBySize($: EngineInterface, current: AutoContextState, size: number | undefined, threshold: number): Promise<AutoContextState> {
+  return current.phase === 'measuring' && size !== undefined ? settleByFirstSize($, current, size, threshold) : current
 }
 
 /**
@@ -106,11 +87,7 @@ export async function mainTurnCompleted($: EngineInterface, turn: EndedTurn, thr
 async function decideWhatFollows($: EngineInterface, turn: EndedTurn, threshold: number): Promise<void> {
   const { context } = await $.session.usage()
   const before = standing(await stored($), threshold)
-  let current = before
-  if (before.phase === 'measuring' && context.tokens !== undefined) {
-    await sayIfGivenUp($, before, context.tokens, threshold)
-    current = measured(before, context.tokens, threshold)
-  }
+  const current = await settledBySize($, before, context.tokens, threshold)
   const tokens = context.tokens ?? 0
   const cutOff = turn.reason === 'aborted'
   const compactionWaits = current.phase === 'compacting' && isCompactionQueued()

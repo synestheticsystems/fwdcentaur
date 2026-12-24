@@ -108,6 +108,31 @@ test('a compaction that left the context as large as before, which only the next
   expect(seen.reviews.length).toBe(2)
 })
 
+for (const [readAt, reads] of [
+  ['a batch of tool calls', 'batch'],
+  ['a turn’s end', 'end'],
+] as const) {
+  test(`where ${readAt} in a background task’s turn shows that the second /compact left the context as large as before, the mod says that it gives up, and the new start still owed does not come`, OPTIONS, async ($, on) => {
+    const engine: Engine = { tokens: 512_000 }
+    const { seen, toasts, end, turnStarts, turnEnds, batch, clock } = await session($, on, engine)
+    await end('ok')
+    await end(HAND_OVER)
+    engine.tokens = 512_000
+    await turnEnds('went on from the hand-over')
+    expect(seen).toEqual(expect.objectContaining({ compactions: [expect.any(String), expect.any(String)], prompts: [expect.any(String)] }))
+    await turnStarts()
+    if (reads === 'batch') {
+      expect(await batch(512_000)).toEqual({})
+    } else {
+      engine.tokens = 512_000
+    }
+    await turnEnds('The background check passed.')
+    expect(toasts.filter(t => t.includes('/compact did not compact after 2 attempts: the context is still at 512k tokens')).length).toBe(1)
+    await clock.advance(2 * A_MOMENT)
+    expect(seen.prompts.length).toBe(1)
+  })
+}
+
 test('a turn the person stops while a second /compact is to come is followed by no /compact', OPTIONS, async ($, on) => {
   const engine: Engine = { tokens: 512_000, compactLeavesContext: true }
   const { seen, toasts, end } = await session($, on, engine)
