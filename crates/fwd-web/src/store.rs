@@ -334,7 +334,12 @@ pub fn decisions() -> Vec<DecisionView> {
 /// until it runs again or leaves the page, and runs again when the daemon answers.
 pub fn current(id: EntityId) -> EntityId {
     let store = store();
-    let standing = if kinds_read(store).into_iter().any(|model| listed(store, model, id)) {
+    // Every standing query is asked: those of the kinds the page draws and, beside them, the
+    // project's relations and the node's projects, whose ids a text may hold too.
+    let lists_it = kinds_read(store).into_iter().any(|model| listed(store, model, id))
+        || member(&store.relations.listed, id).is_some()
+        || member(&store.projects, id).is_some();
+    let standing = if lists_it {
         Standing::Listed
     } else if !standing_loaded() {
         Standing::Loading
