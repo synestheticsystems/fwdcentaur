@@ -428,8 +428,11 @@ fn moved<I>(change: &ItemChange<I>) -> Option<Moved> {
 /// It holds a trigger for each id looked up, which goes when its entity leaves (the readers run
 /// again, and one that reads the id again makes a new trigger). reactive_graph does not say
 /// whether a trigger has a reader left, so a trigger whose readers are all gone stays until then:
-/// the map holds at most one small entry for each id the page has looked up, and the page looks up
-/// the entities its standing queries hold in full, so the map grows as they do, by far less.
+/// the map holds at most one small entry for each id the page has looked up. The page looks up
+/// the entities its standing queries hold in full, by which the map grows as they do, by far less;
+/// and it looks up ids it never holds, whose entries stay, since nothing arrives or leaves by them:
+/// those records had before they were renumbered, which a route or a text still names
+/// (`store/renumbered.rs`), and of which there are no more than the project's former ids.
 #[derive(Clone, Default)]
 pub struct Arrivals(Arc<Mutex<HashMap<EntityId, ArcTrigger>>>);
 
