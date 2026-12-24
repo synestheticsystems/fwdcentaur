@@ -314,8 +314,9 @@ fn the_old_name_prints_what_context_prints_and_says_that_the_command_is_context_
 /// A command line the grammar refuses is never answered with the name the command had before: not
 /// among the commands near a mistyped one, which are offered without it, or not at all where it is
 /// the only one; not among the commands listed to a command line that names none, whether an
-/// option or the environment gave it something to act on; and not by advice to take away the `--`
-/// before it. The refusal is said on standard error, before anything runs.
+/// option or the environment gave it something to act on, nor in the help a bare `fwd` is answered
+/// with; and not by advice to take away the `--` before it. The refusal is said on standard error,
+/// before anything runs.
 #[test]
 fn a_refused_command_line_is_never_answered_with_the_old_name() -> Result<()> {
     let none_named = "'fwd' requires a subcommand but one was not provided";
@@ -326,6 +327,7 @@ fn a_refused_command_line_is_never_answered_with_the_old_name() -> Result<()> {
         (&["price"], None, "unrecognized subcommand 'price'", Some("'project', 'principal'")),
         (&["--format", "json"], None, none_named, Some(", context, graph, ")),
         (&[], Some("alice"), none_named, Some(", context, graph, ")),
+        (&[], None, "Usage: fwd [OPTIONS] <COMMAND>", Some("\n  context ")),
         (&["--", "prime"], None, "unexpected argument 'prime' found", None),
     ] {
         // Nothing of the caller's environment reaches it: no colour, and no option it did not type.

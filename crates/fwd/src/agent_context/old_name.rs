@@ -23,7 +23,7 @@ const SENTENCE: &str = "fwd: took `fwd prime` as `fwd context`, the command's na
 /// after it. A command line the grammar refuses, `--help` and the refusal of `--format pane` end
 /// before this and say nothing of it, as does a run that `--timeout` ends before it comes this far.
 pub(crate) fn say_if_typed(command: &Command) {
-    if matches!(command, Command::Context { .. }) && typed(std::env::args_os()) {
+    if matches!(command, Command::Context { .. }) && typed(Cli::command, std::env::args_os()) {
         say(SENTENCE);
     }
 }
@@ -59,18 +59,18 @@ pub(crate) fn never_offered(mut error: clap::Error) -> clap::Error {
     error
 }
 
-/// Whether the command line `args`, which the grammar reads as `fwd context`, names the command by
+/// Whether the command line `args`, which `grammar` reads as `fwd context`, names the command by
 /// [`NAME`]. clap reads either name as the command and keeps no record of which was typed, so a
 /// command line that holds the old name at all is read once more, by a grammar that does not take
 /// it, which refuses the command line for that alone.
-fn typed(args: impl IntoIterator<Item = impl Into<OsString>>) -> bool {
+fn typed(grammar: fn() -> clap::Command, args: impl IntoIterator<Item = impl Into<OsString>>) -> bool {
     let args: Vec<OsString> = args.into_iter().map(Into::into).collect();
-    args.iter().any(|word| word == NAME) && grammar_without_it().try_get_matches_from(args).is_err()
+    args.iter().any(|word| word == NAME) && without_it(grammar()).try_get_matches_from(args).is_err()
 }
 
-/// The grammar as it is, its commands in their order, but for [`NAME`], which it does not take.
-fn grammar_without_it() -> clap::Command {
-    Cli::command().mut_subcommands(|command| match command.get_name() {
+/// `grammar`, its commands in their order, but for [`NAME`], which it does not take.
+fn without_it(grammar: clap::Command) -> clap::Command {
+    grammar.mut_subcommands(|command| match command.get_name() {
         "context" => command.alias(None::<&str>),
         _ => command,
     })
@@ -79,7 +79,13 @@ fn grammar_without_it() -> clap::Command {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use clap::Parser;
+    use clap::FromArgMatches;
+
+    /// The grammar as it is, but that `--project`, `--as` and `--scope` are never read from the
+    /// environment: whatever is set where the tests run, a row holds what its command line says.
+    fn of_the_command_line_alone() -> clap::Command {
+        Cli::command().mut_args(|arg| arg.env(None::<&'static str>))
+    }
 
     /// A command line names the command by its old name only where the old name is the word that
     /// names the command, whatever options stand before it and after it; where the old name is only
@@ -93,9 +99,12 @@ mod tests {
             &["fwd", "--as", "prime", "prime", "--session", "prime"],
         ] {
             // A command line that no grammar takes would count as one by the old name too.
-            let read = Cli::try_parse_from(by_old_name).map(|cli| cli.command);
+            let read = of_the_command_line_alone()
+                .try_get_matches_from(by_old_name)
+                .and_then(|matches| Cli::from_arg_matches(&matches))
+                .map(|cli| cli.command);
             assert!(matches!(read, Ok(Command::Context { .. })), "{by_old_name:?}: {:?}", read.err());
-            assert!(typed(by_old_name.iter().copied()), "{by_old_name:?}");
+            assert!(typed(of_the_command_line_alone, by_old_name.iter().copied()), "{by_old_name:?}");
         }
         for by_its_name in [
             &["fwd", "context"][..],
@@ -103,7 +112,7 @@ mod tests {
             &["fwd", "--project", "prime", "--format", "json", "context", "--timeout", "3"],
             &["fwd", "context", "--session", "prime"],
         ] {
-            assert!(!typed(by_its_name.iter().copied()), "{by_its_name:?}");
+            assert!(!typed(of_the_command_line_alone, by_its_name.iter().copied()), "{by_its_name:?}");
         }
         assert!(SENTENCE.starts_with(&format!("fwd: took `fwd {NAME}` as `fwd context`, the command's name now")));
         assert!(SENTENCE.ends_with("so call `fwd context`"));
@@ -113,27 +122,29 @@ mod tests {
     /// name answers it, but where the word refused is the old name after a `--`, which the next test
     /// has: a word near the old name alone, near other commands too, after a `--` or near none; a
     /// command line that names no command; the old name as an argument of the command; and advice
-    /// that is not about the old name, which stays.
+    /// that is not about the old name, which stays. Each is the kind of refusal its row is for.
     #[test]
     fn a_refusal_reads_as_it_would_without_the_old_name_unless_it_refuses_that_name_after_dashes() {
-        for refused in [
-            &["fwd", "prim"][..],
-            &["fwd", "time"],
-            &["fwd", "--", "prim"],
-            &["fwd", "princ"],
-            &["fwd", "price"],
-            &["fwd", "nonsenseword"],
-            &["fwd", "--format", "json"],
-            &["fwd"],
-            &["fwd", "context", "prime"],
-            &["fwd", "--", "context"],
+        for (refused, kind) in [
+            (&["fwd", "prim"][..], ErrorKind::InvalidSubcommand),
+            (&["fwd", "time"], ErrorKind::InvalidSubcommand),
+            (&["fwd", "--", "prim"], ErrorKind::InvalidSubcommand),
+            (&["fwd", "princ"], ErrorKind::InvalidSubcommand),
+            (&["fwd", "price"], ErrorKind::InvalidSubcommand),
+            (&["fwd", "nonsenseword"], ErrorKind::InvalidSubcommand),
+            (&["fwd", "--format", "json"], ErrorKind::MissingSubcommand),
+            (&["fwd"], ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand),
+            (&["fwd", "context", "prime"], ErrorKind::UnknownArgument),
+            (&["fwd", "--", "context"], ErrorKind::UnknownArgument),
         ] {
             let answer = |grammar: clap::Command| match grammar.try_get_matches_from(refused) {
                 Ok(_) => panic!("{refused:?} is not refused"),
                 Err(error) => error,
             };
-            let said = never_offered(answer(Cli::command())).render().to_string();
-            assert_eq!(said, answer(grammar_without_it()).render().to_string(), "{refused:?}");
+            let ours = never_offered(answer(of_the_command_line_alone()));
+            let without = answer(without_it(of_the_command_line_alone()));
+            assert_eq!((ours.kind(), without.kind()), (kind, kind), "{refused:?}");
+            assert_eq!(ours.render().to_string(), without.render().to_string(), "{refused:?}");
         }
     }
 
@@ -141,10 +152,9 @@ mod tests {
     /// typed, and the advice to take away the `--` and run it is left out with no gap in its place.
     #[test]
     fn the_old_name_after_dashes_is_refused_as_an_unexpected_argument_and_without_advice() {
-        let refused = Cli::command().try_get_matches_from(["fwd", "--", "prime"]).map(drop).map_err(never_offered);
-        assert_eq!(
-            refused.map_err(|error| error.render().to_string()),
-            Err("error: unexpected argument 'prime' found\n\nUsage: fwd [OPTIONS] <COMMAND>\n\nFor more information, try '--help'.\n".to_string())
-        );
+        let read = of_the_command_line_alone().try_get_matches_from(["fwd", "--", "prime"]);
+        let refused = read.map(drop).map_err(never_offered).map_err(|error| (error.kind(), error.render().to_string()));
+        let said = "error: unexpected argument 'prime' found\n\nUsage: fwd [OPTIONS] <COMMAND>\n\nFor more information, try '--help'.\n";
+        assert_eq!(refused, Err((ErrorKind::UnknownArgument, said.to_string())));
     }
 }
