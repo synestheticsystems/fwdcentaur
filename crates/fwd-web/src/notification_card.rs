@@ -166,9 +166,9 @@ impl Names for StoreNames {
         store::task(id).map(|t| store::named(t.title().unwrap_or_default(), &t))
     }
     fn decision(&self, id: EntityId) -> Option<DecisionFacts> {
-        store::decision(id).map(|d| DecisionFacts {
+        store::decision(id).map(|(d, title)| DecisionFacts {
             number: d.number().unwrap_or(0),
-            title: d.title().unwrap_or_default(),
+            title: title.title().unwrap_or_default(),
             elsewhere: store::elsewhere(&d).map(|project| project.name),
         })
     }

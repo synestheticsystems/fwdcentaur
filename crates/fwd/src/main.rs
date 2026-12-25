@@ -4213,15 +4213,16 @@ fn snippet(text: &str, n: usize) -> String {
 /// name as the exported log gives it ([`decision_log::why_closed`]), beside `closed_reason`, the
 /// note as typed. `--format text` prints `closing_note`.
 async fn decision_json(app: &App, id: EntityId) -> Result<Value> {
-    let d: DecisionView = app.graph().get(id).await.context("that decision")?;
-    let mut v = ops::json_of_decision(&d)?;
+    let read: (DecisionView, TitleView) = app.graph().get(id).await.context("that decision")?;
+    let mut v = ops::json_of_decision(&read)?;
+    let (d, _) = &read;
     for key in ["author", "decided_by", "closed_by"] {
         if let Some(principal) = v[key].as_str().and_then(|s| s.parse::<EntityId>().ok()) {
             v[format!("{key}_handle")] = json!(ops::handle_of(app.graph(), principal).await?);
         }
     }
-    v["scope_title"] = json!(scope_title(app.graph(), ops::governs(&d)?).await?);
-    v["closing_note"] = json!(decision_log::why_closed(app.graph(), &d).await?);
+    v["scope_title"] = json!(scope_title(app.graph(), ops::governs(d)?).await?);
+    v["closing_note"] = json!(decision_log::why_closed(app.graph(), d).await?);
     Ok(v)
 }
 
@@ -4275,8 +4276,9 @@ async fn with_scopes(graph: &ProjectGraph, v: &mut Value, task: EntityId, named:
 /// node does not hold is named as one that cannot be followed here.
 async fn end_json(graph: &ProjectGraph, relation: &RelationView, other: EntityId) -> Result<Value> {
     let (kind, named, status) =
-        if let Followed::Held { project, found: d, .. } = graph.follow::<DecisionView>(other).await? {
-            ("decision", Some((format!("D{} {}", d.number()?, d.title()?), project)), Some(d.status()?.to_string()))
+        if let Followed::Held { project, found, .. } = graph.follow::<(DecisionView, TitleView)>(other).await? {
+            let (d, title) = found;
+            ("decision", Some((format!("D{} {}", d.number()?, title.title()?), project)), Some(d.status()?.to_string()))
         } else if let Followed::Held { project, found: t, .. } = graph.follow::<TaskView>(other).await? {
             ("task", Some((t.title()?, project)), Some(ops::shown_status(&t)?.to_string()))
         } else if let Followed::Held { project, found: m, .. } = graph.follow::<MessageView>(other).await? {
@@ -5857,7 +5859,8 @@ async fn run(app: &App, command: Command) -> Result<()> {
                     (None, false) => true,
                 };
                 let mut out = Vec::new();
-                for d in ops::decisions(graph).await? {
+                for read in ops::decisions(graph).await? {
+                    let (d, _) = &read;
                     if status.is_some_and(|s| d.status().ok() != Some(s)) {
                         continue;
                     }
@@ -5867,11 +5870,11 @@ async fn run(app: &App, command: Command) -> Result<()> {
                     if area.as_ref().is_some_and(|wanted| !in_area(wanted)) {
                         continue;
                     }
-                    let governs = ops::governs(&d)?;
+                    let governs = ops::governs(d)?;
                     if !kept(governs) {
                         continue;
                     }
-                    let mut v = ops::json_of_decision(&d)?;
+                    let mut v = ops::json_of_decision(&read)?;
                     v["scope_title"] = json!(scope_title(graph, governs).await?);
                     out.push(v);
                 }

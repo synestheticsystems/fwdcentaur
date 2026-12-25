@@ -197,10 +197,9 @@ async fn populate(node: &Node<SqliteStorageEngine, PermissiveAgent>) -> Result<I
         .await?
         .id();
 
-    trx.create(&Decision {
+    let ruling = Decision {
         project: Ref::new(project),
         number: 1,
-        title: "Back off exponentially on reconnect".into(),
         status: DecisionStatus::Accepted,
         area: Some("architecture".into()),
         scope: Some(Ref::new(scope)),
@@ -215,8 +214,8 @@ async fn populate(node: &Node<SqliteStorageEngine, PermissiveAgent>) -> Result<I
         closed: None,
         closed_reason: None,
         closed_reason_message: None,
-    })
-    .await?;
+    };
+    trx.create(&(ruling, Title { title: "Back off exponentially on reconnect".into() })).await?;
 
     let former = trx
         .create(&FormerId {
@@ -300,7 +299,7 @@ async fn components_round_trip_through_sqlite() -> Result<()> {
         ctx.fetch::<CodeAnchor>(in_project("created > 0")?).await?.len(),
         ctx.fetch::<Message>(in_project("created > 0")?).await?.len(),
         ctx.fetch::<Notification>(in_project("created > 0")?).await?.len(),
-        ctx.fetch::<Decision>(in_project("number = 1")?).await?.len(),
+        ctx.fetch::<(Decision, Title)>(in_project("number = 1")?).await?.len(),
     ] {
         assert_eq!(named, 1, "each record names its project");
     }

@@ -309,7 +309,7 @@ fn scope_of(item: Item) -> Option<ScopeChoice> {
         Item::Task(task) => store::task(task)
             .map(|_| store::scopes_of_task(task).first().copied().map_or(ScopeChoice::NoScope, ScopeChoice::Scope)),
         Item::Decision(decision) => {
-            store::decision(decision).and_then(|d| ops::governs(&d).ok().flatten()).map(ScopeChoice::Scope)
+            store::decision(decision).and_then(|(d, _)| ops::governs(&d).ok().flatten()).map(ScopeChoice::Scope)
         }
     }
 }

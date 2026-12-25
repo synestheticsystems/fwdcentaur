@@ -206,7 +206,7 @@ async fn every_list_of_one_project_holds_its_own_records_and_none_of_the_others(
     none_of(&others, "an inbox", ids_of(&inbox));
     assert_eq!(inbox.len(), 1, "the question to her, and no other");
     let decisions = ops::decisions(&alpha).await?;
-    assert_eq!(ids_of(&decisions), vec![a.decision]);
+    assert_eq!(decisions.iter().map(|(d, _)| d.id()).collect::<Vec<_>>(), vec![a.decision]);
     let log = decision_log::entries(&alpha).await?;
     assert_eq!(log.len(), 1, "the decision log holds this project's ruling alone");
     none_of(&others, "the anchors at a path", ids_of(&ops::anchors_in_path(&alpha, "src/net/ws.rs").await?));
@@ -417,7 +417,7 @@ impl Standing {
             Opened::on("principals", graph.query_all::<PrincipalView>()?),
             Opened::on("messages", graph.query_all::<MessageView>()?),
             Opened::on("anchors", graph.query_all::<CodeAnchorView>()?),
-            Opened::on("decisions", graph.query_all::<DecisionView>()?),
+            Opened::on("decisions", graph.query_all::<(DecisionView, TitleView)>()?),
             Opened::on("the inbox", graph.query::<NotificationView>(inbox)?),
             Opened::on("a reader's messages", graph.query::<MessageView>(with_id("author = ?", reader)?)?),
             Opened::on("the wallboard's tasks", graph.query::<TaskView>(wallboard)?),

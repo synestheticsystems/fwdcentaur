@@ -929,7 +929,7 @@ impl Holds for StoreHolds<'_> {
                 },
                 None => Facts::absent(),
             },
-            Kind::Ruling => match store::decision(subject).and_then(|d| Some((d.status().ok()?, d))) {
+            Kind::Ruling => match store::decision(subject).and_then(|(d, _)| Some((d.status().ok()?, d))) {
                 Some((status, d)) => Facts {
                     subject: Subject::Ruling { status },
                     scope: ops::governs(&d).ok().flatten(),
@@ -959,7 +959,8 @@ impl Holds for StoreHolds<'_> {
                                 })
                                 .filter_map(|r| r.to_id().ok())
                                 .filter(|d| {
-                                    store::decision(*d).and_then(|d| d.status().ok()) == Some(DecisionStatus::Proposed)
+                                    store::decision(*d).and_then(|(d, _)| d.status().ok())
+                                        == Some(DecisionStatus::Proposed)
                                 })
                                 .collect(),
                         }
@@ -1009,7 +1010,7 @@ pub fn question_scope(m: &MessageView) -> Option<EntityId> {
         .and_then(|r| r.id().ok())
         .or_else(|| m.task().ok().flatten().and_then(|t| task_scope(t.id().ok()?)))
         .or_else(|| {
-            let decision = store::decision(m.decision().ok().flatten()?.id().ok()?)?;
+            let (decision, _) = store::decision(m.decision().ok().flatten()?.id().ok()?)?;
             ops::governs(&decision).ok().flatten()
         })
 }

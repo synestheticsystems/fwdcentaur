@@ -675,7 +675,7 @@ pub fn open_in_its_project(target: Target) {
 fn elsewhere(target: Target) -> Option<ProjectRecord> {
     match target {
         Target::Task(id) => store::task(id).and_then(|v| store::elsewhere(&v)),
-        Target::Decision(id) => store::decision(id).and_then(|v| store::elsewhere(&v)),
+        Target::Decision(id) => store::decision(id).and_then(|(v, _)| store::elsewhere(&v)),
         Target::Message(id) => store::message(id).and_then(|v| store::elsewhere(&v)),
         Target::Scope(id) => store::scope(id).and_then(|(v, _)| store::elsewhere(&v)),
         Target::Anchor(id) | Target::File(id, _) => store::anchor(id).and_then(|v| store::elsewhere(&v)),
@@ -729,7 +729,7 @@ fn message_route(id: EntityId) -> Route {
 /// only a dependency's lozenge shows.
 fn end(id: EntityId, readiness: bool) -> (End, Option<i64>) {
     match store::kind_of(id) {
-        Some(Model::Decision) => store::decision(id).map_or((End::Unknown, None), |d| {
+        Some(Model::Decision) => store::decision(id).map_or((End::Unknown, None), |(d, _)| {
             let status = d.status().unwrap_or(DecisionStatus::Accepted);
             (End::Decision { number: d.number().unwrap_or(0), status }, d.created().ok())
         }),
@@ -758,7 +758,7 @@ fn planned(id: EntityId, parent: Option<EntityId>, leave_out: &'static [Facet]) 
         if !store::standing_loaded() {
             return Vec::new();
         }
-        let own = store::decision(id).and_then(|d| d.status().ok());
+        let own = store::decision(id).and_then(|(d, _)| d.status().ok());
         let mut joined = Vec::new();
         for r in &relations {
             let (Ok(from), Ok(to), Ok(kind), Ok(status)) = (r.from_id(), r.to_id(), r.kind(), r.status()) else {
@@ -1028,8 +1028,8 @@ fn name_view(target: Target) -> AnyView {
         }
         Target::Decision(id) => {
             let decision = Memo::new(move |_| {
-                store::decision(id).map(|d| {
-                    (d.number().unwrap_or(0), store::named(fmt::truncate(&d.title().unwrap_or_default(), 36), &d))
+                store::decision(id).map(|(d, title)| {
+                    (d.number().unwrap_or(0), store::named(fmt::truncate(&title.title().unwrap_or_default(), 36), &d))
                 })
             });
             view! {
@@ -1413,13 +1413,13 @@ fn task_preview(id: EntityId) -> AnyView {
 
 fn decision_preview(id: EntityId) -> AnyView {
     (move || {
-        let Some(d) = store::decision(id) else {
+        let Some((d, title)) = store::decision(id) else {
             return view! { <p class="muted">{empty::absent(id, Some(Model::Decision))}</p> }.into_any();
         };
         let ruling = ops::text(d.decision()).unwrap_or_default();
         view! {
             <div class="loz-preview-head">
-                <span class="decision-number">{format!("D{}", d.number().unwrap_or(0))}</span>" "<strong>{store::named(d.title().unwrap_or_default(), &d)}</strong>
+                <span class="decision-number">{format!("D{}", d.number().unwrap_or(0))}</span>" "<strong>{store::named(title.title().unwrap_or_default(), &d)}</strong>
             </div>
             <div class="pills">
                 {d.status().ok().map(|s| view! { <span class=format!("pill decision-{s}")>{s.to_string()}</span> })}

@@ -237,7 +237,8 @@ pub async fn why_closed(graph: &ProjectGraph, d: &DecisionView) -> Result<Option
 /// Every decision of the project as the log shows it.
 pub async fn entries(graph: &ProjectGraph) -> Result<Vec<Entry>> {
     let decisions = ops::decisions(graph).await?;
-    let number: HashMap<EntityId, i64> = decisions.iter().filter_map(|d| Some((d.id(), d.number().ok()?))).collect();
+    let number: HashMap<EntityId, i64> =
+        decisions.iter().filter_map(|(d, _)| Some((d.id(), d.number().ok()?))).collect();
     let principals: Vec<PrincipalView> = graph.all().await?;
     let handle = |id: EntityId| {
         principals
@@ -263,7 +264,7 @@ pub async fn entries(graph: &ProjectGraph) -> Result<Vec<Entry>> {
     };
     let (cites, supersedes) = (standing(&cites), standing(&supersedes));
     let mut out = Vec::new();
-    for d in &decisions {
+    for (d, title) in &decisions {
         let id = d.id();
         let mut decided_in = Vec::new();
         for (_, to) in cites.iter().filter(|(from, to)| *from == id && !number.contains_key(to)) {
@@ -288,7 +289,7 @@ pub async fn entries(graph: &ProjectGraph) -> Result<Vec<Entry>> {
         let closing_note = why_closed(graph, d).await?;
         out.push(Entry {
             number: d.number().unwrap_or(0),
-            title: d.title().unwrap_or_default(),
+            title: title.title().unwrap_or_default(),
             status: d.status().ok(),
             area: d.area().ok().flatten(),
             scope: ops::governs(d).ok().flatten().map(scope_name),

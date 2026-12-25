@@ -3,7 +3,7 @@
 
 use ankurah::policy::DEFAULT_CONTEXT;
 use ankurah::EntityId;
-use ankurah_commons::records::TitleView;
+use ankurah_commons::records::{Title, TitleView};
 use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::Result;
 use fwd_core::durable;
@@ -3328,7 +3328,7 @@ async fn decisions_are_numbered_moved_by_verbs_and_named_by_number() -> Result<(
         },
     )
     .await?;
-    let numbers: Vec<i64> = ops::decisions(&graph).await?.iter().map(|d| d.number().unwrap()).collect();
+    let numbers: Vec<i64> = ops::decisions(&graph).await?.iter().map(|(d, _)| d.number().unwrap()).collect();
     assert_eq!(numbers, vec![1, 2, 3]);
 
     // A person's own ruling is accepted and decided by them; a relayed one names who ruled.
@@ -3695,28 +3695,26 @@ async fn d_and_five_digits_is_a_decision_number_first_and_else_the_start_of_an_i
     let c = cast(&graph).await?;
     // Decision 12345, written directly: `create_decision` would number it 1.
     let trx = graph.begin();
-    let numbered = trx
-        .create(&Decision {
-            project: graph.project(),
-            number: 12345,
-            title: "The twelve thousand three hundred and forty-fifth ruling".into(),
-            status: DecisionStatus::Accepted,
-            area: None,
-            scope: None,
-            context: String::new(),
-            decision: String::new(),
-            consequences: String::new(),
-            author: ankurah::property::Ref::new(c.daniel),
-            decided_by: Some(ankurah::property::Ref::new(c.daniel)),
-            created: fwd_core::now_ms(),
-            decided: Some(fwd_core::now_ms()),
-            closed_by: None,
-            closed: None,
-            closed_reason: None,
-            closed_reason_message: None,
-        })
-        .await?
-        .id();
+    let ruling = Decision {
+        project: graph.project(),
+        number: 12345,
+        status: DecisionStatus::Accepted,
+        area: None,
+        scope: None,
+        context: String::new(),
+        decision: String::new(),
+        consequences: String::new(),
+        author: ankurah::property::Ref::new(c.daniel),
+        decided_by: Some(ankurah::property::Ref::new(c.daniel)),
+        created: fwd_core::now_ms(),
+        decided: Some(fwd_core::now_ms()),
+        closed_by: None,
+        closed: None,
+        closed_reason: None,
+        closed_reason_message: None,
+    };
+    let title = Title { title: "The twelve thousand three hundred and forty-fifth ruling".into() };
+    let numbered = trx.create(&(ruling, title)).await?.0.id();
     trx.commit().await?;
 
     let refusal = |r: Result<EntityId>| r.unwrap_err().to_string();
@@ -3912,7 +3910,7 @@ async fn a_decision_is_attached_to_the_scope_it_governs_and_detached_to_govern_t
     let billed = ops::create_decision(&graph, c.triage, billing).await?;
     assert_eq!(governs(&graph, wide).await?, None);
     assert_eq!(governs(&graph, billed).await?, Some(hosting));
-    let json = ops::json_of_decision(&graph.get::<DecisionView>(billed).await?)?;
+    let json = ops::json_of_decision(&graph.get(billed).await?)?;
     assert_eq!(
         (json["scope"].as_str(), json["status"].as_str()),
         (Some(hosting.to_base64().as_str()), Some("accepted"))
@@ -3932,8 +3930,8 @@ async fn a_decision_is_attached_to_the_scope_it_governs_and_detached_to_govern_t
     ops::detach_decision(&graph, c.daniel, wide).await?;
     assert_eq!(governs(&graph, wide).await?, None);
     // The ruling itself is unchanged, and nothing was written on it for anyone to hear.
-    let v: DecisionView = graph.get(wide).await?;
-    assert_eq!((v.status()?, v.title()?), (DecisionStatus::Accepted, "Retries back off exponentially".to_string()));
+    let (v, title): (DecisionView, TitleView) = graph.get(wide).await?;
+    assert_eq!((v.status()?, title.title()?), (DecisionStatus::Accepted, "Retries back off exponentially".to_string()));
     assert!(ops::messages_about(&graph, "decision", wide).await?.is_empty(), "attaching leaves no comment");
 
     // A scope that does not exist, or that is something else, is refused, and nothing is written.
@@ -4107,10 +4105,9 @@ async fn a_closing_note_exports_with_the_names_of_what_it_names() -> Result<()> 
     // id: written directly, since every move writes its comment now.
     let at = fwd_core::now_ms();
     let trx = graph.begin();
-    trx.create(&Decision {
+    let repealed = Decision {
         project: graph.project(),
         number: 4,
-        title: "Retries wait a second".into(),
         status: DecisionStatus::Repealed,
         area: None,
         scope: None,
@@ -4125,8 +4122,8 @@ async fn a_closing_note_exports_with_the_names_of_what_it_names() -> Result<()> 
         closed: Some(at),
         closed_reason: Some(format!("[[{}]] replaced the wait", waiting.to_base64())),
         closed_reason_message: None,
-    })
-    .await?;
+    };
+    trx.create(&(repealed, Title { title: "Retries wait a second".into() })).await?;
     trx.commit().await?;
 
     let log = fwd_core::decision_log::render(&fwd_core::decision_log::entries(&graph).await?);

@@ -4011,11 +4011,31 @@ pub struct CreateDecision {
     pub scope: Option<EntityId>,
 }
 
-/// Every decision of the project, by number (then by creation, should two share a number).
-pub async fn decisions(graph: &ProjectGraph) -> Result<Vec<DecisionView>> {
+/// Every decision of the project with its title, in the order of [`decisions_by_number`].
+pub async fn decisions(graph: &ProjectGraph) -> Result<Vec<(DecisionView, TitleView)>> {
+    Ok(decisions_by_number(graph.all().await?))
+}
+
+/// `decisions`, as a read of a project's graph gave them, by number, then by creation and by id,
+/// should two share a number: a read promises no order.
+pub fn decisions_by_number(mut decisions: Vec<(DecisionView, TitleView)>) -> Vec<(DecisionView, TitleView)> {
+    decisions.sort_by_cached_key(|(d, _)| by_number(d));
+    decisions
+}
+
+/// Every decision of the project, whatever else its record carries, in the order of
+/// [`decisions_by_number`], for what goes by a decision's number. [`decisions`] passes over one that
+/// lacks its title: read from that list, the next decision would take the number of the one passed
+/// over, and `D<number>` would no longer name it.
+async fn numbered_decisions(graph: &ProjectGraph) -> Result<Vec<DecisionView>> {
     let mut found: Vec<DecisionView> = graph.all().await?;
-    found.sort_by_key(|d| (d.number().unwrap_or(0), d.created().unwrap_or(0)));
+    found.sort_by_cached_key(by_number);
     Ok(found)
+}
+
+/// A decision's place in a list of its project's: its number, when it was made, and its id.
+fn by_number(d: &DecisionView) -> (i64, i64, EntityId) {
+    (d.number().unwrap_or(0), d.created().unwrap_or(0), d.id())
 }
 
 /// Files a decision under the next number: accepted and ruled by `decided_by` (else the filer),
@@ -4042,7 +4062,7 @@ pub async fn create_decision(graph: &ProjectGraph, by: EntityId, spec: CreateDec
             bail!("{from} is not a task, a message or a decision, so a decision cannot have been made in its context");
         }
     }
-    let number = rules::next_decision_number(decisions(graph).await?.iter().filter_map(|d| d.number().ok()));
+    let number = rules::next_decision_number(numbered_decisions(graph).await?.iter().filter_map(|d| d.number().ok()));
     let t = now();
     let (status, decided_by, decided) = if spec.propose {
         (DecisionStatus::Proposed, None, None)
@@ -4050,28 +4070,25 @@ pub async fn create_decision(graph: &ProjectGraph, by: EntityId, spec: CreateDec
         (DecisionStatus::Accepted, Some(spec.decided_by.unwrap_or(by)), Some(spec.decided.unwrap_or(t)))
     };
     let trx = graph.begin();
-    let id = trx
-        .create(&Decision {
-            project: graph.project(),
-            number,
-            title: spec.title.trim().to_string(),
-            status,
-            area: spec.area.map(|a| a.trim().to_string()).filter(|a| !a.is_empty()),
-            scope: spec.scope.map(Ref::new),
-            context: spec.context,
-            decision: spec.decision,
-            consequences: spec.consequences,
-            author: Ref::new(by),
-            decided_by: decided_by.map(Ref::new),
-            created: t,
-            decided,
-            closed_by: None,
-            closed: None,
-            closed_reason: None,
-            closed_reason_message: None,
-        })
-        .await?
-        .id();
+    let decision = Decision {
+        project: graph.project(),
+        number,
+        status,
+        area: spec.area.map(|a| a.trim().to_string()).filter(|a| !a.is_empty()),
+        scope: spec.scope.map(Ref::new),
+        context: spec.context,
+        decision: spec.decision,
+        consequences: spec.consequences,
+        author: Ref::new(by),
+        decided_by: decided_by.map(Ref::new),
+        created: t,
+        decided,
+        closed_by: None,
+        closed: None,
+        closed_reason: None,
+        closed_reason_message: None,
+    };
+    let id = trx.create(&(decision, Title { title: spec.title.trim().to_string() })).await?.0.id();
     for from in decided_in {
         trx.create(&Relation {
             project: graph.project(),
@@ -4596,13 +4613,13 @@ pub fn json_of_principal(p: &PrincipalView) -> Result<Value> {
     }))
 }
 
-pub fn json_of_decision(d: &DecisionView) -> Result<Value> {
+pub fn json_of_decision((d, title): &(DecisionView, TitleView)) -> Result<Value> {
     let number = d.number()?;
     Ok(json!({
         "id": d.id().to_base64(),
         "number": number,
         "ref": format!("D{number}"),
-        "title": d.title()?,
+        "title": title.title()?,
         "status": d.status()?.to_string(),
         "area": d.area()?,
         "scope": governs(d)?.map(|s| s.to_base64()),
@@ -4767,7 +4784,9 @@ pub async fn locate(graph: &ProjectGraph, s: &str, kinds: &[Kind]) -> Result<Loc
         return Ok(Located { id, project: Whose::This });
     }
     let numbered: Vec<EntityId> = match rules::decision_number(s) {
-        Some(n) => decisions(graph).await?.iter().filter(|d| d.number().ok() == Some(n)).map(|d| d.id()).collect(),
+        Some(n) => {
+            numbered_decisions(graph).await?.iter().filter(|d| d.number().ok() == Some(n)).map(|d| d.id()).collect()
+        }
         None => Vec::new(),
     };
     if !numbered.is_empty() || !may_start_an_id(s) {

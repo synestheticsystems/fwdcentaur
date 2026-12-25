@@ -92,7 +92,7 @@ struct Store {
     principals: Option<Records<PrincipalView>>,
     messages: Option<Records<MessageView>>,
     anchors: Option<Records<CodeAnchorView>>,
-    decisions: Option<Records<DecisionView>>,
+    decisions: Option<Records<(DecisionView, TitleView)>>,
     /// Whether the daemon has answered every standing query above (`standing_loaded`).
     answered: ArcRwSignal<bool>,
     /// The ids readers meet that the queries above list no record by, and what the daemon answers
@@ -228,7 +228,7 @@ pub fn open_with(tasks: Tasks, reads: &[Collection]) -> Result<(), String> {
         .then(|| records(&graph, graph.query_all::<CodeAnchorView>()).map_err(refused("anchors")))
         .transpose()?;
     let decisions = named(Collection::Decisions)
-        .then(|| records(&graph, graph.query_all::<DecisionView>()).map_err(refused("decisions")))
+        .then(|| records(&graph, graph.query_all::<(DecisionView, TitleView)>()).map_err(refused("decisions")))
         .transpose()?;
     // Watched from before any of them answers, so that every arrival is heard.
     let (arrivals, ends) = (Arrivals::default(), Ends::default());
@@ -314,7 +314,7 @@ fn message_records(store: &Store) -> &Records<MessageView> {
 fn anchor_records(store: &Store) -> &Records<CodeAnchorView> {
     opened(&store.anchors, Collection::Anchors)
 }
-fn decision_records(store: &Store) -> &Records<DecisionView> {
+fn decision_records(store: &Store) -> &Records<(DecisionView, TitleView)> {
     opened(&store.decisions, Collection::Decisions)
 }
 
@@ -334,11 +334,9 @@ pub fn principals() -> Vec<PrincipalView> {
 pub fn messages() -> Vec<MessageView> {
     message_records(store()).listed.get()
 }
-/// Every decision, by number (then by creation, should two share a number).
-pub fn decisions() -> Vec<DecisionView> {
-    let mut found = decision_records(store()).listed.get();
-    found.sort_by_key(|d| (d.number().unwrap_or(0), d.created().unwrap_or(0)));
-    found
+/// Every decision of the project, each with its title, by number (`ops::decisions_by_number`).
+pub fn decisions() -> Vec<(DecisionView, TitleView)> {
+    ops::decisions_by_number(decision_records(store()).listed.get())
 }
 
 /// The record `id` names now: the one it was renumbered to when it is an id a record had before,
@@ -665,7 +663,7 @@ pub fn message(id: EntityId) -> Option<MessageView> {
 pub fn anchor(id: EntityId) -> Option<CodeAnchorView> {
     look_up(anchor_records, id)
 }
-pub fn decision(id: EntityId) -> Option<DecisionView> {
+pub fn decision(id: EntityId) -> Option<(DecisionView, TitleView)> {
     look_up(decision_records, id)
 }
 pub fn principal(id: EntityId) -> Option<PrincipalView> {

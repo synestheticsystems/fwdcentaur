@@ -212,8 +212,8 @@ async fn records(graph: &ProjectGraph) -> Result<BTreeMap<EntityId, Value>> {
     for s in graph.all::<(ScopeView, TitleView)>().await? {
         all.insert(s.0.id(), ops::json_of_scope(&s)?);
     }
-    for d in graph.all::<DecisionView>().await? {
-        all.insert(d.id(), ops::json_of_decision(&d)?);
+    for d in graph.all::<(DecisionView, TitleView)>().await? {
+        all.insert(d.0.id(), ops::json_of_decision(&d)?);
     }
     for f in graph.all::<FormerIdView>().await? {
         all.insert(f.id(), serde_json::json!({"former": f.former()?, "record": f.record()?.to_base64()}));

@@ -124,8 +124,8 @@ pub fn editable(text: &str) -> String {
         Model::Principal => store::unique_handle(id).map(Written::Handle),
         // A decision's number names the project's own decision: one of another project goes by its id.
         Model::Decision => store::decision(id)
-            .filter(|d| store::whose(d) == Some(Whose::This))
-            .and_then(|d| d.number().ok())
+            .filter(|(d, _)| store::whose(d) == Some(Whose::This))
+            .and_then(|(d, _)| d.number().ok())
             .map(|n| Written::Bracketed(format!("D{n}"))),
         _ => None,
     })

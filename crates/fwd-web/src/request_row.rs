@@ -277,7 +277,7 @@ fn move_facts(kind: Kind, subject: EntityId) -> MoveFacts {
             open: m.status().ok() == Some(MessageStatus::Active),
         }),
         Kind::Ruling => store::decision(subject)
-            .and_then(|d| d.status().ok())
+            .and_then(|(d, _)| d.status().ok())
             .map_or(MoveFacts::Absent, |status| MoveFacts::Ruling { status }),
         Kind::Review | Kind::Proposal | Kind::Assignment => store::task(subject)
             .and_then(|t| {
@@ -355,14 +355,14 @@ fn title(kind: Kind, subject: EntityId) -> AnyView {
         })
         .into_any(),
         Kind::Ruling => (move || {
-            let Some(d) = store::decision(subject) else {
+            let Some((d, title)) = store::decision(subject) else {
                 return view! { <span class="muted">{empty::absent(subject, Some(Model::Decision))}</span> }.into_any();
             };
             let status = d.status().ok().filter(|s| *s != DecisionStatus::Proposed);
             view! {
                 <span class="decision-number">{format!("D{}", d.number().unwrap_or(0))}</span>
                 " "
-                <a href=move || lozenges::href(Target::Decision(subject))>{store::named(d.title().unwrap_or_default(), &d)}</a>
+                <a href=move || lozenges::href(Target::Decision(subject))>{store::named(title.title().unwrap_or_default(), &d)}</a>
                 {status.map(|s| view! { " " <span class=format!("pill decision-{s}")>{s.to_string()}</span> })}
             }
             .into_any()
@@ -412,7 +412,7 @@ fn meta(kind: Kind, subject: EntityId, sender: Option<EntityId>, at: Memo<i64>, 
         })
         .into_any(),
         Kind::Ruling => (move || {
-            let d = store::decision(subject)?;
+            let (d, _) = store::decision(subject)?;
             let proposer = d.author().ok().and_then(|a| a.id().ok()).map(store::handle_of).unwrap_or_default();
             let area = d.area().ok().flatten().map(|a| format!("{a} · "));
             let governs = match ops::governs(&d).ok().flatten() {
@@ -490,7 +490,7 @@ fn readiness(t: &TaskView) -> Option<AnyView> {
 /// The record a ruling's row opens onto: why it came up, the ruling, its consequences.
 fn ruling_record(subject: EntityId) -> AnyView {
     (move || {
-        let d = store::decision(subject)?;
+        let (d, _) = store::decision(subject)?;
         let parts = [
             ("Why it came up", ops::text(d.context()).unwrap_or_default()),
             ("The ruling", ops::text(d.decision()).unwrap_or_default()),
@@ -814,7 +814,7 @@ pub fn RequestRow(
     // move it waits for changes, so the box keeps the keyboard while the subject changes.
     let named = Memo::new(move |_| {
         (kind == Kind::Ruling)
-            .then(|| store::decision(subject).and_then(|d| d.number().ok()).map(|n| format!("D{n}")))
+            .then(|| store::decision(subject).and_then(|(d, _)| d.number().ok()).map(|n| format!("D{n}")))
             .flatten()
             .unwrap_or_default()
     });

@@ -37,6 +37,7 @@ use crate::session::graph;
 use crate::thread::{self, Hooks, Model, OpenQueries, ThreadState};
 use crate::{back, decision_row, fmt, keys, lozenges, modes, page_state, session, store};
 use ankurah::EntityId;
+use ankurah_commons::records::TitleView;
 use fwd_core::decision_log;
 use fwd_core::model::{DecisionStatus, DecisionView};
 use fwd_core::{ops, rules};
@@ -131,7 +132,7 @@ pub fn areas(all: &[Listed]) -> Vec<String> {
 fn snapshot() -> Vec<Listed> {
     store::decisions()
         .iter()
-        .map(|d| Listed {
+        .map(|(d, _)| Listed {
             id: d.id(),
             number: d.number().unwrap_or(0),
             status: d.status().ok(),
@@ -261,11 +262,12 @@ fn DecisionList(
             let nothing = Nothing::Decisions { filtered_out: !store::decisions().is_empty() };
             return view! { <Empty nothing=nothing/> }.into_any();
         }
-        let mut by_id: HashMap<EntityId, DecisionView> = store::decisions().into_iter().map(|d| (d.id(), d)).collect();
+        let mut by_id: HashMap<EntityId, (DecisionView, TitleView)> =
+            store::decisions().into_iter().map(|read| (read.0.id(), read)).collect();
         let lines = ids
             .into_iter()
             .filter_map(|id| by_id.remove(&id))
-            .map(|d| decision_line(d, selected, scope))
+            .map(|read| decision_line(read, selected, scope))
             .collect::<Vec<_>>();
         view! {
             <table class="list decisions">
@@ -322,7 +324,11 @@ fn line_id(id: EntityId) -> String {
 }
 
 /// One decision's line: a click opens its panel, the list keeping its scope filter.
-fn decision_line(d: DecisionView, selected: Memo<Option<EntityId>>, scope: Memo<Option<ScopeChoice>>) -> impl IntoView {
+fn decision_line(
+    (d, title): (DecisionView, TitleView),
+    selected: Memo<Option<EntityId>>,
+    scope: Memo<Option<ScopeChoice>>,
+) -> impl IntoView {
     let id = d.id();
     let number = format!("D{}", d.number().unwrap_or(0));
     // The scope's name, as the Tasks page's lines name a task's scope: words, not a lozenge, since
@@ -336,7 +342,7 @@ fn decision_line(d: DecisionView, selected: Memo<Option<EntityId>>, scope: Memo<
             on:click=move |_| route::go(Route::Decisions { decision: Some(id), scope: scope.get_untracked() })>
             // Each cell but the first names its field, which a narrow page shows beside it once the
             // rows stack (app.css).
-            <td class="title"><span class="decision-number">{number}</span>" "{d.title().unwrap_or_default()}</td>
+            <td class="title"><span class="decision-number">{number}</span>" "{title.title().unwrap_or_default()}</td>
             <td data-label="id"><CopyId id=id/></td>
             <td data-label="status">
                 {d.status().ok().map(|s| view! { <span class=format!("pill decision-{s}")>{s.to_string()}</span> })}
@@ -425,12 +431,12 @@ fn DecisionDetail(id: EntityId) -> impl IntoView {
     Effect::new(move |_| lozenges::open_in_its_project(lozenges::Target::Decision(id)));
     // The head and the record, each redrawn whenever the decision changes.
     let head = move || {
-        let Some(d) = store::decision(id) else {
+        let Some((d, title)) = store::decision(id) else {
             return view! { <Empty nothing=Nothing::Decision(id)/> }.into_any();
         };
         view! {
             <header class="detail-head">
-                <h3>{format!("D{} {}", d.number().unwrap_or(0), d.title().unwrap_or_default())}</h3>
+                <h3>{format!("D{} {}", d.number().unwrap_or(0), title.title().unwrap_or_default())}</h3>
                 <div class="pills">
                     <CopyId id=id/>
                     {d.status().ok().map(|s| view! { <span class=format!("pill decision-{s}")>{s.to_string()}</span> })}
@@ -442,7 +448,7 @@ fn DecisionDetail(id: EntityId) -> impl IntoView {
         .into_any()
     };
     let record = move || {
-        let d = store::decision(id)?;
+        let (d, _) = store::decision(id)?;
         let prose = |label: &'static str, text: String| {
             (!text.trim().is_empty()).then(|| view! { <section class="prose"><h4>{label}</h4><p>{text}</p></section> })
         };
@@ -523,7 +529,7 @@ fn Governs(decision: EntityId) -> impl IntoView {
     let error = RwSignal::new(None::<String>);
     // Nothing to say about a decision that has not arrived yet.
     let loaded = Memo::new(move |_| store::decision(decision).is_some());
-    let governs = Memo::new(move |_| store::decision(decision).and_then(|d| ops::governs(&d).ok().flatten()));
+    let governs = Memo::new(move |_| store::decision(decision).and_then(|(d, _)| ops::governs(&d).ok().flatten()));
     let offered = Memo::new(move |_| reaches(governs.get(), &scope_filter::ordered_scopes()));
     let choose = move |ev: leptos::ev::Event| {
         let chosen = event_target_value(&ev).parse::<EntityId>().ok();
