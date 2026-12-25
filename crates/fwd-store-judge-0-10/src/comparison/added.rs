@@ -1,4 +1,4 @@
-//! What a finished store holds that no old record became: the Commons' definitions, the definition of the mark
+//! What the new store holds that no old record became: the Commons' definitions, the definition of the mark
 //! by which what fwd's own programs added is told, a former id for every record that has another id now, and for
 //! every task that was on hold the comment that gives the reason, with the event that puts the task on hold.
 //! Every one of them is worked out from the old store, and the new one must hold just these.
@@ -16,22 +16,12 @@ mod mark;
 
 pub use holds::{Holds, ON_HOLD};
 
-/// How far the new store was carried over.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Stage {
-    /// Every record that must be is carried, and nothing is added yet but the Commons' definitions.
-    Carried,
-    /// All that a data folder's store holds is there.
-    Finished,
-}
-
 /// The records of the new store that no old one became.
 type Added<'a> = Vec<(Id, &'a Record)>;
 
 /// Checks everything that was added. Gives the time that every added event bears but for the comments of holds
 /// and the Commons' definitions, which is that of the old store's latest event.
 pub fn check(
-    stage: Stage,
     (old, new): (&Store, &Store),
     pairing: &Pairing,
     translation: &Translation<'_>,
@@ -53,12 +43,6 @@ pub fn check(
         }
     }
     check_added_events(new, pairing, holds, findings);
-    if stage == Stage::Carried {
-        for (id, _) in added {
-            findings.in_store(Check::NewRecordWithoutPartner, Side::New, Some(id), None);
-        }
-        return None;
-    }
     let time = old.events.iter().map(|event| event.timestamp).max()?;
     let rules = Rules { old, new, pairing, translation, time };
     let (mark, added) = mark::check(&rules, added, findings);

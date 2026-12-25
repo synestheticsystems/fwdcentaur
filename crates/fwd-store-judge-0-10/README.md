@@ -22,9 +22,6 @@ both are only read. Two runs on the same folders write the same report.
 | `counts.tsv` | the new records of each kind in each project, and over every project of the kinds that fwd reads so; and the old records and events, those that were carried and those left for each reason |
 | `report.txt` | the rest: every count, every check with the number of places where it does not hold, and each place by its old id, its new id and the name of the property, the component or the file, never by a value |
 
-With no `--report`, `--old` and `--new` are two store files. That form judges a store to which every record was
-carried and nothing added yet but the Commons' definitions; its last line says that it is not the whole judge.
-
 `--version` alone prints the version.
 
 ## What it rests on
@@ -41,9 +38,8 @@ carried and nothing added yet but the Commons' definitions; its last line says t
   the id it has in the Commons now. The judge knows the table by its SHA-256 and refuses another, and it
   holds every line against what both catalogs say. The table it knows is kept beside its tests, at
   `src/definitions/definitions.tsv`.
-- Its tests judge a store that the program which carries stores over made of the fixture's. It is kept as that
-  program wrote it, at `tests/carried/store-0.10.sqlite`, and nothing was added to it yet but the Commons'
-  definitions.
+- Its tests judge a folder that the program which carries stores over made of the fixture's folder `migrated`.
+  It stands beside that one as the program wrote it, at `crates/fixtures/store-c8df01cc/converted`.
 
 ## What it checks
 

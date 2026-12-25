@@ -1,40 +1,31 @@
-use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
-
 use rusqlite::Connection;
 
-use super::{judge_folders, judge_stores, Judgement};
+use super::{judge, Judgement};
 use crate::carried::{carried, fixture_folder, judged as judged_in_memory, OLD, TABLE};
 use crate::findings::Check;
-use crate::folder::{DataFolder, NEW_STORE, OLD_STORE};
+use crate::folder::{DataFolder, NEW_STORE};
+use crate::kept_pair::{run, PairOfFolders};
 use crate::published_file::Things;
-use crate::store::{Component, Operation, Property, StoreFile, Value};
+use crate::store::{Component, Operation, Property, Value};
 
 mod kept_pair;
 
-fn fixture() -> PathBuf {
-    fixture_folder("migrated").join(OLD_STORE)
-}
-
-fn judged(old: &Path, new: &Path) -> Judgement {
-    judge_stores(&StoreFile::open(old).unwrap(), &StoreFile::open(new).unwrap(), &TABLE).unwrap()
-}
-
-/// The fixture's store beside one that nothing of it was carried into, which has a fault of its own.
-fn judged_beside_a_stranger(folder: &Path) -> Judgement {
-    let new = Things::new().write(folder);
-    Connection::open(&new).unwrap().execute(r#"CREATE TABLE "stray" ("id")"#, []).unwrap();
-    judged(&fixture(), &new)
-}
-
 #[test]
-fn every_check_that_does_not_hold_is_named_and_not_the_first_alone() {
-    let folder = tempfile::tempdir().unwrap();
-    let judgement = judged_beside_a_stranger(folder.path());
+fn every_check_of_the_store_and_of_the_files_that_does_not_hold_is_named_and_not_the_first_alone() {
+    // A folder with a store that nothing of the fixture's was carried into, a table too many, and no other file.
+    let scratch = tempfile::tempdir().unwrap();
+    let store = Things::new().write(scratch.path());
+    Connection::open(&store).unwrap().execute(r#"CREATE TABLE "stray" ("id")"#, []).unwrap();
+    std::fs::rename(store, scratch.path().join(NEW_STORE)).unwrap();
+    let [old, new] =
+        [&*fixture_folder("migrated"), scratch.path()].map(|path: &std::path::Path| DataFolder::read(path).unwrap());
+    let judgement = judge(&old, &new, &TABLE).unwrap();
     assert!(!judgement.passes());
     let report = judgement.to_string();
     for (check, places) in [
         (Check::TableOfNoComponent, 1),
+        (Check::SignpostMissing, 1),
+        (Check::FileMissing, 6),
         (Check::OldRecordWithoutPartner, 462),
         (Check::NewRecordWithoutPartner, 9),
         (Check::TimestampsDiffer, 0),
@@ -76,52 +67,15 @@ fn a_report_on_values_that_differ_says_none_of_them() {
 }
 
 #[test]
-fn two_runs_on_one_pair_write_the_same_report_and_leave_both_folders_as_they_were() {
-    let listing = |folder: &Path| -> BTreeMap<PathBuf, Vec<u8>> {
-        let files = std::fs::read_dir(folder).unwrap().map(|entry| entry.unwrap().path()).filter(|path| path.is_file());
-        files.map(|path| (path.clone(), std::fs::read(path).unwrap())).collect()
-    };
-    let folder = tempfile::tempdir().unwrap();
-    let new = Things::new().write(folder.path());
-    let old = fixture();
-    let before = (listing(old.parent().unwrap()), listing(folder.path()));
-    let report = judged(&old, &new).to_string();
-    assert_eq!(judged(&old, &new).to_string(), report);
-    assert_eq!((listing(old.parent().unwrap()), listing(folder.path())), before);
-}
-
-#[test]
 fn nothing_is_compared_with_an_old_store_that_does_not_hold_together() {
-    let folder = tempfile::tempdir().unwrap();
-    let old = folder.path().join("old.sqlite");
-    std::fs::copy(fixture(), &old).unwrap();
-    let file = Connection::open(&old).unwrap();
+    let pair = PairOfFolders::copied();
     // One attestation of one byte, on the first event that was stored.
     let attested =
         r#"UPDATE "_ankurah_event" SET "attestations" = x'01000000000000000100000000000000AA' WHERE "rowid" = 1"#;
-    assert_eq!(file.execute(attested, []).unwrap(), 1);
-    drop(file);
-    let judgement = judged(&old, &Things::new().write(folder.path()));
-    assert!(!judgement.passes() && judgement.comparison.is_none());
+    run(&pair.old_store(), attested);
+    let judgement = pair.judged();
+    assert!(!judgement.passes() && judgement.comparison.is_none() && judgement.census.is_none());
     let checks: Vec<Check> = judgement.findings.iter().map(|finding| finding.check).collect();
     assert_eq!(checks, [Check::Attested]);
     assert!(judgement.to_string().ends_with("so nothing was compared\n"));
-}
-
-#[test]
-fn a_folder_is_judged_by_its_store_and_by_its_files_and_both_are_named() {
-    let scratch = tempfile::tempdir().unwrap();
-    let stranger = Things::new().write(scratch.path());
-    let new = scratch.path().join("new");
-    std::fs::create_dir(&new).unwrap();
-    std::fs::rename(stranger, new.join(NEW_STORE)).unwrap();
-    let read = |path: &Path| DataFolder::read(path).unwrap();
-    let judge = || judge_folders(&read(&fixture_folder("migrated")), &read(&new), &TABLE).unwrap();
-    let judgement = judge();
-    let failed = judgement.failed_checks();
-    for check in [Check::SignpostMissing, Check::FileMissing, Check::OldRecordWithoutPartner, Check::MarkNotDefined] {
-        assert_eq!(failed.contains_key(&check), check != Check::MarkNotDefined, "{check:?}");
-    }
-    assert!(!judgement.passes());
-    assert_eq!(judge().to_string(), judgement.to_string());
 }

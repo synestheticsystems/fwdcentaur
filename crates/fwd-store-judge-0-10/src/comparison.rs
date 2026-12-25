@@ -14,7 +14,6 @@ mod left;
 mod pairing;
 mod row_order;
 
-pub use added::Stage;
 pub use content::{CarriedAsItIs, JsonIds};
 pub use left::{Account, Reason};
 pub use pairing::{EventPair, Pairing};
@@ -28,24 +27,21 @@ pub struct Comparison {
     pub left: BTreeMap<Id, Reason>,
     pub account: Account,
     pub carried_as_it_is: CarriedAsItIs,
-    /// The time that added events bear but for the comments of holds; none where nothing may be added.
+    /// The time that added events bear but for the comments of holds; none where the old store has no event.
     pub time_of_additions: Option<u64>,
     /// How each component's rows stand against the old store's. A difference here fails nothing.
     pub row_order: Vec<TableOrder>,
 }
 
-pub fn compare(old: &Store, new: &Store, table: &Table, stage: Stage, findings: &mut Findings) -> Comparison {
-    let holds = match stage {
-        Stage::Carried => added::Holds::default(),
-        Stage::Finished => added::Holds::of(old),
-    };
+pub fn compare(old: &Store, new: &Store, table: &Table, findings: &mut Findings) -> Comparison {
+    let holds = added::Holds::of(old);
     let pairing = pairing::pair(old, new, |record| holds.puts_on_hold(record), findings);
     let translation = Translation::new(old, table, &pairing.records);
     check_lines(table, old, new, findings);
     let left = left::records_left(old, table);
     check_required(table, old, |id| !left.contains_key(&id), new, findings);
     let account = left::check(old, &pairing, &left, findings);
-    let time_of_additions = added::check(stage, (old, new), &pairing, &translation, table, &holds, findings);
+    let time_of_additions = added::check((old, new), &pairing, &translation, table, &holds, findings);
     let carried_as_it_is = content::check((old, new), &pairing, &translation, table, &holds, findings);
     let row_order = row_order::compare(old, new, &pairing, &translation);
     let event_pairs = pairing.of_events(old, new).map(EventPair::of).collect();

@@ -1,10 +1,12 @@
 //! One message of the new store carried otherwise than the rules for its move have it, and one of the old store
 //! that no rule says how to carry.
 
+use std::collections::BTreeSet;
+
 use super::event_after;
 use crate::carried::{commons, commons_component, entries, own_property, Events, OLD};
 use crate::findings::Check;
-use crate::kept_pair::{became, faults_after, PairOfFiles};
+use crate::kept_pair::{became, faults_after, PairOfFolders};
 use crate::store::{Component, Event, Id, Operation, Property, Value};
 
 /// The fixture's message that begins with these words.
@@ -102,11 +104,12 @@ fn a_message_out_of_what_says_it_was_edited_or_resolved_and_one_in_it_for_nothin
             assert!(operations.iter().any(is_it), "{label}");
             operations.retain(|does| !is_it(does));
         });
-        assert_eq!(out, [Check::MembershipsDiffer, Check::OperationsDiffer, Check::ComponentsDiffer].into(), "{label}");
+        let expected = [Check::MembershipsDiffer, Check::ComponentsDiffer, Check::EditedOrResolvedDiffer];
+        assert_eq!(out, &BTreeSet::from(expected) | &[Check::OperationsDiffer].into(), "{label}");
         let into = faults_after(|new| {
             new.event(became(message(PLAIN))).operations.push(Operation::Membership(component));
         });
-        assert_eq!(into, [Check::MembershipsDiffer, Check::ComponentsDiffer].into(), "{label}");
+        assert_eq!(into, expected.into(), "{label}");
     }
 }
 
@@ -136,7 +139,7 @@ fn a_cleared_entry_of_before_a_message_was_edited_is_a_fault_where_it_is_kept() 
 /// Changes the old store's events alone. What the new one has for them differs then too, so other checks may fail
 /// beside the one asked for.
 fn assert_refused(change: impl FnOnce(&mut Events), check: Check) {
-    let pair = PairOfFiles::copied();
+    let pair = PairOfFolders::copied();
     pair.change_old(change);
     let found = pair.faults();
     assert!(found.contains(&check), "{check:?}: {found:?}");

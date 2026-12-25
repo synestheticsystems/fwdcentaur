@@ -4,7 +4,7 @@ use yrs::{ReadTxn, StateVector, Text, Transact};
 
 use crate::carried::{general, own_property, record, OLD};
 use crate::findings::Check;
-use crate::kept_pair::{became, faults_after_sql, PairOfFiles, NEW};
+use crate::kept_pair::{became, faults_after_sql, PairOfFolders, NEW};
 use crate::store::{Edit, Id, Property, State, Value};
 
 const TASK: &str = "Draw and hang the north pier's board";
@@ -38,32 +38,35 @@ fn a_row_that_says_something_else_is_a_fault() {
     let task = became(record(TASK));
     let last = NEW.events_of(&NEW.records[&task]).last().unwrap().id;
     for (sql, expected) in [
-        (r#"CREATE TABLE "stray" ("id" TEXT)"#.to_owned(), Check::TableOfNoComponent),
-        (format!(r#"UPDATE "task" SET "status" = 'stuck' WHERE "id" = '{task}'"#), Check::ColumnNotThePresentValue),
-        (format!(r#"UPDATE "title" SET "title" = NULL WHERE "id" = '{task}'"#), Check::ColumnNotThePresentValue),
-        (format!(r#"UPDATE "task" SET "reason" = 'None' WHERE "id" = '{task}'"#), Check::ColumnNotThePresentValue),
+        (r#"CREATE TABLE "stray" ("id" TEXT)"#.to_owned(), &[Check::TableOfNoComponent][..]),
+        (format!(r#"UPDATE "task" SET "status" = 'stuck' WHERE "id" = '{task}'"#), &[Check::ColumnNotThePresentValue]),
+        (format!(r#"UPDATE "title" SET "title" = NULL WHERE "id" = '{task}'"#), &[Check::ColumnNotThePresentValue]),
+        (format!(r#"UPDATE "task" SET "reason" = 'None' WHERE "id" = '{task}'"#), &[Check::ColumnNotThePresentValue]),
         (
             format!(r#"UPDATE "task" SET "labels" = jsonb('["x"]') WHERE "id" = '{task}'"#),
-            Check::ColumnNotThePresentValue,
+            &[Check::ColumnNotThePresentValue],
         ),
-        (format!(r#"DELETE FROM "title" WHERE "id" = '{task}'"#), Check::TableRowsNotTheMembers),
+        (
+            format!(r#"DELETE FROM "title" WHERE "id" = '{task}'"#),
+            &[Check::TableRowsNotTheMembers, Check::NotInEveryComponentOfItsKind],
+        ),
         (
             format!(
                 r#"DELETE FROM "_ankurah_entity_model" WHERE "entity_id" = '{task}' AND "model_key" =
                    (SELECT "model_key" FROM "_ankurah_sqlite_model_map"
                     WHERE "materialization_table_name" = 'title')"#
             ),
-            Check::MembershipRowsNotOfEvents,
+            &[Check::MembershipRowsNotOfEvents, Check::NotInEveryComponentOfItsKind],
         ),
         (
             format!(
                 r#"UPDATE "_ankurah_event" SET "attestations" = x'01000000000000000100000000000000AA'
                    WHERE "id" = '{last}'"#
             ),
-            Check::Attested,
+            &[Check::Attested],
         ),
     ] {
-        assert_eq!(faults_after_sql(&sql), [expected].into(), "{sql}");
+        assert_eq!(faults_after_sql(&sql), expected.iter().copied().collect(), "{sql}");
     }
 }
 
@@ -85,7 +88,7 @@ fn a_column_named_after_an_id_is_a_fault() {
 /// The checks that do not hold once what the record holds at present is changed, in its state and in every
 /// row that is written from it.
 fn assert_faults_in_state(id: Id, change: impl FnOnce(&mut State), expected: &[Check]) {
-    let pair = PairOfFiles::copied();
+    let pair = PairOfFolders::copied();
     pair.change_new_states(|new| change(new.records.get_mut(&id).unwrap().state.as_mut().unwrap()));
     assert_eq!(pair.faults(), expected.iter().copied().collect());
 }

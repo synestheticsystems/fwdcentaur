@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::{is_unanswerable, take, Census, MOST_OF_A_KIND, MOST_SELECTED};
 use crate::carried::{carried, commons_component, creation, general, judged, partner, record, Events, OLD};
 use crate::findings::{Check, Findings};
+use crate::kept_pair::NEW;
 use crate::store::{Component, Id, Operation, Store};
 
 const HARBOR: &str = "6f1c2a90-3b5d-4c7e-8a21-0d9e4b7c5f13";
@@ -51,8 +52,6 @@ fn take_out(new: &mut Events, old: Id, component: Component) {
 
 #[test]
 fn the_fixture_has_its_known_number_of_records_of_every_kind_in_each_project() {
-    let (census, found, counts) = taken(&carried(&OLD).store());
-    assert_eq!(found, [].into());
     let known = [
         ("principal", 11, 1),
         ("scope", 3, 0),
@@ -77,21 +76,25 @@ fn the_fixture_has_its_known_number_of_records_of_every_kind_in_each_project() {
             [((*kind, HARBOR.to_owned()), *harbor), ((*kind, ORCHARD.to_owned()), *orchard)]
         })
         .collect();
-    assert_eq!(census.by_project, known);
     let whole = [("decision", 4), ("message", 41), ("principal", 12), ("relation", 47), ("task", 22)];
-    assert_eq!(census.over_the_node, whole.into());
-    for (what, number) in [
-        ("records of the new store by their mark: task", 22),
-        ("records of the new store by a whole read: task", 22),
-        ("records of the new store that are placed in a project", 9 + 12 + 2 + 41),
-        ("messages of the old store that were edited", 2),
-        ("messages of the new store in org.ankurah.commons.records.edited", 2),
-        ("messages of the old store that were resolved", 1),
-        ("messages of the new store in org.ankurah.commons.records.closed", 1),
-        ("messages of the new store with a value: placement.project", 41),
-        ("messages of the new store with a value: message.scope", 0),
-    ] {
-        assert_eq!(counts.get(what), Some(&number), "{what}");
+    for new in [&carried(&OLD).store(), &*NEW] {
+        let (census, found, counts) = taken(new);
+        assert_eq!(found, [].into());
+        assert_eq!(census.by_project, known);
+        assert_eq!(census.over_the_node, whole.into());
+        for (what, number) in [
+            ("records of the new store by their mark: task", 22),
+            ("records of the new store by a whole read: task", 22),
+            ("records of the new store that are placed in a project", 9 + 12 + 2 + 41),
+            ("messages of the old store that were edited", 2),
+            ("messages of the new store in org.ankurah.commons.records.edited", 2),
+            ("messages of the old store that were resolved", 1),
+            ("messages of the new store in org.ankurah.commons.records.closed", 1),
+            ("messages of the new store with a value: placement.project", 41),
+            ("messages of the new store with a value: message.scope", 0),
+        ] {
+            assert_eq!(counts.get(what), Some(&number), "{what}");
+        }
     }
 }
 

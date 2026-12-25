@@ -1,11 +1,11 @@
-//! The judgement on the fixture's store and the one that it was carried over to, as files: that it passes, and
-//! which checks do not hold once one thing in it is wrong.
+//! The judgement on the fixture's folder and the one that was made of it: that it passes, and which checks do not
+//! hold once one thing in its store is wrong.
 
 use std::collections::BTreeMap;
 
 use crate::carried::{creation, entries, general, record, Events, OLD};
 use crate::findings::Check;
-use crate::kept_pair::{became, faults_after, PairOfFiles};
+use crate::kept_pair::{became, faults_after, run, PairOfFolders};
 use crate::store::{Entries, Event, Id, Operation, Origin, Property, Value};
 
 mod events;
@@ -24,34 +24,82 @@ fn event_after(events: &mut Events, parent: Id, entries: Entries) -> Event {
     event
 }
 
-#[test]
-fn the_kept_pair_passes_with_the_counts_of_the_fixture() {
-    let judgement = PairOfFiles::copied().judged();
-    let report = judgement.to_string();
-    assert!(judgement.passes(), "{report}");
-    let counts = [
+fn counts_of_the_fixture() -> BTreeMap<String, u64> {
+    let mut counts = BTreeMap::new();
+    let mut count = |what: &str, number: u64| assert!(counts.insert(what.to_owned(), number).is_none(), "{what}");
+    for (what, number) in [
         ("old records", 729),
         ("old events", 928),
-        ("new records", 524),
-        ("new events", 721),
+        ("new records", 709),
+        ("new events", 915),
         ("pairs of records", 462),
         ("pairs of events", 659),
         ("new records without a partner: definitions of the Commons' mint", 62),
+        ("former ids: carried", 8),
+        ("former ids: added", 171),
+        ("new records without a partner: comments of holds", 14),
+        ("new events without a partner in carried records: a task put on hold", 9),
         ("entries of last-writer-wins changes compared", 3388),
         ("entries under a task's hold", 41),
         ("edits of texts compared", 58),
         ("descriptions compared after the event that set them", 12),
-        ("present last-writer-wins values compared", 3104),
+        ("present last-writer-wins values compared", 3095),
         ("present texts compared", 59),
         ("logs of edits compared", 45),
         ("references to records that the old store does not hold", 1),
         ("strings of an id's shape that name no old record: notification.originator", 1),
-        ("cleared entries that said a message had none, left out: message.edited", 27),
-        ("cleared entries that said a message had none, left out: message.edited_by", 27),
-        ("cleared entries that said a message had none, left out: message.resolved", 27),
-        ("cleared entries that said a message had none, left out: message.resolved_by", 27),
-    ];
-    assert_eq!(judgement.counts, counts.map(|(what, number)| (what.to_owned(), number)).into());
+        ("messages of the old store that were edited", 2),
+        ("messages of the new store in org.ankurah.commons.records.edited", 2),
+        ("messages of the old store that were resolved", 1),
+        ("messages of the new store in org.ankurah.commons.records.closed", 1),
+        ("records of the new store that are placed in a project", 64),
+    ] {
+        count(what, number);
+    }
+    for property in ["edited", "edited_by", "resolved", "resolved_by"] {
+        count(&format!("cleared entries that said a message had none, left out: message.{property}"), 27);
+    }
+    for (kind, number) in [
+        ("task", 22),
+        ("scope", 3),
+        ("decision", 4),
+        ("message", 41),
+        ("relation", 47),
+        ("notification", 26),
+        ("principal", 12),
+        ("codeanchor", 5),
+        ("formerid", 179),
+        ("sessionconversation", 2),
+        ("intention", 9),
+        ("quotation", 12),
+        ("repository", 2),
+    ] {
+        count(&format!("records of the new store by their mark: {kind}"), number);
+        count(&format!("records of the new store by a whole read: {kind}"), number);
+    }
+    for (property, number) in [
+        ("placement.project", 41),
+        ("org.ankurah.commons.records.created.by", 41),
+        ("message.status", 41),
+        ("message.context", 41),
+        ("message.task", 26),
+        ("message.anchor", 3),
+        ("message.scope", 0),
+        ("message.decision", 4),
+        ("org.ankurah.commons.messaging.message.reply_to", 3),
+        ("org.ankurah.commons.messaging.message.thread", 3),
+    ] {
+        count(&format!("messages of the new store with a value: {property}"), number);
+    }
+    counts
+}
+
+#[test]
+fn the_kept_pair_passes_with_the_counts_of_the_fixture() {
+    let judgement = PairOfFolders::copied().judged();
+    let report = judgement.to_string();
+    assert!(judgement.passes(), "{report}");
+    assert_eq!(judgement.counts, counts_of_the_fixture());
     let became_of_them = [
         "462\t659\tcarried",
         "1\t1\tsystem root",
@@ -83,9 +131,10 @@ fn memberships_that_stand_in_another_order_among_themselves_are_no_fault() {
 
 #[test]
 fn two_rows_exchanged_are_listed_under_their_table_and_fail_nothing() {
-    let pair = PairOfFiles::copied();
+    let pair = PairOfFolders::copied();
     // The first two of the table's rows.
-    pair.run_on_new(
+    run(
+        &pair.new_store(),
         r#"UPDATE "notification" SET "rowid" = -1 WHERE "rowid" = 27;
            UPDATE "notification" SET "rowid" = 27 WHERE "rowid" = 28;
            UPDATE "notification" SET "rowid" = 28 WHERE "rowid" = -1"#,
@@ -100,13 +149,13 @@ fn two_rows_exchanged_are_listed_under_their_table_and_fail_nothing() {
 
 #[test]
 fn two_faults_are_both_named_and_no_value_is_said() {
-    let pair = PairOfFiles::copied();
+    let pair = PairOfFolders::copied();
     let title = Property::Defined(general("title").1);
     let task = became(record("Sweep the pier"));
     pair.change_new(|new| {
         entries(new.event(task)).insert(title, Some(Value::Text("Sweep the other pier".to_owned()))).unwrap();
     });
-    pair.run_on_new(r#"CREATE TABLE "stray" ("id" TEXT)"#);
+    run(&pair.new_store(), r#"CREATE TABLE "stray" ("id" TEXT)"#);
     let judgement = pair.judged();
     let report = judgement.to_string();
     let failed = judgement.failed_checks();

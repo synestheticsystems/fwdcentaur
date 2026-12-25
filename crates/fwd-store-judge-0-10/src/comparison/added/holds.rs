@@ -20,7 +20,6 @@ pub const ON_HOLD: &str = "on_hold";
 const MIGRATION: &str = "ankurah-0.10/hold-reason";
 
 /// The holds that stand in the old store.
-#[derive(Default)]
 pub struct Holds<'a> {
     /// The old property that says how a task stands.
     status: Option<Property>,

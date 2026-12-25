@@ -7,7 +7,7 @@ use crate::carried::{
     commons_component, creation, entries, general, own_property, record, rewrite, Events, OLD, TABLE,
 };
 use crate::findings::Check;
-use crate::kept_pair::{became, faults_after};
+use crate::kept_pair::{became, faults_after, replaced};
 use crate::store::{Component, Entries, Event, Id, Operation, Property, TextChange, Value};
 
 /// A task that has many events, and one that has its creation event alone.
@@ -39,21 +39,6 @@ fn edit(new: &mut Events, record: Id) -> &mut TextChange {
         _ => None,
     });
     edits.next().unwrap()
-}
-
-/// The same edit with each of the pairs in `exchanged` in the other's place, all of one length.
-fn replaced(edit: &TextChange, exchanged: &[(&str, &str)]) -> TextChange {
-    let mut bytes = edit.bytes.clone();
-    let mut any = false;
-    for (from, to) in exchanged {
-        assert_eq!(from.len(), to.len());
-        if let Some(at) = edit.bytes.windows(from.len()).position(|window| window == from.as_bytes()) {
-            bytes[at..at + to.len()].copy_from_slice(to.as_bytes());
-            any = true;
-        }
-    }
-    assert!(any, "the edit has none of {exchanged:?}");
-    TextChange::read(bytes).unwrap()
 }
 
 #[test]
@@ -178,7 +163,8 @@ fn a_task_without_its_membership_in_the_title_is_a_fault() {
         let operations = &mut new.event(became(record(UNTOUCHED))).operations;
         operations.retain(|does| !matches!(does, Operation::Membership(component) if *component == title));
     });
-    assert_eq!(found, [Check::MembershipsDiffer, Check::ComponentsDiffer].into());
+    let expected = [Check::MembershipsDiffer, Check::ComponentsDiffer, Check::NotInEveryComponentOfItsKind];
+    assert_eq!(found, expected.into());
 }
 
 #[test]
@@ -198,7 +184,7 @@ fn a_text_under_the_key_of_another_is_a_fault() {
     let [what, why] = ["description", "reason"].map(|name| general(name).1.to_string());
     let found = faults_after(|new| {
         let edit = edit(new, became(record(EDITED)));
-        *edit = replaced(edit, &[(&what, &why), (&why, &what)]);
+        *edit = replaced(edit, &[(what.clone(), why.clone()), (why, what)]).unwrap();
     });
     assert_eq!(found, [Check::TextEditDiffers, Check::PresentTextDiffers].into());
 }

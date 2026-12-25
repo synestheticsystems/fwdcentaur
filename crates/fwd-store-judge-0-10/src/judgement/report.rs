@@ -61,15 +61,14 @@ impl ReportFolder {
     ) -> Result<(), ReportError> {
         let old_sha256 = sha256_of(&old.path_of(OLD_STORE))?;
         let new_sha256 = sha256_of(&new.path_of(NEW_STORE))?;
-        let passed = judgement.passes();
-        let heading = if passed { "The new folder passes" } else { "The new folder does not pass" };
         let stores = format!("The old store's SHA-256: {old_sha256}\nThe new store's SHA-256: {new_sha256}");
-        self.file("report.txt", &format!("{heading}\n{stores}\n{judgement}"))?;
+        self.file("report.txt", &format!("{}\n{stores}\n{judgement}", judgement.verdict()))?;
         self.file("record-map.tsv", &record_map(judgement))?;
         self.file("event-map.tsv", &event_map(judgement))?;
         self.file("not-carried.tsv", &not_carried(judgement, table))?;
         self.file("counts.tsv", &counts(judgement))?;
-        let verdict = json!({ "passed": passed, "old_store_sha256": old_sha256, "new_store_sha256": new_sha256 });
+        let verdict =
+            json!({ "passed": judgement.passes(), "old_store_sha256": old_sha256, "new_store_sha256": new_sha256 });
         self.file(VERDICT, &format!("{verdict}\n"))
     }
 

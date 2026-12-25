@@ -5,7 +5,7 @@ use serde_json::json;
 use super::event_after;
 use crate::carried::{entries, own_property, record, OLD, TABLE};
 use crate::findings::Check;
-use crate::kept_pair::{became, PairOfFiles};
+use crate::kept_pair::{became, PairOfFolders};
 use crate::store::{Entries, Id, Property, Value};
 
 #[test]
@@ -13,7 +13,7 @@ fn a_second_event_on_a_definition_that_is_not_carried_is_a_fault() {
     let minted = TABLE.component("text.quotation").unwrap().old_id;
     let moved = own_property(&OLD, "task", "title");
     for definition in [minted, moved] {
-        let pair = PairOfFiles::copied();
+        let pair = PairOfFolders::copied();
         pair.change_old(|old| {
             let second = event_after(old, definition, Entries::new());
             old.events.push(second);
@@ -25,7 +25,7 @@ fn a_second_event_on_a_definition_that_is_not_carried_is_a_fault() {
 /// Has both stores say `value` under fwd's property in the event, where it names a record that is not carried.
 fn assert_names_a_left_record(label: &str, name: &str, event: Id, value: &Value) {
     let property = own_property(&OLD, label, name);
-    let pair = PairOfFiles::copied();
+    let pair = PairOfFolders::copied();
     pair.change_old(|old| {
         entries(old.event(event)).insert(Property::Defined(property), Some(value.clone())).unwrap();
     });

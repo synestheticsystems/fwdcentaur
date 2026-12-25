@@ -1,38 +1,29 @@
-use std::collections::BTreeSet;
-
-use super::Stage;
-use crate::carried::{carried, carried_alone, creation, faults_after, judged, new_component, OLD, TABLE};
-use crate::comparison::compare;
-use crate::findings::{Check, Findings};
+use crate::carried::{carried, carried_alone, creation, faults, faults_after, judged, new_component, OLD};
+use crate::findings::Check;
+use crate::kept_pair::NEW;
 use crate::store::{Id, Operation};
 
 #[test]
 fn what_the_fixture_gets_besides_has_its_known_counts() {
-    let (_, counts, comparison) = judged(&OLD, &carried(&OLD).store());
-    for (what, number) in [
-        ("former ids: carried", 8),
-        ("former ids: added", 171),
-        ("new records without a partner: comments of holds", 14),
-        ("new events without a partner in carried records: a task put on hold", 9),
-    ] {
-        assert_eq!(counts.get(what), Some(&number), "{what}");
+    for new in [&carried(&OLD).store(), &*NEW] {
+        let (_, counts, comparison) = judged(&OLD, new);
+        for (what, number) in [
+            ("former ids: carried", 8),
+            ("former ids: added", 171),
+            ("new records without a partner: comments of holds", 14),
+            ("new events without a partner in carried records: a task put on hold", 9),
+        ] {
+            assert_eq!(counts.get(what), Some(&number), "{what}");
+        }
+        assert_eq!(comparison.time_of_additions, Some(1798146263270));
     }
-    assert_eq!(comparison.time_of_additions, Some(1798146263270));
 }
 
 #[test]
-fn a_store_that_nothing_was_added_to_passes_as_carried_and_not_as_finished() {
-    let new = carried_alone(&OLD).store();
-    let found = |stage, new: &_| -> BTreeSet<Check> {
-        let mut findings = Findings::default();
-        compare(&OLD, new, &TABLE, stage, &mut findings);
-        findings.into_parts().0.into_iter().map(|finding| finding.check).collect()
-    };
-    assert_eq!(found(Stage::Carried, &new), [].into());
+fn a_store_that_nothing_was_added_to_lacks_the_former_ids_and_what_became_of_the_holds() {
+    let found = faults(&OLD, &carried_alone(&OLD).store());
     let missing = [Check::FormerIdMissing, Check::NotOneCommentOfAHold, Check::NumberOfEventsDiffers];
-    assert_eq!(found(Stage::Finished, &new), missing.into());
-    let too_much = found(Stage::Carried, &carried(&OLD).store());
-    assert!(too_much.is_superset(&[Check::NewRecordWithoutPartner, Check::NewEventWithoutPartner].into()));
+    assert_eq!(found, missing.into());
 }
 
 #[test]

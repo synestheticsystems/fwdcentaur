@@ -10,7 +10,7 @@ use std::sync::LazyLock;
 use sha2::{Digest, Sha256};
 use yrs::{ReadTxn, Text, Transact};
 
-use crate::comparison::{compare, Comparison, Stage};
+use crate::comparison::{compare, Comparison};
 use crate::definitions::{Table, GENERAL};
 use crate::findings::{Check, Finding, Findings, Side};
 use crate::store::Table as Rows;
@@ -49,7 +49,7 @@ pub static TABLE: LazyLock<Table> =
 /// Compares `new` with `old` and gives what was found.
 pub fn judged(old: &Store, new: &Store) -> (Vec<Finding>, BTreeMap<String, u64>, Comparison) {
     let mut findings = Findings::default();
-    let comparison = compare(old, new, &TABLE, Stage::Finished, &mut findings);
+    let comparison = compare(old, new, &TABLE, &mut findings);
     let (found, counts) = findings.into_parts();
     (found, counts, comparison)
 }

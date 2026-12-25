@@ -1,10 +1,9 @@
-//! The judgement on two stores, or on two data folders: what was checked, what does not hold, and what was
-//! counted.
+//! The judgement on two data folders: what was checked, what does not hold, and what was counted.
 
 use std::collections::BTreeMap;
 use std::fmt;
 
-use crate::comparison::{compare, Account, CarriedAsItIs, Comparison, JsonIds, Stage, TableOrder};
+use crate::comparison::{compare, Account, CarriedAsItIs, Comparison, JsonIds, TableOrder};
 use crate::definitions::Table;
 use crate::findings::{Check, Finding, Findings, Side};
 use crate::folder::{self, DataFolder, FolderError, NEW_STORE, OLD_STORE};
@@ -22,29 +21,22 @@ pub struct Judgement {
     /// Missing where the old store does not hold together: then the judge does not read it rightly, and
     /// nothing said of the new one would mean anything.
     comparison: Option<Comparison>,
-    /// Missing there too, and where two stores were judged and not two folders.
+    /// Missing there too.
     census: Option<Census>,
 }
 
-/// Judges the store in the new format in `new` against the one in the former format in `old`, as a store that
-/// every record was carried to and nothing added to yet.
-pub fn judge_stores(old: &StoreFile, new: &StoreFile, table: &Table) -> Result<Judgement, FileError> {
-    let mut findings = Findings::default();
-    let compared = compare_stores(old, new, table, Stage::Carried, &mut findings)?;
-    Ok(Judgement::new(findings, compared.map(|compared| compared.comparison), None))
-}
-
 /// Judges the data folder `new` as the one that `old` was carried over to.
-pub fn judge_folders(old: &DataFolder, new: &DataFolder, table: &Table) -> Result<Judgement, FolderError> {
+pub fn judge(old: &DataFolder, new: &DataFolder, table: &Table) -> Result<Judgement, FolderError> {
     let mut findings = Findings::default();
     let (old_store, new_store) = (StoreFile::open(&old.path_of(OLD_STORE))?, StoreFile::open(&new.path_of(NEW_STORE))?);
-    let compared = compare_stores(&old_store, &new_store, table, Stage::Finished, &mut findings)?;
+    let compared = compare_stores(&old_store, &new_store, table, &mut findings)?;
     let ids = compared.as_ref().map(|compared| JsonIds::new(&compared.old, &compared.comparison.pairing.records));
     folder::check(old, new, ids.as_ref(), &mut findings)?;
     let census = compared
         .as_ref()
         .map(|compared| census::take(&compared.old, &compared.new, &compared.comparison.pairing, &mut findings));
-    Ok(Judgement::new(findings, compared.map(|compared| compared.comparison), census))
+    let (findings, counts) = findings.into_parts();
+    Ok(Judgement { findings, counts, comparison: compared.map(|compared| compared.comparison), census })
 }
 
 /// Two stores that were read, and how they compare.
@@ -59,7 +51,6 @@ fn compare_stores(
     old: &StoreFile,
     new: &StoreFile,
     table: &Table,
-    stage: Stage,
     findings: &mut Findings,
 ) -> Result<Option<Compared>, FileError> {
     let old_store = read::<Former>(old, Side::Old, findings)?;
@@ -77,18 +68,21 @@ fn compare_stores(
     findings.count("old events", old_store.events.len() as u64);
     findings.count("new records", new_store.records.len() as u64);
     findings.count("new events", new_store.events.len() as u64);
-    let comparison = compare(&old_store, &new_store, table, stage, findings);
+    let comparison = compare(&old_store, &new_store, table, findings);
     Ok(Some(Compared { old: old_store, new: new_store, comparison }))
 }
 
 impl Judgement {
-    fn new(findings: Findings, comparison: Option<Comparison>, census: Option<Census>) -> Self {
-        let (findings, counts) = findings.into_parts();
-        Self { findings, counts, comparison, census }
-    }
-
     pub fn passes(&self) -> bool {
         self.findings.is_empty() && self.comparison.is_some()
+    }
+
+    pub fn verdict(&self) -> &'static str {
+        if self.passes() {
+            "The new folder passes"
+        } else {
+            "The new folder does not pass"
+        }
     }
 
     /// Each check that does not hold, with the number of places where it does not.
@@ -101,7 +95,7 @@ impl Judgement {
     }
 }
 
-/// Everything the judge has to say, a line for each thing, the same for the same two stores. It names records,
+/// Everything the judge has to say, a line for each thing, the same for the same two folders. It names records,
 /// events, properties and files, and never a value.
 impl fmt::Display for Judgement {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
