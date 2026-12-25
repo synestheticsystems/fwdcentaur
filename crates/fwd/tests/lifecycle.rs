@@ -898,8 +898,8 @@ struct Relay {
 /// From when a [`Relay`] holds back what the daemon says on a socket.
 #[derive(Clone, Copy)]
 enum Hold {
-    /// After the daemon's first message, its presence, which lets the command's node join the
-    /// project's system: the node waits for the answers to its first queries, and is never ready.
+    /// After the daemon's first message, its presence, with which the command's node has joined it:
+    /// the node waits for the answers to its first queries, and is never ready.
     AfterPresence,
     /// From the `nth` request of the command's node that names this entity (the first is 1), which a
     /// command whose node is ready makes once it comes to the entity: a command finds the project
