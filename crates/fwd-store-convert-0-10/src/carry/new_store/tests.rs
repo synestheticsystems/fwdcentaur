@@ -11,12 +11,13 @@ use crate::carry::c8df01cc::made::Made;
 use crate::carry::c8df01cc::shapes::{PropertyId as Old, Value};
 use crate::carry::plan::Plan;
 
-/// A translation of a store with one component and three records in it, of which the first has a second event.
+/// A translation of a store with records in one component. In a new one they are three, of which the first has a
+/// second event.
 struct Small {
     scratch: TempDir,
     translation: Translation,
-    /// The old ids of the three records.
-    records: [Id32; 3],
+    /// The old ids of its records.
+    records: Vec<Id32>,
     property: Id32,
 }
 
@@ -27,9 +28,13 @@ impl Small {
         let named = |name_of_it: &str| [(name, Some(Value::String(name_of_it.into())))];
         let records = ["north", "east", "west"].map(|side| made.record(&[berth], &named(side)));
         made.update(records[0], &[], &named("north by east"));
+        Self::of(made, records.into(), name)
+    }
+
+    fn of(made: Made, records: Vec<Id32>, property: Old) -> Self {
         let plan = Plan { not_carried: [(made.root, "system root")].into(), ..Plan::default() };
         let translation = Translation::of(&made.survey().unwrap(), &plan).unwrap();
-        let Old::EntityId(property) = name else { panic!("a property of Ankurah's own") };
+        let Old::EntityId(property) = property else { panic!("a property of Ankurah's own") };
         Self { scratch: TempDir::new().unwrap(), translation, records, property }
     }
 
@@ -87,11 +92,38 @@ fn a_store_that_is_written_is_one_file_in_which_every_record_stands() {
     assert_eq!(names, ["north by east", "east", "west"]);
 }
 
+/// Two events of one generation are told apart by their ids, which are others in the new store. So no value may
+/// stand by that, and where the later write or the only one gives it, the order of the import changes nothing.
+#[test]
+fn a_record_keeps_its_values_where_two_events_followed_the_same_one() {
+    let mut made = Made::with_a_root();
+    let (berth, name) = made.component("berth", "name");
+    let keeper = made.property(berth, "keeper", "lww", "string");
+    let string = |string: &str| Some(Value::String(string.into()));
+    let mut parted = |of_the_other: Old| {
+        let record = made.record(&[berth], &[(name, string("north")), (keeper, string("mira"))]);
+        let creation = made.head(&record);
+        made.update_after(creation.clone(), record, &[], &[(name, string("east"))]);
+        made.update_after(creation, record, &[], &[(of_the_other, string("wren"))]);
+        record
+    };
+    let [two_last_events, joined] = [parted(keeper), parted(name)];
+    made.update(joined, &[], &[(name, string("west"))]);
+    let small = Small::of(made, vec![two_last_events, joined], name);
+    small.write().unwrap_or_else(|error| panic!("{error}"));
+
+    let store = Connection::open(small.path()).unwrap();
+    let mut rows = store.prepare(r#"SELECT "name", "keeper" FROM "berth" ORDER BY "rowid""#).unwrap();
+    let rows = rows.query_map([], |row| Ok([row.get(0)?, row.get(1)?])).unwrap();
+    let rows: Vec<[String; 2]> = rows.map(Result::unwrap).collect();
+    assert_eq!(rows, [["east", "wren"], ["west", "mira"]]);
+}
+
 #[test]
 fn the_rows_of_a_table_come_to_stand_in_the_order_that_is_given() {
     let small = Small::new();
     let places = |record: &Id32| small.translation.records.iter().position(|of| of.old == *record).unwrap();
-    let [north, east, west] = small.records.each_ref().map(places);
+    let [north, east, west] = [0, 1, 2].map(|nth| places(&small.records[nth]));
     let row_order = RowOrder { records: vec![west, north, east], contradicted: vec![] };
     write(&small.path(), &[], &small.translation, &row_order).unwrap();
     let store = Connection::open(small.path()).unwrap();
@@ -206,13 +238,13 @@ fn a_store_that_something_still_has_open_is_not_done_with() {
     small.write().unwrap();
     let open = Connection::open(small.path()).unwrap();
     open.execute_batch(r#"SELECT count(*) FROM "_ankurah_entity""#).unwrap();
-    let left = fold(&small.path());
+    let left = close(&small.path());
     assert!(
         matches!(&left, Err(NewStoreError::NotOneFile(beside)) if beside.starts_with(small.scratch.path())),
         "{left:?}"
     );
     drop(open);
-    fold(&small.path()).unwrap();
+    close(&small.path()).unwrap();
 }
 
 #[test]
@@ -224,6 +256,6 @@ fn a_store_that_sqlite_finds_damaged_is_refused_with_what_it_finds() {
         UPDATE "sqlite_schema" SET "sql" = 'CREATE TABLE "a" ("b" NOT NULL)' WHERE "name" = 'a';"#;
     store.execute_batch(not_as_declared).unwrap();
     drop(store);
-    let damaged = fold(&small.path());
+    let damaged = close(&small.path());
     assert!(matches!(&damaged, Err(NewStoreError::Damaged(found)) if found == &["NULL value in a.b"]), "{damaged:?}");
 }

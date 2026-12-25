@@ -51,15 +51,16 @@ mod tests {
     fn it_stands_beside_its_destination_for_its_owner_alone_and_is_gone_after_the_run_even_after_a_panic() {
         let scratch = TempDir::new().unwrap();
         let destination = scratch.path().join("new");
-        let run = catch_unwind(|| {
-            let staging = Staging::beside(&destination).unwrap();
-            assert_eq!(staging.path().parent(), Some(scratch.path()));
-            assert_eq!(fs::metadata(staging.path()).unwrap().permissions().mode() & 0o777, 0o700);
-            assert!(!destination.exists());
-            fs::write(staging.path().join("half a store"), "").unwrap();
+        let staging = Staging::beside(&destination).unwrap();
+        let path = staging.path().to_owned();
+        assert_eq!((path.parent(), destination.exists()), (Some(scratch.path()), false));
+        assert_eq!(fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o700);
+        fs::write(path.join("half a store"), "").unwrap();
+        let run = catch_unwind(move || {
+            let _staging = staging;
             panic!("the run fails");
         });
-        assert!(run.is_err());
+        assert!(run.is_err() && !path.exists());
         assert_eq!(fs::read_dir(scratch.path()).unwrap().count(), 0);
     }
 

@@ -7,7 +7,6 @@ use std::sync::{Arc, Mutex};
 
 use tracing::dispatcher::{self, Dispatch};
 use tracing::field::{Field, Visit};
-use tracing::level_filters::LevelFilter;
 use tracing::span::{Attributes, Id, Record};
 use tracing::{Event, Level, Metadata, Subscriber};
 
@@ -43,10 +42,6 @@ struct Warnings(Arc<Mutex<Vec<String>>>);
 impl Subscriber for Warnings {
     fn enabled(&self, metadata: &Metadata<'_>) -> bool {
         metadata.is_event() && *metadata.level() <= Level::WARN
-    }
-
-    fn max_level_hint(&self) -> Option<LevelFilter> {
-        Some(LevelFilter::WARN)
     }
 
     fn event(&self, event: &Event<'_>) {

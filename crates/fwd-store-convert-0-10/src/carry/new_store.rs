@@ -61,7 +61,7 @@ pub fn write(
     log::without_a_warning(import::import(path, components, translation, row_order))?;
     let definitions: Vec<Event> = components.iter().flat_map(MintedComponent::definitions).collect();
     log::without_a_warning(read_back::read_back(path, &written(&definitions, translation)))?;
-    fold(path)
+    close(path)
 }
 
 /// The events of each record that is written, those of the engine's own writing among them, whose creation
@@ -76,19 +76,18 @@ async fn open(path: &Path) -> Result<SqliteStorageEngine, NewStoreError> {
     SqliteStorageEngine::open(path).await.map_err(|error| NewStoreError::Open(error.into()))
 }
 
-/// Takes the write-ahead log into the file, so that the one file is the whole store.
-fn fold(path: &Path) -> Result<(), NewStoreError> {
+/// Has SQLite check the store, and leaves it as the one file that is all of it.
+fn close(path: &Path) -> Result<(), NewStoreError> {
     let store = Connection::open(path)?;
     // An index of the engine's calls it.
     register_id_bytes(&store)?;
-    store.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |_| Ok(()))?;
     let mut check = store.prepare("PRAGMA integrity_check")?;
     let found = check.query_map([], |row| row.get(0))?.collect::<Result<Vec<String>, _>>()?;
     drop(check);
     if found != ["ok"] {
         return Err(NewStoreError::Damaged(found));
     }
-    // The last connection to a database takes away what SQLite keeps beside it.
+    // The last connection to a database takes its write-ahead log into the file, and the log away.
     store.close().map_err(|(_, error)| error)?;
     sidecar_of(path).map_or(Ok(()), |beside| Err(NewStoreError::NotOneFile(beside)))
 }

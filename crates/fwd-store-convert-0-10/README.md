@@ -152,7 +152,8 @@ rows: that changes no record and writes its rows anew.
 The store is then read back through the engine. It must hold the events that were written and no others, each
 record with the head and the components that its events give; every state must decode, and every value name
 the event that wrote it; and no table or column may have an id for its name. A warning of Ankurah's while it
-writes or reads fails the run. At the end the write-ahead log is folded into the file and SQLite checks it.
+writes or reads fails the run. At the end SQLite checks the file, which is then the whole store: no
+write-ahead log is left beside it.
 
 ## Where things are
 
