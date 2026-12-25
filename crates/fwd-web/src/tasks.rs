@@ -374,7 +374,7 @@ pub fn TaskDetail(id: EntityId) -> impl IntoView {
         };
         let status = ops::shown_status(&t).ok().filter(|status| *status != ShownStatus::OnHold);
         let hold = t.hold().unwrap_or(None);
-        let created_by = t.created_by().ok().map(|p| store::handle_of(EntityId::from(p))).unwrap_or_default();
+        let created_by = t.created_by().ok().and_then(|p| p.id().ok()).map(store::handle_of).unwrap_or_default();
         view! {
             <header class="detail-head">
                 <h3>{t.title().unwrap_or_default()}</h3>

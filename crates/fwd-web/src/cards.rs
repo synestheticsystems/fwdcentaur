@@ -289,14 +289,13 @@ impl Page {
             let marked = async move {
                 match write(held, &missing, status).await {
                     Ok(()) => Ok(()),
-                    // The daemon may have taken the write all the same. Ankurah's commit (at
-                    // f8e85d2, core/src/transaction/commit.rs) sends the transaction to the daemon,
-                    // then writes it to the page's own store, retrying on a conflict; the daemon's
-                    // echo of the same changes to the page's live queries lands there meanwhile, and
-                    // the retries run out: marking 220 notifications read failed with "TOCTOU
-                    // attempts exhausted" every time while the daemon held all 220 read (task
-                    // kH7MFKfH). So the page asks the daemon once whether it holds them marked, and
-                    // says the write failed only when it does not.
+                    // The daemon may have taken the write all the same. Ankurah's commit sends the
+                    // transaction to the daemon, then writes it to the page's own store, retrying on
+                    // a conflict; the daemon's echo of the same changes to the page's live queries
+                    // lands there meanwhile, and the retries run out: marking 220 notifications read
+                    // failed with "TOCTOU attempts exhausted" every time while the daemon held all
+                    // 220 read (task kH7MFKfH). So the page asks the daemon once whether it holds
+                    // them marked, and says the write failed only when it does not.
                     Err(e) => {
                         let left = unmarked(self.whose, &ids, status).await;
                         if left == Some(0) {
@@ -394,7 +393,7 @@ impl Page {
             }
             Item::Section(_) | Item::Fold(_) => return None,
         };
-        let author = message.author().ok().map(|a| store::handle_of(EntityId::from(a))).unwrap_or_default();
+        let author = message.author().ok().and_then(|a| a.id().ok()).map(store::handle_of).unwrap_or_default();
         let priority = message.priority().map(|p| p.to_string()).unwrap_or_default();
         Some(format!("{author}, priority {priority}. {}", ops::text(message.content()).unwrap_or_default()))
     }

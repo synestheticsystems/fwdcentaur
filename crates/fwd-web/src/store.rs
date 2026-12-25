@@ -459,7 +459,7 @@ pub struct Arrivals(Arc<Mutex<HashMap<EntityId, ArcTrigger>>>);
 
 impl Arrivals {
     /// Hears what `query`, a query of one view, gains and loses, for as long as the guard is kept.
-    pub fn watch<V: View + Clone + Send + Sync + 'static>(&self, query: &LiveQuery<V>) -> SubscriptionGuard {
+    pub fn watch<V: View + Views + Clone + Send + Sync + 'static>(&self, query: &LiveQuery<V>) -> SubscriptionGuard {
         self.hear(query, V::id)
     }
 
@@ -1208,7 +1208,7 @@ fn dependency(to: EntityId, found: Option<Followed<Option<TaskStatus>>>) -> rule
 }
 
 pub fn message_count(task: EntityId, messages: &[MessageView]) -> usize {
-    messages.iter().filter(|m| m.task().ok().flatten().map(EntityId::from) == Some(task)).count()
+    messages.iter().filter(|m| m.task().ok().flatten().and_then(|r| r.id().ok()) == Some(task)).count()
 }
 
 #[cfg(test)]

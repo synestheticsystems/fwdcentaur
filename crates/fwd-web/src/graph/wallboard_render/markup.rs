@@ -13,7 +13,7 @@ use std::collections::HashMap;
 /// The number of messages on each task that has any, counted in one pass over them all.
 pub(super) fn message_counts(messages: &[MessageView]) -> HashMap<EntityId, usize> {
     let mut counts = HashMap::new();
-    for task in messages.iter().filter_map(|m| m.task().ok().flatten().map(EntityId::from)) {
+    for task in messages.iter().filter_map(|m| m.task().ok().flatten().and_then(|r| r.id().ok())) {
         *counts.entry(task).or_default() += 1;
     }
     counts
