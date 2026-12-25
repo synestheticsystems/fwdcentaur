@@ -15,7 +15,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 pub use self::answer::Unlike;
-use self::copy::Copy;
+use self::copy::ServedCopy;
 use crate::folder::{DataFolder, FolderError};
 use crate::program::{in_words, Program, Running, Waiting};
 use crate::stop::Stop;
@@ -74,7 +74,7 @@ impl OldBuild {
         told: &mut String,
         stop: Stop,
     ) -> Result<(), OldBuildError> {
-        let copy = Copy::of(folder, destination)?;
+        let copy = ServedCopy::of(folder, destination)?;
         let done = self.ask_for_each(projects, &copy, told, stop);
         if done.is_err() {
             tell(told, "the daemon", &copy.printed("daemon")?);
@@ -85,7 +85,7 @@ impl OldBuild {
     fn ask_for_each(
         &self,
         projects: &[String],
-        copy: &Copy,
+        copy: &ServedCopy,
         told: &mut String,
         stop: Stop,
     ) -> Result<(), OldBuildError> {
@@ -97,7 +97,7 @@ impl OldBuild {
     }
 
     /// Starts the daemon and waits until it answers, so that no command has to: one gives up after ten seconds.
-    fn serve(&self, copy: &Copy, told: &mut String, stop: Stop) -> Result<Running, OldBuildError> {
+    fn serve(&self, copy: &ServedCopy, told: &mut String, stop: Stop) -> Result<Running, OldBuildError> {
         let began = Instant::now();
         let mut daemon = copy.serve(&self.program)?;
         while !copy.is_served_by(&daemon) {
@@ -114,7 +114,7 @@ impl OldBuild {
         Ok(daemon)
     }
 
-    fn ask(&self, project: &str, copy: &Copy, told: &mut String, stop: Stop) -> Result<(), OldBuildError> {
+    fn ask(&self, project: &str, copy: &ServedCopy, told: &mut String, stop: Stop) -> Result<(), OldBuildError> {
         const CALL: &str = "migrate";
         // It is not to start another daemon where the one that was started here has ended.
         let arguments = ["--project", project, "--format", "json", "--no-autostart", "admin", "migrate"];
@@ -139,7 +139,7 @@ impl OldBuild {
 
     /// Asks the daemon to end and waits until its process is gone. `fwd daemon stop` gives up after ten seconds,
     /// so its answer does not tell.
-    fn stop(&self, mut daemon: Running, copy: &Copy, told: &mut String, stop: Stop) -> Result<(), OldBuildError> {
+    fn stop(&self, mut daemon: Running, copy: &ServedCopy, told: &mut String, stop: Stop) -> Result<(), OldBuildError> {
         const CALL: &str = "stop";
         let began = Instant::now();
         let mut call = copy.start(&self.program, ["daemon", "stop"], CALL)?;

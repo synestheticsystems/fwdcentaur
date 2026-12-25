@@ -19,18 +19,19 @@ const PLACES: Places = [
     ("TMPDIR", "tmp"),
 ];
 const DATA: &str = PLACES[0].1;
+const RUN: &str = PLACES[1].1;
 /// The daemon's file that says where it listens.
 const PORT_FILE: &str = "daemon.ws";
 
 /// A folder with the copy of a data folder in it and the other folders that fwd works in. It is removed when this
 /// is dropped, so what runs in it is to end before.
-pub(super) struct Copy {
+pub(super) struct ServedCopy {
     folder: TemporaryFolder,
     environment: Vec<(&'static str, PathBuf)>,
 }
 
-impl Copy {
-    /// Copies `folder` beside `destination`.
+impl ServedCopy {
+    /// Copies `folder` beside `destination`. Nothing serves the copy yet.
     pub fn of(folder: &DataFolder, destination: &Path) -> Result<Self, OldBuildError> {
         let copy = TemporaryFolder::beside(destination, "check")?;
         folder.copy_to_be_served(&copy.path().join(DATA))?;
@@ -60,7 +61,7 @@ impl Copy {
     }
 
     pub fn serve(&self, program: &Program) -> Result<Running, OldBuildError> {
-        let [(_, data), (_, run), ..] = &self.environment[..] else { unreachable!("the five of them") };
+        let [run, data] = [RUN, DATA].map(|name| self.folder.path().join(name));
         // The command by which fwd starts a daemon itself: `ps` shows by it on which folder one works.
         let [serve, runtime_dir, data_dir] = ["serve", "--runtime-dir", "--data-dir"].map(OsStr::new);
         let arguments = [OsStr::new("daemon"), serve, runtime_dir, run.as_os_str(), data_dir, data.as_os_str()];
@@ -70,7 +71,7 @@ impl Copy {
     /// Whether the daemon `daemon` answers here. It writes the file that says so once it listens; this folder is
     /// new, so no other wrote it.
     pub fn is_served_by(&self, daemon: &Running) -> bool {
-        let named = fs::read(self.environment[1].1.join(PORT_FILE)).ok();
+        let named = fs::read(self.folder.path().join(RUN).join(PORT_FILE)).ok();
         let named = named.and_then(|named| serde_json::from_slice::<serde_json::Value>(&named).ok());
         named.is_some_and(|named| named["pid"] == daemon.id())
     }
