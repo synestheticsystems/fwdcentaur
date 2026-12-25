@@ -13,8 +13,8 @@
 //! run. Every project's socket joins the one node, and its path names the project its client
 //! works in (`fwd_core::daemon_socket`); nothing at the socket keeps a client to that project yet,
 //! which Ankurah's policy hooks are to do (docs/design/daemon.md, "Projects in one node"). A
-//! client built for the daemons that kept a store per project, whose reads name no project, is
-//! refused at the path those daemons served their sockets at.
+//! client built for another generation of the store is refused at the path where it asks for its
+//! socket.
 //!
 //! Who may talk to it: the daemon listens on loopback unless the person chose the LAN
 //! (`daemon.toml`). Every request must carry one of the daemon's own `Host` names and, when a
@@ -404,8 +404,8 @@ fn router(state: AppState) -> Router {
         // A project's Ankurah socket, at the base path every client builds with the project's id
         // (here the route's capture in its place) and the `/ws` Ankurah's connectors append.
         .route(&format!("{}/ws", daemon_socket::base_path("{project}")), get(project_socket));
-    for older in OlderClient::ALL {
-        router = router.route(older.path(), get(move || async move { older.refuse() }));
+    for client in ClientOfAnotherGeneration::ALL {
+        router = router.route(client.path(), get(move || async move { client.refuse() }));
     }
     router
         .route("/p/{project}/checkouts", get(checkouts_list).post(checkouts_report).route_layer(control()))
@@ -767,10 +767,10 @@ async fn project_socket(
     }
 }
 
-/// A client built for an earlier store than the daemon keeps, by the path at which it asks for its
+/// A client built for another store than the daemon keeps, by the path at which it asks for its
 /// socket, which would read or write the store wrongly (`fwd_core::daemon_socket` says how).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum OlderClient {
+enum ClientOfAnotherGeneration {
     /// Built for the daemons that kept a store per project.
     PerProjectStores,
     /// Built for the one store before it held the Commons' kept mint, the first generation of
@@ -779,27 +779,41 @@ enum OlderClient {
     /// Built for the one store before its repositories moved onto the Commons' models, the second
     /// generation.
     BeforeCommonsRepositories,
+    /// Built for the one store in the format before Ankurah 0.10, the third generation.
+    BeforeAnkurah010,
+    /// Built for the `cloud` line's store, the fourth generation, which is no older than this
+    /// daemon's.
+    CloudLine,
 }
 
-impl OlderClient {
-    const ALL: [OlderClient; 3] =
-        [OlderClient::PerProjectStores, OlderClient::BeforeTheKeptMint, OlderClient::BeforeCommonsRepositories];
+impl ClientOfAnotherGeneration {
+    const ALL: [Self; 5] = [
+        Self::PerProjectStores,
+        Self::BeforeTheKeptMint,
+        Self::BeforeCommonsRepositories,
+        Self::BeforeAnkurah010,
+        Self::CloudLine,
+    ];
 
     /// The route at which such a client asks for its socket.
     fn path(self) -> &'static str {
         match self {
-            OlderClient::PerProjectStores => "/p/{project}/ws",
-            OlderClient::BeforeTheKeptMint => "/p/{project}/one-store/ws",
-            OlderClient::BeforeCommonsRepositories => "/p/{project}/one-store/2/ws",
+            Self::PerProjectStores => "/p/{project}/ws",
+            Self::BeforeTheKeptMint => "/p/{project}/one-store/ws",
+            Self::BeforeCommonsRepositories => "/p/{project}/one-store/2/ws",
+            Self::BeforeAnkurah010 => "/p/{project}/one-store/3/ws",
+            Self::CloudLine => "/p/{project}/one-store/4/ws",
         }
     }
 
     /// What such a client is told, whatever project it names: why it is refused, and what to do.
     fn refusal(self) -> &'static str {
         match self {
-            OlderClient::PerProjectStores => "This fwd daemon keeps every project in one store, and this client's build of fwd is older than the daemon's: restart it, or reload this page, from the build the daemon runs.\n",
-            OlderClient::BeforeTheKeptMint => "This fwd daemon's store holds the Commons' kept mint, and this client's build of fwd is older than the daemon's: restart it, or reload this page, from the build the daemon runs.\n",
-            OlderClient::BeforeCommonsRepositories => "This fwd daemon's store keeps its repositories on the Commons' models, and this client's build of fwd is older than the daemon's: restart it, or reload this page, from the build the daemon runs.\n",
+            Self::PerProjectStores => "This fwd daemon keeps every project in one store, and this client's build of fwd is older than the daemon's: restart it, or reload this page, from the build the daemon runs.\n",
+            Self::BeforeTheKeptMint => "This fwd daemon's store holds the Commons' kept mint, and this client's build of fwd is older than the daemon's: restart it, or reload this page, from the build the daemon runs.\n",
+            Self::BeforeCommonsRepositories => "This fwd daemon's store keeps its repositories on the Commons' models, and this client's build of fwd is older than the daemon's: restart it, or reload this page, from the build the daemon runs.\n",
+            Self::BeforeAnkurah010 => "This fwd daemon's store is in the format that began with Ankurah 0.10, and this client's build of fwd is older than the daemon's: restart it, or reload this page, from the build the daemon runs.\n",
+            Self::CloudLine => "This client's build of fwd is of the cloud line, whose store is another than this fwd daemon's: restart it, or reload this page, from the build the daemon runs.\n",
         }
     }
 
@@ -1217,13 +1231,13 @@ mod tests {
         (status.trim_end().to_string(), String::from_utf8(body).expect("a text body"))
     }
 
-    /// A client built for an earlier store asks for its socket where the daemons of that store
-    /// served it, at the per-project socket or at the one store's of an earlier generation, and is
-    /// refused with `410 Gone` and the sentence saying why and what to do, whatever project it
-    /// names, so that it never reads this store; a client of this build asks where
-    /// `fwd_core::daemon_socket` says, and its socket opens.
+    /// A client built for another store asks for its socket where the daemons of that store serve it,
+    /// at the per-project socket or at the one store's of another generation, and is refused with
+    /// `410 Gone` and the sentence saying why and what to do, whatever project it names, so that it
+    /// never reads this store; a client of this build asks at the path of the fifth generation, and
+    /// its socket opens.
     #[tokio::test]
-    async fn an_older_client_is_refused_at_its_socket_and_this_builds_socket_opens() {
+    async fn a_client_of_another_generation_is_refused_at_its_socket_and_this_builds_socket_opens() {
         let dir = tempfile::tempdir().expect("a temp dir");
         let state = state(dir.path(), Bind::Loopback).await;
         let project = NamedProject { id: Uuid::new_v4(), name: "test".into() };
@@ -1240,6 +1254,8 @@ mod tests {
             ("/p/{project}/ws", "This fwd daemon keeps every project in one store, and this client's build of fwd is older than the daemon's: restart it, or reload this page, from the build the daemon runs.\n"),
             ("/p/{project}/one-store/ws", "This fwd daemon's store holds the Commons' kept mint, and this client's build of fwd is older than the daemon's: restart it, or reload this page, from the build the daemon runs.\n"),
             ("/p/{project}/one-store/2/ws", "This fwd daemon's store keeps its repositories on the Commons' models, and this client's build of fwd is older than the daemon's: restart it, or reload this page, from the build the daemon runs.\n"),
+            ("/p/{project}/one-store/3/ws", "This fwd daemon's store is in the format that began with Ankurah 0.10, and this client's build of fwd is older than the daemon's: restart it, or reload this page, from the build the daemon runs.\n"),
+            ("/p/{project}/one-store/4/ws", "This client's build of fwd is of the cloud line, whose store is another than this fwd daemon's: restart it, or reload this page, from the build the daemon runs.\n"),
         ];
         for (path, refusal) in refused {
             for named in [project.id, Uuid::nil()] {
@@ -1248,6 +1264,7 @@ mod tests {
                 assert_eq!(answer, ("HTTP/1.1 410 Gone".to_string(), refusal.to_string()), "{path}");
             }
         }
+        assert_eq!(daemon_socket::base_path(project.id), format!("/p/{}/one-store/5", project.id));
         assert_eq!(
             upgrade_over_tcp(port, &format!("{}/ws", daemon_socket::base_path(project.id))).await,
             ("HTTP/1.1 101 Switching Protocols".to_string(), String::new())
