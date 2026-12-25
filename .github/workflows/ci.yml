@@ -42,6 +42,15 @@ jobs:
       - run: bash scripts/build-web.sh   # the web UI into crates/fwd-web/dist; the next build embeds it
       - run: cargo build --workspace
       - run: bash scripts/smoke-roles.sh   # the fixed roles through the CLI against a scratch workspace; checks the served UI
+  # The script that switches a machine's fwd over (scripts/cutover.py), on stand-in programs and
+  # scratch folders. It exchanges two folders by a call that macOS alone has, so elsewhere its test
+  # is skipped, and says so.
+  cutover:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 -m unittest discover -s scripts -p 'test_cutover.py' -v
   # The wallboard's runtime in Node and its browser checks in Playwright's Chromium, against the
   # production WASM that scripts/build-wallboard.sh builds, all on synthetic data: nothing here reaches
   # a daemon. On a person's machine scripts/check-wallboard.py runs these and the rust job's wallboard
