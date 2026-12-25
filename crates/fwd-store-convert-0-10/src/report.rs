@@ -1,28 +1,40 @@
 //! The report of a run: a folder of its own, which only its owner can read. It names records by their ids
 //! and says how many there are of what, and holds nothing of what a record says.
 
+mod checkouts;
 mod conversion;
 mod old_store;
 mod parted;
+mod run;
+mod store_copy;
 mod tables;
 
+use std::collections::BTreeMap;
 use std::fmt::Display;
 use std::fs::{self, DirBuilder};
 use std::os::unix::fs::DirBuilderExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
+pub use self::run::Run;
+pub use self::store_copy::{StoreCopy, StoreCopyError};
 pub use self::tables::ACCOUNTS_OF_THE_RECORDS;
 use crate::carry::c8df01cc::survey::{FixedWords, Survey};
+use crate::fwd::checkouts::Checkouts;
 use crate::fwd::commons::table::TABLE;
 use crate::fwd::commons::Minted;
 use crate::fwd::Conversion;
 
 /// What the report says to a person.
 pub const TEXT: &str = "report.txt";
-/// Everything that refused the store, one to a line. It is there only where something did.
+/// Everything that ended the run before it was done, one to a line. It is there only where something did.
 pub const REFUSALS: &str = "refusals.txt";
 /// The table of the Commons' definitions, for the judge.
 pub const DEFINITIONS: &str = "definitions.tsv";
+/// What the old build of fwd answered. It alone can hold what a record says, where that build had something left
+/// to carry over.
+pub const OLD_BUILD: &str = "old-build.txt";
+/// What of a run another on the same folder does not give again: the programs, the stores and the times.
+pub const RUN: &str = "run.txt";
 
 #[derive(Debug, thiserror::Error)]
 #[error("writing the report, {path}: {error}")]
@@ -31,6 +43,7 @@ pub struct ReportError {
     error: std::io::Error,
 }
 
+/// It is there however the run ends, so that a person finds in it why one ended as it did.
 #[derive(Debug)]
 pub struct Report {
     folder: PathBuf,
@@ -63,8 +76,25 @@ impl Report {
         self.say(&conversion::text(survey, conversion))
     }
 
+    /// Says what becomes of the file of checkouts of each project, which `checkouts` gives by its path.
+    pub fn of_the_checkouts(&mut self, checkouts: &BTreeMap<PathBuf, Checkouts>) -> Result<(), ReportError> {
+        self.say(&checkouts::text(checkouts))
+    }
+
+    pub fn of_the_old_build(&self, told: &str) -> Result<(), ReportError> {
+        self.write(OLD_BUILD, told)
+    }
+
     pub fn for_the_judge(&self) -> Result<(), ReportError> {
         self.write(DEFINITIONS, TABLE)
+    }
+
+    pub fn of_the_run(&self, run: &Run) -> Result<(), ReportError> {
+        self.write(RUN, &run.to_string())
+    }
+
+    pub fn refused<T: Display>(&self, refusals: &[T]) -> Result<(), ReportError> {
+        self.write(REFUSALS, &refusals.iter().map(|refusal| format!("{refusal}\n")).collect::<String>())
     }
 
     /// Where the file or folder `name` of the report is.
@@ -72,8 +102,9 @@ impl Report {
         self.folder.join(name)
     }
 
-    pub fn refused<T: Display>(&self, refusals: &[T]) -> Result<(), ReportError> {
-        self.write(REFUSALS, &refusals.iter().map(|refusal| format!("{refusal}\n")).collect::<String>())
+    /// Leaves a copy of the new store in the report, until it is dropped unless it is kept.
+    pub fn copy_store(&self, store: &Path, sha256: &str) -> Result<StoreCopy, StoreCopyError> {
+        StoreCopy::of(store, sha256, &self.folder)
     }
 
     pub fn into_text(self) -> String {

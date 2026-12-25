@@ -1,3 +1,4 @@
+mod conversion;
 mod new_store;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -8,7 +9,7 @@ use std::path::PathBuf;
 use tempfile::TempDir;
 
 use super::*;
-use crate::fixture::{self, alter_store, copy, everything_in};
+use crate::fixture::{self, alter_store, copy, everything_in, everything_inside};
 use crate::fwd::former::kinds::Kind;
 use crate::report::{REFUSALS, TEXT};
 
@@ -166,6 +167,8 @@ fn the_text_tells_what_the_store_holds_and_what_becomes_of_it() {
         "       1  records whose last events are several",
         "  record F_aWk-jqLQNSiNmCIjRlneiyprwRZwxwtoGYAm7Z4oE, notification:",
         "       0  ties between writes that nothing settled, each kept as the old store has it",
+        "       1        0  projects/6f1c2a90-3b5d-4c7e-8a21-0d9e4b7c5f13/checkouts.json",
+        "       0        0  projects/b24e7d08-95a1-4f36-9c60-7e18d3a2f54b/checkouts.json",
     ] {
         assert!(text.contains(&format!("\n{line}\n")), "{line:?} in {text}");
     }
@@ -211,18 +214,36 @@ fn a_store_that_does_not_agree_with_itself_is_refused_with_every_fault_in_the_re
 }
 
 #[test]
+fn a_file_of_checkouts_that_names_what_is_not_there_is_told_of_and_one_with_no_rule_refuses_the_folder() {
+    let checkouts = |data: &Path| data.join("projects/6f1c2a90-3b5d-4c7e-8a21-0d9e4b7c5f13/checkouts.json");
+    let (_scratch, data, report) = copy_and_report("migrated");
+    let nothing = "0123456789012345678901234567890123456789010";
+    fs::write(checkouts(&data), format!("[{{\"scope\": \"{nothing}\"}}]")).unwrap();
+    let text = survey(&data, &report).unwrap_or_else(|error| panic!("{error}"));
+    let expected = "       0        1  projects/6f1c2a90-3b5d-4c7e-8a21-0d9e4b7c5f13/checkouts.json\n  0123";
+    assert!(text.contains(expected), "{text}");
+
+    let (_scratch, data, report) = copy_and_report("migrated");
+    fs::write(checkouts(&data), "[{").unwrap();
+    let refused = survey(&data, &report);
+    let Err(RunError::Checkouts { path, error: CheckoutsError::NotJson(_) }) = &refused else { panic!("{refused:?}") };
+    assert_eq!(*path, checkouts(&fs::canonicalize(&data).unwrap()));
+    assert_eq!(files_of(&report)[REFUSALS], format!("{}\n", refused.unwrap_err()));
+}
+
+#[test]
 fn a_record_that_two_tables_contradict_each_other_on_is_told_with_its_tables() {
     let (_scratch, data, report) = copy_and_report("migrated");
     let text = survey(&data, &report).unwrap_or_else(|error| panic!("{error}"));
     let line = "records placed by their last event, since the rows of two tables contradict each other: ";
-    assert!(text.ends_with(&format!("\n{line}0\n")), "{text}");
+    assert!(text.contains(&format!("\n{line}0\n")), "{text}");
 
     let (_scratch, data, report) = copy_and_report("migrated");
     let mut first = String::new();
     alter_store(&data.join("store.sqlite"), |db| [first, _] = fixture::first_two_rows_swapped(db, "quotation"));
     let text = survey(&data, &report).unwrap_or_else(|error| panic!("{error}"));
     let (_, told) = text.split_once(line).unwrap();
-    let told: Vec<&str> = told.lines().collect();
+    let told: Vec<&str> = told.lines().take_while(|line| !line.is_empty()).collect();
     let ["1", record] = told[..] else { panic!("{told:?}") };
     let (tables, left) = record.split_once("; out of the order of ").unwrap();
     assert!(tables.starts_with(&format!("  record {first}, in the tables of placement (")), "{record}");

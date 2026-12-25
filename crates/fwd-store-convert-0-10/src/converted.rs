@@ -9,6 +9,7 @@ use ankurah::policy::DEFAULT_CONTEXT;
 use ankurah::proto::SystemComponent;
 use ankurah::{ComponentId, Context, EntityId, Node, PermissiveAgent, PropertyId};
 use ankurah_storage_sqlite::SqliteStorageEngine;
+use rusqlite::types::Value;
 use rusqlite::Connection;
 use tempfile::TempDir;
 
@@ -111,6 +112,22 @@ pub fn components(store: &Path) -> BTreeMap<EntityId, BTreeSet<ComponentId>> {
         components.entry(record).or_default().insert(bincode::deserialize(&component).unwrap());
     }
     components
+}
+
+/// Every table of a store by its name, with what made it and its rows in the order that they stand in. Two runs give
+/// the same, and not the same file: SQLite counts there how often it wrote.
+pub fn tables(store: &Path) -> BTreeMap<String, (String, Vec<Vec<Value>>)> {
+    let store = open_immutable(store).unwrap();
+    let mut tables = store.prepare("SELECT name, sql FROM sqlite_master WHERE type = 'table'").unwrap();
+    let tables = tables.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))).unwrap();
+    let with_rows = |(name, sql): (String, String)| {
+        let mut rows = store.prepare(&format!(r#"SELECT * FROM "{name}""#)).unwrap();
+        let columns = rows.column_count();
+        let rows = rows.query_map([], |row| (0..columns).map(|column| row.get(column)).collect()).unwrap();
+        let rows = rows.map(Result::unwrap).collect();
+        (name, (sql, rows))
+    };
+    tables.map(Result::unwrap).map(with_rows).collect()
 }
 
 /// The one column of strings that `query` gives.

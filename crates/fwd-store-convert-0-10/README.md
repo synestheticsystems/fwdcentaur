@@ -7,7 +7,7 @@ anew.
 
 The old store is read with plain SQLite, as a file that does not change, through shapes written by
 hand from that revision's sources (`src/carry/c8df01cc`). No crate of that revision is linked.
-Nothing is written into the folder or beside it.
+Nothing is written into the folder.
 
 ## Use
 
@@ -15,24 +15,56 @@ Stop the daemon that serves the folder first, and keep it stopped: what is looke
 starts is no lock.
 
 ```
+fwd-store-convert-0-10 --from <data folder> --to <a data folder that is not there>
+                       --old-fwd <the build of fwd that wrote it> --judge <fwd-store-judge-0-10>
+                       --report <a folder that is not there>
+```
+
+makes the new data folder. Nothing gets the name `--to` before all of this is done, in this order:
+
+1. The folder is looked at, its store read, and everything that it becomes worked out. All that the folder itself
+   is refused for is known before anything is made but the report.
+2. The old build has nothing left to carry over: its `fwd admin migrate` is run for every project and must
+   change nothing. No later build has that command. It writes where it changes something, so it runs on a copy of
+   the folder, with a daemon of its own and an environment that names nothing outside the copy. The copy
+   is without `daemon.toml`, by which its daemon would listen where the folder's own did, to whoever still waits
+   for that one. A call that takes longer than `--old-fwd-timeout` seconds, 300 where that is not given, gave no
+   answer, and none is run twice: a run that begins anew makes another copy.
+3. The new store is written and read back, and the other files are laid beside it.
+4. The judge passes the new folder, having read these two stores, and its maps are the ones made here. It is a
+   program of its own that shares nothing with this one.
+5. A copy of the new store is left in the report, for what looks into the store as it was made: a daemon writes
+   into the one that it serves.
+6. The former folder is as it was: every file has the SHA-256 it had, and nothing has a database of it open.
+
+A run that fails, or that SIGINT, SIGTERM or SIGHUP asks to end, leaves nothing but its report: it ends every
+program that it started and removes what it made. One that is killed can leave the copy at
+`<to>.check-<its process's id>`, with a daemon on it, the new folder as far as it came at
+`<to>.partial-<its process's id>`, and a copy of the store in the report.
+
+```
 fwd-store-convert-0-10 survey --from <data folder> --report <a folder that is not there>
 ```
 
-reads the store, works out everything it becomes, writes that into the report's folder and prints what a
-person needs of it, or says why the folder is refused. It makes no store.
+does the first of these steps alone.
 
-```
-fwd-store-convert-0-10 convert-store --from <store.sqlite> --to <a store that is not there> --report <a folder that is not there>
-```
+## The new folder
 
-does the same with the file of a store, and writes what it becomes into a new store. It makes that one file
-and nothing else of a data folder. The new store is made in a folder beside its place, which its owner alone
-can read, and gets its place once it was read back; a run that fails, or that a signal asks to end, removes it.
+| File | Is |
+| --- | --- |
+| `store-0.10.sqlite` | the new store, one file with no write-ahead log beside it |
+| `store.sqlite` | a text file, the signpost, whose first line is `fwd store: store-0.10.sqlite`. A build of fwd on the former format fails when it opens it, and one on Ankurah 0.10 knows by it where the store is |
+| `projects/<project>/checkouts.json` | the former file with the new id of each scope that it names. One that names nothing in the store stays, and the report says so |
+| `projects/<project>/anchors.sqlite` | not there: it is a cache, which fwd makes again |
+| every other file | the same |
+
+Each file and folder has the permissions of the former one.
 
 ## The report
 
 Its folder can be read by its owner alone. It names records by their ids and says how many there are of
-what, and holds nothing of what a record says. A second run on the same folder gives the same files.
+what, and holds nothing of what a record says, but for the copy of the store, and for `old-build.txt` where the
+old build had something left to carry over.
 
 | File | Holds |
 | --- | --- |
@@ -40,7 +72,17 @@ what, and holds nothing of what a record says. A second run on the same folder g
 | `record-map.tsv`, `event-map.tsv` | the new id of every record and every event that is carried |
 | `not-carried.tsv` | every other record, with the reason, and the id that the new store has in its place, if it has one |
 | `counts.tsv` | the counts that a judgment of the conversion makes too |
-| `refusals.txt` | where the store is refused, each thing it is refused for. The tables are not there then |
+| `refusals.txt` | where the run failed, each thing it failed for. Where the folder itself is refused the tables are not there |
+| `old-build.txt` | what the old build answered for each project, and how its daemon started and ended |
+| `definitions.tsv` | what became of the definitions that the Commons minted, as the judge is given it |
+| `judge/`, `judge.txt` | the judge's own report, and what it printed |
+| `store-0.10.sqlite` | the copy of the new store, with its SHA-256 in `store-0.10.sqlite.sha256`. They are there only after a run that ended well |
+| `run.txt` | the SHA-256 of this program, of the old build, of the judge and of the two stores, and how long each step took |
+
+The first five and `definitions.tsv` are the same files from every run on the same folder. The store is the same
+too, record for record and row for row, and byte for byte but for eight: SQLite counts its own writes at bytes 24
+to 27 and 92 to 95 of the file, and how many there are goes by when it took the write-ahead log in. So its
+SHA-256 shows whether somebody changed the file since, and not whether another run would make the same store.
 
 ## What is refused
 
@@ -53,7 +95,10 @@ A folder:
 - with a write-ahead log, a shared-memory file or a journal in it: a daemon serves it, or the last
   process to open that database did not close it, and the newest writes would be missed;
 - with a project's own store, `projects/<project>/project.sqlite`, or any other Ankurah store;
-- with anything that is neither a file nor a folder, a link among them.
+- with anything that is neither a file nor a folder, a link among them;
+- with an index of projects that does not read, or a file of checkouts that is no JSON, or that names a record that
+  is not carried;
+- where a folder to make is there already, or lies in another of the run's or around it.
 
 A store:
 
@@ -180,8 +225,12 @@ At the end SQLite checks the file, which is then the whole store: no write-ahead
 | --- | --- |
 | `src/carry` | reading a store of one format, translating its events to another, and writing the new store. It names nothing of fwd's or of the Commons': what must be known of fwd's store is given to it as data |
 | `src/fwd` | what must be known of fwd's store: what it kept (`former`), what the Commons has (`commons`), the plan, what is added (`added`), and what the new store will hold (`expected`) |
-| `src/folder.rs` | what a data folder must be, and the folders a run makes beside it |
+| `src/folder.rs` | what a data folder must be, what becomes of its files, and the folders a run makes beside it |
+| `src/old_build.rs` | that the old build has nothing left to carry over |
+| `src/judge.rs` | what is required of the judge |
+| `src/program.rs`, `src/stop.rs` | the programs that a run starts, and how it is asked to end |
 | `src/run.rs` | the steps of a run, in their order |
 | `src/report.rs` | the files of the report |
 
-The tests read the folders in `crates/fixtures/store-c8df01cc`, whose README says what each holds.
+The tests read the folders in `crates/fixtures/store-c8df01cc`, whose README says what each holds. In the place of
+the old build and of the judge they run the scripts in `tests/stand-ins`.
