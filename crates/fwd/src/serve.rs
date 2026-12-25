@@ -45,6 +45,7 @@ use fwd_core::daemon_socket;
 use fwd_core::durable;
 use fwd_core::project::{self, Index, NamedProject, Paths};
 use fwd_core::project_graph::{NodeGraph, ProjectGraph};
+use fwd_core::store_signpost::{FolderState, StoreSignpost};
 use include_dir::{include_dir, Dir};
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
 use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService};
@@ -260,8 +261,8 @@ struct Unmoved {
 /// own and which has no store of the daemon's yet: the store the daemon would make there could host
 /// none of them, and the folder is left as the per-project build wrote it, for that build or for
 /// the tool that moves its stores.
-fn refuse_a_folder_not_moved(paths: &Paths, index: &Index) -> Result<()> {
-    if paths.store_path().exists() || index.projects.is_empty() {
+fn refuse_a_folder_not_moved(paths: &Paths, index: &Index, folder: &FolderState) -> Result<()> {
+    if *folder != FolderState::Fresh || index.projects.is_empty() {
         return Ok(());
     }
     let unmoved: Vec<PathBuf> =
@@ -277,7 +278,7 @@ fn refuse_a_folder_not_moved(paths: &Paths, index: &Index) -> Result<()> {
 
 /// Where the tool that brings a project's own store into the daemon's one store is found, for the
 /// refusals here to name: at an earlier commit of fwd's source, since this build holds none.
-const MOVE_THEM: &str = "the tool that moves every project's store into the daemon's one store is not in this build: fwd's source holds it, with its README, at commit bf9443ec";
+const MOVE_THEM: &str = "the tool that moves every project's store into the daemon's one store is not in this build: fwd's source holds it, with its README, at commit bf9443ec. The store it makes is of the format before Ankurah 0.10, and is converted after";
 
 /// The checkouts of a project seen on this machine: local-only, persisted beside the database so
 /// it survives a restart, refreshed from git when a client reports.
@@ -312,9 +313,13 @@ pub async fn serve(paths: Paths) -> Result<()> {
         Some(holder) => holder.write(&lifetime)?,
         None => warn!("this daemon cannot tell its own process apart in /proc, so it names no one in the daemon lock"),
     }
+    let folder = match FolderState::read(&paths)? {
+        FolderState::Refused(refusal) => return Err(refusal.into()),
+        folder => folder,
+    };
     let config = DaemonConfig::load(&paths)?;
     let index = Index::load(&paths)?;
-    refuse_a_folder_not_moved(&paths, &index)?;
+    refuse_a_folder_not_moved(&paths, &index, &folder)?;
 
     // The daemon's dev-runner entry, first cleared of what a crashed daemon for this data directory
     // left. Only under the lifetime lock: without it, those files could be a running daemon's.
@@ -323,6 +328,11 @@ pub async fn serve(paths: Paths) -> Result<()> {
     dev_runner.starting();
 
     let store = SqliteStorageEngine::open(paths.store_path()).await.context("opening the daemon's store")?;
+    // After the store, so that a start cut short between the two leaves a store without its signpost,
+    // which the next start mends, and never a signpost to a store that is not there.
+    if folder != FolderState::Signposted {
+        StoreSignpost::write(&paths)?;
+    }
     let node = Arc::new(DaemonNode::open(store).await?);
     let mut projects = BTreeMap::new();
     for entry in &index.projects {

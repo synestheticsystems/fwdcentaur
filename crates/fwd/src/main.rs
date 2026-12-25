@@ -520,7 +520,8 @@ enum AdminCommand {
     /// Each SQLite database is copied through SQLite, never as a file, so the copy holds what was
     /// committed at one moment, and each copy must pass SQLite's integrity check. backup.json,
     /// written last, lists every file with its size and SHA-256. Logs, lock files and files still
-    /// being written are left out. `fwd admin restore <folder>` puts a backup back.
+    /// being written are left out. A data folder whose store is of the format before Ankurah 0.10 is
+    /// refused. `fwd admin restore <folder>` puts a backup back.
     Backup {
         /// The folder the dated backups go in: any folder, a synced one included (default: one
         /// beside the data folder, named after it, such as ~/Library/Application Support/fwd-backups).
@@ -4869,6 +4870,10 @@ fn backup_text(taken: &backup::Taken) -> String {
     if taken.manifest.files.iter().any(|file| file.database) {
         lines.push("Each database copied opens and passes SQLite's integrity check.".into());
     }
+    if let Some(refusal) = &taken.folder_refused {
+        lines
+            .push(format!("The daemon does not host this data folder, whose files are copied as they are: {refusal}."));
+    }
     let folder = taken.backup.parent().unwrap_or(&taken.backup);
     lines.push(format!(
         "The backups of this data folder in {}, newest first, at most {}: {}",
@@ -4888,7 +4893,8 @@ fn backup_text(taken: &backup::Taken) -> String {
     lines.join("\n")
 }
 
-/// What `fwd admin restore` did, for people, and how to open what it restored.
+/// What `fwd admin restore` did, for people, and how to open what it restored, or why the daemon will
+/// not.
 fn restore_text(restored: &backup::Restored, paths: &Paths) -> String {
     let manifest = &restored.manifest;
     let mut lines = vec![format!(
@@ -4904,7 +4910,9 @@ fn restore_text(restored: &backup::Restored, paths: &Paths) -> String {
         lines.push("Each database restored opens and passes SQLite's integrity check.".into());
     }
     let into = restored.into.display();
-    if paths.data_dir.canonicalize().is_ok_and(|data_dir| data_dir == restored.into) {
+    if let Some(refusal) = &restored.folder_refused {
+        lines.push(format!("The daemon does not host it: {refusal}."));
+    } else if paths.data_dir.canonicalize().is_ok_and(|data_dir| data_dir == restored.into) {
         lines.push("The next fwd command starts the daemon on it.".into());
     } else {
         // With the runtime folder of the data folder in use, fwd would reach its daemon, which

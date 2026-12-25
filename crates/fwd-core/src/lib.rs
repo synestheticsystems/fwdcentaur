@@ -51,6 +51,8 @@ pub mod session_key;
 pub mod session_view;
 #[cfg(feature = "native")]
 pub mod sidecar;
+#[cfg(feature = "native")]
+pub mod store_signpost;
 pub mod subject;
 #[cfg(feature = "native")]
 pub mod task_move;

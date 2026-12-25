@@ -1,0 +1,255 @@
+//! What the daemon does by what the data folder holds: it hosts a folder with its store, or one that
+//! is fresh, and leaves the signpost at the store's former name; every other folder it refuses, with
+//! what it found and what the person does next, and changes nothing in it.
+
+use crate::{listing, Folder, COMPANIONS, SIGNPOST_LINE};
+use anyhow::Result;
+use fwd_core::daemon::{self, Autostart, Client};
+use fwd_core::model::{PrincipalKind, TaskView};
+use fwd_core::ops::{self, CreateTask};
+use std::path::PathBuf;
+use std::process::Command;
+
+/// Where the store is, and where the signpost to it stands.
+const STORE: &str = "store-0.10.sqlite";
+const SIGNPOST: &str = "store.sqlite";
+
+impl Folder {
+    /// Starts `fwd daemon serve` on the folder, which must refuse it: it ends with a failure, says
+    /// each of `said` on its standard error, and leaves every file of the folder as it was, with none
+    /// added.
+    fn is_refused(&self, said: &[&str]) -> Result<()> {
+        let before = listing(&self.paths.data_dir)?;
+        let out = Command::new(env!("CARGO_BIN_EXE_fwd"))
+            .args(["daemon", "serve", "--runtime-dir"])
+            .arg(&self.paths.runtime_dir)
+            .arg("--data-dir")
+            .arg(&self.paths.data_dir)
+            .output()?;
+        let error = String::from_utf8_lossy(&out.stderr);
+        assert!(!out.status.success(), "the daemon refuses the folder: {before:#?}");
+        for part in said {
+            assert!(error.contains(part), "the refusal says {part:?}: {error}");
+        }
+        assert_eq!(listing(&self.paths.data_dir)?, before, "the folder is as it was");
+        Ok(())
+    }
+
+    /// The path of `name` in the data folder, as a refusal names it.
+    fn named(&self, name: &str) -> String {
+        self.at(name).display().to_string()
+    }
+
+    /// A client of the daemon that this starts on the folder.
+    async fn hosted(&self) -> Result<Client> {
+        let spawn = Autostart::Spawn { daemon_bin: PathBuf::from(env!("CARGO_BIN_EXE_fwd")) };
+        daemon::ensure_daemon(&self.paths, &self.project, spawn).await
+    }
+
+    /// Starts the daemon on the folder, which hosts it and leaves the store and the signpost to it
+    /// there, and nothing half written; then stops it.
+    async fn is_hosted_and_signposted(&self) -> Result<()> {
+        drop(self.hosted().await?);
+        assert!(daemon::stop(&self.paths).await?);
+        self.has_its_store_and_signpost()
+    }
+
+    fn has_its_store_and_signpost(&self) -> Result<()> {
+        assert!(std::fs::read(self.at(STORE))?.starts_with(b"SQLite format 3\0"), "the store is a database");
+        assert!(
+            std::fs::read_to_string(self.at(SIGNPOST))?.starts_with(SIGNPOST_LINE),
+            "the signpost says where it is"
+        );
+        assert!(!self.at("store.sqlite.tmp").exists(), "no draft of the signpost is left");
+        for suffix in COMPANIONS {
+            assert!(!self.at(&format!("{SIGNPOST}{suffix}")).exists(), "nothing of a database is beside the signpost");
+        }
+        Ok(())
+    }
+
+    /// The titles of the project's tasks, once a task titled `title` is added.
+    async fn titles_with(&self, title: &str) -> Result<Vec<String>> {
+        let client = self.hosted().await?;
+        let me = ops::ensure_principal(&client.graph, "ines", "Ines", PrincipalKind::Human, None).await?;
+        ops::create_task(&client.graph, me, CreateTask { title: title.into(), ..Default::default() }).await?;
+        let tasks = client.graph.all::<TaskView>().await?;
+        let mut titles = Vec::new();
+        for task in &tasks {
+            titles.push(ops::describe(&client.graph, task.id()).await?.expect("the task is there").1);
+        }
+        titles.sort();
+        drop(client);
+        assert!(daemon::stop(&self.paths).await?);
+        Ok(titles)
+    }
+}
+
+#[test]
+fn a_store_of_the_former_format_alone_is_refused_with_how_it_is_served_and_converted() -> Result<()> {
+    let folder = Folder::new()?;
+    folder.put_database(SIGNPOST)?;
+    let store = folder.named(SIGNPOST);
+    let said =
+        [store.as_str(), "of the format before Ankurah 0.10", "commit bf9443ec", "the converter is not in this build"];
+    folder.is_refused(&said)?;
+    folder.with_each_foreign_thing(STORE, |found| {
+        folder.is_refused(&[&said[..], &[&folder.named(STORE), found]].concat())
+    })
+}
+
+#[test]
+fn a_store_of_each_format_is_refused_and_neither_is_chosen() -> Result<()> {
+    let folder = Folder::new()?;
+    folder.put_database(SIGNPOST)?;
+    folder.put_database(STORE)?;
+    folder.is_refused(&[
+        &format!("{} of the format before Ankurah 0.10", folder.named(SIGNPOST)),
+        &format!("{} of the format that began with it", folder.named(STORE)),
+        "move the one that is not this folder's store out of the folder",
+    ])
+}
+
+#[tokio::test]
+async fn a_fresh_folder_is_given_its_store_and_the_signpost_and_is_hosted_again_with_its_records() -> Result<()> {
+    let folder = Folder::new()?;
+    assert_eq!(folder.titles_with("first").await?, ["first"]);
+    folder.has_its_store_and_signpost()?;
+    let signpost = std::fs::read(folder.at(SIGNPOST))?;
+    assert_eq!(folder.titles_with("second").await?, ["first", "second"]);
+    assert_eq!(std::fs::read(folder.at(SIGNPOST))?, signpost, "a start on a signposted store leaves the signpost");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_store_whose_signpost_is_reworded_after_its_first_line_is_hosted() -> Result<()> {
+    let folder = Folder::new()?;
+    folder.is_hosted_and_signposted().await?;
+    let reworded = format!("{SIGNPOST_LINE}as another build words it\n");
+    folder.put(SIGNPOST, &reworded)?;
+    folder.is_hosted_and_signposted().await?;
+    assert_eq!(std::fs::read_to_string(folder.at(SIGNPOST))?, reworded);
+    Ok(())
+}
+
+#[test]
+fn a_signpost_to_a_store_that_is_not_there_is_refused_and_no_store_is_made() -> Result<()> {
+    let folder = Folder::new()?;
+    folder.put_signpost()?;
+    let refused_over = |found: &str| {
+        folder.is_refused(&[
+            &format!("{} says that this folder's store is {}", folder.named(SIGNPOST), folder.named(STORE)),
+            found,
+            "Put that store back at its name, or restore a backup into a new folder",
+        ])
+    };
+    refused_over("there is nothing")?;
+    folder.with_each_foreign_thing(STORE, |found| refused_over(found))
+}
+
+#[test]
+fn a_file_at_the_signposts_name_that_is_neither_a_store_nor_the_signpost_is_refused() -> Result<()> {
+    for with_store in [false, true] {
+        let folder = Folder::new()?;
+        if with_store {
+            folder.put_database(STORE)?;
+        }
+        let way_on = format!("move {} out of the folder, and delete nothing", folder.named(SIGNPOST));
+        folder.with_each_foreign_thing(SIGNPOST, |found| folder.is_refused(&[found, &way_on]))?;
+        folder.put(SIGNPOST, "fwd store: store-0.11.sqlite\nof some later build\n")?;
+        folder.is_refused(&["\"fwd store: store-0.11.sqlite\"", &way_on])?;
+    }
+    Ok(())
+}
+
+#[test]
+fn a_file_of_a_database_beside_the_signpost_or_beside_nothing_is_refused() -> Result<()> {
+    for suffix in COMPANIONS {
+        let companion = format!("{SIGNPOST}{suffix}");
+        for (with_signpost, with_store) in [(false, false), (false, true), (true, true)] {
+            let folder = Folder::new()?;
+            if with_signpost {
+                folder.put_signpost()?;
+            }
+            if with_store {
+                folder.put_database(STORE)?;
+            }
+            let way_on = format!("move {} out of the folder, and delete nothing", folder.named(&companion));
+            for text in ["", "the writes of a store that is gone"] {
+                folder.put(&companion, text)?;
+                folder.is_refused(&["is a file SQLite keeps beside a database", &way_on])?;
+            }
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_empty_file_at_the_stores_name_with_nothing_else_is_a_fresh_folder() -> Result<()> {
+    let folder = Folder::new()?;
+    folder.put(STORE, "")?;
+    folder.is_hosted_and_signposted().await
+}
+
+#[test]
+fn a_text_or_a_folder_at_the_stores_name_with_no_signpost_is_refused_and_none_is_written() -> Result<()> {
+    let folder = Folder::new()?;
+    let way_on = format!("move {} out of the folder, and delete nothing", folder.named(STORE));
+    folder.put(STORE, "a note of someone's\n")?;
+    folder.is_refused(&["\"a note of someone's\"", &way_on])?;
+    std::fs::remove_file(folder.at(STORE))?;
+    std::fs::create_dir(folder.at(STORE))?;
+    folder.is_refused(&["a folder", &way_on])
+}
+
+#[tokio::test]
+async fn a_file_of_a_database_beside_no_store_is_refused_when_it_holds_something_and_is_nothing_when_empty(
+) -> Result<()> {
+    for suffix in COMPANIONS {
+        let folder = Folder::new()?;
+        let companion = format!("{STORE}{suffix}");
+        let way_on = format!("move {} out of the folder, and delete nothing", folder.named(&companion));
+        folder.put(&companion, "the writes of a store that is gone")?;
+        folder.is_refused(&["is a file SQLite keeps beside a database", &way_on])?;
+        folder.put(STORE, "")?;
+        folder.is_refused(&["is a file SQLite keeps beside a database", &way_on])?;
+
+        std::fs::remove_file(folder.at(STORE))?;
+        folder.put(&companion, "")?;
+        folder.is_hosted_and_signposted().await?;
+    }
+    Ok(())
+}
+
+/// A daemon killed between making its store and writing the signpost, or while it wrote the
+/// signpost's draft, leaves a store with nothing at the former name.
+#[tokio::test]
+async fn a_store_without_its_signpost_is_hosted_and_given_one() -> Result<()> {
+    let folder = Folder::new()?;
+    assert_eq!(folder.titles_with("first").await?, ["first"]);
+    std::fs::remove_file(folder.at(SIGNPOST))?;
+    folder.put("store.sqlite.tmp", "fwd sto")?;
+    assert_eq!(folder.titles_with("second").await?, ["first", "second"]);
+    folder.has_its_store_and_signpost()
+}
+
+/// A command that starts the daemon on a folder it refuses says that the daemon ended and where its
+/// log is, which holds the refusal. Besides that log, the command writes no file: the index and its
+/// lock were there, and the store's files and the signpost are as they were.
+#[tokio::test]
+async fn a_command_that_starts_the_daemon_on_a_refused_folder_names_the_log_that_holds_the_refusal() -> Result<()> {
+    let folder = Folder::new()?;
+    folder.put_signpost()?;
+    let before = listing(&folder.paths.data_dir)?;
+    let ended = folder.hosted().await.err().expect("no daemon hosts the folder");
+    let log = folder.paths.log_path();
+    let said = format!("{ended:#}");
+    assert!(said.contains("the daemon this command started ended before it answered"), "{said}");
+    assert!(said.contains(&log.display().to_string()), "{said}");
+    let logged = std::fs::read_to_string(&log)?;
+    assert!(logged.contains("Put that store back at its name"), "{logged}");
+    let mut after = listing(&folder.paths.data_dir)?;
+    assert!(after.remove("daemon.log").is_some());
+    assert_eq!(after, before);
+    assert!(before.contains_key("projects.toml") && before.contains_key("projects.toml.lock"), "{before:?}");
+    Ok(())
+}

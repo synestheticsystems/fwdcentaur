@@ -1,17 +1,21 @@
 //! `fwd admin backup` and `fwd admin restore` on the real binary: a backup taken while the daemon
 //! runs and writes restores, into a new folder, every project with its graph as it was at one
 //! moment; `--keep` removes the oldest backups of this data folder in this build's format and nothing
-//! else in the folder;
+//! else in the folder; a restored folder holds the store with the signpost to it, and each kind of
+//! record with all it says;
 //! and a restore is refused into a folder that is not empty and into the data folder a daemon
 //! serves, which it leaves as it was.
 
 mod common;
 
+use ankurah::EntityId;
+use ankurah_commons::git::RepositoryView;
 use anyhow::Result;
 use common::Scratch;
 use fwd_core::daemon::{self, Autostart};
+use fwd_core::intentions;
 use fwd_core::model::*;
-use fwd_core::ops::{self, CreateTask};
+use fwd_core::ops::{self, CreateDecision, CreateScope, CreateTask, MessageContext};
 use fwd_core::project::{self, NamedProject, Paths};
 use serde_json::Value;
 use std::cell::Cell;
@@ -158,6 +162,109 @@ async fn a_backup_taken_while_the_daemon_writes_restores_every_project_as_it_was
     drop(gadgets_there);
     assert!(daemon::stop(&there).await?);
     assert!(daemon::stop(&paths).await?);
+    Ok(())
+}
+
+/// What `fwd <kind> show` prints of the record `id` of `project`, as its person reads it.
+fn shown(paths: &Paths, project: &NamedProject, kind: &str, id: EntityId) -> Result<Value> {
+    let (project, id) = (project.id.to_string(), id.to_base64());
+    printed(&fwd(paths, &["--project", &project, "--as", "ines", kind, "show", &id]).output()?)
+}
+
+/// The upstreams of the project's repositories, with the name of each.
+async fn repositories(client: &daemon::Client) -> Result<Vec<(String, Vec<String>)>> {
+    let mut found = Vec::new();
+    for (_, repository) in client.graph.all::<(PlacementView, RepositoryView)>().await? {
+        found.push((repository.name()?, ops::repo_upstreams(&repository)?));
+    }
+    Ok(found)
+}
+
+/// A store with a record of each kind that is made of several components, or of fwd's own one, is
+/// backed up and restored into a new folder, and the daemon that hosts the folder reads each back
+/// with all it said: the titles, the texts, the priority and the labels, an intention's words with
+/// whose they are, and a repository's upstream.
+#[tokio::test]
+async fn a_restored_folder_holds_every_kind_of_record_with_all_it_says() -> Result<()> {
+    let root = Scratch::new()?;
+    let (paths, projects) = setup(&root, "data", &["widgets"])?;
+    let widgets = &projects[0];
+    let client = daemon::ensure_daemon(&paths, widgets, spawn()).await?;
+    let graph = &client.graph;
+    let ines = ops::ensure_principal(graph, "ines", "Ines", PrincipalKind::Human, None).await?;
+    let tide = ops::add_principal(graph, "impl-tide", Some(AgentRole::Implementer), None, None, None, None).await?;
+    let scope = CreateScope { title: "Search".into(), intention: "Find a widget".into(), ..Default::default() };
+    let scope = ops::create_scope(graph, ines, scope).await?;
+    let task = CreateTask {
+        title: "Index the widgets".into(),
+        what: "An index".into(),
+        why: "The list is long".into(),
+        done_when: "A search answers".into(),
+        priority: Some(2),
+        labels: vec!["search".into()],
+        scope: Some(scope),
+        ..Default::default()
+    };
+    let task = ops::create_task(graph, ines, task).await?;
+    let decision = CreateDecision {
+        title: "One index for all".into(),
+        context: "Two were tried".into(),
+        decision: "One index".into(),
+        consequences: "It is rebuilt whole".into(),
+        ..Default::default()
+    };
+    let decision = ops::create_decision(graph, ines, decision).await?;
+    let about = MessageContext { task_id: Some(task), ..Default::default() };
+    let message = ops::post_message(graph, ines, "Start with the names", MessagePriority::Next, about).await?;
+    let words = "I want to find a widget by its name".to_string();
+    let intention = intentions::create(graph, tide, "Widgets are found by name", words, Some(ines)).await?.0.id();
+    let checkout = root.path().join("data-widgets");
+    for args in [&["init", "-q"][..], &["remote", "add", "origin", "git@example.com:acme/widgets.git"]] {
+        fwd_core::anchoring::git(&checkout, args)?;
+    }
+    ops::ensure_repo(graph, &checkout).await?;
+
+    let records =
+        [("task", task), ("scope", scope), ("decision", decision), ("message", message), ("intention", intention)];
+    let each_shown = |paths: &Paths| -> Result<Vec<Value>> {
+        records.iter().map(|(kind, id)| shown(paths, widgets, kind, *id)).collect()
+    };
+    let (before, upstreams) = (each_shown(&paths)?, repositories(&client).await?);
+    let held = [
+        &["Index the widgets", "An index", "The list is long", "A search answers", "search"][..],
+        &["Search", "Find a widget"],
+        &["One index for all", "Two were tried", "One index", "It is rebuilt whole"],
+        &["Start with the names"],
+        &["Widgets are found by name", "I want to find a widget by its name", "ines"],
+    ];
+    for (record, said) in before.iter().zip(held) {
+        assert!(said.iter().all(|part| record.to_string().contains(part)), "{said:?} is in {record}");
+    }
+    assert_eq!(before[0]["priority"], 2, "{}", before[0]);
+    assert_eq!(upstreams, [("data-widgets".to_string(), vec!["example.com/acme/widgets".to_string()])]);
+    let taken = printed(&fwd(&paths, &["admin", "backup"]).output()?)?;
+    drop(client);
+    assert!(daemon::stop(&paths).await?);
+
+    assert_eq!(taken["format"], 2);
+    let backup = taken["backup"].as_str().expect("the backup's folder");
+    let copied: Vec<(&str, bool)> = taken["files"]
+        .as_array()
+        .expect("files")
+        .iter()
+        .filter_map(|file| Some((file["path"].as_str()?, file["database"].as_bool()?)))
+        .filter(|(path, _)| path.starts_with("store"))
+        .collect();
+    assert_eq!(copied, [("store-0.10.sqlite", true), ("store.sqlite", false)], "the store, and the signpost to it");
+    let into = root.path().join("restored");
+    printed(&fwd(&paths, &["admin", "restore", backup, "--into", into.to_str().expect("utf-8")]).output()?)?;
+
+    let there = root.paths("restored-run", "restored");
+    let client = daemon::ensure_daemon(&there, widgets, spawn()).await?;
+    assert_eq!(each_shown(&there)?, before, "each record is read back as it was");
+    assert_eq!(repositories(&client).await?, upstreams);
+    drop(client);
+    assert!(daemon::stop(&there).await?);
     Ok(())
 }
 

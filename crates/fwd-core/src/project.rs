@@ -65,6 +65,9 @@ pub struct Resolved {
     pub root: PathBuf,
 }
 
+/// The file name of the daemon's store, by the stored format that began with Ankurah 0.10.
+pub(crate) const STORE_FILE: &str = "store-0.10.sqlite";
+
 /// The two directories everything else hangs off. Explicit rather than global so tests can
 /// isolate themselves; the CLI builds one from `FWD_RUNTIME_DIR` / `FWD_DATA_DIR` or the defaults.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,8 +75,8 @@ pub struct Paths {
     /// The daemon's lock files and its port file. Owner-only. Default: `$TMPDIR/fwd-<uid>/`.
     pub runtime_dir: PathBuf,
     /// The project index, identity, the daemon's settings and log, the store that holds every
-    /// project's records (`store.sqlite`), and each project's local files (`projects/<id>/`: the
-    /// checkout registry and the anchors' cache). Default: the OS data directory plus `fwd`.
+    /// project's records ([`Paths::store_path`]), and each project's local files (`projects/<id>/`:
+    /// the checkout registry and the anchors' cache). Default: the OS data directory plus `fwd`.
     pub data_dir: PathBuf,
 }
 
@@ -114,6 +117,11 @@ impl Paths {
     /// The daemon's one store: every project's records, each naming its project (docs/DECISIONS.md,
     /// D135).
     pub fn store_path(&self) -> PathBuf {
+        self.data_dir.join(STORE_FILE)
+    }
+    /// Where a build from before the store's format keeps its store, which this build never opens as
+    /// one, and where the signpost to the store stands (`store_signpost`).
+    pub fn former_store_path(&self) -> PathBuf {
         self.data_dir.join("store.sqlite")
     }
     /// A project's local files, which are this machine's knowledge and never in the store: its

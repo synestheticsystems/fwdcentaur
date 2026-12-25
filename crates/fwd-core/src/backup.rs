@@ -9,17 +9,18 @@
 //! keep. `restore` checks
 //! a backup against its manifest and copies it into a data folder that is empty or does not exist
 //! yet, so it never overwrites a graph, and never into the data folder while this environment's
-//! daemon serves it. See docs/design/daemon.md, "Backups".
+//! daemon serves it. Both say when the daemon would refuse the folder they read or wrote
+//! (`store_signpost`). See docs/design/daemon.md, "Backups".
 
 use crate::daemon::{read_port_file, try_lock};
 use crate::project::{fsync_dir, Index, NamedProject, Paths};
+use crate::store_signpost::{is_database, FolderState, RefusedFolder, COMPANION_SUFFIXES};
 use anyhow::{anyhow, bail, Context as _, Result};
 use rusqlite::backup::{Backup, StepResult};
 use rusqlite::{Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs::File;
-use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
@@ -30,7 +31,7 @@ pub const MANIFEST: &str = "backup.json";
 /// What a backup is made of, its manifest's layout and the store it holds; a restore refuses a backup
 /// whose format is later than this build's.
 ///
-/// Format 1: the store is in the format before Ankurah 0.10, `store.sqlite`, or the projects' own.
+/// Format 1: the store is in the format before Ankurah 0.10, or each project has one of its own.
 ///
 /// Format 2: the store is in the format that began with Ankurah 0.10, which a build that writes
 /// format 1 cannot read.
@@ -83,6 +84,10 @@ pub struct Taken {
     /// build's: they are neither counted nor removed, since this build could not take one again.
     #[serde(skip_serializing_if = "is_zero")]
     pub other_format_left: usize,
+    /// Why the daemon would refuse the data folder, when it would: the backup holds what is there
+    /// all the same.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub folder_refused: Option<RefusedFolder>,
 }
 
 fn is_zero(n: &usize) -> bool {
@@ -98,6 +103,9 @@ pub struct Restored {
     pub backup: PathBuf,
     #[serde(flatten)]
     pub manifest: Manifest,
+    /// Why the daemon would refuse the folder written, when it would.
+    #[serde(skip)]
+    pub folder_refused: Option<RefusedFolder>,
 }
 
 /// Where backups go unless the person names another folder: beside the data folder, named after
@@ -113,6 +121,10 @@ pub fn default_dir(paths: &Paths) -> PathBuf {
 /// The backup is built in a partial folder and named only once every database in it has passed
 /// the integrity check and its manifest is written; on any failure the partial folder goes and no
 /// older backup is removed, so a run that fails never costs a good backup.
+///
+/// A folder whose store is of the format before Ankurah 0.10 is refused, since this build opens no
+/// such store and a backup copies a database through SQLite. Any other folder the daemon would refuse
+/// is copied as it is, so that no byte of it is lost, and the answer says why it would.
 pub fn take(paths: &Paths, to: &Path, keep: usize) -> Result<Taken> {
     let data_dir = resolved(&paths.data_dir)?;
     let to = resolved(to)?;
@@ -130,6 +142,10 @@ pub fn take(paths: &Paths, to: &Path, keep: usize) -> Result<Taken> {
             to.display(),
             data_dir.display()
         );
+    }
+    let folder_refused = refusal_of(paths, &data_dir)?;
+    if let Some(refusal @ (RefusedFolder::FormerStore { .. } | RefusedFolder::TwoStores { .. })) = folder_refused {
+        return Err(refusal.into());
     }
     create_private_dir(&to)?;
     let taken = crate::now_ms();
@@ -149,7 +165,13 @@ pub fn take(paths: &Paths, to: &Path, keep: usize) -> Result<Taken> {
     };
     let Pruned { kept, removed, other_format_left } = prune(&to, &backup, &manifest, keep)
         .with_context(|| format!("the backup {} is written, but removing the older ones failed", backup.display()))?;
-    Ok(Taken { backup, manifest, keep, kept, removed, other_format_left })
+    Ok(Taken { backup, manifest, keep, kept, removed, other_format_left, folder_refused })
+}
+
+/// Why the daemon would refuse `data_dir` as the data folder of `paths`, when it would.
+fn refusal_of(paths: &Paths, data_dir: &Path) -> Result<Option<RefusedFolder>> {
+    let there = Paths { data_dir: data_dir.to_path_buf(), ..paths.clone() };
+    Ok(FolderState::read(&there)?.refusal())
 }
 
 /// Copies every file of the data folder into `partial`, checks each database copied, and writes
@@ -324,7 +346,9 @@ pub fn restore(paths: &Paths, from: &Path, into: &Path) -> Result<Restored> {
         let _ = std::fs::remove_dir_all(&staging);
         return Err(e.context(format!("nothing was restored into {}", into.display())));
     }
-    Ok(Restored { into, backup: from, manifest })
+    let folder_refused = refusal_of(paths, &into)
+        .with_context(|| format!("{} is restored, but reading it again failed", into.display()))?;
+    Ok(Restored { into, backup: from, manifest, folder_refused })
 }
 
 /// This environment's daemon lifetime lock, held for as long as a restore writes into the data
@@ -477,17 +501,6 @@ fn open_database(path: &Path, flags: OpenFlags) -> rusqlite::Result<Connection> 
     Ok(conn)
 }
 
-/// True when the file begins with the header every SQLite database begins with.
-fn is_database(path: &Path) -> Result<bool> {
-    let mut head = [0u8; 16];
-    let mut file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
-    match file.read_exact(&mut head) {
-        Ok(()) => Ok(&head == b"SQLite format 3\0"),
-        Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => Ok(false),
-        Err(e) => Err(e).with_context(|| format!("reading {}", path.display())),
-    }
-}
-
 /// Every file under `root` a backup copies, relative to `root`, in order. Folders are walked;
 /// symbolic links and what `left_out` names are skipped, and so are the files SQLite keeps beside a
 /// database, whose committed content the database's own copy holds. Where the database is not among
@@ -518,10 +531,6 @@ fn files_under(root: &Path) -> Result<Vec<PathBuf>> {
     }
     Ok(copied)
 }
-
-/// What SQLite adds to a database's name for the files it keeps beside it: the write-ahead log, the
-/// log's index and the rollback journal.
-const COMPANION_SUFFIXES: [&str; 3] = ["-wal", "-shm", "-journal"];
 
 /// The name of the database that `file`, by its own name, is kept beside.
 fn database_beside(file: &Path) -> Option<PathBuf> {
@@ -756,13 +765,16 @@ mod tests {
     fn a_backup_holds_the_writes_still_in_the_log_and_leaves_out_logs_and_temporary_files() -> Result<()> {
         let root = tempfile::tempdir()?;
         let (paths, _daemon) = data_folder(root.path())?;
-        assert!(paths.data_dir.join("store.sqlite-wal").metadata()?.len() > 0, "the rows are in the log");
+        assert!(paths.data_dir.join("store-0.10.sqlite-wal").metadata()?.len() > 0, "the rows are in the log");
 
         let taken = take(&paths, &root.path().join("backups"), 7)?;
         let names: Vec<&str> = taken.manifest.files.iter().map(|entry| entry.path.as_str()).collect();
         let id = &taken.manifest.projects[0].id;
-        assert_eq!(names, [format!("projects/{id}/checkouts.json"), "projects.toml".into(), "store.sqlite".into()]);
-        let copy = Connection::open(taken.backup.join("store.sqlite"))?;
+        assert_eq!(
+            names,
+            [format!("projects/{id}/checkouts.json"), "projects.toml".into(), "store-0.10.sqlite".into()]
+        );
+        let copy = Connection::open(taken.backup.join("store-0.10.sqlite"))?;
         let rows: i64 = copy.query_row("SELECT count(*) FROM task", [], |row| row.get(0))?;
         assert_eq!(rows, 100, "the copy holds what the log held");
         let files: Vec<String> = std::fs::read_dir(&taken.backup)?
@@ -798,7 +810,9 @@ mod tests {
         for name in ["daemon.log", "daemon.log.legacy", "fwdd.log", "projects.toml.lock", "checkouts.json.tmp"] {
             assert!(left_out(name), "{name}");
         }
-        for name in ["store.sqlite", "store.sqlite-wal", "checkouts.json", "checkouts.json.corrupt", "identity.toml"] {
+        for name in
+            ["store-0.10.sqlite", "store-0.10.sqlite-wal", "checkouts.json", "checkouts.json.corrupt", "identity.toml"]
+        {
             assert!(!left_out(name), "{name}");
         }
     }
