@@ -38,7 +38,8 @@ What the script started can outlive it.
 ps -axww -o pid=,command= | grep -F -e cutover.py -e "$data" -e "$backups" | grep -v -F grep
 ```
 
-- `cutover.py`: the script is not dead. Everything here waits until it is.
+- `cutover.py` with this run's folders: the script is not dead. Everything here waits until it is. One
+  that names other folders, as its test does, is left alone.
 - `fwd admin backup`: let it end, or `kill` it.
 - The converter (`--from "$data"`): let it end, or `kill` it once and wait until it is gone. It then
   removes what it was making, and ends the judge and the daemon it had started. Only if it does not
@@ -206,8 +207,10 @@ else
 fi
 ```
 
-In each of these three, a `daemon stop` that says no command reaches a daemon names its process and
-the line that ends it. End it, and run `"$fwd" daemon stop` again.
+In each of these three, a `daemon stop` that says no command reaches the daemon names its process and
+the line that ends it. It is most likely the old build's, which a command has started on the converted
+folder and which has not given up yet. End it by that line, or wait until it has given up, and paste the
+whole block again: what it has done it does not do twice.
 
 ### Check what the daemon hosts
 

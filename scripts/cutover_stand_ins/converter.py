@@ -32,7 +32,7 @@ def main():
     locks_held = all(is_held(Path(os.environ["STAND_IN_RUNTIME"], name)) for name in ("daemon.bootstrap.lock", "daemon.lock"))
     (record / "called.json").write_text(json.dumps({"arguments": sys.argv[1:], "locks held": locks_held}))
     if does == "fails":
-        sys.exit("this conversion is made to fail")
+        sys.exit("this conversion is made to fail,\nfor a reason that has a line of its own")
     if does == "edits-the-index":
         with open(given["--from"] / "projects.toml", "a") as index:
             index.write("# edited\n")

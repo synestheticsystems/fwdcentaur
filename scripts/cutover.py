@@ -432,7 +432,7 @@ def convert(machine, hop, converter, converted, judge, report):
         command += ["--old-fwd", str(machine.installed), "--judge", str(judge), "--report", str(report)]
     status, errors = run_tool(command, hop)
     if status != 0:
-        raise Failure(f"the conversion failed: {first_line(errors) or 'a store was refused'}")
+        raise Failure(f"the conversion failed: {errors.strip() or 'a store was refused'}")
 
 
 def run_tool(command, hop):

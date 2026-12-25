@@ -409,7 +409,7 @@ class RunsThatFail(CutoverTest):
         for hop in cutover.HOPS:
             for faults, converter_does, reason, standing in (
                 ([("old", "backup-fails")], "", "this backup is made to fail", BEFORE_FORWARD),
-                ([], "fails", "the conversion failed: this conversion is made to fail", BEFORE_FORWARD),
+                ([], "fails", "the conversion failed: this conversion is made to fail,\nfor a reason that has a line of its own", BEFORE_FORWARD),
                 ([], "edits-the-index", "changed during the conversion, so nothing is switched; run it again: projects.toml", CONVERTED),
                 ([("new", "refuses")], "", "the daemon it started exited with status 1", CONVERTED),
                 ([("new", "silent")], "", "the daemon it started did not answer within 1 s", CONVERTED),
