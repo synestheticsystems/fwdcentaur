@@ -12,12 +12,13 @@ use ankurah::changes::ChangeSet;
 use ankurah::property::{Json, Ref};
 use ankurah::signals::{Get, Subscribe};
 use ankurah::{policy::DEFAULT_CONTEXT, Context, EntityId, LiveQuery, View};
+use ankurah_commons::records::TitleView;
 use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::Result;
 use fwd_core::durable;
 use fwd_core::model::*;
 use fwd_core::ops::{self, CreateDecision, CreateScope, CreateTask, Kind, MessageContext};
-use fwd_core::project_graph::{Followed, InProjectView, ProjectGraph, ProjectGraphError, Whose};
+use fwd_core::project_graph::{Followed, ProjectGraph, ProjectGraphError, RecordViews, Whose};
 use fwd_core::query::with_id;
 use fwd_core::rules::{DecisionMove, Verb};
 use fwd_core::{decision_log, naming, routing};
@@ -191,7 +192,7 @@ async fn every_list_of_one_project_holds_its_own_records_and_none_of_the_others(
     none_of(&others, "every task", ids_of(&tasks));
     assert_eq!(tasks.len(), 2);
     let ready = ops::ready_tasks(&alpha, None).await?;
-    assert_eq!(ids_of(&ready), vec![a.cap]);
+    assert_eq!(ready.iter().map(|(task, _)| task.id()).collect::<Vec<_>>(), vec![a.cap]);
     let open: Vec<TaskView> = alpha.fetch("status = 'open'").await?;
     none_of(&others, "the open tasks", ids_of(&open));
     let relations: Vec<RelationView> = alpha.all().await?;
@@ -355,13 +356,13 @@ struct Heard {
 }
 
 impl Heard {
-    fn on<V: InProjectView>(query: &LiveQuery<V>) -> Heard {
+    fn on<R: RecordViews>(query: &LiveQuery<R>) -> Heard {
         let named = Arc::new(Mutex::new(Vec::new()));
         let (tx, arrived) = mpsc::unbounded_channel();
         let kept = named.clone();
-        let _guard = query.subscribe(move |changes: ChangeSet<V>| {
+        let _guard = query.subscribe(move |changes: ChangeSet<R>| {
             for change in &changes.changes {
-                let id = change.entity().id();
+                let id = change.entity().own().id();
                 kept.lock().expect("heard").push(id);
                 let _ = tx.send(id);
             }
@@ -392,9 +393,9 @@ struct Opened {
 }
 
 impl Opened {
-    fn on<V: InProjectView + Clone + Send + Sync + 'static>(name: &'static str, query: LiveQuery<V>) -> Opened {
+    fn on<R: RecordViews>(name: &'static str, query: LiveQuery<R>) -> Opened {
         let heard = Heard::on(&query);
-        Opened { name, heard, holds: Box::new(move || query.get().iter().map(View::id).collect()) }
+        Opened { name, heard, holds: Box::new(move || query.get().iter().map(|read| read.own().id()).collect()) }
     }
 }
 
@@ -410,7 +411,7 @@ impl Standing {
         let by_id = format!("id = '{}'", prerequisite.to_base64());
         let unread = with_id("recipient = ? AND status = 'unread'", reader)?;
         Ok(Standing(vec![
-            Opened::on("tasks", graph.query_all::<TaskView>()?),
+            Opened::on("tasks", graph.query_all::<(TaskView, TaskParts)>()?),
             Opened::on("relations", graph.query_all::<RelationView>()?),
             Opened::on("scopes", graph.query_all::<ScopeView>()?),
             Opened::on("principals", graph.query_all::<PrincipalView>()?),
@@ -419,8 +420,8 @@ impl Standing {
             Opened::on("decisions", graph.query_all::<DecisionView>()?),
             Opened::on("the inbox", graph.query::<NotificationView>(inbox)?),
             Opened::on("a reader's messages", graph.query::<MessageView>(with_id("author = ?", reader)?)?),
-            Opened::on("the wallboard's tasks", graph.query::<TaskView>(wallboard)?),
-            Opened::on("a prerequisite by id", graph.query::<TaskView>(by_id.as_str())?),
+            Opened::on("the wallboard's tasks", graph.query::<(TaskView, TaskParts)>(wallboard)?),
+            Opened::on("a prerequisite by id", graph.query::<(TaskView, TaskParts)>(by_id.as_str())?),
             Opened::on("fwd watch", graph.query::<NotificationView>(unread)?),
         ]))
     }
@@ -636,7 +637,8 @@ async fn a_record_moved_to_the_other_project_leaves_the_first_and_appears_in_the
     beta_named(&typed.project);
     let theirs_now = |name: &str| (theirs.0.iter().find(|o| o.name == name).expect("a query").holds)();
     assert!(theirs_now("tasks").contains(&task) && theirs_now("messages").contains(&comment));
-    assert_eq!(beta.get::<TaskView>(task).await?.title()?, "Move me");
+    let (_, title): (TaskView, TitleView) = beta.get(task).await?;
+    assert_eq!(title.title()?, "Move me");
     assert_eq!(ids_of(&ops::messages_about(&beta, "task", task).await?), vec![comment]);
     assert_eq!(ops::resolve_id(&beta, &task.to_base64()[..8], ops::ANY).await?, task);
     Ok(())

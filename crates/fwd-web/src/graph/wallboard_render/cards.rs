@@ -6,7 +6,7 @@ use super::columns;
 use crate::wallboard::{Availability, Presentation, TaskSelection};
 use crate::{clock, fmt, store};
 use ankurah::EntityId;
-use fwd_core::model::{RelationKind, TaskView};
+use fwd_core::model::{RelationKind, TaskParts, TaskView};
 use fwd_core::ops;
 use fwd_core::rules::ShownStatus;
 use std::collections::{HashMap, HashSet};
@@ -85,20 +85,22 @@ pub(super) fn read(selection: &TaskSelection, presentation: &Presentation) -> Ca
     let all_relations = store::relations();
     let availability: Vec<_> = tasks
         .iter()
-        .map(|task| Availability::of(task.id(), task.hold().ok().flatten(), &store::dependencies(task.id())))
+        .map(|(task, _)| Availability::of(task.id(), task.hold().ok().flatten(), &store::dependencies(task.id())))
         .collect();
     let content_width = presentation.node_width as f64;
     let mut drawn = Vec::with_capacity(tasks.len());
-    for (task, availability) in tasks.iter().zip(&availability) {
+    for ((task, (title, what, _, _, priority, _)), availability) in tasks.iter().zip(&availability) {
         let names: Vec<_> = store::scopes_of_task(task.id()).into_iter().map(store::scope_label).collect();
         let status = ops::shown_status(task).unwrap_or(ShownStatus::Proposed);
         let assignee = ops::assignee_of(task).ok().flatten().map(store::handle_of);
         let metadata = wallboard_metadata(status, assignee.as_deref());
-        let priority = task.priority().ok().flatten();
+        let stored_priority = priority.priority().ok();
+        let priority = stored_priority.flatten();
         let chips = wallboard_availability_chips(status, availability);
         let (footer, footer_rows) = wallboard_footer(&names, &metadata, priority, content_width, &chips);
-        let title = task.title().unwrap_or_default();
-        let what = task.what().unwrap_or_default().split_whitespace().collect::<Vec<_>>().join(" ");
+        let title = title.title().unwrap_or_default();
+        let what = ops::text(what.description()).unwrap_or_default();
+        let what = what.split_whitespace().collect::<Vec<_>>().join(" ");
         let mut revision = std::hash::DefaultHasher::new();
         // Hash full WHAT and the actual task update stamp, rather than only its visible excerpt, and
         // the task's relations, rather than the arrows and parent line drawn from them. A count of
@@ -108,7 +110,7 @@ pub(super) fn read(selection: &TaskSelection, presentation: &Presentation) -> Ca
             &what,
             task.updated().ok(),
             status.to_string(),
-            task.priority().ok(),
+            stored_priority,
             &footer,
             wallboard_relation_facts(task.id(), store::relations_of(task.id()).iter().filter_map(Edge::of)),
         )
@@ -196,12 +198,12 @@ fn wallboard_draws(selection: &TaskSelection, status: Option<ShownStatus>, comes
 /// among the store's tasks, and a date passing changes nothing a live query could hear. So do the
 /// tasks the query read for a status they are not shown with (`TaskSelection::predicate`): one on
 /// hold where on hold is not chosen, and one not on hold where it alone is.
-fn wallboard_tasks(selection: &TaskSelection) -> Vec<TaskView> {
+fn wallboard_tasks(selection: &TaskSelection) -> Vec<(TaskView, TaskParts)> {
     let mut tasks: Vec<_> = store::tasks()
         .into_iter()
-        .filter(|t| wallboard_draws(selection, ops::shown_status(t).ok(), clock::comes_due(t)))
+        .filter(|(t, _)| wallboard_draws(selection, ops::shown_status(t).ok(), clock::comes_due(t)))
         .collect();
-    tasks.sort_by_key(|t| t.id());
+    tasks.sort_by_key(|(t, _)| t.id());
     tasks
 }
 

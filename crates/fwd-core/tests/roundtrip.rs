@@ -9,6 +9,7 @@ use ankurah::{
     EntityId, Node, PermissiveAgent,
 };
 use ankurah_commons::git::Repository;
+use ankurah_commons::records::{AcceptanceCriteria, Description, Labels, Priority, Reason, Title};
 use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::Result;
 use fwd_core::durable;
@@ -80,28 +81,32 @@ async fn populate(node: &Node<SqliteStorageEngine, PermissiveAgent>) -> Result<I
         .await?
         .id();
 
-    let task = |title: &str, status: TaskStatus| Task {
-        project: Ref::new(project),
-        title: title.into(),
-        what: format!("{title}: spec"),
-        why: "Laptops behind NAT drop; agents lose inbox delivery".into(),
-        done_when: "Reconnect within 5s; test covers 3 drops".into(),
-        status,
-        needs_review: true,
-        hold: None,
-        not_before: None,
-        assignee: None,
-        priority: Some(1),
-        labels: Json::new(serde_json::json!(["daemon"])),
-        context: Json::new(serde_json::json!({"scope_id": scope.to_base64()})),
-        created_by: Ref::new(daniel),
-        created: now,
-        updated: now,
-        closed: None,
-        closed_reason: None,
+    let task = |title: &str, status: TaskStatus| {
+        (
+            Task {
+                project: Ref::new(project),
+                status,
+                needs_review: true,
+                hold: None,
+                not_before: None,
+                assignee: None,
+                context: Json::new(serde_json::json!({"scope_id": scope.to_base64()})),
+                created_by: Ref::new(daniel),
+                created: now,
+                updated: now,
+                closed: None,
+                closed_reason: None,
+            },
+            Title { title: title.into() },
+            Description { description: format!("{title}: spec") },
+            Reason { reason: "Laptops behind NAT drop; agents lose inbox delivery".into() },
+            AcceptanceCriteria { criteria: "Reconnect within 5s; test covers 3 drops".into() },
+            Priority { priority: Some(1) },
+            Labels { labels: Json::new(serde_json::json!(["daemon"])) },
+        )
     };
-    let t_ws = trx.create(&task("WebSocket connector", TaskStatus::Open)).await?.id();
-    let t_retry = trx.create(&task("Retry on websocket disconnect", TaskStatus::Proposed)).await?.id();
+    let t_ws = trx.create(&task("WebSocket connector", TaskStatus::Open)).await?.0.id();
+    let t_retry = trx.create(&task("Retry on websocket disconnect", TaskStatus::Proposed)).await?.0.id();
 
     let relation = trx
         .create(&Relation {
@@ -239,10 +244,15 @@ async fn components_round_trip_through_sqlite() -> Result<()> {
     let ctx = node.context_async(DEFAULT_CONTEXT).await?;
 
     // Direct reads.
-    let t_retry = ctx.get::<Task>(ids.t_retry).await?;
-    assert_eq!(t_retry.title()?, "Retry on websocket disconnect");
+    let (t_retry, title, what, why, done_when, priority, labels) =
+        ctx.get::<(Task, Title, Description, Reason, AcceptanceCriteria, Priority, Labels)>(ids.t_retry).await?;
     assert_eq!(t_retry.status()?, TaskStatus::Proposed);
-    assert_eq!(t_retry.why()?, "Laptops behind NAT drop; agents lose inbox delivery");
+    assert_eq!(title.title()?, "Retry on websocket disconnect");
+    assert_eq!(what.description()?, "Retry on websocket disconnect: spec");
+    assert_eq!(why.reason()?, "Laptops behind NAT drop; agents lose inbox delivery");
+    assert_eq!(done_when.criteria()?, "Reconnect within 5s; test covers 3 drops");
+    assert_eq!(priority.priority()?, Some(1));
+    assert_eq!(labels.labels()?, Json::new(serde_json::json!(["daemon"])));
     let scope = ctx.get::<Scope>(ids.scope).await?;
     assert_eq!(scope.status()?, ScopeStatus::Active);
     assert_eq!(scope.created_by()?.id()?, ids.daniel);

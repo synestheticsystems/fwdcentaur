@@ -77,7 +77,7 @@ impl<R: RecordViews> Records<R> {
 struct Store {
     /// The record of the project the page shows, which every record of its lists names.
     here: EntityId,
-    tasks: Records<TaskView>,
+    tasks: Records<(TaskView, TaskParts)>,
     /// The project's relations, and those the page names by their ids wherever they were made (a
     /// notification's relation).
     relations: Records<RelationView>,
@@ -202,9 +202,9 @@ pub fn open_with(tasks: Tasks, reads: &[Collection]) -> Result<(), String> {
     let tasks = records(
         &graph,
         match &asked.tasks {
-            Tasks::Every => graph.query_all::<TaskView>(),
+            Tasks::Every => graph.query_all::<(TaskView, TaskParts)>(),
             #[cfg(feature = "wallboard")]
-            Tasks::Selected(predicate) => graph.query::<TaskView>(predicate.as_str()),
+            Tasks::Selected(predicate) => graph.query::<(TaskView, TaskParts)>(predicate.as_str()),
         },
     )
     .map_err(refused("tasks"))?;
@@ -295,7 +295,7 @@ fn opened<T>(query: &Option<T>, collection: Collection) -> &T {
 
 // Each kind's records, by the store they are read from: what a lookup that names an id of that
 // kind reads, and what gives the id back once its reader has gone.
-fn task_records(store: &Store) -> &Records<TaskView> {
+fn task_records(store: &Store) -> &Records<(TaskView, TaskParts)> {
     &store.tasks
 }
 fn relation_records(store: &Store) -> &Records<RelationView> {
@@ -317,7 +317,7 @@ fn decision_records(store: &Store) -> &Records<DecisionView> {
     opened(&store.decisions, Collection::Decisions)
 }
 
-pub fn tasks() -> Vec<TaskView> {
+pub fn tasks() -> Vec<(TaskView, TaskParts)> {
     store().tasks.listed.get()
 }
 pub fn relations() -> Vec<RelationView> {
@@ -651,7 +651,7 @@ fn answer_for<R: RecordViews>(records: fn(&Store) -> &Records<R>, id: EntityId) 
 
 // A lookup by id answers for the project's records and for those the page names in other projects;
 // [`whose`] tells them apart.
-pub fn task(id: EntityId) -> Option<TaskView> {
+pub fn task(id: EntityId) -> Option<(TaskView, TaskParts)> {
     look_up(task_records, id)
 }
 pub fn scope(id: EntityId) -> Option<ScopeView> {
@@ -731,7 +731,7 @@ pub fn relation(id: EntityId) -> Option<RelationView> {
 /// node; none while the page cannot tell yet.
 pub fn followed_task(id: EntityId) -> Option<Followed<TaskView>> {
     match task(id) {
-        Some(found) => Some(Followed::Held { record: found.id(), project: whose(&found)?, found }),
+        Some((found, _)) => Some(Followed::Held { record: found.id(), project: whose(&found)?, found }),
         None => (answer_for(task_records, id) == Answer::NotHeld).then_some(Followed::NotHeld),
     }
 }
@@ -923,7 +923,7 @@ pub fn scope_titles_of(id: EntityId) -> Vec<String> {
 /// The standing queries a principal's scopes are read from, taken once for as many principals as
 /// a list asks about.
 struct Held {
-    tasks: Vec<TaskView>,
+    tasks: Vec<(TaskView, TaskParts)>,
     relations: Vec<RelationView>,
     scopes: Vec<ScopeView>,
     messages: Vec<MessageView>,
@@ -1136,7 +1136,7 @@ pub fn scope_label(scope: EntityId) -> String {
 /// the words that it cannot be followed here.
 pub fn task_title(id: EntityId) -> String {
     match task(id) {
-        Some(t) => named(t.title().unwrap_or_default(), &t),
+        Some((t, (title, ..))) => named(title.title().unwrap_or_default(), &t),
         None => unheld(id, Some(Model::Task)),
     }
 }

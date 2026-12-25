@@ -280,7 +280,7 @@ fn move_facts(kind: Kind, subject: EntityId) -> MoveFacts {
             .and_then(|d| d.status().ok())
             .map_or(MoveFacts::Absent, |status| MoveFacts::Ruling { status }),
         Kind::Review | Kind::Proposal | Kind::Assignment => store::task(subject)
-            .and_then(|t| {
+            .and_then(|(t, _)| {
                 let context: Value = t.context().map(Into::into).unwrap_or(Value::Null);
                 Some(MoveFacts::Task {
                     status: t.status().ok()?,
@@ -369,7 +369,7 @@ fn title(kind: Kind, subject: EntityId) -> AnyView {
         })
         .into_any(),
         Kind::Review | Kind::Proposal | Kind::Assignment => (move || {
-            let Some(t) = store::task(subject) else {
+            let Some((t, (title, ..))) = store::task(subject) else {
                 return view! { <span class="muted">{empty::absent(subject, Some(Model::Task))}</span> }.into_any();
             };
             let status = ops::shown_status(&t).ok();
@@ -381,7 +381,7 @@ fn title(kind: Kind, subject: EntityId) -> AnyView {
                 }
                 (false, None) => None,
             };
-            let title = store::named(t.title().unwrap_or_default(), &t);
+            let title = store::named(title.title().unwrap_or_default(), &t);
             view! { <a href=move || lozenges::href(Target::Task(subject))>{title}</a> " " {pill} }.into_any()
         })
         .into_any(),
@@ -423,7 +423,7 @@ fn meta(kind: Kind, subject: EntityId, sender: Option<EntityId>, at: Memo<i64>, 
         })
         .into_any(),
         Kind::Review => (move || {
-            let t = store::task(subject)?;
+            let (t, _) = store::task(subject)?;
             let context: Value = t.context().map(Into::into).unwrap_or(Value::Null);
             let by = id_at(&context["submitted_by"]).or(sender).map(store::handle_of).unwrap_or_default();
             let evidence = first_line(context["evidence"].as_str().unwrap_or(""), 120);
@@ -433,15 +433,15 @@ fn meta(kind: Kind, subject: EntityId, sender: Option<EntityId>, at: Memo<i64>, 
         })
         .into_any(),
         Kind::Proposal => (move || {
-            let t = store::task(subject)?;
+            let (t, (_, _, why, ..)) = store::task(subject)?;
             let by = t.created_by().ok().and_then(|p| p.id().ok()).map(store::handle_of).unwrap_or_default();
-            let why = first_line(&ops::text(t.why()).unwrap_or_default(), 120);
+            let why = first_line(&ops::text(why.reason()).unwrap_or_default(), 120);
             let why = (!why.is_empty()).then(|| view! { <span class="request-quote">{why}</span> " · " });
             Some(view! { "proposed by " {by} " · " {why} })
         })
         .into_any(),
         Kind::Assignment => (move || {
-            let t = store::task(subject)?;
+            let (t, _) = store::task(subject)?;
             let context: Value = t.context().map(Into::into).unwrap_or(Value::Null);
             let by = id_at(&context[ops::ASSIGNED_BY_KEY])
                 .or(sender)
@@ -505,12 +505,12 @@ fn ruling_record(subject: EntityId) -> AnyView {
 /// evidence it was submitted with.
 fn task_record(kind: Kind, subject: EntityId) -> AnyView {
     (move || {
-        let t = store::task(subject)?;
+        let (t, (_, what, why, done_when, ..)) = store::task(subject)?;
         let context: Value = t.context().map(Into::into).unwrap_or(Value::Null);
         let mut parts = vec![
-            ("What", ops::text(t.what()).unwrap_or_default()),
-            ("Why", ops::text(t.why()).unwrap_or_default()),
-            ("Done when", ops::text(t.done_when()).unwrap_or_default()),
+            ("What", ops::text(what.description()).unwrap_or_default()),
+            ("Why", ops::text(why.reason()).unwrap_or_default()),
+            ("Done when", ops::text(done_when.criteria()).unwrap_or_default()),
         ];
         if kind == Kind::Review {
             parts.push(("Evidence", context["evidence"].as_str().unwrap_or("").to_string()));
@@ -601,7 +601,7 @@ pub fn RequestRow(
     // ruling is checked: it starts checked.
     let paired = Memo::new(move |_| {
         let task = row.with(|r| r.as_ref().and_then(|r| r.task))?;
-        let t = store::task(task)?;
+        let (t, _) = store::task(task)?;
         Some(Paired { task, status: t.status().ok()?, needs_review: t.needs_review().unwrap_or(false) })
     });
     let done_too = RwSignal::new(true);

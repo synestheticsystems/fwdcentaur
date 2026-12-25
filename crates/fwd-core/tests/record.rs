@@ -1,7 +1,7 @@
 //! A record of several components through its project's graph (`fwd_core::project_graph`,
 //! `record`), shown on an intention, which is built on the Commons' components and placed in its
-//! project by fwd's `Placement`: one creation makes it whole, by one event, as it makes a quotation
-//! and a repository, and none makes a record of another project; the reads that serve a record of
+//! project by fwd's `Placement`: one creation makes it whole, by one event, as it makes a quotation,
+//! a repository and a task, and none makes a record of another project; the reads that serve a record of
 //! one component list it in its project alone, read it by its id and follow it from another project,
 //! through its placement and its other components, and none of them finds a record that lacks a
 //! component the read names; a second node of the same SQLite store reads it, and changes a
@@ -155,8 +155,8 @@ fn events_and_components(path: &Path, id: EntityId) -> Result<(i64, i64)> {
 
 /// Each maker of a record of several components makes it by one event, which carries them all: an
 /// intention its five; a quotation of its recorder's own words three, and one of someone else's
-/// words an `Attribution` beside them; and a repository its two. A component given after a record's
-/// id was asked for would be in a second event, an update of the record.
+/// words an `Attribution` beside them; a repository its two; and a task its seven. A component given
+/// after a record's id was asked for would be in a second event, an update of the record.
 #[tokio::test]
 async fn each_maker_makes_its_record_by_one_event_that_carries_every_component() -> Result<()> {
     let dir = tempfile::tempdir()?;
@@ -178,6 +178,9 @@ async fn each_maker_makes_its_record_by_one_event_that_carries_every_component()
         assert_eq!(events_and_components(&path, quotation)?, (1, components), "a quotation");
     }
     assert_eq!(events_and_components(&path, repository)?, (1, 2), "a repository");
+    let task =
+        ops::create_task(&alpha, ines, CreateTask { title: "Cap the backoff".into(), ..Default::default() }).await?;
+    assert_eq!(events_and_components(&path, task)?, (1, 7), "a task");
     Ok(())
 }
 

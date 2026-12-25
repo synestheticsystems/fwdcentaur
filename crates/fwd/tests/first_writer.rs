@@ -13,7 +13,10 @@ use common::Scratch;
 use fwd_core::daemon::{self, Autostart};
 use fwd_core::model::{AgentRole, PrincipalKind};
 use fwd_core::project::{self, Paths};
-use fwd_core::{intentions, ops};
+use fwd_core::{
+    intentions,
+    ops::{self, CreateTask},
+};
 use rusqlite::{Connection, OpenFlags};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -61,11 +64,12 @@ impl Store {
     }
 }
 
-/// The nine components of the Commons that fwd writes, each with the write that is its first use
+/// The thirteen components of the Commons that fwd writes, each with the write that is its first use
 /// here: an intention recorded in someone else's words, with the quotation of them; its rewording;
-/// its end; and a repository that code is anchored in. Someone else's words come first, since the
-/// daemon binds `Attribution` itself once it routes a comment on an intention, as a rewording
-/// writes one, to whoever's words it is in.
+/// its end; a repository that code is anchored in; and a task, with its why, its done-when, its
+/// priority and its labels, beside the title and the description an intention had written before it.
+/// Someone else's words come first, since the daemon binds `Attribution` itself once it routes a
+/// comment on an intention, as a rewording writes one, to whoever's words it is in.
 #[tokio::test]
 async fn a_client_is_the_first_in_a_store_to_write_each_of_the_commons_components_and_waits_for_none() -> Result<()> {
     let root = Scratch::new()?;
@@ -94,6 +98,8 @@ async fn a_client_is_the_first_in_a_store_to_write_each_of_the_commons_component
     }
     ops::ensure_repo(graph, &checkout).await?;
     store.first_used("recording a repository", &["repository"])?;
+    ops::create_task(graph, ines, CreateTask { title: "Cap the backoff".into(), ..Default::default() }).await?;
+    store.first_used("filing a task", &["reason", "acceptancecriteria", "priority", "labels"])?;
 
     drop(client);
     match daemon::stop(&paths).await? {

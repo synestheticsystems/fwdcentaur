@@ -20,7 +20,7 @@ use crate::dormancy;
 use crate::former_ids::FormerIds;
 use crate::model::*;
 use crate::ops;
-use crate::project_graph::ProjectGraph;
+use crate::project_graph::{ProjectGraph, RecordViews};
 use crate::query::with_id;
 use ankurah::EntityId;
 use anyhow::Result;
@@ -354,10 +354,10 @@ pub fn option_texts(offered: &[Offered]) -> Vec<String> {
 }
 
 /// The work a principal's scopes are read from, as the page's standing queries or a command's
-/// fetches hold it ([`scopes_of`]).
-#[derive(Clone, Copy)]
-pub struct Work<'a> {
-    pub tasks: &'a [TaskView],
+/// fetches hold it ([`scopes_of`]), its tasks in whichever read they come in: the page holds whole
+/// tasks, and a command fetches only what is read here.
+pub struct Work<'a, T> {
+    pub tasks: &'a [T],
     /// The `worked_in` relations that say where each task is worked; other relations are passed
     /// over.
     pub relations: &'a [RelationView],
@@ -372,7 +372,7 @@ pub struct Work<'a> {
 /// messages about; a task worked in several scopes counts in each (docs/DECISIONS.md, D136, "A task
 /// may be worked in several scopes"). Never a scope's owner, which says nothing of who works there
 /// (D108); a scope the work names that `work` does not hold is left out.
-pub fn scopes_of(principal: EntityId, work: &Work) -> Vec<EntityId> {
+pub fn scopes_of<T: RecordViews<Own = TaskView>>(principal: EntityId, work: &Work<'_, T>) -> Vec<EntityId> {
     let mut worked_in: HashMap<EntityId, Vec<EntityId>> = HashMap::new();
     for r in work.relations {
         let counts = r.kind().ok() == Some(RelationKind::WorkedIn) && r.status().ok() == Some(RelationStatus::Accepted);
@@ -388,7 +388,7 @@ pub fn scopes_of(principal: EntityId, work: &Work) -> Vec<EntityId> {
             *at = (*at).max(when);
         }
     };
-    for t in work.tasks {
+    for t in work.tasks.iter().map(RecordViews::own) {
         if ops::assignee_of(t).ok().flatten() == Some(principal) {
             saw(scopes_of_task(t.id()), t.updated().unwrap_or(0));
         }
@@ -442,7 +442,7 @@ impl Loaded {
         Ok(Loaded { tasks: graph.all().await?, relations, scopes: graph.all().await?, messages })
     }
 
-    pub fn work(&self) -> Work<'_> {
+    pub fn work(&self) -> Work<'_, TaskView> {
         Work { tasks: &self.tasks, relations: &self.relations, scopes: &self.scopes, messages: &self.messages }
     }
 }

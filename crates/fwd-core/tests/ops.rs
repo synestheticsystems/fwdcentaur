@@ -3,6 +3,7 @@
 
 use ankurah::policy::DEFAULT_CONTEXT;
 use ankurah::EntityId;
+use ankurah_commons::records::{Labels, LabelsView, ReasonView, TitleView};
 use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::Result;
 use fwd_core::durable;
@@ -109,7 +110,7 @@ async fn dependencies_readiness_claims_and_review() -> Result<()> {
 
     // The implementer's frontier shows A only.
     let ready = ops::ready_tasks(&graph, Some(c.implementer)).await?;
-    assert_eq!(ready.iter().map(|t| t.id()).collect::<Vec<_>>(), vec![a]);
+    assert_eq!(ready.iter().map(|(t, _)| t.id()).collect::<Vec<_>>(), vec![a]);
 
     // The implementer starts A in her scope: she is its assignee and it is worked there; no one
     // starts it again.
@@ -137,8 +138,8 @@ async fn dependencies_readiness_claims_and_review() -> Result<()> {
     // Amend appends to why without losing the original.
     ops::amend(&graph, b, ops::Amend { why: Some("first reason".into()), ..Default::default() }).await?;
     ops::amend(&graph, b, ops::Amend { why_append: Some("second reason".into()), ..Default::default() }).await?;
-    let bv: TaskView = graph.get(b).await?;
-    assert_eq!(bv.why()?, "first reason\n\nsecond reason");
+    let (_, why): (TaskView, ReasonView) = graph.get(b).await?;
+    assert_eq!(why.reason()?, "first reason\n\nsecond reason");
 
     // Proposed tasks and relations are approved or rejected, never started directly.
     let p = ops::create_task(&graph, c.implementer, CreateTask { propose: true, ..task("P: proposed") }).await?;
@@ -2259,31 +2260,37 @@ async fn retiring_a_highlight_resolves_its_threads_and_its_page_still_lists_them
 async fn a_task_is_labelled_and_unlabelled_after_it_is_filed() -> Result<()> {
     let graph = project().await?;
     let c = cast(&graph).await?;
-    let labels = |view: TaskView| ops::labels_of(&view).unwrap();
     let spec =
         CreateTask { labels: vec!["Bug".into(), " bug ".into(), "Page  Forms".into()], ..task("Fix the preview") };
     let t = ops::create_task(&graph, c.daniel, spec).await?;
-    assert_eq!(labels(graph.get(t).await?), ["bug", "page forms"], "each once, in the one form");
+    // The task's title, its labels and when it last changed.
+    let read = async || -> Result<(String, Vec<String>, i64)> {
+        let (task, (title, labels)): (TaskView, (TitleView, LabelsView)) = graph.get(t).await?;
+        Ok((title.title()?, ops::labels_of(&labels)?, task.updated()?))
+    };
+    let labels = async || Ok::<_, anyhow::Error>(read().await?.1);
+    assert_eq!(labels().await?, ["bug", "page forms"], "each once, in the one form");
     let blank = CreateTask { labels: vec!["bug".into(), " ".into()], ..task("Filed with a blank label") };
     let err = ops::create_task(&graph, c.daniel, blank).await.unwrap_err();
     assert_eq!(err.to_string(), "a label cannot be blank");
     let filed: Vec<TaskView> = graph.all().await?;
-    assert!(filed.iter().all(|f| f.title().unwrap() != "Filed with a blank label"), "a refused task is not filed");
+    assert_eq!(filed.iter().map(|f| f.id()).collect::<Vec<_>>(), [t], "a refused task is not filed");
 
+    let filed = read().await?;
+    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
     ops::label_task(&graph, t, "Feature").await?;
-    let tv: TaskView = graph.get(t).await?;
-    assert_eq!(labels(tv.clone()), ["bug", "page forms", "feature"], "added after those it had");
+    let labelled = read().await?;
+    assert_eq!(labelled.1, ["bug", "page forms", "feature"], "added after those it had");
+    assert!(labelled.2 > filed.2, "a label added says when the task changed: {labelled:?}, filed {filed:?}");
     tokio::time::sleep(std::time::Duration::from_millis(5)).await;
     ops::label_task(&graph, t, " FEATURE").await?;
     ops::unlabel_task(&graph, t, "ui").await?;
-    let again: TaskView = graph.get(t).await?;
-    assert_eq!(
-        (labels(again.clone()), again.updated()?),
-        (labels(tv.clone()), tv.updated()?),
-        "a label it has, or one it lacks, changes nothing, not even when the task changed"
-    );
+    let again = read().await?;
+    assert_eq!(again, labelled, "a label it has, or one it lacks, changes nothing, not even when the task changed");
     ops::unlabel_task(&graph, t, "page forms").await?;
-    assert_eq!(labels(graph.get(t).await?), ["bug", "feature"]);
+    let unlabelled = read().await?;
+    assert_eq!(unlabelled.1, ["bug", "feature"]);
+    assert!(unlabelled.2 > labelled.2, "nor does one taken off leave that as it was");
     assert_eq!(ops::label_task(&graph, t, "  ").await.unwrap_err().to_string(), "a label cannot be blank");
     assert_eq!(
         ops::label_task(&graph, t, "bug, ui").await.unwrap_err().to_string(),
@@ -2293,12 +2300,13 @@ async fn a_task_is_labelled_and_unlabelled_after_it_is_filed() -> Result<()> {
     // A label written before the rules compares in the one form.
     let written_earlier: TaskView = graph.get(t).await?;
     let trx = graph.begin();
-    trx.edit(&written_earlier)?.labels()?.set(&ankurah::property::Json::new(serde_json::json!(["Web", "bug"])))?;
+    let stored = ankurah::property::Json::new(serde_json::json!(["Web", "bug"]));
+    trx.edit_part::<Labels>(&written_earlier).await?.labels()?.set(&stored)?;
     trx.commit().await?;
     ops::label_task(&graph, t, "web").await?;
-    assert_eq!(labels(graph.get(t).await?), ["Web", "bug"], "`web` is the label `Web`");
+    assert_eq!(labels().await?, ["Web", "bug"], "`web` is the label `Web`");
     ops::unlabel_task(&graph, t, "WEB").await?;
-    assert_eq!(labels(graph.get(t).await?), ["bug"]);
+    assert_eq!(labels().await?, ["bug"]);
 
     // Amending adds and takes off labels with the other fields, in one transaction.
     let amend = ops::Amend {
@@ -2308,11 +2316,8 @@ async fn a_task_is_labelled_and_unlabelled_after_it_is_filed() -> Result<()> {
         ..Default::default()
     };
     ops::amend(&graph, t, amend).await?;
-    let tv: TaskView = graph.get(t).await?;
-    assert_eq!(
-        (tv.title()?, labels(tv.clone())),
-        ("Fix the hover preview".into(), vec!["ui".into(), "feature".into()])
-    );
+    let amended = read().await?;
+    assert_eq!((amended.0.as_str(), amended.1.clone()), ("Fix the hover preview", vec!["ui".into(), "feature".into()]));
     let contradiction = ops::Amend {
         title: Some("Never written".into()),
         label: vec!["UI".into()],
@@ -2321,7 +2326,7 @@ async fn a_task_is_labelled_and_unlabelled_after_it_is_filed() -> Result<()> {
     };
     let err = ops::amend(&graph, t, contradiction).await.unwrap_err();
     assert_eq!(err.to_string(), "`ui` is both added and taken off; give it once");
-    assert_eq!(graph.get::<TaskView>(t).await?.title()?, "Fix the hover preview", "the refusal writes nothing");
+    assert_eq!(read().await?, amended, "the refusal writes nothing");
     Ok(())
 }
 
@@ -3032,7 +3037,7 @@ async fn a_task_is_assigned_started_and_worked_in_its_scopes() -> Result<()> {
     assert_eq!(task_context[ops::ASSIGNED_BY_KEY], c.daniel.to_base64(), "who assigned it is kept");
     // Her frontier lists it first; Daniel's leaves it out.
     let b = ops::create_task(&graph, c.daniel, task("B")).await?;
-    let ids = |ts: Vec<TaskView>| ts.iter().map(|t| t.id()).collect::<Vec<_>>();
+    let ids = |ts: Vec<(TaskView, TaskParts)>| ts.iter().map(|(t, _)| t.id()).collect::<Vec<_>>();
     assert_eq!(ids(ops::ready_tasks(&graph, Some(c.implementer)).await?), vec![a, b]);
     assert_eq!(ids(ops::ready_tasks(&graph, Some(c.daniel)).await?), vec![b]);
     // Someone else cannot start it; she can, in her scope.

@@ -651,10 +651,10 @@ fn focus(plan: &Plan, selected: EntityId) -> Option<Focus> {
 }
 
 /// What the drawing needs of each of `tasks`.
-fn facts(tasks: &[TaskView]) -> Vec<TaskFacts> {
+fn facts(tasks: &[(TaskView, TaskParts)]) -> Vec<TaskFacts> {
     tasks
         .iter()
-        .map(|t| TaskFacts {
+        .map(|(t, _)| TaskFacts {
             id: t.id(),
             closed: ops::shown_status(t).map(fmt::is_closed).unwrap_or(false),
             not_yet_due: clock::comes_due(t).is_some(),
@@ -667,7 +667,7 @@ fn facts(tasks: &[TaskView]) -> Vec<TaskFacts> {
 /// What the drawing holds for `choice`, and what its layout is made from, or none when the filter
 /// keeps no task.
 fn planned(
-    tasks: &[TaskView],
+    tasks: &[(TaskView, TaskParts)],
     relations: &[RelationView],
     choice: ScopeChoice,
     show_closed: bool,
@@ -678,14 +678,16 @@ fn planned(
     if plan.kept.is_empty() {
         return None;
     }
-    let by_id: HashMap<EntityId, &TaskView> = tasks.iter().map(|t| (t.id(), t)).collect();
+    let by_id: HashMap<EntityId, &(TaskView, TaskParts)> = tasks.iter().map(|read| (read.0.id(), read)).collect();
     let weigh = |id: &EntityId| {
         let task = by_id.get(id);
         layout::Task {
-            title: task.and_then(|t| t.title().ok()).unwrap_or_default(),
+            title: task.and_then(|(_, (title, ..))| title.title().ok()).unwrap_or_default(),
             id: id.to_base64(),
-            priority: task.and_then(|t| t.priority().ok().flatten()),
-            status: fmt::status_rank(task.and_then(|t| ops::shown_status(t).ok()).unwrap_or(ShownStatus::Proposed)),
+            priority: task.and_then(|(_, (_, _, _, _, priority, _))| priority.priority().ok().flatten()),
+            status: fmt::status_rank(
+                task.and_then(|(t, _)| ops::shown_status(t).ok()).unwrap_or(ShownStatus::Proposed),
+            ),
             band: None,
         }
     };
@@ -697,7 +699,7 @@ fn planned(
 fn render(
     planned: &Planned,
     laid: &layout::Layout,
-    tasks: &[TaskView],
+    tasks: &[(TaskView, TaskParts)],
     relations: &[RelationView],
     scopes: &[ScopeView],
     messages: &[MessageView],
@@ -706,11 +708,11 @@ fn render(
 ) -> String {
     let plan = &planned.plan;
     let edges: Vec<Edge> = relations.iter().filter_map(Edge::of).collect();
-    let by_id: HashMap<EntityId, &TaskView> = tasks.iter().map(|t| (t.id(), t)).collect();
-    let title_of = |id: &EntityId| by_id.get(id).and_then(|t| t.title().ok()).unwrap_or_default();
+    let by_id: HashMap<EntityId, &(TaskView, TaskParts)> = tasks.iter().map(|read| (read.0.id(), read)).collect();
+    let title_of = |id: &EntityId| by_id.get(id).and_then(|(_, (title, ..))| title.title().ok()).unwrap_or_default();
     // The status each task is shown with: one on hold is drawn as on hold.
     let status_of =
-        |id: &EntityId| by_id.get(id).and_then(|t| ops::shown_status(t).ok()).unwrap_or(ShownStatus::Proposed);
+        |id: &EntityId| by_id.get(id).and_then(|(t, _)| ops::shown_status(t).ok()).unwrap_or(ShownStatus::Proposed);
     let scope_title = |scope: EntityId| scopes.iter().find(|s| s.id() == scope).and_then(|s| s.title().ok());
     let scopes_of = |id: &EntityId| store::scopes_of_task(*id);
     let scope_name = |id: &EntityId| scope_words(&scopes_of(id), scope_title);
@@ -755,14 +757,14 @@ fn render(
         )
     };
     for id in &plan.kept {
-        let (Some(t), Some(&(x, y))) = (by_id.get(id), at.get(id)) else { continue };
+        let (Some((t, (_, _, _, _, priority, _))), Some(&(x, y))) = (by_id.get(id), at.get(id)) else { continue };
         let status = status_of(id);
         // Who is doing it: its assignee (docs/DECISIONS.md, D45), where the node showed the owner
         // of its scope until scopes lost their owner (D108).
         let assignee = ops::assignee_of(t).ok().flatten().map(store::handle_of);
         // While it is not yet due its date says more than its status, which its box's look says too.
         let mut sub = clock::comes_due(t).map_or_else(|| fmt::status_label(status), not_before::words);
-        if let Some(pr) = t.priority().ok().flatten() {
+        if let Some(pr) = priority.priority().ok().flatten() {
             sub.push_str(&format!(" · P{pr}"));
         }
         if let Some(assignee) = assignee {
@@ -799,7 +801,7 @@ fn render(
     // date, which says why a task waits for it where its scopes might not; its hover adds its status
     // and its scopes.
     for id in &plan.stubs {
-        let (Some(t), Some(&(x, y))) = (by_id.get(id), at.get(id)) else { continue };
+        let (Some((t, _)), Some(&(x, y))) = (by_id.get(id), at.get(id)) else { continue };
         let status = fmt::status_label(status_of(id));
         let name = scope_name(id);
         let line = clock::comes_due(t).map_or_else(|| name.clone(), not_before::words);

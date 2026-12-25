@@ -674,7 +674,7 @@ pub fn open_in_its_project(target: Target) {
 /// leads to that project's page.
 fn elsewhere(target: Target) -> Option<ProjectRecord> {
     match target {
-        Target::Task(id) => store::task(id).and_then(|v| store::elsewhere(&v)),
+        Target::Task(id) => store::task(id).and_then(|(t, _)| store::elsewhere(&t)),
         Target::Decision(id) => store::decision(id).and_then(|v| store::elsewhere(&v)),
         Target::Message(id) => store::message(id).and_then(|v| store::elsewhere(&v)),
         Target::Scope(id) => store::scope(id).and_then(|v| store::elsewhere(&v)),
@@ -733,7 +733,7 @@ fn end(id: EntityId, readiness: bool) -> (End, Option<i64>) {
             let status = d.status().unwrap_or(DecisionStatus::Accepted);
             (End::Decision { number: d.number().unwrap_or(0), status }, d.created().ok())
         }),
-        Some(Model::Task) => store::task(id).map_or((End::Unknown, None), |t| {
+        Some(Model::Task) => store::task(id).map_or((End::Unknown, None), |(t, _)| {
             let blocked = readiness
                 && match store::readiness(&t) {
                     Readiness::NotReady(reasons) => reasons.iter().any(|r| !matches!(r, NotReadyReason::Status(_))),
@@ -1069,7 +1069,7 @@ fn few_words(target: Target) -> String {
         Target::Task(id) => (
             id,
             Some(Model::Task),
-            store::task(id).map(|t| store::named(task_words(&t.title().unwrap_or_default()), &t)),
+            store::task(id).map(|(t, (title, ..))| store::named(task_words(&title.title().unwrap_or_default()), &t)),
         ),
         Target::Scope(id) => {
             (id, Some(Model::Scope), store::scope(id).map(|s| store::named(s.title().unwrap_or_default(), &s)))
@@ -1383,18 +1383,18 @@ fn content(target: Target, pinned: bool) -> AnyView {
 
 fn task_preview(id: EntityId) -> AnyView {
     (move || {
-        let Some(t) = store::task(id) else {
+        let Some((t, (title, _, why, _, priority, labels))) = store::task(id) else {
             return view! { <p class="muted">{empty::absent(id, Some(Model::Task))}</p> }.into_any();
         };
         let status = ops::shown_status(&t).ok();
-        let priority = t.priority().ok().flatten().map(|p| format!("P{p}"));
+        let priority = priority.priority().ok().flatten().map(|p| format!("P{p}"));
         let scopes: Vec<String> = store::scopes_of_task(id).into_iter().map(store::scope_label).collect();
         let assignee = ops::assignee_of(&t).ok().flatten().map(|p| format!("assignee {}", store::handle_of(p)));
-        let why = ops::text(t.why()).unwrap_or_default();
+        let why = ops::text(why.reason()).unwrap_or_default();
         view! {
             <div class="loz-preview-head">
-                <span class="mono">{fmt::short(id)}</span>" "<strong>{store::named(t.title().unwrap_or_default(), &t)}</strong>
-                {crate::labels::pills(crate::labels::of(&t))}
+                <span class="mono">{fmt::short(id)}</span>" "<strong>{store::named(title.title().unwrap_or_default(), &t)}</strong>
+                {crate::labels::pills(crate::labels::of(&labels))}
             </div>
             <div class="pills">
                 {status.map(|s| view! { <span class=format!("pill status-{s}")>{fmt::status_label(s)}</span> })}

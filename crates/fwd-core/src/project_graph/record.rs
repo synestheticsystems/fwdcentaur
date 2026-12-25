@@ -1,7 +1,7 @@
 //! A record of several components. A record of fwd's is one entity, and one of its components
 //! names its project: fwd's own component of the kind (`Task`, `Scope`), or, for a record built on
-//! the Commons' components, which name no project, the [`Placement`](crate::model::Placement) fwd
-//! puts on it. The graph reads a record through the view of that component, alone or beside the
+//! the Commons' components alone, which name no project, the [`Placement`](crate::model::Placement)
+//! fwd puts on it. The graph reads a record through the view of that component, alone or beside the
 //! views of its other components ([`RecordViews`], [`Parts`]), by one family of reads and under one
 //! rule: a list reads the components in one selection that carries the project, and a record read by
 //! its id is the project's, or followed into whichever project it is in. A record is made with every
@@ -17,7 +17,10 @@ use ankurah::error::RetrievalError;
 use ankurah::{Ref, View};
 use ankurah_commons::cognition::{Intention, IntentionView};
 use ankurah_commons::git::{Repository, RepositoryView};
-use ankurah_commons::records::{Created, CreatedView, Description, DescriptionView, Title, TitleView};
+use ankurah_commons::records::{
+    AcceptanceCriteria, AcceptanceCriteriaView, Created, CreatedView, Description, DescriptionView, Labels, LabelsView,
+    Priority, PriorityView, Reason, ReasonView, Title, TitleView,
+};
 use ankurah_commons::text::{Quotation, QuotationView};
 
 /// What a read of the graph hands out for one record: the view that names the record's project,
@@ -74,6 +77,10 @@ parts!(
     Intention => IntentionView,
     Title => TitleView,
     Description => DescriptionView,
+    Reason => ReasonView,
+    AcceptanceCriteria => AcceptanceCriteriaView,
+    Priority => PriorityView,
+    Labels => LabelsView,
     Created => CreatedView,
     Quotation => QuotationView,
     Repository => RepositoryView,

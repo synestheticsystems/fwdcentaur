@@ -150,7 +150,7 @@ pub fn plain(text: &str) -> String {
                     Target::Task(id) => format!(
                         "[{}]",
                         store::task(id)
-                            .map(|t| store::named(t.title().unwrap_or_default(), &t))
+                            .map(|(t, (title, ..))| store::named(title.title().unwrap_or_default(), &t))
                             .unwrap_or_else(|| thread::name(id, &models))
                     ),
                     _ => format!("[{}]", thread::name(id, &models)),

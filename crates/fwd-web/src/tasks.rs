@@ -37,6 +37,7 @@ use fwd_core::ops;
 use fwd_core::rules::{self, NotReadyReason, Readiness, ShownStatus, UnknownReason, Verb};
 use leptos::prelude::*;
 use serde_json::Value;
+use std::cmp::Reverse;
 use wasm_bindgen_futures::spawn_local;
 
 /// The localStorage key under which this browser remembers how wide the task panel was dragged.
@@ -120,6 +121,13 @@ struct Row {
     updated: i64,
 }
 
+/// What the list is sorted by: a task's status, the work under way first (`fmt::status_rank`), then its
+/// priority, a task with none last, then when it changed, the latest first, and its id last of all,
+/// since the store hands the tasks out in no order.
+fn place(status: ShownStatus, priority: Option<i64>, updated: i64, id: EntityId) -> (u8, i64, Reverse<i64>, EntityId) {
+    (fmt::status_rank(status), priority.unwrap_or(9), Reverse(updated), id)
+}
+
 #[component]
 fn TaskList(selected: Memo<Option<EntityId>>, scope: Memo<Option<ScopeChoice>>) -> impl IntoView {
     // The filters as the list was left, when Back in the VS Code webview is bringing the page back
@@ -153,16 +161,16 @@ fn TaskList(selected: Memo<Option<EntityId>>, scope: Memo<Option<ScopeChoice>>) 
         let me = mine.get().then(|| session::acting().get().map(|p| p.id()));
         let mut rows: Vec<Row> = tasks
             .iter()
-            .filter_map(|t| {
+            .filter_map(|(t, (title, _, _, _, priority, task_labels))| {
                 let status = ops::shown_status(t).ok()?;
                 if !show_closed.get() && fmt::is_closed(status) {
                     return None;
                 }
-                let title = t.title().unwrap_or_default();
+                let title = title.title().unwrap_or_default();
                 if !needle.is_empty() && !title.to_lowercase().contains(&needle) {
                     return None;
                 }
-                let task_labels = labels::of(t);
+                let task_labels = labels::of(task_labels);
                 if !labels::keeps(wanted_label.as_deref(), &task_labels) {
                     return None;
                 }
@@ -186,7 +194,7 @@ fn TaskList(selected: Memo<Option<EntityId>>, scope: Memo<Option<ScopeChoice>>) 
                     labels: task_labels,
                     status,
                     ready,
-                    priority: t.priority().unwrap_or(None),
+                    priority: priority.priority().unwrap_or(None),
                     scope,
                     assignee: assignee.map(store::handle_of).unwrap_or_default(),
                     steps: progress.get(&t.id()).copied(),
@@ -195,12 +203,7 @@ fn TaskList(selected: Memo<Option<EntityId>>, scope: Memo<Option<ScopeChoice>>) 
                 })
             })
             .collect();
-        rows.sort_by(|a, b| {
-            fmt::status_rank(a.status)
-                .cmp(&fmt::status_rank(b.status))
-                .then(a.priority.unwrap_or(9).cmp(&b.priority.unwrap_or(9)))
-                .then(b.updated.cmp(&a.updated))
-        });
+        rows.sort_by_key(|row| place(row.status, row.priority, row.updated, row.id));
         Some(rows)
     };
     // The list, or while it lists no task, why: loading, no tasks at all, or none the filters keep.
@@ -369,7 +372,7 @@ pub fn TaskDetail(id: EntityId) -> impl IntoView {
     // status to show; a hold an earlier build left on a task it does not park shows beside the
     // status that task has.
     let head = move || {
-        let Some(t) = store::task(id) else {
+        let Some((t, (title, _, _, _, priority, _))) = store::task(id) else {
             return view! { <Empty nothing=Nothing::Task(id)/> }.into_any();
         };
         let status = ops::shown_status(&t).ok().filter(|status| *status != ShownStatus::OnHold);
@@ -377,12 +380,12 @@ pub fn TaskDetail(id: EntityId) -> impl IntoView {
         let created_by = t.created_by().ok().and_then(|p| p.id().ok()).map(store::handle_of).unwrap_or_default();
         view! {
             <header class="detail-head">
-                <h3>{t.title().unwrap_or_default()}</h3>
+                <h3>{title.title().unwrap_or_default()}</h3>
                 <div class="pills">
                     <CopyId id=id/>
                     {status.map(|s| view! { <span class=format!("pill status-{s}")>{fmt::status_label(s)}</span> })}
                     {hold.map(|h| view! { <span class="pill hold" title=h>"on hold"</span> })}
-                    {t.priority().ok().flatten().map(|p| view! { <span class="pill">{format!("P{p}")}</span> })}
+                    {priority.priority().ok().flatten().map(|p| view! { <span class="pill">{format!("P{p}")}</span> })}
                     {t.needs_review().unwrap_or(false).then(|| view! { <span class="pill">"review required"</span> })}
                     {t.not_before().ok().flatten().map(|date| view! { <span class="pill">{not_before::words(date)}</span> })}
                 </div>
@@ -394,7 +397,7 @@ pub fn TaskDetail(id: EntityId) -> impl IntoView {
 
     // The rest above the steps, redrawn whenever the task or what it depends on changes.
     let summary = move || {
-        let Some(t) = store::task(id) else {
+        let Some((t, (_, what, why, done_when, ..))) = store::task(id) else {
             return ().into_any();
         };
         let me = session::acting().get().map(|p| p.id());
@@ -410,9 +413,9 @@ pub fn TaskDetail(id: EntityId) -> impl IntoView {
             .filter(|v| *v != Verb::Accept || submitted_by.is_none() || submitted_by != me)
             .collect();
         let readiness = store::readiness(&t);
-        let what = ops::text(t.what()).unwrap_or_default();
-        let why = ops::text(t.why()).unwrap_or_default();
-        let done_when = ops::text(t.done_when()).unwrap_or_default();
+        let what = ops::text(what.description()).unwrap_or_default();
+        let why = ops::text(why.reason()).unwrap_or_default();
+        let done_when = ops::text(done_when.criteria()).unwrap_or_default();
         let evidence = context["evidence"].as_str().unwrap_or("").to_string();
         let hold = t.hold().unwrap_or(None);
         let closed_reason = t.closed_reason().unwrap_or(None).filter(|note| !note.trim().is_empty());
@@ -583,5 +586,27 @@ fn readiness_view(r: &Readiness) -> AnyView {
                 .collect::<Vec<_>>();
             view! { <ul class="reasons">{items}</ul> }.into_any()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_list_goes_by_status_priority_and_the_latest_change_and_by_id_where_tasks_are_alike() {
+        let id = |n: u8| EntityId::from_bytes([n; 32]);
+        let listed = [
+            (ShownStatus::InProgress, None, 1, id(9)),
+            (ShownStatus::Open, Some(1), 1, id(8)),
+            (ShownStatus::Open, Some(2), 7, id(7)),
+            (ShownStatus::Open, Some(2), 6, id(1)),
+            (ShownStatus::Open, Some(2), 6, id(2)),
+            (ShownStatus::Open, None, 7, id(3)),
+        ];
+        let mut handed_out = listed;
+        handed_out.reverse();
+        handed_out.sort_by_key(|(status, priority, updated, id)| place(*status, *priority, *updated, *id));
+        assert_eq!(handed_out, listed);
     }
 }

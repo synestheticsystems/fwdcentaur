@@ -21,7 +21,7 @@ ankurah                = { version = "0.10.2", default-features = false, feature
 ankurah-storage-sqlite = "0.10.2"
 ankurah-websocket-server = "0.10.2"
 ankurah-websocket-client = "0.10.2"
-# The shared component definitions fwd's intentions are built on, pinned by hash
+# The shared component definitions fwd's intentions and a task's parts are built on, pinned by hash
 # (docs/DECISIONS.md, D23: fwdcentaur tracks the storage-engine-contract line, pinned by hash), since
 # the Commons is not published; this commit builds on any release compatible with Ankurah 0.10.2, so
 # Cargo gives it the crates above. Each component carries its minted definition, which a node installs

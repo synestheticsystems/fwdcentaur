@@ -270,7 +270,7 @@ fn focus_step(edge: EntityId) {
 /// The title of the task whose checklist the step `edge` is on, from the page's relations.
 fn task_of_step(edge: EntityId) -> Option<String> {
     let task = store::relation(edge)?.to_id().ok()?;
-    store::task(task).map(|t| store::named(t.title().unwrap_or_default(), &t))
+    store::task(task).map(|(t, (title, ..))| store::named(title.title().unwrap_or_default(), &t))
 }
 
 /// Goes where a click on the step's lozenge would.
@@ -317,7 +317,9 @@ pub fn Steps(task: EntityId) -> impl IntoView {
     let may_remove = Memo::new(move |_| {
         let me = session::acting().get().map(|p| p.id());
         store::task(task)
-            .and_then(|t| Some(offers_remove(t.created_by().ok()?.id().ok()?, ops::assignee_of(&t).ok().flatten(), me)))
+            .and_then(|(t, _)| {
+                Some(offers_remove(t.created_by().ok()?.id().ok()?, ops::assignee_of(&t).ok().flatten(), me))
+            })
             .unwrap_or(false)
     });
     // The step whose removal is open beneath its line, the reason written for it, whether to retire

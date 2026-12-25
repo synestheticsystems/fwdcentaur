@@ -520,11 +520,11 @@ impl Read<'_> {
         graph: &ProjectGraph,
         retired: &BTreeSet<EntityId>,
     ) -> Result<HashMap<EntityId, Listed>> {
-        let mut by_assignee: HashMap<EntityId, Vec<TaskView>> = HashMap::new();
-        for t in graph.unfinished_tasks_assigned_to_any(retired).await? {
+        let mut by_assignee: HashMap<EntityId, Vec<(TaskView, TaskParts)>> = HashMap::new();
+        for (task, parts) in graph.unfinished_tasks_assigned_to_any(retired).await? {
             // Read by its assignee, it has one.
-            if let Some(assignee) = ops::assignee_of(&t)? {
-                by_assignee.entry(assignee).or_default().push(t);
+            if let Some(assignee) = ops::assignee_of(&task)? {
+                by_assignee.entry(assignee).or_default().push((task, parts));
             }
         }
         let mut left = HashMap::new();
@@ -542,11 +542,11 @@ impl Read<'_> {
     /// then those to start, those in review and those proposed, and last those on hold, which no
     /// one works on now, each by priority, a task with none last, then oldest first, then by id;
     /// one whose fields cannot be read among the unreadable.
-    fn tasks_as_records(&self, tasks: Vec<TaskView>) -> Result<Listed> {
+    fn tasks_as_records(&self, tasks: Vec<(TaskView, TaskParts)>) -> Result<Listed> {
         let mut listed = Listed::default();
         let mut keyed = Vec::new();
-        for t in tasks {
-            match task_facts(&t) {
+        for (t, parts) in tasks {
+            match task_facts(&t, &parts) {
                 Ok(facts) => keyed.push((facts, t)),
                 Err(_) => listed.unreadable.push(t.id()),
             }
@@ -605,20 +605,20 @@ impl Read<'_> {
         listed: &HashSet<EntityId>,
     ) -> Result<Section> {
         let frontier = ops::ready_tasks(graph, Some(me)).await?;
-        let (elsewhere, ready): (Vec<TaskView>, Vec<TaskView>) =
-            frontier.into_iter().partition(|t| listed.contains(&t.id()));
+        let (elsewhere, ready): (Vec<_>, Vec<_>) =
+            frontier.into_iter().partition(|(task, _)| listed.contains(&task.id()));
         let mut records = Vec::new();
         let mut unreadable = Vec::new();
-        for t in ready.iter().take(self.extent.ready) {
+        for (t, (title, what, ..)) in ready.iter().take(self.extent.ready) {
             // `fwd context` lists a ready task by its title; what else it is, a reader takes where
             // it reads.
-            match t.title() {
+            match title.title() {
                 Ok(title) => records.push(self.record(
                     t.id(),
                     RecordKind::Task { status: ops::shown_status(t).ok(), hold_reason: None },
                     Written {
                         title: &title,
-                        text: ops::text(t.what()).ok(),
+                        text: ops::text(what.description()).ok(),
                         created: t.created().ok(),
                         changed: None,
                         about: None,
@@ -717,15 +717,15 @@ struct TaskFacts {
     changed: i64,
 }
 
-fn task_facts(t: &TaskView) -> Result<TaskFacts> {
+fn task_facts(t: &TaskView, (title, what, _, _, priority, _): &TaskParts) -> Result<TaskFacts> {
     let hold = t.hold()?;
     let status = rules::shown_status(t.status()?, hold.as_deref());
     Ok(TaskFacts {
-        title: t.title()?,
-        what: ops::text(t.what()).ok(),
+        title: title.title()?,
+        what: ops::text(what.description()).ok(),
         status,
         hold_reason: hold.filter(|_| status == ShownStatus::OnHold),
-        priority: t.priority()?,
+        priority: priority.priority()?,
         created: t.created()?,
         changed: t.updated()?,
     })

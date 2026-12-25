@@ -20,6 +20,9 @@ use ankurah_commons::cognition::IntentionView;
 #[cfg(feature = "native")]
 use ankurah_commons::git::Repository;
 use ankurah_commons::git::RepositoryView;
+use ankurah_commons::records::{
+    AcceptanceCriteria, Description, Labels, LabelsView, Priority, Reason, Title, TitleView,
+};
 use anyhow::{anyhow, bail, Context as _, Result};
 use serde_json::{json, Value};
 
@@ -1875,11 +1878,11 @@ pub async fn remove_step(
     reason: &str,
     retire: bool,
 ) -> Result<rules::Retired> {
-    let view = match graph.follow::<TaskView>(task).await? {
+    let (view, title): (TaskView, TitleView) = match graph.follow(task).await? {
         Followed::Held { found, .. } => found,
         Followed::NotHeld => bail!("the node holds no task {task}"),
     };
-    let title = view.title()?;
+    let title = title.title()?;
     let r = graph.relation(edge).await.context("that step")?;
     if r.kind()? != RelationKind::StepOf || r.to_id()? != task {
         bail!("that is not a step on the checklist of \"{title}\"");
@@ -2055,9 +2058,14 @@ pub struct CreateTask {
     pub done_when: String,
     pub propose: bool,
     pub needs_review: bool,
+    /// 0 (urgent) .. 4; None = unranked. The CLI takes it as a word, now, next or later
+    /// ([`MessagePriority::task_number`]).
     pub priority: Option<i64>,
     /// When it comes due ([`Task::not_before`]).
     pub not_before: Option<i64>,
+    /// What kind of work it is, in words (`["bug", "cli"]`): free text, `bug` and `feature` by
+    /// convention, each stored once and in the form `labels.rs` gives it (docs/DECISIONS.md, D97, "A
+    /// task's kind, such as bug or feature, is a label, not a task type").
     pub labels: Vec<String>,
     /// `depends_on` targets.
     pub after: Vec<EntityId>,
@@ -2128,29 +2136,34 @@ pub async fn create_task(graph: &ProjectGraph, by: EntityId, spec: CreateTask) -
     }
     let t = now();
     let trx = graph.begin();
-    let task = trx
-        .create(&Task {
-            project: graph.project(),
-            title: spec.title.clone(),
-            what: spec.what.clone(),
-            why: spec.why.clone(),
-            done_when: spec.done_when.clone(),
-            status: if spec.propose { TaskStatus::Proposed } else { TaskStatus::Open },
-            needs_review: spec.needs_review,
-            hold: None,
-            not_before: spec.not_before,
-            assignee: None,
-            priority: spec.priority,
-            labels: Json::new(json!(labels)),
-            context: Json::new(context),
-            created_by: Ref::new(by),
-            created: t,
-            updated: t,
-            closed: None,
-            closed_reason: None,
-        })
-        .await?
-        .id();
+    let (task, ..) = trx
+        .create(&(
+            Task {
+                project: graph.project(),
+                status: if spec.propose { TaskStatus::Proposed } else { TaskStatus::Open },
+                needs_review: spec.needs_review,
+                hold: None,
+                not_before: spec.not_before,
+                assignee: None,
+                context: Json::new(context),
+                created_by: Ref::new(by),
+                created: t,
+                updated: t,
+                closed: None,
+                closed_reason: None,
+            },
+            // Each of these is given also where the task has nothing to say in it, since a read of a
+            // whole task (`TaskParts`) finds only one that carries them all.
+            Title { title: spec.title.clone() },
+            Description { description: spec.what.clone() },
+            // In prose; `motivated_by` relations carry the graph form.
+            Reason { reason: spec.why.clone() },
+            AcceptanceCriteria { criteria: spec.done_when.clone() },
+            Priority { priority: spec.priority },
+            Labels { labels: Json::new(json!(labels)) },
+        ))
+        .await?;
+    let task = task.id();
     let via = json!({"actor_id": by.to_base64()});
     for (kind, to) in rels {
         trx.create(&Relation {
@@ -2218,13 +2231,13 @@ pub fn shown_status(task: &TaskView) -> Result<ShownStatus> {
 /// The rule keeps them, rather than a selection that compares `hold`, so that it is written once,
 /// and because the browser's store fails a whole fetch on a row that lacks a property its
 /// selection compares (docs/design/web-ui.md, "Ankurah's IndexedDB gap").
-pub async fn tasks_shown_as(graph: &ProjectGraph, status: ShownStatus) -> Result<Vec<TaskView>> {
+pub async fn tasks_shown_as(graph: &ProjectGraph, status: ShownStatus) -> Result<Vec<(TaskView, TaskParts)>> {
     let stored: Vec<String> = status.stored().iter().map(|stored| format!("status = '{stored}'")).collect();
-    let read: Vec<TaskView> = graph.fetch(stored.join(" OR ").as_str()).await?;
+    let read: Vec<(TaskView, TaskParts)> = graph.fetch(stored.join(" OR ").as_str()).await?;
     let mut shown = Vec::with_capacity(read.len());
-    for task in read {
+    for (task, parts) in read {
         if shown_status(&task)? == status {
-            shown.push(task);
+            shown.push((task, parts));
         }
     }
     Ok(shown)
@@ -2280,22 +2293,23 @@ pub const ASSIGNED_BY_KEY: &str = "assigned_by";
 /// The frontier: ready tasks, highest priority first, those assigned to `me` before unassigned
 /// ones, then oldest first, then by id, so that an unchanged frontier is listed the same each time.
 /// Tasks assigned to someone else are left out.
-pub async fn ready_tasks(graph: &ProjectGraph, me: Option<EntityId>) -> Result<Vec<TaskView>> {
-    let open: Vec<TaskView> = graph.fetch("status = 'open'").await?;
-    let mut ranked: Vec<(u8, i64, TaskView)> = Vec::new();
-    for t in open {
-        if !readiness(graph, &t).await?.is_ready() {
+pub async fn ready_tasks(graph: &ProjectGraph, me: Option<EntityId>) -> Result<Vec<(TaskView, TaskParts)>> {
+    let open: Vec<(TaskView, TaskParts)> = graph.fetch("status = 'open'").await?;
+    let mut ranked = Vec::new();
+    for (task, parts) in open {
+        if !readiness(graph, &task).await?.is_ready() {
             continue;
         }
-        let rank = match assignee_of(&t)? {
+        let rank = match assignee_of(&task)? {
             None => 1,
             Some(a) if Some(a) == me => 0,
             Some(_) => continue,
         };
-        ranked.push((rank, t.priority()?.unwrap_or(9), t));
+        let (_, _, _, _, priority, _) = &parts;
+        ranked.push((rank, priority.priority()?.unwrap_or(9), (task, parts)));
     }
-    ranked.sort_by_key(|(rank, prio, t)| (*rank, *prio, t.created().unwrap_or(0), t.id()));
-    Ok(ranked.into_iter().map(|(_, _, t)| t).collect())
+    ranked.sort_by_key(|(rank, prio, (task, _))| (*rank, *prio, task.created().unwrap_or(0), task.id()));
+    Ok(ranked.into_iter().map(|(_, _, found)| found).collect())
 }
 
 /// The scopes a task is worked in ([`worked_in`]), each followed wherever in the node it is, with
@@ -2319,9 +2333,9 @@ async fn scopes_worked_in(graph: &ProjectGraph, task: EntityId) -> Result<Vec<ru
 /// `scope` is left for whoever works in them, so that a claim never ends in the refusal a start
 /// from the wrong scope gets.
 pub async fn next_task(graph: &ProjectGraph, me: EntityId, scope: Option<EntityId>) -> Result<Option<TaskView>> {
-    for t in ready_tasks(graph, Some(me)).await? {
-        if rules::can_start_in(scope, &scopes_worked_in(graph, t.id()).await?).is_ok() {
-            return Ok(Some(t));
+    for (task, _) in ready_tasks(graph, Some(me)).await? {
+        if rules::can_start_in(scope, &scopes_worked_in(graph, task.id()).await?).is_ok() {
+            return Ok(Some(task));
         }
     }
     Ok(None)
@@ -2623,39 +2637,39 @@ pub struct Amend {
 }
 
 pub async fn amend(graph: &ProjectGraph, task: EntityId, amend: Amend) -> Result<()> {
-    let view: TaskView = graph.get(task).await?;
+    let (view, (_, _, why, done_when, _, labels)): (TaskView, TaskParts) = graph.get(task).await?;
     // Worked out before the transaction, so that a label refused leaves the task as it was.
-    let labels = relabelled(&view, &amend.label, &amend.unlabel)?;
+    let labels = relabelled(&labels, &amend.label, &amend.unlabel)?;
     let trx = graph.begin();
-    let m = trx.edit(&view)?;
     if let Some(v) = amend.title {
-        m.title()?.set(&v)?;
+        trx.edit_part::<Title>(&view).await?.title()?.set(&v)?;
     }
     if let Some(v) = amend.what {
-        m.what()?.replace(&v)?;
+        trx.edit_part::<Description>(&view).await?.description()?.replace(&v)?;
     }
     if let Some(v) = amend.why {
-        m.why()?.replace(&v)?;
+        trx.edit_part::<Reason>(&view).await?.reason()?.replace(&v)?;
     }
     if let Some(v) = amend.why_append {
-        let current = text(view.why())?;
-        m.why()?.replace(&append_paragraph(&current, &v))?;
+        let current = text(why.reason())?;
+        trx.edit_part::<Reason>(&view).await?.reason()?.replace(&append_paragraph(&current, &v))?;
     }
     if let Some(v) = amend.done_when {
-        m.done_when()?.replace(&v)?;
+        trx.edit_part::<AcceptanceCriteria>(&view).await?.criteria()?.replace(&v)?;
     }
     if let Some(v) = amend.done_when_append {
-        let current = text(view.done_when())?;
-        m.done_when()?.replace(&append_paragraph(&current, &v))?;
+        let current = text(done_when.criteria())?;
+        trx.edit_part::<AcceptanceCriteria>(&view).await?.criteria()?.replace(&append_paragraph(&current, &v))?;
     }
     if let Some(v) = amend.priority {
-        m.priority()?.set(&v)?;
-    }
-    if let Some(v) = amend.not_before {
-        m.not_before()?.set(&v)?;
+        trx.edit_part::<Priority>(&view).await?.priority()?.set(&v)?;
     }
     if let Some(v) = labels {
-        m.labels()?.set(&Json::new(json!(v)))?;
+        trx.edit_part::<Labels>(&view).await?.labels()?.set(&Json::new(json!(v)))?;
+    }
+    let m = trx.edit(&view)?;
+    if let Some(v) = amend.not_before {
+        m.not_before()?.set(&v)?;
     }
     m.updated()?.set(&now())?;
     trx.commit().await?;
@@ -2673,14 +2687,10 @@ fn append_paragraph(current: &str, addition: &str) -> String {
 // ---------------------------------------------------------------------------------------------
 // Labels
 
-/// A task's labels, as they are stored: the words of its `labels` list, in order (`labels.rs`
-/// says what a label is). A task whose list is missing has none.
-pub fn labels_of(task: &TaskView) -> Result<Vec<String>> {
-    let stored: Value = match task.labels() {
-        Ok(json) => json.into(),
-        Err(PropertyAccessError::Property(PropertyError::Missing)) => return Ok(Vec::new()),
-        Err(e) => return Err(e.into()),
-    };
+/// A task's labels, as its `Labels` stores them: the words of the list, in order (`labels.rs`
+/// says what a label is).
+pub fn labels_of(labels: &LabelsView) -> Result<Vec<String>, PropertyAccessError> {
+    let stored: Value = labels.labels()?.into();
     Ok(stored.as_array().into_iter().flatten().filter_map(|l| l.as_str().map(str::to_string)).collect())
 }
 
@@ -2703,25 +2713,24 @@ pub async fn unlabel_task(graph: &ProjectGraph, task: EntityId, label: &str) -> 
 /// Adds `add` to the task's labels and takes `remove` off them in one transaction, which also
 /// records when the task changed; a change that leaves the labels as they were writes nothing.
 async fn change_labels(graph: &ProjectGraph, task: EntityId, add: &[String], remove: &[String]) -> Result<()> {
-    let view: TaskView = graph.get(task).await.context("that task")?;
-    let Some(labels) = relabelled(&view, add, remove)? else {
+    let (view, labels): (TaskView, LabelsView) = graph.get(task).await.context("that task")?;
+    let Some(labels) = relabelled(&labels, add, remove)? else {
         return Ok(());
     };
     let trx = graph.begin();
-    let m = trx.edit(&view)?;
-    m.labels()?.set(&Json::new(json!(labels)))?;
-    m.updated()?.set(&now())?;
+    trx.edit_part::<Labels>(&view).await?.labels()?.set(&Json::new(json!(labels)))?;
+    trx.edit(&view)?.updated()?.set(&now())?;
     trx.commit().await?;
     Ok(())
 }
 
-/// The labels `task` has once `add` is added and `remove` taken off (`labels::relabel`), or none
-/// when that leaves them as they are.
-fn relabelled(task: &TaskView, add: &[String], remove: &[String]) -> Result<Option<Vec<String>>> {
+/// The labels a task whose labels are `labels` has once `add` is added and `remove` taken off
+/// (`labels::relabel`), or none when that leaves them as they are.
+fn relabelled(labels: &LabelsView, add: &[String], remove: &[String]) -> Result<Option<Vec<String>>> {
     if add.is_empty() && remove.is_empty() {
         return Ok(None);
     }
-    let current = labels_of(task)?;
+    let current = labels_of(labels)?;
     let next = crate::labels::relabel(&current, add, remove)?;
     Ok((next != current).then_some(next))
 }
@@ -4456,20 +4465,23 @@ pub async fn author_of(graph: &ProjectGraph, id: EntityId) -> Result<Option<Enti
 
 /// A task as the CLI prints it: `status` is the status it is shown with ([`shown_status`]),
 /// `on_hold` for a task on hold, and `hold` the reason its record holds, of whatever status.
-pub fn json_of_task(t: &TaskView, readiness: Option<&Readiness>) -> Result<Value> {
+pub fn json_of_task(
+    (t, (title, what, why, done_when, priority, labels)): &(TaskView, TaskParts),
+    readiness: Option<&Readiness>,
+) -> Result<Value> {
     Ok(json!({
         "id": t.id().to_base64(),
-        "title": t.title()?,
+        "title": title.title()?,
         "status": shown_status(t)?.to_string(),
-        "what": text(t.what())?,
-        "why": text(t.why())?,
-        "done_when": text(t.done_when())?,
+        "what": text(what.description())?,
+        "why": text(why.reason())?,
+        "done_when": text(done_when.criteria())?,
         "needs_review": t.needs_review()?,
         "assignee": assignee_of(t)?.map(|a| a.to_base64()),
         "hold": t.hold()?,
         "not_before": t.not_before()?,
-        "priority": t.priority()?,
-        "labels": Value::from(t.labels()?),
+        "priority": priority.priority()?,
+        "labels": Value::from(labels.labels()?),
         "context": Value::from(t.context()?),
         "created_by": t.created_by()?.id()?.to_base64(),
         "created": t.created()?,

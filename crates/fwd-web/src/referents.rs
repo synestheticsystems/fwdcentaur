@@ -14,7 +14,9 @@
 //! So nothing here asks what kind of thing an entity is. A child is its id plus the set of models it
 //! carries; the links to follow beneath an entity are declared per model, and an entity that carries
 //! two models follows the links of both; a row's component is chosen by matching the models its
-//! entity carries. Every fwdcentaur entity carries one model today, and nothing here relies on that.
+//! entity carries. Every fwdcentaur entity carries one model today, the component that says which kind
+//! of record it is: a task's title and its labels are components beside it, and no models. Nothing
+//! here relies on there being one.
 //!
 //! Every kind of entity is drawn in four modes ([`Mode`]: a lozenge, a list item, embedded and
 //! full; Daniel, 2026-09-28, "Every kind of entity renders in four modes"), and the component

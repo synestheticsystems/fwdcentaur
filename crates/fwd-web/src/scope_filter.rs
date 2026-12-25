@@ -319,6 +319,7 @@ fn opening_scope() -> ScopeChoice {
     let me = session::me();
     let working: Vec<(i64, EntityId)> = store::tasks()
         .iter()
+        .map(|(t, _)| t)
         .filter(|t| me.is_some() && ops::shown_status(t).ok() == Some(ShownStatus::InProgress))
         .filter(|t| ops::assignee_of(t).ok().flatten() == me)
         .flat_map(|t| {

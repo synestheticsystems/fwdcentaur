@@ -4,6 +4,7 @@
 
 use crate::{App, Format};
 use ankurah::EntityId;
+use ankurah_commons::records::TitleView;
 use anyhow::Result;
 use fwd_core::model::TaskView;
 use fwd_core::ops;
@@ -41,8 +42,8 @@ async fn json(graph: &ProjectGraph, to: &Destination, moved: &[Moved]) -> Result
     let scope = to.scope.as_ref().map(|(id, title)| json!({"id": id.to_base64(), "title": title}));
     let mut tasks = Vec::with_capacity(moved.len());
     for m in moved {
-        let title = match graph.follow::<TaskView>(m.task).await? {
-            Followed::Held { found, .. } => json!(found.title()?),
+        let title = match graph.follow::<(TaskView, TitleView)>(m.task).await? {
+            Followed::Held { found: (_, title), .. } => json!(title.title()?),
             Followed::NotHeld => Value::Null,
         };
         let brought = m.brought;

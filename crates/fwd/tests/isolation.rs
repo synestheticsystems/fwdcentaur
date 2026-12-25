@@ -193,8 +193,8 @@ async fn records(graph: &ProjectGraph) -> Result<BTreeMap<EntityId, Value>> {
             serde_json::json!({"name": r.name()?, "remote_urls": Value::from(r.remote_urls()?)}),
         );
     }
-    for t in graph.all::<TaskView>().await? {
-        all.insert(t.id(), ops::json_of_task(&t, None)?);
+    for read in graph.all::<(TaskView, TaskParts)>().await? {
+        all.insert(read.0.id(), ops::json_of_task(&read, None)?);
     }
     for r in graph.all::<RelationView>().await? {
         all.insert(r.id(), ops::json_of_relation(&r)?);

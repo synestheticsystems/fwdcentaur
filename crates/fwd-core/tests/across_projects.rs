@@ -63,12 +63,12 @@ async fn a_dependency_on_another_projects_task_gates_readiness_in_each_state_and
     // Unfinished: it blocks, and the reason names the task and beta.
     let blocked = Readiness::NotReady(vec![NotReadyReason::BlockedByTaskIn { task: blocker, project: "beta".into() }]);
     assert_eq!(readiness().await?, blocked);
-    assert!(ops::ready_tasks(&t.alpha, None).await?.iter().all(|r| r.id() != waiting));
+    assert!(ops::ready_tasks(&t.alpha, None).await?.iter().all(|(task, _)| task.id() != waiting));
 
     // Finished there: it counts as finished, and the task is ready.
     ops::transition(&t.beta, t.their_daniel, blocker, Verb::Done, None).await?;
     assert_eq!(readiness().await?, Readiness::Ready);
-    assert!(ops::ready_tasks(&t.alpha, None).await?.iter().any(|r| r.id() == waiting));
+    assert!(ops::ready_tasks(&t.alpha, None).await?.iter().any(|(task, _)| task.id() == waiting));
 
     // Closed without being done: a dependency issue, named with beta.
     let cancelled = task(&t.beta, t.their_daniel, "Ship the other connector").await?;

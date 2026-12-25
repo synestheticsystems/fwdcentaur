@@ -5,6 +5,7 @@
 
 use ankurah::property::{Json, Ref};
 use ankurah::EntityId;
+use ankurah_commons::records::{AcceptanceCriteria, Description, Labels, Priority, Reason, Title};
 use anyhow::{anyhow, Result};
 use fwd_core::anchoring::git;
 use fwd_core::daemon::{self, Autostart, Bind, Client, PortFile};
@@ -186,6 +187,20 @@ fn records<'a>(p: &'a Value, section: &str) -> Vec<&'a Value> {
 /// The ids of the records of `section` of the principal `p` of a JSON answer.
 fn ids(p: &Value, section: &str) -> Vec<String> {
     records(p, section).iter().filter_map(|r| r["id"].as_str().map(str::to_string)).collect()
+}
+
+/// A task titled `title` of which fwd's own component, or a sparse one of its name, says `task`, with
+/// each other component a task carries, none of them saying anything.
+fn titled<T>(title: String, task: T) -> (T, Title, Description, Reason, AcceptanceCriteria, Priority, Labels) {
+    (
+        task,
+        Title { title },
+        Description { description: String::new() },
+        Reason { reason: String::new() },
+        AcceptanceCriteria { criteria: String::new() },
+        Priority { priority: None },
+        Labels { labels: Json::new(json!([])) },
+    )
 }
 
 /// One read covers the agent in every project: bound to `impl-sam` in alpha and to `lead-sam` in
@@ -474,17 +489,11 @@ async fn the_text_is_the_same_byte_for_byte_while_what_it_shows_is_unchanged() -
     for n in 0..6 {
         let task = Task {
             project: graph.project(),
-            title: format!("Tied task {n}"),
-            what: String::new(),
-            why: String::new(),
-            done_when: String::new(),
             status: TaskStatus::Open,
             needs_review: false,
             hold: None,
             not_before: None,
             assignee: None,
-            priority: None,
-            labels: Json::new(json!([])),
             context: Json::new(json!({})),
             created_by: Ref::new(tester),
             created: at,
@@ -492,7 +501,7 @@ async fn the_text_is_the_same_byte_for_byte_while_what_it_shows_is_unchanged() -
             closed: None,
             closed_reason: None,
         };
-        tied_tasks.push(trx.create(&task).await?.id());
+        tied_tasks.push(trx.create(&titled(format!("Tied task {n}"), task)).await?.0.id());
         let note = Notification {
             project: graph.project(),
             recipient: Ref::new(agent),
@@ -767,27 +776,21 @@ async fn the_deadline_ends_the_command_while_its_answer_waits_to_be_read() -> Re
     let (tester, agent) = (named("tester").await?, named("impl-sam").await?);
     let trx = graph.begin();
     for n in 0..300 {
-        trx.create(&Task {
+        let task = Task {
             project: graph.project(),
-            title: format!("Held task {n} {}", "with a long title ".repeat(16)),
-            what: String::new(),
-            why: String::new(),
-            done_when: String::new(),
             status: TaskStatus::InProgress,
             needs_review: false,
             hold: None,
             not_before: None,
             assignee: Some(Ref::new(agent)),
-            priority: None,
-            labels: Json::new(json!([])),
             context: Json::new(json!({})),
             created_by: Ref::new(tester),
             created: n,
             updated: n,
             closed: None,
             closed_reason: None,
-        })
-        .await?;
+        };
+        trx.create(&titled(format!("Held task {n} {}", "with a long title ".repeat(16)), task)).await?;
     }
     trx.commit().await?;
     drop(client);
@@ -929,13 +932,11 @@ mod sparse {
         pub via: Json,
     }
 
-    /// A task with no creation time.
+    /// What fwd's own component says of a task with no creation time.
     #[derive(Component, Debug, Clone, Serialize, Deserialize)]
     #[component(no_ffi)]
     pub struct Task {
         pub project: Ref<Project>,
-        #[active_type(LWW)]
-        pub title: String,
         #[active_type(LWW)]
         pub status: TaskStatus,
         pub assignee: Option<Ref<Principal>>,
@@ -944,9 +945,6 @@ mod sparse {
         pub hold: Option<String>,
         #[active_type(LWW)]
         pub not_before: Option<i64>,
-        #[active_type(LWW)]
-        pub priority: Option<i64>,
-        pub labels: Json,
         pub context: Json,
         pub created_by: Ref<Principal>,
     }
@@ -986,22 +984,17 @@ async fn a_record_that_leaves_a_field_out_is_printed() -> Result<()> {
     let empty = fwd_core::ops::post_message(graph, tester, "", MessagePriority::Now, to_agent).await?;
     let ctx = client.node.context_async(ankurah::policy::DEFAULT_CONTEXT).await?;
     let trx = ctx.begin();
-    let ready = trx
-        .create(&sparse::Task {
-            project: graph.project(),
-            title: "Cap the backoff".into(),
-            status: TaskStatus::Open,
-            assignee: None,
-            needs_review: false,
-            hold: None,
-            not_before: None,
-            priority: None,
-            labels: Json::new(json!([])),
-            context: Json::new(json!({})),
-            created_by: Ref::new(tester),
-        })
-        .await?
-        .id();
+    let undated = sparse::Task {
+        project: graph.project(),
+        status: TaskStatus::Open,
+        assignee: None,
+        needs_review: false,
+        hold: None,
+        not_before: None,
+        context: Json::new(json!({})),
+        created_by: Ref::new(tester),
+    };
+    let ready = trx.create(&titled("Cap the backoff".into(), undated)).await?.0.id();
     let told = trx
         .create(&sparse::Notification {
             project: graph.project(),

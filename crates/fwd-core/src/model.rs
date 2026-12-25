@@ -1,7 +1,9 @@
-//! The Ankurah models. One collection per model. Shapes and reasons are in
-//! docs/design/data-model.md; the message, notification and task shapes follow the simplikeys
-//! models Daniel pointed at (durable, visible messages and tasks with one status field; thin
-//! per-recipient notifications with Json `target` and `originator` refs; Json `context` maps).
+//! fwd's own components, and the reads that name them beside the Commons'. A record is one entity
+//! of one component or of several: a task carries fwd's [`Task`] and the Commons' components that
+//! [`TaskParts`] reads. Shapes and reasons are in docs/design/data-model.md; the message,
+//! notification and task shapes follow the simplikeys models Daniel pointed at (durable, visible
+//! messages and tasks with one status field; thin per-recipient notifications with Json `target`
+//! and `originator` refs; Json `context` maps).
 //!
 //! A daemon keeps every project it hosts in one node and one store (docs/DECISIONS.md, D135), so
 //! every record of the eight components a project's work is made of names its [`Project`] in a
@@ -19,6 +21,9 @@
 use ankurah::{
     property::{Json, Ref},
     Component, EntityId,
+};
+use ankurah_commons::records::{
+    AcceptanceCriteriaView, DescriptionView, LabelsView, PriorityView, ReasonView, TitleView,
 };
 use serde::{Deserialize, Serialize};
 
@@ -222,25 +227,18 @@ pub enum TaskStatus {
 }
 string_enum_property!(TaskStatus);
 
-/// The unit of work. Three prose fields answer three questions: what, why, and how we will know
-/// it is done. One status field; one optional assignee, the person or agent doing it; where the
-/// work happens is a `worked_in` relation to a scope; readiness is derived, never stored.
+/// The unit of work: what fwd itself says of a task, beside what the Commons' components on the
+/// same entity say, all of which every task carries ([`TaskParts`]). Its title is a `Title`. Three
+/// texts answer three questions: what, in its `Description`; why, in its `Reason`; and how we will
+/// know it is done, in its `AcceptanceCriteria`. How urgent it is, is its `Priority`, and what kind
+/// of work it is, its `Labels`. Here are its one status field; one optional assignee, the person or
+/// agent doing it; and what only fwd keeps. Where the work happens is a `worked_in` relation to a
+/// scope; readiness is derived, never stored.
 #[derive(Component, Debug, Clone, Serialize, Deserialize)]
 pub struct Task {
     /// The project the record belongs to, set when it is made; only a move to another project
     /// changes it.
     pub project: Ref<Project>,
-    #[active_type(LWW)]
-    pub title: String,
-    /// Spec / description.
-    #[active_type(YrsString)]
-    pub what: String,
-    /// Motivation in prose; `motivated_by` relations carry the graph form.
-    #[active_type(YrsString)]
-    pub why: String,
-    /// Acceptance criteria.
-    #[active_type(YrsString)]
-    pub done_when: String,
     #[active_type(LWW)]
     pub status: TaskStatus,
     /// Who is doing the work: a field, never an edge, and optional, since a task may wait for
@@ -261,17 +259,9 @@ pub struct Task {
     /// (`rules::not_yet_due`): the instant it comes due, in milliseconds since the epoch, so that
     /// every machine reads one moment. None on a task with no such date, and on one written before
     /// the field existed.
-    // TODO: split this into its own component once Ankurah can query one entity by two components (Ankurah project task y6qJ_l3s; Daniel, 2026-11-05).
+    // TODO: move a task's date to a component of its own (Daniel, 2026-11-05). Until then it stays here.
     #[active_type(LWW)]
     pub not_before: Option<i64>,
-    /// 0 (urgent) .. 4; None = unranked. The CLI takes it as a word, now, next or later
-    /// ([`MessagePriority::task_number`]).
-    #[active_type(LWW)]
-    pub priority: Option<i64>,
-    /// What kind of work it is, in words (`["bug", "cli"]`): free text, `bug` and `feature` by
-    /// convention, each once and in the form `labels.rs` stores (docs/DECISIONS.md, D97, "A
-    /// task's kind, such as bug or feature, is a label, not a task type").
-    pub labels: Json,
     /// Who moved the task, kept so that later moves and routing can act on it, and read in Rust,
     /// never queried (docs/design/data-model.md, "Json fields"): who last set its assignee
     /// (`assigned_by`, or `"migration"` for one carried over from an `assigned_to`
@@ -293,6 +283,13 @@ pub struct Task {
     #[active_type(LWW)]
     pub closed_reason: Option<String>,
 }
+
+/// The components every task carries beside its [`Task`], which a read of the whole task takes it by,
+/// `(TaskView, TaskParts)`: its title, its what, its why, its done-when, its priority and its
+/// labels (`ops::create_task`). A read that names one of them does not find a task that lacks it, so
+/// a task carries each also where it has nothing to say: an empty text, no priority, an empty list.
+/// A reader that names a task by its title alone reads `(TaskView, TitleView)`.
+pub type TaskParts = (TitleView, DescriptionView, ReasonView, AcceptanceCriteriaView, PriorityView, LabelsView);
 
 // ---------------------------------------------------------------------------------------------
 // Relation
@@ -893,7 +890,7 @@ pub struct Decision {
 // ---------------------------------------------------------------------------------------------
 // Placement
 
-/// The project a record built on the Commons' components is placed in, as a component on the
+/// The project a record built on the Commons' components alone is placed in, as a component on the
 /// record's own entity: the Commons' name no project, and a project's lists are read by it as they
 /// are by the `project` field of fwd's own components (`crate::project_graph`).
 #[derive(Component, Debug, Clone, Serialize, Deserialize)]

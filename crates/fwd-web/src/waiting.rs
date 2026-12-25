@@ -938,7 +938,7 @@ impl Holds for StoreHolds<'_> {
                 None => Facts::absent(),
             },
             Kind::Review | Kind::Proposal | Kind::Assignment => {
-                match store::task(subject).and_then(|t| Some((ops::shown_status(&t).ok()?, t))) {
+                match store::task(subject).and_then(|(t, _)| Some((ops::shown_status(&t).ok()?, t))) {
                     Some((status, t)) => {
                         let relations = store::relations_of(subject);
                         Facts {

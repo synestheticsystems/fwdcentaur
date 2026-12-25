@@ -84,6 +84,11 @@ impl Project {
         Ok(self.graph.get(task).await?)
     }
 
+    /// `task` as a command prints it, with no readiness worked out.
+    async fn json(&self, task: EntityId) -> Result<serde_json::Value> {
+        ops::json_of_task(&self.graph.get(task).await?, None)
+    }
+
     /// What `task` stores: its status and its hold.
     async fn stored(&self, task: EntityId) -> Result<(TaskStatus, Option<String>)> {
         let view = self.view(task).await?;
@@ -103,7 +108,8 @@ impl Project {
     /// The ids of the project's tasks shown with `status`, in one order whatever order they were
     /// read in.
     async fn shown_as(&self, status: ShownStatus) -> Result<Vec<EntityId>> {
-        let mut ids: Vec<EntityId> = ops::tasks_shown_as(&self.graph, status).await?.iter().map(|t| t.id()).collect();
+        let shown = ops::tasks_shown_as(&self.graph, status).await?;
+        let mut ids: Vec<EntityId> = shown.iter().map(|(task, _)| task.id()).collect();
         ids.sort();
         Ok(ids)
     }
@@ -278,9 +284,8 @@ async fn a_task_on_hold_is_listed_as_on_hold_and_among_neither_the_open_nor_thos
         (p.task(TaskStatus::Open, false).await?, p.task(TaskStatus::InProgress, false).await?);
     for task in [held_open, held_started] {
         ops::hold(&p.graph, task, REASON).await?;
-        let view = p.view(task).await?;
-        assert_eq!(ops::shown_status(&view)?, ShownStatus::OnHold);
-        let json = ops::json_of_task(&view, None)?;
+        assert_eq!(ops::shown_status(&p.view(task).await?)?, ShownStatus::OnHold);
+        let json = p.json(task).await?;
         assert_eq!((&json["status"], &json["hold"]), (&"on_hold".into(), &REASON.into()), "{json}");
     }
     assert_eq!(p.shown_as(ShownStatus::OnHold).await?, sorted([held_open, held_started]));
@@ -290,7 +295,7 @@ async fn a_task_on_hold_is_listed_as_on_hold_and_among_neither_the_open_nor_thos
     ops::release(&p.graph, held_started).await?;
     assert_eq!(p.shown_as(ShownStatus::OnHold).await?, [held_open]);
     assert_eq!(p.shown_as(ShownStatus::InProgress).await?, sorted([started, held_started]));
-    assert_eq!(ops::json_of_task(&p.view(held_started).await?, None)?["status"], "in_progress");
+    assert_eq!(p.json(held_started).await?["status"], "in_progress");
     Ok(())
 }
 
@@ -303,9 +308,8 @@ async fn a_hold_left_on_a_task_that_is_neither_open_nor_in_progress_shows_nowher
     for status in NEITHER_OPEN_NOR_IN_PROGRESS {
         let task = p.task(status, status == TaskStatus::InReview).await?;
         p.held_unchecked(task).await?;
-        let view = p.view(task).await?;
-        assert_eq!(ops::shown_status(&view)?, ShownStatus::from(status));
-        let json = ops::json_of_task(&view, None)?;
+        assert_eq!(ops::shown_status(&p.view(task).await?)?, ShownStatus::from(status));
+        let json = p.json(task).await?;
         assert_eq!((&json["status"], &json["hold"]), (&status.to_string().into(), &REASON.into()), "{json}");
         assert_eq!(p.shown_as(ShownStatus::from(status)).await?, [task], "listed among the tasks that are {status}");
     }

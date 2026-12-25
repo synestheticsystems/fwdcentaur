@@ -103,7 +103,7 @@ pub fn keep_time() {
 /// Holds the tasks the page has up against the wall clock.
 fn check() {
     let tasks = store::tasks();
-    let dated = tasks.iter().filter_map(|t| Some((t.status().ok()?, t.not_before().ok()?)));
+    let dated = tasks.iter().filter_map(|(t, _)| Some((t.status().ok()?, t.not_before().ok()?)));
     page_clock().check(dated, fwd_core::now_ms());
 }
 

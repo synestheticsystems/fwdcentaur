@@ -15,6 +15,7 @@ use crate::ops;
 use crate::project_graph::{Followed, ProjectGraph};
 use crate::rules::DecisionMove;
 use ankurah::EntityId;
+use ankurah_commons::records::TitleView;
 use anyhow::Result;
 use std::collections::HashMap;
 
@@ -268,8 +269,10 @@ pub async fn entries(graph: &ProjectGraph) -> Result<Vec<Entry>> {
         for (_, to) in cites.iter().filter(|(from, to)| *from == id && !number.contains_key(to)) {
             // What it was decided in, followed wherever in the node it is, with its project's name
             // when that is another (docs/DECISIONS.md, D176).
-            if let Followed::Held { project, found: t, .. } = graph.follow::<TaskView>(*to).await? {
-                decided_in.push(ops::in_project(format!("task “{}”", t.title().unwrap_or_default()), &project));
+            if let Followed::Held { project, found: (_, title), .. } =
+                graph.follow::<(TaskView, TitleView)>(*to).await?
+            {
+                decided_in.push(ops::in_project(format!("task “{}”", title.title().unwrap_or_default()), &project));
             } else if let Followed::Held { project, found: m, .. } = graph.follow::<MessageView>(*to).await? {
                 let content = ops::text(m.content()).unwrap_or_default();
                 let words: String = content.split_whitespace().collect::<Vec<_>>().join(" ");

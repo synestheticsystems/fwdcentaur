@@ -3,6 +3,7 @@
 
 use ankurah::EntityId;
 use ankurah_commons::git::RepositoryView;
+use ankurah_commons::records::TitleView;
 use anyhow::{anyhow, bail, Context as _, Result};
 use clap::parser::ValueSource;
 use clap::{ArgMatches, Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
@@ -4274,8 +4275,10 @@ async fn end_json(graph: &ProjectGraph, relation: &RelationView, other: EntityId
     let (kind, named, status) =
         if let Followed::Held { project, found: d, .. } = graph.follow::<DecisionView>(other).await? {
             ("decision", Some((format!("D{} {}", d.number()?, d.title()?), project)), Some(d.status()?.to_string()))
-        } else if let Followed::Held { project, found: t, .. } = graph.follow::<TaskView>(other).await? {
-            ("task", Some((t.title()?, project)), Some(ops::shown_status(&t)?.to_string()))
+        } else if let Followed::Held { project, found: (t, title), .. } =
+            graph.follow::<(TaskView, TitleView)>(other).await?
+        {
+            ("task", Some((title.title()?, project)), Some(ops::shown_status(&t)?.to_string()))
         } else if let Followed::Held { project, found: m, .. } = graph.follow::<MessageView>(other).await? {
             let author = ops::handle_of(graph, m.author()?.id()?).await?;
             let words = format!("{author}: {}", snippet(&ops::text(m.content())?, 80));
@@ -4442,9 +4445,9 @@ async fn move_decision(app: &App, id: &str, mv: DecisionMove, note: &str, decide
 }
 
 async fn task_json(app: &App, id: EntityId) -> Result<Value> {
-    let t: TaskView = app.graph().get(id).await?;
-    let r = ops::readiness(app.graph(), &t).await?;
-    ops::json_of_task(&t, Some(&r))
+    let read: (TaskView, TaskParts) = app.graph().get(id).await?;
+    let r = ops::readiness(app.graph(), &read.0).await?;
+    ops::json_of_task(&read, Some(&r))
 }
 
 /// Everything `fwd task show` prints: the task's fields, its assignee's handle and the scopes it is
@@ -4818,8 +4821,8 @@ async fn moved_steps_json(graph: &ProjectGraph, moved: &[(EntityId, RelationStat
         let n = ops::steps(graph, task).await?.iter().position(|s| s.id() == *edge).map_or(0, |i| i + 1);
         let mut v = step_json(graph, &r, n).await?;
         v["task"] = json!(task.to_base64());
-        v["task_title"] = match graph.follow::<TaskView>(task).await? {
-            Followed::Held { project, found, .. } => json!(ops::in_project(found.title()?, &project)),
+        v["task_title"] = match graph.follow::<(TaskView, TitleView)>(task).await? {
+            Followed::Held { project, found: (_, title), .. } => json!(ops::in_project(title.title()?, &project)),
             Followed::NotHeld => Value::Null,
         };
         out.push(v);
@@ -5279,30 +5282,36 @@ async fn run(app: &App, command: Command) -> Result<()> {
                 // The label in the form labels are compared in; a blank one is refused before
                 // anything is read.
                 let label = label.as_deref().map(fwd_core::labels::label).transpose()?;
-                let mut tasks: Vec<TaskView> = if ready {
+                let mut tasks: Vec<(TaskView, TaskParts)> = if ready {
                     // The frontier as the caller sees it: its own ready tasks and those no one holds,
                     // and for a command that acts as no one only the latter, not the person's.
                     ops::ready_tasks(graph, app.acting).await?
                 } else {
-                    let mut t: Vec<TaskView> = match status {
+                    let mut found: Vec<(TaskView, TaskParts)> = match status {
                         Some(status) => ops::tasks_shown_as(graph, status).await?,
                         None => {
                             graph.fetch("status != 'done' AND status != 'cancelled' AND status != 'rejected'").await?
                         }
                     };
-                    t.sort_by_key(|t| (t.priority().ok().flatten().unwrap_or(9), t.created().unwrap_or(0)));
-                    t
+                    // By the id last, so that of tasks alike in the rest the limit cuts the same ones
+                    // each time.
+                    found.sort_by_key(|(t, (_, _, _, _, priority, _))| {
+                        (priority.priority().ok().flatten().unwrap_or(9), t.created().unwrap_or(0), t.id())
+                    });
+                    found
                 };
                 if mine {
-                    tasks.retain(|t| ops::assignee_of(t).ok().flatten() == Some(app.me));
+                    tasks.retain(|(t, _)| ops::assignee_of(t).ok().flatten() == Some(app.me));
                 }
                 if let Some(label) = &label {
-                    tasks.retain(|t| ops::labels_of(t).is_ok_and(|labels| fwd_core::labels::has(&labels, label)));
+                    tasks.retain(|(_, (_, _, _, _, _, labels))| {
+                        ops::labels_of(labels).is_ok_and(|labels| fwd_core::labels::has(&labels, label))
+                    });
                 }
                 let mut out = Vec::new();
-                for t in tasks.iter().take(limit) {
-                    let r = ops::readiness(graph, t).await?;
-                    out.push(ops::json_of_task(t, Some(&r))?);
+                for read in tasks.iter().take(limit) {
+                    let r = ops::readiness(graph, &read.0).await?;
+                    out.push(ops::json_of_task(read, Some(&r))?);
                 }
                 app.print(Value::Array(out))?;
                 // A list the limit cut looks like a whole one, so it says so beside the answer,
@@ -5592,16 +5601,17 @@ async fn run(app: &App, command: Command) -> Result<()> {
                 let id = app.id(&id, &[Kind::Scope]).await?;
                 let s: ScopeView = graph.get(id).await?;
                 let mut v = ops::json_of_scope(&s)?;
-                // The tasks worked in it, whichever project each is in: a task of another project with
-                // that project's name as `project`.
+                // The tasks worked in it, whichever project each is in, in the order they came to be
+                // worked in it: a task of another project with that project's name as `project`.
                 let assigned: Vec<Value> = {
-                    let rels = ops::relations_to(graph, id, Some(RelationKind::WorkedIn)).await?;
+                    let mut rels = ops::relations_to(graph, id, Some(RelationKind::WorkedIn)).await?;
+                    rels.sort_by_key(|r| (r.created().unwrap_or(0), r.id()));
                     let mut out = Vec::new();
                     for r in rels.iter().filter(|r| r.status().ok() == Some(RelationStatus::Accepted)) {
                         let task = r.from_id()?;
-                        out.push(match graph.follow::<TaskView>(task).await? {
+                        out.push(match graph.follow::<(TaskView, TaskParts)>(task).await? {
                             Followed::Held { project, found, .. } => {
-                                let mut v = ops::json_of_task(&found, Some(&ops::readiness(graph, &found).await?))?;
+                                let mut v = ops::json_of_task(&found, Some(&ops::readiness(graph, &found.0).await?))?;
                                 if let Whose::Other(p) = project {
                                     v["project"] = json!(p.name);
                                 }
@@ -6063,15 +6073,18 @@ async fn run(app: &App, command: Command) -> Result<()> {
         }
         Command::Watch { .. } => unreachable!("handled in main, which hands the watch its connection"),
         Command::Graph { all } => {
-            let tasks: Vec<TaskView> = if all {
+            let mut tasks: Vec<(TaskView, TaskParts)> = if all {
                 graph.all().await?
             } else {
                 graph.fetch("status != 'done' AND status != 'cancelled' AND status != 'rejected'").await?
             };
+            // Oldest first, since the store gives them in no order.
+            tasks.sort_by_key(|(t, _)| (t.created().unwrap_or(0), t.id()));
             let mut nodes = Vec::new();
-            for t in &tasks {
+            for read in &tasks {
+                let (t, _) = read;
                 let r = ops::readiness(graph, t).await?;
-                let mut v = ops::json_of_task(t, Some(&r))?;
+                let mut v = ops::json_of_task(read, Some(&r))?;
                 with_scopes(graph, &mut v, t.id(), false).await?;
                 v["message_count"] = json!(ops::messages_about(graph, "task", t.id()).await?.len());
                 nodes.push(v);

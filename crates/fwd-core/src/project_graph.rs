@@ -56,10 +56,10 @@
 //!
 //! - A record is read through the view of the component that names its project, alone or beside
 //!   the views of its other components, by the same reads and under the same rule (`record`). A
-//!   record built on the Commons' components names no project: the `Placement` component on its
-//!   entity does (`model::Placement`), so a list reads its components with its `Placement` in one
-//!   selection that carries the project, and one read by its id is the project's or followed into
-//!   its own.
+//!   record built on the Commons' components alone names no project: the `Placement` component on
+//!   its entity does (`model::Placement`), so a list reads its components with its `Placement` in
+//!   one selection that carries the project, and one read by its id is the project's or followed
+//!   into its own.
 //!
 //! - A record changes project in one write alone, [`ProjectTransaction::take_in`], which a task's
 //!   move to another project makes (`task_move`), and a record of another project is changed
@@ -658,8 +658,8 @@ impl ProjectGraph {
     /// none when the node holds no record of a kind a reference names.
     async fn referent(&self, id: EntityId) -> Result<Option<(EntityId, EntityId, Referent)>, ProjectGraphError> {
         let at = |project: Result<EntityId, PropertyAccessError>, referent| Ok(Some((id, project?, referent)));
-        if let Some(t) = absent(self.ctx.get::<Task>(id).await)? {
-            return at(t.project_id(), Referent::Task { title: t.title()?, status: t.status()? });
+        if let Some((t, title)) = absent(self.ctx.get::<(Task, Title)>(id).await)? {
+            return at(t.project_id(), Referent::Task { title: title.title()?, status: t.status()? });
         }
         if let Some(d) = absent(self.ctx.get::<Decision>(id).await)? {
             let referent = Referent::Decision { number: d.number()?, title: d.title()?, status: d.status()? };
@@ -750,8 +750,12 @@ impl ProjectGraph {
 
     /// The tasks assigned to `principal` that are not done, cancelled or rejected, of every
     /// project: a task moved to another project keeps its assignee.
-    pub async fn unfinished_tasks_assigned_to(&self, principal: EntityId) -> anyhow::Result<Vec<TaskView>> {
-        Ok(self.ctx.fetch::<Task>(unfinished_tasks_assigned_to(principal)?).await?)
+    pub async fn unfinished_tasks_assigned_to(
+        &self,
+        principal: EntityId,
+    ) -> anyhow::Result<Vec<(TaskView, TaskParts)>> {
+        let unfinished = unfinished_tasks_assigned_to(principal)?;
+        Ok(self.ctx.fetch::<<(TaskView, TaskParts) as RecordViews>::Select>(unfinished).await?)
     }
 
     /// The tasks assigned to any of `principals` that are not done, cancelled or rejected, of every
@@ -759,11 +763,12 @@ impl ProjectGraph {
     pub async fn unfinished_tasks_assigned_to_any(
         &self,
         principals: &BTreeSet<EntityId>,
-    ) -> anyhow::Result<Vec<TaskView>> {
+    ) -> anyhow::Result<Vec<(TaskView, TaskParts)>> {
         if principals.is_empty() {
             return Ok(Vec::new());
         }
-        Ok(self.ctx.fetch::<Task>(unfinished_tasks_assigned_to_any(principals)?).await?)
+        let unfinished = unfinished_tasks_assigned_to_any(principals)?;
+        Ok(self.ctx.fetch::<<(TaskView, TaskParts) as RecordViews>::Select>(unfinished).await?)
     }
 
     /// The open messages `principal` wrote that ask someone, or no one in particular, of every

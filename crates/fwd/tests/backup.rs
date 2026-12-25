@@ -6,6 +6,7 @@
 
 mod common;
 
+use ankurah_commons::records::TitleView;
 use anyhow::Result;
 use common::Scratch;
 use fwd_core::daemon::{self, Autostart};
@@ -65,8 +66,8 @@ fn refused(output: &Output) -> String {
 }
 
 async fn titles(client: &daemon::Client) -> Result<Vec<String>> {
-    let tasks = client.graph.all::<TaskView>().await?;
-    let mut titles = tasks.iter().map(|task| task.title()).collect::<Result<Vec<_>, _>>()?;
+    let tasks = client.graph.all::<(TaskView, TitleView)>().await?;
+    let mut titles = tasks.iter().map(|(_, title)| title.title()).collect::<Result<Vec<_>, _>>()?;
     titles.sort();
     Ok(titles)
 }

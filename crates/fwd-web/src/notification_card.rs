@@ -163,7 +163,7 @@ impl Names for StoreNames {
         store::principal(principal).map(|p| store::named(p.handle().unwrap_or_default(), &p))
     }
     fn task_title(&self, id: EntityId) -> Option<String> {
-        store::task(id).map(|t| store::named(t.title().unwrap_or_default(), &t))
+        store::task(id).map(|(t, (title, ..))| store::named(title.title().unwrap_or_default(), &t))
     }
     fn decision(&self, id: EntityId) -> Option<DecisionFacts> {
         store::decision(id).map(|d| DecisionFacts {

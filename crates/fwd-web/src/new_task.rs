@@ -199,7 +199,7 @@ pub fn spec(filled: &Filled, known: &Known, scope: Option<ScopeChoice>) -> Resul
 /// What the page's standing queries hold that a picker can name.
 fn held() -> Known {
     let decisions = store::decisions();
-    let mut entities: Vec<(EntityId, Kind)> = store::tasks().iter().map(|t| (t.id(), Kind::Task)).collect();
+    let mut entities: Vec<(EntityId, Kind)> = store::tasks().iter().map(|(t, _)| (t.id(), Kind::Task)).collect();
     entities.extend(store::messages().iter().map(|m| (m.id(), Kind::Message)));
     entities.extend(decisions.iter().map(|d| (d.id(), Kind::Decision)));
     let numbers = decisions.iter().filter_map(|d| Some((d.id(), d.number().ok()?))).collect();
@@ -229,8 +229,8 @@ fn offered(slot: Slot) -> Vec<(&'static str, Vec<(EntityId, String)>)> {
     if slot.kinds.contains(&Kind::Task) {
         let mut tasks: Vec<(bool, String, EntityId)> = store::tasks()
             .iter()
-            .map(|t| {
-                let title = t.title().unwrap_or_default();
+            .map(|(t, (title, ..))| {
+                let title = title.title().unwrap_or_default();
                 (ops::shown_status(t).is_ok_and(fmt::is_closed), title, t.id())
             })
             .collect();

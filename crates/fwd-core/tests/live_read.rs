@@ -86,7 +86,7 @@ async fn the_tasks_assigned_to_any_of_several_principals_are_followed_wherever_t
     let assigned = t.beta.query_unfinished_tasks_assigned_to_any(&both)?;
     assert_eq!(held(&assigned).await?, ids(&[ours, theirs]));
     let read: BTreeSet<EntityId> =
-        t.alpha.unfinished_tasks_assigned_to_any(&both).await?.iter().map(View::id).collect();
+        t.alpha.unfinished_tasks_assigned_to_any(&both).await?.iter().map(|(task, _)| task.id()).collect();
     assert_eq!(read, ids(&[ours, theirs]));
     ops::transition(&t.beta, t.person, theirs, Verb::Done, None).await?;
     assert_eq!(held(&assigned).await?, ids(&[ours]), "a finished task leaves");

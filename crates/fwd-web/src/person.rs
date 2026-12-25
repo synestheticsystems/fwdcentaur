@@ -74,6 +74,7 @@ pub fn full(id: EntityId) -> AnyView {
     let assigned = move || {
         let mut tasks: Vec<(i64, EntityId)> = store::tasks()
             .iter()
+            .map(|(t, _)| t)
             .filter(|t| ops::assignee_of(t).ok().flatten() == Some(id))
             .filter(|t| ops::shown_status(t).is_ok_and(|s| !fmt::is_closed(s)))
             .map(|t| (t.updated().unwrap_or(0), t.id()))
