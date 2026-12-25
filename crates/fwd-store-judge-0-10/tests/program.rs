@@ -70,3 +70,31 @@ fn a_folder_that_does_not_pass_ends_with_1_and_one_that_cannot_be_judged_with_2(
     assert!(String::from_utf8(judged.stderr).unwrap().contains("store-0.10.sqlite-wal"));
     assert!(!report.join("verdict.json").exists(), "a verdict of the run before");
 }
+
+#[test]
+fn two_stores_that_pass_end_with_0_and_are_left_as_they_were() {
+    let scratch = tempfile::tempdir().unwrap();
+    let (old, new) = (scratch.path().join("old.sqlite"), scratch.path().join("new.sqlite"));
+    std::fs::copy(fixture().join("store.sqlite"), &old).unwrap();
+    std::fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/carried/store-0.10.sqlite"), &new).unwrap();
+    let before = listing(scratch.path());
+    let table = definitions();
+    let arguments = [("--old", &*old), ("--new", &*new), ("--definitions", &*table)];
+    let judged = run(&arguments);
+    let said = String::from_utf8(judged.stdout).unwrap();
+    assert_eq!(judged.status.code(), Some(0), "{said}");
+    let last_words = "The new store passes\nThis judges a store and not a data folder: it is not the whole judge\n";
+    assert!(said.ends_with(last_words), "{said}");
+    assert!(listing(scratch.path()) == before, "a store that was judged is not as it was, or a file stands beside it");
+
+    for store in ["old", "new"] {
+        for ending in ["wal", "shm", "journal"] {
+            let beside = format!("{store}.sqlite-{ending}");
+            std::fs::write(scratch.path().join(&beside), "").unwrap();
+            let judged = run(&arguments);
+            assert_eq!(judged.status.code(), Some(2), "{beside}");
+            assert!(String::from_utf8(judged.stderr).unwrap().contains(&beside), "{beside}");
+            std::fs::remove_file(scratch.path().join(&beside)).unwrap();
+        }
+    }
+}

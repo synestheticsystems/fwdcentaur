@@ -1,5 +1,5 @@
 //! Writes events and records into the file of a store of either format, in the rows an engine would, for the
-//! tests that make a store.
+//! tests that make a store or change one.
 
 use std::collections::BTreeMap;
 use std::marker::PhantomData;
@@ -49,6 +49,22 @@ impl<F: Writing> StoreWriter<F> {
             self.run(&insert, params![id.to_string(), key]);
             self.write_row(&store.catalog, id, record, &key, places);
         }
+    }
+
+    /// Takes away all that the store has of a record, and says where its rows stood.
+    pub fn remove_record(&self, id: Id, record: &Record) -> Places {
+        let mut places = Places::new();
+        for component in &record.components {
+            let table = self.table_of(&F::component_key(*component));
+            let place = format!(r#"SELECT "rowid" FROM {} WHERE "id" = ?"#, quoted(&table));
+            let place = self.file.query_row(&place, [id.to_string()], |row| row.get(0)).unwrap();
+            self.run(&format!(r#"DELETE FROM {} WHERE "id" = ?"#, quoted(&table)), [id.to_string()]);
+            places.insert(table, place);
+        }
+        for (table, column) in [(MEMBERSHIPS, "entity_id"), (EVENTS, "entity_id"), (RECORDS, "id")] {
+            self.run(&format!(r#"DELETE FROM "{table}" WHERE "{column}" = ?"#), [id.to_string()]);
+        }
+        places
     }
 
     fn write_state(&self, id: Id, state: &State) {

@@ -2,8 +2,9 @@ use std::collections::BTreeSet;
 
 use super::{check_lines, check_required};
 use crate::carried::{carried, commons_component, creation, general, Events, OLD, TABLE};
-use crate::definitions::Table;
+use crate::definitions::{Table, TableError};
 use crate::findings::{Check, Findings};
+use crate::kept_pair::NEW;
 use crate::store::{BuiltInProperty, Component, Entries, Event, Id, Operation, Property, Store, Value};
 
 fn faults(table: &Table, old: &Store, new: &Store) -> BTreeSet<Check> {
@@ -39,8 +40,11 @@ fn two_properties_of_one_name_exchanged_in_the_table_are_a_fault() {
     let (created, edited) = (line("records.created", "by").1.to_string(), line("records.edited", "by").1.to_string());
     let text = std::str::from_utf8(include_bytes!("../definitions.tsv")).unwrap();
     let exchanged = text.replace(&created, "-").replace(&edited, &created).replace("\t-\t", &format!("\t{edited}\t"));
+    assert!(matches!(Table::read(exchanged.as_bytes()), Err(TableError::AnotherTable(_))));
     let table = Table::parse(exchanged.as_bytes()).unwrap();
-    assert_eq!(faults(&table, &OLD, &carried(&OLD).store()), [Check::NewDefinitionNotAsListed].into());
+    for new in [&carried(&OLD).store(), &*NEW] {
+        assert_eq!(faults(&table, &OLD, new), [Check::NewDefinitionNotAsListed].into());
+    }
 }
 
 #[test]

@@ -13,6 +13,8 @@ mod findings;
 mod folder;
 mod judgement;
 #[cfg(test)]
+mod kept_pair;
+#[cfg(test)]
 mod published_file;
 mod soundness;
 mod store;

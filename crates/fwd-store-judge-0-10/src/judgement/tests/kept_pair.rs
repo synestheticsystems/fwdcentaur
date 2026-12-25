@@ -1,0 +1,124 @@
+//! The judgement on the fixture's store and the one that it was carried over to, as files: that it passes, and
+//! which checks do not hold once one thing in it is wrong.
+
+use std::collections::BTreeMap;
+
+use crate::carried::{creation, entries, general, record, Events, OLD};
+use crate::findings::Check;
+use crate::kept_pair::{became, faults_after, PairOfFiles};
+use crate::store::{Entries, Event, Id, Operation, Origin, Property, Value};
+
+mod events;
+mod messages;
+mod rows;
+
+/// One event more on a record, after the event `parent`, that sets `entries`.
+fn event_after(events: &mut Events, parent: Id, entries: Entries) -> Event {
+    let parent = events.event(parent);
+    let mut event = creation(Id([9; 32]));
+    event.record = parent.record;
+    event.origin = Origin::Update;
+    event.parents = vec![(parent.generation(), parent.id)];
+    event.operations = vec![Operation::Changes(vec![entries])];
+    event
+}
+
+#[test]
+fn the_kept_pair_passes_with_the_counts_of_the_fixture() {
+    let judgement = PairOfFiles::copied().judged();
+    let report = judgement.to_string();
+    assert!(judgement.passes(), "{report}");
+    let counts = [
+        ("old records", 729),
+        ("old events", 928),
+        ("new records", 524),
+        ("new events", 721),
+        ("pairs of records", 462),
+        ("pairs of events", 659),
+        ("new records without a partner: definitions of the Commons' mint", 62),
+        ("entries of last-writer-wins changes compared", 3388),
+        ("entries under a task's hold", 41),
+        ("edits of texts compared", 58),
+        ("descriptions compared after the event that set them", 12),
+        ("present last-writer-wins values compared", 3104),
+        ("present texts compared", 59),
+        ("logs of edits compared", 45),
+        ("references to records that the old store does not hold", 1),
+        ("strings of an id's shape that name no old record: notification.originator", 1),
+        ("cleared entries that said a message had none, left out: message.edited", 27),
+        ("cleared entries that said a message had none, left out: message.edited_by", 27),
+        ("cleared entries that said a message had none, left out: message.resolved", 27),
+        ("cleared entries that said a message had none, left out: message.resolved_by", 27),
+    ];
+    assert_eq!(judgement.counts, counts.map(|(what, number)| (what.to_owned(), number)).into());
+    let became_of_them = [
+        "462\t659\tcarried",
+        "1\t1\tsystem root",
+        "209\t209\tminted definition",
+        "20\t20\tminted kind of edge",
+        "36\t36\tmoved definition",
+        "1\t3\tundone session record",
+    ];
+    for line in became_of_them {
+        assert!(report.contains(&format!("  {line}\n")), "{line}: {report}");
+    }
+    let comparison = judgement.comparison.unwrap();
+    assert!(comparison.carried_as_it_is.absent_references[0].known_by_a_former_id);
+    assert_eq!(comparison.row_order.len(), 29);
+    for order in &comparison.row_order {
+        assert_eq!((&order.out_of_place, order.added_before.as_ref().map_or(0, Vec::len)), (&vec![], 0), "{report}");
+    }
+}
+
+#[test]
+fn memberships_that_stand_in_another_order_among_themselves_are_no_fault() {
+    let found = faults_after(|new| {
+        let operations = &mut new.event(became(record("Sweep the pier"))).operations;
+        let first = operations.iter().position(|does| matches!(does, Operation::Membership(_))).unwrap();
+        operations[first..].reverse();
+    });
+    assert_eq!(found, [].into());
+}
+
+#[test]
+fn two_rows_exchanged_are_listed_under_their_table_and_fail_nothing() {
+    let pair = PairOfFiles::copied();
+    // The first two of the table's rows.
+    pair.run_on_new(
+        r#"UPDATE "notification" SET "rowid" = -1 WHERE "rowid" = 27;
+           UPDATE "notification" SET "rowid" = 27 WHERE "rowid" = 28;
+           UPDATE "notification" SET "rowid" = 28 WHERE "rowid" = -1"#,
+    );
+    let judgement = pair.judged();
+    assert!(judgement.passes(), "{judgement}");
+    let order = judgement.comparison.unwrap().row_order;
+    let moved = order.iter().filter(|order| !order.out_of_place.is_empty());
+    let moved: BTreeMap<&str, usize> = moved.map(|order| (&*order.component, order.out_of_place.len())).collect();
+    assert_eq!(moved, [("notification", 1)].into());
+}
+
+#[test]
+fn two_faults_are_both_named_and_no_value_is_said() {
+    let pair = PairOfFiles::copied();
+    let title = Property::Defined(general("title").1);
+    let task = became(record("Sweep the pier"));
+    pair.change_new(|new| {
+        entries(new.event(task)).insert(title, Some(Value::Text("Sweep the other pier".to_owned()))).unwrap();
+    });
+    pair.run_on_new(r#"CREATE TABLE "stray" ("id" TEXT)"#);
+    let judgement = pair.judged();
+    let report = judgement.to_string();
+    let failed = judgement.failed_checks();
+    assert_eq!(failed, [(Check::TableOfNoComponent, 1), (Check::ValueDiffers, 1)].into(), "{report}");
+    assert!(!report.contains("Sweep the other pier"), "{report}");
+    let mut said = 0;
+    for state in OLD.records.values().filter_map(|record| record.state.as_ref()) {
+        let values = state.values.values().filter_map(|written| written.value.as_ref()?.as_text());
+        for text in values.chain(state.texts.values().map(String::as_str)).filter(|text| text.contains(' ')) {
+            said += 1;
+            assert!(!report.contains(text), "the report says {text:?}");
+        }
+    }
+    assert!(said > 100, "{said}");
+    assert_eq!(pair.judged().to_string(), report, "two runs on one pair write two reports");
+}

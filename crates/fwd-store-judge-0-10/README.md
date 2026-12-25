@@ -41,6 +41,9 @@ carried and nothing added yet but the Commons' definitions; its last line says t
   the id it has in the Commons now. The judge knows the table by its SHA-256 and refuses another, and it
   holds every line against what both catalogs say. The table it knows is kept beside its tests, at
   `src/definitions/definitions.tsv`.
+- Its tests judge a store that the program which carries stores over made of the fixture's. It is kept as that
+  program wrote it, at `tests/carried/store-0.10.sqlite`, and nothing was added to it yet but the Commons'
+  definitions.
 
 ## What it checks
 

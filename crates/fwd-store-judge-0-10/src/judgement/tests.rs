@@ -10,6 +10,8 @@ use crate::folder::{DataFolder, NEW_STORE, OLD_STORE};
 use crate::published_file::Things;
 use crate::store::{Component, Operation, Property, StoreFile, Value};
 
+mod kept_pair;
+
 fn fixture() -> PathBuf {
     fixture_folder("migrated").join(OLD_STORE)
 }

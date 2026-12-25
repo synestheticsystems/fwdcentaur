@@ -15,6 +15,8 @@ pub use catalog::Catalog;
 pub use file::{Column, FileError, StoreFile, SIDECARS};
 #[cfg(test)]
 pub use file::{EventRow, Places, StoreWriter};
+#[cfg(test)]
+pub use format::Writing;
 pub use format::{property_of_column, read, Format, Former, Published};
 pub use id::Id;
 pub use text::{Edit, TextChange, TextError, Texts};
