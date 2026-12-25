@@ -6,7 +6,9 @@
 //! `old_records before <data folder>` makes the store, on a node that never saw the definitions the
 //! Commons mint, and the index that names its two projects. `old_records last <data folder>` writes
 //! the store's last event, on a record of a conversation that `fwd admin undo-session-keys` undid.
-//! No daemon serves the folder while either runs.
+//! `old_records hold <data folder> <project> <task> <reason>` puts a task on hold whatever its status
+//! is, and `old_records formerly <data folder> <project> <record>` says that a record had another id
+//! once. No daemon serves the folder while one of them runs.
 //!
 //! Every name, word and id here is made up.
 
@@ -73,7 +75,17 @@ async fn main() -> Result<()> {
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["before", folder] => before(Path::new(folder)).await,
         ["last", folder] => last(Path::new(folder)).await,
-        _ => bail!("usage: old_records before|last <data folder>"),
+        ["hold", folder, project, task, reason] => {
+            hold(&opened(Path::new(folder), project).await?, EntityId::from_base64(task)?, reason).await
+        }
+        ["formerly", folder, project, record] => {
+            let graph = opened(Path::new(folder), project).await?;
+            formerly(&graph, &EntityId::random().to_base64(), EntityId::from_base64(record)?).await
+        }
+        _ => bail!(
+            "usage: old_records before|last <data folder>, hold <data folder> <project> <task> <reason>, or \
+             formerly <data folder> <project> <record>"
+        ),
     }
 }
 
@@ -298,26 +310,29 @@ async fn holds_no_move_ended(harbor: &ProjectGraph, cast: &Cast) -> Result<()> {
         if assignee.is_some() {
             ops::assign(harbor, cast.mira, task, assignee).await?;
         }
-        let edit = |change: Box<dyn Fn(&TaskMut) -> Result<()>>| async move {
-            let view: TaskView = harbor.get(task).await?;
-            let trx = harbor.begin();
-            change(&*trx.edit(&view)?)?;
-            Ok::<_, anyhow::Error>(trx.commit().await?)
-        };
-        edit(Box::new(move |t| Ok(t.hold()?.set(&Some(reason.to_string()))?))).await?;
+        hold(harbor, task, reason).await?;
         if status == TaskStatus::Proposed {
             continue;
         }
-        edit(Box::new(move |t| {
-            t.status()?.set(&status)?;
-            t.updated()?.set(&now_ms())?;
-            if status != TaskStatus::InReview {
-                t.closed()?.set(&Some(now_ms()))?;
-            }
-            Ok(())
-        }))
-        .await?;
+        let view: TaskView = harbor.get(task).await?;
+        let trx = harbor.begin();
+        let moved = trx.edit(&view)?;
+        moved.status()?.set(&status)?;
+        moved.updated()?.set(&now_ms())?;
+        if status != TaskStatus::InReview {
+            moved.closed()?.set(&Some(now_ms()))?;
+        }
+        trx.commit().await?;
     }
+    Ok(())
+}
+
+/// Puts `task` on hold as a build did that checked no status.
+async fn hold(graph: &ProjectGraph, task: EntityId, reason: &str) -> Result<()> {
+    let view: TaskView = graph.get(task).await?;
+    let trx = graph.begin();
+    trx.edit(&view)?.hold()?.set(&Some(reason.to_string()))?;
+    trx.commit().await?;
     Ok(())
 }
 
@@ -458,10 +473,7 @@ async fn notifications(harbor: &ProjectGraph, cast: &Cast, task: EntityId) -> Re
 /// Says once more, later than every other event of the store, when the back-out undid a record of a
 /// conversation, so that the greatest timestamp of the store is on that record.
 async fn last(folder: &Path) -> Result<()> {
-    let store: PathBuf = folder.join("store.sqlite");
-    ensure!(store.is_file(), "{} holds no store", folder.display());
-    let node = durable::open(SqliteStorageEngine::open(&store).await?).await?;
-    let harbor = ProjectGraph::open(node.context_async(DEFAULT_CONTEXT).await?, HARBOR.parse()?).await?;
+    let harbor = opened(folder, HARBOR).await?;
     let records: Vec<SessionConversationView> = harbor.all().await?;
     let mut undone = Vec::new();
     for record in records {
@@ -476,4 +488,12 @@ async fn last(folder: &Path) -> Result<()> {
     trx.edit(record)?.undone()?.set(&Some(now_ms()))?;
     trx.commit().await?;
     Ok(())
+}
+
+/// The project `project` of the store that the folder holds.
+async fn opened(folder: &Path, project: &str) -> Result<ProjectGraph> {
+    let store: PathBuf = folder.join("store.sqlite");
+    ensure!(store.is_file(), "{} holds no store", folder.display());
+    let node = durable::open(SqliteStorageEngine::open(&store).await?).await?;
+    Ok(ProjectGraph::open(node.context_async(DEFAULT_CONTEXT).await?, project.parse()?).await?)
 }

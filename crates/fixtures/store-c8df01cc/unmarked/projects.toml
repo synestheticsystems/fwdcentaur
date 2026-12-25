@@ -1,0 +1,6 @@
+# fwd's local project index: the projects this machine knows and the upstream repositories each
+# one claims. `fwd init` and every resolution through a committed marker keep it current.
+[[project]]
+id = "99cbe9a3-5687-46c1-a9db-477e26c43161"
+name = "lighthouse"
+upstreams = ["example.com/tidewater/lighthouse"]

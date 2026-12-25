@@ -167,7 +167,7 @@ def write(fixture: Path):
     if not heading:
         raise SystemExit(f"{readme} has no line {HEADING.strip()!r}")
     out = [HEADING, "Printed by `recipe/account.py`, times in milliseconds since the epoch.", ""]
-    for name in ("migrated", "unmigrated"):
+    for name in ("migrated", "unmigrated", "unmarked"):
         out += account(name, Store(fixture / name / "store.sqlite"))
     readme.write_text(kept + "\n".join(out).rstrip("\n") + "\n")
     (fixture / "FILES.tsv").write_text(listing(fixture))

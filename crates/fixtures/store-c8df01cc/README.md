@@ -1,6 +1,6 @@
-# A data folder of the stored format of Ankurah c8df01cc
+# Data folders of the stored format of Ankurah c8df01cc
 
-Two data folders of fwd whose stores Ankurah wrote at `c8df01cc`, the revision fwd was pinned to
+Three data folders of fwd whose stores Ankurah wrote at `c8df01cc`, the revision fwd was pinned to
 before it moved to Ankurah 0.10.2, for the tests of what reads such a store and carries it over. No
 build of fwd on Ankurah 0.10.2 opens or makes one, so they are kept as files.
 
@@ -8,15 +8,18 @@ build of fwd on Ankurah 0.10.2 opens or makes one, so they are kept as files.
   both of its projects, and a second run changes nothing in either.
 - **`unmigrated`** is a copy of the same folder taken before that: `fwd admin migrate` still changes
   something in its project harbor.
+- **`unmarked`** is a folder that the build named below made and served from its first record on. It holds no
+  record of an earlier shape, and `fwd admin migrate`, which would change nothing there, was never run on
+  it. So its catalog has no component labelled `migrated`, which that command makes to mark what it writes.
 
-Both were closed cleanly, so no write-ahead log, shared-memory file or journal stands in them. An
+All were closed cleanly, so no write-ahead log, shared-memory file or journal stands in them. An
 engine writes beside a store it opens, so a test opens a copy, or reads the file as one that does not
 change. `FILES.tsv` lists every file of them with its size and SHA-256.
 
-**Everything in them is made up**: the person, the agents, the repositories, every text, and the two
-sessions with their conversations. The checkouts are given at `/work/harbor` and `/work/orchard`,
-which were never there. git keeps no more of a file's permissions than whether it can be run; a
-folder that fwd serves can be read by its owner alone.
+**Everything in them is made up**: the person, the agents, the repositories, every text, and the
+sessions with their conversations. The checkouts are given at `/work/harbor`, `/work/orchard` and
+`/work/lighthouse`, which were never there. git keeps no more of a file's permissions than whether it can
+be run; a folder that fwd serves can be read by its owner alone.
 
 ## The build that wrote them
 
@@ -32,18 +35,20 @@ cp crates/fixtures/store-c8df01cc/recipe/old_records.rs <old>/crates/fwd-core/ex
 (cd <old> && cargo build -p fwd && cargo build -p fwd-core --example old_records)
 python3 crates/fixtures/store-c8df01cc/recipe/make.py --fwd <target>/debug/fwd \
     --old-records <target>/debug/examples/old_records --scratch <a folder that is not there>
+python3 crates/fixtures/store-c8df01cc/recipe/make_unmarked.py --fwd <target>/debug/fwd \
+    --old-records <target>/debug/examples/old_records --scratch <another that is not there>
 ```
 
-`<target>` is the target folder of that build. The recipe runs the build in its scratch folder alone,
-and checks both folders on copies before it puts them here. Every run gives other ids and times, so a
-test takes neither from anywhere but the folders or the account below. `recipe/account.py` prints
-that account and `FILES.tsv` from the folders as they stand; it reads the stores with plain SQLite
-and shares no code with what the tests here test.
+`<target>` is the target folder of that build. The first makes `migrated` and `unmigrated`, and the second
+`unmarked`. Each runs the build in its scratch folder alone, and checks what it made on copies before it
+puts it here. Every run gives other ids and times, so a test takes neither from anywhere but the folders
+or the account below. `recipe/account.py` prints that account and `FILES.tsv` from the folders as they
+stand; it reads the stores with plain SQLite and shares no code with what the tests here test.
 
 ## Where each case is
 
-By the title of the record, its handle or its first words. All of it is harbor's unless it says
-orchard.
+By the title of the record, its handle or its first words. In `migrated` and `unmigrated`, all of it is
+harbor's unless it says orchard:
 
 | Case | Where |
 | --- | --- |
@@ -71,6 +76,16 @@ orchard.
 
 `migrated` has a component labelled `migrated` in its catalog, which `fwd admin migrate` made to mark
 the quotations it wrote. `unmigrated` has none.
+
+In `unmarked`, which has the one project lighthouse and at the least one record of every kind that fwd
+writes:
+
+| Case | Where |
+| --- | --- |
+| A hold on an open task that nobody has; on a task in progress; on one that is done, as an earlier build left it | "Oil the lamp's gears"; "Mend the lamp room's window"; "Sweep the stairs" |
+| A hold that was released | "Wind the clock" |
+| A message that was resolved and made active again | "Which side does the wind come from?" |
+| A former id | that of "Sweep the stairs" |
 
 ## What each folder holds
 
@@ -270,3 +285,72 @@ Beside those:
 - The head of `F_aWk-jqLQNSiNmCIjRlneiyprwRZwxwtoGYAm7Z4oE` has 2 tips.
 - An event of `EwqOF3ZSsqXHRST-8ClGDiboze6s_XcOlktH7oZ_TmI` has 2 parents.
 - `eHEQPUbVHIdJvTlzrJ8h9Bq7ErMVWs-3acHJk4ci23M` (teal) held the role `implementer`, which an earlier event alone says.
+
+### `unmarked`
+
+531 records and 561 events.
+
+Records by kind and by project:
+
+| Kind | lighthouse | All |
+| --- | --- | --- |
+| project | 1 | 1 |
+| principal | 3 | 3 |
+| scope | 1 | 1 |
+| task | 4 | 4 |
+| message | 4 | 4 |
+| relation | 8 | 8 |
+| notification | 3 | 3 |
+| decision | 1 | 1 |
+| codeanchor | 1 | 1 |
+| sessionconversation | 1 | 1 |
+| formerid | 1 | 1 |
+| intention | 1 | 1 |
+| quotation | 1 | 1 |
+| repository | 1 | 1 |
+
+Records by component, a record counted under each it carries. 531 creation events, of which 230 name no system root: the root itself and what the Commons minted. 479 records are definitions.
+
+| Component | Its definition is | Records a node made | Records made outside a node |
+| --- | --- | --- | --- |
+| `component` |  | 12 | 33 |
+| `declaration` |  | 129 | 88 |
+| `property` |  | 129 | 88 |
+| `system` |  | 0 | 1 |
+| `cognition.intention` | minted | 1 | 0 |
+| `git.repository` | minted | 1 | 0 |
+| `graph.edge_kind` | minted | 0 | 20 |
+| `records.attribution` | minted | 1 | 0 |
+| `records.created` | minted | 2 | 0 |
+| `text.quotation` | minted | 1 | 0 |
+| `codeanchor` | node | 1 | 0 |
+| `decision` | node | 1 | 0 |
+| `formerid` | node | 1 | 0 |
+| `message` | node | 4 | 0 |
+| `notification` | node | 3 | 0 |
+| `placement` | node | 3 | 0 |
+| `principal` | node | 3 | 0 |
+| `project` | node | 1 | 0 |
+| `relation` | node | 8 | 0 |
+| `scope` | node | 1 | 0 |
+| `sessionconversation` | node | 1 | 0 |
+| `task` | node | 4 | 0 |
+
+Tasks that hold a hold: 3. By status: 1 done, 1 in_progress, 1 open. Entries written under `hold`, cleared ones included: 9. Where the store is carried over, the reason of each becomes a comment on its task, whose author, time and text are these:
+
+| Task | Its id | Project | Status | Author | The author's id | Time | Reason |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Sweep the stairs | `SotCfuO52helLILeNrwy5UymSoby2oqDeDi0xPuBj-Y` | lighthouse | done | mira, its maker | `Gf4sX79ftSw0g6tVdpMoz0SATFFud1fdNhZWcBj-FFI` | 1798164184745 | `"Wait for the broom."` |
+| Oil the lamp's gears | `fk81_pnujLPGiycKAAZvaKvFJCbYgIaynAUl1GNsxLI` | lighthouse | open | mira, its maker | `Gf4sX79ftSw0g6tVdpMoz0SATFFud1fdNhZWcBj-FFI` | 1798164210587 | `"Wait for the new oil."` |
+| Mend the lamp room's window | `LHkQKeHoX5V3o0FJbx4PZoOO1kRHZroYjok5eNGVpFU` | lighthouse | in_progress | tern, its assignee | `TKoRAuU27DNBOA6Eu1iQIPSQQfEzRxEJvn1kJoVpcnI` | 1798164232027 | `"Wait for the glazier."` |
+
+Reasons that stand in an entry under `hold` alone, since the hold ended or was given another: 1.
+
+| Task | Its id | The hold was | Reason |
+| --- | --- | --- | --- |
+| Wind the clock | `_1ftzGiiOx5ZM8EPeFWT8ntHCZGUQb0j-zcDBW_P8I8` | ended | `"Wait for the key."` |
+
+Beside those:
+
+- Records of a conversation: 1, of them undone: 0.
+- The greatest timestamp of the store is 1798164356275, on `LL2-L8JTP_IpTFHEQHel6P8YkWg5mUXQyp-cyq4N7aw`; events that bear it: 1.

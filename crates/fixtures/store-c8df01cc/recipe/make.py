@@ -1,5 +1,5 @@
-"""Makes the two data folders of this fixture anew, with the build of fwd that the README beside them
-names and with `old_records.rs`, built in that build's tree as the README says.
+"""Makes the folders `unmigrated` and `migrated` of this fixture anew, with the build of fwd that the
+README beside them names and with `old_records.rs`, built in that build's tree as the README says.
 
     python3 make.py --fwd <binary> --old-records <binary> --scratch <new folder> [--to <folder>]
 
@@ -9,16 +9,13 @@ says of each, and then puts both into `--to`, this fixture's own folder unless i
 account of what they hold. The ids and the times are new at every run. Every name and word is made
 up."""
 
-import argparse
-import shutil
-import subprocess
 import sys
 from pathlib import Path
 
 sys.dont_write_bytecode = True  # The fixture's folder holds what git holds and nothing else.
 
 import account
-from fwd_build import Fwd
+from data_folder import DataFolder, arguments, put
 
 HARBOR_TIDES = "north pier\nhigh 04:10\nlow 10:25\nhigh 16:40\nlow 22:55\nsouth pier\nhigh 04:30\nlow 10:50\n"
 ORCHARD_ROWS = "row 1 pears\nrow 2 plums\nrow 3 quinces\nrow 4 medlars\nrow 5 apples\n"
@@ -37,19 +34,10 @@ DUNNOCK = (FIRST_SESSION, FIRST_CONVERSATION, "a000002")
 REDSHANK = (FIRST_SESSION, FIRST_CONVERSATION, "a000003")
 CURLEW = (SECOND_SESSION, LATER_CONVERSATION, "main")
 
-# Where the checkouts of the two projects stood, as the folders say it.
-NEUTRAL = "/work"
-
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--fwd", type=Path, required=True)
-    parser.add_argument("--old-records", type=Path, required=True)
-    parser.add_argument("--scratch", type=Path, required=True)
-    parser.add_argument("--to", type=Path, default=Path(__file__).resolve().parent.parent)
-    args = parser.parse_args()
-    args.scratch.mkdir(parents=True)
-    recipe = Recipe(args.fwd.resolve(), args.old_records.resolve(), args.scratch.resolve())
+    args = arguments(__doc__)
+    recipe = Recipe(args.fwd, args.old_records, args.scratch)
     try:
         recipe.before_the_migration()
         recipe.fwd.stop()
@@ -62,40 +50,15 @@ def main():
     recipe.old("last")
     migrated = recipe.kept("migrated")
     recipe.check(migrated, unmigrated)
-    for folder in (migrated, unmigrated):
-        there = args.to / folder.name
-        if there.exists():
-            shutil.rmtree(there)
-        shutil.copytree(folder, there)
+    put([migrated, unmigrated], args.to)
     account.write(args.to)
 
 
-class Recipe:
+class Recipe(DataFolder):
     def __init__(self, fwd: Path, old_records: Path, scratch: Path):
-        self.scratch, self.old_records = scratch, old_records
-        self.fwd = Fwd(fwd, scratch, scratch / "data")
+        super().__init__(fwd, old_records, scratch)
         self.harbor = self.checkout("harbor", "tides.txt", HARBOR_TIDES)
         self.orchard = self.checkout("orchard", "rows.txt", ORCHARD_ROWS)
-
-    def checkout(self, name: str, file: str, text: str) -> Path:
-        """A repository of one commit, whose author is made up."""
-        root = self.scratch / name
-        root.mkdir()
-        who = {"NAME": "Mira Solano", "EMAIL": "mira@example.com", "DATE": "2026-01-05T09:00:00Z"}
-        env = self.fwd.environment()
-        env |= {f"GIT_{role}_{key}": value for role in ("AUTHOR", "COMMITTER") for key, value in who.items()}
-        git = lambda *args: subprocess.run(["git", *args], cwd=root, env=env, check=True)
-        git("init", "-q", "-b", "main")
-        git("remote", "add", "origin", f"git@example.com:tidewater/{name}.git")
-        (root / file).write_text(text)
-        git("add", file)
-        git("commit", "-q", "-m", f"Write {file}")
-        return root
-
-    def old(self, step: str):
-        """Runs `old_records.rs` on the data folder, which no daemon serves then."""
-        env = self.fwd.environment()
-        subprocess.run([str(self.old_records), step, str(self.fwd.data)], env=env, check=True)
 
     def in_harbor(self, *args: str, by=None):
         return self.fwd.run(self.harbor, *args, session=by)
@@ -276,38 +239,11 @@ class Recipe:
         self.in_harbor("task", "amend", self.first, "--done-when", "Every high and low of a month is on it.")
         self.fwd.settle()
 
-    def kept(self, name: str) -> Path:
-        """A copy of the data folder as it stands, as the fixture holds it: without the daemon's log,
-        and with a neutral path where each checkout stood."""
-        folder = self.scratch / "kept" / name
-        shutil.copytree(self.fwd.data, folder)
-        (folder / "daemon.log").unlink()
-        for registry in folder.glob("projects/*/checkouts.json"):
-            registry.write_text(registry.read_text().replace(str(self.scratch), NEUTRAL))
-        for path in folder.rglob("*"):
-            held = path.read_bytes() if path.is_file() else b""
-            for told in (str(self.scratch), str(Path.home()), Path.home().name):
-                if told.lower().encode() in held.lower() or told.lower() in path.name.lower():
-                    raise SystemExit(f"{path} names {told}")
-        return folder
-
     def check(self, migrated: Path, unmigrated: Path):
         """The build hosts a copy of each folder, and `fwd admin migrate` changes nothing in either
         project of the one and something in a project of the other."""
-        changed = {}
-        for folder in (migrated, unmigrated):
-            scratch = self.scratch / f"check-{folder.name}"
-            scratch.mkdir()
-            fwd = Fwd(self.fwd.binary, scratch, scratch / "data")
-            shutil.copytree(folder, fwd.data)
-            fwd.start()
-            try:
-                said = [fwd.run(scratch, "--project", name, "admin", "migrate") for name in ("harbor", "orchard")]
-            finally:
-                fwd.daemon("stop")
-            changed[folder.name] = [{key: of for key, of in answer.items() if of} for answer in said]
-            print(folder.name, "migrate changes", changed[folder.name])
-        if any(changed["migrated"]) or not any(changed["unmigrated"]):
+        projects = ["harbor", "orchard"]
+        if any(self.migrate_changes(migrated, projects)) or not any(self.migrate_changes(unmigrated, projects)):
             raise SystemExit("one of the folders is not what its name says")
 
 
