@@ -1,8 +1,8 @@
 """Runs cutover.py and stops it at a named change of state, as `stopped_at.py <cutover.py> <plan>
 <cutover.py's arguments>`. The plan is JSON: `stops`, a list of {change, side, call, by}, where `call`
 counts how often this run has come to that change (an undo comes to it a second time), and `by` is
-`failure` or a signal's name; and `start_wait`, the seconds a daemon has to answer. Every change is
-the real one, made between the two sides."""
+`failure` or a signal's name; and `limits`, the seconds that cutover.py's constants of those names
+have in this run. Every change is the real one, made between the two sides."""
 
 import importlib.util
 import json
@@ -51,6 +51,8 @@ def stopping(change, make):
 
 for change, (owner, name) in CHANGES.items():
     setattr(owner, name, stopping(change, getattr(owner, name)))
-cutover.START_WAIT = plan["start_wait"]
+for limit, seconds in plan["limits"].items():
+    getattr(cutover, limit)  # one that cutover.py has
+    setattr(cutover, limit, seconds)
 sys.argv = [path, *sys.argv[3:]]
 cutover.main()

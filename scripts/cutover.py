@@ -32,7 +32,9 @@ forward:
       command line names it), and print the projects it hosts and each one's counts. Keep what is
       printed here: a switch that has to be finished or undone by hand goes by it
    1. take the bootstrap lock (no command can start a daemon from here on)
-   2. stop the daemon; `fwd daemon stop` returns once its process has exited
+   2. ask the daemon to stop, and wait until its process is gone, whatever `fwd daemon stop` says of
+      it: for --stop-wait seconds at most, after which nothing is switched. This script never
+      signals a daemon that it did not start
    3. take the lifetime lock (no daemon can serve the folder from here on)
    4. back up the data folder with the installed fwd (`fwd admin backup`), the safety copy
    5. make the incoming folder <data>.<new> from the folder as it is on disk now, with the hop's
@@ -56,6 +58,8 @@ folder. A command can have reached that daemon before this script did, so the fo
 hold a write that is nowhere else: it is moved aside when its name is needed, and never removed. A
 signal while the hop's tool works is passed on to the tool, and this script waits until the tool
 has cleaned up and ended, however long that takes; another signal kills the tool.
+Every call of fwd has a limit, since a command that hangs would else hold the locks for good. One that
+only reads is made again when it gives no answer, three times in all; one that can write is not.
 Once the new daemon has answered, clients may have written to it, so a failure in step 9 is
 reported and the new pair is left in place; going back is the person's decision (`cutover.py back`).
 Run one hop at a time, and go back across the later hop before the earlier one.
@@ -111,7 +115,12 @@ HOPS = {
 }
 RENAME_SWAP = 0x2  # renamex_np(2): exchange the two paths in one step
 LOCK_WAIT = 60  # seconds to wait for a launcher to let go of the bootstrap lock
+STOP_WAIT = 300  # seconds the daemon it stops has until its process is gone, unless --stop-wait says otherwise
+LAST_WORDS = 5  # seconds `fwd daemon stop` has to end after the daemon, before it is killed
 START_WAIT = 120  # seconds the daemon it starts has to open every project and answer
+READ_LIMIT = 300  # seconds a call that only reads has to answer, which `fwd graph --all` can need on a large project
+READ_TRIES = 3
+BACKUP_LIMIT = 1800  # seconds `fwd admin backup` has to copy the stores and check the copies
 STOPPING = {signal.SIGINT, signal.SIGTERM, signal.SIGHUP}
 
 
@@ -122,6 +131,10 @@ def main():
     parser.add_argument("--data-dir", type=Path, default=default_data_dir())
     parser.add_argument("--runtime-dir", type=Path, default=default_runtime_dir())
     parser.add_argument("--installed", type=Path, default=Path.home() / ".cargo/bin/fwd", help="the fwd other sessions run")
+    parser.add_argument(
+        "--stop-wait", type=int, default=STOP_WAIT, metavar="SECONDS",
+        help="how long the daemon has to end once it is asked to stop (default: %(default)s)",
+    )
     parser.add_argument("--staged", type=Path, help="forward: the fwd built for the new layout, to install")
     parser.add_argument("--converter", type=Path, help="forward: the hop's tool, run as `<tool> --from <data folder> --to <incoming folder>`")
     parser.add_argument("--judge", type=Path, help="forward: the program by which the hop's tool has the folder it made judged")
@@ -129,18 +142,22 @@ def main():
     parser.add_argument("--backups", type=Path, help="forward: the folder `fwd admin backup` writes into")
     args = parser.parse_args()
     hop = HOPS[args.hop]
-    machine = Machine(args.data_dir.absolute(), args.runtime_dir.absolute(), args.installed.absolute())
+    machine = Machine(args.data_dir.absolute(), args.runtime_dir.absolute(), args.installed.absolute(), args.stop_wait)
     if args.direction == "forward":
         if not (args.staged and args.converter and args.backups):
             parser.error("forward needs --staged, --converter and --backups")
         if any((given is not None) != hop.judged for given in (args.judge, args.report)):
             parser.error(f"the tool of {args.hop} {'needs' if hop.judged else 'takes neither'} --judge {'and' if hop.judged else 'nor'} --report")
-        forward(
-            machine, hop, args.staged.absolute(), args.converter.absolute(), args.backups.absolute(),
-            judge=args.judge and args.judge.absolute(), report=args.report and args.report.absolute(),
-        )
-    else:
-        back(machine, hop)
+    try:
+        if args.direction == "forward":
+            forward(
+                machine, hop, args.staged.absolute(), args.converter.absolute(), args.backups.absolute(),
+                judge=args.judge and args.judge.absolute(), report=args.report and args.report.absolute(),
+            )
+        else:
+            back(machine, hop)
+    except Failure as failure:  # of step 0: `switch` ends those of every later step itself
+        raise SystemExit(f"{failure}; nothing was changed, and the daemon was not stopped") from None
 
 
 def default_data_dir():
@@ -155,26 +172,32 @@ class Failure(Exception):
     pass
 
 
+class NoAnswer(Failure):
+    """A program did not end well in the time it had. What it printed is no answer then: a command of
+    fwd can hang as it ends, after it printed, with its work half done."""
+
+
 class Machine:
     """The data folder, the runtime folder and the installed binary this run switches over."""
 
-    def __init__(self, data, runtime, installed):
-        self.data, self.runtime, self.installed = data, runtime, installed
+    def __init__(self, data, runtime, installed, stop_wait):
+        self.data, self.runtime, self.installed, self.stop_wait = data, runtime, installed, stop_wait
         self.env = {k: v for k, v in os.environ.items() if k not in ("FWD_PROJECT", "FWD_AS", "FWD_SCOPE")}
         self.env.update(FWD_DATA_DIR=str(data), FWD_RUNTIME_DIR=str(runtime))
 
     def resting(self, path, pin):
         return path.with_name(f"{path.name}.{pin}")
 
-    def fwd(self, *args, check=True):
-        done = run([str(self.installed), *args], env=self.env)
-        if check and done.returncode != 0:
-            raise Failure(f"`fwd {' '.join(args)}` failed: {first_line(done.stderr)}")
-        return done
+    def fwd(self, *args, limit=None):
+        """What the installed fwd prints. It has READ_LIMIT seconds where `limit` gives no other."""
+        done = run([str(self.installed), *args], limit or READ_LIMIT, env=self.env)
+        if done.returncode != 0:
+            raise NoAnswer(f"`fwd {' '.join(args)}` failed: {first_line(done.stderr)}")
+        return done.stdout
 
-    def status(self):
+    def status(self, limit=None):
         """The answering daemon's status (pid and hosted projects), or None; starts nothing."""
-        done = self.fwd("daemon", "status", check=False)
+        done = run([str(self.installed), "daemon", "status"], limit or READ_LIMIT, env=self.env)
         return json.loads(done.stdout) if done.returncode == 0 and done.stdout.startswith("{") else None
 
     def counts(self, projects):
@@ -182,10 +205,36 @@ class Machine:
         daemon reads them."""
         counts = {}
         for project in sorted(projects):
-            graph = json.loads(self.fwd("--project", project, "graph", "--all").stdout)
-            decisions = json.loads(self.fwd("--project", project, "decision", "list").stdout)
+            graph = json.loads(answer_to(lambda: self.fwd("--project", project, "graph", "--all")))
+            decisions = json.loads(answer_to(lambda: self.fwd("--project", project, "decision", "list")))
             counts[project] = (len(graph["tasks"]), len(graph["relations"]), len(decisions))
         return counts
+
+    def stop_daemon(self, pid):
+        """Has the daemon stop, and goes by its process alone: `fwd daemon stop` ends with an error on
+        a daemon that needs longer than the command waits, though it ends a moment later, and it can
+        hang itself once the daemon is gone."""
+        say(f"stopping the daemon (pid {pid}); its process has {self.stop_wait} s to end")
+        with tempfile.TemporaryFile() as printed:
+            asking = subprocess.Popen(
+                [str(self.installed), "daemon", "stop"], env=self.env, stdin=subprocess.DEVNULL, stdout=printed,
+                stderr=subprocess.STDOUT, preexec_fn=unblock_stopping_signals,
+            )
+            try:
+                ended = came_true(lambda: not exists(pid), self.stop_wait)
+                answered = came_true(lambda: asking.poll() is not None, LAST_WORDS)
+            finally:
+                if asking.poll() is None:
+                    asking.kill()
+                    asking.wait()
+            printed.seek(0)
+            how = f"ended with status {asking.returncode}" if answered else "did not end, and was killed"
+            say(f"`fwd daemon stop` {how}: {first_line(printed.read().decode(errors='replace')) or 'it said nothing'}")
+        if not ended:
+            raise Failure(
+                f"the daemon (pid {pid}) was asked to stop, and its process is still there after {self.stop_wait} s; this script "
+                f"does not end it: wait until `ps -p {pid}` lists it no more, or end it yourself, and run this again"
+            )
 
     def start_daemon(self):
         """Starts `fwd daemon serve` as a launcher does (crates/fwd-core/src/daemon.rs,
@@ -202,15 +251,19 @@ class Machine:
         same uninterrupted step that recognises the answer; a failure when it exits or does not
         answer in time."""
         daemon = progress.daemon
+        limit = START_WAIT / READ_TRIES  # so that a call that hangs does not take all the time there is
         deadline = time.monotonic() + START_WAIT
         while time.monotonic() < deadline:
             if daemon.poll() is not None:
                 raise Failure(f"the daemon it started exited with status {daemon.returncode}; see {self.data / 'daemon.log'}")
-            with uninterrupted():
-                status = self.status()
-                if status is not None and status.get("pid") == daemon.pid:
-                    progress.answered = True
-                    return status
+            try:
+                with uninterrupted():
+                    status = self.status(limit)
+                    if status is not None and status.get("pid") == daemon.pid:
+                        progress.answered = True
+                        return status
+            except NoAnswer as error:
+                say(str(error))
             time.sleep(0.2)
         raise Failure(f"the daemon it started did not answer within {START_WAIT} s; see {self.data / 'daemon.log'}")
 
@@ -369,7 +422,7 @@ def back(machine, hop):
 
 def back_up(machine, backups):
     say(f"backing up {machine.data} into {backups}")
-    machine.fwd("admin", "backup", "--to", str(backups), "--keep", "100000")
+    machine.fwd("admin", "backup", "--to", str(backups), "--keep", "100000", limit=BACKUP_LIMIT)
 
 
 def convert(machine, hop, converter, converted, judge, report):
@@ -424,13 +477,13 @@ def switch(machine, hop, back_up, make_incoming, install, uninstall, resting_fol
     """Steps 0 to 10 for either direction: `make_incoming` makes `incoming_folder` from the data
     folder, which then rests as `resting_folder` while `incoming_folder` takes its place, and
     `install` puts the binary for it in place."""
-    status = machine.status()
+    status = answer_to(machine.status)
     if status is None:
         raise SystemExit(
             f"no daemon answers through {machine.runtime}: run any fwd command to start it, so that this script can "
             "confirm which folders it serves (or pass --runtime-dir)"
         )
-    serving = run(["ps", "-o", "command=", "-p", str(status["pid"])]).stdout
+    serving = run(["ps", "-o", "command=", "-p", str(status["pid"])], READ_LIMIT).stdout
     if f"--data-dir {machine.data}" not in serving:
         raise SystemExit(f"the daemon (pid {status['pid']}) that answers through {machine.runtime} does not name --data-dir {machine.data}: {serving.strip()}")
     projects = {project["id"] for project in status.get("projects", [])}
@@ -445,8 +498,7 @@ def switch(machine, hop, back_up, make_incoming, install, uninstall, resting_fol
         signal.signal(stopping, stop_by_signal)
     try:
         bootstrap.take(LOCK_WAIT)
-        say("stopping the daemon")
-        say(machine.fwd("daemon", "stop").stdout.strip())
+        machine.stop_daemon(status["pid"])
         lifetime.take(0)
         back_up()
         snapshot = files_beside_stores(machine.data)
@@ -463,7 +515,8 @@ def switch(machine, hop, back_up, make_incoming, install, uninstall, resting_fol
             progress.rested = True
         say(f"{machine.data} is now the incoming folder; the previous one rests as {resting_folder}")
         install(progress)
-        say(f"installed {machine.installed} ({machine.fwd('--version').stdout.strip()})")
+        version = answer_to(lambda: machine.fwd("--version")).strip()
+        say(f"installed {machine.installed} ({version})")
         lifetime.release()
         with uninterrupted():
             progress.daemon = machine.start_daemon()
@@ -492,7 +545,7 @@ def switch(machine, hop, back_up, make_incoming, install, uninstall, resting_fol
             sys.exit(2)
         lifetime.release()
         bootstrap.release()
-        say("nothing is switched over; the next fwd command starts the daemon of the installed build on the data folder")
+        say("nothing is switched over; a fwd command that finds no daemon starts that of the installed build on the data folder")
         sys.exit(1)
     bootstrap.release()
     say("done")
@@ -579,21 +632,56 @@ def paths_now(machine, hop):
     names.append(machine.installed.with_name(f"{machine.installed.name}.incoming"))
     present = [str(name) for name in names if name.exists()]
     try:
-        installed = machine.fwd("--version", check=False).stdout.strip() or "a build that does not run"
-    except OSError as error:
-        installed = f"unreadable ({error})"
+        installed = machine.fwd("--version").strip()
+    except (Failure, OSError) as error:
+        installed = f"a build that does not run ({error})"
     return f"present now: {', '.join(present) or 'none of the resting names'}; {machine.installed} is {installed}"
 
 
 def runs(binary):
     try:
-        return run([str(binary), "--version"]).returncode == 0
-    except OSError:
+        return answer_to(lambda: run([str(binary), "--version"], READ_LIMIT)).returncode == 0
+    except (NoAnswer, OSError):
         return False
 
 
-def run(args, **kwargs):
-    return subprocess.run(args, capture_output=True, text=True, preexec_fn=unblock_stopping_signals, **kwargs)
+def answer_to(read):
+    """What `read` gives, a call that changes nothing and so is made again where it gave no answer,
+    READ_TRIES times in all."""
+    for made in range(1, READ_TRIES + 1):
+        try:
+            return read()
+        except NoAnswer as error:
+            say(f"{error} (try {made} of {READ_TRIES})")
+            failure = error
+    raise failure
+
+
+def run(args, limit, **kwargs):
+    """Runs a program to its end, which it has `limit` seconds to come to."""
+    try:
+        return subprocess.run(args, capture_output=True, text=True, timeout=limit, preexec_fn=unblock_stopping_signals, **kwargs)
+    except subprocess.TimeoutExpired:
+        raise NoAnswer(f"`{' '.join(args)}` had not ended after {limit:g} s, and was killed") from None
+
+
+def came_true(holds, seconds):
+    """Waits until `holds` does, for `seconds` at most; whether it did."""
+    deadline = time.monotonic() + seconds
+    while not holds():
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.1)
+    return True
+
+
+def exists(pid):
+    """Whether a process of this person's has the id: one of another's took it over from one that ended."""
+    try:
+        os.kill(pid, 0)
+        return True
+    except (ProcessLookupError, PermissionError):
+        return False
 
 
 def unblock_stopping_signals():

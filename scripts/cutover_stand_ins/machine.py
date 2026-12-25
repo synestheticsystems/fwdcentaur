@@ -39,7 +39,7 @@ class ScratchMachine:
         self.runtime, self.record = self.home / "run", self.home / "record"
         self.staged, self.converter, self.judge = (self.home / "staged" / name for name in ("fwd", "converter", "judge"))
         self.backups, self.report = self.home / "backups", self.home / "report"
-        self.start_wait = 60
+        self.limits = {}
         self.faults, self.converter_does = (), ""
         for folder in (self.data, self.fwd.parent, self.runtime, self.record, self.staged.parent, self.backups, self.home / "tmp"):
             folder.mkdir(parents=True)
@@ -144,7 +144,8 @@ class ScratchMachine:
         return done.stdout
 
     def start_daemon(self):
-        self.run_fwd("daemon", "start")
+        """Starts a daemon of the installed build, with the faults that the machine has by then."""
+        subprocess.run([self.fwd, "daemon", "start"], env=self.env(STAND_IN_FAULTS=",".join(self.faults)), check=True, timeout=60)
 
     def daemon(self):
         """The answering daemon's pid and build, or None."""
@@ -177,13 +178,15 @@ class ScratchMachine:
         output, _ = script.communicate(timeout=300)
         return Ended(script.returncode, output)
 
-    def start_cutover(self, direction, *stops, judge=None, report=None):
-        """The script at work. It runs through stopped_at.py only when something is to stop it or
-        its wait for a daemon is shortened."""
+    def start_cutover(self, direction, *stops, judge=None, report=None, stop_wait=None):
+        """The script at work. It runs through stopped_at.py only when something is to stop it or one
+        of its limits is another."""
         command = [sys.executable, "-B", SCRIPT]
-        if stops or self.start_wait != 60:
-            command = [sys.executable, "-B", HERE / "stopped_at.py", SCRIPT, json.dumps({"stops": stops, "start_wait": self.start_wait})]
+        if stops or self.limits:
+            command = [sys.executable, "-B", HERE / "stopped_at.py", SCRIPT, json.dumps({"stops": stops, "limits": self.limits})]
         command += [direction, "--hop", self.hop, "--data-dir", self.data, "--runtime-dir", self.runtime, "--installed", self.fwd]
+        if stop_wait is not None:
+            command += ["--stop-wait", str(stop_wait)]
         if direction == "forward":
             command += ["--staged", self.staged, "--converter", self.converter, "--backups", self.backups]
             if self.judged:

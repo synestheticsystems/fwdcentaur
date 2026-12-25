@@ -111,6 +111,11 @@ class CutoverTest(unittest.TestCase):
         self.assertIn("nothing is switched over", ended.said)
         self.assert_rests(machine, standing)
 
+    def assert_said_as_the_steps_by_hand_have_it(self, words, said):
+        """What a person looks up in the table of the runs that undid themselves is what the run said."""
+        self.assertIn(words, said)
+        self.assertIn(f"`{words}`", BY_HAND.read_text())
+
     def assert_names_its_steps(self, machine, said):
         """What a run says sends a person to the steps of its own hop, by that hop's own names."""
         place = str(BY_HAND) if machine.hop == "ankurah-0.10" else "bf9443ec, crates/fwd-store-convert/README.md"
@@ -412,7 +417,7 @@ class RunsThatFail(CutoverTest):
                 with self.subTest(hop=hop, reason=reason):
                     machine = self.switchable(hop, "forward")
                     machine.faults, machine.converter_does = [f"{getattr(machine, build)}:{fault}" for build, fault in faults], converter_does
-                    machine.start_wait = 1 if ("new", "silent") in faults else 60
+                    machine.limits = {"START_WAIT": 1} if ("new", "silent") in faults else {}
                     ended = machine.cutover("forward")
                     self.assertIn(reason, ended.said)
                     self.assert_undone(machine, ended, standing)
@@ -452,7 +457,139 @@ class RunsThatFail(CutoverTest):
                     self.assertIn("never remove it", said)
 
 
+class CallsWithoutAnAnswer(CutoverTest):
+    """A call of fwd can hang as it ends, after it has printed, or fail as it starts. The run would
+    then hold the locks for good, or end for a fault that a second call does not meet."""
+
+    def test_a_call_that_only_reads_is_made_again(self):
+        reads = {"old": ("status", "graph", "decisions"), "new": ("version-of-the-staged", "version", "status", "graph", "decisions")}
+        # A status that fails says that no daemon answers, and a program that ends with an error does not run.
+        no_second_call = ("status", "version-of-the-staged")
+        for hop, fault in [(hop, "fails") for hop in cutover.HOPS] + [("ankurah-0.10", "hangs")]:
+            with self.subTest(hop=hop, fault=fault):
+                machine = self.switchable(hop, "forward")
+                machine.limits = {"READ_LIMIT": 3, "START_WAIT": 9}
+                machine.faults = [
+                    f"{getattr(machine, build)}:{fault}-once-at-{call}"
+                    for build, calls in reads.items() for call in calls if fault == "hangs" or call not in no_second_call
+                ]
+                ended = machine.cutover("forward")
+                self.assertEqual(ended.status, 0, ended.said)
+                self.assert_rests(machine, NEW_PAIR, serving="new")
+                self.assertGreaterEqual(ended.said.count("(try 1 of 3)"), {"fails": 5, "hangs": 7}[fault])
+
+    def test_a_call_that_never_ends_ends_the_run_by_the_way_out_of_its_step(self):
+        for direction, (before, changes, _, incoming) in DIRECTIONS.items():
+            outgoing = "old" if incoming == "new" else "new"
+            for build, call, tries in [
+                *((outgoing, call, 3) for call in ("status", "graph", "decisions")),
+                *([("new", "version-of-the-staged", 3), ("old", "backup", 1)] if direction == "forward" else []),
+                *((incoming, call, 3) for call in ("version", "status", "graph", "decisions")),
+            ]:
+                with self.subTest(direction=direction, build=build, call=call):
+                    machine = self.switchable("ankurah-0.10", direction)
+                    daemon = machine.daemon()
+                    machine.limits = {"READ_LIMIT": 2, "BACKUP_LIMIT": 2, "START_WAIT": 6}
+                    machine.faults = [f"{getattr(machine, build)}:hangs-at-{call}"]
+                    ended = machine.cutover(direction)
+                    self.assertEqual(ended.status, 1, ended.said)
+                    self.assert_said_as_the_steps_by_hand_have_it("had not ended after", ended.said)
+                    if (build, call) != (incoming, "status"):  # which is asked for as long as the daemon has to answer
+                        self.assertEqual(ended.said.count(f"(try {tries} of 3)"), 1 if tries > 1 else 0, ended.said)
+                    if build == outgoing and call != "backup" or call == "version-of-the-staged":
+                        self.assertIn("does not run" if build == incoming else "nothing was changed, and the daemon was not stopped", ended.said)
+                        self.assertNotIn("stopping the daemon", ended.said)
+                        self.assertEqual(machine.daemon(), daemon)
+                    elif call in ("graph", "decisions"):
+                        self.assertIn("FAILED AFTER THE SWITCH", ended.said)
+                        self.assert_rests(machine, changes[-1][2], serving=incoming)
+                    else:
+                        self.assert_undone(machine, ended, before if call == "backup" else undone(direction))
+
+    def test_a_status_that_hangs_leaves_the_new_daemon_time_to_be_asked_again(self):
+        machine = self.switchable("ankurah-0.10", "forward")
+        machine.limits = {"START_WAIT": 15}
+        machine.faults = [f"{machine.new}:hangs-once-at-status"]
+        ended = machine.cutover("forward")
+        self.assertEqual(ended.status, 0, ended.said)
+        self.assertIn("had not ended after 5 s", ended.said)
+
+    def test_a_failed_undo_says_what_stands_when_the_installed_build_does_not_answer(self):
+        machine = self.switchable("ankurah-0.10", "forward")
+        machine.limits = {"READ_LIMIT": 2}
+        machine.faults = [f"{machine.new}:hangs-at-version"]
+        ended = machine.cutover("forward", at("install", "before", "failure", call=IN_THE_UNDO))
+        self.assertEqual(ended.status, 2, ended.said)
+        self.assertIn(f"{machine.fwd} is a build that does not run", ended.said)
+        self.assert_names_its_steps(machine, ended.said)
+        self.assert_rests(machine, NEW_PAIR)
+
+    def test_a_signal_while_a_call_hangs_is_no_missing_answer(self):
+        machine = self.switchable("ankurah-0.10", "forward")
+        machine.faults = [f"{machine.new}:hangs-at-version"]
+        script = machine.start_cutover("forward")
+        self.addCleanup(script.stdout.close)
+        wait_until((machine.record / "hangs-at-version").exists, "the new build to hang")
+        script.send_signal(signal.SIGTERM)
+        said, _ = script.communicate(timeout=60)
+        self.assertNotIn("(try", said)
+        self.assert_undone(machine, Ended(script.returncode, said), CONVERTED)
+
+
+class DaemonsThatAreSlowToEnd(CutoverTest):
+    def daemon_with(self, fault, direction):
+        machine = self.machine("ankurah-0.10", DIRECTIONS[direction][0])
+        machine.faults = [f"{machine.old if direction == 'forward' else machine.new}:{fault}"]
+        machine.start_daemon()
+        return machine
+
+    def test_a_daemon_that_ends_after_the_stop_command_gave_up_is_stopped(self):
+        for direction, (_, changes, _, incoming) in DIRECTIONS.items():
+            for fault, said in (("slow-to-end", "`fwd daemon stop` ended with status 1"), ("hangs-at-stop", "`fwd daemon stop` did not end")):
+                with self.subTest(direction=direction, fault=fault):
+                    machine = self.daemon_with(fault, direction)
+                    ended = machine.cutover(direction)
+                    self.assertEqual(ended.status, 0, ended.said)
+                    self.assertIn(said, ended.said)
+                    self.assert_rests(machine, changes[-1][2], serving=incoming)
+
+    def test_a_daemon_that_never_ends_is_left_alone_and_nothing_is_switched(self):
+        for direction, (before, _, _, incoming) in DIRECTIONS.items():
+            with self.subTest(direction=direction):
+                machine = self.daemon_with("never-ends", direction)
+                daemon = machine.daemon()
+                ended = machine.cutover(direction, stop_wait=2)
+                self.assertEqual(ended.status, 1, ended.said)
+                self.assert_said_as_the_steps_by_hand_have_it("was asked to stop, and its process is still there", ended.said)
+                self.assertIn("nothing is switched over", ended.said)
+                self.assert_rests(machine, before, serving="old" if incoming == "new" else "new")
+                self.assertEqual(machine.daemon(), daemon)
+                self.assertNotIn("backing up", ended.said)
+                if direction == "forward":
+                    self.end_it_by_hand_and_go_forward(machine, daemon["pid"])
+
+    def end_it_by_hand_and_go_forward(self, machine, pid):
+        log = machine.data / "store.sqlite-wal"
+        os.kill(pid, signal.SIGKILL)
+        wait_until(lambda: not is_running(pid), "the daemon that was killed")
+        self.assertTrue(log.exists())
+        machine.faults = []
+        steps = StepsByHand(self, machine)
+        self.assertEqual(steps.run("Fold in a write-ahead log").splitlines()[-1], "store.sqlite")
+        self.assertFalse(log.exists())
+        steps.finish("forward")
+
+
 class StepsByHandWithoutAKill(CutoverTest):
+    def test_the_limits_are_those_of_the_script(self):
+        text = " ".join(BY_HAND.read_text().split())
+        for words in (
+            f"gives it more than {cutover.STOP_WAIT} seconds",
+            f"gives one that only reads {cutover.READ_LIMIT} seconds and makes it {['once', 'twice', 'three times'][cutover.READ_TRIES - 1]}",
+            f"the backup {cutover.BACKUP_LIMIT} seconds",
+        ):
+            self.assertIn(words, text)
+
     def test_the_undo_of_a_forward_puts_the_old_pair_back_from_each_state_of_the_switch(self):
         for standing in (FORWARD_EXCHANGED, FORWARD_RENAMED, FORWARD_COPIED, FORWARD_LINKED, NEW_PAIR):
             with self.subTest(standing=standing):

@@ -2,13 +2,14 @@
 
 `cutover.py --hop ankurah-0.10` undoes what it switched when it fails or is stopped by a signal. It
 cannot when it is killed outright (SIGKILL, a crash, a power cut), and an undo can fail too. This file
-says what each of these leaves and how a person finishes or undoes it. `cutover.py --help` numbers the
+says what each of these leaves and how a person finishes or undoes it, and
+[what is mended](#when-forward-undid-itself) where `forward` undid itself. `cutover.py --help` numbers the
 steps that the tables below name. The locks go with the script's process, so any `fwd` command may
 meanwhile start the daemon of whichever build is installed on whichever folder is in place. A build
 on the other build's folder refuses it and leaves its store as it was; the old build tries for about
 thirty seconds first.
 
-**The step is not told by the last line on the screen.** Between two of its renames the script has the
+**After a kill, or an undo that failed, the step is not told by the last line on the screen.** Between two of its renames the script has the
 original folder at `<data>.ankurah-0.10`, the very name a finished conversion has, and it says nothing
 until after the second. So do the three things that follow before anything else, in this order.
 
@@ -67,6 +68,26 @@ done
 Which build a binary is, its SHA-256 says: `forward` printed those of the installed and the staged
 `fwd` before it changed anything.
 
+## When `forward` undid itself
+
+It says so: `nothing is switched over`. The data folder is as it was, since the converter only reads it,
+and any `fwd` command starts the installed build's daemon on it. What the script says before that line
+names the reason. Once that is mended, `forward` is run again from its start, with a daemon that answers,
+with another `--report`, and with [the converted folder moved aside](#move-a-converted-folder-aside) if
+one is at `$data.ankurah-0.10`.
+A `back` that undid itself is run again too: it has no converter and no backup, so of these reasons it
+can meet the first and the fourth.
+
+| It says | What that means, and what is done |
+| --- | --- |
+| the daemon `was asked to stop, and its process is still there` | Both locks are released and nothing is backed up or converted. The script does not signal the daemon. Under load it can need long to end: `ps -p <pid>`, with the id that the script names, shows whether it is still there, and `--stop-wait` gives it more than 300 seconds. If it never ends, `kill <pid>`, and after that `kill -9 <pid>`, which can leave a write-ahead log: the next row. |
+| `store.sqlite-wal is beside a database`, or `-shm` | The last daemon was killed and did not fold its newest writes into the store, so the converter refuses the folder. [Fold in the write-ahead log](#fold-in-a-write-ahead-log). |
+| of the old build, that it `gave no answer`, `did not answer` or `did not end` in so many seconds | A command of the old build can hang under load. This one ran on the converter's copy, which is removed. Nothing is to be mended. |
+| a command of `fwd` `had not ended after` so many seconds | The same, of a command that the script itself runs. It gives one that only reads 300 seconds and makes it three times (`READ_LIMIT` and `READ_TRIES` in `cutover.py`), and the backup 1800 seconds, once (`BACKUP_LIMIT`). After a backup, [clear a stopped backup](#clear-a-stopped-backup). |
+| the value of a property `is that of event` one, `which stands over event` another `by its id alone` | Two writes of that property did not know of each other, the ids alone say which stands, and by the new ids it would be the other. The line names the record, the property and both events. One more write of that property on that record, with the installed `fwd` and the value it should have, follows both and settles it. |
+| `these files changed during the conversion` | A command wrote the project index or a cache meanwhile. Nothing is to be mended. |
+| anything else that the converter refuses the folder for | `refusals.txt` in the report's folder says each thing. A store that cannot be converted stays as it is, with the installed build, until that is settled. |
+
 ## A kill during `forward`
 
 | Killed during | Left behind | To finish or undo |
@@ -112,6 +133,17 @@ the names; each folder is removed by its one whole name. No step gives the origi
 ```sh
 rm -rf "$data.ankurah-0.10.check-<pid>"
 rm -rf "$data.ankurah-0.10.partial-<pid>"
+```
+
+### Fold in a write-ahead log
+
+The installed build's daemon folds the log into the store when it starts on the folder and stops as it
+should. The last command lists `store.sqlite` alone then.
+
+```sh
+"$fwd" daemon start
+"$fwd" daemon stop
+ls "$data" | grep '^store'
 ```
 
 ### Move a converted folder aside

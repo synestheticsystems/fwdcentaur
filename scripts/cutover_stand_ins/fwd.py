@@ -1,8 +1,11 @@
 """Stands in for one build of fwd, as far as cutover.py and a person finishing by hand call it.
 
 Its store is a file that begins as an SQLite database does and names the build that wrote it, and a
-daemon of another build refuses it, as fwd's do. `note` is a client's write. STAND_IN_FAULTS makes
-one build fail in a named way, as `<build>:<fault>`."""
+daemon of another build refuses it, as fwd's do. While a daemon serves it, and after one that was
+killed, a write-ahead log stands beside it. `note` is a client's write. STAND_IN_FAULTS makes one
+build fail in a named way, as `<build>:<fault>`; of a call that CALLS names, `hangs-at-<call>` has it
+answer and then not end, `hangs-once-at-<call>` the first time alone, and `fails-once-at-<call>` has
+it end with an error the first time."""
 
 import fcntl
 import json
@@ -16,11 +19,38 @@ BUILD, STORE = "unnamed", "unnamed"  # the scratch machine writes in what this c
 DATABASE = b"SQLite format 3\0"
 data, runtime = os.environ.get("FWD_DATA_DIR", ""), os.environ.get("FWD_RUNTIME_DIR", "")
 port_file = os.path.join(runtime, "daemon.ws")
+CALLS = {
+    ("--version",): "version", ("daemon", "status"): "status", ("daemon", "stop"): "stop",
+    ("admin", "backup"): "backup", ("graph", "--all"): "graph", ("decision", "list"): "decisions",
+}
 
 
 def main(args):
     if args[0] == "--project":
         args = args[2:]
+    call = CALLS.get(tuple(args[:2]))
+    if call == "version" and os.path.basename(os.path.dirname(sys.argv[0])) == "staged":
+        call = "version-of-the-staged"
+    if faulty(f"fails-once-at-{call}") and is_first(call):
+        sys.exit("this call is made to fail")
+    carry_out(args)
+    if faulty(f"hangs-at-{call}") or faulty(f"hangs-once-at-{call}") and is_first(call):
+        sys.stdout.flush()
+        open(os.path.join(os.environ["STAND_IN_RECORD"], f"hangs-at-{call}"), "w").close()
+        while os.path.exists(runtime):  # a scratch machine that is gone needs no command
+            time.sleep(0.2)
+
+
+def is_first(call):
+    """Whether this build has not come to this fault in this call before."""
+    try:
+        open(os.path.join(os.environ["STAND_IN_RECORD"], f"{BUILD}-was-at-{call}"), "x").close()
+        return True
+    except FileExistsError:
+        return False
+
+
+def carry_out(args):
     match args:
         case ["--version"]:
             print(f"fwd {BUILD}")
@@ -32,6 +62,9 @@ def main(args):
         case ["daemon", "start"]:
             start_if_none_answers()
         case ["daemon", "stop"]:
+            if faulty("slow-to-end") or faulty("never-ends"):
+                os.kill(answering()["pid"], signal.SIGTERM)
+                sys.exit("the daemon acknowledged the stop but has not exited")
             print("stopped" if stop() else "no daemon was running")
         case ["daemon", "serve", "--runtime-dir", _, "--data-dir", _]:
             serve()
@@ -114,9 +147,16 @@ def start_if_none_answers():
     bootstrap.close()
 
 
+def end(*_):
+    if faulty("slow-to-end"):
+        time.sleep(1)
+    if not faulty("never-ends"):
+        sys.exit(0)
+
+
 def serve():
     lifetime = lock("daemon.lock", wait=0)
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
+    signal.signal(signal.SIGTERM, end)
     projects = [{"id": project} for project in read_store()["projects"]]
     if faulty("refuses"):
         sys.exit("this daemon is made to refuse its folder")
@@ -124,6 +164,8 @@ def serve():
         projects[0]["error"] = "this project is made not to open"
     if faulty("hosts-none"):
         projects = []
+    write_ahead_log = os.path.join(data, f"{STORE}-wal")
+    open(write_ahead_log, "a").close()
     if not faulty("silent"):
         with open(f"{port_file}.tmp", "w") as file:
             json.dump({"pid": os.getpid(), "build": BUILD, "projects": projects}, file)
@@ -132,8 +174,9 @@ def serve():
         while os.path.exists(runtime):  # a scratch machine that is gone needs no daemon
             time.sleep(0.2)
     finally:
-        if os.path.exists(port_file):
-            os.remove(port_file)
+        for its in (port_file, write_ahead_log):
+            if os.path.exists(its):
+                os.remove(its)
         lifetime.close()
 
 
