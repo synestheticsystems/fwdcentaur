@@ -1,67 +1,22 @@
 """What cutover.py leaves when a run ends well, fails, or is stopped by a signal or a kill at each
-change of state, in both directions and in the undo, for every hop; and that the commands of
-cutover-ankurah-0.10-by-hand.md finish or undo what a kill leaves of that hop. The programs it calls
-are stand-ins (cutover_stand_ins); the exchange of the two folders is the real one."""
+change of state, in both directions and in the undo, for every hop, and when a call of fwd or a
+daemon does not end; and that the commands of cutover-ankurah-0.10-by-hand.md finish or undo what a
+kill leaves of that hop. The programs it calls are stand-ins (cutover_stand_ins); the exchange of the
+two folders is the real one."""
 
 import json
 import os
-import re
 import signal
-import subprocess
 import sys
 import unittest
 from pathlib import Path
 
 import cutover
-from cutover_stand_ins.machine import Ended, PROJECT, SCRIPT, ScratchMachine, is_running, sha256, wait_until
-
-BY_HAND = SCRIPT.with_name("cutover-ankurah-0.10-by-hand.md")
-
-# What stands under each name (ScratchMachine.standing) before and after each change of state, in the
-# order in which a run comes to them.
-BEFORE_FORWARD = {"data": "original", "fwd": "old"}
-CONVERTED = {"data": "original", "data.new": "converted", "fwd": "old"}
-FORWARD_EXCHANGED = {"data": "converted", "data.new": "original", "fwd": "old"}
-FORWARD_RENAMED = {"data": "converted", "data.old": "original", "fwd": "old"}
-FORWARD_COPIED = {**FORWARD_RENAMED, "fwd.incoming": "new"}
-FORWARD_LINKED = {**FORWARD_COPIED, "fwd.old": "old"}
-NEW_PAIR = {"data": "converted", "data.old": "original", "fwd": "new", "fwd.old": "old"}
-FORWARD = [
-    ("backup", BEFORE_FORWARD, BEFORE_FORWARD),
-    ("conversion", BEFORE_FORWARD, CONVERTED),
-    ("exchange", CONVERTED, FORWARD_EXCHANGED),
-    ("rename", FORWARD_EXCHANGED, FORWARD_RENAMED),
-    ("copy", FORWARD_RENAMED, FORWARD_COPIED),
-    ("link", FORWARD_COPIED, FORWARD_LINKED),
-    ("install", FORWARD_LINKED, NEW_PAIR),
-    ("start", NEW_PAIR, NEW_PAIR),
-    ("answer", NEW_PAIR, NEW_PAIR),
-]
-UNDO_OF_FORWARD = [
-    ("install", NEW_PAIR, FORWARD_RENAMED),
-    ("rename", FORWARD_RENAMED, FORWARD_EXCHANGED),
-    ("exchange", FORWARD_EXCHANGED, CONVERTED),
-]
-BACK_EXCHANGED = {"data": "original", "data.old": "converted", "fwd": "new", "fwd.old": "old"}
-BACK_RENAMED = {"data": "original", "data.new": "converted", "fwd": "new", "fwd.old": "old"}
-BACK_LINKED = {**BACK_RENAMED, "fwd.new": "new"}
-OLD_PAIR = {"data": "original", "data.new": "converted", "fwd": "old", "fwd.new": "new"}
-BACK = [
-    ("exchange", NEW_PAIR, BACK_EXCHANGED),
-    ("rename", BACK_EXCHANGED, BACK_RENAMED),
-    ("link", BACK_RENAMED, BACK_LINKED),
-    ("install", BACK_LINKED, OLD_PAIR),
-    ("start", OLD_PAIR, OLD_PAIR),
-    ("answer", OLD_PAIR, OLD_PAIR),
-]
-UNDO_OF_BACK = [
-    ("link", OLD_PAIR, {**OLD_PAIR, "fwd.old": "old"}),
-    ("install", {**OLD_PAIR, "fwd.old": "old"}, BACK_RENAMED),
-    ("rename", BACK_RENAMED, BACK_EXCHANGED),
-    ("exchange", BACK_EXCHANGED, NEW_PAIR),
-]
-DIRECTIONS = {"forward": (BEFORE_FORWARD, FORWARD, UNDO_OF_FORWARD, "new"), "back": (NEW_PAIR, BACK, UNDO_OF_BACK, "old")}
-
+from cutover_stand_ins.machine import Ended, PROJECT, ScratchMachine, is_running, sha256, wait_until
+from cutover_stand_ins.states import (
+    BEFORE_FORWARD, CONVERTED, DIRECTIONS, FORWARD_COPIED, FORWARD_EXCHANGED, FORWARD_LINKED, FORWARD_RENAMED, NEW_PAIR, OLD_PAIR,
+)
+from cutover_stand_ins.steps_by_hand import BY_HAND, StepsByHand
 
 IN_THE_UNDO = 2  # an undo comes a second time to each change that the run has made
 
@@ -323,7 +278,6 @@ class RunsStopped(CutoverTest):
         machine.faults = [f"{machine.new if direction == 'forward' else machine.old}:refuses"]
 
 
-
 class RunsStoppedWhileTheToolWorks(CutoverTest):
     """The stand-in for the tool has a copy of the old folder with a daemon on it, a folder it is
     making and the judge at work, and clears them away only some time after it is told to end."""
@@ -561,6 +515,7 @@ class DaemonsThatAreSlowToEnd(CutoverTest):
                 ended = machine.cutover(direction, stop_wait=2)
                 self.assertEqual(ended.status, 1, ended.said)
                 self.assert_said_as_the_steps_by_hand_have_it("was asked to stop, and its process is still there", ended.said)
+                self.assertIn("is still there after 2 s", ended.said)
                 self.assertIn("nothing is switched over", ended.said)
                 self.assert_rests(machine, before, serving="old" if incoming == "new" else "new")
                 self.assertEqual(machine.daemon(), daemon)
@@ -610,63 +565,6 @@ class StepsByHandWithoutAKill(CutoverTest):
                 machine = self.machine("ankurah-0.10", standing)
                 self.assertIn("nothing changed", StepsByHand(self, machine).run(heading, does="nothing"))
                 self.assertEqual(machine.standing(), standing)
-
-
-class StepsByHand:
-    """cutover-ankurah-0.10-by-hand.md, followed on a scratch machine: each command is read from the
-    file, below its heading, and run in the shell a person has on macOS."""
-
-    def __init__(self, case, machine):
-        self.case, self.machine = case, machine
-        self.text = BY_HAND.read_text()
-
-    def run(self, heading, does="something", **names):
-        """Runs the first commands below `heading`, after those that name the paths; what they print."""
-        shell = self.commands("1. Name the paths") + self.commands(heading)
-        names |= {"new fwd": self.machine.staged, "backups": self.machine.backups, "scripts": SCRIPT.parent}
-        for name, value in names.items():
-            shell = shell.replace(f"<{name}>", str(value))
-        self.case.assertNotRegex(shell, "<[a-z ]+>")
-        done = subprocess.run(["zsh", "-f", "-c", shell], env=self.machine.env(), capture_output=True, text=True, timeout=120)
-        self.case.assertEqual(done.stderr, "", heading)
-        self.case.assertEqual("nothing changed" in done.stdout, does == "nothing", done.stdout)
-        return done.stdout
-
-    def commands(self, heading):
-        return re.search(rf"^##+ {re.escape(heading)}\n.*?^```sh\n(.*?)^```$", self.text, re.MULTILINE | re.DOTALL)[1]
-
-    def pids_still_running(self):
-        """What the file has a person end: all it lists but the installed build's daemon."""
-        listed = [line for line in self.run("2. End what still runs").splitlines() if str(self.machine.home) in line]
-        return [int(line.split()[0]) for line in listed if not line.endswith(f"--data-dir {self.machine.data}")]
-
-    def finish(self, direction):
-        """Does what the file says for what the look shows after a kill or a failed undo, to the end
-        that the person wanted: the pair of `direction` in place, the original still there."""
-        machine = self.machine
-        machine.faults = []
-        looked = self.run("3. Look into each folder").splitlines()
-        in_place = next(line for line in looked if line.startswith(f"{machine.data}: ")).removeprefix(f"{machine.data}: ")
-        kept = {}
-        if in_place == {"forward": "SQLite format 3", "back": "fwd store: stor"}[direction]:
-            if "data.new" in machine.standing():
-                self.run("Move a converted folder aside")
-                kept = {"data.aside": "converted"}
-            for stopped in machine.backups.glob("*.partial"):
-                self.run("Clear a stopped backup", name=stopped.stem)
-            self.case.assertEqual(list(machine.backups.glob("*.partial")), [])
-            machine.start_daemon()
-            ended = machine.cutover(direction, report=machine.home / "another-report")
-            self.case.assertEqual(ended.status, 0, ended.said)
-        elif machine.standing() != DIRECTIONS[direction][1][-1][2]:
-            self.run(f"Finish `{direction}`")
-        self.case.assertEqual(machine.standing(), DIRECTIONS[direction][1][-1][2] | kept)
-        self.check(DIRECTIONS[direction][3])
-
-    def check(self, build):
-        checked = self.run("Check what the daemon hosts")
-        self.case.assertIn(f"{PROJECT} no error\nid = \"{PROJECT}\"\n{PROJECT}: tasks 4, relations 2\n{PROJECT}: decisions 1\n", checked)
-        self.case.assertEqual(self.machine.serving_build(), build)
 
 
 if __name__ == "__main__":
