@@ -134,8 +134,8 @@ class Recipe(DataFolder):
         self.in_harbor("task", "approve", proposed)
         self.in_harbor("task", "cancel", proposed, "--reason", "One gauge is enough.")
         self.in_harbor("task", "reopen", proposed, "--reason", "The first one broke.")
-        # A string that is, whole, the id of a record.
-        self.in_harbor("link", self.bare, "relates_to", self.full, "--note", self.first)
+        # A string that is, whole, the id of a record. An id can begin as an option does.
+        self.in_harbor("link", self.bare, "relates_to", self.full, f"--note={self.first}")
         self.in_harbor("link", self.bare, "relates_to", proposed)
         self.in_harbor("unlink", self.bare, "relates_to", proposed, "--reason", "They are apart.")
 
