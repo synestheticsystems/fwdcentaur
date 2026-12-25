@@ -8,7 +8,8 @@ publish = false
 
 # Its own workspace: this crate only ever targets wasm32-unknown-unknown (trunk builds it into
 # dist/, which `fwd` embeds), so the root workspace excludes it and `cargo build --workspace`
-# there stays native. Its Ankurah crates are of the root workspace's version exactly.
+# there stays native. Its Ankurah crates are of the root workspace's version exactly, and its
+# Commons of that workspace's `rev` and features, which it follows and changes with.
 [workspace]
 
 [features]
@@ -23,6 +24,8 @@ fwd-core = { path = "../fwd-core", default-features = false, features = ["wasm"]
 # built with it all the same, since Ankurah's wasm socket client below turns it on whatever this line
 # asks.
 ankurah = { version = "0.10.2", default-features = false, features = ["core", "derive", "wasm"] }
+# The shared components the page names a record's views by (`TitleView`).
+ankurah-commons = { git = "https://github.com/ankurah/commons", rev = "0af4df6df043e6662bb06644abcd71ce98a82d40", default-features = false, features = ["cognition", "git", "identity", "records", "text", "no-ffi"] }
 # Leptos reads Ankurah signals through the reactive_graph bridge (ReactiveGraphObserver), not
 # the React bindings: never turn on `ankurah/react` here.
 ankurah-signals = { version = "0.10.2", features = ["reactive-graph"] }
