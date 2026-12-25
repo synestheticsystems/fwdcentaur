@@ -8,7 +8,6 @@
 //! intention as one record through each of its views, by a list, by its id, followed and live.
 
 use ankurah::changes::ChangeSet;
-use ankurah::component::Mutable;
 use ankurah::signals::{Peek, Subscribe};
 use ankurah::EntityId;
 use ankurah_commons::property::Timestamp;
@@ -234,10 +233,9 @@ async fn an_intention_whose_status_cannot_be_read_is_counted_and_the_rest_listed
     let id: EntityId = paused.parse().map_err(|e| anyhow!("{e:?}"))?;
     let (placement, _): (PlacementView, IntentionParts) = client.graph.get(id).await?;
     let trx = client.graph.begin();
-    let record = trx.edit(&placement)?;
     let closed =
         Closed { closed: Some(Timestamp::from_unix_millis(1)), by: None, outcome: Some("paused".into()), reason: None };
-    trx.add(Mutable::entity(&*record), &closed).await?;
+    trx.edit(&placement)?.add_components(closed).await?;
     trx.commit().await?;
     drop(client);
 
@@ -267,11 +265,11 @@ async fn a_client_reads_an_intention_through_each_of_its_views_and_hears_it_rewo
 
     let listed: Vec<Whole> = ours.graph.all().await?;
     assert_eq!(listed.iter().map(|(placement, _)| placement.id()).collect::<Vec<_>>(), [id]);
-    let (_, (intention, _)): Whole = ours.graph.get(id).await?;
-    assert_eq!(intention.title()?, "Readers keep their place");
+    let (_, (_, title, ..)): Whole = ours.graph.get(id).await?;
+    assert_eq!(title.title()?, "Readers keep their place");
     match theirs.graph.follow::<Whole>(id).await? {
-        Followed::Held { project: Whose::Other(project), found: (_, (intention, _)), .. } => {
-            assert_eq!((project.name.as_str(), intention.title()?.as_str()), ("alpha", "Readers keep their place"))
+        Followed::Held { project: Whose::Other(project), found: (_, (_, title, ..)), .. } => {
+            assert_eq!((project.name.as_str(), title.title()?.as_str()), ("alpha", "Readers keep their place"))
         }
         other => panic!("alpha's intention, followed from beta: {other:?}"),
     }
@@ -286,8 +284,8 @@ async fn a_client_reads_an_intention_through_each_of_its_views_and_hears_it_rewo
         assert_eq!(held, [id], "{read}");
         let tx = tx.clone();
         hearing.push(query.subscribe(move |changes: ChangeSet<Whole>| {
-            for (_, (intention, _)) in changes.updated() {
-                let _ = tx.send((read, intention.title()));
+            for (_, (_, title, ..)) in changes.updated() {
+                let _ = tx.send((read, title.title()));
             }
         }));
     }

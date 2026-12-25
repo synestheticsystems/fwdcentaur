@@ -339,7 +339,7 @@ async fn handle(node: &NodeGraph, event: Event, statuses: &mut Statuses) -> Resu
             match statuses.decisions.insert(d.id(), current) {
                 // Whoever repealed or superseded it is recorded on it, and is left out.
                 Some(previous) if previous != current && d.status().ok() == Some(current) => {
-                    let actor = d.closed_by()?.map(EntityId::from);
+                    let actor = d.closed_by()?.map(|r| r.id()).transpose()?;
                     routing::plan_for_decision_status(graph, &d, previous, actor).await?
                 }
                 _ => vec![],
@@ -1042,7 +1042,7 @@ mod tests {
         let (mut alices, _query, _guard) = arrivals(&alpha, alice)?;
 
         let trx = ctx.begin();
-        let view: TaskView = ctx.get(moving).await?;
+        let view = ctx.get::<Task>(moving).await?;
         view.edit(&trx)?.project()?.set(&beta.project())?;
         trx.commit().await?;
         assert!(beta.get::<TaskView>(moving).await.is_ok(), "the task is beta's now");
@@ -1066,7 +1066,6 @@ mod tests {
     #[tokio::test]
     async fn a_record_that_an_update_gives_a_querys_components_is_added_but_only_a_record_made_is_routed() -> Result<()>
     {
-        use ankurah::component::Mutable;
         use ankurah::property::Ref;
         use ankurah_commons::property::Timestamp;
         use ankurah_commons::records::{Created, CreatedView};
@@ -1078,7 +1077,7 @@ mod tests {
         let old = ops::create_task(&graph, ines, spec).await?;
         let created = Created { created: Timestamp::from_unix_millis(fwd_core::now_ms()), by: Ref::new(ines) };
 
-        let query = ctx.query::<(PlacementView, CreatedView)>("true")?;
+        let query = ctx.query::<(Placement, Created)>("true")?;
         query.wait_initialized().await?;
         let (tx, mut changes) = mpsc::unbounded_channel();
         let _guard = query.subscribe(move |cs: ChangeSet<(PlacementView, CreatedView)>| {
@@ -1087,13 +1086,10 @@ mod tests {
         });
         let task: TaskView = graph.get(old).await?;
         let trx = graph.begin();
-        let edited = trx.edit(&task)?;
-        let record = Mutable::entity(&*edited);
-        trx.add(record, &Placement { project: graph.project() }).await?;
-        trx.add(record, &created).await?;
+        trx.edit(&task)?.add_components((Placement { project: trx.project() }, created.clone())).await?;
         trx.commit().await?;
         let trx = graph.begin();
-        let fresh = trx.create_placed(&created).await?.id();
+        let fresh = trx.create(&(Placement { project: trx.project() }, created)).await?.0.id();
         trx.commit().await?;
 
         // The minute only detects a change that never comes.

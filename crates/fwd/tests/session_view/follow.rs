@@ -487,7 +487,7 @@ async fn a_read_that_fails_is_tried_again_and_the_stream_is_not_healthy_meanwhil
         json!(["fwd could not read what this session holds: a field of a record it reads could not be read. This is what it last read; it tries again."])
     );
     assert!(stream.line(Duration::from_secs(35)).is_err(), "no empty line, and no other document, while it fails");
-    let record: fwd_core::model::ProjectView = ctx.get(broken).await?;
+    let record = ctx.get::<fwd_core::model::Project>(broken).await?;
     let trx = ctx.begin();
     record.edit(&trx)?.uuid()?.replace(&uuid::Uuid::new_v4().to_string())?;
     trx.commit().await?;

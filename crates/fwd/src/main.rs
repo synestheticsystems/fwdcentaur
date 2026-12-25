@@ -3731,7 +3731,7 @@ async fn message_behind(app: &App, id: &str, settles: bool) -> Result<(EntityId,
                     listed.len(),
                     ids.join(", ")
                 );
-                if settles && EntityId::from(n.recipient()?) == caller {
+                if settles && n.recipient()?.id()? == caller {
                     refused.push_str(&format!(
                         ", then fwd dismiss {}, since given a message's id the command settles nothing",
                         short_id(&id.to_base64())
@@ -3907,7 +3907,7 @@ async fn refuse_retired(graph: &ProjectGraph, principal: EntityId, typed_as: boo
             format!(" --role {}", ops::role_of(&p).map_or_else(|| ops::ROLE_WORDS.to_string(), |r| r.to_string()))
         }
     };
-    let succeeded = match p.succeeded_by()?.map(EntityId::from) {
+    let succeeded = match p.succeeded_by()?.map(|r| r.id()).transpose()? {
         Some(successor) => {
             format!(", succeeded by @{}, which carries on its job", ops::handle_of(graph, successor).await?)
         }
@@ -4121,10 +4121,10 @@ async fn show_message(app: &App, id: EntityId) -> Result<()> {
     let v = message_json(graph, &m).await?;
     match app.format {
         Format::Text => {
-            let author_id: EntityId = m.author()?.into();
+            let author_id = m.author()?.id()?;
             let author = ops::handle_of(graph, author_id).await?;
             let status = v["status"].as_str().unwrap_or("");
-            let by = match m.edited_by()?.map(EntityId::from).filter(|by| *by != author_id) {
+            let by = match m.edited_by()?.map(|r| r.id()).transpose()?.filter(|by| *by != author_id) {
                 Some(by) => format!(" by @{}", ops::handle_of(graph, by).await?),
                 None => String::new(),
             };
@@ -4277,7 +4277,7 @@ async fn end_json(graph: &ProjectGraph, relation: &RelationView, other: EntityId
         } else if let Followed::Held { project, found: t, .. } = graph.follow::<TaskView>(other).await? {
             ("task", Some((t.title()?, project)), Some(ops::shown_status(&t)?.to_string()))
         } else if let Followed::Held { project, found: m, .. } = graph.follow::<MessageView>(other).await? {
-            let author = ops::handle_of(graph, m.author()?.into()).await?;
+            let author = ops::handle_of(graph, m.author()?.id()?).await?;
             let words = format!("{author}: {}", snippet(&ops::text(m.content())?, 80));
             ("message", Some((words, project)), Some(m.status()?.to_string()))
         } else {
@@ -4520,7 +4520,7 @@ async fn step_json(graph: &ProjectGraph, edge: &RelationView, n: usize) -> Resul
     let step: EntityId = edge.from_id()?;
     let checked = edge.status()? == RelationStatus::Resolved;
     let what = ops::reference_json(graph, step).await?;
-    let checked_by = edge.closed_by()?.map(EntityId::from).filter(|_| checked);
+    let checked_by = edge.closed_by()?.map(|r| r.id()).transpose()?.filter(|_| checked);
     let mut v = json!({
         "n": n,
         "edge": edge.id().to_base64(),
@@ -4531,7 +4531,7 @@ async fn step_json(graph: &ProjectGraph, edge: &RelationView, n: usize) -> Resul
         "checked_by": checked_by.map(|p| p.to_base64()),
         "checked_at": edge.closed()?.filter(|_| checked),
         "position": edge.position()?,
-        "created_by": EntityId::from(edge.created_by()?).to_base64(),
+        "created_by": edge.created_by()?.id()?.to_base64(),
         "created": edge.created()?,
     });
     if let Some(project) = what.get("project") {
@@ -4999,9 +4999,7 @@ async fn listed_json(graph: &ProjectGraph, batch: &fwd_core::routing::Batch) -> 
             said.insert(message, found);
         }
     }
-    let on = |message: EntityId| {
-        said.get(&message).and_then(|m: &MessageView| m.anchor().ok().flatten()).map(EntityId::from)
-    };
+    let on = |message: EntityId| said.get(&message).and_then(|m: &MessageView| m.anchor().ok().flatten()?.id().ok());
     let held: Vec<Held<EntityId>> = batch.items.iter().map(Held::from).collect();
     let mut out = Vec::new();
     for entry in reason::batch_entries(&held, on) {
@@ -5091,7 +5089,7 @@ async fn run(app: &App, command: Command) -> Result<()> {
                 for p in &found {
                     let mut v = principal_json(graph, p).await?;
                     v["dormant"] = json!(dormancy::is_dormant(p, now));
-                    if let Some(successor) = p.succeeded_by().ok().flatten().map(EntityId::from) {
+                    if let Some(successor) = p.succeeded_by().ok().flatten().and_then(|successor| successor.id().ok()) {
                         v["succeeded_by_handle"] =
                             json!(every.iter().find(|q| q.id() == successor).and_then(|q| q.handle().ok()));
                     }

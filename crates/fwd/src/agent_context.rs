@@ -20,6 +20,7 @@ use clap::Parser;
 use fwd_core::daemon;
 use fwd_core::intentions::{self, Assigned, IntentionParts};
 use fwd_core::model::*;
+use fwd_core::ops;
 use fwd_core::project::{self, NamedProject, Paths};
 use fwd_core::project_graph::{Followed, InProjectView, ProjectGraph, Whose};
 use fwd_core::route::page_path;
@@ -816,7 +817,7 @@ impl PrintedIntention {
         project: &Whose,
         record: &(PlacementView, IntentionParts),
     ) -> Result<PrintedIntention> {
-        let (placement, (intention, _)) = record;
+        let (placement, (_, title, description, _)) = record;
         let ended = intentions::outcome(there.component_of::<ClosedView>(placement).await?.as_ref())?;
         let active = ended.is_none();
         if format == Format::Json {
@@ -829,7 +830,7 @@ impl PrintedIntention {
             return Ok(PrintedIntention { active, printed: Printed::Json(json) });
         }
         let short = short_id(&placement.id());
-        let title = intention.title()?.split_whitespace().collect::<Vec<_>>().join(" ");
+        let title = title.title()?.split_whitespace().collect::<Vec<_>>().join(" ");
         let elsewhere = match project {
             Whose::Other(p) => format!(" in {}", p.name),
             Whose::This => String::new(),
@@ -840,7 +841,8 @@ impl PrintedIntention {
                 None => String::new(),
             };
             let lines = format!("{short} {title}{elsewhere}{spoken}");
-            Printed::Text { lines, words: crate::intentions::words_after(&intention.description()?) }
+            let words = ops::text(description.description())?;
+            Printed::Text { lines, words: crate::intentions::words_after(&words) }
         } else {
             let flag = if directory == Some(h.project.uuid) {
                 String::new()

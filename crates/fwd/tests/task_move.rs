@@ -397,8 +397,12 @@ async fn a_reply_through_a_notification_kept_after_its_task_moved_is_made_where_
     let reply: EntityId = replied["record"]["id"].as_str().ok_or_else(|| anyhow!("{replied}"))?.parse()?;
     let beta = daemon.client(b).await?;
     let made: MessageView = beta.graph.get(reply).await?;
-    assert_eq!(made.reply_to()?.map(EntityId::from), Some(comment.parse()?), "a message of the comment's thread");
-    assert_eq!(EntityId::from(made.author()?), alice, "by her, alpha's principal");
+    assert_eq!(
+        made.reply_to()?.map(|r| r.id()).transpose()?,
+        Some(comment.parse()?),
+        "a message of the comment's thread"
+    );
+    assert_eq!(made.author()?.id()?, alice, "by her, alpha's principal");
     let notification: NotificationView = alpha.graph.get(told.parse()?).await?;
     assert_eq!(notification.status()?, NotificationStatus::Read, "marked read where her inbox is");
     Ok(())
@@ -558,7 +562,7 @@ async fn two_moves_of_a_task_to_two_projects_at_once_move_it_twice_in_turn() -> 
 
     let (messages, worked_in) = about(&last.graph, id).await?;
     assert!(messages.iter().all(|m| last.graph.owns(m)), "every message is the last destination's");
-    let mut said: Vec<String> = messages.iter().map(|m| ops::text(m.content())).collect::<Result<_>>()?;
+    let mut said: Vec<String> = messages.iter().map(|m| ops::text(m.content())).collect::<Result<_, _>>()?;
     said.sort();
     let mut expected = vec![
         format!("Moved from alpha to {first}."),
@@ -618,7 +622,7 @@ async fn the_mcp_tool_moves_a_task_as_the_calling_threads_principal_where_the_ta
     assert!(beta.graph.get::<TaskView>(task.parse()?).await.is_ok(), "the task is beta's");
     let comment: EntityId =
         given["result"]["tasks"][0]["comment"].as_str().ok_or_else(|| anyhow!("{given}"))?.parse()?;
-    let mover: EntityId = beta.graph.get::<MessageView>(comment).await?.author()?.into();
+    let mover = beta.graph.get::<MessageView>(comment).await?.author()?.id()?;
     let bound = alpha.graph.get::<PrincipalView>(mover).await?.subject()?.unwrap_or_default();
     assert!(bound.ends_with(thread), "the comment is by the thread's principal in alpha: {bound}");
     Ok(())
