@@ -1,6 +1,6 @@
 //! A new store read back through Ankurah's engine and held to what was written into it.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fmt;
 use std::mem::discriminant;
 use std::path::Path;
@@ -8,12 +8,13 @@ use std::path::Path;
 use ankurah::core::error::RetrievalError;
 use ankurah::core::property::backend::{backend_from_string, LWWBackend, PropertyBackend};
 use ankurah::core::storage::StorageEngine;
-use ankurah::proto::{Clock, Event, EventId, Membership, State};
+use ankurah::proto::{Event, EventId, Membership, State};
 use ankurah::{ComponentId, EntityId, PropertyId};
 use ankurah_storage_common::naming;
 use rusqlite::Connection;
 
-use super::{open, NewStoreError};
+use super::{open, Contents, NewStoreError};
+use crate::carry::added::head;
 use crate::carry::by_sort::write_by_sort;
 
 /// One thing in a new store that is not what was written.
@@ -31,8 +32,8 @@ pub enum Difference {
     State { record: EntityId, backend: String, error: RetrievalError },
     #[error("the value of record {record} under {property} names no event of the record as the one that wrote it")]
     Writer { record: EntityId, property: PropertyId },
-    #[error("the store holds {stored} {what}, where {written} were written")]
-    Count { what: &'static str, stored: usize, written: usize },
+    #[error("the store holds {stored} {what}, where {expected} were expected")]
+    Count { what: &'static str, stored: usize, expected: usize },
     #[error("the table {0:?} is named after the id of its component")]
     TableNamedByAnId(String),
     #[error("the column {column:?} of the table {table:?} is named after the id of its property")]
@@ -48,9 +49,13 @@ impl fmt::Display for Differences {
     }
 }
 
-/// Holds the store at `path` to `written`, the events of each of its records. All of it is read before it is
-/// refused.
-pub(super) async fn read_back(path: &Path, written: &[Vec<&Event>]) -> Result<(), NewStoreError> {
+/// Holds the store at `path` to `written`, the events of each record of `contents`, and to the counts that
+/// `contents` gives. All of it is read before it is refused.
+pub(super) async fn read_back(
+    path: &Path,
+    contents: &Contents<'_>,
+    written: &[Vec<&Event>],
+) -> Result<(), NewStoreError> {
     let engine = open(path).await?;
     let mut differences = Vec::new();
     for events in written {
@@ -68,7 +73,7 @@ pub(super) async fn read_back(path: &Path, written: &[Vec<&Event>]) -> Result<()
         }
     }
     drop(engine);
-    of_the_whole(&Connection::open(path)?, written, &mut differences)?;
+    of_the_whole(&Connection::open(path)?, contents, &mut differences)?;
     match differences.is_empty() {
         true => Ok(()),
         false => Err(NewStoreError::NotAsWritten(Differences(differences))),
@@ -86,9 +91,7 @@ fn of_a_record(
     if !stored.iter().eq(written.iter().map(|(id, event)| (id, *event))) {
         differences.push(Difference::Events { record });
     }
-    let followed: BTreeSet<&EventId> = written.values().flat_map(|event| event.parent.ids()).collect();
-    let last = written.iter().filter(|(id, _)| !followed.contains(id));
-    if state.head != Clock::from_events(last.map(|(_, event)| *event)) {
+    if state.head != head(written.values().copied()) {
         differences.push(Difference::Head { record });
     }
     let added = written.values().flat_map(|event| event.operations().memberships());
@@ -117,16 +120,15 @@ fn of_a_record(
 /// tables and their columns, which it does once and for good.
 fn of_the_whole(
     store: &Connection,
-    written: &[Vec<&Event>],
+    contents: &Contents,
     differences: &mut Vec<Difference>,
 ) -> Result<(), NewStoreError> {
-    for (what, table, written) in [
-        ("records", "_ankurah_entity", written.len()),
-        ("events", "_ankurah_event", written.iter().map(Vec::len).sum()),
-    ] {
+    for (what, table, expected) in
+        [("records", "_ankurah_entity", contents.records), ("events", "_ankurah_event", contents.events)]
+    {
         let stored = store.query_row(&format!(r#"SELECT count(*) FROM "{table}""#), [], |row| row.get(0))?;
-        if stored != written {
-            differences.push(Difference::Count { what, stored, written });
+        if stored != expected {
+            differences.push(Difference::Count { what, stored, expected });
         }
     }
     let mut tables = store.prepare(

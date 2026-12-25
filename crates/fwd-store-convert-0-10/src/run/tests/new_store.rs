@@ -5,14 +5,17 @@ use std::collections::HashSet;
 
 use ankurah::core::property::backend::{LWWBackend, PropertyBackend};
 use ankurah::{proto, ComponentId, EntityId};
+use ankurah_commons::messaging::Message;
+use ankurah_commons::records::Created;
 use rusqlite::Connection;
 
 use super::*;
 use crate::carry::c8df01cc::store::open_immutable;
 use crate::carry::new_store::row_order::RowOrder;
 use crate::carry::new_store::{Difference, Differences};
+use crate::carry::translation::Present;
 use crate::converted::{column, Converted, FIXTURE};
-use crate::fwd::commons::Minted;
+use crate::fwd::commons::{component, Minted};
 
 /// The ids of the records in the table of each component, in the order of its rows.
 fn rows(store: &Path) -> BTreeMap<ComponentId, Vec<EntityId>> {
@@ -58,6 +61,24 @@ fn the_rows_of_every_former_table_stand_in_their_order_and_do_not_where_no_recor
 }
 
 #[test]
+fn what_is_added_stands_after_every_carried_row_of_its_tables_and_comments_in_the_order_of_their_holds() {
+    let new = rows(&FIXTURE.store());
+    let added = &FIXTURE.conversion.added;
+    let ids = |events: &[proto::Event]| events.iter().map(|event| event.entity_id).collect::<Vec<_>>();
+    let (comments, former_ids) = (ids(&added.in_order), ids(&added.in_any_order));
+    let commons = [component::<Message>(), component::<Created>()].map(ComponentId::EntityId);
+    for of_a_message in ["message", "placement", "migrated"].map(|label| FIXTURE.own(label)).into_iter().chain(commons)
+    {
+        let rows = &new[&of_a_message];
+        assert!(rows.len() > comments.len());
+        assert!(rows.ends_with(&comments), "{of_a_message}");
+    }
+    let rows = &new[&FIXTURE.own("formerid")];
+    let last: HashSet<&EntityId> = rows[rows.len() - former_ids.len()..].iter().collect();
+    assert_eq!((rows.len() - former_ids.len(), last), (8, former_ids.iter().collect()));
+}
+
+#[test]
 fn a_store_whose_tables_contradict_each_other_is_converted_with_the_one_record_out_of_the_order_of_one() {
     let mut first = String::new();
     let old = fixture::altered(|db| [first, _] = fixture::first_two_rows_swapped(db, "quotation")).unwrap();
@@ -92,8 +113,7 @@ fn a_run_leaves_one_file_with_its_report_and_a_second_run_makes_the_same_store()
     assert_eq!(files_of(&report)[TEXT], text);
 
     let events = event_rows(&to);
-    let inventory = &FIXTURE.conversion.expected.inventory;
-    assert_eq!(events.len(), inventory.carried_events + inventory.commons_definitions);
+    assert_eq!(events.len(), FIXTURE.conversion.expected.inventory.events());
     assert!(events == event_rows(&FIXTURE.store()), "another run wrote other events");
     assert!(rows(&to) == rows(&FIXTURE.store()), "another run wrote other records, or in another order");
 }
@@ -103,12 +123,15 @@ fn a_run_leaves_one_file_with_its_report_and_a_second_run_makes_the_same_store()
 fn every_record_holds_the_values_that_were_worked_out_for_it_before_it_was_written() {
     let store = open_immutable(&FIXTURE.store()).unwrap();
     let mut state = store.prepare(r#"SELECT "state_buffer" FROM "_ankurah_entity" WHERE "id" = ?"#).unwrap();
-    for record in &FIXTURE.conversion.translation.records {
-        let buffers: Vec<u8> = state.query_row([record.new.to_base64()], |row| row.get(0)).unwrap();
+    let Conversion { translation, added, .. } = &FIXTURE.conversion;
+    let carried = translation.records.iter().map(|record| (record.new, Present::of(added.events_of(record))));
+    let made = added.records().map(|creation| (creation.entity_id, Present::of([creation])));
+    for (record, present) in carried.chain(made) {
+        let buffers: Vec<u8> = state.query_row([record.to_base64()], |row| row.get(0)).unwrap();
         let buffers = proto::StateBuffers(bincode::deserialize(&buffers).unwrap());
         let values = LWWBackend::from_state_buffer(&buffers["lww"]).unwrap().property_values().into_iter();
         let values: BTreeMap<_, _> = values.filter_map(|(property, value)| Some((property, value?))).collect();
-        assert_eq!(values, record.present().values, "{}", record.old);
+        assert_eq!(values, present.values, "{record}");
     }
 }
 
@@ -118,9 +141,8 @@ fn a_store_that_does_not_read_back_as_it_was_written_is_not_left() {
     let to = scratch.path().join("store-0.10.sqlite");
     let old = fixture::survey("migrated");
     let mut conversion = Conversion::of(&old, &Minted::of_the_table().unwrap()).unwrap();
-    // Told of twice, and in the store once.
-    let twice = conversion.expected.commons[0];
-    conversion.expected.commons.push(twice);
+    // One more is counted than is made.
+    conversion.expected.inventory.former_ids += 1;
     let made = make(&conversion, Staging::beside(&to).unwrap(), Permissions::from_mode(0o600), &to);
     let Err(RunError::NewStore(NewStoreError::NotAsWritten(Differences(differences)))) = &made else {
         panic!("{made:?}")

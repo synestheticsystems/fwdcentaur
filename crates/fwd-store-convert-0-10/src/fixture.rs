@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use rusqlite::Connection;
 use tempfile::TempDir;
 
+use crate::carry::c8df01cc::shapes::Id32;
 use crate::carry::c8df01cc::store::OldStore;
 use crate::carry::c8df01cc::survey::{Survey, SurveyError};
 
@@ -19,6 +20,39 @@ pub fn readme_of(name: &str) -> String {
     let readme = fs::read_to_string(root().join("README.md")).unwrap();
     let (_, section) = readme.split_once(&format!("\n### `{name}`\n")).expect("a section for the folder");
     section.split("\n### ").next().unwrap().to_owned()
+}
+
+/// A hold that stands, as the README tells of it, with what the comment of it is to say.
+pub struct ToldHold {
+    pub task: Id32,
+    pub status: String,
+    pub author: Id32,
+    pub time: u64,
+    pub reason: String,
+}
+
+pub fn holds_told_of(name: &str) -> Vec<ToldHold> {
+    let readme = readme_of(name);
+    let rows = readme.lines().map(|line| line.split(" | ").collect::<Vec<_>>());
+    let id = |column: &str| Id32::from_base64(column.trim_matches('`')).unwrap();
+    let hold = |columns: Vec<&str>| {
+        let [_, task, _, status, author, author_id, time, reason] = columns[..] else { return None };
+        (author.ends_with(", its maker") || author.ends_with(", its assignee")).then(|| ToldHold {
+            task: id(task),
+            status: status.to_owned(),
+            author: id(author_id),
+            time: time.parse().unwrap(),
+            reason: serde_json::from_str(reason.trim_end_matches(" |").trim_matches('`')).unwrap(),
+        })
+    };
+    rows.filter_map(hold).collect()
+}
+
+/// The greatest time of the store, as the README tells of it.
+pub fn latest_time_told_of(name: &str) -> u64 {
+    let readme = readme_of(name);
+    let (_, told) = readme.split_once("- The greatest timestamp of the store is ").unwrap();
+    told.split(',').next().unwrap().parse().unwrap()
 }
 
 pub fn store(name: &str) -> OldStore {

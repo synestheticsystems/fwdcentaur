@@ -1,6 +1,7 @@
 //! What must be known of fwd to carry its store: what it kept in the former format, where each thing goes,
 //! and what a build of it on Ankurah 0.10.2 must find.
 
+mod added;
 pub mod commons;
 pub mod expected;
 pub mod former;
@@ -15,8 +16,10 @@ use self::former::known::known;
 use self::former::messages;
 use self::former::own::Own;
 use self::plan::not_carried::NotCarried;
+use crate::carry::added::Added;
 use crate::carry::c8df01cc::survey::Survey;
 use crate::carry::new_store::row_order::RowOrder;
+use crate::carry::new_store::Contents;
 use crate::carry::translation::{Translation, TranslationError};
 
 pub use refusal::{Refusal, Refusals};
@@ -30,6 +33,9 @@ pub struct Conversion {
     /// How many messages were resolved and made active again since, however they stand now.
     pub made_active_again: usize,
     pub translation: Translation,
+    pub added: Added,
+    /// The time that all of what is added bears but for the comments of holds.
+    pub added_at: u64,
     pub row_order: RowOrder,
     pub expected: Expected,
 }
@@ -52,6 +58,7 @@ impl Conversion {
         refused.extend(messages::refused(survey, &own, &kinds));
         let (holds, of_these) = Holds::of(survey, &own, &kinds);
         refused.extend(of_these);
+        refused.extend(added::refused(&own, &kinds, &holds));
         let translated = Translation::of(survey, &plan::plan(survey, &own, minted, &not_carried));
         let translation = match translated {
             Ok(translation) if refused.is_empty() => translation,
@@ -67,9 +74,25 @@ impl Conversion {
         };
 
         let expected = Expected::of(&own, &kinds, &holds, &translation).map_err(Refusals)?;
+        let added_at = survey.latest_time().expect("a store with the Commons' definitions has events");
+        let added = added::make(&own, &kinds, &holds, &translation, added_at);
+        let added = added.map_err(|error| Refusals(vec![Refusal::NotAdded(error)]))?;
         let made_active_again = messages::made_active_again(survey, &own);
         let row_order = RowOrder::of(survey, &translation);
-        Ok(Self { not_carried, kinds, holds, made_active_again, translation, row_order, expected })
+        Ok(Self { not_carried, kinds, holds, made_active_again, translation, added, added_at, row_order, expected })
+    }
+
+    /// What the new store is to hold, with how much of it the kinds of the old records and the holds say there
+    /// is.
+    pub fn contents(&self) -> Contents<'_> {
+        Contents {
+            components: &self.expected.commons,
+            translation: &self.translation,
+            added: &self.added,
+            row_order: &self.row_order,
+            records: self.expected.inventory.records(),
+            events: self.expected.inventory.events(),
+        }
     }
 }
 

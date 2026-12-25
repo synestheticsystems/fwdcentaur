@@ -45,7 +45,8 @@ impl Inventory {
         let mut by_kind = carried_by_kind(kinds);
         let carried_former_ids = over_all_projects(&by_kind, Kind::FormerId);
         let mut former_ids = 0;
-        for (_, project) in kinds.each().filter(|(kind, _)| *kind != Kind::FormerId) {
+        for record in kinds.citable() {
+            let project = kinds.project(&record).expect("a record that belongs to a project");
             *by_kind.entry((Kind::FormerId, project.to_owned())).or_default() += 1;
             former_ids += 1;
         }

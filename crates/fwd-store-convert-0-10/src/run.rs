@@ -55,7 +55,7 @@ pub fn convert_store(from: &Path, to: &Path, report: &Path) -> Result<String, Ru
 /// back.
 fn make(conversion: &Conversion, staging: Staging, permissions: Permissions, to: &Path) -> Result<(), RunError> {
     let made = staging.path().join(NEW_STORE);
-    new_store::write(&made, &conversion.expected.commons, &conversion.translation, &conversion.row_order)?;
+    new_store::write(&made, &conversion.contents())?;
     fs::set_permissions(&made, permissions).map_err(folder::io(&made))?;
     Ok(fs::rename(&made, to).map_err(folder::io(to))?)
 }

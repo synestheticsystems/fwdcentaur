@@ -119,6 +119,12 @@ impl Survey {
         self.index.get(id).map(|i| &self.records[*i])
     }
 
+    /// The greatest time that an event of the store bears. That need not be the one that was stored last: each
+    /// says the time of whoever made it. None where the store holds no event.
+    pub fn latest_time(&self) -> Option<u64> {
+        self.records.iter().flat_map(|record| &record.events).map(|event| event.body.timestamp()).max()
+    }
+
     pub fn event_count(&self) -> usize {
         self.records.iter().map(|record| record.events.len()).sum()
     }

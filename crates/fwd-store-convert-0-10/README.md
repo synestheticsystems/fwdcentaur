@@ -76,6 +76,8 @@ A store of fwd's:
 - with a record of no kind that fwd writes, or of two; one that names no project that is carried, or two;
 - with a task on hold whose reason is blank, or that names neither an assignee nor who made it, or a message
   that says already that it is such a reason;
+- that lacks one of fwd's own properties under which the conversion writes what it adds, or has it as another
+  kind of value: a store that never had a former id is one. Or whose component labelled `migrated` is not fwd's;
 - with a record that no list of fwd's would find once it is carried, or that fwd could not read: a task
   without a title or with labels that are no array of strings, a message without an author, a time or a text;
 - with more than 30,000 records of a kind in a project, or, of the kinds that the daemon reads over all
@@ -135,6 +137,19 @@ An id is a hash of what is written, so everything is written the same way every 
 conversion writes itself has a writer of a fixed number, no clock is read, and a store is translated twice
 and refused where the two differ.
 
+## What is added
+
+`fwd::added` makes what no old event says. Every record that a person, a text or another session can have cited
+by its id gets a former id, by which fwd finds it still: all that belong to a project but the former ids that are
+there. A task on hold said why in a field, and now a comment does: one for each hold that stands, in the reason's
+own words, by who the task is assigned to or else by who made it, at the time that it was put on hold, and in the
+component `migrated`, which says that a conversion wrote it. Its definition is made where the store has none. A task
+that was open or in progress gets the status on hold too, in one event more. A hold that ended gets no comment, nor
+does a reason that another replaced: each stays in its event, and the report counts them.
+
+A nonce of these is a hash of what the event is about, and the time of all but the comments is the greatest that
+an event of the old store bears, so a second run makes the same ones.
+
 ## The order of rows
 
 Ankurah's SQLite engine writes a record's row in the table of each of its components anew at every write,
@@ -150,20 +165,21 @@ anew. The definitions of the Commons' components come first, those that fwd writ
 has, then the store's own definitions, and then every other record, in the order the old store first wrote
 them. The engine names a component's table and its columns once, at their first use, and names them by an id
 where it finds no definition. Then every record's creation event is given to it once more, in the order of
-rows: that changes no record and writes its rows anew.
+rows: that changes no record and writes its rows anew. What is added comes last, the comments in the order of
+their holds' times: a list that goes by a table has them after what was there.
 
 The store is then read back through the engine. It must hold the events that were written and no others, each
-record with the head and the components that its events give; every state must decode, and every value name
-the event that wrote it; and no table or column may have an id for its name. A warning of Ankurah's while it
-writes or reads fails the run. At the end SQLite checks the file, which is then the whole store: no
-write-ahead log is left beside it.
+record with the head and the components that its events give, and as many records and events as were counted
+from the old records and the holds; every state must decode, and every value name the event that wrote it; and
+no table or column may have an id for its name. A warning of Ankurah's while it writes or reads fails the run.
+At the end SQLite checks the file, which is then the whole store: no write-ahead log is left beside it.
 
 ## Where things are
 
 | | |
 | --- | --- |
 | `src/carry` | reading a store of one format, translating its events to another, and writing the new store. It names nothing of fwd's or of the Commons': what must be known of fwd's store is given to it as data |
-| `src/fwd` | what must be known of fwd's store: what it kept (`former`), what the Commons has (`commons`), the plan, and what the new store will hold (`expected`) |
+| `src/fwd` | what must be known of fwd's store: what it kept (`former`), what the Commons has (`commons`), the plan, what is added (`added`), and what the new store will hold (`expected`) |
 | `src/folder.rs` | what a data folder must be, and the folders a run makes beside it |
 | `src/run.rs` | the steps of a run, in their order |
 | `src/report.rs` | the files of the report |

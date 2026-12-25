@@ -20,23 +20,11 @@ pub struct Present {
 }
 
 impl Present {
-    pub fn value(&self, property: &PropertyId) -> Option<&Value> {
-        self.values.get(property)
-    }
-
-    /// The text of `property`: none where nothing was ever written into it, and empty where all of it was
-    /// deleted.
-    pub fn text(&self, property: &PropertyId) -> Option<String> {
-        let read = self.texts.transact();
-        read.get_text(property.to_string().as_str()).map(|text| text.get_string(&read))
-    }
-}
-
-impl CarriedRecord {
-    pub fn present(&self) -> Present {
+    /// What a record holds that has `events`, which stand with parents before children.
+    pub fn of<'a>(events: impl IntoIterator<Item = &'a Event>) -> Self {
         let mut components = BTreeSet::new();
         // As by Ankurah's rule, the last write in this order stands.
-        let mut events: Vec<&Event> = self.events.iter().map(|event| &event.new).collect();
+        let mut events: Vec<&Event> = events.into_iter().collect();
         events.sort_by_cached_key(|event| (event.generation(), event.id()));
         let mut standing: BTreeMap<PropertyId, Option<Value>> = BTreeMap::new();
         let texts = Doc::new();
@@ -50,7 +38,25 @@ impl CarriedRecord {
             }
         }
         let values = standing.into_iter().filter_map(|(property, value)| Some((property, value?))).collect();
-        Present { components, values, texts }
+        Self { components, values, texts }
+    }
+
+    pub fn value(&self, property: &PropertyId) -> Option<&Value> {
+        self.values.get(property)
+    }
+
+    /// The text of `property`: none where nothing was ever written into it, and empty where all of it was
+    /// deleted.
+    pub fn text(&self, property: &PropertyId) -> Option<String> {
+        let read = self.texts.transact();
+        read.get_text(property.to_string().as_str()).map(|text| text.get_string(&read))
+    }
+}
+
+impl CarriedRecord {
+    /// What it holds once it is carried, and before anything is added to it.
+    pub fn present(&self) -> Present {
+        Present::of(self.events.iter().map(|event| &event.new))
     }
 }
 

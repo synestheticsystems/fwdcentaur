@@ -44,7 +44,7 @@ impl Kind {
     ];
 
     /// The old label of the component whose members are the records of this kind.
-    pub fn component(self) -> &'static str {
+    pub const fn component(self) -> &'static str {
         match self {
             Self::Task => "task",
             Self::Scope => "scope",
@@ -143,6 +143,11 @@ impl Kinds {
         self.of.get(record).map(|(_, project)| self.projects[project].as_str())
     }
 
+    /// The record of the project that `record` belongs to.
+    pub fn project_record_of(&self, record: &Id32) -> Option<Id32> {
+        self.of.get(record).map(|(_, project)| *project)
+    }
+
     /// Every record that belongs to a project, with its kind and the UUID of the project.
     pub fn each(&self) -> impl Iterator<Item = (Kind, &str)> {
         self.of.values().map(|(kind, project)| (*kind, self.projects[project].as_str()))
@@ -151,6 +156,12 @@ impl Kinds {
     /// The UUID of every project.
     pub fn projects(&self) -> BTreeSet<&str> {
         self.projects.values().map(String::as_str).collect()
+    }
+
+    /// Every record that belongs to a project and is no former id itself. An id of one of these is one that a
+    /// person, a text or another session can have cited, so each gets a former id.
+    pub fn citable(&self) -> impl Iterator<Item = Id32> + '_ {
+        self.of.iter().filter(|(_, (kind, _))| *kind != Kind::FormerId).map(|(record, _)| *record)
     }
 
     pub fn project_records(&self) -> usize {

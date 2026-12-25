@@ -1,6 +1,5 @@
 use super::*;
 use crate::carry::c8df01cc::shapes::Id32;
-use crate::carry::c8df01cc::survey::Survey;
 use crate::fixture;
 use crate::fwd::made_store::{id, json, number, string, MadeStore};
 use crate::fwd::Refusal;
@@ -42,38 +41,27 @@ fn the_fixtures_new_store_is_what_is_carried_with_what_is_made() {
 #[test]
 fn a_store_whose_catalog_has_no_mark_gets_its_three_definitions() {
     let mut store = MadeStore::new();
-    let marked = store.component("migrated");
-    let is_out = without(&store.fixture, "migrated", |record| record.memberships.contains(&marked));
-    store.made.take_out(|record| is_out.contains(record));
+    store.take_out_component("migrated");
     assert_eq!(store.converted().expected.inventory.mark_definitions, 3);
 }
 
-/// The definitions of the component labelled `label`, with every record that `is_out`.
-fn without(
-    survey: &Survey,
-    label: &str,
-    is_out: impl Fn(&crate::carry::c8df01cc::survey::Record) -> bool,
-) -> Vec<Id32> {
-    let own = Own::of(&survey.catalog).unwrap();
-    let component = own.component(label).unwrap();
-    let declarations = survey.catalog.declarations.iter().filter(|declaration| declaration.model == component);
-    let definitions = declarations.flat_map(|declaration| [declaration.id, declaration.property]).chain([component]);
-    definitions.chain(survey.records.iter().filter(|record| is_out(record)).map(|record| record.id)).collect()
-}
-
-/// The former definitions give a place for a message's project only where some build made that component.
+/// The former definitions give a place for a message's project only where some build made that component. The
+/// comment of a hold is a message too.
 #[test]
-fn a_store_that_holds_messages_and_no_placement_is_refused_and_one_without_messages_is_not() {
+fn a_store_that_holds_messages_or_holds_and_no_placement_is_refused_and_one_without_either_is_not() {
     let mut store = MadeStore::new();
-    let (placement, message) = (store.component("placement"), store.component("message"));
-    let is_out = without(&store.fixture, "placement", |record| record.memberships.contains(&placement));
-    store.made.take_out(|record| is_out.contains(record));
+    store.take_out_component("placement");
     let refused = store.refused();
     assert!(refused.iter().any(|refusal| matches!(refusal, Refusal::MessagesAndNoPlacement)), "{refused:?}");
 
+    let message = store.component("message");
     let is_message = |id: &Id32| store.fixture.record(id).is_some_and(|record| record.memberships.contains(&message));
     let messages: Vec<Id32> = store.fixture.records.iter().map(|record| record.id).filter(is_message).collect();
     store.made.take_out(|record| messages.contains(record));
+    let refusal = store.refusal();
+    assert!(matches!(refusal, Refusal::NoPlaceFor { component: "placement", property: "project", .. }), "{refusal}");
+
+    store.take_out_holds();
     store.converted();
 }
 

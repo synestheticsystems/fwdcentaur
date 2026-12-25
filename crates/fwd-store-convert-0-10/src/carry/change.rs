@@ -5,6 +5,13 @@ mod last_writer_wins;
 mod rekeyed_text;
 mod written_text;
 
+use ankurah::proto::{BackendOperation, Operation};
+
 pub use last_writer_wins::{entries_of, last_writer_wins, WriteError};
 pub use rekeyed_text::{rekeyed, text_keys, TextError};
 pub use written_text::{WrittenText, NEW_TEXT_WRITER};
+
+/// `changes`, all of the backend `backend`, as one of the operations of an event.
+pub fn batch(backend: &str, changes: Vec<BackendOperation>) -> Operation {
+    Operation::Backend { backend: backend.to_owned(), operations: changes }
+}

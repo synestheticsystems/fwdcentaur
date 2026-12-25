@@ -158,6 +158,7 @@ fn the_text_tells_what_the_store_holds_and_what_becomes_of_it() {
         "     462      659  carried",
         "     729      928  together",
         "      14  comments that say why a task is on hold",
+        "time of what is made, in milliseconds: 1798146263270, the greatest that an old event bears; of a comment, that of its hold",
         "reasons that stand in such an entry alone: 2 of holds that ended, 1 that another replaced",
         "       2  edited",
         "      26  task",

@@ -14,7 +14,7 @@ use super::CarriedEvent;
 use crate::carry::c8df01cc::shapes::{self as old, decode_lww_diff, Id32};
 use crate::carry::c8df01cc::store::StoredEvent;
 use crate::carry::c8df01cc::survey::Record;
-use crate::carry::change::{last_writer_wins, rekeyed, text_keys, WrittenText};
+use crate::carry::change::{batch, last_writer_wins, rekeyed, text_keys, WrittenText};
 use crate::carry::plan::Constant;
 
 /// A record whose events are being translated, and what those translated so far have made of it.
@@ -234,8 +234,4 @@ impl<'a> Events<'a> {
             false => Err(Refusal::TwoPropertiesBecomeOne { first, second: old, new }),
         }
     }
-}
-
-fn batch(backend: &str, operations: Vec<BackendOperation>) -> proto::Operation {
-    proto::Operation::Backend { backend: backend.to_owned(), operations }
 }

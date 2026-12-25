@@ -72,6 +72,11 @@ fn write_new_store(f: &mut String, conversion: &Conversion) -> fmt::Result {
     ] {
         writeln!(f, "{count:>8}  {what}")?;
     }
+    writeln!(
+        f,
+        "time of what is made, in milliseconds: {}, the greatest that an old event bears; of a comment, that of its hold",
+        conversion.added_at
+    )?;
     writeln!(f, "records carried that get no former id:")?;
     for (what, count) in &inventory.without_a_former_id {
         writeln!(f, "{count:>8}  {what}")?;

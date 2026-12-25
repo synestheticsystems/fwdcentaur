@@ -9,6 +9,7 @@ use super::plan::not_carried::Reason;
 use crate::carry::by_sort::write_by_sort;
 use crate::carry::c8df01cc::shapes::Id32;
 use crate::carry::c8df01cc::survey::{StateTextError, Unknown};
+use crate::carry::change::WriteError;
 use crate::carry::translation::{Refused, TranslationError};
 
 #[derive(Debug, thiserror::Error)]
@@ -76,6 +77,14 @@ pub enum Refusal {
     Carrying(Refused),
     #[error(transparent)]
     NotTwiceAlike(TranslationError),
+
+    // Of what the conversion adds.
+    #[error("the store defines no {component}.{property} that is a {value_type} of the backend {backend}, and the conversion writes under it")]
+    NoPlaceFor { component: &'static str, property: &'static str, backend: &'static str, value_type: &'static str },
+    #[error("component {component} has the label `migrated` and is not the mark that fwd knows, whose one property is the string `migration`")]
+    AnotherMark { component: Id32 },
+    #[error("what the conversion adds is not written: {0}")]
+    NotAdded(WriteError),
 
     // Of what fwd reads in the new store.
     #[error("{kind} {record} would not be in the component {component}, and so in no list")]

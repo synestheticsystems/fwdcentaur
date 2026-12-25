@@ -7,6 +7,7 @@ use rusqlite::params;
 use tempfile::TempDir;
 
 use super::*;
+use crate::carry::added::{update, NewRecord};
 use crate::carry::c8df01cc::made::Made;
 use crate::carry::c8df01cc::shapes::{PropertyId as Old, Value};
 use crate::carry::plan::Plan;
@@ -16,6 +17,8 @@ use crate::carry::plan::Plan;
 struct Small {
     scratch: TempDir,
     translation: Translation,
+    added: Added,
+    row_order: RowOrder,
     /// The old ids of its records.
     records: Vec<Id32>,
     property: Id32,
@@ -35,7 +38,14 @@ impl Small {
         let plan = Plan { not_carried: [(made.root, "system root")].into(), ..Plan::default() };
         let translation = Translation::of(&made.survey().unwrap(), &plan).unwrap();
         let Old::EntityId(property) = property else { panic!("a property of Ankurah's own") };
-        Self { scratch: TempDir::new().unwrap(), translation, records, property }
+        Self {
+            scratch: TempDir::new().unwrap(),
+            translation,
+            added: Added::default(),
+            row_order: RowOrder::default(),
+            records,
+            property,
+        }
     }
 
     fn path(&self) -> PathBuf {
@@ -46,8 +56,30 @@ impl Small {
         self.translation.record_ids[&record]
     }
 
+    /// All that it holds, counted from the events themselves.
+    fn contents(&self) -> Contents<'_> {
+        let events = self.translation.event_ids.len() + self.added.on_carried.len();
+        let added = self.added.records().count();
+        Contents {
+            components: &[],
+            translation: &self.translation,
+            added: &self.added,
+            row_order: &self.row_order,
+            records: self.translation.records.len() + added,
+            events: events + added,
+        }
+    }
+
     fn write(&self) -> Result<(), NewStoreError> {
-        write(&self.path(), &[], &self.translation, &RowOrder::default())
+        write(&self.path(), &self.contents())
+    }
+
+    /// The ids of the records in the one table, in the order of its rows.
+    fn rows(&self) -> Vec<EntityId> {
+        let store = Connection::open(self.path()).unwrap();
+        let mut ids = store.prepare(r#"SELECT "id" FROM "berth" ORDER BY "rowid""#).unwrap();
+        let ids = ids.query_map([], |row| row.get::<_, String>(0)).unwrap();
+        ids.map(|id| EntityId::from_base64(id.unwrap()).unwrap()).collect()
     }
 
     /// What is found wrong with the store once `alter` has changed it.
@@ -62,7 +94,10 @@ impl Small {
 
     /// What is found wrong with the store as it stands.
     fn not_as_written(&self) -> Vec<Difference> {
-        match log::without_a_warning(read_back::read_back(&self.path(), &written(&[], &self.translation))) {
+        let (path, contents) = (self.path(), self.contents());
+        let written = contents.of_each_record(&[]);
+        let read_back = read_back::read_back(&path, &contents, &written);
+        match log::without_a_warning(read_back) {
             Err(NewStoreError::NotAsWritten(Differences(differences))) => differences,
             other => panic!("{other:?}"),
         }
@@ -152,15 +187,60 @@ fn a_value_that_stands_by_its_events_id_stands_in_the_new_store() {
 
 #[test]
 fn the_rows_of_a_table_come_to_stand_in_the_order_that_is_given() {
-    let small = Small::new();
+    let mut small = Small::new();
     let places = |record: &Id32| small.translation.records.iter().position(|of| of.old == *record).unwrap();
     let [north, east, west] = [0, 1, 2].map(|nth| places(&small.records[nth]));
-    let row_order = RowOrder { records: vec![west, north, east], contradicted: vec![] };
-    write(&small.path(), &[], &small.translation, &row_order).unwrap();
+    small.row_order = RowOrder { records: vec![west, north, east], contradicted: vec![] };
+    small.write().unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(small.rows(), [west, north, east].map(|nth| small.translation.records[nth].new));
+}
+
+/// Ankurah writes the records of one transaction in the order of their ids.
+#[test]
+fn what_is_added_stands_after_what_is_carried_and_what_has_an_order_stands_in_it() {
+    let mut small = Small::new();
+    let name = PropertyId::EntityId(small.new_id(small.property));
+    let carried: Vec<EntityId> = small.records.iter().map(|record| small.new_id(*record)).collect();
+    let berth = small.translation.records.iter().find(|record| record.old == small.records[0]).unwrap();
+    let components: Vec<_> = berth.present().components.into_iter().collect();
+    let entries = |name_of_it: &str| [(name, Some(ankurah::Value::String(name_of_it.into())))].into();
+    small.added.on_carried = [(berth.new, update(berth, &entries("due north"), [1; 32], 9).unwrap())].into();
+    let made = |nonce: u8| {
+        let record = NewRecord { entries: entries("south"), text: None, components: components.clone() };
+        record.creation([nonce; 32], 9).unwrap()
+    };
+    let mut in_order: Vec<Event> = (2..6).map(made).collect();
+    in_order.sort_by_key(|event| std::cmp::Reverse(event.entity_id));
+    small.added.in_order = in_order;
+    small.added.in_any_order = (6..9).map(made).collect();
+
+    small.write().unwrap_or_else(|error| panic!("{error}"));
+    let rows = small.rows();
+    assert_eq!(rows[..3], carried);
+    let ids = |events: &[Event]| events.iter().map(|event| event.entity_id).collect::<Vec<_>>();
+    assert_eq!(rows[3..7], ids(&small.added.in_order));
+    let last: std::collections::BTreeSet<EntityId> = rows[7..].iter().copied().collect();
+    assert_eq!(last, ids(&small.added.in_any_order).into_iter().collect());
     let store = Connection::open(small.path()).unwrap();
-    let mut ids = store.prepare(r#"SELECT "id" FROM "berth" ORDER BY "rowid""#).unwrap();
-    let ids: Vec<String> = ids.query_map([], |row| row.get(0)).unwrap().map(Result::unwrap).collect();
-    assert_eq!(ids, [west, north, east].map(|nth| small.translation.records[nth].new.to_base64()));
+    let of_the_first = r#"SELECT "name" FROM "berth" WHERE "rowid" = (SELECT min("rowid") FROM "berth")"#;
+    let name: String = store.query_row(of_the_first, [], |row| row.get(0)).unwrap();
+    assert_eq!(name, "due north");
+}
+
+/// Whoever counts what there is to be counts it otherwise than by the events that are written.
+#[test]
+fn a_store_that_holds_all_that_was_written_and_not_as_much_as_was_counted_is_refused() {
+    let small = Small::new();
+    let contents = small.contents();
+    let more = Contents { records: contents.records + 1, events: contents.events + 2, ..contents };
+    let written = write(&small.path(), &more);
+    let Err(NewStoreError::NotAsWritten(Differences(differences))) = &written else { panic!("{written:?}") };
+    let [Difference::Count { what: "records", .. }, Difference::Count { what: "events", stored, expected }] =
+        differences[..]
+    else {
+        panic!("{differences:?}")
+    };
+    assert_eq!(stored + 2, expected);
 }
 
 #[test]
@@ -170,12 +250,12 @@ fn a_store_that_lacks_a_record_is_told_of_with_the_record_and_the_count() {
     let differences = small.differences(|store| {
         store.execute(r#"DELETE FROM "_ankurah_entity" WHERE "id" = ?"#, [lacking.to_base64()]).unwrap();
     });
-    let [Difference::NotRead { record, error: _ }, Difference::Count { what: "records", stored, written }] =
+    let [Difference::NotRead { record, error: _ }, Difference::Count { what: "records", stored, expected }] =
         differences[..]
     else {
         panic!("{differences:?}")
     };
-    assert_eq!((record, stored + 1), (lacking, written));
+    assert_eq!((record, stored + 1), (lacking, expected));
 }
 
 #[test]
@@ -186,10 +266,11 @@ fn a_store_that_lacks_an_event_is_told_of_with_its_record_and_the_count() {
         let creation_stays = r#"DELETE FROM "_ankurah_event" WHERE "entity_id" = ?1 AND "id" <> ?1"#;
         assert_eq!(store.execute(creation_stays, [of.to_base64()]).unwrap(), 1);
     });
-    let [Difference::Events { record }, Difference::Count { what: "events", stored, written }] = differences[..] else {
+    let [Difference::Events { record }, Difference::Count { what: "events", stored, expected }] = differences[..]
+    else {
         panic!("{differences:?}")
     };
-    assert_eq!((record, stored + 1), (of, written));
+    assert_eq!((record, stored + 1), (of, expected));
 }
 
 #[test]
@@ -254,7 +335,7 @@ fn a_table_and_a_column_that_are_named_by_an_id_are_told_of() {
         Ok(())
     };
     log::without_a_warning(before_the_definitions).unwrap();
-    log::without_a_warning(import::import(&small.path(), &[], &small.translation, &RowOrder::default())).unwrap();
+    log::without_a_warning(import::import(&small.path(), &small.contents())).unwrap();
     let differences = small.not_as_written();
     let [Difference::ColumnNamedByAnId { table, column }, Difference::TableNamedByAnId(named)] = &differences[..]
     else {

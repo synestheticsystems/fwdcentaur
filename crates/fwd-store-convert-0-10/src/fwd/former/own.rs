@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use crate::carry::c8df01cc::shapes::Id32;
-use crate::carry::c8df01cc::survey::{Catalog, ComponentName, Declaration};
+use crate::carry::c8df01cc::survey::{Catalog, ComponentName, Declaration, PropertyDef};
 use crate::fwd::commons;
 use crate::fwd::refusal::Refusal;
 
@@ -46,6 +46,17 @@ impl<'a> Own<'a> {
     /// That the component labelled `label` declares a property `name`.
     pub fn declaration(&self, label: &str, name: &str) -> Option<&'a Declaration> {
         self.catalog.declarations(self.component(label)?, name).next()
+    }
+
+    /// How the property `name` of the component labelled `label` is defined.
+    pub fn definition(&self, label: &str, name: &str) -> Option<&'a PropertyDef> {
+        self.catalog.properties.get(&self.property(label, name)?)
+    }
+
+    /// How many properties the component labelled `label` declares.
+    pub fn properties(&self, label: &str) -> usize {
+        let of = self.component(label);
+        self.catalog.declarations.iter().filter(|declaration| Some(declaration.model) == of).count()
     }
 
     /// The id of the property `name` of the component labelled `label`.

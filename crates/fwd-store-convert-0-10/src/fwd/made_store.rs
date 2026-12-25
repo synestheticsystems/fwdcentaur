@@ -1,9 +1,11 @@
 //! The store of the fixture `migrated` with what a test adds to it: a store of fwd's that is converted, but
 //! for what the test is about.
 
+use std::collections::BTreeSet;
+
 use crate::carry::c8df01cc::made::{add, batch, set, text, Made};
 use crate::carry::c8df01cc::shapes::{Id32, ModelId, PropertyId, Value};
-use crate::carry::c8df01cc::survey::Survey;
+use crate::carry::c8df01cc::survey::{Record, Survey};
 use crate::fixture;
 use crate::fwd::commons::table::Sort;
 use crate::fwd::commons::Minted;
@@ -124,6 +126,28 @@ impl MadeStore {
 
     pub fn converted(&self) -> Conversion {
         Conversion::of(&self.survey(), &self.minted).unwrap_or_else(|error| panic!("{error}"))
+    }
+
+    /// Takes out the component of fwd's own that is labelled `label`: its definitions, and every record that is
+    /// in it.
+    pub fn take_out_component(&mut self, label: &str) {
+        let own = Own::of(&self.fixture.catalog).unwrap();
+        let component = own.component(label).unwrap();
+        let declarations = self.fixture.catalog.declarations.iter();
+        let declarations = declarations.filter(|declaration| declaration.model == component);
+        let definitions = declarations.flat_map(|declaration| [declaration.id, declaration.property]);
+        let is_in_it = |record: &&Record| record.memberships.contains(&ModelId::EntityId(component));
+        let members = self.fixture.records.iter().filter(is_in_it).map(|record| record.id);
+        let out: BTreeSet<Id32> = definitions.chain([component]).chain(members).collect();
+        self.made.take_out(|record| out.contains(record));
+    }
+
+    /// Takes out the tasks on hold.
+    pub fn take_out_holds(&mut self) {
+        let hold = self.property("task.hold");
+        let on_hold = self.fixture.records.iter().filter(|record| record.value(&hold).is_some());
+        let on_hold: BTreeSet<Id32> = on_hold.map(|record| record.id).collect();
+        self.made.take_out(|record| on_hold.contains(record));
     }
 
     /// Everything that refuses the store.

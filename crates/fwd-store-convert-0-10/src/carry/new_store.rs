@@ -1,5 +1,6 @@
-//! The store of Ankurah 0.10.2 that a translation is written into. Ankurah's published engine writes all of
-//! it: it is given the events, lays out the tables, and works out every record's state anew.
+//! The store of Ankurah 0.10.2 that a translation is written into, with what is added to it. Ankurah's
+//! published engine writes all of it: it is given the events, lays out the tables, and works out every
+//! record's state anew.
 
 mod import;
 mod log;
@@ -13,12 +14,14 @@ use std::path::{Path, PathBuf};
 use ankurah::core::error::{MutationError, NodeReadinessError};
 use ankurah::core::schema::registration::RegistrationError;
 use ankurah::proto::Event;
+use ankurah::EntityId;
 use ankurah_storage_sqlite::{register_id_bytes, SqliteStorageEngine};
 use rusqlite::Connection;
 
 pub use self::minted::MintedComponent;
 pub use self::read_back::{Difference, Differences};
 use self::row_order::RowOrder;
+use super::added::Added;
 use super::c8df01cc::shapes::Id32;
 use super::c8df01cc::store::sidecar_of;
 use super::translation::Translation;
@@ -35,6 +38,8 @@ pub enum NewStoreError {
     Definitions { component: &'static str, error: Box<RegistrationError> },
     #[error("importing record {record}: {error}")]
     Import { record: Id32, error: Box<MutationError> },
+    #[error("importing {records} added record(s), of which {first} is the first: {error}")]
+    ImportAdded { first: EntityId, records: usize, error: Box<MutationError> },
     #[error("Ankurah warned while it had the new store open:\n  {}", .0.join("\n  "))]
     Warned(Vec<String>),
     #[error("the new store does not hold what was written into it:\n{0}")]
@@ -49,27 +54,37 @@ pub enum NewStoreError {
     NotOneFile(PathBuf),
 }
 
-/// Writes `translation` into a new store at `path`, where nothing is yet, and reads all of it back. The
-/// definitions of `components` are written first, and the rows of every table come to stand in `row_order`.
-/// What an error leaves there is no store.
-pub fn write(
-    path: &Path,
-    components: &[MintedComponent],
-    translation: &Translation,
-    row_order: &RowOrder,
-) -> Result<(), NewStoreError> {
-    log::without_a_warning(import::import(path, components, translation, row_order))?;
-    let definitions: Vec<Event> = components.iter().flat_map(MintedComponent::definitions).collect();
-    log::without_a_warning(read_back::read_back(path, &written(&definitions, translation)))?;
-    close(path)
+/// All that a new store is to hold.
+#[derive(Debug, Clone, Copy)]
+pub struct Contents<'a> {
+    /// The components whose definitions the engine writes itself, before anything else.
+    pub components: &'a [MintedComponent],
+    pub translation: &'a Translation,
+    pub added: &'a Added,
+    /// The order that the rows of every table come to stand in.
+    pub row_order: &'a RowOrder,
+    /// How many records and how many events there are to be of all of it, by whoever counted them otherwise
+    /// than from the events here.
+    pub records: usize,
+    pub events: usize,
 }
 
-/// The events of each record that is written, those of the engine's own writing among them, whose creation
-/// event is each `definitions` has.
-fn written<'a>(definitions: &'a [Event], translation: &'a Translation) -> Vec<Vec<&'a Event>> {
-    let carried = translation.records.iter();
-    let carried = carried.map(|record| record.events.iter().map(|event| &event.new).collect());
-    definitions.iter().map(|creation| vec![creation]).chain(carried).collect()
+impl Contents<'_> {
+    /// The events of each record.
+    fn of_each_record<'a>(&'a self, definitions: &'a [Event]) -> Vec<Vec<&'a Event>> {
+        let carried = self.translation.records.iter().map(|record| self.added.events_of(record).collect());
+        let with_one_event = definitions.iter().chain(self.added.records()).map(|creation| vec![creation]);
+        with_one_event.chain(carried).collect()
+    }
+}
+
+/// Writes `contents` into a new store at `path`, where nothing is yet, and reads all of it back. What an error
+/// leaves there is no store.
+pub fn write(path: &Path, contents: &Contents) -> Result<(), NewStoreError> {
+    log::without_a_warning(import::import(path, contents))?;
+    let definitions: Vec<Event> = contents.components.iter().flat_map(MintedComponent::definitions).collect();
+    log::without_a_warning(read_back::read_back(path, contents, &contents.of_each_record(&definitions)))?;
+    close(path)
 }
 
 async fn open(path: &Path) -> Result<SqliteStorageEngine, NewStoreError> {

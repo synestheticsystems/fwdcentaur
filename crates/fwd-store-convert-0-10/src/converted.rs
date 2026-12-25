@@ -7,7 +7,7 @@ use std::sync::{Arc, LazyLock};
 
 use ankurah::policy::DEFAULT_CONTEXT;
 use ankurah::proto::SystemComponent;
-use ankurah::{ComponentId, Context, EntityId, Node, PermissiveAgent};
+use ankurah::{ComponentId, Context, EntityId, Node, PermissiveAgent, PropertyId};
 use ankurah_storage_sqlite::SqliteStorageEngine;
 use rusqlite::Connection;
 use tempfile::TempDir;
@@ -17,8 +17,10 @@ use crate::carry::c8df01cc::store::open_immutable;
 use crate::carry::c8df01cc::survey::Survey;
 use crate::carry::new_store;
 use crate::carry::new_store::row_order::RowOrder;
+use crate::carry::new_store::Contents;
 use crate::fixture;
 use crate::fwd::commons::Minted;
+use crate::fwd::former::own::Own;
 use crate::fwd::Conversion;
 
 /// A store, what it becomes, and the store that was made of it.
@@ -31,6 +33,8 @@ pub struct Converted {
 
 /// The store of the fixture `migrated`, converted once for all the tests that only read it.
 pub static FIXTURE: LazyLock<Converted> = LazyLock::new(|| Converted::of(fixture::survey("migrated")));
+/// That of `unmarked`, whose catalog has no component for the mark of what a conversion wrote.
+pub static UNMARKED: LazyLock<Converted> = LazyLock::new(|| Converted::of(fixture::survey("unmarked")));
 
 impl Converted {
     pub fn of(old: Survey) -> Self {
@@ -43,8 +47,8 @@ impl Converted {
 
     /// Makes the new store once more, at `path`, with its rows in `row_order`.
     pub fn write(&self, path: &Path, row_order: &RowOrder) {
-        let Conversion { translation, expected, .. } = &self.conversion;
-        new_store::write(path, &expected.commons, translation, row_order).unwrap_or_else(|error| panic!("{error}"));
+        let contents = Contents { row_order, ..self.conversion.contents() };
+        new_store::write(path, &contents).unwrap_or_else(|error| panic!("{error}"));
     }
 
     pub fn store(&self) -> PathBuf {
@@ -53,6 +57,17 @@ impl Converted {
 
     pub fn new_id(&self, record: &Id32) -> EntityId {
         self.conversion.translation.record_ids[record]
+    }
+
+    /// The component that takes the place of fwd's own one labelled `label`.
+    pub fn own(&self, label: &str) -> ComponentId {
+        ComponentId::EntityId(self.new_id(&Own::of(&self.old.catalog).unwrap().component(label).unwrap()))
+    }
+
+    /// The property that takes the place of `name` of fwd's own component labelled `label`, where its values
+    /// did not move.
+    pub fn own_property(&self, label: &str, name: &str) -> PropertyId {
+        PropertyId::EntityId(self.new_id(&Own::of(&self.old.catalog).unwrap().property(label, name).unwrap()))
     }
 
     /// The component in the place of `old`, which a carried record is in.
