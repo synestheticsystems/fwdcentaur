@@ -2,7 +2,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
-use fwd_store_convert_0_10::run;
+use fwd_store_convert_0_10::{run, stop};
 
 /// Carries a fwd data folder whose store Ankurah c8df01cc wrote to the stored format of Ankurah 0.10.
 /// The folder is only read.
@@ -47,7 +47,7 @@ fn main() -> ExitCode {
             (from, done)
         }
         Command::ConvertStore { from, to, report } => {
-            let done = run::convert_store(&from, &to, &report);
+            let done = run::convert_store(&from, &to, &report, stop::on_a_signal());
             (from, done)
         }
     };

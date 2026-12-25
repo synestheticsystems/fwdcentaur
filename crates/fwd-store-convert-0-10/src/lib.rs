@@ -6,6 +6,7 @@ pub mod folder;
 pub mod fwd;
 pub mod report;
 pub mod run;
+pub mod stop;
 
 #[cfg(test)]
 mod converted;

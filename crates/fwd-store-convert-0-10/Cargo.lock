@@ -906,6 +906,7 @@ dependencies = [
  "base64",
  "bincode",
  "clap",
+ "libc",
  "rusqlite",
  "serde",
  "serde_json",

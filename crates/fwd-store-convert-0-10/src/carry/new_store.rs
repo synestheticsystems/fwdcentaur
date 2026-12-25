@@ -25,9 +25,12 @@ use super::added::Added;
 use super::c8df01cc::shapes::Id32;
 use super::c8df01cc::store::sidecar_of;
 use super::translation::Translation;
+use crate::stop::{Stop, Stopped};
 
 #[derive(Debug, thiserror::Error)]
 pub enum NewStoreError {
+    #[error(transparent)]
+    Stopped(#[from] Stopped),
     #[error("opening the new store: {0}")]
     Open(Box<dyn Error + Send + Sync>),
     #[error("a runtime for Ankurah's node: {0}")]
@@ -80,10 +83,10 @@ impl Contents<'_> {
 
 /// Writes `contents` into a new store at `path`, where nothing is yet, and reads all of it back. What an error
 /// leaves there is no store.
-pub fn write(path: &Path, contents: &Contents) -> Result<(), NewStoreError> {
-    log::without_a_warning(import::import(path, contents))?;
+pub fn write(path: &Path, contents: &Contents, stop: Stop) -> Result<(), NewStoreError> {
+    log::without_a_warning(import::import(path, contents, stop))?;
     let definitions: Vec<Event> = contents.components.iter().flat_map(MintedComponent::definitions).collect();
-    log::without_a_warning(read_back::read_back(path, contents, &contents.of_each_record(&definitions)))?;
+    log::without_a_warning(read_back::read_back(path, contents, &contents.of_each_record(&definitions), stop))?;
     close(path)
 }
 

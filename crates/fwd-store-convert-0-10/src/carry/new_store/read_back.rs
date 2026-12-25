@@ -16,6 +16,7 @@ use rusqlite::Connection;
 use super::{open, Contents, NewStoreError};
 use crate::carry::added::head;
 use crate::carry::by_sort::write_by_sort;
+use crate::stop::Stop;
 
 /// One thing in a new store that is not what was written.
 #[derive(Debug, thiserror::Error)]
@@ -55,10 +56,12 @@ pub(super) async fn read_back(
     path: &Path,
     contents: &Contents<'_>,
     written: &[Vec<&Event>],
+    stop: Stop<'_>,
 ) -> Result<(), NewStoreError> {
     let engine = open(path).await?;
     let mut differences = Vec::new();
     for events in written {
+        stop.look()?;
         let record = events[0].entity_id;
         let read = async {
             let state = engine.get_state(record).await?;

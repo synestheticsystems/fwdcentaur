@@ -12,6 +12,7 @@ use crate::fwd::commons::{Minted, OfTwoCommits};
 use crate::fwd::former::known::known;
 use crate::fwd::{Conversion, Refusals};
 use crate::report::{Report, ReportError};
+use crate::stop::Stop;
 
 #[derive(Debug, thiserror::Error)]
 pub enum RunError {
@@ -40,22 +41,28 @@ pub fn survey(from: &Path, report: &Path) -> Result<String, RunError> {
 }
 
 /// Writes what the store at `from` becomes into a new one at `to`, where nothing is yet, with the report of
-/// [`survey`] in the new folder `report`. Where it fails there is no store at `to`.
-pub fn convert_store(from: &Path, to: &Path, report: &Path) -> Result<String, RunError> {
+/// [`survey`] in the new folder `report`. Where it fails, or is asked to end, there is no store at `to`.
+pub fn convert_store(from: &Path, to: &Path, report: &Path, stop: Stop) -> Result<String, RunError> {
     let minted = Minted::of_the_table()?;
     let staging = Staging::beside(to)?;
     let mut report = Report::begin(report.to_owned())?;
     let conversion = work_out(from, &minted, &mut report)?;
     let permissions = fs::metadata(from).map_err(folder::io(from))?.permissions();
-    make(&conversion, staging, permissions, to)?;
+    make(&conversion, staging, permissions, to, stop)?;
     Ok(report.into_text())
 }
 
 /// Makes in `staging` the store that `conversion` tells of, and gives it its place at `to` once it was read
 /// back.
-fn make(conversion: &Conversion, staging: Staging, permissions: Permissions, to: &Path) -> Result<(), RunError> {
+fn make(
+    conversion: &Conversion,
+    staging: Staging,
+    permissions: Permissions,
+    to: &Path,
+    stop: Stop,
+) -> Result<(), RunError> {
     let made = staging.path().join(NEW_STORE);
-    new_store::write(&made, &conversion.contents())?;
+    new_store::write(&made, &conversion.contents(), stop)?;
     fs::set_permissions(&made, permissions).map_err(folder::io(&made))?;
     Ok(fs::rename(&made, to).map_err(folder::io(to))?)
 }

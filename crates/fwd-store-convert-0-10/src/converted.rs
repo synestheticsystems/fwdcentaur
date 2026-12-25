@@ -22,6 +22,7 @@ use crate::fixture;
 use crate::fwd::commons::Minted;
 use crate::fwd::former::own::Own;
 use crate::fwd::Conversion;
+use crate::stop::Stop;
 
 /// A store, what it becomes, and the store that was made of it.
 pub struct Converted {
@@ -48,7 +49,7 @@ impl Converted {
     /// Makes the new store once more, at `path`, with its rows in `row_order`.
     pub fn write(&self, path: &Path, row_order: &RowOrder) {
         let contents = Contents { row_order, ..self.conversion.contents() };
-        new_store::write(path, &contents).unwrap_or_else(|error| panic!("{error}"));
+        new_store::write(path, &contents, Stop::NEVER).unwrap_or_else(|error| panic!("{error}"));
     }
 
     pub fn store(&self) -> PathBuf {

@@ -105,7 +105,7 @@ fn a_run_leaves_one_file_with_its_report_and_a_second_run_makes_the_same_store()
     let from = data.join("store.sqlite");
     fs::set_permissions(&from, Permissions::from_mode(0o600)).unwrap();
     let before = everything_in(&data);
-    let text = convert_store(&from, &to, &report).unwrap_or_else(|error| panic!("{error}"));
+    let text = convert_store(&from, &to, &report, Stop::NEVER).unwrap_or_else(|error| panic!("{error}"));
     assert!(everything_in(&data) == before, "the run changed the former folder");
     let there: BTreeSet<_> = fs::read_dir(scratch.path()).unwrap().map(|entry| entry.unwrap().path()).collect();
     assert_eq!(there, [data, report.clone(), to.clone()].into());
@@ -143,7 +143,7 @@ fn a_store_that_does_not_read_back_as_it_was_written_is_not_left() {
     let mut conversion = Conversion::of(&old, &Minted::of_the_table().unwrap()).unwrap();
     // One more is counted than is made.
     conversion.expected.inventory.former_ids += 1;
-    let made = make(&conversion, Staging::beside(&to).unwrap(), Permissions::from_mode(0o600), &to);
+    let made = make(&conversion, Staging::beside(&to).unwrap(), Permissions::from_mode(0o600), &to, Stop::NEVER);
     let Err(RunError::NewStore(NewStoreError::NotAsWritten(Differences(differences)))) = &made else {
         panic!("{made:?}")
     };
@@ -152,16 +152,26 @@ fn a_store_that_does_not_read_back_as_it_was_written_is_not_left() {
 }
 
 #[test]
+fn a_run_that_is_asked_to_end_while_it_writes_leaves_the_report_alone() {
+    let (scratch, data, report) = copy_and_report("unmarked");
+    let to = scratch.path().join("store-0.10.sqlite");
+    let is_written = || everything_in(scratch.path()).keys().any(|path| path.ends_with("store-0.10.sqlite"));
+    let stopped = convert_store(&data.join("store.sqlite"), &to, &report, Stop::when(&is_written));
+    assert!(matches!(stopped, Err(RunError::NewStore(NewStoreError::Stopped(_)))), "{stopped:?}");
+    assert_eq!(fs::read_dir(scratch.path()).unwrap().count(), 2, "the folder and the report");
+}
+
+#[test]
 fn a_store_that_is_refused_and_one_whose_place_is_taken_leave_what_was_there() {
     let (scratch, data, report) = copy_and_report("unmigrated");
     let to = scratch.path().join("store-0.10.sqlite");
-    assert!(matches!(convert_store(&data.join("store.sqlite"), &to, &report), Err(RunError::Refused(_))));
+    assert!(matches!(convert_store(&data.join("store.sqlite"), &to, &report, Stop::NEVER), Err(RunError::Refused(_))));
     assert_eq!(files_of(&report).keys().collect::<Vec<_>>(), [REFUSALS, TEXT]);
     assert_eq!(fs::read_dir(scratch.path()).unwrap().count(), 2, "the folder and the report");
 
     Connection::open(&to).unwrap().execute_batch("CREATE TABLE a (b)").unwrap();
     let taken = fs::read(&to).unwrap();
-    let again = convert_store(&data.join("store.sqlite"), &to, &scratch.path().join("another report"));
+    let again = convert_store(&data.join("store.sqlite"), &to, &scratch.path().join("another report"), Stop::NEVER);
     assert!(matches!(again, Err(RunError::Folder(FolderError::Exists(_)))));
     assert!(fs::read(&to).unwrap() == taken);
     assert_eq!(fs::read_dir(scratch.path()).unwrap().count(), 3);

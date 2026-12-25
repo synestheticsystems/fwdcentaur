@@ -1,0 +1,46 @@
+//! How a run is asked to end before it is done. It looks for that between the parts of its work and while it
+//! waits for a program, and then ends as after an error, so that all it has made goes the way it goes then.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+
+#[derive(Debug, thiserror::Error)]
+#[error("the run was asked to end before it was done")]
+pub struct Stopped;
+
+/// Tells whether the run is asked to end.
+#[derive(Clone, Copy)]
+pub struct Stop<'a>(&'a dyn Fn() -> bool);
+
+impl<'a> Stop<'a> {
+    pub fn when(asked: &'a dyn Fn() -> bool) -> Self {
+        Self(asked)
+    }
+
+    /// Fails where the run is asked to end.
+    pub fn look(self) -> Result<(), Stopped> {
+        match (self.0)() {
+            true => Err(Stopped),
+            false => Ok(()),
+        }
+    }
+}
+
+#[cfg(test)]
+impl Stop<'static> {
+    pub const NEVER: Self = Self(&|| false);
+}
+
+static SIGNALLED: AtomicBool = AtomicBool::new(false);
+
+/// Has SIGINT, SIGTERM and SIGHUP ask for the end of the run, from now on, where each would have ended the
+/// process on the spot.
+pub fn on_a_signal() -> Stop<'static> {
+    extern "C" fn ask(_: libc::c_int) {
+        SIGNALLED.store(true, Ordering::Relaxed);
+    }
+    for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+        // SAFETY: the handler does nothing but store into an atomic, which a signal may interrupt anything for.
+        unsafe { libc::signal(signal, ask as extern "C" fn(libc::c_int) as libc::sighandler_t) };
+    }
+    Stop(&|| SIGNALLED.load(Ordering::Relaxed))
+}

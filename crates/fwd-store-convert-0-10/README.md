@@ -27,7 +27,7 @@ fwd-store-convert-0-10 convert-store --from <store.sqlite> --to <a store that is
 
 does the same with the file of a store, and writes what it becomes into a new store. It makes that one file
 and nothing else of a data folder. The new store is made in a folder beside its place, which its owner alone
-can read, and gets its place once it was read back; a run that fails removes it.
+can read, and gets its place once it was read back; a run that fails, or that a signal asks to end, removes it.
 
 ## The report
 

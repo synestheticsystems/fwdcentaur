@@ -1,5 +1,7 @@
 //! Small stores, written and then altered as a fault of the engine or of the import could have left them.
 
+use std::cell::Cell;
+
 use ankurah::core::property::backend::{LWWBackend, PropertyBackend};
 use ankurah::proto::StateBuffers;
 use ankurah::{EntityId, Node, PermissiveAgent, PropertyId};
@@ -71,7 +73,7 @@ impl Small {
     }
 
     fn write(&self) -> Result<(), NewStoreError> {
-        write(&self.path(), &self.contents())
+        write(&self.path(), &self.contents(), Stop::NEVER)
     }
 
     /// The ids of the records in the one table, in the order of its rows.
@@ -96,7 +98,7 @@ impl Small {
     fn not_as_written(&self) -> Vec<Difference> {
         let (path, contents) = (self.path(), self.contents());
         let written = contents.of_each_record(&[]);
-        let read_back = read_back::read_back(&path, &contents, &written);
+        let read_back = read_back::read_back(&path, &contents, &written, Stop::NEVER);
         match log::without_a_warning(read_back) {
             Err(NewStoreError::NotAsWritten(Differences(differences))) => differences,
             other => panic!("{other:?}"),
@@ -125,6 +127,27 @@ fn a_store_that_is_written_is_one_file_in_which_every_record_stands() {
         names.map(Result::unwrap).collect()
     };
     assert_eq!(names, ["north by east", "east", "west"]);
+}
+
+#[test]
+fn a_store_is_not_written_or_read_any_further_once_the_run_is_to_end() {
+    let small = Small::new();
+    let looks = Cell::new(0);
+    let nth = |last: usize| {
+        looks.set(0);
+        let is_last = || looks.replace(looks.get() + 1) == last;
+        let written = write(&small.path(), &small.contents(), Stop::when(&is_last));
+        std::fs::remove_file(small.path()).unwrap();
+        written
+    };
+    // One before each record is written, and one before each is read back.
+    nth(usize::MAX).unwrap();
+    let every = looks.get();
+    assert_eq!(every, 2 * small.translation.records.len());
+    for last in [0, every / 2 - 1, every / 2, every - 1] {
+        assert!(matches!(nth(last), Err(NewStoreError::Stopped(_))));
+        assert_eq!(looks.get(), last + 1);
+    }
 }
 
 /// Two events of one generation are told apart by their ids, which are others in the new store. Where the later
@@ -233,7 +256,7 @@ fn a_store_that_holds_all_that_was_written_and_not_as_much_as_was_counted_is_ref
     let small = Small::new();
     let contents = small.contents();
     let more = Contents { records: contents.records + 1, events: contents.events + 2, ..contents };
-    let written = write(&small.path(), &more);
+    let written = write(&small.path(), &more, Stop::NEVER);
     let Err(NewStoreError::NotAsWritten(Differences(differences))) = &written else { panic!("{written:?}") };
     let [Difference::Count { what: "records", .. }, Difference::Count { what: "events", stored, expected }] =
         differences[..]
@@ -335,7 +358,7 @@ fn a_table_and_a_column_that_are_named_by_an_id_are_told_of() {
         Ok(())
     };
     log::without_a_warning(before_the_definitions).unwrap();
-    log::without_a_warning(import::import(&small.path(), &small.contents())).unwrap();
+    log::without_a_warning(import::import(&small.path(), &small.contents(), Stop::NEVER)).unwrap();
     let differences = small.not_as_written();
     let [Difference::ColumnNamedByAnId { table, column }, Difference::TableNamedByAnId(named)] = &differences[..]
     else {
