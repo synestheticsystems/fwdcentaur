@@ -97,7 +97,7 @@ async fn following_an_id_reads_its_record_in_whichever_project_with_that_project
         matches!(alpha.follow::<TaskView>(nothing).await?, Followed::NotHeld),
         "an id the node holds no record for"
     );
-    assert!(matches!(alpha.follow::<TaskView>(person).await?, Followed::NotHeld), "a record of another model");
+    assert!(matches!(alpha.follow::<TaskView>(person).await?, Followed::NotHeld), "a record of another component");
 
     // An id beta's task had before it was renumbered, which beta keeps, names the task it is now.
     let former = ankurah::EntityId::random();

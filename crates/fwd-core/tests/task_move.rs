@@ -411,7 +411,7 @@ async fn a_task_there_already_takes_in_a_record_left_behind_and_keeps_its_scopes
     Ok(())
 }
 
-/// Every record of every model a project holds, by id, for checking that a refusal wrote nothing.
+/// Every record of every component a project holds, by id, for checking that a refusal wrote nothing.
 async fn everything(graph: &ProjectGraph) -> Result<Vec<EntityId>> {
     let mut all: Vec<EntityId> = Vec::new();
     all.extend(graph.all::<TaskView>().await?.iter().map(View::id));

@@ -138,7 +138,7 @@ async fn anchor_in(graph: &ProjectGraph, by: EntityId) -> Result<EntityId> {
     Ok(anchor)
 }
 
-/// The ids of every record `graph` holds, of every model.
+/// The ids of every record `graph` holds, of every component.
 async fn every_id(graph: &ProjectGraph) -> Result<BTreeSet<EntityId>> {
     fn ids<V: View>(views: Vec<V>) -> Vec<EntityId> {
         views.iter().map(View::id).collect()

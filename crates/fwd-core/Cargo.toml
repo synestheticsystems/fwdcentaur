@@ -1,6 +1,6 @@
 [package]
 name = "fwd-core"
-description = "fwdcentaur: Ankurah models, rules, routing and anchoring shared by the daemon, the CLI and the web UI"
+description = "fwdcentaur: Ankurah components, rules, routing and anchoring shared by the daemon, the CLI and the web UI"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -23,7 +23,7 @@ native = [
     "dep:sha2",
     "dep:rusqlite",
 ]
-# The browser (crates/fwd-web): models, rules, operations and routing plans on wasm32. Ankurah's
+# The browser (crates/fwd-web): components, rules, operations and routing plans on wasm32. Ankurah's
 # `wasm` feature makes the Component derive emit wasm-bindgen wrappers, whose getters need every
 # property type to cross the ABI; the string enums get that from `#[wasm_bindgen]` (C-style
 # enums). The getrandom lines, and uuid's `js`, turn on the browser entropy backends for every

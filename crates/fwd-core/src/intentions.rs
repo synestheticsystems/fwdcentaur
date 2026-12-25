@@ -66,14 +66,14 @@ pub fn status(outcome: Option<Outcome>) -> &'static str {
     outcome.map_or("open", Into::into)
 }
 
-/// The principal `id` as a Commons model refers to one (`Created.by`, `Edited.by`, `Closed.by`,
-/// `Attribution.speaker`): the id names a fwd principal (`model::Principal`), which does not carry
-/// the Commons' principal component yet.
+/// The principal `id` as a component of the Commons refers to one (`Created.by`, `Edited.by`,
+/// `Closed.by`, `Attribution.speaker`): the id names a fwd principal (`model::Principal`), which
+/// does not carry the Commons' principal component yet.
 pub(crate) fn principal_ref(id: EntityId) -> Ref<CommonsPrincipal> {
     Ref::new(id)
 }
 
-/// `millis` since the Unix epoch, as the Commons' models hold a moment.
+/// `millis` since the Unix epoch, as the Commons' components hold a moment.
 fn at(millis: i64) -> Timestamp {
     Timestamp::from_unix_millis(millis)
 }

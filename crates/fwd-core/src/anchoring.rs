@@ -35,7 +35,7 @@ const UNTRACKED_SCAN_LIMIT: usize = 500;
 /// How many renames are followed back through history before giving up.
 const RENAME_HOPS: usize = 8;
 
-/// What an anchor holds, as this module reads and writes it; see the `CodeAnchor` model.
+/// What an anchor holds, as this module reads and writes it; see the `CodeAnchor` component.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AnchorSpec {
     pub path: String,
@@ -50,7 +50,7 @@ pub struct AnchorSpec {
     pub basis_patch: Option<String>,
     pub pieces: Vec<Piece>,
     pub commit_sha: Option<String>,
-    /// The first cut's basis (the model's `blob_sha`): the HEAD blob a selection unchanged since
+    /// The first cut's basis (the component's `blob_sha`): the HEAD blob a selection unchanged since
     /// HEAD was mapped onto. Only anchors made before `basis_blob` existed have one.
     pub legacy_blob: Option<String>,
     pub anchored_text: String,

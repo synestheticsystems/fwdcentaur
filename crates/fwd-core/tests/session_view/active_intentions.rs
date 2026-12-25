@@ -205,7 +205,7 @@ async fn a_change_to_an_active_intention_alone_calls_the_views_read_of_it() -> R
     Ok(())
 }
 
-/// A relation as a writer that left a field out stores one: by a model of the name fwd's relation
+/// A relation as a writer that left a field out stores one: by a component of the name fwd's relation
 /// is read by, with fewer properties.
 mod sparse {
     use ankurah::property::{Json, Ref};

@@ -181,7 +181,7 @@ fn populate(daemon: &Daemon, checkout: &Path) -> Result<Held> {
     Ok(Held { retry, cap, scope, question })
 }
 
-/// Every record the project `graph` holds, of every model, as its JSON says it, by its id.
+/// Every record the project `graph` holds, of every component, as its JSON says it, by its id.
 async fn records(graph: &ProjectGraph) -> Result<BTreeMap<EntityId, Value>> {
     let mut all = BTreeMap::new();
     for p in graph.all::<PrincipalView>().await? {

@@ -6,7 +6,7 @@ use super::*;
 
 /// alpha and beta over one store in memory that holds more records than SQLite takes values in one
 /// statement, and no record of a conversation (`common`): `before` makes what the store holds of
-/// the models fwd had before the key, then the cap is lowered. Gives what `before` gives.
+/// the components fwd had before the key, then the cap is lowered. Gives what `before` gives.
 async fn two_over_the_cap<T>(before: impl AsyncFnOnce(&Two) -> Result<T>) -> Result<(Two, T)> {
     let (store, cap) = common::store_to_cap().await?;
     let t = two_over(store).await?;

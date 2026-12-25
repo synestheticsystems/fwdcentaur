@@ -4,12 +4,12 @@
 //! per-recipient notifications with Json `target` and `originator` refs; Json `context` maps).
 //!
 //! A daemon keeps every project it hosts in one node and one store (docs/DECISIONS.md, D135), so
-//! every record of the eight models a project's work is made of names its [`Project`] in a
+//! every record of the eight components a project's work is made of names its [`Project`] in a
 //! `project` field, set when the record is made; only a task's move to another project
 //! (`crate::task_move`) changes it, for the task and what belongs to it. That field groups a
-//! project's records: the project's graph
-//! (`crate::project_graph`) adds it to every list, every live query and every creation, while the
-//! ids one record holds of another are followed whichever project that other is in (D176).
+//! project's records: the project's graph (`crate::project_graph`) adds it to every list, every
+//! live query and every creation, while the ids one record holds of another are followed whichever
+//! project that other is in (D176).
 //!
 //! Enumerations (`string_enum_property!`) are stored as their snake_case names (`"in_progress"`), so predicates read
 //! `status = 'in_progress'` and unknown values survive as strings. Identity is the Ankurah
@@ -50,10 +50,10 @@ macro_rules! string_enum_property {
 // ---------------------------------------------------------------------------------------------
 // Project
 
-/// One project of the daemon's node: one entity per project, which every record of the models below
-/// names. Made by the daemon as it first hosts the project, from this machine's index
-/// (`projects.toml`). fwd's own plain model: who belongs to a project is said by its principals,
-/// each of which is someone's part in one project.
+/// One project of the daemon's node: one entity per project, which every record of the components
+/// below names. Made by the daemon as it first hosts the project, from this machine's index
+/// (`projects.toml`). fwd's own plain component: who belongs to a project is said by its
+/// principals, each of which is someone's part in one project.
 #[derive(Component, Debug, Clone, Serialize, Deserialize)]
 pub struct Project {
     /// The project's public name, which never changes: the UUID that the index, every repository's
@@ -374,7 +374,7 @@ pub struct Relation {
     pub kind: RelationKind,
     /// Named `from_id`/`to_id` because `from` is a reserved word in ankql predicates. Plain ids
     /// rather than `Ref<T>`: an endpoint may be a task, a message, a scope or an anchor, and a
-    /// `Ref` needs one model. Stored identically (`Value::Ref`).
+    /// `Ref` needs one component. Stored identically (`Value::Ref`).
     pub from_id: EntityId,
     pub to_id: EntityId,
     #[active_type(LWW)]
@@ -469,8 +469,8 @@ pub struct CodeAnchor {
     /// changes it.
     pub project: Ref<Project>,
     /// The repository the file is in, a record placed with the Commons' `git.Repository`: a plain
-    /// id, stored as a `Ref` is, since that model generates no bindings for the page, which a `Ref`
-    /// to it would need.
+    /// id, stored as a `Ref` is, since that component generates no bindings for the page, which a
+    /// `Ref` to it would need.
     pub repo: EntityId,
     /// Repo-relative, at the anchored version.
     #[active_type(LWW)]
@@ -893,9 +893,9 @@ pub struct Decision {
 // ---------------------------------------------------------------------------------------------
 // Placement
 
-/// The project a record built on the Commons' models is placed in, as a component on the record's
-/// own entity: those models name no project, and a project's lists are read by it as they are by
-/// the `project` field of fwd's own models (`crate::project_graph`).
+/// The project a record built on the Commons' components is placed in, as a component on the
+/// record's own entity: the Commons' name no project, and a project's lists are read by it as they
+/// are by the `project` field of fwd's own components (`crate::project_graph`).
 #[derive(Component, Debug, Clone, Serialize, Deserialize)]
 pub struct Placement {
     pub project: Ref<Project>,
@@ -933,8 +933,8 @@ pub struct FormerId {
     pub project: Ref<Project>,
     /// The earlier id as people wrote it: its base64 text, which a cited prefix is matched against.
     pub former: String,
-    /// The record the earlier id names now, of any model above but `Project`: a plain id, as a
-    /// relation's ends are, since a `Ref` names one model. A move that renumbers the record again
+    /// The record the earlier id names now, of any component above but `Project`: a plain id, as a
+    /// relation's ends are, since a `Ref` names one component. A move that renumbers the record again
     /// re-points it.
     pub record: EntityId,
 }

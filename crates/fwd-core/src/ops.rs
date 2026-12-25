@@ -2980,8 +2980,8 @@ pub const FIRST_OF_STEP_KEY: &str = "first_of_step";
 /// and never carried on to a reply.
 pub const TAKEN_OFF_KEY: &str = "taken_off";
 
-/// Where a message points. Subjects are typed fields on the model; whom it asks, and whom an act on
-/// an intention took it off, live in `context`. The intention a comment is on is neither: a
+/// Where a message points. Subjects are typed fields on the component; whom it asks, and whom an
+/// act on an intention took it off, live in `context`. The intention a comment is on is neither: a
 /// `concerns` relation joins the comment to it ([`Post::concerning`]; docs/DECISIONS.md, D274).
 #[derive(Debug, Clone, Default)]
 pub struct MessageContext {

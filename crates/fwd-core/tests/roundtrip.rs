@@ -228,7 +228,7 @@ async fn populate(node: &Node<SqliteStorageEngine, PermissiveAgent>) -> Result<I
 }
 
 #[tokio::test]
-async fn models_round_trip_through_sqlite() -> Result<()> {
+async fn components_round_trip_through_sqlite() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("workspace.sqlite");
 

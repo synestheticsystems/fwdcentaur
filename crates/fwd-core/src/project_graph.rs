@@ -56,7 +56,7 @@
 //!
 //! - A record is read through the view of the component that names its project, alone or beside
 //!   the views of its other components, by the same reads and under the same rule (`record`). A
-//!   record built on the Commons' models names no project: the `Placement` component on its
+//!   record built on the Commons' components names no project: the `Placement` component on its
 //!   entity does (`model::Placement`), so a list reads its components with its `Placement` in one
 //!   selection that carries the project, and one read by its id is the project's or followed into
 //!   its own.
