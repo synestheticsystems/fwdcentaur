@@ -15,6 +15,8 @@ use fwd_core::project::{self, NamedProject, Paths};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::Duration;
 
 /// The files SQLite keeps beside a database, by what it adds to the database's name.
 const COMPANIONS: [&str; 3] = ["-wal", "-shm", "-journal"];
@@ -71,6 +73,30 @@ impl Folder {
         then("a folder")?;
         Ok(std::fs::remove_dir(self.at(name))?)
     }
+}
+
+/// What `fwd daemon serve` says on its standard error as it refuses the data folder of `paths`. One that
+/// hosts the folder instead is stopped, and the test fails, where waiting for its end would last.
+fn refusal_of_the_daemon(paths: &Paths) -> Result<String> {
+    let mut daemon = Command::new(env!("CARGO_BIN_EXE_fwd"))
+        .args(["daemon", "serve", "--runtime-dir"])
+        .arg(&paths.runtime_dir)
+        .arg("--data-dir")
+        .arg(&paths.data_dir)
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    while daemon.try_wait()?.is_none() {
+        if paths.port_file().exists() {
+            daemon.kill()?;
+            daemon.wait()?;
+            panic!("the daemon hosts a folder it is to refuse: {:#?}", listing(&paths.data_dir)?);
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let out = daemon.wait_with_output()?;
+    assert!(!out.status.success(), "a refusal is a failure of the command: {}", out.status);
+    Ok(String::from_utf8_lossy(&out.stderr).into_owned())
 }
 
 /// Every file under `folder`, by its path there, with its size and SHA-256, and every folder.

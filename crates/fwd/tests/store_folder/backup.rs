@@ -2,7 +2,7 @@
 //! there and says what it found, but for a store of the format before Ankurah 0.10, which it refuses
 //! to open; and a restore says that the daemon will refuse the folder it wrote.
 
-use crate::{listing, Folder, SIGNPOST_LINE};
+use crate::{listing, refusal_of_the_daemon, Folder, SIGNPOST_LINE};
 use anyhow::Result;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -28,18 +28,6 @@ fn printed(out: &Output) -> String {
     String::from_utf8_lossy(&out.stdout).into_owned()
 }
 
-/// `fwd daemon serve` on the data folder `restored`, which must refuse it, and what it said.
-fn refusal_of_the_daemon(folder: &Folder, restored: &Path) -> Result<String> {
-    let out = Command::new(env!("CARGO_BIN_EXE_fwd"))
-        .args(["daemon", "serve", "--runtime-dir"])
-        .arg(folder.root.path().join("restored-run"))
-        .arg("--data-dir")
-        .arg(restored)
-        .output()?;
-    assert!(!out.status.success(), "the daemon refuses the restored folder");
-    Ok(String::from_utf8_lossy(&out.stderr).into_owned())
-}
-
 /// Backs the folder up, restores the backup into a new folder, and holds of both that they say
 /// `found` and `way_on`; the backup's folder.
 fn backed_up_and_restored(folder: &Folder, found: &str, way_on: &str) -> Result<PathBuf> {
@@ -62,7 +50,7 @@ fn backed_up_and_restored(folder: &Folder, found: &str, way_on: &str) -> Result<
     let text = printed(&admin(folder, "text", &args)?);
     assert!(text.contains("The daemon does not host it: ") && text.contains(way_on), "{text}");
     assert!(!text.contains("To open it without"), "it sends no one to a folder the daemon refuses: {text}");
-    assert!(refusal_of_the_daemon(folder, &into)?.contains(way_on));
+    assert!(refusal_of_the_daemon(&folder.root.paths("restored-run", "restored"))?.contains(way_on));
 
     std::fs::remove_dir_all(&into)?;
     let restored: Value = serde_json::from_str(&printed(&admin(folder, "json", &args)?))?;
@@ -176,7 +164,7 @@ fn a_backup_of_format_1_is_restored_and_its_folder_is_refused_as_one_of_the_form
     let args = ["restore", backup.to_str().expect("utf-8"), "--into", into.to_str().expect("utf-8")];
     let text = printed(&admin(&folder, "text", &args)?);
     assert_eq!(std::fs::read(into.join("store.sqlite"))?, std::fs::read(folder.at("store.sqlite"))?);
-    for said in [text, refusal_of_the_daemon(&folder, &into)?] {
+    for said in [text, refusal_of_the_daemon(&folder.root.paths("restored-run", "restored"))?] {
         assert!(said.contains("of the format before Ankurah 0.10"), "{said}");
         assert!(said.contains("the converter is not in this build"), "{said}");
     }

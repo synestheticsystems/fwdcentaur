@@ -2,13 +2,12 @@
 //! is fresh, and leaves the signpost at the store's former name; every other folder it refuses, with
 //! what it found and what the person does next, and changes nothing in it.
 
-use crate::{listing, Folder, COMPANIONS, SIGNPOST_LINE};
+use crate::{listing, refusal_of_the_daemon, Folder, COMPANIONS, SIGNPOST_LINE};
 use anyhow::Result;
 use fwd_core::daemon::{self, Autostart, Client};
 use fwd_core::model::{PrincipalKind, TaskView};
 use fwd_core::ops::{self, CreateTask};
 use std::path::PathBuf;
-use std::process::Command;
 
 /// Where the store is, and where the signpost to it stands.
 const STORE: &str = "store-0.10.sqlite";
@@ -20,14 +19,7 @@ impl Folder {
     /// added.
     fn is_refused(&self, said: &[&str]) -> Result<()> {
         let before = listing(&self.paths.data_dir)?;
-        let out = Command::new(env!("CARGO_BIN_EXE_fwd"))
-            .args(["daemon", "serve", "--runtime-dir"])
-            .arg(&self.paths.runtime_dir)
-            .arg("--data-dir")
-            .arg(&self.paths.data_dir)
-            .output()?;
-        let error = String::from_utf8_lossy(&out.stderr);
-        assert!(!out.status.success(), "the daemon refuses the folder: {before:#?}");
+        let error = refusal_of_the_daemon(&self.paths)?;
         for part in said {
             assert!(error.contains(part), "the refusal says {part:?}: {error}");
         }
@@ -218,6 +210,22 @@ async fn a_file_of_a_database_beside_no_store_is_refused_when_it_holds_something
         folder.is_hosted_and_signposted().await?;
     }
     Ok(())
+}
+
+/// A data folder whose every project still has its records in a store of its own, as the per-project
+/// build left it, is given neither a store nor a signpost: it stays as that build, and the tool that
+/// moves its stores, expect it. An empty file at the store's name is no store, and changes nothing of
+/// that.
+#[test]
+fn a_folder_whose_every_project_has_a_store_of_its_own_is_refused_and_left_as_it_was() -> Result<()> {
+    let folder = Folder::new()?;
+    let own = folder.paths.storage_dir(&folder.project);
+    std::fs::create_dir_all(&own)?;
+    std::fs::write(own.join("project.sqlite"), "")?;
+    let said = ["still in a store of its own", "is of the format before Ankurah 0.10, and is converted after"];
+    folder.is_refused(&said)?;
+    folder.put(STORE, "")?;
+    folder.is_refused(&said)
 }
 
 /// A daemon killed between making its store and writing the signpost, or while it wrote the

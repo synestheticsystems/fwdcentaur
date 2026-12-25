@@ -244,37 +244,6 @@ async fn a_project_whose_records_are_still_in_a_store_of_its_own_is_refused_and_
     Ok(())
 }
 
-/// A data folder whose every project still has its records in a store of its own, as the
-/// per-project build left it, is refused at the daemon's start, and the daemon makes neither a store
-/// of its own nor a signpost there: the folder stays as that build, and the tool that moves its
-/// stores, expect it. An empty file at the store's name is no store, and changes nothing of that.
-#[tokio::test]
-async fn a_folder_whose_every_project_has_a_store_of_its_own_is_refused_and_left_as_it_was() -> Result<()> {
-    let (_dir, paths, unmoved) = setup()?;
-    std::fs::create_dir_all(paths.storage_dir(&unmoved))?;
-    std::fs::write(paths.storage_dir(&unmoved).join("project.sqlite"), b"")?;
-
-    for empty_file in [false, true] {
-        if empty_file {
-            std::fs::write(paths.store_path(), b"")?;
-        }
-        let out = std::process::Command::new(env!("CARGO_BIN_EXE_fwd"))
-            .args(["daemon", "serve", "--runtime-dir"])
-            .arg(&paths.runtime_dir)
-            .arg("--data-dir")
-            .arg(&paths.data_dir)
-            .output()?;
-        let said = String::from_utf8_lossy(&out.stderr);
-        assert!(!out.status.success(), "the daemon refuses to start");
-        assert!(said.contains("still in a store of its own"), "{said}");
-        assert!(said.contains("is of the format before Ankurah 0.10, and is converted after"), "{said}");
-        let store = std::fs::read(paths.store_path()).ok();
-        assert_eq!(store, empty_file.then(Vec::new), "no store of the daemon's is made");
-        assert!(!paths.former_store_path().exists(), "no signpost is written");
-    }
-    Ok(())
-}
-
 #[tokio::test]
 async fn one_daemon_hosts_every_project_and_each_is_reachable() -> Result<()> {
     let (dir, paths, first) = setup()?;
