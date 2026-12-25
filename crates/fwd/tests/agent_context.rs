@@ -904,8 +904,7 @@ fn the_command_that_prints_the_rest_reads_the_same_working_set() -> Result<()> {
     Ok(())
 }
 
-/// Records stored without fields an older build or another writer left out, as models of the same
-/// names and fewer properties make them.
+/// Records that leave fields out, as components of the same names and fewer properties make them.
 mod sparse {
     use ankurah::property::{Json, Ref};
     use ankurah::{Component, EntityId};
@@ -969,12 +968,12 @@ mod sparse {
     }
 }
 
-/// `fwd context` prints sparse records as it did: a question with no text is one line that ends at
-/// its colon, a ready task with no creation time is listed by its title, and a notification with
-/// no creation time by its sentence, none of them failing the read or left out as unreadable for a
-/// fact only the person's view shows.
+/// `fwd context` prints a record that leaves a field out: a question with no text is one line that
+/// ends at its colon, a ready task with no creation time is listed by its title, and a notification
+/// with no creation time by its sentence, none of them failing the read or left out as unreadable
+/// for a fact only the person's view shows.
 #[tokio::test]
-async fn sparse_records_print_as_they_did() -> Result<()> {
+async fn a_record_that_leaves_a_field_out_is_printed() -> Result<()> {
     let s = Scratch::new()?;
     s.json(&s.alpha, Some("main"), &["principal", "add", "impl-sam", "--role", "implementer"])?;
     let client = s.client(&s.alpha).await?;

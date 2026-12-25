@@ -18,8 +18,8 @@ use fwd_core::routing;
 use fwd_core::rules::Verb;
 
 /// A project alone in a store in memory: the node's context, through which a test writes a record
-/// as an older build wrote it, and the project's graph.
-async fn older_project() -> Result<(Context, ProjectGraph)> {
+/// that leaves a property out, and the project's graph.
+async fn context_and_project() -> Result<(Context, ProjectGraph)> {
     let node = durable::open(SqliteStorageEngine::open_in_memory().await?).await?;
     let ctx = node.context_async(DEFAULT_CONTEXT).await?;
     let graph = ProjectGraph::ensure(ctx.clone(), uuid::Uuid::new_v4(), "test").await?;
@@ -28,7 +28,7 @@ async fn older_project() -> Result<(Context, ProjectGraph)> {
 
 /// The graph of a project alone in a store in memory.
 async fn project() -> Result<ProjectGraph> {
-    Ok(older_project().await?.1)
+    Ok(context_and_project().await?.1)
 }
 
 async fn principal(graph: &ProjectGraph, id: EntityId) -> Result<PrincipalView> {
@@ -59,11 +59,10 @@ fn told(planned: &[routing::Planned]) -> Vec<(EntityId, NotificationType, String
     out
 }
 
-/// An agent as a build before 2026-09-29 wrote it: its role one of the words that build stored,
-/// `supervisor` among them, which this build's `AgentRole` does not read, and nothing said about
-/// belonging; and the project it names. It is the same collection as
-/// `fwd_core::model::Principal`, so what it writes is what an older graph holds.
-mod before {
+/// An agent whose record leaves out whether it belongs, and whose role is stored as a word that
+/// `AgentRole` may not read: a component of the name of `fwd_core::model::Principal`, so that it is
+/// read as one, with fewer properties.
+mod sparse {
     use ankurah::{Component, Context, Ref};
     use fwd_core::model::Project;
     use serde::{Deserialize, Serialize};
@@ -84,8 +83,7 @@ mod before {
         pub active: bool,
     }
 
-    /// An agent as a build before 2026-09-29 made it, its role the word `role` as that build
-    /// stored it.
+    /// An agent named `handle`, its role the word `role`.
     pub async fn made(
         ctx: &Context,
         project: Ref<Project>,
@@ -424,21 +422,20 @@ async fn a_principal_belongs_from_its_first_write_or_its_addition_until_it_is_re
     Ok(())
 }
 
-/// A principal as a build before 2026-09-29 wrote it is read still. Its stored role, `supervisor`,
-/// is a word outside the set, and reads as none: the principal is printed with no role, and its
-/// writes are refused until it selects one of the set, as any agent selects one. It says nothing
-/// about belonging, and belongs while it is active.
+/// A principal whose stored role, `supervisor`, is a word outside the set reads as holding none: it
+/// is printed with no role, and its writes are refused until it selects one of the set, as any agent
+/// selects one. One that says nothing about belonging belongs while it is active.
 #[tokio::test]
 async fn a_stored_role_outside_the_set_reads_as_none_and_a_principal_that_says_nothing_belongs() -> Result<()> {
-    let (ctx, graph) = older_project().await?;
-    let supervisor = before::made(&ctx, graph.project(), "supervisor", "supervisor").await?;
-    let old = principal(&graph, supervisor).await?;
-    assert!(old.agent_role().is_err(), "this build does not read the role `supervisor`");
-    assert_eq!(ops::role_of(&old), None);
-    assert_eq!(ops::json_of_principal(&old)?["agent_role"], serde_json::Value::Null, "and prints it as none");
-    assert!(ops::lacks_role(&old)?, "so its writes are refused until it selects a role");
-    assert_eq!(old.member()?, None);
-    assert!(ops::belongs(&old), "it says nothing about belonging, and belongs while it is active");
+    let (ctx, graph) = context_and_project().await?;
+    let supervisor = sparse::made(&ctx, graph.project(), "supervisor", "supervisor").await?;
+    let stored = principal(&graph, supervisor).await?;
+    assert!(stored.agent_role().is_err(), "the role `supervisor` is not of the set");
+    assert_eq!(ops::role_of(&stored), None);
+    assert_eq!(ops::json_of_principal(&stored)?["agent_role"], serde_json::Value::Null, "and prints it as none");
+    assert!(ops::lacks_role(&stored)?, "so its writes are refused until it selects a role");
+    assert_eq!(stored.member()?, None);
+    assert!(ops::belongs(&stored), "it says nothing about belonging, and belongs while it is active");
     assert_eq!(front(&graph, None).await?, None, "and it answers first for nothing");
 
     ops::set_role(&graph, "supervisor", AgentRole::Reviewer, None).await?;
