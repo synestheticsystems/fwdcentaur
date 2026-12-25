@@ -22,8 +22,8 @@ fn a_second_event_on_a_definition_that_is_not_carried_is_a_fault() {
     }
 }
 
-/// The checks that do not hold where both stores say `value` under fwd's property in the event.
-fn assert_not_to_be_named(label: &str, name: &str, event: Id, value: &Value) {
+/// Has both stores say `value` under fwd's property in the event, where it names a record that is not carried.
+fn assert_names_a_left_record(label: &str, name: &str, event: Id, value: &Value) {
     let property = own_property(&OLD, label, name);
     let pair = PairOfFiles::copied();
     pair.change_old(|old| {
@@ -40,7 +40,7 @@ fn the_id_of_a_record_that_is_not_carried_is_a_fault_though_the_new_store_has_it
     let left = TABLE.component("text.quotation").unwrap().old_id;
     let from = own_property(&OLD, "relation", "from_id");
     let sets_it = OLD.events.iter().find(|event| event.entries().any(|(key, _)| *key == Property::Defined(from)));
-    assert_not_to_be_named("relation", "from_id", sets_it.unwrap().id, &Value::Reference(left));
+    assert_names_a_left_record("relation", "from_id", sets_it.unwrap().id, &Value::Reference(left));
     let deep = Value::Json(json!({ "deep": [left.to_string()] }));
-    assert_not_to_be_named("task", "context", record("Sweep the pier"), &deep);
+    assert_names_a_left_record("task", "context", record("Sweep the pier"), &deep);
 }

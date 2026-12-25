@@ -1,7 +1,5 @@
 //! One thing wrong in the events of the new store, with every id, state and row that follows from it.
 
-use std::collections::BTreeSet;
-
 use serde_json::json;
 
 use super::event_after;
@@ -266,10 +264,10 @@ fn a_definition_of_the_commons_put_right_by_a_second_event_is_a_fault() {
 }
 
 #[test]
-fn a_kind_of_edge_that_the_new_store_holds_is_a_fault() {
+fn a_kind_of_edge_that_became_a_record_of_the_new_store_is_a_fault() {
     let edge = TABLE.lines().iter().find(|line| line.name == "serves").unwrap();
     let made = OLD.event(edge.old_id).unwrap();
-    let found: BTreeSet<Check> = faults_after(|new| {
+    let found = faults_after(|new| {
         let mut event = creation(Id([9; 32]));
         (event.nonce, event.timestamp) = (made.nonce, made.timestamp);
         event.operations.push(Operation::Membership(Component::Defined(commons_component("text.quotation"))));

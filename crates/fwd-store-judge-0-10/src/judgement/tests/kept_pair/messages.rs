@@ -133,7 +133,8 @@ fn a_cleared_entry_of_before_a_message_was_edited_is_a_fault_where_it_is_kept() 
     assert_eq!(found, [Check::EntryAdded].into());
 }
 
-/// Whether the check does not hold once `change` is made to the old store's events, whatever became of them.
+/// Changes the old store's events alone. What the new one has for them differs then too, so other checks may fail
+/// beside the one asked for.
 fn assert_refused(change: impl FnOnce(&mut Events), check: Check) {
     let pair = PairOfFiles::copied();
     pair.change_old(change);

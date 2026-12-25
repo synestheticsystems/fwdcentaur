@@ -1,6 +1,7 @@
-//! The fixture's store and the one that it was carried over to, as they are kept as files: that no pair of the
-//! tests' own making stands for what carrying a store over gives. A test makes one thing wrong in a copy, with
-//! all that follows from it, or in a row alone, and has the copies judged as the program judges them.
+//! The fixture's store and the one that it was carried over to, both as files. The second was made by the program
+//! that carries stores over and not by the tests, so it shows whether that program and the judge read the rules
+//! alike. A test makes one thing wrong in a copy, with all that follows from it or in a row alone, and has the two
+//! copies judged as the program judges them.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
