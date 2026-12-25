@@ -1,17 +1,20 @@
 //! The data folder that is converted, which is only read, and the folders a run makes beside it.
 
+mod staging;
+
 use std::ffi::OsStr;
 use std::fs;
 use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 
+pub use self::staging::Staging;
 use crate::carry::c8df01cc::store::{open_immutable, SIDECARS};
 
 /// The store of a folder fwd wrote before Ankurah 0.10. A folder that was carried over holds a text
 /// file of this name, which tells an older build that the store is elsewhere.
 const OLD_STORE: &str = "store.sqlite";
 /// The store of a folder that fwd writes since.
-const NEW_STORE: &str = "store-0.10.sqlite";
+pub const NEW_STORE: &str = "store-0.10.sqlite";
 
 /// What the first bytes of every SQLite database are.
 const SQLITE_HEADER: &[u8; 16] = b"SQLite format 3\0";
@@ -156,7 +159,7 @@ fn is_ankurah_store(path: &Path) -> Result<bool, FolderError> {
     open_immutable(path).map_err(sqlite)?.query_row(EVENTS, [], |row| row.get(0)).map_err(sqlite)
 }
 
-fn io(path: &Path) -> impl Fn(std::io::Error) -> FolderError + '_ {
+pub(crate) fn io(path: &Path) -> impl Fn(std::io::Error) -> FolderError + '_ {
     move |error| FolderError::Io { path: path.to_owned(), error }
 }
 

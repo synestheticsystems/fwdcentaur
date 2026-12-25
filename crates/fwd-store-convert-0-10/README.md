@@ -21,6 +21,14 @@ fwd-store-convert-0-10 survey --from <data folder> --report <a folder that is no
 reads the store, works out everything it becomes, writes that into the report's folder and prints what a
 person needs of it, or says why the folder is refused. It makes no store.
 
+```
+fwd-store-convert-0-10 convert-store --from <store.sqlite> --to <a store that is not there> --report <a folder that is not there>
+```
+
+does the same with the file of a store, and writes what it becomes into a new store. It makes that one file
+and nothing else of a data folder. The new store is made in a folder beside its place, which its owner alone
+can read, and gets its place once it was read back; a run that fails removes it.
+
 ## The report
 
 Its folder can be read by its owner alone. It names records by their ids and says how many there are of

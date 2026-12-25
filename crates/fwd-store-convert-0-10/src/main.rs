@@ -25,11 +25,33 @@ enum Command {
         #[arg(long)]
         report: PathBuf,
     },
+    /// Writes what a store becomes into a new store, with the report of a survey, or says why it is refused.
+    /// Takes the file of a store and makes one, and nothing else of a data folder.
+    ConvertStore {
+        /// The store, `store.sqlite` in its data folder (stop the daemon first).
+        #[arg(long)]
+        from: PathBuf,
+        /// The store to make, `store-0.10.sqlite` in a data folder. Nothing is there yet.
+        #[arg(long)]
+        to: PathBuf,
+        /// The folder to make for the report.
+        #[arg(long)]
+        report: PathBuf,
+    },
 }
 
 fn main() -> ExitCode {
-    let Args { command: Command::Survey { from, report } } = Args::parse();
-    match run::survey(&from, &report) {
+    let (from, done) = match Args::parse().command {
+        Command::Survey { from, report } => {
+            let done = run::survey(&from, &report);
+            (from, done)
+        }
+        Command::ConvertStore { from, to, report } => {
+            let done = run::convert_store(&from, &to, &report);
+            (from, done)
+        }
+    };
+    match done {
         Ok(text) => {
             print!("{text}");
             ExitCode::SUCCESS

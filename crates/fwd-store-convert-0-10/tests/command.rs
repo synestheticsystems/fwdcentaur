@@ -45,3 +45,15 @@ fn survey_prints_what_becomes_of_a_folder_and_fails_with_the_reason_where_it_is_
         assert!(reason.contains(why), "{reason}");
     }
 }
+
+#[test]
+fn convert_store_makes_a_store_out_of_one_and_prints_what_became_of_it() {
+    let store = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/store-c8df01cc/migrated/store.sqlite");
+    let scratch = tempfile::TempDir::new().unwrap();
+    let [to, report] = ["store-0.10.sqlite", "report"].map(|name| scratch.path().join(name));
+    let [from, to, report] = [&store, &to, &report].map(|path| path.to_str().unwrap());
+    let made = run(&["convert-store", "--from", from, "--to", to, "--report", report]);
+    assert!(made.status.success(), "{}", String::from_utf8_lossy(&made.stderr));
+    assert!(String::from_utf8(made.stdout).unwrap().starts_with("729 records, 928 events\n"));
+    assert!(std::fs::read(to).unwrap().starts_with(b"SQLite format 3\0"));
+}
