@@ -1,0 +1,46 @@
+//! What the old store must not hold of a record that is not carried, whatever became of it in the new one.
+
+use serde_json::json;
+
+use super::event_after;
+use crate::carried::{entries, own_property, record, OLD, TABLE};
+use crate::findings::Check;
+use crate::kept_pair::{became, PairOfFiles};
+use crate::store::{Entries, Id, Property, Value};
+
+#[test]
+fn a_second_event_on_a_definition_that_is_not_carried_is_a_fault() {
+    let minted = TABLE.component("text.quotation").unwrap().old_id;
+    let moved = own_property(&OLD, "task", "title");
+    for definition in [minted, moved] {
+        let pair = PairOfFiles::copied();
+        pair.change_old(|old| {
+            let second = event_after(old, definition, Entries::new());
+            old.events.push(second);
+        });
+        assert_eq!(pair.faults(), [Check::LeftRecordHoldsMore].into());
+    }
+}
+
+/// The checks that do not hold where both stores say `value` under fwd's property in the event.
+fn assert_not_to_be_named(label: &str, name: &str, event: Id, value: &Value) {
+    let property = own_property(&OLD, label, name);
+    let pair = PairOfFiles::copied();
+    pair.change_old(|old| {
+        entries(old.event(event)).insert(Property::Defined(property), Some(value.clone())).unwrap();
+    });
+    pair.change_new(|new| {
+        entries(new.event(became(event))).insert(Property::Defined(became(property)), Some(value.clone())).unwrap();
+    });
+    assert_eq!(pair.faults(), [Check::NamesALeftRecord].into(), "{label}.{name}");
+}
+
+#[test]
+fn the_id_of_a_record_that_is_not_carried_is_a_fault_though_the_new_store_has_it_as_it_was() {
+    let left = TABLE.component("text.quotation").unwrap().old_id;
+    let from = own_property(&OLD, "relation", "from_id");
+    let sets_it = OLD.events.iter().find(|event| event.entries().any(|(key, _)| *key == Property::Defined(from)));
+    assert_not_to_be_named("relation", "from_id", sets_it.unwrap().id, &Value::Reference(left));
+    let deep = Value::Json(json!({ "deep": [left.to_string()] }));
+    assert_not_to_be_named("task", "context", record("Sweep the pier"), &deep);
+}

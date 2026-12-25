@@ -9,6 +9,7 @@ use crate::kept_pair::{became, faults_after, PairOfFiles};
 use crate::store::{Entries, Event, Id, Operation, Origin, Property, Value};
 
 mod events;
+mod left;
 mod messages;
 mod rows;
 

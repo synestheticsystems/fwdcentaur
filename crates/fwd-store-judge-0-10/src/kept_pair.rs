@@ -15,7 +15,7 @@ use crate::findings::{Check, Findings, Side};
 use crate::folder::OLD_STORE;
 use crate::judgement::{judge_stores, Judgement};
 use crate::store::{
-    read, Event, Id, Operation, Places, Published, Record, Store, StoreFile, StoreWriter, Value, Writing,
+    read, Event, Former, Id, Operation, Places, Published, Record, Store, StoreFile, StoreWriter, Value, Writing,
 };
 
 /// The store that every record of the fixture's was carried to, and to which nothing was added yet but the
@@ -72,6 +72,10 @@ impl PairOfFiles {
 
     fn new_path(&self) -> PathBuf {
         self.folder.path().join("new.sqlite")
+    }
+
+    pub fn change_old(&self, change: impl FnOnce(&mut Events)) {
+        change_events::<Former>(&self.old_path(), &OLD, change);
     }
 
     pub fn change_new(&self, change: impl FnOnce(&mut Events)) {

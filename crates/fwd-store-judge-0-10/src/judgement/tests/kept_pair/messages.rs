@@ -1,8 +1,10 @@
-//! One message of the new store carried otherwise than the rules for its move have it.
+//! One message of the new store carried otherwise than the rules for its move have it, and one of the old store
+//! that no rule says how to carry.
 
-use crate::carried::{commons, commons_component, entries, own_property, OLD};
+use super::event_after;
+use crate::carried::{commons, commons_component, entries, own_property, Events, OLD};
 use crate::findings::Check;
-use crate::kept_pair::{became, faults_after};
+use crate::kept_pair::{became, faults_after, PairOfFiles};
 use crate::store::{Component, Event, Id, Operation, Property, Value};
 
 /// The fixture's message that begins with these words.
@@ -129,4 +131,64 @@ fn a_cleared_entry_of_before_a_message_was_edited_is_a_fault_where_it_is_kept() 
     });
     // The edit wrote the value that stands at present.
     assert_eq!(found, [Check::EntryAdded].into());
+}
+
+/// Whether the check does not hold once `change` is made to the old store's events, whatever became of them.
+fn assert_refused(change: impl FnOnce(&mut Events), check: Check) {
+    let pair = PairOfFiles::copied();
+    pair.change_old(change);
+    let found = pair.faults();
+    assert!(found.contains(&check), "{check:?}: {found:?}");
+}
+
+fn of_a_message(name: &str) -> Property {
+    Property::Defined(own_property(&OLD, "message", name))
+}
+
+#[test]
+fn an_old_message_with_an_editor_or_a_resolver_and_no_time_is_a_fault() {
+    let author = OLD.records[&message(PLAIN)].value(of_a_message("author")).cloned();
+    for name in ["edited_by", "resolved_by"] {
+        let change = |old: &mut Events| {
+            entries(old.event(message(PLAIN))).insert(of_a_message(name), author.clone()).unwrap();
+        };
+        assert_refused(change, Check::NameWithoutTime);
+    }
+}
+
+#[test]
+fn an_old_message_whose_edit_is_taken_back_is_a_fault() {
+    let edit = OLD.events_of(&OLD.records[&message(EDITED)]).last().unwrap().id;
+    let change = |old: &mut Events| {
+        let taken_back = event_after(old, edit, [(of_a_message("edited"), None)].into());
+        old.events.push(taken_back);
+    };
+    assert_refused(change, Check::EditCleared);
+}
+
+#[test]
+fn an_old_message_that_two_events_edit_or_resolve_first_is_a_fault() {
+    for words in [EDITED, RESOLVED] {
+        // What the second event of the message does is done once more beside it.
+        let second = OLD.events_of(&OLD.records[&message(words)]).last().unwrap();
+        let change = |old: &mut Events| old.events.push(Event { id: Id([9; 32]), nonce: [9; 32], ..second.clone() });
+        assert_refused(change, Check::FirstTimeTwice);
+    }
+}
+
+#[test]
+fn an_old_message_that_was_resolved_at_a_time_and_is_active_is_a_fault() {
+    let resolving = OLD.events_of(&OLD.records[&message(RESOLVED)]).last().unwrap().id;
+    let active = Some(Value::Text("active".to_owned()));
+    let change = |old: &mut Events| {
+        entries(old.event(resolving)).insert(of_a_message("status"), active).unwrap();
+    };
+    assert_refused(change, Check::ResolvedInAnotherStatus);
+}
+
+#[test]
+fn an_old_message_in_a_component_besides_its_own_is_a_fault() {
+    let task = Component::Defined(OLD.catalog.labelled("task").next().unwrap());
+    let change = |old: &mut Events| old.event(message(PLAIN)).operations.push(Operation::Membership(task));
+    assert_refused(change, Check::MessageInAnotherComponent);
 }
