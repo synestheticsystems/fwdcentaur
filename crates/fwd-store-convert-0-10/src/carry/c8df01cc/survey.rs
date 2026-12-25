@@ -57,6 +57,14 @@ impl Record {
         self.present.get(property)?.value.as_ref()
     }
 
+    /// The time that its event `event` bears.
+    ///
+    /// # Panics
+    /// Where it is no event of the record. The one that a present value names as its writer is.
+    pub fn time_of(&self, event: &Id32) -> u64 {
+        self.events.iter().find(|of| of.id == *event).expect("an event of the record").body.timestamp()
+    }
+
     /// The events of the record that `event` follows, whatever stands between them. Generations do not
     /// tell: of two events on different branches one can have the lower generation and not come before.
     pub fn before(&self, event: &Id32) -> HashSet<Id32> {

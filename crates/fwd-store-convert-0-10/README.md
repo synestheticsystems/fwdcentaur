@@ -74,7 +74,8 @@ A store of fwd's:
 - that lacks one of the definitions that the Commons minted, or has a record that is not carried and holds
   more than its creation event, which would be lost;
 - with a record of no kind that fwd writes, or of two; one that names no project that is carried, or two;
-- with a task on hold whose reason is blank, or a message that says already that it is such a reason;
+- with a task on hold whose reason is blank, or that names neither an assignee nor who made it, or a message
+  that says already that it is such a reason;
 - with a record that no list of fwd's would find once it is carried, or that fwd could not read: a task
   without a title or with labels that are no array of strings, a message without an author, a time or a text;
 - with more than 30,000 records of a kind in a project, or, of the kinds that the daemon reads over all

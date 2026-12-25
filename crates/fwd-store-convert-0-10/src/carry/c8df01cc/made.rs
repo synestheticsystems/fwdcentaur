@@ -22,6 +22,8 @@ pub struct Made {
     pub author: AuthorId,
     /// What the events written from now on are attested with.
     pub attestations: AttestationSet,
+    /// The time that the events written from now on bear, in place of one that none before had.
+    pub time: Option<u64>,
     /// Each with the record it is of, in the order they are written.
     events: Vec<(Id32, Id32, Clock, EventBody, AttestationSet)>,
 }
@@ -30,7 +32,7 @@ impl Made {
     /// A store that holds a system root and nothing else.
     pub fn with_a_root() -> Self {
         let (author, attestations) = (AuthorId::Unknown, AttestationSet::new());
-        let mut made = Self { root: Id32([0; 32]), author, attestations, events: Vec::new() };
+        let mut made = Self { root: Id32([0; 32]), author, attestations, time: None, events: Vec::new() };
         let item = (PropertyId::System(SystemProperty::Item), Some(Value::String("root".into())));
         made.root = made.create(None, operations(&[ModelId::System(SystemModel::System)], &[item]));
         made
@@ -42,7 +44,7 @@ impl Made {
         let mut events: Vec<_> = survey.records.iter().flat_map(|record| &record.events).cloned().collect();
         events.sort_by_key(|event| event.row);
         let events = events.into_iter().map(|e| (e.id, e.entity_id, e.parent, e.body, e.attestations)).collect();
-        Self { root: root.id, author: AuthorId::Unknown, attestations: AttestationSet::new(), events }
+        Self { root: root.id, author: AuthorId::Unknown, attestations: AttestationSet::new(), time: None, events }
     }
 
     /// Takes out every event of the records that `is_out`.
@@ -133,12 +135,12 @@ impl Made {
         PropertyId::EntityId(property)
     }
 
-    /// A nonce and a time that no event before had.
+    /// A nonce that no event before had, and a time.
     fn next(&self) -> ([u8; 32], u64) {
         let nth = self.events.len() as u64 + 1;
         let mut nonce = [0; 32];
         nonce[..8].copy_from_slice(&nth.to_le_bytes());
-        (nonce, nth)
+        (nonce, self.time.unwrap_or(nth))
     }
 
     pub fn head(&self, record: &Id32) -> Clock {

@@ -9,7 +9,7 @@ fn the_fixtures_holds_are_those_that_its_readme_tells_of() {
     let Holds { standing, entries, ended, replaced } = MadeStore::new().converted().holds;
     let readme = fixture::readme_of("migrated");
     let mut by_status: BTreeMap<&str, usize> = BTreeMap::new();
-    for Hold { task, status } in &standing {
+    for Hold { task, status, .. } in &standing {
         assert!(readme.contains(&format!("| `{task}` | ")), "the README has no hold of {task}");
         *by_status.entry(status).or_default() += 1;
     }
@@ -23,7 +23,14 @@ fn the_fixtures_holds_are_those_that_its_readme_tells_of() {
 
 #[test]
 fn a_task_gets_the_status_on_hold_where_it_was_open_or_in_progress() {
-    let applies = |status: &&str| Hold { task: Id32([0; 32]), status: status.to_string() }.applies();
+    let hold = |status: &str| Hold {
+        task: Id32([0; 32]),
+        status: status.into(),
+        reason: "Wait.".into(),
+        since: 0,
+        by: Id32([1; 32]),
+    };
+    let applies = |status: &&str| hold(status).applies();
     let every = ["proposed", "open", "in_progress", "in_review", "done", "cancelled", "rejected"];
     assert_eq!(every.iter().filter(|status| applies(status)).collect::<Vec<_>>(), [&"open", &"in_progress"]);
 }
@@ -49,6 +56,26 @@ fn a_hold_on_a_task_that_has_no_status_is_refused() {
     let task = store.task(&[("task.hold", string("Wait for tar.")), ("task.status", None)]);
     let refusal = store.refusal();
     assert!(matches!(refusal, Refusal::HoldOnNoStatus { task: of } if of == task), "{refusal}");
+}
+
+#[test]
+fn a_hold_on_a_task_that_names_neither_an_assignee_nor_who_made_it_is_refused() {
+    let mut store = MadeStore::new();
+    let task = store.task(&[("task.hold", string("Wait for tar.")), ("task.created_by", None)]);
+    let refusal = store.refusal();
+    assert!(matches!(refusal, Refusal::HoldByNobody { task: of } if of == task), "{refusal}");
+}
+
+#[test]
+fn a_hold_whose_time_is_no_number_of_fwds_is_refused() {
+    let mut store = MadeStore::new();
+    let on_hold = [("task.hold", string("Wait for tar."))];
+    store.made.time = Some(i64::MAX as u64);
+    store.task(&on_hold);
+    store.made.time = Some(i64::MAX as u64 + 1);
+    let task = store.task(&on_hold);
+    let refusal = store.refusal();
+    assert!(matches!(refusal, Refusal::HoldAtNoTime { task: of, .. } if of == task), "{refusal}");
 }
 
 #[test]

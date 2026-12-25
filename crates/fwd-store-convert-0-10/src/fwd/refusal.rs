@@ -61,6 +61,12 @@ pub enum Refusal {
     #[error("task {task} is on hold and has no status")]
     HoldOnNoStatus { task: Id32 },
     #[error(
+        "task {task} is on hold and names neither an assignee nor who made it, for whose words its reason is taken"
+    )]
+    HoldByNobody { task: Id32 },
+    #[error("task {task} was put on hold at {time}, which is more milliseconds than fwd can store")]
+    HoldAtNoTime { task: Id32, time: u64 },
+    #[error(
         "message {message} says already that it is the reason of a hold, which no build before the conversion wrote"
     )]
     HeldAlready { message: Id32 },

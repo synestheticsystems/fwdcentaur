@@ -10,7 +10,9 @@ use crate::fwd::former::kinds::{Kind, Kinds};
 use crate::fwd::former::own::Own;
 use crate::fwd::refusal::Refusal;
 
-/// The word under `move` in the context of the comment that says why a task is on hold.
+/// The key in a comment's context that says which move of its task it gives the reason of.
+pub const MOVE: &str = "move";
+/// The word under it in the comment that says why a task is on hold.
 pub const HELD: &str = "held";
 
 #[derive(Debug, Default)]
@@ -25,11 +27,19 @@ pub struct Holds {
     pub replaced: usize,
 }
 
+/// A hold that stands, with what the comment that says why is made of.
 #[derive(Debug)]
 pub struct Hold {
     pub task: Id32,
     /// The status the task kept.
     pub status: String,
+    /// As it was typed.
+    pub reason: String,
+    /// When the task was put on hold for that reason, in milliseconds.
+    pub since: i64,
+    /// The principal whose words the reason is taken for: who the task is assigned to now, and where that is
+    /// no one, who made it. The entry does not say who wrote it.
+    pub by: Id32,
 }
 
 impl Hold {
@@ -46,8 +56,8 @@ impl Holds {
     pub fn of(survey: &Survey, own: &Own, kinds: &Kinds) -> (Self, Vec<Refusal>) {
         let mut holds = Self::default();
         let mut refused = Vec::new();
-        let [hold, status] =
-            ["hold", "status"].map(|name| own.property(Kind::Task.component(), name).map(PropertyId::EntityId));
+        let [hold, status, assignee, maker] = ["hold", "status", "assignee", "created_by"]
+            .map(|name| own.property(Kind::Task.component(), name).map(PropertyId::EntityId));
         let context = own.property(Kind::Message.component(), "context").map(PropertyId::EntityId);
         for record in &survey.records {
             match kinds.kind(&record.id) {
@@ -63,18 +73,32 @@ impl Holds {
             }
             let Some(hold) = hold else { continue };
             holds.count(record, hold);
-            if let Some(Value::String(reason)) = record.value(&hold) {
-                if reason.trim().is_empty() {
-                    refused.push(Refusal::HoldWithoutReason { task: record.id });
-                }
-                let status = match status.and_then(|status| record.value(&status)) {
-                    Some(Value::String(status)) => status.clone(),
-                    _ => {
-                        refused.push(Refusal::HoldOnNoStatus { task: record.id });
-                        continue;
-                    }
-                };
-                holds.standing.push(Hold { task: record.id, status });
+            let Some(Value::String(reason)) = record.value(&hold) else { continue };
+            if reason.trim().is_empty() {
+                refused.push(Refusal::HoldWithoutReason { task: record.id });
+            }
+            let named = |principal: Option<PropertyId>| match record.value(&principal?) {
+                Some(Value::EntityId(principal)) => Some(*principal),
+                _ => None,
+            };
+            let status = match status.and_then(|status| record.value(&status)) {
+                Some(Value::String(status)) => Some(status.clone()),
+                _ => None,
+            };
+            let by = named(assignee).or_else(|| named(maker));
+            if status.is_none() {
+                refused.push(Refusal::HoldOnNoStatus { task: record.id });
+            }
+            if by.is_none() {
+                refused.push(Refusal::HoldByNobody { task: record.id });
+            }
+            let time = record.time_of(&record.present[&hold].rank.event_id);
+            let since = i64::try_from(time).ok();
+            if since.is_none() {
+                refused.push(Refusal::HoldAtNoTime { task: record.id, time });
+            }
+            if let (Some(status), Some(by), Some(since)) = (status, by, since) {
+                holds.standing.push(Hold { task: record.id, status, reason: reason.clone(), since, by });
             }
         }
         (holds, refused)
@@ -94,7 +118,7 @@ impl Holds {
 
 fn says_held(context: &Value) -> bool {
     let Value::Json(bytes) = context else { return false };
-    serde_json::from_slice::<Json>(bytes).is_ok_and(|context| context["move"] == HELD)
+    serde_json::from_slice::<Json>(bytes).is_ok_and(|context| context[MOVE] == HELD)
 }
 
 #[cfg(test)]
