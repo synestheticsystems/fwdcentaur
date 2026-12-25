@@ -120,6 +120,15 @@ impl Events {
         self.events.iter_mut().find(|event| event.id == id).unwrap()
     }
 
+    /// Takes the record out of the component, in the one event that adds it.
+    pub fn take_out(&mut self, record: Id, component: Component) {
+        let is_it = |does: &Operation| matches!(does, Operation::Membership(added) if *added == component);
+        let of_the_record = self.events.iter_mut().filter(|event| event.record == record);
+        let mut adding = of_the_record.filter(|event| event.operations.iter().any(is_it));
+        adding.next().unwrap().operations.retain(|does| !is_it(does));
+        assert!(adding.next().is_none(), "two events add {record} to {component:?}");
+    }
+
     /// Changes the values that events set under `property`, by event, a cleared one too.
     pub fn values(&mut self, property: Id) -> impl Iterator<Item = (Id, &mut Option<Value>)> {
         self.events.iter_mut().flat_map(move |event| {

@@ -37,19 +37,6 @@ fn one_in(label: &str) -> Id {
     *OLD.records.iter().find(|(_, record)| record.components.contains(&component)).unwrap().0
 }
 
-/// Takes the new record that `old` became out of the component, in whichever event it came to be in it.
-fn take_out(new: &mut Events, old: Id, component: Component) {
-    let is_it = |does: &Operation| matches!(does, Operation::Membership(added) if *added == component);
-    let of_the_record = new.events.iter_mut().filter(|event| event.record == partner(old));
-    let mut taken = 0;
-    for event in of_the_record {
-        let before = event.operations.len();
-        event.operations.retain(|does| !is_it(does));
-        taken += before - event.operations.len();
-    }
-    assert_eq!(taken, 1);
-}
-
 #[test]
 fn the_fixture_has_its_known_number_of_records_of_every_kind_in_each_project() {
     let known = [
@@ -110,7 +97,7 @@ fn a_record_out_of_a_component_that_its_kind_is_read_by_is_a_fault() {
         (message, of_the_commons("messaging.message")),
         (message, of_the_commons("records.created")),
     ] {
-        let found = faults_after(|new| take_out(new, old, component));
+        let found = faults_after(|new| new.take_out(partner(old), component));
         assert!(found.contains(&Check::NotInEveryComponentOfItsKind), "{old} {component:?} {found:?}");
     }
 }

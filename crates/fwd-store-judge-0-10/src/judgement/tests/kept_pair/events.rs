@@ -2,7 +2,7 @@
 
 use serde_json::json;
 
-use super::event_after;
+use super::{event_after, new_component, new_property};
 use crate::carried::{
     commons_component, creation, entries, general, own_property, record, rewrite, Events, OLD, TABLE,
 };
@@ -18,11 +18,6 @@ const UNTOUCHED: &str = "Sweep the pier";
 fn updates() -> Vec<Id> {
     let task = &OLD.records[&record(EDITED)];
     OLD.events_of(task).filter(|event| !event.is_creation()).map(|event| became(event.id)).collect()
-}
-
-/// What one of fwd's own properties that did not move has become.
-fn new_property(label: &str, name: &str) -> Property {
-    Property::Defined(became(own_property(&OLD, label, name)))
 }
 
 /// The first value that an event of the new store sets under the property and that `is_it` says yes to.
@@ -83,26 +78,26 @@ fn a_record_that_is_gone_is_a_fault() {
 }
 
 #[test]
-fn a_notification_that_nobody_was_sent_is_a_fault() {
-    let notification = became(OLD.catalog.labelled("notification").next().unwrap());
-    let found = faults_after(|new| {
-        let mut event = creation(Id([9; 32]));
-        event.operations.push(Operation::Membership(Component::Defined(notification)));
-        new.events.push(event);
-    });
-    assert_eq!(found, [Check::NewRecordWithoutPartner].into());
+fn a_notification_or_a_relation_that_the_old_store_does_not_have_is_a_fault() {
+    for label in ["notification", "relation"] {
+        let found = faults_after(|new| {
+            let mut event = creation(Id([9; 32]));
+            event.operations.push(Operation::Membership(new_component(label)));
+            new.events.push(event);
+        });
+        assert_eq!(found, [Check::NewRecordWithoutPartner].into(), "{label}");
+    }
 }
 
 #[test]
 fn an_undone_session_record_that_the_new_store_holds_is_a_fault() {
     let undone = own_property(&OLD, "sessionconversation", "undone");
-    let session = OLD.catalog.labelled("sessionconversation").next().unwrap();
     let mut records = OLD.records.values().filter(|record| record.value(Property::Defined(undone)).is_some());
     let made = OLD.creation_of(records.next().unwrap()).unwrap();
     let found = faults_after(|new| {
         let mut event = creation(Id([9; 32]));
         (event.nonce, event.timestamp) = (made.nonce, made.timestamp);
-        event.operations.push(Operation::Membership(Component::Defined(became(session))));
+        event.operations.push(Operation::Membership(new_component("sessionconversation")));
         new.events.push(event);
     });
     assert!(found.contains(&Check::LeftRecordWithPartner), "{found:?}");
@@ -159,10 +154,7 @@ fn an_anchor_key_over_the_old_repository_is_a_fault() {
 #[test]
 fn a_task_without_its_membership_in_the_title_is_a_fault() {
     let title = Component::Defined(general("title").0);
-    let found = faults_after(|new| {
-        let operations = &mut new.event(became(record(UNTOUCHED))).operations;
-        operations.retain(|does| !matches!(does, Operation::Membership(component) if *component == title));
-    });
+    let found = faults_after(|new| new.take_out(became(record(UNTOUCHED)), title));
     let expected = [Check::MembershipsDiffer, Check::ComponentsDiffer, Check::NotInEveryComponentOfItsKind];
     assert_eq!(found, expected.into());
 }

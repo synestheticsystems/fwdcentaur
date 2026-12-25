@@ -3,15 +3,27 @@
 
 use std::collections::BTreeMap;
 
-use crate::carried::{creation, entries, general, record, Events, OLD};
+use crate::carried::{creation, entries, general, own_property, record, Events, OLD};
 use crate::findings::Check;
-use crate::kept_pair::{became, faults_after, run, PairOfFolders};
-use crate::store::{Entries, Event, Id, Operation, Origin, Property, Value};
+use crate::kept_pair::{became, faults_after, run, PairOfFolders, NEW};
+use crate::store::{Component, Entries, Event, Id, Operation, Origin, Property, Value};
 
+mod added;
 mod events;
+mod kinds;
 mod left;
 mod messages;
 mod rows;
+
+/// What fwd's own component with this label has become.
+fn new_component(label: &str) -> Component {
+    Component::Defined(became(OLD.catalog.labelled(label).next().unwrap()))
+}
+
+/// What one of fwd's own properties that did not move has become.
+fn new_property(label: &str, name: &str) -> Property {
+    Property::Defined(became(own_property(&OLD, label, name)))
+}
 
 /// One event more on a record, after the event `parent`, that sets `entries`.
 fn event_after(events: &mut Events, parent: Id, entries: Entries) -> Event {
@@ -145,6 +157,20 @@ fn two_rows_exchanged_are_listed_under_their_table_and_fail_nothing() {
     let moved = order.iter().filter(|order| !order.out_of_place.is_empty());
     let moved: BTreeMap<&str, usize> = moved.map(|order| (&*order.component, order.out_of_place.len())).collect();
     assert_eq!(moved, [("notification", 1)].into());
+}
+
+#[test]
+fn a_comment_of_a_hold_put_before_every_message_is_listed_and_fails_nothing() {
+    let pair = PairOfFolders::copied();
+    let messages = &NEW.tables[&new_component("message")];
+    let comment = messages.ids.last().unwrap();
+    run(&pair.new_store(), &format!(r#"UPDATE "{}" SET "rowid" = 1 WHERE "id" = '{comment}'"#, messages.name));
+    let judgement = pair.judged();
+    assert!(judgement.passes(), "{judgement}");
+    let order = judgement.comparison.unwrap().row_order;
+    let before = order.iter().filter_map(|order| Some((&*order.component, order.added_before.as_ref()?)));
+    let before: BTreeMap<&str, &Vec<Id>> = before.collect();
+    assert_eq!(before, [("formerid", &vec![]), ("message", &vec![*comment])].into());
 }
 
 #[test]

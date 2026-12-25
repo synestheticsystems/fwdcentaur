@@ -98,12 +98,7 @@ fn what_a_message_answers_and_its_thread_exchanged_are_a_fault() {
 fn a_message_out_of_what_says_it_was_edited_or_resolved_and_one_in_it_for_nothing_are_faults() {
     for (words, label) in [(EDITED, "records.edited"), (RESOLVED, "records.closed")] {
         let component = Component::Defined(commons_component(label));
-        let out = faults_after(|new| {
-            let is_it = |does: &Operation| matches!(does, Operation::Membership(added) if *added == component);
-            let operations = &mut new.event(last_event(words)).operations;
-            assert!(operations.iter().any(is_it), "{label}");
-            operations.retain(|does| !is_it(does));
-        });
+        let out = faults_after(|new| new.take_out(became(message(words)), component));
         let expected = [Check::MembershipsDiffer, Check::ComponentsDiffer, Check::EditedOrResolvedDiffer];
         assert_eq!(out, &BTreeSet::from(expected) | &[Check::OperationsDiffer].into(), "{label}");
         let into = faults_after(|new| {

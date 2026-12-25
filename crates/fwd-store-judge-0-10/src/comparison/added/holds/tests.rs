@@ -88,10 +88,7 @@ fn a_comment_of_a_hold_made_wrong_and_put_right_by_a_second_event_is_a_fault() {
 #[test]
 fn a_comment_of_a_hold_out_of_one_of_its_components_or_in_another_shape_is_a_fault() {
     for component in [new_component("placement"), Component::Defined(commons_component("records.created"))] {
-        let found = faults_after(|new| {
-            let is_it = |does: &Operation| matches!(does, Operation::Membership(added) if *added == component);
-            new.event(comment()).operations.retain(|does| !is_it(does));
-        });
+        let found = faults_after(|new| new.take_out(comment(), component));
         assert_eq!(found, [Check::AddedRecordNotOfItsShape].into(), "{component:?}");
     }
     let found = faults_after(|new| new.event(comment()).operations.rotate_left(1));
