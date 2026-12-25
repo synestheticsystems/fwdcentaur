@@ -14,7 +14,7 @@ use crate::{
     thread_hook_stand_in, unbound_notice, App, Cli, Command, Format, Output,
 };
 use ankurah::EntityId;
-use ankurah_commons::records::ClosedView;
+use ankurah_commons::records::{ClosedView, TitleView};
 use anyhow::{Context as _, Result};
 use clap::Parser;
 use fwd_core::daemon;
@@ -369,8 +369,8 @@ impl Contents {
         whole_command: String,
     ) -> Result<Contents> {
         let scope = match scope {
-            Some(scope) => match graph.follow::<ScopeView>(scope).await? {
-                Followed::Held { found, .. } => Some((found.project_id()?, found.title()?)),
+            Some(scope) => match graph.follow::<(ScopeView, TitleView)>(scope).await? {
+                Followed::Held { found: (scope, title), .. } => Some((scope.project_id()?, title.title()?)),
                 Followed::NotHeld => None,
             },
             None => None,

@@ -117,16 +117,19 @@ impl Offer {
 pub fn offer(task: EntityId) -> Offer {
     let scopes = store::scopes();
     let snapshot = |id: EntityId| {
-        let scope = scopes.iter().find(|s| s.id() == id);
+        let scope = scopes.iter().find(|(s, _)| s.id() == id);
         ScopeSnapshot {
             id,
-            title: scope.and_then(|s| s.title().ok()).unwrap_or_else(|| fmt::short(id)),
-            status: scope.and_then(|s| s.status().ok()),
+            title: scope.and_then(|(_, title)| title.title().ok()).unwrap_or_else(|| fmt::short(id)),
+            status: scope.and_then(|(s, _)| s.status().ok()),
         }
     };
     let its = store::scopes_of_task(task).into_iter().map(snapshot).collect();
-    let mut active: Vec<ScopeSnapshot> =
-        scopes.iter().filter(|s| s.status().ok() == Some(ScopeStatus::Active)).map(|s| snapshot(s.id())).collect();
+    let mut active: Vec<ScopeSnapshot> = scopes
+        .iter()
+        .filter(|(s, _)| s.status().ok() == Some(ScopeStatus::Active))
+        .map(|(s, _)| snapshot(s.id()))
+        .collect();
     active.sort_by_key(|s| (s.title.to_lowercase(), s.id));
     Offer::new(its, active)
 }

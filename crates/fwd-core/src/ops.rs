@@ -20,6 +20,7 @@ use ankurah_commons::cognition::IntentionView;
 #[cfg(feature = "native")]
 use ankurah_commons::git::Repository;
 use ankurah_commons::git::RepositoryView;
+use ankurah_commons::records::{Title, TitleView};
 use anyhow::{anyhow, bail, Context as _, Result};
 use serde_json::{json, Value};
 
@@ -1107,7 +1108,8 @@ fn short_id(id: EntityId) -> String {
 /// A scope as the sentences name it: its title in quotes and the first eight characters of its id,
 /// `"Replication" (Ab3dEf12)`.
 async fn scope_named(graph: &ProjectGraph, scope: EntityId) -> String {
-    let title = graph.get::<ScopeView>(scope).await.ok().and_then(|s| s.title().ok()).unwrap_or_default();
+    let read = graph.get::<(ScopeView, TitleView)>(scope).await;
+    let title = read.ok().and_then(|(_, title)| title.title().ok()).unwrap_or_default();
     format!("\"{title}\" ({})", short_id(scope))
 }
 
@@ -2304,9 +2306,9 @@ pub async fn ready_tasks(graph: &ProjectGraph, me: Option<EntityId>) -> Result<V
 async fn scopes_worked_in(graph: &ProjectGraph, task: EntityId) -> Result<Vec<rules::ScopeSnapshot>> {
     let mut out = Vec::new();
     for id in worked_in(graph, task).await? {
-        out.push(match graph.follow::<ScopeView>(id).await? {
-            Followed::Held { project, found, .. } => {
-                rules::ScopeSnapshot { id, title: in_project(found.title()?, &project), status: Some(found.status()?) }
+        out.push(match graph.follow::<(ScopeView, TitleView)>(id).await? {
+            Followed::Held { project, found: (scope, title), .. } => {
+                rules::ScopeSnapshot { id, title: in_project(title.title()?, &project), status: Some(scope.status()?) }
             }
             Followed::NotHeld => rules::ScopeSnapshot { id, title: not_followed(&id.to_base64()), status: None },
         });
@@ -2767,20 +2769,17 @@ pub async fn create_scope(graph: &ProjectGraph, by: EntityId, spec: CreateScope)
     let (repo, branches) = scope_place(spec.repo, spec.branches)?;
     let t = now();
     let trx = graph.begin();
-    let id = trx
-        .create(&Scope {
-            project: graph.project(),
-            status: spec.status,
-            title: spec.title,
-            intention: spec.intention,
-            context: Json::new(json!({"repo": repo, "branches": branches})),
-            started: (spec.status != ScopeStatus::Planned).then_some(t),
-            ended: scope_closed(spec.status).then_some(t),
-            created_by: Ref::new(by),
-            created: t,
-        })
-        .await?
-        .id();
+    let scope = Scope {
+        project: graph.project(),
+        status: spec.status,
+        intention: spec.intention,
+        context: Json::new(json!({"repo": repo, "branches": branches})),
+        started: (spec.status != ScopeStatus::Planned).then_some(t),
+        ended: scope_closed(spec.status).then_some(t),
+        created_by: Ref::new(by),
+        created: t,
+    };
+    let id = trx.create(&(scope, Title { title: spec.title })).await?.0.id();
     trx.commit().await?;
     Ok(id)
 }
@@ -2841,10 +2840,10 @@ pub async fn edit_scope(graph: &ProjectGraph, scope: EntityId, edit: EditScope) 
     };
     let t = now();
     let trx = graph.begin();
-    let m = trx.edit(&view)?;
     if let Some(v) = edit.title {
-        m.title()?.set(&v)?;
+        trx.edit_part::<Title>(&view).await?.title()?.set(&v)?;
     }
+    let m = trx.edit(&view)?;
     if let Some(v) = intention {
         m.intention()?.replace(&v)?;
     }
@@ -2899,7 +2898,7 @@ fn scope_place(repo: Option<String>, branches: Vec<String>) -> Result<(Option<St
     Ok((repo, named))
 }
 
-/// Gives a scope a new name (stored as its `title`); a blank one is refused.
+/// Gives a scope a new name, its `Title`; a blank one is refused.
 pub async fn rename_scope(graph: &ProjectGraph, scope: EntityId, name: &str) -> Result<()> {
     edit_scope(graph, scope, EditScope { title: Some(name.to_string()), ..EditScope::default() }).await
 }
@@ -2933,6 +2932,15 @@ pub async fn update_scope_context(
     trx.edit(&view)?.context()?.set(&Json::new(context.clone()))?;
     trx.commit().await?;
     Ok(context)
+}
+
+/// `scopes`, as a read of the project's graph gave them, in the order every list of the command
+/// line's shows scopes in: the one made first first, and two made at the same moment by their ids. A
+/// read promises no order, so a list that did not sort would be in another from one command to the
+/// next. A scope whose making cannot be read comes first, and is refused by what prints it.
+pub fn scopes_oldest_first(mut scopes: Vec<(ScopeView, TitleView)>) -> Vec<(ScopeView, TitleView)> {
+    scopes.sort_by_cached_key(|(s, _)| (s.created().unwrap_or(0), s.id()));
+    scopes
 }
 
 /// Moves a scope to `status`, recording when it started and when it ended as [`edit_scope`] does.
@@ -4509,10 +4517,10 @@ pub fn json_of_relation(r: &RelationView) -> Result<Value> {
     }))
 }
 
-pub fn json_of_scope(s: &ScopeView) -> Result<Value> {
+pub fn json_of_scope((s, title): &(ScopeView, TitleView)) -> Result<Value> {
     Ok(json!({
         "id": s.id().to_base64(),
-        "title": s.title()?,
+        "title": title.title()?,
         "status": s.status()?.to_string(),
         "intention": text(s.intention())?,
         "context": Value::from(s.context()?),
@@ -4911,8 +4919,9 @@ fn matching<'a>(
 /// says so rather than listing nothing.
 pub async fn resolve_scope(graph: &ProjectGraph, name: &str) -> Result<EntityId> {
     let wanted = name.trim();
-    let scopes: Vec<ScopeView> = graph.all().await?;
-    let held: Vec<(EntityId, String)> = scopes.iter().map(|s| (s.id(), s.title().unwrap_or_default())).collect();
+    let scopes = scopes_oldest_first(graph.all().await?);
+    let held: Vec<(EntityId, String)> =
+        scopes.iter().map(|(s, title)| (s.id(), title.title().unwrap_or_default())).collect();
     if let Some(scope) = scope_titled(wanted, &held)? {
         return Ok(scope);
     }

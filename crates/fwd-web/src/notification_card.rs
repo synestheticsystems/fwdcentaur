@@ -173,7 +173,7 @@ impl Names for StoreNames {
         })
     }
     fn scope_name(&self, id: EntityId) -> Option<String> {
-        store::scope(id).map(|s| store::named(s.title().unwrap_or_default(), &s))
+        store::scope(id).map(|(s, title)| store::named(title.title().unwrap_or_default(), &s))
     }
     fn anchor(&self, id: EntityId) -> Option<(String, Option<(i64, i64)>)> {
         let a = store::anchor(id)?;

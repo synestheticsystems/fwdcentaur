@@ -15,6 +15,7 @@ use crate::ops;
 use crate::project_graph::{Followed, ProjectGraph};
 use crate::rules::DecisionMove;
 use ankurah::EntityId;
+use ankurah_commons::records::TitleView;
 use anyhow::Result;
 use std::collections::HashMap;
 
@@ -245,13 +246,13 @@ pub async fn entries(graph: &ProjectGraph) -> Result<Vec<Entry>> {
             .and_then(|p| p.handle().ok())
             .unwrap_or_else(|| id.to_base64()[..8].to_string())
     };
-    let scopes: Vec<ScopeView> = graph.all().await?;
+    let scopes: Vec<(ScopeView, TitleView)> = graph.all().await?;
     let scope_name = |id: EntityId| ScopeName {
         id,
         name: scopes
             .iter()
-            .find(|s| s.id() == id)
-            .and_then(|s| s.title().ok())
+            .find(|(s, _)| s.id() == id)
+            .and_then(|(_, title)| title.title().ok())
             .filter(|t| !t.trim().is_empty())
             .unwrap_or_else(|| id.to_base64()[..8].to_string()),
     };

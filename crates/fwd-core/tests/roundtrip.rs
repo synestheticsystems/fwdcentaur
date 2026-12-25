@@ -9,6 +9,7 @@ use ankurah::{
     EntityId, Node, PermissiveAgent,
 };
 use ankurah_commons::git::Repository;
+use ankurah_commons::records::Title;
 use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::Result;
 use fwd_core::durable;
@@ -66,18 +67,21 @@ async fn populate(node: &Node<SqliteStorageEngine, PermissiveAgent>) -> Result<I
     let repo = trx.create(&(Placement { project: Ref::new(project) }, repository)).await?.0.id();
 
     let scope = trx
-        .create(&Scope {
-            project: Ref::new(project),
-            status: ScopeStatus::Active,
-            title: "Inbox delivery for Claude sessions".into(),
-            intention: "Get a comment on code to an implementer mid-task.".into(),
-            context: Json::new(serde_json::json!({"repo_id": repo.to_base64(), "branch": "feat/inbox"})),
-            started: Some(now),
-            ended: None,
-            created_by: Ref::new(daniel),
-            created: now,
-        })
+        .create(&(
+            Scope {
+                project: Ref::new(project),
+                status: ScopeStatus::Active,
+                intention: "Get a comment on code to an implementer mid-task.".into(),
+                context: Json::new(serde_json::json!({"repo_id": repo.to_base64(), "branch": "feat/inbox"})),
+                started: Some(now),
+                ended: None,
+                created_by: Ref::new(daniel),
+                created: now,
+            },
+            Title { title: "Inbox delivery for Claude sessions".into() },
+        ))
         .await?
+        .0
         .id();
 
     let task = |title: &str, status: TaskStatus| Task {

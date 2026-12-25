@@ -775,7 +775,9 @@ string_enum_property!(ScopeStatus);
 /// An area of work, which anyone may work in and several people and agents share
 /// (docs/DECISIONS.md, D108, "A scope has no owner: scopes are not assigned to principals"). Tasks
 /// attach through `worked_in` relations; who does a task is its `assignee`. Local-only fields
-/// (working directory, worktree, attached sessions) live in the daemon, not here.
+/// (working directory, worktree, attached sessions) live in the daemon, not here. A scope's title is
+/// the Commons' `Title`, which every scope carries beside this, so a read of a scope that shows its
+/// title names both: `(ScopeView, TitleView)`.
 #[derive(Component, Debug, Clone, Serialize, Deserialize)]
 pub struct Scope {
     /// The project the record belongs to, set when it is made; only a move to another project
@@ -783,8 +785,6 @@ pub struct Scope {
     pub project: Ref<Project>,
     #[active_type(LWW)]
     pub status: ScopeStatus,
-    #[active_type(LWW)]
-    pub title: String,
     /// What the work in it is trying to achieve.
     #[active_type(YrsString)]
     pub intention: String,

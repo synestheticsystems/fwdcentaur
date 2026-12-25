@@ -13,7 +13,10 @@ use common::Scratch;
 use fwd_core::daemon::{self, Autostart};
 use fwd_core::model::{AgentRole, PrincipalKind};
 use fwd_core::project::{self, Paths};
-use fwd_core::{intentions, ops};
+use fwd_core::{
+    intentions,
+    ops::{self, CreateScope},
+};
 use rusqlite::{Connection, OpenFlags};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -62,10 +65,11 @@ impl Store {
 }
 
 /// The nine components of the Commons that fwd writes, each with the write that is its first use
-/// here: an intention recorded in someone else's words, with the quotation of them; its rewording;
-/// its end; and a repository that code is anchored in. Someone else's words come first, since the
-/// daemon binds `Attribution` itself once it routes a comment on an intention, as a rewording
-/// writes one, to whoever's words it is in.
+/// here: a scope, whose title is the first `Title`; an intention recorded in someone else's words,
+/// with the quotation of them; its rewording; its end; and a repository that code is anchored in.
+/// Someone else's words come before any other of an intention, since the daemon binds `Attribution`
+/// itself once it routes a comment on an intention, as a rewording writes one, to whoever's words it
+/// is in.
 #[tokio::test]
 async fn a_client_is_the_first_in_a_store_to_write_each_of_the_commons_components_and_waits_for_none() -> Result<()> {
     let root = Scratch::new()?;
@@ -81,9 +85,11 @@ async fn a_client_is_the_first_in_a_store_to_write_each_of_the_commons_component
     let tide = ops::add_principal(graph, "impl-tide", Some(AgentRole::Implementer), None, None, None, None).await?;
     let mut store = Store { had: tables_and_columns(&paths)?.0, paths: paths.clone() };
 
+    ops::create_scope(graph, ines, CreateScope { title: "Reading".into(), ..Default::default() }).await?;
+    store.first_used("making a scope", &["scope", "title"])?;
     let words = "The list stays.".to_string();
     let hers = intentions::create(graph, tide, "Readers keep their place", words, Some(ines)).await?;
-    let made = ["intention", "title", "description", "created", "quotation", "attribution"];
+    let made = ["intention", "description", "created", "quotation", "attribution"];
     store.first_used("recording an intention in someone else's words", &made)?;
     intentions::reword(graph, ines, &hers, Some("Readers keep their places"), None, None, None).await?;
     store.first_used("rewording an intention", &["edited"])?;

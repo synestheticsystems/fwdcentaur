@@ -40,6 +40,7 @@ use ankurah::changes::{ChangeSet, ItemChange};
 use ankurah::component::Views;
 use ankurah::signals::{Get as AnkurahGet, Subscribe, SubscriptionGuard};
 use ankurah::{EntityId, LiveQuery, View};
+use ankurah_commons::records::TitleView;
 use fwd_core::dormancy;
 use fwd_core::former_ids::FormerIds;
 use fwd_core::model::*;
@@ -87,7 +88,7 @@ struct Store {
     projects: LiveQuery<ProjectView>,
     /// The collections the page reads beside its tasks and their relations, each opened only when
     /// the page names it.
-    scopes: Option<Records<ScopeView>>,
+    scopes: Option<Records<(ScopeView, TitleView)>>,
     principals: Option<Records<PrincipalView>>,
     messages: Option<Records<MessageView>>,
     anchors: Option<Records<CodeAnchorView>>,
@@ -215,7 +216,7 @@ pub fn open_with(tasks: Tasks, reads: &[Collection]) -> Result<(), String> {
         .map_err(refused("relations made elsewhere"))?;
     let projects = graph.query_projects().map_err(refused("projects"))?;
     let scopes = named(Collection::Scopes)
-        .then(|| records(&graph, graph.query_all::<ScopeView>()).map_err(refused("scopes")))
+        .then(|| records(&graph, graph.query_all::<(ScopeView, TitleView)>()).map_err(refused("scopes")))
         .transpose()?;
     let principals = named(Collection::Principals)
         .then(|| records(&graph, graph.query_all::<PrincipalView>()).map_err(refused("principals")))
@@ -301,7 +302,7 @@ fn task_records(store: &Store) -> &Records<TaskView> {
 fn relation_records(store: &Store) -> &Records<RelationView> {
     &store.relations
 }
-fn scope_records(store: &Store) -> &Records<ScopeView> {
+fn scope_records(store: &Store) -> &Records<(ScopeView, TitleView)> {
     opened(&store.scopes, Collection::Scopes)
 }
 fn principal_records(store: &Store) -> &Records<PrincipalView> {
@@ -323,7 +324,8 @@ pub fn tasks() -> Vec<TaskView> {
 pub fn relations() -> Vec<RelationView> {
     store().relations.listed.get()
 }
-pub fn scopes() -> Vec<ScopeView> {
+/// Every scope of the project, each with its title.
+pub fn scopes() -> Vec<(ScopeView, TitleView)> {
     scope_records(store()).listed.get()
 }
 pub fn principals() -> Vec<PrincipalView> {
@@ -654,7 +656,7 @@ fn answer_for<R: RecordViews>(records: fn(&Store) -> &Records<R>, id: EntityId) 
 pub fn task(id: EntityId) -> Option<TaskView> {
     look_up(task_records, id)
 }
-pub fn scope(id: EntityId) -> Option<ScopeView> {
+pub fn scope(id: EntityId) -> Option<(ScopeView, TitleView)> {
     look_up(scope_records, id)
 }
 pub fn message(id: EntityId) -> Option<MessageView> {
@@ -925,7 +927,7 @@ pub fn scope_titles_of(id: EntityId) -> Vec<String> {
 struct Held {
     tasks: Vec<TaskView>,
     relations: Vec<RelationView>,
-    scopes: Vec<ScopeView>,
+    scopes: Vec<(ScopeView, TitleView)>,
     messages: Vec<MessageView>,
 }
 
@@ -1126,7 +1128,7 @@ pub fn handle_beside<V: InProjectView>(author: EntityId, record: &V) -> String {
 /// has no owner: scopes are not assigned to principals").
 pub fn scope_label(scope: EntityId) -> String {
     match self::scope(scope) {
-        Some(s) => named(s.title().unwrap_or_default(), &s),
+        Some((s, title)) => named(title.title().unwrap_or_default(), &s),
         None => unheld(scope, Some(Model::Scope)),
     }
 }

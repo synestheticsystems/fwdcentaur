@@ -21,6 +21,7 @@ use crate::model::*;
 use crate::project_graph::ProjectGraph;
 use crate::routing::{self, Why};
 use ankurah::EntityId;
+use ankurah_commons::records::TitleView;
 use anyhow::Result;
 use serde_json::Value;
 use std::cell::RefCell;
@@ -999,8 +1000,9 @@ async fn fetch(graph: &ProjectGraph, f: &mut Fetched, want: Want, id: EntityId) 
             }
         }
         Want::Scope => {
-            if let Held { project, found, .. } = graph.follow::<ScopeView>(id).await? {
-                f.scopes.insert(id, in_project(found.title()?, &project));
+            if let Held { project, found, .. } = graph.follow::<(ScopeView, TitleView)>(id).await? {
+                let (_, title) = found;
+                f.scopes.insert(id, in_project(title.title()?, &project));
             }
         }
         Want::Anchor => {

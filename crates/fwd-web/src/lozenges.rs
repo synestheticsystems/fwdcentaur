@@ -677,7 +677,7 @@ fn elsewhere(target: Target) -> Option<ProjectRecord> {
         Target::Task(id) => store::task(id).and_then(|v| store::elsewhere(&v)),
         Target::Decision(id) => store::decision(id).and_then(|v| store::elsewhere(&v)),
         Target::Message(id) => store::message(id).and_then(|v| store::elsewhere(&v)),
-        Target::Scope(id) => store::scope(id).and_then(|v| store::elsewhere(&v)),
+        Target::Scope(id) => store::scope(id).and_then(|(v, _)| store::elsewhere(&v)),
         Target::Anchor(id) | Target::File(id, _) => store::anchor(id).and_then(|v| store::elsewhere(&v)),
         Target::Principal(_) | Target::Unknown(_) => None,
     }
@@ -742,7 +742,7 @@ fn end(id: EntityId, readiness: bool) -> (End, Option<i64>) {
             (End::Task { status: t.status().unwrap_or(TaskStatus::Proposed), blocked }, t.created().ok())
         }),
         Some(Model::Message) => (End::Message, store::message(id).and_then(|m| m.created().ok())),
-        Some(Model::Scope) => (End::Scope, store::scope(id).and_then(|s| s.created().ok())),
+        Some(Model::Scope) => (End::Scope, store::scope(id).and_then(|(s, _)| s.created().ok())),
         Some(Model::Anchor) => (End::Anchor, store::anchor(id).and_then(|a| a.created().ok())),
         Some(Model::Principal) => (End::Principal, None),
         None => (End::Unknown, None),
@@ -1071,9 +1071,11 @@ fn few_words(target: Target) -> String {
             Some(Model::Task),
             store::task(id).map(|t| store::named(task_words(&t.title().unwrap_or_default()), &t)),
         ),
-        Target::Scope(id) => {
-            (id, Some(Model::Scope), store::scope(id).map(|s| store::named(s.title().unwrap_or_default(), &s)))
-        }
+        Target::Scope(id) => (
+            id,
+            Some(Model::Scope),
+            store::scope(id).map(|(s, title)| store::named(title.title().unwrap_or_default(), &s)),
+        ),
         Target::Anchor(id) => (id, Some(Model::Anchor), anchor_row::name(id)),
         Target::File(id, version) => (id, Some(Model::Anchor), anchor_row::file_name(id, &version.version())),
         Target::Principal(id) => (id, Some(Model::Principal), person::name(id)),
@@ -1453,12 +1455,12 @@ fn message_preview(id: EntityId) -> AnyView {
 
 fn scope_preview(id: EntityId) -> AnyView {
     (move || {
-        let Some(s) = store::scope(id) else {
+        let Some((s, title)) = store::scope(id) else {
             return view! { <p class="muted">{empty::absent(id, Some(Model::Scope))}</p> }.into_any();
         };
         let intention = ops::text(s.intention()).unwrap_or_default();
         view! {
-            <div class="loz-preview-head"><strong>{store::named(s.title().unwrap_or_default(), &s)}</strong></div>
+            <div class="loz-preview-head"><strong>{store::named(title.title().unwrap_or_default(), &s)}</strong></div>
             <div class="pills">
                 {s.status().ok().map(|st| view! { <span class=format!("pill scope-{st}")>{st.to_string()}</span> })}
             </div>

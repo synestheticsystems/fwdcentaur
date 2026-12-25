@@ -1039,6 +1039,7 @@ name = "fwd-web"
 version = "0.0.1"
 dependencies = [
  "ankurah",
+ "ankurah-commons",
  "ankurah-signals",
  "ankurah-storage-indexeddb-wasm",
  "ankurah-websocket-client-wasm",

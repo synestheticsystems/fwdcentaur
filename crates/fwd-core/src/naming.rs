@@ -23,6 +23,7 @@ use crate::ops;
 use crate::project_graph::ProjectGraph;
 use crate::query::with_id;
 use ankurah::EntityId;
+use ankurah_commons::records::TitleView;
 use anyhow::Result;
 use std::collections::HashMap;
 
@@ -361,7 +362,8 @@ pub struct Work<'a> {
     /// The `worked_in` relations that say where each task is worked; other relations are passed
     /// over.
     pub relations: &'a [RelationView],
-    pub scopes: &'a [ScopeView],
+    /// Each with its title, which is what [`scope_titles`] names it by.
+    pub scopes: &'a [(ScopeView, TitleView)],
     /// The messages whose authors' scopes are asked for; others are passed over.
     pub messages: &'a [MessageView],
 }
@@ -396,7 +398,7 @@ pub fn scopes_of(principal: EntityId, work: &Work) -> Vec<EntityId> {
             saw(scopes_of_task(t.id()), t.created().unwrap_or(0));
         }
     }
-    for s in work.scopes {
+    for (s, _) in work.scopes {
         if s.created_by().ok().and_then(|r| r.id().ok()) == Some(principal) {
             saw(vec![s.id()], s.created().unwrap_or(0));
         }
@@ -411,15 +413,19 @@ pub fn scopes_of(principal: EntityId, work: &Work) -> Vec<EntityId> {
             saw(scopes_of_task(task), when);
         }
     }
-    let held: std::collections::HashSet<EntityId> = work.scopes.iter().map(|s| s.id()).collect();
+    let held: std::collections::HashSet<EntityId> = work.scopes.iter().map(|(s, _)| s.id()).collect();
     let mut found: Vec<(EntityId, i64)> = latest.into_iter().filter(|(s, _)| held.contains(s)).collect();
     found.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
     found.into_iter().map(|(s, _)| s).collect()
 }
 
 /// The titles of `scopes`, in their order, as `held` holds them.
-pub fn scope_titles(scopes: &[EntityId], held: &[ScopeView]) -> Vec<String> {
-    scopes.iter().filter_map(|id| held.iter().find(|s| s.id() == *id)).map(|s| s.title().unwrap_or_default()).collect()
+pub fn scope_titles(scopes: &[EntityId], held: &[(ScopeView, TitleView)]) -> Vec<String> {
+    scopes
+        .iter()
+        .filter_map(|id| held.iter().find(|(s, _)| s.id() == *id))
+        .map(|(_, title)| title.title().unwrap_or_default())
+        .collect()
 }
 
 /// The work of some principals, fetched for a command: every task, the relations that say where
@@ -427,7 +433,7 @@ pub fn scope_titles(scopes: &[EntityId], held: &[ScopeView]) -> Vec<String> {
 pub struct Loaded {
     tasks: Vec<TaskView>,
     relations: Vec<RelationView>,
-    scopes: Vec<ScopeView>,
+    scopes: Vec<(ScopeView, TitleView)>,
     messages: Vec<MessageView>,
 }
 

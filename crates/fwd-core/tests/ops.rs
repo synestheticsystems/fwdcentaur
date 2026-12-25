@@ -3,6 +3,7 @@
 
 use ankurah::policy::DEFAULT_CONTEXT;
 use ankurah::EntityId;
+use ankurah_commons::records::TitleView;
 use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::Result;
 use fwd_core::durable;
@@ -1288,10 +1289,10 @@ async fn a_scope_takes_any_name_but_a_blank_one() -> Result<()> {
     let graph = project().await?;
     let c = cast(&graph).await?;
     ops::rename_scope(&graph, c.scope, "Comments reach agents mid-task").await?;
-    let scope: ScopeView = graph.get(c.scope).await?;
-    assert_eq!(scope.title()?, "Comments reach agents mid-task");
+    let title_now = async || -> Result<String> { Ok(graph.get::<(ScopeView, TitleView)>(c.scope).await?.1.title()?) };
+    assert_eq!(title_now().await?, "Comments reach agents mid-task");
     assert!(ops::rename_scope(&graph, c.scope, "  ").await.is_err(), "a blank name is refused");
-    assert_eq!(graph.get::<ScopeView>(c.scope).await?.title()?, "Comments reach agents mid-task");
+    assert_eq!(title_now().await?, "Comments reach agents mid-task");
     Ok(())
 }
 
@@ -1317,9 +1318,10 @@ async fn a_scope_is_made_and_edited_a_field_at_a_time() -> Result<()> {
         status: ScopeStatus::Planned,
     };
     let id = ops::create_scope(&graph, c.daniel, spec).await?;
-    let s: ScopeView = graph.get(id).await?;
+    let made: (ScopeView, TitleView) = graph.get(id).await?;
+    let s = &made.0;
     assert_eq!((s.status()?, s.started()?, s.created_by()?.id()?), (ScopeStatus::Planned, None, c.daniel));
-    let shown = ops::json_of_scope(&s)?;
+    let shown = ops::json_of_scope(&made)?;
     assert_eq!(shown["context"]["repo"], "github.com/synesthetic/fwdcentaur", "a remote URL is stored as its key");
     assert_eq!(shown["branches"], json!(["main", "feat/hosting"]), "each branch once, trimmed, no blanks");
 
@@ -1338,8 +1340,8 @@ async fn a_scope_is_made_and_edited_a_field_at_a_time() -> Result<()> {
     assert!(err.to_string().contains("needs the repository"), "{err}");
     let blank = EditScope { title: Some(" ".into()), status: Some(ScopeStatus::Active), ..Default::default() };
     assert!(ops::edit_scope(&graph, id, blank).await.is_err());
-    let s: ScopeView = graph.get(id).await?;
-    assert_eq!((s.title()?, s.status()?), ("Hosting".to_string(), ScopeStatus::Planned));
+    let (s, title): (ScopeView, TitleView) = graph.get(id).await?;
+    assert_eq!((title.title()?, s.status()?), ("Hosting".to_string(), ScopeStatus::Planned));
     // With its branches gone, the repository may go too.
     ops::edit_scope(&graph, id, EditScope { repo: Some(None), branches: Some(vec![]), ..Default::default() }).await?;
     assert_eq!(ops::json_of_scope(&graph.get(id).await?)?["context"], json!({"repo": null, "branches": []}));

@@ -86,7 +86,10 @@ fn name(choice: ScopeChoice, label: &str) -> String {
 pub fn ordered_scopes() -> Vec<(EntityId, String)> {
     let mut scopes: Vec<(bool, String, EntityId)> = store::scopes()
         .iter()
-        .map(|s| (s.status().ok() != Some(ScopeStatus::Active), s.title().unwrap_or_default().to_lowercase(), s.id()))
+        .map(|(s, title)| {
+            let not_active = s.status().ok() != Some(ScopeStatus::Active);
+            (not_active, title.title().unwrap_or_default().to_lowercase(), s.id())
+        })
         .collect();
     scopes.sort();
     scopes.into_iter().map(|(_, _, id)| (id, store::scope_label(id))).collect()
@@ -328,7 +331,7 @@ fn opening_scope() -> ScopeChoice {
         .collect();
     let scopes: Vec<ScopeFacts> = store::scopes()
         .iter()
-        .map(|s| ScopeFacts {
+        .map(|(s, _)| ScopeFacts {
             id: s.id(),
             active: s.status().ok() == Some(ScopeStatus::Active),
             started: s.started().ok().flatten(),

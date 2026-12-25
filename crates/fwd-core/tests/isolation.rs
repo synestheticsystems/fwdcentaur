@@ -12,12 +12,13 @@ use ankurah::changes::ChangeSet;
 use ankurah::property::{Json, Ref};
 use ankurah::signals::{Get, Subscribe};
 use ankurah::{policy::DEFAULT_CONTEXT, Context, EntityId, LiveQuery, View};
+use ankurah_commons::records::TitleView;
 use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::Result;
 use fwd_core::durable;
 use fwd_core::model::*;
 use fwd_core::ops::{self, CreateDecision, CreateScope, CreateTask, Kind, MessageContext};
-use fwd_core::project_graph::{Followed, InProjectView, ProjectGraph, ProjectGraphError, Whose};
+use fwd_core::project_graph::{Followed, ProjectGraph, ProjectGraphError, RecordViews, Whose};
 use fwd_core::query::with_id;
 use fwd_core::rules::{DecisionMove, Verb};
 use fwd_core::{decision_log, naming, routing};
@@ -355,13 +356,13 @@ struct Heard {
 }
 
 impl Heard {
-    fn on<V: InProjectView>(query: &LiveQuery<V>) -> Heard {
+    fn on<R: RecordViews>(query: &LiveQuery<R>) -> Heard {
         let named = Arc::new(Mutex::new(Vec::new()));
         let (tx, arrived) = mpsc::unbounded_channel();
         let kept = named.clone();
-        let _guard = query.subscribe(move |changes: ChangeSet<V>| {
+        let _guard = query.subscribe(move |changes: ChangeSet<R>| {
             for change in &changes.changes {
-                let id = change.entity().id();
+                let id = change.entity().own().id();
                 kept.lock().expect("heard").push(id);
                 let _ = tx.send(id);
             }
@@ -392,9 +393,9 @@ struct Opened {
 }
 
 impl Opened {
-    fn on<V: InProjectView + Clone + Send + Sync + 'static>(name: &'static str, query: LiveQuery<V>) -> Opened {
+    fn on<R: RecordViews>(name: &'static str, query: LiveQuery<R>) -> Opened {
         let heard = Heard::on(&query);
-        Opened { name, heard, holds: Box::new(move || query.get().iter().map(View::id).collect()) }
+        Opened { name, heard, holds: Box::new(move || query.get().iter().map(|read| read.own().id()).collect()) }
     }
 }
 
@@ -412,7 +413,7 @@ impl Standing {
         Ok(Standing(vec![
             Opened::on("tasks", graph.query_all::<TaskView>()?),
             Opened::on("relations", graph.query_all::<RelationView>()?),
-            Opened::on("scopes", graph.query_all::<ScopeView>()?),
+            Opened::on("scopes", graph.query_all::<(ScopeView, TitleView)>()?),
             Opened::on("principals", graph.query_all::<PrincipalView>()?),
             Opened::on("messages", graph.query_all::<MessageView>()?),
             Opened::on("anchors", graph.query_all::<CodeAnchorView>()?),

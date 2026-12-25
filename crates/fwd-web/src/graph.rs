@@ -58,6 +58,7 @@ use crate::scope_filter::ScopeChoice;
 use crate::tasks::TaskDetail;
 use crate::{clock, fmt, page_state, session, store};
 use ankurah::EntityId;
+use ankurah_commons::records::TitleView;
 use fwd_core::model::*;
 use fwd_core::not_before;
 use fwd_core::ops;
@@ -699,7 +700,7 @@ fn render(
     laid: &layout::Layout,
     tasks: &[TaskView],
     relations: &[RelationView],
-    scopes: &[ScopeView],
+    scopes: &[(ScopeView, TitleView)],
     messages: &[MessageView],
     choice: ScopeChoice,
     selected: Option<EntityId>,
@@ -711,7 +712,8 @@ fn render(
     // The status each task is shown with: one on hold is drawn as on hold.
     let status_of =
         |id: &EntityId| by_id.get(id).and_then(|t| ops::shown_status(t).ok()).unwrap_or(ShownStatus::Proposed);
-    let scope_title = |scope: EntityId| scopes.iter().find(|s| s.id() == scope).and_then(|s| s.title().ok());
+    let scope_title =
+        |scope: EntityId| scopes.iter().find(|(s, _)| s.id() == scope).and_then(|(_, title)| title.title().ok());
     let scopes_of = |id: &EntityId| store::scopes_of_task(*id);
     let scope_name = |id: &EntityId| scope_words(&scopes_of(id), scope_title);
     let focus = selected.and_then(|selected| focus(plan, selected));
