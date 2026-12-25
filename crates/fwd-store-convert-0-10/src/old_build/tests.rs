@@ -125,14 +125,14 @@ fn no_project_is_asked_for_before_the_daemon_answers_and_none_where_it_does_not(
     done.unwrap();
     assert_eq!(stand_in.calls().len(), 4);
 
-    let silent = "echo $$ > \"$here/daemon.pid\"; echo opening; sleep 600";
+    let silent = "echo opening; sleep 600";
     let Checked { done, told, stand_in } =
         checked(StandIn::for_the_old_build().on("serve", silent), SHORT, Stop::NEVER);
     assert!(matches!(done, Err(OldBuildError::DaemonSilent(SHORT))), "{done:?}");
     assert!(told.contains("the daemon printed:\nopening"), "{told}");
     assert_eq!(stand_in.calls().len(), 1);
 
-    let ends = "echo $$ > \"$here/daemon.pid\"; echo 'no store' >&2; exit 1";
+    let ends = "echo 'no store' >&2; exit 1";
     let Checked { done, told, stand_in } =
         checked(StandIn::for_the_old_build().on("serve", ends), PATIENT, Stop::NEVER);
     assert!(matches!(done, Err(OldBuildError::DaemonEnded(status)) if status.code() == Some(1)), "{done:?}");
