@@ -4,6 +4,7 @@
 pub mod carry;
 pub mod folder;
 pub mod fwd;
+pub mod judge;
 pub mod old_build;
 pub mod program;
 pub mod report;

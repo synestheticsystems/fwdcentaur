@@ -1,4 +1,4 @@
-//! The program that stands in for the old build of fwd, in `tests/stand-ins`.
+//! The programs that stand in for the old build of fwd and for the judge, `tests/stand-ins`.
 
 use std::fs;
 use std::os::unix::fs::symlink;
@@ -8,7 +8,7 @@ use tempfile::TempDir;
 
 use crate::program::Program;
 
-/// Such a program in a folder of its own.
+/// One of them in a folder of its own.
 pub struct StandIn {
     folder: TempDir,
 }
@@ -16,6 +16,10 @@ pub struct StandIn {
 impl StandIn {
     pub fn for_the_old_build() -> Self {
         Self::of("old-build.sh")
+    }
+
+    pub fn for_the_judge() -> Self {
+        Self::of("judge.sh")
     }
 
     fn of(script: &str) -> Self {

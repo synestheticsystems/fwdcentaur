@@ -9,10 +9,13 @@ use crate::fwd::commons::Minted;
 use crate::fwd::expected::bound::READ_OVER_ALL_PROJECTS;
 use crate::fwd::Conversion;
 
-pub const RECORD_MAP: &str = "record-map.tsv";
-pub const EVENT_MAP: &str = "event-map.tsv";
-pub const NOT_CARRIED: &str = "not-carried.tsv";
-pub const COUNTS: &str = "counts.tsv";
+const RECORD_MAP: &str = "record-map.tsv";
+const EVENT_MAP: &str = "event-map.tsv";
+const NOT_CARRIED: &str = "not-carried.tsv";
+const COUNTS: &str = "counts.tsv";
+
+/// Those that say of every old record and event what became of it.
+pub const ACCOUNTS_OF_THE_RECORDS: [&str; 3] = [RECORD_MAP, EVENT_MAP, NOT_CARRIED];
 
 pub fn of(survey: &Survey, minted: &Minted, conversion: &Conversion) -> [(&'static str, String); 4] {
     [
