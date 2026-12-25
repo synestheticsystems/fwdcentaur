@@ -146,6 +146,16 @@ fn a_folder_becomes_one_with_the_new_store_and_every_file_in_its_place() {
         becomes
     });
     assert_eq!((asked.old_fwd.calls().len(), asked.judge.calls().len()), (4, 1));
+
+    // It is the one that is kept for what reads such a folder. Its README says how to make that anew.
+    let [mut made, mut kept] = [&asked.given.to, &fixture::converted()].map(|folder| everything_inside(folder));
+    let store = Path::new("store-0.10.sqlite");
+    assert!(made.remove(store).is_some() && kept.remove(store).is_some());
+    assert!(made == kept, "a file that is kept is another");
+    assert!(
+        tables(&asked.given.to.join(store)) == tables(&fixture::converted().join(store)),
+        "the store kept is another"
+    );
 }
 
 #[test]

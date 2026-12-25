@@ -12,6 +12,9 @@ build of fwd on Ankurah 0.10.2 opens or makes one, so they are kept as files.
   record of an earlier shape, and `fwd admin migrate`, which would change nothing there, was never run on
   it. So its catalog has no component labelled `migrated`, which that command makes to mark what it writes.
 
+Beside them stands **`converted`**, what `crates/fwd-store-convert-0-10` made of `migrated`: the same folder with a
+store of Ankurah 0.10.2, for the tests of what reads or judges such a folder.
+
 All were closed cleanly, so no write-ahead log, shared-memory file or journal stands in them. An
 engine writes beside a store it opens, so a test opens a copy, or reads the file as one that does not
 change. `FILES.tsv` lists every file of them with its size and SHA-256.
@@ -44,6 +47,18 @@ python3 crates/fixtures/store-c8df01cc/recipe/make_unmarked.py --fwd <target>/de
 puts it here. Every run gives other ids and times, so a test takes neither from anywhere but the folders
 or the account below. `recipe/account.py` prints that account and `FILES.tsv` from the folders as they
 stand; it reads the stores with plain SQLite and shares no code with what the tests here test.
+
+`converted` is made anew with the converter, the build above and the judge, `crates/fwd-store-judge-0-10`, whenever
+what the converter makes changes. Every run makes the same folder, but that SQLite counts its own writes in eight
+bytes of the store:
+
+```
+fwd-store-convert-0-10 --from crates/fixtures/store-c8df01cc/migrated --to <a folder that is not there> \
+    --old-fwd <target>/debug/fwd --judge <fwd-store-judge-0-10> --report <another that is not there>
+rm -r crates/fixtures/store-c8df01cc/converted
+mv <the first> crates/fixtures/store-c8df01cc/converted
+python3 crates/fixtures/store-c8df01cc/recipe/account.py crates/fixtures/store-c8df01cc
+```
 
 ## Where each case is
 

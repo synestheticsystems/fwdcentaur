@@ -15,6 +15,11 @@ fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/store-c8df01cc")
 }
 
+/// What was made of `migrated`.
+pub fn converted() -> PathBuf {
+    root().join("converted")
+}
+
 /// What the README says of the folder `name`.
 pub fn readme_of(name: &str) -> String {
     let readme = fs::read_to_string(root().join("README.md")).unwrap();
