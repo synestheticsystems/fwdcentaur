@@ -1,5 +1,7 @@
 //! What becomes of the fixture's records under fwd's plan, and of messages that the fixture does not have.
 
+mod found;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use ankurah::{proto, ComponentId, EntityId, PropertyId, Value};

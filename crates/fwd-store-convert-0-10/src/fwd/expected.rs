@@ -21,10 +21,13 @@ use super::former::kinds::{Kind, Kinds};
 use super::former::known::MIGRATED;
 use super::former::own::Own;
 use super::refusal::Refusal;
+use crate::carry::new_store::MintedComponent;
 use crate::carry::translation::Translation;
 
 #[derive(Debug)]
 pub struct Expected {
+    /// The components of the Commons that are bound in the new store.
+    pub commons: Vec<MintedComponent>,
     pub inventory: Inventory,
     pub messages: Messages,
     pub absent: Vec<Absent>,
@@ -55,17 +58,23 @@ impl Expected {
             ComponentId::EntityId(id) => Some(*id),
             ComponentId::System(_) => None,
         });
+        let commons = commons::bound(&members.collect());
         let beside = Beside {
             carried_records: translation.records.len(),
             carried_events: translation.event_ids.len(),
-            commons_definitions: commons::bound(&members.collect()).into_iter().map(commons::definitions_in).sum(),
+            commons_definitions: commons.iter().map(|component| component.definitions().len()).sum(),
             has_the_mark: own.component(MIGRATED).is_some(),
         };
         let inventory = Inventory::of(kinds, holds, beside);
         refused.extend(bound::passed(&inventory.by_kind));
         refused.extend(messages.selections.without_a_holder(inventory.records()));
         match refused.is_empty() {
-            true => Ok(Self { inventory, messages, absent: former_ids.of_each(&translation.met.absent_references) }),
+            true => Ok(Self {
+                commons,
+                inventory,
+                messages,
+                absent: former_ids.of_each(&translation.met.absent_references),
+            }),
             false => Err(refused),
         }
     }

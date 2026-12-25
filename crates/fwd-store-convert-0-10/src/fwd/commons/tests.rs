@@ -87,7 +87,7 @@ fn nothing_takes_the_place_of_a_definition_that_was_dropped_or_moved_or_whose_co
 
 #[test]
 fn the_components_that_fwd_writes_are_bound_whatever_the_records_are_in_and_another_where_one_is_in_it() {
-    let labels = |bound: Vec<Descriptor>| bound.iter().map(|component| component.label).collect::<Vec<_>>();
+    let labels = |bound: Vec<MintedComponent>| bound.iter().map(|of| of.descriptor.label).collect::<Vec<_>>();
     let of_none = labels(bound(&HashSet::new()));
     assert_eq!(of_none.len(), 14);
     assert!(of_none.contains(&"org.ankurah.commons.records.closed"));
@@ -98,8 +98,11 @@ fn the_components_that_fwd_writes_are_bound_whatever_the_records_are_in_and_anot
 
 #[test]
 fn the_definitions_of_a_component_are_itself_its_properties_and_their_declarations() {
-    for (component, definitions) in [(Intention::descriptor(), 1), (Title::descriptor(), 3), (Closed::descriptor(), 9)]
-    {
-        assert_eq!(definitions_in(component), definitions, "{}", component.label);
+    for (component, definitions) in [
+        (MintedComponent::of::<Intention>(), 1),
+        (MintedComponent::of::<Title>(), 3),
+        (MintedComponent::of::<Closed>(), 9),
+    ] {
+        assert_eq!(component.definitions().len(), definitions, "{}", component.descriptor.label);
     }
 }

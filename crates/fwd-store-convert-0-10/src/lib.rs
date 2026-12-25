@@ -8,4 +8,6 @@ pub mod report;
 pub mod run;
 
 #[cfg(test)]
+mod converted;
+#[cfg(test)]
 mod fixture;

@@ -15,7 +15,7 @@ fn the_fixtures_new_store_is_what_is_carried_with_what_is_made() {
         carried_records: 462,
         carried_events: 659,
         // One for each of the fourteen, and two for each of their properties.
-        commons_definitions: commons::written_by_fwd().iter().map(|of| 1 + 2 * of.properties.len()).sum(),
+        commons_definitions: commons::written_by_fwd().iter().map(|of| 1 + 2 * of.descriptor.properties.len()).sum(),
         mark_definitions: 0,
         former_ids: 171,
         without_a_former_id: [

@@ -1,0 +1,201 @@
+//! Small stores, written and then altered as a fault of the engine or of the import could have left them.
+
+use ankurah::core::property::backend::{LWWBackend, PropertyBackend};
+use ankurah::proto::StateBuffers;
+use ankurah::{EntityId, Node, PermissiveAgent, PropertyId};
+use rusqlite::params;
+use tempfile::TempDir;
+
+use super::*;
+use crate::carry::c8df01cc::made::Made;
+use crate::carry::c8df01cc::shapes::{PropertyId as Old, Value};
+use crate::carry::plan::Plan;
+
+/// A translation of a store with one component and three records in it, of which the first has a second event.
+struct Small {
+    scratch: TempDir,
+    translation: Translation,
+    /// The old ids of the three records.
+    records: [Id32; 3],
+    property: Id32,
+}
+
+impl Small {
+    fn new() -> Self {
+        let mut made = Made::with_a_root();
+        let (berth, name) = made.component("berth", "name");
+        let named = |name_of_it: &str| [(name, Some(Value::String(name_of_it.into())))];
+        let records = ["north", "east", "west"].map(|side| made.record(&[berth], &named(side)));
+        made.update(records[0], &[], &named("north by east"));
+        let plan = Plan { not_carried: [(made.root, "system root")].into(), ..Plan::default() };
+        let translation = Translation::of(&made.survey().unwrap(), &plan).unwrap();
+        let Old::EntityId(property) = name else { panic!("a property of Ankurah's own") };
+        Self { scratch: TempDir::new().unwrap(), translation, records, property }
+    }
+
+    fn path(&self) -> PathBuf {
+        self.scratch.path().join("new.sqlite")
+    }
+
+    fn new_id(&self, record: Id32) -> EntityId {
+        self.translation.record_ids[&record]
+    }
+
+    fn write(&self) -> Result<(), NewStoreError> {
+        write(&self.path(), &[], &self.translation, &RowOrder::default())
+    }
+
+    /// What is found wrong with the store once `alter` has changed it.
+    fn differences(&self, alter: impl FnOnce(&Connection)) -> Vec<Difference> {
+        self.write().unwrap();
+        let store = Connection::open(self.path()).unwrap();
+        register_id_bytes(&store).unwrap();
+        alter(&store);
+        drop(store);
+        self.not_as_written()
+    }
+
+    /// What is found wrong with the store as it stands.
+    fn not_as_written(&self) -> Vec<Difference> {
+        match log::without_a_warning(read_back::read_back(&self.path(), &written(&[], &self.translation))) {
+            Err(NewStoreError::NotAsWritten(Differences(differences))) => differences,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    /// As `differences`, where it is one.
+    fn difference(&self, alter: impl FnOnce(&Connection)) -> Difference {
+        let mut differences = self.differences(alter);
+        assert_eq!(differences.len(), 1, "{differences:?}");
+        differences.remove(0)
+    }
+}
+
+#[test]
+fn a_store_that_is_written_is_one_file_in_which_every_record_stands() {
+    let small = Small::new();
+    small.write().unwrap_or_else(|error| panic!("{error}"));
+    let there: Vec<_> =
+        std::fs::read_dir(small.scratch.path()).unwrap().map(|file| file.unwrap().file_name()).collect();
+    assert_eq!(there, ["new.sqlite"]);
+    let store = Connection::open(small.path()).unwrap();
+    let names: Vec<String> = {
+        let mut names = store.prepare(r#"SELECT "name" FROM "berth" ORDER BY "rowid""#).unwrap();
+        let names = names.query_map([], |row| row.get(0)).unwrap();
+        names.map(Result::unwrap).collect()
+    };
+    assert_eq!(names, ["north by east", "east", "west"]);
+}
+
+#[test]
+fn the_rows_of_a_table_come_to_stand_in_the_order_that_is_given() {
+    let small = Small::new();
+    let places = |record: &Id32| small.translation.records.iter().position(|of| of.old == *record).unwrap();
+    let [north, east, west] = small.records.each_ref().map(places);
+    let row_order = RowOrder { records: vec![west, north, east], contradicted: vec![] };
+    write(&small.path(), &[], &small.translation, &row_order).unwrap();
+    let store = Connection::open(small.path()).unwrap();
+    let mut ids = store.prepare(r#"SELECT "id" FROM "berth" ORDER BY "rowid""#).unwrap();
+    let ids: Vec<String> = ids.query_map([], |row| row.get(0)).unwrap().map(Result::unwrap).collect();
+    assert_eq!(ids, [west, north, east].map(|nth| small.translation.records[nth].new.to_base64()));
+}
+
+#[test]
+fn a_store_that_lacks_a_record_is_told_of_with_the_record_and_the_count() {
+    let small = Small::new();
+    let lacking = small.new_id(small.records[1]);
+    let differences = small.differences(|store| {
+        store.execute(r#"DELETE FROM "_ankurah_entity" WHERE "id" = ?"#, [lacking.to_base64()]).unwrap();
+    });
+    let [Difference::NotRead { record, error: _ }, Difference::Count { what: "records", stored, written }] =
+        differences[..]
+    else {
+        panic!("{differences:?}")
+    };
+    assert_eq!((record, stored + 1), (lacking, written));
+}
+
+#[test]
+fn a_store_that_lacks_an_event_is_told_of_with_its_record_and_the_count() {
+    let small = Small::new();
+    let of = small.new_id(small.records[0]);
+    let differences = small.differences(|store| {
+        let creation_stays = r#"DELETE FROM "_ankurah_event" WHERE "entity_id" = ?1 AND "id" <> ?1"#;
+        assert_eq!(store.execute(creation_stays, [of.to_base64()]).unwrap(), 1);
+    });
+    let [Difference::Events { record }, Difference::Count { what: "events", stored, written }] = differences[..] else {
+        panic!("{differences:?}")
+    };
+    assert_eq!((record, stored + 1), (of, written));
+}
+
+#[test]
+fn a_record_that_nobody_wrote_is_counted() {
+    let small = Small::new();
+    let difference = small.difference(|store| {
+        let another = EntityId::from_bytes([7; 32]).to_base64();
+        let copy = r#"INSERT INTO "_ankurah_entity" SELECT ?, "state_buffer", "head", "attestations" FROM "_ankurah_entity" LIMIT 1"#;
+        store.execute(copy, [another]).unwrap();
+    });
+    assert!(matches!(difference, Difference::Count { what: "records", .. }), "{difference}");
+}
+
+/// Each is a state that the engine reads without an error, or refuses to decode only once it is used.
+#[test]
+fn a_state_that_is_not_what_its_events_give_is_told_of_by_what_is_wrong_with_it() {
+    let small = Small::new();
+    let (record, another) = (small.new_id(small.records[0]), small.new_id(small.records[1]));
+    let taken_from_another = |column: &str| {
+        let take = format!(
+            r#"UPDATE "_ankurah_entity" SET "{column}" = (SELECT "{column}" FROM "_ankurah_entity" WHERE "id" = ?2) WHERE "id" = ?1"#
+        );
+        small.difference(|store| {
+            store.execute(&take, params![record.to_base64(), another.to_base64()]).unwrap();
+        })
+    };
+    assert!(matches!(taken_from_another("head"), Difference::Head { record: of } if of == record));
+    std::fs::remove_file(small.path()).unwrap();
+    let property = PropertyId::EntityId(small.new_id(small.property));
+    let writer = taken_from_another("state_buffer");
+    assert!(matches!(writer, Difference::Writer { record: of, property: under } if (of, under) == (record, property)));
+
+    std::fs::remove_file(small.path()).unwrap();
+    let in_none = small.difference(|store| {
+        store.execute(r#"DELETE FROM "_ankurah_entity_model" WHERE "entity_id" = ?"#, [record.to_base64()]).unwrap();
+    });
+    assert!(matches!(in_none, Difference::Components { record: of } if of == record));
+
+    for backend in [LWWBackend::property_backend_name(), "yrs", "a third"] {
+        std::fs::remove_file(small.path()).unwrap();
+        let buffers = StateBuffers([(backend.to_owned(), vec![0xff])].into());
+        let undecoded = small.difference(|store| {
+            let buffers = bincode::serialize(&buffers.0).unwrap();
+            let give = r#"UPDATE "_ankurah_entity" SET "state_buffer" = ? WHERE "id" = ?"#;
+            store.execute(give, params![buffers, record.to_base64()]).unwrap();
+        });
+        assert!(matches!(&undecoded, Difference::State { backend: of, .. } if of == backend), "{undecoded}");
+    }
+}
+
+/// The engine names a table and its columns once and for good: here by the ids, since no definition was there
+/// when the first record came.
+#[test]
+fn a_table_and_a_column_that_are_named_by_an_id_are_told_of() {
+    let small = Small::new();
+    let of_the_records = small.translation.records.iter().filter(|record| small.records.contains(&record.old));
+    let creations: Vec<_> = of_the_records.map(|record| record.events[0].new.clone().into()).collect();
+    let before_the_definitions = async {
+        let node = Node::new_durable(std::sync::Arc::new(open(&small.path()).await?), PermissiveAgent::new());
+        node.wait_ready().await?;
+        node.import_events(&creations).await.unwrap();
+        Ok(())
+    };
+    log::without_a_warning(before_the_definitions).unwrap();
+    log::without_a_warning(import::import(&small.path(), &[], &small.translation, &RowOrder::default())).unwrap();
+    let differences = small.not_as_written();
+    let [Difference::ColumnNamedByAnId { table, column }, Difference::TableNamedByAnId(named)] = &differences[..]
+    else {
+        panic!("{differences:?}")
+    };
+    assert!(table == named && table.starts_with("m_") && column.starts_with("p_"), "{table}, {column}");
+}

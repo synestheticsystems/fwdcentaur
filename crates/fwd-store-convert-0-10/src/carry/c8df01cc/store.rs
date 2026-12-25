@@ -29,6 +29,16 @@ const PROTOCOL_VERSION: &str = "1";
 /// write-ahead log, its shared-memory file, its rollback journal.
 pub const SIDECARS: [&str; 3] = ["-wal", "-shm", "-journal"];
 
+/// The first file there is that SQLite keeps beside the database `path` while it is open.
+pub fn sidecar_of(path: &Path) -> Option<PathBuf> {
+    let beside = |suffix| {
+        let mut beside = path.as_os_str().to_owned();
+        beside.push(suffix);
+        PathBuf::from(beside)
+    };
+    SIDECARS.into_iter().map(beside).find(|beside| beside.exists())
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
     #[error("reading the store: {0}")]
@@ -76,14 +86,9 @@ impl OldStore {
     /// Open `path`, and check that it is a SQLite store of that revision's layout with no table
     /// that reading it would pass over.
     pub fn open(path: &Path) -> Result<Self, StoreError> {
-        for suffix in SIDECARS {
-            let mut beside = path.as_os_str().to_owned();
-            beside.push(suffix);
-            let beside = PathBuf::from(beside);
-            if beside.exists() {
-                // An immutable open ignores a write-ahead log, so the newest writes would be missed.
-                return Err(StoreError::NotClosed(beside));
-            }
+        if let Some(beside) = sidecar_of(path) {
+            // An immutable open ignores a write-ahead log, so the newest writes would be missed.
+            return Err(StoreError::NotClosed(beside));
         }
         let store = Self { conn: open_immutable(path)? };
         // GLOB, since LIKE reads an underscore as any character; SQLite keeps the prefix for its own.

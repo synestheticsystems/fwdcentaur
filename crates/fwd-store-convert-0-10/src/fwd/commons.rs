@@ -7,7 +7,7 @@ use std::collections::HashSet;
 use std::fmt;
 
 use ankurah::core::types::{BaseComponent, ComponentStructDescriptor};
-use ankurah::{proto, EntityId};
+use ankurah::EntityId;
 use ankurah_commons::cognition::{Claim, Decision, Expectation, Intention, Intuition, Perspective};
 use ankurah_commons::git::{CheckoutState, FileAnchor, Repository, WorkLocation};
 use ankurah_commons::identity::{IdentityBinding, Principal};
@@ -19,6 +19,7 @@ use ankurah_commons::records::{
 use ankurah_commons::text::{Fragment, Quotation};
 
 use self::table::{Line, Road, Sort};
+use crate::carry::new_store::MintedComponent;
 
 /// What every label of the Commons begins with since the new mint. The old labels are without it.
 pub const NAMESPACE: &str = "org.ankurah.commons.";
@@ -27,60 +28,60 @@ pub type Descriptor = &'static ComponentStructDescriptor;
 
 /// The components that fwd writes. The new store holds the definition of each before its first record,
 /// whatever records it has: a component that is first used later is named in the store by its id for good.
-pub fn written_by_fwd() -> [Descriptor; 14] {
+pub fn written_by_fwd() -> [MintedComponent; 14] {
     [
-        Intention::descriptor(),
-        Title::descriptor(),
-        Description::descriptor(),
-        Created::descriptor(),
-        Edited::descriptor(),
-        Closed::descriptor(),
-        Quotation::descriptor(),
-        Attribution::descriptor(),
-        Repository::descriptor(),
-        Reason::descriptor(),
-        AcceptanceCriteria::descriptor(),
-        Priority::descriptor(),
-        Labels::descriptor(),
-        Message::descriptor(),
+        MintedComponent::of::<Intention>(),
+        MintedComponent::of::<Title>(),
+        MintedComponent::of::<Description>(),
+        MintedComponent::of::<Created>(),
+        MintedComponent::of::<Edited>(),
+        MintedComponent::of::<Closed>(),
+        MintedComponent::of::<Quotation>(),
+        MintedComponent::of::<Attribution>(),
+        MintedComponent::of::<Repository>(),
+        MintedComponent::of::<Reason>(),
+        MintedComponent::of::<AcceptanceCriteria>(),
+        MintedComponent::of::<Priority>(),
+        MintedComponent::of::<Labels>(),
+        MintedComponent::of::<Message>(),
     ]
 }
 
 /// The others of the table that the linked Commons has. fwd writes none of them, and a record that is in one
 /// keeps it.
-fn others() -> [Descriptor; 20] {
+fn others() -> [MintedComponent; 20] {
     [
-        Claim::descriptor(),
-        Decision::descriptor(),
-        Expectation::descriptor(),
-        Intuition::descriptor(),
-        Perspective::descriptor(),
-        CheckoutState::descriptor(),
-        FileAnchor::descriptor(),
-        WorkLocation::descriptor(),
-        IdentityBinding::descriptor(),
-        Principal::descriptor(),
-        Mention::descriptor(),
-        Acceptance::descriptor(),
-        Assignment::descriptor(),
-        Checked::descriptor(),
-        Deferred::descriptor(),
-        FractionalPosition::descriptor(),
-        Note::descriptor(),
-        Ownership::descriptor(),
-        Via::descriptor(),
-        Fragment::descriptor(),
+        MintedComponent::of::<Claim>(),
+        MintedComponent::of::<Decision>(),
+        MintedComponent::of::<Expectation>(),
+        MintedComponent::of::<Intuition>(),
+        MintedComponent::of::<Perspective>(),
+        MintedComponent::of::<CheckoutState>(),
+        MintedComponent::of::<FileAnchor>(),
+        MintedComponent::of::<WorkLocation>(),
+        MintedComponent::of::<IdentityBinding>(),
+        MintedComponent::of::<Principal>(),
+        MintedComponent::of::<Mention>(),
+        MintedComponent::of::<Acceptance>(),
+        MintedComponent::of::<Assignment>(),
+        MintedComponent::of::<Checked>(),
+        MintedComponent::of::<Deferred>(),
+        MintedComponent::of::<FractionalPosition>(),
+        MintedComponent::of::<Note>(),
+        MintedComponent::of::<Ownership>(),
+        MintedComponent::of::<Via>(),
+        MintedComponent::of::<Fragment>(),
     ]
 }
 
-fn linked() -> impl Iterator<Item = Descriptor> {
+fn linked() -> impl Iterator<Item = MintedComponent> {
     written_by_fwd().into_iter().chain(others())
 }
 
 /// The components whose definitions the new store holds, where its records are in `members`: those that fwd
 /// writes, and every other that one of them is in.
-pub fn bound(members: &HashSet<EntityId>) -> Vec<Descriptor> {
-    let others = others().into_iter().filter(|component| members.contains(&id_of(component)));
+pub fn bound(members: &HashSet<EntityId>) -> Vec<MintedComponent> {
+    let others = others().into_iter().filter(|component| members.contains(&id_of(component.descriptor)));
     written_by_fwd().into_iter().chain(others).collect()
 }
 
@@ -104,12 +105,6 @@ fn id_of(component: Descriptor) -> EntityId {
 
 fn property_of(component: Descriptor, name: &str) -> Option<EntityId> {
     component.field_by_name(name).and_then(|property| property.explicit_id)
-}
-
-/// How many records the definitions of `component` are in the new store.
-pub fn definitions_in(component: Descriptor) -> usize {
-    let minted = component.minted.expect("every component of the Commons has a mint");
-    bincode::deserialize::<Vec<proto::Event>>(minted).expect("a mint is a list of creation events").len()
 }
 
 /// That a line of the table is of another commit of the Commons than the one that is linked.
@@ -213,7 +208,9 @@ impl Minted {
 
 /// The linked component that takes the place of the old one labelled `label`.
 pub fn linked_as(label: &str) -> Option<Descriptor> {
-    linked().find(|component| component.label.strip_prefix(NAMESPACE) == Some(label))
+    linked()
+        .map(|component| component.descriptor)
+        .find(|component| component.label.strip_prefix(NAMESPACE) == Some(label))
 }
 
 /// Where the values of an old property that moved within the Commons go.

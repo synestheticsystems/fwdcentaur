@@ -132,11 +132,25 @@ events, so it is read from the old tables, and one order that agrees with all of
 anything is written (`carry::new_store::row_order`). Where two tables contradict each other, the record whose
 last event the store wrote first goes next, and the report names it with its tables.
 
+## The new store
+
+Ankurah's published engine writes it (`carry::new_store`): it is given the events and works out every state
+anew. The definitions of the Commons' components come first, those that fwd writes whatever records the store
+has, then the store's own definitions, and then every other record, in the order the old store first wrote
+them. The engine names a component's table and its columns once, at their first use, and names them by an id
+where it finds no definition. Then every record's creation event is given to it once more, in the order of
+rows: that changes no record and writes its rows anew.
+
+The store is then read back through the engine. It must hold the events that were written and no others, each
+record with the head and the components that its events give; every state must decode, and every value name
+the event that wrote it; and no table or column may have an id for its name. A warning of Ankurah's while it
+writes or reads fails the run. At the end the write-ahead log is folded into the file and SQLite checks it.
+
 ## Where things are
 
 | | |
 | --- | --- |
-| `src/carry` | reading a store of one format, translating its events to another, and what the new store is to be. It names nothing of fwd's or of the Commons': what must be known of fwd's store is given to it as data |
+| `src/carry` | reading a store of one format, translating its events to another, and writing the new store. It names nothing of fwd's or of the Commons': what must be known of fwd's store is given to it as data |
 | `src/fwd` | what must be known of fwd's store: what it kept (`former`), what the Commons has (`commons`), the plan, and what the new store will hold (`expected`) |
 | `src/folder.rs` | what a data folder must be, and the folders a run makes beside it |
 | `src/run.rs` | the steps of a run, in their order |
