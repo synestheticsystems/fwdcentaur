@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use ankurah::proto::{EventId, Membership};
+use ankurah::proto::Membership;
 use ankurah::{ComponentId, PropertyId, Value};
 use yrs::updates::decoder::Decode;
 use yrs::{Doc, GetString, ReadTxn, Transact, Update};
@@ -35,25 +35,21 @@ impl Present {
 impl CarriedRecord {
     pub fn present(&self) -> Present {
         let mut components = BTreeSet::new();
-        // By Ankurah's rule: the highest generation stands, and then the highest event id; of two writes in
-        // one event, the later.
-        let mut standing: BTreeMap<PropertyId, ((u32, EventId), Option<Value>)> = BTreeMap::new();
+        // The events come in the order of their generations, so the last write stands, as by Ankurah's rule.
+        // That rule goes by the events' ids where two are of one generation, and a value that stands by that
+        // has refused the store.
+        let mut standing: BTreeMap<PropertyId, Option<Value>> = BTreeMap::new();
         let texts = Doc::new();
         for event in self.events.iter().map(|event| &event.new) {
             let operations = event.operations();
             components.extend(operations.memberships().map(|Membership::Add(component)| *component));
-            let rank = (event.generation(), event.id());
-            for (property, value) in operations.backend_operations("lww").flat_map(entries_of) {
-                if standing.get(&property).is_none_or(|(last, _)| *last <= rank) {
-                    standing.insert(property, (rank.clone(), value));
-                }
-            }
+            standing.extend(operations.backend_operations("lww").flat_map(entries_of));
             for change in operations.backend_operations("yrs") {
                 let update = Update::decode_v2(&change.diff).expect("a change that was read as it was written");
                 texts.transact_mut().apply_update(update).expect("a change of a record whose events come in order");
             }
         }
-        let values = standing.into_iter().filter_map(|(property, (_, value))| Some((property, value?))).collect();
+        let values = standing.into_iter().filter_map(|(property, value)| Some((property, value?))).collect();
         Present { components, values, texts }
     }
 }
@@ -67,7 +63,7 @@ mod tests {
     use crate::carry::translation::Translation;
 
     #[test]
-    fn the_later_generation_stands_and_in_one_event_the_later_change_and_a_cleared_value_is_none() {
+    fn the_last_write_stands_and_of_two_in_one_event_the_later_and_a_cleared_value_is_none() {
         let mut made = Made::with_a_root();
         let (kind, a) = made.component("kind", "a");
         let [b, c] = ["b", "c"].map(|name| made.property(kind, name, "lww", "string"));

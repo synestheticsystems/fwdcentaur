@@ -58,24 +58,20 @@ impl NotCarried {
     pub fn of(survey: &Survey, own: &Own, minted: &Minted) -> (Self, Vec<Refusal>) {
         let mut not_carried = Self::default();
         let mut refused = Vec::new();
-        let edge_kind = ModelId::EntityId(minted.component("graph.edge_kind").old);
         for line in &minted.lines {
-            let (reason, component) = match line.of {
-                Sort::Component => (Reason::MintedDefinition, ModelId::System(SystemModel::Model)),
-                Sort::Property => (Reason::MintedDefinition, ModelId::System(SystemModel::Property)),
-                Sort::Declaration => (Reason::MintedDefinition, ModelId::System(SystemModel::ModelProperty)),
-                Sort::EdgeKind => (Reason::MintedKindOfEdge, edge_kind),
+            let reason = match line.of {
+                Sort::Component | Sort::Property | Sort::Declaration => Reason::MintedDefinition,
+                Sort::EdgeKind => Reason::MintedKindOfEdge,
             };
             match survey.record(&line.old) {
-                Some(record) => refused.extend(not_carried.leave(record, reason, component)),
+                Some(record) => refused.extend(not_carried.leave(record, reason)),
                 None => refused.push(Refusal::MintedNotInStore { id: line.old }),
             }
         }
         for declaration in moved_declarations(own) {
-            let definition = (declaration.property, SystemModel::Property);
-            for (id, component) in [definition, (declaration.id, SystemModel::ModelProperty)] {
+            for id in [declaration.property, declaration.id] {
                 let record = survey.record(&id).expect("a definition of the catalog is a record");
-                refused.extend(not_carried.leave(record, Reason::MovedDefinition, ModelId::System(component)));
+                refused.extend(not_carried.leave(record, Reason::MovedDefinition));
             }
         }
         if let Some(undone) = own.property(Kind::SessionConversation.component(), "undone") {
@@ -87,12 +83,12 @@ impl NotCarried {
         (not_carried, refused)
     }
 
-    /// Leaves `record`, unless it holds more than the creation event that puts it into `component`: that
-    /// would be lost, and nobody told.
-    fn leave(&mut self, record: &Record, reason: Reason, component: ModelId) -> Option<Refusal> {
+    /// Leaves `record`, unless it holds more than its creation event, which would be lost, and nobody told.
+    /// That event says no more than was looked for: a minted record's id is the hash of it, and one that adds
+    /// a definition to a second component makes no definition that the catalog reads.
+    fn leave(&mut self, record: &Record, reason: Reason) -> Option<Refusal> {
         self.0.insert(record.id, reason);
-        let is_plain = record.events.len() == 1 && record.memberships == [component];
-        (!is_plain).then_some(Refusal::MoreThanLeft { record: record.id, reason })
+        (record.events.len() > 1).then_some(Refusal::MoreThanLeft { record: record.id, reason })
     }
 
     /// Leaves the system root, which every record that a node made names. Whatever names none, and is not in
