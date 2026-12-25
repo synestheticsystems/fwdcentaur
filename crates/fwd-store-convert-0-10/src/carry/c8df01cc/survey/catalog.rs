@@ -46,7 +46,7 @@ pub struct Declaration {
     pub optional: bool,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Catalog {
     pub models: BTreeMap<Id32, ModelDef>,
     pub properties: BTreeMap<Id32, PropertyDef>,

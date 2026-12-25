@@ -4,11 +4,8 @@ use super::*;
 use crate::carry::change::entries_of;
 use crate::carry::translation::Present;
 use crate::converted::{FIXTURE, UNMARKED};
-use crate::fixture;
 use crate::fwd::added::tests::form;
-use crate::fwd::commons::Minted;
 use crate::fwd::former::own::Own;
-use crate::fwd::Conversion;
 
 #[test]
 fn the_definitions_are_made_as_a_node_makes_them_where_the_catalog_has_none() {
@@ -61,12 +58,4 @@ fn a_store_that_has_the_component_keeps_it_and_none_is_made() {
     assert!(added.definitions.is_empty());
     let mark = FIXTURE.own(MIGRATED);
     assert!(added.in_order.iter().all(|comment| Present::of([comment]).components.contains(&mark)));
-}
-
-#[test]
-fn a_second_run_makes_all_that_is_added_alike() {
-    for (name, converted) in [("migrated", &FIXTURE), ("unmarked", &UNMARKED)] {
-        let again = Conversion::of(&fixture::survey(name), &Minted::of_the_table().unwrap()).unwrap();
-        assert!(again.added == converted.conversion.added, "{name}");
-    }
 }

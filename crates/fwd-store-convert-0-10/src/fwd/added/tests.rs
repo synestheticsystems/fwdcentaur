@@ -88,6 +88,14 @@ fn no_two_events_of_a_new_store_have_one_nonce() {
     }
 }
 
+#[test]
+fn a_second_run_makes_all_that_is_added_alike() {
+    for (name, converted) in [("migrated", &FIXTURE), ("unmarked", &UNMARKED)] {
+        let again = Conversion::of(&fixture::survey(name), &Minted::of_the_table().unwrap()).unwrap();
+        assert!(again.added == converted.conversion.added, "{name}");
+    }
+}
+
 /// A hold that is carried over is no news to anyone, so that nothing notifies of it, and nothing links what its
 /// reason names.
 #[test]

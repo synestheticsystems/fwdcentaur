@@ -1,11 +1,12 @@
 use super::*;
+use crate::carry::c8df01cc::survey::PropertyDef;
 use crate::converted::FIXTURE;
-use crate::fixture;
+use crate::fwd::commons::Minted;
 use crate::fwd::made_store::MadeStore;
 
 /// What refuses the fixture's store once `alter` has changed its definition of `place`, or once it has none.
-fn refused_with(place: &Place, alter: Option<fn(&mut crate::carry::c8df01cc::survey::PropertyDef)>) -> Vec<Refusal> {
-    let mut catalog = fixture::survey("migrated").catalog;
+fn refused_with(place: &Place, alter: Option<fn(&mut PropertyDef)>) -> Vec<Refusal> {
+    let mut catalog = FIXTURE.old.catalog.clone();
     let property = Own::of(&catalog).unwrap().property(place.component, place.property).unwrap();
     match alter {
         Some(alter) => alter(catalog.properties.get_mut(&property).unwrap()),
@@ -29,9 +30,9 @@ fn a_store_without_one_of_the_properties_or_with_one_of_another_kind_is_refused_
 
 #[test]
 fn a_store_in_which_nothing_needs_a_place_is_not_asked_for_one() {
-    let mut catalog = fixture::survey("migrated").catalog;
+    let mut catalog = FIXTURE.old.catalog.clone();
     catalog.declarations.clear();
-    let kinds = Kinds::of(&fixture::survey("migrated"), &MadeStore::new().minted, |_| false).0;
+    let kinds = Kinds::of(&FIXTURE.old, &Minted::of_the_table().unwrap(), |_| false).0;
     // Its mark is another too, without a property.
     let refused = refused(&Own::of(&catalog).unwrap(), &kinds, &Holds::default());
     assert!(matches!(refused[..], [Refusal::AnotherMark { .. }]), "{refused:?}");
