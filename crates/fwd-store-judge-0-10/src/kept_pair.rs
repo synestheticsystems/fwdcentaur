@@ -48,12 +48,12 @@ pub fn faults_after(change: impl FnOnce(&mut Events)) -> BTreeSet<Check> {
 /// The checks that do not hold once `sql` was run on the new store.
 pub fn faults_after_sql(sql: &str) -> BTreeSet<Check> {
     let pair = PairOfFolders::copied();
-    run(&pair.new_store(), sql);
+    run_sql(&pair.new_store(), sql);
     pair.faults()
 }
 
 /// Runs `sql` on the store in `path`, which it must change.
-pub fn run(path: &Path, sql: &str) {
+pub fn run_sql(path: &Path, sql: &str) {
     let before = std::fs::read(path).unwrap();
     Connection::open(path).unwrap().execute_batch(sql).unwrap();
     assert!(std::fs::read(path).unwrap() != before, "{sql} changes nothing");

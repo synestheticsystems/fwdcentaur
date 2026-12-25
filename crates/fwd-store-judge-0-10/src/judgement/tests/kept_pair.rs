@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use crate::carried::{creation, entries, general, own_property, record, Events, OLD};
 use crate::findings::Check;
-use crate::kept_pair::{became, faults_after, run, PairOfFolders, NEW};
+use crate::kept_pair::{became, faults_after, run_sql, PairOfFolders, NEW};
 use crate::store::{Component, Entries, Event, Id, Operation, Origin, Property, Value};
 
 mod added;
@@ -145,7 +145,7 @@ fn memberships_that_stand_in_another_order_among_themselves_are_no_fault() {
 fn two_rows_exchanged_are_listed_under_their_table_and_fail_nothing() {
     let pair = PairOfFolders::copied();
     // The first two of the table's rows.
-    run(
+    run_sql(
         &pair.new_store(),
         r#"UPDATE "notification" SET "rowid" = -1 WHERE "rowid" = 27;
            UPDATE "notification" SET "rowid" = 27 WHERE "rowid" = 28;
@@ -164,7 +164,7 @@ fn a_comment_of_a_hold_put_before_every_message_is_listed_and_fails_nothing() {
     let pair = PairOfFolders::copied();
     let messages = &NEW.tables[&new_component("message")];
     let comment = messages.ids.last().unwrap();
-    run(&pair.new_store(), &format!(r#"UPDATE "{}" SET "rowid" = 1 WHERE "id" = '{comment}'"#, messages.name));
+    run_sql(&pair.new_store(), &format!(r#"UPDATE "{}" SET "rowid" = 1 WHERE "id" = '{comment}'"#, messages.name));
     let judgement = pair.judged();
     assert!(judgement.passes(), "{judgement}");
     let order = judgement.comparison.unwrap().row_order;
@@ -181,7 +181,7 @@ fn two_faults_are_both_named_and_no_value_is_said() {
     pair.change_new(|new| {
         entries(new.event(task)).insert(title, Some(Value::Text("Sweep the other pier".to_owned()))).unwrap();
     });
-    run(&pair.new_store(), r#"CREATE TABLE "stray" ("id" TEXT)"#);
+    run_sql(&pair.new_store(), r#"CREATE TABLE "stray" ("id" TEXT)"#);
     let judgement = pair.judged();
     let report = judgement.to_string();
     let failed = judgement.failed_checks();

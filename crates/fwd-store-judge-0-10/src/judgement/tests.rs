@@ -4,7 +4,7 @@ use super::{judge, Judgement};
 use crate::carried::{carried, fixture_folder, judged as judged_in_memory, OLD, TABLE};
 use crate::findings::Check;
 use crate::folder::{DataFolder, NEW_STORE};
-use crate::kept_pair::{run, PairOfFolders};
+use crate::kept_pair::{run_sql, PairOfFolders};
 use crate::published_file::Things;
 use crate::store::{Component, Operation, Property, Value};
 
@@ -17,8 +17,8 @@ fn every_check_of_the_store_and_of_the_files_that_does_not_hold_is_named_and_not
     let store = Things::new().write(scratch.path());
     Connection::open(&store).unwrap().execute(r#"CREATE TABLE "stray" ("id")"#, []).unwrap();
     std::fs::rename(store, scratch.path().join(NEW_STORE)).unwrap();
-    let [old, new] =
-        [&*fixture_folder("migrated"), scratch.path()].map(|path: &std::path::Path| DataFolder::read(path).unwrap());
+    let old = DataFolder::read(&fixture_folder("migrated")).unwrap();
+    let new = DataFolder::read(scratch.path()).unwrap();
     let judgement = judge(&old, &new, &TABLE).unwrap();
     assert!(!judgement.passes());
     let report = judgement.to_string();
@@ -72,7 +72,7 @@ fn nothing_is_compared_with_an_old_store_that_does_not_hold_together() {
     // One attestation of one byte, on the first event that was stored.
     let attested =
         r#"UPDATE "_ankurah_event" SET "attestations" = x'01000000000000000100000000000000AA' WHERE "rowid" = 1"#;
-    run(&pair.old_store(), attested);
+    run_sql(&pair.old_store(), attested);
     let judgement = pair.judged();
     assert!(!judgement.passes() && judgement.comparison.is_none() && judgement.census.is_none());
     let checks: Vec<Check> = judgement.findings.iter().map(|finding| finding.check).collect();

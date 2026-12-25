@@ -29,7 +29,7 @@ pub static OLD: LazyLock<Store> = LazyLock::new(|| fixture("migrated"));
 /// The fixture's store of before fwd's own migration ran on it, which does not define the mark.
 pub static UNMIGRATED: LazyLock<Store> = LazyLock::new(|| fixture("unmigrated"));
 
-/// One of the two data folders of the fixture.
+/// One of the data folders of the fixture.
 pub fn fixture_folder(name: &str) -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/store-c8df01cc").join(name)
 }
