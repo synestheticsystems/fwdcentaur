@@ -1,7 +1,7 @@
 //! The steps of a run, in their order. Each says what was met where it refuses, and leaves nothing behind
 //! but the report.
 
-use std::fs;
+use std::fs::{self, Permissions};
 use std::path::Path;
 
 use crate::carry::c8df01cc::store::OldStore;
@@ -46,17 +46,17 @@ pub fn convert_store(from: &Path, to: &Path, report: &Path) -> Result<String, Ru
     let staging = Staging::beside(to)?;
     let mut report = Report::begin(report.to_owned())?;
     let conversion = work_out(from, &minted, &mut report)?;
-    make(&conversion, staging, to)?;
     let permissions = fs::metadata(from).map_err(folder::io(from))?.permissions();
-    fs::set_permissions(to, permissions).map_err(folder::io(to))?;
+    make(&conversion, staging, permissions, to)?;
     Ok(report.into_text())
 }
 
 /// Makes in `staging` the store that `conversion` tells of, and gives it its place at `to` once it was read
 /// back.
-fn make(conversion: &Conversion, staging: Staging, to: &Path) -> Result<(), RunError> {
+fn make(conversion: &Conversion, staging: Staging, permissions: Permissions, to: &Path) -> Result<(), RunError> {
     let made = staging.path().join(NEW_STORE);
     new_store::write(&made, &conversion.expected.commons, &conversion.translation, &conversion.row_order)?;
+    fs::set_permissions(&made, permissions).map_err(folder::io(&made))?;
     Ok(fs::rename(&made, to).map_err(folder::io(to))?)
 }
 

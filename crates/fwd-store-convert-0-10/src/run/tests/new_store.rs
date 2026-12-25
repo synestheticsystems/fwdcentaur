@@ -82,7 +82,7 @@ fn a_run_leaves_one_file_with_its_report_and_a_second_run_makes_the_same_store()
     let (scratch, data, report) = copy_and_report("migrated");
     let to = scratch.path().join("store-0.10.sqlite");
     let from = data.join("store.sqlite");
-    fs::set_permissions(&from, fs::Permissions::from_mode(0o600)).unwrap();
+    fs::set_permissions(&from, Permissions::from_mode(0o600)).unwrap();
     let before = everything_in(&data);
     let text = convert_store(&from, &to, &report).unwrap_or_else(|error| panic!("{error}"));
     assert!(everything_in(&data) == before, "the run changed the former folder");
@@ -121,7 +121,7 @@ fn a_store_that_does_not_read_back_as_it_was_written_is_not_left() {
     // Told of twice, and in the store once.
     let twice = conversion.expected.commons[0];
     conversion.expected.commons.push(twice);
-    let made = make(&conversion, Staging::beside(&to).unwrap(), &to);
+    let made = make(&conversion, Staging::beside(&to).unwrap(), Permissions::from_mode(0o600), &to);
     let Err(RunError::NewStore(NewStoreError::NotAsWritten(Differences(differences)))) = &made else {
         panic!("{made:?}")
     };
