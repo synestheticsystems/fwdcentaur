@@ -172,3 +172,8 @@ fn value(stored: ankurah::Value) -> Result<Value, DecodeError> {
         ankurah::Value::LocalRef { .. } | ankurah::Value::StreamRef { .. } => return Err(DecodeError::Reference),
     })
 }
+
+#[cfg(test)]
+mod writing;
+#[cfg(test)]
+pub use writing::column_key;

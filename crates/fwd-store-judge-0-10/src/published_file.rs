@@ -4,18 +4,18 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use ankurah::property::backend::{PropertyBackend, YrsBackend};
 use ankurah::proto::{
-    AuthorId, BackendOperation, Clock, Event, EventBody, EventId, Membership, Operation, OperationSet, SystemComponent,
-    SystemProperty,
+    AttestationSet, AuthorId, BackendOperation, Clock, Event, EventBody, Membership, Operation, OperationSet,
+    SystemComponent, SystemProperty,
 };
 use ankurah::{ComponentId, EntityId, PropertyId, Value};
 use rusqlite::{params, Connection};
-use yrs::{ReadTxn, StateVector, Text, Transact};
+use yrs::{ReadTxn, Text, Transact};
 
+use crate::carried::Events;
 use crate::findings::{Check, Findings, Side};
 use crate::soundness;
-use crate::store::{read, Published, Store, StoreFile};
+use crate::store::{read, EventRow, Format, Places, Published, Store, StoreFile, StoreWriter};
 
 /// A component `thing` with a property of every kind that fwd's records have, and two things in it: one as
 /// it was made, and one with a later event that changes a value, clears another and edits the text.
@@ -104,87 +104,41 @@ impl Things {
         let path = folder.join("things.sqlite");
         let file = Connection::open(&path).unwrap();
         file.execute_batch(TABLES).unwrap();
-        for event in &self.events {
-            let parent = serde_json::to_string(&event.parent).unwrap();
-            let body = bincode::serialize(&event.body).unwrap();
-            let row = params![event.id().to_base64(), event.entity_id.to_base64(), body, parent, nothing_attested()];
-            file.execute(r#"INSERT INTO "_ankurah_event" VALUES (?, ?, ?, ?, ?)"#, row).unwrap();
-        }
-        let tables = [
+        for (component, table) in [
             (ComponentId::System(SystemComponent::Model), "_ankurah_model"),
             (ComponentId::System(SystemComponent::Property), "_ankurah_property"),
             (ComponentId::EntityId(self.component), "thing"),
-        ];
-        for (component, table) in tables {
+        ] {
             let key = bincode::serialize(&component).unwrap();
             file.execute(r#"INSERT INTO "_ankurah_sqlite_model_map" VALUES (?, ?)"#, params![key, table]).unwrap();
             file.execute(&format!(r#"CREATE TABLE "{table}" ("id" TEXT PRIMARY KEY)"#), []).unwrap();
             let row = params![key, serde_json::to_string(&PropertyId::Id).unwrap()];
             file.execute(r#"INSERT INTO "_ankurah_sqlite_column_map" VALUES (?, ?, 'id')"#, row).unwrap();
         }
+        drop(file);
+        let store = store_of(&self.events);
+        let writer = StoreWriter::<Published>::open(&path);
         let mut written = BTreeSet::new();
-        for event in &self.events {
-            if written.insert(event.entity_id) {
-                self.write_record(&file, event.entity_id, &tables);
+        for event in &store.events {
+            if written.insert(event.record) {
+                writer.write_record(&store, event.record, &Places::new());
             }
         }
         path
     }
+}
 
-    fn write_record(&self, file: &Connection, id: EntityId, tables: &[(ComponentId, &str)]) {
-        let events: Vec<&Event> = self.events.iter().filter(|event| event.entity_id == id).collect();
-        let mut values: BTreeMap<PropertyId, (Option<Value>, (u32, EventId))> = BTreeMap::new();
-        let text = yrs::Doc::with_client_id(9);
-        for event in &events {
-            for change in event.operations().backend_operations("lww") {
-                let (_, data): (u8, Vec<u8>) = bincode::deserialize(&change.diff).unwrap();
-                for (property, value) in bincode::deserialize::<Set>(&data).unwrap() {
-                    values.insert(property, (value, (event.generation(), event.id())));
-                }
-            }
-            for change in event.operations().backend_operations("yrs") {
-                let update = <yrs::Update as yrs::updates::decoder::Decode>::decode_v2(&change.diff).unwrap();
-                text.transact_mut().apply_update(update).unwrap();
-            }
-        }
-        let mut lww = vec![0xA2];
-        lww.extend(bincode::serialize(&values).unwrap());
-        let mut buffers = BTreeMap::from([("lww", lww)]);
-        let texts = YrsBackend::from_state_buffer(&state_of(&text)).unwrap().property_values();
-        if !texts.is_empty() {
-            buffers.insert("yrs", state_of(&text));
-        }
-        let head = serde_json::to_string(&Clock::singleton(events.last().unwrap())).unwrap();
-        let row = params![id.to_base64(), bincode::serialize(&buffers).unwrap(), head, nothing_attested()];
-        file.execute(r#"INSERT INTO "_ankurah_entity" VALUES (?, ?, ?, ?)"#, row).unwrap();
-        let present = values.into_iter().map(|(property, (value, _))| (property, value)).chain(texts);
-        let present: Vec<(PropertyId, Value)> = present.filter_map(|(key, value)| Some((key, value?))).collect();
-        for Membership::Add(component) in events.iter().flat_map(|event| event.operations().memberships()) {
-            let key = bincode::serialize(component).unwrap();
-            file.execute(r#"INSERT INTO "_ankurah_entity_model" VALUES (?, ?)"#, params![id.to_base64(), key]).unwrap();
-            let table = tables.iter().find(|(of, _)| of == component).unwrap().1;
-            file.execute(&format!(r#"INSERT INTO "{table}" ("id") VALUES (?)"#), [id.to_base64()]).unwrap();
-            for (property, value) in present.iter() {
-                let column = self.name_of(property);
-                let row = params![key, serde_json::to_string(property).unwrap(), column];
-                if file.execute(r#"INSERT OR IGNORE INTO "_ankurah_sqlite_column_map" VALUES (?, ?, ?)"#, row).unwrap()
-                    == 1
-                {
-                    file.execute(&format!(r#"ALTER TABLE "{table}" ADD COLUMN "{column}""#), []).unwrap();
-                }
-                let place = if matches!(value, Value::Json(_)) { "jsonb(?)" } else { "?" };
-                let update = format!(r#"UPDATE "{table}" SET "{column}" = {place} WHERE "id" = ?"#);
-                file.execute(&update, params![in_sql(value), id.to_base64()]).unwrap();
-            }
-        }
-    }
-
-    fn name_of(&self, property: &PropertyId) -> String {
-        match property {
-            PropertyId::EntityId(id) => self.properties.iter().find(|(_, of)| *of == id).unwrap().0.to_string(),
-            _ => property.to_string(),
-        }
-    }
+/// The store that these events give.
+pub fn store_of(events: &[Event]) -> Store {
+    let rows = events.iter().map(|event| EventRow {
+        id: event.id().to_base64(),
+        record: event.entity_id.to_base64(),
+        body: bincode::serialize(&event.body).unwrap(),
+        parents: serde_json::to_string(&event.parent).unwrap(),
+        attestations: bincode::serialize(&AttestationSet::default()).unwrap(),
+    });
+    let events = rows.map(|row| Published::event(&row).unwrap()).collect();
+    Events { events, order: BTreeMap::new() }.store()
 }
 
 /// The checks of a store by itself that do not hold for the new store in `path`.
@@ -231,25 +185,6 @@ fn write(document: &yrs::Doc, key: &PropertyId, more: &str) -> Vec<u8> {
     let before = document.transact().state_vector();
     text.push(&mut document.transact_mut(), more);
     document.transact().encode_diff_v2(&before)
-}
-
-fn state_of(document: &yrs::Doc) -> Vec<u8> {
-    document.transact().encode_state_as_update_v2(&StateVector::default())
-}
-
-fn nothing_attested() -> Vec<u8> {
-    bincode::serialize(&ankurah::proto::AttestationSet::default()).unwrap()
-}
-
-fn in_sql(value: &Value) -> rusqlite::types::Value {
-    match value {
-        Value::String(text) => text.clone().into(),
-        Value::I64(number) => (*number).into(),
-        Value::Bool(truth) => i64::from(*truth).into(),
-        Value::Ref(id) => id.to_base64().into(),
-        Value::Json(json) => json.to_string().into(),
-        _ => panic!("no thing has a value of this kind"),
-    }
 }
 
 const TABLES: &str = r#"

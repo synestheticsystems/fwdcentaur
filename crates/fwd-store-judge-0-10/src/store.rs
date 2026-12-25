@@ -12,9 +12,9 @@ mod text;
 mod value;
 
 pub use catalog::Catalog;
-#[cfg(test)]
-pub use file::EventRow;
 pub use file::{Column, FileError, StoreFile, SIDECARS};
+#[cfg(test)]
+pub use file::{EventRow, Places, StoreWriter};
 pub use format::{property_of_column, read, Format, Former, Published};
 pub use id::Id;
 pub use text::{Edit, TextChange, TextError, Texts};

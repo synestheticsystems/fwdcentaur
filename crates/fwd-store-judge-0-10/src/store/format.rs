@@ -13,9 +13,15 @@ use crate::findings::{Check, Findings, Side};
 
 mod former;
 mod published;
+#[cfg(test)]
+mod writing;
 
 pub use former::Former;
+#[cfg(test)]
+pub use published::column_key;
 pub use published::{property_of_column, Published};
+#[cfg(test)]
+pub use writing::{clock_text, nothing_attested, Writing};
 
 /// The names both formats write their two ways of keeping values by.
 const LAST_WRITER_WINS: &str = "lww";

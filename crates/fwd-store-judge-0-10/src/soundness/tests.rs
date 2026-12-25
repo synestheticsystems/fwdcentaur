@@ -7,7 +7,7 @@ use rusqlite::{params, Connection};
 use super::check;
 use crate::carried::{own_property, record, Events, OLD};
 use crate::findings::{Check, Findings, Side};
-use crate::published_file::{creation, faults, faults_after, member, set, Things};
+use crate::published_file::{creation, faults, faults_after, member, set, store_of, Things};
 use crate::store::{Id, Origin, Property, Store, Value};
 
 fn faults_of(store: &Store) -> BTreeSet<Check> {
@@ -150,7 +150,7 @@ fn an_event_that_uses_what_the_catalog_does_not_define_is_a_fault() {
     let count = PropertyId::EntityId(things.properties["body"]);
     let mut check = |nonce, entries| {
         things.events.push(creation(nonce, vec![set(entries), member(ComponentId::EntityId(things.component))]));
-        let found = store_faults(&things.events);
+        let found = faults_of(&store_of(&things.events));
         things.events.pop();
         found
     };
@@ -158,20 +158,6 @@ fn an_event_that_uses_what_the_catalog_does_not_define_is_a_fault() {
     assert_eq!(of_a_stranger, [Check::KeyNotInCatalog].into());
     let of_a_text = check(31, [(count, Some(PublishedValue::String("a value".to_owned())))].into());
     assert_eq!(of_a_text, [Check::BackendNotAsDeclared].into());
-}
-
-/// The faults of the events alone, for a store that no file could be laid out for.
-fn store_faults(events: &[ankurah::proto::Event]) -> BTreeSet<Check> {
-    let rows = events.iter().map(|event| crate::store::EventRow {
-        id: event.id().to_base64(),
-        record: event.entity_id.to_base64(),
-        body: bincode::serialize(&event.body).unwrap(),
-        parents: serde_json::to_string(&event.parent).unwrap(),
-        attestations: bincode::serialize(&Vec::<Vec<u8>>::new()).unwrap(),
-    });
-    let read = |row| <crate::store::Published as crate::store::Format>::event(&row).unwrap();
-    let events = Events { events: rows.map(read).collect(), order: Default::default() };
-    faults_of(&events.store())
 }
 
 #[test]

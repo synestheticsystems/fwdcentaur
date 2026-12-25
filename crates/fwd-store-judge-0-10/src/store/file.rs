@@ -83,14 +83,7 @@ impl StoreFile {
         let sqlite = |source| FileError::Sqlite { path: path.to_owned(), source };
         let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI;
         let connection = Connection::open_with_flags(unchanging(path), flags).map_err(sqlite)?;
-        // The engines index records by an id's bytes through a function of their own, which SQLite
-        // needs before it checks that index.
-        let deterministic = FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC;
-        connection
-            .create_scalar_function("ankurah_id_bytes", 1, deterministic, |call| {
-                Ok(Id::from_text(&call.get::<String>(0)?).map(|id| id.0.to_vec()))
-            })
-            .map_err(sqlite)?;
+        index_by_id(&connection).map_err(sqlite)?;
         let file = Self { path: path.to_owned(), connection };
         let versions = file
             .rows(&format!(r#"SELECT "value" FROM "{META}" WHERE "key" = 'protocol_version'"#), |row| {
@@ -204,6 +197,15 @@ pub struct Column<'a> {
     pub holds_json: bool,
 }
 
+/// Gives SQLite the function of the engines' own by which they index records by an id's bytes. SQLite needs it
+/// before it checks that index.
+fn index_by_id(connection: &Connection) -> rusqlite::Result<()> {
+    let deterministic = FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC;
+    connection.create_scalar_function("ankurah_id_bytes", 1, deterministic, |call| {
+        Ok(Id::from_text(&call.get::<String>(0)?).map(|id| id.0.to_vec()))
+    })
+}
+
 fn quoted(name: &str) -> String {
     format!("\"{}\"", name.replace('"', "\"\""))
 }
@@ -222,3 +224,7 @@ fn unchanging(path: &Path) -> String {
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod writing;
+#[cfg(test)]
+pub use writing::{Places, StoreWriter};
