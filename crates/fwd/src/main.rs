@@ -1902,8 +1902,8 @@ fn to_text(v: &Value) -> String {
 }
 
 fn summary_line(map: &serde_json::Map<String, Value>) -> Option<String> {
-    // Only graph entities summarize to a line: their ids read as entity ids (base64, of whatever
-    // length the pinned Ankurah uses). A project (a UUID) or any other record prints its fields.
+    // Only graph entities summarize to a line: their ids read as entity ids, base64 of the length
+    // Ankurah gives them. A project (a UUID) or any other record prints its fields.
     let id = map.get("id").and_then(Value::as_str).filter(|id| id.parse::<EntityId>().is_ok())?;
     let head = ["title", "type", "content", "kind", "handle", "name"]
         .iter()

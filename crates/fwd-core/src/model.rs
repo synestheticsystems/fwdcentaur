@@ -166,16 +166,16 @@ pub struct Principal {
     /// What a triage agent answers first for (docs/DECISIONS.md, D122: "it should be effectively
     /// per scope"; `ops::Serving`), as JSON text: `{"scopes": ["<scope id>", ...]}`, the scopes it
     /// serves, and `"project_wide": true` where it is endorsed to serve the whole project, which
-    /// takes what no scope's own triage agent does. Text rather than a `Json` field because the
-    /// Model derive of the pinned Ankurah (0.9.3) gives every field a getter for the page's wasm
-    /// build, and an optional `Json` has none, while a field added after principals were written
-    /// must be optional, so that those read it as none. Kept on the principal, as a task's assignee
-    /// is on the task (docs/DECISIONS.md, D45), so that the one write that gives an agent triage
-    /// says what it serves, succession moves it with the role in one transaction, and the page
-    /// reads it from the principals it holds. None for every other principal, for a triage agent
-    /// that serves nothing, which receives nothing for its role, and on a principal recorded before
-    /// the field existed (2026-09-30), the triage agents of then among them, until their leads bind
-    /// or endorse them (`fwd principal scope`).
+    /// takes what no scope's own triage agent does. Text rather than a `Json` field because
+    /// Ankurah's Component derive gives every field a getter for the page's wasm build, and an
+    /// optional `Json` has none (as of Ankurah 0.10.2), while a field added after principals were
+    /// written must be optional, so that those read it as none. Kept on the principal, as a task's
+    /// assignee is on the task (docs/DECISIONS.md, D45), so that the one write that gives an agent
+    /// triage says what it serves, succession moves it with the role in one transaction, and the
+    /// page reads it from the principals it holds. None for every other principal, for a triage
+    /// agent that serves nothing, which receives nothing for its role, and on a principal recorded
+    /// before the field existed (2026-09-30), the triage agents of then among them, until their
+    /// leads bind or endorse them (`fwd principal scope`).
     #[active_type(LWW)]
     pub serves: Option<String>,
     /// When the principal last wrote to the graph, in milliseconds since the epoch by the writer's

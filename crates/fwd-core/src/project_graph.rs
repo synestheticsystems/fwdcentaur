@@ -315,10 +315,10 @@ fn unfinished_tasks_assigned_to_any(principals: &BTreeSet<EntityId>) -> anyhow::
 
 /// The open messages `principal` wrote that ask someone, or no one in particular, of every project.
 fn open_questions_by(principal: EntityId) -> anyhow::Result<Selection<Parsed>> {
-    // The browser's IndexedDB engine fails a whole fetch on a row that lacks a property or a JSON
-    // path the predicate compares, where SQLite skips the row (Ankurah task g5M3ZVqe), so each
-    // comparison of one a row may lack is guarded by IS NOT NULL, which selects the same rows; the
-    // guard goes once fwd's pin has the fix.
+    // The browser's IndexedDB engine fails a whole read, a live query as a fetch, on a row that
+    // lacks a property or a JSON path the predicate compares, where SQLite skips the row (Ankurah
+    // task g5M3ZVqe, seen in Ankurah 0.10.2), so each comparison of one a row may lack is guarded by
+    // IS NOT NULL, which selects the same rows.
     let asking = format!(
         "author = ? AND status = '{}' AND (context.to IS NOT NULL OR (context.{ASKS_KEY} IS NOT NULL AND context.{ASKS_KEY} = '{ASKS_PROJECT}'))",
         MessageStatus::Active

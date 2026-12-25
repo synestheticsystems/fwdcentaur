@@ -310,15 +310,14 @@ impl Watch {
 /// `code` at once, so that the watch exits as soon as it has said it is over.
 ///
 /// Returning through `main` instead would shut the runtime down, which waits for each of its
-/// threads, and one can be stuck for good inside Ankurah. When a node the watch has let go of stops
-/// (the one it left for the daemon's new port), Ankurah's reactor closes the node's subscriptions
-/// on a runtime thread (`SubscriptionState::close`, core/src/reactor/subscription_state.rs at
-/// rev f8e85d2): it holds their state lock while it marks each result set unloaded, which
-/// can drop a live query whose unsubscribing asks for the same lock, so the thread waits on
-/// itself. A watch that had printed `done` never exited that way twice in thirty runs under load
-/// (2026-09-29), and in another run the shutdown cancelled a task of Ankurah's, which logged an
-/// error on standard error. Ending the process waits for no thread and cancels no task. The fix
-/// inside Ankurah is Daniel's, in his repository.
+/// threads and cancels the tasks still running. A watch that had printed `done` never exited that
+/// way twice in thirty runs under load (2026-09-29): as a node the watch had let go of stopped (the
+/// one it left for the daemon's new port), Ankurah, at f8e85d2, closed the node's subscriptions on
+/// a runtime thread that held their state lock while it dropped a live query, whose unsubscribing
+/// asks for the same lock, so the thread waited on itself. In another run the shutdown cancelled a
+/// task of Ankurah's, which logged an error on standard error. By its source Ankurah 0.10.2 lets go
+/// of the lock before it drops a query, but no watch has been seen to end through `main` on it.
+/// Ending the process waits for no thread and cancels no task.
 fn end(event: Value, code: i32) -> ! {
     let mut out = std::io::stdout().lock();
     // A last line that cannot be written has no reader left; the exit status still tells the end.
