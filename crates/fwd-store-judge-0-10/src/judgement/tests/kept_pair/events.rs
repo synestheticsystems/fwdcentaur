@@ -137,7 +137,10 @@ fn a_reference_to_another_record_is_a_fault() {
 fn an_id_in_json_put_back_to_the_old_one_is_a_fault() {
     let task = record(EDITED);
     let now = json!(became(task).to_string());
-    let names_it = |value: &Value| matches!(value, Value::Json(json) if json.as_object().unwrap().values().any(|member| *member == now));
+    let names_it = |value: &Value| {
+        let Value::Json(target) = value else { return false };
+        target.as_object().unwrap().values().any(|member| *member == now)
+    };
     let found = faults_after(|new| {
         let Value::Json(target) = value(new, new_property("notification", "target"), names_it) else { panic!() };
         *target.as_object_mut().unwrap().values_mut().find(|member| **member == now).unwrap() = json!(task.to_string());

@@ -49,8 +49,9 @@ fn a_row_that_says_something_else_is_a_fault() {
         (format!(r#"DELETE FROM "title" WHERE "id" = '{task}'"#), Check::TableRowsNotTheMembers),
         (
             format!(
-                r#"DELETE FROM "_ankurah_entity_model" WHERE "entity_id" = '{task}' AND "model_key" = (SELECT "model_key"
-                   FROM "_ankurah_sqlite_model_map" WHERE "materialization_table_name" = 'title')"#
+                r#"DELETE FROM "_ankurah_entity_model" WHERE "entity_id" = '{task}' AND "model_key" =
+                   (SELECT "model_key" FROM "_ankurah_sqlite_model_map"
+                    WHERE "materialization_table_name" = 'title')"#
             ),
             Check::MembershipRowsNotOfEvents,
         ),
