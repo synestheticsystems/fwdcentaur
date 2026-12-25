@@ -48,6 +48,11 @@ pub fn holds_told_of(name: &str) -> Vec<ToldHold> {
     rows.filter_map(hold).collect()
 }
 
+/// The scope to which the checkout of the project harbor is bound in `migrated`.
+pub fn scope_with_a_checkout() -> Id32 {
+    Id32::from_base64("zXcOCi1zudz5seMWQejnihD4EUVYJJtBtlW-1HnD7mo").unwrap()
+}
+
 /// The greatest time of the store, as the README tells of it.
 pub fn latest_time_told_of(name: &str) -> u64 {
     let readme = readme_of(name);
@@ -124,4 +129,10 @@ pub fn everything_in(folder: &Path) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
         }
     }
     found
+}
+
+/// [`everything_in`] a folder, by the paths from there.
+pub fn everything_inside(folder: &Path) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
+    let everything = everything_in(folder).into_iter();
+    everything.map(|(path, bytes)| (path.strip_prefix(folder).unwrap().to_owned(), bytes)).collect()
 }

@@ -7,7 +7,7 @@ use std::path::Path;
 use crate::carry::c8df01cc::store::OldStore;
 use crate::carry::c8df01cc::survey::{Survey, SurveyError};
 use crate::carry::new_store::{self, NewStoreError};
-use crate::folder::{self, DataFolder, FolderError, Staging, NEW_STORE};
+use crate::folder::{self, DataFolder, FolderError, TemporaryFolder, NEW_STORE};
 use crate::fwd::commons::{Minted, OfTwoCommits};
 use crate::fwd::former::known::known;
 use crate::fwd::{Conversion, Refusals};
@@ -44,7 +44,7 @@ pub fn survey(from: &Path, report: &Path) -> Result<String, RunError> {
 /// [`survey`] in the new folder `report`. Where it fails, or is asked to end, there is no store at `to`.
 pub fn convert_store(from: &Path, to: &Path, report: &Path, stop: Stop) -> Result<String, RunError> {
     let minted = Minted::of_the_table()?;
-    let staging = Staging::beside(to)?;
+    let staging = TemporaryFolder::beside(to, "partial")?;
     let mut report = Report::begin(report.to_owned())?;
     let conversion = work_out(from, &minted, &mut report)?;
     let permissions = fs::metadata(from).map_err(folder::io(from))?.permissions();
@@ -56,7 +56,7 @@ pub fn convert_store(from: &Path, to: &Path, report: &Path, stop: Stop) -> Resul
 /// back.
 fn make(
     conversion: &Conversion,
-    staging: Staging,
+    staging: TemporaryFolder,
     permissions: Permissions,
     to: &Path,
     stop: Stop,

@@ -1,20 +1,35 @@
 //! The data folder that is converted, which is only read, and the folders a run makes beside it.
 
-mod staging;
+mod carried;
+mod entries;
+mod temporary;
 
+use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::fs;
-use std::io::Read;
+use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
 
-pub use self::staging::Staging;
+use serde::Deserialize;
+use sha2::{Digest, Sha256};
+
+pub use self::carried::STORE_SIGNPOST;
+use self::entries::Entries;
+pub use self::temporary::TemporaryFolder;
 use crate::carry::c8df01cc::store::{open_immutable, SIDECARS};
 
 /// The store of a folder fwd wrote before Ankurah 0.10. A folder that was carried over holds a text
 /// file of this name, which tells an older build that the store is elsewhere.
-const OLD_STORE: &str = "store.sqlite";
+pub const OLD_STORE: &str = "store.sqlite";
 /// The store of a folder that fwd writes since.
 pub const NEW_STORE: &str = "store-0.10.sqlite";
+/// The projects that the machine knows.
+const INDEX: &str = "projects.toml";
+/// The daemon's settings: whether the network reaches it, and the port that it takes again.
+const DAEMON_SETTINGS: &str = "daemon.toml";
+/// In the folder of a project: the checkouts of it on the machine, and the cache of its anchors.
+const CHECKOUTS: &str = "checkouts.json";
+const ANCHORS: &str = "anchors.sqlite";
 
 /// What the first bytes of every SQLite database are.
 const SQLITE_HEADER: &[u8; 16] = b"SQLite format 3\0";
@@ -37,12 +52,16 @@ pub enum FolderError {
     StrayStore(PathBuf),
     #[error("{0} is neither a file nor a folder")]
     Special(PathBuf),
+    #[error("{path}: {error}")]
+    Index { path: PathBuf, error: Box<toml::de::Error> },
+    #[error("{0} is not as it was when the run began: something writes into the folder")]
+    Changed(PathBuf),
     #[error("{0} already exists")]
     Exists(PathBuf),
     #[error("{made} is {relation} {other}")]
     Overlap { made: PathBuf, relation: &'static str, other: PathBuf },
     #[error("{path}: {error}")]
-    Io { path: PathBuf, error: std::io::Error },
+    Io { path: PathBuf, error: io::Error },
     #[error("reading {path}: {error}")]
     Sqlite { path: PathBuf, error: rusqlite::Error },
 }
@@ -54,9 +73,19 @@ pub struct DataFolder {
     path: PathBuf,
 }
 
+/// The SHA-256 of every file in a data folder, by its path from there.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Checksums(BTreeMap<PathBuf, String>);
+
+impl Checksums {
+    pub fn of_the_store(&self) -> &str {
+        &self.0[Path::new(OLD_STORE)]
+    }
+}
+
 impl DataFolder {
     pub fn open(path: &Path) -> Result<Self, FolderError> {
-        if !path.join("projects.toml").is_file() {
+        if !path.join(INDEX).is_file() {
             return Err(FolderError::NotDataFolder(path.to_owned()));
         }
         let folder = Self { path: fs::canonicalize(path).map_err(io(path))? };
@@ -70,42 +99,78 @@ impl DataFolder {
         if is_there(&new)? {
             return Err(FolderError::BothStores { old, new });
         }
-        folder.check(&folder.path)?;
+        folder.check()?;
         Ok(folder)
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
     }
 
     pub fn store(&self) -> PathBuf {
         self.path.join(OLD_STORE)
     }
 
-    /// Looks at everything in `inside`, a folder of this one or itself.
-    fn check(&self, inside: &Path) -> Result<(), FolderError> {
-        let mut entries =
-            fs::read_dir(inside).map_err(io(inside))?.collect::<Result<Vec<_>, _>>().map_err(io(inside))?;
-        entries.sort_by_key(|entry| entry.file_name());
-        for entry in entries {
-            let path = entry.path();
-            let kind = entry.file_type().map_err(io(&path))?;
-            if kind.is_dir() {
-                self.check(&path)?;
-            } else if !kind.is_file() {
-                return Err(FolderError::Special(path));
-            } else if SIDECARS.iter().any(|suffix| entry.file_name().to_string_lossy().ends_with(suffix)) {
+    /// The ids of the projects that the folder's index lists.
+    pub fn projects(&self) -> Result<Vec<String>, FolderError> {
+        #[derive(Deserialize)]
+        struct Index {
+            #[serde(default)]
+            project: Vec<Project>,
+        }
+        #[derive(Deserialize)]
+        struct Project {
+            id: String,
+        }
+        let path = self.path.join(INDEX);
+        let index = fs::read_to_string(&path).map_err(io(&path))?;
+        let index: Index = toml::from_str(&index).map_err(|error| FolderError::Index { path, error: error.into() })?;
+        Ok(index.project.into_iter().map(|project| project.id).collect())
+    }
+
+    /// The text of each project's checkouts, by the path of its file from the folder.
+    pub fn checkouts(&self) -> Result<BTreeMap<PathBuf, String>, FolderError> {
+        let files = Entries::of(&self.path)?.files.into_iter().filter(|file| is_of_a_project(file, CHECKOUTS));
+        let read = |file: PathBuf| {
+            let path = self.path.join(&file);
+            Ok((file, fs::read_to_string(&path).map_err(io(&path))?))
+        };
+        files.map(read).collect()
+    }
+
+    pub fn checksums(&self) -> Result<Checksums, FolderError> {
+        let sum = |file: PathBuf| {
+            let sum = sha256_of(&self.path.join(&file))?;
+            Ok((file, sum))
+        };
+        Entries::of(&self.path)?.files.into_iter().map(sum).collect::<Result<_, _>>().map(Checksums)
+    }
+
+    /// Looks at the folder once more: nothing has a database of it open, and every file is as it was when it
+    /// had the checksums `before`, with none more and none fewer. A store alone does not tell, since what was
+    /// just written into it can stand in a file beside it.
+    pub fn require_unchanged(&self, before: &Checksums) -> Result<(), FolderError> {
+        self.check()?;
+        let now = self.checksums()?;
+        let differs = |file: &&PathBuf| before.0.get(*file) != now.0.get(*file);
+        match before.0.keys().chain(now.0.keys()).find(differs) {
+            Some(file) => Err(FolderError::Changed(self.path.join(file))),
+            None => Ok(()),
+        }
+    }
+
+    fn check(&self) -> Result<(), FolderError> {
+        for file in Entries::of(&self.path)?.files {
+            let path = self.path.join(&file);
+            if SIDECARS.iter().any(|suffix| file.to_string_lossy().ends_with(suffix)) {
                 return Err(FolderError::Busy(path));
-            } else if self.is_project_store(&path) {
+            } else if is_of_a_project(&file, "project.sqlite") {
                 return Err(FolderError::ProjectStore(path));
             } else if path != self.store() && is_ankurah_store(&path)? {
                 return Err(FolderError::StrayStore(path));
             }
         }
         Ok(())
-    }
-
-    /// Whether `path` is `projects/<project>/project.sqlite`.
-    fn is_project_store(&self, path: &Path) -> bool {
-        let inside: Vec<Component> = path.strip_prefix(&self.path).unwrap_or(path).components().collect();
-        matches!(inside.as_slice(), [Component::Normal(projects), _, Component::Normal(file)]
-            if *projects == OsStr::new("projects") && *file == OsStr::new("project.sqlite"))
     }
 
     /// The path of a folder that a run is to make: it is not there yet, and lies neither inside nor
@@ -134,11 +199,26 @@ impl DataFolder {
     }
 }
 
+/// Whether `file`, a path from a data folder, is `projects/<project>/<name>`.
+fn is_of_a_project(file: &Path, name: &str) -> bool {
+    let steps: Vec<Component> = file.components().collect();
+    matches!(steps.as_slice(), [Component::Normal(projects), _, Component::Normal(last)]
+        if *projects == OsStr::new("projects") && *last == OsStr::new(name))
+}
+
+/// In lower-case hex.
+pub fn sha256_of(path: &Path) -> Result<String, FolderError> {
+    let mut sum = Sha256::new();
+    let mut file = fs::File::open(path).map_err(io(path))?;
+    io::copy(&mut file, &mut sum).map_err(io(path))?;
+    Ok(format!("{:x}", sum.finalize()))
+}
+
 /// Whether anything has this name, a link that leads nowhere included.
 fn is_there(path: &Path) -> Result<bool, FolderError> {
     match fs::symlink_metadata(path) {
         Ok(_) => Ok(true),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
         Err(error) => Err(io(path)(error)),
     }
 }
@@ -159,7 +239,7 @@ fn is_ankurah_store(path: &Path) -> Result<bool, FolderError> {
     open_immutable(path).map_err(sqlite)?.query_row(EVENTS, [], |row| row.get(0)).map_err(sqlite)
 }
 
-pub(crate) fn io(path: &Path) -> impl Fn(std::io::Error) -> FolderError + '_ {
+pub(crate) fn io(path: &Path) -> impl Fn(io::Error) -> FolderError + '_ {
     move |error| FolderError::Io { path: path.to_owned(), error }
 }
 

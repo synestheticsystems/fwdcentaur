@@ -143,7 +143,13 @@ fn a_store_that_does_not_read_back_as_it_was_written_is_not_left() {
     let mut conversion = Conversion::of(&old, &Minted::of_the_table().unwrap()).unwrap();
     // One more is counted than is made.
     conversion.expected.inventory.former_ids += 1;
-    let made = make(&conversion, Staging::beside(&to).unwrap(), Permissions::from_mode(0o600), &to, Stop::NEVER);
+    let made = make(
+        &conversion,
+        TemporaryFolder::beside(&to, "partial").unwrap(),
+        Permissions::from_mode(0o600),
+        &to,
+        Stop::NEVER,
+    );
     let Err(RunError::NewStore(NewStoreError::NotAsWritten(Differences(differences)))) = &made else {
         panic!("{made:?}")
     };

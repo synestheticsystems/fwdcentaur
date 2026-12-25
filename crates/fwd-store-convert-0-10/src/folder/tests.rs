@@ -1,4 +1,4 @@
-use std::os::unix::fs::symlink;
+use std::os::unix::fs::{symlink, PermissionsExt};
 
 use tempfile::TempDir;
 
@@ -157,4 +157,94 @@ fn a_destination_or_a_report_inside_or_around_another_folder_of_the_run_is_refus
         matches!(folder.new_beside(&inside, &[&destination]), Err(FolderError::Io { .. })),
         "no folder to be in yet"
     );
+}
+
+// ---- What is read of a folder, and whether it stays as it was ----
+
+#[test]
+fn the_projects_of_a_folder_are_those_that_its_index_lists() {
+    let (_scratch, _, folder) = data_folder();
+    let projects = ["6f1c2a90-3b5d-4c7e-8a21-0d9e4b7c5f13", "b24e7d08-95a1-4f36-9c60-7e18d3a2f54b"];
+    assert_eq!(folder.projects().unwrap(), projects);
+    for no_index in ["[[project]]\nname = \"harbor\"\n", "[[project"] {
+        fs::write(folder.path().join("projects.toml"), no_index).unwrap();
+        assert!(matches!(folder.projects(), Err(FolderError::Index { .. })), "{no_index}");
+    }
+}
+
+#[test]
+fn a_folder_is_not_as_it_was_once_a_file_changes_or_comes_or_goes_or_a_database_is_opened() {
+    let (_scratch, _, folder) = data_folder();
+    let data = folder.path().to_owned();
+    let before = folder.checksums().unwrap();
+    assert_eq!(before.of_the_store(), "82ddff776e872875039e76f7af97354a7555e94f81166a7e8ad552d19c066775");
+    folder.require_unchanged(&before).unwrap();
+
+    let changed = |path: &str| match folder.require_unchanged(&before) {
+        Err(FolderError::Changed(met)) => assert_eq!(met, data.join(path)),
+        other => panic!("{path}: {other:?}"),
+    };
+    let identity = fs::read(data.join("identity.toml")).unwrap();
+    fs::write(data.join("identity.toml"), "handle = \"teal\"\n").unwrap();
+    changed("identity.toml");
+    fs::remove_file(data.join("identity.toml")).unwrap();
+    changed("identity.toml");
+    fs::write(data.join("identity.toml"), identity).unwrap();
+    fs::write(data.join("projects/new"), "").unwrap();
+    changed("projects/new");
+    fs::remove_file(data.join("projects/new")).unwrap();
+    folder.require_unchanged(&before).unwrap();
+
+    fs::write(data.join("store.sqlite-wal"), "").unwrap();
+    let opened = folder.require_unchanged(&before);
+    assert!(matches!(&opened, Err(FolderError::Busy(met)) if *met == data.join("store.sqlite-wal")), "{opened:?}");
+}
+
+// ---- What becomes of its files ----
+
+fn mode(path: &Path) -> u32 {
+    fs::metadata(path).unwrap().permissions().mode() & 0o777
+}
+
+#[test]
+fn a_new_folder_has_every_file_but_the_caches_and_the_store_with_its_permissions() {
+    let (_scratch, beside, folder) = data_folder();
+    let of_harbor = Path::new("projects/6f1c2a90-3b5d-4c7e-8a21-0d9e4b7c5f13");
+    let checkouts = of_harbor.join("checkouts.json");
+    let data = folder.path();
+    fs::write(data.join("daemon.log"), b"\xff no text\n").unwrap();
+    fs::create_dir(data.join("empty")).unwrap();
+    // The name of the cache elsewhere than in a project's folder, where it is no cache.
+    fs::write(data.join("anchors.sqlite"), "kept").unwrap();
+    let modes = [("store.sqlite", 0o600), ("identity.toml", 0o440), ("projects", 0o500), ("empty", 0o711)];
+    let modes = modes.map(|(name, mode)| (PathBuf::from(name), mode)).into_iter().chain([(checkouts.clone(), 0o640)]);
+    let modes: Vec<_> = modes.collect();
+    for (path, mode) in &modes {
+        fs::set_permissions(data.join(path), fs::Permissions::from_mode(*mode)).unwrap();
+    }
+
+    let new = beside.join("new");
+    fs::create_dir(&new).unwrap();
+    folder.carry_beside_the_store(&new, &[(checkouts.clone(), "[]".to_owned())].into()).unwrap();
+    for (path, expected) in &modes {
+        assert_eq!(mode(&new.join(path)), *expected, "{}", path.display());
+    }
+    let mut expected = fixture::everything_inside(data);
+    expected.remove(&of_harbor.join("anchors.sqlite")).expect("a cache that is left behind");
+    expected.insert(checkouts, Some(b"[]".into()));
+    expected.insert("store.sqlite".into(), Some(STORE_SIGNPOST.into()));
+    assert!(fixture::everything_inside(&new) == expected);
+    assert_eq!(expected[Path::new("daemon.log")].as_deref(), Some(&b"\xff no text\n"[..]));
+    // The scratch folder cannot be removed with what nobody may write into.
+    for folder in [data, &new] {
+        fs::set_permissions(folder.join("projects"), fs::Permissions::from_mode(0o700)).unwrap();
+    }
+}
+
+/// Another program reads the line, so it is written out here byte for byte.
+#[test]
+fn the_signpost_begins_with_the_line_by_which_fwd_knows_it() {
+    let (line, rest) = STORE_SIGNPOST.split_at(29);
+    assert_eq!(line.as_bytes(), b"fwd store: store-0.10.sqlite\n");
+    assert!(line.ends_with(&format!(" {NEW_STORE}\n")) && rest.ends_with(".\n"));
 }

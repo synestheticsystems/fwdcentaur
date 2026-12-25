@@ -33,6 +33,8 @@ sha2 = "0.10"
 thiserror = "2.0"
 # What Ankurah's node runs on, and what it logs its warnings through.
 tokio = { version = "1", features = ["rt", "time"] }
+# The index of projects in a data folder.
+toml = "0.8"
 tracing = "0.1"
 # The version both Ankurahs write a collaborative text with.
 yrs = "0.24.0"
