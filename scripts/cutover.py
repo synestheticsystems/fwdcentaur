@@ -42,8 +42,9 @@ forward:
    6. exchange the folders in one rename; the old one then rests as <data>.<old>
    7. install the staged fwd by a rename; the old binary rests as <installed>.<old>
    8. release the lifetime lock and start the new daemon; commands reach it once it answers
-   9. check that it hosts exactly the projects the old one did, none with an error, and that no
-      project's counts shrank
+   9. check that it hosts exactly the projects the old one did, none with an error, and that it
+      reads no fewer tasks, relations and decisions in any of them. That checks the daemon and not
+      the store: whether every record was carried is for the hop's tool to say
   10. release the bootstrap lock
 
 back: the same steps with the resting folder and binary, without the backup and the tool; the
@@ -177,10 +178,11 @@ class Machine:
         return json.loads(done.stdout) if done.returncode == 0 and done.stdout.startswith("{") else None
 
     def counts(self, projects):
-        """Per project: tasks, relations and decisions, as the answering daemon reads them."""
+        """Per project: tasks, closed ones among them, relations and decisions, as the answering
+        daemon reads them."""
         counts = {}
         for project in sorted(projects):
-            graph = json.loads(self.fwd("--project", project, "graph").stdout)
+            graph = json.loads(self.fwd("--project", project, "graph", "--all").stdout)
             decisions = json.loads(self.fwd("--project", project, "decision", "list").stdout)
             counts[project] = (len(graph["tasks"]), len(graph["relations"]), len(decisions))
         return counts

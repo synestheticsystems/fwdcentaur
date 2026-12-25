@@ -37,10 +37,10 @@ def main(args):
             serve()
         case ["admin", "backup", "--to", into, "--keep", _]:
             back_up(into)
-        case ["graph"]:
+        case ["graph", "--all"]:
             start_if_none_answers()
             store = read_store()
-            tasks = store["tasks"][1:] if faulty("shrunk") else store["tasks"]
+            tasks = store["tasks"] + store["closed tasks"][1 if faulty("shrunk") else 0:]
             print(json.dumps({} if faulty("unreadable") else {"tasks": tasks, "relations": store["relations"]}))
         case ["decision", "list"]:
             start_if_none_answers()

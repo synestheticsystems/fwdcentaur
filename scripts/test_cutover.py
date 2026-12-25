@@ -153,7 +153,7 @@ class RunsThatEndWell(CutoverTest):
             self.assertIn(f"SHA-256 {checksum}  {binary}", before)
         for program in (machine.converter, machine.judge):
             self.assertIn(f"SHA-256 {sha256(program)}  {program}", before)
-        self.assertIn(f"{PROJECT}: tasks, relations, decisions (3, 2, 1)", before)
+        self.assertIn(f"{PROJECT}: tasks, relations, decisions (4, 2, 1)", before)
 
     def test_the_tool_is_called_with_what_its_hop_gives_it_while_both_locks_are_held(self):
         for hop, its in cutover.HOPS.items():
@@ -528,7 +528,7 @@ class StepsByHand:
 
     def check(self, build):
         checked = self.run("Check what the daemon hosts")
-        self.case.assertIn(f"{PROJECT} no error\nid = \"{PROJECT}\"\n{PROJECT}: tasks 3, relations 2\n{PROJECT}: decisions 1\n", checked)
+        self.case.assertIn(f"{PROJECT} no error\nid = \"{PROJECT}\"\n{PROJECT}: tasks 4, relations 2\n{PROJECT}: decisions 1\n", checked)
         self.case.assertEqual(self.machine.serving_build(), build)
 
 

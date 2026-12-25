@@ -65,7 +65,7 @@ class ScratchMachine:
     def write_store(self, folder, build):
         store = folder / STORES[build]
         store.parent.mkdir(parents=True, exist_ok=True)
-        content = {"build": build, "projects": [PROJECT], "tasks": [1, 2, 3], "relations": [1, 2], "decisions": [1], "notes": []}
+        content = {"build": build, "projects": [PROJECT], "tasks": [1, 2, 3], "closed tasks": [4], "relations": [1, 2], "decisions": [1], "notes": []}
         store.write_bytes(DATABASE + json.dumps(content).encode())
 
     def arrange(self, stands):

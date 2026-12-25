@@ -187,17 +187,19 @@ first command says so if the daemon is still opening its projects; run it again 
 "$fwd" daemon status | jq -r '.projects[] | "\(.id) \(.error // "no error")"'
 grep '^id' "$data/projects.toml"
 for id in $("$fwd" daemon status | jq -r '.projects[].id'); do
-  "$fwd" --project "$id" graph | jq -r --arg id "$id" '"\($id): tasks \(.tasks | length), relations \(.relations | length)"'
+  "$fwd" --project "$id" graph --all | jq -r --arg id "$id" '"\($id): tasks \(.tasks | length), relations \(.relations | length)"'
   "$fwd" --project "$id" decision list | jq -r --arg id "$id" '"\($id): decisions \(length)"'
 done
 ```
 
 The daemon hosts every project that `projects.toml` lists, none with an error, and no number is below
-the one the script printed for that project before it stopped the daemon. `fwd graph` lists the tasks
-that are not closed, so a task finished since then lowers its number; `graph --all` has those too.
-Where the script's lines are gone, `counts.tsv` in the report's folder has each project's `task` and
-`decision` records as the conversion left them: held against `graph --all` and `decision list`, and
-not against `graph`, which leaves out the closed tasks and the relations that are not in force.
+the one the script printed for that project before it stopped the daemon. Where the script's lines are
+gone, `counts.tsv` in the report's folder has each project's `task` and `decision` records as the
+conversion left them. It has more `relation` records than the command lists, which leaves out those that
+are no longer in force.
+
+This checks what the daemon reads, and not the store. That every record is there is the judge's word,
+which the converter had before it gave the folder its name.
 
 ## Going forward again after `back`
 
