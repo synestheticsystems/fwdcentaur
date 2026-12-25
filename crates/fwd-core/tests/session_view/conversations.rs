@@ -1,6 +1,6 @@
 //! The view asked for by a conversation's id: one no command has recorded, followed on a store too
 //! large to read whole, and a recorded one, followed through a record that gives the conversation
-//! to another session.
+//! to another session; and what the view says where a conversation's record cannot be read.
 
 use super::*;
 use fwd_core::session_key::{self, AppRecord, SessionsDisagree};
@@ -110,5 +110,46 @@ async fn the_view_asked_for_by_a_recorded_conversation_hears_a_record_give_it_to
         |read: &LiveRead| matches!(read, LiveRead::SessionOfConversation(_) | LiveRead::AnySessionConversation);
     let reads = by_key.live_reads();
     assert!(!reads.iter().any(of_a_conversation), "asked for by its session's key, the view listens to {reads:?}");
+    Ok(())
+}
+
+/// A conversation's record as a writer that left a field out stores one: by a component of the name
+/// fwd's record is read by, with fewer properties.
+mod sparse {
+    use ankurah::{Component, Ref};
+    use fwd_core::model::Project;
+    use serde::{Deserialize, Serialize};
+
+    /// A record that names no session.
+    #[derive(Component, Debug, Clone, Serialize, Deserialize)]
+    #[component(no_ffi)]
+    pub struct SessionConversation {
+        pub project: Ref<Project>,
+        pub conversation: String,
+    }
+}
+
+/// A read of the view that fails on a field a record lacks, as the field's getter gives the
+/// failure, is said to have failed on a field that could not be read, and not on what the daemon
+/// gave: here the conversation's one record names no session. The document keeps what it last
+/// showed, and its line holds no id.
+#[tokio::test]
+async fn a_view_that_reads_a_record_without_a_field_it_needs_says_that_a_field_could_not_be_read() -> Result<()> {
+    let t = two().await?;
+    let conversation = "33333333-3333-4333-8333-333333333333";
+    let trx = t.node.begin();
+    let record = sparse::SessionConversation { project: t.alpha.project(), conversation: conversation.into() };
+    trx.create(&record).await?;
+    trx.commit().await?;
+
+    let shown = session_view::read(&t.alpha, "s1", Reader::Identity("tester")).await?.document(PAGE);
+    let failed = session_view::read(&t.alpha, conversation, Reader::Identity("tester")).await.expect_err("no session");
+    let said = shown.unreadable(&failed);
+    assert_eq!(
+        said.lines,
+        ["fwd could not read what this session holds: a field of a record it reads could not be read. This is what it last read; it tries again."],
+        "{failed:#}"
+    );
+    assert_eq!(said.principals, shown.principals);
     Ok(())
 }
