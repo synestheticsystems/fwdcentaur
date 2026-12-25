@@ -94,7 +94,9 @@ impl Made {
         self.follow(parent, record, operations(components, values))
     }
 
-    fn follow(&mut self, parent: Clock, record: Id32, operations: Vec<Operation>) -> Id32 {
+    /// One event more on `record` that holds `operations`, whose maker knew of the events of `parent` and of no
+    /// later one.
+    pub fn follow(&mut self, parent: Clock, record: Id32, operations: Vec<Operation>) -> Id32 {
         let (nonce, timestamp) = self.next();
         let body = EventBody::Update { nonce, timestamp, author: self.author, operations };
         let id = event_id(&record, &parent, &body);

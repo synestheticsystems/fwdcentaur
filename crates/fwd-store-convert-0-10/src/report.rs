@@ -3,6 +3,7 @@
 
 mod conversion;
 mod old_store;
+mod parted;
 mod tables;
 
 use std::fmt::Display;

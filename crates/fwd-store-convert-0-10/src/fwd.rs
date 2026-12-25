@@ -74,6 +74,6 @@ impl Conversion {
 }
 
 #[cfg(test)]
-mod made_store;
+pub(crate) mod made_store;
 #[cfg(test)]
 mod tests;

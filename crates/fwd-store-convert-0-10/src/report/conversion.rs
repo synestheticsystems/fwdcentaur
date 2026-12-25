@@ -11,6 +11,7 @@ use crate::fwd::expected::bound::{MOST, READ_OVER_ALL_PROJECTS};
 use crate::fwd::expected::inventory::carried_by_kind;
 use crate::fwd::former::holds::{Hold, Holds};
 use crate::fwd::Conversion;
+use crate::report::parted;
 
 pub fn text(survey: &Survey, conversion: &Conversion) -> String {
     let mut text = String::new();
@@ -26,6 +27,7 @@ fn write(f: &mut String, survey: &Survey, conversion: &Conversion) -> fmt::Resul
     write_messages(f, conversion)?;
     write_ids(f, survey, conversion)?;
     write_events(f, survey, &conversion.translation.met)?;
+    parted::write(f, survey, conversion)?;
     write_row_order(f, survey, &conversion.row_order)
 }
 
@@ -162,13 +164,11 @@ fn write_events(f: &mut String, survey: &Survey, met: &Met) -> fmt::Result {
     for missing in &met.missing_values {
         writeln!(f, "  record {}, {}", missing.record, label(&missing.property))?;
     }
-    let several_tips = survey.records.iter().filter(|record| record.state.head.0.len() > 1).count();
     for (count, what) in [
         (met.events_with_several_parents, "events with several parents"),
         (met.events_with_several_batches_of_a_backend, "events with several batches of one backend"),
         (met.batches_of_several_changes, "batches of several changes"),
         (met.settled_ties, "ties between writes that a later write settled"),
-        (several_tips, "records whose last events are several"),
     ] {
         writeln!(f, "{count:>8}  {what}")?;
     }

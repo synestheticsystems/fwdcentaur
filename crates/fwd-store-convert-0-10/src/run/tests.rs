@@ -163,6 +163,8 @@ fn the_text_tells_what_the_store_holds_and_what_becomes_of_it() {
         "      26  task",
         "       1  ties between writes that a later write settled",
         "       1  records whose last events are several",
+        "  record F_aWk-jqLQNSiNmCIjRlneiyprwRZwxwtoGYAm7Z4oE, notification:",
+        "       0  ties between writes that nothing settled, each kept as the old store has it",
     ] {
         assert!(text.contains(&format!("\n{line}\n")), "{line:?} in {text}");
     }
