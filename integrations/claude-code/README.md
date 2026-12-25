@@ -1,15 +1,16 @@
 # fwd, the Claude Code plugin
 
-This plugin gives each Claude Code agent on the machine a user of its own in fwdcentaur, so that what an agent writes in a project's graph is attributed to that agent and not to its lead or to you (`docs/design/agents-and-inbox.md`, "An agent's identity"; `docs/DECISIONS.md`, D112 and D118). Its one hook stamps each `fwd` command an agent runs with the ids Claude Code gives that agent, the session's and inside a subagent the subagent's own, and in the Claude desktop app the app's id for the principal session, and the command then acts as the principal the agent named for itself, with no `--as`. **The hook approves the commands it stamps, without a permission prompt.** Claude Code applies a hook's change to a command only when the hook also approves the command (`permissionDecision: "allow"`: code.claude.com/docs/en/hooks, "PreToolUse decision control"), which skips the prompt and, in auto mode, the classifier; the deny and ask rules in your settings still apply. So the hook stamps, and approves, only a command whose approval gives away nothing but fwd: one made of `fwd` invocations, `cd` and the filters `head`, `tail`, `grep`, `wc`, `jq`, `sort`, `uniq` and `cut` reading fwd's output on their standard input, joined by `|`, `&&`, `||` or `;`, with no `$` or backtick outside single quotes, no globbing, grouping or background, and no redirection but `2>&1` and to or from `/dev/null`. fwd's commands that act for the machine or its person rather than for an agent are never stamped: `fwd admin`, `fwd daemon`, `fwd init`, `fwd ui` and `fwd project`. A filter given a file, or an option that reads or writes one, is not stamped either, so that approving the command reads nothing fwd did not print. Any other command, one naming fwd among the rest included, is left alone and goes through the permission flow as it would without the plugin. So is a call that asks to run outside Claude Code's sandbox (the Bash tool's `dangerouslyDisableSandbox`), whatever its command: the hook approves a command for what it runs, and that approval never extends to a call the agent asked to elevate, so you see the request in the permission flow.
+This plugin gives each Claude Code agent on the machine a user of its own in fwdcentaur, so that what an agent writes in a project's graph is attributed to that agent and not to its lead or to you (`docs/design/agents-and-inbox.md`, "An agent's identity"; `docs/DECISIONS.md`, D112 and D118). Its hook on Bash stamps each `fwd` command an agent runs with the ids Claude Code gives that agent, the session's and inside a subagent the subagent's own, and in the Claude desktop app the app's id for the principal session, and the command then acts as the principal the agent named for itself, with no `--as`. **The hook approves the commands it stamps, without a permission prompt.** Claude Code applies a hook's change to a command only when the hook also approves the command (`permissionDecision: "allow"`: code.claude.com/docs/en/hooks, "PreToolUse decision control"), which skips the prompt and, in auto mode, the classifier; the deny and ask rules in your settings still apply. So the hook stamps, and approves, only a command whose approval gives away nothing but fwd: one made of `fwd` invocations, `cd` and the filters `head`, `tail`, `grep`, `wc`, `jq`, `sort`, `uniq` and `cut` reading fwd's output on their standard input, joined by `|`, `&&`, `||` or `;`, with no `$` or backtick outside single quotes, no globbing, grouping or background, and no redirection but `2>&1` and to or from `/dev/null`. fwd's commands that act for the machine or its person rather than for an agent are never stamped: `fwd admin`, `fwd daemon`, `fwd init`, `fwd ui` and `fwd project`. A filter given a file, or an option that reads or writes one, is not stamped either, so that approving the command reads nothing fwd did not print. Any other command, one naming fwd among the rest included, is left alone and goes through the permission flow as it would without the plugin. So is a call that asks to run outside Claude Code's sandbox (the Bash tool's `dangerouslyDisableSandbox`), whatever its command: the hook approves a command for what it runs, and that approval never extends to a call the agent asked to elevate, so you see the request in the permission flow.
 
-It also brings the skills for each role: `fwd:fwd-lead`, `fwd:fwd-triage` and `fwd:fwd-implementer`.
+It also brings the skills for each role (`fwd:fwd-lead`, `fwd:fwd-triage` and `fwd:fwd-implementer`); `fwd:handoff`, for work that passes to another agent or a fresh session; and auto-context, the automatic reset of a session's context, which is off until you turn it on ("Auto-context", below). Its skill, `fwd:auto-context`, can be run by hand either way.
 
 ## What is here
 
 - `.claude-plugin/plugin.json`: the manifest, which names the plugin `fwd`. The marketplace that lists it is `.claude-plugin/marketplace.json` at the root of the fwdcentaur checkout, named `fwdcentaur`.
-- `hooks/hooks.json`: the `PreToolUse` hook on Bash, which runs `hooks/stamp`.
+- `hooks/hooks.json`: the `PreToolUse` hook on Bash, which runs `hooks/stamp`; the module of auto-context; and the `SessionStart` hook that runs its script after a compaction. The module and that script do nothing while auto-context is off.
 - `hooks/stamp`: hands the hook's JSON to `fwd session stamp`, which prints the JSON that stamps and approves a command it accepts and nothing for any other (`crates/fwd/src/claude_code.rs` holds what it accepts). It exits 0 whatever happens, printing nothing when `fwd` is not on the `PATH` or is too old to stamp, so the hook never blocks a command.
-- `skills/`: the three skills.
+- `hooks/auto-context/`: the module of auto-context, with its tests, and `types/index.d.ts`, what it keeps in the session's state.
+- `skills/`: the three skills for the roles, `auto-context`, the review that comes before a reset, with its scripts, and `handoff`, the same review for work that passes on.
 - `settings.example.json`: the inbox hooks, for an agent that runs as a Claude Code session of its own (below).
 
 A stamped command carries `FWD_CLAUDE_SESSION` (the id of its conversation, which Claude Code calls the session's id) and `FWD_CLAUDE_AGENT` (the subagent's id, or `main` for the session's own thread), and, in the Claude desktop app, `FWD_CLAUDE_APP_SESSION` (the app's id for the principal session, which Claude Code gives the hook as `CLAUDE_CODE_HOST_SESSION_ID`), exported before the command itself:
@@ -43,11 +44,11 @@ claude plugin marketplace add /path/to/fwdcentaur   # the checkout, not a worktr
 claude plugin install fwd@fwdcentaur               # user scope: every project on this machine
 ```
 
-`claude plugin install` copies the plugin into Claude Code's plugin cache (`~/.claude/plugins/cache/fwdcentaur/fwd/<version>`), and sessions run that copy, not the checkout (Claude Code 2.1.269 to 2.1.284, checked 2026-09-30), so a change to the plugin reaches them only once the copy is refreshed ("Updating", below). Nothing is added to any project's repository. If the skills were copied into `~/.claude/skills/` before the plugin existed, remove those copies (`fwd-lead`, `fwd-triage`, `fwd-implementer`), since the plugin brings them.
+**The checkout is the install.** Claude Code reads a plugin that a marketplace added from a local folder lists by a relative path, as this one is, in place, from that folder and not from a copy (code.claude.com/docs/en/plugins/loading, "In-place and copied plugins"; seen on Claude Code 2.1.355). So each session that starts loads the plugin from the checkout's working tree, whatever branch or commit it stands at ("Updating", below). Nothing is added to any project's repository. If the skills were copied into `~/.claude/skills/` before the plugin existed, remove those copies (`fwd-lead`, `fwd-triage`, `fwd-implementer`), since the plugin brings them.
 
 ## Checking it works
 
-1. `claude plugin list` shows `fwd@fwdcentaur` enabled, and `claude plugin details fwd` lists the hook and the three skills. `scripts/refresh-plugin.sh --check`, from the checkout, says whether the copy sessions run matches the checkout ("Updating", below).
+1. `claude plugin list` shows `fwd@fwdcentaur` enabled, with the checkout's `integrations/claude-code` after `Read from:`, and `claude plugin details fwd` lists the hooks and the five skills.
 2. The hook alone, from the checkout, with no Claude Code involved: a command made only of fwd is stamped and approved, any other is left alone. Claude Code runs the call with the hook's `updatedInput` as its whole input, so the stamp gives back the call's other arguments as they came, such as `run_in_background` here, and changes only the command.
    ```sh
    echo '{"hook_event_name":"PreToolUse","session_id":"s1","agent_id":"a1","tool_name":"Bash","tool_input":{"command":"fwd watch --count 1","run_in_background":true}}' | integrations/claude-code/hooks/stamp
@@ -59,22 +60,40 @@ claude plugin install fwd@fwdcentaur               # user scope: every project o
 
 ## Updating
 
-Sessions run the copy of the plugin in Claude Code's plugin cache, not the checkout ("Installing", above), so after pulling a fwdcentaur that changes the plugin (its hook or its skills), refresh the copy, from the checkout:
+To update the plugin, bring the checkout to the commit you want: the next session loads what stands there, a change that is not committed included. A running session goes on with the plugin as it loaded it until `/reload-plugins`, but the scripts that its hooks and skills run are read from the checkout each time. So keep in that working tree only what every session on the machine may run, and work on the plugin in a worktree of its own.
 
-```sh
-scripts/refresh-plugin.sh           # claude plugin update fwd@fwdcentaur, then the copy compared with the checkout
-scripts/refresh-plugin.sh --check   # the comparison alone, which changes nothing
+`.claude-plugin/plugin.json` names no version, for whoever adds the marketplace from a git host rather than from a checkout. Claude Code then runs a copy of the plugin, which `claude plugin update fwd@fwdcentaur` replaces only when the plugin's version has changed, and with none named it takes the commit as the version (the same page, "Versions and updates"). A version named there would have to be changed with every commit that changes the plugin, or no copy would be replaced (task dcAEY3Wz). `claude plugin validate` warns that no version is specified, which is accepted.
+
+Claude Code 2.1.269 to 2.1.284 ran a copy for a local checkout too (checked 2026-09-30). `scripts/refresh-plugin.sh` refreshes that copy and compares it with the checkout, which only those builds need.
+
+## Auto-context: the automatic reset of a session's context
+
+A Claude Code session has a context of limited size. With auto-context on, a session that reaches a set size is not left to run into its window's edge. It reviews the record it keeps, in fwd and in memory, against what you actually said; it writes a short note, the hand-over, which opens with the intentions the work operates under; it is compacted to that note; and it goes on by itself from the next step named there. A turn that runs when the size is reached is told to bring its work to a point where it can be left, and is ended if it runs 50,000 tokens further. Once the review has been asked for, a turn that queued input starts ahead of it is neither told nor ended. `docs/design/auto-context.md` gives the design and its reasons.
+
+**It is off until you turn it on**, in your own settings, `~/.claude/settings.json` (a project's settings are not read for it), or in the plugin's rows of `/config`:
+
+```json
+{
+  "pluginConfigs": {
+    "fwd@fwdcentaur": { "options": { "autoContext": true, "autoContextThreshold": 675000 } }
+  }
+}
 ```
 
-The script runs `claude plugin update fwd@fwdcentaur`, then compares the copy Claude Code records for the plugin with `integrations/claude-code` in the checkout the marketplace was added from, file by file, leaving out the markers Claude Code writes into a copy (`.in_use`, `.orphaned_at`); it names each file that differs and exits 1 if one does. A new session loads the new copy as it starts, and a running session goes on with the copy it loaded until `/reload-plugins`.
+`autoContextThreshold` is the size, in tokens, at which a session is reset, 675,000 where you leave it out. In a session whose context window is no larger than that, no review is asked for and no turn is ended, but a compaction still keeps a hand-over, or is told to open its summary with the intentions. Set `autoContext` to `false`, or take it out, to turn the reset off. A session that already runs takes the change up within seconds. The scripts need `jq` on the `PATH`.
 
-The update makes a new copy only when the plugin's version has changed, and `.claude-plugin/plugin.json` names no version so that the version changes with every commit: with none named, Claude Code takes the commit the checkout is on as the version (code.claude.com/docs/en/plugins/loading, "Versions and updates", read 2026-09-30). Until 2026-09-30 the manifest named 0.1.0, so the version never changed: `claude plugin update` said the plugin was at the latest version and left the copy as it was first installed (task dcAEY3Wz). Leaving the version out costs three things, each accepted:
+| To do this | Type |
+|---|---|
+| reset a session by hand, with a review first | `/fwd:auto-context` or `/auto-context`, and when the hand-over is there, `/compact` |
+| pass the work to another agent or a fresh session | `/handoff` or `/fwd:handoff` |
 
-- Every update after a commit makes a new directory in the cache, named after the commit's first 12 characters, and Claude Code deletes the directory it replaced 14 days later.
-- `claude plugin validate` warns that no version is specified.
-- An edit to the plugin that is not committed moves no version, so the update leaves the copy as it was; the script's comparison then names the edited files, to be committed before it runs again.
+What follows a review that you started is yours to decide: no compaction comes by itself. `/handoff` writes its hand-over for a reader who has nothing else, with the path of this session's transcript and a line to start the other agent with. The short names work while no other command has them. Both skills work with the reset off, too. The `/compact` after a review is then Claude Code's own: neither the module nor its script takes part in it, so the summary is not told to keep the hand-over. `skills/auto-context/scripts/hand-over.sh <the transcript> <the time on the hand-over's last line>` prints it whole.
 
-The same page of Claude Code's docs ("In-place and copied plugins") says that a plugin at a relative path in a marketplace added from a local directory, as this one is, loads in place from the checkout, with no copy to refresh. The builds named under "Installing" made a copy and ran it, so the copy needs refreshing until a build that loads the plugin in place is installed.
+**Plain auto-compaction is another thing.** It is Claude Code's own: near the window's edge it replaces the conversation with a summary, with no review of the record and no hand-over. `autoCompactEnabled` turns it on and off, and `autoContext` does not touch it. With both on, whichever size is reached first acts. A session whose window is no larger than the threshold has plain auto-compaction alone, so turn that off only where you want such a session to stop at its edge.
+
+**While auto-context is off**, a session does at its window's edge what Claude Code does without the plugin: with plain auto-compaction on it is compacted to a summary there, and with that off too it can answer nothing more until you type `/compact` or `/clear`.
+
+To see that it runs, start a session with `claude --debug` and look in its log, under `~/.claude/debug/`, for the line `hooks module fwd@fwdcentaur loaded`. With the reset on, the line ends with the events the module hears, `turn.complete` and `session.compact` among them; with it off it ends with `events: none`. In the session itself each notice of the reset's begins with `auto-context: `, first the notice that the review is about to run.
 
 ## An agent's first commands
 
