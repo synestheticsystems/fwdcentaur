@@ -138,6 +138,30 @@ fn each_signal_that_ends_a_program_ends_a_run_with_nothing_left() {
     }
 }
 
+/// It can hang for good, and a daemon of it can need a minute on a busy machine.
+#[test]
+fn a_call_of_the_old_build_can_take_300_seconds_or_as_long_as_the_command_is_told() {
+    let conversion = Conversion::new();
+    let told_of_it = || {
+        let run = fs::read_to_string(conversion.at("report/run.txt")).unwrap();
+        run.lines().find(|line| line.contains("the old build of fwd")).unwrap().to_owned()
+    };
+    fs::write(conversion.at("old-build/on-serve"), "exit 1").unwrap();
+    assert!(!conversion.command().output().unwrap().status.success());
+    assert!(told_of_it().ends_with(", each call of which has 300 seconds"));
+
+    fs::remove_dir_all(conversion.at("report")).unwrap();
+    fs::write(conversion.at("old-build/on-serve"), "sleep 600").unwrap();
+    let run = conversion.command().args(["--old-fwd-timeout", "1"]).output().unwrap();
+    let said = String::from_utf8(run.stderr).unwrap();
+    assert!(
+        !run.status.success() && said.ends_with(" did not answer on the copy of the folder in 1 seconds\n"),
+        "{said}"
+    );
+    assert!(told_of_it().ends_with(", each call of which has 1 seconds"));
+    assert!(!conversion.is_there("new"));
+}
+
 #[test]
 fn a_conversion_is_not_begun_without_the_old_build_or_the_judge() {
     let conversion = Conversion::new();
