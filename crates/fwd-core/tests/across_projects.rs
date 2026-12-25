@@ -138,7 +138,7 @@ async fn a_far_author_assignee_and_scope_are_named_with_their_project() -> Resul
     // implementer, as a task moved from beta keeps them.
     let mc = MessageContext::default();
     let said = ops::post_message(&t.alpha, t.their_daniel, "from beta", MessagePriority::Next, mc).await?;
-    let author: EntityId = t.alpha.get::<MessageView>(said).await?.author()?.into();
+    let author = t.alpha.get::<MessageView>(said).await?.author()?.id()?;
     assert_eq!(ops::handle_of(&t.alpha, author).await?, "dnorman in beta");
     assert_eq!(ops::handle_of(&t.alpha, t.daniel).await?, "dnorman", "alpha's own principal by its handle alone");
     assert_eq!(
@@ -229,7 +229,7 @@ async fn a_step_another_project_made_is_on_the_tasks_checklist_and_is_checked_in
     ops::check_step(&t.alpha, t.alice, step, true).await?;
     let checked = t.beta.relation(step).await?;
     assert_eq!(checked.status()?, RelationStatus::Resolved);
-    assert_eq!(checked.closed_by()?.map(EntityId::from), Some(t.alice), "checked by alpha's implementer");
+    assert_eq!(checked.closed_by()?.map(|r| r.id()).transpose()?, Some(t.alice), "checked by alpha's implementer");
     ops::check_step(&t.alpha, t.daniel, step, false).await?;
     assert_eq!(t.beta.relation(step).await?.status()?, RelationStatus::Accepted);
     Ok(())
@@ -419,14 +419,12 @@ async fn a_scope_of_another_project_is_named_by_its_id_and_a_title_names_this_pr
 /// own.
 async fn whole_file(graph: &ProjectGraph, by: EntityId) -> Result<EntityId> {
     let trx = graph.begin();
-    let repo = trx
-        .create_placed(&ankurah_commons::git::Repository {
-            name: "simulator".into(),
-            remote_urls: ankurah::property::Json::new(json!(["git@example.com:acme/simulator.git"])),
-            default_branch: "main".into(),
-        })
-        .await?
-        .id();
+    let repository = ankurah_commons::git::Repository {
+        name: "simulator".into(),
+        remote_urls: ankurah::property::Json::new(json!(["git@example.com:acme/simulator.git"])),
+        default_branch: "main".into(),
+    };
+    let repo = trx.create(&(Placement { project: trx.project() }, repository)).await?.0.id();
     let anchor = trx
         .create(&CodeAnchor {
             project: graph.project(),

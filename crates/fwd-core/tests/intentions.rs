@@ -78,11 +78,11 @@ fn refusal<T: std::fmt::Debug>(result: Result<T>) -> String {
 async fn an_intentions_words_are_quoted_as_its_speakers_and_an_agent_is_never_named_its_speaker() -> Result<()> {
     let w = world().await?;
     let theirs = intention(&w, w.tide, "Readers keep their place", Some(w.ines)).await?;
-    let (_, (made, created)) = &theirs;
+    let (_, (_, made, _, created)) = &theirs;
     assert_eq!(made.title()?, "Readers keep their place", "the views of the record made");
-    assert_eq!((*created.by()?, speaker(&w, &theirs).await?), (w.tide, Some(w.ines)), "written down for Ines");
+    assert_eq!((created.by()?.id()?, speaker(&w, &theirs).await?), (w.tide, Some(w.ines)), "written down for Ines");
     let [(text, (_, (quotation, recorded)))] = &quoted(&w, &theirs).await?[..] else { panic!("one quotation") };
-    assert_eq!((text.as_str(), *recorded.by()?), ("Readers keep their place, in the speaker's words", w.tide));
+    assert_eq!((text.as_str(), recorded.by()?.id()?), ("Readers keep their place, in the speaker's words", w.tide));
     assert_eq!(quotation.said()?, None, "when Ines said them is not known");
 
     let own = intention(&w, w.tide, "Builds stay under a minute", None).await?;
@@ -99,8 +99,8 @@ async fn an_intentions_words_are_quoted_as_its_speakers_and_an_agent_is_never_na
 async fn only_the_speaker_or_someone_writing_down_their_words_rewords_or_closes_an_intention() -> Result<()> {
     let w = world().await?;
     let theirs = intention(&w, w.tide, "Readers keep their place", Some(w.ines)).await?;
-    let (placement, (it, _)) = &theirs;
-    let (title, words) = (it.title()?, it.description()?);
+    let (placement, (_, title, description, _)) = &theirs;
+    let (title, words) = (title.title()?, description.description()?);
     let same = intentions::reword(&w.alpha, w.ines, &theirs, Some(&title), Some(&words), None, None).await?;
     assert!(!same, "nothing changed");
     assert!(w.alpha.component_of::<EditedView>(placement).await?.is_none(), "and nothing was written");
@@ -109,9 +109,9 @@ async fn only_the_speaker_or_someone_writing_down_their_words_rewords_or_closes_
     let by_tide = intentions::reword(&w.alpha, w.tide, &theirs, None, new_words, None, None).await;
     assert!(refusal(by_tide).contains("only they change"));
     assert!(intentions::reword(&w.alpha, w.tide, &theirs, None, new_words, Some(w.ines), None).await?, "in her words");
-    assert_eq!(it.description()?, "the list stays where I left it", "the view handed in reads the change");
+    assert_eq!(description.description()?, "the list stays where I left it", "the view handed in reads the change");
     let edit = w.alpha.component_of::<EditedView>(placement).await?.expect("reworded");
-    assert_eq!(edit.by()?.map(|by| *by), Some(w.tide), "who wrote the change down");
+    assert_eq!(edit.by()?.map(|by| by.id()).transpose()?, Some(w.tide), "who wrote the change down");
 
     let by_omar = intentions::fulfil(&w.alpha, w.omar, &theirs, None, None, None).await;
     assert!(refusal(by_omar).contains("only they change"));
@@ -149,7 +149,7 @@ async fn its_latest_quotation_says_whose_words_it_holds_and_the_earlier_ones_sta
     let quotations = quoted(&w, &it).await?;
     let [(_, (first, _)), (_, (reworded, _))] = &quotations[..] else { panic!("two quotations") };
 
-    let made = it.1 .1.created()?.unix_millis();
+    let made = it.1 .3.created()?.unix_millis();
     recorded_at(&w, reworded, made + DAY).await?;
     assert_eq!(latest(&w, &it).await?, made + DAY, "the rewording's");
     recorded_at(&w, first, made + 2 * DAY).await?;
@@ -203,7 +203,7 @@ async fn an_intention_reopened_through_the_commons_is_closed_again() -> Result<(
     intentions::withdraw(&w.alpha, w.ines, &it, "no longer wanted", None, None).await?;
     let closed = w.alpha.component_of::<ClosedView>(&it.0).await?.expect("closed");
     assert_eq!(
-        (intentions::outcome(Some(&closed))?, closed.by()?.map(|by| *by), closed.reason()?),
+        (intentions::outcome(Some(&closed))?, closed.by()?.map(|by| by.id()).transpose()?, closed.reason()?),
         (Some(Outcome::Withdrawn), Some(w.ines), Some("no longer wanted".into()))
     );
     Ok(())

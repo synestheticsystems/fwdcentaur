@@ -2,6 +2,7 @@
 //! keys and what no string of it holds, and the caps that keep it within the budget.
 
 use super::*;
+use ankurah::property::PropertyError;
 
 /// The document gives the address of the session's companion view, the page's own route for the
 /// session after the page's address, which the page reads back as that session's.
@@ -46,13 +47,25 @@ fn the_documents_other_states_say_what_they_are_and_keep_the_last_principals() {
         }])
     );
 
-    let error = anyhow::Error::new(PropertyError::Missing).context(format!("reading {}", id(9).to_base64()));
+    let missing = PropertyAccessError::Property(PropertyError::Missing);
+    let error = anyhow::Error::new(missing).context(format!("reading {}", id(9).to_base64()));
     let failed = shown.unreadable(&error);
     assert_eq!((failed.page.as_deref(), &failed.principals), (Some(PAGE), &shown.principals));
     assert_eq!(failed.companion, shown.companion);
     assert_eq!(
         failed.lines,
         ["fwd could not read what this session holds: a field of a record it reads could not be read. This is what it last read; it tries again."]
+    );
+    let claimed = session_key::SessionsDisagree {
+        conversation: id(9).to_base64(),
+        sessions: BTreeSet::from([
+            "local_x, for which fwd records it".into(),
+            "local_y, for which fwd records it".into(),
+        ]),
+    };
+    assert_eq!(
+        shown.unreadable(&claimed.into()).lines,
+        ["fwd could not read what this session holds: its conversation is recorded for more than one session, and fwd does not guess which it belongs to. This is what it last read; it tries again."]
     );
     let other = shown.unreadable(&anyhow!("no such table {}", id(9).to_base64()));
     assert_eq!(

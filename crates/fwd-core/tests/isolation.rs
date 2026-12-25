@@ -100,14 +100,12 @@ async fn populate(graph: &ProjectGraph) -> Result<Held> {
 /// A repository and a highlight in it, the same in every project.
 async fn anchor_in(graph: &ProjectGraph, by: EntityId) -> Result<EntityId> {
     let trx = graph.begin();
-    let repo = trx
-        .create_placed(&ankurah_commons::git::Repository {
-            name: "simulator".into(),
-            remote_urls: Json::new(json!(["git@example.com:acme/simulator.git"])),
-            default_branch: "main".into(),
-        })
-        .await?
-        .id();
+    let repository = ankurah_commons::git::Repository {
+        name: "simulator".into(),
+        remote_urls: Json::new(json!(["git@example.com:acme/simulator.git"])),
+        default_branch: "main".into(),
+    };
+    let repo = trx.create(&(Placement { project: trx.project() }, repository)).await?.0.id();
     let anchor = trx
         .create(&CodeAnchor {
             project: graph.project(),
@@ -357,7 +355,7 @@ struct Heard {
 }
 
 impl Heard {
-    fn on<V: View + Clone + Send + Sync + 'static>(query: &LiveQuery<V>) -> Heard {
+    fn on<V: InProjectView>(query: &LiveQuery<V>) -> Heard {
         let named = Arc::new(Mutex::new(Vec::new()));
         let (tx, arrived) = mpsc::unbounded_channel();
         let kept = named.clone();
@@ -574,7 +572,7 @@ async fn routing_tells_whom_each_rule_names_each_in_its_own_project() -> Result<
 
     // Each notification is in its recipient's project.
     let recipients = |found: Vec<NotificationView>| -> Result<BTreeSet<EntityId>> {
-        Ok(found.iter().map(|n| n.recipient().map(EntityId::from)).collect::<Result<_, _>>()?)
+        found.iter().map(|n| Ok(n.recipient()?.id()?)).collect()
     };
     let in_alpha = recipients(alpha.all::<NotificationView>().await?)?;
     let in_beta = recipients(beta.all::<NotificationView>().await?)?;
@@ -611,9 +609,9 @@ async fn a_record_moved_to_the_other_project_leaves_the_first_and_appears_in_the
     mine.named("a reader's messages").heard.until(comment).await;
 
     let trx = ctx.begin();
-    let moving: TaskView = ctx.get(task).await?;
+    let moving = ctx.get::<Task>(task).await?;
     moving.edit(&trx)?.project()?.set(&beta.project())?;
-    let moving: MessageView = ctx.get(comment).await?;
+    let moving = ctx.get::<Message>(comment).await?;
     moving.edit(&trx)?.project()?.set(&beta.project())?;
     trx.commit().await?;
     theirs.named("tasks").heard.until(task).await;

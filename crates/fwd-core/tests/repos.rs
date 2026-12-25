@@ -8,7 +8,7 @@ use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::Result;
 use fwd_core::anchoring::git;
 use fwd_core::durable;
-use fwd_core::model::PlacementView;
+use fwd_core::model::{Placement, PlacementView};
 use fwd_core::ops::{self, repo_key};
 use fwd_core::project_graph::ProjectGraph;
 use serde_json::json;
@@ -65,7 +65,7 @@ async fn clones_and_worktrees_of_one_upstream_share_one_repo() -> Result<()> {
 
 /// A repository recorded with no default branch is still the one its upstream names: a checkout of
 /// that upstream gets it, and no second one is registered. (Until repositories moved onto the
-/// Commons' model, the lookup read only those with a default branch.)
+/// Commons' component, the lookup read only those with a default branch.)
 #[tokio::test]
 async fn a_repository_with_no_default_branch_is_found_by_its_upstream() -> Result<()> {
     let graph = project().await?;
@@ -75,7 +75,7 @@ async fn a_repository_with_no_default_branch_is_found_by_its_upstream() -> Resul
         remote_urls: Json::new(json!(["git@example.com:acme/simulator.git"])),
         default_branch: String::new(),
     };
-    let id = trx.create_placed(&recorded).await?.id();
+    let id = trx.create(&(Placement { project: trx.project() }, recorded)).await?.0.id();
     trx.commit().await?;
     let dir = tempfile::tempdir()?;
     let root = dir.path().join("simulator");

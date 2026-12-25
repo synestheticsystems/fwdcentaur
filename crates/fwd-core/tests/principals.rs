@@ -407,7 +407,7 @@ async fn a_principal_belongs_from_its_first_write_or_its_addition_until_it_is_re
     let retired = principal(&graph, agent).await?;
     assert_eq!((retired.active()?, ops::belongs(&retired)), (false, false), "retired, it belongs no more");
     let made: TaskView = graph.get(task).await?;
-    assert_eq!(EntityId::from(made.created_by()?), agent, "and what it did is still attributed to it");
+    assert_eq!(made.created_by()?.id()?, agent, "and what it did is still attributed to it");
     assert_eq!(
         naming::principal_named(&graph, "impl-alice", None).await?.map(|p| p.id()),
         Some(agent),

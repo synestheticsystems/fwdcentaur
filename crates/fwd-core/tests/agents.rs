@@ -387,7 +387,7 @@ async fn a_successor_takes_the_old_principals_role_and_its_unread_notifications(
     assert_eq!(done, ops::Succession { successor: new, old, role: Some(AgentRole::Lead), moved: 1 });
     let old_view: PrincipalView = graph.get(old).await?;
     assert!(!old_view.active()?, "the old principal is retired");
-    assert_eq!(old_view.succeeded_by()?.map(EntityId::from), Some(new));
+    assert_eq!(old_view.succeeded_by()?.map(|r| r.id()).transpose()?, Some(new));
     assert_eq!(old_view.agent_role()?, None, "its role moved");
     assert_eq!(graph.get::<PrincipalView>(new).await?.agent_role()?, Some(AgentRole::Lead), "to the successor");
     // The successor is its session's one lead: another agent of that session is refused lead.
@@ -397,10 +397,10 @@ async fn a_successor_takes_the_old_principals_role_and_its_unread_notifications(
     assert!(third.starts_with("the Claude Code session s2 has a lead already, @lead-2"), "{third}");
     // The unread notification moved, saying whom it was for; the one read stays where it was.
     let moved: NotificationView = graph.get(waiting).await?;
-    assert_eq!(EntityId::from(moved.recipient()?), new);
+    assert_eq!(moved.recipient()?.id()?, new);
     let originator: serde_json::Value = moved.originator()?.into();
     assert_eq!(originator["for_id"], old.to_base64());
-    assert_eq!(EntityId::from(graph.get::<NotificationView>(read).await?.recipient()?), old);
+    assert_eq!(graph.get::<NotificationView>(read).await?.recipient()?.id()?, old);
     // The one that stayed is the old principal's: its successor is refused it as anyone else is
     // (task AfhuiHYS), and its own, the one that moved, it dismisses.
     let theirs = refusal(ops::mark_notifications(&graph, new, &[read], NotificationStatus::Dismissed).await);
@@ -554,7 +554,7 @@ async fn a_successor_edits_the_messages_of_the_principal_it_succeeded_and_no_one
     assert_eq!(person, stranger);
     let untouched: MessageView = graph.get(answer).await?;
     assert_eq!(
-        (untouched.edited()?, untouched.edited_by()?.map(EntityId::from)),
+        (untouched.edited()?, untouched.edited_by()?.map(|r| r.id()).transpose()?),
         (None, None),
         "a refused edit writes nothing"
     );
@@ -564,9 +564,9 @@ async fn a_successor_edits_the_messages_of_the_principal_it_succeeded_and_no_one
     ops::edit_message(&graph, new, answer, "the primer is `docs/using-fwd.md`").await?;
     let edited: MessageView = graph.get(answer).await?;
     assert_eq!(ops::text(edited.content())?, "the primer is `docs/using-fwd.md`");
-    assert_eq!(EntityId::from(edited.author()?), old);
+    assert_eq!(edited.author()?.id()?, old);
     assert!(edited.edited()?.is_some());
-    assert_eq!(edited.edited_by()?.map(EntityId::from), Some(new));
+    assert_eq!(edited.edited_by()?.map(|r| r.id()).transpose()?, Some(new));
     assert_eq!(ops::json_of_message(&edited)?["edited_by"], new.to_base64());
 
     // Succeeded in turn, the successor passes the right on: the successor of its successor edits
@@ -582,7 +582,7 @@ async fn a_successor_edits_the_messages_of_the_principal_it_succeeded_and_no_one
         "{stranger}"
     );
     ops::edit_message(&graph, third, answer, "@impl-alice, @triage-1 meant `docs/using-fwd.md`").await?;
-    assert_eq!(graph.get::<MessageView>(answer).await?.edited_by()?.map(EntityId::from), Some(third));
+    assert_eq!(graph.get::<MessageView>(answer).await?.edited_by()?.map(|r| r.id()).transpose()?, Some(third));
 
     // Alice, named anew, hears of it from the agent that made the edit. The predecessor, named
     // too, would reach its last successor, which made the edit, and so reaches no one.
@@ -696,8 +696,8 @@ async fn an_agent_names_itself_as_its_predecessors_successor_in_one_step() -> Re
     );
     let old_view: PrincipalView = graph.get(old).await?;
     assert!(!old_view.active()? && old_view.agent_role()?.is_none());
-    assert_eq!(old_view.succeeded_by()?.map(EntityId::from), Some(new));
-    assert_eq!(EntityId::from(graph.get::<NotificationView>(waiting).await?.recipient()?), new, "its mail moved");
+    assert_eq!(old_view.succeeded_by()?.map(|r| r.id()).transpose()?, Some(new));
+    assert_eq!(graph.get::<NotificationView>(waiting).await?.recipient()?.id()?, new, "its mail moved");
     // Without --role, the successor takes the role its predecessor held, and what it served: the
     // scopes move, and the predecessor serves nothing any more.
     let replication =

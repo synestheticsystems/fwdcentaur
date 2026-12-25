@@ -81,7 +81,7 @@ async fn latest(w: &World) -> Result<MessageView> {
 
 /// What `comment` says, and who wrote it.
 fn said(comment: &MessageView) -> Result<(String, EntityId)> {
-    Ok((ops::text(comment.content())?, comment.author()?.into()))
+    Ok((ops::text(comment.content())?, comment.author()?.id()?))
 }
 
 /// Whom routing tells of `comment`, and why, sorted.
@@ -191,7 +191,7 @@ async fn each_change_is_written_with_a_comment_saying_what_it_was_and_the_note_a
             w.ines
         )
     );
-    assert_eq!(w.it.1 .0.title()?, "Readers keep their places");
+    assert_eq!(w.it.1 .1.title()?, "Readers keep their places");
     let mention = &w.alpha.relations_from(retitled.id(), Some(RelationKind::Mention)).await?;
     assert_eq!(mention.iter().map(|r| r.to_id()).collect::<Result<Vec<_>, _>>()?, vec![w.omar], "the note names Omar");
 
@@ -255,7 +255,7 @@ async fn taking_an_intention_off_principals_names_them_and_tells_them_its_holder
 #[tokio::test]
 async fn a_refused_act_writes_neither_its_change_nor_its_comment() -> Result<()> {
     let w = world().await?;
-    let (title, words) = (w.it.1 .0.title()?, w.it.1 .0.description()?);
+    let (title, words) = (w.it.1 .1.title()?, w.it.1 .2.description()?);
     let by_omar = intentions::reword(&w.alpha, w.omar, &w.it, Some("Omar's title"), None, None, None).await;
     assert!(refusal(by_omar).contains("only they change"));
     assert!(refusal(intentions::withdraw(&w.alpha, w.omar, &w.it, "not wanted", None, None).await)
@@ -275,7 +275,7 @@ async fn a_refused_act_writes_neither_its_change_nor_its_comment() -> Result<()>
     assert!(!intentions::reword(&w.alpha, w.ines, &w.it, Some(&title), None, None, None).await?, "nothing changed");
 
     assert!(comments(&w).await?.is_empty(), "no comment");
-    assert_eq!((w.it.1 .0.title()?, w.it.1 .0.description()?), (title, words), "no change");
+    assert_eq!((w.it.1 .1.title()?, w.it.1 .2.description()?), (title, words), "no change");
     assert!(w.alpha.component_of::<EditedView>(&w.it.0).await?.is_none());
     assert!(w.alpha.component_of::<ClosedView>(&w.it.0).await?.is_none());
     let mut holders = intentions::holders(&w.alpha, w.it.0.id()).await?;

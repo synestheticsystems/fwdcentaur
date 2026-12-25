@@ -3,10 +3,8 @@
 //! touched, and an assignment that cannot be followed.
 
 use super::*;
-use ankurah::component::Mutable;
-use ankurah_commons::cognition::Intention;
 use ankurah_commons::property::Timestamp;
-use ankurah_commons::records::{Attribution, Closed, ClosedView, EditedView};
+use ankurah_commons::records::{Attribution, Closed, ClosedView, EditedView, Title};
 use fwd_core::decision_log::date;
 
 /// The session's active intentions are those assigned to the principals of its own thread, of any
@@ -49,7 +47,7 @@ async fn the_active_intentions_are_those_assigned_to_the_sessions_own_thread() -
         let id = json!(record.0.id().to_base64());
         section["records"].as_array().into_iter().flatten().find(|r| r["id"] == id).cloned().unwrap_or(Value::Null)
     };
-    let day = date(ours.1 .1.created()?.unix_millis());
+    let day = date(ours.1 .3.created()?.unix_millis());
     let mut shown = row(&ours);
     shown["actions"] = json!([]);
     shown["tags"] = tags_but_touched(&shown);
@@ -190,7 +188,7 @@ async fn a_change_to_an_active_intention_alone_calls_the_views_read_of_it() -> R
     following.until(&assigned, 1).await;
 
     let trx = t.alpha.begin();
-    trx.edit_part::<Intention>(&it.0).await?.title()?.set(&"Readers keep their places".to_string())?;
+    trx.edit_part::<Title>(&it.0).await?.title()?.set(&"Readers keep their places".to_string())?;
     trx.commit().await?;
     following.until(&assigned, 2).await;
 
@@ -201,8 +199,7 @@ async fn a_change_to_an_active_intention_alone_calls_the_views_read_of_it() -> R
         outcome: Some(intentions::Outcome::Fulfilled.to_string()),
         reason: None,
     };
-    let taken = trx.edit(&it.0)?;
-    trx.add(Mutable::entity(&*taken), &closed).await?;
+    trx.edit(&it.0)?.add_components(closed).await?;
     trx.commit().await?;
     following.until(&assigned, 3).await;
     Ok(())
