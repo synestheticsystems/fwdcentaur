@@ -85,8 +85,9 @@ const statusWithHeaders = (url, headers) => new Promise((resolve, reject) => {
       socket.on('framesent', frame => {
         session.sent++;
         const bytes = Buffer.from(frame.payload);
-        // The pinned bincode wire format: Message::Presence (u32), raw 32-byte
-        // EntityId, durable (bool). Check the actual advertised role and identity.
+        // The bincode wire format of Ankurah 0.10.2: Message::Presence (u32), raw 32-byte
+        // EntityId, durable (bool), and then the protocol version, which this does not read.
+        // Check the actual advertised role and identity.
         if (bytes.length >= 37 && bytes.readUInt32LE(0) === 0) {
           session.node = bytes.subarray(4, 36).toString('hex');
           session.durable = bytes[36] !== 0;
