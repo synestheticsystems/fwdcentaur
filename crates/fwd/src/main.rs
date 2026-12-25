@@ -527,7 +527,8 @@ enum AdminCommand {
         #[arg(long, value_name = "FOLDER")]
         to: Option<PathBuf>,
         /// How many backups of this data folder, taken on this machine, the folder keeps, the new
-        /// one included; older ones are removed, and nothing else in the folder is.
+        /// one included; older ones are removed, and nothing else in the folder is, a backup in
+        /// another build's format included.
         #[arg(long, default_value_t = 7, value_parser = clap::value_parser!(u64).range(1..))]
         keep: u64,
     },
@@ -4877,6 +4878,12 @@ fn backup_text(taken: &backup::Taken) -> String {
     ));
     if !taken.removed.is_empty() {
         lines.push(format!("Removed as older than those: {}", names(&taken.removed)));
+    }
+    if taken.other_format_left > 0 {
+        lines.push(format!(
+            "Left as they are, in the format of another build of fwd, which this one neither counts nor removes: {}",
+            taken.other_format_left
+        ));
     }
     lines.join("\n")
 }

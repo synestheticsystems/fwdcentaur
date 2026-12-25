@@ -1,6 +1,7 @@
 //! `fwd admin backup` and `fwd admin restore` on the real binary: a backup taken while the daemon
 //! runs and writes restores, into a new folder, every project with its graph as it was at one
-//! moment; `--keep` removes the oldest backups of this data folder and nothing else in the folder;
+//! moment; `--keep` removes the oldest backups of this data folder in this build's format and nothing
+//! else in the folder;
 //! and a restore is refused into a folder that is not empty and into the data folder a daemon
 //! serves, which it leaves as it was.
 
@@ -39,10 +40,15 @@ fn spawn() -> Autostart {
 /// `fwd` with `args` and JSON output, run against `paths` the way a person's shell with
 /// `FWD_DATA_DIR` and `FWD_RUNTIME_DIR` set would run it.
 fn fwd(paths: &Paths, args: &[&str]) -> std::process::Command {
+    fwd_in("json", paths, args)
+}
+
+/// `fwd` with `args` as [`fwd`] runs it, with its output in `format`.
+fn fwd_in(format: &str, paths: &Paths, args: &[&str]) -> std::process::Command {
     let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_fwd"));
     command
         .args(args)
-        .args(["--format", "json"])
+        .args(["--format", format])
         .env("FWD_RUNTIME_DIR", &paths.runtime_dir)
         .env("FWD_DATA_DIR", &paths.data_dir)
         .env_remove("FWD_PROJECT")
@@ -187,6 +193,34 @@ async fn keep_removes_the_oldest_backups_of_this_data_folder_and_nothing_else() 
         .collect::<Result<_>>()?;
     left.sort();
     assert_eq!(left.len(), 4, "two backups of this data folder, the other one and notes: {left:?}");
+    Ok(())
+}
+
+/// A backup in another format, as a build before this one wrote it, is one this build could not take
+/// again, so `--keep` neither counts nor removes it, and the command says how many it left.
+#[test]
+fn keep_leaves_a_backup_of_this_data_folder_in_another_format_and_says_so() -> Result<()> {
+    let root = Scratch::new()?;
+    let (paths, _) = setup(&root, "data", &["widgets"])?;
+    let take = || printed(&fwd(&paths, &["admin", "backup", "--keep", "1"]).output()?);
+    let first = take()?;
+    assert!(first.get("other_format_left").is_none(), "there is none to speak of: {first}");
+    assert_eq!(first["format"], 2);
+    let earlier = PathBuf::from(first["backup"].as_str().expect("the backup's folder"));
+    let manifest = earlier.join("backup.json");
+    let mut written: Value = serde_json::from_slice(&std::fs::read(&manifest)?)?;
+    written["format"] = 1.into();
+    std::fs::write(&manifest, serde_json::to_vec(&written)?)?;
+
+    let second = take()?;
+    assert_eq!(second["other_format_left"], 1, "{second}");
+    assert_eq!(second["removed"].as_array().map(Vec::len), Some(0), "{second}");
+    let third = take()?;
+    assert_eq!(third["removed"], serde_json::json!([second["backup"]]), "its own format is pruned: {third}");
+    assert_eq!(third["other_format_left"], 1);
+    assert!(earlier.join("projects.toml").exists(), "the backup in the other format is as it was");
+    let text = fwd_in("text", &paths, &["admin", "backup", "--keep", "1"]).output()?;
+    assert!(String::from_utf8_lossy(&text.stdout).contains("in the format of another build of fwd"), "{text:?}");
     Ok(())
 }
 

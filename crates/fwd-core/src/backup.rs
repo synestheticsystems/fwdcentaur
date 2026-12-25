@@ -5,7 +5,8 @@
 //! online backup (`copy_database` says why never as a file), every other file as it is, leaving
 //! out logs, locks and files still being written. It checks each copied database with SQLite's
 //! integrity check, writes a manifest naming every file with its size and SHA-256 last, and then
-//! removes the oldest backups of the same data folder beyond the number to keep. `restore` checks
+//! removes the oldest backups of the same data folder, in this build's format, beyond the number to
+//! keep. `restore` checks
 //! a backup against its manifest and copies it into a data folder that is empty or does not exist
 //! yet, so it never overwrites a graph, and never into the data folder while this environment's
 //! daemon serves it. See docs/design/daemon.md, "Backups".
@@ -26,8 +27,14 @@ use std::time::Duration;
 /// backup, so neither pruning nor a restore takes it for one.
 pub const MANIFEST: &str = "backup.json";
 
-/// The manifest's layout; a restore refuses a backup whose format is later than this build's.
-const FORMAT: u32 = 1;
+/// What a backup is made of, its manifest's layout and the store it holds; a restore refuses a backup
+/// whose format is later than this build's.
+///
+/// Format 1: the store is in the format before Ankurah 0.10, `store.sqlite`, or the projects' own.
+///
+/// Format 2: the store is in the format that began with Ankurah 0.10, which a build that writes
+/// format 1 cannot read.
+const FORMAT: u32 = 2;
 
 /// What a backup holds, as its manifest records it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -72,6 +79,14 @@ pub struct Taken {
     pub kept: Vec<PathBuf>,
     /// The older ones removed so that no more than `keep` remain.
     pub removed: Vec<PathBuf>,
+    /// How many backups of this data folder taken on this machine are in another format than this
+    /// build's: they are neither counted nor removed, since this build could not take one again.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub other_format_left: usize,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 /// What `restore` did.
@@ -132,9 +147,9 @@ pub fn take(paths: &Paths, to: &Path, keep: usize) -> Result<Taken> {
             return Err(e.context(format!("nothing was backed up into {}, and no backup was removed", to.display())));
         }
     };
-    let (kept, removed) = prune(&to, &backup, &manifest, keep)
+    let Pruned { kept, removed, other_format_left } = prune(&to, &backup, &manifest, keep)
         .with_context(|| format!("the backup {} is written, but removing the older ones failed", backup.display()))?;
-    Ok(Taken { backup, manifest, keep, kept, removed })
+    Ok(Taken { backup, manifest, keep, kept, removed, other_format_left })
 }
 
 /// Copies every file of the data folder into `partial`, checks each database copied, and writes
@@ -198,13 +213,22 @@ fn settle(to: &Path, partial: &Path, name: &str) -> Result<PathBuf> {
     }
 }
 
+/// What pruning did: the backups kept, newest first, the ones removed, and how many of another
+/// format it left alone.
+struct Pruned {
+    kept: Vec<PathBuf>,
+    removed: Vec<PathBuf>,
+    other_format_left: usize,
+}
+
 /// Removes the oldest backups of `manifest`'s data folder taken on its machine from `to`, so that
-/// `keep` remain with `new` among them, and returns the ones kept, newest first, and the ones
-/// removed. A folder counts only when its manifest names the same machine and data folder: nothing
-/// else in `to`, whether another machine's backups, another data folder's, a partial backup or a
-/// folder of the person's, is counted or removed.
-fn prune(to: &Path, new: &Path, manifest: &Manifest, keep: usize) -> Result<(Vec<PathBuf>, Vec<PathBuf>)> {
+/// `keep` remain with `new` among them. A folder counts only when its manifest names the same
+/// machine, data folder and format: nothing else in `to`, whether another machine's backups, another
+/// data folder's, one in another format, a partial backup or a folder of the person's, is counted or
+/// removed.
+fn prune(to: &Path, new: &Path, manifest: &Manifest, keep: usize) -> Result<Pruned> {
     let mut older = Vec::new();
+    let mut other_format_left = 0;
     for entry in std::fs::read_dir(to).with_context(|| format!("listing {}", to.display()))? {
         let entry = entry?;
         let path = entry.path();
@@ -213,8 +237,13 @@ fn prune(to: &Path, new: &Path, manifest: &Manifest, keep: usize) -> Result<(Vec
             continue;
         }
         let Ok(other) = read_manifest(&path) else { continue };
-        if other.host == manifest.host && other.data_dir == manifest.data_dir {
+        if other.host != manifest.host || other.data_dir != manifest.data_dir {
+            continue;
+        }
+        if other.format == manifest.format {
             older.push((other.taken, path));
+        } else {
+            other_format_left += 1;
         }
     }
     older.sort_by(|a, b| b.cmp(a));
@@ -229,7 +258,7 @@ fn prune(to: &Path, new: &Path, manifest: &Manifest, keep: usize) -> Result<(Vec
         }
     }
     let kept = std::iter::once(new.to_path_buf()).chain(older.into_iter().map(|(_, path)| path)).collect();
-    Ok((kept, removed))
+    Ok(Pruned { kept, removed, other_format_left })
 }
 
 /// Copies the backup in `from` into the data folder `into`, which must be empty or not exist, so
@@ -460,7 +489,10 @@ fn is_database(path: &Path) -> Result<bool> {
 }
 
 /// Every file under `root` a backup copies, relative to `root`, in order. Folders are walked;
-/// symbolic links and what `left_out` names are skipped.
+/// symbolic links and what `left_out` names are skipped, and so are the files SQLite keeps beside a
+/// database, whose committed content the database's own copy holds. Where the database is not among
+/// the files copied, such a file is copied as it is: it may hold the only writes of a store that is
+/// gone.
 fn files_under(root: &Path) -> Result<Vec<PathBuf>> {
     let mut files = Vec::new();
     let mut folders = vec![root.to_path_buf()];
@@ -476,16 +508,32 @@ fn files_under(root: &Path) -> Result<Vec<PathBuf>> {
         }
     }
     files.sort();
-    Ok(files)
+    let mut copied = Vec::new();
+    for file in &files {
+        let database = database_beside(file).filter(|database| files.binary_search(database).is_ok());
+        let covered = database.map(|database| is_database(&root.join(database))).transpose()?.unwrap_or(false);
+        if !covered {
+            copied.push(file.clone());
+        }
+    }
+    Ok(copied)
 }
 
-/// The files a backup leaves out: logs (`daemon.log`, and the per-project logs of earlier
-/// builds), lock files, files a writer is still writing (`.tmp`), and a database's `-wal`,
-/// `-shm` and `-journal`, whose committed content the database's own copy already holds.
+/// What SQLite adds to a database's name for the files it keeps beside it: the write-ahead log, the
+/// log's index and the rollback journal.
+const COMPANION_SUFFIXES: [&str; 3] = ["-wal", "-shm", "-journal"];
+
+/// The name of the database that `file`, by its own name, is kept beside.
+fn database_beside(file: &Path) -> Option<PathBuf> {
+    let name = file.file_name()?.to_str()?;
+    let database = COMPANION_SUFFIXES.iter().find_map(|suffix| name.strip_suffix(suffix))?;
+    Some(file.with_file_name(database))
+}
+
+/// The files a backup leaves out by their names: logs (`daemon.log`, and the per-project logs of
+/// earlier builds), lock files, and files a writer is still writing (`.tmp`).
 fn left_out(name: &str) -> bool {
-    name.ends_with(".log")
-        || name.contains(".log.")
-        || [".lock", ".tmp", "-wal", "-shm", "-journal"].iter().any(|suffix| name.ends_with(suffix))
+    name.ends_with(".log") || name.contains(".log.") || [".lock", ".tmp"].iter().any(|suffix| name.ends_with(suffix))
 }
 
 /// `relative` with `/` between its parts, as the manifest records paths.
@@ -746,15 +794,40 @@ mod tests {
     }
 
     #[test]
-    fn logs_locks_temporary_files_and_a_databases_companions_are_left_out() {
+    fn logs_locks_and_temporary_files_are_left_out() {
         for name in ["daemon.log", "daemon.log.legacy", "fwdd.log", "projects.toml.lock", "checkouts.json.tmp"] {
             assert!(left_out(name), "{name}");
         }
-        for name in ["store.sqlite-wal", "store.sqlite-shm", "anchors.sqlite-journal"] {
-            assert!(left_out(name), "{name}");
-        }
-        for name in ["store.sqlite", "anchors.sqlite", "checkouts.json", "checkouts.json.corrupt", "identity.toml"] {
+        for name in ["store.sqlite", "store.sqlite-wal", "checkouts.json", "checkouts.json.corrupt", "identity.toml"] {
             assert!(!left_out(name), "{name}");
         }
+    }
+
+    #[test]
+    fn a_file_sqlite_keeps_beside_a_database_is_left_out_only_where_the_database_is_copied() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let database = [b"SQLite format 3\0".as_slice(), b"and pages"].concat();
+        std::fs::write(root.path().join("with.sqlite"), database)?;
+        std::fs::write(root.path().join("text.sqlite"), "no database")?;
+        for name in ["with", "text", "gone"] {
+            for suffix in COMPANION_SUFFIXES {
+                std::fs::write(root.path().join(format!("{name}.sqlite{suffix}")), "writes")?;
+            }
+        }
+        let files: Vec<String> = files_under(root.path())?.iter().map(|file| slashed(file)).collect();
+        assert_eq!(
+            files,
+            [
+                "gone.sqlite-journal",
+                "gone.sqlite-shm",
+                "gone.sqlite-wal",
+                "text.sqlite",
+                "text.sqlite-journal",
+                "text.sqlite-shm",
+                "text.sqlite-wal",
+                "with.sqlite",
+            ]
+        );
+        Ok(())
     }
 }
