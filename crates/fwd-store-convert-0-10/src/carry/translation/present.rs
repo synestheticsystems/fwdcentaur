@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use ankurah::proto::Membership;
+use ankurah::proto::{Event, Membership};
 use ankurah::{ComponentId, PropertyId, Value};
 use yrs::updates::decoder::Decode;
 use yrs::{Doc, GetString, ReadTxn, Transact, Update};
@@ -35,12 +35,12 @@ impl Present {
 impl CarriedRecord {
     pub fn present(&self) -> Present {
         let mut components = BTreeSet::new();
-        // The events come in the order of their generations, so the last write stands, as by Ankurah's rule.
-        // That rule goes by the events' ids where two are of one generation, and a value that stands by that
-        // has refused the store.
+        // As by Ankurah's rule, the last write in this order stands.
+        let mut events: Vec<&Event> = self.events.iter().map(|event| &event.new).collect();
+        events.sort_by_cached_key(|event| (event.generation(), event.id()));
         let mut standing: BTreeMap<PropertyId, Option<Value>> = BTreeMap::new();
         let texts = Doc::new();
-        for event in self.events.iter().map(|event| &event.new) {
+        for event in events {
             let operations = event.operations();
             components.extend(operations.memberships().map(|Membership::Add(component)| *component));
             standing.extend(operations.backend_operations("lww").flat_map(entries_of));

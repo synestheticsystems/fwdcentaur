@@ -97,8 +97,8 @@ pub enum Refusal {
     StateAttested,
     #[error("its state holds a buffer of the backend {0:?}, for which there is no translation")]
     StateBackend(String),
-    #[error("the value it has for {property} was decided between {count} writes at generation {generation} by their ids, which change")]
-    DecidedByIds { property: PropertyId, generation: u32, count: usize },
+    #[error("the value it has for {property} is that of event {stands}, which stands over event {over} by its id alone, and by the new ids the other would stand")]
+    ValueTurns { property: PropertyId, stands: Id32, over: Id32 },
 }
 
 /// How something names a record.

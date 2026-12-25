@@ -20,9 +20,22 @@ pub struct Met {
     pub events_with_several_parents: usize,
     pub events_with_several_batches_of_a_backend: usize,
     pub batches_of_several_changes: usize,
-    /// Writes of one property at one generation, of which a later write left none standing: each set of
-    /// them counts once.
+    /// Writes of one property at one generation, each of which a later write followed: each set of them
+    /// counts once.
     pub settled_ties: usize,
+    pub ties: Vec<Tie>,
+}
+
+/// Writes of one property of a record that nothing settled: none of their events follows another, and no later
+/// write of the property follows one of them. The value that the old store has is carried as the one that stands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tie {
+    pub record: Id32,
+    pub property: PropertyId,
+    /// The events, each with its generation, in the order of these.
+    pub between: Vec<(u32, Id32)>,
+    /// The one whose value the old store has, by the record's own state there.
+    pub stands: Id32,
 }
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]

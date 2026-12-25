@@ -92,8 +92,8 @@ fn a_store_that_is_written_is_one_file_in_which_every_record_stands() {
     assert_eq!(names, ["north by east", "east", "west"]);
 }
 
-/// Two events of one generation are told apart by their ids, which are others in the new store. So no value may
-/// stand by that, and where the later write or the only one gives it, the order of the import changes nothing.
+/// Two events of one generation are told apart by their ids, which are others in the new store. Where the later
+/// write or the only one gives a value, that changes nothing.
 #[test]
 fn a_record_keeps_its_values_where_two_events_followed_the_same_one() {
     let mut made = Made::with_a_root();
@@ -117,6 +117,37 @@ fn a_record_keeps_its_values_where_two_events_followed_the_same_one() {
     let rows = rows.query_map([], |row| Ok([row.get(0)?, row.get(1)?])).unwrap();
     let rows: Vec<[String; 2]> = rows.map(Result::unwrap).collect();
     assert_eq!(rows, [["east", "wren"], ["west", "mira"]]);
+}
+
+/// In one of these stores the value that stands was written first, and in the other last. The order of the import
+/// is the same in both.
+#[test]
+fn a_value_that_stands_by_its_events_id_stands_in_the_new_store() {
+    let tied = |nth: usize| {
+        let mut made = Made::with_a_root();
+        let (berth, name) = made.component("berth", "name");
+        let record = made.record(&[berth], &[(name, Some(Value::String("north".into())))]);
+        let creation = made.head(&record);
+        let first = format!("east {nth}");
+        for side in [&first, "west"] {
+            made.update_after(creation.clone(), record, &[], &[(name, Some(Value::String(side.into())))]);
+        }
+        let survey = made.survey().unwrap();
+        let Some(Value::String(stands)) = survey.record(&record).unwrap().value(&name) else { panic!("no string") };
+        let (stands, is_the_first) = (stands.clone(), *stands == first);
+        let plan = Plan { not_carried: [(made.root, "system root")].into(), ..Plan::default() };
+        // The new ids fall as they fall, and a store in which they turn the value is refused.
+        let is_carried = Translation::of(&survey, &plan).is_ok();
+        is_carried.then(|| (is_the_first, stands, Small::of(made, vec![record], name)))
+    };
+    for written_first in [true, false] {
+        let mut stores = (0..64).filter_map(tied);
+        let (_, stands, small) = stores.find(|(is_the_first, ..)| *is_the_first == written_first).expect("one of many");
+        small.write().unwrap_or_else(|error| panic!("{error}"));
+        let store = Connection::open(small.path()).unwrap();
+        let name: String = store.query_row(r#"SELECT "name" FROM "berth""#, [], |row| row.get(0)).unwrap();
+        assert_eq!(name, stands);
+    }
 }
 
 #[test]

@@ -1,13 +1,15 @@
-//! What the writes of one record must be for their outcome to be carried with them. Between two writes
-//! that do not know of each other Ankurah decides by their events' ids, and those change.
+//! What the writes of one record must be for their outcome to be carried with them. Between two writes of one
+//! generation, which do not know of each other, Ankurah decides by their events' ids, and those change.
 
 mod arrivals;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+
+use ankurah::proto::EventId;
 
 pub(super) use arrivals::Arrivals;
 
-use super::met::Met;
+use super::met::{Met, Tie};
 use super::refusal::{Refusal, Refused};
 use crate::carry::c8df01cc::shapes::{Id32, Operation, PropertyId};
 use crate::carry::c8df01cc::survey::{Record, Write};
@@ -17,25 +19,41 @@ fn becomes_text(plan: &Plan, property: &PropertyId) -> bool {
     matches!(property, PropertyId::EntityId(id) if matches!(plan.moved.get(id), Some(Moved::ToText(_))))
 }
 
-/// Every value `record` has must be that of the only write of its generation. An earlier generation may
-/// have several: whichever stood among them, a later write settled it.
-pub(super) fn decided_by_ids(plan: &Plan, record: &Record, met: &mut Met) -> Vec<Refused> {
-    let mut writers: BTreeMap<PropertyId, BTreeMap<u32, BTreeSet<Id32>>> = BTreeMap::new();
+/// Tells `met` of the ties between the writes of `record`: of those that a later write settled their number, and
+/// each of the others. A write that is left out leaves nothing to tie.
+pub(super) fn ties(plan: &Plan, record: &Record, arrivals: &Arrivals, met: &mut Met) {
+    // Where no two events are of one generation, each follows all those before it.
+    let generations: BTreeSet<u32> = record.generations.values().copied().collect();
+    if generations.len() == record.events.len() {
+        return;
+    }
+    let mut writers: BTreeMap<PropertyId, BTreeSet<(u32, Id32)>> = BTreeMap::new();
     for Write { property, generation, event, .. } in &record.writes {
-        if !becomes_text(plan, property) {
-            writers.entry(*property).or_default().entry(*generation).or_default().insert(*event);
+        if !becomes_text(plan, property) && !arrivals.leave_out(property, event) {
+            writers.entry(*property).or_default().insert((*generation, *event));
         }
     }
-    let mut refused = Vec::new();
-    for (property, mut by_generation) in writers {
-        let (generation, last) = by_generation.pop_last().expect("a property that is written has a write");
+    for (property, writers) in writers {
+        let followed: HashSet<Id32> = writers.iter().flat_map(|(_, event)| record.before(event)).collect();
+        let (settled, last): (Vec<_>, Vec<_>) = writers.into_iter().partition(|(_, event)| followed.contains(event));
+        let of_one_generation = settled.chunk_by(|(first, _), (second, _)| first == second);
+        met.settled_ties += of_one_generation.filter(|events| events.len() > 1).count();
         if last.len() > 1 {
-            let refusal = Refusal::DecidedByIds { property, generation, count: last.len() };
-            refused.push(Refused { record: record.id, event: None, refusal });
+            let stands = record.present[&property].rank.event_id;
+            met.ties.push(Tie { record: record.id, property, between: last, stands });
         }
-        met.settled_ties += by_generation.values().filter(|events| events.len() > 1).count();
     }
-    refused
+}
+
+/// Ankurah ranks the writes of a property by generation and then by event id, in both formats. So where the
+/// greatest generation of a tie has several events, the new ids can put another one over the one that stands.
+pub(super) fn turned(tie: &Tie, new_ids: &HashMap<Id32, EventId>) -> Option<Refused> {
+    let new = |(generation, event): &(u32, Id32)| Some((*generation, new_ids.get(event)?, *event));
+    // An event without a new id is refused itself.
+    let new: Vec<_> = tie.between.iter().map(new).collect::<Option<_>>()?;
+    let (.., over) = new.into_iter().max().expect("a tie is between several");
+    let refusal = Refusal::ValueTurns { property: tie.property, stands: tie.stands, over };
+    (over != tie.stands).then_some(Refused { record: tie.record, event: None, refusal })
 }
 
 /// A string that becomes a text is written as the change from the one before it, so each event that sets

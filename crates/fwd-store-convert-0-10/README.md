@@ -91,8 +91,10 @@ What a translation refuses, since no rule says what it becomes:
   write in other bytes, or that has a record's id for a key;
 - a component, a property, a reference or an id in a value that names a record that is not carried; a
   reference to a record that is not there, unless the plan names it;
-- a value that stands only because its event has the greater id of two at one generation: the ids change,
-  and with them which of the two is greater. One that a later write settled is carried;
+- a value that stands because its event has the greatest id of several at one generation, where by the new ids
+  the value of another of them would stand. The refusal names both events. The ids are a function of the store,
+  so a second run refuses it too, and one more write of that property settles it. Where the new ids leave the
+  same event the greatest, the value is carried;
 - a string that becomes a text where two events set it and neither follows the other, or where one event
   sets it twice or beside a change of a text;
 - of a value that a component comes with: a write of it that neither follows the first nor comes before it;

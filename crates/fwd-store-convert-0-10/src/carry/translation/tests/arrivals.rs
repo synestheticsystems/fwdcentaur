@@ -83,6 +83,21 @@ fn a_record_without_the_values_is_in_no_component_that_comes_with_them() {
     assert_eq!(translation.met.cleared_before_a_value, counted.into());
 }
 
+/// Nothing of them is written, so that nothing can stand by an id.
+#[test]
+fn two_entries_that_clear_what_never_was_and_do_not_know_of_each_other_are_no_tie() {
+    let Store { mut made, plan, note, status, closed, .. } = a_store();
+    let word = made.property(note, "word", "lww", "string");
+    let record = made.record(&[note], &[]);
+    let creation = made.head(&record);
+    for (property, value) in [(status, "open"), (word, "a")] {
+        made.update_after(creation.clone(), record, &[], &[(closed, None), (property, string(value))]);
+    }
+    let met = carried(&made, &plan).met;
+    assert_eq!((met.ties, met.settled_ties), (vec![], 0));
+    assert_eq!(met.cleared_before_a_value, [(closed, 2)].into());
+}
+
 #[test]
 fn values_given_by_the_creation_event_bring_their_components_last_and_in_the_order_of_the_plan() {
     let Store { mut made, mut plan, note, status, edited, editor, closed, closer } = a_store();

@@ -214,30 +214,6 @@ fn what_names_a_refused_record_or_event_is_refused_for_that_and_one_refused_for_
 }
 
 #[test]
-fn a_value_that_stands_only_by_its_events_id_is_refused() {
-    let (mut made, kind, word) = a_kind();
-    let record = made.record(&[kind], &[]);
-    let creation = Clock(vec![(1, record)]);
-    for text in ["one", "other"] {
-        made.update_after(creation.clone(), record, &[], &[(word, string(text))]);
-    }
-    let refused = refusal(&made, &root_aside(made.root));
-    assert_eq!((refused.record, refused.event), (record, None));
-    assert!(
-        matches!(refused.refusal, Refusal::DecidedByIds { property, generation: 2, count: 2 } if property == word),
-        "{refused}"
-    );
-    // Two that set properties of their own decide nothing between them, whatever they set before.
-    let (mut made, kind, word) = a_kind();
-    let other = made.property(kind, "other", "lww", "string");
-    let record = made.record(&[kind], &[(word, string("a")), (other, string("a"))]);
-    let creation = Clock(vec![(1, record)]);
-    made.update_after(creation.clone(), record, &[], &[(word, string("b"))]);
-    made.update_after(creation, record, &[], &[(other, string("b"))]);
-    assert_eq!(carried(&made, &root_aside(made.root)).met.settled_ties, 0);
-}
-
-#[test]
 fn a_state_that_holds_more_than_its_events_gave_it_is_refused() {
     let (mut made, kind, _) = a_kind();
     let record = made.record(&[kind], &[]);

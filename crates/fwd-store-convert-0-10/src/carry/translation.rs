@@ -29,7 +29,7 @@ use super::c8df01cc::store::StoredEvent;
 use super::c8df01cc::survey::{Record, Survey};
 use super::plan::Plan;
 
-pub use met::{AbsentReference, IdsInValues, Met, MissingValue};
+pub use met::{AbsentReference, IdsInValues, Met, MissingValue, Tie};
 pub use present::Present;
 pub use refusal::{Refusal, Refusals, Refused, Role};
 
@@ -86,10 +86,10 @@ impl Translation {
         let mut translating: HashMap<Id32, Events> = HashMap::new();
         for record in &carried {
             refused.extend(of_the_state(record));
-            refused.extend(history::decided_by_ids(plan, record, &mut met));
             refused.extend(history::strings_that_become_text(plan, record));
             let (arrivals, refused_for_them) = Arrivals::of(plan, record, &mut met);
             refused.extend(refused_for_them);
+            history::ties(plan, record, &arrivals, &mut met);
             translating.insert(record.id, Events::of(record, arrivals));
         }
 
@@ -111,6 +111,7 @@ impl Translation {
                 carry(&ids, record, event);
             }
         }
+        refused.extend(met.ties.iter().filter_map(|tie| history::turned(tie, &translating[&tie.record].new_ids)));
         if !refused.is_empty() {
             return Err(Refusals(refused));
         }
