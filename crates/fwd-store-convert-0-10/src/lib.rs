@@ -4,6 +4,8 @@
 pub mod carry;
 pub mod folder;
 pub mod fwd;
+pub mod old_build;
+pub mod program;
 pub mod report;
 pub mod run;
 pub mod stop;
@@ -12,3 +14,5 @@ pub mod stop;
 mod converted;
 #[cfg(test)]
 mod fixture;
+#[cfg(test)]
+mod stand_in;
