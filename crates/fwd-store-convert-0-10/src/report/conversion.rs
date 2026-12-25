@@ -3,8 +3,9 @@
 use std::collections::BTreeMap;
 use std::fmt::{self, Write};
 
-use crate::carry::c8df01cc::shapes::PropertyId;
+use crate::carry::c8df01cc::shapes::{ModelId, PropertyId};
 use crate::carry::c8df01cc::survey::Survey;
+use crate::carry::new_store::row_order::{Contradicted, RowOrder};
 use crate::carry::translation::{IdsInValues, Met};
 use crate::fwd::expected::bound::{MOST, READ_OVER_ALL_PROJECTS};
 use crate::fwd::expected::inventory::carried_by_kind;
@@ -24,7 +25,8 @@ fn write(f: &mut String, survey: &Survey, conversion: &Conversion) -> fmt::Resul
     write_holds(f, &conversion.holds)?;
     write_messages(f, conversion)?;
     write_ids(f, survey, conversion)?;
-    write_events(f, survey, &conversion.translation.met)
+    write_events(f, survey, &conversion.translation.met)?;
+    write_row_order(f, survey, &conversion.row_order)
 }
 
 fn write_carried(f: &mut String, survey: &Survey, conversion: &Conversion) -> fmt::Result {
@@ -169,6 +171,22 @@ fn write_events(f: &mut String, survey: &Survey, met: &Met) -> fmt::Result {
         (several_tips, "records whose last events are several"),
     ] {
         writeln!(f, "{count:>8}  {what}")?;
+    }
+    Ok(())
+}
+
+fn write_row_order(f: &mut String, survey: &Survey, row_order: &RowOrder) -> fmt::Result {
+    let labels = |components: &[ModelId]| {
+        let labels: Vec<String> = components.iter().map(|component| survey.catalog.model_label(component)).collect();
+        labels.join(", ")
+    };
+    writeln!(
+        f,
+        "records placed by their last event, since the rows of two tables contradict each other: {}",
+        row_order.contradicted.len()
+    )?;
+    for Contradicted { record, tables, left } in &row_order.contradicted {
+        writeln!(f, "  record {record}, in the tables of {}; out of the order of {}", labels(tables), labels(left))?;
     }
     Ok(())
 }

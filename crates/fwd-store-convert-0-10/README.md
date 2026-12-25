@@ -124,11 +124,19 @@ An id is a hash of what is written, so everything is written the same way every 
 conversion writes itself has a writer of a fixed number, no clock is read, and a store is translated twice
 and refused where the two differ.
 
+## The order of rows
+
+Ankurah's SQLite engine writes a record's row in the table of each of its components anew at every write,
+and a selection from one component comes in the order of that table. The order cannot be worked out from the
+events, so it is read from the old tables, and one order that agrees with all of them is made before
+anything is written (`carry::new_store::row_order`). Where two tables contradict each other, the record whose
+last event the store wrote first goes next, and the report names it with its tables.
+
 ## Where things are
 
 | | |
 | --- | --- |
-| `src/carry` | reading a store of one format and translating its events to another. It names nothing of fwd's or of the Commons': what must be known of fwd's store is given to it as data |
+| `src/carry` | reading a store of one format, translating its events to another, and what the new store is to be. It names nothing of fwd's or of the Commons': what must be known of fwd's store is given to it as data |
 | `src/fwd` | what must be known of fwd's store: what it kept (`former`), what the Commons has (`commons`), the plan, and what the new store will hold (`expected`) |
 | `src/folder.rs` | what a data folder must be, and the folders a run makes beside it |
 | `src/run.rs` | the steps of a run, in their order |

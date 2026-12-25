@@ -94,8 +94,16 @@ pub struct Survey {
     pub records: Vec<Record>,
     pub index: HashMap<Id32, usize>,
     pub catalog: Catalog,
-    /// The name of each component's materialized table.
-    pub table_names: Vec<(ModelId, String)>,
+    /// The materialized table of each component, in the order the store made them.
+    pub tables: Vec<Table>,
+}
+
+/// A component's materialized table.
+#[derive(Debug)]
+pub struct Table {
+    pub component: ModelId,
+    /// The records that have a row in it, in the order of the rows, which is that of their last writes.
+    pub rows: Vec<Id32>,
 }
 
 impl Survey {
@@ -127,9 +135,11 @@ impl Survey {
         }
         check_stored_memberships(&records, store.memberships()?, &mut faults);
         let catalog = Catalog::of(&records, &mut faults);
-        let table_names = store.table_names()?;
+        let names = store.table_names()?.into_iter();
+        let tables = names.map(|(component, name)| Ok(Table { component, rows: store.rows_of(&name)? }));
+        let tables = tables.collect::<Result<_, StoreError>>()?;
         faults.into_result().map_err(SurveyError::Unsound)?;
-        Ok(Self { records, index, catalog, table_names })
+        Ok(Self { records, index, catalog, tables })
     }
 }
 

@@ -16,6 +16,7 @@ use self::former::messages;
 use self::former::own::Own;
 use self::plan::not_carried::NotCarried;
 use crate::carry::c8df01cc::survey::Survey;
+use crate::carry::new_store::row_order::RowOrder;
 use crate::carry::translation::{Translation, TranslationError};
 
 pub use refusal::{Refusal, Refusals};
@@ -29,6 +30,7 @@ pub struct Conversion {
     /// How many messages were resolved and made active again since, however they stand now.
     pub made_active_again: usize,
     pub translation: Translation,
+    pub row_order: RowOrder,
     pub expected: Expected,
 }
 
@@ -66,7 +68,8 @@ impl Conversion {
 
         let expected = Expected::of(&own, &kinds, &holds, &translation).map_err(Refusals)?;
         let made_active_again = messages::made_active_again(survey, &own);
-        Ok(Self { not_carried, kinds, holds, made_active_again, translation, expected })
+        let row_order = RowOrder::of(survey, &translation);
+        Ok(Self { not_carried, kinds, holds, made_active_again, translation, row_order, expected })
     }
 }
 

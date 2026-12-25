@@ -5,5 +5,6 @@
 pub(crate) mod by_sort;
 pub mod c8df01cc;
 pub mod change;
+pub mod new_store;
 pub mod plan;
 pub mod translation;

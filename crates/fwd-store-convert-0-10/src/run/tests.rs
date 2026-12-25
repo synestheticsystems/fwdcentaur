@@ -204,3 +204,23 @@ fn a_store_that_does_not_agree_with_itself_is_refused_with_every_fault_in_the_re
     assert_eq!(files.keys().collect::<Vec<_>>(), [REFUSALS]);
     assert_eq!(files[REFUSALS].lines().filter(|line| line.ends_with("event(s) and no state")).count(), 2);
 }
+
+#[test]
+fn a_record_that_two_tables_contradict_each_other_on_is_told_with_its_tables() {
+    let (_scratch, data, report) = copy_and_report("migrated");
+    let text = survey(&data, &report).unwrap_or_else(|error| panic!("{error}"));
+    let line = "records placed by their last event, since the rows of two tables contradict each other: ";
+    assert!(text.ends_with(&format!("\n{line}0\n")), "{text}");
+
+    let (_scratch, data, report) = copy_and_report("migrated");
+    let mut first = String::new();
+    alter_store(&data.join("store.sqlite"), |db| [first, _] = fixture::first_two_rows_swapped(db, "quotation"));
+    let text = survey(&data, &report).unwrap_or_else(|error| panic!("{error}"));
+    let (_, told) = text.split_once(line).unwrap();
+    let told: Vec<&str> = told.lines().collect();
+    let ["1", record] = told[..] else { panic!("{told:?}") };
+    let (tables, left) = record.split_once("; out of the order of ").unwrap();
+    assert!(tables.starts_with(&format!("  record {first}, in the tables of placement (")), "{record}");
+    assert!([", records.created (", ", text.quotation ("].iter().all(|table| tables.contains(table)), "{record}");
+    assert!(left.starts_with("text.quotation (") && !left.contains(','), "{record}");
+}

@@ -65,6 +65,18 @@ pub fn alter_store(store: &Path, alter: impl FnOnce(&Connection)) {
     alter(&db);
 }
 
+/// Gives the first two rows of `table` each other's place, and their ids as they stood before.
+pub fn first_two_rows_swapped(db: &Connection, table: &str) -> [String; 2] {
+    let mut rows = db.prepare(&format!(r#"SELECT "rowid", "id" FROM "{table}" ORDER BY "rowid" LIMIT 2"#)).unwrap();
+    let rows = rows.query_map([], |row| Ok((row.get(0)?, row.get(1)?))).unwrap();
+    let rows: Vec<(i64, String)> = rows.map(Result::unwrap).collect();
+    let [(first, first_id), (second, second_id)] = rows.try_into().unwrap();
+    for (row, id) in [(-1, &first_id), (first, &second_id), (second, &first_id)] {
+        db.execute(&format!(r#"UPDATE "{table}" SET "rowid" = ? WHERE "id" = ?"#), rusqlite::params![row, id]).unwrap();
+    }
+    [first_id, second_id]
+}
+
 /// Every file under `folder`, with its bytes, and every folder, with none.
 pub fn everything_in(folder: &Path) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
     let mut found = BTreeMap::new();
