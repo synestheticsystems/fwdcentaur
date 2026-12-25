@@ -78,11 +78,14 @@ async fn tasks_alike_in_all_a_list_sorts_by_are_listed_by_their_ids() -> Result<
     let at = |n: i64| 1_790_000_000_000 + n;
     let unranked = filed(graph, ines, scope, None, at(0)).await?;
     let later = filed(graph, ines, scope, Some(1), at(9)).await?;
-    let mut alike = Vec::new();
-    for _ in 0..8 {
+    // As many as it takes for their ids to come in another order than the ids' texts, by which the
+    // daemon's store happens to hand tasks out: a list that left the tie to the store would then show it.
+    let mut alike: Vec<EntityId> = Vec::new();
+    while alike.len() < 6 || alike.is_sorted_by_key(|id| id.to_base64()) {
         alike.push(filed(graph, ines, scope, Some(1), at(1)).await?);
+        alike.sort();
     }
-    // The last filed first, so that the scope's own order is none of the others'.
+    // Those last by their ids first, so that the scope's own order is none of the others'.
     let in_scope: Vec<EntityId> = alike.iter().rev().copied().chain([later, unranked]).collect();
     let trx = graph.begin();
     for relation in graph.relations_to(scope, Some(RelationKind::WorkedIn)).await? {
@@ -91,7 +94,6 @@ async fn tasks_alike_in_all_a_list_sorts_by_are_listed_by_their_ids() -> Result<
         trx.edit(&relation)?.created()?.set(&at(place as i64))?;
     }
     trx.commit().await?;
-    alike.sort();
 
     let by_priority = [&alike[..], &[later, unranked]].concat();
     assert_eq!(listed(&paths, &["task", "list"])?, by_priority);

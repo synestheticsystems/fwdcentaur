@@ -270,11 +270,13 @@ async fn the_ready_tasks_and_an_agents_assigned_ones_alike_in_the_rest_come_by_t
     };
     let unranked = made(None, at(0)).await?;
     let later = made(Some(1), at(9)).await?;
-    let mut alike = Vec::new();
-    for _ in 0..6 {
+    // As many as it takes for their ids to come in another order than the ids' texts, by which SQLite's
+    // engine happens to hand tasks out: a list that left the tie to the store would then show it.
+    let mut alike: Vec<EntityId> = Vec::new();
+    while alike.len() < 6 || alike.is_sorted_by_key(|id| id.to_base64()) {
         alike.push(made(Some(1), at(1)).await?);
+        alike.sort();
     }
-    alike.sort();
     let expected = [alike, vec![later, unranked]].concat();
 
     let ready = ops::ready_tasks(&t.alpha, Some(agent)).await?;
