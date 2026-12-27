@@ -2559,8 +2559,11 @@ pub struct Amend {
 
 pub async fn amend(graph: &ProjectGraph, task: EntityId, amend: Amend) -> Result<()> {
     let (view, (_, _, why, done_when, _, labels)): (TaskView, TaskParts) = graph.get(task).await?;
-    // Worked out before the transaction, so that a label refused leaves the task as it was.
+    // Worked out before the transaction, so that a label refused, or a text that does not read, leaves the
+    // task as it was.
     let labels = relabelled(&labels, &amend.label, &amend.unlabel)?;
+    let why = rewritten(why.reason(), amend.why, amend.why_append)?;
+    let done_when = rewritten(done_when.criteria(), amend.done_when, amend.done_when_append)?;
     let trx = graph.begin();
     if let Some(v) = amend.title {
         trx.edit_part::<Title>(&view).await?.title()?.set(&v)?;
@@ -2568,19 +2571,11 @@ pub async fn amend(graph: &ProjectGraph, task: EntityId, amend: Amend) -> Result
     if let Some(v) = amend.what {
         trx.edit_part::<Description>(&view).await?.description()?.replace(&v)?;
     }
-    if let Some(v) = amend.why {
+    if let Some(v) = why {
         trx.edit_part::<Reason>(&view).await?.reason()?.replace(&v)?;
     }
-    if let Some(v) = amend.why_append {
-        let current = text(why.reason())?;
-        trx.edit_part::<Reason>(&view).await?.reason()?.replace(&append_paragraph(&current, &v))?;
-    }
-    if let Some(v) = amend.done_when {
+    if let Some(v) = done_when {
         trx.edit_part::<AcceptanceCriteria>(&view).await?.criteria()?.replace(&v)?;
-    }
-    if let Some(v) = amend.done_when_append {
-        let current = text(done_when.criteria())?;
-        trx.edit_part::<AcceptanceCriteria>(&view).await?.criteria()?.replace(&append_paragraph(&current, &v))?;
     }
     if let Some(v) = amend.priority {
         trx.edit_part::<Priority>(&view).await?.priority()?.set(&v)?;
@@ -2595,6 +2590,20 @@ pub async fn amend(graph: &ProjectGraph, task: EntityId, amend: Amend) -> Result
     m.updated()?.set(&now())?;
     trx.commit().await?;
     Ok(())
+}
+
+/// What a change leaves of a text that reads as `stored`: `new` in its place, where one is given, and
+/// `addition` as a paragraph after whichever of the two stands. None where the change gives neither.
+fn rewritten(
+    stored: Result<String, PropertyAccessError>,
+    new: Option<String>,
+    addition: Option<String>,
+) -> Result<Option<String>, PropertyAccessError> {
+    Ok(match (new, addition) {
+        (Some(new), Some(addition)) => Some(append_paragraph(&new, &addition)),
+        (None, Some(addition)) => Some(append_paragraph(&text(stored)?, &addition)),
+        (new, None) => new,
+    })
 }
 
 fn append_paragraph(current: &str, addition: &str) -> String {
@@ -2762,11 +2771,7 @@ pub async fn edit_scope(graph: &ProjectGraph, scope: EntityId, edit: EditScope) 
             map.remove("branch");
         }
     }
-    let intention = match (edit.intention, edit.intention_append) {
-        (Some(set), Some(more)) => Some(append_paragraph(&set, &more)),
-        (None, Some(more)) => Some(append_paragraph(&text(view.intention())?, &more)),
-        (set, None) => set,
-    };
+    let intention = rewritten(view.intention(), edit.intention, edit.intention_append)?;
     let t = now();
     let trx = graph.begin();
     if let Some(v) = edit.title {

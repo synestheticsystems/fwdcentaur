@@ -4,7 +4,8 @@
 //! nothing but its title is made with each of them all the same, and each of the five reads finds it: a
 //! list of its project's, a read by its id, one followed from another project, a live query, and the
 //! live read of the records a page names. Each field an amend gives lands in the component that holds
-//! it, and says when the task changed. A task of another project is neither made nor changed. The
+//! it, and says when the task changed; a new why or done-when and an addition to it given together are
+//! both kept. A task of another project is neither made nor changed. The
 //! lists of tasks end on the id, since a store hands them out in no order.
 
 #[path = "common/two.rs"]
@@ -230,6 +231,27 @@ async fn what_is_appended_to_an_empty_text_is_the_whole_text() -> Result<()> {
     ops::amend(&t.alpha, task, append("Phones too.", "Within 5s.")).await?;
     let [_, _, why, done_when, ..] = said(&t.node, task).await?;
     assert_eq!((why, done_when), (json!("Laptops drop.\n\nPhones too."), json!("One rejoins.\n\nWithin 5s.")));
+    Ok(())
+}
+
+/// A new why given together with an addition to it is the new text with the addition after it, neither the
+/// one alone nor the addition after the text the new one replaces; and so is a done-when.
+#[tokio::test]
+async fn a_new_text_and_an_addition_given_together_are_both_kept() -> Result<()> {
+    let t = two().await?;
+    let made =
+        CreateTask { why: "Laptops drop.".into(), done_when: "One rejoins.".into(), ..titled("Cap the backoff") };
+    let task = ops::create_task(&t.alpha, t.ines, made).await?;
+    let amend = Amend {
+        why: Some("The battery drains.".into()),
+        why_append: Some("Phones too.".into()),
+        done_when: Some("Each rejoins.".into()),
+        done_when_append: Some("Within 5s.".into()),
+        ..Default::default()
+    };
+    ops::amend(&t.alpha, task, amend).await?;
+    let [_, _, why, done_when, ..] = said(&t.node, task).await?;
+    assert_eq!((why, done_when), (json!("The battery drains.\n\nPhones too."), json!("Each rejoins.\n\nWithin 5s.")));
     Ok(())
 }
 
