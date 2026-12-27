@@ -31,9 +31,9 @@
 /// Generation 4 is the `cloud` line's, whose store is another store. This line never serves it.
 ///
 /// Generation 5: the store is in the format that began with Ankurah 0.10, in which every record has
-/// a new id, and a task, a scope, a decision and an intention carry the Commons' general components.
-/// A client of an earlier build knows neither. It does not speak this Ankurah's greeting either, so
-/// the node would turn it away; the refusal at its path is what tells it why.
+/// a new id, and a task, a scope, a decision, an intention and a message carry the Commons' general
+/// components. A client of an earlier build knows neither. It does not speak this Ankurah's greeting
+/// either, so the node would turn it away; the refusal at its path is what tells it why.
 pub const GENERATION: u32 = 5;
 
 /// The base path a client hands Ankurah's WebSocket connector for `project`'s socket into the

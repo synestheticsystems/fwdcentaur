@@ -18,6 +18,7 @@ use common::Scratch;
 use fwd_core::anchoring;
 use fwd_core::daemon::{self, Autostart};
 use fwd_core::intentions;
+use fwd_core::messages;
 use fwd_core::model::*;
 use fwd_core::ops::{self, CreateDecision, CreateScope, CreateTask, MessageContext};
 use fwd_core::project::{self, NamedProject, Paths};
@@ -171,6 +172,18 @@ async fn repositories(client: &daemon::Client) -> Result<Vec<(String, Vec<String
     Ok(found)
 }
 
+/// Every message of the project with every property of the four components it carries, its placement,
+/// the Commons' `Message` and `Created`, and fwd's `MessageRouting`, the oldest first. A read of them
+/// all finds a message only by the table the store keeps for each of the four.
+async fn whole_messages(client: &daemon::Client) -> Result<Vec<Value>> {
+    let mut found = Vec::new();
+    for (placement, (message, written, routing)) in messages::oldest_first(client.graph.all().await?) {
+        let (message, written) = (message.to_model()?, written.to_model()?);
+        found.push(json!([placement.to_model()?, message, written, routing.to_model()?]));
+    }
+    Ok(found)
+}
+
 /// A record of each kind that no command prints whole, which the test reads through the graph.
 struct ReadByTheGraph {
     principal: EntityId,
@@ -237,9 +250,10 @@ impl ReadByTheGraph {
 /// A store with a record of each kind is backed up and restored into a new folder, and the daemon that
 /// hosts the folder reads each back with all it said. Those a person reads by a command are compared as
 /// it prints them: a task, a scope, a decision, a message and an intention, with the titles, the texts,
-/// the priority, the labels, and whose words an intention has. A repository is compared by its upstream,
-/// and a principal, a relation, a highlight, a notification and a session's conversation by every
-/// property. A `FormerId` is not there, since nothing in fwd makes one anew.
+/// the priority, the labels, and whose words an intention has. The message is compared by every property
+/// of its components too. A repository is compared by its upstream, and a principal, a relation, a
+/// highlight, a notification and a session's conversation by every property. A `FormerId` is not there,
+/// since nothing in fwd makes one anew.
 #[tokio::test]
 async fn a_restored_folder_holds_every_kind_of_record_with_all_it_says() -> Result<()> {
     let root = Scratch::new()?;
@@ -287,6 +301,7 @@ async fn a_restored_folder_holds_every_kind_of_record_with_all_it_says() -> Resu
         records.iter().map(|(kind, id)| shown(paths, widgets, kind, *id)).collect()
     };
     let (before, upstreams) = (each_shown(&paths)?, repositories(&client).await?);
+    let messages_said = whole_messages(&client).await?;
     let properties = by_the_graph.properties(&client).await?;
     let held = [
         &["Index the widgets", "An index", "The list is long", "A search answers"][..],
@@ -301,6 +316,10 @@ async fn a_restored_folder_holds_every_kind_of_record_with_all_it_says() -> Resu
     assert_eq!(before[0]["priority"], 2, "{}", before[0]);
     assert_eq!(before[0]["labels"], json!(["search"]));
     assert_eq!(before[2]["decision"], "One index");
+    let [message_said] = &messages_said[..] else { panic!("one message was posted: {messages_said:?}") };
+    let named = [graph.record(), ines, task].map(|id| json!(id.to_base64()));
+    assert_eq!([&message_said[0]["project"], &message_said[2]["by"], &message_said[3]["task"]], named.each_ref());
+    assert_eq!(message_said[1]["content"], "Start with the names");
     assert_eq!(properties[0]["agent_role"], "Implementer");
     assert_eq!(properties[1]["note"], "The index is made from it");
     assert_eq!(properties[2]["anchored_text"], "a bolt\na nut");
@@ -328,6 +347,7 @@ async fn a_restored_folder_holds_every_kind_of_record_with_all_it_says() -> Resu
     let client = daemon::ensure_daemon(&there, widgets, spawn()).await?;
     assert_eq!(each_shown(&there)?, before, "each record is read back as it was");
     assert_eq!(repositories(&client).await?, upstreams);
+    assert_eq!(whole_messages(&client).await?, messages_said);
     assert_eq!(by_the_graph.properties(&client).await?, properties);
     drop(client);
     assert!(daemon::stop(&there).await?);
