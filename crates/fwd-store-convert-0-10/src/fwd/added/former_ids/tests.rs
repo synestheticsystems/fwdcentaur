@@ -6,7 +6,7 @@ use crate::carry::c8df01cc::shapes::{PropertyId, Value as Old};
 use crate::carry::translation::Present;
 use crate::fwd::added::tests::form;
 use crate::fwd::former::own::Own;
-use crate::fwd::plan::not_carried::Reason;
+use crate::fwd::plan::not_carried::WhyLeft;
 use crate::testing::converted::{Converted, FIXTURE, UNMARKED};
 
 /// What the former ids that were made say: the old id, with the project and the record.
@@ -60,7 +60,7 @@ fn each_carried_record_of_a_project_but_a_former_id_gets_one_with_its_project_an
 #[test]
 fn a_record_of_an_undone_conversation_gets_none() {
     let conversion = &FIXTURE.conversion;
-    let undone = conversion.not_carried.records().filter(|(_, reason)| *reason == Reason::UndoneSessionRecord);
+    let undone = conversion.not_carried.records().filter(|(_, reason)| *reason == WhyLeft::UndoneSessionRecord);
     let undone: Vec<String> = undone.map(|(record, _)| record.to_base64()).collect();
     assert_eq!(undone.len(), 1);
     assert!(!said(&FIXTURE).contains_key(&undone[0]));

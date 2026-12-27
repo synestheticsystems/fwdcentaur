@@ -5,7 +5,7 @@ use std::mem::discriminant;
 
 use super::expected::bound::MOST;
 use super::former::kinds::Kind;
-use super::plan::not_carried::Reason;
+use super::plan::not_carried::WhyLeft;
 use crate::carry::by_sort::write_by_sort;
 use crate::carry::c8df01cc::shapes::Id32;
 use crate::carry::c8df01cc::survey::{StateTextError, Unknown};
@@ -32,7 +32,7 @@ pub enum Refusal {
     #[error("the store does not hold {id}, which every store that fwd wrote on its former pin holds")]
     MintedNotInStore { id: Id32 },
     #[error("record {record} is not carried ({reason}), and holds more than what makes it one")]
-    MoreThanLeft { record: Id32, reason: Reason },
+    MoreThanLeft { record: Id32, reason: WhyLeft },
     #[error("record {record} is in the system component and is not the one plain root of a store")]
     NoPlainRoot { record: Id32 },
     #[error("record {record} names {root} as the system root, which is not this store's")]

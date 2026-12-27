@@ -15,11 +15,11 @@ struct Command {
     #[command(subcommand)]
     alone: Option<Alone>,
     #[command(flatten)]
-    conversion: Option<Conversion>,
+    conversion: Option<ConvertArgs>,
 }
 
 #[derive(Args)]
-struct Conversion {
+struct ConvertArgs {
     /// The data folder (stop its daemon first).
     #[arg(long, value_name = "FOLDER")]
     from: PathBuf,
@@ -61,7 +61,7 @@ fn main() -> ExitCode {
             let done = run::survey(&from, &report);
             (from, done)
         }
-        Command { conversion: Some(Conversion { from, to, old_fwd, old_fwd_timeout, judge, report }), .. } => {
+        Command { conversion: Some(ConvertArgs { from, to, old_fwd, old_fwd_timeout, judge, report }), .. } => {
             let old_fwd_limit = Duration::from_secs(old_fwd_timeout);
             let given = Given { from, to, old_fwd, old_fwd_limit, judge, report };
             let done = run::convert(&given, stop::on_a_signal());

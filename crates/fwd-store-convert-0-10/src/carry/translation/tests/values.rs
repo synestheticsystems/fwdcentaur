@@ -84,7 +84,7 @@ fn a_reference_to_no_record_is_carried_as_it_is_where_the_plan_names_it() {
     let absent = Id32([5; 32]);
     let record = made.record(&[kind], &[(to, Some(old::Value::EntityId(absent)))]);
     assert_refused!(refusal(&made, &root_aside(made.root)), record,
-        Refusal::NotInStore { role: Role::Reference, id } if *id == absent);
+        CannotCarry::NotInStore { role: Role::Reference, id } if *id == absent);
     let plan = Plan { absent: [absent].into(), ..root_aside(made.root) };
     let translation = carried(&made, &plan);
     assert_eq!(new_value(&translation, record, to), Some(Value::Ref(EntityId::from_bytes([5; 32]))));
@@ -112,10 +112,10 @@ fn what_names_a_record_that_is_not_carried_is_refused() {
     plan.not_carried.insert(named, "record left out");
     let mut refused = refusals(&made.survey().unwrap(), &plan);
     assert_refused!(refused.remove(0), by_reference,
-        Refusal::NotCarried { role: Role::Reference, id, why: "record left out" } if *id == named);
+        CannotCarry::NotCarried { role: Role::Reference, id, why: "record left out" } if *id == named);
     for in_a_value in [in_json, as_a_string] {
         assert_refused!(refused.remove(0), in_a_value,
-            Refusal::NotCarried { role: Role::InValue, id, .. } if *id == named);
+            CannotCarry::NotCarried { role: Role::InValue, id, .. } if *id == named);
     }
     assert!(refused.is_empty());
 }
@@ -147,7 +147,7 @@ fn a_records_id_for_the_key_of_an_object_is_refused() {
     let Store { mut made, kind, json, named, .. } = a_store();
     let record = made.record(&[kind], &[(json, old_json(&json!({"a": {named.to_string(): 1}})))]);
     assert_refused!(refusal(&made, &root_aside(made.root)), record,
-        Refusal::IdIsKey { property, id } if (*property, *id) == (json, named));
+        CannotCarry::IdIsKey { property, id } if (*property, *id) == (json, named));
 }
 
 #[test]
@@ -158,9 +158,9 @@ fn json_that_would_be_written_otherwise_or_does_not_parse_is_refused() {
     let broken = record(b"{");
     let mut refused = refusals(&made.survey().unwrap(), &root_aside(made.root));
     for written in otherwise {
-        assert_refused!(refused.remove(0), written, Refusal::JsonNotAsWritten { property } if *property == json);
+        assert_refused!(refused.remove(0), written, CannotCarry::JsonNotAsWritten { property } if *property == json);
     }
-    assert_refused!(refused.remove(0), broken, Refusal::Json { property, .. } if *property == json);
+    assert_refused!(refused.remove(0), broken, CannotCarry::Json { property, .. } if *property == json);
     assert!(refused.is_empty());
 }
 
@@ -259,7 +259,7 @@ fn a_value_that_is_not_what_its_rule_gives_is_refused() {
     let plan = plan_with(&made, word, is_the_target(word, to));
     let refused = refusal(&made, &plan);
     assert!(refused.to_string().ends_with("it is of another record"), "{refused}");
-    assert_refused!(refused, record, Refusal::NotWorkedOut { property, .. } if *property == word);
+    assert_refused!(refused, record, CannotCarry::NotWorkedOut { property, .. } if *property == word);
 }
 
 #[test]
@@ -267,7 +267,7 @@ fn a_value_that_a_rule_gives_of_another_kind_is_refused() {
     let Store { mut made, kind, word, .. } = a_store();
     let record = made.record(&[kind], &[(word, string("a"))]);
     let plan = plan_with(&made, word, HoldsIds::WorkedOut(Box::new(|_| Ok(Value::I64(1)))));
-    assert_refused!(refusal(&made, &plan), record, Refusal::KindNotDeclared { property, .. } if *property == word);
+    assert_refused!(refusal(&made, &plan), record, CannotCarry::KindNotDeclared { property, .. } if *property == word);
 }
 
 #[test]

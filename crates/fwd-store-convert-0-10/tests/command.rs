@@ -55,11 +55,11 @@ const FIXTURES: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../fixtures/store-c
 const STAND_INS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/stand-ins");
 
 /// A run on a copy of `unmarked`, in a folder of its own with the two stand-ins, each in one of its own too.
-struct Conversion {
+struct ScratchRun {
     scratch: TempDir,
 }
 
-impl Conversion {
+impl ScratchRun {
     fn new() -> Self {
         let scratch = TempDir::new().unwrap();
         let mut copy = Command::new("cp");
@@ -94,7 +94,7 @@ impl Conversion {
 /// What the old build is given decides on whose data it works.
 #[test]
 fn a_folder_is_converted_and_the_old_build_sees_no_folder_and_no_variable_of_the_caller() {
-    let conversion = Conversion::new();
+    let conversion = ScratchRun::new();
     let of_the_caller =
         ["FWD_DATA_DIR", "FWD_RUNTIME_DIR", "FWD_DEV_RUNNER_DIR", "HOME", "TMPDIR", "FWD_PROJECT", "FWD_AS"];
     let elsewhere = conversion.at("of-the-caller");
@@ -124,7 +124,7 @@ fn a_folder_is_converted_and_the_old_build_sees_no_folder_and_no_variable_of_the
 #[test]
 fn each_signal_that_ends_a_program_ends_a_run_with_nothing_left() {
     for signal in ["INT", "TERM", "HUP"] {
-        let conversion = Conversion::new();
+        let conversion = ScratchRun::new();
         // The stand-in is started by the run itself, and would hang for good.
         fs::write(conversion.at("old-build/on-migrate"), format!("kill -{signal} $PPID; sleep 600")).unwrap();
         let run = conversion.command().output().unwrap();
@@ -141,7 +141,7 @@ fn each_signal_that_ends_a_program_ends_a_run_with_nothing_left() {
 /// It can hang for good, and a daemon of it can need a minute on a busy machine.
 #[test]
 fn a_call_of_the_old_build_can_take_300_seconds_or_as_long_as_the_command_is_told() {
-    let conversion = Conversion::new();
+    let conversion = ScratchRun::new();
     let told_of_it = || {
         let run = fs::read_to_string(conversion.at("report/run.txt")).unwrap();
         run.lines().find(|line| line.contains("the old build of fwd")).unwrap().to_owned()
@@ -164,7 +164,7 @@ fn a_call_of_the_old_build_can_take_300_seconds_or_as_long_as_the_command_is_tol
 
 #[test]
 fn a_conversion_is_not_begun_without_the_old_build_or_the_judge() {
-    let conversion = Conversion::new();
+    let conversion = ScratchRun::new();
     for (without, needed) in [(7, "--old-fwd <PROGRAM>"), (9, "--judge <PROGRAM>")] {
         let mut args: Vec<_> = conversion.command().get_args().map(ToOwned::to_owned).collect();
         args.drain(without - 1..=without);

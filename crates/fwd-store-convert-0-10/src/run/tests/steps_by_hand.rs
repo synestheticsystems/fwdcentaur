@@ -6,7 +6,7 @@ use std::process::ExitStatus;
 
 use super::*;
 use crate::carry::c8df01cc::shapes::{Id32, PropertyId};
-use crate::carry::translation::Refusal;
+use crate::carry::translation::CannotCarry;
 
 #[test]
 fn what_a_run_says_is_quoted_in_the_table_of_what_is_to_be_done() {
@@ -14,7 +14,7 @@ fn what_a_run_says_is_quoted_in_the_table_of_what_is_to_be_done() {
     let project = || "b24e7d08-95a1-4f36-9c60-7e18d3a2f54b".to_owned();
     let [status, signal] = [1 << 8, libc::SIGKILL].map(ExitStatus::from_raw);
     let [stands, over] = [1, 2].map(|byte| Id32([byte; 32]));
-    let value_turns = Refusal::ValueTurns { property: PropertyId::Id, stands, over };
+    let value_turns = CannotCarry::ValueTurns { property: PropertyId::Id, stands, over };
     let said: [(String, &[&str]); 8] = [
         (FolderError::Busy("fwd/store.sqlite-wal".into()).to_string(), &["store.sqlite-wal is beside a database"]),
         (OldBuildError::NoAnswer { project: project(), limit }.to_string(), &["gave no answer"]),

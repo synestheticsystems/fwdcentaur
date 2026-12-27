@@ -78,7 +78,7 @@ fn an_event_that_only_empties_an_empty_text_is_refused() {
     let Store { mut made, plan, kind, description, .. } = a_store();
     let record = made.record(&[kind], &[]);
     let emptying = made.update(record, &[], &[(description, string(""))]);
-    assert_refused!(refusal(&made, &plan), emptying, Refusal::NothingLeft);
+    assert_refused!(refusal(&made, &plan), emptying, CannotCarry::NothingLeft);
 }
 
 #[test]
@@ -109,7 +109,7 @@ fn two_events_that_set_the_string_without_knowing_of_each_other_are_refused() {
     let other = made.update_after(creation.clone(), record, &[], &set("other"));
     let refused = refusal(&made, &plan);
     let (earlier, later) = if refused.event == Some(other) { (one, other) } else { (other, one) };
-    assert_refused!(refused, later, Refusal::StringsOnTwoBranches(id) if *id == earlier);
+    assert_refused!(refused, later, CannotCarry::StringsOnTwoBranches(id) if *id == earlier);
 
     // Nor where one is of a later generation, which as a string would stand.
     let Store { mut made, plan: _, kind, description: _, word: _ } = a_store();
@@ -117,7 +117,7 @@ fn two_events_that_set_the_string_without_knowing_of_each_other_are_refused() {
     let one = made.update_after(creation.clone(), record, &[], &set("one"));
     let between = made.update_after(creation, record, &[], &[(word, string("w"))]);
     let later = made.update_after(Clock(vec![(2, between)]), record, &[], &set("later"));
-    assert_refused!(refusal(&made, &plan), later, Refusal::StringsOnTwoBranches(id) if *id == one);
+    assert_refused!(refusal(&made, &plan), later, CannotCarry::StringsOnTwoBranches(id) if *id == one);
 }
 
 #[test]
@@ -137,7 +137,7 @@ fn an_event_that_sets_the_string_twice_is_refused() {
     let Store { mut made, plan, kind, description, .. } = a_store();
     let set = |text| set(&[(description, string(text))]);
     let record = made.record_of(vec![set("a"), set("b"), add(kind)]);
-    assert_refused!(refusal(&made, &plan), record, Refusal::StringSetTwice);
+    assert_refused!(refusal(&made, &plan), record, CannotCarry::StringSetTwice);
 }
 
 #[test]
@@ -146,7 +146,7 @@ fn an_event_that_sets_the_string_and_changes_a_text_is_refused() {
     let words = made.property(kind, "words", "yrs", "string");
     let set = set(&[(description, string("a"))]);
     let record = made.record_of(vec![old_batch("yrs", vec![text(words, "b")]), set, add(kind)]);
-    assert_refused!(refusal(&made, &plan), record, Refusal::StringBesideText);
+    assert_refused!(refusal(&made, &plan), record, CannotCarry::StringBesideText);
 }
 
 #[test]
@@ -157,5 +157,5 @@ fn a_value_that_is_no_string_is_refused_where_a_text_is_to_be() {
     let record = made.record(&[kind], &[(count, Some(old::Value::I64(1)))]);
     let mut plan = root_aside(made.root);
     plan.moved = [(id_of(count), Moved::ToText(NewDefinition::Of(new_id(TEXT))))].into();
-    assert_refused!(refusal(&made, &plan), record, Refusal::NoStringForText(property) if *property == count);
+    assert_refused!(refusal(&made, &plan), record, CannotCarry::NoStringForText(property) if *property == count);
 }

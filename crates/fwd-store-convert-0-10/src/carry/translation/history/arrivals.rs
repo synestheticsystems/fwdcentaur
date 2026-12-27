@@ -6,8 +6,8 @@ use std::collections::HashSet;
 
 use crate::carry::c8df01cc::shapes::{Id32, PropertyId, Value};
 use crate::carry::c8df01cc::survey::{Record, Write};
+use crate::carry::translation::findings::cannot_carry::{CannotCarry, Refused};
 use crate::carry::translation::findings::met::{Met, MissingValue};
-use crate::carry::translation::findings::refusal::{Refusal, Refused};
 use crate::carry::translation::plan::{ComesWith, Constant, NewDefinition, Plan};
 
 /// For one record, every component of the plan that comes with a value, in the plan's order.
@@ -87,13 +87,13 @@ impl<'a> Arrival<'a> {
                     continue;
                 }
                 (Place::Before, Some(_)) => {
-                    Refusal::NoValueToSayMoreOf { property, value: PropertyId::EntityId(of.value) }
+                    CannotCarry::NoValueToSayMoreOf { property, value: PropertyId::EntityId(of.value) }
                 }
                 (Place::FromThenOn, None) if is(&of.value, &property) && !of.can_be_cleared => {
-                    Refusal::ValueCleared { property }
+                    CannotCarry::ValueCleared { property }
                 }
                 (Place::FromThenOn, _) => continue,
-                (Place::Beside(first), _) => Refusal::BesideTheFirstValue { property, first },
+                (Place::Beside(first), _) => CannotCarry::BesideTheFirstValue { property, first },
             };
             refused.push(Refused { record: record.id, event: Some(*of_write), refusal });
         }
@@ -103,11 +103,11 @@ impl<'a> Arrival<'a> {
 
 /// A present value is refused where the other property is not what it must be beside one. The other way
 /// round nothing is wrong: the record is carried without the component, and is listed.
-fn beside_its_condition(of: &ComesWith, record: &Record, met: &mut Met) -> Option<Refusal> {
+fn beside_its_condition(of: &ComesWith, record: &Record, met: &mut Met) -> Option<CannotCarry> {
     let (other, must_be): &(Id32, Value) = of.only_where.as_ref()?;
     let [value, other] = [of.value, *other].map(PropertyId::EntityId);
     match (record.value(&value).is_some(), record.value(&other) == Some(must_be)) {
-        (true, false) => Some(Refusal::ValueWithoutItsCondition { property: value, other }),
+        (true, false) => Some(CannotCarry::ValueWithoutItsCondition { property: value, other }),
         (false, true) => {
             met.missing_values.push(MissingValue { record: record.id, property: value });
             None

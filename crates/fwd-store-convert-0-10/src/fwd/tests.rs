@@ -16,12 +16,12 @@ use crate::testing::fixture;
 use crate::testing::made_store::MadeStore;
 
 /// A store with its conversion.
-struct Converted {
+struct MadeConversion {
     store: MadeStore,
     conversion: Conversion,
 }
 
-impl Converted {
+impl MadeConversion {
     fn of(store: MadeStore) -> Self {
         Self { conversion: store.converted(), store }
     }
@@ -39,7 +39,7 @@ impl Converted {
 
 #[test]
 fn every_entry_under_hold_stays_in_its_event_and_so_do_the_reasons_that_stand_nowhere_else() {
-    let converted = Converted::of(MadeStore::new());
+    let converted = MadeConversion::of(MadeStore::new());
     let hold = converted.property("task.hold");
     let old_hold = converted.store.property("task.hold");
     let mut entries = 0;
@@ -74,7 +74,7 @@ fn every_entry_under_hold_stays_in_its_event_and_so_do_the_reasons_that_stand_no
 
 #[test]
 fn a_task_a_scope_a_decision_and_an_intention_are_in_every_component_of_their_kind() {
-    let converted = Converted::of(MadeStore::new());
+    let converted = MadeConversion::of(MadeStore::new());
     let translation = &converted.conversion.translation;
     let mut kinds: BTreeMap<Kind, BTreeSet<usize>> = BTreeMap::new();
     for record in &translation.records {

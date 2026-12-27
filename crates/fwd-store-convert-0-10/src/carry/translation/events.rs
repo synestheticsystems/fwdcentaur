@@ -9,8 +9,8 @@ use ankurah::proto::{self, BackendOperation, EventId};
 use ankurah::{ComponentId, EntityId, PropertyId, Value};
 
 use self::value::Values;
+use super::findings::cannot_carry::CannotCarry;
 use super::findings::met::Met;
-use super::findings::refusal::Refusal;
 use super::history::Arrivals;
 use super::new_ids::{is_of, NewIds, Target, To};
 use super::CarriedEvent;
@@ -48,7 +48,7 @@ impl<'a> Events<'a> {
     }
 
     /// Carries `event`, the parents of which come first, and gives the new id of the record.
-    pub fn carry(&mut self, ids: &NewIds, event: &StoredEvent, met: &mut Met) -> Result<EntityId, Refusal> {
+    pub fn carry(&mut self, ids: &NewIds, event: &StoredEvent, met: &mut Met) -> Result<EntityId, CannotCarry> {
         let new = self.translate(ids, event, met)?;
         let record = new.entity_id;
         self.new_ids.insert(event.id, new.id());
@@ -57,36 +57,39 @@ impl<'a> Events<'a> {
     }
 
     /// The new event for `event`, with its own nonce and its own time.
-    fn translate(&mut self, ids: &NewIds, event: &StoredEvent, met: &mut Met) -> Result<proto::Event, Refusal> {
+    fn translate(&mut self, ids: &NewIds, event: &StoredEvent, met: &mut Met) -> Result<proto::Event, CannotCarry> {
         if !event.attestations.is_empty() {
-            return Err(Refusal::Attested);
+            return Err(CannotCarry::Attested);
         }
         // Ankurah numbers this case anew, and it has no root any longer.
         let author = match event.body.author() {
             old::AuthorId::Unknown => proto::AuthorId::Unknown,
-            old::AuthorId::Root => return Err(Refusal::AuthorIsRoot),
-            old::AuthorId::Id(id) => return Err(Refusal::AuthorIsNamed(id)),
+            old::AuthorId::Root => return Err(CannotCarry::AuthorIsRoot),
+            old::AuthorId::Id(id) => return Err(CannotCarry::AuthorIsNamed(id)),
         };
         let operations = self.operations(ids, event, met)?;
         match &event.body {
             old::EventBody::Genesis { system: _, nonce, timestamp, .. } => {
                 if operations.memberships().next().is_none() {
-                    return Err(Refusal::CreationWithoutComponent);
+                    return Err(CannotCarry::CreationWithoutComponent);
                 }
                 Ok(proto::Event::genesis_from_parts(*nonce, *timestamp, author, operations))
             }
             old::EventBody::Update { nonce, timestamp, .. } => {
                 if operations.is_empty() {
-                    return Err(Refusal::NothingLeft);
+                    return Err(CannotCarry::NothingLeft);
                 }
                 let parent = |(generation, id): &(u32, Id32)| match self.new_ids.get(id) {
                     Some(new) => Ok((*generation, new.clone())),
-                    None => Err(Refusal::ParentNotCarried(*id)),
+                    None => Err(CannotCarry::ParentNotCarried(*id)),
                 };
                 let parents = event.parent.0.iter().map(parent).collect::<Result<Vec<_>, _>>()?;
                 met.events_with_several_parents += usize::from(parents.len() > 1);
                 Ok(proto::Event {
-                    entity_id: *ids.records.get(&self.record.id).ok_or(Refusal::ParentNotCarried(self.record.id))?,
+                    entity_id: *ids
+                        .records
+                        .get(&self.record.id)
+                        .ok_or(CannotCarry::ParentNotCarried(self.record.id))?,
                     parent: proto::Clock::new(parents).expect("a clock as old as the generations it was read with"),
                     body: proto::EventBody::Update { nonce: *nonce, timestamp: *timestamp, author, operations },
                 })
@@ -96,7 +99,12 @@ impl<'a> Events<'a> {
 
     /// The same operations in the same order, one for one, but for what a component brings, for a string
     /// that becomes a text, and for a component that comes with a value, which is added last.
-    fn operations(&mut self, ids: &NewIds, event: &StoredEvent, met: &mut Met) -> Result<proto::OperationSet, Refusal> {
+    fn operations(
+        &mut self,
+        ids: &NewIds,
+        event: &StoredEvent,
+        met: &mut Met,
+    ) -> Result<proto::OperationSet, CannotCarry> {
         let mut new = Vec::new();
         let mut backends: Vec<&str> = Vec::new();
         for operation in event.body.operations() {
@@ -112,7 +120,7 @@ impl<'a> Events<'a> {
                     match backend.as_str() {
                         "lww" => new.extend(self.last_writer_wins_batch(ids, event, operations, met)?),
                         "yrs" => new.push(self.text_batch(ids, operations)?),
-                        other => return Err(Refusal::Backend(other.to_owned())),
+                        other => return Err(CannotCarry::Backend(other.to_owned())),
                     }
                 }
             }
@@ -126,10 +134,10 @@ impl<'a> Events<'a> {
         Ok(proto::OperationSet(new))
     }
 
-    fn add_to(&mut self, component: ComponentId) -> Result<proto::Operation, Refusal> {
+    fn add_to(&mut self, component: ComponentId) -> Result<proto::Operation, CannotCarry> {
         match self.components.insert(component) {
             true => Ok(proto::Operation::Membership(proto::Membership::Add(component))),
-            false => Err(Refusal::ComponentTwice(component.to_string())),
+            false => Err(CannotCarry::ComponentTwice(component.to_string())),
         }
     }
 
@@ -141,19 +149,19 @@ impl<'a> Events<'a> {
         event: &StoredEvent,
         changes: &[old::BackendOperation],
         met: &mut Met,
-    ) -> Result<Vec<proto::Operation>, Refusal> {
+    ) -> Result<Vec<proto::Operation>, CannotCarry> {
         let mut new = Vec::new();
         let mut written = Vec::new();
         for change in changes {
             let old_entries = decode_lww_diff(&change.diff)?;
             if old_entries.is_empty() {
-                return Err(Refusal::EmptyChange);
+                return Err(CannotCarry::EmptyChange);
             }
             let mut entries: BTreeMap<PropertyId, Option<Value>> = BTreeMap::new();
             for (property, value) in &old_entries {
                 let Target { to, backend, value_type } = ids.target(property)?;
                 if backend != "lww" {
-                    return Err(Refusal::BackendNotDeclared { property: *property, backend: "lww" });
+                    return Err(CannotCarry::BackendNotDeclared { property: *property, backend: "lww" });
                 }
                 if self.arrivals.leave_out(property, &event.id) {
                     continue;
@@ -161,7 +169,7 @@ impl<'a> Events<'a> {
                 let mut values = Values { ids, record: self.record, event: event.id, met };
                 let value = value.as_ref().map(|value| values.translate(property, value)).transpose()?;
                 if value.as_ref().is_some_and(|value| !is_of(value, value_type)) {
-                    return Err(Refusal::KindNotDeclared { property: *property, declared: value_type.to_owned() });
+                    return Err(CannotCarry::KindNotDeclared { property: *property, declared: value_type.to_owned() });
                 }
                 if let Some(Constant { property: beside, value: constant }) = self.arrivals.constant_beside(property) {
                     let beside = ids.new_property(beside)?;
@@ -196,21 +204,21 @@ impl<'a> Events<'a> {
         property: &old::PropertyId,
         to: &PropertyId,
         value: Option<Value>,
-    ) -> Result<Option<BackendOperation>, Refusal> {
+    ) -> Result<Option<BackendOperation>, CannotCarry> {
         let string = match value {
             Some(Value::String(string)) => string,
-            Some(_) => return Err(Refusal::NoStringForText(*property)),
+            Some(_) => return Err(CannotCarry::NoStringForText(*property)),
             None => String::new(),
         };
         let texts = self.texts.get_or_insert_default();
         let change = texts.replace(to, &string);
         match texts.text(to) == string {
             true => Ok(change),
-            false => Err(Refusal::TextIsNotTheString(*property)),
+            false => Err(CannotCarry::TextIsNotTheString(*property)),
         }
     }
 
-    fn text_batch(&mut self, ids: &NewIds, changes: &[old::BackendOperation]) -> Result<proto::Operation, Refusal> {
+    fn text_batch(&mut self, ids: &NewIds, changes: &[old::BackendOperation]) -> Result<proto::Operation, CannotCarry> {
         let mut new = Vec::new();
         for change in changes {
             let mut keys = BTreeMap::new();
@@ -221,7 +229,7 @@ impl<'a> Events<'a> {
                         self.stands_for(to, property)?;
                         keys.insert(key, to.to_string());
                     }
-                    _ => return Err(Refusal::BackendNotDeclared { property, backend: "yrs" }),
+                    _ => return Err(CannotCarry::BackendNotDeclared { property, backend: "yrs" }),
                 }
             }
             new.push(BackendOperation { diff: rekeyed(&change.diff, &keys)? });
@@ -230,11 +238,11 @@ impl<'a> Events<'a> {
     }
 
     /// Two old properties of one record must not become one new one: each would write over the other.
-    fn stands_for(&mut self, new: PropertyId, old: old::PropertyId) -> Result<(), Refusal> {
+    fn stands_for(&mut self, new: PropertyId, old: old::PropertyId) -> Result<(), CannotCarry> {
         let first = *self.properties.entry(new).or_insert(old);
         match first == old {
             true => Ok(()),
-            false => Err(Refusal::TwoPropertiesBecomeOne { first, second: old, new }),
+            false => Err(CannotCarry::TwoPropertiesBecomeOne { first, second: old, new }),
         }
     }
 }

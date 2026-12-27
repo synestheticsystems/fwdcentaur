@@ -96,7 +96,7 @@ fn an_attested_event_is_refused() {
     let (mut made, kind, _) = a_kind();
     made.attestations = vec![vec![1]];
     let record = made.record(&[kind], &[]);
-    assert_refused!(refusal(&made, &root_aside(made.root)), record, Refusal::Attested);
+    assert_refused!(refusal(&made, &root_aside(made.root)), record, CannotCarry::Attested);
 }
 
 #[test]
@@ -105,7 +105,7 @@ fn an_event_with_an_author_is_refused() {
     let named = Id32([3; 32]);
     made.author = AuthorId::Id(named);
     let record = made.record(&[kind], &[]);
-    assert_refused!(refusal(&made, &root_aside(made.root)), record, Refusal::AuthorIsNamed(id) if *id == named);
+    assert_refused!(refusal(&made, &root_aside(made.root)), record, CannotCarry::AuthorIsNamed(id) if *id == named);
 }
 
 #[test]
@@ -113,31 +113,31 @@ fn an_event_whose_author_is_the_root_is_refused() {
     let (mut made, kind, _) = a_kind();
     made.author = AuthorId::Root;
     let record = made.record(&[kind], &[]);
-    assert_refused!(refusal(&made, &root_aside(made.root)), record, Refusal::AuthorIsRoot);
+    assert_refused!(refusal(&made, &root_aside(made.root)), record, CannotCarry::AuthorIsRoot);
 }
 
 #[test]
 fn a_record_in_the_system_component_is_refused_where_the_plan_carries_it() {
     let (mut made, ..) = a_kind();
     let record = made.record(&[ModelId::System(SystemModel::System)], &[]);
-    assert_refused!(refusal(&made, &root_aside(made.root)), record, Refusal::SystemComponent);
+    assert_refused!(refusal(&made, &root_aside(made.root)), record, CannotCarry::SystemComponent);
 }
 
 #[test]
 fn a_value_under_the_item_of_a_root_or_under_the_id_is_refused() {
     let (mut made, kind, _) = a_kind();
     let item = made.record(&[kind], &[(old::PropertyId::System(SystemProperty::Item), string("a"))]);
-    assert_refused!(refusal(&made, &root_aside(made.root)), item, Refusal::ItemProperty);
+    assert_refused!(refusal(&made, &root_aside(made.root)), item, CannotCarry::ItemProperty);
     let (mut made, kind, _) = a_kind();
     let id = made.record(&[kind], &[(old::PropertyId::Id, string("a"))]);
-    assert_refused!(refusal(&made, &root_aside(made.root)), id, Refusal::IdProperty);
+    assert_refused!(refusal(&made, &root_aside(made.root)), id, CannotCarry::IdProperty);
 }
 
 #[test]
 fn a_change_of_an_unknown_backend_is_refused() {
     let (mut made, kind, _) = a_kind();
     let record = made.record_of(vec![old_batch("pn_counter", vec![vec![1]]), add(kind)]);
-    assert_refused!(refusal(&made, &root_aside(made.root)), record, Refusal::Backend(name) if name == "pn_counter");
+    assert_refused!(refusal(&made, &root_aside(made.root)), record, CannotCarry::Backend(name) if name == "pn_counter");
 }
 
 #[test]
@@ -146,7 +146,7 @@ fn a_change_of_another_backend_than_the_propertys_is_refused() {
     let text = made.property(kind, "text", "yrs", "string");
     let record = made.record(&[kind], &[(text, string("a"))]);
     assert_refused!(refusal(&made, &root_aside(made.root)), record,
-        Refusal::BackendNotDeclared { property, backend: "lww" } if *property == text);
+        CannotCarry::BackendNotDeclared { property, backend: "lww" } if *property == text);
 }
 
 #[test]
@@ -154,21 +154,21 @@ fn a_value_of_another_kind_than_the_propertys_is_refused() {
     let (mut made, kind, word) = a_kind();
     let record = made.record(&[kind], &[(word, Some(old::Value::I64(1)))]);
     assert_refused!(refusal(&made, &root_aside(made.root)), record,
-        Refusal::KindNotDeclared { property, declared } if (*property, declared.as_str()) == (word, "string"));
+        CannotCarry::KindNotDeclared { property, declared } if (*property, declared.as_str()) == (word, "string"));
 }
 
 #[test]
 fn a_change_of_nothing_is_refused() {
     let (mut made, kind, _) = a_kind();
     let record = made.record_of(vec![set(&[]), add(kind)]);
-    assert_refused!(refusal(&made, &root_aside(made.root)), record, Refusal::EmptyChange);
+    assert_refused!(refusal(&made, &root_aside(made.root)), record, CannotCarry::EmptyChange);
 }
 
 #[test]
 fn a_creation_event_that_adds_no_component_is_refused() {
     let (mut made, _, word) = a_kind();
     let record = made.record(&[], &[(word, string("a"))]);
-    assert_refused!(refusal(&made, &root_aside(made.root)), record, Refusal::CreationWithoutComponent);
+    assert_refused!(refusal(&made, &root_aside(made.root)), record, CannotCarry::CreationWithoutComponent);
 }
 
 #[test]
@@ -176,7 +176,7 @@ fn an_event_that_does_nothing_is_refused() {
     let (mut made, kind, _) = a_kind();
     let record = made.record(&[kind], &[]);
     let empty = made.update(record, &[], &[]);
-    assert_refused!(refusal(&made, &root_aside(made.root)), empty, Refusal::NothingLeft);
+    assert_refused!(refusal(&made, &root_aside(made.root)), empty, CannotCarry::NothingLeft);
 }
 
 #[test]
@@ -189,11 +189,11 @@ fn an_event_whose_parent_is_not_carried_is_refused() {
     let nth = survey.index[&record];
     survey.records[nth].events[1].parent = Clock(vec![(1, Id32([8; 32]))]);
     let mut refused = refusals(&survey, &root_aside(made.root));
-    assert_refused!(refused.remove(0), child, Refusal::ParentNotCarried(id) if *id == Id32([8; 32]));
+    assert_refused!(refused.remove(0), child, CannotCarry::ParentNotCarried(id) if *id == Id32([8; 32]));
     // An event of another record is no parent either.
     survey.records[nth].events[1].parent = Clock(vec![(1, elsewhere)]);
     let mut refused = refusals(&survey, &root_aside(made.root));
-    assert_refused!(refused.remove(0), child, Refusal::ParentNotCarried(id) if *id == elsewhere);
+    assert_refused!(refused.remove(0), child, CannotCarry::ParentNotCarried(id) if *id == elsewhere);
 }
 
 #[test]
@@ -207,10 +207,10 @@ fn what_names_a_refused_record_or_event_is_refused_for_that_and_one_refused_for_
     let found = refusals(&made.survey().unwrap(), &root_aside(made.root));
     let of = |event| &found.iter().find(|refused| refused.event == Some(event)).unwrap().refusal;
     assert_eq!(found.len(), 4);
-    assert!(matches!(of(refused), Refusal::IdProperty));
-    assert!(matches!(of(names_it), Refusal::NamesRefused { role: Role::Reference, id } if *id == refused));
-    assert!(matches!(of(after_it), Refusal::ParentNotCarried(id) if *id == refused));
-    assert!(matches!(of(of_its_own), Refusal::NothingLeft));
+    assert!(matches!(of(refused), CannotCarry::IdProperty));
+    assert!(matches!(of(names_it), CannotCarry::NamesRefused { role: Role::Reference, id } if *id == refused));
+    assert!(matches!(of(after_it), CannotCarry::ParentNotCarried(id) if *id == refused));
+    assert!(matches!(of(of_its_own), CannotCarry::NothingLeft));
 }
 
 #[test]
@@ -225,7 +225,7 @@ fn a_state_that_holds_more_than_its_events_gave_it_is_refused() {
     assert!(refused.iter().all(|refused| (refused.record, refused.event) == (record, None)));
     let refusals: Vec<_> = refused.iter().map(|refused| &refused.refusal).collect();
     assert!(
-        matches!(refusals.as_slice(), [Refusal::StateAttested, Refusal::StateBackend(name)] if name == "pn_counter"),
+        matches!(refusals.as_slice(), [CannotCarry::StateAttested, CannotCarry::StateBackend(name)] if name == "pn_counter"),
         "{refusals:?}"
     );
 }

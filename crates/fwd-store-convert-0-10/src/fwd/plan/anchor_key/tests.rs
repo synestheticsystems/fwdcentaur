@@ -1,6 +1,6 @@
 use super::*;
 use crate::carry::c8df01cc::shapes::Id32;
-use crate::carry::translation::Refusal as NotCarried;
+use crate::carry::translation::CannotCarry;
 use crate::fwd::Refusal;
 use crate::testing::made_store::{id, number, string, Given, MadeStore};
 
@@ -52,7 +52,7 @@ fn a_key_that_the_rule_does_not_give_and_one_without_a_part_are_refused() {
         let of = anchor(&mut store, &hash("another"), &others);
         let refusal = store.refusal();
         let Refusal::Carrying(refused) = &refusal else { panic!("{refusal}") };
-        let NotCarried::NotWorkedOut { error, .. } = &refused.refusal else { panic!("{refusal}") };
+        let CannotCarry::NotWorkedOut { error, .. } = &refused.refusal else { panic!("{refusal}") };
         assert_eq!((refused.record, error.downcast_ref()), (of, Some(&expected)));
     }
 }

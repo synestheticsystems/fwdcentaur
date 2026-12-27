@@ -1,6 +1,6 @@
 use super::*;
 use crate::carry::c8df01cc::shapes::Value;
-use crate::carry::translation::{Refusal as InAnEvent, Refused};
+use crate::carry::translation::{CannotCarry, Refused};
 use crate::testing::made_store::{id, json, number, string, MadeStore};
 
 #[test]
@@ -8,11 +8,11 @@ fn each_reason_has_the_records_and_the_events_that_the_fixture_has_of_it() {
     let store = MadeStore::new();
     let counts = store.converted().not_carried.counts(&store.fixture);
     let expected = [
-        (Reason::SystemRoot, (1, 1)),
-        (Reason::MintedDefinition, (209, 209)),
-        (Reason::MintedKindOfEdge, (20, 20)),
-        (Reason::MovedDefinition, (36, 36)),
-        (Reason::UndoneSessionRecord, (1, 3)),
+        (WhyLeft::SystemRoot, (1, 1)),
+        (WhyLeft::MintedDefinition, (209, 209)),
+        (WhyLeft::MintedKindOfEdge, (20, 20)),
+        (WhyLeft::MovedDefinition, (36, 36)),
+        (WhyLeft::UndoneSessionRecord, (1, 3)),
     ];
     assert_eq!(counts, expected.into());
 }
@@ -22,7 +22,7 @@ fn the_definitions_that_are_left_for_having_moved_are_those_of_the_eighteen_prop
     let store = MadeStore::new();
     let NotCarried(not_carried) = store.converted().not_carried;
     let catalog = &store.fixture.catalog;
-    let left = |id: &Id32| not_carried.get(id) == Some(&Reason::MovedDefinition);
+    let left = |id: &Id32| not_carried.get(id) == Some(&WhyLeft::MovedDefinition);
     let mut properties = Vec::new();
     for declaration in catalog.declarations.iter().filter(|declaration| left(&declaration.id)) {
         assert!(left(&declaration.property), "the property of a declaration that is left");
@@ -82,7 +82,7 @@ fn a_record_that_is_not_carried_and_holds_more_than_its_creation_event_is_refuse
     store.made.update(declares_why, &[], &[optional]);
     // Another component is more, too.
     store.update(edited, &["scope"], &[]);
-    let refused: Vec<(Id32, Reason)> = store
+    let refused: Vec<(Id32, WhyLeft)> = store
         .refused()
         .iter()
         .map(|refusal| match refusal {
@@ -91,11 +91,11 @@ fn a_record_that_is_not_carried_and_holds_more_than_its_creation_event_is_refuse
         })
         .collect();
     let expected = [
-        (created, Reason::MintedDefinition),
-        (edited, Reason::MintedDefinition),
-        (edge, Reason::MintedKindOfEdge),
-        (title, Reason::MovedDefinition),
-        (declares_why, Reason::MovedDefinition),
+        (created, WhyLeft::MintedDefinition),
+        (edited, WhyLeft::MintedDefinition),
+        (edge, WhyLeft::MintedKindOfEdge),
+        (title, WhyLeft::MovedDefinition),
+        (declares_why, WhyLeft::MovedDefinition),
     ];
     assert_eq!(refused.len(), expected.len(), "{refused:?}");
     assert!(expected.iter().all(|one| refused.contains(one)), "{refused:?}");
@@ -163,12 +163,12 @@ fn a_record_that_names_an_undone_session_record_is_refused() {
         ("sessionconversation.undone", number(2)),
     ];
     let undone = store.record(&["sessionconversation"], &values, &[]);
-    assert_eq!(store.converted().not_carried.0[&undone], Reason::UndoneSessionRecord);
+    assert_eq!(store.converted().not_carried.0[&undone], WhyLeft::UndoneSessionRecord);
     let task = store.task(&[("task.context", json(&format!(r#"{{"tide":"{undone}"}}"#)))]);
     let refusal = store.refusal();
     let Refusal::Carrying(refused) = &refusal else { panic!("{refusal}") };
     assert!(
-        refused.record == task && matches!(refused.refusal, InAnEvent::NotCarried { id, .. } if id == undone),
+        refused.record == task && matches!(refused.refusal, CannotCarry::NotCarried { id, .. } if id == undone),
         "{refusal}"
     );
 }
@@ -196,7 +196,7 @@ fn whatever_names_or_is_under_a_definition_that_is_not_carried_is_refused() {
         .refused()
         .iter()
         .map(|refusal| match refusal {
-            Refusal::Carrying(Refused { record, refusal: InAnEvent::NotCarried { id, .. }, .. }) => (*record, *id),
+            Refusal::Carrying(Refused { record, refusal: CannotCarry::NotCarried { id, .. }, .. }) => (*record, *id),
             other => panic!("{other}"),
         })
         .collect();

@@ -6,11 +6,11 @@ use ankurah_commons::records::{Closed, Created, Edited};
 
 use super::*;
 use crate::carry::c8df01cc::shapes::ModelId;
-use crate::carry::translation::{MissingValue, Present, Refusal as InAnEvent};
+use crate::carry::translation::{CannotCarry, MissingValue, Present};
 use crate::fwd::commons::{component, property};
 use crate::testing::made_store::{id, number, string};
 
-impl Converted {
+impl MadeConversion {
     fn component(&self, label: &str) -> EntityId {
         let ModelId::EntityId(old) = self.store.component(label) else { unreachable!() };
         self.conversion.translation.record_ids[&old]
@@ -42,7 +42,7 @@ fn added(event: &proto::Event) -> Vec<ComponentId> {
 }
 
 /// The old value of a message's property, as the new store has it.
-fn as_new(converted: &Converted, value: Option<&OldValue>) -> Option<Value> {
+fn as_new(converted: &MadeConversion, value: Option<&OldValue>) -> Option<Value> {
     value.map(|value| match value {
         OldValue::EntityId(id) => Value::Ref(converted.new_id(*id)),
         OldValue::I64(number) => Value::I64(*number),
@@ -53,7 +53,7 @@ fn as_new(converted: &Converted, value: Option<&OldValue>) -> Option<Value> {
 
 #[test]
 fn each_value_of_the_fixtures_messages_is_under_the_property_it_moved_to() {
-    let converted = Converted::of(MadeStore::new());
+    let converted = MadeConversion::of(MadeStore::new());
     let fixture = &converted.store.fixture;
     let message = converted.store.component("message");
     let (mut replies, mut edited, mut resolved) = (0, 0, 0);
@@ -120,7 +120,7 @@ fn a_message_that_was_resolved_and_made_active_again_stays_in_closed_with_nothin
     store.update(message, &[], &resolved);
     let active = [("message.status", string("active")), ("message.resolved", None), ("message.resolved_by", None)];
     store.update(message, &[], &active);
-    let converted = Converted::of(store);
+    let converted = MadeConversion::of(store);
     let present = converted.record(message).present();
     assert!(is_in(&present, component::<Closed>()));
     for name in ["closed", "by", "outcome"] {
@@ -141,7 +141,7 @@ fn a_message_that_was_edited_twice_and_one_that_was_edited_with_nobody_named_are
     store.update(twice, &[], &[("message.edited", number(8)), ("message.edited_by", id(principal))]);
     store.update(twice, &[], &[("message.edited", number(9)), ("message.edited_by", id(another))]);
     let by_nobody = store.message(&[("message.edited", number(8))]);
-    let converted = Converted::of(store);
+    let converted = MadeConversion::of(store);
     let record = converted.record(twice);
     let edited = ComponentId::EntityId(component::<Edited>());
     let adds_it: Vec<bool> = record.events.iter().map(|event| added(&event.new).contains(&edited)).collect();
@@ -167,7 +167,7 @@ fn a_message_that_its_creation_event_edits_and_resolves_is_in_six_components_fro
         ("message.resolved", number(9)),
         ("message.resolved_by", id(principal)),
     ]);
-    let converted = Converted::of(store);
+    let converted = MadeConversion::of(store);
     let record = converted.record(message);
     let added = added(&record.events[0].new);
     let mut expected = converted.four();
@@ -185,14 +185,14 @@ fn a_message_whose_status_is_resolved_and_that_has_no_time_is_carried_without_cl
     let mut store = MadeStore::new();
     let message = store.message(&[("message.status", string("resolved"))]);
     let property = store.property("message.resolved");
-    let converted = Converted::of(store);
+    let converted = MadeConversion::of(store);
     assert!(!is_in(&converted.record(message).present(), component::<Closed>()));
     assert_eq!(converted.conversion.translation.met.missing_values, [MissingValue { record: message, property }]);
 }
 
 #[test]
 fn what_a_message_cannot_say_of_an_edit_or_a_resolving_is_refused() {
-    let refused_for = |write: &dyn Fn(&mut MadeStore) -> Id32, is_it: &dyn Fn(&InAnEvent) -> bool| {
+    let refused_for = |write: &dyn Fn(&mut MadeStore) -> Id32, is_it: &dyn Fn(&CannotCarry) -> bool| {
         let mut store = MadeStore::new();
         let message = write(&mut store);
         let refusal = store.refusal();
@@ -205,14 +205,14 @@ fn what_a_message_cannot_say_of_an_edit_or_a_resolving_is_refused() {
             let principal = principal(store);
             store.message(&[(name, principal)])
         };
-        refused_for(&by_without_a_time, &|refusal| matches!(refusal, InAnEvent::NoValueToSayMoreOf { .. }));
+        refused_for(&by_without_a_time, &|refusal| matches!(refusal, CannotCarry::NoValueToSayMoreOf { .. }));
     }
     let edit_cleared = |store: &mut MadeStore| {
         let message = store.message(&[("message.edited", number(8))]);
         store.update(message, &[], &[("message.edited", None)]);
         message
     };
-    refused_for(&edit_cleared, &|refusal| matches!(refusal, InAnEvent::ValueCleared { .. }));
+    refused_for(&edit_cleared, &|refusal| matches!(refusal, CannotCarry::ValueCleared { .. }));
     let two_first_edits = |store: &mut MadeStore| {
         let message = store.message(&[]);
         let (head, edited) = (store.made.head(&message), store.property("message.edited"));
@@ -224,7 +224,7 @@ fn what_a_message_cannot_say_of_an_edit_or_a_resolving_is_refused() {
         store.made.update_after(after, message, &[], &[(edited, number(9))]);
         message
     };
-    refused_for(&two_first_edits, &|refusal| matches!(refusal, InAnEvent::BesideTheFirstValue { .. }));
+    refused_for(&two_first_edits, &|refusal| matches!(refusal, CannotCarry::BesideTheFirstValue { .. }));
     let resolved_and_active = |store: &mut MadeStore| store.message(&[("message.resolved", number(8))]);
-    refused_for(&resolved_and_active, &|refusal| matches!(refusal, InAnEvent::ValueWithoutItsCondition { .. }));
+    refused_for(&resolved_and_active, &|refusal| matches!(refusal, CannotCarry::ValueWithoutItsCondition { .. }));
 }

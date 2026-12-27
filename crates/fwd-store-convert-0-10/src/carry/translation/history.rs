@@ -9,8 +9,8 @@ use ankurah::proto::EventId;
 
 pub(super) use arrivals::Arrivals;
 
+use super::findings::cannot_carry::{CannotCarry, Refused};
 use super::findings::met::{Met, Tie};
-use super::findings::refusal::{Refusal, Refused};
 use crate::carry::c8df01cc::shapes::{Id32, Operation, PropertyId};
 use crate::carry::c8df01cc::survey::{Record, Write};
 use crate::carry::translation::plan::{Moved, Plan};
@@ -52,7 +52,7 @@ pub(super) fn turned(tie: &Tie, new_ids: &HashMap<Id32, EventId>) -> Option<Refu
     // An event without a new id is refused itself.
     let new: Vec<_> = tie.between.iter().map(new).collect::<Option<_>>()?;
     let (.., over) = new.into_iter().max().expect("a tie is between several");
-    let refusal = Refusal::ValueTurns { property: tie.property, stands: tie.stands, over };
+    let refusal = CannotCarry::ValueTurns { property: tie.property, stands: tie.stands, over };
     (over != tie.stands).then_some(Refused { record: tie.record, event: None, refusal })
 }
 
@@ -71,16 +71,16 @@ pub(super) fn strings_that_become_text(plan: &Plan, record: &Record) -> Vec<Refu
     let mut refuse = |event, refusal| refused.push(Refused { record: record.id, event: Some(event), refusal });
     for (event, times) in &setting {
         if *times > 1 {
-            refuse(*event, Refusal::StringSetTwice);
+            refuse(*event, CannotCarry::StringSetTwice);
         }
         if changes_a_text(record, event) {
-            refuse(*event, Refusal::StringBesideText);
+            refuse(*event, CannotCarry::StringBesideText);
         }
     }
     for pair in setting.windows(2) {
         let ((earlier, _), (later, _)) = (pair[0], pair[1]);
         if !record.before(&later).contains(&earlier) {
-            refuse(later, Refusal::StringsOnTwoBranches(earlier));
+            refuse(later, CannotCarry::StringsOnTwoBranches(earlier));
         }
     }
     refused

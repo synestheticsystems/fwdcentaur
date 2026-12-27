@@ -11,7 +11,7 @@ use crate::carry::change::{TextError, WriteError};
 /// Something that no rule says how to carry. Most of these Ankurah 0.10.2 could hold: what is refused is
 /// to guess.
 #[derive(Debug, thiserror::Error)]
-pub enum Refusal {
+pub enum CannotCarry {
     // Of what an event is, and of its place among the others.
     #[error("it is attested, and an attestation signs bytes that change")]
     Attested,
@@ -126,7 +126,7 @@ impl fmt::Display for Role {
 pub struct Refused {
     pub record: Id32,
     pub event: Option<Id32>,
-    pub refusal: Refusal,
+    pub refusal: CannotCarry,
 }
 
 impl fmt::Display for Refused {
@@ -141,9 +141,9 @@ impl fmt::Display for Refused {
 /// Everything in a store that is refused. An event that names a refused one is refused for that, unless
 /// it is for something of its own.
 #[derive(Debug, Default)]
-pub struct Refusals(pub Vec<Refused>);
+pub struct AllRefused(pub Vec<Refused>);
 
-impl fmt::Display for Refusals {
+impl fmt::Display for AllRefused {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write_by_sort(f, &self.0, |a, b| discriminant(&a.refusal) == discriminant(&b.refusal))
     }

@@ -5,7 +5,7 @@ use std::collections::{HashMap, HashSet};
 use ankurah::proto::{SystemComponent, SystemProperty};
 use ankurah::{ComponentId, EntityId, PropertyId, ValueType};
 
-use super::findings::refusal::{Refusal, Role};
+use super::findings::cannot_carry::{CannotCarry, Role};
 use crate::carry::c8df01cc::shapes::{self as old, Id32};
 use crate::carry::c8df01cc::survey::{PropertyDef, Survey};
 use crate::carry::translation::plan::{Moved, NewDefinition, Plan};
@@ -49,45 +49,45 @@ impl<'a> NewIds<'a> {
         self.survey.index.contains_key(record) && !self.plan.not_carried.contains_key(record)
     }
 
-    fn require_carried(&self, role: Role, id: &Id32) -> Result<(), Refusal> {
+    fn require_carried(&self, role: Role, id: &Id32) -> Result<(), CannotCarry> {
         match self.plan.not_carried.get(id) {
-            Some(why) => Err(Refusal::NotCarried { role, id: *id, why }),
+            Some(why) => Err(CannotCarry::NotCarried { role, id: *id, why }),
             None => Ok(()),
         }
     }
 
     /// The new id of a record of the store.
-    fn record(&self, role: Role, id: &Id32) -> Result<EntityId, Refusal> {
+    fn record(&self, role: Role, id: &Id32) -> Result<EntityId, CannotCarry> {
         self.require_carried(role, id)?;
-        self.records.get(id).copied().ok_or(Refusal::NamesRefused { role, id: *id })
+        self.records.get(id).copied().ok_or(CannotCarry::NamesRefused { role, id: *id })
     }
 
     /// The new id of a definition: that of the one in its place, or its own as the record it is.
-    fn definition(&self, role: Role, id: &Id32) -> Result<EntityId, Refusal> {
+    fn definition(&self, role: Role, id: &Id32) -> Result<EntityId, CannotCarry> {
         self.plan.mapped.get(id).map_or_else(|| self.record(role, id), |id| Ok(*id))
     }
 
     /// The new id of the component that `id` is in the old store.
-    fn old_component(&self, id: &Id32) -> Result<EntityId, Refusal> {
+    fn old_component(&self, id: &Id32) -> Result<EntityId, CannotCarry> {
         let role = Role::Component;
         match self.survey.catalog.models.contains_key(id) {
             true => self.definition(role, id),
-            false => Err(Refusal::NotDefined { role, id: *id }),
+            false => Err(CannotCarry::NotDefined { role, id: *id }),
         }
     }
 
-    pub fn new_component(&self, component: &NewDefinition) -> Result<EntityId, Refusal> {
+    pub fn new_component(&self, component: &NewDefinition) -> Result<EntityId, CannotCarry> {
         match component {
             NewDefinition::Of(id) => Ok(*id),
             NewDefinition::InPlaceOf(old) => self.old_component(old),
         }
     }
 
-    fn old_property(&self, id: &Id32) -> Result<&'a PropertyDef, Refusal> {
-        self.survey.catalog.properties.get(id).ok_or(Refusal::NotDefined { role: Role::Property, id: *id })
+    fn old_property(&self, id: &Id32) -> Result<&'a PropertyDef, CannotCarry> {
+        self.survey.catalog.properties.get(id).ok_or(CannotCarry::NotDefined { role: Role::Property, id: *id })
     }
 
-    pub fn new_property(&self, property: &NewDefinition) -> Result<PropertyId, Refusal> {
+    pub fn new_property(&self, property: &NewDefinition) -> Result<PropertyId, CannotCarry> {
         Ok(PropertyId::EntityId(match property {
             NewDefinition::Of(id) => *id,
             NewDefinition::InPlaceOf(old) => {
@@ -98,10 +98,10 @@ impl<'a> NewIds<'a> {
     }
 
     /// What an event that adds a record to `component` adds it to: that component, then those it brings.
-    pub fn components(&self, component: &old::ModelId) -> Result<Vec<ComponentId>, Refusal> {
+    pub fn components(&self, component: &old::ModelId) -> Result<Vec<ComponentId>, CannotCarry> {
         let id = match component {
             old::ModelId::System(system) => {
-                let new = system_component(*system).ok_or(Refusal::SystemComponent)?;
+                let new = system_component(*system).ok_or(CannotCarry::SystemComponent)?;
                 return Ok(vec![ComponentId::System(new)]);
             }
             old::ModelId::EntityId(id) => id,
@@ -110,11 +110,11 @@ impl<'a> NewIds<'a> {
         std::iter::once(self.old_component(id)).chain(brought).map(|id| Ok(ComponentId::EntityId(id?))).collect()
     }
 
-    pub fn target(&self, property: &old::PropertyId) -> Result<Target<'a>, Refusal> {
+    pub fn target(&self, property: &old::PropertyId) -> Result<Target<'a>, CannotCarry> {
         let id = match property {
-            old::PropertyId::Id => return Err(Refusal::IdProperty),
+            old::PropertyId::Id => return Err(CannotCarry::IdProperty),
             old::PropertyId::System(system) => {
-                let (new, value_type) = system_property(*system).ok_or(Refusal::ItemProperty)?;
+                let (new, value_type) = system_property(*system).ok_or(CannotCarry::ItemProperty)?;
                 return Ok(Target { to: To::Property(PropertyId::System(new)), backend: "lww", value_type });
             }
             old::PropertyId::EntityId(id) => id,
@@ -130,17 +130,17 @@ impl<'a> NewIds<'a> {
 
     /// What a reference to `id` refers to in the new store; none where the store holds no such record and
     /// the plan says so.
-    pub fn reference(&self, id: &Id32) -> Result<Option<EntityId>, Refusal> {
+    pub fn reference(&self, id: &Id32) -> Result<Option<EntityId>, CannotCarry> {
         let role = Role::Reference;
         match self.survey.index.contains_key(id) {
             true => self.record(role, id).map(Some),
             false if self.plan.absent.contains(id) => Ok(None),
-            false => Err(Refusal::NotInStore { role, id: *id }),
+            false => Err(CannotCarry::NotInStore { role, id: *id }),
         }
     }
 
     /// What `string` names in the store, if it has the shape of an id.
-    pub fn named(&self, string: &str) -> Result<Option<Named>, Refusal> {
+    pub fn named(&self, string: &str) -> Result<Option<Named>, CannotCarry> {
         Ok(match Id32::from_base64(string) {
             Ok(id) if self.survey.index.contains_key(&id) => Some(Named::Record(self.record(Role::InValue, &id)?)),
             Ok(id) if self.old_events.contains(&id) => Some(Named::Event),
@@ -150,7 +150,7 @@ impl<'a> NewIds<'a> {
 
     /// Whether `string` is, whole, the id of a record of the store, which must be one that is carried. It need not
     /// have a new id yet: no event waits for a string that is carried as it is.
-    pub fn is_a_carried_record(&self, string: &str) -> Result<bool, Refusal> {
+    pub fn is_a_carried_record(&self, string: &str) -> Result<bool, CannotCarry> {
         let Some(id) = self.record_of_the_store(string) else { return Ok(false) };
         self.require_carried(Role::InValue, &id)?;
         Ok(true)

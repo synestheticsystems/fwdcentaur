@@ -6,8 +6,8 @@ use serde_json::Value as Json;
 
 use crate::carry::c8df01cc::shapes::{self as old, Id32};
 use crate::carry::c8df01cc::survey::Record;
+use crate::carry::translation::findings::cannot_carry::CannotCarry;
 use crate::carry::translation::findings::met::{AbsentReference, Met};
-use crate::carry::translation::findings::refusal::Refusal;
 use crate::carry::translation::new_ids::{Named, NewIds};
 use crate::carry::translation::plan::{HoldsIds, ValuesAfter, WorkOut};
 
@@ -20,7 +20,7 @@ pub(super) struct Values<'a> {
 }
 
 impl Values<'_> {
-    pub fn translate(&mut self, property: &old::PropertyId, value: &old::Value) -> Result<Value, Refusal> {
+    pub fn translate(&mut self, property: &old::PropertyId, value: &old::Value) -> Result<Value, CannotCarry> {
         Ok(match (rule_of(self.ids, property), value) {
             (Some(HoldsIds::WorkedOut(work_out)), _) => self.worked_out(property, work_out)?,
             (Some(HoldsIds::JsonAsText), old::Value::String(text)) => Value::String(self.json_as_text(property, text)?),
@@ -40,14 +40,14 @@ impl Values<'_> {
     /// A string is carried as it is, also one that is the id of a carried record: only the application that wrote
     /// it knows whether it was meant as one. The id of a record that is not carried is refused here too, since
     /// nothing in the new store could tell what it named.
-    fn string(&mut self, property: &old::PropertyId, string: &str) -> Result<String, Refusal> {
+    fn string(&mut self, property: &old::PropertyId, string: &str) -> Result<String, CannotCarry> {
         if self.ids.is_a_carried_record(string)? {
             *self.met.ids_as_strings.entry(*property).or_default() += 1;
         }
         Ok(string.to_owned())
     }
 
-    fn reference(&mut self, property: &old::PropertyId, id: &Id32) -> Result<EntityId, Refusal> {
+    fn reference(&mut self, property: &old::PropertyId, id: &Id32) -> Result<EntityId, CannotCarry> {
         Ok(self.ids.reference(id)?.unwrap_or_else(|| {
             let (record, event) = (self.record.id, self.event);
             self.met.absent_references.push(AbsentReference { record, event, property: *property, to: *id });
@@ -55,19 +55,20 @@ impl Values<'_> {
         }))
     }
 
-    fn json(&mut self, property: &old::PropertyId, bytes: &[u8]) -> Result<Json, Refusal> {
-        let mut json = serde_json::from_slice(bytes).map_err(|error| Refusal::Json { property: *property, error })?;
+    fn json(&mut self, property: &old::PropertyId, bytes: &[u8]) -> Result<Json, CannotCarry> {
+        let mut json =
+            serde_json::from_slice(bytes).map_err(|error| CannotCarry::Json { property: *property, error })?;
         // Ankurah 0.10 writes such a value as serde_json does, so one that was written otherwise would be
         // carried altered.
         if Json::to_string(&json).as_bytes() != bytes {
-            return Err(Refusal::JsonNotAsWritten { property: *property });
+            return Err(CannotCarry::JsonNotAsWritten { property: *property });
         }
         self.repoint(property, &mut json)?;
         Ok(json)
     }
 
     /// Text that names no record stays byte for byte, however it is spaced.
-    fn json_as_text(&mut self, property: &old::PropertyId, text: &str) -> Result<String, Refusal> {
+    fn json_as_text(&mut self, property: &old::PropertyId, text: &str) -> Result<String, CannotCarry> {
         let Ok(mut json) = serde_json::from_str(text) else {
             *self.met.no_json.entry(*property).or_default() += 1;
             return self.string(property, text);
@@ -77,7 +78,7 @@ impl Values<'_> {
 
     /// Writes the new id of a record for its old one wherever a string of `json` is that id. Says whether
     /// one was.
-    fn repoint(&mut self, property: &old::PropertyId, json: &mut Json) -> Result<bool, Refusal> {
+    fn repoint(&mut self, property: &old::PropertyId, json: &mut Json) -> Result<bool, CannotCarry> {
         let mut changed = false;
         match json {
             Json::String(string) => {
@@ -101,7 +102,7 @@ impl Values<'_> {
             Json::Object(entries) => {
                 for (key, value) in entries.iter_mut() {
                     if let Some(id) = self.ids.record_of_the_store(key) {
-                        return Err(Refusal::IdIsKey { property: *property, id });
+                        return Err(CannotCarry::IdIsKey { property: *property, id });
                     }
                     changed |= self.repoint(property, value)?;
                 }
@@ -111,7 +112,7 @@ impl Values<'_> {
         Ok(changed)
     }
 
-    fn worked_out(&mut self, property: &old::PropertyId, work_out: &WorkOut) -> Result<Value, Refusal> {
+    fn worked_out(&mut self, property: &old::PropertyId, work_out: &WorkOut) -> Result<Value, CannotCarry> {
         let after = self.record.values_after(&self.event);
         let mut values = ValuesAfter { old: Default::default(), new: Default::default() };
         // What these hold is met where an event writes it, and not here.
@@ -122,7 +123,7 @@ impl Values<'_> {
             }
             values.old.insert(of, value.clone());
         }
-        work_out(&values).map_err(|error| Refusal::NotWorkedOut { property: *property, error })
+        work_out(&values).map_err(|error| CannotCarry::NotWorkedOut { property: *property, error })
     }
 }
 

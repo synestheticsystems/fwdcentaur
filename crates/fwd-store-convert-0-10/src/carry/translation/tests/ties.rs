@@ -69,8 +69,8 @@ fn a_value_that_stands_by_its_events_id_is_carried_where_it_stands_by_the_new_id
                 assert_eq!(translation.met.ties, [tie]);
                 orders_carried.insert(stands == parted.events[0]);
             }
-            Err(TranslationError::Refused(Refusals(refused))) => {
-                let [Refused { record, event: None, refusal: Refusal::ValueTurns { property, stands: named, over } }] =
+            Err(TranslationError::Refused(AllRefused(refused))) => {
+                let [Refused { record, event: None, refusal: CannotCarry::ValueTurns { property, stands: named, over } }] =
                     refused[..]
                 else {
                     panic!("{refused:?}")

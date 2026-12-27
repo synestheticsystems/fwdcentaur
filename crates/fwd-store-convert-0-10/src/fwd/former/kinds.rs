@@ -101,20 +101,20 @@ impl Kinds {
     pub fn of(survey: &Survey, minted: &Minted, is_carried: impl Fn(&Id32) -> bool) -> (Self, Vec<Refusal>) {
         let mut told = Self { of: HashMap::new(), projects: HashMap::new() };
         let mut refused = Vec::new();
-        let marks = marks(minted);
+        let by_component = member_of(minted);
         let carried = || survey.records.iter().filter(|record| is_carried(&record.id));
         let mut belonging = Vec::new();
         for record in carried() {
             let names = record.memberships.iter().map(|component| survey.catalog.component_name(component));
-            let marked: Vec<Mark> = names.filter_map(|name| marks.get(&name).copied()).collect();
-            match marked.as_slice() {
+            let told_by: Vec<MemberOf> = names.filter_map(|name| by_component.get(&name).copied()).collect();
+            match told_by.as_slice() {
                 [] => refused.push(Refusal::OfNoKind { record: record.id }),
-                [Mark::Definition] => {}
-                [Mark::Project] => {
+                [MemberOf::Definition] => {}
+                [MemberOf::Project] => {
                     let uuid = uuid_of(survey, record, &mut refused);
                     told.projects.extend(uuid.map(|uuid| (record.id, uuid)));
                 }
-                [Mark::Kind(kind)] => belonging.push((record, *kind)),
+                [MemberOf::Kind(kind)] => belonging.push((record, *kind)),
                 [_, _, ..] => refused.push(Refusal::OfSeveralKinds { record: record.id }),
             }
         }
@@ -171,17 +171,18 @@ impl Kinds {
 
 /// What a component says that its members are.
 #[derive(Debug, Clone, Copy)]
-enum Mark {
+enum MemberOf {
     Definition,
     Project,
     Kind(Kind),
 }
 
-fn marks(minted: &Minted) -> BTreeMap<ComponentName, Mark> {
+fn member_of(minted: &Minted) -> BTreeMap<ComponentName, MemberOf> {
     use crate::carry::c8df01cc::shapes::SystemModel::*;
-    let definitions = [Model, Property, ModelProperty].map(|system| (ComponentName::BuiltIn(system), Mark::Definition));
-    let kinds = Kind::ALL.map(|kind| (name(kind, minted), Mark::Kind(kind)));
-    let project = (ComponentName::NodeMade(PROJECT.to_owned()), Mark::Project);
+    let definitions =
+        [Model, Property, ModelProperty].map(|system| (ComponentName::BuiltIn(system), MemberOf::Definition));
+    let kinds = Kind::ALL.map(|kind| (name(kind, minted), MemberOf::Kind(kind)));
+    let project = (ComponentName::NodeMade(PROJECT.to_owned()), MemberOf::Project);
     definitions.into_iter().chain(kinds).chain([project]).collect()
 }
 

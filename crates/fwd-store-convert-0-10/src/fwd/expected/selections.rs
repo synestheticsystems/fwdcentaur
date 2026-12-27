@@ -13,14 +13,14 @@ use crate::fwd::former::own::Own;
 use crate::fwd::refusal::Refusal;
 
 /// Those of them that the comment of a hold holds a value for.
-const OF_A_HOLDS_COMMENT: [&str; 5] = ["project", "by", "status", "context", "task"];
+const VALUED_BY_A_HOLDS_COMMENT: [&str; 5] = ["project", "by", "status", "context", "task"];
 
 /// How many messages of the new store hold a value for each of the ten.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Selections(Vec<Holders>);
+pub struct Selections(Vec<HeldBy>);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Holders {
+struct HeldBy {
     property: &'static str,
     /// None where the store does not define it, so that no message can hold a value for it.
     id: Option<PropertyId>,
@@ -48,7 +48,7 @@ impl Selections {
             of_the_commons("thread", property::<Message>("thread")),
         ];
         let none_yet =
-            |(property, id): (_, Option<EntityId>)| Holders { property, id: id.map(PropertyId::EntityId), messages: 0 };
+            |(property, id): (_, Option<EntityId>)| HeldBy { property, id: id.map(PropertyId::EntityId), messages: 0 };
         Self(ten.map(none_yet).into())
     }
 
@@ -61,7 +61,7 @@ impl Selections {
 
     /// Counts `comments` more, each of which says why a task is on hold.
     pub fn count_comments_of_holds(&mut self, comments: usize) {
-        for holders in self.0.iter_mut().filter(|holders| OF_A_HOLDS_COMMENT.contains(&holders.property)) {
+        for holders in self.0.iter_mut().filter(|holders| VALUED_BY_A_HOLDS_COMMENT.contains(&holders.property)) {
             holders.messages += comments;
         }
     }
@@ -86,7 +86,7 @@ mod tests {
 
     #[test]
     fn a_property_that_no_message_holds_refuses_a_store_of_more_records_than_sqlite_binds() {
-        let holders = |property, messages| Holders { property, id: None, messages };
+        let holders = |property, messages| HeldBy { property, id: None, messages };
         let selections = Selections(vec![holders("task", 1), holders("scope", 0), holders("thread", 0)]);
         let most = LIMITS.in_a_statement;
         assert_eq!(selections.without_a_holder(32_766, most).count(), 0);

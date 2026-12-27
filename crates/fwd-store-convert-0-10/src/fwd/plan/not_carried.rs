@@ -14,7 +14,7 @@ use crate::fwd::former::own::Own;
 use crate::fwd::refusal::Refusal;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum Reason {
+pub enum WhyLeft {
     SystemRoot,
     MintedDefinition,
     MintedKindOfEdge,
@@ -24,7 +24,7 @@ pub enum Reason {
     UndoneSessionRecord,
 }
 
-impl Reason {
+impl WhyLeft {
     pub const ALL: [Self; 5] = [
         Self::SystemRoot,
         Self::MintedDefinition,
@@ -44,14 +44,14 @@ impl Reason {
     }
 }
 
-impl fmt::Display for Reason {
+impl fmt::Display for WhyLeft {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.words())
     }
 }
 
 #[derive(Debug, Default)]
-pub struct NotCarried(HashMap<Id32, Reason>);
+pub struct NotCarried(HashMap<Id32, WhyLeft>);
 
 impl NotCarried {
     /// The records of `survey` that stay behind, with what stands in the way of leaving them.
@@ -60,8 +60,8 @@ impl NotCarried {
         let mut refused = Vec::new();
         for line in &minted.lines {
             let reason = match line.of {
-                Sort::Component | Sort::Property | Sort::Declaration => Reason::MintedDefinition,
-                Sort::EdgeKind => Reason::MintedKindOfEdge,
+                Sort::Component | Sort::Property | Sort::Declaration => WhyLeft::MintedDefinition,
+                Sort::EdgeKind => WhyLeft::MintedKindOfEdge,
             };
             match survey.record(&line.old) {
                 Some(record) => refused.extend(not_carried.leave(record, reason)),
@@ -71,13 +71,13 @@ impl NotCarried {
         for declaration in moved_declarations(own) {
             for id in [declaration.property, declaration.id] {
                 let record = survey.record(&id).expect("a definition of the catalog is a record");
-                refused.extend(not_carried.leave(record, Reason::MovedDefinition));
+                refused.extend(not_carried.leave(record, WhyLeft::MovedDefinition));
             }
         }
         if let Some(undone) = own.property(Kind::SessionConversation.component(), "undone") {
             let is_undone = |record: &&Record| record.value(&PropertyId::EntityId(undone)).is_some();
             let undone = survey.records.iter().filter(is_undone);
-            not_carried.0.extend(undone.map(|record| (record.id, Reason::UndoneSessionRecord)));
+            not_carried.0.extend(undone.map(|record| (record.id, WhyLeft::UndoneSessionRecord)));
         }
         refused.extend(not_carried.leave_the_root(survey));
         (not_carried, refused)
@@ -86,7 +86,7 @@ impl NotCarried {
     /// Leaves `record`, unless it holds more than its creation event, which would be lost, and nobody told.
     /// That event says no more than was looked for: a minted record's id is the hash of it, and one that adds
     /// a definition to a second component makes no definition that the catalog reads.
-    fn leave(&mut self, record: &Record, reason: Reason) -> Option<Refusal> {
+    fn leave(&mut self, record: &Record, reason: WhyLeft) -> Option<Refusal> {
         self.0.insert(record.id, reason);
         (record.events.len() > 1).then_some(Refusal::MoreThanLeft { record: record.id, reason })
     }
@@ -103,7 +103,7 @@ impl NotCarried {
                     continue;
                 }
                 root = Some(record.id);
-                self.0.insert(record.id, Reason::SystemRoot);
+                self.0.insert(record.id, WhyLeft::SystemRoot);
             }
         }
         for record in &survey.records {
@@ -123,13 +123,13 @@ impl NotCarried {
         self.0.contains_key(record)
     }
 
-    pub fn records(&self) -> impl Iterator<Item = (&Id32, Reason)> {
+    pub fn records(&self) -> impl Iterator<Item = (&Id32, WhyLeft)> {
         self.0.iter().map(|(record, reason)| (record, *reason))
     }
 
     /// How many records, and how many events of theirs, are left for each reason.
-    pub fn counts(&self, survey: &Survey) -> BTreeMap<Reason, (usize, usize)> {
-        let mut counts = BTreeMap::from(Reason::ALL.map(|reason| (reason, (0, 0))));
+    pub fn counts(&self, survey: &Survey) -> BTreeMap<WhyLeft, (usize, usize)> {
+        let mut counts = BTreeMap::from(WhyLeft::ALL.map(|reason| (reason, (0, 0))));
         for (id, reason) in self.records() {
             let (records, events) = counts.entry(reason).or_default();
             *records += 1;

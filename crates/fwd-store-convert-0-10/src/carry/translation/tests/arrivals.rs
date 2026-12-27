@@ -160,7 +160,7 @@ fn an_event_that_only_clears_what_never_was_is_refused() {
     let Store { mut made, plan, note, edited, .. } = a_store();
     let record = made.record(&[note], &[]);
     let clearing = made.update(record, &[], &[(edited, None)]);
-    assert_refused!(refusal(&made, &plan), clearing, Refusal::NothingLeft);
+    assert_refused!(refusal(&made, &plan), clearing, CannotCarry::NothingLeft);
 }
 
 #[test]
@@ -169,7 +169,7 @@ fn a_name_beside_a_value_that_is_not_there_yet_is_refused() {
     let record = made.record(&[note], &[(editor, string("a"))]);
     let is_refused = |made: &Made| {
         assert_refused!(refusal(made, &plan), record,
-            Refusal::NoValueToSayMoreOf { property, value } if (*property, *value) == (editor, edited));
+            CannotCarry::NoValueToSayMoreOf { property, value } if (*property, *value) == (editor, edited));
     };
     is_refused(&made);
     made.update(record, &[], &[(edited, at(1))]);
@@ -183,7 +183,7 @@ fn a_value_that_must_stay_and_is_cleared_is_refused() {
     made.update(record, &[], &[(editor, None)]);
     carried(&made, &plan);
     let clearing = made.update(record, &[], &[(edited, None)]);
-    assert_refused!(refusal(&made, &plan), clearing, Refusal::ValueCleared { property } if *property == edited);
+    assert_refused!(refusal(&made, &plan), clearing, CannotCarry::ValueCleared { property } if *property == edited);
 }
 
 #[test]
@@ -199,7 +199,7 @@ fn a_write_that_neither_follows_the_first_value_nor_comes_before_it_is_refused()
         let written = if name.is_some() { (editor, name) } else { (edited, beside) };
         let later = made.update_after(Clock(vec![(2, between)]), record, &[], std::slice::from_ref(&written));
         assert_refused!(refusal(&made, &plan), later,
-            Refusal::BesideTheFirstValue { property, first: of } if (*property, *of) == (written.0, first));
+            CannotCarry::BesideTheFirstValue { property, first: of } if (*property, *of) == (written.0, first));
     }
 
     // Nor does an earlier generation say that it comes before.
@@ -209,7 +209,7 @@ fn a_write_that_neither_follows_the_first_value_nor_comes_before_it_is_refused()
     let first = made.update_after(Clock(vec![(2, between)]), record, &[], &[(edited, at(1))]);
     let clearing = made.update_after(Clock(vec![(1, record)]), record, &[], &[(edited, None)]);
     assert_refused!(refusal(&made, &plan), clearing,
-        Refusal::BesideTheFirstValue { property, first: of } if (*property, *of) == (edited, first));
+        CannotCarry::BesideTheFirstValue { property, first: of } if (*property, *of) == (edited, first));
 }
 
 #[test]
@@ -227,7 +227,7 @@ fn a_value_beside_a_condition_that_does_not_hold_is_refused_and_the_other_way_ro
     let refused = refusal(&made, &plan);
     assert_eq!((refused.record, refused.event), (record, None));
     assert!(
-        matches!(refused.refusal, Refusal::ValueWithoutItsCondition { property, other } if (property, other) == (closed, status)),
+        matches!(refused.refusal, CannotCarry::ValueWithoutItsCondition { property, other } if (property, other) == (closed, status)),
         "{refused}"
     );
 }
@@ -237,7 +237,7 @@ fn a_constant_where_another_property_of_the_record_goes_is_refused() {
     let Store { mut made, mut plan, note, status, closed, .. } = a_store();
     plan.moved.insert(id_of(status), Moved::To(NewDefinition::Of(new_id(OUTCOME))));
     let record = made.record(&[note], &[(status, string("closed")), (closed, at(1))]);
-    assert_refused!(refusal(&made, &plan), record, Refusal::TwoPropertiesBecomeOne { new, .. }
+    assert_refused!(refusal(&made, &plan), record, CannotCarry::TwoPropertiesBecomeOne { new, .. }
         if *new == PropertyId::EntityId(new_id(OUTCOME)));
 }
 

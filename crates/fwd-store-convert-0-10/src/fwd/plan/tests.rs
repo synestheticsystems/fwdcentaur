@@ -134,7 +134,7 @@ fn the_rest_of_the_plan_names_what_holds_ids_what_is_mapped_and_what_is_not_ther
     plan.not_carried.values().for_each(|reason| *reasons.entry(reason).or_default() += 1);
     assert_eq!(
         reasons.keys().copied().collect::<BTreeSet<_>>(),
-        not_carried::Reason::ALL.map(|reason| reason.words()).into()
+        not_carried::WhyLeft::ALL.map(|reason| reason.words()).into()
     );
     assert_eq!(plan.not_carried.len(), 267);
 }

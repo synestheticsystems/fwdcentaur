@@ -129,16 +129,16 @@ fn a_target_that_the_store_does_not_define_or_that_is_not_carried_is_refused() {
     let (made, mut plan, [record, kind, place, project, of_place]) = a_store_of_a_moved_project();
     plan.brings.insert(kind, vec![NewDefinition::InPlaceOf(of_place)]);
     let role = Role::Component;
-    assert_refused!(refusal(&made, &plan), record, Refusal::NotDefined { role: of, id } if (*of, *id) == (role, of_place));
+    assert_refused!(refusal(&made, &plan), record, CannotCarry::NotDefined { role: of, id } if (*of, *id) == (role, of_place));
     plan.brings.clear();
     plan.moved.insert(project, Moved::To(NewDefinition::InPlaceOf(place)));
     let role = Role::Property;
-    assert_refused!(refusal(&made, &plan), record, Refusal::NotDefined { role: of, id } if (*of, *id) == (role, place));
+    assert_refused!(refusal(&made, &plan), record, CannotCarry::NotDefined { role: of, id } if (*of, *id) == (role, place));
 
     let (made, plan, [record, .., of_place]) = a_store_of_a_moved_project();
     let refused = refusals(&made.survey().unwrap(), &without(plan, [of_place]));
     let value = refused.into_iter().find(|refused| refused.record == record).unwrap();
-    assert_refused!(value, record, Refusal::NotCarried { role: Role::Property, id, .. } if *id == of_place);
+    assert_refused!(value, record, CannotCarry::NotCarried { role: Role::Property, id, .. } if *id == of_place);
 }
 
 #[test]
@@ -178,7 +178,7 @@ fn a_component_that_a_record_would_be_added_to_twice_is_refused() {
     let again = made.update(record, &[other], &[]);
     let mut plan = root_aside(made.root);
     plan.brings = [kind, other].map(|component| (component_id(component), vec![NewDefinition::Of(new_id(1))])).into();
-    assert_refused!(refusal(&made, &plan), again, Refusal::ComponentTwice(id) if *id == new_id(1).to_string());
+    assert_refused!(refusal(&made, &plan), again, CannotCarry::ComponentTwice(id) if *id == new_id(1).to_string());
 }
 
 #[test]
@@ -193,7 +193,7 @@ fn two_properties_of_a_record_that_become_one_are_refused() {
     plan.moved = [first, second].map(|property| (id_of(property), Moved::To(NewDefinition::Of(new_id(1))))).into();
     let refused = refusal(&made, &plan);
     assert_ne!(refused.event, Some(of_another));
-    assert_refused!(refused, later, Refusal::TwoPropertiesBecomeOne { first: a, second: b, .. } if (*a, *b) == (first, second));
+    assert_refused!(refused, later, CannotCarry::TwoPropertiesBecomeOne { first: a, second: b, .. } if (*a, *b) == (first, second));
 }
 
 #[test]
@@ -204,7 +204,7 @@ fn what_is_under_a_definition_that_has_nothing_in_its_place_is_refused_with_why(
     let plan = without(root_aside(made.root), [component_id(kind)]);
     let refused = refusals(&made.survey().unwrap(), &plan);
     let member = refused.into_iter().find(|refused| refused.record == in_the_component).unwrap();
-    assert_refused!(member, in_the_component, Refusal::NotCarried { role: Role::Component, id, why: GONE } if *id == component_id(kind));
+    assert_refused!(member, in_the_component, CannotCarry::NotCarried { role: Role::Component, id, why: GONE } if *id == component_id(kind));
 
     let mut made = Made::with_a_root();
     let (kind, other_word) = made.component("kind", "word");
@@ -213,7 +213,7 @@ fn what_is_under_a_definition_that_has_nothing_in_its_place_is_refused_with_why(
     let plan = without(root_aside(made.root), [id_of(word)]);
     let refused = refusals(&made.survey().unwrap(), &plan);
     let value = refused.into_iter().find(|refused| refused.record == with_a_value).unwrap();
-    assert_refused!(value, with_a_value, Refusal::NotCarried { role: Role::Property, id, why: GONE } if *id == id_of(word));
+    assert_refused!(value, with_a_value, CannotCarry::NotCarried { role: Role::Property, id, why: GONE } if *id == id_of(word));
 }
 
 #[test]
@@ -223,11 +223,11 @@ fn what_is_under_a_record_that_defines_nothing_is_refused() {
     let (component, property) = (old::ModelId::EntityId(id_of(word)), old::PropertyId::EntityId(component_id(kind)));
     let record = made.record(&[component], &[]);
     let plan = root_aside(made.root);
-    assert_refused!(refusal(&made, &plan), record, Refusal::NotDefined { role: Role::Component, .. });
+    assert_refused!(refusal(&made, &plan), record, CannotCarry::NotDefined { role: Role::Component, .. });
     let mut made = Made::with_a_root();
     let (kind, _) = made.component("kind", "word");
     let record = made.record(&[kind], &[(property, string("a"))]);
-    assert_refused!(refusal(&made, &plan), record, Refusal::NotDefined { role: Role::Property, .. });
+    assert_refused!(refusal(&made, &plan), record, CannotCarry::NotDefined { role: Role::Property, .. });
 }
 
 #[test]
@@ -237,11 +237,11 @@ fn a_text_under_a_key_that_is_no_property_is_refused() {
     let words = made.property(kind, "words", "yrs", "string");
     let odd = rekeyed(&text(words, "a"), &[(words.to_string(), "words".to_owned())].into()).unwrap();
     let record = made.record_of(vec![old_batch("yrs", vec![odd]), add(kind)]);
-    assert_refused!(refusal(&made, &root_aside(made.root)), record, Refusal::Shape(old::ShapeError::Id(key)) if key == "words");
+    assert_refused!(refusal(&made, &root_aside(made.root)), record, CannotCarry::Shape(old::ShapeError::Id(key)) if key == "words");
     // Nor is one of another backend.
     let mut made = Made::with_a_root();
     let (kind, _) = made.component("kind", "word");
     let record = made.record_of(vec![old_batch("yrs", vec![text(word, "a")]), add(kind)]);
     assert_refused!(refusal(&made, &root_aside(made.root)), record,
-        Refusal::BackendNotDeclared { property, backend: "yrs" } if *property == word);
+        CannotCarry::BackendNotDeclared { property, backend: "yrs" } if *property == word);
 }

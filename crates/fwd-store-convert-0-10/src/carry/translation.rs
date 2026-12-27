@@ -27,8 +27,8 @@ use super::c8df01cc::shapes::Id32;
 use super::c8df01cc::store::StoredEvent;
 use super::c8df01cc::survey::{Record, Survey};
 
+pub use findings::cannot_carry::{AllRefused, CannotCarry, Refused, Role};
 pub use findings::met::{AbsentReference, IdsInValues, Met, MissingValue, Tie};
-pub use findings::refusal::{Refusal, Refusals, Refused, Role};
 pub use present::Present;
 
 #[derive(Debug)]
@@ -59,7 +59,7 @@ pub struct CarriedEvent {
 #[derive(Debug, thiserror::Error)]
 pub enum TranslationError {
     #[error("the store holds what cannot be carried:\n{0}")]
-    Refused(Refusals),
+    Refused(AllRefused),
     #[error("record {0} was translated twice, and not alike: its id would be another at every run")]
     NotTwiceAlike(Id32),
 }
@@ -82,7 +82,7 @@ impl Translation {
         self.record_ids.get(old).copied().unwrap_or(EntityId::from_bytes(old.0))
     }
 
-    fn once(survey: &Survey, plan: &Plan) -> Result<Self, Refusals> {
+    fn once(survey: &Survey, plan: &Plan) -> Result<Self, AllRefused> {
         let mut ids = NewIds::new(survey, plan);
         let mut met = Met::default();
         let mut refused = Vec::new();
@@ -117,7 +117,7 @@ impl Translation {
         }
         refused.extend(met.ties.iter().filter_map(|tie| history::turned(tie, &translating[&tie.record].new_ids)));
         if !refused.is_empty() {
-            return Err(Refusals(refused));
+            return Err(AllRefused(refused));
         }
 
         let mut translation = Self { records: Vec::new(), record_ids: ids.records, event_ids: HashMap::new(), met };
@@ -136,11 +136,11 @@ impl Translation {
 fn of_the_state(record: &Record) -> Vec<Refused> {
     let mut refusals = Vec::new();
     if !record.state.attestations.is_empty() {
-        refusals.push(Refusal::StateAttested);
+        refusals.push(CannotCarry::StateAttested);
     }
     let backends = record.state.buffers.iter().map(|(backend, _)| backend);
     let other = backends.filter(|backend| !["lww", "yrs"].contains(&backend.as_str()));
-    refusals.extend(other.map(|backend| Refusal::StateBackend(backend.clone())));
+    refusals.extend(other.map(|backend| CannotCarry::StateBackend(backend.clone())));
     refusals.into_iter().map(|refusal| Refused { record: record.id, event: None, refusal }).collect()
 }
 
