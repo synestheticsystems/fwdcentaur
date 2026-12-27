@@ -127,7 +127,7 @@ In the agent's own checkout, once it has named itself ("Who is acting", above), 
    gA3lqGfs Retry on disconnect [in_progress]
    Ready to start (1):
    x7PbN2Qe Cap the backoff
-   Keep these lists true as you work, not at the end: `fwd task hold <id> --reason <why>` when you stop working on a task, `fwd task release <id>` when you go on, `fwd task submit <id> --evidence <what shows it>` once it is merged or finished; `fwd message resolve <id>` when a question you asked is answered, `fwd ask` for a new one; `fwd intention unassign <id>` when an intention no longer guides the work. The person reads them beside your chat as what is current.
+   Keep these lists true as you work, not at the end: `fwd task hold <id> --reason <why>` when you stop working on a task, `fwd task start <id>` when you go on, `fwd task submit <id> --evidence <what shows it>` once it is merged or finished; `fwd message resolve <id>` when a question you asked is answered, `fwd ask` for a new one; `fwd intention unassign <id>` when an intention no longer guides the work. The person reads them beside your chat as what is current.
    Use `fwd task next --claim` to take work, `fwd inbox pop` to read notifications.
    ```
    `fwd task show <task id>` prints one task with its checklist; `--include messages` adds its comments and questions, each thread under its first message, and `--include relations` what it points at and what points at it.
