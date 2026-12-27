@@ -2,7 +2,7 @@
 //! is fresh, and leaves the signpost at the store's former name; every other folder it refuses, with
 //! what it found and what the person does next, and changes nothing in it.
 
-use crate::{listing, refusal_of_the_daemon, Folder, COMPANIONS, SIGNPOST_LINE};
+use crate::{listing, refusal_of_the_daemon, Folder, SIGNPOST_LINE, SQLITE_FILE_SUFFIXES};
 use anyhow::Result;
 use fwd_core::daemon::{self, Autostart, Client};
 use fwd_core::model::{PrincipalKind, TaskView};
@@ -53,7 +53,7 @@ impl Folder {
             "the signpost says where it is"
         );
         assert!(!self.at("store.sqlite.tmp").exists(), "no draft of the signpost is left");
-        for suffix in COMPANIONS {
+        for suffix in SQLITE_FILE_SUFFIXES {
             assert!(!self.at(&format!("{SIGNPOST}{suffix}")).exists(), "nothing of a database is beside the signpost");
         }
         Ok(())
@@ -155,8 +155,8 @@ fn a_file_at_the_signposts_name_that_is_neither_a_store_nor_the_signpost_is_refu
 
 #[test]
 fn a_file_of_a_database_beside_the_signpost_or_beside_nothing_is_refused() -> Result<()> {
-    for suffix in COMPANIONS {
-        let companion = format!("{SIGNPOST}{suffix}");
+    for suffix in SQLITE_FILE_SUFFIXES {
+        let file = format!("{SIGNPOST}{suffix}");
         for (with_signpost, with_store) in [(false, false), (false, true), (true, true)] {
             let folder = Folder::new()?;
             if with_signpost {
@@ -165,9 +165,9 @@ fn a_file_of_a_database_beside_the_signpost_or_beside_nothing_is_refused() -> Re
             if with_store {
                 folder.put_database(STORE)?;
             }
-            let way_on = format!("move {} out of the folder, and delete nothing", folder.named(&companion));
+            let way_on = format!("move {} out of the folder, and delete nothing", folder.named(&file));
             for text in ["", "the writes of a store that is gone"] {
-                folder.put(&companion, text)?;
+                folder.put(&file, text)?;
                 folder.is_refused(&["is a file SQLite keeps beside a database", &way_on])?;
             }
         }
@@ -196,17 +196,17 @@ fn a_text_or_a_folder_at_the_stores_name_with_no_signpost_is_refused_and_none_is
 #[tokio::test]
 async fn a_file_of_a_database_beside_no_store_is_refused_when_it_holds_something_and_is_nothing_when_empty(
 ) -> Result<()> {
-    for suffix in COMPANIONS {
+    for suffix in SQLITE_FILE_SUFFIXES {
         let folder = Folder::new()?;
-        let companion = format!("{STORE}{suffix}");
-        let way_on = format!("move {} out of the folder, and delete nothing", folder.named(&companion));
-        folder.put(&companion, "the writes of a store that is gone")?;
+        let file = format!("{STORE}{suffix}");
+        let way_on = format!("move {} out of the folder, and delete nothing", folder.named(&file));
+        folder.put(&file, "the writes of a store that is gone")?;
         folder.is_refused(&["is a file SQLite keeps beside a database", &way_on])?;
         folder.put(STORE, "")?;
         folder.is_refused(&["is a file SQLite keeps beside a database", &way_on])?;
 
         std::fs::remove_file(folder.at(STORE))?;
-        folder.put(&companion, "")?;
+        folder.put(&file, "")?;
         folder.is_hosted_and_signposted().await?;
     }
     Ok(())

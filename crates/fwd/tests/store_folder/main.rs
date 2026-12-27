@@ -19,7 +19,7 @@ use std::process::{Command, Stdio};
 use std::time::Duration;
 
 /// The files SQLite keeps beside a database, by what it adds to the database's name.
-const COMPANIONS: [&str; 3] = ["-wal", "-shm", "-journal"];
+const SQLITE_FILE_SUFFIXES: [&str; 3] = ["-wal", "-shm", "-journal"];
 
 /// The signpost's first line, by value, as every build and the store's converter write it.
 const SIGNPOST_LINE: &str = "fwd store: store-0.10.sqlite\n";

@@ -13,7 +13,7 @@
 
 use crate::daemon::{read_port_file, try_lock};
 use crate::project::{fsync_dir, Index, NamedProject, Paths};
-use crate::store_signpost::{is_database, FolderState, RefusedFolder, COMPANION_SUFFIXES};
+use crate::store_signpost::{is_database, FolderState, RefusedFolder, SQLITE_FILE_SUFFIXES};
 use anyhow::{anyhow, bail, Context as _, Result};
 use rusqlite::backup::{Backup, StepResult};
 use rusqlite::{Connection, OpenFlags};
@@ -534,7 +534,7 @@ fn files_under(root: &Path) -> Result<Vec<PathBuf>> {
 /// The name of the database that `file`, by its own name, is kept beside.
 fn database_beside(file: &Path) -> Option<PathBuf> {
     let name = file.file_name()?.to_str()?;
-    let database = COMPANION_SUFFIXES.iter().find_map(|suffix| name.strip_suffix(suffix))?;
+    let database = SQLITE_FILE_SUFFIXES.iter().find_map(|suffix| name.strip_suffix(suffix))?;
     Some(file.with_file_name(database))
 }
 
@@ -823,7 +823,7 @@ mod tests {
         std::fs::write(root.path().join("with.sqlite"), database)?;
         std::fs::write(root.path().join("text.sqlite"), "no database")?;
         for name in ["with", "text", "gone"] {
-            for suffix in COMPANION_SUFFIXES {
+            for suffix in SQLITE_FILE_SUFFIXES {
                 std::fs::write(root.path().join(format!("{name}.sqlite{suffix}")), "writes")?;
             }
         }

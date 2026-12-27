@@ -49,9 +49,9 @@ impl FolderState {
             }));
         }
         let mut strays = Vec::new();
-        for path in companions(&former) {
+        for path in files_beside(&former) {
             if Found::at(&path)? != Found::Nothing {
-                strays.push(Stray::Companion { path, of: former.clone() });
+                strays.push(Stray::BesideNoDatabase { path, database: former.clone() });
             }
         }
         if !matches!(at_former, Found::Nothing | Found::Signpost) {
@@ -71,9 +71,9 @@ impl FolderState {
         }
         // SQLite deletes a write-ahead log it finds beside an empty database, so one that holds
         // something is refused beside an empty file as beside none. An empty one holds nothing.
-        for path in companions(&store) {
+        for path in files_beside(&store) {
             if !matches!(Found::at(&path)?, Found::Nothing | Found::Empty) {
-                strays.push(Stray::Companion { path, of: store.clone() });
+                strays.push(Stray::BesideNoDatabase { path, database: store.clone() });
             }
         }
         if !matches!(at_store, Found::Nothing | Found::Empty) {
@@ -120,14 +120,14 @@ impl Serialize for RefusedFolder {
 pub enum Stray {
     /// Something else at the store's name or at the signpost's.
     Foreign { path: PathBuf, found: Found },
-    /// One of a database's companions, with no database `of` that it could belong to.
-    Companion { path: PathBuf, of: PathBuf },
+    /// One of the files SQLite keeps beside `database`, where there is no database at that name.
+    BesideNoDatabase { path: PathBuf, database: PathBuf },
 }
 
 impl Stray {
     fn path(&self) -> &Path {
         match self {
-            Stray::Foreign { path, .. } | Stray::Companion { path, .. } => path,
+            Stray::Foreign { path, .. } | Stray::BesideNoDatabase { path, .. } => path,
         }
     }
 }
@@ -138,8 +138,13 @@ impl std::fmt::Display for Stray {
             Stray::Foreign { path, found } => {
                 write!(f, "{} is {found}, and neither fwd's store nor the signpost to it", path.display())
             }
-            Stray::Companion { path, of } => {
-                write!(f, "{} is a file SQLite keeps beside a database, and {} is none", path.display(), of.display())
+            Stray::BesideNoDatabase { path, database } => {
+                write!(
+                    f,
+                    "{} is a file SQLite keeps beside a database, and {} is none",
+                    path.display(),
+                    database.display()
+                )
             }
         }
     }
@@ -221,12 +226,12 @@ const DATABASE_HEADER: &[u8] = b"SQLite format 3\0";
 
 /// What SQLite adds to a database's name for the files it keeps beside it: the write-ahead log, the
 /// log's index and the rollback journal.
-pub(crate) const COMPANION_SUFFIXES: [&str; 3] = ["-wal", "-shm", "-journal"];
+pub(crate) const SQLITE_FILE_SUFFIXES: [&str; 3] = ["-wal", "-shm", "-journal"];
 
-/// The names of the files SQLite keeps beside the database at `path`.
-fn companions(path: &Path) -> [PathBuf; 3] {
-    COMPANION_SUFFIXES.map(|suffix| {
-        let mut name = path.as_os_str().to_owned();
+/// The names of the files SQLite keeps beside `database`.
+fn files_beside(database: &Path) -> [PathBuf; 3] {
+    SQLITE_FILE_SUFFIXES.map(|suffix| {
+        let mut name = database.as_os_str().to_owned();
         name.push(suffix);
         PathBuf::from(name)
     })
