@@ -1,6 +1,6 @@
-//! Small helpers for building Ankurah selections with typed `EntityId` literals. A string
-//! literal in a `Ref` predicate misses live updates (Ankurah issue #259); a typed literal does
-//! not.
+//! Small helpers for building Ankurah selections with typed `EntityId` literals. A string literal
+//! in a `Ref` predicate once missed live updates (Ankurah issue #259), and a typed one did not;
+//! 0.10.2 casts the string to the property's type, which no test here shows.
 
 use ankurah::ankql::ast::{Expr, Parsed, Selection};
 use ankurah::ankql::parser::parse_selection;
@@ -10,7 +10,7 @@ use anyhow::Result;
 /// `predicate` with each `?` bound, in order, to a typed EntityId literal.
 pub fn with_ids(predicate: &str, ids: &[EntityId]) -> Result<Selection<Parsed>> {
     let mut selection = parse_selection(predicate)?;
-    selection.predicate = selection.predicate.populate(ids.iter().map(|id| Expr::Literal(Value::EntityId(*id))))?;
+    selection.predicate = selection.predicate.populate(ids.iter().map(|id| Expr::Literal(Value::Ref(*id))))?;
     Ok(selection)
 }
 
@@ -58,7 +58,7 @@ pub(crate) fn evaluate(
     struct Row<'a>(&'a [(&'a str, Value)]);
     impl ValueLookup<Parsed> for Row<'_> {
         fn value_at(&self, path: &PathExpr) -> Option<Value> {
-            let path = path.steps.join(".");
+            let path = path.to_string();
             self.0.iter().find(|(at, _)| *at == path).map(|(_, value)| value.clone())
         }
     }

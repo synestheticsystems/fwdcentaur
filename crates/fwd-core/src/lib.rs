@@ -1,4 +1,4 @@
-//! fwd-core: the Ankurah models and rules shared by the daemon (hosting the durable node that
+//! fwd-core: the Ankurah components and rules shared by the daemon (hosting the durable node that
 //! holds every project), the CLI (an ephemeral node) and the web UI (an ephemeral node in the
 //! browser). Everything with semantics lives here so clients, the daemon and tests run one
 //! implementation, and all of it reads and writes one project at a time, through
@@ -6,8 +6,8 @@
 //! which that module names. See docs/design/data-model.md.
 //!
 //! Features: `native` (default) adds the daemon client, the project directories and git-driven
-//! anchoring; `wasm` compiles the rest for the browser (crates/fwd-web); `uniffi` gives the models
-//! bindings for a Swift app.
+//! anchoring; `wasm` compiles the rest for the browser (crates/fwd-web); `uniffi` gives the
+//! components bindings for a Swift app.
 
 #[cfg(feature = "uniffi")]
 uniffi::setup_scaffolding!();
@@ -18,7 +18,6 @@ pub mod anchoring;
 #[cfg(feature = "native")]
 pub mod backup;
 mod calendar;
-pub mod conversion;
 #[cfg(feature = "native")]
 pub mod daemon;
 pub mod daemon_socket;
@@ -26,13 +25,17 @@ pub mod decision_log;
 pub mod dormancy;
 #[cfg(feature = "native")]
 pub mod durable;
-pub mod edge_kinds;
 pub mod file_mention;
 pub mod former_ids;
 pub mod guidance;
+pub mod hold;
 pub mod intentions;
 pub mod labels;
+mod lifecycle;
 pub mod live_read;
+pub mod messages;
+#[cfg(feature = "native")]
+mod minted;
 pub mod model;
 pub mod naming;
 pub mod not_before;
@@ -51,6 +54,8 @@ pub mod session_key;
 pub mod session_view;
 #[cfg(feature = "native")]
 pub mod sidecar;
+#[cfg(feature = "native")]
+pub mod store_signpost;
 pub mod subject;
 #[cfg(feature = "native")]
 pub mod task_move;

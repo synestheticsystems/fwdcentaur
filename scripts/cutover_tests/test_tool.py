@@ -1,0 +1,94 @@
+"""What is left when cutover.py is stopped while the hop's tool works."""
+
+import json
+import os
+import signal
+
+from cutover_testing.case import CutoverTest
+from cutover_testing.machine import Ended, is_running, wait_until
+from cutover_testing.states import BEFORE_FORWARD, CONVERTED
+from cutover_testing.steps_by_hand import StepsByHand
+
+
+class RunsStoppedWhileTheToolWorks(CutoverTest):
+    """The stand-in for the tool has a copy of the old folder with a daemon on it, a folder it is
+    making and the judge at work, and clears them away only some time after it is told to end."""
+
+    def start_and_wait_for_the_tool(self, hop, does):
+        machine = self.switchable(hop, "forward")
+        machine.converter_does = does
+        script = machine.start_cutover("forward")
+        self.addCleanup(script.stdout.close)
+        wait_until((machine.record / "at-work.json").exists, "the tool to be at work")
+        return machine, script, json.loads((machine.record / "at-work.json").read_text())
+
+    def test_a_signal_leaves_nothing_of_the_tool(self):
+        for received in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            with self.subTest(signal=received.name):
+                machine, script, tool = self.start_and_wait_for_the_tool("ankurah-0.10", "works")
+                self.assertEqual(len(machine.leftovers()), 2)
+                script.send_signal(received)
+                said, _ = script.communicate(timeout=60)
+                self.assertIn(f"received {received.name}: asked the hop's tool (pid {tool['pid']}) to end", said)
+                self.assert_has_a_row_by_hand("forward", f"received {received.name}", said)
+                self.assertEqual(machine.leftovers(), [])
+                self.assertEqual([pid for pid in (tool["pid"], *tool["children"]) if is_running(pid)], [])
+                self.assert_undone(machine, Ended(script.returncode, said), BEFORE_FORWARD)
+
+    def test_a_signal_ends_a_tool_that_has_no_way_out_of_its_own(self):
+        for hop in ("ankurah-main", "one-store"):
+            with self.subTest(hop=hop):
+                machine, script, tool = self.start_and_wait_for_the_tool(hop, "works")
+                script.send_signal(signal.SIGTERM)
+                said, _ = script.communicate(timeout=60)
+                self.assertFalse(is_running(tool["pid"]))
+                self.assert_undone(machine, Ended(script.returncode, said), BEFORE_FORWARD)
+
+    def test_a_second_signal_kills_the_tool_and_says_where_what_it_left_is_cleared(self):
+        machine, script, tool = self.start_and_wait_for_the_tool("ankurah-0.10", "never-ends")
+        script.send_signal(signal.SIGTERM)
+        said = ""
+        while "asked the hop's tool" not in said:
+            said += script.stdout.readline()
+        script.send_signal(signal.SIGINT)
+        said += script.communicate(timeout=60)[0]
+        self.assertIn("received SIGTERM and then SIGINT, which killed the hop's tool", said)
+        self.assert_has_a_row_by_hand("forward", "which killed the hop's tool", said)
+        self.assertIn("at work a daemon on that copy and the judge", said)
+        self.assert_names_its_steps(machine, said)
+        self.assert_undone(machine, Ended(script.returncode, said), BEFORE_FORWARD)
+        self.clear_and_go_forward(machine, tool)
+
+    def test_what_is_left_when_the_script_and_its_tool_are_killed_is_cleared_by_hand(self):
+        machine, script, tool = self.start_and_wait_for_the_tool("ankurah-0.10", "works")
+        script.kill()
+        script.wait()
+        os.kill(tool["pid"], signal.SIGKILL)
+        self.assert_rests(machine, BEFORE_FORWARD)
+        self.clear_and_go_forward(machine, tool)
+
+    def clear_and_go_forward(self, machine, tool):
+        self.assertEqual(len(machine.leftovers()), 2)
+        steps = StepsByHand(self, machine)
+        self.assertEqual(sorted(steps.pids_still_running()), sorted(tool["children"]), "the daemon and the judge")
+        for pid in steps.pids_still_running():
+            os.kill(pid, signal.SIGKILL)
+        wait_until(lambda: not any(map(is_running, tool["children"])), "the tool's children to end")
+        steps.run("Clear what the converter left", pid=tool["pid"])
+        self.assertEqual(machine.leftovers(), [])
+        machine.converter_does = ""
+        steps.finish("forward")
+
+    def test_the_tool_goes_on_undisturbed_when_the_script_alone_is_killed(self):
+        machine, script, tool = self.start_and_wait_for_the_tool("ankurah-0.10", "works")
+        script.kill()
+        script.wait()
+        self.assert_rests(machine, BEFORE_FORWARD)
+        steps = StepsByHand(self, machine)
+        self.assertIn(tool["pid"], steps.pids_still_running())
+        (machine.record / "finish").touch()
+        wait_until(lambda: not is_running(tool["pid"]), "the tool to end")
+        self.assertEqual(steps.pids_still_running(), [])
+        self.assert_rests(machine, CONVERTED)
+        machine.converter_does = ""
+        steps.finish("forward")

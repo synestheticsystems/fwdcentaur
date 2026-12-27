@@ -24,6 +24,7 @@ use crate::route::{self, Route, ScopePanel};
 use crate::session::{self, graph};
 use crate::{fmt, keys, lozenges, panel, store};
 use ankurah::EntityId;
+use ankurah_commons::records::TitleView;
 use fwd_core::model::{ScopeStatus, ScopeView};
 use fwd_core::ops::{self, CreateScope, EditScope};
 use leptos::prelude::*;
@@ -65,10 +66,10 @@ impl Fields {
     }
 
     /// A scope's fields as it holds them.
-    fn of(s: &ScopeView) -> Fields {
+    fn of((s, title): &(ScopeView, TitleView)) -> Fields {
         let context: Value = s.context().map(Value::from).unwrap_or(Value::Null);
         Fields {
-            title: s.title().unwrap_or_default(),
+            title: title.title().unwrap_or_default(),
             intention: ops::text(s.intention()).unwrap_or_default(),
             repo: context["repo"].as_str().unwrap_or_default().to_string(),
             branches: ops::scope_branches(&context).join(", "),
@@ -184,7 +185,7 @@ pub fn new_scope(draft: Draft) -> AnyView {
 
 /// The repository every scope of the project names, when they all name the same one.
 fn sole_repository() -> Option<String> {
-    let mut named = repositories(store::scopes().iter().filter_map(|s| s.context().ok().map(Value::from)));
+    let mut named = repositories(store::scopes().iter().filter_map(|(s, _)| s.context().ok().map(Value::from)));
     (named.len() == 1).then(|| named.remove(0))
 }
 
@@ -292,7 +293,7 @@ fn ScopeForm(scope: Option<EntityId>, draft: Draft) -> impl IntoView {
         }
     };
     let repositories_offered = move || {
-        repositories(store::scopes().iter().filter_map(|s| s.context().ok().map(Value::from)))
+        repositories(store::scopes().iter().filter_map(|(s, _)| s.context().ok().map(Value::from)))
             .into_iter()
             .map(|r| view! { <option value=r.clone()></option> })
             .collect::<Vec<_>>()
@@ -305,7 +306,7 @@ fn ScopeForm(scope: Option<EntityId>, draft: Draft) -> impl IntoView {
             <button class="btn subtle panel-close" title="Close the panel"
                 on:click=move |_| route::go(Route::Scopes(None))>"Close"</button>
             {move || head(scope)}
-            {move || (scope.is_some() && stored.get().is_none()).then(|| view! { <Empty nothing=Nothing::Scope/> })}
+            {move || scope.filter(|_| stored.get().is_none()).map(|id| view! { <Empty nothing=Nothing::Scope(id)/> })}
             <div class="form" hidden=move || stored.get().is_none()>
                 <label class="form-field">
                     <span class="field-name">"Name"</span>
@@ -365,13 +366,13 @@ fn head(scope: Option<EntityId>) -> AnyView {
         }
         .into_any();
     };
-    let Some(s) = store::scope(id) else { return ().into_any() };
-    let maker = s.created_by().ok().map(|p| store::handle_of(EntityId::from(p))).unwrap_or_default();
+    let Some((s, title)) = store::scope(id) else { return ().into_any() };
+    let maker = s.created_by().ok().and_then(|p| p.id().ok()).map(store::handle_of).unwrap_or_default();
     let started =
         s.started().ok().flatten().map_or_else(|| "not started".to_string(), |t| format!("started {}", fmt::ago(t)));
     view! {
         <header class="detail-head">
-            <h3>{s.title().unwrap_or_default()}</h3>
+            <h3>{title.title().unwrap_or_default()}</h3>
             <div class="pills">
                 <CopyId id=id/>
                 {s.status().ok().map(|st| view! { <span class=format!("pill scope-{st}")>{st.to_string()}</span> })}

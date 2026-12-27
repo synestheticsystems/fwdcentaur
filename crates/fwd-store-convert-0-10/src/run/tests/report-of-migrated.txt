@@ -1,0 +1,220 @@
+729 records, 928 events
+
+records in each component:
+       5  codeanchor (BTI9glJ6), made by a node
+       9  cognition.intention (W_PUyePL), minted
+       4  decision (SBGCuxsk), made by a node
+       8  formerid (xq8r6J8j), made by a node
+       2  git.repository (fxNrHi50), minted
+      20  graph.edge_kind (yDVJXmGU), minted
+       3  intention-graph.intention (PUV-eiI3), made by a node
+      27  message (SfyPna0x), made by a node
+       3  migrated (I2eJdZck), made by a node
+      26  notification (UYDHeuQw), made by a node
+      23  placement (jaeTOubN), made by a node
+      12  principal (-YKD4E90), made by a node
+       2  project (FLFITfXB), made by a node
+       8  records.attribution (DfGhlrbN), minted
+       2  records.attribution (R8DOFHVo), made by a node
+       3  records.closed (9J52GuMA), minted
+       1  records.closure (zKwNHPcn), made by a node
+      21  records.created (b8gFJFUq), minted
+       3  records.creation (NIBigcwV), made by a node
+       3  records.edited (7cLoWNlf), minted
+       1  records.last_edit (kfvLGQkk), made by a node
+      47  relation (5zGBUpkq), made by a node
+       1  repo (OuRGpU-3), made by a node
+       3  scope (rHB0BqUx), made by a node
+       3  sessionconversation (cKa4OIww), made by a node
+      52  system:Model, built in
+     237  system:ModelProperty, built in
+     237  system:Property, built in
+       1  system:System, built in
+      22  task (bN-BgctW), made by a node
+      12  text.quotation (UpLx9aFm), minted
+
+records that have each word, by property:
+  principal.kind (60538bIh)
+      10  agent
+       2  human
+  principal.agent_role (tscmq21G)
+       3  implementer
+       1  lead
+       2  reviewer
+       1  triage
+       2  supervisor, in earlier events alone
+  task.status (6Hx5SXmg)
+       1  cancelled
+       3  done
+       1  in_progress
+       1  in_review
+      14  open
+       1  proposed
+       1  rejected
+  relation.kind (wJAk9DxZ)
+       1  assigned_to
+       2  cites
+       6  concerns
+       1  depends_on
+       3  mention
+      15  relates_to
+       1  step_of
+       1  subtask_of
+       1  supersedes
+      16  worked_in
+  relation.status (ThJ025o-)
+      44  accepted
+       1  resolved
+       2  retracted
+  codeanchor.side (zncmtR_F)
+       1  base
+       4  worktree
+  message.priority (g8qXwQ6F)
+      25  next
+       2  now
+  message.status (JQJWun7f)
+      26  active
+       1  resolved
+  notification.notification_type (xsfkPIHG)
+       1  code_commented
+       1  decision_repealed
+       1  digest
+       1  mentioned
+       2  question_asked
+       3  replied
+       2  review_requested
+       3  task_assigned
+      11  task_commented
+       1  task_proposed
+  notification.status (XlyvsLq-)
+       1  dismissed
+       3  read
+      22  unread
+  notification.priority (cNQF0QHi)
+       3  later
+      21  next
+       2  now
+  scope.status (xq-Y87qx)
+       3  active
+  decision.status (DpQgCXgU)
+       1  accepted
+       1  rejected
+       1  repealed
+       1  superseded
+       2  proposed, in earlier events alone
+  records.closed.outcome (Pz8uI2UI)
+       2  fulfilled
+       1  withdrawn
+
+what is carried and what is not, in records and in events:
+     462      659  carried
+       1        1  system root
+     209      209  minted definition
+      20       20  minted kind of edge
+      36       36  moved definition
+       1        3  undone session record
+     729      928  together
+     729      928  the store
+
+records of each kind in each project, old and new, where there are any:
+      21       21  task, 6f1c2a90-3b5d-4c7e-8a21-0d9e4b7c5f13
+       1        1  task, b24e7d08-95a1-4f36-9c60-7e18d3a2f54b
+       3        3  scope, 6f1c2a90-3b5d-4c7e-8a21-0d9e4b7c5f13
+       4        4  decision, 6f1c2a90-3b5d-4c7e-8a21-0d9e4b7c5f13
+      22       35  message, 6f1c2a90-3b5d-4c7e-8a21-0d9e4b7c5f13
+       5        6  message, b24e7d08-95a1-4f36-9c60-7e18d3a2f54b
+      45       45  relation, 6f1c2a90-3b5d-4c7e-8a21-0d9e4b7c5f13
+       2        2  relation, b24e7d08-95a1-4f36-9c60-7e18d3a2f54b
+      26       26  notification, 6f1c2a90-3b5d-4c7e-8a21-0d9e4b7c5f13
+      11       11  principal, 6f1c2a90-3b5d-4c7e-8a21-0d9e4b7c5f13
+       1        1  principal, b24e7d08-95a1-4f36-9c60-7e18d3a2f54b
+       2        2  codeanchor, 6f1c2a90-3b5d-4c7e-8a21-0d9e4b7c5f13
+       3        3  codeanchor, b24e7d08-95a1-4f36-9c60-7e18d3a2f54b
+       7      165  formerid, 6f1c2a90-3b5d-4c7e-8a21-0d9e4b7c5f13
+       1       14  formerid, b24e7d08-95a1-4f36-9c60-7e18d3a2f54b
+       2        2  sessionconversation, 6f1c2a90-3b5d-4c7e-8a21-0d9e4b7c5f13
+       9        9  intention, 6f1c2a90-3b5d-4c7e-8a21-0d9e4b7c5f13
+      12       12  quotation, 6f1c2a90-3b5d-4c7e-8a21-0d9e4b7c5f13
+       1        1  repository, 6f1c2a90-3b5d-4c7e-8a21-0d9e4b7c5f13
+       1        1  repository, b24e7d08-95a1-4f36-9c60-7e18d3a2f54b
+
+records of each kind that fwd reads over all projects at once, new, of at most 30000:
+      41  message
+      22  task
+      47  relation
+       4  decision
+      12  principal
+
+the new store: 709 records, 915 events
+     462  records carried
+      62  definitions of the Commons
+       0  definitions of the mark of what the conversion makes
+     171  former ids, one for each old id that a person can have cited
+      14  comments that say why a task is on hold
+       9  events that set the status on hold, on records carried
+time of what is made, in milliseconds: 1798146263270, the greatest that an old event bears; of a comment, that of its hold
+records carried that get no former id:
+       8  former ids that were there
+       2  records of projects
+     281  definitions that a node made
+
+tasks on hold: 14, by the status they kept:
+       1  cancelled
+       1  done
+       1  in_progress
+       1  in_review
+       8  open
+       1  proposed
+       1  rejected
+entries under `hold`, each carried: 41
+reasons that stand in such an entry alone: 2 of holds that ended, 1 that another replaced
+
+messages:
+       2  edited
+       1  resolved once, now or before
+       0  resolved and made active again since
+messages that hold a value for each property by which fwd selects them:
+      41  project
+      41  by
+      41  status
+      41  context
+      26  task
+       3  anchor
+       0  scope
+       4  decision
+       3  reply_to
+       3  thread
+
+ids inside values, in all events: of records, each written anew; of events; of nothing in the store:
+     108        0        1  notification.originator (Ahl_8Es4)
+      27        0        0  notification.target (BiQsHNcz)
+       7        0        0  message.context (TiS3rtfA)
+      44        0        0  relation.via (04q9Ptzs)
+       3        0        0  principal.serves (1kLMjlIH)
+      27        0        0  task.context (__K44mR9)
+strings that are the id of a record, each carried as it is: 1
+       1  relation.note (opjZEAYz)
+texts that should be JSON and are not, each carried as it is: 0
+references to a record that is not there, each carried as it is: 1
+  record VLZT4bnRLK-OCUIkPHf4Tfo3avr-zS78Zeo_oy54TKM, event VLZT4bnRLK-OCUIkPHf4Tfo3avr-zS78Zeo_oy54TKM, relation.to_id (WiAaqkQ9): pmFSdhJ68XziKjGbt4ShcZ9VR7SxgTHLbd_f_vnO-Yk, which a former id says QYgW6LTwde2RK0EfB9cqQm_dne8bVC8V9Bb74Un5CM0 had, now b9EnQxD-wwhYB6Bs-4-30Nmg3hoHYQVhqLEs9rtDTt0
+
+entries that cleared what never was, each left out: 108
+      27  message.resolved_by (bcAVI4ZE)
+      27  message.edited_by (da1aAeMm)
+      27  message.resolved (fhMlqDe6)
+      27  message.edited (gxPwq-_J)
+records whose status says that a value is there which is not, each carried without: 0
+       1  events with several parents
+       0  events with several batches of one backend
+       0  batches of several changes
+       1  ties between writes that a later write settled
+       1  records whose last events are several
+  record F_aWk-jqLQNSiNmCIjRlneiyprwRZwxwtoGYAm7Z4oE, notification:
+    event nGup5MCbmoTxD0Mgu2uqDQac__l7-cSjddZDj3klZ20, of generation 2, writes notification.updated (qSEloBBd)
+    event 5VAhOjxnZeUGSJHiy1_9Z3rc3qeEZL7zc5Fpn3KsGNs, of generation 2, writes notification.status (XlyvsLq-)
+       0  ties between writes that nothing settled, each kept as the old store has it
+records placed by their last event, since the rows of two tables contradict each other: 0
+
+ids in the file of checkouts of each project: of records, each written anew; of nothing in the store, each left:
+       1        0  projects/6f1c2a90-3b5d-4c7e-8a21-0d9e4b7c5f13/checkouts.json
+       0        0  projects/b24e7d08-95a1-4f36-9c60-7e18d3a2f54b/checkouts.json

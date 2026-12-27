@@ -6,34 +6,30 @@
 //! checklist (`rules::can_remove_step`).
 
 use crate::former_ids::FormerIds;
+pub use crate::hold::{hold, release};
+use crate::messages::{self, MessageParts, NewMessage};
 use crate::model::*;
 use crate::naming;
-use crate::project_graph::{Followed, InProjectView, ProjectGraph, ProjectTransaction, Referent, Whose};
+pub use crate::project_graph::text;
+use crate::project_graph::{Followed, ProjectGraph, ProjectTransaction, RecordViews, Referent, Whose};
 use crate::query::{with_id, with_ids, with_string};
 use crate::references::Named;
-use crate::rules::{self, DecisionMove, Edge, Readiness, ShownStatus, TaskSnapshot, Verb};
+use crate::rules::{self, DecisionMove, Edge, Readiness, TaskSnapshot, Verb};
 use crate::subject;
-use ankurah::property::{Json, Ref};
+use ankurah::property::{Json, PropertyAccessError, PropertyError, Ref};
 use ankurah::EntityId;
 use ankurah_commons::cognition::IntentionView;
 #[cfg(feature = "native")]
 use ankurah_commons::git::Repository;
 use ankurah_commons::git::RepositoryView;
+use ankurah_commons::records::{
+    AcceptanceCriteria, Description, EditedView, Labels, LabelsView, Priority, Reason, Title, TitleView,
+};
 use anyhow::{anyhow, bail, Context as _, Result};
 use serde_json::{json, Value};
 
 fn now() -> i64 {
     crate::now_ms()
-}
-
-/// An empty Yrs text has no stored value, which Ankurah reports as `PropertyError::Missing`;
-/// for prose fields that means "empty", not "absent".
-pub fn text(read: Result<String, ankurah::property::PropertyError>) -> Result<String> {
-    match read {
-        Ok(s) => Ok(s),
-        Err(ankurah::property::PropertyError::Missing) => Ok(String::new()),
-        Err(e) => Err(e.into()),
-    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -280,15 +276,14 @@ pub async fn principals(graph: &ProjectGraph) -> Result<Vec<PrincipalView>> {
 }
 
 /// Whether a picker offers `p`: it is active (not retired) and belongs to the project, or was
-/// recorded before membership was (2026-09-29), which belongs while it is active until `fwd admin
-/// migrate` records whether it does (docs/design/agents-and-inbox.md, "Who belongs to a project").
+/// recorded before membership was (2026-09-29), which belongs while it is active
+/// (docs/design/agents-and-inbox.md, "Who belongs to a project").
 pub fn belongs(p: &PrincipalView) -> bool {
     p.active().unwrap_or(false) && p.member().ok().flatten() != Some(false)
 }
 
 /// The role `p` holds, when it holds one this build reads: none for a person, for an agent that has
-/// not selected one, and for a stored word outside the set (`supervisor`, before `fwd admin
-/// migrate`).
+/// not selected one, and for a stored word outside the set.
 pub fn role_of(p: &PrincipalView) -> Option<AgentRole> {
     p.agent_role().ok().flatten()
 }
@@ -341,7 +336,7 @@ async fn one_triage_per_scope(
         if let Some((held, _)) = first(&|s: &Serving| s.serves_scope(scope)) {
             bail!(
                 "the scope {} has a triage agent already, @{held}, and a scope has one: free the scope first (`fwd principal scope remove {} --for {held}`), or retire @{held} (`fwd principal retire {held}`), for `@{handle}` to serve it",
-                scope_named(graph, scope).await,
+                scope_named(graph, scope).await?,
                 short_id(scope)
             );
         }
@@ -659,7 +654,7 @@ pub async fn bind_principal(
             "`@{handle}` is a person, and a person acts from their own terminal, never as a Claude Code agent: an agent names itself, `fwd principal add <name> --role {ROLE_WORDS}`"
         );
     }
-    if let Some(successor) = p.succeeded_by()?.map(EntityId::from) {
+    if let Some(successor) = p.succeeded_by()?.map(|r| r.id()).transpose()? {
         let successor = at_handle(graph, successor).await?;
         bail!(
             "`@{handle}` was succeeded by {successor}, who carries on its job: an agent relaunched to carry it on names itself as the successor of {successor}, `fwd principal add <name> --succeeds {}`",
@@ -710,7 +705,7 @@ pub async fn admin_bind(graph: &ProjectGraph, name: &str, subject: &str) -> Resu
             "`@{handle}` is not a lead that is at work (an agent that holds lead and is not retired): `fwd admin bind` carries only a lead from before automatic attachment over to its thread; any other agent names itself from its thread, `principal_add <name> --role <role>`, or succeeds another, `principal_add <name> --succeeds <its name>`"
         );
     }
-    if let Some(successor) = p.succeeded_by()?.map(EntityId::from) {
+    if let Some(successor) = p.succeeded_by()?.map(|r| r.id()).transpose()? {
         bail!("`@{handle}` was succeeded by {}, who carries on its job", at_handle(graph, successor).await?);
     }
     match p.subject().ok().flatten() {
@@ -959,7 +954,7 @@ async fn predecessor(
             "`@{old_handle}` is a person, and a person is never succeeded: succession hands an agent's job to the agent relaunched to carry it on"
         );
     }
-    if let Some(before) = old.succeeded_by()?.map(EntityId::from) {
+    if let Some(before) = old.succeeded_by()?.map(|r| r.id()).transpose()? {
         let before_handle = at_handle(graph, before).await?;
         if Some(before) == heir {
             bail!("{before_handle} succeeded `@{old_handle}` already");
@@ -1064,10 +1059,10 @@ pub async fn stop_serving(graph: &ProjectGraph, name: &str, what: Serves) -> Res
     let after = before.clone().without(what);
     if after == before {
         let what = match what {
-            Serves::Scope(scope) | Serves::Found(scope) => format!("the scope {}", scope_named(graph, scope).await),
+            Serves::Scope(scope) | Serves::Found(scope) => format!("the scope {}", scope_named(graph, scope).await?),
             Serves::ProjectWide => "the whole project".to_string(),
         };
-        bail!("`@{handle}` does not serve {what}: it serves {}", serving_words(graph, &before).await);
+        bail!("`@{handle}` does not serve {what}: it serves {}", serving_words(graph, &before).await?);
     }
     set_serving(graph, &p, &after).await
 }
@@ -1115,20 +1110,25 @@ fn short_id(id: EntityId) -> String {
 }
 
 /// A scope as the sentences name it: its title in quotes and the first eight characters of its id,
-/// `"Replication" (Ab3dEf12)`.
-async fn scope_named(graph: &ProjectGraph, scope: EntityId) -> String {
-    let title = graph.get::<ScopeView>(scope).await.ok().and_then(|s| s.title().ok()).unwrap_or_default();
-    format!("\"{title}\" ({})", short_id(scope))
+/// `"Replication" (Ab3dEf12)`, with its project's name inside the quotes when it is another
+/// project's, since a triage agent may serve a scope of any project.
+async fn scope_named(graph: &ProjectGraph, scope: EntityId) -> Result<String> {
+    Ok(match graph.follow::<(ScopeView, TitleView)>(scope).await? {
+        Followed::Held { project, found: (_, title), .. } => {
+            format!("\"{}\" ({})", in_project(title.title()?, &project), short_id(scope))
+        }
+        Followed::NotHeld => not_followed(&scope.to_base64()),
+    })
 }
 
 /// What `serving` serves, in words for a sentence: `the scopes "Replication" (Ab3dEf12) and
 /// "Storage" (Cd4eFg56)`, `the whole project`, both, or `nothing`.
-pub async fn serving_words(graph: &ProjectGraph, serving: &Serving) -> String {
+pub async fn serving_words(graph: &ProjectGraph, serving: &Serving) -> Result<String> {
     let mut parts = Vec::new();
     if !serving.scopes.is_empty() {
         let mut named = Vec::new();
         for &scope in &serving.scopes {
-            named.push(scope_named(graph, scope).await);
+            named.push(scope_named(graph, scope).await?);
         }
         let noun = if named.len() == 1 { "the scope" } else { "the scopes" };
         parts.push(format!("{noun} {}", and_list(&named)));
@@ -1136,11 +1136,7 @@ pub async fn serving_words(graph: &ProjectGraph, serving: &Serving) -> String {
     if serving.project_wide {
         parts.push("the whole project".to_string());
     }
-    if parts.is_empty() {
-        "nothing".to_string()
-    } else {
-        parts.join(" and ")
-    }
+    Ok(if parts.is_empty() { "nothing".to_string() } else { parts.join(" and ") })
 }
 
 /// `items` joined for a sentence: `a`, `a and b`, `a, b and c`.
@@ -1885,11 +1881,11 @@ pub async fn remove_step(
     reason: &str,
     retire: bool,
 ) -> Result<rules::Retired> {
-    let view = match graph.follow::<TaskView>(task).await? {
+    let (view, title): (TaskView, TitleView) = match graph.follow(task).await? {
         Followed::Held { found, .. } => found,
         Followed::NotHeld => bail!("the node holds no task {task}"),
     };
-    let title = view.title()?;
+    let title = title.title()?;
     let r = graph.relation(edge).await.context("that step")?;
     if r.kind()? != RelationKind::StepOf || r.to_id()? != task {
         bail!("that is not a step on the checklist of \"{title}\"");
@@ -1899,7 +1895,7 @@ pub async fn remove_step(
         RelationStatus::Retracted => bail!("that step was taken off the checklist of \"{title}\" already"),
         status => bail!("that step is {status}, so it is not on the checklist of \"{title}\""),
     }
-    let (creator, assignee) = (EntityId::from(view.created_by()?), assignee_of(&view)?);
+    let (creator, assignee) = (view.created_by()?.id()?, assignee_of(&view)?);
     if rules::can_remove_step(creator, assignee, by).is_err() {
         let ask = match assignee.filter(|a| *a != creator) {
             Some(a) => format!("{} or {}", at_handle(graph, creator).await?, at_handle(graph, a).await?),
@@ -1942,7 +1938,7 @@ pub async fn remove_step(
     m.closed()?.set(&Some(t))?;
     m.closed_reason()?.set(&Some(reason.to_string()))?;
     for id in &retired.messages {
-        set_message_status(&trx, &messages, *id, MessageStatus::Resolved, by, t)?;
+        set_message_status(graph, &trx, &messages, *id, MessageStatus::Resolved, by, t).await?;
     }
     for (id, status) in &retired.steps {
         set_step_status(&trx, &relations, *id, *status, by, t)?;
@@ -1955,12 +1951,14 @@ pub async fn remove_step(
 // A step and its highlight's first thread
 
 /// A message as `rules::move_step_and_thread` reads it.
-pub fn thread_message(m: &MessageView) -> Result<rules::ThreadMessage> {
+pub fn thread_message(
+    (placement, (message, created, routing)): &(PlacementView, MessageParts),
+) -> Result<rules::ThreadMessage> {
     Ok(rules::ThreadMessage {
-        id: m.id(),
-        answers: m.thread()?.is_some() || m.reply_to()?.is_some(),
-        status: m.status()?,
-        created: m.created()?,
+        id: placement.id(),
+        answers: message.thread()?.is_some() || message.reply_to()?.is_some(),
+        status: routing.status()?,
+        created: messages::written_at(created)?,
     })
 }
 
@@ -1971,22 +1969,25 @@ pub fn step_edge(r: &RelationView) -> Result<rules::StepEdge> {
 
 /// The first message of the first thread on the highlight `anchor` (`rules::first_thread`), which
 /// moves with the highlight's steps; none while no one has started a thread on it.
-pub async fn first_thread(graph: &ProjectGraph, anchor: EntityId) -> Result<Option<MessageView>> {
+pub async fn first_thread(graph: &ProjectGraph, anchor: EntityId) -> Result<Option<(PlacementView, MessageParts)>> {
     let messages = messages_about(graph, "anchor", anchor).await?;
     let on_highlight = messages.iter().map(thread_message).collect::<Result<Vec<_>>>()?;
     let first = rules::first_thread(&on_highlight);
-    Ok(messages.into_iter().find(|m| Some(m.id()) == first))
+    Ok(messages.into_iter().find(|(placement, _)| Some(placement.id()) == first))
 }
 
 /// The messages on the highlight `anchor` and its `step_of` relations: what moves together when one
 /// of them moves. A step another project made, of the highlight on one of that project's tasks,
 /// and a message another project wrote on the highlight, are left out: only the project that made
 /// a record changes it, so they stay as they are.
-async fn highlight_parts(graph: &ProjectGraph, anchor: EntityId) -> Result<(Vec<MessageView>, Vec<RelationView>)> {
+async fn highlight_parts(
+    graph: &ProjectGraph,
+    anchor: EntityId,
+) -> Result<(Vec<(PlacementView, MessageParts)>, Vec<RelationView>)> {
     let steps = graph.relations_from(anchor, Some(RelationKind::StepOf)).await?;
     let messages = messages_about(graph, "anchor", anchor).await?;
     Ok((
-        messages.into_iter().filter(|m| graph.owns(m)).collect(),
+        messages.into_iter().filter(|(placement, _)| graph.owns(placement)).collect(),
         steps.into_iter().filter(|r| graph.owns(r)).collect(),
     ))
 }
@@ -1998,7 +1999,7 @@ async fn write_changes(
     graph: &ProjectGraph,
     by: EntityId,
     changes: &rules::Changes,
-    messages: &[MessageView],
+    messages: &[(PlacementView, MessageParts)],
     relations: &[RelationView],
 ) -> Result<()> {
     if changes.is_empty() {
@@ -2007,7 +2008,7 @@ async fn write_changes(
     let t = now();
     let trx = graph.begin();
     if let Some((id, status)) = changes.message {
-        set_message_status(&trx, messages, id, status, by, t)?;
+        set_message_status(graph, &trx, messages, id, status, by, t).await?;
     }
     for (id, status) in &changes.steps {
         set_step_status(&trx, relations, *id, *status, by, t)?;
@@ -2018,21 +2019,20 @@ async fn write_changes(
 
 /// Moves the message `id`, one of `messages`, to `status` in `trx`: resolved, with `by` and the
 /// time `t` as who resolved it and when, or back to active, forgetting both.
-fn set_message_status(
+async fn set_message_status(
+    graph: &ProjectGraph,
     trx: &ProjectTransaction,
-    messages: &[MessageView],
+    messages: &[(PlacementView, MessageParts)],
     id: EntityId,
     status: MessageStatus,
     by: EntityId,
     t: i64,
 ) -> Result<()> {
-    let view = messages.iter().find(|m| m.id() == id).ok_or_else(|| anyhow!("message {id} is not loaded"))?;
-    let m = trx.edit(view)?;
-    let resolved = status == MessageStatus::Resolved;
-    m.status()?.set(&status)?;
-    m.resolved_by()?.set(&resolved.then(|| Ref::new(by)))?;
-    m.resolved()?.set(&resolved.then_some(t))?;
-    Ok(())
+    let (placement, _) = messages
+        .iter()
+        .find(|(placement, _)| placement.id() == id)
+        .ok_or_else(|| anyhow!("message {id} is not loaded"))?;
+    messages::set_status(graph, trx, placement, status, by, t).await
 }
 
 /// Moves the step `id`, one of `relations`, to `status` in `trx`: checked, with `by` and the time
@@ -2065,9 +2065,14 @@ pub struct CreateTask {
     pub done_when: String,
     pub propose: bool,
     pub needs_review: bool,
+    /// 0 (urgent) .. 4; None = unranked. The CLI takes it as a word, now, next or later
+    /// ([`MessagePriority::task_number`]).
     pub priority: Option<i64>,
     /// When it comes due ([`Task::not_before`]).
     pub not_before: Option<i64>,
+    /// What kind of work it is, in words (`["bug", "cli"]`): free text, `bug` and `feature` by
+    /// convention, each stored once and in the form `labels.rs` gives it (docs/DECISIONS.md, D97, "A
+    /// task's kind, such as bug or feature, is a label, not a task type").
     pub labels: Vec<String>,
     /// `depends_on` targets.
     pub after: Vec<EntityId>,
@@ -2138,29 +2143,33 @@ pub async fn create_task(graph: &ProjectGraph, by: EntityId, spec: CreateTask) -
     }
     let t = now();
     let trx = graph.begin();
-    let task = trx
-        .create(&Task {
-            project: graph.project(),
-            title: spec.title.clone(),
-            what: spec.what.clone(),
-            why: spec.why.clone(),
-            done_when: spec.done_when.clone(),
-            status: if spec.propose { TaskStatus::Proposed } else { TaskStatus::Open },
-            needs_review: spec.needs_review,
-            hold: None,
-            not_before: spec.not_before,
-            assignee: None,
-            priority: spec.priority,
-            labels: Json::new(json!(labels)),
-            context: Json::new(context),
-            created_by: Ref::new(by),
-            created: t,
-            updated: t,
-            closed: None,
-            closed_reason: None,
-        })
-        .await?
-        .id();
+    let (task, ..) = trx
+        .create(&(
+            Task {
+                project: graph.project(),
+                status: if spec.propose { TaskStatus::Proposed } else { TaskStatus::Open },
+                needs_review: spec.needs_review,
+                not_before: spec.not_before,
+                assignee: None,
+                context: Json::new(context),
+                created_by: Ref::new(by),
+                created: t,
+                updated: t,
+                closed: None,
+                closed_reason: None,
+            },
+            // Each of these is given also where the task has nothing to say in it, since a read of a
+            // whole task (`TaskParts`) finds only one that carries them all.
+            Title { title: spec.title.clone() },
+            Description { description: spec.what.clone() },
+            // In prose; `motivated_by` relations carry the graph form.
+            Reason { reason: spec.why.clone() },
+            AcceptanceCriteria { criteria: spec.done_when.clone() },
+            Priority { priority: spec.priority },
+            Labels { labels: Json::new(json!(labels)) },
+        ))
+        .await?;
+    let task = task.id();
     let via = json!({"actor_id": by.to_base64()});
     for (kind, to) in rels {
         trx.create(&Relation {
@@ -2210,34 +2219,8 @@ pub async fn dependencies(graph: &ProjectGraph, task: EntityId) -> Result<Vec<ru
 
 pub async fn readiness(graph: &ProjectGraph, task: &TaskView) -> Result<Readiness> {
     let deps = dependencies(graph, task.id()).await?;
-    let snapshot =
-        TaskSnapshot { id: task.id(), status: task.status()?, hold: task.hold()?, not_before: task.not_before()? };
+    let snapshot = TaskSnapshot { id: task.id(), status: task.status()?, not_before: task.not_before()? };
     Ok(rules::readiness(&snapshot, &deps, now()))
-}
-
-/// The status `task` is shown with (`rules::shown_status`), from the status and the hold it
-/// stores: what a reader that prints, lists or filters a task's status reads, in place of the
-/// stored status, which says of a task on hold only what it was before the hold.
-pub fn shown_status(task: &TaskView) -> Result<ShownStatus> {
-    Ok(rules::shown_status(task.status()?, task.hold()?.as_deref()))
-}
-
-/// The project's tasks shown with `status`, in no order. The store holds no `on_hold`, so they are
-/// read by the stored statuses such a task may have (`ShownStatus::stored`) and kept by the rule
-/// ([`shown_status`]), which leaves a task on hold out of the open ones and of those in progress.
-/// The rule keeps them, rather than a selection that compares `hold`, so that it is written once,
-/// and because the browser's store fails a whole fetch on a row that lacks a property its
-/// selection compares (docs/design/web-ui.md, "Ankurah's IndexedDB gap").
-pub async fn tasks_shown_as(graph: &ProjectGraph, status: ShownStatus) -> Result<Vec<TaskView>> {
-    let stored: Vec<String> = status.stored().iter().map(|stored| format!("status = '{stored}'")).collect();
-    let read: Vec<TaskView> = graph.fetch(stored.join(" OR ").as_str()).await?;
-    let mut shown = Vec::with_capacity(read.len());
-    for task in read {
-        if shown_status(&task)? == status {
-            shown.push(task);
-        }
-    }
-    Ok(shown)
 }
 
 /// The scopes a task is worked in: the targets of its accepted `worked_in` relations, any number of
@@ -2246,10 +2229,7 @@ pub async fn tasks_shown_as(graph: &ProjectGraph, status: ShownStatus) -> Result
 /// its id), so that every reader lists them alike. They are also the scopes whose triage agents
 /// answer first for what concerns the task: a comment on it, its proposal, its review, its becoming
 /// ready while nobody holds it (D122). None for a task worked in no scope, for which the triage
-/// agent that serves the whole project answers. Until 2026-10-03 a task had one scope, and routing
-/// read, for a task worked in none, the scope its context recorded it was made in (`scope_id`),
-/// which nothing reads now: `fwd admin migrate` gave the tasks made in a scope before 2026-09-30,
-/// which only their context placed there, a `worked_in` to it ([`migrate_recorded_scopes`]).
+/// agent that serves the whole project answers.
 pub async fn worked_in(graph: &ProjectGraph, task: EntityId) -> Result<Vec<EntityId>> {
     Ok(scopes_in(task, &relations_from(graph, task, Some(RelationKind::WorkedIn)).await?))
 }
@@ -2281,37 +2261,35 @@ pub fn scopes_in(task: EntityId, relations: &[RelationView]) -> Vec<EntityId> {
 
 /// Who a task is assigned to, if anyone; a task written before the field existed has no one.
 pub fn assignee_of(task: &TaskView) -> Result<Option<EntityId>> {
-    Ok(task.assignee()?.map(EntityId::from))
+    Ok(task.assignee()?.map(|r| r.id()).transpose()?)
 }
 
 /// The key in a task's `context` naming who last set its assignee (a principal id), so routing
-/// can leave them out of the notification the assignment causes. `fwd admin migrate` writes
-/// [`MIGRATED`] there instead, for an assignee it carried over from an `assigned_to` relation.
+/// can leave them out of the notification the assignment causes. It holds the word `migration`
+/// instead, which names no one, for an assignee carried over from an `assigned_to` relation, as
+/// an assignment was recorded until 2026-09-28.
 pub const ASSIGNED_BY_KEY: &str = "assigned_by";
-
-/// What [`ASSIGNED_BY_KEY`] holds for an assignment the migration carried over, which is no news
-/// to anyone: the assignee heard of it when the relation was made.
-pub const MIGRATED: &str = "migration";
 
 /// The frontier: ready tasks, highest priority first, those assigned to `me` before unassigned
 /// ones, then oldest first, then by id, so that an unchanged frontier is listed the same each time.
 /// Tasks assigned to someone else are left out.
-pub async fn ready_tasks(graph: &ProjectGraph, me: Option<EntityId>) -> Result<Vec<TaskView>> {
-    let open: Vec<TaskView> = graph.fetch("status = 'open'").await?;
-    let mut ranked: Vec<(u8, i64, TaskView)> = Vec::new();
-    for t in open {
-        if !readiness(graph, &t).await?.is_ready() {
+pub async fn ready_tasks(graph: &ProjectGraph, me: Option<EntityId>) -> Result<Vec<(TaskView, TaskParts)>> {
+    let open: Vec<(TaskView, TaskParts)> = graph.fetch("status = 'open'").await?;
+    let mut ranked = Vec::new();
+    for (task, parts) in open {
+        if !readiness(graph, &task).await?.is_ready() {
             continue;
         }
-        let rank = match assignee_of(&t)? {
+        let rank = match assignee_of(&task)? {
             None => 1,
             Some(a) if Some(a) == me => 0,
             Some(_) => continue,
         };
-        ranked.push((rank, t.priority()?.unwrap_or(9), t));
+        let (_, _, _, _, priority, _) = &parts;
+        ranked.push((rank, priority.priority()?.unwrap_or(9), (task, parts)));
     }
-    ranked.sort_by_key(|(rank, prio, t)| (*rank, *prio, t.created().unwrap_or(0), t.id()));
-    Ok(ranked.into_iter().map(|(_, _, t)| t).collect())
+    ranked.sort_by_key(|(rank, prio, (task, _))| (*rank, *prio, task.created().unwrap_or(0), task.id()));
+    Ok(ranked.into_iter().map(|(_, _, found)| found).collect())
 }
 
 /// The scopes a task is worked in ([`worked_in`]), each followed wherever in the node it is, with
@@ -2320,9 +2298,9 @@ pub async fn ready_tasks(graph: &ProjectGraph, me: Option<EntityId>) -> Result<V
 async fn scopes_worked_in(graph: &ProjectGraph, task: EntityId) -> Result<Vec<rules::ScopeSnapshot>> {
     let mut out = Vec::new();
     for id in worked_in(graph, task).await? {
-        out.push(match graph.follow::<ScopeView>(id).await? {
-            Followed::Held { project, found, .. } => {
-                rules::ScopeSnapshot { id, title: in_project(found.title()?, &project), status: Some(found.status()?) }
+        out.push(match graph.follow::<(ScopeView, TitleView)>(id).await? {
+            Followed::Held { project, found: (scope, title), .. } => {
+                rules::ScopeSnapshot { id, title: in_project(title.title()?, &project), status: Some(scope.status()?) }
             }
             Followed::NotHeld => rules::ScopeSnapshot { id, title: not_followed(&id.to_base64()), status: None },
         });
@@ -2335,35 +2313,32 @@ async fn scopes_worked_in(graph: &ProjectGraph, task: EntityId) -> Result<Vec<ru
 /// `scope` is left for whoever works in them, so that a claim never ends in the refusal a start
 /// from the wrong scope gets.
 pub async fn next_task(graph: &ProjectGraph, me: EntityId, scope: Option<EntityId>) -> Result<Option<TaskView>> {
-    for t in ready_tasks(graph, Some(me)).await? {
-        if rules::can_start_in(scope, &scopes_worked_in(graph, t.id()).await?).is_ok() {
-            return Ok(Some(t));
+    for (task, _) in ready_tasks(graph, Some(me)).await? {
+        if rules::can_start_in(scope, &scopes_worked_in(graph, task.id()).await?).is_ok() {
+            return Ok(Some(task));
         }
     }
     Ok(None)
 }
 
-/// Starts a task for `by`, in one transaction after the start pre-checks: Open to InProgress, and
-/// `by` its assignee (docs/DECISIONS.md, "Assignment is an optional field on the task, never an
-/// edge", 2026-09-28: "a task should assign when started, provided the identity of the starting
-/// party is known"). A start never moves a task out of the scopes someone chose for it: with
+/// Starts a task for `by`, in one transaction after the start pre-checks: Open, or OnHold, to
+/// InProgress, and `by` its assignee (docs/DECISIONS.md, "Assignment is an optional field on the task,
+/// never an edge", 2026-09-28: "a task should assign when started, provided the identity of the
+/// starting party is known"). A start never moves a task out of the scopes someone chose for it: with
 /// `scope`, the caller's active scope, a task worked in no scope comes to be worked in it, a task
-/// worked in it (among other scopes or alone) starts as it is, and a task none of whose scopes is
-/// it is refused, naming them and how to switch to one (`rules::can_start_in`). Without one (a
-/// person need not have a scope) the task's scope relations stay as they are. A `scope` that is no
-/// scope the node holds is refused before anything is written, as [`link`] refuses a `worked_in`
-/// to it, since every reader of a task's `worked_in` takes its target for a scope. Until
-/// 2026-10-03 the start also wrote the caller's scope into the task's context (`scope_id`), which
-/// routing read for a task worked in no scope; nothing reads it now, and the `worked_in` a start
-/// makes records where the task was started, by whom and when. A task on hold that is open starts,
-/// and its start ends the hold ([`end_hold`]); one in progress underneath is refused, saying that
-/// a release resumes it (`rules::can_start_on_hold`).
-pub async fn start(graph: &ProjectGraph, by: EntityId, task: EntityId, scope: Option<EntityId>) -> Result<()> {
+/// worked in it (among other scopes or alone) starts as it is, and a task none of whose scopes is it is
+/// refused, naming them and how to switch to one (`rules::can_start_in`). Without one (a person need
+/// not have a scope) the task's scope relations stay as they are. A `scope` that is no scope the node
+/// holds is refused before anything is written, as [`link`] refuses a `worked_in` to it, since every
+/// reader of a task's `worked_in` takes its target for a scope. Until 2026-10-03 the start also wrote
+/// the caller's scope into the task's context (`scope_id`), which routing read for a task worked in no
+/// scope; nothing reads it now, and the `worked_in` a start makes records where the task was started,
+/// by whom and when.
+pub async fn start(graph: &ProjectGraph, by: EntityId, task: EntityId, scope: Option<EntityId>) -> Result<TaskStatus> {
     let view: TaskView = graph.get(task).await?;
     if let Some(scope) = scope {
         check_ends(graph, RelationKind::WorkedIn, task, scope).await?;
     }
-    rules::can_start_on_hold(view.status()?, view.hold()?.as_deref())?;
     match rules::can_start(view.status()?, assignee_of(&view)?, by) {
         Err(rules::RuleError::AssignedToAnother { assignee }) => bail!(
             "task is assigned to {}; only its assignee starts it (`fwd task assign <task> @<you>` first)",
@@ -2378,7 +2353,6 @@ pub async fn start(graph: &ProjectGraph, by: EntityId, task: EntityId, scope: Op
     let trx = graph.begin();
     let m = trx.edit(&view)?;
     m.status()?.set(&next)?;
-    end_hold(&view, &m)?;
     m.updated()?.set(&t)?;
     m.assignee()?.set(&Some(Ref::new(by)))?;
     let mut context: Value = view.context()?.into();
@@ -2407,11 +2381,11 @@ pub async fn start(graph: &ProjectGraph, by: EntityId, task: EntityId, scope: Op
         }
     }
     trx.commit().await?;
-    Ok(())
+    Ok(next)
 }
 
 /// [`start`] in a scope, the form the page and the extension host call with the scope they offer.
-pub async fn claim(graph: &ProjectGraph, by: EntityId, task: EntityId, scope: EntityId) -> Result<()> {
+pub async fn claim(graph: &ProjectGraph, by: EntityId, task: EntityId, scope: EntityId) -> Result<TaskStatus> {
     start(graph, by, task, Some(scope)).await
 }
 
@@ -2437,334 +2411,14 @@ pub async fn assign(graph: &ProjectGraph, by: EntityId, task: EntityId, assignee
     Ok(())
 }
 
-/// What `fwd admin migrate` changed: the tasks it gave an assignee (with the scope whose maker that
-/// assignee is), and the relations it renamed from `assigned_to` to `worked_in`. Until 2026-10-03
-/// it also retracted every accepted one but the newest, a task being worked in one scope at a time
-/// then (docs/DECISIONS.md, D136, "A task may be worked in several scopes").
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Migration {
-    /// (task, assignee, scope)
-    pub assigned: Vec<(EntityId, EntityId, EntityId)>,
-    pub renamed: Vec<EntityId>,
-}
-
-impl Migration {
-    pub fn is_empty(&self) -> bool {
-        self.assigned.is_empty() && self.renamed.is_empty()
-    }
-}
-
-/// Carries a graph from the days of assignment as a relation over to the assignee field
-/// (docs/DECISIONS.md, "Assignment is an optional field on the task, never an edge", 2026-09-28):
-/// every `assigned_to` relation from a task to a scope, whatever its status, is renamed
-/// `worked_in`, which is what it meant, so that a task is worked in each scope it was assigned to,
-/// as it may be in several
-/// (D136, "A task may be worked in several scopes"; until 2026-10-03 the run kept the newest
-/// accepted one and retracted the others). A task with an accepted `assigned_to`, no accepted
-/// `worked_in` already and no assignee gets whoever made the scope of the newest of them as its
-/// assignee (its owner, which was always whoever made it, until scopes lost their owner: D108).
-/// One transaction per task, so a run that stops halfway leaves each task whole; a second run finds
-/// nothing to do. The assignee it sets names [`MIGRATED`] as who assigned it, so routing tells no
-/// one of it. Any other `assigned_to`, an intention's assignment to a principal
-/// (`intentions::assign`), is what the kind means now, and is left as it is.
-pub async fn migrate_assignments(graph: &ProjectGraph) -> Result<Migration> {
-    let assigned: Vec<RelationView> = graph.fetch("kind = 'assigned_to'").await?;
-    let mut by_task: Vec<(EntityId, Vec<RelationView>)> = Vec::new();
-    for r in assigned {
-        let task = r.from_id()?;
-        let to_a_scope = matches!(graph.follow::<ScopeView>(r.to_id()?).await?, Followed::Held { .. });
-        if !to_a_scope || !matches!(graph.follow::<TaskView>(task).await?, Followed::Held { .. }) {
-            continue;
-        }
-        match by_task.iter_mut().find(|(t, _)| *t == task) {
-            Some((_, rels)) => rels.push(r),
-            None => by_task.push((task, vec![r])),
-        }
-    }
-    let mut done = Migration::default();
-    for (task, mut rels) in by_task {
-        // Newest first: the newest accepted relation names the scope whose maker becomes the
-        // assignee.
-        rels.sort_by_key(|r| std::cmp::Reverse((r.created().unwrap_or(0), r.id())));
-        let already = relations_from(graph, task, Some(RelationKind::WorkedIn))
-            .await?
-            .iter()
-            .any(|r| r.status().ok() == Some(RelationStatus::Accepted));
-        let newest =
-            if already { None } else { rels.iter().find(|r| r.status().ok() == Some(RelationStatus::Accepted)) };
-        let view = graph.get::<TaskView>(task).await.ok();
-        let maker = match (&view, newest) {
-            (Some(v), Some(r)) if assignee_of(v)?.is_none() => {
-                let scope = r.to_id()?;
-                graph
-                    .get::<ScopeView>(scope)
-                    .await
-                    .ok()
-                    .and_then(|s| s.created_by().ok())
-                    .map(|by| (EntityId::from(by), scope))
-            }
-            _ => None,
-        };
-        let trx = graph.begin();
-        for r in &rels {
-            trx.edit(r)?.kind()?.set(&RelationKind::WorkedIn)?;
-            done.renamed.push(r.id());
-        }
-        if let (Some(v), Some((maker, scope))) = (&view, maker) {
-            let m = trx.edit(v)?;
-            m.assignee()?.set(&Some(Ref::new(maker)))?;
-            let mut context: Value = v.context()?.into();
-            context[ASSIGNED_BY_KEY] = json!(MIGRATED);
-            m.context()?.set(&Json::new(context))?;
-            done.assigned.push((task, maker, scope));
-        }
-        trx.commit().await?;
-    }
-    Ok(done)
-}
-
-/// The key a task's `context` named the scope it was made or started in by, until 2026-10-03:
-/// what [`migrate_recorded_scopes`] reads, and nothing else.
-const RECORDED_SCOPE_KEY: &str = "scope_id";
-
-/// `fwd admin migrate`, the part that gives a task made in a scope before 2026-09-30, and never
-/// started, the `worked_in` its making did not write: until then making a task recorded the scope
-/// only in the task's context (`scope_id`), which routing read for a task worked in no scope until
-/// 2026-10-03, when it stopped (docs/DECISIONS.md, D136, "A task may be worked in several scopes";
-/// [`worked_in`]). Each task whose context names a scope the graph holds and which has no
-/// `worked_in` relation of any status comes to be worked in that scope, by an accepted relation
-/// that `by` makes, its `via` naming the migration; a task with a `worked_in` relation, even one
-/// taken off since, keeps the scopes it has, so a scope someone took off stays off. Returns each
-/// task with the scope it now is worked in. One transaction per task; a second run finds nothing
-/// to do. An accepted `worked_in` tells no one (`routing::plan_for_relation`).
-pub async fn migrate_recorded_scopes(graph: &ProjectGraph, by: EntityId) -> Result<Vec<(EntityId, EntityId)>> {
-    let mut placed = Vec::new();
-    for task in graph.all::<TaskView>().await? {
-        let context: Value = task.context()?.into();
-        let recorded = context.get(RECORDED_SCOPE_KEY).and_then(Value::as_str).and_then(|s| s.parse().ok());
-        let Some(scope) = recorded else { continue };
-        if graph.get::<ScopeView>(scope).await.is_err()
-            || !relations_from(graph, task.id(), Some(RelationKind::WorkedIn)).await?.is_empty()
-        {
-            continue;
-        }
-        let via = json!({"actor_id": by.to_base64(), "migrated": RECORDED_SCOPE_KEY});
-        let relation = new_relation(
-            graph.project(),
-            by,
-            RelationKind::WorkedIn,
-            (task.id(), scope),
-            RelationStatus::Accepted,
-            via,
-            None,
-            None,
-        );
-        let trx = graph.begin();
-        trx.create(&relation).await?;
-        trx.commit().await?;
-        placed.push((task.id(), scope));
-    }
-    Ok(placed)
-}
-
-/// The word the role triage was stored as until 2026-09-29, `supervisor` (docs/DECISIONS.md, D106):
-/// what [`migrate_roles`] carries over, and what a question addressed to that role held in `to`.
-const OLD_ROLE_WORD: &str = "supervisor";
-
-/// What `fwd admin migrate` did to carry a project's graph over from the supervisor role to the
-/// fixed roles, and to record who belongs to the project ([`migrate_roles`]).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct RoleMigration {
-    /// The principal that held `supervisor` and holds triage now: of those that held it, the one
-    /// that wrote most recently. None when no principal held it, or when an agent held triage
-    /// already.
-    pub triage: Option<EntityId>,
-    /// The other principals that held `supervisor`: they hold no role now, and are named for a
-    /// person to retire, since each is refused its next write until it selects a role.
-    pub roles_cleared: Vec<EntityId>,
-    /// The questions addressed to the supervisor role (`to` holding `supervisor`), asked of the
-    /// project now (`asks`).
-    pub readdressed: Vec<EntityId>,
-    /// The principals the run recorded as belonging to the project.
-    pub members: Vec<EntityId>,
-    /// The agents whose only things in the graph are messages (with the mentions and the
-    /// highlights their messages made), with how many messages each wrote: they acted in the
-    /// project without belonging to it, and the run records them as not belonging, for a person to
-    /// retire, so that a later message of theirs does not make them belong, or to add.
-    pub visitors: Vec<(EntityId, usize)>,
-    /// The agents with nothing of theirs in the graph: they only read it, and the run records them
-    /// as not belonging.
-    pub readers: Vec<EntityId>,
-}
-
-/// `fwd admin migrate`, the part that carries a graph over from the supervisor role to the fixed
-/// roles and records who belongs to the project (docs/design/agents-and-inbox.md, "Roles" and "Who
-/// belongs to a project"; docs/design/cli.md, "Maintenance"). It translates the stored role word
-/// and gives no other role: an agent without one selects its own. In order:
-///
-/// - Of the principals whose stored role is `supervisor`, the one that wrote most recently holds
-///   triage: the same principal under its own handle, so its history and its inbox stay its own.
-///   It serves nothing, as every triage agent from before 2026-09-30 does, so nothing reaches it
-///   for its role until its lead binds it to a scope or endorses it for the whole project
-///   (docs/DECISIONS.md, D122; [`serve`]). The others hold no role, and are named for retirement.
-///   Where an agent holds triage already, every one of them holds no role. `implementer` is left
-///   as it is.
-/// - Every question addressed to the role (`to` holding `supervisor`) is asked of the project
-///   instead (`asks`), one transaction each.
-/// - Each principal that does not say whether it belongs is recorded: a person belongs, the
-///   principal given triage belongs, an agent belongs when it did work in the project (a task it
-///   made or holds, a relation it made that is not a mention, a decision it filed or ruled on, a
-///   scope it made), and an agent does not when its only things there are messages or when it has
-///   none.
-///
-/// Nothing is recorded twice, so a second run changes nothing.
-pub async fn migrate_roles(graph: &ProjectGraph) -> Result<RoleMigration> {
-    let mut done = RoleMigration::default();
-    // The stored role word, which this build's `AgentRole` does not read.
-    let held: Vec<PrincipalView> = graph.fetch(format!("agent_role = '{OLD_ROLE_WORD}'").as_str()).await?;
-    let mut latest: Option<(i64, EntityId)> = None;
-    let triage_held = holding(graph, AgentRole::Triage).await?.iter().any(|p| holds(p, AgentRole::Triage));
-    if !triage_held {
-        for p in &held {
-            let at = (last_wrote(graph, p.id()).await?, p.id());
-            if latest.is_none_or(|l| at > l) {
-                latest = Some(at);
-            }
-        }
-    }
-    for p in &held {
-        let trx = graph.begin();
-        let m = trx.edit(p)?;
-        if Some(p.id()) == latest.map(|(_, id)| id) {
-            m.agent_role()?.set(&Some(AgentRole::Triage))?;
-            done.triage = Some(p.id());
-        } else {
-            m.agent_role()?.set(&None)?;
-            done.roles_cleared.push(p.id());
-        }
-        trx.commit().await?;
-    }
-    let messages: Vec<MessageView> = graph.all().await?;
-    for m in messages {
-        let context: Value = m.context()?.into();
-        if context.get("to").and_then(Value::as_str) != Some(OLD_ROLE_WORD) {
-            continue;
-        }
-        let mut asked = context.clone();
-        if let Some(fields) = asked.as_object_mut() {
-            fields.remove("to");
-            fields.insert(ASKS_KEY.to_string(), json!(ASKS_PROJECT));
-        }
-        let trx = graph.begin();
-        let edit = trx.edit(&m)?;
-        edit.context()?.set(&Json::new(asked))?;
-        trx.commit().await?;
-        done.readdressed.push(m.id());
-    }
-    for p in principals(graph).await? {
-        if p.member()?.is_some() {
-            continue;
-        }
-        let id = p.id();
-        let belongs = p.kind()? == PrincipalKind::Human || Some(id) == done.triage || did_work(graph, id).await?;
-        let trx = graph.begin();
-        let m = trx.edit(&p)?;
-        m.member()?.set(&Some(belongs))?;
-        trx.commit().await?;
-        if belongs {
-            done.members.push(id);
-        } else {
-            match graph.fetch::<MessageView>(with_id("author = ?", id)?).await?.len() {
-                0 => done.readers.push(id),
-                written => done.visitors.push((id, written)),
-            }
-        }
-    }
-    Ok(done)
-}
-
-/// What `fwd admin migrate` took off the scopes ([`migrate_scopes`]).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ScopeMigration {
-    /// The scopes that held an owner or a heartbeat, which the run cleared.
-    pub cleared: Vec<EntityId>,
-}
-
-/// `fwd admin migrate`, the part that takes off each scope the owner and the heartbeat it had until
-/// 2026-09-29, when scopes lost their owner (docs/DECISIONS.md, D108, "A scope has no owner: scopes
-/// are not assigned to principals"; docs/design/data-model.md, Scope): `owner`, `last_heartbeat`
-/// and `heartbeat_ttl_s`, which [`Scope`] no longer declares, so that no stored value still says
-/// whose a scope was. Nothing else about a scope changes, and its `created_by` still says who made
-/// it. The fields are written through [`before_d108::Scope`], which declares them still, each
-/// optional so that it can be set to none; registering it marks them optional in the project's
-/// schema catalog too, where the scope's owner and time to live were required. One transaction
-/// per scope; a scope that holds none of the three is left alone, so a second run changes nothing.
-pub async fn migrate_scopes(graph: &ProjectGraph) -> Result<ScopeMigration> {
-    let mut done = ScopeMigration::default();
-    let scopes: Vec<ScopeView> = graph.all().await?;
-    for scope in scopes {
-        let before: before_d108::ScopeView = graph.get(scope.id()).await?;
-        let held =
-            before.owner()?.is_some() || before.last_heartbeat()?.is_some() || before.heartbeat_ttl_s()?.is_some();
-        if !held {
-            continue;
-        }
-        let trx = graph.begin();
-        let m = trx.edit(&before)?;
-        m.owner()?.set(&None)?;
-        m.last_heartbeat()?.set(&None)?;
-        m.heartbeat_ttl_s()?.set(&None)?;
-        trx.commit().await?;
-        done.cleared.push(scope.id());
-    }
-    Ok(done)
-}
-
-/// When `principal` last wrote in the project, for [`migrate_roles`]: the latest time among the
-/// messages it wrote and the tasks, relations, decisions and scopes it made; 0 when it wrote
-/// nothing.
-async fn last_wrote(graph: &ProjectGraph, principal: EntityId) -> Result<i64> {
-    let said: Vec<MessageView> = graph.fetch(with_id("author = ?", principal)?).await?;
-    let made: Vec<TaskView> = graph.fetch(with_id("created_by = ?", principal)?).await?;
-    let related: Vec<RelationView> = graph.fetch(with_id("created_by = ?", principal)?).await?;
-    let filed: Vec<DecisionView> = graph.fetch(with_id("author = ?", principal)?).await?;
-    let scoped: Vec<ScopeView> = graph.fetch(with_id("created_by = ?", principal)?).await?;
-    let times = said
-        .iter()
-        .filter_map(|m| m.created().ok())
-        .chain(made.iter().filter_map(|t| t.created().ok()))
-        .chain(related.iter().filter_map(|r| r.created().ok()))
-        .chain(filed.iter().filter_map(|d| d.created().ok()))
-        .chain(scoped.iter().filter_map(|s| s.created().ok()));
-    Ok(times.max().unwrap_or(0))
-}
-
-/// Whether `principal` did work in the project, for [`migrate_roles`]: it made a task or holds one,
-/// made a relation that is not a mention (a mention comes with a message), filed or ruled on a
-/// decision, or made a scope.
-async fn did_work(graph: &ProjectGraph, principal: EntityId) -> Result<bool> {
-    let made: Vec<TaskView> = graph.fetch(with_id("created_by = ?", principal)?).await?;
-    let holds: Vec<TaskView> = graph.fetch(with_id("assignee = ?", principal)?).await?;
-    if !made.is_empty() || !holds.is_empty() {
-        return Ok(true);
-    }
-    let related: Vec<RelationView> = graph.fetch(with_id("created_by = ?", principal)?).await?;
-    if related.iter().any(|r| r.kind().ok() != Some(RelationKind::Mention)) {
-        return Ok(true);
-    }
-    let filed: Vec<DecisionView> = graph.fetch(with_id("author = ?", principal)?).await?;
-    let ruled: Vec<DecisionView> = graph.fetch(with_id("decided_by = ?", principal)?).await?;
-    let made_scopes: Vec<ScopeView> = graph.fetch(with_id("created_by = ?", principal)?).await?;
-    Ok(!filed.is_empty() || !ruled.is_empty() || !made_scopes.is_empty())
-}
-
-/// Applies a status verb. `note` is the evidence for submit, the reason for reject, return,
-/// cancel, reopen and rejustify, and the acceptance note for accept. A reason is kept as a comment
-/// on the task by `by`, written in the same transaction ([`transition_comment`]), so that whoever
-/// reads the task learns why it moved: until 2026-10-03 the reason for a return, a reopen or a
-/// rejustify was asked for and stored nowhere (task jJp3bcF7). A reject's and a cancel's are also
-/// the task's `closed_reason`, as before. Every move ends the task's hold, when it has one
-/// ([`end_hold`]).
+/// Applies a status verb, and gives the status it leaves the task in. A start, a hold and a release are
+/// handed to the function that owns each, [`start`], in no scope, [`hold`] and [`release`], so that its
+/// checks and what it writes hold by every way in. `note` is the reason for hold, the evidence for
+/// submit, the reason for reject, return, cancel, reopen and rejustify, and the acceptance note for
+/// accept. A reason is kept as a comment on the task by `by`, written in the same transaction
+/// ([`transition_comment`]), so that whoever reads the task learns why it moved: until 2026-10-03 the
+/// reason for a return, a reopen or a rejustify was asked for and stored nowhere (task jJp3bcF7). A
+/// reject's and a cancel's are also the task's `closed_reason`, as before.
 pub async fn transition(
     graph: &ProjectGraph,
     by: EntityId,
@@ -2772,6 +2426,12 @@ pub async fn transition(
     verb: Verb,
     note: Option<&str>,
 ) -> Result<TaskStatus> {
+    match verb {
+        Verb::Start => return start(graph, by, task, None).await,
+        Verb::Hold => return hold(graph, by, task, note.unwrap_or_default()).await,
+        Verb::Release => return release(graph, task).await,
+        _ => {}
+    }
     let view: TaskView = graph.get(task).await?;
     let mut context: Value = view.context()?.into();
     if verb == Verb::Accept {
@@ -2799,7 +2459,7 @@ pub async fn transition(
     // The reason, read as a post reads its text before the move is made, so that what it names
     // draws by name and a reference that names nothing refuses the move, as a decision's move does.
     let reason = match (transition_opening(verb), note.map(str::trim).filter(|n| !n.is_empty())) {
-        (Some(opening), Some(note)) => Some((opening, read_reason(graph, by, note).await?)),
+        (Some(opening), Some(note)) => Some((opening, read_move_reason(graph, by, note).await?)),
         _ => None,
     };
     let t = now();
@@ -2822,7 +2482,6 @@ pub async fn transition(
     let trx = graph.begin();
     let m = trx.edit(&view)?;
     m.status()?.set(&next)?;
-    end_hold(&view, &m)?;
     m.updated()?.set(&t)?;
     m.context()?.set(&Json::new(context))?;
     if matches!(next, TaskStatus::Done | TaskStatus::Cancelled | TaskStatus::Rejected) {
@@ -2832,8 +2491,9 @@ pub async fn transition(
         m.closed()?.set(&None)?;
         m.closed_reason()?.set(&None)?;
     }
-    if let Some((opening, reason)) = &reason {
-        transition_comment(&trx, by, task, opening, reason).await?;
+    if let Some((opening, reason)) = reason {
+        let content = format!("{opening}: {}", reason.text);
+        transition_comment(&trx, by, task, &opening.to_lowercase(), content, &reason.named).await?;
     }
     trx.commit().await?;
     Ok(next)
@@ -2857,90 +2517,27 @@ fn transition_opening(verb: Verb) -> Option<&'static str> {
     }
 }
 
-/// Records why a task's status moved, in the move's own transaction `trx`: the comment on `task` by
-/// `author`, "Returned: <what should change>", naming the move in `context.move`, with a `mention`
-/// relation to each thing the reason names, as a decision's move records its reason
-/// ([`decision_comment`]). It is a comment on the task like any other, so routing tells the task's
-/// assignee and its scope's triage agent of it (`agents-and-inbox.md`, rule 2), never its author.
-async fn transition_comment(
+/// Records why a task moved, in the move's own transaction `trx`: the comment on `task` by `author`
+/// naming the move `mv` in its `context.move`, its text `content` (which holds the reason's: after the
+/// word the move opens it with, "Returned: <what should change>", and for a hold alone), with a
+/// `mention` relation to each thing the reason names (`named`), as a decision's move records its
+/// reason ([`decision_comment`]). It is a comment on the task like any other, so routing tells the
+/// task's assignee and its scope's triage agent of it (`agents-and-inbox.md`, rule 2), never its
+/// author.
+pub(crate) async fn transition_comment(
     trx: &ProjectTransaction,
     author: EntityId,
     task: EntityId,
-    opening: &str,
-    reason: &Reason,
+    mv: &str,
+    content: String,
+    named: &[EntityId],
 ) -> Result<EntityId> {
-    let t = now();
-    let id = trx
-        .create(&Message {
-            project: trx.project(),
-            author: Ref::new(author),
-            created: t,
-            content: format!("{opening}: {}", reason.text),
-            priority: Priority::Next,
-            status: MessageStatus::Active,
-            task: Some(Ref::new(task)),
-            anchor: None,
-            scope: None,
-            decision: None,
-            reply_to: None,
-            thread: None,
-            context: Json::new(json!({ MOVE_KEY: opening.to_lowercase() })),
-            resolved_by: None,
-            resolved: None,
-            edited: None,
-            edited_by: None,
-        })
-        .await?
-        .id();
-    write_mentions(trx, author, id, &reason.named, WrittenBy::Post, t).await?;
-    Ok(id)
-}
-
-/// Ends the hold of the task `view` shows, when it has one, in the transaction that changes it as
-/// `task`: every move of a task's status ends its hold, so that a task is on hold only until it is
-/// released or moved, and no hold comes back with a later move (D281, "A task on hold has the
-/// status on hold: it is in progress nowhere"). So a reopen also clears the hold a build from
-/// before D281 left on a closed task, and an approval or a return the one it left on a proposed
-/// task or on one in review.
-fn end_hold(view: &TaskView, task: &TaskMut) -> Result<()> {
-    if view.hold()?.is_some() {
-        task.hold()?.set(&None)?;
-    }
-    Ok(())
-}
-
-/// Puts `task` on hold for `reason`, or gives the hold it has another reason: the task is on hold
-/// until it is released or moved (D281, "A task on hold has the status on hold: it is in progress
-/// nowhere"). Its stored status stays, so that a release returns it to where it was. Refused,
-/// saying what its status is, unless the task is open or in progress, and for a blank reason
-/// (`rules::can_hold`). It records no one and tells no one.
-pub async fn hold(graph: &ProjectGraph, task: EntityId, reason: &str) -> Result<()> {
-    let view: TaskView = graph.get(task).await?;
-    rules::can_hold(view.status()?, reason)?;
-    let trx = graph.begin();
-    let m = trx.edit(&view)?;
-    m.hold()?.set(&Some(reason.to_string()))?;
-    m.updated()?.set(&now())?;
-    trx.commit().await?;
-    Ok(())
-}
-
-/// Ends the hold of `task` and leaves its stored status, so that the task is again what it was
-/// before the hold: one put on hold while in progress is in progress again, with the assignee it
-/// has. It ends a hold whatever the task's status, the hold a build from before D281 left on a
-/// task that is neither open nor in progress too, and changes nothing on a task that has none. It
-/// records no one and tells no one.
-pub async fn release(graph: &ProjectGraph, task: EntityId) -> Result<()> {
-    let view: TaskView = graph.get(task).await?;
-    if view.hold()?.is_none() {
-        return Ok(());
-    }
-    let trx = graph.begin();
-    let m = trx.edit(&view)?;
-    m.hold()?.set(&None)?;
-    m.updated()?.set(&now())?;
-    trx.commit().await?;
-    Ok(())
+    let comment = NewMessage {
+        task: Some(task),
+        context: json!({ MOVE_KEY: mv }),
+        ..NewMessage::comment(author, content, named)
+    };
+    messages::create(trx, comment, now()).await
 }
 
 #[derive(Debug, Clone, Default)]
@@ -2960,39 +2557,39 @@ pub struct Amend {
 }
 
 pub async fn amend(graph: &ProjectGraph, task: EntityId, amend: Amend) -> Result<()> {
-    let view: TaskView = graph.get(task).await?;
+    let (view, (_, _, why, done_when, _, labels)): (TaskView, TaskParts) = graph.get(task).await?;
     // Worked out before the transaction, so that a label refused leaves the task as it was.
-    let labels = relabelled(&view, &amend.label, &amend.unlabel)?;
+    let labels = relabelled(&labels, &amend.label, &amend.unlabel)?;
     let trx = graph.begin();
-    let m = trx.edit(&view)?;
     if let Some(v) = amend.title {
-        m.title()?.set(&v)?;
+        trx.edit_part::<Title>(&view).await?.title()?.set(&v)?;
     }
     if let Some(v) = amend.what {
-        m.what()?.replace(&v)?;
+        trx.edit_part::<Description>(&view).await?.description()?.replace(&v)?;
     }
     if let Some(v) = amend.why {
-        m.why()?.replace(&v)?;
+        trx.edit_part::<Reason>(&view).await?.reason()?.replace(&v)?;
     }
     if let Some(v) = amend.why_append {
-        let current = text(view.why())?;
-        m.why()?.replace(&append_paragraph(&current, &v))?;
+        let current = text(why.reason())?;
+        trx.edit_part::<Reason>(&view).await?.reason()?.replace(&append_paragraph(&current, &v))?;
     }
     if let Some(v) = amend.done_when {
-        m.done_when()?.replace(&v)?;
+        trx.edit_part::<AcceptanceCriteria>(&view).await?.criteria()?.replace(&v)?;
     }
     if let Some(v) = amend.done_when_append {
-        let current = text(view.done_when())?;
-        m.done_when()?.replace(&append_paragraph(&current, &v))?;
+        let current = text(done_when.criteria())?;
+        trx.edit_part::<AcceptanceCriteria>(&view).await?.criteria()?.replace(&append_paragraph(&current, &v))?;
     }
     if let Some(v) = amend.priority {
-        m.priority()?.set(&v)?;
-    }
-    if let Some(v) = amend.not_before {
-        m.not_before()?.set(&v)?;
+        trx.edit_part::<Priority>(&view).await?.priority()?.set(&v)?;
     }
     if let Some(v) = labels {
-        m.labels()?.set(&Json::new(json!(v)))?;
+        trx.edit_part::<Labels>(&view).await?.labels()?.set(&Json::new(json!(v)))?;
+    }
+    let m = trx.edit(&view)?;
+    if let Some(v) = amend.not_before {
+        m.not_before()?.set(&v)?;
     }
     m.updated()?.set(&now())?;
     trx.commit().await?;
@@ -3010,15 +2607,12 @@ fn append_paragraph(current: &str, addition: &str) -> String {
 // ---------------------------------------------------------------------------------------------
 // Labels
 
-/// A task's labels, as they are stored: the words of its `labels` list, in order (`labels.rs`
-/// says what a label is). A task whose list is missing has none.
-pub fn labels_of(task: &TaskView) -> Result<Vec<String>> {
-    let stored: Value = match task.labels() {
-        Ok(json) => json.into(),
-        Err(ankurah::property::PropertyError::Missing) => return Ok(Vec::new()),
-        Err(e) => return Err(e.into()),
-    };
-    Ok(stored.as_array().into_iter().flatten().filter_map(|l| l.as_str().map(str::to_string)).collect())
+/// A task's labels, as its `Labels` stores them: the words of the list, in order (`labels.rs`
+/// says what a label is). A stored value that is no list of words is an error: whoever changes a
+/// task's labels writes the whole list, and would put the words it could read in place of the rest.
+pub fn labels_of(labels: &LabelsView) -> Result<Vec<String>, PropertyAccessError> {
+    let words = serde_json::from_value(labels.labels()?.into());
+    Ok(words.map_err(|e| PropertyError::DeserializeError(Box::new(e)))?)
 }
 
 /// Gives `task` the label `label`, stored in its one form (`labels::label`: trimmed, single
@@ -3040,25 +2634,24 @@ pub async fn unlabel_task(graph: &ProjectGraph, task: EntityId, label: &str) -> 
 /// Adds `add` to the task's labels and takes `remove` off them in one transaction, which also
 /// records when the task changed; a change that leaves the labels as they were writes nothing.
 async fn change_labels(graph: &ProjectGraph, task: EntityId, add: &[String], remove: &[String]) -> Result<()> {
-    let view: TaskView = graph.get(task).await.context("that task")?;
-    let Some(labels) = relabelled(&view, add, remove)? else {
+    let (view, labels): (TaskView, LabelsView) = graph.get(task).await.context("that task")?;
+    let Some(labels) = relabelled(&labels, add, remove)? else {
         return Ok(());
     };
     let trx = graph.begin();
-    let m = trx.edit(&view)?;
-    m.labels()?.set(&Json::new(json!(labels)))?;
-    m.updated()?.set(&now())?;
+    trx.edit_part::<Labels>(&view).await?.labels()?.set(&Json::new(json!(labels)))?;
+    trx.edit(&view)?.updated()?.set(&now())?;
     trx.commit().await?;
     Ok(())
 }
 
-/// The labels `task` has once `add` is added and `remove` taken off (`labels::relabel`), or none
-/// when that leaves them as they are.
-fn relabelled(task: &TaskView, add: &[String], remove: &[String]) -> Result<Option<Vec<String>>> {
+/// The labels a task whose labels are `labels` has once `add` is added and `remove` taken off
+/// (`labels::relabel`), or none when that leaves them as they are.
+fn relabelled(labels: &LabelsView, add: &[String], remove: &[String]) -> Result<Option<Vec<String>>> {
     if add.is_empty() && remove.is_empty() {
         return Ok(None);
     }
-    let current = labels_of(task)?;
+    let current = labels_of(labels)?;
     let next = crate::labels::relabel(&current, add, remove)?;
     Ok((next != current).then_some(next))
 }
@@ -3104,20 +2697,17 @@ pub async fn create_scope(graph: &ProjectGraph, by: EntityId, spec: CreateScope)
     let (repo, branches) = scope_place(spec.repo, spec.branches)?;
     let t = now();
     let trx = graph.begin();
-    let id = trx
-        .create(&Scope {
-            project: graph.project(),
-            status: spec.status,
-            title: spec.title,
-            intention: spec.intention,
-            context: Json::new(json!({"repo": repo, "branches": branches})),
-            started: (spec.status != ScopeStatus::Planned).then_some(t),
-            ended: scope_closed(spec.status).then_some(t),
-            created_by: Ref::new(by),
-            created: t,
-        })
-        .await?
-        .id();
+    let scope = Scope {
+        project: graph.project(),
+        status: spec.status,
+        intention: spec.intention,
+        context: Json::new(json!({"repo": repo, "branches": branches})),
+        started: (spec.status != ScopeStatus::Planned).then_some(t),
+        ended: scope_closed(spec.status).then_some(t),
+        created_by: Ref::new(by),
+        created: t,
+    };
+    let id = trx.create(&(scope, Title { title: spec.title })).await?.0.id();
     trx.commit().await?;
     Ok(id)
 }
@@ -3178,10 +2768,10 @@ pub async fn edit_scope(graph: &ProjectGraph, scope: EntityId, edit: EditScope) 
     };
     let t = now();
     let trx = graph.begin();
-    let m = trx.edit(&view)?;
     if let Some(v) = edit.title {
-        m.title()?.set(&v)?;
+        trx.edit_part::<Title>(&view).await?.title()?.set(&v)?;
     }
+    let m = trx.edit(&view)?;
     if let Some(v) = intention {
         m.intention()?.replace(&v)?;
     }
@@ -3236,7 +2826,7 @@ fn scope_place(repo: Option<String>, branches: Vec<String>) -> Result<(Option<St
     Ok((repo, named))
 }
 
-/// Gives a scope a new name (stored as its `title`); a blank one is refused.
+/// Gives a scope a new name, its `Title`; a blank one is refused.
 pub async fn rename_scope(graph: &ProjectGraph, scope: EntityId, name: &str) -> Result<()> {
     edit_scope(graph, scope, EditScope { title: Some(name.to_string()), ..EditScope::default() }).await
 }
@@ -3270,6 +2860,15 @@ pub async fn update_scope_context(
     trx.edit(&view)?.context()?.set(&Json::new(context.clone()))?;
     trx.commit().await?;
     Ok(context)
+}
+
+/// `scopes`, as a read of the project's graph gave them, in the order every list of the command
+/// line's shows scopes in: the one made first first, and two made at the same moment by their ids. A
+/// read promises no order, so a list that did not sort would be in another from one command to the
+/// next. A scope whose making cannot be read comes first, and is refused by what prints it.
+pub fn scopes_oldest_first(mut scopes: Vec<(ScopeView, TitleView)>) -> Vec<(ScopeView, TitleView)> {
+    scopes.sort_by_cached_key(|(s, _)| (s.created().unwrap_or(0), s.id()));
+    scopes
 }
 
 /// Moves a scope to `status`, recording when it started and when it ended as [`edit_scope`] does.
@@ -3317,9 +2916,10 @@ pub const FIRST_OF_STEP_KEY: &str = "first_of_step";
 /// and never carried on to a reply.
 pub const TAKEN_OFF_KEY: &str = "taken_off";
 
-/// Where a message points. Subjects are typed fields on the model; whom it asks, and whom an act on
-/// an intention took it off, live in `context`. The intention a comment is on is neither: a
-/// `concerns` relation joins the comment to it ([`Post::concerning`]; docs/DECISIONS.md, D274).
+/// Where a message points. Subjects are typed fields of its [`MessageRouting`]; whom it asks, and whom
+/// an act on an intention took it off, live in that component's `context`. The intention a comment is
+/// on is neither: a `concerns` relation joins the comment to it ([`Post::concerning`];
+/// docs/DECISIONS.md, D274).
 #[derive(Debug, Clone, Default)]
 pub struct MessageContext {
     pub task_id: Option<EntityId>,
@@ -3330,9 +2930,7 @@ pub struct MessageContext {
     /// ([`TAKEN_OFF_KEY`]); none on every other message.
     pub taken_off: Vec<EntityId>,
     /// The id of the one principal the message asks (a handle no other principal of the project has
-    /// is read too: `routing::plan_for_message`). A message from before
-    /// 2026-09-29 may hold `supervisor`, the role it asked, until `fwd admin migrate` makes it a
-    /// question asked of the project (`migrate_roles`).
+    /// is read too: `routing::plan_for_message`).
     pub to: Option<String>,
     /// A question asked of no one in particular, whose triage agent answers it (`"asks": "project"`
     /// in `context`). Never with a `to`.
@@ -3350,16 +2948,17 @@ pub struct MessageContext {
 }
 
 impl MessageContext {
-    pub fn from_view(m: &MessageView) -> Result<Self> {
-        let context: Value = m.context()?.into();
+    /// Where the message a read hands out points.
+    pub fn from_view((placement, (message, _, routing)): &(PlacementView, MessageParts)) -> Result<Self> {
+        let context: Value = routing.context()?.into();
         let id_at = |key: &str| context.get(key).and_then(Value::as_str).and_then(|s| s.parse::<EntityId>().ok());
         Ok(Self {
-            task_id: m.task()?.map(EntityId::from),
-            anchor_id: m.anchor()?.map(EntityId::from),
-            scope_id: m.scope()?.map(EntityId::from),
-            decision_id: m.decision()?.map(EntityId::from),
+            task_id: routing.task()?.map(|r| r.id()).transpose()?,
+            anchor_id: routing.anchor()?.map(|r| r.id()).transpose()?,
+            scope_id: routing.scope()?.map(|r| r.id()).transpose()?,
+            decision_id: routing.decision()?.map(|r| r.id()).transpose()?,
             taken_off: match context.get(TAKEN_OFF_KEY) {
-                Some(listed) => principals_listed(m.id(), listed)?,
+                Some(listed) => principals_listed(placement.id(), listed)?,
                 None => Vec::new(),
             },
             to: context.get("to").and_then(Value::as_str).map(str::to_string),
@@ -3367,7 +2966,7 @@ impl MessageContext {
             asks_scope: id_at(ASKS_SCOPE_KEY),
             written_in: id_at(WRITTEN_IN_KEY),
             first_of_step: id_at(FIRST_OF_STEP_KEY),
-            reply_to: m.reply_to()?.map(EntityId::from),
+            reply_to: message.reply_to()?.map(|r| r.id()).transpose()?,
         })
     }
 }
@@ -3387,14 +2986,14 @@ fn principals_listed(message: EntityId, listed: &Value) -> Result<Vec<EntityId>>
 /// sentence naming it, so a typo is caught before anyone reads it. The message is stored with
 /// every reference as `[[<full id>]]` (a file as its whole-file highlight's, with the version it
 /// names: `[[<full id>@<version>]]`), in one transaction with a `mention` relation from the
-/// message to each thing it names ([`write_mentions`]). A reply is a message of its thread, so it
+/// message to each thing it names (`messages::create`). A reply is a message of its thread, so it
 /// is made in the project the message it answers is in, whichever project `graph` is, by `author`,
 /// `graph`'s principal, as a reference to a principal of another project is held.
 pub async fn post_message(
     graph: &ProjectGraph,
     author: EntityId,
     content: &str,
-    priority: Priority,
+    priority: MessagePriority,
     mc: MessageContext,
 ) -> Result<EntityId> {
     let post = Post::prepare(graph, author, content, priority, mc).await?;
@@ -3431,7 +3030,7 @@ pub async fn post_settling(
     graph: &ProjectGraph,
     author: EntityId,
     content: &str,
-    priority: Priority,
+    priority: MessagePriority,
     mc: MessageContext,
     settles: Option<EntityId>,
 ) -> Result<Posted> {
@@ -3515,7 +3114,7 @@ pub(crate) struct Post {
     author: EntityId,
     stored: String,
     named: Vec<EntityId>,
-    priority: Priority,
+    priority: MessagePriority,
     mc: MessageContext,
     thread: Option<EntityId>,
     context: Value,
@@ -3530,7 +3129,7 @@ impl Post {
         graph: &ProjectGraph,
         author: EntityId,
         content: &str,
-        priority: Priority,
+        priority: MessagePriority,
         mut mc: MessageContext,
     ) -> Result<Post> {
         let found = crate::references::find(content);
@@ -3542,11 +3141,13 @@ impl Post {
         // A reply inherits its thread root and its subject so participants and topics are one query
         // away, and is made where its thread is, whichever project that is.
         if let Some(reply_to) = mc.reply_to {
-            let Followed::Held { found: parent, .. } = graph.follow::<MessageView>(reply_to).await? else {
+            let Followed::Held { found: parent, .. } = graph.follow::<(PlacementView, MessageParts)>(reply_to).await?
+            else {
                 bail!("the message being replied to, {reply_to}, is no message the node holds");
             };
-            made_in = graph.graph_of(&parent)?;
-            thread = Some(parent.thread()?.map(EntityId::from).unwrap_or(reply_to));
+            let (placement, (said, ..)) = &parent;
+            made_in = graph.graph_of(placement)?;
+            thread = Some(said.thread()?.map(|r| r.id()).transpose()?.unwrap_or(reply_to));
             let parent_mc = MessageContext::from_view(&parent)?;
             mc.task_id = mc.task_id.or(parent_mc.task_id);
             mc.anchor_id = mc.anchor_id.or(parent_mc.anchor_id);
@@ -3625,29 +3226,20 @@ impl Post {
             bail!("a message names the principals an intention was taken off only as a comment on that intention");
         }
         let t = now();
-        let id = trx
-            .create(&Message {
-                project: trx.project(),
-                author: Ref::new(author),
-                created: t,
-                content: stored,
-                priority,
-                status: MessageStatus::Active,
-                task: mc.task_id.map(Ref::new),
-                anchor: mc.anchor_id.map(Ref::new),
-                scope: mc.scope_id.map(Ref::new),
-                decision: mc.decision_id.map(Ref::new),
-                reply_to: mc.reply_to.map(Ref::new),
-                thread: thread.map(Ref::new),
-                context: Json::new(context),
-                resolved_by: None,
-                resolved: None,
-                edited: None,
-                edited_by: None,
-            })
-            .await?
-            .id();
-        write_mentions(trx, author, id, &named, WrittenBy::Post, t).await?;
+        let message = NewMessage {
+            author,
+            text: stored,
+            named: &named,
+            priority,
+            task: mc.task_id,
+            anchor: mc.anchor_id,
+            scope: mc.scope_id,
+            decision: mc.decision_id,
+            reply_to: mc.reply_to,
+            thread,
+            context,
+        };
+        let id = messages::create(trx, message, t).await?;
         if let Some(about) = concerns {
             trx.create(&Relation {
                 project: trx.project(),
@@ -3670,37 +3262,30 @@ impl Post {
     }
 }
 
-/// The key in a `mention` relation's `via` that says an edit of the message wrote it, rather than
-/// the post: routing tells the person or agent such a relation names that the message names them
-/// now (`routing::plan_for_relation`), while those a post names are told with the post.
-pub const EDITED_KEY: &str = "edited";
-
-/// Why an edit retracts a `mention` relation, kept on the relation, whose `closed_by` says who
-/// made the edit: the author, or an agent that succeeded the author.
-const NO_LONGER_NAMED: &str = "the message's text no longer names it: an edit of the text removed the reference";
-
-/// Replaces the text of `message` with `content`, as `by`, so that a message sent with a mistake
-/// in it is corrected where it stands instead of answered by a second message, which would split
-/// its discussion across two threads. `by` is its author or an agent that succeeded its author
+/// Replaces the text of `message` with `content`, as `by`, so that a message sent with a mistake in
+/// it is corrected where it stands instead of answered by a second message, which would split its
+/// discussion across two threads. `by` is its author or an agent that succeeded its author
 /// (`rules::can_edit_message`), so that an agent relaunched to carry on the author's job corrects
 /// what its predecessor wrote (task sVCUXcEg); the agents that succeeded the author are read from
 /// the graph's principals, as routing reads them (`routing::Successors::chain`). Anyone else is
 /// refused with a sentence naming the author and, when an agent succeeded it, the agent that
 /// carries on its job now, whom to ask. Nothing else about the message changes: its id, its thread
-/// and its place in it (when it was created) stay, `edited` records when the text changed and
-/// `edited_by` who changed it, and the text it had stays in the entity's history. The new text is
-/// read as a post's is ([`post_message`]): each inline reference is resolved and stored as
-/// `[[<full id>]]`, and one that names nothing refuses the edit with the same sentence, writing
-/// nothing. In the same transaction the message's `mention` relations are brought to what the new
-/// text names ([`write_mentions`]): a reference to what the text named before keeps its relation,
-/// which takes the reference's new place among the references; a reference to anything else gets
-/// a relation that `via` marks as written by the edit ([`EDITED_KEY`]), which routing turns into
-/// `Mentioned` for a person or an agent the message did not name before; and a relation to what
-/// the text no longer names is retracted with the reason, which tells no one. A blank text is
-/// refused, and a text that stores as the message's own changes nothing, not even `edited`.
+/// and its place in it (when it was created) stay, its `Edited` records when the text changed and
+/// who changed it, and the text it had stays in the entity's history. The new text is read as a
+/// post's is ([`post_message`]): each inline reference is resolved and stored as `[[<full id>]]`,
+/// and one that names nothing refuses the edit with the same sentence, writing nothing. In the same
+/// transaction the message's `mention` relations are brought to what the new text names
+/// (`messages::edit`): a reference to what the text named before keeps its relation, which takes
+/// the reference's new place among the references; a reference to anything else gets a relation
+/// that `via` marks as written by the edit (`messages::EDITED_KEY`), which routing turns into
+/// `Mentioned` for a person or an agent the message did not name before; and a relation to what the
+/// text no longer names is retracted with the reason, which tells no one. A blank text is refused,
+/// and a text that stores as the message's own changes nothing, not even its `Edited`, also where the
+/// message's own was written before the records it names were renumbered ([`with_present_ids`]).
 pub async fn edit_message(graph: &ProjectGraph, by: EntityId, message: EntityId, content: &str) -> Result<()> {
-    let view: MessageView = graph.get(message).await.context("the message to edit")?;
-    let author: EntityId = view.author()?.into();
+    let (placement, (said, written, _)): (PlacementView, MessageParts) =
+        graph.get(message).await.context("the message to edit")?;
+    let author = written.by()?.id()?;
     let successors = crate::routing::Successors::load(graph).await?.chain(author);
     match rules::can_edit_message(author, &successors, by) {
         Err(rules::RuleError::NeitherAuthorNorSuccessor { author, successor }) => {
@@ -3725,123 +3310,13 @@ pub async fn edit_message(graph: &ProjectGraph, by: EntityId, message: EntityId,
     let named = resolve_references(graph, by, &found).await?;
     let stored = crate::references::rewrite(content, &found, &named);
     let named = ids_of(&named);
-    if stored == text(view.content())? {
+    if stored == with_present_ids(graph, &text(said.content())?).await? {
         return Ok(());
     }
-    let before = relations_from(graph, message, Some(RelationKind::Mention)).await?;
-    let t = now();
-    let trx = graph.begin();
-    let m = trx.edit(&view)?;
-    m.content()?.replace(&stored)?;
-    m.edited()?.set(&Some(t))?;
-    m.edited_by()?.set(&Some(Ref::new(by)))?;
-    write_mentions(&trx, by, message, &named, WrittenBy::Edit { before }, t).await?;
-    trx.commit().await?;
-    Ok(())
+    messages::edit(graph, &placement, by, &stored, &named).await
 }
 
-/// What wrote a message's text, which [`write_mentions`] marks on each `mention` relation it adds,
-/// since routing tells whom a post names with the post, and whom an edit names anew from the
-/// relation the edit wrote ([`EDITED_KEY`]).
-pub(crate) enum WrittenBy {
-    /// The text a message is created with, by a post or by a decision's or a task's move, which
-    /// writes its reason as a comment: the message has no relations yet.
-    Post,
-    /// An edit of the message's text; `before` is the message's `mention` relations as the edit
-    /// found them, retracted ones among them.
-    Edit { before: Vec<RelationView> },
-}
-
-/// So that routing, which reads a message's `mention` relations and never its text
-/// (docs/design/agents-and-inbox.md, rule 13), tells each person or agent the text names, and the
-/// page lists the message as "mentioned in" on each thing it names: brings the relations from
-/// `message` to what its text names, in the transaction `trx` that writes the text. Every
-/// `mention` relation is written here, for a post, an edit, and the comment a decision's move
-/// writes. `named` is what the text's references name, in the order the text places them; `by`
-/// writes the relations at `t`. A reference keeps a standing relation to what it names, which
-/// moves to the reference's place among the references (the first is 1) and keeps the rest of its
-/// `via`; a reference that keeps none gets a new relation, whose `via` records that it was written
-/// inline, its place and, for an edit, that the edit wrote it; and a relation that no reference
-/// keeps is retracted with the reason, which tells no one. A message being created has no
-/// relations to keep.
-pub(crate) async fn write_mentions(
-    trx: &ProjectTransaction,
-    by: EntityId,
-    message: EntityId,
-    named: &[EntityId],
-    written_by: WrittenBy,
-    t: i64,
-) -> Result<()> {
-    let (before, edited) = match written_by {
-        WrittenBy::Post => (Vec::new(), false),
-        WrittenBy::Edit { before } => (before, true),
-    };
-    // Each reference keeps the first standing relation to what it names, in the order the text
-    // placed them; the relations no reference keeps are what the text no longer names.
-    let mut unkept: Vec<RelationView> =
-        before.into_iter().filter(|r| r.status().ok() == Some(RelationStatus::Accepted)).collect();
-    unkept.sort_by_key(|r| {
-        let ordinal = mention_ordinal(r);
-        (ordinal.is_none(), ordinal, r.created().unwrap_or(0))
-    });
-    for (n, to) in named.iter().enumerate() {
-        let ordinal = n as u64 + 1;
-        match unkept.iter().position(|r| r.to_id().ok() == Some(*to)) {
-            Some(i) => {
-                let kept = unkept.remove(i);
-                if mention_ordinal(&kept) != Some(ordinal) {
-                    let mut via: Value = kept.via()?.into();
-                    if !via.is_object() {
-                        via = json!({"inline": true});
-                    }
-                    via["ordinal"] = json!(ordinal);
-                    trx.edit(&kept)?.via()?.set(&Json::new(via))?;
-                }
-            }
-            None => {
-                let via = if edited {
-                    json!({"inline": true, "ordinal": ordinal, EDITED_KEY: true})
-                } else {
-                    json!({"inline": true, "ordinal": ordinal})
-                };
-                trx.create(&Relation {
-                    project: trx.project(),
-                    kind: RelationKind::Mention,
-                    from_id: message,
-                    to_id: *to,
-                    status: RelationStatus::Accepted,
-                    created_by: Ref::new(by),
-                    created: t,
-                    via: Json::new(via),
-                    note: None,
-                    position: None,
-                    closed_by: None,
-                    closed: None,
-                    closed_reason: None,
-                })
-                .await?;
-            }
-        }
-    }
-    for gone in &unkept {
-        let r = trx.edit(gone)?;
-        r.status()?.set(&RelationStatus::Retracted)?;
-        r.closed_by()?.set(&Some(Ref::new(by)))?;
-        r.closed()?.set(&Some(t))?;
-        r.closed_reason()?.set(&Some(NO_LONGER_NAMED.to_string()))?;
-    }
-    Ok(())
-}
-
-/// A `mention` relation's place among its message's references (the first is 1), as its `via`
-/// records it.
-pub fn mention_ordinal(r: &RelationView) -> Option<u64> {
-    let via: Value = r.via().ok()?.into();
-    via.get("ordinal").and_then(Value::as_u64)
-}
-
-/// The ids of what `named` names, in order, as the `mention` relations beside a text point at them
-/// ([`write_mentions`]).
+/// The ids of what `named` names, in order, as the `mention` relations beside a text point at them.
 fn ids_of(named: &[Named]) -> Vec<EntityId> {
     named.iter().map(|n| n.id).collect()
 }
@@ -3993,6 +3468,21 @@ pub async fn current_record(graph: &ProjectGraph, id: EntityId) -> Result<Option
     })
 }
 
+/// `content`, a stored text, as it would be stored now: each reference that names a record by an id
+/// it had before it was renumbered names it by the id it has now ([`current_record`]). A reference to
+/// what the node does not hold stays as it is.
+async fn with_present_ids(graph: &ProjectGraph, content: &str) -> Result<String> {
+    let mut present = std::collections::HashMap::new();
+    for (_, id) in crate::references::stored(content) {
+        if let Some((record, _)) = current_record(graph, id).await? {
+            present.insert(id, record);
+        }
+    }
+    Ok(crate::references::render_named(content, |named| {
+        Some(Named { id: *present.get(&named.id)?, version: named.version.clone() }.stored())
+    }))
+}
+
 /// What something is and a name to show for it, as a reference or a step reads: a person as
 /// `@handle`, a task and a scope by title, a decision as `D12 (title)`, code as `path:lines` and a
 /// whole file as its path, a message by its first words, a relation by its kind ([`named`]); a
@@ -4007,8 +3497,8 @@ pub async fn describe(graph: &ProjectGraph, id: EntityId) -> Result<Option<(Kind
 }
 
 /// A record's kind and the name [`describe`] gives it, from what was read of it: an intention's
-/// title read from its view.
-pub fn named(referent: &Referent) -> Result<(Kind, String), ankurah::property::PropertyError> {
+/// title read from the view of it.
+pub fn named(referent: &Referent) -> Result<(Kind, String), PropertyAccessError> {
     Ok(match referent {
         Referent::Task { title, .. } => (Kind::Task, title.clone()),
         Referent::Decision { number, title, .. } => (Kind::Decision, format!("D{number} ({title})")),
@@ -4019,7 +3509,7 @@ pub fn named(referent: &Referent) -> Result<(Kind, String), ankurah::property::P
         Referent::Message { words, .. } => (Kind::Message, format!("“{words}”")),
         Referent::Relation { kind } => (Kind::Relation, format!("a {kind} relation")),
         Referent::Principal { handle } => (Kind::Principal, format!("@{handle}")),
-        Referent::Intention(intention) => (Kind::Intention, intention.title()?),
+        Referent::Intention(title) => (Kind::Intention, title.title()?),
     })
 }
 
@@ -4148,12 +3638,13 @@ pub async fn unresolve_message(graph: &ProjectGraph, by: EntityId, message: Enti
 /// Resolves `message` (`resolve`) or sets it back to active, with the steps of its highlight when
 /// it is the first message of the highlight's first thread.
 async fn move_message(graph: &ProjectGraph, by: EntityId, message: EntityId, resolve: bool) -> Result<rules::Changes> {
-    let view: MessageView = graph.get(message).await.context("that message")?;
-    let (mut messages, relations) = match view.anchor()? {
-        Some(anchor) => highlight_parts(graph, anchor.into()).await?,
+    let view: (PlacementView, MessageParts) = graph.get(message).await.context("that message")?;
+    let (_, (_, _, routing)) = &view;
+    let (mut messages, relations) = match routing.anchor()? {
+        Some(anchor) => highlight_parts(graph, anchor.id()?).await?,
         None => (Vec::new(), Vec::new()),
     };
-    if !messages.iter().any(|m| m.id() == message) {
+    if !messages.iter().any(|(placement, _)| placement.id() == message) {
         messages.push(view.clone());
     }
     let on_highlight = messages.iter().map(thread_message).collect::<Result<Vec<_>>>()?;
@@ -4165,22 +3656,25 @@ async fn move_message(graph: &ProjectGraph, by: EntityId, message: EntityId, res
 }
 
 /// Messages whose `field` (`task`, `anchor`, `scope`, `decision`, `thread` or `reply_to`) points
-/// at `id`, oldest first, whichever project wrote them (`ProjectGraph::messages_about`): a message
-/// about a record is a connection to it. A list of a project's messages is that project's alone.
-pub async fn messages_about(graph: &ProjectGraph, field: &str, id: EntityId) -> Result<Vec<MessageView>> {
+/// at `id`, in the order of `messages::oldest_first`, whichever project wrote them
+/// (`ProjectGraph::messages_about`): a message about a record is a connection to it. A list of a
+/// project's messages is that project's alone.
+pub async fn messages_about(
+    graph: &ProjectGraph,
+    field: &str,
+    id: EntityId,
+) -> Result<Vec<(PlacementView, MessageParts)>> {
     if !matches!(field, "task" | "anchor" | "scope" | "decision" | "thread" | "reply_to") {
         bail!("messages are looked up by task, anchor, scope, decision, thread or reply_to, not `{field}`");
     }
-    let mut found = graph.messages_about(field, id).await?;
-    found.sort_by_key(|m| m.created().unwrap_or(0));
-    Ok(found)
+    Ok(messages::oldest_first(graph.messages_about(field, id).await?))
 }
 
 pub async fn create_notification(
     graph: &ProjectGraph,
     recipient: EntityId,
     notification_type: NotificationType,
-    priority: Priority,
+    priority: MessagePriority,
     target: Value,
     originator: Value,
 ) -> Result<EntityId> {
@@ -4210,7 +3704,7 @@ pub async fn update_notification(
     graph: &ProjectGraph,
     n: &NotificationView,
     notification_type: NotificationType,
-    priority: Priority,
+    priority: MessagePriority,
     target: Value,
     originator: Value,
 ) -> Result<()> {
@@ -4243,10 +3737,10 @@ pub async fn inbox(graph: &ProjectGraph, recipient: EntityId, unread_only: bool)
             NotificationStatus::Unread => 0,
             _ => 1,
         };
-        let prio_rank = match n.priority().unwrap_or(Priority::Later) {
-            Priority::Now => 0,
-            Priority::Next => 1,
-            Priority::Later => 2,
+        let prio_rank = match n.priority().unwrap_or(MessagePriority::Later) {
+            MessagePriority::Now => 0,
+            MessagePriority::Next => 1,
+            MessagePriority::Later => 2,
         };
         (status_rank, prio_rank, notification_time(n), n.id())
     });
@@ -4306,7 +3800,7 @@ pub async fn mark_notifications(
 /// ([`rules::can_settle`]), in a sentence naming whose it is and whom the command acts as, then
 /// `instead`, what happened or what to do instead.
 async fn own_notification(graph: &ProjectGraph, view: &NotificationView, by: EntityId, instead: &str) -> Result<()> {
-    let recipient: EntityId = view.recipient()?.into();
+    let recipient = view.recipient()?.id()?;
     match rules::can_settle(view.id(), recipient, by) {
         Err(rules::RuleError::NotTheRecipient { notification, recipient }) => bail!(
             "notification {} is {}'s, not {}'s, and a principal reads, dismisses, replies through or forwards only its own notifications, as the page marks no card of another's read: {instead}",
@@ -4342,11 +3836,49 @@ pub struct CreateDecision {
     pub scope: Option<EntityId>,
 }
 
-/// Every decision of the project, by number (then by creation, should two share a number).
-pub async fn decisions(graph: &ProjectGraph) -> Result<Vec<DecisionView>> {
+/// Every decision of the project with its title, in the order of [`decisions_by_number`].
+pub async fn decisions(graph: &ProjectGraph) -> Result<Vec<(DecisionView, TitleView)>> {
+    Ok(decisions_by_number(graph.all().await?))
+}
+
+/// `decisions`, as a read of a project's graph gave them, by number, then by creation and by id,
+/// should two share a number: a read promises no order.
+pub fn decisions_by_number(mut decisions: Vec<(DecisionView, TitleView)>) -> Vec<(DecisionView, TitleView)> {
+    decisions.sort_by_cached_key(|(d, _)| by_number(d));
+    decisions
+}
+
+/// Every decision of the project, whatever else its record carries, in the order of
+/// [`decisions_by_number`], for what goes by a decision's number. [`decisions`] passes over one that
+/// lacks its title: read from that list, the next decision would take the number of the one passed
+/// over, and `D<number>` would no longer name it.
+async fn numbered_decisions(graph: &ProjectGraph) -> Result<Vec<DecisionView>> {
     let mut found: Vec<DecisionView> = graph.all().await?;
-    found.sort_by_key(|d| (d.number().unwrap_or(0), d.created().unwrap_or(0)));
+    found.sort_by_cached_key(by_number);
     Ok(found)
+}
+
+/// A decision's place in a list of its project's: its number, when it was made, and its id.
+fn by_number(d: &DecisionView) -> (i64, i64, EntityId) {
+    (d.number().unwrap_or(0), d.created().unwrap_or(0), d.id())
+}
+
+/// The decisions among `decisions` whose number is `n`, in their order. A number that does not read may
+/// be `n`, so where none that reads is, the read's error is the answer; a decision that was found is
+/// named whatever another's record holds.
+fn decisions_numbered(n: i64, decisions: &[DecisionView]) -> Result<Vec<EntityId>> {
+    let (mut found, mut unread) = (Vec::new(), None);
+    for decision in decisions {
+        match decision.number() {
+            Ok(number) if number == n => found.push(decision.id()),
+            Ok(_) => {}
+            Err(e) => unread = Some(e),
+        }
+    }
+    match unread {
+        Some(e) if found.is_empty() => Err(e.into()),
+        _ => Ok(found),
+    }
 }
 
 /// Files a decision under the next number: accepted and ruled by `decided_by` (else the filer),
@@ -4373,7 +3905,9 @@ pub async fn create_decision(graph: &ProjectGraph, by: EntityId, spec: CreateDec
             bail!("{from} is not a task, a message or a decision, so a decision cannot have been made in its context");
         }
     }
-    let number = rules::next_decision_number(decisions(graph).await?.iter().filter_map(|d| d.number().ok()));
+    // A number that does not read is one the next decision might take too, so it fails the filing.
+    let taken: Vec<i64> = numbered_decisions(graph).await?.iter().map(|d| d.number()).collect::<Result<_, _>>()?;
+    let number = rules::next_decision_number(taken);
     let t = now();
     let (status, decided_by, decided) = if spec.propose {
         (DecisionStatus::Proposed, None, None)
@@ -4381,28 +3915,25 @@ pub async fn create_decision(graph: &ProjectGraph, by: EntityId, spec: CreateDec
         (DecisionStatus::Accepted, Some(spec.decided_by.unwrap_or(by)), Some(spec.decided.unwrap_or(t)))
     };
     let trx = graph.begin();
-    let id = trx
-        .create(&Decision {
-            project: graph.project(),
-            number,
-            title: spec.title.trim().to_string(),
-            status,
-            area: spec.area.map(|a| a.trim().to_string()).filter(|a| !a.is_empty()),
-            scope: spec.scope.map(Ref::new),
-            context: spec.context,
-            decision: spec.decision,
-            consequences: spec.consequences,
-            author: Ref::new(by),
-            decided_by: decided_by.map(Ref::new),
-            created: t,
-            decided,
-            closed_by: None,
-            closed: None,
-            closed_reason: None,
-            closed_reason_message: None,
-        })
-        .await?
-        .id();
+    let decision = Decision {
+        project: graph.project(),
+        number,
+        status,
+        area: spec.area.map(|a| a.trim().to_string()).filter(|a| !a.is_empty()),
+        scope: spec.scope.map(Ref::new),
+        context: spec.context,
+        decision: spec.decision,
+        consequences: spec.consequences,
+        author: Ref::new(by),
+        decided_by: decided_by.map(Ref::new),
+        created: t,
+        decided,
+        closed_by: None,
+        closed: None,
+        closed_reason: None,
+        closed_reason_message: None,
+    };
+    let id = trx.create(&(decision, Title { title: spec.title.trim().to_string() })).await?.0.id();
     for from in decided_in {
         trx.create(&Relation {
             project: graph.project(),
@@ -4471,18 +4002,19 @@ async fn set_decision_scope(graph: &ProjectGraph, decision: EntityId, scope: Opt
 /// The scope a decision governs; none for one that governs the whole project, as a decision
 /// recorded before decisions had scopes does.
 pub fn governs(decision: &DecisionView) -> Result<Option<EntityId>> {
-    Ok(decision.scope()?.map(EntityId::from))
+    Ok(decision.scope()?.map(|r| r.id()).transpose()?)
 }
 
 /// The key in a message's `context` naming the move whose reason the message gives: on a decision
 /// (`accepted`, `rejected`, `superseded` or `repealed`), so routing tells a move's reason from any
 /// other comment on the decision; on a task (`returned`, `rejected`, `cancelled`, `reopened` or
-/// `rejustified`: [`transition`]), so a reader tells why it moved from a comment about the work.
+/// `rejustified`: [`transition`]; `held`, by which the reason of a hold is found: `hold::reason`), so a
+/// reader tells why it moved from a comment about the work.
 pub const MOVE_KEY: &str = "move";
 
 /// A move's reason as the comment that records it stores it: the note, trimmed, with each inline
 /// reference as `[[<full id>]]`, and what the references name, in the order the note names them.
-pub(crate) struct Reason {
+pub(crate) struct MoveReason {
     pub(crate) text: String,
     pub(crate) named: Vec<EntityId>,
 }
@@ -4492,18 +4024,17 @@ pub(crate) struct Reason {
 /// work"): reads the note as [`post_message`] reads a message's text, before the move is made, a
 /// file it names becoming a highlight made by `by`. A reference that names nothing refuses the
 /// move with the sentence a post gets.
-pub(crate) async fn read_reason(graph: &ProjectGraph, by: EntityId, note: &str) -> Result<Reason> {
+pub(crate) async fn read_move_reason(graph: &ProjectGraph, by: EntityId, note: &str) -> Result<MoveReason> {
     let note = note.trim();
     let found = crate::references::find(note);
     let named = resolve_references(graph, by, &found).await?;
-    Ok(Reason { text: crate::references::rewrite(note, &found, &named), named: ids_of(&named) })
+    Ok(MoveReason { text: crate::references::rewrite(note, &found, &named), named: ids_of(&named) })
 }
 
 /// Records why a decision moved, in the move's own transaction `trx`: the comment on `decision` by
 /// `author` naming the move `mv`, its text `content` (which holds the reason's), and, as a post
-/// writes a message's ([`write_mentions`]), a `mention` relation from the comment to each thing
-/// the reason names (`named`), so that the reason's references draw as lozenges and a person it
-/// names hears of it.
+/// writes a message's, a `mention` relation from the comment to each thing the reason names
+/// (`named`), so that the reason's references draw as lozenges and a person it names hears of it.
 async fn decision_comment(
     trx: &ProjectTransaction,
     author: EntityId,
@@ -4512,31 +4043,12 @@ async fn decision_comment(
     content: String,
     named: &[EntityId],
 ) -> Result<EntityId> {
-    let t = now();
-    let id = trx
-        .create(&Message {
-            project: trx.project(),
-            author: Ref::new(author),
-            created: t,
-            content,
-            priority: Priority::Next,
-            status: MessageStatus::Active,
-            task: None,
-            anchor: None,
-            scope: None,
-            decision: Some(Ref::new(decision)),
-            reply_to: None,
-            thread: None,
-            context: Json::new(json!({ MOVE_KEY: mv.participle() })),
-            resolved_by: None,
-            resolved: None,
-            edited: None,
-            edited_by: None,
-        })
-        .await?
-        .id();
-    write_mentions(trx, author, id, named, WrittenBy::Post, t).await?;
-    Ok(id)
+    let comment = NewMessage {
+        decision: Some(decision),
+        context: json!({ MOVE_KEY: mv.participle() }),
+        ..NewMessage::comment(author, content, named)
+    };
+    messages::create(trx, comment, now()).await
 }
 
 fn wants_note(mv: DecisionMove, note: &str) -> Result<()> {
@@ -4588,6 +4100,8 @@ fn move_note(mv: DecisionMove, comment: &str) -> &str {
 /// comments.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DecisionComment {
+    /// The message, whose id tells two of one millisecond apart.
+    pub id: EntityId,
     /// When it was written, which picks between two moves that raced.
     pub created: i64,
     /// Its `context`, where the comment a move writes names the move ([`MOVE_KEY`]).
@@ -4598,34 +4112,39 @@ pub struct DecisionComment {
 
 impl DecisionComment {
     /// The message `m`, a comment on a decision, as [`closing_note`] reads it.
-    pub fn of(m: &MessageView) -> Result<Self> {
-        Ok(Self { created: m.created()?, context: m.context()?.into(), text: text(m.content())? })
+    pub fn of((placement, (message, written, routing)): &(PlacementView, MessageParts)) -> Result<Self> {
+        Ok(Self {
+            id: placement.id(),
+            created: messages::written_at(written)?,
+            context: routing.context()?.into(),
+            text: text(message.content())?,
+        })
     }
 }
 
-/// So that a decision's record gives why it closed with the names its note named, drawn as
-/// lozenges on the page and printed by name in the exported log, where `closed_reason` keeps the
-/// note as it was typed (task b6bAAF57, "Show a decision's closing note as its comment, with names
-/// drawn, not the raw text"): the note the move that closed a decision in `status` gave in the
-/// comment it wrote ([`DecisionMove::closing`]: rejecting, superseding or repealing it), found
-/// among `comments`, the decision's comments, by the move its `context.move` names ([`MOVE_KEY`]).
-/// The comment keeps each reference as the move resolved it, `[[<full id>]]`, and the note is its
-/// text after the words the move opened it with ([`move_note`]). When two moves of the decision
-/// raced, both comments stand (docs/design/data-model.md, Decision), and the later one's note is
-/// given. None for a decision still open, and for one closed before its moves wrote comments,
-/// whose note is its `closed_reason` alone.
+/// So that a decision's record gives why it closed with the names its note named, drawn as lozenges
+/// on the page and printed by name in the exported log, where `closed_reason` keeps the note as it
+/// was typed (task b6bAAF57, "Show a decision's closing note as its comment, with names drawn, not
+/// the raw text"): the note the move that closed a decision in `status` gave in the comment it
+/// wrote ([`DecisionMove::closing`]: rejecting, superseding or repealing it), found among
+/// `comments`, the decision's comments, by the move its `context.move` names ([`MOVE_KEY`]). The
+/// comment keeps each reference as the move resolved it, `[[<full id>]]`, and the note is its text
+/// after the words the move opened it with ([`move_note`]). When two moves of the decision raced,
+/// both comments stand (docs/design/data-model.md, Decision), and the later one's note is given, by
+/// when each was written and then by its id. None for a decision still open, and for one closed
+/// before its moves wrote comments, whose note is its `closed_reason` alone.
 pub fn closing_note(status: DecisionStatus, comments: &[DecisionComment]) -> Option<&str> {
     let mv = DecisionMove::closing(status)?;
     let named = mv.participle();
     comments
         .iter()
         .filter(|c| c.context.get(MOVE_KEY).and_then(Value::as_str) == Some(named.as_str()))
-        .max_by_key(|c| c.created)
+        .max_by_key(|c| (c.created, c.id))
         .map(|c| move_note(mv, &c.text))
 }
 
 /// Accepts, rejects or repeals a decision, in one transaction with the comment that records why,
-/// whose note is read as a message's text is ([`read_reason`]). Accepting or rejecting makes `by`
+/// whose note is read as a message's text is ([`read_move_reason`]). Accepting or rejecting makes `by`
 /// its decider; rejecting or repealing closes it, its `closed_reason` the note as it was typed,
 /// and a repeal names its comment as `closed_reason_message`, the reason its notifications carry.
 pub async fn move_decision(
@@ -4663,7 +4182,7 @@ pub async fn move_decision_for(
     let view: DecisionView = graph.get(decision).await.context("that decision")?;
     let next = rules::decision_move(view.status()?, mv)?;
     wants_note(mv, note)?;
-    let reason = read_reason(graph, by, note).await?;
+    let reason = read_move_reason(graph, by, note).await?;
     let t = now();
     let trx = graph.begin();
     let m = trx.edit(&view)?;
@@ -4687,7 +4206,7 @@ pub async fn move_decision_for(
 
 /// Replaces the ruling `old` with the ruling `new`, in one transaction: `old` becomes Superseded,
 /// `new` gets a `supersedes` relation to it, and a comment on `old` records why, named as its
-/// `closed_reason_message`, with the note read as a message's text is ([`read_reason`]).
+/// `closed_reason_message`, with the note read as a message's text is ([`read_move_reason`]).
 pub async fn supersede_decision(
     graph: &ProjectGraph,
     by: EntityId,
@@ -4700,7 +4219,7 @@ pub async fn supersede_decision(
     rules::can_supersede(old, new, new_view.status()?)?;
     let next = rules::decision_move(old_view.status()?, DecisionMove::Supersede)?;
     wants_note(DecisionMove::Supersede, note)?;
-    let reason = read_reason(graph, by, note).await?;
+    let reason = read_move_reason(graph, by, note).await?;
     let t = now();
     let trx = graph.begin();
     let m = trx.edit(&old_view)?;
@@ -4779,13 +4298,13 @@ pub fn standing(r: &RelationView) -> bool {
 /// such record for.
 pub async fn author_of(graph: &ProjectGraph, id: EntityId) -> Result<Option<EntityId>> {
     if let Followed::Held { found, .. } = graph.follow::<TaskView>(id).await? {
-        return Ok(Some(found.created_by()?.into()));
+        return Ok(Some(found.created_by()?.id()?));
     }
-    if let Followed::Held { found, .. } = graph.follow::<MessageView>(id).await? {
-        return Ok(Some(found.author()?.into()));
+    if let Some(author) = messages::author_of(graph, id).await? {
+        return Ok(Some(author));
     }
     if let Followed::Held { found, .. } = graph.follow::<DecisionView>(id).await? {
-        return Ok(Some(found.author()?.into()));
+        return Ok(Some(found.author()?.id()?));
     }
     Ok(None)
 }
@@ -4793,24 +4312,28 @@ pub async fn author_of(graph: &ProjectGraph, id: EntityId) -> Result<Option<Enti
 // ---------------------------------------------------------------------------------------------
 // JSON projections for the CLI
 
-/// A task as the CLI prints it: `status` is the status it is shown with ([`shown_status`]),
-/// `on_hold` for a task on hold, and `hold` the reason its record holds, of whatever status.
-pub fn json_of_task(t: &TaskView, readiness: Option<&Readiness>) -> Result<Value> {
+/// A task as the CLI prints it, with `hold_reason` the reason a task on hold is on hold for, which
+/// `hold::reason_of` reads, as its comment stores it.
+pub fn json_of_task(
+    (t, (title, what, why, done_when, priority, labels)): &(TaskView, TaskParts),
+    readiness: Option<&Readiness>,
+    hold_reason: Option<&str>,
+) -> Result<Value> {
     Ok(json!({
         "id": t.id().to_base64(),
-        "title": t.title()?,
-        "status": shown_status(t)?.to_string(),
-        "what": text(t.what())?,
-        "why": text(t.why())?,
-        "done_when": text(t.done_when())?,
+        "title": title.title()?,
+        "status": t.status()?.to_string(),
+        "what": text(what.description())?,
+        "why": text(why.reason())?,
+        "done_when": text(done_when.criteria())?,
         "needs_review": t.needs_review()?,
         "assignee": assignee_of(t)?.map(|a| a.to_base64()),
-        "hold": t.hold()?,
+        "hold_reason": hold_reason,
         "not_before": t.not_before()?,
-        "priority": t.priority()?,
-        "labels": Value::from(t.labels()?),
+        "priority": priority.priority()?,
+        "labels": labels_of(labels)?,
         "context": Value::from(t.context()?),
-        "created_by": EntityId::from(t.created_by()?).to_base64(),
+        "created_by": t.created_by()?.id()?.to_base64(),
         "created": t.created()?,
         "updated": t.updated()?,
         "closed": t.closed()?,
@@ -4840,54 +4363,59 @@ pub fn json_of_relation(r: &RelationView) -> Result<Value> {
         "status": r.status()?.to_string(),
         "note": r.note()?,
         "position": r.position()?,
-        "created_by": EntityId::from(r.created_by()?).to_base64(),
+        "created_by": r.created_by()?.id()?.to_base64(),
         "created": r.created()?,
-        "closed_by": r.closed_by()?.map(|p| EntityId::from(p).to_base64()),
+        "closed_by": r.closed_by()?.map(|r| r.id()).transpose()?.map(|id| id.to_base64()),
         "closed": r.closed()?,
         "closed_reason": r.closed_reason()?,
     }))
 }
 
-pub fn json_of_scope(s: &ScopeView) -> Result<Value> {
+pub fn json_of_scope((s, title): &(ScopeView, TitleView)) -> Result<Value> {
     Ok(json!({
         "id": s.id().to_base64(),
-        "title": s.title()?,
+        "title": title.title()?,
         "status": s.status()?.to_string(),
         "intention": text(s.intention())?,
         "context": Value::from(s.context()?),
         "branches": scope_branches(&Value::from(s.context()?)),
         "started": s.started()?,
         "ended": s.ended()?,
-        "created_by": EntityId::from(s.created_by()?).to_base64(),
+        "created_by": s.created_by()?.id()?.to_base64(),
         "created": s.created()?,
     }))
 }
 
-pub fn json_of_message(m: &MessageView) -> Result<Value> {
+/// A message as the CLI prints it, with `edited` what it carries of its last edit; none for one never
+/// edited.
+pub fn json_of_message(
+    (placement, (message, written, routing)): &(PlacementView, MessageParts),
+    edited: Option<&EditedView>,
+) -> Result<Value> {
+    let edit = edited.map(messages::last_edit).transpose()?;
     Ok(json!({
-        "id": m.id().to_base64(),
-        "author": EntityId::from(m.author()?).to_base64(),
-        "created": m.created()?,
-        "content": text(m.content())?,
-        "priority": m.priority()?.to_string(),
-        "status": m.status()?.to_string(),
-        "task": m.task()?.map(|r| EntityId::from(r).to_base64()),
-        "anchor": m.anchor()?.map(|r| EntityId::from(r).to_base64()),
-        "scope": m.scope()?.map(|r| EntityId::from(r).to_base64()),
-        "decision": m.decision()?.map(|r| EntityId::from(r).to_base64()),
-        "reply_to": m.reply_to()?.map(|r| EntityId::from(r).to_base64()),
-        "thread": m.thread()?.map(|r| EntityId::from(r).to_base64()),
-        "context": Value::from(m.context()?),
-        "edited": m.edited()?,
-        // Who last edited its text: its author, or an agent that succeeded its author.
-        "edited_by": m.edited_by()?.map(|p| EntityId::from(p).to_base64()),
+        "id": placement.id().to_base64(),
+        "author": written.by()?.id()?.to_base64(),
+        "created": messages::written_at(written)?,
+        "content": text(message.content())?,
+        "priority": routing.priority()?.to_string(),
+        "status": routing.status()?.to_string(),
+        "task": routing.task()?.map(|r| r.id()).transpose()?.map(|id| id.to_base64()),
+        "anchor": routing.anchor()?.map(|r| r.id()).transpose()?.map(|id| id.to_base64()),
+        "scope": routing.scope()?.map(|r| r.id()).transpose()?.map(|id| id.to_base64()),
+        "decision": routing.decision()?.map(|r| r.id()).transpose()?.map(|id| id.to_base64()),
+        "reply_to": message.reply_to()?.map(|r| r.id()).transpose()?.map(|id| id.to_base64()),
+        "thread": message.thread()?.map(|r| r.id()).transpose()?.map(|id| id.to_base64()),
+        "context": Value::from(routing.context()?),
+        "edited": edit.map(|(at, _)| at),
+        "edited_by": edit.and_then(|(_, by)| by).map(|id| id.to_base64()),
     }))
 }
 
 pub fn json_of_notification(n: &NotificationView) -> Result<Value> {
     Ok(json!({
         "id": n.id().to_base64(),
-        "recipient": EntityId::from(n.recipient()?).to_base64(),
+        "recipient": n.recipient()?.id()?.to_base64(),
         "type": n.notification_type()?.to_string(),
         "status": n.status()?.to_string(),
         "priority": n.priority()?.to_string(),
@@ -4904,8 +4432,7 @@ pub fn json_of_principal(p: &PrincipalView) -> Result<Value> {
         "kind": p.kind()?.to_string(),
         "handle": p.handle()?,
         "display_name": p.display_name()?,
-        // A role this build does not know, such as `supervisor` on a principal `fwd admin migrate`
-        // has not carried over yet, reads as none.
+        // A role this build does not know reads as none.
         "agent_role": p.agent_role().ok().flatten().map(|r| r.to_string()),
         "active": p.active()?,
         "member": p.member()?,
@@ -4913,7 +4440,7 @@ pub fn json_of_principal(p: &PrincipalView) -> Result<Value> {
         // The Claude Code agent whose commands act as it (`subject::claude_code`), when one is bound.
         "subject": p.subject().ok().flatten(),
         // The principal that took over its job (`fwd principal succeed`), whom what reaches it reaches.
-        "succeeded_by": p.succeeded_by().ok().flatten().map(|s| EntityId::from(s).to_base64()),
+        "succeeded_by": p.succeeded_by().ok().flatten().and_then(|r| r.id().ok()).map(|id| id.to_base64()),
         // What it answers first for as a triage agent (`Serving`): the ids of the scopes it serves
         // and whether it serves the whole project; null for any other principal.
         "serves": (role_of(p) == Some(AgentRole::Triage)).then(|| {
@@ -4928,27 +4455,27 @@ pub fn json_of_principal(p: &PrincipalView) -> Result<Value> {
     }))
 }
 
-pub fn json_of_decision(d: &DecisionView) -> Result<Value> {
+pub fn json_of_decision((d, title): &(DecisionView, TitleView)) -> Result<Value> {
     let number = d.number()?;
     Ok(json!({
         "id": d.id().to_base64(),
         "number": number,
         "ref": format!("D{number}"),
-        "title": d.title()?,
+        "title": title.title()?,
         "status": d.status()?.to_string(),
         "area": d.area()?,
         "scope": governs(d)?.map(|s| s.to_base64()),
         "context": text(d.context())?,
         "decision": text(d.decision())?,
         "consequences": text(d.consequences())?,
-        "author": EntityId::from(d.author()?).to_base64(),
-        "decided_by": d.decided_by()?.map(|r| EntityId::from(r).to_base64()),
+        "author": d.author()?.id()?.to_base64(),
+        "decided_by": d.decided_by()?.map(|r| r.id()).transpose()?.map(|id| id.to_base64()),
         "created": d.created()?,
         "decided": d.decided()?,
-        "closed_by": d.closed_by()?.map(|r| EntityId::from(r).to_base64()),
+        "closed_by": d.closed_by()?.map(|r| r.id()).transpose()?.map(|id| id.to_base64()),
         "closed": d.closed()?,
         "closed_reason": d.closed_reason()?,
-        "closed_reason_message": d.closed_reason_message()?.map(|r| EntityId::from(r).to_base64()),
+        "closed_reason_message": d.closed_reason_message()?.map(|r| r.id()).transpose()?.map(|id| id.to_base64()),
     }))
 }
 
@@ -4996,14 +4523,14 @@ impl Kind {
     async fn ids(self, graph: &ProjectGraph, prefix: &str, formerly: &[EntityId]) -> Result<Vec<EntityId>> {
         Ok(match self {
             Kind::Task => graph.ids_starting::<TaskView>(prefix, formerly).await?,
-            Kind::Message => graph.ids_starting::<MessageView>(prefix, formerly).await?,
+            Kind::Message => graph.ids_starting::<(PlacementView, MessageRoutingView)>(prefix, formerly).await?,
             Kind::Decision => graph.ids_starting::<DecisionView>(prefix, formerly).await?,
             Kind::Scope => graph.ids_starting::<ScopeView>(prefix, formerly).await?,
             Kind::Anchor => graph.ids_starting::<CodeAnchorView>(prefix, formerly).await?,
             Kind::Relation => graph.ids_starting::<RelationView>(prefix, formerly).await?,
             Kind::Notification => graph.ids_starting::<NotificationView>(prefix, formerly).await?,
             Kind::Principal => graph.ids_starting::<PrincipalView>(prefix, formerly).await?,
-            Kind::Intention => graph.placed_ids_starting::<IntentionView>(prefix, formerly).await?,
+            Kind::Intention => graph.ids_starting::<(PlacementView, IntentionView)>(prefix, formerly).await?,
         })
     }
 
@@ -5018,14 +4545,16 @@ impl Kind {
     ) -> Result<Vec<(EntityId, EntityId)>> {
         Ok(match self {
             Kind::Task => graph.ids_in_every_project::<TaskView>(prefix, formerly).await?,
-            Kind::Message => graph.ids_in_every_project::<MessageView>(prefix, formerly).await?,
+            Kind::Message => {
+                graph.ids_in_every_project::<(PlacementView, MessageRoutingView)>(prefix, formerly).await?
+            }
             Kind::Decision => graph.ids_in_every_project::<DecisionView>(prefix, formerly).await?,
             Kind::Scope => graph.ids_in_every_project::<ScopeView>(prefix, formerly).await?,
             Kind::Anchor => graph.ids_in_every_project::<CodeAnchorView>(prefix, formerly).await?,
             Kind::Relation => graph.ids_in_every_project::<RelationView>(prefix, formerly).await?,
             Kind::Notification => graph.ids_in_every_project::<NotificationView>(prefix, formerly).await?,
             Kind::Principal => graph.ids_in_every_project::<PrincipalView>(prefix, formerly).await?,
-            Kind::Intention => graph.placed_ids_in_every_project::<IntentionView>(prefix, formerly).await?,
+            Kind::Intention => graph.ids_in_every_project::<(PlacementView, IntentionView)>(prefix, formerly).await?,
         })
     }
 
@@ -5033,31 +4562,22 @@ impl Kind {
     /// (`ProjectGraph::follow`, which reads an id the record had before it was renumbered as its
     /// id): its id now and its project; none when the node holds no record of this kind by it.
     async fn follow(self, graph: &ProjectGraph, id: EntityId) -> Result<Option<(EntityId, Whose)>> {
-        async fn held<V: InProjectView>(graph: &ProjectGraph, id: EntityId) -> Result<Option<(EntityId, Whose)>> {
-            Ok(match graph.follow::<V>(id).await? {
-                Followed::Held { record, project, .. } => Some((record, project)),
-                Followed::NotHeld => None,
-            })
-        }
-        async fn placed<V: ankurah::model::View>(
-            graph: &ProjectGraph,
-            id: EntityId,
-        ) -> Result<Option<(EntityId, Whose)>> {
-            Ok(match graph.follow_placed::<V>(id).await? {
+        async fn held<R: RecordViews>(graph: &ProjectGraph, id: EntityId) -> Result<Option<(EntityId, Whose)>> {
+            Ok(match graph.follow::<R>(id).await? {
                 Followed::Held { record, project, .. } => Some((record, project)),
                 Followed::NotHeld => None,
             })
         }
         match self {
             Kind::Task => held::<TaskView>(graph, id).await,
-            Kind::Message => held::<MessageView>(graph, id).await,
+            Kind::Message => held::<(PlacementView, MessageRoutingView)>(graph, id).await,
             Kind::Decision => held::<DecisionView>(graph, id).await,
             Kind::Scope => held::<ScopeView>(graph, id).await,
             Kind::Anchor => held::<CodeAnchorView>(graph, id).await,
             Kind::Relation => held::<RelationView>(graph, id).await,
             Kind::Notification => held::<NotificationView>(graph, id).await,
             Kind::Principal => held::<PrincipalView>(graph, id).await,
-            Kind::Intention => placed::<IntentionView>(graph, id).await,
+            Kind::Intention => held::<(PlacementView, IntentionView)>(graph, id).await,
         }
     }
 }
@@ -5108,7 +4628,7 @@ pub async fn locate(graph: &ProjectGraph, s: &str, kinds: &[Kind]) -> Result<Loc
         return Ok(Located { id, project: Whose::This });
     }
     let numbered: Vec<EntityId> = match rules::decision_number(s) {
-        Some(n) => decisions(graph).await?.iter().filter(|d| d.number().ok() == Some(n)).map(|d| d.id()).collect(),
+        Some(n) => decisions_numbered(n, &numbered_decisions(graph).await?)?,
         None => Vec::new(),
     };
     if !numbered.is_empty() || !may_start_an_id(s) {
@@ -5260,12 +4780,22 @@ fn matching<'a>(
 /// says so rather than listing nothing.
 pub async fn resolve_scope(graph: &ProjectGraph, name: &str) -> Result<EntityId> {
     let wanted = name.trim();
-    let scopes: Vec<ScopeView> = graph.all().await?;
-    let held: Vec<(EntityId, String)> = scopes.iter().map(|s| (s.id(), s.title().unwrap_or_default())).collect();
+    let scopes = scopes_oldest_first(graph.all().await?);
+    let (mut held, mut unread) = (Vec::with_capacity(scopes.len()), None);
+    for (scope, title) in &scopes {
+        match title.title() {
+            Ok(title) => held.push((scope.id(), title)),
+            Err(e) => unread = Some(e),
+        }
+    }
     if let Some(scope) = scope_titled(wanted, &held)? {
         return Ok(scope);
     }
-    let unnamed = || anyhow!("no scope has the title `{wanted}` or an id starting with it");
+    // What fits no scope may be the title that did not read, so the error of that read is the answer.
+    let unnamed = || match unread {
+        Some(e) => e.into(),
+        None => anyhow!("no scope has the title `{wanted}` or an id starting with it"),
+    };
     if wanted.parse::<EntityId>().is_err() && !may_start_an_id(wanted) {
         return Err(unnamed());
     }
@@ -5292,7 +4822,7 @@ pub async fn locate_scope(graph: &ProjectGraph, typed: &str) -> Result<Located> 
 /// The scope among `scopes`, each scope's id and title, whose title is `wanted` without regard to
 /// case or to the spaces around it; none when no title is, a title that could not be read being
 /// held as a blank, which names nothing. A title several scopes share is refused, listing them.
-fn scope_titled(wanted: &str, scopes: &[(EntityId, String)]) -> Result<Option<EntityId>> {
+pub fn scope_titled(wanted: &str, scopes: &[(EntityId, String)]) -> Result<Option<EntityId>> {
     let titled: Vec<EntityId> = scopes
         .iter()
         .filter(|(_, title)| !title.trim().is_empty() && title.trim().eq_ignore_ascii_case(wanted))
@@ -5369,9 +4899,7 @@ pub fn may_start_an_id(s: &str) -> bool {
 /// project: keyed by the upstream remote (`origin`), so every clone and every worktree of one
 /// repository share one record (Daniel, 2026-09-25: repositories are identified by their upstream,
 /// never by a worktree or a directory). A repository with no remote has no identity yet and is
-/// refused. Created on first use; the name is the directory that first registered it. A project
-/// holding a repository `fwd admin migrate` has not moved registers none that is not found: no read
-/// finds the old one, and a record made beside it would stay a second one for its upstream.
+/// refused. Created on first use; the name is the directory that first registered it.
 #[cfg(feature = "native")]
 pub async fn ensure_repo(graph: &ProjectGraph, root: &std::path::Path) -> Result<EntityId> {
     let name = root.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or("repo".into());
@@ -5386,29 +4914,46 @@ pub async fn ensure_repo(graph: &ProjectGraph, root: &std::path::Path) -> Result
         );
     };
     let key = repo_key(&remote);
-    // Every repository of the project: a handful of entities, matched in Rust because the
-    // remote URLs live in a Json list.
-    for (placement, r) in graph.all_placed::<RepositoryView>().await? {
-        if repo_upstreams(&r)?.contains(&key) {
-            return Ok(placement.id());
-        }
-    }
-    if crate::conversion::repos::any_unmoved(graph).await? {
-        let project = graph.projects().await?.into_iter().find(|p| p.record == graph.record());
-        let name = project.map_or_else(|| graph.record().to_base64(), |p| p.name);
-        bail!(
-            "the project {name} holds repositories that `fwd admin migrate` has not moved onto the Commons' models yet, and registers none until it has: a repository registered now would be a second record of one it holds already. Run `fwd admin migrate --project \"{name}\"`, then this again"
-        );
+    if let Some(repo) = repo_of_upstream(recorded_upstreams(graph).await?, &key) {
+        return Ok(repo);
     }
     let default_branch = crate::anchoring::git(root, &["symbolic-ref", "--short", "HEAD"])
         .ok()
         .map(|s| s.trim().to_string())
         .unwrap_or("main".into());
+    let repository = Repository { name, remote_urls: Json::new(json!([remote])), default_branch };
     let trx = graph.begin();
-    let id =
-        trx.create_placed(&Repository { name, remote_urls: Json::new(json!([remote])), default_branch }).await?.id();
+    let (placement, _) = trx.create(&(Placement { project: trx.project() }, repository)).await?;
+    let id = placement.id();
     trx.commit().await?;
     Ok(id)
+}
+
+/// Every repository of the project with the upstream keys it answers to: a handful of entities,
+/// matched in Rust because the remote URLs live in a Json list.
+#[cfg(feature = "native")]
+async fn recorded_upstreams(graph: &ProjectGraph) -> Result<Vec<(EntityId, Vec<String>)>> {
+    let recorded = graph.all::<(PlacementView, RepositoryView)>().await?;
+    recorded.iter().map(|(placement, repo)| Ok((placement.id(), repo_upstreams(repo)?))).collect()
+}
+
+/// The repository that answers to the upstream `key`, of `recorded`, each given with the keys it
+/// answers to. Two commands at once can each record one upstream, and no read promises an order, so
+/// of several it is the one with the least id, for every caller.
+#[cfg(feature = "native")]
+fn repo_of_upstream(recorded: impl IntoIterator<Item = (EntityId, Vec<String>)>, key: &str) -> Option<EntityId> {
+    recorded.into_iter().filter(|(_, upstreams)| upstreams.iter().any(|u| u == key)).map(|(id, _)| id).min()
+}
+
+/// Every record the project has of the repository `repo`: itself, and each other that answers to an
+/// upstream it answers to, since two commands at once can each record one upstream.
+#[cfg(feature = "native")]
+async fn records_of_repository(graph: &ProjectGraph, repo: EntityId) -> Result<Vec<EntityId>> {
+    let (itself, others): (Vec<_>, Vec<_>) =
+        recorded_upstreams(graph).await?.into_iter().partition(|(id, _)| *id == repo);
+    let its_own: Vec<String> = itself.into_iter().flat_map(|(_, upstreams)| upstreams).collect();
+    let twins = others.into_iter().filter(|(_, upstreams)| upstreams.iter().any(|u| its_own.contains(u)));
+    Ok(std::iter::once(repo).chain(twins.map(|(id, _)| id)).collect())
 }
 
 /// The upstream keys a repository answers to (its remote URLs, normalized).
@@ -5451,9 +4996,11 @@ pub enum Highlight {
 }
 
 /// The highlight `spec` describes in `repo`: an anchor with the same key (the same lines of the
-/// same content at the same path, or the same whole file) is the one made already, the earliest
-/// when two machines racing each made one, with the side it was made on; with none, the anchor to
-/// make, by `by`, now. Relating such twins is section 3.7 of the robust-anchoring proposal, later.
+/// same content at the same path, or the same whole file) is the one made already, with the side it
+/// was made on; with none, the anchor to make in `repo`, by `by`, now. A key holds the id of its
+/// repository's record, so where the project records the repository twice it is looked for under
+/// each record. Of several found (two machines racing each made one, or each record has one) it is
+/// the earliest; relating such twins is section 3.7 of the robust-anchoring proposal, later.
 #[cfg(feature = "native")]
 pub async fn highlight(
     graph: &ProjectGraph,
@@ -5465,8 +5012,11 @@ pub async fn highlight(
         .basis_blob
         .as_deref()
         .ok_or_else(|| anyhow!("{} has no basis: anchors are made from what `anchoring::form` records", spec.path))?;
-    let key = crate::anchoring::anchor_key(&repo.to_base64(), &spec.path, basis, spec.lines);
-    let same: Vec<CodeAnchorView> = graph.fetch(with_string("anchor_key = ?", &key)?).await?;
+    let key_under = |repo: EntityId| crate::anchoring::anchor_key(&repo.to_base64(), &spec.path, basis, spec.lines);
+    let mut same: Vec<CodeAnchorView> = Vec::new();
+    for record in records_of_repository(graph, repo).await? {
+        same.extend(graph.fetch(with_string("anchor_key = ?", &key_under(record))?).await?);
+    }
     if let Some(first) = same.iter().min_by_key(|a| (a.created().unwrap_or(i64::MAX), a.id())) {
         return Ok(Highlight::Made(first.id()));
     }
@@ -5475,7 +5025,7 @@ pub async fn highlight(
         project: graph.project(),
         repo,
         path: spec.path.clone(),
-        anchor_key: Some(key),
+        anchor_key: Some(key_under(repo)),
         span_key: spec.lines.map(|_| crate::anchoring::span_key(&spec.anchored_text)),
         basis_blob: spec.basis_blob.clone(),
         head_blob: spec.head_blob.clone(),
@@ -5532,7 +5082,7 @@ pub async fn post_on_highlight(
     graph: &ProjectGraph,
     author: EntityId,
     content: &str,
-    priority: Priority,
+    priority: MessagePriority,
     mut mc: MessageContext,
     on: Highlight,
 ) -> Result<(EntityId, EntityId)> {
@@ -5577,7 +5127,7 @@ pub async fn add_highlight_step(
     first: Option<&str>,
 ) -> Result<(EntityId, EntityId, Option<EntityId>)> {
     let post = match first {
-        Some(text) => Some(Post::prepare(graph, by, text, Priority::Next, MessageContext::default()).await?),
+        Some(text) => Some(Post::prepare(graph, by, text, MessagePriority::Next, MessageContext::default()).await?),
         None => None,
     };
     match on {
@@ -5642,7 +5192,7 @@ fn pieces_of(a: &CodeAnchorView) -> Result<Vec<Piece>> {
     match a.pieces() {
         Ok(pieces) => serde_json::from_value(Value::from(pieces))
             .with_context(|| format!("anchor {} holds pieces that do not read as runs of lines", a.id().to_base64())),
-        Err(ankurah::property::PropertyError::Missing) => Ok(Vec::new()),
+        Err(PropertyAccessError::Property(PropertyError::Missing)) => Ok(Vec::new()),
         Err(e) => Err(e.into()),
     }
 }
@@ -5794,7 +5344,27 @@ pub fn json_of_anchor(a: &CodeAnchorView) -> Result<Value> {
         "blob_sha": a.blob_sha()?,
         "side": side.to_string(),
         "anchored_text": text(a.anchored_text())?,
-        "created_by": EntityId::from(a.created_by()?).to_base64(),
+        "created_by": a.created_by()?.id()?.to_base64(),
         "created": a.created()?,
     }))
+}
+
+#[cfg(all(test, feature = "native"))]
+mod tests {
+    use super::*;
+
+    /// Of the repositories that answer to an upstream, the one with the least id is taken,
+    /// whichever the read gives first, and one of another upstream never is.
+    #[test]
+    fn the_repository_of_an_upstream_is_the_one_with_the_least_id_in_whatever_order_they_are_read() {
+        let [anothers, least, other] = [1, 2, 3].map(|n| EntityId::from_bytes([n; 32]));
+        let key = "example.com/acme/simulator";
+        let compiler = (anothers, vec!["example.com/acme/compiler".to_string()]);
+        let simulator = |id| (id, vec!["example.com/acme/sim".to_string(), key.to_string()]);
+        for ids in [[least, other], [other, least]] {
+            let [first, second] = ids.map(simulator);
+            assert_eq!(repo_of_upstream([compiler.clone(), first, second], key), Some(least), "read as {ids:?}");
+        }
+        assert_eq!(repo_of_upstream([compiler], key), None);
+    }
 }

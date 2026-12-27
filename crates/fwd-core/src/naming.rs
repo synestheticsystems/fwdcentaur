@@ -11,15 +11,20 @@
 //! scopes beside such a name ([`shows_scopes`]).
 //!
 //! The rule itself reads the principals it is handed ([`resolve`], [`by_name`]), so the page
-//! applies it to its standing queries and a command to what it fetched ([`principal_named`]).
+//! applies it to its standing queries and a command to what it fetched ([`principal_named`]). The
+//! page holds none of the ids its records had before they were renumbered, so the rule also says
+//! which of its answers no such id changes ([`settled`]), which the page gives at once. For any
+//! other name the former ids are read where it may be an id ([`former_id_start`]).
 
 use crate::dormancy;
 use crate::former_ids::FormerIds;
+use crate::messages::{self, MessageParts};
 use crate::model::*;
 use crate::ops;
-use crate::project_graph::ProjectGraph;
+use crate::project_graph::{ProjectGraph, RecordViews};
 use crate::query::with_id;
 use ankurah::EntityId;
+use ankurah_commons::records::TitleView;
 use anyhow::Result;
 use std::collections::HashMap;
 
@@ -34,6 +39,25 @@ pub enum Named<'a> {
     Shared(Vec<&'a PrincipalView>),
     /// No principal has the name, and it starts the ids of two or more.
     Started(Vec<&'a PrincipalView>),
+}
+
+/// What a typed name names among a project's principals whatever ids they had before they were
+/// renumbered ([`settled`]).
+#[derive(Debug)]
+pub enum Settled<'a> {
+    /// The one principal that has it as its name, or whose whole id it is.
+    One(&'a PrincipalView),
+    /// Two or more principals have it as their name, so it names none of them.
+    Shared(Vec<&'a PrincipalView>),
+}
+
+impl<'a> From<Settled<'a>> for Named<'a> {
+    fn from(settled: Settled<'a>) -> Named<'a> {
+        match settled {
+            Settled::One(p) => Named::One(p),
+            Settled::Shared(several) => Named::Shared(several),
+        }
+    }
 }
 
 /// A typed name without its at-sign and the spaces around it: `@impl-alice` is `impl-alice`.
@@ -52,29 +76,44 @@ pub fn by_name<'a>(principals: &'a [PrincipalView], name: &str, kind: Option<Pri
         .collect()
 }
 
+/// What `name` names among `principals`, of `kind` when one is given, whatever ids the project's
+/// records had before they were renumbered: the principals that have it as their name, one or
+/// several, else the one whose whole id it is. These are the first steps of [`resolve`], and no
+/// former id changes what they answer. None for any other name. Where such a name may be an id, a
+/// reader that holds none of the former ids cannot tell and must have them read
+/// ([`former_id_start`]): it may be an id one of the principals had before, and the start of one
+/// principal's id may start an id another had before too, which names neither. Where it can start no
+/// id, it names no one.
+pub fn settled<'a>(principals: &'a [PrincipalView], name: &str, kind: Option<PrincipalKind>) -> Option<Settled<'a>> {
+    let name = bare(name);
+    match by_name(principals, name, kind).as_slice() {
+        [] => {}
+        [one] => return Some(Settled::One(one)),
+        several => return Some(Settled::Shared(several.to_vec())),
+    }
+    let whole = name.parse::<EntityId>().ok()?;
+    principals.iter().filter(|p| kind.is_none() || p.kind().ok() == kind).find(|p| p.id() == whole).map(Settled::One)
+}
+
 /// What `name` names among `principals`, of `kind` when one is given, retired principals
 /// included: first the principals that have it as their name, one or several; else the principal
 /// whose whole id, or one of whose ids before it was renumbered (`former`), it is; else, for six
 /// characters or more, the principals whose id, or a former id, it starts, each once. The name
-/// comes first so that a name that happens to read as an id still names its principal.
+/// comes first so that a name that happens to read as an id still names its principal. The steps
+/// that `former` has no part in are [`settled`]'s.
 pub fn resolve<'a>(
     principals: &'a [PrincipalView],
     name: &str,
     kind: Option<PrincipalKind>,
     former: &FormerIds,
 ) -> Named<'a> {
-    let name = bare(name);
-    match by_name(principals, name, kind).as_slice() {
-        [] => {}
-        [one] => return Named::One(one),
-        several => return Named::Shared(several.to_vec()),
+    if let Some(settled) = settled(principals, name, kind) {
+        return settled.into();
     }
+    let name = bare(name);
     let of_kind = || principals.iter().filter(|p| kind.is_none() || p.kind().ok() == kind);
-    let whole = name.parse::<EntityId>().ok().into_iter().chain(former.named(name));
-    for id in whole {
-        if let Some(p) = of_kind().find(|p| p.id() == id) {
-            return Named::One(p);
-        }
+    if let Some(p) = former.named(name).and_then(|id| of_kind().find(|p| p.id() == id)) {
+        return Named::One(p);
     }
     if !ops::may_start_an_id(name) {
         return Named::NoOne;
@@ -94,6 +133,21 @@ pub fn resolve<'a>(
     }
 }
 
+/// The text by which the project's former ids are read for `name`, typed for a principal among
+/// `principals`, of `kind` when one is given: the name without its at-sign, when no principal has
+/// it as its name and it may be an id, whole or by its first six characters or more
+/// (`ops::may_start_an_id`). None for any other name, for which no former id is read. A command
+/// reads so ([`principal_named`]), and so does the page's box for a task's assignee, before either
+/// hands [`resolve`] what was read.
+pub fn former_id_start<'a>(
+    principals: &[PrincipalView],
+    name: &'a str,
+    kind: Option<PrincipalKind>,
+) -> Option<&'a str> {
+    let name = bare(name);
+    (by_name(principals, name, kind).is_empty() && ops::may_start_an_id(name)).then_some(name)
+}
+
 /// The principal `name` names in the project's graph, by [`resolve`]'s rule, of `kind` when one is
 /// given: none when no principal has the name or an id it names, and a refusal ([`Refused`]) when
 /// it names several, listing each with the scopes its work is in. The caller words what none
@@ -104,11 +158,9 @@ pub async fn principal_named(
     kind: Option<PrincipalKind>,
 ) -> Result<Option<PrincipalView>> {
     let principals = ops::principals(graph).await?;
-    // The former ids are read only for a name no principal has that may be an id.
-    let former = if by_name(&principals, name, kind).is_empty() && ops::may_start_an_id(bare(name)) {
-        FormerIds::from_views(&graph.own_former_ids_starting(bare(name)).await?)
-    } else {
-        FormerIds::default()
+    let former = match former_id_start(&principals, name, kind) {
+        Some(start) => FormerIds::from_views(&graph.own_former_ids_starting(start).await?),
+        None => FormerIds::default(),
     };
     match resolve(&principals, name, kind, &former) {
         Named::One(p) => Ok(Some(p.clone())),
@@ -304,16 +356,17 @@ pub fn option_texts(offered: &[Offered]) -> Vec<String> {
 }
 
 /// The work a principal's scopes are read from, as the page's standing queries or a command's
-/// fetches hold it ([`scopes_of`]).
-#[derive(Clone, Copy)]
-pub struct Work<'a> {
-    pub tasks: &'a [TaskView],
+/// fetches hold it ([`scopes_of`]), its tasks in whichever read they come in: the page holds whole
+/// tasks, and a command fetches only what is read here.
+pub struct Work<'a, T> {
+    pub tasks: &'a [T],
     /// The `worked_in` relations that say where each task is worked; other relations are passed
     /// over.
     pub relations: &'a [RelationView],
-    pub scopes: &'a [ScopeView],
+    /// Each with its title, which is what [`scope_titles`] names it by.
+    pub scopes: &'a [(ScopeView, TitleView)],
     /// The messages whose authors' scopes are asked for; others are passed over.
-    pub messages: &'a [MessageView],
+    pub messages: &'a [(PlacementView, MessageParts)],
 }
 
 /// The scopes `principal`'s work is in, the scope it worked in most recently first
@@ -322,7 +375,7 @@ pub struct Work<'a> {
 /// messages about; a task worked in several scopes counts in each (docs/DECISIONS.md, D136, "A task
 /// may be worked in several scopes"). Never a scope's owner, which says nothing of who works there
 /// (D108); a scope the work names that `work` does not hold is left out.
-pub fn scopes_of(principal: EntityId, work: &Work) -> Vec<EntityId> {
+pub fn scopes_of<T: RecordViews<Own = TaskView>>(principal: EntityId, work: &Work<'_, T>) -> Vec<EntityId> {
     let mut worked_in: HashMap<EntityId, Vec<EntityId>> = HashMap::new();
     for r in work.relations {
         let counts = r.kind().ok() == Some(RelationKind::WorkedIn) && r.status().ok() == Some(RelationStatus::Accepted);
@@ -338,38 +391,42 @@ pub fn scopes_of(principal: EntityId, work: &Work) -> Vec<EntityId> {
             *at = (*at).max(when);
         }
     };
-    for t in work.tasks {
+    for t in work.tasks.iter().map(RecordViews::own) {
         if ops::assignee_of(t).ok().flatten() == Some(principal) {
             saw(scopes_of_task(t.id()), t.updated().unwrap_or(0));
         }
-        if t.created_by().ok().map(EntityId::from) == Some(principal) {
+        if t.created_by().ok().and_then(|r| r.id().ok()) == Some(principal) {
             saw(scopes_of_task(t.id()), t.created().unwrap_or(0));
         }
     }
-    for s in work.scopes {
-        if s.created_by().ok().map(EntityId::from) == Some(principal) {
+    for (s, _) in work.scopes {
+        if s.created_by().ok().and_then(|r| r.id().ok()) == Some(principal) {
             saw(vec![s.id()], s.created().unwrap_or(0));
         }
     }
-    for m in work.messages {
-        if m.author().ok().map(EntityId::from) != Some(principal) {
+    for (_, (_, written, routing)) in work.messages {
+        if written.by().ok().and_then(|r| r.id().ok()) != Some(principal) {
             continue;
         }
-        let when = m.created().unwrap_or(0);
-        saw(m.scope().ok().flatten().map(EntityId::from).into_iter().collect(), when);
-        if let Some(task) = m.task().ok().flatten().map(EntityId::from) {
+        let when = messages::written_at(written).unwrap_or(0);
+        saw(routing.scope().ok().flatten().and_then(|r| r.id().ok()).into_iter().collect(), when);
+        if let Some(task) = routing.task().ok().flatten().and_then(|r| r.id().ok()) {
             saw(scopes_of_task(task), when);
         }
     }
-    let held: std::collections::HashSet<EntityId> = work.scopes.iter().map(|s| s.id()).collect();
+    let held: std::collections::HashSet<EntityId> = work.scopes.iter().map(|(s, _)| s.id()).collect();
     let mut found: Vec<(EntityId, i64)> = latest.into_iter().filter(|(s, _)| held.contains(s)).collect();
     found.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
     found.into_iter().map(|(s, _)| s).collect()
 }
 
 /// The titles of `scopes`, in their order, as `held` holds them.
-pub fn scope_titles(scopes: &[EntityId], held: &[ScopeView]) -> Vec<String> {
-    scopes.iter().filter_map(|id| held.iter().find(|s| s.id() == *id)).map(|s| s.title().unwrap_or_default()).collect()
+pub fn scope_titles(scopes: &[EntityId], held: &[(ScopeView, TitleView)]) -> Vec<String> {
+    scopes
+        .iter()
+        .filter_map(|id| held.iter().find(|(s, _)| s.id() == *id))
+        .map(|(_, title)| title.title().unwrap_or_default())
+        .collect()
 }
 
 /// The work of some principals, fetched for a command: every task, the relations that say where
@@ -377,8 +434,8 @@ pub fn scope_titles(scopes: &[EntityId], held: &[ScopeView]) -> Vec<String> {
 pub struct Loaded {
     tasks: Vec<TaskView>,
     relations: Vec<RelationView>,
-    scopes: Vec<ScopeView>,
-    messages: Vec<MessageView>,
+    scopes: Vec<(ScopeView, TitleView)>,
+    messages: Vec<(PlacementView, MessageParts)>,
 }
 
 impl Loaded {
@@ -387,12 +444,12 @@ impl Loaded {
         let relations: Vec<RelationView> = graph.fetch("kind = 'worked_in' AND status = 'accepted'").await?;
         let mut messages = Vec::new();
         for p in principals {
-            messages.extend(graph.fetch::<MessageView>(with_id("author = ?", *p)?).await?);
+            messages.extend(graph.fetch::<(PlacementView, MessageParts)>(with_id("Created::by = ?", *p)?).await?);
         }
         Ok(Loaded { tasks: graph.all().await?, relations, scopes: graph.all().await?, messages })
     }
 
-    pub fn work(&self) -> Work<'_> {
+    pub fn work(&self) -> Work<'_, TaskView> {
         Work { tasks: &self.tasks, relations: &self.relations, scopes: &self.scopes, messages: &self.messages }
     }
 }

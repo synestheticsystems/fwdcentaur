@@ -8,7 +8,9 @@ publish = false
 
 # Its own workspace: this crate only ever targets wasm32-unknown-unknown (trunk builds it into
 # dist/, which `fwd` embeds), so the root workspace excludes it and `cargo build --workspace`
-# there stays native. Pins match the root workspace's Ankurah version exactly.
+# there stays native. It asks for the root workspace's version of Ankurah, and the two lock files
+# hold the same one: update them together. Its Commons is of the root workspace's `rev` and
+# features, which it follows and changes with.
 [workspace]
 
 [features]
@@ -19,12 +21,18 @@ wallboard = ["dep:serde", "dep:unicode-width"]
 
 [dependencies]
 fwd-core = { path = "../fwd-core", default-features = false, features = ["wasm"] }
-ankurah = { git = "https://github.com/ankurah/ankurah", rev = "c8df01cc9354a1236d36443476baf7dc65f8ddee", features = ["derive", "wasm"] }
+# `stream`, Ankurah's default, is not asked for, as the root workspace asks for none of it; the page is
+# built with it all the same, since Ankurah's wasm socket client below turns it on whatever this line
+# asks.
+ankurah = { version = "0.10.2", default-features = false, features = ["core", "derive", "wasm"] }
+# The shared components the page names a record's views by (`TitleView`); `messaging` holds what a
+# message says and what it answers.
+ankurah-commons = { git = "https://github.com/ankurah/commons", rev = "0af4df6df043e6662bb06644abcd71ce98a82d40", default-features = false, features = ["cognition", "git", "identity", "messaging", "records", "text", "no-ffi"] }
 # Leptos reads Ankurah signals through the reactive_graph bridge (ReactiveGraphObserver), not
 # the React bindings: never turn on `ankurah/react` here.
-ankurah-signals = { git = "https://github.com/ankurah/ankurah", rev = "c8df01cc9354a1236d36443476baf7dc65f8ddee", features = ["reactive-graph"] }
-ankurah-websocket-client-wasm = { git = "https://github.com/ankurah/ankurah", rev = "c8df01cc9354a1236d36443476baf7dc65f8ddee" }
-ankurah-storage-indexeddb-wasm = { git = "https://github.com/ankurah/ankurah", rev = "c8df01cc9354a1236d36443476baf7dc65f8ddee" }
+ankurah-signals = { version = "0.10.2", features = ["reactive-graph"] }
+ankurah-websocket-client-wasm = "0.10.2"
+ankurah-storage-indexeddb-wasm = "0.10.2"
 leptos = { version = "0.8", features = ["csr"] }
 console_error_panic_hook = "0.1"
 wasm-bindgen = "0.2"

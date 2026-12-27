@@ -8,7 +8,12 @@
 //! the text (`thread::edit_box`). Beneath it hang its replies and the forwards of it (messages
 //! whose `reply_to` is this message), each drawn as the row of its own models. That row is the
 //! message's embedded mode; its list item is who wrote it and how it begins, and its full mode the
-//! row standing alone with its references.
+//! row standing alone with its references. Every place that shows a message with its author names them
+//! as [`author`] does.
+
+mod author;
+
+pub use author::{author, author_beside};
 
 use crate::lozenges::{self, Target};
 use crate::referents::{Child, Listing, Models};
@@ -16,7 +21,9 @@ use crate::session::{self, graph};
 use crate::thread::{self, Actions, Editor, Hooks, Link, Model, Query, RowAt, Sending, ThreadState};
 use crate::{empty, fmt, references, steps, store};
 use ankurah::EntityId;
-use fwd_core::model::{MessageStatus, MessageView, Priority};
+use ankurah_commons::records::EditedView;
+use fwd_core::messages;
+use fwd_core::model::{MessagePriority, MessageRoutingView, MessageStatus, PlacementView};
 use fwd_core::ops::{self, MessageContext};
 use fwd_core::{routing, rules};
 use leptos::prelude::*;
@@ -34,29 +41,29 @@ pub fn open(parent: EntityId, link: Link) -> Option<Query> {
 /// The messages beneath the message `parent` through `link`.
 pub fn listing(parent: EntityId, link: Link, query: Option<&Query>) -> Listing<EntityId, Model, Link> {
     match link {
-        Link::Replies => thread::from_messages(query, |m| {
+        Link::Replies => thread::from_messages(query, |(placement, (message, written, _))| {
             // From the member's own state: a member whose `reply_to` moved on can linger in the
             // query's results.
             // A forward is a reply addressed to someone; its row says to whom.
-            (m.reply_to().ok().flatten().map(EntityId::from) == Some(parent)).then(|| Child {
-                id: m.id(),
+            (message.reply_to().ok().flatten().and_then(|r| r.id().ok()) == Some(parent)).then(|| Child {
+                id: placement.id(),
                 models: Models::one(Model::Message),
                 link,
                 label: String::new(),
-                created: m.created().unwrap_or(0),
+                created: messages::written_at(written).unwrap_or(0),
             })
         }),
         other => Listing::Failed(format!("a message does not follow {other:?}")),
     }
 }
 
-/// Whom a message asks, when it asks someone: a principal's handle; for a question asked of no one
-/// in particular (`asks: project`), "the scope" and the name of the scope it asks, whose triage
-/// agent answers it (`asks_scope`), or "the project" for one that asks no scope, which the triage
-/// agent that serves the whole project answers (docs/DECISIONS.md, D122). A question from before
-/// 2026-09-29 that `fwd admin migrate` has not carried over shows the word it held, `supervisor`.
-pub fn addressee(m: &MessageView) -> Option<String> {
-    let context: Value = m.context().map(Into::into).unwrap_or(Value::Null);
+/// Whom a message asks, as its routing says, when it asks someone: a principal's handle; for a
+/// question asked of no one in particular (`asks: project`), "the scope" and the name of the scope
+/// it asks, whose triage agent answers it (`asks_scope`), or "the project" for one that asks no
+/// scope, which the triage agent that serves the whole project answers (docs/DECISIONS.md, D122). A
+/// `to` that is no principal's id is shown as the word it holds.
+pub fn addressee(routing: &MessageRoutingView) -> Option<String> {
+    let context: Value = routing.context().map(Into::into).unwrap_or(Value::Null);
     if context[ops::ASKS_KEY].as_str() == Some(ops::ASKS_PROJECT) {
         return Some(match context[ops::ASKS_SCOPE_KEY].as_str().and_then(|s| s.parse::<EntityId>().ok()) {
             Some(scope) => format!("the scope {}", store::scope_label(scope)),
@@ -72,9 +79,10 @@ pub fn addressee(m: &MessageView) -> Option<String> {
 /// own only when it is another still (`store::handle_beside`).
 pub fn name(id: EntityId) -> Option<String> {
     let m = store::message(id)?;
-    let author = m.author().ok().map(|a| store::handle_beside(EntityId::from(a), &m)).unwrap_or_default();
-    let text = references::plain(&ops::text(m.content()).unwrap_or_default());
-    Some(store::named(format!("{author} “{}”", fmt::truncate(&text, 60)), &m))
+    let author = author_beside(&m);
+    let (placement, (message, ..)) = &m;
+    let text = references::plain(&ops::text(message.content()).unwrap_or_default());
+    Some(store::named(format!("{author} “{}”", fmt::truncate(&text, 60)), placement))
 }
 
 /// The lozenge mode: its author and its first words.
@@ -90,10 +98,11 @@ pub fn list_item(id: EntityId) -> AnyView {
             let absent = format!("{}: {}", fmt::short(id), empty::absent(id, Some(Model::Message)));
             return view! { <span class="list-item muted">{absent}</span> }.into_any();
         };
-        let author = m.author().ok().map(|a| store::handle_of(EntityId::from(a))).unwrap_or_default();
-        let text = references::plain(&ops::text(m.content()).unwrap_or_default());
+        let author = author(&m);
+        let (_, (message, _, routing)) = &m;
+        let text = references::plain(&ops::text(message.content()).unwrap_or_default());
         let first = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("").to_string();
-        let resolved = m.status().ok() == Some(MessageStatus::Resolved);
+        let resolved = routing.status().ok() == Some(MessageStatus::Resolved);
         view! {
             <span class="list-item message-item">
                 <span class="author">{author}</span>
@@ -142,50 +151,64 @@ fn successors_of(author: EntityId) -> Vec<EntityId> {
     routing::Successors::of(&store::principals()).chain(author)
 }
 
+/// When the text of the message `message` was last edited, in milliseconds since the Unix epoch, and by
+/// whom; none for one never edited, and for one whose edit cannot be read. A message carries what says so
+/// only from its first edit on, after the page has drawn it, and no query of the page names it. So it is
+/// looked for at each drawing, with no wait, since a drawing cannot wait and a component of the Commons is
+/// known by the ids it was minted with; and the closure this is read in runs again at any change to the
+/// message, its first edit among them.
+fn last_edit(message: &PlacementView) -> Option<(i64, Option<EntityId>)> {
+    message.track();
+    messages::last_edit(&message.cast::<EditedView>().ok()?).ok()
+}
+
 #[component]
 pub fn MessageRow(state: ThreadState, at: RowAt) -> impl IntoView {
     let (id, row) = (at.id, at.appearance);
     // Changes only when the message arrives or goes: each field below is read inside its own
     // closure, which redraws when the message changes.
     let message = Memo::new(move |_| store::message(id));
-    let author_id = move || message.get().and_then(|m| m.author().ok()).map(EntityId::from);
-    let author = move || author_id().map(store::handle_of);
-    let to = move || message.get().and_then(|m| addressee(&m));
+    let author_id = move || message.get().and_then(|(_, (_, written, _))| written.by().ok()).and_then(|r| r.id().ok());
+    let author = move || message.get().map(|m| author(&m));
+    let to = move || message.get().and_then(|(_, (_, _, routing))| addressee(&routing));
     let meta = move || {
-        message.get().map(|m| {
-            let ago = fmt::ago(m.created().unwrap_or(0));
+        message.get().map(|(placement, (_, written, routing))| {
+            let ago = fmt::ago(messages::written_at(&written).unwrap_or(0));
             // A question's priority says how soon it wants an answer; a reply only repeats it.
-            let said = match addressee(&m) {
-                Some(_) => format!("{ago} · {}", m.priority().map(|p| p.to_string()).unwrap_or_default()),
+            let said = match addressee(&routing) {
+                Some(_) => format!("{ago} · {}", routing.priority().map(|p| p.to_string()).unwrap_or_default()),
                 None => ago,
             };
             // Its text changed after it was sent, so a reader who saw it before knows to look again;
             // and when an agent that succeeded its author changed it, the row names that agent,
             // since the words are no longer all the author's.
-            let author = m.author().ok().map(EntityId::from);
-            let by = m.edited_by().ok().flatten().map(EntityId::from).filter(|by| Some(*by) != author);
-            match (m.edited().ok().flatten(), by) {
-                (Some(edited), Some(by)) => {
+            let author = written.by().ok().and_then(|r| r.id().ok());
+            match last_edit(&placement).map(|(edited, by)| (edited, by.filter(|by| Some(*by) != author))) {
+                Some((edited, Some(by))) => {
                     format!("{said} · edited by {}, {}", store::handle_of(by), fmt::clock(edited))
                 }
-                (Some(edited), None) => format!("{said} · edited, {}", fmt::clock(edited)),
-                (None, _) => said,
+                Some((edited, None)) => format!("{said} · edited, {}", fmt::clock(edited)),
+                None => said,
             }
         })
     };
-    let status = move || message.get().and_then(|m| m.status().ok());
+    let status = move || message.get().and_then(|(_, (_, _, routing))| routing.status().ok());
     let open = move || status() == Some(MessageStatus::Active);
     let content = move || {
-        let text = message.get().map(|m| ops::text(m.content()).unwrap_or_default()).unwrap_or_default();
-        references::content(&text)
+        let text = message.get().map(|(_, (said, ..))| ops::text(said.content()).unwrap_or_default());
+        references::content(&text.unwrap_or_default())
     };
     let (reply, report, me) = (state.edit(&at), state.report(row), state.me);
     let editing = state.editing(row);
-    // The box opens on the text as its author would type it again: names, not ids.
-    let start_edit = move || {
-        let stored = message.get_untracked().map(|m| ops::text(m.content()).unwrap_or_default()).unwrap_or_default();
-        state.start_edit(row, references::editable(&stored));
-    };
+    // The box opens on the text as its author would type it again: names, not ids. A memo works it
+    // out, and not the handler of the click that opens the box, which runs with the row's owner:
+    // what each click named would stay named until the row goes, where the memo gives it back when
+    // it runs again. The memo first runs at the first such click.
+    let retyped = Memo::new(move |_| {
+        let stored = message.get().map(|(_, (said, ..))| ops::text(said.content()).unwrap_or_default());
+        references::editable(&stored.unwrap_or_default())
+    });
+    let start_edit = move || state.start_edit(row, retyped.get_untracked());
     let text = move || {
         if editing.get() {
             thread::edit_box(state, row, EDIT)
@@ -239,7 +262,9 @@ const REPLY: Editor = Editor { placeholder: "your reply", send: send_reply };
 /// does.
 fn send_reply(me: EntityId, parent: EntityId, text: String) -> Sending {
     Box::pin(async move {
-        let priority = store::message(parent).and_then(|m| m.priority().ok()).unwrap_or(Priority::Next);
+        let priority = store::message(parent)
+            .and_then(|(_, (_, _, routing))| routing.priority().ok())
+            .unwrap_or(MessagePriority::Next);
         let mc = MessageContext { reply_to: Some(parent), ..Default::default() };
         ops::post_message(&graph(), me, &text, priority, mc).await.map_err(|e| e.to_string())
     })

@@ -10,7 +10,7 @@ use crate::cards::Notifications;
 use crate::route::{self, Route};
 use crate::scope_filter::{self, HeaderScope, ScopeChoice};
 use crate::session::{self, graph};
-use crate::{anchors, companion, decisions, graph, inbox, lozenges, questions, scopes, tasks};
+use crate::{anchors, back, companion, decisions, graph, inbox, lozenges, questions, scopes, tasks};
 use crate::{clock, fmt, speech, store, waiting};
 use ankurah::signals::Get as AnkurahGet;
 use ankurah::EntityId;
@@ -62,18 +62,21 @@ fn Shell() -> impl IntoView {
         }
     });
     // The scope the Questions, Tasks, Decisions and Graph pages list by, one choice for the four,
-    // which each of their routes carries: none until the page has picked the one it opens on.
+    // which each of their routes carries: none until the page has picked the one it opens on, or
+    // while it cannot tell which one its address names.
     let scope = scope_filter::follow(route.clone());
     // A route naming an id a record had before it was renumbered, from a bookmark or a note, is
-    // put in place of by the route naming the record now, once the daemon has answered the
-    // standing queries that say which ids are former ones.
+    // put in place of by the route naming the record now, as the daemon answers for each id of the
+    // route that the page lists no record by (`store::current`): one naming two may be replaced
+    // twice.
     Effect::new({
         let route = route.clone();
         move |_| {
             let here = route.get();
             if store::standing_loaded() {
-                let now = untrack(|| here.with_ids(store::current));
+                let now = here.with_ids(store::current);
                 if now != here {
+                    back::remember_renumbered(&here, &now);
                     route::replace(now);
                 }
             }

@@ -21,7 +21,8 @@ pub enum Found {
     Unreached(NotAnswering),
     /// A process holds the lifetime lock and names no daemon there that runs.
     Unnamed,
-    /// Another command holds the bootstrap lock, starting the daemon or looking for it.
+    /// Another command holds the bootstrap lock, starting the daemon or looking for it, and no daemon
+    /// that has listened holds the lifetime lock.
     Busy,
     /// No process holds the lifetime lock: no daemon runs.
     Absent,
@@ -30,13 +31,15 @@ pub enum Found {
 /// Finds this runtime directory's daemon, without waiting and without starting one. Whether a
 /// process that no record names holds the lifetime lock only the lock tells, by being taken for a
 /// moment, so that is asked only under the bootstrap lock ([`classify`]); while another command
-/// holds that, the answer is [`Found::Busy`].
+/// holds that, the answer is [`Found::Busy`]. So it is of a daemon that has not begun to listen, which
+/// whoever holds the bootstrap lock may be starting, on a large store for a while: to name it would hand
+/// the line that ends it to every command that asks meanwhile.
 pub async fn find(paths: &Paths) -> Result<Found> {
     let unanswered = match probe(paths).await? {
         Probe::Answering(running) => return Ok(Found::Answering(running)),
         Probe::Unanswered(unanswered) => unanswered,
     };
-    if let Some(daemon) = not_answering(paths, &unanswered)? {
+    if let Some(daemon) = not_answering(paths, &unanswered)?.filter(|daemon| daemon.why != Unreached::NotListening) {
         return Ok(Found::Unreached(daemon));
     }
     // A lifetime lock that was never created was never held; nothing in fwd removes it.
@@ -271,5 +274,24 @@ mod tests {
         File::create(paths.lifetime_lock()).expect("the lock file");
         let _bootstrap = try_lock(&paths.bootstrap_lock()).expect("the bootstrap lock").expect("free");
         assert!(matches!(find(&paths).await.expect("found"), Found::Busy));
+    }
+
+    /// While another command holds the bootstrap lock, a daemon that has not begun to listen is not named,
+    /// since that command may be starting it; one that has listened is, since no start is in hand there.
+    #[tokio::test]
+    async fn of_the_daemons_no_command_reaches_one_that_may_be_starting_is_busy() {
+        let dir = tempfile::tempdir().expect("a temp dir");
+        let paths = paths(dir.path());
+        let lock = try_lock(&paths.lifetime_lock()).expect("the lock").expect("free");
+        let _bootstrap = try_lock(&paths.bootstrap_lock()).expect("the bootstrap lock").expect("free");
+        let this = LockHolder::this_process().expect("this process").expect("named");
+        LockHolder { listening_on: Some(4242), ..this }.write(&lock).expect("written");
+        match find(&paths).await.expect("found") {
+            Found::Unreached(daemon) => assert_eq!(daemon.why, Unreached::PortFileMissing { port: 4242 }),
+            other => panic!("found {other:?} where the daemon has listened"),
+        }
+        this.write(&lock).expect("written");
+        let found = find(&paths).await.expect("found");
+        assert!(matches!(found, Found::Busy), "found {found:?} where the daemon has not begun to listen");
     }
 }

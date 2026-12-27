@@ -5,20 +5,26 @@
 //! online backup (`copy_database` says why never as a file), every other file as it is, leaving
 //! out logs, locks and files still being written. It checks each copied database with SQLite's
 //! integrity check, writes a manifest naming every file with its size and SHA-256 last, and then
-//! removes the oldest backups of the same data folder beyond the number to keep. `restore` checks
-//! a backup against its manifest and copies it into a data folder that is empty or does not exist
-//! yet, so it never overwrites a graph, and never into the data folder while this environment's
-//! daemon serves it. See docs/design/daemon.md, "Backups".
+//! removes the oldest backups of the same data folder, in this build's format, beyond the number to
+//! keep. `restore` checks a backup against its manifest and copies it into a data folder that is
+//! empty or does not exist yet, so it never overwrites a graph, and never into the data folder while
+//! this environment's daemon serves it. Both say when the daemon would refuse the folder they read or
+//! wrote (`store_signpost`). See docs/design/daemon.md, "Backups".
+
+mod files;
+mod prune;
 
 use crate::daemon::{read_port_file, try_lock};
 use crate::project::{fsync_dir, Index, NamedProject, Paths};
+use crate::store_signpost::{is_database, FolderState, RefusedFolder};
 use anyhow::{anyhow, bail, Context as _, Result};
+use files::files_under;
+use prune::{prune, Pruned};
 use rusqlite::backup::{Backup, StepResult};
 use rusqlite::{Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs::File;
-use std::io::Read;
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 
@@ -26,8 +32,16 @@ use std::time::Duration;
 /// backup, so neither pruning nor a restore takes it for one.
 pub const MANIFEST: &str = "backup.json";
 
-/// The manifest's layout; a restore refuses a backup whose format is later than this build's.
-const FORMAT: u32 = 1;
+/// What a backup is made of, its manifest's layout and the store it holds; a restore refuses a backup
+/// whose format is later than this build's.
+///
+/// Format 1: the store is in the format before Ankurah 0.10, or each project has one of its own.
+///
+/// Format 2: the store is in the format that began with Ankurah 0.10, which a build that writes
+/// format 1 cannot read; or the folder is one the daemon refuses, since every project still has a
+/// store of its own, in the format before Ankurah 0.10. That folder is copied as it is, and only a
+/// build that writes format 2 restores it.
+const FORMAT: u32 = 2;
 
 /// What a backup holds, as its manifest records it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -72,6 +86,18 @@ pub struct Taken {
     pub kept: Vec<PathBuf>,
     /// The older ones removed so that no more than `keep` remain.
     pub removed: Vec<PathBuf>,
+    /// How many backups of this data folder taken on this machine are in another format than this
+    /// build's: they are neither counted nor removed, since this build could not take one again.
+    #[serde(skip_serializing_if = "is_zero")]
+    pub other_format_left: usize,
+    /// Why the daemon would refuse the data folder, when it would: the backup holds what is there
+    /// all the same.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub folder_refused: Option<RefusedFolder>,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 /// What `restore` did.
@@ -83,6 +109,9 @@ pub struct Restored {
     pub backup: PathBuf,
     #[serde(flatten)]
     pub manifest: Manifest,
+    /// Why the daemon would refuse the folder written, when it would.
+    #[serde(skip)]
+    pub folder_refused: Option<RefusedFolder>,
 }
 
 /// Where backups go unless the person names another folder: beside the data folder, named after
@@ -98,6 +127,12 @@ pub fn default_dir(paths: &Paths) -> PathBuf {
 /// The backup is built in a partial folder and named only once every database in it has passed
 /// the integrity check and its manifest is written; on any failure the partial folder goes and no
 /// older backup is removed, so a run that fails never costs a good backup.
+///
+/// A folder whose store is of the format before Ankurah 0.10 is refused, since this build opens no
+/// such store and a backup copies a database through SQLite. Any other folder the daemon would refuse
+/// is copied, so that nothing in it is lost, and the answer says why it would: one whose every project
+/// still has a store of its own among them, though those stores are of that former format too and are
+/// copied through SQLite as any database is.
 pub fn take(paths: &Paths, to: &Path, keep: usize) -> Result<Taken> {
     let data_dir = resolved(&paths.data_dir)?;
     let to = resolved(to)?;
@@ -116,6 +151,10 @@ pub fn take(paths: &Paths, to: &Path, keep: usize) -> Result<Taken> {
             data_dir.display()
         );
     }
+    let folder_refused = refusal_of(paths, &data_dir)?;
+    if let Some(refusal @ (RefusedFolder::FormerStore { .. } | RefusedFolder::TwoStores { .. })) = folder_refused {
+        return Err(refusal.into());
+    }
     create_private_dir(&to)?;
     let taken = crate::now_ms();
     let name = LocalTime::at(taken).folder_name();
@@ -132,9 +171,15 @@ pub fn take(paths: &Paths, to: &Path, keep: usize) -> Result<Taken> {
             return Err(e.context(format!("nothing was backed up into {}, and no backup was removed", to.display())));
         }
     };
-    let (kept, removed) = prune(&to, &backup, &manifest, keep)
+    let Pruned { kept, removed, other_format_left } = prune(&to, &backup, &manifest, keep)
         .with_context(|| format!("the backup {} is written, but removing the older ones failed", backup.display()))?;
-    Ok(Taken { backup, manifest, keep, kept, removed })
+    Ok(Taken { backup, manifest, keep, kept, removed, other_format_left, folder_refused })
+}
+
+/// Why the daemon would refuse `data_dir` as the data folder of `paths`, when it would.
+fn refusal_of(paths: &Paths, data_dir: &Path) -> Result<Option<RefusedFolder>> {
+    let there = Paths { data_dir: data_dir.to_path_buf(), ..paths.clone() };
+    Ok(FolderState::read(&there)?.refusal())
 }
 
 /// Copies every file of the data folder into `partial`, checks each database copied, and writes
@@ -196,40 +241,6 @@ fn settle(to: &Path, partial: &Path, name: &str) -> Result<PathBuf> {
             Err(e) => return Err(e).with_context(|| format!("naming the backup {}", candidate.display())),
         }
     }
-}
-
-/// Removes the oldest backups of `manifest`'s data folder taken on its machine from `to`, so that
-/// `keep` remain with `new` among them, and returns the ones kept, newest first, and the ones
-/// removed. A folder counts only when its manifest names the same machine and data folder: nothing
-/// else in `to`, whether another machine's backups, another data folder's, a partial backup or a
-/// folder of the person's, is counted or removed.
-fn prune(to: &Path, new: &Path, manifest: &Manifest, keep: usize) -> Result<(Vec<PathBuf>, Vec<PathBuf>)> {
-    let mut older = Vec::new();
-    for entry in std::fs::read_dir(to).with_context(|| format!("listing {}", to.display()))? {
-        let entry = entry?;
-        let path = entry.path();
-        let partial = path.extension().is_some_and(|e| e == "partial");
-        if path == new || partial || !entry.file_type()?.is_dir() {
-            continue;
-        }
-        let Ok(other) = read_manifest(&path) else { continue };
-        if other.host == manifest.host && other.data_dir == manifest.data_dir {
-            older.push((other.taken, path));
-        }
-    }
-    older.sort_by(|a, b| b.cmp(a));
-    let removed: Vec<PathBuf> =
-        older.split_off(keep.saturating_sub(1).min(older.len())).into_iter().map(|(_, path)| path).collect();
-    for path in &removed {
-        match std::fs::remove_dir_all(path) {
-            Ok(()) => {}
-            // A backup run at the same moment removed it first.
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-            Err(e) => return Err(e).with_context(|| format!("removing the old backup {}", path.display())),
-        }
-    }
-    let kept = std::iter::once(new.to_path_buf()).chain(older.into_iter().map(|(_, path)| path)).collect();
-    Ok((kept, removed))
 }
 
 /// Copies the backup in `from` into the data folder `into`, which must be empty or not exist, so
@@ -295,7 +306,9 @@ pub fn restore(paths: &Paths, from: &Path, into: &Path) -> Result<Restored> {
         let _ = std::fs::remove_dir_all(&staging);
         return Err(e.context(format!("nothing was restored into {}", into.display())));
     }
-    Ok(Restored { into, backup: from, manifest })
+    let folder_refused = refusal_of(paths, &into)
+        .with_context(|| format!("{} is restored, but reading it again failed", into.display()))?;
+    Ok(Restored { into, backup: from, manifest, folder_refused })
 }
 
 /// This environment's daemon lifetime lock, held for as long as a restore writes into the data
@@ -446,46 +459,6 @@ fn open_database(path: &Path, flags: OpenFlags) -> rusqlite::Result<Connection> 
     let conn = Connection::open_with_flags(path, flags)?;
     ankurah_storage_sqlite::register_id_bytes(&conn)?;
     Ok(conn)
-}
-
-/// True when the file begins with the header every SQLite database begins with.
-fn is_database(path: &Path) -> Result<bool> {
-    let mut head = [0u8; 16];
-    let mut file = File::open(path).with_context(|| format!("opening {}", path.display()))?;
-    match file.read_exact(&mut head) {
-        Ok(()) => Ok(&head == b"SQLite format 3\0"),
-        Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => Ok(false),
-        Err(e) => Err(e).with_context(|| format!("reading {}", path.display())),
-    }
-}
-
-/// Every file under `root` a backup copies, relative to `root`, in order. Folders are walked;
-/// symbolic links and what `left_out` names are skipped.
-fn files_under(root: &Path) -> Result<Vec<PathBuf>> {
-    let mut files = Vec::new();
-    let mut folders = vec![root.to_path_buf()];
-    while let Some(folder) = folders.pop() {
-        for entry in std::fs::read_dir(&folder).with_context(|| format!("listing {}", folder.display()))? {
-            let entry = entry?;
-            let kind = entry.file_type()?;
-            if kind.is_dir() {
-                folders.push(entry.path());
-            } else if kind.is_file() && !left_out(&entry.file_name().to_string_lossy()) {
-                files.push(entry.path().strip_prefix(root)?.to_path_buf());
-            }
-        }
-    }
-    files.sort();
-    Ok(files)
-}
-
-/// The files a backup leaves out: logs (`daemon.log`, and the per-project logs of earlier
-/// builds), lock files, files a writer is still writing (`.tmp`), and a database's `-wal`,
-/// `-shm` and `-journal`, whose committed content the database's own copy already holds.
-fn left_out(name: &str) -> bool {
-    name.ends_with(".log")
-        || name.contains(".log.")
-        || [".lock", ".tmp", "-wal", "-shm", "-journal"].iter().any(|suffix| name.ends_with(suffix))
 }
 
 /// `relative` with `/` between its parts, as the manifest records paths.
@@ -708,13 +681,16 @@ mod tests {
     fn a_backup_holds_the_writes_still_in_the_log_and_leaves_out_logs_and_temporary_files() -> Result<()> {
         let root = tempfile::tempdir()?;
         let (paths, _daemon) = data_folder(root.path())?;
-        assert!(paths.data_dir.join("store.sqlite-wal").metadata()?.len() > 0, "the rows are in the log");
+        assert!(paths.data_dir.join("store-0.10.sqlite-wal").metadata()?.len() > 0, "the rows are in the log");
 
         let taken = take(&paths, &root.path().join("backups"), 7)?;
         let names: Vec<&str> = taken.manifest.files.iter().map(|entry| entry.path.as_str()).collect();
         let id = &taken.manifest.projects[0].id;
-        assert_eq!(names, [format!("projects/{id}/checkouts.json"), "projects.toml".into(), "store.sqlite".into()]);
-        let copy = Connection::open(taken.backup.join("store.sqlite"))?;
+        assert_eq!(
+            names,
+            [format!("projects/{id}/checkouts.json"), "projects.toml".into(), "store-0.10.sqlite".into()]
+        );
+        let copy = Connection::open(taken.backup.join("store-0.10.sqlite"))?;
         let rows: i64 = copy.query_row("SELECT count(*) FROM task", [], |row| row.get(0))?;
         assert_eq!(rows, 100, "the copy holds what the log held");
         let files: Vec<String> = std::fs::read_dir(&taken.backup)?
@@ -743,18 +719,5 @@ mod tests {
             assert!(inside(path).is_err(), "{path:?} is refused");
         }
         assert_eq!(inside("projects/a/anchors.sqlite").ok(), Some(PathBuf::from("projects/a/anchors.sqlite")));
-    }
-
-    #[test]
-    fn logs_locks_temporary_files_and_a_databases_companions_are_left_out() {
-        for name in ["daemon.log", "daemon.log.legacy", "fwdd.log", "projects.toml.lock", "checkouts.json.tmp"] {
-            assert!(left_out(name), "{name}");
-        }
-        for name in ["store.sqlite-wal", "store.sqlite-shm", "anchors.sqlite-journal"] {
-            assert!(left_out(name), "{name}");
-        }
-        for name in ["store.sqlite", "anchors.sqlite", "checkouts.json", "checkouts.json.corrupt", "identity.toml"] {
-            assert!(!left_out(name), "{name}");
-        }
     }
 }

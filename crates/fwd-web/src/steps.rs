@@ -191,9 +191,11 @@ pub fn checked_with<I: Copy + Ord>(
 /// so that its resolve button says so. A message on no highlight checks none, and its button reads
 /// nothing more.
 pub fn checked_by_resolving(message: EntityId) -> Vec<EntityId> {
-    let highlight = store::message(message).and_then(|m| m.anchor().ok().flatten()).map(EntityId::from);
+    let highlight = store::message(message)
+        .and_then(|(_, (_, _, routing))| routing.anchor().ok().flatten())
+        .and_then(|r| r.id().ok());
     let Some(highlight) = highlight else { return Vec::new() };
-    let first = anchor_row::first_thread(highlight).map(|m| m.id());
+    let first = anchor_row::first_thread(highlight).map(|(placement, _)| placement.id());
     checked_with(message, Some(highlight), first, edges(&store::relations_of(highlight)))
 }
 
@@ -270,7 +272,7 @@ fn focus_step(edge: EntityId) {
 /// The title of the task whose checklist the step `edge` is on, from the page's relations.
 fn task_of_step(edge: EntityId) -> Option<String> {
     let task = store::relation(edge)?.to_id().ok()?;
-    store::task(task).map(|t| store::named(t.title().unwrap_or_default(), &t))
+    store::task(task).map(|(t, (title, ..))| store::named(title.title().unwrap_or_default(), &t))
 }
 
 /// Goes where a click on the step's lozenge would.
@@ -317,7 +319,9 @@ pub fn Steps(task: EntityId) -> impl IntoView {
     let may_remove = Memo::new(move |_| {
         let me = session::acting().get().map(|p| p.id());
         store::task(task)
-            .and_then(|t| Some(offers_remove(t.created_by().ok()?.into(), ops::assignee_of(&t).ok().flatten(), me)))
+            .and_then(|(t, _)| {
+                Some(offers_remove(t.created_by().ok()?.id().ok()?, ops::assignee_of(&t).ok().flatten(), me))
+            })
             .unwrap_or(false)
     });
     // The step whose removal is open beneath its line, the reason written for it, whether to retire
@@ -404,7 +408,8 @@ pub fn Steps(task: EntityId) -> impl IntoView {
         let (edge, entity) = (step.edge, step.entity);
         let checked = Memo::new(move |_| steps.with(|all| all.iter().any(|s| s.edge == edge && s.checked)));
         // The first thread on a highlight, which the box moves with the step; none for any other step.
-        let thread = Memo::new(move |_| anchor_row::first_thread(entity).and_then(|m| m.status().ok()));
+        let thread =
+            Memo::new(move |_| anchor_row::first_thread(entity).and_then(|(_, (_, _, routing))| routing.status().ok()));
         let pressing = move || box_words(checked.get(), thread.get().is_some());
         let models = Memo::new(move |_| modes::models_of(entity));
         let open = Memo::new(move |_| expanded.with(|e| e.contains(&edge)));

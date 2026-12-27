@@ -4,6 +4,7 @@
 
 use ankurah::property::{Json, Ref};
 use ankurah::{policy::DEFAULT_CONTEXT, EntityId};
+use ankurah_commons::git::Repository;
 use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::Result;
 use fwd_core::anchoring::{self, git, Label, Method};
@@ -256,10 +257,12 @@ async fn a_message_refused_on_new_lines_leaves_no_highlight_and_no_step() -> Res
 
     let on = highlight_in(&graph, me, &root, Some((3, 8))).await?;
     assert!(matches!(on, ops::Highlight::New(_)), "no highlight holds the lines yet");
-    refused(ops::post_on_highlight(&graph, me, typo, Priority::Now, asked(), on).await.expect_err("a question"));
+    refused(ops::post_on_highlight(&graph, me, typo, MessagePriority::Now, asked(), on).await.expect_err("a question"));
     let on = highlight_in(&graph, me, &root, Some((3, 8))).await?;
     refused(
-        ops::post_on_highlight(&graph, me, typo, Priority::Next, Default::default(), on).await.expect_err("a comment"),
+        ops::post_on_highlight(&graph, me, typo, MessagePriority::Next, Default::default(), on)
+            .await
+            .expect_err("a comment"),
     );
     let on = highlight_in(&graph, me, &root, Some((3, 8))).await?;
     refused(ops::add_highlight_step(&graph, me, task, on, Some(typo)).await.expect_err("a step's comment"));
@@ -267,11 +270,12 @@ async fn a_message_refused_on_new_lines_leaves_no_highlight_and_no_step() -> Res
     assert!(ops::steps(&graph, task).await?.is_empty(), "nor a step");
 
     let on = highlight_in(&graph, me, &root, Some((3, 8))).await?;
-    let (question, lines) = ops::post_on_highlight(&graph, me, "why a loop?", Priority::Now, asked(), on).await?;
+    let (question, lines) =
+        ops::post_on_highlight(&graph, me, "why a loop?", MessagePriority::Now, asked(), on).await?;
     let anchors: Vec<EntityId> = ops::anchors_in_path(&graph, "ws.rs").await?.iter().map(|a| a.id()).collect();
     assert_eq!(anchors, vec![lines], "the question's highlight");
-    let m: MessageView = graph.get(question).await?;
-    assert_eq!(m.anchor()?.map(EntityId::from), Some(lines), "the question is on it");
+    let (_, m): (PlacementView, MessageRoutingView) = graph.get(question).await?;
+    assert_eq!(m.anchor()?.map(|r| r.id()).transpose()?, Some(lines), "the question is on it");
 
     let on = highlight_in(&graph, me, &root, Some((3, 8))).await?;
     assert!(matches!(on, ops::Highlight::Made(id) if id == lines), "the lines are that highlight now");
@@ -280,8 +284,8 @@ async fn a_message_refused_on_new_lines_leaves_no_highlight_and_no_step() -> Res
     let on = highlight_in(&graph, me, &root, Some((3, 8))).await?;
     let (step, edge, comment) = ops::add_highlight_step(&graph, me, task, on, Some("start here")).await?;
     assert_eq!(step, lines);
-    let c: MessageView = graph.get(comment.expect("a comment")).await?;
-    assert_eq!(c.anchor()?.map(EntityId::from), Some(lines), "the comment beside the step");
+    let (_, c): (PlacementView, MessageRoutingView) = graph.get(comment.expect("a comment")).await?;
+    assert_eq!(c.anchor()?.map(|r| r.id()).transpose()?, Some(lines), "the comment beside the step");
 
     // A new highlight, its step and its comment.
     let on = highlight_in(&graph, me, &root, None).await?;
@@ -289,7 +293,105 @@ async fn a_message_refused_on_new_lines_leaves_no_highlight_and_no_step() -> Res
     assert_ne!(whole, lines);
     let steps: Vec<EntityId> = ops::steps(&graph, task).await?.iter().map(|r| r.id()).collect();
     assert_eq!(steps, vec![edge, second], "the new highlight is the next step");
-    let c: MessageView = graph.get(comment.expect("a comment")).await?;
-    assert_eq!(c.anchor()?.map(EntityId::from), Some(whole));
+    let (_, c): (PlacementView, MessageRoutingView) = graph.get(comment.expect("a comment")).await?;
+    assert_eq!(c.anchor()?.map(|r| r.id()).transpose()?, Some(whole));
+    Ok(())
+}
+
+/// Records a repository answering to the upstream `url`, whatever the project records already, as
+/// one of two commands that register one upstream at once does.
+async fn record_repository(graph: &ProjectGraph, url: &str) -> Result<EntityId> {
+    let trx = graph.begin();
+    let repository = Repository {
+        name: "simulator".into(),
+        remote_urls: Json::new(serde_json::json!([url])),
+        default_branch: "main".into(),
+    };
+    let id = trx.create(&(Placement { project: trx.project() }, repository)).await?.0.id();
+    trx.commit().await?;
+    Ok(id)
+}
+
+/// Two records of the upstream that `root` is a clone of: the one a command in `root` takes, which
+/// has the lesser id, and the other.
+async fn recorded_twice(graph: &ProjectGraph, root: &Path) -> Result<[EntityId; 2]> {
+    let url = git(root, &["remote", "get-url", "origin"])?.trim().to_string();
+    let mut ids = [record_repository(graph, &url).await?, record_repository(graph, &url).await?];
+    ids.sort();
+    assert_eq!(ops::ensure_repo(graph, root).await?, ids[0], "a command takes the record of the lesser id");
+    Ok(ids)
+}
+
+/// Where a project records one upstream twice, a comment on lines highlighted under the record that
+/// commands do not take joins that highlight's thread, and so does whatever is put on a whole file.
+/// Lines no highlight holds get theirs under the record commands take, and the highlight of the
+/// same file in another repository, with the same content, is not joined.
+#[tokio::test]
+async fn a_comment_joins_the_highlight_made_under_the_other_record_of_its_upstream() -> Result<()> {
+    let graph = project().await?;
+    let me = ops::ensure_principal(&graph, "dnorman", "Daniel", PrincipalKind::Human, None).await?;
+    let dir = tempfile::tempdir()?;
+    let origin = upstream(dir.path())?;
+    let root = clone(dir.path(), &origin, "work")?;
+    let [taken, other] = recorded_twice(&graph, &root).await?;
+    let compiler = record_repository(&graph, "git@example.com:acme/compiler.git").await?;
+    let lines = anchoring::form(&root, "ws.rs", 3, 8)?;
+    let file = anchoring::form_whole_file(&root, "ws.rs")?;
+    let comment = |text: &'static str, on| {
+        ops::post_on_highlight(&graph, me, text, MessagePriority::Next, Default::default(), on)
+    };
+
+    let on = ops::highlight(&graph, me, other, &lines).await?;
+    let (first, held) = comment("why a loop?", on).await?;
+    let whole = ops::create_anchor(&graph, me, other, &file).await?;
+    assert_eq!(graph.get::<CodeAnchorView>(held).await?.repo()?, other);
+
+    let (second, joined) = comment("and no backoff?", highlight_in(&graph, me, &root, Some((3, 8))).await?).await?;
+    assert_eq!(joined, held, "the comment is on the highlight the lines have");
+    let mut thread: Vec<EntityId> =
+        ops::messages_about(&graph, "anchor", held).await?.iter().map(|(placement, _)| placement.id()).collect();
+    thread.sort();
+    let mut both = vec![first, second];
+    both.sort();
+    assert_eq!(thread, both);
+    assert_eq!(anchor_in(&graph, me, &root, None).await?, whole, "the file's highlight");
+    assert_eq!(ops::anchors_in_path(&graph, "ws.rs").await?.len(), 2, "no second highlight on either");
+
+    let new = anchor_in(&graph, me, &root, Some((0, 2))).await?;
+    assert_eq!(graph.get::<CodeAnchorView>(new).await?.repo()?, taken, "made under the record commands take");
+    let elsewhere = ops::create_anchor(&graph, me, compiler, &lines).await?;
+    assert_ne!(elsewhere, held, "another repository's lines are another highlight");
+    Ok(())
+}
+
+/// Lines highlighted under both records of their upstream already keep both highlights, and
+/// everything put on them from then on goes on the earlier one, whichever record it is under.
+#[tokio::test]
+async fn lines_highlighted_under_both_records_of_an_upstream_are_the_earlier_highlight() -> Result<()> {
+    let graph = project().await?;
+    let me = ops::ensure_principal(&graph, "dnorman", "Daniel", PrincipalKind::Human, None).await?;
+    let dir = tempfile::tempdir()?;
+    let origin = upstream(dir.path())?;
+    let root = clone(dir.path(), &origin, "work")?;
+    let [taken, other] = recorded_twice(&graph, &root).await?;
+
+    for (lines, earlier, later) in [((3, 8), other, taken), ((0, 2), taken, other)] {
+        let spec = anchoring::form(&root, "ws.rs", lines.0, lines.1)?;
+        // Both are answered as new before either is made, as two commands at once are.
+        let mut made = Vec::new();
+        for (repo, created) in [(earlier, 1), (later, 2)] {
+            let ops::Highlight::New(mut anchor) = ops::highlight(&graph, me, repo, &spec).await? else {
+                anyhow::bail!("no highlight holds the lines yet");
+            };
+            anchor.created = created;
+            made.push(ops::Highlight::New(anchor));
+        }
+        let mut ids = Vec::new();
+        for on in made {
+            ids.push(ops::make_highlight(&graph, on).await?);
+        }
+        assert_eq!(anchor_in(&graph, me, &root, Some(lines)).await?, ids[0], "the earlier of two on {lines:?}");
+    }
+    assert_eq!(ops::anchors_in_path(&graph, "ws.rs").await?.len(), 4, "both of each stay");
     Ok(())
 }

@@ -1,7 +1,7 @@
 //! A write the page makes is reported as made only once the daemon has it, as a command's is
 //! (`fwd_core::daemon`, `Client::while_writing`): Ankurah relays a commit to the durable peers the
 //! page's node has, and while the connection to the daemon is down the node has none, so the commit
-//! goes to the page's own store alone and succeeds there. Ankurah's commit, at fwd's pin, offers no
+//! goes to the page's own store alone and succeeds there. Ankurah's commit, as of 0.10.2, offers no
 //! way to require the daemon's acknowledgement, so the write watches the connection instead.
 
 use super::client;

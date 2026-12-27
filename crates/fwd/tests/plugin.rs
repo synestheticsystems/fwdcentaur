@@ -133,7 +133,7 @@ fn the_hook_leaves_every_other_command_alone_and_never_blocks_one() {
         "cargo test --workspace && fwd task submit X --evidence green",
         "fwd comment X \"$(cat notes.md)\"",
         "fwd task list > tasks.json",
-        "fwd admin migrate",
+        "fwd admin backup",
         "fwd daemon stop",
     ] {
         let (code, out) = run_hook(&hook_input(command, Some("a1")), &path_with_fwd());

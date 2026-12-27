@@ -2,16 +2,23 @@
 //! project as it first hosts it, and finds that one again at every later start, with the name the
 //! index gives; a client finds it by the project's UUID, and a UUID the store holds no record of is
 //! refused. And the reads a project's graph makes beyond its own records: an id a record holds,
-//! followed into whichever project its record is in; the relations that touch a record, whichever
-//! project made them, which only that project changes; and the ids of every project, and the former
-//! ids that start with what someone types, which an id someone types may name.
+//! followed into whichever project its record is in, a message with no text among them; the
+//! relations that touch a record, whichever project made them, which only that project changes; the
+//! ids of every project, and the former ids that start with what someone types, which an id someone
+//! types may name; a read of the project's own, its former ids that start with an id, which answers
+//! on a store too large to read whole, with none of another project's; and last, the record that an
+//! id from before a renumbering names now, the project's own before another's.
+
+// What this suite shares with others of the crate: a store too large to read whole.
+mod common;
 
 use ankurah::{policy::DEFAULT_CONTEXT, Context};
-use ankurah_storage_sqlite::SqliteStorageEngine;
+use ankurah_storage_sqlite::{SqliteConnectionManager, SqliteStorageEngine};
 use anyhow::Result;
 use fwd_core::durable;
-use fwd_core::model::ProjectView;
+use fwd_core::model::Project;
 use fwd_core::project_graph::{ProjectGraph, ProjectGraphError};
+use std::sync::Mutex;
 
 /// A context on a store in memory.
 async fn store() -> Result<Context> {
@@ -22,7 +29,7 @@ async fn store() -> Result<Context> {
 /// Every project record the store holds, by name.
 async fn named(ctx: &Context) -> Result<Vec<String>> {
     let mut names =
-        ctx.fetch::<ProjectView>("uuid != ''").await?.iter().map(|p| p.name()).collect::<Result<Vec<_>, _>>()?;
+        ctx.fetch::<Project>("uuid != ''").await?.iter().map(|p| p.name()).collect::<Result<Vec<_>, _>>()?;
     names.sort();
     Ok(names)
 }
@@ -71,6 +78,7 @@ async fn task(graph: &ProjectGraph, by: ankurah::EntityId, title: &str) -> Resul
 
 #[tokio::test]
 async fn following_an_id_reads_its_record_in_whichever_project_with_that_projects_name() -> Result<()> {
+    use ankurah_commons::records::TitleView;
     use fwd_core::model::{FormerId, PrincipalKind, TaskView};
     use fwd_core::project_graph::{Followed, Whose};
     let (alpha, beta) = two().await?;
@@ -78,9 +86,9 @@ async fn following_an_id_reads_its_record_in_whichever_project_with_that_project
     let theirs = task(&beta, person, "Retry on disconnect").await?;
     let ours = task(&alpha, person, "Cap the retry delay").await?;
 
-    match alpha.follow::<TaskView>(theirs).await? {
-        Followed::Held { record, project: Whose::Other(p), found } => {
-            assert_eq!((record, p.name.as_str(), found.title()?), (theirs, "beta", "Retry on disconnect".into()));
+    match alpha.follow::<(TaskView, TitleView)>(theirs).await? {
+        Followed::Held { record, project: Whose::Other(p), found: (_, title) } => {
+            assert_eq!((record, p.name.as_str(), title.title()?), (theirs, "beta", "Retry on disconnect".into()));
         }
         other => panic!("beta's task, followed from alpha: {other:?}"),
     }
@@ -90,7 +98,7 @@ async fn following_an_id_reads_its_record_in_whichever_project_with_that_project
         matches!(alpha.follow::<TaskView>(nothing).await?, Followed::NotHeld),
         "an id the node holds no record for"
     );
-    assert!(matches!(alpha.follow::<TaskView>(person).await?, Followed::NotHeld), "a record of another model");
+    assert!(matches!(alpha.follow::<TaskView>(person).await?, Followed::NotHeld), "a record of another component");
 
     // An id beta's task had before it was renumbered, which beta keeps, names the task it is now.
     let former = ankurah::EntityId::random();
@@ -99,6 +107,27 @@ async fn following_an_id_reads_its_record_in_whichever_project_with_that_project
     trx.commit().await?;
     assert!(matches!(alpha.follow::<TaskView>(former).await?, Followed::Held { record, .. } if record == theirs));
     assert!(matches!(alpha.follow_any(former).await?, Followed::Held { record, .. } if record == theirs));
+    Ok(())
+}
+
+/// A message with no text, as `fwd comment <task> ""` posts one, reads as missing its text: what
+/// names it is given a message of no words, not a read that fails.
+#[tokio::test]
+async fn a_message_with_no_text_is_followed_as_a_message_of_no_words() -> Result<()> {
+    use fwd_core::model::{MessagePriority, MessageStatus, PrincipalKind};
+    use fwd_core::ops::{self, MessageContext};
+    use fwd_core::project_graph::{Followed, Referent};
+    let (alpha, _) = two().await?;
+    let person = ops::ensure_principal(&alpha, "dnorman", "Daniel", PrincipalKind::Human, None).await?;
+    let about =
+        MessageContext { task_id: Some(task(&alpha, person, "Cap the retry delay").await?), ..Default::default() };
+    let message = ops::post_message(&alpha, person, "", MessagePriority::Next, about).await?;
+    match alpha.follow_any(message).await? {
+        Followed::Held { record, found: Referent::Message { words, status }, .. } => {
+            assert_eq!((record, words.as_str(), status), (message, "", MessageStatus::Active));
+        }
+        other => panic!("the message, followed: {other:?}"),
+    }
     Ok(())
 }
 
@@ -138,7 +167,7 @@ async fn the_ids_a_typed_id_may_name_are_every_projects_with_their_project() -> 
     let person = fwd_core::ops::ensure_principal(&alpha, "dnorman", "Daniel", PrincipalKind::Human, None).await?;
     let ours = task(&alpha, person, "Cap").await?;
     let theirs = task(&beta, person, "Retry").await?;
-    let (alpha_record, beta_record) = (*alpha.project(), *beta.project());
+    let (alpha_record, beta_record) = (alpha.record(), beta.record());
     for (task, project) in [(ours, alpha_record), (theirs, beta_record)] {
         let found = alpha.ids_in_every_project::<TaskView>(&task.to_base64()[..6], &[]).await?;
         assert_eq!(found, vec![(task, project)]);
@@ -185,5 +214,174 @@ async fn the_former_ids_a_prefix_may_name_are_those_of_every_project_that_start_
         assert_eq!(found, expected, "the former ids that start with `{prefix}`");
     }
     assert!(alpha.former_ids_starting("Retré").await?.is_empty(), "no id's text holds a character outside ASCII");
+    Ok(())
+}
+
+/// A project's own former ids that start with an id, whole or by its first six characters, are
+/// read as a range too, which selects only what starts so: it answers where the project keeps more
+/// former ids than one statement takes values (`common`) and a read of them all fails, with the
+/// project's own that start so and none that another project keeps, the same id among them. The
+/// page reads a name typed into a picker so (crates/fwd-web/src/store/former_id_lookups.rs).
+#[tokio::test]
+async fn a_projects_own_former_ids_are_read_by_their_start_where_it_keeps_more_than_one_read_takes() -> Result<()> {
+    use ankurah::EntityId;
+    use fwd_core::model::{FormerId, FormerIdView};
+    let (store, cap) = common::store_to_cap().await?;
+    let ctx = durable::open(store).await?.context_async(DEFAULT_CONTEXT).await?;
+    let alpha = ProjectGraph::ensure(ctx.clone(), uuid::Uuid::new_v4(), "alpha").await?;
+    let beta = ProjectGraph::ensure(ctx, uuid::Uuid::new_v4(), "beta").await?;
+
+    // The id people cited, and another that starts with its first six characters.
+    let cited = EntityId::random().to_base64();
+    let start = &cited[..6];
+    let alike = format!("{start}{}", &EntityId::random().to_base64()[6..]);
+    // Ids that start otherwise, more of them than one statement takes values.
+    let apart = if cited.starts_with('A') { 'B' } else { 'A' };
+    let others =
+        (0..common::VALUES_PER_STATEMENT + 8).map(|_| format!("{apart}{}", &EntityId::random().to_base64()[1..]));
+    let (ours, also_ours, theirs) = (EntityId::random(), EntityId::random(), EntityId::random());
+    let trx = alpha.begin();
+    trx.create(&FormerId { project: alpha.project(), former: cited.clone(), record: ours }).await?;
+    trx.create(&FormerId { project: alpha.project(), former: alike.clone(), record: also_ours }).await?;
+    for former in others {
+        trx.create(&FormerId { project: alpha.project(), former, record: EntityId::random() }).await?;
+    }
+    trx.commit().await?;
+    // beta keeps the cited id too, for a record of its own.
+    let trx = beta.begin();
+    trx.create(&FormerId { project: beta.project(), former: cited.clone(), record: theirs }).await?;
+    trx.commit().await?;
+    cap.lower().await?;
+
+    let refused = alpha.all::<FormerIdView>().await.map(|all| all.len()).expect_err("more than one read takes");
+    assert!(refused.to_string().contains("too many SQL variables"), "{refused}");
+    let read = async |graph: &ProjectGraph, start: &str| {
+        let found = graph.own_former_ids_starting(start).await?;
+        let mut kept = found.iter().map(|f| Ok((f.former()?, f.record()?))).collect::<Result<Vec<_>>>()?;
+        kept.sort();
+        anyhow::Ok(kept)
+    };
+    assert_eq!(read(&alpha, &cited).await?, vec![(cited.clone(), ours)], "the whole id: alpha's, and not beta's");
+    let mut started = vec![(cited.clone(), ours), (alike, also_ours)];
+    started.sort();
+    assert_eq!(read(&alpha, start).await?, started, "its first six characters: alpha's two that start so");
+    assert_eq!(read(&beta, &cited).await?, vec![(cited, theirs)], "beta's own");
+    Ok(())
+}
+
+/// The statements that the stores under [`trace`] have run, each with its values written in.
+static STATEMENTS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Keeps every statement that `store` runs from now on in [`STATEMENTS`].
+async fn trace(store: &bb8::Pool<SqliteConnectionManager>) -> Result<()> {
+    let connection = store.get().await?;
+    connection
+        .with_connection_mut(|c| {
+            c.trace(Some(|statement| STATEMENTS.lock().unwrap().push(statement.to_string())));
+            Ok(())
+        })
+        .await?;
+    Ok(())
+}
+
+/// How many statements a store under [`trace`] ran that name `id`: other tests' stores name none
+/// of this one's.
+fn statements_naming(id: ankurah::EntityId) -> usize {
+    STATEMENTS.lock().unwrap().iter().filter(|statement| statement.contains(&id.to_base64())).count()
+}
+
+/// The record that an id from before a renumbering names now, for a page that shows alpha: the one
+/// alpha's own former ids name, whatever another project keeps under the same id; where alpha keeps
+/// none, the one another project does; and none for an id that no project keeps, by which other
+/// projects name different records, or by which alpha's own do, whatever another project keeps
+/// under it. Each costs one read, whichever project keeps the id and where none does. The read
+/// selects what is kept of that id alone, so it answers also where the other projects keep more
+/// former ids than one statement takes values (`common`) and a read of them all fails.
+#[tokio::test]
+async fn one_read_finds_the_record_a_former_id_names_the_projects_own_before_any_other_projects() -> Result<()> {
+    use ankurah::EntityId;
+    use fwd_core::model::{FormerId, FormerIdView};
+    use fwd_core::project_graph::NodeGraph;
+    let (store, cap) = common::store_to_cap().await?;
+    let pool = store.pool().clone();
+    let ctx = durable::open(store).await?.context_async(DEFAULT_CONTEXT).await?;
+    let node = NodeGraph::new(ctx.clone());
+    let alpha = ProjectGraph::ensure(ctx.clone(), uuid::Uuid::new_v4(), "alpha").await?;
+    let beta = ProjectGraph::ensure(ctx.clone(), uuid::Uuid::new_v4(), "beta").await?;
+    let gamma = ProjectGraph::ensure(ctx, uuid::Uuid::new_v4(), "gamma").await?;
+    let keeps = async |graph: &ProjectGraph, former: &[(EntityId, EntityId)]| {
+        let trx = graph.begin();
+        for (former, record) in former {
+            trx.create(&FormerId { project: graph.project(), former: former.to_base64(), record: *record }).await?;
+        }
+        trx.commit().await?;
+        anyhow::Ok(())
+    };
+    let [in_both, theirs, alike, apart, ours_apart, nobodys] = [(); 6].map(|()| EntityId::random());
+    let [ours, a, b, c, d, e, f, g, h] = [(); 9].map(|()| EntityId::random());
+    keeps(&alpha, &[(in_both, ours), (ours_apart, f), (ours_apart, g)]).await?;
+    keeps(&beta, &[(in_both, a), (theirs, b), (alike, c), (apart, d), (ours_apart, h)]).await?;
+    keeps(&gamma, &[(alike, c), (apart, e)]).await?;
+    let others: Vec<_> =
+        (0..common::VALUES_PER_STATEMENT + 8).map(|_| (EntityId::random(), EntityId::random())).collect();
+    keeps(&beta, &others).await?;
+    cap.lower().await?;
+
+    let refused = node.all::<FormerIdView>().await.map(|all| all.len()).expect_err("more than one read takes");
+    assert!(refused.to_string().contains("too many SQL variables"), "{refused}");
+    trace(&pool).await?;
+    for (former, names, case) in [
+        (in_both, Some(ours), "alpha's own, and not beta's"),
+        (theirs, Some(b), "beta's, where alpha keeps none"),
+        (alike, Some(c), "two projects that name one record"),
+        (apart, None, "two that name different ones"),
+        (ours_apart, None, "alpha's own name different ones, whatever beta's names"),
+        (nobodys, None, "an id no project keeps"),
+    ] {
+        assert_eq!(alpha.renumbered_own_first(former).await?, names, "{case}");
+        assert_eq!(statements_naming(former), 1, "{case}: one read");
+    }
+    assert_eq!(beta.renumbered_own_first(in_both).await?, Some(a), "and in beta, beta's own");
+    Ok(())
+}
+
+/// A former id as no writer makes one: it names no project.
+mod without_a_project {
+    use ankurah::{Component, EntityId};
+    use serde::{Deserialize, Serialize};
+
+    #[derive(Component, Debug, Clone, Serialize, Deserialize)]
+    #[component(no_ffi)]
+    pub struct FormerId {
+        pub former: String,
+        pub record: EntityId,
+    }
+}
+
+/// A former id whose project cannot be read may be alpha's own, whose say comes before any other
+/// project's: the lookup fails, and neither takes it for another project's nor answers what beta
+/// keeps under the same id.
+#[tokio::test]
+async fn a_former_id_whose_project_cannot_be_read_fails_the_lookup_of_the_record_it_names() -> Result<()> {
+    use ankurah::EntityId;
+    use fwd_core::model::FormerId;
+    let ctx = store().await?;
+    let alpha = ProjectGraph::ensure(ctx.clone(), uuid::Uuid::new_v4(), "alpha").await?;
+    let beta = ProjectGraph::ensure(ctx.clone(), uuid::Uuid::new_v4(), "beta").await?;
+    let [alone, beside_betas] = [(); 2].map(|()| EntityId::random());
+    let trx = ctx.begin();
+    for former in [alone, beside_betas] {
+        let kept = without_a_project::FormerId { former: former.to_base64(), record: EntityId::random() };
+        trx.create(&kept).await?;
+    }
+    trx.commit().await?;
+    let trx = beta.begin();
+    let betas = FormerId { project: beta.project(), former: beside_betas.to_base64(), record: EntityId::random() };
+    trx.create(&betas).await?;
+    trx.commit().await?;
+    for former in [alone, beside_betas] {
+        let answered = alpha.renumbered_own_first(former).await;
+        assert!(matches!(answered, Err(ProjectGraphError::Property(_))), "{answered:?}");
+    }
     Ok(())
 }

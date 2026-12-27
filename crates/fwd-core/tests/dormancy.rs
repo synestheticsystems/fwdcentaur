@@ -7,6 +7,7 @@ use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::Result;
 use fwd_core::dormancy;
 use fwd_core::durable;
+use fwd_core::messages::MessageParts;
 use fwd_core::model::*;
 use fwd_core::naming;
 use fwd_core::ops::{self, MessageContext};
@@ -16,8 +17,8 @@ use fwd_core::routing;
 const HOUR: i64 = 60 * 60 * 1000;
 
 /// A project alone in a store in memory: the node's context, through which a test writes a record
-/// as an older build wrote it, and the project's graph.
-async fn older_project() -> Result<(Context, ProjectGraph)> {
+/// that leaves a property out, and the project's graph.
+async fn context_and_project() -> Result<(Context, ProjectGraph)> {
     let node = durable::open(SqliteStorageEngine::open_in_memory().await?).await?;
     let ctx = node.context_async(DEFAULT_CONTEXT).await?;
     let graph = ProjectGraph::ensure(ctx.clone(), uuid::Uuid::new_v4(), "test").await?;
@@ -26,7 +27,7 @@ async fn older_project() -> Result<(Context, ProjectGraph)> {
 
 /// The graph of a project alone in a store in memory.
 async fn project() -> Result<ProjectGraph> {
-    Ok(older_project().await?.1)
+    Ok(context_and_project().await?.1)
 }
 
 /// Whether principal `id` shows as dormant at `now`, read from the graph.
@@ -48,15 +49,14 @@ async fn agent(graph: &ProjectGraph, handle: &str) -> Result<EntityId> {
     ops::add_principal(graph, handle, Some(AgentRole::Implementer), None, None, None, None).await
 }
 
-/// The principal as a build before 2026-09-30 wrote it, with no `last_active`, and with the project
-/// it names: the same collection as `fwd_core::model::Principal`, so what it writes is what a graph
-/// of then holds.
-mod before {
-    use ankurah::{Context, Model, Ref};
+/// A principal that leaves out when it last wrote: a component of the name of
+/// `fwd_core::model::Principal`, so that it is read as one, with fewer properties.
+mod sparse {
+    use ankurah::{Component, Context, Ref};
     use fwd_core::model::{AgentRole, PrincipalKind, Project};
     use serde::{Deserialize, Serialize};
 
-    #[derive(Model, Debug, Clone, Serialize, Deserialize)]
+    #[derive(Component, Debug, Clone, Serialize, Deserialize)]
     pub struct Principal {
         pub project: Ref<Project>,
         #[active_type(LWW)]
@@ -74,7 +74,7 @@ mod before {
         pub member: Option<bool>,
     }
 
-    /// A principal of `kind` named `handle`, belonging to the project, as that build made one.
+    /// A principal of `kind` named `handle`, belonging to the project, with no last write recorded.
     pub async fn made(
         ctx: &Context,
         project: Ref<Project>,
@@ -121,8 +121,8 @@ async fn an_agent_quiet_for_thirteen_hours_is_dormant_and_its_next_write_brings_
     assert!(ops::belongs(&p), "a picker still offers it");
     assert_eq!(naming::principal_named(&graph, "impl-quiet", None).await?.map(|p| p.id()), Some(quiet));
     let to = MessageContext { to: Some(quiet.to_base64()), ..Default::default() };
-    let asked = ops::post_message(&graph, daniel, "still there?", Priority::Next, to).await?;
-    let plan = routing::plan_for_message(&graph, &graph.get::<MessageView>(asked).await?).await?;
+    let asked = ops::post_message(&graph, daniel, "still there?", MessagePriority::Next, to).await?;
+    let plan = routing::plan_for_message(&graph, &graph.get::<(PlacementView, MessageParts)>(asked).await?).await?;
     assert!(
         plan.iter().any(|p| p.recipient == quiet && p.notification_type == NotificationType::QuestionAsked),
         "a question addressed to a dormant agent reaches it"
@@ -130,29 +130,29 @@ async fn an_agent_quiet_for_thirteen_hours_is_dormant_and_its_next_write_brings_
 
     // It writes, and each client stamps the write, which makes it active again.
     let reply = MessageContext { reply_to: Some(asked), ..Default::default() };
-    ops::post_message(&graph, quiet, "here", Priority::Next, reply).await?;
+    ops::post_message(&graph, quiet, "here", MessagePriority::Next, reply).await?;
     dormancy::wrote(&graph, quiet).await?;
     assert!(!dormant(&graph, quiet, fwd_core::now_ms()).await?, "its next write brings it back");
     Ok(())
 }
 
 #[tokio::test]
-async fn a_person_is_never_dormant_nor_a_retired_agent_and_an_agent_from_before_the_stamp_is() -> Result<()> {
-    let (ctx, graph) = older_project().await?;
+async fn a_person_is_never_dormant_nor_a_retired_agent_and_an_agent_with_no_write_recorded_is() -> Result<()> {
+    let (ctx, graph) = context_and_project().await?;
     let later = fwd_core::now_ms() + 100 * HOUR;
     let daniel = ops::ensure_principal(&graph, "dnorman", "Daniel", PrincipalKind::Human, None).await?;
     assert!(!dormant(&graph, daniel, later).await?, "a person no write has stamped");
     dormancy::wrote(&graph, daniel).await?;
     assert!(!dormant(&graph, daniel, later).await?, "a person quiet for a hundred hours");
-    let old_person = before::made(&ctx, graph.project(), "old-person", PrincipalKind::Human).await?;
-    assert!(!dormant(&graph, old_person, later).await?, "a person from before the stamp");
+    let unstamped = sparse::made(&ctx, graph.project(), "ines", PrincipalKind::Human).await?;
+    assert!(!dormant(&graph, unstamped, later).await?, "a person whose record leaves its last write out");
 
-    let old_agent = before::made(&ctx, graph.project(), "impl-old", PrincipalKind::Agent).await?;
-    let p = graph.get::<PrincipalView>(old_agent).await?;
-    assert_eq!(p.last_active()?, None, "an agent from before the stamp records no write");
+    let silent = sparse::made(&ctx, graph.project(), "impl-silent", PrincipalKind::Agent).await?;
+    let p = graph.get::<PrincipalView>(silent).await?;
+    assert_eq!(p.last_active()?, None, "an agent whose record leaves its last write out");
     assert!(dormancy::is_dormant(&p, fwd_core::now_ms()), "so it is dormant until its next write");
-    dormancy::wrote(&graph, old_agent).await?;
-    assert!(!dormant(&graph, old_agent, fwd_core::now_ms()).await?, "which brings it back");
+    dormancy::wrote(&graph, silent).await?;
+    assert!(!dormant(&graph, silent, fwd_core::now_ms()).await?, "which brings it back");
 
     let finished = agent(&graph, "impl-finished").await?;
     last_wrote(&graph, finished, fwd_core::now_ms() - 13 * HOUR).await?;

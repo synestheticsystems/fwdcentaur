@@ -4,15 +4,17 @@
 //! itself again, the person it is for resolved once and strictly in each project, the questions
 //! they answered, when a question was last touched, which of an agent's sections each of its tasks
 //! stands in, what a subagent is doing while a task of its is on hold, what an agent that retired
-//! left on hold, the task a question is about, followed through each of its changes, the records a
-//! text cites named, never shown by id, and the session's active intentions, with when each was
-//! last touched and what the view's live reads follow of whose words each holds, and the view of a
-//! conversation no command has recorded, followed on a store too large to read whole, and of a
-//! recorded one, followed through the undoing of its record. How a read becomes a document is
+//! left on hold, the reason a task is on hold for, followed as its comment is edited, the task a
+//! question is about, followed through each of its changes, the records a text cites named, never
+//! shown by id, and the session's active intentions, with when each was last touched and what the
+//! view's live reads follow of whose words each holds, and the view of a conversation no command
+//! has recorded, followed on a store too large to read whole, and of a recorded one, followed
+//! through a record that gives the conversation to another session. How a read becomes a document is
 //! tested beside it (src/session_view/tests.rs).
 
 mod active_intentions;
 mod conversations;
+mod hold_reasons;
 mod principals;
 mod questions;
 mod tasks;
@@ -38,6 +40,10 @@ use tokio::sync::mpsc;
 // What this suite shares with others of the crate lies beside this folder, not in it.
 #[path = "../common/mod.rs"]
 mod common;
+#[path = "../common/message.rs"]
+mod message;
+#[path = "../common/unreadable_message.rs"]
+mod unreadable_message;
 
 const PAGE: &str = "http://127.0.0.1:4242/";
 

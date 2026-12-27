@@ -78,29 +78,36 @@ pub fn resolve<I>(text: &str, id: impl Fn(&str) -> Option<I>, handle: impl Fn(&s
 }
 
 /// What `text` draws as, from the page's standing queries: any id that reads as one is its
-/// entity's, held or not, an id an entity had before it was renumbered being that entity's
-/// (`store::current`), and a handle is the principal's who has it, while no other principal of the
-/// project has it too (`fwd_core::naming::by_name`).
+/// entity's, held or not, and a handle is the principal's who has it, while no other principal of
+/// the project has it too (`fwd_core::naming::by_name`). An id is given as the text holds it: it
+/// may be one an entity had before it was renumbered, and whatever draws it asks which record it
+/// names now (`store::current`), an answer the page may have to wait for.
 fn resolved(text: &str) -> Vec<Drawn<EntityId>> {
     let handle = |name: &str| match fwd_core::naming::by_name(&store::principals(), name, None).as_slice() {
         [one] => Some(one.id()),
         _ => None,
     };
-    resolve(text, |inner| inner.parse::<EntityId>().ok().map(store::current), handle)
+    resolve(text, |inner| inner.parse::<EntityId>().ok(), handle)
 }
 
-/// A message's text with each reference drawn as the lozenge of what it names. Each lozenge
-/// looks its entity up in its own closure, so the text around it does not redraw when that
+/// A message's text with each reference drawn as the lozenge of what it names. Each lozenge asks
+/// which record its id names now and looks that entity up in its own closure, so the text around
+/// it does not redraw when the daemon answers for an id from before the renumbering, or when the
 /// entity arrives or changes.
 pub fn content(text: &str) -> AnyView {
     resolved(text)
         .into_iter()
         .map(|drawn| match drawn {
             Drawn::Text(text) => text.into_any(),
-            Drawn::Entity(id) => {
-                (move || modes::draw(Mode::Embedded, Mode::Lozenge, id, &modes::models_of(id))).into_any()
+            Drawn::Entity(id) => (move || {
+                let id = store::current(id);
+                modes::draw(Mode::Embedded, Mode::Lozenge, id, &modes::models_of(id))
+            })
+            .into_any(),
+            Drawn::File(id, version) => {
+                let version = FileVersion::of(&version);
+                (move || lozenges::single(Target::File(store::current(id), version))).into_any()
             }
-            Drawn::File(id, version) => lozenges::single(Target::File(id, FileVersion::of(&version))),
         })
         .collect::<Vec<_>>()
         .into_any()
@@ -111,17 +118,31 @@ pub fn content(text: &str) -> AnyView {
 /// anything else, a person whose handle is shared included, by the start of its id in double
 /// brackets (`fwd_core::references::editable`), each looked up in the page's standing queries, so
 /// the box shows names a person can read and the edit resolves them to what they named: a handle
-/// two principals share would be refused when the edit is saved.
+/// two principals share would be refused when the edit is saved. Read inside a closure: an id is
+/// asked about for a reader alone, which gives it back when it runs again or goes
+/// (`store::current`).
 pub fn editable(text: &str) -> String {
-    fwd_core::references::editable(text, |id| match store::kind_of(id)? {
+    typed_again(text, store::current, |id| match store::kind_of(id)? {
         Model::Principal => store::unique_handle(id).map(Written::Handle),
         // A decision's number names the project's own decision: one of another project goes by its id.
         Model::Decision => store::decision(id)
-            .filter(|d| store::whose(d) == Some(Whose::This))
-            .and_then(|d| d.number().ok())
+            .filter(|(d, _)| store::whose(d) == Some(Whose::This))
+            .and_then(|(d, _)| d.number().ok())
             .map(|n| Written::Bracketed(format!("D{n}"))),
         _ => None,
     })
+}
+
+/// The stored text `text` with each reference as `as_typed` gives the record it names: `current`
+/// says which one that is, since the text may name it by an id it had before it was renumbered.
+/// A reference `as_typed` gives nothing for is the start of the id the text holds, which the edit
+/// resolves whether the id is the record's present one or a former one.
+fn typed_again(
+    text: &str,
+    current: impl Fn(EntityId) -> EntityId,
+    as_typed: impl Fn(EntityId) -> Option<Written>,
+) -> String {
+    fwd_core::references::editable(text, |id| as_typed(current(id)))
 }
 
 /// `text` with each reference named in words, where a lozenge cannot go (a lozenge's own name, a
@@ -134,6 +155,7 @@ pub fn plain(text: &str) -> String {
         .map(|drawn| match drawn {
             Drawn::Text(text) => text,
             Drawn::Entity(id) => {
+                let id = store::current(id);
                 let models = modes::models_of(id);
                 match Target::by_models(id, &models) {
                     Target::Principal(id) => {
@@ -142,13 +164,14 @@ pub fn plain(text: &str) -> String {
                     Target::Task(id) => format!(
                         "[{}]",
                         store::task(id)
-                            .map(|t| store::named(t.title().unwrap_or_default(), &t))
+                            .map(|(t, (title, ..))| store::named(title.title().unwrap_or_default(), &t))
                             .unwrap_or_else(|| thread::name(id, &models))
                     ),
                     _ => format!("[{}]", thread::name(id, &models)),
                 }
             }
             Drawn::File(id, version) => {
+                let id = store::current(id);
                 format!("[{}]", anchor_row::file_name(id, &version).unwrap_or_else(|| fmt::short(id)))
             }
         })
@@ -230,5 +253,26 @@ mod tests {
     fn code_stays_text_as_the_posting_path_reads_it() {
         let text = format!("run `@alice [[{}]]` then\n```\n@alice\n```\n", id(1).to_base64());
         assert_eq!(draw(&text), vec![Drawn::Text(text.clone())]);
+    }
+
+    #[test]
+    fn an_edit_box_names_a_record_the_text_names_by_an_id_it_had_before() {
+        // Person 1 had the id 11 before, decision 2 the id 12 and task 3 the id 13.
+        let current = |named: EntityId| match named.to_bytes()[0] {
+            n @ 11..=13 => id(n - 10),
+            _ => named,
+        };
+        let as_typed = |record: EntityId| match record.to_bytes()[0] {
+            1 => Some(Written::Handle("lead-sam".into())),
+            2 => Some(Written::Bracketed("D12".into())),
+            _ => None,
+        };
+        let stored = |person: u8, decision: u8, task: u8| {
+            let [person, decision, task] = [person, decision, task].map(|n| id(n).to_base64());
+            format!("should [[{person}]] read [[{decision}]] before [[{task}]]?")
+        };
+        let boxed = |task: u8| format!("should @lead-sam read [[D12]] before [[{}]]?", &id(task).to_base64()[..8]);
+        assert_eq!(typed_again(&stored(1, 2, 3), current, as_typed), boxed(3), "by their present ids");
+        assert_eq!(typed_again(&stored(11, 12, 13), current, as_typed), boxed(13), "by those they had before");
     }
 }

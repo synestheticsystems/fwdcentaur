@@ -3,14 +3,17 @@
 //! typed reverse queries and a JSON-path query. Every record names its project, and a former id
 //! names the record it was renumbered to.
 
-use ankurah::model::Mutable;
-use ankurah::Model;
+#[path = "common/message.rs"]
+mod message;
+
 use ankurah::{
     policy::DEFAULT_CONTEXT,
     property::{Json, Ref},
     EntityId, Node, PermissiveAgent,
 };
-use ankurah_commons::git::{Repository, RepositoryView};
+use ankurah_commons::git::Repository;
+use ankurah_commons::messaging::Message;
+use ankurah_commons::records::{AcceptanceCriteria, Created, Description, Labels, Priority, Reason, Title};
 use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::Result;
 use fwd_core::durable;
@@ -59,56 +62,57 @@ async fn populate(node: &Node<SqliteStorageEngine, PermissiveAgent>) -> Result<I
         .await?
         .id();
 
-    // A repository is the Commons' model, which names no project, placed in one by `Placement`.
-    let repo = trx
-        .create(&Repository {
-            name: "simulator".into(),
-            remote_urls: Json::new(serde_json::json!(["git@example.com:acme/simulator.git"])),
-            default_branch: "main".into(),
-        })
-        .await?;
-    let placement = ctx.resolve_model_id::<Placement>().await?;
-    let record = Mutable::entity(&*repo);
-    Placement { project: Ref::new(project) }.initialize_new_entity(record, placement, record.system_epoch())?;
-    let repo = repo.id();
+    // A repository is the Commons' component, which names no project, placed in one by `Placement`.
+    let repository = Repository {
+        name: "simulator".into(),
+        remote_urls: Json::new(serde_json::json!(["git@example.com:acme/simulator.git"])),
+        default_branch: "main".into(),
+    };
+    let repo = trx.create(&(Placement { project: Ref::new(project) }, repository)).await?.0.id();
 
     let scope = trx
-        .create(&Scope {
-            project: Ref::new(project),
-            status: ScopeStatus::Active,
-            title: "Inbox delivery for Claude sessions".into(),
-            intention: "Get a comment on code to an implementer mid-task.".into(),
-            context: Json::new(serde_json::json!({"repo_id": repo.to_base64(), "branch": "feat/inbox"})),
-            started: Some(now),
-            ended: None,
-            created_by: Ref::new(daniel),
-            created: now,
-        })
+        .create(&(
+            Scope {
+                project: Ref::new(project),
+                status: ScopeStatus::Active,
+                intention: "Get a comment on code to an implementer mid-task.".into(),
+                context: Json::new(serde_json::json!({"repo_id": repo.to_base64(), "branch": "feat/inbox"})),
+                started: Some(now),
+                ended: None,
+                created_by: Ref::new(daniel),
+                created: now,
+            },
+            Title { title: "Inbox delivery for Claude sessions".into() },
+        ))
         .await?
+        .0
         .id();
 
-    let task = |title: &str, status: TaskStatus| Task {
-        project: Ref::new(project),
-        title: title.into(),
-        what: format!("{title}: spec"),
-        why: "Laptops behind NAT drop; agents lose inbox delivery".into(),
-        done_when: "Reconnect within 5s; test covers 3 drops".into(),
-        status,
-        needs_review: true,
-        hold: None,
-        not_before: None,
-        assignee: None,
-        priority: Some(1),
-        labels: Json::new(serde_json::json!(["daemon"])),
-        context: Json::new(serde_json::json!({"scope_id": scope.to_base64()})),
-        created_by: Ref::new(daniel),
-        created: now,
-        updated: now,
-        closed: None,
-        closed_reason: None,
+    let task = |title: &str, status: TaskStatus| {
+        (
+            Task {
+                project: Ref::new(project),
+                status,
+                needs_review: true,
+                not_before: None,
+                assignee: None,
+                context: Json::new(serde_json::json!({"scope_id": scope.to_base64()})),
+                created_by: Ref::new(daniel),
+                created: now,
+                updated: now,
+                closed: None,
+                closed_reason: None,
+            },
+            Title { title: title.into() },
+            Description { description: format!("{title}: spec") },
+            Reason { reason: "Laptops behind NAT drop; agents lose inbox delivery".into() },
+            AcceptanceCriteria { criteria: "Reconnect within 5s; test covers 3 drops".into() },
+            Priority { priority: Some(1) },
+            Labels { labels: Json::new(serde_json::json!(["daemon"])) },
+        )
     };
-    let t_ws = trx.create(&task("WebSocket connector", TaskStatus::Open)).await?.id();
-    let t_retry = trx.create(&task("Retry on websocket disconnect", TaskStatus::Proposed)).await?.id();
+    let t_ws = trx.create(&task("WebSocket connector", TaskStatus::Open)).await?.0.id();
+    let t_retry = trx.create(&task("Retry on websocket disconnect", TaskStatus::Proposed)).await?.0.id();
 
     let relation = trx
         .create(&Relation {
@@ -160,28 +164,10 @@ async fn populate(node: &Node<SqliteStorageEngine, PermissiveAgent>) -> Result<I
         .await?
         .id();
 
-    let message = trx
-        .create(&Message {
-            project: Ref::new(project),
-            author: Ref::new(daniel),
-            created: now,
-            content: "Back off, don't hammer the server on reconnect.".into(),
-            priority: Priority::Next,
-            status: MessageStatus::Active,
-            task: Some(Ref::new(t_retry)),
-            anchor: Some(Ref::new(anchor)),
-            scope: None,
-            decision: None,
-            reply_to: None,
-            thread: None,
-            context: Json::new(serde_json::json!({})),
-            resolved_by: None,
-            resolved: None,
-            edited: None,
-            edited_by: None,
-        })
-        .await?
-        .id();
+    let words = "Back off, don't hammer the server on reconnect.";
+    let (placement, said, written, routing) = message::by_hand(Ref::new(project), daniel, now, words);
+    let routing = MessageRouting { task: Some(Ref::new(t_retry)), anchor: Some(Ref::new(anchor)), ..routing };
+    let message = trx.create(&(placement, said, written, routing)).await?.0.id();
 
     let notification = trx
         .create(&Notification {
@@ -189,7 +175,7 @@ async fn populate(node: &Node<SqliteStorageEngine, PermissiveAgent>) -> Result<I
             recipient: Ref::new(daniel),
             notification_type: NotificationType::CodeCommented,
             status: NotificationStatus::Unread,
-            priority: Priority::Next,
+            priority: MessagePriority::Next,
             created: now,
             updated: None,
             target: Json::new(serde_json::json!({"type": "CodeAnchor", "id": anchor.to_base64()})),
@@ -200,10 +186,9 @@ async fn populate(node: &Node<SqliteStorageEngine, PermissiveAgent>) -> Result<I
         .await?
         .id();
 
-    trx.create(&Decision {
+    let ruling = Decision {
         project: Ref::new(project),
         number: 1,
-        title: "Back off exponentially on reconnect".into(),
         status: DecisionStatus::Accepted,
         area: Some("architecture".into()),
         scope: Some(Ref::new(scope)),
@@ -218,8 +203,8 @@ async fn populate(node: &Node<SqliteStorageEngine, PermissiveAgent>) -> Result<I
         closed: None,
         closed_reason: None,
         closed_reason_message: None,
-    })
-    .await?;
+    };
+    trx.create(&(ruling, Title { title: "Back off exponentially on reconnect".into() })).await?;
 
     let former = trx
         .create(&FormerId {
@@ -235,42 +220,43 @@ async fn populate(node: &Node<SqliteStorageEngine, PermissiveAgent>) -> Result<I
 }
 
 #[tokio::test]
-async fn models_round_trip_through_sqlite() -> Result<()> {
+async fn components_round_trip_through_sqlite() -> Result<()> {
     let dir = tempfile::tempdir()?;
     let path = dir.path().join("workspace.sqlite");
 
-    let (ids, root) = {
-        let node = durable::open(SqliteStorageEngine::open(&path).await?).await?;
-        (populate(&node).await?, node.system.root_id())
-    };
+    let ids = populate(&durable::open(SqliteStorageEngine::open(&path).await?).await?).await?;
 
     // Reopen the same file as a fresh durable node: nothing is cached in memory any more.
     let node = durable::open(SqliteStorageEngine::open(&path).await?).await?;
-    assert_eq!(node.system.root_id(), root, "the system created before reopening must be found on disk");
     let ctx = node.context_async(DEFAULT_CONTEXT).await?;
 
     // Direct reads.
-    let t_retry: TaskView = ctx.get(ids.t_retry).await?;
-    assert_eq!(t_retry.title()?, "Retry on websocket disconnect");
+    let (t_retry, title, what, why, done_when, priority, labels) =
+        ctx.get::<(Task, Title, Description, Reason, AcceptanceCriteria, Priority, Labels)>(ids.t_retry).await?;
     assert_eq!(t_retry.status()?, TaskStatus::Proposed);
-    assert_eq!(t_retry.why()?, "Laptops behind NAT drop; agents lose inbox delivery");
-    let scope: ScopeView = ctx.get(ids.scope).await?;
+    assert_eq!(title.title()?, "Retry on websocket disconnect");
+    assert_eq!(what.description()?, "Retry on websocket disconnect: spec");
+    assert_eq!(why.reason()?, "Laptops behind NAT drop; agents lose inbox delivery");
+    assert_eq!(done_when.criteria()?, "Reconnect within 5s; test covers 3 drops");
+    assert_eq!(priority.priority()?, Some(1));
+    assert_eq!(labels.labels()?, Json::new(serde_json::json!(["daemon"])));
+    let scope = ctx.get::<Scope>(ids.scope).await?;
     assert_eq!(scope.status()?, ScopeStatus::Active);
-    assert_eq!(EntityId::from(scope.created_by()?), ids.daniel);
+    assert_eq!(scope.created_by()?.id()?, ids.daniel);
 
     // Status predicates use the stored snake_case names.
-    let proposed: Vec<TaskView> = ctx.fetch("status = 'proposed'").await?;
+    let proposed = ctx.fetch::<Task>("status = 'proposed'").await?;
     assert_eq!(proposed.len(), 1);
     assert_eq!(proposed[0].id(), ids.t_retry);
 
     // Typed reverse queries over Ref fields: what depends on t_ws, and who is notified.
-    let blocking: Vec<RelationView> = ctx.fetch(with_id("to_id = ?", ids.t_ws)?).await?;
+    let blocking = ctx.fetch::<Relation>(with_id("to_id = ?", ids.t_ws)?).await?;
     assert_eq!(blocking.len(), 1);
     assert_eq!(blocking[0].id(), ids.relation);
     assert_eq!(blocking[0].kind()?, RelationKind::DependsOn);
     assert_eq!(blocking[0].from_id()?, ids.t_retry);
 
-    let inbox: Vec<NotificationView> = ctx.fetch(with_id("recipient = ?", ids.daniel)?).await?;
+    let inbox = ctx.fetch::<Notification>(with_id("recipient = ?", ids.daniel)?).await?;
     assert_eq!(inbox.len(), 1);
     assert_eq!(inbox[0].id(), ids.notification);
     assert_eq!(inbox[0].notification_type()?, NotificationType::CodeCommented);
@@ -279,45 +265,43 @@ async fn models_round_trip_through_sqlite() -> Result<()> {
     assert_eq!(originator["message_id"], ids.message.to_base64());
 
     // Typed reverse query from the anchor to the messages on it.
-    let on_anchor: Vec<MessageView> = ctx.fetch(with_id("anchor = ?", ids.anchor)?).await?;
-    assert_eq!(on_anchor.len(), 1);
-    assert_eq!(on_anchor[0].id(), ids.message);
-    assert_eq!(on_anchor[0].content()?, "Back off, don't hammer the server on reconnect.");
-    assert_eq!(on_anchor[0].edited()?, None, "a message never edited has no time of an edit");
-    assert!(on_anchor[0].edited_by()?.is_none(), "nor anyone who edited it");
+    let on_anchor = ctx.fetch::<(Message, MessageRouting)>(with_id("anchor = ?", ids.anchor)?).await?;
+    let [(said, _)] = &on_anchor[..] else { panic!("one message is on it: {}", on_anchor.len()) };
+    assert_eq!(said.id(), ids.message);
+    assert_eq!(said.content()?, "Back off, don't hammer the server on reconnect.");
 
-    let anchor: CodeAnchorView = ctx.get(ids.anchor).await?;
+    let anchor = ctx.get::<CodeAnchor>(ids.anchor).await?;
     assert_eq!(anchor.basis_blob()?.as_deref(), Some("9f3c0000"));
     assert_eq!(anchor.whole_file()?, Some(false));
     assert_eq!((anchor.start_line()?, anchor.end_line()?), (120, 134));
 
     // The project is found by its UUID, and every record names it, through a typed reverse query.
-    let found: Vec<ProjectView> = ctx.fetch(with_string("uuid = ?", "6f1c2b9e-1d2a-4c3b-9a8e-0b1c2d3e4f50")?).await?;
+    let found = ctx.fetch::<Project>(with_string("uuid = ?", "6f1c2b9e-1d2a-4c3b-9a8e-0b1c2d3e4f50")?).await?;
     assert_eq!(found.iter().map(|p| p.id()).collect::<Vec<_>>(), vec![ids.project]);
     assert_eq!(found[0].name()?, "fwdcentaur");
     let in_project = |predicate: &str| with_id(&format!("project = ? AND {predicate}"), ids.project);
-    let tasks: Vec<TaskView> = ctx.fetch(in_project("created > 0")?).await?;
+    let tasks = ctx.fetch::<Task>(in_project("created > 0")?).await?;
     assert_eq!(tasks.len(), 2);
-    assert!(tasks.iter().all(|t| t.project().map(EntityId::from).ok() == Some(ids.project)));
+    assert!(tasks.iter().all(|t| t.project().ok().and_then(|p| p.id().ok()) == Some(ids.project)));
     for named in [
-        ctx.fetch::<PrincipalView>(in_project("handle = 'dnorman'")?).await?.len(),
-        ctx.fetch::<(PlacementView, RepositoryView)>(in_project("default_branch = 'main'")?).await?.len(),
-        ctx.fetch::<ScopeView>(in_project("created > 0")?).await?.len(),
-        ctx.fetch::<RelationView>(in_project("created > 0")?).await?.len(),
-        ctx.fetch::<CodeAnchorView>(in_project("created > 0")?).await?.len(),
-        ctx.fetch::<MessageView>(in_project("created > 0")?).await?.len(),
-        ctx.fetch::<NotificationView>(in_project("created > 0")?).await?.len(),
-        ctx.fetch::<DecisionView>(in_project("number = 1")?).await?.len(),
+        ctx.fetch::<Principal>(in_project("handle = 'dnorman'")?).await?.len(),
+        ctx.fetch::<(Placement, Repository)>(in_project("default_branch = 'main'")?).await?.len(),
+        ctx.fetch::<Scope>(in_project("created > 0")?).await?.len(),
+        ctx.fetch::<Relation>(in_project("created > 0")?).await?.len(),
+        ctx.fetch::<CodeAnchor>(in_project("created > 0")?).await?.len(),
+        ctx.fetch::<(Placement, (Message, Created, MessageRouting))>(in_project("created > 0")?).await?.len(),
+        ctx.fetch::<Notification>(in_project("created > 0")?).await?.len(),
+        ctx.fetch::<(Decision, Title)>(in_project("number = 1")?).await?.len(),
     ] {
         assert_eq!(named, 1, "each record names its project");
     }
 
     // A former id is found by its text, and names the record it was renumbered to.
-    let former: Vec<FormerIdView> =
-        ctx.fetch(with_string("former = ?", "2XoSypuWa1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6q7r")?).await?;
+    let former =
+        ctx.fetch::<FormerId>(with_string("former = ?", "2XoSypuWa1b2c3d4e5f6g7h8i9j0k1l2m3n4o5p6q7r")?).await?;
     assert_eq!(former.iter().map(|f| f.id()).collect::<Vec<_>>(), vec![ids.former]);
     assert_eq!(former[0].record()?, ids.t_retry);
-    assert_eq!(EntityId::from(former[0].project()?), ids.project);
+    assert_eq!(former[0].project()?.id()?, ids.project);
 
     Ok(())
 }

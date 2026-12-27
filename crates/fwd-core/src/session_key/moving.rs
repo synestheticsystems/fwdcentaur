@@ -1,13 +1,12 @@
 //! The move of a session's principals to its key: which principals bound under a conversation's id
 //! move, and which stay, so that an agent acts under the key as a build from before the key had it
 //! act in a conversation of its session, retired or not, by the rules that bind a principal to an
-//! agent. The back-out runs the same move the other way, from the key to the session's latest
-//! conversation (`super::undo`), so that it binds a principal nowhere these rules forbid. An agent
-//! acts as the one principal bound to it, or, where several are, the one that is not retired, and
-//! where every one is retired the one that wrote last (`subject::principal_among`). So a retired
-//! principal holds no place against one that is not: a session's own thread can have a retired
-//! principal under each earlier conversation beside one that is not, its lead succeeded after each
-//! rewind. The principals that are not retired move first, each only to a place no other that is
+//! agent. An agent acts as the one principal bound to it, or, where several are, the
+//! one that is not retired, and where every one is retired the one that wrote last
+//! (`subject::principal_among`). So a retired principal holds no place against one
+//! that is not: a session's own thread can have a retired principal under each earlier
+//! conversation beside one that is not, its lead succeeded after each rewind. The
+//! principals that are not retired move first, each only to a place no other that is
 //! not retired holds, and one that holds lead only where no other leads the session, since a
 //! session has one lead (`ops::lead_of_session`). Then a retired one moves only to a place no
 //! principal holds. Beside one that is not retired it would take no place. Beside a retired one,
@@ -18,9 +17,8 @@
 //! conversation it runs in. Of several retired principals bound to one subject, the move reaches
 //! first the one the agent acts as there, the one that wrote last. A principal that is not retired
 //! and stays is never left silently: the command that moves says so, naming it and the one that
-//! keeps it out ([`LeftBehind`]; the back-out says its own sentence, `undo::LeftUnderKey`). A
-//! retired one that stays is not said: it writes nothing, and its agent acts as the one that holds
-//! the place.
+//! keeps it out ([`LeftBehind`]). A retired one that stays is not said: it writes nothing, and its
+//! agent acts as the one that holds the place.
 
 use crate::model::{AgentRole, PrincipalView};
 use crate::ops;
@@ -32,9 +30,8 @@ use std::collections::HashMap;
 
 /// A principal that is not retired that a move leaves bound where it is, with the principal that
 /// keeps it out of where the rules forbid binding it, so that the command says so and none is left
-/// silently. `plan` gives one of each such principal, whichever way the move runs. Displayed, it
-/// is what the move to a session's key says of one it leaves under its conversation's id; of one
-/// the back-out leaves under the key, the back-out says its own sentence (`undo::LeftUnderKey`).
+/// silently. `plan` gives one of each such principal. Displayed, it is what the move to a session's
+/// key says of one it leaves under its conversation's id.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LeftBehind {
     /// The project it is a principal of, by name.
@@ -87,10 +84,9 @@ pub(super) struct Plan {
 }
 
 /// The move of the principals of the project named `project`, `principals`, bound to agents of a
-/// session under the ids `from`, taken in that order, to the same agents under the id `to`, and of
-/// those bound to the agent `agent` alone where one is given. The move to a session's key runs it
-/// from the ids of the session's conversations to the key, and the back-out from the key to the id
-/// of the session's latest conversation. First each that is not retired moves to its agent's place
+/// session under the ids `from`, those of the session's conversations, taken in that order,
+/// to the same agents under the id `to`, the session's key, and of those bound to the agent
+/// `agent` alone where one is given. First each that is not retired moves to its agent's place
 /// under `to`, unless another that is not retired holds that place, or, holding lead, unless
 /// another that is not retired leads the session `to` names, either as bound now or as the move
 /// binds it ([`kept_out`]); one so kept out stays where it is, and is given as left. Then each
@@ -128,10 +124,8 @@ pub(super) fn plan(
                 let Some(place) = subject::same_agent_under(&was, to)? else { continue };
                 if retired {
                     // Beside one that is not retired it would take no place. Beside a retired one,
-                    // under the key, its agent would act as whichever of the two wrote last, which
-                    // need not be the one `from`'s order reaches first; under a conversation, a
-                    // build from before the key refuses every command of an agent two retired
-                    // principals are bound to. So it stays, unsaid.
+                    // its agent would act as whichever of the two wrote last, which need not be the
+                    // one `from`'s order reaches first. So it stays, unsaid.
                     if principals.iter().any(|q| q.id() != p.id() && bound.get(&q.id()) == Some(&place)) {
                         continue;
                     }

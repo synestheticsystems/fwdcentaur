@@ -8,6 +8,7 @@ use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::Result;
 use fwd_core::anchoring::git;
 use fwd_core::durable;
+use fwd_core::model::{Placement, PlacementView};
 use fwd_core::ops::{self, repo_key};
 use fwd_core::project_graph::ProjectGraph;
 use serde_json::json;
@@ -50,10 +51,9 @@ async fn clones_and_worktrees_of_one_upstream_share_one_repo() -> Result<()> {
     let from_clone = ops::ensure_repo(&graph, &clone).await?;
     assert_eq!(from_main, from_worktree, "a worktree is the same repository");
     assert_eq!(from_main, from_clone, "another clone spelling the same upstream differently is the same repository");
-    let repos = graph.all_placed::<RepositoryView>().await?;
+    let repos = graph.all::<(PlacementView, RepositoryView)>().await?;
     assert_eq!(repos.len(), 1);
     assert_eq!(repos[0].1.name()?, "simulator", "named after the directory that registered it");
-    assert!(graph.models_labelled("repo").await?.is_empty(), "and no model of before the move is defined");
 
     // No remote, no identity: refused, never keyed by a directory name.
     let local = dir.path().join("local-only");
@@ -65,7 +65,7 @@ async fn clones_and_worktrees_of_one_upstream_share_one_repo() -> Result<()> {
 
 /// A repository recorded with no default branch is still the one its upstream names: a checkout of
 /// that upstream gets it, and no second one is registered. (Until repositories moved onto the
-/// Commons' model, the lookup read only those with a default branch.)
+/// Commons' component, the lookup read only those with a default branch.)
 #[tokio::test]
 async fn a_repository_with_no_default_branch_is_found_by_its_upstream() -> Result<()> {
     let graph = project().await?;
@@ -75,13 +75,39 @@ async fn a_repository_with_no_default_branch_is_found_by_its_upstream() -> Resul
         remote_urls: Json::new(json!(["git@example.com:acme/simulator.git"])),
         default_branch: String::new(),
     };
-    let id = trx.create_placed(&recorded).await?.id();
+    let id = trx.create(&(Placement { project: trx.project() }, recorded)).await?.0.id();
     trx.commit().await?;
     let dir = tempfile::tempdir()?;
     let root = dir.path().join("simulator");
     init_repo(&root, Some("https://example.com/acme/simulator"))?;
     assert_eq!(ops::ensure_repo(&graph, &root).await?, id);
-    assert_eq!(graph.all_placed::<RepositoryView>().await?.len(), 1);
+    assert_eq!(graph.all::<(PlacementView, RepositoryView)>().await?.len(), 1);
+    Ok(())
+}
+
+/// Two commands at once can each record one upstream: of the repositories that share one, a checkout
+/// of it gets the one with the least id, and no third is recorded. The key of each anchor made in it
+/// holds that id, so that it is one for every caller. Which of the two the store gives first is not
+/// the test's to say; that the order does not matter is tested beside `ops::ensure_repo`.
+#[tokio::test]
+async fn of_two_repositories_of_one_upstream_a_checkout_gets_the_one_with_the_least_id() -> Result<()> {
+    let graph = project().await?;
+    let mut recorded = Vec::new();
+    for _ in 0..2 {
+        let trx = graph.begin();
+        let repository = Repository {
+            name: "simulator".into(),
+            remote_urls: Json::new(json!(["git@example.com:acme/simulator.git"])),
+            default_branch: "main".into(),
+        };
+        recorded.push(trx.create(&(Placement { project: trx.project() }, repository)).await?.0.id());
+        trx.commit().await?;
+    }
+    let dir = tempfile::tempdir()?;
+    let root = dir.path().join("simulator");
+    init_repo(&root, Some("https://example.com/acme/simulator"))?;
+    assert_eq!(Some(ops::ensure_repo(&graph, &root).await?), recorded.into_iter().min());
+    assert_eq!(graph.all::<(PlacementView, RepositoryView)>().await?.len(), 2);
     Ok(())
 }
 

@@ -1,8 +1,9 @@
 //! The view asked for by a conversation's id: one no command has recorded, followed on a store too
-//! large to read whole, and a recorded one, followed through the undoing of its record.
+//! large to read whole, and a recorded one, followed through a record that gives the conversation
+//! to another session; and what the view says where a conversation's record cannot be read.
 
 use super::*;
-use fwd_core::session_key::{self, AppRecord};
+use fwd_core::session_key::{self, AppRecord, SessionsDisagree};
 use fwd_core::session_view::Held;
 
 /// Records the conversation `conversation` for the session the desktop app's id `app` names, as the
@@ -53,61 +54,102 @@ async fn the_view_of_an_unrecorded_conversation_follows_it_on_a_store_too_large_
     Ok(())
 }
 
-/// The view asked for by a conversation's id follows that conversation's records once one names its
-/// session too, so that it hears the back-out undo it. The back-out puts the session's lead back
-/// under the conversation and undoes the conversation's record, as two changes. The first wakes the
-/// view through the session's principals: read again, it finds the session by the record still, and
-/// shows it under its key, where no principal is bound any more. The second changes no principal,
-/// and wakes the view through the conversation's records alone, no other change coming to it: read
-/// again, the view shows the conversation keyed by its own id, with the lead.
+/// The view asked for by a conversation's id listens to that conversation's records once one names
+/// its session too, since they say which session it shows. A second record then gives the
+/// conversation to another session, as two first commands at once can leave one. It changes no
+/// principal and nothing else the view listens to, so it wakes the view through the conversation's
+/// records alone: read again, the view is refused as a fresh read of it is, fwd not guessing which
+/// session the conversation belongs to. The view asked for by the session's key shows the session
+/// still, and listens to no conversation's records.
 #[tokio::test]
-async fn the_view_asked_for_by_a_recorded_conversation_hears_its_record_undone() -> Result<()> {
+async fn the_view_asked_for_by_a_recorded_conversation_hears_a_record_give_it_to_another_session() -> Result<()> {
     let t = two().await?;
-    let (conversation, app) = ("33333333-3333-4333-8333-333333333333", "local_x");
+    let (conversation, app, other) = ("33333333-3333-4333-8333-333333333333", "local_x", "local_y");
     record(&t.alpha, conversation, app).await?;
-    let under = |id: &str| format!("claude-code:{id}/main");
-    let kim =
-        ops::add_principal(&t.alpha, "lead-kim", Some(AgentRole::Lead), None, None, None, Some(&under(app))).await?;
-    let read = async || session_view::read(&t.alpha, conversation, Reader::Identity("tester")).await;
+    let subject = format!("claude-code:{app}/main");
+    ops::add_principal(&t.alpha, "lead-kim", Some(AgentRole::Lead), None, None, None, Some(&subject)).await?;
+    let read = async |named: &str| session_view::read(&t.alpha, named, Reader::Identity("tester")).await;
     // The session a view reads, and the names of the principals it shows.
     let shown = |held: &Held| {
         let names: Vec<String> = held.document(PAGE).principals.into_iter().map(|group| group.title).collect();
         (held.session.clone(), names)
     };
+    let the_session_with_its_lead = (app.to_string(), vec!["lead-kim".to_string()]);
     let records = LiveRead::session_of_conversation(&t.alpha, conversation).await?;
     let alpha = t.alpha.projects().await?.into_iter().find(|p| p.name == "alpha").expect("alpha");
     let principals = LiveRead::SessionPrincipals { project: alpha, session: app.into() };
 
-    let held = read().await?;
-    assert_eq!(shown(&held), (app.to_string(), vec!["lead-kim".to_string()]));
+    let held = read(conversation).await?;
+    assert_eq!(shown(&held), the_session_with_its_lead);
     let reads = held.live_reads();
     assert!(reads.contains(&records), "the view does not listen to its conversation's records: {reads:?}");
     assert!(reads.contains(&principals), "{reads:?}");
-    let mut first = Following::open(&t.alpha, reads.clone())?;
+    let mut following = Following::open(&t.alpha, reads.clone())?;
     for read in &reads {
-        first.until(read, 1).await;
+        following.until(read, 1).await;
     }
-    let trx = t.alpha.begin();
-    trx.edit(&t.alpha.get::<PrincipalView>(kim).await?)?.subject()?.set(&Some(under(conversation)))?;
+    // Made in beta, as a command run there makes it: the view, read through alpha, hears the
+    // conversation's records of every project.
+    let trx = t.beta.begin();
+    let second = SessionConversation {
+        project: t.beta.project(),
+        conversation: conversation.into(),
+        session: other.into(),
+        first_carried: Some(1),
+    };
+    trx.create(&second).await?;
     trx.commit().await?;
-    first.until(&principals, 2).await;
-    drop(first);
-
-    let held = read().await?;
-    assert_eq!(shown(&held), (app.to_string(), Vec::new()), "the record names the session still");
-    let reads = held.live_reads();
-    assert!(reads.contains(&records), "the view does not listen to its conversation's records: {reads:?}");
-    let mut second = Following::open(&t.alpha, reads.clone())?;
-    for read in &reads {
-        second.until(read, 1).await;
-    }
-    for record in t.alpha.sessions_of_conversation(conversation).await? {
-        let trx = t.alpha.graph_of(&record)?.begin();
-        trx.edit(&record)?.undone()?.set(&Some(fwd_core::now_ms()))?;
-        trx.commit().await?;
-    }
-    let woke = second.next().await.expect("the undoing of the conversation's record wakes the view");
+    let woke = following.next().await.expect("the conversation's second record wakes the view");
     assert_eq!(woke, records);
-    assert_eq!(shown(&read().await?), (conversation.to_string(), vec!["lead-kim".to_string()]));
+    let refused = read(conversation).await.expect_err("two sessions claim the conversation");
+    assert!(refused.is::<SessionsDisagree>(), "{refused:#}");
+
+    let by_key = read(app).await?;
+    assert_eq!(shown(&by_key), the_session_with_its_lead);
+    let of_a_conversation =
+        |read: &LiveRead| matches!(read, LiveRead::SessionOfConversation(_) | LiveRead::AnySessionConversation);
+    let reads = by_key.live_reads();
+    assert!(!reads.iter().any(of_a_conversation), "asked for by its session's key, the view listens to {reads:?}");
+    Ok(())
+}
+
+/// A conversation's record as a writer that left a field out stores one: by a component of the name
+/// fwd's record is read by, with fewer properties.
+mod sparse {
+    use ankurah::{Component, Ref};
+    use fwd_core::model::Project;
+    use serde::{Deserialize, Serialize};
+
+    /// A record that names no session.
+    #[derive(Component, Debug, Clone, Serialize, Deserialize)]
+    #[component(no_ffi)]
+    pub struct SessionConversation {
+        pub project: Ref<Project>,
+        pub conversation: String,
+    }
+}
+
+/// A read of the view that fails on a field a record lacks, as the field's getter gives the
+/// failure, is said to have failed on a field that could not be read, and not on what the daemon
+/// gave: here the conversation's one record names no session. The document keeps what it last
+/// showed, and its line holds no id.
+#[tokio::test]
+async fn a_view_that_reads_a_record_without_a_field_it_needs_says_that_a_field_could_not_be_read() -> Result<()> {
+    let t = two().await?;
+    let conversation = "33333333-3333-4333-8333-333333333333";
+    let trx = t.node.begin();
+    let record = sparse::SessionConversation { project: t.alpha.project(), conversation: conversation.into() };
+    trx.create(&record).await?;
+    trx.commit().await?;
+
+    let shown = session_view::read(&t.alpha, "s1", Reader::Identity("tester")).await?.document(PAGE);
+    let failed = session_view::read(&t.alpha, conversation, Reader::Identity("tester")).await.expect_err("no session");
+    let said = shown.unreadable(&failed);
+    assert_eq!(
+        said.lines,
+        ["fwd could not read what this session holds: a field of a record it reads could not be read. This is what it last read; it tries again."],
+        "{failed:#}"
+    );
+    assert_eq!(said.principals, shown.principals);
     Ok(())
 }

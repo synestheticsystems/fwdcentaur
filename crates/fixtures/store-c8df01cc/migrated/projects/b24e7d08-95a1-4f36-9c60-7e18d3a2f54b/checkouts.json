@@ -1,0 +1,11 @@
+[
+  {
+    "root": "/work/orchard",
+    "upstream": "example.com/tidewater/orchard",
+    "branch": "main",
+    "head": "8d963c4377e2361948569e3db94506bf39d5fa86",
+    "scope": null,
+    "clear_scope": false,
+    "seen": 1798146178777
+  }
+]

@@ -5,19 +5,26 @@
 //! there already keeps its scopes, each refusal writes nothing, and each project's lists and live
 //! queries see the task leave and arrive.
 
+#[path = "common/message.rs"]
+mod message;
+
 use ankurah::changes::{ChangeSet, ItemChange};
 use ankurah::policy::DEFAULT_CONTEXT;
 use ankurah::signals::Subscribe;
-use ankurah::{Context, EntityId, LiveQuery, View};
+use ankurah::{Context, EntityId, LiveQuery, Ref, View};
+use ankurah_commons::messaging::Message;
+use ankurah_commons::records::CreatedView;
 use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::Result;
 use fwd_core::durable;
+use fwd_core::messages::MessageParts;
 use fwd_core::model::*;
 use fwd_core::ops::{self, CreateDecision, CreateScope, CreateTask, MessageContext};
 use fwd_core::project::Paths;
 use fwd_core::project_graph::{InProjectView, ProjectGraph, Whose};
 use fwd_core::rules::{NotReadyReason, Readiness, Verb};
 use fwd_core::task_move::{self, Brought, Destination, MoveLock, Moved, Refused};
+use message::by_hand;
 use serde_json::json;
 use std::time::Duration;
 use tokio::sync::mpsc;
@@ -89,7 +96,7 @@ async fn renumbered(graph: &ProjectGraph, record: EntityId) -> Result<String> {
 
 /// The project `record` is in, by name.
 async fn project_of<V: InProjectView>(t: &Two, record: EntityId) -> Result<&'static str> {
-    let view: V = t.node.get(record).await?;
+    let view = t.node.get::<V::Model>(record).await?;
     Ok(match view.project_id()? {
         p if p == t.alpha.record() => "alpha",
         p if p == t.beta.record() => "beta",
@@ -101,14 +108,15 @@ async fn project_of<V: InProjectView>(t: &Two, record: EntityId) -> Result<&'sta
 /// interrupted after it would have left it.
 async fn put<V: InProjectView>(t: &Two, graph: &ProjectGraph, record: EntityId) -> Result<()> {
     let trx = t.node.begin();
-    let view: V = t.node.get(record).await?;
+    let view = t.node.get::<V::Model>(record).await?;
     V::name_project(&*trx.edit::<V::Model>(view.entity())?, &graph.project())?;
     trx.commit().await?;
     Ok(())
 }
 
 /// What alpha holds of a task filed there with something of every kind that belongs to it, and
-/// beside it what stays: a comment that names alice and her reply; the scope `Inbox`; a
+/// beside it what stays: a comment that names alice and her reply, and a reply that names its thread
+/// alone, as one written before replies took their thread's subject does; the scope `Inbox`; a
 /// dependency on a task that stays and a dependent that stays; a citation of alpha's decision;
 /// two steps, a task, whose `step_of` is that task's, and a note written about the task, whose
 /// `step_of` is the note's; a former id of the task and of the comment; and a notification about
@@ -117,6 +125,7 @@ struct Filed {
     task: EntityId,
     comment: EntityId,
     reply: EntityId,
+    reply_of_the_thread_alone: EntityId,
     mention: EntityId,
     prerequisite: EntityId,
     depends_on: EntityId,
@@ -131,6 +140,22 @@ struct Filed {
     former_task: String,
     former_comment: String,
     notification: EntityId,
+}
+
+/// A reply by `by` to the message `opening`, which opens a thread, that names its thread and not the task
+/// the thread is about.
+async fn replied_in_the_thread_alone(
+    graph: &ProjectGraph,
+    by: EntityId,
+    opening: EntityId,
+    text: &str,
+) -> Result<EntityId> {
+    let (placement, said, created, routing) = by_hand(graph.project(), by, fwd_core::now_ms(), text);
+    let said = Message { reply_to: Some(Ref::new(opening)), thread: Some(Ref::new(opening)), ..said };
+    let trx = graph.begin();
+    let reply = trx.create(&(placement, said, created, routing)).await?.0.id();
+    trx.commit().await?;
+    Ok(reply)
 }
 
 async fn filed(t: &Two) -> Result<Filed> {
@@ -149,9 +174,11 @@ async fn filed(t: &Two) -> Result<Filed> {
     let moving = ops::create_task(alpha, daniel, spec).await?;
     ops::assign(alpha, daniel, moving, Some(alice)).await?;
     let on_it = MessageContext { task_id: Some(moving), ..Default::default() };
-    let comment = ops::post_message(alpha, daniel, "@impl-alice, the catalog first", Priority::Next, on_it).await?;
+    let comment =
+        ops::post_message(alpha, daniel, "@impl-alice, the catalog first", MessagePriority::Next, on_it).await?;
     let answer = MessageContext { reply_to: Some(comment), ..Default::default() };
-    let reply = ops::post_message(alpha, alice, "on it", Priority::Next, answer).await?;
+    let reply = ops::post_message(alpha, alice, "on it", MessagePriority::Next, answer).await?;
+    let reply_of_the_thread_alone = replied_in_the_thread_alone(alpha, alice, comment, "half done").await?;
     let mention = ops::relations_from(alpha, comment, Some(RelationKind::Mention)).await?[0].id();
     let depends_on = ops::relations_from(alpha, moving, Some(RelationKind::DependsOn)).await?[0].id();
     let spec = CreateTask { title: "Publish the catalog".into(), after: vec![moving], ..Default::default() };
@@ -162,7 +189,7 @@ async fn filed(t: &Two) -> Result<Filed> {
     let cites = ops::cite(alpha, daniel, moving, decision, None).await?;
     let step_task = task(alpha, daniel, "Name the kinds").await?;
     let about_it = MessageContext { task_id: Some(moving), ..Default::default() };
-    let step_note = ops::post_message(alpha, daniel, "read the old notes", Priority::Later, about_it).await?;
+    let step_note = ops::post_message(alpha, daniel, "read the old notes", MessagePriority::Later, about_it).await?;
     let steps = [
         ops::add_step(alpha, daniel, moving, step_task).await?,
         ops::add_step(alpha, daniel, moving, step_note).await?,
@@ -171,13 +198,20 @@ async fn filed(t: &Two) -> Result<Filed> {
     let former_task = renumbered(alpha, moving).await?;
     let former_comment = renumbered(alpha, comment).await?;
     let target = json!({"type": "Task", "id": moving.to_base64()});
-    let notification =
-        ops::create_notification(alpha, alice, NotificationType::TaskAssigned, Priority::Next, target, json!({}))
-            .await?;
+    let notification = ops::create_notification(
+        alpha,
+        alice,
+        NotificationType::TaskAssigned,
+        MessagePriority::Next,
+        target,
+        json!({}),
+    )
+    .await?;
     Ok(Filed {
         task: moving,
         comment,
         reply,
+        reply_of_the_thread_alone,
         mention,
         prerequisite,
         depends_on,
@@ -206,21 +240,22 @@ async fn filed(t: &Two) -> Result<Filed> {
 async fn a_moved_task_takes_what_belongs_to_it_and_leaves_what_does_not() -> Result<()> {
     let t = two().await?;
     let f = filed(&t).await?;
-    let before = ops::json_of_task(&t.alpha.get::<TaskView>(f.task).await?, None)?;
+    let before = ops::json_of_task(&t.alpha.get::<(TaskView, TaskParts)>(f.task).await?, None, None)?;
 
     let moved =
         moving(&t, &t.alpha, t.daniel, &[f.task], to_beta(&t).await?, Some("it is beta's work")).await?.remove(0);
 
     assert!(moved.moved && moved.from.name == "alpha" && !moved.kept_scopes, "{moved:?}");
-    let brought = Brought { messages: 3, relations: 5, former_ids: 2 };
+    let brought = Brought { messages: 4, relations: 5, former_ids: 2 };
     assert_eq!(
         moved.brought, brought,
-        "the comment, its reply and the note; worked_in, depends_on, cites, the mention and the note's step_of"
+        "the comment, its two replies and the note; worked_in, depends_on, cites, the mention and the note's step_of"
     );
     assert_eq!((moved.taken_off.as_slice(), moved.worked_in.as_slice()), (&[t.inbox][..], &[t.commons][..]));
-    assert_eq!(ops::json_of_task(&t.beta.get::<TaskView>(f.task).await?, None)?, before, "every field unchanged");
-    for message in [f.comment, f.reply, f.step_note] {
-        assert_eq!(project_of::<MessageView>(&t, message).await?, "beta");
+    let after = ops::json_of_task(&t.beta.get::<(TaskView, TaskParts)>(f.task).await?, None, None)?;
+    assert_eq!(after, before, "every field unchanged");
+    for message in [f.comment, f.reply, f.reply_of_the_thread_alone, f.step_note] {
+        assert_eq!(project_of::<PlacementView>(&t, message).await?, "beta");
     }
     for relation in [f.mention, f.depends_on, f.cites, f.in_inbox, f.steps[1]] {
         assert_eq!(project_of::<RelationView>(&t, relation).await?, "beta", "relation {relation}");
@@ -243,12 +278,36 @@ async fn a_moved_task_takes_what_belongs_to_it_and_leaves_what_does_not() -> Res
     let left = t.beta.relation(f.in_inbox).await?;
     assert_eq!(left.status()?, RelationStatus::Retracted);
     assert_eq!(left.closed_reason()?.as_deref(), Some("the task moved from alpha to beta"));
-    let comment: MessageView = t.beta.get(moved.comment.expect("the move's comment")).await?;
-    assert_eq!(ops::text(comment.content())?, "Moved from alpha to beta: it is beta's work");
-    assert_eq!(comment.task()?.map(EntityId::from), Some(f.task));
-    assert_eq!(EntityId::from(comment.author()?), t.daniel, "by the mover, alpha's principal");
+    let (_, (said, written, comment)): (PlacementView, MessageParts) =
+        t.beta.get(moved.comment.expect("the move's comment")).await?;
+    assert_eq!(ops::text(said.content())?, "Moved from alpha to beta: it is beta's work");
+    assert_eq!(comment.task()?.map(|r| r.id()).transpose()?, Some(f.task));
+    assert_eq!(written.by()?.id()?, t.daniel, "by the mover, alpha's principal");
     let comments = ops::messages_about(&t.beta, "task", f.task).await?;
     assert_eq!(comments.len(), 4, "the move wrote one comment beside the three");
+    Ok(())
+}
+
+/// A task with several threads takes the replies of each with it, those that name their thread alone among
+/// them, and none of a thread about another task.
+#[tokio::test]
+async fn a_moved_task_takes_the_replies_of_each_of_its_threads() -> Result<()> {
+    let t = two().await?;
+    let (moving_on, staying) =
+        (task(&t.alpha, t.daniel, "Write the catalog").await?, task(&t.alpha, t.daniel, "Pick the store").await?);
+    let mut replies = Vec::new();
+    for (about, text) in [(moving_on, "Which kinds?"), (moving_on, "In which order?"), (staying, "Which engine?")] {
+        let on_it = MessageContext { task_id: Some(about), ..Default::default() };
+        let opening = ops::post_message(&t.alpha, t.daniel, text, MessagePriority::Next, on_it).await?;
+        replies.push(replied_in_the_thread_alone(&t.alpha, t.alice, opening, "as it was").await?);
+    }
+    let moved = moving(&t, &t.alpha, t.daniel, &[moving_on], to_beta(&t).await?, None).await?.remove(0);
+    assert_eq!(moved.brought.messages, 4, "two comments and a reply to each");
+    let mut now_in = Vec::new();
+    for reply in replies {
+        now_in.push(project_of::<PlacementView>(&t, reply).await?);
+    }
+    assert_eq!(now_in, ["beta", "beta", "alpha"]);
     Ok(())
 }
 
@@ -294,7 +353,7 @@ async fn each_connection_of_a_moved_task_is_found_from_both_ends() -> Result<()>
     assert_eq!(readiness(t.alpha.clone(), dependent).await?, blocked(moving, "beta"));
     ops::transition(&t.alpha, t.daniel, prerequisite, Verb::Done, None).await?;
     assert_eq!(readiness(t.beta.clone(), moving).await?, Readiness::Ready, "readiness follows the dependency");
-    assert!(ops::ready_tasks(&t.beta, None).await?.iter().any(|r| r.id() == moving));
+    assert!(ops::ready_tasks(&t.beta, None).await?.iter().any(|(task, _)| task.id() == moving));
 
     assert_eq!(ops::relations_to(&t.alpha, decision, Some(RelationKind::Cites)).await?[0].id(), cites);
     assert_eq!(ops::relations_from(&t.beta, moving, Some(RelationKind::Cites)).await?[0].id(), cites);
@@ -317,11 +376,11 @@ async fn the_principals_a_moved_task_names_stay_alphas_and_are_named_with_alpha(
     let moving: TaskView = t.beta.get(f.task).await?;
     assert_eq!(ops::assignee_of(&moving)?, Some(t.alice));
     assert_eq!(ops::handle_of(&t.beta, t.alice).await?, "impl-alice in alpha");
-    let comment: MessageView = t.beta.get(f.comment).await?;
-    assert_eq!(EntityId::from(comment.author()?), t.daniel);
-    assert_eq!(EntityId::from(t.beta.relation(f.depends_on).await?.created_by()?), t.daniel);
-    let record: MessageView = t.beta.get(moved.comment.expect("the move's comment")).await?;
-    assert_eq!(EntityId::from(record.author()?), t.daniel);
+    let (_, comment): (PlacementView, CreatedView) = t.beta.get(f.comment).await?;
+    assert_eq!(comment.by()?.id()?, t.daniel);
+    assert_eq!(t.beta.relation(f.depends_on).await?.created_by()?.id()?, t.daniel);
+    let (_, record): (PlacementView, CreatedView) = t.beta.get(moved.comment.expect("the move's comment")).await?;
+    assert_eq!(record.by()?.id()?, t.daniel);
     assert_eq!(ops::handle_of(&t.beta, t.daniel).await?, "dnorman in alpha", "not beta's dnorman");
     assert_ne!(t.daniel, t.their_daniel);
     Ok(())
@@ -351,17 +410,17 @@ async fn the_former_ids_of_a_moved_task_and_its_messages_find_them_in_the_destin
 async fn a_move_stopped_before_the_task_moved_finishes_when_run_again() -> Result<()> {
     let t = two().await?;
     let f = filed(&t).await?;
-    put::<MessageView>(&t, &t.beta, f.comment).await?;
+    put::<PlacementView>(&t, &t.beta, f.comment).await?;
     put::<RelationView>(&t, &t.beta, f.depends_on).await?;
     put::<RelationView>(&t, &t.beta, f.steps[1]).await?;
 
     let moved = moving(&t, &t.alpha, t.daniel, &[f.task], to_beta(&t).await?, None).await?.remove(0);
 
     assert!(moved.moved);
-    assert_eq!(moved.brought, Brought { messages: 2, relations: 3, former_ids: 2 }, "what was left");
+    assert_eq!(moved.brought, Brought { messages: 3, relations: 3, former_ids: 2 }, "what was left");
     assert_eq!(project_of::<TaskView>(&t, f.task).await?, "beta");
-    for message in [f.comment, f.reply, f.step_note] {
-        assert_eq!(project_of::<MessageView>(&t, message).await?, "beta");
+    for message in [f.comment, f.reply, f.reply_of_the_thread_alone, f.step_note] {
+        assert_eq!(project_of::<PlacementView>(&t, message).await?, "beta");
     }
     for relation in [f.mention, f.depends_on, f.cites, f.in_inbox, f.steps[1]] {
         assert_eq!(project_of::<RelationView>(&t, relation).await?, "beta", "relation {relation}");
@@ -379,7 +438,7 @@ async fn a_task_there_already_takes_in_a_record_left_behind_and_keeps_its_scopes
     let t = two().await?;
     let f = filed(&t).await?;
     moving(&t, &t.alpha, t.daniel, &[f.task], to_beta(&t).await?, None).await?;
-    put::<MessageView>(&t, &t.alpha, f.reply).await?;
+    put::<PlacementView>(&t, &t.alpha, f.reply).await?;
     let lock = MoveLock::take(&t.paths, || panic!("no other move holds the lock")).await?;
     let placed = task_move::place(&t.alpha, &[f.task], to_beta(&t).await?, lock).await?;
     assert_eq!(placed.runs_in(&t.alpha), Whose::Other(placed.destination().project.clone()), "it runs in beta");
@@ -389,7 +448,7 @@ async fn a_task_there_already_takes_in_a_record_left_behind_and_keeps_its_scopes
     assert!(!again.moved && again.comment.is_none() && !again.kept_scopes, "{again:?}");
     assert_eq!(again.from.name, "beta");
     assert_eq!(again.brought, Brought { messages: 1, ..Default::default() });
-    assert_eq!(project_of::<MessageView>(&t, f.reply).await?, "beta");
+    assert_eq!(project_of::<PlacementView>(&t, f.reply).await?, "beta");
     assert_eq!(ops::messages_about(&t.beta, "task", f.task).await?.len(), 4, "no second comment");
 
     let once_more = moving(&t, &t.beta, t.their_daniel, &[f.task], to_beta(&t).await?, None).await?.remove(0);
@@ -404,12 +463,12 @@ async fn a_task_there_already_takes_in_a_record_left_behind_and_keeps_its_scopes
     Ok(())
 }
 
-/// Every record of every model a project holds, by id, for checking that a refusal wrote nothing.
+/// Every record of every component a project holds, by id, for checking that a refusal wrote nothing.
 async fn everything(graph: &ProjectGraph) -> Result<Vec<EntityId>> {
     let mut all: Vec<EntityId> = Vec::new();
     all.extend(graph.all::<TaskView>().await?.iter().map(View::id));
     all.extend(graph.all::<RelationView>().await?.iter().map(View::id));
-    all.extend(graph.all::<MessageView>().await?.iter().map(View::id));
+    all.extend(graph.all::<(PlacementView, MessageRoutingView)>().await?.iter().map(|(placement, _)| placement.id()));
     all.extend(graph.all::<FormerIdView>().await?.iter().map(View::id));
     all.extend(graph.all::<ScopeView>().await?.iter().map(View::id));
     all.sort();
@@ -447,10 +506,9 @@ async fn each_refusal_is_typed_and_writes_nothing_and_a_move_naming_no_scope_tak
     assert!(matches!(&e, Refused::NoProject { named, held } if named == "nowhere" && held.len() == 3), "{e}");
     let elsewhere = t.inbox.to_base64();
     let e = refused(Destination::named(&t.alpha, "beta", Some(&elsewhere)).await.expect_err("alpha's scope"));
-    assert!(
-        matches!(&e, Refused::ScopeElsewhere { project, destination, .. } if project == "alpha" && destination == "beta"),
-        "{e}"
-    );
+    let (scope, title) = (elsewhere[..8].to_string(), "Inbox".to_string());
+    let of_alpha = Refused::ScopeElsewhere { scope, title, project: "alpha".into(), destination: "beta".into() };
+    assert_eq!(e, of_alpha);
     let lock = MoveLock::take(&t.paths, || panic!("no other move holds the lock")).await?;
     let placed = task_move::place(&t.alpha, &[ours], to.clone(), lock).await?;
     let e = refused(placed.make(&t.beta, t.their_daniel, None).await.unwrap_err());
@@ -479,7 +537,7 @@ struct Heard {
 }
 
 impl Heard {
-    fn on<V: View + Clone + Send + Sync + 'static>(query: LiveQuery<V>) -> Heard {
+    fn on<V: InProjectView>(query: LiveQuery<V>) -> Heard {
         let (tx, arrived) = mpsc::unbounded_channel();
         let _guard = query.subscribe(move |changes: ChangeSet<V>| {
             for change in &changes.changes {
@@ -569,11 +627,11 @@ async fn a_step_that_is_a_task_stays_with_that_task_through_each_move() -> Resul
     let to_gamma = Destination::named(&t.alpha, "gamma", None).await?;
     moving(&t, &t.alpha, t.daniel, &[s], to_gamma, None).await?;
     assert_eq!(project_of::<RelationView>(&t, step).await?, "another", "the step went with S to gamma");
-    assert!(gamma.owns(&t.node.get::<RelationView>(step).await?));
+    assert!(gamma.owns(&t.node.get::<Relation>(step).await?));
 
     let again = moving(&t, &t.beta, t.their_daniel, &[p], to_beta(&t).await?, None).await?.remove(0);
     assert_eq!((again.moved, again.brought), (false, Brought::default()), "{again:?}");
-    assert!(gamma.owns(&t.node.get::<RelationView>(step).await?), "P's move takes no relation into P");
+    assert!(gamma.owns(&t.node.get::<Relation>(step).await?), "P's move takes no relation into P");
     assert_eq!(checklist(t.beta.clone()).await?, [step]);
     Ok(())
 }

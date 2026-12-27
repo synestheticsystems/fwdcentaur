@@ -10,17 +10,18 @@
 //! The page follows what its readers name, for as long as they name it. A lookup that its standing
 //! queries cannot answer (`store::task` and its siblings) takes a lease on the id for the closure
 //! that asked, which the closure gives back when it runs again or leaves the page, so that each
-//! kind's one live query, which names no project, reads the records of the ids some reader names now
-//! and no others ([`Following`]). Following what is read, rather than every id the project's records
-//! hold, follows a far message's author as readily as a relation's far end, without a list of the
-//! fields that hold ids to keep in step with the model, and lets go of a wallboard card's
-//! prerequisites once the card is gone. Until the daemon has answered for an id, the page says it
-//! is loading; once it has, an id its query does not hold is one the node does not hold.
+//! kind's one live query, which names no project, reads the records of the ids some reader names
+//! now and no others ([`Following`]). Following what is read, rather than every id the project's
+//! records hold, follows a far message's author as readily as a relation's far end, without a list
+//! of the fields that hold ids to keep in step with the records' components, and lets go of a
+//! wallboard card's prerequisites once the card is gone. Until the daemon has answered for an id,
+//! the page says it is loading; once it has, an id its query does not hold is one the node does not
+//! hold.
 //!
 //! Nothing that lists records reads through these queries: a list is its project's alone.
 
 use ankurah::EntityId;
-use fwd_core::project_graph::{InProjectView, LiveFollow};
+use fwd_core::project_graph::{LiveFollow, RecordViews};
 use leptos::prelude::{on_cleanup, ArcTrigger, Notify, Owner, Track};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -53,6 +54,11 @@ impl Leases {
             self.readers.remove(&id);
         }
         gone
+    }
+
+    /// Whether some reader names `id`.
+    pub fn names(&self, id: EntityId) -> bool {
+        self.readers.contains_key(&id)
     }
 
     /// The ids some reader names.
@@ -144,20 +150,20 @@ impl Reading {
 
 /// One live read the page follows what its readers name through, and what it has asked and been
 /// answered.
-pub struct Following<V: InProjectView> {
-    live: LiveFollow<V>,
+pub struct Following<R: RecordViews> {
+    live: LiveFollow<R>,
     reading: Arc<Mutex<Reading>>,
     /// Runs again each reader that asked about an id, once the daemon answers the query.
     answers: ArcTrigger,
 }
 
-impl<V: InProjectView + Clone + 'static> Following<V> {
-    pub fn new(live: LiveFollow<V>) -> Following<V> {
+impl<R: RecordViews> Following<R> {
+    pub fn new(live: LiveFollow<R>) -> Following<R> {
         Following { live, reading: Arc::default(), answers: ArcTrigger::new() }
     }
 
     /// The live query, to read the records it holds.
-    pub fn live(&self) -> &LiveFollow<V> {
+    pub fn live(&self) -> &LiveFollow<R> {
         &self.live
     }
 
@@ -187,7 +193,7 @@ impl<V: InProjectView + Clone + 'static> Following<V> {
 
     /// Tells the query the ids its readers name now, and records the daemon's answer, once the
     /// readers running now have named what they name.
-    pub fn ask(following: impl FnOnce() -> &'static Following<V> + 'static) {
+    pub fn ask(following: impl FnOnce() -> &'static Following<R> + 'static) {
         spawn_local(async move {
             let this = following();
             let Some(ids) = lock(&this.reading).next_ids() else { return };

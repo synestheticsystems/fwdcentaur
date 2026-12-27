@@ -15,7 +15,7 @@ use crate::session::{self, graph};
 use crate::store::{self, Arrivals};
 use crate::thread::{Hooks, ThreadState};
 use crate::waiting::Sorted;
-use crate::{keys, notification_card, speech, whose};
+use crate::{keys, message_row, notification_card, speech, whose};
 use ankurah::signals::{Get as AnkurahGet, Peek, SubscriptionGuard};
 use ankurah::{EntityId, LiveQuery};
 use futures::future::{select, Either};
@@ -289,14 +289,12 @@ impl Page {
             let marked = async move {
                 match write(held, &missing, status).await {
                     Ok(()) => Ok(()),
-                    // The daemon may have taken the write all the same. Ankurah's commit (at
-                    // f8e85d2, core/src/transaction/commit.rs) sends the transaction to the daemon,
-                    // then writes it to the page's own store, retrying on a conflict; the daemon's
-                    // echo of the same changes to the page's live queries lands there meanwhile, and
-                    // the retries run out: marking 220 notifications read failed with "TOCTOU
-                    // attempts exhausted" every time while the daemon held all 220 read (task
-                    // kH7MFKfH). So the page asks the daemon once whether it holds them marked, and
-                    // says the write failed only when it does not.
+                    // The daemon may have taken the write all the same. Ankurah's commit sends the
+                    // transaction to the daemon, then writes it to the page's own store, and gives
+                    // up after a fixed number of tries; the daemon's echo of the same changes to the
+                    // page's live queries lands there meanwhile and can use up the tries where many
+                    // records are written at once. So the page asks the daemon once whether it holds
+                    // them marked, and says the write failed only when it does not.
                     Err(e) => {
                         let left = unmarked(self.whose, &ids, status).await;
                         if left == Some(0) {
@@ -375,7 +373,7 @@ impl Page {
                 let originator: Value = newest.originator().ok()?.into();
                 let text = id_at(&originator["message_id"])
                     .and_then(store::message)
-                    .map(|m| ops::text(m.content()).unwrap_or_default())
+                    .map(|(_, (said, ..))| ops::text(said.content()).unwrap_or_default())
                     .unwrap_or_default();
                 return Some(format!("{why}. {text}"));
             }
@@ -386,7 +384,7 @@ impl Page {
                 let newest = sorted.with_untracked(|s| s.row(subject).and_then(|r| r.newest_request()))?;
                 let newest = untrack(|| self.notifications.get(newest))?;
                 let why = notification_card::sentence(self.whose, &newest);
-                let text = store::message(subject).map(|m| ops::text(m.content()).unwrap_or_default());
+                let text = store::message(subject).map(|(_, (said, ..))| ops::text(said.content()).unwrap_or_default());
                 return Some(match text {
                     Some(text) => format!("{why}. {text}"),
                     None => why,
@@ -394,9 +392,10 @@ impl Page {
             }
             Item::Section(_) | Item::Fold(_) => return None,
         };
-        let author = message.author().ok().map(|a| store::handle_of(EntityId::from(a))).unwrap_or_default();
-        let priority = message.priority().map(|p| p.to_string()).unwrap_or_default();
-        Some(format!("{author}, priority {priority}. {}", ops::text(message.content()).unwrap_or_default()))
+        let author = message_row::author(&message);
+        let (_, (said, _, routing)) = &message;
+        let priority = routing.priority().map(|p| p.to_string()).unwrap_or_default();
+        Some(format!("{author}, priority {priority}. {}", ops::text(said.content()).unwrap_or_default()))
     }
 
     /// What a card's rows and the page tell each other. A reply sent from an inbox card, or a move
@@ -759,8 +758,8 @@ mod tests {
 
     impl ValueLookup<Parsed> for Stored {
         fn value_at(&self, path: &PathExpr) -> Option<ankurah::Value> {
-            match path.property() {
-                "recipient" => Some(ankurah::Value::EntityId(self.recipient)),
+            match path.to_string().as_str() {
+                "recipient" => Some(ankurah::Value::Ref(self.recipient)),
                 "status" => Some(ankurah::Value::String(self.status.to_string())),
                 _ => None,
             }

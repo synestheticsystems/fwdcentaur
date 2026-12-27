@@ -1,0 +1,100 @@
+use crate::findings::Check;
+use crate::test_stores::small_store::{faults_after, Things};
+
+#[test]
+fn a_store_laid_out_as_the_engine_lays_it_out_has_no_fault() {
+    assert_eq!(faults_after(&Things::new(), ""), [].into());
+}
+
+#[test]
+fn a_column_that_does_not_hold_the_present_value_is_a_fault_of_whatever_kind_it_is() {
+    let things = Things::new();
+    for (column, held) in [
+        ("name", "'three'"),
+        ("name", "NULL"),
+        ("count", "4"),
+        ("count", "'3'"),
+        ("done", "1"),
+        ("maker", "'nobody'"),
+        ("tags", "jsonb('[\"a\"]')"),
+        // The engine keeps JSON in SQLite's binary form alone.
+        ("tags", "'[\"a\",{\"b\":1}]'"),
+        ("tags", "x'00ff'"),
+        ("body", "'Some word'"),
+    ] {
+        let sql = format!(r#"UPDATE "thing" SET "{column}" = {held} WHERE "id" = '{}'"#, things.first);
+        assert_eq!(faults_after(&things, &sql), [Check::ColumnNotThePresentValue].into(), "{column} = {held}");
+    }
+}
+
+#[test]
+fn a_column_with_a_value_that_the_record_cleared_is_a_fault() {
+    let things = Things::new();
+    let sql = format!(r#"UPDATE "thing" SET "tags" = jsonb('1') WHERE "id" = '{}'"#, things.second);
+    assert_eq!(faults_after(&things, &sql), [Check::ColumnNotThePresentValue].into());
+}
+
+#[test]
+fn a_present_value_without_a_column_is_a_fault() {
+    let things = Things::new();
+    let sql = r#"DELETE FROM "_ankurah_sqlite_column_map" WHERE "column_name" = 'count'"#;
+    assert_eq!(faults_after(&things, sql), [Check::PresentValueWithoutColumn].into());
+    let sql = r#"ALTER TABLE "thing" DROP COLUMN "count""#;
+    assert_eq!(faults_after(&things, sql), [Check::PresentValueWithoutColumn].into());
+}
+
+#[test]
+fn a_membership_that_the_engine_s_list_lacks_or_has_beside_is_a_fault() {
+    let things = Things::new();
+    let gone = format!(r#"DELETE FROM "_ankurah_entity_model" WHERE "entity_id" = '{}'"#, things.first);
+    assert_eq!(faults_after(&things, &gone), [Check::MembershipRowsNotOfEvents].into());
+    let more = format!(
+        r#"INSERT INTO "_ankurah_entity_model" SELECT '{}', "model_key" FROM "_ankurah_sqlite_model_map"
+           WHERE "materialization_table_name" = '_ankurah_model'"#,
+        things.first
+    );
+    assert_eq!(faults_after(&things, &more), [Check::MembershipRowsNotOfEvents].into());
+}
+
+#[test]
+fn a_component_s_table_without_a_member_or_with_a_stranger_is_a_fault() {
+    let things = Things::new();
+    let gone = format!(r#"DELETE FROM "thing" WHERE "id" = '{}'"#, things.first);
+    assert_eq!(faults_after(&things, &gone), [Check::TableRowsNotTheMembers].into());
+    let more = format!(r#"INSERT INTO "thing" ("id") VALUES ('{}')"#, ankurah::EntityId::from_bytes([1; 32]));
+    assert_eq!(faults_after(&things, &more), [Check::TableRowsNotTheMembers].into());
+    assert_eq!(
+        faults_after(&things, r#"DROP TABLE "thing""#),
+        [Check::TableRowsNotTheMembers].into(),
+        "a component whose table is not there"
+    );
+}
+
+#[test]
+fn a_table_that_no_component_has_is_a_fault() {
+    let sql = r#"CREATE TABLE "things_kept" ("id" TEXT)"#;
+    assert_eq!(faults_after(&Things::new(), sql), [Check::TableOfNoComponent].into());
+}
+
+#[test]
+fn a_table_or_a_column_named_after_an_id_is_a_fault() {
+    let things = Things::new();
+    let digits = |id: ankurah::EntityId| {
+        let bits: String = id.to_bytes().iter().map(|byte| format!("{byte:08b}")).collect();
+        let digit =
+            |at: usize| char::from_digit(u32::from_str_radix(&bits[at * 5..at * 5 + 5], 2).unwrap(), 32).unwrap();
+        (0..8).map(digit).collect::<String>()
+    };
+    let table = format!("m_{}", digits(things.component));
+    let sql = format!(
+        r#"ALTER TABLE "thing" RENAME TO "{table}"; UPDATE "_ankurah_sqlite_model_map"
+           SET "materialization_table_name" = '{table}' WHERE "materialization_table_name" = 'thing'"#
+    );
+    assert_eq!(faults_after(&things, &sql), [Check::NamedAfterAnId].into());
+    let column = format!("p_{}", digits(things.properties["count"]));
+    let sql = format!(
+        r#"ALTER TABLE "thing" RENAME COLUMN "count" TO "{column}"; UPDATE "_ankurah_sqlite_column_map"
+           SET "column_name" = '{column}' WHERE "column_name" = 'count'"#
+    );
+    assert_eq!(faults_after(&things, &sql), [Check::NamedAfterAnId].into());
+}

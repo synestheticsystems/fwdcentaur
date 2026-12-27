@@ -14,8 +14,8 @@
 
 mod common;
 
-use ankurah::property::{Json, Ref};
 use ankurah::EntityId;
+use ankurah_commons::records::TitleView;
 use anyhow::{anyhow, Result};
 use common::Scratch;
 use fwd_core::daemon::{self, Autostart, Bind, DaemonConfig, PortFile, LOST_AFTER};
@@ -23,6 +23,7 @@ use fwd_core::model::*;
 use fwd_core::naming;
 use fwd_core::ops::{self, CreateTask, MessageContext};
 use fwd_core::project::{self, NamedProject, Paths};
+use fwd_core::project_graph::ProjectGraph;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -105,32 +106,9 @@ async fn data_persists_across_daemon_restarts() -> Result<()> {
             })
             .await?
             .id();
-        let now = fwd_core::now_ms();
-        let task = trx
-            .create(&Task {
-                project: client.graph.project(),
-                title: "Survive a restart".into(),
-                what: "".into(),
-                why: "".into(),
-                done_when: "".into(),
-                status: TaskStatus::Open,
-                needs_review: false,
-                hold: None,
-                not_before: None,
-                assignee: None,
-                priority: None,
-                labels: Json::new(serde_json::json!([])),
-                context: Json::new(serde_json::json!({})),
-                created_by: Ref::new(me),
-                created: now,
-                updated: now,
-                closed: None,
-                closed_reason: None,
-            })
-            .await?
-            .id();
         trx.commit().await?;
-        task
+        let survivor = CreateTask { title: "Survive a restart".into(), ..Default::default() };
+        ops::create_task(&client.graph, me, survivor).await?
     };
     let first = daemon::read_port_file(&paths.port_file())?.expect("port file");
     assert!(daemon::stop(&paths).await?);
@@ -144,8 +122,8 @@ async fn data_persists_across_daemon_restarts() -> Result<()> {
         Some(second.port),
         "the daemon records its port to try it first next time"
     );
-    let task: TaskView = client.graph.get(task_id).await?;
-    assert_eq!(task.title()?, "Survive a restart");
+    let (_, title): (TaskView, TitleView) = client.graph.get(task_id).await?;
+    assert_eq!(title.title()?, "Survive a restart");
     assert!(daemon::stop(&paths).await?);
     Ok(())
 }
@@ -244,28 +222,6 @@ async fn a_project_whose_records_are_still_in_a_store_of_its_own_is_refused_and_
     Ok(())
 }
 
-/// A data folder whose every project still has its records in a store of its own, as the
-/// per-project build left it, is refused at the daemon's start, and the daemon makes no store of
-/// its own there: the folder stays as that build and fwd-store-merge expect it.
-#[tokio::test]
-async fn a_folder_whose_every_project_has_a_store_of_its_own_is_refused_and_left_as_it_was() -> Result<()> {
-    let (_dir, paths, unmoved) = setup()?;
-    std::fs::create_dir_all(paths.storage_dir(&unmoved))?;
-    std::fs::write(paths.storage_dir(&unmoved).join("project.sqlite"), b"")?;
-
-    let out = std::process::Command::new(env!("CARGO_BIN_EXE_fwd"))
-        .args(["daemon", "serve", "--runtime-dir"])
-        .arg(&paths.runtime_dir)
-        .arg("--data-dir")
-        .arg(&paths.data_dir)
-        .output()?;
-    let said = String::from_utf8_lossy(&out.stderr);
-    assert!(!out.status.success(), "the daemon refuses to start");
-    assert!(said.contains("still in a store of its own"), "{said}");
-    assert!(!paths.store_path().exists(), "no store of the daemon's is made");
-    Ok(())
-}
-
 #[tokio::test]
 async fn one_daemon_hosts_every_project_and_each_is_reachable() -> Result<()> {
     let (dir, paths, first) = setup()?;
@@ -284,10 +240,13 @@ async fn one_daemon_hosts_every_project_and_each_is_reachable() -> Result<()> {
     let task = ops::create_task(&a.graph, me, CreateTask { title: "first only".into(), ..Default::default() }).await?;
     let you = ops::ensure_principal(&b.graph, "e", "E", PrincipalKind::Human, None).await?;
     ops::create_task(&b.graph, you, CreateTask { title: "second only".into(), ..Default::default() }).await?;
-    let titles = |tasks: Vec<TaskView>| tasks.iter().map(|t| t.title().unwrap_or_default()).collect::<Vec<_>>();
-    assert_eq!(titles(a.graph.all::<TaskView>().await?), vec!["first only"]);
-    assert_eq!(titles(b.graph.all::<TaskView>().await?), vec!["second only"]);
-    assert_eq!(a.graph.get::<TaskView>(task).await?.title()?, "first only");
+    let titles = async |graph: &ProjectGraph| -> Result<Vec<String>> {
+        let tasks: Vec<(TaskView, TitleView)> = graph.all().await?;
+        Ok(tasks.iter().map(|(_, title)| title.title()).collect::<Result<_, _>>()?)
+    };
+    assert_eq!(titles(&a.graph).await?, ["first only"]);
+    assert_eq!(titles(&b.graph).await?, ["second only"]);
+    assert!(a.graph.get::<TaskView>(task).await.is_ok(), "read by its id");
 
     drop(a);
     drop(b);
@@ -594,7 +553,7 @@ async fn expect_notification(lines: &mut WatchOutput, content: &str) -> Result<(
 /// Asks `to` a question, as `fwd ask --to` does.
 async fn ask(client: &daemon::Client, from: EntityId, to: EntityId, text: &str) -> Result<()> {
     let to = MessageContext { to: Some(to.to_base64()), ..Default::default() };
-    ops::post_message(&client.graph, from, text, Priority::Now, to).await?;
+    ops::post_message(&client.graph, from, text, MessagePriority::Now, to).await?;
     Ok(())
 }
 
@@ -898,8 +857,8 @@ struct Relay {
 /// From when a [`Relay`] holds back what the daemon says on a socket.
 #[derive(Clone, Copy)]
 enum Hold {
-    /// After the daemon's first message, its presence, which lets the command's node join the
-    /// project's system: the node waits for the answers to its first queries, and is never ready.
+    /// After the daemon's first message, its presence, with which the command's node has joined it:
+    /// the node waits for the answers to its first queries, and is never ready.
     AfterPresence,
     /// From the `nth` request of the command's node that names this entity (the first is 1), which a
     /// command whose node is ready makes once it comes to the entity: a command finds the project

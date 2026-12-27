@@ -10,6 +10,7 @@ use crate::project_graph::{ProjectGraph, ProjectRecord};
 use crate::query::with_id;
 use crate::subject;
 use crate::working_set::questions_by_name;
+use ankurah::component::Views;
 use ankurah::core::livequery::EntityLiveQuery;
 use ankurah::signals::{Listener, ListenerGuard, Signal};
 use ankurah::{EntityId, LiveQuery};
@@ -24,9 +25,10 @@ pub enum LiveRead {
     /// Every project of the node, which a project made joins.
     Projects,
     /// The records of a Claude Code conversation, of every project: the one the first command that
-    /// carries the conversation with its session's key makes, and its undoing by the back-out
-    /// (`session_key`). Only [`LiveRead::session_of_conversation`] gives it, where the node holds
-    /// a record of a conversation.
+    /// carries the conversation with its session's key makes, and a later one that gives the
+    /// conversation to another session (`session_key`). Only
+    /// [`LiveRead::session_of_conversation`] gives it, where the node holds a record of a
+    /// conversation.
     SessionOfConversation(FollowedConversation),
     /// Every record of a conversation of a Claude Code session, of every project, while the node
     /// holds none: any one made, by whichever command, says that the conversation a reader waits
@@ -40,6 +42,9 @@ pub enum LiveRead {
     /// The tasks assigned to any of several principals that are not finished, wherever they are:
     /// those of a session's retired principals, of which its view keeps the ones on hold.
     TasksAssignedToAny(BTreeSet<EntityId>),
+    /// The comments on a task, wherever they were written: of a task on hold, the one that gives the
+    /// reason of its hold (`hold::reason`), which arrives and is edited with no change to the task.
+    CommentsOnTask(EntityId),
     /// The open questions a principal asked, wherever they are.
     QuestionsBy(EntityId),
     /// The open questions asked of a principal by its id, wherever they are.
@@ -57,8 +62,8 @@ pub enum LiveRead {
     /// The intentions assigned to a principal, of any project: an assignment made or taken off.
     IntentionsAssignedTo(EntityId),
     /// An intention assigned to a principal, wherever it is: its title, its description, or its
-    /// ending, which a component of its own records, since a change to any component of the entity
-    /// changes the query's result.
+    /// ending, each of which a component of its own records, since a change to any component of the
+    /// entity changes the query's result.
     AssignedIntention(EntityId),
     /// The `relates_to` relations to an assigned intention, which join its quotations to it: one
     /// made or retracted.
@@ -95,9 +100,10 @@ impl Listening {
 impl LiveRead {
     /// What a reader named by the conversation `conversation` listens to for the session it belongs
     /// to, through `graph`, any project's graph of the node: the conversation's records where the
-    /// node holds a record of a conversation, which tell of the one that names its session, made
-    /// or undone, and any record of a conversation where it holds none, whose first one wakes the
-    /// reader to read again and listen to the conversation's own.
+    /// node holds a record of a conversation, which tell of the one that names its session and of
+    /// a later one that gives it to another session, and any record of a conversation where it
+    /// holds none, whose first one wakes the reader to read again and listen to the conversation's
+    /// own.
     pub async fn session_of_conversation(graph: &ProjectGraph, conversation: &str) -> Result<LiveRead> {
         Ok(match graph.holds_session_conversations().await? {
             true => LiveRead::SessionOfConversation(FollowedConversation(conversation.to_string())),
@@ -124,11 +130,15 @@ impl LiveRead {
             LiveRead::TasksAssignedToAny(principals) => {
                 listening(graph.query_unfinished_tasks_assigned_to_any(principals)?, listener)
             }
+            LiveRead::CommentsOnTask(task) => listening(graph.query_messages_about("task", *task)?, listener),
             LiveRead::QuestionsBy(principal) => listening(graph.query_open_questions_by(*principal)?, listener),
             LiveRead::QuestionsTo(principal) => listening(graph.query_open_questions_to(*principal)?, listener),
             LiveRead::QuestionsByName { project, handle, of_no_one } => {
                 let there = graph.graph_of_project(project);
-                listening(there.query::<MessageView>(questions_by_name(handle, *of_no_one)?)?, listener)
+                listening(
+                    there.query::<(PlacementView, MessageRoutingView)>(questions_by_name(handle, *of_no_one)?)?,
+                    listener,
+                )
             }
             LiveRead::Unread { project, principal } => {
                 let unread = with_id("recipient = ? AND status = 'unread'", *principal)?;
@@ -140,19 +150,18 @@ impl LiveRead {
                 listening(graph.query_relations_to(*principal, Some(RelationKind::AssignedTo))?, listener)
             }
             LiveRead::AssignedIntention(intention) => {
-                listening(graph.query_placed::<IntentionView>(*intention)?, listener)
+                listening(graph.query_followed::<(PlacementView, IntentionView)>(*intention)?, listener)
             }
             LiveRead::QuotationsOf(intention) => {
                 listening(graph.query_relations_to(*intention, Some(RelationKind::RelatesTo))?, listener)
             }
-            LiveRead::Quotation(quotation) => listening(graph.query_placed::<QuotationView>(*quotation)?, listener),
+            LiveRead::Quotation(quotation) => {
+                listening(graph.query_followed::<(PlacementView, QuotationView)>(*quotation)?, listener)
+            }
         })
     }
 }
 
-fn listening<V: ankurah::model::View + Clone + Send + Sync + 'static>(
-    query: LiveQuery<V>,
-    listener: Listener,
-) -> Listening {
+fn listening<R: Views>(query: LiveQuery<R>, listener: Listener) -> Listening {
     Listening { _listener: query.listen(listener), query: query.into() }
 }

@@ -18,6 +18,7 @@ use crate::empty::LOADING;
 use crate::fmt;
 use crate::session::{self, graph};
 use crate::store::{self, Group};
+use ankurah::signals::{Subscribe, SubscriptionGuard};
 use ankurah::EntityId;
 use fwd_core::naming;
 use leptos::prelude::*;
@@ -38,39 +39,140 @@ pub enum Found {
 
 /// Whose page it is for the route's `named` name: the principal the page acts as when the route
 /// names none, else the principal that name or id names, read as every typed name is
-/// (`fwd_core::naming`), so a name two or more principals share is refused, listing them. A name
-/// the page's standing query of principals does not hold is looked up at the daemon too, which
-/// answers whether any principal has it, so a route naming no one who exists says so instead of
-/// waiting for ever.
+/// (`fwd_core::naming`), so a name two or more principals share is refused, listing them. The
+/// daemon is asked about the name too (`fwd_core::naming::principal_named`), and answers for one
+/// the page's own principals do not settle ([`found_for`]): with the principal it names by an id
+/// that principal had before it was renumbered, or by the start of an id, for both of which the
+/// daemon reads the project's former ids, or that no principal has it, so a route naming no one
+/// who exists says so instead of waiting for ever. A lookup that failed, as one made while the
+/// daemon is away does, is made again once each time the connection comes back.
 pub fn found(named: Memo<Option<String>>) -> Memo<Found> {
-    // The last name the daemon found no principal for, or found shared, and why.
-    let missing = RwSignal::new(None::<(String, String)>);
+    let lookup = Lookup::of(named);
     Effect::new(move |_| {
-        let Some(handle) = named.get() else { return };
-        spawn_local(async move {
-            let why = match naming::principal_named(&graph(), &handle, None).await {
-                Ok(Some(_)) => return,
-                Ok(None) => format!("No principal has the handle `{handle}`."),
-                Err(e) if e.downcast_ref::<naming::Refused>().is_some() => format!("{e}."),
-                Err(e) => format!("The principal `{handle}` could not be looked up: {e}"),
-            };
-            let _ = missing.try_set(Some((handle, why)));
-        });
+        if let Some(handle) = named.get() {
+            lookup.ask(handle);
+        }
     });
+    let again = lookup.ask_again_on_return(&store::connected());
+    on_cleanup(move || drop(again));
     Memo::new(move |_| {
         let Some(handle) = named.get() else {
             return session::acting().get().map_or(Found::Waiting, |p| Found::Principal(p.id()));
         };
-        match store::principal_named(&handle) {
-            Ok(Some(p)) => return Found::Principal(p.id()),
-            Err(why) => return Found::Refused(format!("{why}.")),
-            Ok(None) => {}
-        }
-        missing.with(|missing| match missing {
-            Some((gone, why)) if *gone == handle => Found::Refused(why.clone()),
-            _ => Found::Waiting,
-        })
+        let held = store::principal_settled(&handle);
+        lookup.answered.with(|answered| found_for(&handle, held, answered.as_ref()))
     })
+}
+
+/// What the page has of the daemon on a name a route gave.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum PrincipalAnswer {
+    /// The principal the name names.
+    Principal(EntityId),
+    /// The daemon answered, and the name names no one the page can show: no principal has it, or
+    /// two or more share it; the sentence says which.
+    Refused(String),
+    /// The lookup failed, so the page cannot tell, and the sentence says why. The name is looked
+    /// up again when the connection comes back ([`Lookup::came_back`]).
+    Failed(String),
+}
+
+/// What the page has on a name a route gave: the name, and the daemon's answer.
+type Answered = (String, PrincipalAnswer);
+
+/// The lookup of the name a route gives.
+#[derive(Clone, Copy)]
+struct Lookup {
+    /// The name the route gives now.
+    named: Memo<Option<String>>,
+    /// What the daemon last answered for a name the route gave at that moment ([`Lookup::keep`]).
+    answered: RwSignal<Option<Answered>>,
+}
+
+impl Lookup {
+    fn of(named: Memo<Option<String>>) -> Lookup {
+        Lookup { named, answered: RwSignal::new(None) }
+    }
+
+    /// Asks the daemon about `handle`, and keeps what it answers.
+    fn ask(self, handle: String) {
+        spawn_local(async move {
+            let named = naming::principal_named(&graph(), &handle, None).await;
+            let answer = told(&handle, named.map(|principal| principal.map(|p| p.id())));
+            self.keep((handle, answer));
+        });
+    }
+
+    /// Keeps `answer`, which the daemon gave just now, when the route still gives the name it is
+    /// for. The daemon may answer for an earlier name after it answered for the one the route
+    /// gives now, and in that one's place the late answer would leave the page waiting for good,
+    /// since a name is asked about once. Nothing is kept once the page is gone.
+    fn keep(self, answer: Answered) {
+        if self.named.try_get_untracked().flatten().as_ref() == Some(&answer.0) {
+            let _ = self.answered.try_set(Some(answer));
+        }
+    }
+
+    /// Asks again about a name whose lookup failed each time the connection to the daemon comes
+    /// back ([`Lookup::came_back`]), for as long as the guard is kept. `connected` says whether the
+    /// connection is up (`store::connected`).
+    fn ask_again_on_return(self, connected: &impl Subscribe<bool>) -> SubscriptionGuard {
+        connected.subscribe(move |up: bool| {
+            if up {
+                if let Some(handle) = self.came_back() {
+                    self.ask(handle);
+                }
+            }
+        })
+    }
+
+    /// The connection to the daemon came back: the name to ask about again, once, which is the one
+    /// the route gives when its lookup failed. The page waits for its answer again, as it did
+    /// before the failure. None for a name the daemon has answered for, whichever way, and for one
+    /// whose lookup is still under way.
+    #[must_use = "the page waits for the answer about the name it gives"]
+    fn came_back(self) -> Option<String> {
+        let handle = self.named.try_get_untracked().flatten()?;
+        let failed = |(asked, answer): &Answered| *asked == handle && matches!(answer, PrincipalAnswer::Failed(_));
+        if !self.answered.try_with_untracked(|answered| answered.as_ref().is_some_and(failed))? {
+            return None;
+        }
+        self.answered.set(None);
+        Some(handle)
+    }
+}
+
+/// What the page has on `handle` once its lookup has ended with `named`: the principal it names;
+/// that the daemon refuses it, as one no principal has or one that several share; or, of a lookup
+/// that failed, that the page cannot tell, and why, which is neither.
+fn told(handle: &str, named: anyhow::Result<Option<EntityId>>) -> PrincipalAnswer {
+    match named {
+        Ok(Some(principal)) => PrincipalAnswer::Principal(principal),
+        Ok(None) => PrincipalAnswer::Refused(format!("No principal has the handle `{handle}`.")),
+        Err(e) if e.downcast_ref::<naming::Refused>().is_some() => PrincipalAnswer::Refused(format!("{e}.")),
+        Err(e) => PrincipalAnswer::Failed(format!("The principal `{handle}` could not be looked up: {e}")),
+    }
+}
+
+/// Whose page a route naming `handle` shows. What the page's own principals settle of the name
+/// comes first, at once and as they change (`held`, `store::principal_settled`: the principal
+/// that has the name or the whole id, or why a name several of them share is refused). Any other
+/// name is the daemon's to read, with the ids principals had before, which the page does not
+/// hold: an id from before the renumbering, and the start of an id, which an id another principal
+/// had before may start too. For such a name it is what the daemon answered for that name
+/// (`answered`), and not known until the daemon has.
+fn found_for(handle: &str, held: Option<Result<EntityId, String>>, answered: Option<&Answered>) -> Found {
+    match held {
+        Some(Ok(principal)) => Found::Principal(principal),
+        Some(Err(why)) => Found::Refused(format!("{why}.")),
+        None => match answered {
+            Some((asked, answer)) if asked == handle => match answer {
+                PrincipalAnswer::Principal(principal) => Found::Principal(*principal),
+                PrincipalAnswer::Refused(why) | PrincipalAnswer::Failed(why) => Found::Refused(why.clone()),
+            },
+            _ => Found::Waiting,
+        },
+    }
 }
 
 /// Whether the cards on a page showing `whose`'s inbox or questions act, on a page acting as `me`:
@@ -183,8 +285,149 @@ pub fn no_one_to_show(
 
 #[cfg(test)]
 mod tests {
-    use super::{acts, named};
+    use super::{acts, found_for, named, told, Found, Lookup, PrincipalAnswer};
+    use ankurah::signals::Mut;
     use ankurah::EntityId;
+    use anyhow::anyhow;
+    use fwd_core::naming::Refused;
+    use leptos::prelude::*;
+
+    #[test]
+    fn whose_page_is_the_pages_own_principals_answer_else_the_daemons_for_that_name() {
+        let (alice, bob) = (EntityId::from_bytes([1; 32]), EntityId::from_bytes([2; 32]));
+        // What the page's own principals settle of a name: the principal that has it, or the
+        // refusal of a name several share. It stands whatever the daemon has or has not answered
+        // for the same name: its refusal against their principal, and its principal against their
+        // refusal.
+        assert_eq!(found_for("impl-alice", Some(Ok(alice)), None), Found::Principal(alice));
+        let refused = (
+            "impl-alice".to_string(),
+            PrincipalAnswer::Refused("No principal has the handle `impl-alice`.".to_string()),
+        );
+        assert_eq!(found_for("impl-alice", Some(Ok(alice)), Some(&refused)), Found::Principal(alice));
+        let shared = || "2 principals of this project are named `impl`".to_string();
+        assert_eq!(found_for("impl", Some(Err(shared())), None), Found::Refused(format!("{}.", shared())));
+        let theirs = ("impl".to_string(), PrincipalAnswer::Principal(bob));
+        assert_eq!(found_for("impl", Some(Err(shared())), Some(&theirs)), Found::Refused(format!("{}.", shared())));
+        // A name they do not settle, since the ids principals had before have a say in it
+        // (`fwd_core::naming::settled`): an id from before the renumbering, and the start of an
+        // id, of one of the page's own principals too. Whose page it is is not known until the
+        // daemon has answered for that name, and then it is the principal the daemon found.
+        let start = &alice.to_base64()[..8];
+        for cited in ["Zz9Zz9Zz", start] {
+            assert_eq!(found_for(cited, None, None), Found::Waiting, "{cited}");
+            let for_cited = (cited.to_string(), PrincipalAnswer::Principal(bob));
+            assert_eq!(found_for(cited, None, Some(&for_cited)), Found::Principal(bob), "{cited}");
+            assert_eq!(found_for("another", None, Some(&for_cited)), Found::Waiting, "not this name's answer");
+        }
+        // Or it is the daemon's refusal: of a start that the id of one principal and an id another
+        // had before both begin with, and of a name no principal has.
+        let two = format!("`{start}` starts the ids of 2 principals of this project.");
+        let neither = (start.to_string(), PrincipalAnswer::Refused(two.clone()));
+        assert_eq!(found_for(start, None, Some(&neither)), Found::Refused(two));
+        let no_one =
+            ("nobody".to_string(), PrincipalAnswer::Refused("No principal has the handle `nobody`.".to_string()));
+        assert_eq!(
+            found_for("nobody", None, Some(&no_one)),
+            Found::Refused("No principal has the handle `nobody`.".into())
+        );
+        assert_eq!(found_for("another", None, Some(&no_one)), Found::Waiting, "not this name's refusal");
+    }
+
+    #[test]
+    fn an_answer_for_an_earlier_name_never_takes_the_place_of_the_one_for_the_name_the_route_gives() {
+        let owner = Owner::new();
+        owner.set();
+        let (alice, bob) = (EntityId::from_bytes([1; 32]), EntityId::from_bytes([2; 32]));
+        let route = RwSignal::new(Some("Aa1Aa1Aa".to_string()));
+        let lookup = Lookup::of(Memo::new(move |_| route.get()));
+        let shown = |name: &str| lookup.answered.with_untracked(|answered| found_for(name, None, answered.as_ref()));
+        // The route's name changes while the daemon is asked about the first, and the daemon
+        // answers for the second before it answers for the first.
+        route.set(Some("Bb2Bb2Bb".into()));
+        lookup.keep(("Bb2Bb2Bb".into(), PrincipalAnswer::Principal(bob)));
+        assert_eq!(shown("Bb2Bb2Bb"), Found::Principal(bob));
+        lookup.keep(("Aa1Aa1Aa".into(), PrincipalAnswer::Principal(alice)));
+        assert_eq!(shown("Bb2Bb2Bb"), Found::Principal(bob), "the late answer for the first is dropped");
+        // Or it answers for the first before it answers for the second.
+        lookup.answered.set(None);
+        route.set(Some("Cc3Cc3Cc".into()));
+        lookup.keep(("Bb2Bb2Bb".into(), PrincipalAnswer::Principal(bob)));
+        assert_eq!(lookup.answered.get_untracked(), None, "nothing is kept of a name the route has left");
+        lookup.keep(("Cc3Cc3Cc".into(), PrincipalAnswer::Principal(alice)));
+        assert_eq!(shown("Cc3Cc3Cc"), Found::Principal(alice));
+    }
+
+    #[test]
+    fn a_failed_lookup_is_not_the_daemons_refusal_of_the_name() {
+        let alice = EntityId::from_bytes([1; 32]);
+        assert_eq!(told("impl-alice", Ok(Some(alice))), PrincipalAnswer::Principal(alice));
+        assert_eq!(told("nobody", Ok(None)), PrincipalAnswer::Refused("No principal has the handle `nobody`.".into()));
+        let shared = Refused("2 principals of this project are named `impl`".into());
+        assert_eq!(
+            told("impl", Err(shared.into())),
+            PrincipalAnswer::Refused("2 principals of this project are named `impl`.".into())
+        );
+        assert_eq!(
+            told("impl-alice", Err(anyhow!("the daemon is away"))),
+            PrincipalAnswer::Failed("The principal `impl-alice` could not be looked up: the daemon is away".into())
+        );
+    }
+
+    /// A name whose lookup failed, as of a link followed while the daemon is away, says why until
+    /// the connection comes back, and is then asked about again, once at each return. A name the
+    /// daemon has answered for, a refused one too, is not, and neither is one the route has left.
+    #[test]
+    fn a_name_whose_lookup_failed_is_asked_about_again_once_at_each_return_of_the_connection() {
+        let owner = Owner::new();
+        owner.set();
+        let route = RwSignal::new(Some("Aa1Aa1Aa".to_string()));
+        let lookup = Lookup::of(Memo::new(move |_| route.get()));
+        let shown = |name: &str| lookup.answered.with_untracked(|answered| found_for(name, None, answered.as_ref()));
+        let fails =
+            |name: &str| lookup.keep((name.into(), PrincipalAnswer::Failed(format!("`{name}`: the daemon is away"))));
+        let why = |name: &str| Found::Refused(format!("`{name}`: the daemon is away"));
+        assert_eq!(lookup.came_back(), None, "its first lookup is under way");
+        for _ in 0..2 {
+            fails("Aa1Aa1Aa");
+            assert_eq!(shown("Aa1Aa1Aa"), why("Aa1Aa1Aa"));
+            assert_eq!(lookup.came_back(), Some("Aa1Aa1Aa".into()));
+            assert_eq!(shown("Aa1Aa1Aa"), Found::Waiting, "the page waits for the answer again");
+            assert_eq!(lookup.came_back(), None, "it is under way: asked about once");
+        }
+        for answer in [
+            PrincipalAnswer::Principal(EntityId::from_bytes([1; 32])),
+            PrincipalAnswer::Refused("No principal has it.".into()),
+        ] {
+            lookup.keep(("Aa1Aa1Aa".into(), answer.clone()));
+            assert_eq!(lookup.came_back(), None, "{answer:?}");
+            assert_eq!(lookup.answered.get_untracked(), Some(("Aa1Aa1Aa".into(), answer)), "and it stays");
+        }
+        // The route gives another name, which has its own lookup, still under way.
+        fails("Aa1Aa1Aa");
+        route.set(Some("Bb2Bb2Bb".into()));
+        assert_eq!(lookup.came_back(), None);
+        route.set(None);
+        assert_eq!(lookup.came_back(), None, "a route naming no one asks nothing");
+        route.set(Some("Aa1Aa1Aa".into()));
+        owner.cleanup();
+        assert_eq!(lookup.came_back(), None, "the page is gone");
+    }
+
+    /// A lookup made while the connection is lost fails at once, so the failure stands until it is
+    /// back.
+    #[test]
+    fn the_loss_of_the_connection_asks_nothing_again() {
+        let owner = Owner::new();
+        owner.set();
+        let connection = Mut::new(true);
+        let lookup = Lookup::of(Memo::new(|_| Some("Aa1Aa1Aa".to_string())));
+        let _again = lookup.ask_again_on_return(&connection.read());
+        let failed = ("Aa1Aa1Aa".to_string(), PrincipalAnswer::Failed("the daemon is away".into()));
+        lookup.keep(failed.clone());
+        connection.set(false);
+        assert_eq!(lookup.answered.get_untracked(), Some(failed));
+    }
 
     #[test]
     fn only_the_acting_principals_own_cards_act() {

@@ -3,15 +3,12 @@
 //! conversation acts as the same principal in the next, whatever names a conversation finds its
 //! session, principals bound under the ids of the conversations the app's record lists move to the
 //! key by the rules that bind a principal, what stays is said, nothing joins a session the app's
-//! record of it does not list, the back-out puts a session's principals back under its latest
-//! conversation by the same rules and says what stays under the key, beside the commands of a
-//! running session and after a run that was cut off too, and each of these answers on a store too
-//! large to read whole that holds no record of a conversation yet. Two projects share one store, in
+//! record of it does not list, and each of these answers on a store too large to read
+//! whole that holds no record of a conversation yet. Two projects share one store, in
 //! memory but where a test runs a command or reads the store beside a write it has paused, as the
 //! daemon keeps every project; what the app's record lists is given to each call, as the CLI reads
 //! it.
 
-mod back_out;
 mod catch_up;
 mod finding;
 mod first_contact;
@@ -71,7 +68,7 @@ async fn two_over(store: SqliteStorageEngine) -> Result<Two> {
 /// once, as the daemon's store does: a command or a reading gets one while a write that a test has
 /// paused holds another, where a store in memory has the one.
 async fn two_in(folder: &tempfile::TempDir) -> Result<Two> {
-    two_over(SqliteStorageEngine::open(folder.path().join("store.sqlite")).await?).await
+    two_over(SqliteStorageEngine::open(folder.path().join("store-0.10.sqlite")).await?).await
 }
 
 /// What the app's record lists, the latest first.
@@ -143,7 +140,7 @@ async fn bound_to(graph: &ProjectGraph, subject: &str) -> Result<Vec<EntityId>> 
     Ok(bound)
 }
 
-/// How many conversations the node records, in every project, undone or not.
+/// How many conversations the node records, in every project.
 async fn records(t: &Two) -> Result<usize> {
     Ok(t.alpha.all::<SessionConversationView>().await?.len() + t.beta.all::<SessionConversationView>().await?.len())
 }
@@ -161,8 +158,7 @@ async fn catch_up(graph: &ProjectGraph, subject: &str) -> Result<bool> {
     Ok(moved)
 }
 
-/// Runs `task` as far as its next pause, so that a test runs a command of a session beside it, as
-/// a hook of a running session runs beside the back-out, or reads what the store holds meanwhile:
+/// Runs `task` as far as its next pause, so that a test reads what the store holds meanwhile:
 /// its answer, once it has ended.
 async fn step<T>(task: &mut Pin<&mut impl Future<Output = T>>) -> Option<T> {
     match std::future::poll_fn(|cx| Poll::Ready(task.as_mut().poll(cx))).await {

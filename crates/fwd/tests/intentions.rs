@@ -1,24 +1,30 @@
 //! `fwd intention` through the CLI, against a scratch daemon of the test's own that hosts two
 //! projects, alpha and beta, made by the person `tester`: an agent records what the person wants,
 //! in their words read whole from standard input; an intention of another project is shown with
-//! its project; the list holds its project's intentions; an agent assigns itself one and
-//! unassigns it, and lists those assigned to any of its principals, past one it cannot read; and
-//! each change writes a comment saying what it was, with the caller's note.
+//! its project; a record of another project that is no intention is refused as that project's;
+//! the list holds its project's intentions; an agent assigns itself one and unassigns it, and
+//! lists those assigned to any of its principals, past one it cannot read; each change writes a
+//! comment saying what it was, with the caller's note; and a client of the daemon reads an
+//! intention as one record through each of its views, by a list, by its id, followed and live.
 
-use ankurah::model::Mutable;
+use ankurah::changes::ChangeSet;
+use ankurah::signals::{Peek, Subscribe};
 use ankurah::EntityId;
-use ankurah_commons::cognition::Intention;
 use ankurah_commons::property::Timestamp;
 use ankurah_commons::records::Closed;
+use ankurah_commons::text::QuotationView;
 use anyhow::{anyhow, Result};
 use fwd_core::daemon::{self, Autostart, Client};
-use fwd_core::intentions::Parts;
-use fwd_core::model::PlacementView;
+use fwd_core::intentions::IntentionParts;
+use fwd_core::model::{PlacementView, RelationKind};
 use fwd_core::project::{NamedProject, Paths};
+use fwd_core::project_graph::{Followed, Whose};
 use serde_json::Value;
+use std::collections::BTreeSet;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
+use tokio::sync::mpsc;
 
 /// The Claude Code session the agent here runs in, whose own thread is the agent.
 const SESSION: &str = "0b5e55ed-1d1e-4c0a-9d2e-5ca1ab1e0002";
@@ -91,8 +97,9 @@ impl Scratch {
         Ok(made["record"]["id"].as_str().ok_or_else(|| anyhow!("no id under record in {made}"))?.to_string())
     }
 
-    /// A client of the project whose folder is `dir`, for what the CLI cannot write: a value a
-    /// later build may store.
+    /// A client of the project whose folder is `dir`, for what the CLI cannot do: write a value a
+    /// later build may store, and read, once or live, through the daemon's socket, as the page
+    /// does.
     async fn client(&self, dir: &Path) -> Result<Client> {
         let shown = self.json(dir, None, &["project", "show"])?;
         let project = NamedProject {
@@ -131,6 +138,49 @@ fn an_agent_records_what_the_person_said_and_an_intention_of_another_project_sho
     let theirs = s.made(&s.beta, None, &["intention", "create", "Builds stay under a minute", "--words", ""], "")?;
     let shown = s.json(&s.alpha, None, &["intention", "show", &theirs])?;
     assert_eq!((&shown["from_project"], &shown["title"]), (&"beta".into(), &"Builds stay under a minute".into()));
+    // For people, in its own project: recorded with no words, it ends with who recorded it.
+    let out = s.run(&s.beta, None, &["--format", "text", "intention", "show", &theirs], "")?;
+    let day = fwd_core::decision_log::date(shown["created"].as_i64().ok_or_else(|| anyhow!("no created"))?);
+    let short: String = theirs.chars().take(8).collect();
+    let expected = format!("{short} Builds stay under a minute [open]\n  @tester, {day}\n");
+    assert_eq!(String::from_utf8(out.stdout)?, expected, "{}", String::from_utf8_lossy(&out.stderr));
+    Ok(())
+}
+
+/// A whole id that names no intention is taken as it is, in the project the command runs in. That
+/// of a quotation of beta's, given in alpha to each command that reads an intention of its
+/// project, is refused as a record of beta's, and not as one that does not exist; in beta, whose
+/// it is, no intention is found by it.
+#[tokio::test]
+async fn another_projects_record_that_is_no_intention_is_refused_as_that_projects() -> Result<()> {
+    let s = Scratch::new()?;
+    let create = ["intention", "create", "Builds stay under a minute", "--words", "a minute, no more"];
+    let theirs: EntityId = s.made(&s.beta, None, &create, "")?.parse().map_err(|e| anyhow!("{e:?}"))?;
+    let beta = s.client(&s.beta).await?;
+    let quotes = beta.graph.relations_to(theirs, Some(RelationKind::RelatesTo)).await?;
+    let [quotes] = quotes.as_slice() else { panic!("one quotation, of the words given: {quotes:?}") };
+    let (quotation, _): (PlacementView, QuotationView) = beta.graph.get(quotes.from_id()?).await?;
+    let id = quotation.id().to_base64();
+
+    let refused = |dir: &Path, args: &[&str]| -> Result<String> {
+        let out = s.run(dir, None, args, "")?;
+        assert!(!out.status.success(), "`fwd {}` must be refused", args.join(" "));
+        Ok(String::from_utf8(out.stderr)?)
+    };
+    let of_beta = format!(
+        "`{id}` moved to project `beta` while this command ran in `alpha`; run the command again, and it runs there"
+    );
+    for args in [
+        &["intention", "show", &id][..],
+        &["intention", "reword", &id, "--title", "Builds are quick"],
+        &["intention", "fulfil", &id],
+        &["intention", "withdraw", &id, "--reason", "not ours"],
+    ] {
+        let said = refused(&s.alpha, args)?;
+        assert!(said.contains(&of_beta), "`fwd {}` said: {said}", args.join(" "));
+    }
+    let said = refused(&s.beta, &["intention", "show", &id])?;
+    assert!(said.contains("not found") && !said.contains("moved to project"), "in beta: {said}");
     Ok(())
 }
 
@@ -187,12 +237,11 @@ async fn an_intention_whose_status_cannot_be_read_is_counted_and_the_rest_listed
     }
     let client = s.client(&s.alpha).await?;
     let id: EntityId = paused.parse().map_err(|e| anyhow!("{e:?}"))?;
-    let (placement, _): (PlacementView, Parts) = client.graph.get_placed(id).await?;
+    let (placement, _): (PlacementView, IntentionParts) = client.graph.get(id).await?;
     let trx = client.graph.begin();
-    let record = trx.edit_placed::<Intention>(&placement)?;
     let closed =
         Closed { closed: Some(Timestamp::from_unix_millis(1)), by: None, outcome: Some("paused".into()), reason: None };
-    trx.add(Mutable::entity(&*record), &closed).await?;
+    trx.edit(&placement)?.add_components(closed).await?;
     trx.commit().await?;
     drop(client);
 
@@ -204,6 +253,60 @@ async fn an_intention_whose_status_cannot_be_read_is_counted_and_the_rest_listed
     assert_eq!(ids, [&Value::from(kept)], "{listed}");
     let counted = format!("1 intentions assigned to you could not be read, the first {}", &paused[..8]);
     assert!(said.contains(&counted), "{said}");
+    Ok(())
+}
+
+/// A client of the daemon reads through the daemon's socket, as the page's node does. Through one,
+/// an intention is one record of several components to each read of the graph: it is listed, read
+/// by its id and followed from another project, and the two live reads a page keeps hold it, the
+/// project's and the one by ids, each of which hears the rewording another command makes.
+#[tokio::test]
+async fn a_client_reads_an_intention_through_each_of_its_views_and_hears_it_reworded() -> Result<()> {
+    type Whole = (PlacementView, IntentionParts);
+    let s = Scratch::new()?;
+    let create = ["intention", "create", "Readers keep their place", "--words", "the list stays"];
+    let it = s.made(&s.alpha, None, &create, "")?;
+    let id: EntityId = it.parse().map_err(|e| anyhow!("{e:?}"))?;
+    let (ours, theirs) = (s.client(&s.alpha).await?, s.client(&s.beta).await?);
+
+    let listed: Vec<Whole> = ours.graph.all().await?;
+    assert_eq!(listed.iter().map(|(placement, _)| placement.id()).collect::<Vec<_>>(), [id]);
+    let (_, (_, title, ..)): Whole = ours.graph.get(id).await?;
+    assert_eq!(title.title()?, "Readers keep their place");
+    match theirs.graph.follow::<Whole>(id).await? {
+        Followed::Held { project: Whose::Other(project), found: (_, (_, title, ..)), .. } => {
+            assert_eq!((project.name.as_str(), title.title()?.as_str()), ("alpha", "Readers keep their place"))
+        }
+        other => panic!("alpha's intention, followed from beta: {other:?}"),
+    }
+
+    let project = ours.graph.query_all::<Whole>()?;
+    let named = theirs.graph.follow_live::<Whole>(&BTreeSet::from([id]))?;
+    let (tx, mut retitled) = mpsc::unbounded_channel();
+    let mut hearing = Vec::new();
+    for (read, query) in [("the project's", &project), ("the one by ids", named.live())] {
+        query.wait_durable_answered().await?;
+        let held: Vec<EntityId> = query.peek().iter().map(|(placement, _)| placement.id()).collect();
+        assert_eq!(held, [id], "{read}");
+        let tx = tx.clone();
+        hearing.push(query.subscribe(move |changes: ChangeSet<Whole>| {
+            for (_, (_, title, ..)) in changes.updated() {
+                let _ = tx.send((read, title.title()));
+            }
+        }));
+    }
+
+    s.json(&s.alpha, None, &["intention", "reword", &it, "--title", "Readers keep their places"])?;
+    // The minute only detects a change that never comes.
+    let mut heard = BTreeSet::new();
+    while heard.len() < 2 {
+        let (read, title) = tokio::time::timeout(std::time::Duration::from_secs(60), retitled.recv())
+            .await?
+            .ok_or_else(|| anyhow!("the live reads ended"))?;
+        if title? == "Readers keep their places" {
+            heard.insert(read);
+        }
+    }
     Ok(())
 }
 

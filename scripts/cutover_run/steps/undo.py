@@ -1,0 +1,118 @@
+"""What a run has switched so far, and its undo: by the run that fails, or by hand after one that was killed."""
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+from cutover_run.hops import HOPS
+from cutover_run.machine import START_WAIT, STOP_WAIT, Machine, NoDaemon, default_runtime_dir
+from cutover_run.system import folders, locks, programs, signals
+from cutover_run.words import Failure, in_words, say
+
+
+class Progress:
+    """What this run has switched so far, each flag set in the same uninterrupted step as the change
+    it records (see `uninterrupted`), so that the undo does exactly what is needed."""
+
+    def __init__(self):
+        self.exchanged = False  # the data folder's path names the incoming folder
+        self.rested = False  # the displaced folder has its resting name
+        self.installed = False  # the installed path names the binary for the incoming folder
+        self.daemon = None  # the daemon this run started
+        self.answered = False  # that daemon has answered, so clients may have written to it
+
+
+def undo(machine, lifetime, progress, uninstall, resting_folder, incoming_folder):
+    """Undoes what `progress` records, ending the daemon this run started first."""
+    if progress.daemon is not None and progress.daemon.poll() is None:
+        pid = progress.daemon.pid
+        say(f"asked the daemon it started (pid {pid}) to end; its process has {machine.stop_wait} s, and is killed after that")
+        progress.daemon.terminate()
+        try:
+            progress.daemon.wait(machine.stop_wait)
+            say(f"ended the daemon it started (pid {pid})")
+        except subprocess.TimeoutExpired:
+            # What it had not folded into the store yet stays in a write-ahead log beside it.
+            progress.daemon.kill()
+            progress.daemon.wait()
+            say(f"killed the daemon it started (pid {pid}), which had not ended after {machine.stop_wait} s")
+    if not progress.exchanged:
+        return
+    lifetime.take(30)
+    if progress.installed:
+        uninstall()
+        progress.installed = False
+    if progress.rested:
+        os.rename(resting_folder, incoming_folder)
+        progress.rested = False
+    folders.swap(machine.data, incoming_folder)
+    progress.exchanged = False
+    say(f"undone: {machine.data} and {machine.installed} are as they were; the folder that was to replace it is at {incoming_folder}")
+    if progress.daemon is not None:
+        say(f"a daemon was started on {incoming_folder}, so a command can have written to it: move it aside if its name is needed, and never remove it")
+        say_where_its_log_is(incoming_folder)
+    # One can have begun on the folder that was in place meanwhile, which it goes on serving by the other name.
+    machine.tell_of_other_daemons(f"where it began before the folders were put back it serves {incoming_folder}: end it before anything is run again")
+
+
+def undo_forward_by_hand(hop, data, installed):
+    """Undoes a `forward` that was killed, or whose own undo failed, for the steps by hand, which call it
+    where the converted folder is seen at `data`. The commands of other sessions go on starting daemons
+    there meanwhile, and one of the old build tries for some time to open that folder. So this holds both
+    locks as a run does: the first keeps the next daemon from starting, and the second comes free once the
+    one at work has stopped or given up. It goes by the names that stand, so where it is killed or fails
+    it can be run again."""
+    hop = HOPS[hop]
+    machine = Machine(Path(data), default_runtime_dir(), Path(installed), STOP_WAIT, START_WAIT)
+    old_rest, converted = machine.resting(machine.data, hop.old), machine.resting(machine.data, hop.new)
+    old_binary = machine.resting(machine.installed, hop.old)
+    progress = Progress()
+    progress.exchanged, progress.rested, progress.installed = True, old_rest.exists(), old_binary.exists()
+
+    def uninstall():
+        os.replace(old_binary, machine.installed)
+        old_binary.unlink(missing_ok=True)  # which is still there where both names were links to one file
+
+    bootstrap, lifetime = machine.locks()
+    try:
+        bootstrap.take(locks.LOCK_WAIT)
+        try:
+            answering = programs.answer_to(machine.status)["pid"]
+        except NoDaemon:
+            answering = None
+        if answering is not None:
+            machine.stop_daemon(answering)
+        lifetime.take(locks.LOCK_WAIT)
+        machine.refuse_other_daemons()
+    except Exception as error:
+        say(f"nothing changed: {in_words(error)}")
+        sys.exit(1)
+    signals.hold_signals_back()
+    try:
+        undo(machine, lifetime, progress, uninstall, old_rest, converted)
+        machine.installed.with_name(f"{machine.installed.name}.incoming").unlink(missing_ok=True)
+    except Exception as error:
+        say(f"THE UNDO FAILED: {in_words(error)}")
+        say(f"{paths_now(machine, hop)}; what it has done it does not do twice, so it can be run again")
+        sys.exit(2)
+    lifetime.release()
+    bootstrap.release()
+
+
+def say_where_its_log_is(folder):
+    """The folder that a daemon served has its log. The undo moves it, and the folder that takes its place
+    can have a `daemon.log` of an earlier daemon."""
+    say(f"what the daemon it started printed is at the end of {folder / 'daemon.log'}")
+
+
+def paths_now(machine, hop):
+    """Which of the names this hop's switch moves things to exist now, and which build is installed."""
+    names = [machine.resting(path, layout) for path in (machine.data, machine.installed) for layout in (hop.old, hop.new)]
+    names.append(machine.installed.with_name(f"{machine.installed.name}.incoming"))
+    present = [str(name) for name in names if name.exists()]
+    try:
+        installed = machine.fwd("--version").strip()
+    except (Failure, OSError) as error:
+        installed = f"a build that does not run ({error})"
+    return f"present now: {', '.join(present) or 'none of the resting names'}; {machine.installed} is {installed}"

@@ -33,10 +33,11 @@ use crate::{anchor_row, decision_row, empty, fmt, message_row, person, reference
 use ankurah::EntityId;
 use fwd_core::anchor_name::{self, AnchorName};
 use fwd_core::file_mention::Version;
+use fwd_core::messages::{self, MessageParts};
 use fwd_core::model::*;
 use fwd_core::ops;
 use fwd_core::project_graph::ProjectRecord;
-use fwd_core::rules::{NotReadyReason, Readiness};
+use fwd_core::rules::{nothing_holds_up, Readiness};
 use leptos::prelude::*;
 use std::collections::{BTreeMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -64,8 +65,8 @@ pub enum Join {
 /// where it sorts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum End {
-    /// A task: its status, and whether something besides its status holds it back (a hold, an
-    /// unfinished or closed dependency). Only a dependency's lozenge asks the second.
+    /// A task: its status, and whether something holds it up (a hold, an unfinished or closed
+    /// dependency, a date to come). Only a dependency's lozenge asks the second.
     Task {
         status: TaskStatus,
         blocked: bool,
@@ -674,10 +675,10 @@ pub fn open_in_its_project(target: Target) {
 /// leads to that project's page.
 fn elsewhere(target: Target) -> Option<ProjectRecord> {
     match target {
-        Target::Task(id) => store::task(id).and_then(|v| store::elsewhere(&v)),
-        Target::Decision(id) => store::decision(id).and_then(|v| store::elsewhere(&v)),
-        Target::Message(id) => store::message(id).and_then(|v| store::elsewhere(&v)),
-        Target::Scope(id) => store::scope(id).and_then(|v| store::elsewhere(&v)),
+        Target::Task(id) => store::task(id).and_then(|(t, _)| store::elsewhere(&t)),
+        Target::Decision(id) => store::decision(id).and_then(|(v, _)| store::elsewhere(&v)),
+        Target::Message(id) => store::message(id).and_then(|(placement, _)| store::elsewhere(&placement)),
+        Target::Scope(id) => store::scope(id).and_then(|(v, _)| store::elsewhere(&v)),
         Target::Anchor(id) | Target::File(id, _) => store::anchor(id).and_then(|v| store::elsewhere(&v)),
         Target::Principal(_) | Target::Unknown(_) => None,
     }
@@ -701,27 +702,34 @@ pub fn link_to_task(id: EntityId, text: String) -> AnyView {
 }
 
 fn is_question(id: EntityId) -> bool {
-    store::message(id).is_some_and(|m| message_row::addressee(&m).is_some())
+    store::message(id).is_some_and(|(_, (_, _, routing))| message_row::addressee(&routing).is_some())
 }
 
 /// Where a message shows best: its own card on the Questions page when it asks someone, its
 /// question's card when it answers one, else the panel of what it is on, else the inbox.
 fn message_route(id: EntityId) -> Route {
-    let Some(m) = store::message(id) else { return Route::inbox() };
-    if message_row::addressee(&m).is_some() {
+    let Some((_, (said, _, routing))) = store::message(id) else { return Route::inbox() };
+    if message_row::addressee(&routing).is_some() {
         return Route::question(id);
     }
-    let root = m.thread().ok().flatten().or(m.reply_to().ok().flatten()).map(EntityId::from);
+    let root = said.thread().ok().flatten().or(said.reply_to().ok().flatten()).and_then(|r| r.id().ok());
     if let Some(root) = root.filter(|root| is_question(*root)) {
         return Route::question(root);
     }
-    if let Some(task) = m.task().ok().flatten() {
-        return Route::task(task.into());
+    if let Some(task) = routing.task().ok().flatten().and_then(|r| r.id().ok()) {
+        return Route::task(task);
     }
-    if let Some(decision) = m.decision().ok().flatten() {
-        return Route::decision(decision.into());
+    if let Some(decision) = routing.decision().ok().flatten().and_then(|r| r.id().ok()) {
+        return Route::decision(decision);
     }
     Route::inbox()
+}
+
+/// Whether a task of this readiness is drawn as blocked: something is known to hold it up
+/// (`rules::nothing_holds_up`). One that is being worked on or waits for review is not, nor one of which
+/// a dependency could not be read, since nothing is known to stand in its way.
+fn blocked(readiness: &Readiness) -> bool {
+    matches!(readiness, Readiness::NotReady(_)) && !nothing_holds_up(readiness)
 }
 
 /// What the page knows of `id`, and when it was made, looked up by id in the page's store, the
@@ -729,20 +737,18 @@ fn message_route(id: EntityId) -> Route {
 /// only a dependency's lozenge shows.
 fn end(id: EntityId, readiness: bool) -> (End, Option<i64>) {
     match store::kind_of(id) {
-        Some(Model::Decision) => store::decision(id).map_or((End::Unknown, None), |d| {
+        Some(Model::Decision) => store::decision(id).map_or((End::Unknown, None), |(d, _)| {
             let status = d.status().unwrap_or(DecisionStatus::Accepted);
             (End::Decision { number: d.number().unwrap_or(0), status }, d.created().ok())
         }),
-        Some(Model::Task) => store::task(id).map_or((End::Unknown, None), |t| {
-            let blocked = readiness
-                && match store::readiness(&t) {
-                    Readiness::NotReady(reasons) => reasons.iter().any(|r| !matches!(r, NotReadyReason::Status(_))),
-                    _ => false,
-                };
+        Some(Model::Task) => store::task(id).map_or((End::Unknown, None), |(t, _)| {
+            let blocked = readiness && blocked(&store::readiness(&t));
             (End::Task { status: t.status().unwrap_or(TaskStatus::Proposed), blocked }, t.created().ok())
         }),
-        Some(Model::Message) => (End::Message, store::message(id).and_then(|m| m.created().ok())),
-        Some(Model::Scope) => (End::Scope, store::scope(id).and_then(|s| s.created().ok())),
+        Some(Model::Message) => {
+            (End::Message, store::message(id).and_then(|(_, (_, written, _))| messages::written_at(&written).ok()))
+        }
+        Some(Model::Scope) => (End::Scope, store::scope(id).and_then(|(s, _)| s.created().ok())),
         Some(Model::Anchor) => (End::Anchor, store::anchor(id).and_then(|a| a.created().ok())),
         Some(Model::Principal) => (End::Principal, None),
         None => (End::Unknown, None),
@@ -758,7 +764,7 @@ fn planned(id: EntityId, parent: Option<EntityId>, leave_out: &'static [Facet]) 
         if !store::standing_loaded() {
             return Vec::new();
         }
-        let own = store::decision(id).and_then(|d| d.status().ok());
+        let own = store::decision(id).and_then(|(d, _)| d.status().ok());
         let mut joined = Vec::new();
         for r in &relations {
             let (Ok(from), Ok(to), Ok(kind), Ok(status)) = (r.from_id(), r.to_id(), r.kind(), r.status()) else {
@@ -775,13 +781,13 @@ fn planned(id: EntityId, parent: Option<EntityId>, leave_out: &'static [Facet]) 
         }
         // What a message was written on, when it opens a thread: a reply carries its thread's
         // task or decision too, which the thread's first message already names.
-        let opens_thread = |m: &MessageView| m.reply_to().ok().flatten().is_none();
-        if let Some(m) = store::message(id).filter(opens_thread) {
+        let opens_thread = |(_, (said, ..)): &(PlacementView, MessageParts)| said.reply_to().ok().flatten().is_none();
+        if let Some((_, (_, _, routing))) = store::message(id).filter(opens_thread) {
             let subjects = [
-                m.task().ok().flatten().map(EntityId::from),
-                m.decision().ok().flatten().map(EntityId::from),
-                m.scope().ok().flatten().map(EntityId::from),
-                m.anchor().ok().flatten().map(EntityId::from),
+                routing.task().ok().flatten().and_then(|r| r.id().ok()),
+                routing.decision().ok().flatten().and_then(|r| r.id().ok()),
+                routing.scope().ok().flatten().and_then(|r| r.id().ok()),
+                routing.anchor().ok().flatten().and_then(|r| r.id().ok()),
             ];
             for other in subjects.into_iter().flatten() {
                 let (end, created) = end(other, false);
@@ -1028,8 +1034,8 @@ fn name_view(target: Target) -> AnyView {
         }
         Target::Decision(id) => {
             let decision = Memo::new(move |_| {
-                store::decision(id).map(|d| {
-                    (d.number().unwrap_or(0), store::named(fmt::truncate(&d.title().unwrap_or_default(), 36), &d))
+                store::decision(id).map(|(d, title)| {
+                    (d.number().unwrap_or(0), store::named(fmt::truncate(&title.title().unwrap_or_default(), 36), &d))
                 })
             });
             view! {
@@ -1041,10 +1047,10 @@ fn name_view(target: Target) -> AnyView {
         Target::Message(id) => {
             let message = Memo::new(move |_| {
                 store::message(id).map(|m| {
-                    let author =
-                        m.author().ok().map(|a| store::handle_beside(EntityId::from(a), &m)).unwrap_or_default();
-                    let words = first_words(&references::plain(&ops::text(m.content()).unwrap_or_default()));
-                    (author, store::named(format!("“{words}”"), &m))
+                    let author = message_row::author_beside(&m);
+                    let (placement, (said, ..)) = &m;
+                    let words = first_words(&references::plain(&ops::text(said.content()).unwrap_or_default()));
+                    (author, store::named(format!("“{words}”"), placement))
                 })
             });
             view! {
@@ -1065,11 +1071,13 @@ fn few_words(target: Target) -> String {
         Target::Task(id) => (
             id,
             Some(Model::Task),
-            store::task(id).map(|t| store::named(task_words(&t.title().unwrap_or_default()), &t)),
+            store::task(id).map(|(t, (title, ..))| store::named(task_words(&title.title().unwrap_or_default()), &t)),
         ),
-        Target::Scope(id) => {
-            (id, Some(Model::Scope), store::scope(id).map(|s| store::named(s.title().unwrap_or_default(), &s)))
-        }
+        Target::Scope(id) => (
+            id,
+            Some(Model::Scope),
+            store::scope(id).map(|(s, title)| store::named(title.title().unwrap_or_default(), &s)),
+        ),
         Target::Anchor(id) => (id, Some(Model::Anchor), anchor_row::name(id)),
         Target::File(id, version) => (id, Some(Model::Anchor), anchor_row::file_name(id, &version.version())),
         Target::Principal(id) => (id, Some(Model::Principal), person::name(id)),
@@ -1379,18 +1387,18 @@ fn content(target: Target, pinned: bool) -> AnyView {
 
 fn task_preview(id: EntityId) -> AnyView {
     (move || {
-        let Some(t) = store::task(id) else {
+        let Some((t, (title, _, why, _, priority, labels))) = store::task(id) else {
             return view! { <p class="muted">{empty::absent(id, Some(Model::Task))}</p> }.into_any();
         };
-        let status = ops::shown_status(&t).ok();
-        let priority = t.priority().ok().flatten().map(|p| format!("P{p}"));
+        let status = t.status().ok();
+        let priority = priority.priority().ok().flatten().map(|p| format!("P{p}"));
         let scopes: Vec<String> = store::scopes_of_task(id).into_iter().map(store::scope_label).collect();
         let assignee = ops::assignee_of(&t).ok().flatten().map(|p| format!("assignee {}", store::handle_of(p)));
-        let why = ops::text(t.why()).unwrap_or_default();
+        let why = ops::text(why.reason()).unwrap_or_default();
         view! {
             <div class="loz-preview-head">
-                <span class="mono">{fmt::short(id)}</span>" "<strong>{store::named(t.title().unwrap_or_default(), &t)}</strong>
-                {crate::labels::pills(crate::labels::of(&t))}
+                <span class="mono">{fmt::short(id)}</span>" "<strong>{store::named(title.title().unwrap_or_default(), &t)}</strong>
+                {crate::labels::pills(crate::labels::of(&labels))}
             </div>
             <div class="pills">
                 {status.map(|s| view! { <span class=format!("pill status-{s}")>{fmt::status_label(s)}</span> })}
@@ -1407,13 +1415,13 @@ fn task_preview(id: EntityId) -> AnyView {
 
 fn decision_preview(id: EntityId) -> AnyView {
     (move || {
-        let Some(d) = store::decision(id) else {
+        let Some((d, title)) = store::decision(id) else {
             return view! { <p class="muted">{empty::absent(id, Some(Model::Decision))}</p> }.into_any();
         };
         let ruling = ops::text(d.decision()).unwrap_or_default();
         view! {
             <div class="loz-preview-head">
-                <span class="decision-number">{format!("D{}", d.number().unwrap_or(0))}</span>" "<strong>{store::named(d.title().unwrap_or_default(), &d)}</strong>
+                <span class="decision-number">{format!("D{}", d.number().unwrap_or(0))}</span>" "<strong>{store::named(title.title().unwrap_or_default(), &d)}</strong>
             </div>
             <div class="pills">
                 {d.status().ok().map(|s| view! { <span class=format!("pill decision-{s}")>{s.to_string()}</span> })}
@@ -1432,15 +1440,16 @@ fn message_preview(id: EntityId) -> AnyView {
         let Some(m) = store::message(id) else {
             return view! { <p class="muted">{empty::absent(id, Some(Model::Message))}</p> }.into_any();
         };
-        let author = m.author().ok().map(|a| store::handle_of(EntityId::from(a))).unwrap_or_default();
-        let to = message_row::addressee(&m);
+        let author = message_row::author(&m);
+        let (_, (said, written, routing)) = &m;
+        let to = message_row::addressee(routing);
         view! {
             <div class="loz-preview-head">
                 <strong>{author}</strong>
                 {to.map(|to| view! { <span class="muted">" to "</span><span>{to}</span> })}
-                " "<span class="muted">{fmt::ago(m.created().unwrap_or(0))}</span>
+                " "<span class="muted">{fmt::ago(messages::written_at(written).unwrap_or(0))}</span>
             </div>
-            <p class="clamp clamp-6">{references::plain(&ops::text(m.content()).unwrap_or_default())}</p>
+            <p class="clamp clamp-6">{references::plain(&ops::text(said.content()).unwrap_or_default())}</p>
         }
         .into_any()
     })
@@ -1449,12 +1458,12 @@ fn message_preview(id: EntityId) -> AnyView {
 
 fn scope_preview(id: EntityId) -> AnyView {
     (move || {
-        let Some(s) = store::scope(id) else {
+        let Some((s, title)) = store::scope(id) else {
             return view! { <p class="muted">{empty::absent(id, Some(Model::Scope))}</p> }.into_any();
         };
         let intention = ops::text(s.intention()).unwrap_or_default();
         view! {
-            <div class="loz-preview-head"><strong>{store::named(s.title().unwrap_or_default(), &s)}</strong></div>
+            <div class="loz-preview-head"><strong>{store::named(title.title().unwrap_or_default(), &s)}</strong></div>
             <div class="pills">
                 {s.status().ok().map(|st| view! { <span class=format!("pill scope-{st}")>{st.to_string()}</span> })}
             </div>
@@ -1699,6 +1708,21 @@ mod tests {
             vec![joined(K::WorkedIn, true, 50, End::Scope), joined(K::RelatesTo, true, 40, task(TaskStatus::Open))];
         assert_eq!(facets(&super::plan(None, &all, None, &[Facet::WorkedIn])), vec![Facet::RelatesTo]);
         assert_eq!(facets(&plan(None, &all, None)), vec![Facet::RelatesTo, Facet::WorkedIn]);
+    }
+
+    #[test]
+    fn a_task_on_hold_or_waiting_is_blocked_and_one_worked_on_or_not_known_is_not() {
+        use fwd_core::rules::{NotReadyReason as R, UnknownReason};
+        let status = |status| Readiness::NotReady(vec![R::Status(status)]);
+        assert!(blocked(&status(TaskStatus::OnHold)));
+        assert!(blocked(&Readiness::NotReady(vec![R::BlockedBy(EntityId::from_bytes([3; 32]))])));
+        assert!(blocked(&Readiness::NotReady(vec![R::NotYetDue(0)])));
+        assert!(!blocked(&status(TaskStatus::InProgress)));
+        assert!(!blocked(&status(TaskStatus::InReview)));
+        assert!(!blocked(&Readiness::Ready));
+        assert!(!blocked(&Readiness::Unknown(vec![UnknownReason::DependencyUnavailable(EntityId::from_bytes(
+            [3; 32]
+        ))])));
     }
 
     #[test]

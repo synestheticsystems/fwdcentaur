@@ -16,7 +16,7 @@ use crate::scope_filter::ScopeChoice;
 use crate::session::{self, graph};
 use crate::{fmt, keys, store};
 use ankurah::EntityId;
-use fwd_core::model::Priority;
+use fwd_core::model::MessagePriority;
 use fwd_core::ops::{self, MessageContext};
 use leptos::prelude::*;
 use wasm_bindgen_futures::spawn_local;
@@ -62,7 +62,7 @@ const PROJECT: &str = "project";
 pub fn AskBox(me: EntityId, scope: Memo<Option<ScopeChoice>>) -> impl IntoView {
     let text = RwSignal::new(String::new());
     let whom = RwSignal::new(Whom::TheScope);
-    let priority = RwSignal::new(Priority::Later);
+    let priority = RwSignal::new(MessagePriority::Later);
     let error = RwSignal::new(None::<String>);
     let field = NodeRef::<leptos::html::Textarea>::new();
     let mentions = Mentions::new(field);
@@ -179,7 +179,11 @@ pub fn AskBox(me: EntityId, scope: Memo<Option<ScopeChoice>>) -> impl IntoView {
                 <label class="field">
                     "priority "
                     <select on:change=move |ev| {
-                        priority.set(if event_target_value(&ev) == "now" { Priority::Now } else { Priority::Later })
+                        priority.set(if event_target_value(&ev) == "now" {
+                            MessagePriority::Now
+                        } else {
+                            MessagePriority::Later
+                        })
                     }>
                         <option value="later" selected=true>"later"</option>
                         <option value="now">"now"</option>

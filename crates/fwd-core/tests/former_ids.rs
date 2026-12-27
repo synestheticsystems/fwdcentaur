@@ -3,7 +3,11 @@
 //! two records is refused with both listed; and a text written before the renumbering, which
 //! stores the former id, reads as naming the record.
 
+#[path = "common/message.rs"]
+mod message;
+
 use ankurah::{policy::DEFAULT_CONTEXT, EntityId};
+use ankurah_commons::messaging::MessageView;
 use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::Result;
 use fwd_core::durable;
@@ -91,37 +95,18 @@ async fn a_text_names_a_record_by_a_former_id_whether_written_before_the_renumbe
     // Written after: the reference is read through the former id, and stored as the record's id.
     let on_task = MessageContext { task_id: Some(retry), ..Default::default() };
     let typed = format!("see [[{}]] and [[{}]]", cited.to_base64(), &cited.to_base64()[..8]);
-    let posted = ops::post_message(&graph, daniel, &typed, Priority::Next, on_task.clone()).await?;
-    let stored = ops::text(graph.get::<MessageView>(posted).await?.content())?;
+    let posted = ops::post_message(&graph, daniel, &typed, MessagePriority::Next, on_task.clone()).await?;
+    let stored = ops::text(graph.get::<(PlacementView, MessageView)>(posted).await?.1.content())?;
     assert_eq!(stored, format!("see [[{retry}]] and [[{retry}]]"));
 
     // Written before: the text stores the former id as it was, and reads as naming the record.
     let before = format!("as [[{cited}]] says");
     let trx = graph.begin();
-    let old = trx
-        .create(&Message {
-            project: graph.project(),
-            author: ankurah::Ref::new(daniel),
-            created: 1,
-            content: before.clone(),
-            priority: Priority::Next,
-            status: MessageStatus::Active,
-            task: Some(ankurah::Ref::new(retry)),
-            anchor: None,
-            scope: None,
-            decision: None,
-            reply_to: None,
-            thread: None,
-            context: ankurah::property::Json::new(serde_json::json!({})),
-            resolved_by: None,
-            resolved: None,
-            edited: None,
-            edited_by: None,
-        })
-        .await?
-        .id();
+    let (placement, said, created, routing) = message::by_hand(graph.project(), daniel, 1, &before);
+    let routing = MessageRouting { task: Some(ankurah::Ref::new(retry)), ..routing };
+    let old = trx.create(&(placement, said, created, routing)).await?.0.id();
     trx.commit().await?;
-    let text = ops::text(graph.get::<MessageView>(old).await?.content())?;
+    let text = ops::text(graph.get::<(PlacementView, MessageView)>(old).await?.1.content())?;
     assert_eq!(text, before, "the words stay as they were written");
     assert_eq!(ops::render_references(&graph, &text).await?, "as [Retry on disconnect] says");
     let references = ops::references_json(&graph, &text).await?;
@@ -139,7 +124,9 @@ async fn a_text_names_a_record_by_a_former_id_whether_written_before_the_renumbe
 
 /// A principal named by a former id, whole or by its start: `--as`, `?as=` and `#/inbox?for=` all
 /// read a name so (`naming::principal_named`). A handle comes first, and a start that a principal's
-/// current id and another's former id share names neither.
+/// current id and another's former id share names neither. The former ids are read for a name no
+/// principal has that may be an id, and for no other (`naming::former_id_start`), which the page's
+/// box for a task's assignee asks too.
 #[tokio::test]
 async fn a_principal_is_named_by_a_former_id_after_its_handle_and_a_shared_start_names_none() -> Result<()> {
     let graph = project().await?;
@@ -153,7 +140,17 @@ async fn a_principal_is_named_by_a_former_id_after_its_handle_and_a_shared_start
     };
     assert_eq!(named(cited.clone()).await?, Some(alice), "whole");
     assert_eq!(named(cited[..8].to_string()).await?, Some(alice), "its start");
+    assert_eq!(named(cited[..6].to_string()).await?, Some(alice), "its first six characters");
     assert_eq!(named(format!("@{}", &cited[..8])).await?, Some(alice), "with an at-sign, as `--as` is typed");
+    // What the former ids are read by: the name without its at-sign, where it may be an id and
+    // no principal has it as its name.
+    let principals = ops::principals(&graph).await?;
+    let read_by = |name: &str| naming::former_id_start(&principals, name, None).map(str::to_string);
+    assert_eq!(read_by(&cited), Some(cited.clone()), "a whole id");
+    assert_eq!(read_by(&format!(" @{} ", &cited[..6])), Some(cited[..6].to_string()), "six characters of one");
+    assert_eq!(read_by(&cited[..5]), None, "too short to start an id");
+    assert_eq!(read_by("@impl-alice"), None, "a name a principal has");
+    assert_eq!(read_by("someone else"), None, "no id's characters");
     // A handle that is also the start of a former id names the principal that has the handle.
     let shadow = ops::add_principal(&graph, "Zz9Zz9", Some(AgentRole::Reviewer), None, None, None, None).await?;
     renumbered(&graph, &starting("Zz9Zz9"), alice).await?;

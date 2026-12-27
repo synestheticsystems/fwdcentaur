@@ -27,14 +27,11 @@
 //! kept it out is retired. So a command that only reads, `fwd whoami` or `fwd context` among them,
 //! may write both. fwd never infers that a conversation belongs to a session: it joins one only
 //! where the app's record of that session lists it, so a session forked from another never takes
-//! its principals. The back-out ([`undo`]) puts a session's principals back under its latest
-//! conversation, by the move's own rules, for a build from before the key.
+//! its principals.
 
 mod moving;
-mod undo;
 
 pub use moving::{LeftBehind, Why};
-pub use undo::{undo, LeftUnderKey, Undone};
 
 use crate::model::{PrincipalView, SessionConversation, SessionConversationView};
 use crate::ops;
@@ -65,10 +62,6 @@ pub enum Origin {
     /// session it runs in, for the reason `why`; `known` says whether fwd knows that session, some
     /// conversation being recorded for it.
     NotVouched { app_session: String, why: NotVouched, known: bool },
-    /// The conversation's own id, since the back-out undid its record ([`undo`]): it stays keyed so,
-    /// as a build from before the key keys it, whichever build runs next, and the app's record is
-    /// not read for it. `app_session` is the app's id the command carried, if it carried one.
-    Undone { app_session: Option<String> },
 }
 
 impl Origin {
@@ -165,14 +158,12 @@ pub struct SessionsDisagree {
 /// conversation `id` is recorded for; `id` itself where it is the key of a session some conversation
 /// is recorded for; else `id`, a conversation no command has recorded, keyed by its own id.
 pub async fn named(graph: &ProjectGraph, id: &str) -> Result<Key> {
-    let records = Records::of(graph, id).await?;
-    if let Some(session) = records.session(id)? {
+    if let Some(session) = recorded(graph, id).await? {
         return Ok(Key { id: session, origin: Origin::App });
     }
-    let origin = match (known(graph, id).await?, records.undone) {
-        (true, _) => Origin::App,
-        (false, true) => Origin::Undone { app_session: None },
-        (false, false) => Origin::Conversation,
+    let origin = match known(graph, id).await? {
+        true => Origin::App,
+        false => Origin::Conversation,
     };
     Ok(Key { id: id.to_string(), origin })
 }
@@ -200,8 +191,6 @@ impl From<Key> for Found {
 /// - A conversation recorded for the session the command carries the app's id of, or for any
 ///   session where the command carries none, is that session's; the first command that carries one
 ///   recorded from the app's list dates its record ([`SessionConversation::first_carried`]).
-/// - One whose record the back-out undid, and that has no other, keeps its own id, whatever the
-///   app's record says ([`Origin::Undone`]).
 /// - One recorded for one session and listed by the app's record of the session the command carries
 ///   is refused ([`SessionsDisagree`]); one that record does not list keeps its own id.
 /// - One recorded for no session is the app's session's where the app's record lists it, to be
@@ -218,10 +207,6 @@ pub async fn find(
     let app = match (&recorded, app_session) {
         (Some(session), None) => return Ok(records.carried(session)),
         (Some(session), Some(app)) if session == app => return Ok(records.carried(session)),
-        (None, _) if records.undone => {
-            let origin = Origin::Undone { app_session: app_session.map(str::to_string) };
-            return Ok(Key { id: conversation.to_string(), origin }.into());
-        }
         (_, Some(app)) => app,
         (None, None) => return Ok(Key { id: conversation.to_string(), origin: Origin::Conversation }.into()),
     };
@@ -265,10 +250,10 @@ pub enum Recording {
 impl Recording {
     /// Dates the records of a conversation a command carries for the first time; or records for the
     /// session the carried conversation, and each conversation the app's record lists that has no
-    /// record but one the back-out undid (one recorded for another session is left alone), and
-    /// moves to the key the principals bound under their ids, in every project, the carried
-    /// conversation's first, then the others', latest first (`moving`). The moves of every project
-    /// and the records are one transaction, made in the graph of the project `graph` is of, which
+    /// record (one recorded for another session is left alone), and moves to the key the
+    /// principals bound under their ids, in every project, the carried conversation's
+    /// first, then the others', latest first (`moving`). The moves of every project and the
+    /// records are one transaction, made in the graph of the project `graph` is of, which
     /// binds the principals of the other projects where they are
     /// (`ProjectTransaction::rebind_of_any_project`), and which the daemon's store commits whole or
     /// not at all. A command that fails before the commit is made leaves no principal moved and no
@@ -276,8 +261,8 @@ impl Recording {
     /// though every principal is moved and every conversation recorded. Either way the next command
     /// that carries the conversation finds the session recorded, or makes the first contact anew.
     /// Moved project by project, a command cut off between two would leave a principal bound under
-    /// the key while no record names the session, where the back-out, which finds the sessions by
-    /// their records (`undo`), would leave it. Two first commands at once may both record, and the
+    /// the key while no record names the session, and nothing would lead from it to the
+    /// conversation it was bound under. Two first commands at once may both record, and the
     /// duplicates name one session, which is harmless. Two that carry different conversations of
     /// the session may each move to one agent the principal bound under the conversation it
     /// carries, and leave both bound to that agent. Where both are retired, the agent acts as the
@@ -332,7 +317,6 @@ impl Recording {
                 conversation: conversation.clone(),
                 session: session.clone(),
                 first_carried: (*conversation == carried).then(crate::now_ms),
-                undone: None,
             };
             trx.create(&record).await?;
         }
@@ -405,13 +389,13 @@ impl std::fmt::Display for CaughtUp {
 /// there while the app's record did not list its conversation yet, or the move to the key left one
 /// behind, which moves once the principal that kept it out is retired. The one under the latest
 /// conversation comes first: the conversations are taken by the time a first command carried each,
-/// the latest first and those no command has carried last, then by id, the greater first, as the
-/// back-out finds a session's latest (`undo`), so that the order is the same in whatever order
-/// their records are read; a conversation that has several records, as two first commands at once
-/// leave one ([`Recording::write`]), is taken once, by the latest of them. A retired one moves
+/// the latest first and those no command has carried last, then by id, the greater
+/// first, so that the order is the same in whatever order their records are read; a
+/// conversation that has several records, as two first commands at once leave one
+/// ([`Recording::write`]), is taken once, by the latest of them. A retired one moves
 /// only where no principal is bound to `subject` and none that is not retired moves, as at first
 /// contact (`moving`). What it moves that is not retired is the command's to say once it has moved
-/// it ([`CaughtUp`]). A conversation that a live record gives to another session as well is no
+/// it ([`CaughtUp`]). A conversation that a record gives to another session as well is no
 /// source: a principal bound under its id stays there, unsaid, as first contact leaves such a
 /// conversation alone ([`Recording::write`]), since fwd does not guess whose it is
 /// ([`SessionsDisagree`]). It writes nothing.
@@ -445,27 +429,30 @@ pub async fn catch_up(graph: &ProjectGraph, subject: &str, principals: &[Princip
     if elsewhere.is_empty() {
         return Ok(CatchUp::default());
     }
-    let mut records = live(graph.conversations_of_session(key).await?)?;
+    // Each record as the time a first command carried its conversation, then the conversation.
+    let mut records = Vec::new();
+    for record in graph.conversations_of_session(key).await? {
+        records.push((record.first_carried()?, record.conversation()?));
+    }
     // The latest first, and by id where no time tells two apart, as for those no command has
     // carried, which would else fall in the order their records are read in.
-    records.sort_by(|a, b| (b.first_carried, &b.conversation).cmp(&(a.first_carried, &a.conversation)));
+    records.sort_by(|a, b| b.cmp(a));
     // A conversation that two first commands recorded at once has a record from each
     // (`Recording::write`), and is taken once, where the latest of them comes: taken at each, the
     // plan would come twice to the principals bound under it, and give twice each one it moves
     // or leaves behind.
     let mut taken = BTreeSet::new();
-    records.retain(|record| taken.insert(record.conversation.clone()));
+    records.retain(|(_, conversation)| taken.insert(conversation.clone()));
     // Of those conversations, a principal that could move is bound under the ones `elsewhere`
     // holds, and the plan would take nothing from under the others. Each of them is a source where
-    // its own records, of whichever session, give it to this session alone: one that a live record
+    // its own records, of whichever session, give it to this session alone: one that a record
     // gives to another session as well is left alone and unsaid, as first contact leaves it
     // (`Recording::write`), since fwd does not guess whose it is.
     let mut sources = Vec::new();
-    for Live { conversation, .. } in records.into_iter().filter(|record| elsewhere.contains(&record.conversation)) {
+    for (_, conversation) in records.into_iter().filter(|(_, conversation)| elsewhere.contains(conversation)) {
         match recorded(graph, &conversation).await {
-            Ok(session) if session.as_deref() == Some(key) => sources.push(conversation),
-            // No record of it is live any more: the back-out undid it since the session's were read.
-            Ok(_) => {}
+            // One of its records names this session, so where they name one alone it is this one.
+            Ok(_) => sources.push(conversation),
             Err(error) if error.is::<SessionsDisagree>() => {}
             Err(error) => return Err(error),
         }
@@ -495,42 +482,19 @@ fn project_name(projects: &[crate::project_graph::ProjectRecord], graph: &Projec
     projects.iter().find(|p| p.record == graph.record()).map(|p| p.name.clone()).unwrap_or_default()
 }
 
-/// A record of a conversation of a session, as the reads here take it.
-struct Live {
-    conversation: String,
-    first_carried: Option<i64>,
-}
-
-/// The records of `views` that are not undone.
-fn live(views: Vec<SessionConversationView>) -> Result<Vec<Live>> {
-    let mut kept = Vec::new();
-    for v in views {
-        if v.undone()?.is_none() {
-            kept.push(Live { conversation: v.conversation()?, first_carried: v.first_carried()? });
-        }
-    }
-    Ok(kept)
-}
-
 /// What the graph records of a conversation, wherever it was recorded, from one read of its records.
 struct Records {
-    /// The sessions its records that are not undone name.
+    /// The sessions its records name.
     sessions: BTreeSet<String>,
-    /// Whether the back-out undid a record of it.
-    undone: bool,
-    /// Its records that are not undone, where none is dated by a command that carried it.
+    /// Its records, where none is dated by a command that carried it.
     undated: Vec<SessionConversationView>,
 }
 
 impl Records {
     async fn of(graph: &ProjectGraph, conversation: &str) -> Result<Records> {
-        let mut records = Records { sessions: BTreeSet::new(), undone: false, undated: Vec::new() };
+        let mut records = Records { sessions: BTreeSet::new(), undated: Vec::new() };
         let mut dated = false;
         for view in graph.sessions_of_conversation(conversation).await? {
-            if view.undone()?.is_some() {
-                records.undone = true;
-                continue;
-            }
             records.sessions.insert(view.session()?);
             match view.first_carried()? {
                 Some(_) => dated = true,
@@ -543,7 +507,7 @@ impl Records {
         Ok(records)
     }
 
-    /// The key of the session the conversation is recorded for; none when no record of it is live.
+    /// The key of the session the conversation is recorded for; none when it has no record.
     /// Recorded for several, it is refused ([`SessionsDisagree`]).
     fn session(&self, conversation: &str) -> Result<Option<String>> {
         match self.sessions.len() {
@@ -565,7 +529,7 @@ impl Records {
 }
 
 /// The key of the session the conversation `conversation` is recorded for, wherever it was
-/// recorded; none when no record of it is live. Recorded for several, it is refused
+/// recorded; none when it has no record. Recorded for several, it is refused
 /// ([`SessionsDisagree`]).
 async fn recorded(graph: &ProjectGraph, conversation: &str) -> Result<Option<String>> {
     Records::of(graph, conversation).await?.session(conversation)
@@ -573,5 +537,5 @@ async fn recorded(graph: &ProjectGraph, conversation: &str) -> Result<Option<Str
 
 /// Whether fwd knows the session whose key is `session`: some conversation is recorded for it.
 async fn known(graph: &ProjectGraph, session: &str) -> Result<bool> {
-    Ok(!live(graph.conversations_of_session(session).await?)?.is_empty())
+    Ok(!graph.conversations_of_session(session).await?.is_empty())
 }

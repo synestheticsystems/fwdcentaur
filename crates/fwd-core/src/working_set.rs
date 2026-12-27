@@ -12,15 +12,16 @@
 //! ([`SessionHoldings`]).
 
 use crate::live_read::LiveRead;
+use crate::messages::{self, MessageParts};
 use crate::model::*;
 use crate::ops::{self, MessageContext, ASKS_KEY, ASKS_PROJECT};
-use crate::project_graph::{InProjectView, ProjectGraph, ProjectRecord};
+use crate::project_graph::{InProjectView, ProjectGraph, ProjectGraphError, ProjectRecord};
 use crate::query::with_strings;
 use crate::route::Route;
-use crate::rules::{self, ShownStatus};
-use crate::{reason, routing, subject};
+use crate::{hold, reason, routing, subject};
 use ankurah::ankql::ast::{Parsed, Selection};
 use ankurah::EntityId;
+use ankurah_commons::records::EditedView;
 use anyhow::{anyhow, Result};
 use std::cmp::Reverse;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -51,6 +52,9 @@ pub struct Extent {
     /// hold what a principal took on or was asked, and are read whole.
     pub ready: usize,
     pub unread: usize,
+    /// Whether the reasons of the tasks on hold are read, one read of a task's comments for each, for
+    /// a reader that gives them; without them a task on hold is listed with none.
+    pub hold_reasons: bool,
 }
 
 /// What one principal holds.
@@ -67,11 +71,20 @@ pub struct Holding {
     /// The sections read for it, in [`SectionKind::ALL`]'s order: the ready tasks only in the
     /// project they are read for ([`Extent::ready_in`]).
     pub sections: Vec<Section>,
+    /// The tasks assigned to it that are on hold and whose reasons were read ([`Extent::hold_reasons`]),
+    /// each listed with its reason, or among the unreadable where a comment of its hold did not read.
+    pub hold_reasons_read_of: Vec<EntityId>,
 }
 
 impl Holding {
-    /// What `p`, a principal of `project`, holds in `sections`.
-    fn of(project: &ProjectRecord, p: &PrincipalView, sections: Vec<Section>) -> Result<Holding> {
+    /// What `p`, a principal of `project`, holds in `sections`, where the tasks
+    /// `hold_reasons_read_of` were read with the reasons of their holds.
+    fn of(
+        project: &ProjectRecord,
+        p: &PrincipalView,
+        sections: Vec<Section>,
+        hold_reasons_read_of: Vec<EntityId>,
+    ) -> Result<Holding> {
         Ok(Holding {
             project: project.clone(),
             principal: p.id(),
@@ -81,6 +94,7 @@ impl Holding {
             // Only the view tells a session's own thread from its subagents by it.
             subject: p.subject().ok().flatten(),
             sections,
+            hold_reasons_read_of,
         })
     }
 
@@ -100,8 +114,8 @@ impl Holding {
         })
     }
 
-    /// The tasks assigned to the principal, each with the status it is shown with.
-    pub fn assigned(&self) -> impl Iterator<Item = (&Record, ShownStatus)> {
+    /// The tasks assigned to the principal, each with its status.
+    pub fn assigned(&self) -> impl Iterator<Item = (&Record, TaskStatus)> {
         self.records(SectionKind::Assigned).filter_map(|r| match r.kind {
             RecordKind::Task { status: Some(status), .. } => Some((r, status)),
             _ => None,
@@ -131,10 +145,17 @@ impl Holding {
         if has(SectionKind::Assigned) {
             reads.push(LiveRead::TasksAssignedTo(self.principal));
         }
+        reads.extend(self.live_hold_reasons());
         if has(SectionKind::Unread) {
             reads.push(LiveRead::Unread { project: self.project.clone(), principal: self.principal });
         }
         reads
+    }
+
+    /// The live queries whose changes can change the reasons of the tasks it has on hold: the comments
+    /// on each, since a reason arrives and is edited with no change to its task.
+    pub fn live_hold_reasons(&self) -> impl Iterator<Item = LiveRead> + '_ {
+        self.hold_reasons_read_of.iter().map(|task| LiveRead::CommentsOnTask(*task))
     }
 }
 
@@ -212,7 +233,7 @@ pub struct Record {
 }
 
 impl Record {
-    /// The reason of its hold, for a task on hold.
+    /// The reason of its hold, for a task on hold whose reason was read and that has one.
     pub fn hold_reason(&self) -> Option<&str> {
         match &self.kind {
             RecordKind::Task { hold_reason, .. } => hold_reason.as_deref(),
@@ -225,11 +246,11 @@ impl Record {
 #[strum(serialize_all = "snake_case")]
 pub enum RecordKind {
     Ask(Asking),
-    /// A task, with the status it is shown with (`rules::shown_status`), an assigned task's always
-    /// and a ready task's where it could be read, and, for a task on hold alone, the reason of its
-    /// hold.
+    /// A task, with its status, an assigned task's always and a ready task's where it could be read,
+    /// and, for a task on hold alone, the reason of its hold (`hold::reason_of`), where the read takes
+    /// the reasons of holds and it has one.
     Task {
-        status: Option<ShownStatus>,
+        status: Option<TaskStatus>,
         hold_reason: Option<String>,
     },
     Notification,
@@ -361,8 +382,14 @@ pub async fn read_session(
         for p in bound {
             if !retired.contains(&p.id()) {
                 active.push(read.holding(&there, project, p, principals).await?);
-            } else if let Some(tasks) = left.remove(&p.id()) {
-                left_on_hold.push(Holding::of(project, p, vec![whole(SectionKind::Assigned, tasks)])?);
+            } else if let Some(mut tasks) = left.remove(&p.id()) {
+                let hold_reasons_read_of = std::mem::take(&mut tasks.hold_reasons_read_of);
+                left_on_hold.push(Holding::of(
+                    project,
+                    p,
+                    vec![whole(SectionKind::Assigned, tasks)],
+                    hold_reasons_read_of,
+                )?);
             }
         }
     }
@@ -387,7 +414,12 @@ struct Read<'a> {
 struct Listed {
     records: Vec<Record>,
     unreadable: Vec<EntityId>,
+    /// Of tasks, those on hold whose reasons were read, among the records or the unreadable.
+    hold_reasons_read_of: Vec<EntityId>,
 }
+
+/// The reason of each task on hold whose reason was read, or why a comment on it did not read.
+type HoldReasons = HashMap<EntityId, Result<Option<String>, ProjectGraphError>>;
 
 impl Read<'_> {
     async fn holding(
@@ -407,6 +439,7 @@ impl Read<'_> {
             };
         let mut assigned =
             if wanted.contains(&SectionKind::Assigned) { self.assigned(graph, me).await? } else { Listed::default() };
+        let hold_reasons_read_of = std::mem::take(&mut assigned.hold_reasons_read_of);
         let listed_as_assigned: HashSet<EntityId> = assigned.records.iter().map(|r| r.id).collect();
         let mut sections = Vec::new();
         for kind in SectionKind::ALL.into_iter().filter(|kind| wanted.contains(kind)) {
@@ -421,7 +454,7 @@ impl Read<'_> {
                 SectionKind::Ready => continue,
             });
         }
-        Holding::of(project, p, sections)
+        Holding::of(project, p, sections, hold_reasons_read_of)
     }
 
     /// The open questions asked of `p` and those it asked, each list by the priority it wants its
@@ -438,10 +471,10 @@ impl Read<'_> {
         principals: &[PrincipalView],
     ) -> Result<(Listed, Listed)> {
         let me = p.id();
-        let mut asked: Vec<MessageView> = graph.open_questions_to(me).await?;
-        let mut candidates: Vec<MessageView> =
+        let mut asked: Vec<(PlacementView, MessageParts)> = graph.open_questions_to(me).await?;
+        let mut candidates: Vec<(PlacementView, MessageParts)> =
             graph.fetch(questions_by_name(&p.handle()?, ops::holds(p, AgentRole::Triage))?).await?;
-        candidates.retain(|m| asked.iter().all(|a| a.id() != m.id()));
+        candidates.retain(|(m, _)| asked.iter().all(|(a, _)| a.id() != m.id()));
         let mut asked_of_you = Listed::default();
         for m in candidates {
             match MessageContext::from_view(&m) {
@@ -450,7 +483,7 @@ impl Read<'_> {
                         asked.push(m);
                     }
                 }
-                Err(_) => asked_of_you.unreadable.push(m.id()),
+                Err(_) => asked_of_you.unreadable.push(m.0.id()),
             }
         }
         let wrote = graph.open_questions_by(me).await?;
@@ -466,15 +499,16 @@ impl Read<'_> {
     async fn questions_as_records(
         &mut self,
         graph: &ProjectGraph,
-        messages: Vec<MessageView>,
+        messages: Vec<(PlacementView, MessageParts)>,
         asked_of: bool,
         listed: &mut Listed,
     ) -> Result<()> {
         let mut keyed = Vec::new();
         for m in messages {
-            match question_facts(&m) {
-                Ok(facts) => keyed.push((facts, m)),
-                Err(_) => listed.unreadable.push(m.id()),
+            let edited = graph.component_of::<EditedView>(&m.0).await?;
+            match question_facts(&m, edited.as_ref()) {
+                Ok(facts) => keyed.push((facts, m.0)),
+                Err(_) => listed.unreadable.push(m.0.id()),
             }
         }
         keyed.sort_by_key(|(f, m)| (f.priority, Reverse(f.created), m.id()));
@@ -509,7 +543,30 @@ impl Read<'_> {
     /// The tasks assigned to `me` that are not done, cancelled or rejected, wherever they are, in
     /// the order [`Read::tasks_as_records`] lists a principal's.
     async fn assigned(&mut self, graph: &ProjectGraph, me: EntityId) -> Result<Listed> {
-        self.tasks_as_records(graph.unfinished_tasks_assigned_to(me).await?)
+        let tasks = graph.unfinished_tasks_assigned_to(me).await?;
+        let reasons = self.hold_reasons(graph, &tasks).await?;
+        self.tasks_as_records(tasks, reasons)
+    }
+
+    /// The reasons of those of `tasks` that are on hold, where the read takes them
+    /// ([`Extent::hold_reasons`]). A read of comments that fails fails the whole; one that finds a
+    /// comment that does not read says so of its task alone.
+    async fn hold_reasons(&self, graph: &ProjectGraph, tasks: &[(TaskView, TaskParts)]) -> Result<HoldReasons> {
+        let mut reasons = HoldReasons::new();
+        if !self.extent.hold_reasons {
+            return Ok(reasons);
+        }
+        for (task, _) in tasks {
+            // One whose status cannot be read is among the unreadable for that.
+            if task.status().ok() != Some(TaskStatus::OnHold) {
+                continue;
+            }
+            match hold::reason_of(graph, task).await {
+                Err(failed) if !matches!(failed, ProjectGraphError::Property(_)) => return Err(failed.into()),
+                reason => drop(reasons.insert(task.id(), reason)),
+            }
+        }
+        Ok(reasons)
     }
 
     /// What the principals `retired` left on hold, by principal: of the unfinished tasks assigned
@@ -520,17 +577,18 @@ impl Read<'_> {
         graph: &ProjectGraph,
         retired: &BTreeSet<EntityId>,
     ) -> Result<HashMap<EntityId, Listed>> {
-        let mut by_assignee: HashMap<EntityId, Vec<TaskView>> = HashMap::new();
-        for t in graph.unfinished_tasks_assigned_to_any(retired).await? {
+        let mut by_assignee: HashMap<EntityId, Vec<(TaskView, TaskParts)>> = HashMap::new();
+        for (task, parts) in graph.unfinished_tasks_assigned_to_any(retired).await? {
             // Read by its assignee, it has one.
-            if let Some(assignee) = ops::assignee_of(&t)? {
-                by_assignee.entry(assignee).or_default().push(t);
+            if let Some(assignee) = ops::assignee_of(&task)? {
+                by_assignee.entry(assignee).or_default().push((task, parts));
             }
         }
         let mut left = HashMap::new();
         for (principal, tasks) in by_assignee {
-            let mut listed = self.tasks_as_records(tasks)?;
-            listed.records.retain(|r| matches!(r.kind, RecordKind::Task { status: Some(ShownStatus::OnHold), .. }));
+            let reasons = self.hold_reasons(graph, &tasks).await?;
+            let mut listed = self.tasks_as_records(tasks, reasons)?;
+            listed.records.retain(|r| matches!(r.kind, RecordKind::Task { status: Some(TaskStatus::OnHold), .. }));
             if !listed.records.is_empty() || !listed.unreadable.is_empty() {
                 left.insert(principal, listed);
             }
@@ -541,24 +599,26 @@ impl Read<'_> {
     /// `tasks`, the unfinished tasks assigned to one principal, as records: the started ones first,
     /// then those to start, those in review and those proposed, and last those on hold, which no
     /// one works on now, each by priority, a task with none last, then oldest first, then by id;
-    /// one whose fields cannot be read among the unreadable.
-    fn tasks_as_records(&self, tasks: Vec<TaskView>) -> Result<Listed> {
+    /// one whose fields, or whose reason among `reasons`, cannot be read among the unreadable.
+    fn tasks_as_records(&self, tasks: Vec<(TaskView, TaskParts)>, mut reasons: HoldReasons) -> Result<Listed> {
         let mut listed = Listed::default();
         let mut keyed = Vec::new();
-        for t in tasks {
-            match task_facts(&t) {
+        for (t, parts) in tasks {
+            let reason = reasons.remove(&t.id());
+            listed.hold_reasons_read_of.extend(reason.is_some().then(|| t.id()));
+            match task_facts(&t, &parts, reason.unwrap_or(Ok(None))) {
                 Ok(facts) => keyed.push((facts, t)),
                 Err(_) => listed.unreadable.push(t.id()),
             }
         }
-        let stage = |status: ShownStatus| match status {
-            ShownStatus::InProgress => 0,
-            ShownStatus::Open => 1,
-            ShownStatus::InReview => 2,
-            ShownStatus::Proposed => 3,
-            ShownStatus::OnHold => 4,
+        let stage = |status: TaskStatus| match status {
+            TaskStatus::InProgress => 0,
+            TaskStatus::Open => 1,
+            TaskStatus::InReview => 2,
+            TaskStatus::Proposed => 3,
+            TaskStatus::OnHold => 4,
             // No task of these is read here.
-            ShownStatus::Done | ShownStatus::Cancelled | ShownStatus::Rejected => 5,
+            TaskStatus::Done | TaskStatus::Cancelled | TaskStatus::Rejected => 5,
         };
         keyed.sort_by_key(|(f, t)| (stage(f.status), f.priority.unwrap_or(i64::MAX), f.created, t.id()));
         for (facts, t) in keyed {
@@ -605,20 +665,20 @@ impl Read<'_> {
         listed: &HashSet<EntityId>,
     ) -> Result<Section> {
         let frontier = ops::ready_tasks(graph, Some(me)).await?;
-        let (elsewhere, ready): (Vec<TaskView>, Vec<TaskView>) =
-            frontier.into_iter().partition(|t| listed.contains(&t.id()));
+        let (elsewhere, ready): (Vec<_>, Vec<_>) =
+            frontier.into_iter().partition(|(task, _)| listed.contains(&task.id()));
         let mut records = Vec::new();
         let mut unreadable = Vec::new();
-        for t in ready.iter().take(self.extent.ready) {
+        for (t, (title, what, ..)) in ready.iter().take(self.extent.ready) {
             // `fwd context` lists a ready task by its title; what else it is, a reader takes where
             // it reads.
-            match t.title() {
+            match title.title() {
                 Ok(title) => records.push(self.record(
                     t.id(),
-                    RecordKind::Task { status: ops::shown_status(t).ok(), hold_reason: None },
+                    RecordKind::Task { status: t.status().ok(), hold_reason: None },
                     Written {
                         title: &title,
-                        text: ops::text(t.what()).ok(),
+                        text: ops::text(what.description()).ok(),
                         created: t.created().ok(),
                         changed: None,
                         about: None,
@@ -681,7 +741,7 @@ fn whole(kind: SectionKind, listed: Listed) -> Section {
 struct QuestionFacts {
     author: EntityId,
     to: Option<String>,
-    priority: Priority,
+    priority: MessagePriority,
     created: i64,
     /// When its text was last edited, for one edited since it was asked.
     edited: Option<i64>,
@@ -690,16 +750,18 @@ struct QuestionFacts {
     about: Option<EntityId>,
 }
 
-fn question_facts(m: &MessageView) -> Result<QuestionFacts> {
-    let context = MessageContext::from_view(m)?;
+/// What the question `question` is listed by, `edited` being what it carries of its last edit.
+fn question_facts(question: &(PlacementView, MessageParts), edited: Option<&EditedView>) -> Result<QuestionFacts> {
+    let context = MessageContext::from_view(question)?;
+    let (_, (message, written, routing)) = question;
     Ok(QuestionFacts {
-        author: m.author()?.into(),
+        author: written.by()?.id()?,
         to: context.to,
-        priority: m.priority()?,
-        created: m.created()?,
-        edited: m.edited()?,
-        content: ops::text(m.content())?,
-        about: m.task()?.map(EntityId::from),
+        priority: routing.priority()?,
+        created: messages::written_at(written)?,
+        edited: edited.map(messages::last_edit).transpose()?.map(|(at, _)| at),
+        content: ops::text(message.content())?,
+        about: context.task_id,
     })
 }
 
@@ -707,9 +769,8 @@ fn question_facts(m: &MessageView) -> Result<QuestionFacts> {
 struct TaskFacts {
     title: String,
     what: Option<String>,
-    /// The status it is shown with.
-    status: ShownStatus,
-    /// The reason of its hold, for a task on hold alone: a hold that does not show is not listed.
+    status: TaskStatus,
+    /// The reason of its hold, for a task on hold whose reason was read and that has one.
     hold_reason: Option<String>,
     priority: Option<i64>,
     created: i64,
@@ -717,15 +778,17 @@ struct TaskFacts {
     changed: i64,
 }
 
-fn task_facts(t: &TaskView) -> Result<TaskFacts> {
-    let hold = t.hold()?;
-    let status = rules::shown_status(t.status()?, hold.as_deref());
+fn task_facts(
+    t: &TaskView,
+    (title, what, _, _, priority, _): &TaskParts,
+    hold_reason: Result<Option<String>, ProjectGraphError>,
+) -> Result<TaskFacts> {
     Ok(TaskFacts {
-        title: t.title()?,
-        what: ops::text(t.what()).ok(),
-        status,
-        hold_reason: hold.filter(|_| status == ShownStatus::OnHold),
-        priority: t.priority()?,
+        title: title.title()?,
+        what: ops::text(what.description()).ok(),
+        status: t.status()?,
+        hold_reason: hold_reason?,
+        priority: priority.priority()?,
         created: t.created()?,
         changed: t.updated()?,
     })
@@ -753,10 +816,10 @@ impl<'a> Written<'a> {
 /// (`routing::asked_of`): what [`Read::questions`] reads beside the questions asked by its id, and
 /// the live form of it ([`LiveRead::QuestionsByName`]).
 pub fn questions_by_name(handle: &str, of_no_one: bool) -> Result<Selection<Parsed>> {
-    // The browser's IndexedDB engine fails a whole fetch on a row that lacks a JSON path the
-    // predicate compares, where SQLite skips the row (Ankurah task g5M3ZVqe), so each comparison
-    // of one is guarded by IS NOT NULL, which selects the same rows; the guard goes once fwd's pin
-    // has the fix.
+    // The browser's IndexedDB engine fails a whole read, a live query as a fetch, on a row that
+    // lacks a JSON path the predicate compares, where SQLite skips the row (Ankurah task g5M3ZVqe,
+    // seen in Ankurah 0.10.2), so each comparison of one is guarded by IS NOT NULL, which selects
+    // the same rows.
     let mut by_rule = format!(
         "status = '{}' AND ((context.to IS NOT NULL AND (context.to = ? OR context.to = ?))",
         MessageStatus::Active

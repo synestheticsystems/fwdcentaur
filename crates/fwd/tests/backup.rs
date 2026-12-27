@@ -1,20 +1,32 @@
 //! `fwd admin backup` and `fwd admin restore` on the real binary: a backup taken while the daemon
 //! runs and writes restores, into a new folder, every project with its graph as it was at one
-//! moment; `--keep` removes the oldest backups of this data folder and nothing else in the folder;
-//! and a restore is refused into a folder that is not empty and into the data folder a daemon
-//! serves, which it leaves as it was.
+//! moment; `--keep` removes the oldest backups of this data folder in this build's format and nothing
+//! else in the folder; a restored folder holds the store with the signpost to it, and each kind of
+//! record with all it says; and a restore is refused into a folder that is not empty and into the data
+//! folder a daemon serves, which it leaves as it was.
 
+#[path = "common/command.rs"]
+mod command;
 mod common;
 
+use ankurah::{EntityId, View};
+use ankurah_commons::git::RepositoryView;
+use ankurah_commons::records::TitleView;
 use anyhow::Result;
+use command::fwd_in;
 use common::Scratch;
+use fwd_core::anchoring;
 use fwd_core::daemon::{self, Autostart};
+use fwd_core::intentions::{self, IntentionParts};
+use fwd_core::messages;
 use fwd_core::model::*;
-use fwd_core::ops::{self, CreateTask};
+use fwd_core::ops::{self, CreateDecision, CreateScope, CreateTask, MessageContext};
 use fwd_core::project::{self, NamedProject, Paths};
-use serde_json::Value;
+use fwd_core::project_graph::RecordViews;
+use serde::Serialize;
+use serde_json::{json, Value};
 use std::cell::Cell;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Output;
 use std::time::Duration;
 
@@ -36,20 +48,9 @@ fn spawn() -> Autostart {
     Autostart::Spawn { daemon_bin: PathBuf::from(env!("CARGO_BIN_EXE_fwd")) }
 }
 
-/// `fwd` with `args` and JSON output, run against `paths` the way a person's shell with
-/// `FWD_DATA_DIR` and `FWD_RUNTIME_DIR` set would run it.
+/// `fwd` with `args` and JSON output on `paths` ([`fwd_in`]).
 fn fwd(paths: &Paths, args: &[&str]) -> std::process::Command {
-    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_fwd"));
-    command
-        .args(args)
-        .args(["--format", "json"])
-        .env("FWD_RUNTIME_DIR", &paths.runtime_dir)
-        .env("FWD_DATA_DIR", &paths.data_dir)
-        .env_remove("FWD_PROJECT")
-        .env_remove("FWD_AS")
-        .env_remove("FWD_SCOPE")
-        .env_remove("FWD_DAEMON_BIN");
-    command
+    fwd_in("json", paths, args)
 }
 
 /// The JSON a command that succeeded printed.
@@ -65,8 +66,8 @@ fn refused(output: &Output) -> String {
 }
 
 async fn titles(client: &daemon::Client) -> Result<Vec<String>> {
-    let tasks = client.graph.all::<TaskView>().await?;
-    let mut titles = tasks.iter().map(|task| task.title()).collect::<Result<Vec<_>, _>>()?;
+    let tasks = client.graph.all::<(TaskView, TitleView)>().await?;
+    let mut titles = tasks.iter().map(|(_, title)| title.title()).collect::<Result<Vec<_>, _>>()?;
     titles.sort();
     Ok(titles)
 }
@@ -117,6 +118,7 @@ async fn a_backup_taken_while_the_daemon_writes_restores_every_project_as_it_was
     // counted when it finished, is counted by now.
     let after = written.get();
     let taken = printed(&output)?;
+    assert!(taken.get("folder_refused").is_none(), "a store with writes in its log is hosted: {taken}");
     let backup = PathBuf::from(taken["backup"].as_str().expect("the backup's folder"));
     assert_eq!(backup.parent(), Some(root.path().join("data-backups").canonicalize()?.as_path()), "{taken}");
     let names: Vec<&str> =
@@ -155,6 +157,231 @@ async fn a_backup_taken_while_the_daemon_writes_restores_every_project_as_it_was
     Ok(())
 }
 
+/// What `fwd <kind> show` prints of the record `id` of `project`, as its person reads it.
+fn shown(paths: &Paths, project: &NamedProject, kind: &str, id: EntityId) -> Result<Value> {
+    let (project, id) = (project.id.to_string(), id.to_base64());
+    printed(&fwd(paths, &["--project", &project, "--as", "ines", kind, "show", &id]).output()?)
+}
+
+/// The upstreams of the project's repositories, with the name of each.
+async fn repositories(client: &daemon::Client) -> Result<Vec<(String, Vec<String>)>> {
+    let mut found = Vec::new();
+    for (_, repository) in client.graph.all::<(PlacementView, RepositoryView)>().await? {
+        found.push((repository.name()?, ops::repo_upstreams(&repository)?));
+    }
+    Ok(found)
+}
+
+/// Every message of the project with every property of the four components it carries, its placement,
+/// the Commons' `Message` and `Created`, and fwd's `MessageRouting`, the oldest first. A read of them
+/// all finds a message only by the table the store keeps for each of the four.
+async fn whole_messages(client: &daemon::Client) -> Result<Vec<Value>> {
+    let mut found = Vec::new();
+    for (placement, (message, written, routing)) in messages::oldest_first(client.graph.all().await?) {
+        let (message, written) = (message.to_model()?, written.to_model()?);
+        found.push(json!([placement.to_model()?, message, written, routing.to_model()?]));
+    }
+    Ok(found)
+}
+
+/// Every task, scope, decision and intention of the project, as a list reads them, by their ids. A read
+/// of all of a kind finds a record only by the table the store keeps for each of its components;
+/// `fwd <kind> show` reads one by its id, which asks none of them.
+async fn listed(client: &daemon::Client) -> Result<[Vec<Value>; 4]> {
+    let graph = &client.graph;
+    let mut tasks: Vec<(TaskView, TaskParts)> = graph.all().await?;
+    tasks.sort_by_key(|(task, _)| task.id());
+    let mut scopes: Vec<(ScopeView, TitleView)> = graph.all().await?;
+    scopes.sort_by_key(|(scope, _)| scope.id());
+    let mut decisions: Vec<(DecisionView, TitleView)> = graph.all().await?;
+    decisions.sort_by_key(|(decision, _)| decision.id());
+    let mut wanted: Vec<(PlacementView, IntentionParts)> = graph.all().await?;
+    wanted.sort_by_key(|(placement, _)| placement.id());
+    let whole = |(placement, (intention, title, words, created)): &(PlacementView, IntentionParts)| {
+        let (title, words) = (title.to_model()?, words.to_model()?);
+        Ok(json!([placement.to_model()?, intention.to_model()?, title, words, created.to_model()?]))
+    };
+    Ok([
+        tasks.iter().map(|task| ops::json_of_task(task, None, None)).collect::<Result<_>>()?,
+        scopes.iter().map(ops::json_of_scope).collect::<Result<_>>()?,
+        decisions.iter().map(ops::json_of_decision).collect::<Result<_>>()?,
+        wanted.iter().map(whole).collect::<Result<_>>()?,
+    ])
+}
+
+/// A record of each kind that no command prints whole, which the test reads through the graph.
+struct ReadByTheGraph {
+    principal: EntityId,
+    relation: EntityId,
+    highlight: EntityId,
+    notification: EntityId,
+    conversation: EntityId,
+}
+
+impl ReadByTheGraph {
+    /// Makes the records, by `principal` and about `task`; the highlight is on a file this writes into
+    /// `checkout`.
+    async fn make(client: &daemon::Client, checkout: &Path, principal: EntityId, task: EntityId) -> Result<Self> {
+        let graph = &client.graph;
+        let first = CreateTask { title: "List the widgets".into(), ..Default::default() };
+        let first = ops::create_task(graph, principal, first).await?;
+        let (kind, note) = (RelationKind::DependsOn, Some("The index is made from it"));
+        let relation = ops::link(graph, principal, kind, task, first, note, false, json!({})).await?;
+
+        std::fs::write(checkout.join("widgets.txt"), "a bolt\na nut\na screw\n")?;
+        let lines = anchoring::form(checkout, "widgets.txt", 0, 2)?;
+        let repo = ops::ensure_repo(graph, checkout).await?;
+        let highlight = ops::create_anchor(graph, principal, repo, &lines).await?;
+
+        let (kind, priority) = (NotificationType::TaskAssigned, MessagePriority::Next);
+        let target = json!({"type": "Task", "id": task.to_base64()});
+        let originator = json!({"actor_id": principal.to_base64()});
+        let notification = ops::create_notification(graph, principal, kind, priority, target, originator).await?;
+
+        let trx = graph.begin();
+        let conversation = SessionConversation {
+            project: graph.project(),
+            conversation: "a conversation".into(),
+            session: "a session".into(),
+            first_carried: Some(1_766_000_000_000),
+        };
+        let conversation = trx.create(&conversation).await?.id();
+        trx.commit().await?;
+        Ok(ReadByTheGraph { principal, relation, highlight, notification, conversation })
+    }
+
+    /// Every property of each record, in the order of the fields. Each is found among all of its kind,
+    /// which the store answers from the table it keeps for the kind; a read by an id asks another.
+    async fn properties(&self, client: &daemon::Client) -> Result<[Value; 5]> {
+        async fn of<V>(client: &daemon::Client, id: EntityId) -> Result<Value>
+        where
+            V: RecordViews + View,
+            V::Model: Serialize,
+        {
+            let all = client.graph.all::<V>().await?;
+            let record = all.iter().find(|record| record.id() == id).expect("the record is among those of its kind");
+            Ok(serde_json::to_value(record.to_model()?)?)
+        }
+        Ok([
+            of::<PrincipalView>(client, self.principal).await?,
+            of::<RelationView>(client, self.relation).await?,
+            of::<CodeAnchorView>(client, self.highlight).await?,
+            of::<NotificationView>(client, self.notification).await?,
+            of::<SessionConversationView>(client, self.conversation).await?,
+        ])
+    }
+}
+
+/// A store with a record of each kind is backed up and restored into a new folder, and the daemon that
+/// hosts the folder reads each back with all it said. Those a person reads by a command are compared as
+/// it prints them: a task, a scope, a decision, a message and an intention, with the titles, the texts,
+/// the priority, the labels, and whose words an intention has. These five are compared as a list of
+/// their kind holds them too, the message by every property of its components. A repository is compared
+/// by its upstream, and a principal, a relation, a highlight, a notification and a session's
+/// conversation by every property. A `FormerId` is not there, since nothing in fwd makes one anew.
+#[tokio::test]
+async fn a_restored_folder_holds_every_kind_of_record_with_all_it_says() -> Result<()> {
+    let root = Scratch::new()?;
+    let (paths, projects) = setup(&root, "data", &["widgets"])?;
+    let widgets = &projects[0];
+    let client = daemon::ensure_daemon(&paths, widgets, spawn()).await?;
+    let graph = &client.graph;
+    let ines = ops::ensure_principal(graph, "ines", "Ines", PrincipalKind::Human, None).await?;
+    let tide = ops::add_principal(graph, "impl-tide", Some(AgentRole::Implementer), None, None, None, None).await?;
+    let scope = CreateScope { title: "Search".into(), intention: "Find a widget".into(), ..Default::default() };
+    let scope = ops::create_scope(graph, ines, scope).await?;
+    let task = CreateTask {
+        title: "Index the widgets".into(),
+        what: "An index".into(),
+        why: "The list is long".into(),
+        done_when: "A search answers".into(),
+        priority: Some(2),
+        labels: vec!["search".into()],
+        scope: Some(scope),
+        ..Default::default()
+    };
+    let task = ops::create_task(graph, ines, task).await?;
+    let decision = CreateDecision {
+        title: "One index for all".into(),
+        context: "Two were tried".into(),
+        decision: "One index".into(),
+        consequences: "It is rebuilt whole".into(),
+        ..Default::default()
+    };
+    let decision = ops::create_decision(graph, ines, decision).await?;
+    let about = MessageContext { task_id: Some(task), ..Default::default() };
+    let message = ops::post_message(graph, ines, "Start with the names", MessagePriority::Next, about).await?;
+    let words = "I want to find a widget by its name".to_string();
+    let intention = intentions::create(graph, tide, "Widgets are found by name", words, Some(ines)).await?.0.id();
+    let checkout = root.path().join("data-widgets");
+    for args in [&["init", "-q"][..], &["remote", "add", "origin", "git@example.com:acme/widgets.git"]] {
+        anchoring::git(&checkout, args)?;
+    }
+    ops::ensure_repo(graph, &checkout).await?;
+    let by_the_graph = ReadByTheGraph::make(&client, &checkout, tide, task).await?;
+
+    let records =
+        [("task", task), ("scope", scope), ("decision", decision), ("message", message), ("intention", intention)];
+    let each_shown = |paths: &Paths| -> Result<Vec<Value>> {
+        records.iter().map(|(kind, id)| shown(paths, widgets, kind, *id)).collect()
+    };
+    let (before, upstreams) = (each_shown(&paths)?, repositories(&client).await?);
+    let (messages_said, in_lists) = (whole_messages(&client).await?, listed(&client).await?);
+    let properties = by_the_graph.properties(&client).await?;
+    let held = [
+        &["Index the widgets", "An index", "The list is long", "A search answers"][..],
+        &["Search", "Find a widget"],
+        &["One index for all", "Two were tried", "It is rebuilt whole"],
+        &["Start with the names"],
+        &["Widgets are found by name", "I want to find a widget by its name", "ines"],
+    ];
+    for (record, said) in before.iter().zip(held) {
+        assert!(said.iter().all(|part| record.to_string().contains(part)), "{said:?} is in {record}");
+    }
+    assert_eq!(before[0]["priority"], 2, "{}", before[0]);
+    assert_eq!(before[0]["labels"], json!(["search"]));
+    assert_eq!(before[2]["decision"], "One index");
+    // The task depends on one filed with it.
+    assert_eq!(in_lists.each_ref().map(Vec::len), [2, 1, 1, 1], "tasks, scopes, decisions, intentions");
+    let [message_said] = &messages_said[..] else { panic!("one message was posted: {messages_said:?}") };
+    let named = [graph.record(), ines, task].map(|id| json!(id.to_base64()));
+    assert_eq!([&message_said[0]["project"], &message_said[2]["by"], &message_said[3]["task"]], named.each_ref());
+    assert_eq!(message_said[1]["content"], "Start with the names");
+    assert_eq!(properties[0]["agent_role"], "Implementer");
+    assert_eq!(properties[1]["note"], "The index is made from it");
+    assert_eq!(properties[2]["anchored_text"], "a bolt\na nut");
+    assert_eq!(properties[3]["target"], json!({"type": "Task", "id": task.to_base64()}));
+    assert_eq!(properties[4]["session"], "a session");
+    assert_eq!(upstreams, [("data-widgets".to_string(), vec!["example.com/acme/widgets".to_string()])]);
+    let taken = printed(&fwd(&paths, &["admin", "backup"]).output()?)?;
+    drop(client);
+    assert!(daemon::stop(&paths).await?);
+
+    assert_eq!(taken["format"], 2);
+    let backup = taken["backup"].as_str().expect("the backup's folder");
+    let copied: Vec<(&str, bool)> = taken["files"]
+        .as_array()
+        .expect("files")
+        .iter()
+        .filter_map(|file| Some((file["path"].as_str()?, file["database"].as_bool()?)))
+        .filter(|(path, _)| path.starts_with("store"))
+        .collect();
+    assert_eq!(copied, [("store-0.10.sqlite", true), ("store.sqlite", false)], "the store, and the signpost to it");
+    let into = root.path().join("restored");
+    printed(&fwd(&paths, &["admin", "restore", backup, "--into", into.to_str().expect("utf-8")]).output()?)?;
+
+    let there = root.paths("restored-run", "restored");
+    let client = daemon::ensure_daemon(&there, widgets, spawn()).await?;
+    assert_eq!(listed(&client).await?, in_lists, "each is in the list of its kind as it was");
+    assert_eq!(each_shown(&there)?, before, "each record is read back as it was");
+    assert_eq!(repositories(&client).await?, upstreams);
+    assert_eq!(whole_messages(&client).await?, messages_said);
+    assert_eq!(by_the_graph.properties(&client).await?, properties);
+    drop(client);
+    assert!(daemon::stop(&there).await?);
+    Ok(())
+}
+
 #[tokio::test]
 async fn keep_removes_the_oldest_backups_of_this_data_folder_and_nothing_else() -> Result<()> {
     let root = Scratch::new()?;
@@ -187,6 +414,77 @@ async fn keep_removes_the_oldest_backups_of_this_data_folder_and_nothing_else() 
         .collect::<Result<_>>()?;
     left.sort();
     assert_eq!(left.len(), 4, "two backups of this data folder, the other one and notes: {left:?}");
+    Ok(())
+}
+
+/// The folder of the backup `taken`, whose manifest now says format 1, as a build before this one wrote
+/// it.
+fn written_as_format_1(taken: &Value) -> Result<PathBuf> {
+    with_in_its_manifest(taken, json!({"format": 1}))
+}
+
+/// The folder of the backup `taken`, whose manifest now has each of `values`.
+fn with_in_its_manifest(taken: &Value, values: Value) -> Result<PathBuf> {
+    let backup = PathBuf::from(taken["backup"].as_str().expect("the backup's folder"));
+    let manifest = backup.join("backup.json");
+    let mut written: Value = serde_json::from_slice(&std::fs::read(&manifest)?)?;
+    for (key, value) in values.as_object().expect("an object") {
+        written[key] = value.clone();
+    }
+    std::fs::write(&manifest, serde_json::to_vec(&written)?)?;
+    Ok(backup)
+}
+
+/// A backup in another format, as a build before this one wrote it, is one this build could not take
+/// again, so `--keep` neither counts nor removes it, and the command says how many it left.
+#[test]
+fn keep_leaves_a_backup_of_this_data_folder_in_another_format_and_says_so() -> Result<()> {
+    let root = Scratch::new()?;
+    let (paths, _) = setup(&root, "data", &["widgets"])?;
+    let take = || printed(&fwd(&paths, &["admin", "backup", "--keep", "1"]).output()?);
+    let first = take()?;
+    assert!(first.get("other_format_left").is_none(), "there is none to speak of: {first}");
+    assert_eq!(first["format"], 2);
+    let earlier = written_as_format_1(&first)?;
+
+    let second = take()?;
+    assert_eq!(second["other_format_left"], 1, "{second}");
+    assert_eq!(second["removed"].as_array().map(Vec::len), Some(0), "{second}");
+    let third = take()?;
+    assert_eq!(third["removed"], json!([second["backup"]]), "its own format is pruned: {third}");
+    assert_eq!(third["other_format_left"], 1);
+    assert!(earlier.join("projects.toml").exists(), "the backup in the other format is as it was");
+    let text = fwd_in("text", &paths, &["admin", "backup", "--keep", "1"]).output()?;
+    assert!(String::from_utf8_lossy(&text.stdout).contains("in the format of another build of fwd"), "{text:?}");
+    Ok(())
+}
+
+#[test]
+fn a_backup_in_another_format_takes_no_place_among_those_kept() -> Result<()> {
+    let root = Scratch::new()?;
+    let (paths, _) = setup(&root, "data", &["widgets"])?;
+    let take = || printed(&fwd(&paths, &["admin", "backup", "--keep", "2"]).output()?);
+    written_as_format_1(&take()?)?;
+    let second = take()?;
+    let third = take()?;
+    assert_eq!(third["kept"], json!([third["backup"], second["backup"]]), "{third}");
+    Ok(())
+}
+
+/// Two data folders may back up into one folder, and two machines into one that is synced: what is said
+/// of backups in another format is of this data folder's alone.
+#[test]
+fn another_data_folders_or_machines_backup_in_another_format_is_not_spoken_of() -> Result<()> {
+    let root = Scratch::new()?;
+    let (paths, _) = setup(&root, "data", &["widgets"])?;
+    let (elsewhere, _) = setup(&root, "elsewhere", &["gadgets"])?;
+    let backups = root.path().join("synced");
+    let to = ["admin", "backup", "--to", backups.to_str().expect("utf-8")];
+    written_as_format_1(&printed(&fwd(&elsewhere, &to).output()?)?)?;
+    let on_another_machine = json!({"format": 1, "host": "another-machine"});
+    with_in_its_manifest(&printed(&fwd(&paths, &to).output()?)?, on_another_machine)?;
+    let taken = printed(&fwd(&paths, &to).output()?)?;
+    assert!(taken.get("other_format_left").is_none(), "{taken}");
     Ok(())
 }
 

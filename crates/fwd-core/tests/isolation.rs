@@ -12,12 +12,15 @@ use ankurah::changes::ChangeSet;
 use ankurah::property::{Json, Ref};
 use ankurah::signals::{Get, Subscribe};
 use ankurah::{policy::DEFAULT_CONTEXT, Context, EntityId, LiveQuery, View};
+use ankurah_commons::messaging::MessageView;
+use ankurah_commons::records::{CreatedView, TitleView};
 use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::Result;
 use fwd_core::durable;
+use fwd_core::messages::MessageParts;
 use fwd_core::model::*;
 use fwd_core::ops::{self, CreateDecision, CreateScope, CreateTask, Kind, MessageContext};
-use fwd_core::project_graph::{Followed, InProjectView, ProjectGraph, ProjectGraphError, Whose};
+use fwd_core::project_graph::{Followed, ProjectGraph, ProjectGraphError, RecordViews, Whose};
 use fwd_core::query::with_id;
 use fwd_core::rules::{DecisionMove, Verb};
 use fwd_core::{decision_log, naming, routing};
@@ -83,11 +86,11 @@ async fn populate(graph: &ProjectGraph) -> Result<Held> {
     let ruling = CreateDecision { title: "Cap retries at 30s".into(), decided_by: Some(daniel), ..Default::default() };
     let decision = ops::create_decision(graph, daniel, ruling).await?;
     let to_alice = MessageContext { to: Some(alice.to_base64()), ..Default::default() };
-    let question = ops::post_message(graph, daniel, "who takes the TLS part?", Priority::Now, to_alice).await?;
-    let asked: MessageView = graph.get(question).await?;
+    let question = ops::post_message(graph, daniel, "who takes the TLS part?", MessagePriority::Now, to_alice).await?;
+    let asked: (PlacementView, MessageParts) = graph.get(question).await?;
     routing::apply(graph, &routing::plan_for_message(graph, &asked).await?).await?;
     let on_task = MessageContext { task_id: Some(retry), ..Default::default() };
-    ops::post_message(graph, alice, "look at the backoff", Priority::Next, on_task).await?;
+    ops::post_message(graph, alice, "look at the backoff", MessagePriority::Next, on_task).await?;
     let anchor = anchor_in(graph, daniel).await?;
     ops::add_step(graph, alice, retry, anchor).await?;
     let cited = EntityId::random();
@@ -100,14 +103,12 @@ async fn populate(graph: &ProjectGraph) -> Result<Held> {
 /// A repository and a highlight in it, the same in every project.
 async fn anchor_in(graph: &ProjectGraph, by: EntityId) -> Result<EntityId> {
     let trx = graph.begin();
-    let repo = trx
-        .create_placed(&ankurah_commons::git::Repository {
-            name: "simulator".into(),
-            remote_urls: Json::new(json!(["git@example.com:acme/simulator.git"])),
-            default_branch: "main".into(),
-        })
-        .await?
-        .id();
+    let repository = ankurah_commons::git::Repository {
+        name: "simulator".into(),
+        remote_urls: Json::new(json!(["git@example.com:acme/simulator.git"])),
+        default_branch: "main".into(),
+    };
+    let repo = trx.create(&(Placement { project: trx.project() }, repository)).await?.0.id();
     let anchor = trx
         .create(&CodeAnchor {
             project: graph.project(),
@@ -140,19 +141,18 @@ async fn anchor_in(graph: &ProjectGraph, by: EntityId) -> Result<EntityId> {
     Ok(anchor)
 }
 
-/// The ids of every record `graph` holds, of every model.
+/// The ids of every record `graph` holds, of every component.
 async fn every_id(graph: &ProjectGraph) -> Result<BTreeSet<EntityId>> {
-    fn ids<V: View>(views: Vec<V>) -> Vec<EntityId> {
-        views.iter().map(View::id).collect()
+    fn ids<R: RecordViews>(read: Vec<R>) -> Vec<EntityId> {
+        ids_of(&read)
     }
     let mut all = BTreeSet::new();
     all.extend(ids(graph.all::<PrincipalView>().await?));
-    let repositories = graph.all_placed::<ankurah_commons::git::RepositoryView>().await?;
-    all.extend(repositories.iter().map(|(placement, _)| placement.id()));
+    all.extend(ids(graph.all::<(PlacementView, ankurah_commons::git::RepositoryView)>().await?));
     all.extend(ids(graph.all::<TaskView>().await?));
     all.extend(ids(graph.all::<RelationView>().await?));
     all.extend(ids(graph.all::<CodeAnchorView>().await?));
-    all.extend(ids(graph.all::<MessageView>().await?));
+    all.extend(ids(graph.all::<(PlacementView, MessageParts)>().await?));
     all.extend(ids(graph.all::<NotificationView>().await?));
     all.extend(ids(graph.all::<ScopeView>().await?));
     all.extend(ids(graph.all::<DecisionView>().await?));
@@ -166,8 +166,8 @@ fn none_of(others: &BTreeSet<EntityId>, read: &str, found: impl IntoIterator<Ite
     assert!(leaked.is_empty(), "{read} holds the other project's records: {leaked:?}");
 }
 
-fn ids_of<V: View>(views: &[V]) -> Vec<EntityId> {
-    views.iter().map(View::id).collect()
+fn ids_of<R: RecordViews>(read: &[R]) -> Vec<EntityId> {
+    read.iter().map(|read| read.own().id()).collect()
 }
 
 #[tokio::test]
@@ -193,7 +193,7 @@ async fn every_list_of_one_project_holds_its_own_records_and_none_of_the_others(
     none_of(&others, "every task", ids_of(&tasks));
     assert_eq!(tasks.len(), 2);
     let ready = ops::ready_tasks(&alpha, None).await?;
-    assert_eq!(ids_of(&ready), vec![a.cap]);
+    assert_eq!(ready.iter().map(|(task, _)| task.id()).collect::<Vec<_>>(), vec![a.cap]);
     let open: Vec<TaskView> = alpha.fetch("status = 'open'").await?;
     none_of(&others, "the open tasks", ids_of(&open));
     let relations: Vec<RelationView> = alpha.all().await?;
@@ -207,7 +207,7 @@ async fn every_list_of_one_project_holds_its_own_records_and_none_of_the_others(
     none_of(&others, "an inbox", ids_of(&inbox));
     assert_eq!(inbox.len(), 1, "the question to her, and no other");
     let decisions = ops::decisions(&alpha).await?;
-    assert_eq!(ids_of(&decisions), vec![a.decision]);
+    assert_eq!(decisions.iter().map(|(d, _)| d.id()).collect::<Vec<_>>(), vec![a.decision]);
     let log = decision_log::entries(&alpha).await?;
     assert_eq!(log.len(), 1, "the decision log holds this project's ruling alone");
     none_of(&others, "the anchors at a path", ids_of(&ops::anchors_in_path(&alpha, "src/net/ws.rs").await?));
@@ -260,12 +260,21 @@ async fn a_typed_id_a_held_id_and_a_records_relations_reach_the_other_project_an
     assert!(matches!(alpha.follow::<TaskView>(b.retry).await?, Followed::Held { project: Whose::Other(_), .. }));
     // Named in a text: alpha's message names beta's task, and a handle both projects have names
     // alpha's principal, since a handle is its project's.
+    let posted = ops::post_message(
+        &alpha,
+        a.daniel,
+        &format!("see [[{}]]", start(b.retry)),
+        MessagePriority::Next,
+        Default::default(),
+    )
+    .await?;
+    assert_eq!(
+        ops::text(alpha.get::<(PlacementView, MessageView)>(posted).await?.1.content())?,
+        format!("see [[{}]]", b.retry)
+    );
     let posted =
-        ops::post_message(&alpha, a.daniel, &format!("see [[{}]]", start(b.retry)), Priority::Next, Default::default())
-            .await?;
-    assert_eq!(ops::text(alpha.get::<MessageView>(posted).await?.content())?, format!("see [[{}]]", b.retry));
-    let posted = ops::post_message(&alpha, a.daniel, "ask @impl-alice", Priority::Next, Default::default()).await?;
-    let stored = ops::text(alpha.get::<MessageView>(posted).await?.content())?;
+        ops::post_message(&alpha, a.daniel, "ask @impl-alice", MessagePriority::Next, Default::default()).await?;
+    let stored = ops::text(alpha.get::<(PlacementView, MessageView)>(posted).await?.1.content())?;
     assert_eq!(stored, format!("ask [[{}]]", a.alice), "a handle both projects have names alpha's");
 
     // A relation made in alpha joins alpha's task to beta's, and shows on beta's task wherever
@@ -351,13 +360,13 @@ struct Heard {
 }
 
 impl Heard {
-    fn on<V: View + Clone + Send + Sync + 'static>(query: &LiveQuery<V>) -> Heard {
+    fn on<R: RecordViews>(query: &LiveQuery<R>) -> Heard {
         let named = Arc::new(Mutex::new(Vec::new()));
         let (tx, arrived) = mpsc::unbounded_channel();
         let kept = named.clone();
-        let _guard = query.subscribe(move |changes: ChangeSet<V>| {
+        let _guard = query.subscribe(move |changes: ChangeSet<R>| {
             for change in &changes.changes {
-                let id = change.entity().id();
+                let id = change.entity().own().id();
                 kept.lock().expect("heard").push(id);
                 let _ = tx.send(id);
             }
@@ -388,9 +397,9 @@ struct Opened {
 }
 
 impl Opened {
-    fn on<V: InProjectView + Clone + Send + Sync + 'static>(name: &'static str, query: LiveQuery<V>) -> Opened {
+    fn on<R: RecordViews>(name: &'static str, query: LiveQuery<R>) -> Opened {
         let heard = Heard::on(&query);
-        Opened { name, heard, holds: Box::new(move || query.get().iter().map(View::id).collect()) }
+        Opened { name, heard, holds: Box::new(move || query.get().iter().map(|read| read.own().id()).collect()) }
     }
 }
 
@@ -406,18 +415,20 @@ impl Standing {
         let by_id = format!("id = '{}'", prerequisite.to_base64());
         let unread = with_id("recipient = ? AND status = 'unread'", reader)?;
         Ok(Standing(vec![
-            Opened::on("tasks", graph.query_all::<TaskView>()?),
+            Opened::on("tasks", graph.query_all::<(TaskView, TaskParts)>()?),
             Opened::on("relations", graph.query_all::<RelationView>()?),
-            Opened::on("scopes", graph.query_all::<ScopeView>()?),
+            Opened::on("scopes", graph.query_all::<(ScopeView, TitleView)>()?),
             Opened::on("principals", graph.query_all::<PrincipalView>()?),
-            Opened::on("messages", graph.query_all::<MessageView>()?),
+            Opened::on("messages", graph.query_all::<(PlacementView, MessageParts)>()?),
             Opened::on("anchors", graph.query_all::<CodeAnchorView>()?),
-            Opened::on("decisions", graph.query_all::<DecisionView>()?),
-            Opened::on("former ids", graph.query_all::<FormerIdView>()?),
+            Opened::on("decisions", graph.query_all::<(DecisionView, TitleView)>()?),
             Opened::on("the inbox", graph.query::<NotificationView>(inbox)?),
-            Opened::on("a reader's messages", graph.query::<MessageView>(with_id("author = ?", reader)?)?),
-            Opened::on("the wallboard's tasks", graph.query::<TaskView>(wallboard)?),
-            Opened::on("a prerequisite by id", graph.query::<TaskView>(by_id.as_str())?),
+            Opened::on(
+                "a reader's messages",
+                graph.query::<(PlacementView, (MessageView, CreatedView))>(with_id("Created::by = ?", reader)?)?,
+            ),
+            Opened::on("the wallboard's tasks", graph.query::<(TaskView, TaskParts)>(wallboard)?),
+            Opened::on("a prerequisite by id", graph.query::<(TaskView, TaskParts)>(by_id.as_str())?),
             Opened::on("fwd watch", graph.query::<NotificationView>(unread)?),
         ]))
     }
@@ -450,8 +461,9 @@ async fn a_live_query_of_one_project_never_hears_of_the_others_records_before_or
         ops::create_task(&beta, b.daniel, CreateTask { title: "Retry on disconnect".into(), ..Default::default() })
             .await?;
     let to_alice = MessageContext { to: Some(b.alice.to_base64()), ..Default::default() };
-    let question = ops::post_message(&beta, b.daniel, "who takes the TLS part?", Priority::Now, to_alice).await?;
-    let asked: MessageView = beta.get(question).await?;
+    let question =
+        ops::post_message(&beta, b.daniel, "who takes the TLS part?", MessagePriority::Now, to_alice).await?;
+    let asked: (PlacementView, MessageParts) = beta.get(question).await?;
     let told = routing::apply(&beta, &routing::plan_for_message(&beta, &asked).await?).await?;
     let ruling =
         CreateDecision { title: "Cap retries at 30s".into(), decided_by: Some(b.daniel), ..Default::default() };
@@ -494,12 +506,12 @@ async fn routing_tells_whom_each_rule_names_each_in_its_own_project() -> Result<
     // A question asked of no one reaches alpha's triage agent; a comment on a claimed task its
     // assignee; a submission for review; a ruling, and its repeal.
     let asked = MessageContext { asks_project: true, ..Default::default() };
-    let question = ops::post_message(&alpha, a.daniel, "who takes the release?", Priority::Now, asked).await?;
+    let question = ops::post_message(&alpha, a.daniel, "who takes the release?", MessagePriority::Now, asked).await?;
     let comment = ops::post_message(
         &alpha,
         a.daniel,
         "the backoff doubles",
-        Priority::Next,
+        MessagePriority::Next,
         MessageContext { task_id: Some(a.retry), ..Default::default() },
     )
     .await?;
@@ -536,12 +548,12 @@ async fn routing_tells_whom_each_rule_names_each_in_its_own_project() -> Result<
         &alpha,
         a.daniel,
         &format!("[[{}]], this is yours", b.alice),
-        Priority::Next,
+        MessagePriority::Next,
         MessageContext::default(),
     )
     .await?;
     let on_worked = MessageContext { task_id: Some(worked), ..Default::default() };
-    let on_scope = ops::post_message(&alpha, a.daniel, "see the scope", Priority::Next, on_worked).await?;
+    let on_scope = ops::post_message(&alpha, a.daniel, "see the scope", MessagePriority::Next, on_worked).await?;
     let mut crossing = Vec::new();
     for message in [naming, on_scope] {
         crossing.extend(routing::plan_for_message(&alpha, &alpha.get(message).await?).await?);
@@ -568,7 +580,7 @@ async fn routing_tells_whom_each_rule_names_each_in_its_own_project() -> Result<
 
     // Each notification is in its recipient's project.
     let recipients = |found: Vec<NotificationView>| -> Result<BTreeSet<EntityId>> {
-        Ok(found.iter().map(|n| n.recipient().map(EntityId::from)).collect::<Result<_, _>>()?)
+        found.iter().map(|n| Ok(n.recipient()?.id()?)).collect()
     };
     let in_alpha = recipients(alpha.all::<NotificationView>().await?)?;
     let in_beta = recipients(beta.all::<NotificationView>().await?)?;
@@ -597,7 +609,7 @@ async fn a_record_moved_to_the_other_project_leaves_the_first_and_appears_in_the
     let b = populate(&beta).await?;
     let task = ops::create_task(&alpha, a.daniel, CreateTask { title: "Move me".into(), ..Default::default() }).await?;
     let on_task = MessageContext { task_id: Some(task), ..Default::default() };
-    let comment = ops::post_message(&alpha, a.daniel, "and me with it", Priority::Next, on_task).await?;
+    let comment = ops::post_message(&alpha, a.daniel, "and me with it", MessagePriority::Next, on_task).await?;
     let mut mine = Standing::open(&alpha, a.daniel, a.cap).await?;
     let mut theirs = Standing::open(&beta, b.daniel, b.cap).await?;
     mine.named("tasks").heard.until(task).await;
@@ -605,9 +617,9 @@ async fn a_record_moved_to_the_other_project_leaves_the_first_and_appears_in_the
     mine.named("a reader's messages").heard.until(comment).await;
 
     let trx = ctx.begin();
-    let moving: TaskView = ctx.get(task).await?;
+    let moving = ctx.get::<Task>(task).await?;
     moving.edit(&trx)?.project()?.set(&beta.project())?;
-    let moving: MessageView = ctx.get(comment).await?;
+    let moving = ctx.get::<Placement>(comment).await?;
     moving.edit(&trx)?.project()?.set(&beta.project())?;
     trx.commit().await?;
     theirs.named("tasks").heard.until(task).await;
@@ -621,7 +633,10 @@ async fn a_record_moved_to_the_other_project_leaves_the_first_and_appears_in_the
         let held = (opened.holds)();
         assert!(!held.contains(&task) && !held.contains(&comment), "alpha's {} still holds what moved", opened.name);
     }
-    assert!(alpha.get::<TaskView>(task).await.is_err() && alpha.get::<MessageView>(comment).await.is_err());
+    assert!(
+        alpha.get::<TaskView>(task).await.is_err()
+            && alpha.get::<(PlacementView, MessageParts)>(comment).await.is_err()
+    );
     assert_eq!(
         ids_of(&ops::messages_about(&alpha, "task", task).await?),
         vec![comment],
@@ -632,7 +647,8 @@ async fn a_record_moved_to_the_other_project_leaves_the_first_and_appears_in_the
     beta_named(&typed.project);
     let theirs_now = |name: &str| (theirs.0.iter().find(|o| o.name == name).expect("a query").holds)();
     assert!(theirs_now("tasks").contains(&task) && theirs_now("messages").contains(&comment));
-    assert_eq!(beta.get::<TaskView>(task).await?.title()?, "Move me");
+    let (_, title): (TaskView, TitleView) = beta.get(task).await?;
+    assert_eq!(title.title()?, "Move me");
     assert_eq!(ids_of(&ops::messages_about(&beta, "task", task).await?), vec![comment]);
     assert_eq!(ops::resolve_id(&beta, &task.to_base64()[..8], ops::ANY).await?, task);
     Ok(())

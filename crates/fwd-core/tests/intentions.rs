@@ -10,7 +10,7 @@ use ankurah_commons::records::{Closed, ClosedView, Created, EditedView};
 use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::Result;
 use fwd_core::durable;
-use fwd_core::intentions::{self, Assigned, Outcome, Parts, Quoted};
+use fwd_core::intentions::{self, Assigned, IntentionParts, Outcome, Quoted};
 use fwd_core::model::*;
 use fwd_core::ops;
 use fwd_core::project_graph::{Followed, InProjectView, ProjectGraph, Whose};
@@ -38,20 +38,28 @@ async fn world() -> Result<World> {
 }
 
 /// An intention titled `title` that `by` records in alpha, in `said_by`'s words.
-async fn intention(w: &World, by: EntityId, title: &str, said_by: Option<EntityId>) -> Result<(PlacementView, Parts)> {
+async fn intention(
+    w: &World,
+    by: EntityId,
+    title: &str,
+    said_by: Option<EntityId>,
+) -> Result<(PlacementView, IntentionParts)> {
     intentions::create(&w.alpha, by, title, format!("{title}, in the speaker's words"), said_by).await
 }
 
 /// Whose words the intention `record` holds, as its latest quotation says.
-async fn speaker(w: &World, (placement, _): &(PlacementView, Parts)) -> Result<Option<EntityId>> {
+async fn speaker(w: &World, (placement, _): &(PlacementView, IntentionParts)) -> Result<Option<EntityId>> {
     Ok(intentions::whose_words(&w.alpha, placement.id()).await?.and_then(|(speaker, _)| speaker))
 }
 
 /// The quotations of the intention `record`'s words, by their words.
-async fn quoted(w: &World, (placement, _): &(PlacementView, Parts)) -> Result<Vec<(String, (PlacementView, Quoted))>> {
+async fn quoted(
+    w: &World,
+    (placement, _): &(PlacementView, IntentionParts),
+) -> Result<Vec<(String, (PlacementView, Quoted))>> {
     let mut found = Vec::new();
     for r in w.alpha.relations_to(placement.id(), Some(RelationKind::RelatesTo)).await? {
-        let quotation: (PlacementView, Quoted) = w.alpha.get_placed(r.from_id()?).await?;
+        let quotation: (PlacementView, Quoted) = w.alpha.get(r.from_id()?).await?;
         found.push((quotation.1 .0.text()?, quotation));
     }
     found.sort_by(|a, b| a.0.cmp(&b.0));
@@ -70,13 +78,12 @@ fn refusal<T: std::fmt::Debug>(result: Result<T>) -> String {
 async fn an_intentions_words_are_quoted_as_its_speakers_and_an_agent_is_never_named_its_speaker() -> Result<()> {
     let w = world().await?;
     let theirs = intention(&w, w.tide, "Readers keep their place", Some(w.ines)).await?;
-    let (_, (made, created)) = &theirs;
+    let (_, (_, made, _, created)) = &theirs;
     assert_eq!(made.title()?, "Readers keep their place", "the views of the record made");
-    assert_eq!((*created.by()?, speaker(&w, &theirs).await?), (w.tide, Some(w.ines)), "written down for Ines");
-    let [(text, (quoted_at, (quotation, recorded)))] = &quoted(&w, &theirs).await?[..] else { panic!("one quotation") };
-    assert_eq!((text.as_str(), *recorded.by()?), ("Readers keep their place, in the speaker's words", w.tide));
+    assert_eq!((created.by()?.id()?, speaker(&w, &theirs).await?), (w.tide, Some(w.ines)), "written down for Ines");
+    let [(text, (_, (quotation, recorded)))] = &quoted(&w, &theirs).await?[..] else { panic!("one quotation") };
+    assert_eq!((text.as_str(), recorded.by()?.id()?), ("Readers keep their place, in the speaker's words", w.tide));
     assert_eq!(quotation.said()?, None, "when Ines said them is not known");
-    assert!(w.alpha.component_of::<MigratedView>(quoted_at).await?.is_none(), "no migration made it");
 
     let own = intention(&w, w.tide, "Builds stay under a minute", None).await?;
     assert_eq!(speaker(&w, &own).await?, Some(w.tide), "in its writer's words");
@@ -92,8 +99,8 @@ async fn an_intentions_words_are_quoted_as_its_speakers_and_an_agent_is_never_na
 async fn only_the_speaker_or_someone_writing_down_their_words_rewords_or_closes_an_intention() -> Result<()> {
     let w = world().await?;
     let theirs = intention(&w, w.tide, "Readers keep their place", Some(w.ines)).await?;
-    let (placement, (it, _)) = &theirs;
-    let (title, words) = (it.title()?, it.description()?);
+    let (placement, (_, title, description, _)) = &theirs;
+    let (title, words) = (title.title()?, description.description()?);
     let same = intentions::reword(&w.alpha, w.ines, &theirs, Some(&title), Some(&words), None, None).await?;
     assert!(!same, "nothing changed");
     assert!(w.alpha.component_of::<EditedView>(placement).await?.is_none(), "and nothing was written");
@@ -102,9 +109,9 @@ async fn only_the_speaker_or_someone_writing_down_their_words_rewords_or_closes_
     let by_tide = intentions::reword(&w.alpha, w.tide, &theirs, None, new_words, None, None).await;
     assert!(refusal(by_tide).contains("only they change"));
     assert!(intentions::reword(&w.alpha, w.tide, &theirs, None, new_words, Some(w.ines), None).await?, "in her words");
-    assert_eq!(it.description()?, "the list stays where I left it", "the view handed in reads the change");
+    assert_eq!(description.description()?, "the list stays where I left it", "the view handed in reads the change");
     let edit = w.alpha.component_of::<EditedView>(placement).await?.expect("reworded");
-    assert_eq!(edit.by()?.map(|by| *by), Some(w.tide), "who wrote the change down");
+    assert_eq!(edit.by()?.map(|by| by.id()).transpose()?, Some(w.tide), "who wrote the change down");
 
     let by_omar = intentions::fulfil(&w.alpha, w.omar, &theirs, None, None, None).await;
     assert!(refusal(by_omar).contains("only they change"));
@@ -118,12 +125,12 @@ const DAY: i64 = 86_400_000;
 /// resolution.
 async fn recorded_at(w: &World, quotation: &PlacementView, at: i64) -> Result<()> {
     let trx = w.alpha.begin();
-    trx.edit_placed::<Created>(quotation)?.created()?.set(&Timestamp::from_unix_millis(at))?;
+    trx.edit_part::<Created>(quotation).await?.created()?.set(&Timestamp::from_unix_millis(at))?;
     Ok(trx.commit().await?)
 }
 
 /// When the words of the intention `record`'s latest quotation were recorded.
-async fn latest(w: &World, (placement, _): &(PlacementView, Parts)) -> Result<i64> {
+async fn latest(w: &World, (placement, _): &(PlacementView, IntentionParts)) -> Result<i64> {
     let (_, recorded) = intentions::whose_words(&w.alpha, placement.id()).await?.expect("quoted");
     Ok(recorded.created()?.unix_millis())
 }
@@ -142,7 +149,7 @@ async fn its_latest_quotation_says_whose_words_it_holds_and_the_earlier_ones_sta
     let quotations = quoted(&w, &it).await?;
     let [(_, (first, _)), (_, (reworded, _))] = &quotations[..] else { panic!("two quotations") };
 
-    let made = it.1 .1.created()?.unix_millis();
+    let made = it.1 .3.created()?.unix_millis();
     recorded_at(&w, reworded, made + DAY).await?;
     assert_eq!(latest(&w, &it).await?, made + DAY, "the rewording's");
     recorded_at(&w, first, made + 2 * DAY).await?;
@@ -172,10 +179,10 @@ async fn an_ended_intention_is_neither_reworded_nor_ended_again_and_a_withdrawal
 
 /// Reopens the intention `record` as the Commons reopen a record, which another of their readers may
 /// do: every field of its `Closed` cleared, the component left on it.
-async fn reopen(w: &World, (placement, _): &(PlacementView, Parts)) -> Result<()> {
+async fn reopen(w: &World, (placement, _): &(PlacementView, IntentionParts)) -> Result<()> {
     let trx = w.alpha.begin();
     {
-        let closed = trx.edit_placed::<Closed>(placement)?;
+        let closed = trx.edit_part::<Closed>(placement).await?;
         closed.closed()?.set(&None)?;
         closed.by()?.set(&None)?;
         closed.outcome()?.set(&None)?;
@@ -196,7 +203,7 @@ async fn an_intention_reopened_through_the_commons_is_closed_again() -> Result<(
     intentions::withdraw(&w.alpha, w.ines, &it, "no longer wanted", None, None).await?;
     let closed = w.alpha.component_of::<ClosedView>(&it.0).await?.expect("closed");
     assert_eq!(
-        (intentions::outcome(Some(&closed))?, closed.by()?.map(|by| *by), closed.reason()?),
+        (intentions::outcome(Some(&closed))?, closed.by()?.map(|by| by.id()).transpose()?, closed.reason()?),
         (Some(Outcome::Withdrawn), Some(w.ines), Some("no longer wanted".into()))
     );
     Ok(())

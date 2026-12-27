@@ -1,0 +1,51 @@
+//! The reads of every project's records at once, which routing alone makes.
+
+use super::selections::selecting;
+use super::{InProjectView, ProjectGraph, RecordViews};
+use crate::model::*;
+use ankurah::ankql::ast::Predicate;
+use ankurah::error::RetrievalError;
+use ankurah::property::PropertyAccessError;
+use ankurah::{Context, LiveQuery};
+
+/// Every project's records in the daemon's node, as the one service that answers to a change in
+/// any project reads them: routing, which tells whoever a change concerns (D177). It hears every
+/// project's records through standing queries that name no project, so a record whose project
+/// changes stays in them, and it routes each change by the rules of the record's own project,
+/// through that project's graph ([`NodeGraph::graph_of`]). Nothing that lists or shows records
+/// reads through it: a list is one project's ([`ProjectGraph`]). A page's read of the messages a
+/// migration made ([`ProjectGraph::query_migrated_messages`]) goes through it, and lists none.
+#[derive(Clone)]
+pub struct NodeGraph {
+    ctx: Context,
+}
+
+impl NodeGraph {
+    /// The records of every project in the node `ctx` is a context on.
+    pub fn new(ctx: Context) -> NodeGraph {
+        NodeGraph { ctx }
+    }
+
+    /// Every record in the node read as `R`, of whichever project.
+    pub async fn all<R: RecordViews>(&self) -> Result<Vec<R>, RetrievalError> {
+        self.ctx.fetch::<R::Select>(selecting(Predicate::True)).await
+    }
+
+    /// A live query on every record in the node read as `R`, of whichever project: a record
+    /// whose project changes is an update in it, never a record that leaves and another that
+    /// arrives.
+    pub fn query_all<R: RecordViews>(&self) -> Result<LiveQuery<R>, RetrievalError> {
+        self.ctx.query::<R::Select>(selecting(Predicate::True))
+    }
+
+    /// The graph of the project `record` is in, by whose rules a change to it is routed.
+    pub fn graph_of<V: InProjectView>(&self, record: &V) -> Result<ProjectGraph, PropertyAccessError> {
+        Ok(ProjectGraph::bound(self.ctx.clone(), record.project_id()?))
+    }
+
+    /// The graph of every project the node holds a record of.
+    pub async fn projects(&self) -> Result<Vec<ProjectGraph>, RetrievalError> {
+        let every = self.ctx.fetch::<Project>(selecting(Predicate::True)).await?;
+        Ok(every.iter().map(|p| ProjectGraph::bound(self.ctx.clone(), p.id())).collect())
+    }
+}

@@ -10,11 +10,13 @@
 //! calendar: this machine's time zone, or the browser's in the page.
 
 use crate::calendar::{local_offset_ms, parse_day, DAY_MS};
+use crate::messages::{migrated, MessageParts};
 use crate::model::*;
 use crate::ops;
 use crate::project_graph::{Followed, ProjectGraph};
 use crate::rules::DecisionMove;
 use ankurah::EntityId;
+use ankurah_commons::records::TitleView;
 use anyhow::Result;
 use std::collections::HashMap;
 
@@ -37,7 +39,7 @@ pub fn parse_date(s: &str) -> Result<i64> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScopeName {
     pub id: EntityId,
-    /// Its name, or the start of its id when the scope cannot be read.
+    /// Its name, or the start of its id when it is no scope of this project's.
     pub name: String,
 }
 
@@ -233,10 +235,13 @@ pub async fn why_closed(graph: &ProjectGraph, d: &DecisionView) -> Result<Option
     })
 }
 
-/// Every decision of the project as the log shows it.
+/// Every decision of the project as the log shows it. A title that does not read, of a decision, of the
+/// scope it governs or of a task it was decided in, is an error, since a project keeps the log as a
+/// file and a blank in it would say nothing of the fault.
 pub async fn entries(graph: &ProjectGraph) -> Result<Vec<Entry>> {
     let decisions = ops::decisions(graph).await?;
-    let number: HashMap<EntityId, i64> = decisions.iter().filter_map(|d| Some((d.id(), d.number().ok()?))).collect();
+    let number: HashMap<EntityId, i64> =
+        decisions.iter().filter_map(|(d, _)| Some((d.id(), d.number().ok()?))).collect();
     let principals: Vec<PrincipalView> = graph.all().await?;
     let handle = |id: EntityId| {
         principals
@@ -245,37 +250,41 @@ pub async fn entries(graph: &ProjectGraph) -> Result<Vec<Entry>> {
             .and_then(|p| p.handle().ok())
             .unwrap_or_else(|| id.to_base64()[..8].to_string())
     };
-    let scopes: Vec<ScopeView> = graph.all().await?;
-    let scope_name = |id: EntityId| ScopeName {
-        id,
-        name: scopes
-            .iter()
-            .find(|s| s.id() == id)
-            .and_then(|s| s.title().ok())
-            .filter(|t| !t.trim().is_empty())
-            .unwrap_or_else(|| id.to_base64()[..8].to_string()),
+    let scopes: Vec<(ScopeView, TitleView)> = graph.all().await?;
+    let scope_name = |id: EntityId| -> Result<ScopeName> {
+        let title = scopes.iter().find(|(s, _)| s.id() == id).map(|(_, title)| title.title()).transpose()?;
+        let named = title.filter(|title| !title.trim().is_empty());
+        Ok(ScopeName { id, name: named.unwrap_or_else(|| id.to_base64()[..8].to_string()) })
     };
-    let cites: Vec<RelationView> = graph.fetch("kind = 'cites'").await?;
+    // What a decision was decided in is listed as it was cited, and by the id last, since a decision's
+    // citations are made at one moment and a read promises no order.
+    let mut cites: Vec<RelationView> = graph.fetch("kind = 'cites'").await?;
+    cites.sort_by_key(|r| (r.created().unwrap_or(0), r.id()));
     let supersedes: Vec<RelationView> = graph.fetch("kind = 'supersedes'").await?;
     let standing = |rels: &[RelationView]| -> Vec<(EntityId, EntityId)> {
         rels.iter().filter(|r| ops::standing(r)).filter_map(|r| Some((r.from_id().ok()?, r.to_id().ok()?))).collect()
     };
     let (cites, supersedes) = (standing(&cites), standing(&supersedes));
     let mut out = Vec::new();
-    for d in &decisions {
+    for (d, title) in &decisions {
         let id = d.id();
         let mut decided_in = Vec::new();
         for (_, to) in cites.iter().filter(|(from, to)| *from == id && !number.contains_key(to)) {
             // What it was decided in, followed wherever in the node it is, with its project's name
             // when that is another (docs/DECISIONS.md, D176).
-            if let Followed::Held { project, found: t, .. } = graph.follow::<TaskView>(*to).await? {
-                decided_in.push(ops::in_project(format!("task “{}”", t.title().unwrap_or_default()), &project));
-            } else if let Followed::Held { project, found: m, .. } = graph.follow::<MessageView>(*to).await? {
-                let content = ops::text(m.content()).unwrap_or_default();
+            if let Followed::Held { project, found: (_, title), .. } =
+                graph.follow::<(TaskView, TitleView)>(*to).await?
+            {
+                decided_in.push(ops::in_project(format!("task “{}”", title.title()?), &project));
+            } else if let Followed::Held { project, found: (placement, (message, written, _)), .. } =
+                graph.follow::<(PlacementView, MessageParts)>(*to).await?
+            {
+                let content = ops::text(message.content())?;
                 let words: String = content.split_whitespace().collect::<Vec<_>>().join(" ");
                 let short: String = words.chars().take(80).collect();
                 let more = if words.chars().count() > 80 { "…" } else { "" };
-                let by = ops::handle_of(graph, m.author()?.into()).await?;
+                let migrated = migrated::migration_of(graph, &placement).await?.is_some();
+                let by = migrated::author_line(&ops::handle_of(graph, written.by()?.id()?).await?, migrated);
                 decided_in.push(ops::in_project(format!("the message “{short}{more}” by {by}"), &project));
             }
         }
@@ -287,17 +296,17 @@ pub async fn entries(graph: &ProjectGraph) -> Result<Vec<Entry>> {
         let closing_note = why_closed(graph, d).await?;
         out.push(Entry {
             number: d.number().unwrap_or(0),
-            title: d.title().unwrap_or_default(),
+            title: title.title()?,
             status: d.status().ok(),
             area: d.area().ok().flatten(),
-            scope: ops::governs(d).ok().flatten().map(scope_name),
+            scope: ops::governs(d).ok().flatten().map(scope_name).transpose()?,
             context: ops::text(d.context()).unwrap_or_default(),
             decision: ops::text(d.decision()).unwrap_or_default(),
             consequences: ops::text(d.consequences()).unwrap_or_default(),
-            author: d.author().map(|a| handle(a.into())).unwrap_or_default(),
-            decided_by: d.decided_by().ok().flatten().map(|p| handle(p.into())),
+            author: d.author().ok().and_then(|r| r.id().ok()).map(handle).unwrap_or_default(),
+            decided_by: d.decided_by().ok().flatten().and_then(|r| r.id().ok()).map(handle),
             date: d.decided().ok().flatten().unwrap_or(d.created().unwrap_or(0)),
-            closed_by: d.closed_by().ok().flatten().map(|p| handle(p.into())),
+            closed_by: d.closed_by().ok().flatten().and_then(|r| r.id().ok()).map(handle),
             closed: d.closed().ok().flatten(),
             closing_note,
             supersedes: numbered(supersedes.iter().filter(|(f, _)| *f == id).map(|(_, t)| *t).collect()),

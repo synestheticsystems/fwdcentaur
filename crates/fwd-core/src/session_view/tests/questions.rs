@@ -110,7 +110,7 @@ fn only_a_title_cut_from_the_text_its_first_line_holds_says_it_is_cut() {
     short.text = Some("May I cap the backoff?".into());
     let mut unread = ask(12, by(to(1)), 0);
     unread.text = None;
-    let mut retry = task(17, ShownStatus::Open, "Retry on disconnect once the daemon answers, at most twice.", 0);
+    let mut retry = task(17, TaskStatus::Open, "Retry on disconnect once the daemon answers, at most twice.", 0);
     retry.title = "Retry on disconnect".into();
     let sections =
         vec![section(SectionKind::YouAsked, vec![long, short, unread]), section(SectionKind::Assigned, vec![retry])];
@@ -151,7 +151,7 @@ fn only_a_question_asked_about_a_task_carries_the_task_it_is_about() {
     about_a_task.about = Some(id(98));
     let sections = vec![
         section(SectionKind::YouAsked, vec![about_a_task, ask(11, by(to(1)), 0)]),
-        section(SectionKind::Assigned, vec![task(40, ShownStatus::InProgress, "", 0)]),
+        section(SectionKind::Assigned, vec![task(40, TaskStatus::InProgress, "", 0)]),
     ];
     let json = printed(&held(vec![holding(20, "lead-sam", "main", sections, 0)], person(&[])).document(PAGE));
     let rows = &json["principals"][0]["sections"];

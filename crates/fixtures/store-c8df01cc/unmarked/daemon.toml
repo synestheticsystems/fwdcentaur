@@ -1,0 +1,4 @@
+# fwd's daemon settings. `bind` is loopback or lan (`fwd daemon start --lan | --loopback`);
+# `port` is the port the daemon last listened on, tried first at its next start.
+bind = "loopback"
+port = 50164

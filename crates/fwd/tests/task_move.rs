@@ -10,10 +10,12 @@ mod common;
 use ankurah::changes::ChangeSet;
 use ankurah::signals::Subscribe;
 use ankurah::EntityId;
+use ankurah_commons::records::CreatedView;
 use anyhow::{anyhow, Result};
 use common::Scratch;
 use fwd_core::anchoring::git;
 use fwd_core::daemon::{self, Autostart, Client};
+use fwd_core::messages::MessageParts;
 use fwd_core::model::*;
 use fwd_core::naming;
 use fwd_core::ops;
@@ -299,7 +301,9 @@ async fn the_command_runs_in_the_tasks_project_answers_per_task_and_reports_task
     let first = daemon.made(a, &["task", "create", "Write the catalog"])?;
     let second = daemon.made(a, &["task", "create", "Publish the catalog", "--after", &first])?;
 
-    let args = ["task", "move", "--to", "beta", "--to-scope", &commons[..8], &first[..8], &second];
+    // An id may begin with a hyphen, and is no flag where it is written so.
+    let to_commons = format!("--to-scope={}", &commons[..8]);
+    let args = ["task", "move", "--to", "beta", &to_commons, &first[..8], &second];
     let (moved, said) = daemon.run(b, &args)?.map_err(|e| anyhow!("{e}"))?;
     assert!(
         said.contains(&format!("NOTE: `{}` is from project `alpha`, so this command ran there", &first[..8])),
@@ -396,9 +400,13 @@ async fn a_reply_through_a_notification_kept_after_its_task_moved_is_made_where_
     assert_eq!(replied["settled"], told, "{replied}");
     let reply: EntityId = replied["record"]["id"].as_str().ok_or_else(|| anyhow!("{replied}"))?.parse()?;
     let beta = daemon.client(b).await?;
-    let made: MessageView = beta.graph.get(reply).await?;
-    assert_eq!(made.reply_to()?.map(EntityId::from), Some(comment.parse()?), "a message of the comment's thread");
-    assert_eq!(EntityId::from(made.author()?), alice, "by her, alpha's principal");
+    let (_, (said, written, _)): (PlacementView, MessageParts) = beta.graph.get(reply).await?;
+    assert_eq!(
+        said.reply_to()?.map(|r| r.id()).transpose()?,
+        Some(comment.parse()?),
+        "a message of the comment's thread"
+    );
+    assert_eq!(written.by()?.id()?, alice, "by her, alpha's principal");
     let notification: NotificationView = alpha.graph.get(told.parse()?).await?;
     assert_eq!(notification.status()?, NotificationStatus::Read, "marked read where her inbox is");
     Ok(())
@@ -443,7 +451,10 @@ impl Running {
 }
 
 /// The messages about `task` and its relations of `kind`, wherever each is, through `graph`.
-async fn about(graph: &ProjectGraph, task: EntityId) -> Result<(Vec<MessageView>, Vec<RelationView>)> {
+async fn about(
+    graph: &ProjectGraph,
+    task: EntityId,
+) -> Result<(Vec<(PlacementView, MessageParts)>, Vec<RelationView>)> {
     let messages = ops::messages_about(graph, "task", task).await?;
     let worked_in = ops::relations_from(graph, task, Some(RelationKind::WorkedIn)).await?;
     Ok((messages, worked_in))
@@ -557,8 +568,12 @@ async fn two_moves_of_a_task_to_two_projects_at_once_move_it_twice_in_turn() -> 
     );
 
     let (messages, worked_in) = about(&last.graph, id).await?;
-    assert!(messages.iter().all(|m| last.graph.owns(m)), "every message is the last destination's");
-    let mut said: Vec<String> = messages.iter().map(|m| ops::text(m.content())).collect::<Result<_>>()?;
+    assert!(
+        messages.iter().all(|(placement, _)| last.graph.owns(placement)),
+        "every message is the last destination's"
+    );
+    let mut said: Vec<String> =
+        messages.iter().map(|(_, (said, ..))| ops::text(said.content())).collect::<Result<_, _>>()?;
     said.sort();
     let mut expected = vec![
         format!("Moved from alpha to {first}."),
@@ -618,7 +633,7 @@ async fn the_mcp_tool_moves_a_task_as_the_calling_threads_principal_where_the_ta
     assert!(beta.graph.get::<TaskView>(task.parse()?).await.is_ok(), "the task is beta's");
     let comment: EntityId =
         given["result"]["tasks"][0]["comment"].as_str().ok_or_else(|| anyhow!("{given}"))?.parse()?;
-    let mover: EntityId = beta.graph.get::<MessageView>(comment).await?.author()?.into();
+    let mover = beta.graph.get::<(PlacementView, CreatedView)>(comment).await?.1.by()?.id()?;
     let bound = alpha.graph.get::<PrincipalView>(mover).await?.subject()?.unwrap_or_default();
     assert!(bound.ends_with(thread), "the comment is by the thread's principal in alpha: {bound}");
     Ok(())

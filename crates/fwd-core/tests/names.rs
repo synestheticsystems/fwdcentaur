@@ -5,10 +5,13 @@
 //! D107 and D110).
 
 use ankurah::{policy::DEFAULT_CONTEXT, EntityId};
+use ankurah_commons::messaging::MessageView;
+use ankurah_commons::records::CreatedView;
 use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::Result;
 use fwd_core::durable;
 use fwd_core::former_ids::FormerIds;
+use fwd_core::messages::MessageParts;
 use fwd_core::model::*;
 use fwd_core::naming::{self, Named, Refused};
 use fwd_core::ops::{self, CreateScope, CreateTask, MessageContext};
@@ -140,24 +143,35 @@ async fn a_name_two_principals_share_is_refused_listing_each_by_id_role_and_the_
     let one = ops::add_principal(&graph, "implementer", Some(AgentRole::Implementer), None, None, None, None).await?;
     let other = made(&graph, "implementer", PrincipalKind::Agent, Some(AgentRole::Reviewer)).await?;
 
-    // Each one's scopes come from its work: `one` made Replication and works a task there; `other`
-    // made Anchoring and comments on it.
+    // Each one's scopes come from its work, the latest first: `one` made Replication and works a task
+    // there; `other` made no scope and is assigned no task, and only comments, on that task and on the
+    // scope Anchoring, last where the id is the greater, so that the ids alone would give the reverse.
+    let a_moment = || tokio::time::sleep(std::time::Duration::from_millis(5));
     let replication =
         ops::create_scope(&graph, one, CreateScope { title: "Replication".into(), ..Default::default() }).await?;
     let anchoring =
-        ops::create_scope(&graph, other, CreateScope { title: "Anchoring".into(), ..Default::default() }).await?;
+        ops::create_scope(&graph, daniel, CreateScope { title: "Anchoring".into(), ..Default::default() }).await?;
+    a_moment().await;
     let task = ops::create_task(&graph, daniel, CreateTask { title: "Replicate".into(), ..Default::default() }).await?;
     ops::claim(&graph, one, task, replication).await?;
     let on_scope = MessageContext { scope_id: Some(anchoring), ..Default::default() };
-    ops::post_message(&graph, other, "the anchors drift", Priority::Later, on_scope).await?;
+    let on_task = MessageContext { task_id: Some(task), ..Default::default() };
+    let mut commented = [(replication, "Replication", on_task), (anchoring, "Anchoring", on_scope)];
+    commented.sort_by_key(|(scope, ..)| *scope);
+    for (_, _, on) in commented.clone() {
+        ops::post_message(&graph, other, "the anchors drift", MessagePriority::Later, on).await?;
+        a_moment().await;
+    }
+    let [(earlier, earlier_named, _), (later, later_named, _)] = commented;
     let loaded = naming::Loaded::of(&graph, &[one, other]).await?;
     assert_eq!(naming::scopes_of(one, &loaded.work()), vec![replication]);
-    assert_eq!(naming::scopes_of(other, &loaded.work()), vec![anchoring]);
-    assert_eq!(naming::scopes_of(daniel, &loaded.work()), vec![replication], "the task he made is worked there");
+    assert_eq!(naming::scopes_of(other, &loaded.work()), vec![later, earlier]);
+    let daniels = vec![replication, anchoring];
+    assert_eq!(naming::scopes_of(daniel, &loaded.work()), daniels, "the task he made is worked in the first");
 
     let expected = format!(
         "2 principals of this project are named `implementer` ({}); give one's id, or its first eight characters, in place of the name",
-        two((one, "implementer, in Replication"), (other, "reviewer, in Anchoring"))
+        two((one, "implementer, in Replication"), (other, &format!("reviewer, in {later_named} and {earlier_named}")))
     );
     assert_eq!(refused(naming::principal_named(&graph, "@implementer", None).await), expected);
     let principals = ops::principals(&graph).await?;
@@ -184,17 +198,17 @@ async fn a_name_two_principals_share_is_refused_listing_each_by_id_role_and_the_
 
     // A mention by the shared name refuses the post, listing them; the id's start names one.
     let posted =
-        ops::post_message(&graph, daniel, "ping @implementer", Priority::Later, MessageContext::default()).await;
+        ops::post_message(&graph, daniel, "ping @implementer", MessagePriority::Later, MessageContext::default()).await;
     assert_eq!(posted.unwrap_err().to_string(), format!("refused: {expected}"));
     let written = format!("ping @{}", short(other));
-    let m = ops::post_message(&graph, daniel, &written, Priority::Later, MessageContext::default()).await?;
-    let message: MessageView = graph.get(m).await?;
+    let m = ops::post_message(&graph, daniel, &written, MessagePriority::Later, MessageContext::default()).await?;
+    let (_, message): (PlacementView, MessageView) = graph.get(m).await?;
     assert_eq!(message.content()?, format!("ping [[{}]]", other.to_base64()), "stored by id");
 
     // A question whose `to` holds the shared handle, as an older build wrote one, asks neither.
     let to_handle = MessageContext { to: Some("implementer".into()), ..Default::default() };
-    let asked = ops::post_message(&graph, daniel, "which of you?", Priority::Later, to_handle).await?;
-    let plan = routing::plan_for_message(&graph, &graph.get::<MessageView>(asked).await?).await?;
+    let asked = ops::post_message(&graph, daniel, "which of you?", MessagePriority::Later, to_handle).await?;
+    let plan = routing::plan_for_message(&graph, &graph.get::<(PlacementView, MessageParts)>(asked).await?).await?;
     assert!(
         plan.iter().all(|p| p.notification_type != NotificationType::QuestionAsked),
         "a handle two principals share addresses neither: {:?}",
@@ -306,14 +320,15 @@ async fn an_agent_renames_itself_and_keeps_its_id_and_everything_that_refers_to_
     // question waits unread in its inbox.
     let task = ops::create_task(&graph, one, CreateTask { title: "Replicate".into(), ..Default::default() }).await?;
     let on_task = MessageContext { task_id: Some(task), ..Default::default() };
-    let said = ops::post_message(&graph, one, "started", Priority::Later, on_task).await?;
+    let said = ops::post_message(&graph, one, "started", MessagePriority::Later, on_task).await?;
     let naming_it = format!("over to @{}", short(one));
-    let mention = ops::post_message(&graph, daniel, &naming_it, Priority::Later, MessageContext::default()).await?;
+    let mention =
+        ops::post_message(&graph, daniel, &naming_it, MessagePriority::Later, MessageContext::default()).await?;
     let waiting = ops::create_notification(
         &graph,
         one,
         NotificationType::QuestionAsked,
-        Priority::Now,
+        MessagePriority::Now,
         serde_json::json!({"type": "Message", "id": mention.to_base64()}),
         serde_json::json!({"actor_id": daniel.to_base64(), "why": "addressee"}),
     )
@@ -328,11 +343,11 @@ async fn an_agent_renames_itself_and_keeps_its_id_and_everything_that_refers_to_
     assert_eq!(renamed.display_name()?, "implementer-replication", "the display name, which was the name, follows");
     assert_eq!(ops::role_of(&renamed), Some(AgentRole::Implementer), "its role stays");
     assert_eq!(renamed.subject()?.as_deref(), Some(subject), "and so does the agent bound to it");
-    assert_eq!(EntityId::from(graph.get::<TaskView>(task).await?.created_by()?), one);
-    assert_eq!(EntityId::from(graph.get::<MessageView>(said).await?.author()?), one);
+    assert_eq!(graph.get::<TaskView>(task).await?.created_by()?.id()?, one);
+    assert_eq!(graph.get::<(PlacementView, CreatedView)>(said).await?.1.by()?.id()?, one);
     let unread: Vec<EntityId> = ops::inbox(&graph, one, true).await?.iter().map(|n| n.id()).collect();
     assert_eq!(unread, vec![waiting], "its inbox is its own still");
-    let content = graph.get::<MessageView>(mention).await?.content()?;
+    let content = graph.get::<(PlacementView, MessageView)>(mention).await?.1.content()?;
     assert_eq!(ops::render_references(&graph, &content).await?, "over to @implementer-replication");
     let principals = ops::principals(&graph).await?;
     assert!(!naming::shows_scopes(&principals, "implementer-replication"), "a picker shows it bare");
@@ -376,5 +391,91 @@ async fn an_agent_renames_itself_and_keeps_its_id_and_everything_that_refers_to_
     );
     assert_eq!(refusal(ops::rename_principal(&graph, alice, " @ ").await), "a name cannot be blank");
     assert_eq!(graph.get::<PrincipalView>(alice).await?.handle()?, "impl-alice-2");
+    Ok(())
+}
+
+/// What a name names by the steps of the rule that no former id changes (`naming::settled`), and
+/// the names that are left for the former ids to decide. Of the first the rule answers alike with
+/// no former ids and with former ids that would give the name to another principal; of the second
+/// its answer is theirs to change. The page, which holds no former ids, gives the first at once
+/// and waits for the daemon's reading of the second.
+#[tokio::test]
+async fn what_the_principals_settle_of_a_name_is_the_rules_answer_whatever_the_former_ids_hold() -> Result<()> {
+    let graph = project().await?;
+    let daniel = ops::ensure_principal(&graph, "dnorman", "Daniel", PrincipalKind::Human, None).await?;
+    let carol = made(&graph, "carol", PrincipalKind::Human, None).await?;
+    let alice = ops::add_principal(&graph, "impl-alice", Some(AgentRole::Implementer), None, None, None, None).await?;
+    let one = ops::add_principal(&graph, "implementer", Some(AgentRole::Implementer), None, None, None, None).await?;
+    let other = made(&graph, "implementer", PrincipalKind::Agent, Some(AgentRole::Reviewer)).await?;
+    let principals = ops::principals(&graph).await?;
+    // A reading as what it says and whom it names, in the order of their ids.
+    fn said(named: Named) -> (&'static str, Vec<EntityId>) {
+        let (says, mut whom): (_, Vec<EntityId>) = match named {
+            Named::One(p) => ("one", vec![p.id()]),
+            Named::NoOne => ("no one", vec![]),
+            Named::Shared(several) => ("shared", several.iter().map(|p| p.id()).collect()),
+            Named::Started(several) => ("started", several.iter().map(|p| p.id()).collect()),
+        };
+        whom.sort();
+        (says, whom)
+    }
+    // Former ids of Carol's, whom none of the names below names: one that is the name itself, and
+    // one that starts with it.
+    let whole_for = |name: &str| -> FormerIds { [(naming::bare(name).to_string(), carol)].into_iter().collect() };
+    let starting_with = |name: &str| -> FormerIds {
+        let more = &EntityId::random().to_base64()[..8];
+        [(format!("{}{more}", naming::bare(name)), carol)].into_iter().collect()
+    };
+    let resolved = |name: &str, kind, former: &FormerIds| said(naming::resolve(&principals, name, kind, former));
+
+    // Settled: a principal's name, its at-sign and the spaces around it optional; its whole id; a
+    // name two share; and, where a person is asked for, a person's name.
+    let whole = alice.to_base64();
+    let (mut shared, people) = (vec![one, other], Some(PrincipalKind::Human));
+    shared.sort();
+    for (name, kind, settled) in [
+        ("impl-alice", None, ("one", vec![alice])),
+        (" @impl-alice ", None, ("one", vec![alice])),
+        (whole.as_str(), None, ("one", vec![alice])),
+        ("implementer", None, ("shared", shared)),
+        ("dnorman", people, ("one", vec![daniel])),
+    ] {
+        assert_eq!(
+            naming::settled(&principals, name, kind).map(|settled| said(settled.into())),
+            Some(settled.clone()),
+            "{name}"
+        );
+        for former in [FormerIds::default(), whole_for(name), starting_with(name)] {
+            assert_eq!(resolved(name, kind, &former), settled, "{name}, whatever the former ids: {former:?}");
+        }
+    }
+
+    // Left for the former ids: a name no principal has, an id no principal has, the start of a
+    // principal's id, and, where a person is asked for, an agent's name and its whole id.
+    let (start, stranger) = (&whole[..8], EntityId::random().to_base64());
+    for (name, kind) in
+        [("nobody", None), (stranger.as_str(), None), (start, None), ("impl-alice", people), (&whole, people)]
+    {
+        assert!(naming::settled(&principals, name, kind).is_none(), "{name}");
+    }
+    // And they decide. A name no principal has names no one, or the principal that had it as its
+    // id; the start of one principal's id names that principal, or neither of two once another
+    // had an id that starts so.
+    for name in ["nobody", stranger.as_str()] {
+        assert_eq!(resolved(name, None, &FormerIds::default()), ("no one", vec![]), "{name}");
+        assert_eq!(resolved(name, None, &whole_for(name)), ("one", vec![carol]), "{name}");
+    }
+    assert_eq!(resolved(start, None, &FormerIds::default()), ("one", vec![alice]));
+    let mut both = vec![alice, carol];
+    both.sort();
+    assert_eq!(resolved(start, None, &starting_with(start)), ("started", both));
+    for name in ["impl-alice", &whole] {
+        assert_eq!(resolved(name, people, &FormerIds::default()), ("no one", vec![]), "{name}");
+        assert_eq!(resolved(name, people, &whole_for(name)), ("one", vec![carol]), "{name}");
+    }
+    // So the former ids are read for an agent's name where a person is asked for, and not where
+    // anyone is, whom it names already.
+    assert_eq!(naming::former_id_start(&principals, "@impl-alice", people), Some("impl-alice"));
+    assert_eq!(naming::former_id_start(&principals, "@impl-alice", None), None);
     Ok(())
 }

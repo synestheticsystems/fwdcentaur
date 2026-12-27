@@ -40,6 +40,7 @@ mod lozenges;
 mod mentions;
 mod message_row;
 mod modes;
+mod name_box;
 mod navigation;
 mod new_task;
 mod notification_card;

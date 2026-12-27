@@ -25,16 +25,30 @@
 //! the page names a record of another project with its project's name ([`named`]). The relations at
 //! a record ([`relations_of`]) are those its project made and those another project made that
 //! touch it, each kept while either read holds it ([`Ends`]).
+//!
+//! An id that the standing queries list no record by may be one a record had before the project's
+//! records were renumbered. The page holds no collection of those: it asks the daemon about such an
+//! id when it meets one (`store/former_id_lookups.rs`), a route's or a text's as a reader meets it
+//! ([`current`]), and a name typed into a picker in the task the picker's callback starts
+//! ([`own_former_ids_starting`]).
+
+mod former_id_lookups;
+
+pub use former_id_lookups::{own_former_ids_starting, NamesNow};
 
 use ankurah::changes::{ChangeSet, ItemChange};
+use ankurah::component::Views;
 use ankurah::signals::{Get as AnkurahGet, Subscribe, SubscriptionGuard};
 use ankurah::{EntityId, LiveQuery, View};
+use ankurah_commons::records::TitleView;
 use fwd_core::dormancy;
 use fwd_core::former_ids::FormerIds;
+use fwd_core::messages::migrated::MigratedMessage;
+use fwd_core::messages::MessageParts;
 use fwd_core::model::*;
-use fwd_core::naming::{self, Named, Work};
+use fwd_core::naming::{self, Named, Settled, Work};
 use fwd_core::ops;
-use fwd_core::project_graph::{Followed, InProjectView, ProjectGraph, ProjectRecord, Whose};
+use fwd_core::project_graph::{Followed, InProjectView, ProjectGraph, ProjectRecord, RecordViews, Whose};
 use fwd_core::rules::{self, Readiness, TaskSnapshot};
 use leptos::prelude::{untrack, ArcRwSignal, ArcTrigger, Get, Notify, Set, Track};
 use send_wrapper::SendWrapper;
@@ -44,19 +58,21 @@ use wasm_bindgen_futures::spawn_local;
 
 use crate::clock;
 use crate::followed::{Answer, Following};
-use crate::session::graph;
+use crate::session::{self, graph};
 use crate::thread::Model;
+use former_id_lookups::{FormerIdLookups, Standing};
 use std::fmt;
 
-/// One kind of record the page reads: its project's, which its lists show, and those it names and
+/// One kind of record the page reads, each as `R`, the view that names its project alone or beside
+/// the views of its other components: its project's, which its lists show, and those it names and
 /// does not list, wherever in the node they are (`followed.rs`).
-struct Records<V: InProjectView> {
-    listed: LiveQuery<V>,
-    named: Following<V>,
+struct Records<R: RecordViews> {
+    listed: LiveQuery<R>,
+    named: Following<R>,
 }
 
-impl<V: InProjectView + Clone + 'static> Records<V> {
-    fn open(graph: &ProjectGraph, listed: LiveQuery<V>) -> Result<Records<V>, ankurah::error::RetrievalError> {
+impl<R: RecordViews> Records<R> {
+    fn open(graph: &ProjectGraph, listed: LiveQuery<R>) -> Result<Records<R>, ankurah::error::RetrievalError> {
         Ok(Records { listed, named: Following::new(graph.follow_live(&BTreeSet::new())?) })
     }
 }
@@ -64,7 +80,7 @@ impl<V: InProjectView + Clone + 'static> Records<V> {
 struct Store {
     /// The record of the project the page shows, which every record of its lists names.
     here: EntityId,
-    tasks: Records<TaskView>,
+    tasks: Records<(TaskView, TaskParts)>,
     /// The project's relations, and those the page names by their ids wherever they were made (a
     /// notification's relation).
     relations: Records<RelationView>,
@@ -74,19 +90,25 @@ struct Store {
     projects: LiveQuery<ProjectView>,
     /// The collections the page reads beside its tasks and their relations, each opened only when
     /// the page names it.
-    scopes: Option<Records<ScopeView>>,
+    scopes: Option<Records<(ScopeView, TitleView)>>,
     principals: Option<Records<PrincipalView>>,
-    messages: Option<Records<MessageView>>,
+    messages: Option<Records<(PlacementView, MessageParts)>>,
     anchors: Option<Records<CodeAnchorView>>,
-    decisions: Option<Records<DecisionView>>,
-    former_ids: Option<LiveQuery<FormerIdView>>,
+    decisions: Option<Records<(DecisionView, TitleView)>>,
+    /// The messages a migration made, of every project, each with its mark: which of the messages
+    /// the page shows, from wherever it reads them, are such ([`is_migrated`]). They are few.
+    migrated_messages: Option<LiveQuery<MigratedMessage>>,
     /// Whether the daemon has answered every standing query above (`standing_loaded`).
     answered: ArcRwSignal<bool>,
+    /// The ids readers meet that the queries above list no record by, and what the daemon answers
+    /// of each (`current`).
+    former_id_lookups: FormerIdLookups,
     /// The readers of each entity looked up by its id in the queries above.
     arrivals: Arrivals,
     /// The relations at each entity (`relations_of`).
     ends: Ends,
-    /// What keeps the two above current, for as long as the page.
+    /// What keeps the two above current, and has a failed read of `former_id_lookups`'s made again
+    /// when the connection comes back, for as long as the page.
     _watching: Vec<SubscriptionGuard>,
     /// What the first open asked for, which holds for as long as the page.
     opened_with: OpenedWith,
@@ -147,9 +169,8 @@ pub enum Collection {
     Messages,
     Anchors,
     Decisions,
-    /// The ids the project's records had before they were renumbered, which a route, a typed name
-    /// and a text written before then may name (`fwd_core::former_ids`).
-    FormerIds,
+    /// The messages a migration made, which every page that names a message's author reads.
+    MigratedMessages,
 }
 
 impl Collection {
@@ -160,7 +181,7 @@ impl Collection {
         Collection::Messages,
         Collection::Anchors,
         Collection::Decisions,
-        Collection::FormerIds,
+        Collection::MigratedMessages,
     ];
 }
 
@@ -186,18 +207,18 @@ pub fn open_with(tasks: Tasks, reads: &[Collection]) -> Result<(), String> {
     // The query of each collection `reads` names, and none for the others.
     let named = |collection| asked.reads.contains(&collection);
     // Each collection's records of the project, and the reads of those of that kind the page names.
-    fn records<V: InProjectView + Clone + 'static>(
+    fn records<R: RecordViews>(
         graph: &ProjectGraph,
-        listed: Result<LiveQuery<V>, ankurah::error::RetrievalError>,
-    ) -> Result<Records<V>, ankurah::error::RetrievalError> {
+        listed: Result<LiveQuery<R>, ankurah::error::RetrievalError>,
+    ) -> Result<Records<R>, ankurah::error::RetrievalError> {
         Records::open(graph, listed?)
     }
     let tasks = records(
         &graph,
         match &asked.tasks {
-            Tasks::Every => graph.query_all::<TaskView>(),
+            Tasks::Every => graph.query_all::<(TaskView, TaskParts)>(),
             #[cfg(feature = "wallboard")]
-            Tasks::Selected(predicate) => graph.query::<TaskView>(predicate.as_str()),
+            Tasks::Selected(predicate) => graph.query::<(TaskView, TaskParts)>(predicate.as_str()),
         },
     )
     .map_err(refused("tasks"))?;
@@ -208,22 +229,22 @@ pub fn open_with(tasks: Tasks, reads: &[Collection]) -> Result<(), String> {
         .map_err(refused("relations made elsewhere"))?;
     let projects = graph.query_projects().map_err(refused("projects"))?;
     let scopes = named(Collection::Scopes)
-        .then(|| records(&graph, graph.query_all::<ScopeView>()).map_err(refused("scopes")))
+        .then(|| records(&graph, graph.query_all::<(ScopeView, TitleView)>()).map_err(refused("scopes")))
         .transpose()?;
     let principals = named(Collection::Principals)
         .then(|| records(&graph, graph.query_all::<PrincipalView>()).map_err(refused("principals")))
         .transpose()?;
     let messages = named(Collection::Messages)
-        .then(|| records(&graph, graph.query_all::<MessageView>()).map_err(refused("messages")))
+        .then(|| records(&graph, graph.query_all::<(PlacementView, MessageParts)>()).map_err(refused("messages")))
         .transpose()?;
     let anchors = named(Collection::Anchors)
         .then(|| records(&graph, graph.query_all::<CodeAnchorView>()).map_err(refused("anchors")))
         .transpose()?;
     let decisions = named(Collection::Decisions)
-        .then(|| records(&graph, graph.query_all::<DecisionView>()).map_err(refused("decisions")))
+        .then(|| records(&graph, graph.query_all::<(DecisionView, TitleView)>()).map_err(refused("decisions")))
         .transpose()?;
-    let former_ids = named(Collection::FormerIds)
-        .then(|| graph.query_all::<FormerIdView>().map_err(refused("former ids")))
+    let migrated_messages = named(Collection::MigratedMessages)
+        .then(|| graph.query_migrated_messages().map_err(refused("migrated messages")))
         .transpose()?;
     // Watched from before any of them answers, so that every arrival is heard.
     let (arrivals, ends) = (Arrivals::default(), Ends::default());
@@ -233,6 +254,7 @@ pub fn open_with(tasks: Tasks, reads: &[Collection]) -> Result<(), String> {
         ends.watch(relations_elsewhere.live().live(), RelationRead::MadeElsewhere),
         arrivals.watch(&projects),
     ];
+    watching.extend(migrated_messages.as_ref().map(|query| arrivals.hear(query, |(placement, _)| placement.id())));
     for records in [
         Some(arrivals.watch_records(&tasks)),
         Some(arrivals.watch_records(&relations)),
@@ -247,6 +269,8 @@ pub fn open_with(tasks: Tasks, reads: &[Collection]) -> Result<(), String> {
     {
         watching.extend(records);
     }
+    let former_id_lookups = FormerIdLookups::default();
+    watching.push(former_id_lookups.ask_again_on_return(&connected()));
     let store = Store {
         here: graph.record(),
         tasks,
@@ -258,8 +282,9 @@ pub fn open_with(tasks: Tasks, reads: &[Collection]) -> Result<(), String> {
         messages,
         anchors,
         decisions,
-        former_ids,
+        migrated_messages,
         answered: ArcRwSignal::new(false),
+        former_id_lookups,
         arrivals,
         ends,
         _watching: watching,
@@ -268,6 +293,13 @@ pub fn open_with(tasks: Tasks, reads: &[Collection]) -> Result<(), String> {
     STORE.set(SendWrapper::new(store)).ok();
     spawn_local(record_the_daemons_answer());
     Ok(())
+}
+
+/// Whether the page is connected to the daemon, for what asks the daemon again when the connection
+/// comes back: the socket client tells its listeners that it is up once for each connection, when
+/// the daemon can be asked.
+pub fn connected() -> impl Subscribe<bool> {
+    session::client().connection_state().map(|state| state.to_string() == "Connected")
 }
 
 fn store() -> &'static Store {
@@ -282,60 +314,110 @@ fn opened<T>(query: &Option<T>, collection: Collection) -> &T {
 
 // Each kind's records, by the store they are read from: what a lookup that names an id of that
 // kind reads, and what gives the id back once its reader has gone.
-fn task_records(store: &Store) -> &Records<TaskView> {
+fn task_records(store: &Store) -> &Records<(TaskView, TaskParts)> {
     &store.tasks
 }
 fn relation_records(store: &Store) -> &Records<RelationView> {
     &store.relations
 }
-fn scope_records(store: &Store) -> &Records<ScopeView> {
+fn scope_records(store: &Store) -> &Records<(ScopeView, TitleView)> {
     opened(&store.scopes, Collection::Scopes)
 }
 fn principal_records(store: &Store) -> &Records<PrincipalView> {
     opened(&store.principals, Collection::Principals)
 }
-fn message_records(store: &Store) -> &Records<MessageView> {
+fn message_records(store: &Store) -> &Records<(PlacementView, MessageParts)> {
     opened(&store.messages, Collection::Messages)
 }
 fn anchor_records(store: &Store) -> &Records<CodeAnchorView> {
     opened(&store.anchors, Collection::Anchors)
 }
-fn decision_records(store: &Store) -> &Records<DecisionView> {
+fn decision_records(store: &Store) -> &Records<(DecisionView, TitleView)> {
     opened(&store.decisions, Collection::Decisions)
 }
+/// The messages a migration made, which the page lists nowhere.
+fn migrated_messages(store: &Store) -> &LiveQuery<MigratedMessage> {
+    opened(&store.migrated_messages, Collection::MigratedMessages)
+}
 
-pub fn tasks() -> Vec<TaskView> {
+pub fn tasks() -> Vec<(TaskView, TaskParts)> {
     store().tasks.listed.get()
 }
 pub fn relations() -> Vec<RelationView> {
     store().relations.listed.get()
 }
-pub fn scopes() -> Vec<ScopeView> {
+/// Every scope of the project, each with its title.
+pub fn scopes() -> Vec<(ScopeView, TitleView)> {
     scope_records(store()).listed.get()
 }
 pub fn principals() -> Vec<PrincipalView> {
     principal_records(store()).listed.get()
 }
-pub fn messages() -> Vec<MessageView> {
+pub fn messages() -> Vec<(PlacementView, MessageParts)> {
     message_records(store()).listed.get()
 }
-/// Every decision, by number (then by creation, should two share a number).
-pub fn decisions() -> Vec<DecisionView> {
-    let mut found = decision_records(store()).listed.get();
-    found.sort_by_key(|d| (d.number().unwrap_or(0), d.created().unwrap_or(0)));
-    found
+
+/// What the page can say of what [`messages`] does not hold: that the project has no such message
+/// once the daemon has answered the query, that it is still loading, or that the query did not load,
+/// so that nobody takes a comment the page could not read for one that was never written. Read inside
+/// a closure, which then runs again when that changes.
+pub fn messages_answer() -> Answer {
+    standing_answer(&message_records(store()).listed)
 }
 
-/// The project's former ids, each with the record it names now, copied whole: read inside a
-/// closure, which then runs again when one arrives.
-pub fn former_ids() -> FormerIds {
-    FormerIds::from_views(&opened(&store().former_ids, Collection::FormerIds).get())
+/// Whether a migration made the message `message`, of whichever project, as far as the page has read
+/// ([`migrated_answer`]): read inside a closure, which then runs again when it learns of the mark.
+pub fn is_migrated(message: EntityId) -> bool {
+    member(migrated_messages(store()), message).is_some()
 }
 
-/// The record `id` names now: the one it was renumbered to when it is a former id, and itself
-/// otherwise.
+/// What the page can say of a message that [`is_migrated`] does not find, as [`messages_answer`] says
+/// it: that no migration made it only once the daemon has answered the query.
+pub fn migrated_answer() -> Answer {
+    standing_answer(migrated_messages(store()))
+}
+
+/// What the page can say of a record that `query`, a standing query, does not hold: the query keeps
+/// its own failure, which [`standing_loaded`] counts as an answer.
+fn standing_answer<R: Views + Clone + 'static>(query: &LiveQuery<R>) -> Answer {
+    match query.error().get() {
+        Some(error) => Answer::Failed(error.to_string()),
+        None if standing_loaded() => Answer::NotHeld,
+        None => Answer::Waiting,
+    }
+}
+
+/// Every decision of the project, each with its title, by number (`ops::decisions_by_number`).
+pub fn decisions() -> Vec<(DecisionView, TitleView)> {
+    ops::decisions_by_number(decision_records(store()).listed.get())
+}
+
+/// The record `id` names now: the one it was renumbered to when it is an id a record had before,
+/// of this project or, where the project keeps no such former id, of any other, and itself
+/// otherwise. An id the standing queries list a record by is taken as it is; any other is asked of
+/// the daemon once they have answered, and is itself until the daemon has answered for it
+/// (`store/former_id_lookups.rs`). Read inside a closure, which names the id until it runs again or
+/// leaves the page, and runs again when the daemon answers.
 pub fn current(id: EntityId) -> EntityId {
-    former_ids().named(&id.to_base64()).unwrap_or(id)
+    store().former_id_lookups.current(id, standing_of(id))
+}
+
+/// Which record `id` names now, and whether the page can tell yet: as [`current`], for a reader
+/// that does something once from the answer and must not take an id still being asked about for the
+/// record's own.
+pub fn names_now(id: EntityId) -> NamesNow {
+    store().former_id_lookups.names_now(id, standing_of(id))
+}
+
+/// What the standing queries say of `id`, which a reader meets.
+fn standing_of(id: EntityId) -> Standing {
+    let store = store();
+    // Every standing query is asked: those of the kinds the page draws and, beside them, the
+    // project's relations and the node's projects, whose ids a text may hold too.
+    let lists_it = kinds_read(store).into_iter().any(|model| listed(store, model, id))
+        || member(&store.relations.listed, id).is_some()
+        || member(&store.projects, id).is_some();
+    Standing::of(lists_it, standing_loaded)
 }
 
 /// Whether the daemon has answered every standing query, so that an empty result means none
@@ -379,8 +461,8 @@ async fn record_the_daemons_answer() {
     if let Some(decisions) = &store.decisions {
         answers.push(("decisions", decisions.listed.wait_durable_answered().await));
     }
-    if let Some(former_ids) = &store.former_ids {
-        answers.push(("former ids", former_ids.wait_durable_answered().await));
+    if let Some(migrated) = &store.migrated_messages {
+        answers.push(("migrated messages", migrated.wait_durable_answered().await));
     }
     for (what, answer) in answers {
         if let Err(e) = answer {
@@ -421,39 +503,54 @@ fn moved<I>(change: &ItemChange<I>) -> Option<Moved> {
 /// It holds a trigger for each id looked up, which goes when its entity leaves (the readers run
 /// again, and one that reads the id again makes a new trigger). reactive_graph does not say
 /// whether a trigger has a reader left, so a trigger whose readers are all gone stays until then:
-/// the map holds at most one small entry for each id the page has looked up, and the page looks up
-/// the entities its standing queries hold in full, so the map grows as they do, by far less.
+/// the map holds at most one small entry for each id the page has looked up. The page looks up
+/// the entities its standing queries hold in full, by which the map grows as they do, by far less;
+/// and it looks up ids it never holds, whose entries stay, since nothing arrives or leaves by them.
+/// Those are ids that records had before they were renumbered, which a route or a text still names
+/// (`store/former_id_lookups.rs`), of which there are no more than the node's former ids; and ids
+/// that nothing has or had, which a route or a text may hold too, and which nothing bounds but what
+/// the page is given to read.
 #[derive(Clone, Default)]
 pub struct Arrivals(Arc<Mutex<HashMap<EntityId, ArcTrigger>>>);
 
 impl Arrivals {
-    /// Hears what `query` gains and loses, for as long as the guard is kept.
-    pub fn watch<V: View + Clone + Send + Sync + 'static>(&self, query: &LiveQuery<V>) -> SubscriptionGuard {
-        let arrivals = self.clone();
-        query.subscribe(move |changes: ChangeSet<V>| {
-            for change in &changes.changes {
-                match moved(change) {
-                    Some(Moved::Arrived) => arrivals.fire(change.entity().id()),
-                    Some(Moved::Left) => arrivals.forget(change.entity().id()),
-                    None => {}
-                }
-            }
-        })
+    /// Hears what `query`, a query of one view, gains and loses, for as long as the guard is kept.
+    pub fn watch<V: View + Views + Clone + Send + Sync + 'static>(&self, query: &LiveQuery<V>) -> SubscriptionGuard {
+        self.hear(query, V::id)
     }
 
     /// Hears what both reads of a kind of record gain and lose: the project's, and those the page
-    /// names.
-    fn watch_records<V: InProjectView + Clone + Send + Sync + 'static>(
-        &self,
-        records: &Records<V>,
-    ) -> [SubscriptionGuard; 2] {
-        [self.watch(&records.listed), self.watch(records.named.live().live())]
+    /// names. A change's item is the whole read, whose record is the one its own view names.
+    fn watch_records<R: RecordViews>(&self, records: &Records<R>) -> [SubscriptionGuard; 2] {
+        let id = |read: &R| read.own().id();
+        [self.hear(&records.listed, id), self.hear(records.named.live().live(), id)]
+    }
+
+    /// Hears what `query` gains and loses, `id` giving the id of the record a change's item reads.
+    fn hear<R>(&self, query: &LiveQuery<R>, id: fn(&R) -> EntityId) -> SubscriptionGuard
+    where
+        R: Views + Clone + Send + Sync + 'static,
+    {
+        let arrivals = self.clone();
+        query.subscribe(move |changes: ChangeSet<R>| arrivals.run_readers_of(&changes.changes, id))
+    }
+
+    /// Runs again the readers of each record that `changes` say arrived or left, `id` giving the
+    /// id of the record a change's item reads.
+    fn run_readers_of<R>(&self, changes: &[ItemChange<R>], id: fn(&R) -> EntityId) {
+        for change in changes {
+            match moved(change) {
+                Some(Moved::Arrived) => self.fire(id(change.entity())),
+                Some(Moved::Left) => self.forget(id(change.entity())),
+                None => {}
+            }
+        }
     }
 
     /// The member `id` of `query`, a query this watches, found by its id without copying the others:
     /// read inside a closure, which then runs again when it arrives or leaves, and, through the
     /// fields the closure reads, when it changes, but not when another member does.
-    pub fn member<V: View + Clone + 'static>(&self, query: &LiveQuery<V>, id: EntityId) -> Option<V> {
+    pub fn member<R: Views + Clone + 'static>(&self, query: &LiveQuery<R>, id: EntityId) -> Option<R> {
         self.track(id);
         untrack(|| query.resultset().by_id(&id))
     }
@@ -560,7 +657,7 @@ impl Ends {
 }
 
 /// The member `id` of `query`, one of the standing queries ([`Arrivals::member`]).
-fn member<V: View + Clone + 'static>(query: &LiveQuery<V>, id: EntityId) -> Option<V> {
+fn member<R: Views + Clone + 'static>(query: &LiveQuery<R>, id: EntityId) -> Option<R> {
     store().arrivals.member(query, id)
 }
 
@@ -568,7 +665,7 @@ fn member<V: View + Clone + 'static>(query: &LiveQuery<V>, id: EntityId) -> Opti
 /// is, which the reader asking names until it runs again or leaves the page (`followed.rs`). Before
 /// the daemon has answered the standing queries, a record of the project may still be on its way,
 /// so nothing is named yet, and the reader runs again once they have answered.
-fn look_up<V: InProjectView + Clone + 'static>(records: fn(&Store) -> &Records<V>, id: EntityId) -> Option<V> {
+fn look_up<R: RecordViews>(records: fn(&Store) -> &Records<R>, id: EntityId) -> Option<R> {
     let store = store();
     if let Some(found) = member(&records(store).listed, id) {
         return Some(found);
@@ -582,10 +679,10 @@ fn look_up<V: InProjectView + Clone + 'static>(records: fn(&Store) -> &Records<V
 
 /// Names `id` in the read `following` gives, for the reader running now, and tells the read when
 /// that changes the ids it reads for.
-fn name<V, F>(following: F, id: EntityId)
+fn name<R, F>(following: F, id: EntityId)
 where
-    V: InProjectView + Clone + 'static,
-    F: Fn(&'static Store) -> &'static Following<V> + Copy + Send + Sync + 'static,
+    R: RecordViews,
+    F: Fn(&'static Store) -> &'static Following<R> + Copy + Send + Sync + 'static,
 {
     let ask = move || Following::ask(move || following(store()));
     let let_go = move || {
@@ -600,7 +697,7 @@ where
 
 /// What the page can say of `id`, a record of the kind `records` reads that a lookup did not find:
 /// read inside a closure, which then runs again when the daemon answers.
-fn answer_for<V: InProjectView + Clone + 'static>(records: fn(&Store) -> &Records<V>, id: EntityId) -> Answer {
+fn answer_for<R: RecordViews>(records: fn(&Store) -> &Records<R>, id: EntityId) -> Answer {
     if !standing_loaded() {
         return Answer::Waiting;
     }
@@ -610,19 +707,19 @@ fn answer_for<V: InProjectView + Clone + 'static>(records: fn(&Store) -> &Record
 
 // A lookup by id answers for the project's records and for those the page names in other projects;
 // [`whose`] tells them apart.
-pub fn task(id: EntityId) -> Option<TaskView> {
+pub fn task(id: EntityId) -> Option<(TaskView, TaskParts)> {
     look_up(task_records, id)
 }
-pub fn scope(id: EntityId) -> Option<ScopeView> {
+pub fn scope(id: EntityId) -> Option<(ScopeView, TitleView)> {
     look_up(scope_records, id)
 }
-pub fn message(id: EntityId) -> Option<MessageView> {
+pub fn message(id: EntityId) -> Option<(PlacementView, MessageParts)> {
     look_up(message_records, id)
 }
 pub fn anchor(id: EntityId) -> Option<CodeAnchorView> {
     look_up(anchor_records, id)
 }
-pub fn decision(id: EntityId) -> Option<DecisionView> {
+pub fn decision(id: EntityId) -> Option<(DecisionView, TitleView)> {
     look_up(decision_records, id)
 }
 pub fn principal(id: EntityId) -> Option<PrincipalView> {
@@ -690,15 +787,23 @@ pub fn relation(id: EntityId) -> Option<RelationView> {
 /// node; none while the page cannot tell yet.
 pub fn followed_task(id: EntityId) -> Option<Followed<TaskView>> {
     match task(id) {
-        Some(found) => Some(Followed::Held { record: found.id(), project: whose(&found)?, found }),
+        Some((found, _)) => Some(Followed::Held { record: found.id(), project: whose(&found)?, found }),
         None => (answer_for(task_records, id) == Answer::NotHeld).then_some(Followed::NotHeld),
     }
 }
 
 /// What the page can say of `id`, which it looked up as a record of the kind `model` names and did
 /// not find, or of every kind for none: loading, until the daemon has answered for it, then that
-/// the node holds no such record. Read inside a closure, which then runs again when that changes.
+/// the node holds no such record. An id that a reader also asked the daemon about as one a record
+/// may have had before ([`current`]) is loading until that read has answered too, and could not be
+/// read where it failed: that the node holds no record by such an id does not say that it names
+/// none. Read inside a closure, which then runs again when that changes. Of such an id's read it
+/// hears only where a reader has named the id through [`current`] first: a closure that asks here
+/// before any has is not run again when one does.
 pub fn answer(id: EntityId, model: Option<Model>) -> Answer {
+    if let Some(unanswered) = store().former_id_lookups.unanswered(id) {
+        return unanswered;
+    }
     let of = |model| match model {
         Model::Task => answer_for(task_records, id),
         Model::Decision => answer_for(decision_records, id),
@@ -768,8 +873,10 @@ fn in_project(name: String, here: bool, whose: Option<Whose>) -> String {
 }
 
 /// How the page names `id`, a record of the kind `model` names (of any kind for none) that it does
-/// not hold: the start of its id while the daemon has not answered for it, then the start of its id
-/// and that it cannot be followed here (`fwd_core::ops::not_followed`), as the command line names it.
+/// not hold: the start of its id alone while the daemon has not answered for it, and where a read
+/// of it failed; then, once the daemon has answered that the node holds no such record, the start
+/// of its id and that it cannot be followed here (`fwd_core::ops::not_followed`), as the command
+/// line names it.
 pub fn unheld(id: EntityId, model: Option<Model>) -> String {
     match answer(id, model) {
         Answer::NotHeld => ops::not_followed(&id.to_base64()),
@@ -810,23 +917,48 @@ fn held_relations(id: EntityId) -> Vec<RelationView> {
     })
 }
 /// The principal `name` names among the page's principals, active or not, read as every typed name
-/// is (`fwd_core::naming::resolve`: its name, or its id): none while no principal has it, and a
-/// sentence listing them when two or more share it, each with the scopes its work is in
-/// (docs/design/agents-and-inbox.md, "A principal's name").
-pub fn principal_named(name: &str) -> Result<Option<PrincipalView>, String> {
+/// is (`fwd_core::naming::resolve`: its name, or its id, an id it had before it was renumbered,
+/// among `former`, counting as its id): none while no principal has it, and a sentence listing them
+/// when two or more share it, each with the scopes its work is in (docs/design/agents-and-inbox.md,
+/// "A principal's name").
+pub fn principal_named(name: &str, former: &FormerIds) -> Result<Option<PrincipalView>, String> {
     let principals = principals();
-    match naming::resolve(&principals, name, None, &former_ids()) {
+    match naming::resolve(&principals, name, None, former) {
         Named::One(p) => Ok(Some(p.clone())),
         Named::NoOne => Ok(None),
-        Named::Shared(several) => {
-            let held = Held::now();
-            Err(naming::refusal(name, &several, false, |id| held.scope_titles_of(id)))
-        }
-        Named::Started(several) => {
-            let held = Held::now();
-            Err(naming::refusal(name, &several, true, |id| held.scope_titles_of(id)))
-        }
+        Named::Shared(several) => Err(refusal(name, &several, false)),
+        Named::Started(several) => Err(refusal(name, &several, true)),
     }
+}
+
+/// What `name` names among the page's principals whatever ids they had before they were
+/// renumbered, of which the page holds none (`fwd_core::naming::settled`): the principal that has
+/// the name or whose whole id it is, or the sentence that refuses a name two or more share. None
+/// where the answer waits for the project's former ids, which the daemon reads: for a name no
+/// principal has by its name or by its whole id, the start of an id among them.
+pub fn principal_settled(name: &str) -> Option<Result<EntityId, String>> {
+    let principals = principals();
+    Some(match naming::settled(&principals, name, None)? {
+        Settled::One(p) => Ok(p.id()),
+        Settled::Shared(several) => Err(refusal(name, &several, false)),
+    })
+}
+
+/// The sentence that refuses `name`, which the `several` principals share, or whose ids it starts
+/// (`started`), each listed with the scopes its work is in, from the page's standing queries.
+fn refusal(name: &str, several: &[&PrincipalView], started: bool) -> String {
+    let held = Held::now();
+    naming::refusal(name, several, started, |id| held.scope_titles_of(id))
+}
+
+/// The project's former ids that a name typed for a principal may be, by which
+/// [`principal_named`] then reads the name: those that start with it, asked of the daemon when no
+/// principal the page holds has the name and it may be an id, by the condition a command reads
+/// them on (`fwd_core::naming::former_id_start`), and none otherwise. For the task an event's
+/// callback starts, where the page can wait for the daemon.
+pub async fn former_ids_for_principal_named(name: &str) -> Result<FormerIds, ankurah::error::RetrievalError> {
+    let principals = principals();
+    own_former_ids_starting(naming::former_id_start(&principals, name, None).as_slice()).await
 }
 
 /// The handle of principal `id` while no other principal of the project has it, which is when the
@@ -847,10 +979,10 @@ pub fn scope_titles_of(id: EntityId) -> Vec<String> {
 /// The standing queries a principal's scopes are read from, taken once for as many principals as
 /// a list asks about.
 struct Held {
-    tasks: Vec<TaskView>,
+    tasks: Vec<(TaskView, TaskParts)>,
     relations: Vec<RelationView>,
-    scopes: Vec<ScopeView>,
-    messages: Vec<MessageView>,
+    scopes: Vec<(ScopeView, TitleView)>,
+    messages: Vec<(PlacementView, MessageParts)>,
 }
 
 impl Held {
@@ -1050,7 +1182,7 @@ pub fn handle_beside<V: InProjectView>(author: EntityId, record: &V) -> String {
 /// has no owner: scopes are not assigned to principals").
 pub fn scope_label(scope: EntityId) -> String {
     match self::scope(scope) {
-        Some(s) => named(s.title().unwrap_or_default(), &s),
+        Some((s, title)) => named(title.title().unwrap_or_default(), &s),
         None => unheld(scope, Some(Model::Scope)),
     }
 }
@@ -1060,7 +1192,7 @@ pub fn scope_label(scope: EntityId) -> String {
 /// the words that it cannot be followed here.
 pub fn task_title(id: EntityId) -> String {
     match task(id) {
-        Some(t) => named(t.title().unwrap_or_default(), &t),
+        Some((t, (title, ..))) => named(title.title().unwrap_or_default(), &t),
         None => unheld(id, Some(Model::Task)),
     }
 }
@@ -1090,7 +1222,6 @@ pub fn readiness(task: &TaskView) -> Readiness {
     let snapshot = TaskSnapshot {
         id: task.id(),
         status: task.status().unwrap_or(TaskStatus::Proposed),
-        hold: task.hold().unwrap_or(None),
         not_before: task.not_before().unwrap_or(None),
     };
     rules::readiness(&snapshot, &dependencies(task.id()), clock::present())
@@ -1131,8 +1262,11 @@ fn dependency(to: EntityId, found: Option<Followed<Option<TaskStatus>>>) -> rule
     }
 }
 
-pub fn message_count(task: EntityId, messages: &[MessageView]) -> usize {
-    messages.iter().filter(|m| m.task().ok().flatten().map(EntityId::from) == Some(task)).count()
+pub fn message_count(task: EntityId, messages: &[(PlacementView, MessageParts)]) -> usize {
+    let on_it = |(_, (_, _, routing)): &&(PlacementView, MessageParts)| {
+        routing.task().ok().flatten().and_then(|r| r.id().ok()) == Some(task)
+    };
+    messages.iter().filter(on_it).count()
 }
 
 #[cfg(test)]
@@ -1181,7 +1315,7 @@ mod tests {
 
     /// The readiness of an open task with these dependencies, as the page weighs each one it found.
     fn ready_with(found: Vec<(EntityId, Option<Followed<Option<TaskStatus>>>)>) -> Readiness {
-        let task = TaskSnapshot { id: id(1), status: TaskStatus::Open, hold: None, not_before: None };
+        let task = TaskSnapshot { id: id(1), status: TaskStatus::Open, not_before: None };
         let deps: Vec<rules::Dependency> = found.into_iter().map(|(to, found)| dependency(to, found)).collect();
         rules::readiness(&task, &deps, 0)
     }
@@ -1273,6 +1407,39 @@ mod tests {
         arrivals.fire(id(1));
         one.get();
         assert_eq!(runs.load(Ordering::SeqCst), 2, "1 arrived or left: its reader runs again");
+    }
+
+    /// A change's item is a read of a record through several views, whose record is the one that
+    /// one of them names: here a pair of the record's id and its title.
+    #[test]
+    fn a_change_set_runs_again_the_readers_of_the_records_that_arrived_or_left_and_no_others() {
+        type Read = (EntityId, &'static str);
+        let arrivals = Arrivals::default();
+        let looks_up = |n: u8| {
+            let arrivals = arrivals.clone();
+            reader(move || arrivals.track(id(n)))
+        };
+        let (one, two) = (looks_up(1), looks_up(2));
+        let runs = || {
+            one.0.get();
+            two.0.get();
+            (one.1.load(Ordering::SeqCst), two.1.load(Ordering::SeqCst))
+        };
+        let hear = |changes: &[ItemChange<Read>]| arrivals.run_readers_of(changes, |read| read.0);
+        assert_eq!(runs(), (1, 1));
+
+        hear(&[ItemChange::Initial { item: (id(3), "Name it") }, ItemChange::Initial { item: (id(1), "Ship it") }]);
+        assert_eq!(runs(), (2, 1), "1 came in the first answer, after one no reader looked up");
+        hear(&[ItemChange::Update { item: (id(1), "Ship them"), events: vec![] }]);
+        assert_eq!(runs(), (2, 1), "1 changed and stays: its readers follow the fields they read");
+        // One set names a record no reader looked up, then that 2 arrived and that 1 left.
+        hear(&[
+            ItemChange::Add { item: (id(4), "Sign it"), events: vec![] },
+            ItemChange::Add { item: (id(2), "Test it"), events: vec![] },
+            ItemChange::Remove { item: (id(1), "Ship them"), events: vec![] },
+        ]);
+        assert!(!lock(&arrivals.0).contains_key(&id(1)), "1 left: its trigger is forgotten");
+        assert_eq!(runs(), (3, 2), "and the readers of both ran again");
     }
 
     #[test]

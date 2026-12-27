@@ -1,9 +1,10 @@
 //! The session's active intentions: those assigned to its own thread, as whom the person acts on
-//! one, what the view's live reads follow of whose words each holds, when each was last touched,
-//! and an assignment that cannot be followed.
+//! one, what the view's live reads follow of each and of whose words it holds, when each was last
+//! touched, and an assignment that cannot be followed.
 
 use super::*;
-use ankurah_commons::records::{Attribution, ClosedView, EditedView};
+use ankurah_commons::property::Timestamp;
+use ankurah_commons::records::{Attribution, Closed, ClosedView, EditedView, Title};
 use fwd_core::decision_log::date;
 
 /// The session's active intentions are those assigned to the principals of its own thread, of any
@@ -42,11 +43,11 @@ async fn the_active_intentions_are_those_assigned_to_the_sessions_own_thread() -
     let json = view(&t.alpha, Reader::Identity("tester")).await?;
     let section = &json["sections"][0];
     assert_eq!((&section["section"], &section["of"]), (&json!("active_intentions"), &json!(5)), "{json}");
-    let row = |record: &(PlacementView, intentions::Parts)| -> Value {
+    let row = |record: &(PlacementView, intentions::IntentionParts)| -> Value {
         let id = json!(record.0.id().to_base64());
         section["records"].as_array().into_iter().flatten().find(|r| r["id"] == id).cloned().unwrap_or(Value::Null)
     };
-    let day = date(ours.1 .1.created()?.unix_millis());
+    let day = date(ours.1 .3.created()?.unix_millis());
     let mut shown = row(&ours);
     shown["actions"] = json!([]);
     shown["tags"] = tags_but_touched(&shown);
@@ -95,7 +96,7 @@ async fn a_row_acts_as_the_persons_principal_where_the_intention_is_placed() -> 
     intentions::assign(&t.alpha, t.subagent, &inferred, t.subagent).await?;
 
     let json = view(&t.alpha, Reader::Identity("tester")).await?;
-    let row = |record: &(PlacementView, intentions::Parts)| -> Value {
+    let row = |record: &(PlacementView, intentions::IntentionParts)| -> Value {
         let id = json!(record.0.id().to_base64());
         let rows = json["sections"][0]["records"].as_array().into_iter().flatten();
         rows.clone().find(|r| r["id"] == id).cloned().unwrap_or(Value::Null)
@@ -158,7 +159,7 @@ async fn a_change_to_an_active_intentions_quotation_or_its_relation_alone_wakes_
     assert_eq!(byline(&t.alpha).await?["by"], "Ines");
 
     let trx = t.alpha.begin();
-    trx.edit_placed::<Attribution>(&quotation)?.speaker()?.set(&Some(Ref::new(omar)))?;
+    trx.edit_part::<Attribution>(&quotation).await?.speaker()?.set(&Some(Ref::new(omar)))?;
     trx.commit().await?;
     following.until(&quoted, 2).await;
     assert_eq!(byline(&t.alpha).await?["by"], "Omar");
@@ -171,17 +172,50 @@ async fn a_change_to_an_active_intentions_quotation_or_its_relation_alone_wakes_
     Ok(())
 }
 
-/// A relation as a writer that left a field out stores one: by a model of the name fwd's relation
+/// An active intention is listened to where it is recorded, by a read of its own: its title set and
+/// its closing given to it, each in a transaction that writes nothing else, as another of the
+/// Commons' writers may, call that read. fwd's own acts write a comment as well, whose notification
+/// wakes the view whether this read hears the intention or not.
+#[tokio::test]
+async fn a_change_to_an_active_intention_alone_calls_the_views_read_of_it() -> Result<()> {
+    let t = two().await?;
+    let it = intentions::create(&t.alpha, t.tester, "Readers keep their place", String::new(), None).await?;
+    intentions::assign(&t.alpha, t.lead, &it, t.lead).await?;
+    let assigned = LiveRead::AssignedIntention(it.0.id());
+    let reads = session_view::read(&t.alpha, "s1", Reader::Identity("tester")).await?.live_reads();
+    assert!(reads.contains(&assigned), "{reads:?}");
+    let mut following = Following::open(&t.alpha, BTreeSet::from([assigned.clone()]))?;
+    following.until(&assigned, 1).await;
+
+    let trx = t.alpha.begin();
+    trx.edit_part::<Title>(&it.0).await?.title()?.set(&"Readers keep their places".to_string())?;
+    trx.commit().await?;
+    following.until(&assigned, 2).await;
+
+    let trx = t.alpha.begin();
+    let closed = Closed {
+        closed: Some(Timestamp::from_unix_millis(1_700_000_000_000)),
+        by: None,
+        outcome: Some(intentions::Outcome::Fulfilled.to_string()),
+        reason: None,
+    };
+    trx.edit(&it.0)?.add_components(closed).await?;
+    trx.commit().await?;
+    following.until(&assigned, 3).await;
+    Ok(())
+}
+
+/// A relation as a writer that left a field out stores one: by a component of the name fwd's relation
 /// is read by, with fewer properties.
 mod sparse {
     use ankurah::property::{Json, Ref};
-    use ankurah::{EntityId, Model};
+    use ankurah::{Component, EntityId};
     use fwd_core::model::{Principal, Project, RelationKind, RelationStatus};
     use serde::{Deserialize, Serialize};
 
     /// A relation with no creation time.
-    #[derive(Model, Debug, Clone, Serialize, Deserialize)]
-    #[model(no_ffi)]
+    #[derive(Component, Debug, Clone, Serialize, Deserialize)]
+    #[component(no_ffi)]
     pub struct Relation {
         pub project: Ref<Project>,
         #[active_type(LWW)]

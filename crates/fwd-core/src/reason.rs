@@ -17,10 +17,12 @@
 //! thread's first message. The names come from a [`Names`] lookup, so the CLI builds the sentence
 //! from what it fetched ([`gather`]) and the page from its standing queries, and both say the same.
 
+use crate::messages::MessageParts;
 use crate::model::*;
 use crate::project_graph::ProjectGraph;
 use crate::routing::{self, Why};
 use ankurah::EntityId;
+use ankurah_commons::records::TitleView;
 use anyhow::Result;
 use serde_json::Value;
 use std::cell::RefCell;
@@ -84,20 +86,20 @@ pub struct MessageFacts {
 }
 
 impl MessageFacts {
-    pub fn of(m: &MessageView) -> MessageFacts {
-        let context: Value = m.context().map(Into::into).unwrap_or(Value::Null);
+    pub fn of((_, (message, written, routing)): &(PlacementView, MessageParts)) -> MessageFacts {
+        let context: Value = routing.context().map(Into::into).unwrap_or(Value::Null);
         MessageFacts {
-            author: m.author().ok().map(EntityId::from),
-            content: crate::ops::text(m.content()).unwrap_or_default(),
+            author: written.by().ok().and_then(|r| r.id().ok()),
+            content: crate::ops::text(message.content()).unwrap_or_default(),
             to: context.get("to").and_then(Value::as_str).map(str::to_string),
             asks_project: context.get(crate::ops::ASKS_KEY).and_then(Value::as_str) == Some(crate::ops::ASKS_PROJECT),
             asks_scope: id_at(&context, crate::ops::ASKS_SCOPE_KEY),
-            reply_to: m.reply_to().ok().flatten().map(EntityId::from),
-            thread: m.thread().ok().flatten().map(EntityId::from),
-            task: m.task().ok().flatten().map(EntityId::from),
-            decision: m.decision().ok().flatten().map(EntityId::from),
-            scope: m.scope().ok().flatten().map(EntityId::from),
-            anchor: m.anchor().ok().flatten().map(EntityId::from),
+            reply_to: message.reply_to().ok().flatten().and_then(|r| r.id().ok()),
+            thread: message.thread().ok().flatten().and_then(|r| r.id().ok()),
+            task: routing.task().ok().flatten().and_then(|r| r.id().ok()),
+            decision: routing.decision().ok().flatten().and_then(|r| r.id().ok()),
+            scope: routing.scope().ok().flatten().and_then(|r| r.id().ok()),
+            anchor: routing.anchor().ok().flatten().and_then(|r| r.id().ok()),
         }
     }
 
@@ -949,7 +951,7 @@ impl Names for Fetched {
 /// fetched, and it is built again, until it asks for nothing new (a message's thread is a second
 /// step, its first message's author a third).
 pub async fn gather(graph: &ProjectGraph, n: &NotificationView, reader: Option<EntityId>) -> Result<Vec<Part>> {
-    let recipient: EntityId = n.recipient()?.into();
+    let recipient = n.recipient()?.id()?;
     let reply = reply_id(n.id(), recipient, reader);
     let t = n.notification_type()?;
     let target: Value = n.target()?.into();
@@ -985,22 +987,24 @@ async fn fetch(graph: &ProjectGraph, f: &mut Fetched, want: Want, id: EntityId) 
             }
         }
         Want::Task => {
-            if let Held { project, found, .. } = graph.follow::<TaskView>(id).await? {
-                f.tasks.insert(id, in_project(found.title()?, &project));
+            if let Held { project, found: (_, title), .. } = graph.follow::<(TaskView, TitleView)>(id).await? {
+                f.tasks.insert(id, in_project(title.title()?, &project));
             }
         }
         Want::Decision => {
-            if let Held { project, found, .. } = graph.follow::<DecisionView>(id).await? {
+            if let Held { project, found, .. } = graph.follow::<(DecisionView, TitleView)>(id).await? {
+                let (decision, title) = found;
                 let elsewhere = match project {
                     Whose::This => None,
                     Whose::Other(p) => Some(p.name),
                 };
-                f.decisions.insert(id, DecisionFacts { number: found.number()?, title: found.title()?, elsewhere });
+                f.decisions.insert(id, DecisionFacts { number: decision.number()?, title: title.title()?, elsewhere });
             }
         }
         Want::Scope => {
-            if let Held { project, found, .. } = graph.follow::<ScopeView>(id).await? {
-                f.scopes.insert(id, in_project(found.title()?, &project));
+            if let Held { project, found, .. } = graph.follow::<(ScopeView, TitleView)>(id).await? {
+                let (_, title) = found;
+                f.scopes.insert(id, in_project(title.title()?, &project));
             }
         }
         Want::Anchor => {
@@ -1009,7 +1013,7 @@ async fn fetch(graph: &ProjectGraph, f: &mut Fetched, want: Want, id: EntityId) 
             }
         }
         Want::Message => {
-            if let Held { found, .. } = graph.follow::<MessageView>(id).await? {
+            if let Held { found, .. } = graph.follow::<(PlacementView, MessageParts)>(id).await? {
                 f.messages.insert(id, MessageFacts::of(&found));
             }
         }
@@ -1024,10 +1028,10 @@ async fn fetch(graph: &ProjectGraph, f: &mut Fetched, want: Want, id: EntityId) 
             Err(e) => return Err(e.into()),
         },
         Want::Intention => {
-            if let Held { project, found: (_, (intention, _)), .. } =
-                graph.follow_placed::<crate::intentions::Parts>(id).await?
+            if let Held { project, found: (_, (_, title, ..)), .. } =
+                graph.follow::<(PlacementView, crate::intentions::IntentionParts)>(id).await?
             {
-                f.intentions.insert(id, in_project(intention.title()?, &project));
+                f.intentions.insert(id, in_project(title.title()?, &project));
             }
         }
     }

@@ -4,17 +4,19 @@
 //! (deploy/wallboard/wallboard.py).
 //!
 //! The path names what the socket reaches, the daemon's one store and its [`GENERATION`], so that
-//! no client built for an earlier store gets there. The daemons before the one store kept a store
-//! per project and served each project's socket at `/p/<project>/ws`. A client built for them speaks
-//! the same Ankurah wire, but none of its reads names a project: joined to the one store, its
-//! `fwd watch` would print every project's notifications, its page would show every project's
-//! records, and its writes would make records that name no project. The daemon answers each earlier
-//! path with a refusal (`OlderClient` in serve.rs), so such a client fails to join instead.
+//! no client built for another store gets there. The daemons before the one store kept a store
+//! per project and served each project's socket at `/p/<project>/ws`. A client built for them spoke
+//! the same Ankurah wire as the first daemons of the one store, but none of its reads names a
+//! project: joined to the one store, its `fwd watch` would have printed every project's
+//! notifications, its page would have shown every project's records, and its writes would have made
+//! records that name no project. The daemon answers the path of every other generation it knows of
+//! with a refusal (`ClientOfAnotherGeneration` in crates/fwd/src/serve/other_generation.rs), so such
+//! a client fails to join instead, and is told why. The path of a later generation is not found.
 
 /// The generation of the daemon's one store that a client of this build is made for, which the
 /// path of its socket names. A change after which a client of an earlier build would read or write
-/// the store wrongly bumps it, and the daemon refuses the paths of the generations before; a build
-/// that changes nothing a client relies on keeps it, so clients of other builds still join.
+/// the store wrongly bumps it, and the daemon refuses the paths of the other generations it knows of;
+/// a build that changes nothing a client relies on keeps it, so clients of other builds still join.
 ///
 /// Generation 2: the store holds the Commons' kept mint (D255), and a definition the node minted
 /// for itself can share its label with one of the mint's. A client of an earlier build binds the
@@ -25,7 +27,14 @@
 /// client of an earlier build reads repositories by fwd's own model, which a moved repository keeps
 /// beside the new one but this build no longer writes, so it misses every repository registered
 /// since and registers each again in the old shape, which this build does not read.
-pub const GENERATION: u32 = 3;
+///
+/// Generation 4 is the `cloud` line's, whose store is another store. This line never serves it.
+///
+/// Generation 5: the store is in the format that began with Ankurah 0.10, in which every record has
+/// a new id, and a task, a scope, a decision, an intention and a message carry the Commons' general
+/// components. A client of an earlier build knows neither. It does not speak this Ankurah's greeting
+/// either, so the node would turn it away; the refusal at its path is what tells it why.
+pub const GENERATION: u32 = 5;
 
 /// The base path a client hands Ankurah's WebSocket connector for `project`'s socket into the
 /// daemon's one store; the connector appends `/ws` to it.

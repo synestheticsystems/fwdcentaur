@@ -24,10 +24,10 @@ impl FormerIds {
         Ok(FormerIds::from_views(&found).named(whole))
     }
 
-    /// The former ids among `views`, as the page's standing query holds them; one that cannot be
-    /// read is left out.
+    /// The former ids among `views`, as a read of the graph gives them; one that cannot be read is
+    /// left out.
     pub fn from_views(views: &[FormerIdView]) -> FormerIds {
-        FormerIds(views.iter().filter_map(|v| Some((v.former().ok()?, v.record().ok()?))).collect())
+        views.iter().filter_map(|v| Some((v.former().ok()?, v.record().ok()?))).collect()
     }
 
     /// The record the former id `whole` names now.
@@ -41,5 +41,12 @@ impl FormerIds {
             .iter()
             .filter(move |(former, _)| former.starts_with(prefix))
             .map(|(former, record)| (former.as_str(), *record))
+    }
+}
+
+/// Former ids as their text, each with the record it names now.
+impl FromIterator<(String, EntityId)> for FormerIds {
+    fn from_iter<I: IntoIterator<Item = (String, EntityId)>>(former: I) -> FormerIds {
+        FormerIds(former.into_iter().collect())
     }
 }

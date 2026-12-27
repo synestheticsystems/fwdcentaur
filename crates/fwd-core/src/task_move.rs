@@ -32,15 +32,19 @@
 //! when it is run again, and a task wholly in the destination already is reported as there, with
 //! nothing written.
 
+use crate::messages::{self, NewMessage};
 use crate::model::*;
-use crate::ops::{self, Reason, WrittenBy};
+use crate::ops::{self, MoveReason};
 use crate::project::Paths;
 use crate::project_graph::{Followed, InProjectView, ProjectGraph, ProjectRecord, Whose};
 use ankurah::property::{Json, Ref};
 use ankurah::{EntityId, View};
+use ankurah_commons::messaging::MessageView;
+use ankurah_commons::records::TitleView;
 use anyhow::{Context, Result};
 use fs4::fs_std::FileExt;
 use serde_json::json;
+use std::collections::BTreeSet;
 
 /// Why a move was refused before anything was written, with what to do instead.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -158,15 +162,17 @@ impl Destination {
 /// title.
 async fn scope_of(there: &ProjectGraph, project: &ProjectRecord, named: &str) -> Result<(EntityId, String)> {
     let id = ops::resolve_scope(there, named).await?;
-    match there.follow::<ScopeView>(id).await? {
-        Followed::Held { record, project: Whose::This, found } => Ok((record, found.title()?)),
-        Followed::Held { record, project: Whose::Other(elsewhere), found } => Err(Refused::ScopeElsewhere {
-            scope: short(record),
-            title: found.title()?,
-            project: elsewhere.name,
-            destination: project.name.clone(),
+    match there.follow::<(ScopeView, TitleView)>(id).await? {
+        Followed::Held { record, project: Whose::This, found: (_, title) } => Ok((record, title.title()?)),
+        Followed::Held { record, project: Whose::Other(elsewhere), found: (_, title) } => {
+            Err(Refused::ScopeElsewhere {
+                scope: short(record),
+                title: title.title()?,
+                project: elsewhere.name,
+                destination: project.name.clone(),
+            }
+            .into())
         }
-        .into()),
         Followed::NotHeld => Err(Refused::NoScope { named: named.into(), destination: project.name.clone() }.into()),
     }
 }
@@ -249,7 +255,7 @@ impl Move {
             return Err(Refused::RunsElsewhere { project: self.runs_in.name.clone() }.into());
         }
         let reason = match note.map(str::trim).filter(|n| !n.is_empty()) {
-            Some(note) => Some(ops::read_reason(graph, by, note).await?),
+            Some(note) => Some(ops::read_move_reason(graph, by, note).await?),
             None => None,
         };
         let there = graph.graph_of_project(&self.to.project);
@@ -302,7 +308,7 @@ async fn move_one(
     to: &Destination,
     by: EntityId,
     task: EntityId,
-    reason: Option<&Reason>,
+    reason: Option<&MoveReason>,
 ) -> Result<Moved> {
     // Read through the destination's graph, a task there already is `This`, and another names its
     // project. The move lock keeps it where it was placed.
@@ -423,39 +429,17 @@ async fn arrive(
     by: EntityId,
     view: &TaskView,
     from: &ProjectRecord,
-    reason: Option<&Reason>,
+    reason: Option<&MoveReason>,
 ) -> Result<EntityId> {
     let opening = format!("Moved from {} to {}", from.name, to.project.name);
     let (content, named) = match reason {
         Some(reason) => (format!("{opening}: {}", reason.text), reason.named.as_slice()),
         None => (format!("{opening}."), &[][..]),
     };
-    let t = crate::now_ms();
     let trx = there.begin();
     trx.take_in(view)?;
-    let comment = trx
-        .create(&Message {
-            project: trx.project(),
-            author: Ref::new(by),
-            created: t,
-            content,
-            priority: Priority::Next,
-            status: MessageStatus::Active,
-            task: Some(Ref::new(view.id())),
-            anchor: None,
-            scope: None,
-            decision: None,
-            reply_to: None,
-            thread: None,
-            context: Json::new(json!({})),
-            resolved_by: None,
-            resolved: None,
-            edited: None,
-            edited_by: None,
-        })
-        .await?
-        .id();
-    ops::write_mentions(&trx, by, comment, named, WrittenBy::Post, t).await?;
+    let comment = NewMessage { task: Some(view.id()), ..NewMessage::comment(by, content, named) };
+    let comment = messages::create(&trx, comment, crate::now_ms()).await?;
     trx.commit().await?;
     Ok(comment)
 }
@@ -470,8 +454,8 @@ fn worked_in(r: &RelationView, task: EntityId) -> bool {
 /// What belongs to a task and changes project with it, wherever each is now: read by the task's
 /// id and its messages' ids, with no project term.
 struct Belongings {
-    /// The messages about the task, and the replies in their threads.
-    messages: Vec<MessageView>,
+    /// The placements of the messages about the task, and of the replies in their threads.
+    messages: Vec<PlacementView>,
     /// The relations from the task and from its messages, whatever their kind or state: a step
     /// written as one of its messages among them, and no relation into it, which is its `from`
     /// end's.
@@ -482,16 +466,18 @@ struct Belongings {
 
 impl Belongings {
     async fn of(graph: &ProjectGraph, task: EntityId) -> Result<Belongings> {
-        let mut messages = graph.messages_about("task", task).await?;
+        let about: Vec<(PlacementView, (MessageView, MessageRoutingView))> = graph.messages_about("task", task).await?;
         // A reply takes its thread's subject as it is posted; one written before replies did
         // names only its thread.
-        let roots: Vec<EntityId> =
-            messages.iter().filter(|m| m.thread().ok().flatten().is_none()).map(View::id).collect();
-        for root in roots {
-            for reply in graph.messages_about("thread", root).await? {
-                if !messages.iter().any(|m| m.id() == reply.id()) {
-                    messages.push(reply);
-                }
+        let opens_a_thread = |(_, (message, _)): &&(PlacementView, (MessageView, MessageRoutingView))| {
+            message.thread().ok().flatten().is_none()
+        };
+        let roots: BTreeSet<EntityId> =
+            about.iter().filter(opens_a_thread).map(|(placement, _)| placement.id()).collect();
+        let mut messages: Vec<PlacementView> = about.into_iter().map(|(placement, _)| placement).collect();
+        for (reply, _) in graph.messages_about_any::<(PlacementView, MessageView)>("thread", &roots).await? {
+            if !messages.iter().any(|m| m.id() == reply.id()) {
+                messages.push(reply);
             }
         }
         let mut relations = graph.relations_from(task, None).await?;

@@ -58,10 +58,11 @@ use crate::scope_filter::ScopeChoice;
 use crate::tasks::TaskDetail;
 use crate::{clock, fmt, page_state, session, store};
 use ankurah::EntityId;
+use ankurah_commons::records::TitleView;
+use fwd_core::messages::MessageParts;
 use fwd_core::model::*;
 use fwd_core::not_before;
 use fwd_core::ops;
-use fwd_core::rules::ShownStatus;
 use leptos::prelude::*;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use wasm_bindgen::JsCast;
@@ -94,8 +95,9 @@ const _: () = assert!(12.0 + ALSO_LETTERS as f64 * 5.5 < W - 12.0 - 10.0);
 /// The Graph page: its filters and the drawing, and beside it (beneath it on a narrow page) the
 /// panel of the task the route selects. At every width a button lets the panel fill the page, the
 /// drawing hidden, and beside the drawing dragging the panel's left edge sets its width
-/// (`panel.rs`); the route stays what it was. `scope` is the scope whose tasks the page draws, the
-/// page's choice (`scope_filter::follow`): none until the page has picked the one it opens on.
+/// (`panel.rs`); the route stays what it was. `scope` is the scope whose tasks the page draws,
+/// the page's choice (`scope_filter::follow`): none until the page has picked the one it opens
+/// on, or while it cannot tell which one its address names.
 #[component]
 pub fn GraphPage(selected: Memo<Option<EntityId>>, scope: Memo<Option<ScopeChoice>>) -> impl IntoView {
     // The zoom, the two choices of what to show and the canvas's scroll as the person left them,
@@ -651,12 +653,12 @@ fn focus(plan: &Plan, selected: EntityId) -> Option<Focus> {
 }
 
 /// What the drawing needs of each of `tasks`.
-fn facts(tasks: &[TaskView]) -> Vec<TaskFacts> {
+fn facts(tasks: &[(TaskView, TaskParts)]) -> Vec<TaskFacts> {
     tasks
         .iter()
-        .map(|t| TaskFacts {
+        .map(|(t, _)| TaskFacts {
             id: t.id(),
-            closed: ops::shown_status(t).map(fmt::is_closed).unwrap_or(false),
+            closed: t.status().map(fmt::is_closed).unwrap_or(false),
             not_yet_due: clock::comes_due(t).is_some(),
             // Through the index of relations by their ends, rather than every relation per task.
             scopes: store::scopes_of_task(t.id()),
@@ -667,7 +669,7 @@ fn facts(tasks: &[TaskView]) -> Vec<TaskFacts> {
 /// What the drawing holds for `choice`, and what its layout is made from, or none when the filter
 /// keeps no task.
 fn planned(
-    tasks: &[TaskView],
+    tasks: &[(TaskView, TaskParts)],
     relations: &[RelationView],
     choice: ScopeChoice,
     show_closed: bool,
@@ -678,14 +680,14 @@ fn planned(
     if plan.kept.is_empty() {
         return None;
     }
-    let by_id: HashMap<EntityId, &TaskView> = tasks.iter().map(|t| (t.id(), t)).collect();
+    let by_id: HashMap<EntityId, &(TaskView, TaskParts)> = tasks.iter().map(|read| (read.0.id(), read)).collect();
     let weigh = |id: &EntityId| {
         let task = by_id.get(id);
         layout::Task {
-            title: task.and_then(|t| t.title().ok()).unwrap_or_default(),
+            title: task.and_then(|(_, (title, ..))| title.title().ok()).unwrap_or_default(),
             id: id.to_base64(),
-            priority: task.and_then(|t| t.priority().ok().flatten()),
-            status: fmt::status_rank(task.and_then(|t| ops::shown_status(t).ok()).unwrap_or(ShownStatus::Proposed)),
+            priority: task.and_then(|(_, (_, _, _, _, priority, _))| priority.priority().ok().flatten()),
+            status: fmt::status_rank(task.and_then(|(t, _)| t.status().ok()).unwrap_or(TaskStatus::Proposed)),
             band: None,
         }
     };
@@ -697,21 +699,20 @@ fn planned(
 fn render(
     planned: &Planned,
     laid: &layout::Layout,
-    tasks: &[TaskView],
+    tasks: &[(TaskView, TaskParts)],
     relations: &[RelationView],
-    scopes: &[ScopeView],
-    messages: &[MessageView],
+    scopes: &[(ScopeView, TitleView)],
+    messages: &[(PlacementView, MessageParts)],
     choice: ScopeChoice,
     selected: Option<EntityId>,
 ) -> String {
     let plan = &planned.plan;
     let edges: Vec<Edge> = relations.iter().filter_map(Edge::of).collect();
-    let by_id: HashMap<EntityId, &TaskView> = tasks.iter().map(|t| (t.id(), t)).collect();
-    let title_of = |id: &EntityId| by_id.get(id).and_then(|t| t.title().ok()).unwrap_or_default();
-    // The status each task is shown with: one on hold is drawn as on hold.
-    let status_of =
-        |id: &EntityId| by_id.get(id).and_then(|t| ops::shown_status(t).ok()).unwrap_or(ShownStatus::Proposed);
-    let scope_title = |scope: EntityId| scopes.iter().find(|s| s.id() == scope).and_then(|s| s.title().ok());
+    let by_id: HashMap<EntityId, &(TaskView, TaskParts)> = tasks.iter().map(|read| (read.0.id(), read)).collect();
+    let title_of = |id: &EntityId| by_id.get(id).and_then(|(_, (title, ..))| title.title().ok()).unwrap_or_default();
+    let status_of = |id: &EntityId| by_id.get(id).and_then(|(t, _)| t.status().ok()).unwrap_or(TaskStatus::Proposed);
+    let scope_title =
+        |scope: EntityId| scopes.iter().find(|(s, _)| s.id() == scope).and_then(|(_, title)| title.title().ok());
     let scopes_of = |id: &EntityId| store::scopes_of_task(*id);
     let scope_name = |id: &EntityId| scope_words(&scopes_of(id), scope_title);
     let focus = selected.and_then(|selected| focus(plan, selected));
@@ -755,14 +756,13 @@ fn render(
         )
     };
     for id in &plan.kept {
-        let (Some(t), Some(&(x, y))) = (by_id.get(id), at.get(id)) else { continue };
+        let (Some((t, (_, _, _, _, priority, _))), Some(&(x, y))) = (by_id.get(id), at.get(id)) else { continue };
         let status = status_of(id);
         // Who is doing it: its assignee (docs/DECISIONS.md, D45), where the node showed the owner
         // of its scope until scopes lost their owner (D108).
         let assignee = ops::assignee_of(t).ok().flatten().map(store::handle_of);
-        // While it is not yet due its date says more than its status, which its box's look says too.
-        let mut sub = clock::comes_due(t).map_or_else(|| fmt::status_label(status), not_before::words);
-        if let Some(pr) = t.priority().ok().flatten() {
+        let mut sub = standing(status, clock::comes_due(t));
+        if let Some(pr) = priority.priority().ok().flatten() {
             sub.push_str(&format!(" · P{pr}"));
         }
         if let Some(assignee) = assignee {
@@ -770,7 +770,7 @@ fn render(
         }
         let count = store::message_count(*id, messages);
         let mut class = format!("node status-{status}");
-        if status == ShownStatus::Proposed {
+        if status == TaskStatus::Proposed {
             class.push_str(" ghost");
         }
         if selected == Some(*id) {
@@ -799,7 +799,7 @@ fn render(
     // date, which says why a task waits for it where its scopes might not; its hover adds its status
     // and its scopes.
     for id in &plan.stubs {
-        let (Some(t), Some(&(x, y))) = (by_id.get(id), at.get(id)) else { continue };
+        let (Some((t, _)), Some(&(x, y))) = (by_id.get(id), at.get(id)) else { continue };
         let status = fmt::status_label(status_of(id));
         let name = scope_name(id);
         let line = clock::comes_due(t).map_or_else(|| name.clone(), not_before::words);
@@ -886,8 +886,8 @@ fn scope_words(scopes: &[EntityId], title: impl Fn(EntityId) -> Option<String>) 
 struct Head {
     id: EntityId,
     title: String,
-    /// The status the parent is shown with.
-    status: ShownStatus,
+    /// The parent's status.
+    status: TaskStatus,
     done: usize,
     total: usize,
     outside: Option<String>,
@@ -902,7 +902,7 @@ impl Head {
     fn new(
         id: EntityId,
         title: String,
-        status: ShownStatus,
+        status: TaskStatus,
         (done, total): (usize, usize),
         scopes: &[EntityId],
         choice: ScopeChoice,
@@ -940,7 +940,7 @@ fn band_markup(
         let (Some((top, bottom)), Some(head)) = (drawing.bands[b], heads.get(b)) else { continue };
         let x = INDENT * depths[b] as f64;
         let mut class = String::from(if depths[b] % 2 == 1 { "band nested" } else { "band" });
-        if head.status == ShownStatus::Proposed {
+        if head.status == TaskStatus::Proposed {
             class.push_str(" ghost");
         }
         if selected == Some(head.id) {
@@ -983,12 +983,12 @@ fn band_markup(
 
 /// How many of each parent's subtasks are done, and how many it has, by the accepted subtask
 /// relations among `edges`, for its band's label.
-fn progress(edges: &[Edge], status_of: &dyn Fn(&EntityId) -> ShownStatus) -> HashMap<EntityId, (usize, usize)> {
+fn progress(edges: &[Edge], status_of: &dyn Fn(&EntityId) -> TaskStatus) -> HashMap<EntityId, (usize, usize)> {
     let mut progress: HashMap<EntityId, (usize, usize)> = HashMap::new();
     for e in edges.iter().filter(|e| e.kind == RelationKind::SubtaskOf && !e.proposed) {
         let (done, total) = progress.entry(e.then).or_default();
         *total += 1;
-        if status_of(&e.first) == ShownStatus::Done {
+        if status_of(&e.first) == TaskStatus::Done {
             *done += 1;
         }
     }
@@ -1079,9 +1079,33 @@ fn remember_order(order: Order) {
     }
 }
 
+/// How a task stands, as the second line of its box begins: its status, and while it is not yet due
+/// (`comes_due`) its date in the status's place, which says more where the box's look says the status
+/// too. No look says that a task is on hold, so on one that is the date follows the status.
+fn standing(status: TaskStatus, comes_due: Option<i64>) -> String {
+    match comes_due {
+        None => fmt::status_label(status),
+        Some(date) if status == TaskStatus::OnHold => {
+            format!("{} · {}", fmt::status_label(status), not_before::words(date))
+        }
+        Some(date) => not_before::words(date),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_box_gives_its_tasks_date_and_says_on_hold_beside_it() {
+        let date = 1_799_600_000_000;
+        let words = not_before::words(date);
+        assert_eq!(standing(TaskStatus::Proposed, Some(date)), words);
+        assert_eq!(standing(TaskStatus::Open, Some(date)), words);
+        assert_eq!(standing(TaskStatus::OnHold, Some(date)), format!("on hold · {words}"));
+        assert_eq!(standing(TaskStatus::OnHold, None), "on hold");
+        assert_eq!(standing(TaskStatus::InProgress, None), "in progress");
+    }
 
     // The wallboard renderer's tests build their edges with `id`, `waits` and `part_of` as well.
     pub(super) fn id(n: u8) -> EntityId {
@@ -1148,7 +1172,7 @@ mod tests {
                 title: format!("task {n}"),
                 id: id(n).to_base64(),
                 priority: [None, Some(0), Some(1), Some(1), Some(2), Some(2), Some(3)][next(7)],
-                status: fmt::status_rank(ShownStatus::Open),
+                status: fmt::status_rank(TaskStatus::Open),
                 band: None,
             })
             .collect();
@@ -1442,12 +1466,12 @@ mod tests {
             layout::Task { title: format!("{n}"), id: format!("{n}"), priority: None, status: 0, band: None }
         };
         let (_, drawing) = laid_out(&drawn, weigh, &[], Order::Auto);
-        let head = |n: u8, title: &str, status: ShownStatus, (done, total): (usize, usize), outside: Option<&str>| {
+        let head = |n: u8, title: &str, status: TaskStatus, (done, total): (usize, usize), outside: Option<&str>| {
             Head { id: id(n), title: title.into(), status, done, total, outside: outside.map(String::from) }
         };
         let heads = [
-            head(1, "Ship the hub", ShownStatus::Open, (1, 3), Some("Later")),
-            head(4, "Polish", ShownStatus::Proposed, (0, 1), None),
+            head(1, "Ship the hub", TaskStatus::Open, (1, 3), Some("Later")),
+            head(4, "Polish", TaskStatus::Proposed, (0, 1), None),
         ];
         let (markup, left) = band_markup(&drawn, &heads, &drawing, Some(id(4)), None);
         assert_eq!(left, LABEL_W + INDENT);
@@ -1530,16 +1554,16 @@ mod tests {
         assert_eq!(bands, [Some(0), Some(1)]);
         let title = |scope: EntityId| (scope == id(60)).then(|| "Later".to_string());
         let heads = [
-            Head::new(id(1), "Ship".into(), ShownStatus::Done, (0, 1), &[id(50)], scope, title),
-            Head::new(id(3), "Polish".into(), ShownStatus::Cancelled, (0, 1), &[id(60)], scope, title),
+            Head::new(id(1), "Ship".into(), TaskStatus::Done, (0, 1), &[id(50)], scope, title),
+            Head::new(id(3), "Polish".into(), TaskStatus::Cancelled, (0, 1), &[id(60)], scope, title),
         ];
         // 1 is in the scope shown: closed, not outside; 3 is worked elsewhere, and closed too.
         assert_eq!((heads[0].outside.as_deref(), heads[1].outside.as_deref()), (None, Some("Later")));
         // A parent worked in the scope shown among others is inside; one in two other scopes names
         // both (docs/DECISIONS.md, D136, "A task may be worked in several scopes").
-        let both = Head::new(id(1), "Ship".into(), ShownStatus::Done, (0, 1), &[id(60), id(50)], scope, title);
+        let both = Head::new(id(1), "Ship".into(), TaskStatus::Done, (0, 1), &[id(60), id(50)], scope, title);
         assert_eq!(both.outside, None);
-        let elsewhere = Head::new(id(3), "Polish".into(), ShownStatus::Done, (0, 1), &[id(60), id(70)], scope, title);
+        let elsewhere = Head::new(id(3), "Polish".into(), TaskStatus::Done, (0, 1), &[id(60), id(70)], scope, title);
         assert_eq!(elsewhere.outside, Some(format!("Later, {}", fmt::short(id(70)))));
         let weigh = |id: &EntityId| {
             let n = id.to_bytes()[0];

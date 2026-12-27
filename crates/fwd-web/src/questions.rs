@@ -42,6 +42,7 @@ use crate::thread::{self, Model, OpenQueries, ThreadState};
 use crate::whose::{self, Found, WhosePicker};
 use crate::{ask, session, store};
 use ankurah::EntityId;
+use fwd_core::messages::{self, MessageParts};
 use fwd_core::model::*;
 use fwd_core::ops;
 use leptos::prelude::*;
@@ -56,7 +57,7 @@ const HINT: &str =
 /// The questions asked of the principal `whose` names, from the route (`whose.rs`), or of the
 /// acting principal when it names none; `routed` is the question the route selects, and `scope`
 /// the scope the questions are about, the page's choice (`scope_filter::follow`): none until the
-/// page has picked the one it opens on.
+/// page has picked the one it opens on, or while it cannot tell which one its address names.
 #[component]
 pub fn Questions(
     routed: Memo<Option<EntityId>>,
@@ -92,8 +93,12 @@ fn QuestionsFor(
     // Every question, each with the scopes it is about.
     let questions = Memo::new(move |_| {
         let governs: HashMap<EntityId, EntityId> =
-            store::decisions().iter().filter_map(|d| Some((d.id(), ops::governs(d).ok().flatten()?))).collect();
-        store::messages().iter().filter_map(|m| Question::of(m, scope_about(m, &governs))).collect::<Vec<_>>()
+            store::decisions().iter().filter_map(|(d, _)| Some((d.id(), ops::governs(d).ok().flatten()?))).collect();
+        let of = |m: &(PlacementView, MessageParts)| {
+            let (_, (_, _, routing)) = m;
+            Question::of(m, scope_about(routing, &governs))
+        };
+        store::messages().iter().filter_map(of).collect::<Vec<_>>()
     });
     // The question selected, which the page lists whatever the filters.
     let chosen = move || match selected.get() {
@@ -201,7 +206,7 @@ struct Question {
     /// Not resolved.
     open: bool,
     /// How soon it wants an answer; none when its priority cannot be read.
-    priority: Option<Priority>,
+    priority: Option<MessagePriority>,
     created: i64,
     /// The scopes it is about: for a question asked of no one, the scope it asks; for any other,
     /// the scopes of its work (`scope_about`); none when it is about no scope's work.
@@ -224,8 +229,11 @@ impl Question {
     /// (`scope_about`). A question asked of no one asks the scope it recorded as it was posted
     /// (`ops::ASKS_SCOPE_KEY`), else, from before it recorded one (2026-09-30), the first scope of
     /// its work, and is about the scope it asks alone.
-    fn of(m: &MessageView, about: Vec<EntityId>) -> Option<Question> {
-        let context: Value = m.context().map(Into::into).unwrap_or(Value::Null);
+    fn of(
+        (placement, (_, written, routing)): &(PlacementView, MessageParts),
+        about: Vec<EntityId>,
+    ) -> Option<Question> {
+        let context: Value = routing.context().map(Into::into).unwrap_or(Value::Null);
         let (asks, about) = if context[ops::ASKS_KEY].as_str() == Some(ops::ASKS_PROJECT) {
             let recorded = context[ops::ASKS_SCOPE_KEY].as_str().and_then(|s| s.parse::<EntityId>().ok());
             let asked = recorded.or_else(|| about.first().copied());
@@ -234,28 +242,28 @@ impl Question {
             (Asks::Principal(context["to"].as_str()?.to_string()), about)
         };
         Some(Question {
-            id: m.id(),
+            id: placement.id(),
             asks,
-            open: m.status().ok() == Some(MessageStatus::Active),
-            priority: m.priority().ok(),
-            created: m.created().unwrap_or(0),
+            open: routing.status().ok() == Some(MessageStatus::Active),
+            priority: routing.priority().ok(),
+            created: messages::written_at(written).unwrap_or(0),
             about,
         })
     }
 }
 
-/// The scopes the message `m` is about, so that the page lists a question under the scopes of the
-/// work it asks about: the scope it names (a question about the scope itself), else the scopes the
-/// task it is about is worked in, each of them, read through the page's index of relations by
-/// their ends (`store::scopes_of_task`), else the scope the decision it is about is attached to
-/// (`governs` holding each attached decision's scope). None when it is about none of these: about
-/// nothing, about a highlight alone, about a task worked in no scope or a ruling for the whole
-/// project. A reply, a forward among them, carries what the message it answers is about
+/// The scopes the message of this `routing` is about, so that the page lists a question under the
+/// scopes of the work it asks about: the scope it names (a question about the scope itself), else
+/// the scopes the task it is about is worked in, each of them, read through the page's index of
+/// relations by their ends (`store::scopes_of_task`), else the scope the decision it is about is
+/// attached to (`governs` holding each attached decision's scope). None when it is about none of
+/// these: about nothing, about a highlight alone, about a task worked in no scope or a ruling for
+/// the whole project. A reply, a forward among them, carries what the message it answers is about
 /// (`ops::post_message`), so a question forwarded stays where it was.
-fn scope_about(m: &MessageView, governs: &HashMap<EntityId, EntityId>) -> Vec<EntityId> {
-    let named = m.scope().ok().flatten().map(EntityId::from);
-    let task = m.task().ok().flatten().map(EntityId::from);
-    let decision = m.decision().ok().flatten().map(EntityId::from);
+fn scope_about(routing: &MessageRoutingView, governs: &HashMap<EntityId, EntityId>) -> Vec<EntityId> {
+    let named = routing.scope().ok().flatten().and_then(|r| r.id().ok());
+    let task = routing.task().ok().flatten().and_then(|r| r.id().ok());
+    let decision = routing.decision().ok().flatten().and_then(|r| r.id().ok());
     about(named, task.map(store::scopes_of_task).unwrap_or_default(), decision.and_then(|d| governs.get(&d).copied()))
 }
 
@@ -277,7 +285,7 @@ enum Heading {
     /// scope's questions wait for an agent to take it.
     Waiting(Option<EntityId>),
     /// The priority the questions under it want their answer at; none when it cannot be read.
-    Priority(Option<Priority>),
+    Priority(Option<MessagePriority>),
 }
 
 impl Heading {
@@ -293,7 +301,7 @@ impl Heading {
 
     /// Where the heading stands: the waiting questions first, those asked of no scope, then each
     /// scope's by its id, so every client lists them alike; then now, next, later, then none.
-    fn order(self) -> (bool, Option<EntityId>, bool, Option<Priority>) {
+    fn order(self) -> (bool, Option<EntityId>, bool, Option<MessagePriority>) {
         match self {
             Heading::Waiting(scope) => (false, scope, false, None),
             Heading::Priority(priority) => (true, None, priority.is_none(), priority),
@@ -352,9 +360,7 @@ impl Recipient {
 
     /// Whether a question whose `to` holds `to` asks them, read as the routing service reads it when
     /// it notifies (`fwd_core::routing::plan_for_message`): a `to` names one principal, by id or else
-    /// by a handle no other principal of the project has. (A question from before 2026-09-29 to the
-    /// supervisor role holds the word `supervisor`, which `fwd admin migrate` makes a question asked
-    /// of the project; until then it asks the principal whose handle it is, as routing reads it.)
+    /// by a handle no other principal of the project has.
     fn is_asked(&self, to: &str) -> bool {
         match to.parse::<EntityId>() {
             Ok(id) => id == self.id,
@@ -470,18 +476,18 @@ fn QuestionCard(id: EntityId, page: Page) -> impl IntoView {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fwd_core::model::Priority::{Later, Next, Now};
+    use fwd_core::model::MessagePriority::{Later, Next, Now};
 
     fn id(n: u8) -> EntityId {
         EntityId::from_bytes([n; 32])
     }
 
-    fn question(n: u8, to: &str, open: bool, priority: Option<Priority>, created: i64) -> Question {
+    fn question(n: u8, to: &str, open: bool, priority: Option<MessagePriority>, created: i64) -> Question {
         Question { id: id(n), asks: Asks::Principal(to.to_string()), open, priority, created, about: Vec::new() }
     }
 
     /// A question asked of the project, of no one in particular.
-    fn of_the_project(n: u8, open: bool, priority: Option<Priority>, created: i64) -> Question {
+    fn of_the_project(n: u8, open: bool, priority: Option<MessagePriority>, created: i64) -> Question {
         Question { id: id(n), asks: Asks::NoOne(None), open, priority, created, about: Vec::new() }
     }
 
@@ -503,7 +509,7 @@ mod tests {
         Kept { whom: whom.clone(), front, open_only, choice: ScopeChoice::All }.listed(questions, selected)
     }
 
-    fn by_priority(groups: Vec<(Option<Priority>, Vec<EntityId>)>) -> Vec<(Heading, Vec<EntityId>)> {
+    fn by_priority(groups: Vec<(Option<MessagePriority>, Vec<EntityId>)>) -> Vec<(Heading, Vec<EntityId>)> {
         groups.into_iter().map(|(priority, ids)| (Heading::Priority(priority), ids)).collect()
     }
 

@@ -41,11 +41,13 @@ use crate::session::graph;
 use crate::store;
 use ankurah::signals::Get as AnkurahGet;
 use ankurah::EntityId;
+use ankurah_commons::messaging::MessageView;
+use ankurah_commons::records::CreatedView;
 use fwd_core::model::*;
 use fwd_core::ops;
 use fwd_core::query::with_id;
 use fwd_core::routing;
-use fwd_core::rules::{NotReadyReason, Readiness, ShownStatus};
+use fwd_core::rules::nothing_holds_up;
 use leptos::prelude::*;
 use serde_json::Value;
 use std::cmp::Reverse;
@@ -145,7 +147,7 @@ pub struct Note {
     /// Who caused it: the author of the message it is about, whoever proposed, submitted,
     /// assigned, or finished what the task waited on.
     pub actor: Option<EntityId>,
-    pub priority: Option<Priority>,
+    pub priority: Option<MessagePriority>,
     /// What it is about, the most particular first, which a row about the same thing takes it
     /// beneath: the message its message replies to and the first message of that thread (a
     /// question's row takes the replies in its thread), the task it is on or near, the decision.
@@ -171,7 +173,7 @@ impl Note {
         target: &Value,
         originator: &Value,
         at: i64,
-        priority: Option<Priority>,
+        priority: Option<MessagePriority>,
         placed: impl Fn(EntityId) -> Option<Placed>,
     ) -> Note {
         let kind = t.and_then(|t| Kind::of(t, target["type"].as_str()));
@@ -227,10 +229,10 @@ impl Note {
         let unread = status == Some(NotificationStatus::Unread);
         let (t, at, priority) = (n.notification_type().ok(), ops::notification_time(n), n.priority().ok());
         let placed = |message: EntityId| {
-            let m = store::message(message)?;
+            let (_, (said, ..)) = store::message(message)?;
             Some(Placed {
-                reply_to: m.reply_to().ok().flatten().map(EntityId::from),
-                thread: m.thread().ok().flatten().map(EntityId::from),
+                reply_to: said.reply_to().ok().flatten().and_then(|r| r.id().ok()),
+                thread: said.thread().ok().flatten().and_then(|r| r.id().ok()),
             })
         };
         Some(Note::read(n.id(), t, unread, &target, &originator, at, priority, placed))
@@ -267,10 +269,8 @@ pub enum Subject {
     Question { open: bool, answered: bool },
     /// A ruling, in its status.
     Ruling { status: DecisionStatus },
-    /// A task: the status it is shown with, which is on hold for a task on hold (D281, "A task on
-    /// hold has the status on hold: it is in progress nowhere"), its assignee, and whether nothing
-    /// holds it up.
-    Task { status: ShownStatus, assignee: Option<EntityId>, ready: bool },
+    /// A task: its status, its assignee, and whether nothing holds it up.
+    Task { status: TaskStatus, assignee: Option<EntityId>, ready: bool },
     /// Something the page does not hold: not arrived yet, or no such entity.
     Absent,
 }
@@ -288,10 +288,10 @@ impl Subject {
             (_, Subject::Absent) => !loaded,
             (Kind::Question, Subject::Question { open, answered }) => *open && !answered,
             (Kind::Ruling, Subject::Ruling { status }) => *status == DecisionStatus::Proposed,
-            (Kind::Review, Subject::Task { status, .. }) => *status == ShownStatus::InReview,
-            (Kind::Proposal, Subject::Task { status, .. }) => *status == ShownStatus::Proposed,
+            (Kind::Review, Subject::Task { status, .. }) => *status == TaskStatus::InReview,
+            (Kind::Proposal, Subject::Task { status, .. }) => *status == TaskStatus::Proposed,
             (Kind::Assignment, Subject::Task { status, assignee, .. }) => {
-                *status == ShownStatus::Open && *assignee == Some(reader)
+                *status == TaskStatus::Open && *assignee == Some(reader)
             }
             _ => false,
         }
@@ -357,7 +357,7 @@ pub struct Row {
     /// Whether nothing holds its subject up ([`Subject::ready`]).
     pub ready: bool,
     /// The most urgent of its requests' priorities.
-    pub priority: Option<Priority>,
+    pub priority: Option<MessagePriority>,
     /// When its oldest request, and its newest, last changed: its comments move it nowhere.
     pub first: i64,
     pub newest: i64,
@@ -372,7 +372,7 @@ impl Row {
 
     /// Where it stands in its batch: a ready task before one that waits, then the more urgent
     /// (one with no priority last), then the oldest, then by subject, so every client lists alike.
-    fn order(&self) -> (bool, bool, Option<Priority>, i64, EntityId) {
+    fn order(&self) -> (bool, bool, Option<MessagePriority>, i64, EntityId) {
         (!self.ready, self.priority.is_none(), self.priority, self.first, self.subject)
     }
 }
@@ -388,7 +388,7 @@ pub struct Stood {
     pub sender: Option<EntityId>,
     pub scope: Option<EntityId>,
     pub ready: bool,
-    pub priority: Option<Priority>,
+    pub priority: Option<MessagePriority>,
     pub first: i64,
 }
 
@@ -861,7 +861,9 @@ pub fn answered_by(
 /// as answered.
 pub fn answers(reader: EntityId) -> (Memo<HashSet<EntityId>>, RwSignal<bool>) {
     let answered = RwSignal::new(false);
-    let query = with_id("author = ?", reader).ok().and_then(|selection| graph().query::<MessageView>(selection).ok());
+    let query = with_id("Created::by = ?", reader)
+        .ok()
+        .and_then(|selection| graph().query::<(PlacementView, (MessageView, CreatedView))>(selection).ok());
     if let Some(query) = query.clone() {
         spawn_local(async move {
             if let Err(e) = query.wait_durable_answered().await {
@@ -876,10 +878,10 @@ pub fn answers(reader: EntityId) -> (Memo<HashSet<EntityId>>, RwSignal<bool>) {
         let Some(query) = &query else { return HashSet::new() };
         answered_by(
             reader,
-            query.get().iter().filter_map(|m| {
-                let author = EntityId::from(m.author().ok()?);
-                let reply_to = m.reply_to().ok().flatten().map(EntityId::from);
-                let thread = m.thread().ok().flatten().map(EntityId::from);
+            query.get().iter().filter_map(|(_, (said, written))| {
+                let author = written.by().ok()?.id().ok()?;
+                let reply_to = said.reply_to().ok().flatten().and_then(|r| r.id().ok());
+                let thread = said.thread().ok().flatten().and_then(|r| r.id().ok());
                 Some((author, reply_to, thread))
             }),
         )
@@ -919,17 +921,17 @@ impl Holds for StoreHolds<'_> {
     fn facts(&self, kind: Kind, subject: EntityId) -> Facts {
         match kind {
             Kind::Question => match store::message(subject) {
-                Some(m) => Facts {
+                Some((_, (_, _, routing))) => Facts {
                     subject: Subject::Question {
-                        open: m.status().ok() == Some(MessageStatus::Active),
+                        open: routing.status().ok() == Some(MessageStatus::Active),
                         answered: self.answered.contains(&subject),
                     },
-                    scope: question_scope(&m),
+                    scope: question_scope(&routing),
                     cites: Vec::new(),
                 },
                 None => Facts::absent(),
             },
-            Kind::Ruling => match store::decision(subject).and_then(|d| Some((d.status().ok()?, d))) {
+            Kind::Ruling => match store::decision(subject).and_then(|(d, _)| Some((d.status().ok()?, d))) {
                 Some((status, d)) => Facts {
                     subject: Subject::Ruling { status },
                     scope: ops::governs(&d).ok().flatten(),
@@ -938,7 +940,7 @@ impl Holds for StoreHolds<'_> {
                 None => Facts::absent(),
             },
             Kind::Review | Kind::Proposal | Kind::Assignment => {
-                match store::task(subject).and_then(|t| Some((ops::shown_status(&t).ok()?, t))) {
+                match store::task(subject).and_then(|(t, _)| Some((t.status().ok()?, t))) {
                     Some((status, t)) => {
                         let relations = store::relations_of(subject);
                         Facts {
@@ -959,7 +961,8 @@ impl Holds for StoreHolds<'_> {
                                 })
                                 .filter_map(|r| r.to_id().ok())
                                 .filter(|d| {
-                                    store::decision(*d).and_then(|d| d.status().ok()) == Some(DecisionStatus::Proposed)
+                                    store::decision(*d).and_then(|(d, _)| d.status().ok())
+                                        == Some(DecisionStatus::Proposed)
                                 })
                                 .collect(),
                         }
@@ -971,19 +974,7 @@ impl Holds for StoreHolds<'_> {
     }
 
     fn resolved(&self, first: EntityId) -> bool {
-        store::message(first).is_some_and(|m| m.status().ok() == Some(MessageStatus::Resolved))
-    }
-}
-
-/// Whether nothing a task depends on, no hold and no date to come keeps it from being started: its
-/// readiness, leaving out the status it stores, so that a move made on the task (a start, a mark
-/// done) does not make it "waiting" and move its row. A task on hold is held up, by its hold,
-/// whatever it stores beneath. What cannot be known holds it up.
-pub fn nothing_holds_up(readiness: &Readiness) -> bool {
-    match readiness {
-        Readiness::Ready => true,
-        Readiness::NotReady(reasons) => reasons.iter().all(|r| matches!(r, NotReadyReason::Status(_))),
-        Readiness::Unknown(_) => false,
+        store::message(first).is_some_and(|(_, (_, _, routing))| routing.status().ok() == Some(MessageStatus::Resolved))
     }
 }
 
@@ -993,23 +984,24 @@ pub fn task_scope(task: EntityId) -> Option<EntityId> {
     store::scopes_of_task(task).first().copied()
 }
 
-/// The scope a question's work is in: the scope it asks, for one asked of no one in particular;
-/// else the scope it names, the scope its task is worked in, or the scope its decision governs,
-/// as the Questions page places it (`questions.rs`).
-pub fn question_scope(m: &MessageView) -> Option<EntityId> {
-    let context: Value = m.context().map(Into::into).unwrap_or(Value::Null);
+/// The scope the work of a question of this `routing` is in: the scope it asks, for one asked of
+/// no one in particular; else the scope it names, the scope its task is worked in, or the scope
+/// its decision governs, as the Questions page places it (`questions.rs`).
+pub fn question_scope(routing: &MessageRoutingView) -> Option<EntityId> {
+    let context: Value = routing.context().map(Into::into).unwrap_or(Value::Null);
     if context[ops::ASKS_KEY].as_str() == Some(ops::ASKS_PROJECT) {
         if let Some(asked) = id_at(&context[ops::ASKS_SCOPE_KEY]) {
             return Some(asked);
         }
     }
-    m.scope()
+    routing
+        .scope()
         .ok()
         .flatten()
-        .map(EntityId::from)
-        .or_else(|| m.task().ok().flatten().and_then(|t| task_scope(EntityId::from(t))))
+        .and_then(|r| r.id().ok())
+        .or_else(|| routing.task().ok().flatten().and_then(|t| task_scope(t.id().ok()?)))
         .or_else(|| {
-            let decision = store::decision(EntityId::from(m.decision().ok().flatten()?))?;
+            let (decision, _) = store::decision(routing.decision().ok().flatten()?.id().ok()?)?;
             ops::governs(&decision).ok().flatten()
         })
 }
@@ -1048,7 +1040,7 @@ mod tests {
             unread: true,
             at,
             actor: Some(id(90)),
-            priority: Some(Priority::Next),
+            priority: Some(MessagePriority::Next),
             about: Vec::new(),
             threads: Vec::new(),
             steps: false,
@@ -1129,10 +1121,10 @@ mod tests {
     }
 
     fn open_task(assignee: Option<u8>, ready: bool) -> Subject {
-        Subject::Task { status: ShownStatus::Open, assignee: assignee.map(id), ready }
+        Subject::Task { status: TaskStatus::Open, assignee: assignee.map(id), ready }
     }
 
-    fn task(status: ShownStatus) -> Subject {
+    fn task(status: TaskStatus) -> Subject {
         Subject::Task { status, assignee: Some(id(READER)), ready: true }
     }
 
@@ -1179,7 +1171,7 @@ mod tests {
     fn a_notification_names_what_its_request_is_about_and_who_sent_it() {
         let (question, decision, task, author) = (id(10), id(11), id(12), id(13));
         let read = |t, target: Value, originator: Value| {
-            Note::read(id(2), Some(t), true, &target, &originator, 5, Some(Priority::Now), |_| None)
+            Note::read(id(2), Some(t), true, &target, &originator, 5, Some(MessagePriority::Now), |_| None)
         };
         let asked = read(
             NotificationType::QuestionAsked,
@@ -1268,7 +1260,7 @@ mod tests {
         );
         assert_eq!((n.request, n.task), (Some((Kind::Assignment, ready)), Some(ready)));
         // Started from the command line before the reader looked, it folds under the task itself.
-        let s = sort(&[n], &held(&[(20, task(ShownStatus::InProgress))]), id(READER), true, None);
+        let s = sort(&[n], &held(&[(20, task(TaskStatus::InProgress))]), id(READER), true, None);
         assert_eq!(s.folds.iter().map(|f| f.task).collect::<Vec<_>>(), vec![Some(ready)]);
     }
 
@@ -1283,24 +1275,24 @@ mod tests {
         for status in [DecisionStatus::Accepted, DecisionStatus::Rejected] {
             assert!(!waits(Kind::Ruling, Subject::Ruling { status }), "{status}");
         }
-        assert!(waits(Kind::Review, task(ShownStatus::InReview)));
-        assert!(!waits(Kind::Review, task(ShownStatus::Done)), "accepted");
-        assert!(!waits(Kind::Review, task(ShownStatus::InProgress)), "returned");
-        assert!(waits(Kind::Proposal, task(ShownStatus::Proposed)));
-        assert!(!waits(Kind::Proposal, task(ShownStatus::Open)), "approved");
+        assert!(waits(Kind::Review, task(TaskStatus::InReview)));
+        assert!(!waits(Kind::Review, task(TaskStatus::Done)), "accepted");
+        assert!(!waits(Kind::Review, task(TaskStatus::InProgress)), "returned");
+        assert!(waits(Kind::Proposal, task(TaskStatus::Proposed)));
+        assert!(!waits(Kind::Proposal, task(TaskStatus::Open)), "approved");
         assert!(waits(Kind::Assignment, open_task(Some(READER), true)));
         assert!(waits(Kind::Assignment, open_task(Some(READER), false)), "waiting on another task still waits on you");
-        for status in [ShownStatus::InProgress, ShownStatus::Done, ShownStatus::Cancelled] {
+        for status in [TaskStatus::InProgress, TaskStatus::Done, TaskStatus::Cancelled] {
             assert!(!waits(Kind::Assignment, task(status)), "started, finished or cancelled: {status}");
         }
-        assert!(!waits(Kind::Assignment, task(ShownStatus::OnHold)), "on hold: it waits for what its hold names");
+        assert!(!waits(Kind::Assignment, task(TaskStatus::OnHold)), "on hold: it waits for what its hold names");
         assert!(!waits(Kind::Assignment, open_task(Some(9), true)), "given to someone else");
         assert!(!waits(Kind::Assignment, open_task(None, true)), "given to no one");
         // What the page does not hold waits until the daemon has answered, then there is nothing.
         assert!(Subject::Absent.waits(Kind::Ruling, reader, false));
         assert!(!Subject::Absent.waits(Kind::Ruling, reader, true));
         // A subject of another model than the kind asks about never waits.
-        assert!(!waits(Kind::Ruling, task(ShownStatus::Proposed)));
+        assert!(!waits(Kind::Ruling, task(TaskStatus::Proposed)));
     }
 
     #[test]
@@ -1325,7 +1317,7 @@ mod tests {
     fn an_assignment_of_a_task_on_hold_is_no_row_of_waiting_on_you_until_the_task_is_released() {
         let assigned = [request(2, Kind::Assignment, 20, 10, 5, true), request(3, Kind::Assignment, 21, 11, 5, true)];
         let open = || open_task(Some(READER), true);
-        let on_hold = sorted(&assigned, &[(20, task(ShownStatus::OnHold)), (21, open())], &[], None);
+        let on_hold = sorted(&assigned, &[(20, task(TaskStatus::OnHold)), (21, open())], &[], None);
         assert_eq!(layout(&on_hold), vec![(Kind::Assignment, vec![id(21)])], "the open one alone waits");
         assert_eq!(on_hold.folds.iter().map(|f| f.members.clone()).collect::<Vec<_>>(), vec![ids(&[2])]);
         let released = sorted(&assigned, &[(20, open()), (21, open())], &[], None);
@@ -1361,7 +1353,7 @@ mod tests {
     fn a_subject_takes_the_first_kind_that_waits_and_every_request_about_it_joins() {
         // The reader was assigned the task, which is now in review, submitted for their review.
         let notes = [request(2, Kind::Assignment, 20, 10, 5, false), request(3, Kind::Review, 20, 20, 6, true)];
-        let s = sorted(&notes, &[(20, task(ShownStatus::InReview))], &[], None);
+        let s = sorted(&notes, &[(20, task(TaskStatus::InReview))], &[], None);
         assert_eq!(layout(&s), vec![(Kind::Review, vec![id(20)])]);
         assert_eq!(s.row(id(20)).map(|r| r.members.clone()), Some(ids(&[3, 2])));
     }
@@ -1377,8 +1369,8 @@ mod tests {
         ];
         let subjects = [
             (20, open_task(Some(READER), true)),
-            (21, task(ShownStatus::Proposed)),
-            (22, task(ShownStatus::InReview)),
+            (21, task(TaskStatus::Proposed)),
+            (22, task(TaskStatus::InReview)),
             (23, proposed()),
             (24, Subject::Question { open: true, answered: false }),
         ];
@@ -1421,7 +1413,7 @@ mod tests {
     #[test]
     fn within_a_batch_ready_tasks_come_first_then_the_more_urgent_then_the_oldest() {
         let mut urgent = request(4, Kind::Assignment, 22, 30, 5, true);
-        urgent.priority = Some(Priority::Now);
+        urgent.priority = Some(MessagePriority::Now);
         let notes = [
             request(2, Kind::Assignment, 20, 10, 5, true),
             request(3, Kind::Assignment, 21, 20, 5, true),
@@ -1480,7 +1472,7 @@ mod tests {
         let started = |holds: &mut Held, n: u8| {
             holds.subjects.insert(
                 id(n),
-                Subject::Task { status: ShownStatus::InProgress, assignee: Some(id(READER)), ready: false },
+                Subject::Task { status: TaskStatus::InProgress, assignee: Some(id(READER)), ready: false },
             );
         };
         let mut after = held(&open);
@@ -1497,24 +1489,6 @@ mod tests {
         let kept = sort(&notes, &after, id(READER), true, Some(Keep { subject: id(29), stood }));
         assert_eq!(shown(&kept), ids(&[20, 21, 22, 23, 24, 25, 26, 27, 29]));
         assert_eq!(kept.group(Kind::Assignment).map(|g| g.hidden(false)), Some(1), "the ninth waits behind N more");
-    }
-
-    #[test]
-    fn a_task_is_held_up_by_being_on_hold_and_by_what_it_waits_on_not_by_a_move_made_on_it() {
-        use fwd_core::rules::{NotReadyReason as R, Readiness};
-        assert!(nothing_holds_up(&Readiness::Ready));
-        assert!(nothing_holds_up(&Readiness::NotReady(vec![R::Status(TaskStatus::InProgress)])), "started");
-        assert!(!nothing_holds_up(&Readiness::NotReady(vec![R::BlockedBy(id(3))])));
-        // On hold, as its readiness says it: the hold, beside the status the task stores beneath
-        // where that is in progress.
-        assert!(!nothing_holds_up(&Readiness::NotReady(vec![R::Held("wait".into())])), "on hold, open beneath");
-        assert!(!nothing_holds_up(&Readiness::NotReady(vec![
-            R::Status(TaskStatus::InProgress),
-            R::Held("wait".into())
-        ])));
-        assert!(!nothing_holds_up(&Readiness::NotReady(vec![R::DependencyClosed(id(3), TaskStatus::Cancelled)])));
-        assert!(!nothing_holds_up(&Readiness::NotReady(vec![R::NotYetDue(0)])));
-        assert!(!nothing_holds_up(&Readiness::Unknown(Vec::new())));
     }
 
     #[test]
@@ -1589,8 +1563,8 @@ mod tests {
 
     impl ankurah::core::selection::filter::ValueLookup<ankurah::ankql::ast::Parsed> for Stored {
         fn value_at(&self, path: &ankurah::ankql::ast::PathExpr) -> Option<ankurah::Value> {
-            match path.property() {
-                "recipient" => Some(ankurah::Value::EntityId(self.recipient)),
+            match path.to_string().as_str() {
+                "recipient" => Some(ankurah::Value::Ref(self.recipient)),
                 "status" => Some(ankurah::Value::String(self.status.to_string())),
                 "notification_type" => Some(ankurah::Value::String(self.t.to_string())),
                 _ => None,
