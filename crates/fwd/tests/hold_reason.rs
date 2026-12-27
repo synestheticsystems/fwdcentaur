@@ -108,6 +108,9 @@ async fn a_comment_a_migration_made_says_so_beside_its_author_and_no_other_does(
     let s = Checkout::new("reason")?;
     let task = s.made(&["task", "create", "Draw the panel"])?;
     let remark = s.made(&["comment", &task, "Draw it twice."])?;
+    s.json(&["task", "hold", &task, "--reason", "for a reason a later comment gives"])?;
+    let shown = s.json(&["task", "show", &task, "--include", "messages"])?;
+    let held = shown["messages"][1]["id"].as_str().ok_or_else(|| anyhow!("no comment of the hold in {shown}"))?;
     let client = s.client().await?;
     let graph = &client.graph;
     let trx = graph.begin();
@@ -124,20 +127,19 @@ async fn a_comment_a_migration_made_says_so_beside_its_author_and_no_other_does(
         let messages = messages.as_array().into_iter().flatten();
         messages.map(|m| (m["id"].as_str().unwrap_or_default().to_string(), m.get("migrated").cloned())).collect()
     };
-    let expected = vec![(remark.clone(), None), (carried.clone(), Some(json!(MIGRATION)))];
-    // Ready, it is the next task.
-    assert_eq!(marks(&s.json(&["task", "next"])?["messages"]), expected);
-    assert_eq!(marks(&s.json(&["task", "explain", &task])?["messages"]), expected);
-
-    s.json(&["task", "hold", &task, "--reason", "for a reason a later comment gives"])?;
+    let expected = vec![(remark.clone(), None), (held.to_string(), None), (carried.clone(), Some(json!(MIGRATION)))];
     let shown = s.json(&["task", "show", &task, "--include", "messages"])?;
     assert_eq!(shown["hold_reason"], json!(TYPED));
-    let of_the_hold = marks(&shown["messages"]).into_iter().filter(|(id, _)| expected.iter().any(|(e, _)| e == id));
-    assert_eq!(of_the_hold.collect::<Vec<_>>(), expected);
+    assert_eq!(marks(&shown["messages"]), expected);
     let text = s.text(&["task", "show", &task, "--include", "messages"])?;
     assert!(text.contains(&format!(" · hold: {TYPED}\n")), "the reason, with no author, says no more: {text}");
     assert!(text.contains(&format!("\n  @tester, carried over at the migration (id {}, ", short(&carried))), "{text}");
     assert!(text.contains(&format!("\n  @tester (id {}, ", short(&remark))), "{text}");
+
+    // Released, it is ready, and so the next task.
+    s.json(&["task", "release", &task])?;
+    assert_eq!(marks(&s.json(&["task", "next"])?["messages"]), expected);
+    assert_eq!(marks(&s.json(&["task", "explain", &task])?["messages"]), expected);
 
     assert_eq!(s.json(&["message", "show", &carried])?["migrated"], json!(MIGRATION));
     assert_eq!(s.json(&["message", "show", &remark])?.get("migrated"), None);

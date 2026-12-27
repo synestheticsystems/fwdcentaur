@@ -2493,7 +2493,7 @@ pub async fn transition(
     }
     if let Some((opening, reason)) = reason {
         let content = format!("{opening}: {}", reason.text);
-        transition_comment(&trx, by, task, &opening.to_lowercase(), content, &reason.named).await?;
+        transition_comment(&trx, by, task, &opening.to_lowercase(), content, &reason.named, t).await?;
     }
     trx.commit().await?;
     Ok(next)
@@ -2517,9 +2517,9 @@ fn transition_opening(verb: Verb) -> Option<&'static str> {
     }
 }
 
-/// Records why a task moved, in the move's own transaction `trx`: the comment on `task` by `author`
-/// naming the move `mv` in its `context.move`, its text `content` (which holds the reason's: after the
-/// word the move opens it with, "Returned: <what should change>", and for a hold alone), with a
+/// Records why a task moved, in the move's own transaction `trx`: the comment on `task` by `author`,
+/// dated `at`, naming the move `mv` in its `context.move`, its text `content` (which holds the reason's:
+/// after the word the move opens it with, "Returned: <what should change>", and for a hold alone), with a
 /// `mention` relation to each thing the reason names (`named`), as a decision's move records its
 /// reason ([`decision_comment`]). It is a comment on the task like any other, so routing tells the
 /// task's assignee and its scope's triage agent of it (`agents-and-inbox.md`, rule 2), never its
@@ -2531,13 +2531,14 @@ pub(crate) async fn transition_comment(
     mv: &str,
     content: String,
     named: &[EntityId],
+    at: i64,
 ) -> Result<EntityId> {
     let comment = NewMessage {
         task: Some(task),
         context: json!({ MOVE_KEY: mv }),
         ..NewMessage::comment(author, content, named)
     };
-    messages::create(trx, comment, now()).await
+    messages::create(trx, comment, at).await
 }
 
 #[derive(Debug, Clone, Default)]

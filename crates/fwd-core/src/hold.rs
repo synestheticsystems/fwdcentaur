@@ -29,15 +29,18 @@ pub const HELD: &str = "held";
 /// status of a task and means stop working on it. Task has no hold field, and why a task is held is said
 /// in a comment"). The reason is kept as a comment on the task, written with the status in one
 /// transaction: its text is the reason and nothing else, trimmed, each reference in it stored as a post
-/// stores one, so a reader is given it whole. Routing tells of it whom a comment on the task tells, those
-/// the reason names among them, and never `by`. Refused, with nothing written, for a task that no hold
-/// parks, saying what its status is, and for a blank reason (`rules::can_hold`); and for a reason that
-/// names something that is not there, in the words a post is refused in. A task that someone finishes, or
-/// moves to another project, while the reason is read is refused too, and stays as they left it.
+/// stores one, so a reader is given it whole. It is dated after the comment of every earlier hold of the
+/// task ([`dated_last`]), so that its reason is the one a reader is given. Routing tells of it whom a
+/// comment on the task tells, those the reason names among them, and never `by`. Refused, with nothing
+/// written, for a task that no hold parks, saying what its status is, and for a blank reason
+/// (`rules::can_hold`); and for a reason that names something that is not there, in the words a post is
+/// refused in. A task that someone finishes, or moves to another project, while the reason is read is
+/// refused too, and stays as they left it.
 pub async fn hold(graph: &ProjectGraph, by: EntityId, task: EntityId, reason: &str) -> Result<TaskStatus> {
     // Before the reason is read, since reading one that names a file makes a highlight.
     rules::can_hold(graph.get::<TaskView>(task).await?.status()?, reason)?;
     let said = ops::read_move_reason(graph, by, reason).await?;
+    let at = dated_last(graph, task).await?;
     // Read again: what the reason names is asked for one after another, and what someone made of the task
     // meanwhile would be written over.
     let view: TaskView = graph.get(task).await?;
@@ -48,9 +51,20 @@ pub async fn hold(graph: &ProjectGraph, by: EntityId, task: EntityId, reason: &s
     let m = trx.edit(&view)?;
     m.status()?.set(&on_hold)?;
     m.updated()?.set(&crate::now_ms())?;
-    ops::transition_comment(&trx, by, task, HELD, said.text, &said.named).await?;
+    ops::transition_comment(&trx, by, task, HELD, said.text, &said.named, at).await?;
     trx.commit().await?;
     Ok(on_hold)
+}
+
+/// The time a comment of a hold of `task` made now is given: now, or a millisecond after the latest of its
+/// earlier holds' where that one is dated no earlier, as one written before the clock was set back can be.
+/// The latest by its time gives the reason ([`reason`]), so the new one is dated after it whatever the clock
+/// says. A comment that does not read is passed over, since no comment keeps a task from being put on hold.
+async fn dated_last(graph: &ProjectGraph, task: EntityId) -> Result<i64> {
+    let comments: Vec<(PlacementView, MessageParts)> = graph.messages_about("task", task).await?;
+    let latest = comments.iter().filter_map(|comment| held_at(comment).ok().flatten()).max();
+    let now = crate::now_ms();
+    Ok(latest.map_or(now, |(at, _)| now.max(at.saturating_add(1))))
 }
 
 /// Returns `task` from on hold to open, whatever it was before the hold, with the assignee it has. A task
@@ -81,18 +95,27 @@ pub fn reason<'a>(
     comments: impl IntoIterator<Item = &'a (PlacementView, MessageParts)>,
 ) -> Result<Option<String>, PropertyAccessError> {
     let mut latest: Option<((i64, EntityId), &MessageView)> = None;
-    for (placement, (said, created, routing)) in comments {
-        let context: Value = routing.context()?.into();
-        if context.get(MOVE_KEY).and_then(Value::as_str) != Some(HELD) {
-            continue;
-        }
-        let written = (messages::written_at(created)?, placement.id());
-        if latest.is_none_or(|(latest, _)| latest < written) {
-            latest = Some((written, said));
+    for comment in comments {
+        let Some(held_at) = held_at(comment)? else { continue };
+        if latest.is_none_or(|(latest, _)| latest < held_at) {
+            let (_, (said, ..)) = comment;
+            latest = Some((held_at, said));
         }
     }
     let Some((_, said)) = latest else { return Ok(None) };
     Ok(Some(text(said.content())?).filter(|reason| !reason.trim().is_empty()))
+}
+
+/// When `comment` was written, and its id, which say between them which of a task's holds is the latest; none
+/// for a comment that records no hold ([`HELD`]).
+fn held_at(
+    (placement, (_, created, routing)): &(PlacementView, MessageParts),
+) -> Result<Option<(i64, EntityId)>, PropertyAccessError> {
+    let context: Value = routing.context()?.into();
+    if context.get(MOVE_KEY).and_then(Value::as_str) != Some(HELD) {
+        return Ok(None);
+    }
+    Ok(Some((messages::written_at(created)?, placement.id())))
 }
 
 /// The reason `task` is on hold for ([`reason`]), read from the comments on it wherever they were

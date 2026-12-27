@@ -12,7 +12,7 @@ use ankurah_commons::messaging::MessageView;
 use anyhow::Result;
 use fwd_core::hold::{self, HELD};
 use fwd_core::messages::migrated::{self, MigratedMessage};
-use fwd_core::messages::MessageParts;
+use fwd_core::messages::{self, MessageParts};
 use fwd_core::model::*;
 use fwd_core::ops::{self, CreateTask, MOVE_KEY};
 use fwd_core::project_graph::{NodeGraph, ProjectGraph, ProjectGraphError};
@@ -168,6 +168,30 @@ async fn the_latest_comment_of_a_hold_gives_the_reason_whatever_order_they_come_
     Ok(())
 }
 
+/// A new hold's reason is the one a reader is given though an earlier hold of the task is dated after it by
+/// the clock, as one written before the clock was set back is, whether the task was released between the
+/// two or not. Where no hold is dated later, a hold's comment is dated by the clock.
+#[tokio::test]
+async fn a_new_hold_gives_the_reason_though_an_earlier_ones_comment_is_dated_later() -> Result<()> {
+    let p = project().await?;
+    for released in [false, true] {
+        let task = p.task("Draw the panel").await?;
+        let before = fwd_core::now_ms();
+        ops::hold(&p.graph, p.agent, task, REASON).await?;
+        let written = messages::written_at(&p.comments(task).await?[0].1 .1)?;
+        assert!((before..=fwd_core::now_ms()).contains(&written), "by the clock: {written}");
+
+        p.records_a_hold(task, "waits for the clock", fwd_core::now_ms() + 60_000).await?;
+        assert_eq!(p.reason(task).await?.as_deref(), Some("waits for the clock"));
+        if released {
+            ops::release(&p.graph, task).await?;
+        }
+        ops::hold(&p.graph, p.agent, task, "waits for the review").await?;
+        assert_eq!(p.reason(task).await?.as_deref(), Some("waits for the review"), "released between: {released}");
+    }
+    Ok(())
+}
+
 /// Where the latest comment of a task's holds is blank the task is on hold for no reason, and an earlier
 /// hold's is not given in its place: for an empty text, which its getter reads as missing, as for one of
 /// spaces.
@@ -209,8 +233,8 @@ async fn a_task_released_or_moved_on_has_no_reason_of_a_hold() -> Result<()> {
 struct Created {}
 
 /// A comment of a hold whose time does not read may be the latest, so it is an error and never passed
-/// over for an earlier hold's. Its text has no such case: one left out reads as an empty one, which is
-/// no reason.
+/// over for an earlier hold's. It keeps no one from putting the task on hold again. Its text has no such
+/// case: one left out reads as an empty one, which is no reason.
 #[tokio::test]
 async fn a_comment_of_a_hold_whose_time_does_not_read_is_an_error() -> Result<()> {
     let p = project().await?;
@@ -224,6 +248,7 @@ async fn a_comment_of_a_hold_whose_time_does_not_read_is_an_error() -> Result<()
     trx.commit().await?;
     let refused = hold::reason_of(&p.graph, &p.view(task).await?).await.expect_err("its time does not read");
     assert!(matches!(refused, ProjectGraphError::Property(_)), "{refused:?}");
+    assert_eq!(ops::hold(&p.graph, p.agent, task, REASON).await?, TaskStatus::OnHold);
     Ok(())
 }
 
