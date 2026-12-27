@@ -127,20 +127,54 @@ fn each_signal_that_ends_a_program_ends_a_run_with_nothing_left() {
     assert_each_signal_ends_a_run(|command| command);
 }
 
+/// Of the thread that calls it, and of the program that this then becomes. It may be called between a fork and what
+/// follows it.
+fn block_every_signal() {
+    // SAFETY: zeroes are a `sigset_t`.
+    unsafe {
+        let mut blocked = std::mem::zeroed();
+        libc::sigfillset(&mut blocked);
+        libc::pthread_sigmask(libc::SIG_BLOCK, &blocked, std::ptr::null_mut());
+    }
+}
+
 /// A process can be started with a signal blocked, which then waits until it is let through.
 #[test]
 fn each_signal_ends_a_run_though_the_caller_had_it_blocked() {
     assert_each_signal_ends_a_run(|command| {
-        // SAFETY: zeroes are a `sigset_t`, and each call may be made between a fork and what follows it.
+        // SAFETY: each call may be made between a fork and what follows it.
         unsafe {
             command.pre_exec(|| {
-                let mut blocked = std::mem::zeroed();
-                libc::sigfillset(&mut blocked);
-                libc::pthread_sigmask(libc::SIG_BLOCK, &blocked, std::ptr::null_mut());
+                block_every_signal();
                 Ok(())
             })
         }
     });
+}
+
+/// Such a signal ends the process on the spot, with nothing said, where it is let through before it has a handler.
+#[test]
+fn each_signal_that_was_there_before_the_run_began_ends_it_as_a_later_one_does() {
+    for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+        let conversion = ScratchRun::new();
+        let mut command = conversion.command();
+        // SAFETY: each call may be made between a fork and what follows it.
+        unsafe {
+            command.pre_exec(move || {
+                block_every_signal();
+                libc::kill(libc::getpid(), signal);
+                Ok(())
+            });
+        }
+        let run = command.output().unwrap();
+        let said = String::from_utf8(run.stderr).unwrap();
+        assert_eq!(
+            (run.status.code(), said.as_str()),
+            (Some(1), "error: data is not converted: the run was asked to end before it was done\n"),
+            "signal {signal}"
+        );
+        assert!(!conversion.is_there("new"), "signal {signal}");
+    }
 }
 
 /// Of a run whose command is `started` in some way.
