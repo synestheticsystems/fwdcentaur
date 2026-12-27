@@ -1,7 +1,7 @@
 //! The report of a run: a folder of its own, which only its owner can read. It names records by their ids
-//! and says how many there are of what. Of what a record says it holds each word under a property that fwd
-//! reads one of a fixed set from, whatever string stands there, and what is in [`OLD_BUILD`] and in the copy of
-//! the new store.
+//! and says how many there are of what. Beside the UUIDs of the projects and the names of components and
+//! properties, it holds of what a record says each word under a property that fwd reads one of a fixed set from,
+//! whatever string stands there, and what is in [`OLD_BUILD`] and in the copy of the new store.
 
 mod run;
 mod store_copy;

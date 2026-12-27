@@ -173,6 +173,8 @@ fn a_selection_of_messages_by_their_thread_and_by_their_author_gives_the_former_
                 let by = PropertyId::EntityId(commons::property::<Created>("by"));
                 if name == "by" {
                     let comments = added("message", &by, FIXTURE.new_id(&value));
+                    // The comments are both what is expected and what is found, so one with a wrong author shows
+                    // in their number alone.
                     assert_eq!(comments.len(), holds.iter().filter(|hold| hold.by == value).count(), "{selection}");
                     expected.extend(comments);
                 }

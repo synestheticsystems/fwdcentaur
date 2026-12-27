@@ -70,6 +70,7 @@ pub(super) fn strings_that_become_text(plan: &Plan, record: &Record) -> Vec<Refu
             _ => setting.push((write.event, 1)),
         }
     }
+    // Worked out once: asked of each write anew, it would cost the square of a long history.
     let changing_a_text: HashSet<Id32> =
         record.events.iter().filter(|event| changes_a_text(event)).map(|event| event.id).collect();
     let mut refused = Vec::new();

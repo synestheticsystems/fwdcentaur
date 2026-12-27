@@ -1,4 +1,5 @@
-//! The new store: in which order its rows stand, and what its records hold.
+//! The new store: in which order its rows stand, what its records hold, and which of the ids that the report gives
+//! for what is not carried it defines.
 
 use std::collections::HashSet;
 

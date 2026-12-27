@@ -130,7 +130,8 @@ fn an_intention_a_quotation_and_a_repository_that_would_be_in_no_list_are_refuse
     let intention = [("placement.project", project.clone()), ("cognition.intention.title", string("Ropes hold"))];
     let intention = store.record(&["placement", "cognition.intention"], &intention, &[]);
     let quotation = store.record(&["placement", "text.quotation"], &[("placement.project", project.clone())], &[]);
-    // The old component of a repository names its project, so nothing else refuses this one.
+    // The old component of a repository names its project, so this one is in a project. What refuses it is that it
+    // has no placement, and with that none that names the project.
     let repository = store.record(&["repo", "git.repository"], &[("repo.project", project)], &[]);
     let refused: Vec<(Id32, &str)> = store
         .refused()

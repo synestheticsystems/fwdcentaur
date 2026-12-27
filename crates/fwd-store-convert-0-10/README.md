@@ -73,7 +73,8 @@ Each file and folder has the permissions of the former one.
 ## The report
 
 Its folder can be read by its owner alone. It names records by their ids and says how many there are of
-what. Of what a record says it holds three things: each word under a property that fwd reads one of a fixed set
+what. Beside the UUIDs of the projects and the names of components and properties, it holds of what a record says
+three things: each word under a property that fwd reads one of a fixed set
 from, now or in an earlier event, whatever string stands there; what the old build answered, in `old-build.txt`,
 where it had something left to carry over; and the copy of the store.
 

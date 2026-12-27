@@ -44,7 +44,8 @@ impl WholeReads {
         let new = |old: Option<Id32>| old.and_then(|old| translation.record_ids.get(&old).copied());
         let fwds = |kind: Kind| (kind.component(), new(own.component(kind.component())));
         let placement = (PLACEMENT, new(own.component(PLACEMENT)));
-        // By this one fwd finds the records of these kinds in a project, whatever else one says of its project.
+        // By this value alone fwd finds a message, an intention, a quotation and a repository in a project,
+        // whatever another component of the record says.
         let placed_in = ("project", new(own.property(PLACEMENT, PROJECT_OF)));
         let title = ("Title", Some(component::<Title>()));
         let titled = ("title", Some(property::<Title>("title")));
