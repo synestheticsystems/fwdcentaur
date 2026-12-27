@@ -301,7 +301,9 @@ async fn the_command_runs_in_the_tasks_project_answers_per_task_and_reports_task
     let first = daemon.made(a, &["task", "create", "Write the catalog"])?;
     let second = daemon.made(a, &["task", "create", "Publish the catalog", "--after", &first])?;
 
-    let args = ["task", "move", "--to", "beta", "--to-scope", &commons[..8], &first[..8], &second];
+    // An id may begin with a hyphen, and is no flag where it is written so.
+    let to_commons = format!("--to-scope={}", &commons[..8]);
+    let args = ["task", "move", "--to", "beta", &to_commons, &first[..8], &second];
     let (moved, said) = daemon.run(b, &args)?.map_err(|e| anyhow!("{e}"))?;
     assert!(
         said.contains(&format!("NOTE: `{}` is from project `alpha`, so this command ran there", &first[..8])),
