@@ -155,7 +155,7 @@ impl NameBox {
                 Some(NamedMove { by: taken.by, record: named? })
             }
             Err(why) => {
-                say(self.refused_name, Some(why));
+                say_or_log(self.refused_name, Some(why));
                 None
             }
         }
@@ -164,7 +164,7 @@ impl NameBox {
     /// A move of the control's ended: why it was refused, or nothing more of the last move's
     /// refusal. Why a name still in the box was refused stands.
     pub fn moved(self, moved: Result<(), String>) {
-        say(self.refused_move, moved.err());
+        say_or_log(self.refused_move, moved.err());
     }
 
     fn changed(self) {
@@ -174,10 +174,17 @@ impl NameBox {
 
 /// Has the control say `why` it refused, in `refused`, or nothing more there; logs the refusal where
 /// the control is gone from the page.
-fn say(refused: RwSignal<Option<String>>, why: Option<String>) {
-    if let Some(Some(unsaid)) = refused.try_set(why) {
+fn say_or_log(refused: RwSignal<Option<String>>, why: Option<String>) {
+    if let Some(unsaid) = say(refused, why) {
         tracing::warn!("a name or a move was refused once its control was gone from the page: {unsaid}");
     }
+}
+
+/// Has the control say `why` it refused, in `refused`, or nothing more there. Gives the refusal back
+/// where the control is gone from the page, so that nothing says it.
+#[must_use = "a refusal given back was said nowhere"]
+fn say(refused: RwSignal<Option<String>>, why: Option<String>) -> Option<String> {
+    refused.try_set(why).flatten()
 }
 
 #[cfg(test)]
@@ -346,14 +353,25 @@ mod tests {
         assert_eq!(twice.answered(second, named()), Some(NamedMove { by: id(2), record: id(NAMED) }));
     }
 
-    /// Once the panel is gone no box is left to say a refusal, of the name or of the move.
+    /// Once the panel is gone nothing on the page says why the name or the move was refused, so the
+    /// reason is given back to be logged. A move that was made leaves nothing to log, and neither does
+    /// a refusal that the box says.
     #[test]
-    fn a_refusal_that_arrives_once_the_panel_is_gone_moves_nothing() {
+    fn a_refusal_is_given_back_to_be_logged_only_once_the_panel_that_would_say_it_is_gone() {
         let owner = Owner::new();
         owner.set();
         let (name_box, taken) = taken();
+        let why = || Some("no scope has that name".to_string());
+        for refused in [name_box.refused_name, name_box.refused_move] {
+            assert_eq!(say(refused, why()), None);
+            assert_eq!(refused.get_untracked(), why(), "the box says it");
+        }
         owner.cleanup();
-        assert_eq!(name_box.answered(taken, Err("no scope has that name".into())), None);
+        for refused in [name_box.refused_name, name_box.refused_move] {
+            assert_eq!(say(refused, why()), why());
+            assert_eq!(say(refused, None), None, "nothing was refused");
+        }
+        assert_eq!(name_box.answered(taken, Err("no scope has that name".into())), None, "no move comes of it");
         name_box.moved(Err("the daemon is away".into()));
     }
 }
