@@ -28,6 +28,16 @@ class StepsByHand:
     def __init__(self, case, machine):
         self.case, self.machine = case, machine
         self.text = BY_HAND.read_text()
+        self.stand_ins = machine.home / "stand-ins-by-hand"
+        self.stand_ins.mkdir(exist_ok=True)
+
+    def stand_in(self, program, script):
+        """Has the steps find a shell script under the name of a program that they call; its path, which gives
+        them the program back once it is removed."""
+        path = self.stand_ins / program
+        path.write_text(f"#!/bin/sh\n{script}\n")
+        path.chmod(0o755)
+        return path
 
     def run(self, heading, does="something", complains=False, **names):
         """Runs the first commands below `heading`, after those that name the paths, on a machine with its faults,
@@ -39,6 +49,7 @@ class StepsByHand:
             shell = shell.replace(f"<{name}>", str(value))
         self.case.assertNotRegex(shell, "<[a-z ]+>")
         env = self.machine.env(STAND_IN_FAULTS=",".join(self.machine.faults))
+        env["PATH"] = f"{self.stand_ins}:{env['PATH']}"
         done = subprocess.run(
             ["zsh", "-f", "-c", shell], cwd=self.machine.broken_worktree(), env=env, capture_output=True, text=True, timeout=120,
         )

@@ -233,16 +233,23 @@ which stops it and so folds the log in. If it is another, end it as step 2 says,
 
 Only where `store.sqlite` in the same folder is the original, and once no daemon has the new one open:
 the block looks for both, and names the process that still has it open. That one is ended with
-`kill <pid>`, and the block is pasted again.
+`kill <pid>`, and the block is pasted again. If it prints an error of `lsof` instead, it could not look: mend that first.
+
+The store's files belong together, the write-ahead log with its database. They go into `$data.stray`, and that
+folder gets the time into its name once all of them are there. Where the block was cut off before that, paste it
+again, in this shell or in another: it goes on with the same folder. If it then finds no file left to move
+(`no matches found`), the folder is whole, and lacks only the time in its name.
 
 ```sh
-stray="$data.stray-$(date +%Y-%m-%dT%H%M%S)"
 if [ "$(head -c 15 "$data/store.sqlite")" != "SQLite format 3" ]; then
   echo "nothing changed: $data is not the original folder"
-elif lsof -nP "$data"/store-0.10.sqlite* | grep .; then
-  echo "nothing changed: the process above has the new store open"
+elif lsof -wnP "$data"/store-0.10.sqlite* 2>&1 | grep .; then
+  echo "nothing changed: the process above has the new store open, or the look for one failed"
+elif [ -e "$data/store-0.10.sqlite" ] && [ -e "$data.stray/store-0.10.sqlite" ]; then
+  echo "nothing changed: $data.stray holds another new store; give that folder another name first"
 else
-  mkdir "$stray" && mv "$data"/store-0.10.sqlite* "$stray" && ls "$stray"
+  mkdir -p "$data.stray" && mv "$data"/store-0.10.sqlite* "$data.stray" &&
+    mv -v "$data.stray" "$data.stray-$(date +%Y-%m-%dT%H%M%S)"
 fi
 ```
 

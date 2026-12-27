@@ -89,16 +89,48 @@ class StepsByHandWithoutAKill(CutoverTest):
         self.assert_rests(machine, BEFORE_FORWARD)
 
     def test_a_new_store_in_the_original_folder_is_moved_aside_whole_once_nothing_has_it_open(self):
+        machine, steps, stray = self.with_a_stray_new_store()
+        with open(machine.data / "store-0.10.sqlite-wal"):
+            self.assertIn(f" {os.getpid()} ", steps.run("Move a stray new store aside", does="nothing"))
+        steps.run("Move a stray new store aside")
+        self.assert_moved_aside_whole(machine, stray)
+
+    def test_a_new_store_whose_move_was_cut_off_between_two_files_is_whole_in_one_folder_after_the_next(self):
+        machine, steps, stray = self.with_a_stray_new_store()
+        moves_one_and_dies = steps.stand_in("mv", 'for last; do :; done; /bin/mv "$1" "$last"; kill -9 $PPID')
+        steps.run("Move a stray new store aside")
+        self.assertEqual(len([name for name in stray if (machine.data / name).exists()]), 2)
+        moves_one_and_dies.unlink()
+        steps.run("Move a stray new store aside")
+        self.assert_moved_aside_whole(machine, stray)
+
+    def test_a_new_store_is_not_moved_over_another_whose_folder_has_no_time_in_its_name_yet(self):
+        machine, steps, stray = self.with_a_stray_new_store()
+        another = machine.data.with_name("fwd.stray") / "store-0.10.sqlite"
+        another.parent.mkdir()
+        another.write_text("another store")
+        steps.run("Move a stray new store aside", does="nothing")
+        self.assertEqual(another.read_text(), "another store")
+        self.assertLess(set(stray), {path.name for path in machine.data.iterdir()})
+
+    def test_a_new_store_stays_where_the_look_for_who_has_it_open_fails(self):
+        machine, steps, stray = self.with_a_stray_new_store()
+        steps.stand_in("lsof", "echo this look is made to fail >&2; exit 1")
+        self.assertIn("this look is made to fail", steps.run("Move a stray new store aside", does="nothing"))
+        self.assertLess(set(stray), {path.name for path in machine.data.iterdir()})
+
+    def with_a_stray_new_store(self):
+        """A machine, the steps on it, and what each file of a new store beside the original one holds."""
         machine = self.machine("ankurah-0.10")
         stray = {name: f"what is in {name}" for name in ("store-0.10.sqlite", "store-0.10.sqlite-wal", "store-0.10.sqlite-shm")}
         for name, text in stray.items():
             (machine.data / name).write_text(text)
-        steps = StepsByHand(self, machine)
-        with open(machine.data / "store-0.10.sqlite-wal"):
-            self.assertIn(f" {os.getpid()} ", steps.run("Move a stray new store aside", does="nothing"))
-        steps.run("Move a stray new store aside")
+        return machine, StepsByHand(self, machine), stray
+
+    def assert_moved_aside_whole(self, machine, stray):
         self.assertEqual(sorted(path.name for path in machine.data.iterdir()), ["projects.toml", "store.sqlite"])
-        (aside,) = machine.data.parent.glob("fwd.stray-*")
+        (aside,) = machine.data.parent.glob("fwd.stray*")
+        self.assertRegex(aside.name, r"^fwd\.stray-\d{4}-")
         self.assertEqual({path.name: path.read_text() for path in aside.iterdir()}, stray)
         self.assertEqual(machine.standing(), {"data": "original", "fwd": "old"})
 
