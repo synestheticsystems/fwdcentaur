@@ -1,5 +1,6 @@
 use std::os::unix::fs::{symlink, PermissionsExt};
 
+use rusqlite::Connection;
 use tempfile::TempDir;
 
 use super::*;
@@ -76,9 +77,46 @@ fn a_folder_with_a_former_store_and_a_new_one_is_refused_with_both_named() {
 
 #[test]
 fn a_folder_with_a_file_that_sqlite_keeps_beside_an_open_database_is_refused() {
-    for beside in ["store.sqlite-wal", "store.sqlite-shm", "store.sqlite-journal", "projects/anchors.sqlite-wal"] {
-        assert_refused!(|data: &Path| fs::write(data.join(beside), "").unwrap(), Busy at beside);
+    let of_harbor = |name: &str| format!("projects/6f1c2a90-3b5d-4c7e-8a21-0d9e4b7c5f13/{name}");
+    let beside = ["store.sqlite-wal", "store.sqlite-shm", "store.sqlite-journal", "store-0.10.sqlite-wal"];
+    // The last ones have the name of what is beside a project's cache, where no project has its cache.
+    let elsewhere = ["project.sqlite-wal", "checkouts.sqlite-shm", "kept/anchors.sqlite-wal"].map(of_harbor);
+    let elsewhere = elsewhere.iter().map(String::as_str).chain(["projects/anchors.sqlite-wal", "anchors.sqlite-wal"]);
+    for beside in beside.into_iter().chain(elsewhere) {
+        let write = |data: &Path| {
+            fs::create_dir_all(data.join(beside).parent().unwrap()).unwrap();
+            fs::write(data.join(beside), "").unwrap();
+        };
+        assert_refused!(write, Busy at beside);
     }
+}
+
+/// A command that is ended while it works on the cache leaves them, and no daemon folds them in.
+#[test]
+fn what_sqlite_keeps_beside_the_cache_of_a_projects_anchors_refuses_no_folder_and_goes_where_the_cache_goes() {
+    let (_scratch, beside, folder) = data_folder();
+    let data = folder.path();
+    let cache = "projects/6f1c2a90-3b5d-4c7e-8a21-0d9e4b7c5f13/anchors.sqlite";
+    let open = Connection::open(data.join(cache)).unwrap();
+    open.pragma_update(None, "journal_mode", "WAL").unwrap();
+    open.execute_batch("CREATE TABLE more (a)").unwrap();
+    fs::write(data.join(format!("{cache}-journal")), "").unwrap();
+    let there = everything_of_a_cache_in(data);
+    assert_eq!(there.len(), 4, "the cache and what is beside it: {there:?}");
+
+    let folder = DataFolder::open(data).unwrap();
+    folder.require_unchanged(&folder.checksums().unwrap()).unwrap();
+    let [new, served] = ["new", "served"].map(|name| beside.join(name));
+    fs::create_dir(&new).unwrap();
+    folder.carry_beside_the_store(&new, &BTreeMap::new()).unwrap();
+    assert_eq!(everything_of_a_cache_in(&new), Vec::<PathBuf>::new());
+    folder.copy_to_be_served(&served).unwrap();
+    assert_eq!(everything_of_a_cache_in(&served), there);
+}
+
+fn everything_of_a_cache_in(folder: &Path) -> Vec<PathBuf> {
+    let inside = fixture::everything_inside(folder).into_keys();
+    inside.filter(|path| path.file_name().unwrap().to_str().unwrap().starts_with("anchors.sqlite")).collect()
 }
 
 #[test]

@@ -1,12 +1,14 @@
 //! What is true of the file of any SQLite database.
 
+use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 use rusqlite::{Connection, OpenFlags};
 
 /// What the name of a file ends with that SQLite keeps beside a database it has open: its
 /// write-ahead log, its shared-memory file, its rollback journal.
-pub const SIDECARS: [&str; 3] = ["-wal", "-shm", "-journal"];
+const SIDECARS: [&str; 3] = ["-wal", "-shm", "-journal"];
 
 /// The first file there is that SQLite keeps beside the database `path` while it is open.
 pub fn sidecar_of(path: &Path) -> Option<PathBuf> {
@@ -18,9 +20,16 @@ pub fn sidecar_of(path: &Path) -> Option<PathBuf> {
     SIDECARS.into_iter().map(beside).find(|beside| beside.exists())
 }
 
+/// The database that SQLite keeps `file` beside, where it has the name of such a file.
+pub fn database_beside(file: &Path) -> Option<PathBuf> {
+    let name = file.as_os_str().as_bytes();
+    let database = SIDECARS.iter().find_map(|suffix| name.strip_suffix(suffix.as_bytes()));
+    database.map(|database| PathBuf::from(OsStr::from_bytes(database)))
+}
+
 /// Opens a database only to read it, as a file nothing else is writing: SQLite takes no lock and
 /// makes no file beside it. It passes over a write-ahead log, so the caller has made sure that none
-/// is there.
+/// is there, or looks for nothing that one could hold.
 pub fn open_immutable(path: &Path) -> Result<Connection, rusqlite::Error> {
     // SQLite reads `?` and `#` in such a name as the start of its query or fragment, and `%` as an escape.
     let mut uri = String::from("file:");
@@ -46,11 +55,12 @@ mod tests {
     fn a_file_that_sqlite_keeps_beside_an_open_database_is_found_by_any_of_its_names() {
         let scratch = TempDir::new().unwrap();
         let store = scratch.path().join("store.sqlite");
-        assert_eq!(sidecar_of(&store), None);
+        assert_eq!((sidecar_of(&store), database_beside(&store)), (None, None));
         for suffix in ["-wal", "-shm", "-journal"] {
             let beside = scratch.path().join(format!("store.sqlite{suffix}"));
             fs::write(&beside, "").unwrap();
             assert_eq!(sidecar_of(&store).as_ref(), Some(&beside));
+            assert_eq!(database_beside(&beside).as_ref(), Some(&store));
             fs::remove_file(&beside).unwrap();
         }
     }

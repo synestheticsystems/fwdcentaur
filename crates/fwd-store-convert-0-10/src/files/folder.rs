@@ -15,7 +15,7 @@ use serde::Deserialize;
 pub use self::carried::STORE_SIGNPOST;
 use self::entries::Entries;
 pub use self::temporary::TemporaryFolder;
-use crate::files::sqlite::{open_immutable, SIDECARS};
+use crate::files::sqlite::{database_beside, open_immutable};
 use crate::files::{sha256_of, FileError};
 
 /// The store of a folder fwd wrote before Ankurah 0.10. A folder that was carried over holds a text
@@ -164,8 +164,12 @@ impl DataFolder {
     fn check(&self) -> Result<(), FolderError> {
         for file in Entries::of(&self.path)?.files {
             let path = self.path.join(&file);
-            if SIDECARS.iter().any(|suffix| file.to_string_lossy().ends_with(suffix)) {
-                return Err(FolderError::Busy(path));
+            if let Some(database) = database_beside(&file) {
+                // A command that was ended while it worked on a cache leaves these, and no daemon folds them in.
+                // Nothing is lost with them, since they are not carried.
+                if !is_of_a_project(&database, ANCHORS) {
+                    return Err(FolderError::Busy(path));
+                }
             } else if is_of_a_project(&file, "project.sqlite") {
                 return Err(FolderError::ProjectStore(path));
             } else if path != self.store() && is_ankurah_store(&path)? {

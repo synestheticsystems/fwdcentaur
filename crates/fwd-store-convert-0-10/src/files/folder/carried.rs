@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 
 use super::entries::Entries;
 use super::{is_of_a_project, DataFolder, FolderError, ANCHORS, DAEMON_SETTINGS, OLD_STORE};
+use crate::files::sqlite::database_beside;
 use crate::files::FileError;
 
 /// What a converted folder has at `store.sqlite`. Its first line tells a build of fwd that the store is in the
@@ -39,12 +40,12 @@ impl DataFolder {
 
     /// Writes into the folder `to` what this one becomes besides its store: the signpost in the store's old
     /// place, `checkouts` in the place of the files at those paths, and every other file as it is, but for the
-    /// caches of the projects' anchors, which fwd makes again.
+    /// caches of the projects' anchors, which fwd makes again, and what SQLite keeps beside them.
     pub fn carry_beside_the_store(&self, to: &Path, checkouts: &BTreeMap<PathBuf, String>) -> Result<(), FolderError> {
         self.carry(to, |file| {
             if file == Path::new(OLD_STORE) {
                 Becomes::Text(STORE_SIGNPOST)
-            } else if is_of_a_project(file, ANCHORS) {
+            } else if is_of_a_project(database_beside(file).as_deref().unwrap_or(file), ANCHORS) {
                 Becomes::Nothing
             } else {
                 checkouts.get(file).map_or(Becomes::Same, |text| Becomes::Text(text))

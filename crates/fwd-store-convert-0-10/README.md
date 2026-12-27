@@ -56,7 +56,7 @@ does the first of these steps alone.
 | `store-0.10.sqlite` | the new store, one file with no write-ahead log beside it |
 | `store.sqlite` | a text file, the signpost, whose first line is `fwd store: store-0.10.sqlite`. A build of fwd on the former format fails when it opens it, and one on Ankurah 0.10 knows by it where the store is |
 | `projects/<project>/checkouts.json` | the former file with the new id of each scope that it names. One that names nothing in the store stays, and the report says so |
-| `projects/<project>/anchors.sqlite` | not there: it is a cache, which fwd makes again |
+| `projects/<project>/anchors.sqlite` | not there, nor what SQLite keeps beside it: it is a cache, which fwd makes again |
 | every other file | the same |
 
 Each file and folder has the permissions of the former one.
@@ -94,7 +94,8 @@ A folder:
   the text file a converted folder has there;
 - with something at `store-0.10.sqlite` too;
 - with a write-ahead log, a shared-memory file or a journal in it: a daemon serves it, or the last
-  process to open that database did not close it, and the newest writes would be missed;
+  process to open that database did not close it, and the newest writes would be missed. Those beside
+  the cache of a project's anchors are passed over, since that is not carried;
 - with a project's own store, `projects/<project>/project.sqlite`, or any other Ankurah store;
 - with anything that is neither a file nor a folder, a link among them;
 - with an index of projects that does not read, or a file of checkouts that is no JSON, or that names a record that
