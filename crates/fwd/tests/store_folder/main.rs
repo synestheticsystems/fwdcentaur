@@ -3,6 +3,8 @@
 //! daemon refuses (`backup`). A refusal changes no file: each test compares every file of the folder
 //! before and after, by its name, size and SHA-256.
 
+#[path = "../common/command.rs"]
+mod command;
 #[path = "../common/mod.rs"]
 mod common;
 

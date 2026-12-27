@@ -2,25 +2,17 @@
 //! there and says what it found, but for a store of the format before Ankurah 0.10, which it refuses
 //! to open; and a restore says that the daemon will refuse the folder it wrote.
 
+use crate::command::fwd_in;
 use crate::{listing, refusal_of_the_daemon, Folder, SIGNPOST_LINE};
 use anyhow::Result;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::Output;
 
 /// `fwd admin` with `args`, its output in `format`, on `folder`.
 fn admin(folder: &Folder, format: &str, args: &[&str]) -> Result<Output> {
-    Ok(Command::new(env!("CARGO_BIN_EXE_fwd"))
-        .args(["--format", format, "admin"])
-        .args(args)
-        .env("FWD_RUNTIME_DIR", &folder.paths.runtime_dir)
-        .env("FWD_DATA_DIR", &folder.paths.data_dir)
-        .env_remove("FWD_PROJECT")
-        .env_remove("FWD_AS")
-        .env_remove("FWD_SCOPE")
-        .env_remove("FWD_DAEMON_BIN")
-        .output()?)
+    Ok(fwd_in(format, &folder.paths, &[&["admin"], args].concat()).output()?)
 }
 
 fn printed(out: &Output) -> String {

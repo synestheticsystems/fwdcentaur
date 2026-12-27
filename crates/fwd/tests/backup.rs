@@ -5,11 +5,14 @@
 //! record with all it says; and a restore is refused into a folder that is not empty and into the data
 //! folder a daemon serves, which it leaves as it was.
 
+#[path = "common/command.rs"]
+mod command;
 mod common;
 
 use ankurah::EntityId;
 use ankurah_commons::git::RepositoryView;
 use anyhow::Result;
+use command::fwd_in;
 use common::Scratch;
 use fwd_core::daemon::{self, Autostart};
 use fwd_core::intentions;
@@ -40,25 +43,9 @@ fn spawn() -> Autostart {
     Autostart::Spawn { daemon_bin: PathBuf::from(env!("CARGO_BIN_EXE_fwd")) }
 }
 
-/// `fwd` with `args` and JSON output, run against `paths` the way a person's shell with
-/// `FWD_DATA_DIR` and `FWD_RUNTIME_DIR` set would run it.
+/// `fwd` with `args` and JSON output on `paths` ([`fwd_in`]).
 fn fwd(paths: &Paths, args: &[&str]) -> std::process::Command {
     fwd_in("json", paths, args)
-}
-
-/// `fwd` with `args` as [`fwd`] runs it, with its output in `format`.
-fn fwd_in(format: &str, paths: &Paths, args: &[&str]) -> std::process::Command {
-    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_fwd"));
-    command
-        .args(args)
-        .args(["--format", format])
-        .env("FWD_RUNTIME_DIR", &paths.runtime_dir)
-        .env("FWD_DATA_DIR", &paths.data_dir)
-        .env_remove("FWD_PROJECT")
-        .env_remove("FWD_AS")
-        .env_remove("FWD_SCOPE")
-        .env_remove("FWD_DAEMON_BIN");
-    command
 }
 
 /// The JSON a command that succeeded printed.
