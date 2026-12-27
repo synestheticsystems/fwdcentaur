@@ -21,9 +21,10 @@ pub struct Holds {
     pub standing: Vec<Hold>,
     /// How many times `hold` was written, cleared or set.
     pub entries: usize,
-    /// The reasons of holds that were ended.
+    /// The reasons of holds that were ended, but for one that stands now again.
     pub ended: usize,
-    /// The reasons that one in other words took the place of while the task was on hold.
+    /// The reasons that one in other words took the place of while the task was on hold, but for one that stands
+    /// now again.
     pub replaced: usize,
 }
 
@@ -108,8 +109,11 @@ impl Holds {
     fn count(&mut self, task: &Record, hold: PropertyId) {
         let entries: Vec<_> = task.writes.iter().filter(|write| write.property == hold).collect();
         self.entries += entries.len();
+        let stands = task.value(&hold);
         for two in entries.windows(2) {
             match (&two[0].value, &two[1].value) {
+                // It is in the comment too.
+                (Some(reason), _) if Some(reason) == stands => {}
                 (Some(_), None) => self.ended += 1,
                 (Some(reason), Some(next)) if reason != next => self.replaced += 1,
                 _ => {}
