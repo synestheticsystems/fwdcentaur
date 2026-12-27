@@ -61,6 +61,13 @@ fn edge(store: &MadeStore) -> Id32 {
     store.minted.lines.iter().find(|line| line.of == Sort::EdgeKind).unwrap().old
 }
 
+fn component(store: &MadeStore, label: &str) -> Id32 {
+    match store.component(label) {
+        ModelId::EntityId(id) => id,
+        built_in => panic!("{built_in:?}"),
+    }
+}
+
 fn property(store: &MadeStore, name: &str) -> Id32 {
     match store.property(name) {
         PropertyId::EntityId(id) => id,
@@ -71,8 +78,8 @@ fn property(store: &MadeStore, name: &str) -> Id32 {
 #[test]
 fn a_record_that_is_not_carried_and_holds_more_than_its_creation_event_is_refused() {
     let mut store = MadeStore::new();
-    let component = |label| store.minted.component(label).old;
-    let (created, edited, edge) = (component("records.created"), component("records.edited"), edge(&store));
+    let [created, edited] = ["records.created", "records.edited"].map(|label| component(&store, label));
+    let edge = edge(&store);
     let [title, why] = ["task.title", "task.why"].map(|name| property(&store, name));
     let declares_why = store.fixture.catalog.declarations.iter().find(|of| of.property == why).unwrap().id;
     let target = (PropertyId::System(SystemProperty::TargetModel), None);
@@ -185,7 +192,7 @@ fn a_moved_definition_that_says_more_in_its_creation_event_is_refused() {
 #[test]
 fn a_component_whose_property_that_moves_was_made_for_another_or_for_none_is_refused() {
     let minted_for = PropertyId::System(SystemProperty::MintedFor);
-    let ModelId::EntityId(task) = MadeStore::new().component("task") else { panic!("a component of Ankurah's own") };
+    let task = component(&MadeStore::new(), "task");
     for made_for in [id(task), None] {
         let made_so = More { values: vec![(minted_for, made_for)], ..More::default() };
         let (store, [_, declared]) = with_another_title_of_a_scope(made_so, More::default());
@@ -197,7 +204,7 @@ fn a_component_whose_property_that_moves_was_made_for_another_or_for_none_is_ref
 fn with_a_task_that_declares(of_another: &str) -> (MadeStore, Id32) {
     use SystemProperty::*;
     let mut store = MadeStore::new();
-    let ModelId::EntityId(task) = store.component("task") else { panic!("a component of Ankurah's own") };
+    let task = component(&store, "task");
     let of_another = property(&store, of_another);
     let values = [(Model, id(task)), (Property, id(of_another)), (Optional, Some(Value::Bool(false)))];
     let values = values.map(|(of, value)| (PropertyId::System(of), value));
