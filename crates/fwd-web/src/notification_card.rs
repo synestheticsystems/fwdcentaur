@@ -25,7 +25,7 @@ use crate::referents::{Mode, Models};
 use crate::thread::{self, Model};
 use crate::{fmt, modes, references, store, task_row, whose};
 use ankurah::EntityId;
-use fwd_core::model::{NotificationStatus, NotificationType, NotificationView, StoredRelationKind};
+use fwd_core::model::{NotificationStatus, NotificationType, NotificationView};
 use fwd_core::ops;
 use fwd_core::reason::{self, BatchEntry, DecisionFacts, Held, MessageFacts, Named, Names, Part, RelationFacts};
 use fwd_core::routing::Batch;
@@ -186,11 +186,7 @@ impl Names for StoreNames {
     }
     fn relation(&self, id: EntityId) -> Option<RelationFacts> {
         let r = store::relation(id)?;
-        Some(RelationFacts {
-            kind: StoredRelationKind::Known(r.kind().ok()?),
-            from: r.from_id().ok()?,
-            to: r.to_id().ok()?,
-        })
+        Some(RelationFacts { kind: r.stored_kind().ok()?, from: r.from_id().ok()?, to: r.to_id().ok()? })
     }
 }
 
