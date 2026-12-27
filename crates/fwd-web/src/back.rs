@@ -70,6 +70,8 @@ struct Opened {
     from: Option<Route>,
     /// Whether it fills the page, as it last did while it showed, which Back to it puts back.
     full: bool,
+    /// Whether the person made that so since the panel opened ([`Trail::fill`]).
+    chosen: bool,
 }
 
 /// The panels the page opened one from another, the one it shows last, and where Back last led.
@@ -107,8 +109,9 @@ impl Trail {
     /// its present id, once the page has put that id in its route
     /// ([`Trail::remember_renumbered`]), is the same panel: it stays as it is, with what Back on it
     /// returns to. When the panel beneath it is that same panel, which an address named by its
-    /// former id while it showed, the page never left it, and the one beneath alone stays, as it
-    /// was: Back from one to the other would leave the page where it is.
+    /// former id while it showed, the page never left it, and the one beneath alone stays: Back from
+    /// one to the other would leave the page where it is. It fills the page or not as it did, or as
+    /// the person has made it do since the address named it.
     fn arrive(&mut self, panel: Panel, from: Option<Route>, full: bool) -> bool {
         let returning = self.returning.take();
         let top = self.opened.last().map(|o| o.panel);
@@ -120,7 +123,10 @@ impl Trail {
         let same = from_top && top.zip(Some(panel)) == self.renumbered;
         if same {
             if matches!(self.opened.as_slice(), [.., beneath, _] if beneath.panel == panel) {
-                self.opened.pop();
+                let named_again = self.opened.pop().filter(|o| o.chosen);
+                if let Some((beneath, chosen)) = self.opened.last_mut().zip(named_again) {
+                    beneath.full = chosen.full;
+                }
             }
             if let Some(shown) = self.opened.last_mut() {
                 shown.panel = panel;
@@ -147,14 +153,17 @@ impl Trail {
                 oldest.from = None;
             }
         }
-        self.opened.push(Opened { panel, from, full: fills });
+        self.opened.push(Opened { panel, from, full: fills, chosen: false });
         fills
     }
 
     /// The panel `shown`, on top of the trail, fills the page or not (`full`), as the person made
-    /// it do with the full screen toggle or Escape: Back to it puts it so again.
+    /// it do with the full screen toggle or Escape: Back to it puts it so again. Told `full` as the
+    /// trail has it, which the page tells when it has only done what [`Trail::arrive`] answered, the
+    /// person has chosen nothing.
     fn fill(&mut self, shown: Panel, full: bool) {
         if let Some(top) = self.opened.last_mut().filter(|o| o.panel == shown) {
+            top.chosen |= top.full != full;
             top.full = full;
         }
     }

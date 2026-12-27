@@ -235,6 +235,37 @@ fn a_panel_fills_the_page_under_its_present_id_as_the_person_left_it_under_the_f
     assert!(!trail.arrive(now, Some(at(was)), true), "the panel that was there comes back as it was");
 }
 
+/// An address names the panel shown by its former id, and before the daemon answers which record that
+/// is, the person gives the list its place back, or has the panel fill the page after all: the panel
+/// that was there stays, and is as they made it.
+#[test]
+fn a_panel_named_again_by_its_former_id_is_left_as_the_person_makes_it_before_the_answer() {
+    // Whether the panel filled the page before, what the person made it do under its former id, and
+    // whether it fills the page from then on.
+    let cases: [(bool, &[bool], bool); 5] = [
+        (true, &[], true),
+        (false, &[], false),
+        (true, &[false], false),
+        (true, &[false, true], true),
+        (false, &[false, true], true),
+    ];
+    for (was, now) in [(task(11), task(1)), (decision(14), decision(4))] {
+        for (before, made, left) in cases {
+            let mut trail = Trail::default();
+            trail.arrive(now, Some(Route::inbox()), false);
+            trail.fill(now, before);
+            let opened = trail.arrive(was, Some(at(now)), before);
+            for full in [&[opened], made].concat() {
+                trail.fill(was, full);
+            }
+            trail.remember_renumbered(&at(was), &at(now));
+            let case = format!("{now:?}, filling the page: {before}, then {made:?}");
+            assert_eq!(trail.arrive(now, Some(at(was)), opened), left, "{case}");
+            assert_eq!(trail.opened.len(), 1, "{case}: one record, one panel");
+        }
+    }
+}
+
 #[test]
 fn a_scope_brought_to_its_present_id_leaves_the_panels_two_ids_remembered() {
     // The route is replaced for the scope alone before the panel has arrived by its present id.
