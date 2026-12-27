@@ -274,6 +274,21 @@ pub struct PageScope {
     pub linked: Memo<Option<ScopeChoice>>,
 }
 
+impl PageScope {
+    /// On a route that names `named`, the page's own choice being `kept` and the one it lists by only
+    /// for now `for_now`: each changes as these do.
+    fn of(
+        named: Memo<RouteChoice>,
+        kept: RwSignal<Option<ScopeChoice>>,
+        for_now: RwSignal<Option<ScopeChoice>>,
+    ) -> PageScope {
+        PageScope {
+            listed: Memo::new(move |_| lists_by(named.get(), kept.get(), for_now.get())),
+            linked: Memo::new(move |_| links_carry(named.get(), kept.get())),
+        }
+    }
+}
+
 /// Keeps the page's scope choice as the route changes, and answers the choice the page showing lists
 /// by and the one its links carry ([`PageScope`]), on every page. A choice the route names is the
 /// page's from then on, once the page can tell which scope it is ([`RouteChoice`]). A route of the
@@ -324,10 +339,7 @@ pub fn follow(route: ArcRwSignal<Route>) -> PageScope {
             Settle::ListForNow => for_now.set(Some(opening())),
         }
     });
-    PageScope {
-        listed: Memo::new(move |_| lists_by(named.get(), kept.get(), for_now.get())),
-        linked: Memo::new(move |_| links_carry(named.get(), kept.get())),
-    }
+    PageScope::of(named, kept, for_now)
 }
 
 /// The record a route names that has a say in the scope the page opens on. A question has none: it
@@ -518,12 +530,13 @@ fn starting_scope(scopes: &[ScopeFacts], working: &[(i64, EntityId)]) -> ScopeCh
 mod tests {
     use super::ScopeChoice::{self, *};
     use super::{
-        links_carry, lists_by, name, start_on, starting_scope, FailedLists, Keeps, RouteChoice, RouteRecord,
+        links_carry, lists_by, name, start_on, starting_scope, FailedLists, Keeps, PageScope, RouteChoice, RouteRecord,
         ScopeFacts, Settle, Start,
     };
     use crate::route::{Route, ScopePanel};
     use crate::store::NamesNow;
     use ankurah::EntityId;
+    use leptos::prelude::*;
 
     fn id(n: u8) -> EntityId {
         EntityId::from_bytes([n; 32])
@@ -844,6 +857,27 @@ mod tests {
         let (kept, named) = (Some(Scope(id(3))), Scope(now));
         assert_eq!(links_carry(RouteChoice::Unnamed, kept), kept);
         assert_eq!(links_carry(RouteChoice::Named(named), kept), Some(named));
+    }
+
+    /// What the page lists by and what its links carry differ while it lists by a choice only for now,
+    /// and are one choice again once the page has its own.
+    #[test]
+    fn the_page_lists_by_the_choice_for_now_while_its_links_leave_it_out() {
+        let owner = Owner::new();
+        owner.set();
+        let (named_scope, kept_scope, now) = (id(40), Scope(id(3)), Scope(id(1)));
+        let route = RwSignal::new(RouteChoice::Unnamed);
+        let (kept, for_now) = (RwSignal::new(None), RwSignal::new(None));
+        let scope = PageScope::of(Memo::new(move |_| route.get()), kept, for_now);
+        let shown = || (scope.listed.get_untracked(), scope.linked.get_untracked());
+        assert_eq!(shown(), (None, None), "the page has yet to pick");
+        for_now.set(Some(now));
+        assert_eq!(shown(), (Some(now), None));
+        route.set(RouteChoice::Failed(named_scope));
+        assert_eq!(shown(), (Some(now), Some(Scope(named_scope))));
+        route.set(RouteChoice::Unnamed);
+        kept.set(Some(kept_scope));
+        assert_eq!(shown(), (Some(kept_scope), Some(kept_scope)));
     }
 
     #[test]

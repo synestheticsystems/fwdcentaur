@@ -278,20 +278,21 @@ impl Back {
     }
 }
 
-/// Keeps the trail as the Tasks page's panel changes, `selected` being the task the panel shows
-/// and `scope` the scope the list keeps: each task the panel comes to fills the page
-/// (`size.full`), except one Back came back to, which is as it was when the page went on from it,
-/// and the list or the form for a new task taking the page empties the trail. Called in the page's
-/// component, in the webview only.
+/// Keeps the trail as the Tasks page's panel changes, `selected` being the task the panel shows and
+/// `scope` the page's scope choice, which the list Back leads to carries as a link does
+/// ([`PageScope::linked`]): each task the panel comes to fills the page (`size.full`), except one
+/// Back came back to, which is as it was when the page went on from it, and the list or the form
+/// for a new task taking the page empties the trail. Called in the page's component, in the webview
+/// only.
 pub fn follow(size: PanelSize, selected: Memo<Option<EntityId>>, scope: PageScope) -> Back {
     follow_page(Page::Tasks, size, selected, Signal::derive(move || Route::tasks(None, scope.linked.get())))
 }
 
 /// Keeps the trail as the Decisions page's panel changes, `selected` being the decision the panel
-/// shows and `scope` the list's scope filter: a decision a panel on the trail opened joins it, one
-/// opened from another page begins it anew ([`Trail::arrive`] says whether either fills the page),
-/// one opened any other way has no Back, and the list alone taking the page empties the trail.
-/// Called in the page's component, in the webview only.
+/// shows and `scope` the page's scope choice, carried as in [`follow`]: a decision a panel on the
+/// trail opened joins it, one opened from another page begins it anew ([`Trail::arrive`] says
+/// whether either fills the page), one opened any other way has no Back, and the list alone taking
+/// the page empties the trail. Called in the page's component, in the webview only.
 pub fn follow_decisions(size: PanelSize, selected: Memo<Option<EntityId>>, scope: PageScope) -> Back {
     let list = Signal::derive(move || Route::Decisions { decision: None, scope: scope.linked.get() });
     follow_page(Page::Decisions, size, selected, list)

@@ -293,8 +293,9 @@ mod wallboard_render;
 pub(crate) use wallboard_render::WallboardGraph;
 
 /// Where a click on `task`'s node leads in the VS Code webview, the Graph's links carrying `choice`:
-/// the task's panel on the Tasks page, its list keeping the scope the Graph shows, so that the list
-/// behind the task is the work the drawing showed.
+/// the task's panel on the Tasks page, its list keeping that scope. It is the one the Graph shows, so
+/// that the list behind the task is the work the drawing showed, unless the Graph lists by that one
+/// only for now ([`PageScope`]).
 fn on_the_tasks_page(task: EntityId, choice: Option<ScopeChoice>) -> Route {
     Route::tasks(Some(task), choice)
 }
