@@ -7,12 +7,12 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use serde_json::json;
-use sha2::{Digest, Sha256};
 
 use super::Judgement;
 use crate::comparison::EventPair;
 use crate::definitions::DefinitionTable;
 use crate::folder::{DataFolder, NEW_STORE, OLD_STORE};
+use crate::sha256;
 
 mod text;
 
@@ -61,6 +61,7 @@ impl ReportFolder {
         (old, new): (&DataFolder, &DataFolder),
         table: &DefinitionTable,
     ) -> Result<(), ReportError> {
+        let sha256_of = |path: &Path| sha256::of_file(path).map_err(of(path));
         let old_sha256 = sha256_of(&old.path_of(OLD_STORE))?;
         let new_sha256 = sha256_of(&new.path_of(NEW_STORE))?;
         let stores = format!("The old store's SHA-256: {old_sha256}\nThe new store's SHA-256: {new_sha256}");
@@ -86,13 +87,6 @@ fn is_within(path: &Path, folder: &Path) -> Result<bool, ReportError> {
     let there = absolute.ancestors().find(|ancestor| ancestor.exists()).unwrap_or(&absolute);
     let real = |path: &Path| path.canonicalize().map_err(of(path));
     Ok(real(there)?.starts_with(real(folder)?))
-}
-
-fn sha256_of(path: &Path) -> Result<String, ReportError> {
-    let mut hasher = Sha256::new();
-    let mut file = fs::File::open(path).map_err(of(path))?;
-    io::copy(&mut file, &mut hasher).map_err(of(path))?;
-    Ok(hasher.finalize().iter().map(|byte| format!("{byte:02x}")).collect())
 }
 
 /// Lines of columns under a heading, in the order of their bytes.

@@ -3,9 +3,8 @@
 
 use std::collections::BTreeMap;
 
-use sha2::{Digest, Sha256};
-
 use crate::definitions::own_property;
+use crate::sha256;
 use crate::store::{Event, Id, Property, Store, Value};
 
 /// The properties of an anchor that its key is made of, and the key.
@@ -68,8 +67,7 @@ impl Anchor {
         let lines = self.lines.map(|(first, last)| format!("{first}-{last}")).unwrap_or_default();
         // The fifth part is empty in every key that fwd makes.
         let parts = [&repository.to_string(), &self.path, &self.basis, &lines, ""].join("\0");
-        let digits: String = Sha256::digest(parts).iter().map(|byte| format!("{byte:02x}")).collect();
-        format!("fwd-anchor:1:{digits}")
+        format!("fwd-anchor:1:{}", sha256::of_bytes(parts))
     }
 }
 

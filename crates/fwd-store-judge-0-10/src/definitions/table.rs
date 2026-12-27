@@ -2,8 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use sha2::{Digest, Sha256};
-
+use crate::sha256;
 use crate::store::Id;
 
 /// The table the judge knows. The program that carries a store over hands it the file, and another file would be
@@ -61,7 +60,7 @@ pub struct DefinitionTable {
 
 impl DefinitionTable {
     pub fn read(bytes: &[u8]) -> Result<Self, DefinitionTableError> {
-        let found: String = Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect();
+        let found = sha256::of_bytes(bytes);
         if found != SHA256 {
             return Err(DefinitionTableError::AnotherTable(found));
         }

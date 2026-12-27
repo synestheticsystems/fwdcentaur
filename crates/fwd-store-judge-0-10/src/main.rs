@@ -10,6 +10,7 @@ mod definitions;
 mod findings;
 mod folder;
 mod judgement;
+mod sha256;
 mod soundness;
 mod store;
 #[cfg(test)]
