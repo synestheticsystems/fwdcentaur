@@ -128,10 +128,42 @@ fn an_intention_a_quotation_and_a_repository_that_would_be_in_no_list_are_refuse
         .iter()
         .map(|refusal| match refusal {
             Refusal::LacksComponent { record, component, .. } => (*record, *component),
+            Refusal::LacksValue { record, property, .. } => (*record, *property),
             other => panic!("{other}"),
         })
         .collect();
-    assert_eq!(refused, [(intention, "Created"), (quotation, "Created"), (repository, "placement")]);
+    let expected = [(intention, "Created"), (quotation, "Created"), (repository, "placement"), (repository, "project")];
+    assert_eq!(refused, expected);
+}
+
+/// The older component of a repository names its project too, and fwd does not look there.
+#[test]
+fn an_intention_a_quotation_and_a_repository_whose_placement_names_no_project_are_refused() {
+    let mut store = MadeStore::new();
+    let principal = id(store.principal);
+    let named_elsewhere = [
+        ("repo.project", id(store.project)),
+        ("placement.project", None),
+        ("records.created.created", number(1)),
+        ("records.created.by", principal),
+    ];
+    let titled = [&named_elsewhere[..], &[("cognition.intention.title", string("Ropes hold"))]].concat();
+    let intention = ["repo", "placement", "cognition.intention", "records.created"];
+    let quotation = ["repo", "placement", "text.quotation", "records.created"];
+    let expected = [
+        (store.record(&intention, &titled, &[]), Kind::Intention),
+        (store.record(&quotation, &named_elsewhere, &[]), Kind::Quotation),
+        (store.record(&["repo", "placement", "git.repository"], &named_elsewhere[..2], &[]), Kind::Repository),
+    ];
+    let refused: Vec<(Id32, Kind)> = store
+        .refused()
+        .iter()
+        .map(|refusal| match refusal {
+            Refusal::LacksValue { record, kind, property: "project" } => (*record, *kind),
+            other => panic!("{other}"),
+        })
+        .collect();
+    assert_eq!(refused, expected);
 }
 
 #[test]

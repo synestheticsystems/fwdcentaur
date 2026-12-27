@@ -133,7 +133,8 @@ A store of fwd's:
 - that lacks one of fwd's own properties under which the conversion writes what it adds, or has it as another
   kind of value: a store that never had a former id is one. Or whose component labelled `migrated` is not fwd's;
 - with a record that no list of fwd's would find once it is carried, or that fwd could not read: a task
-  without a title or with labels that are no array of strings, a message without an author, a time or a text;
+  without a title or with labels that are no array of strings, a message without an author, a time or a text, an
+  intention, a quotation or a repository whose project another component names and its placement does not;
 - with more than 30,000 records of a kind in a project, or, of the kinds that the daemon reads over all
   projects at once, in all of them together, what the conversion makes among them: no read selects more than
   32,766;
