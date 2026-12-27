@@ -212,6 +212,23 @@ fn a_folder_whose_index_of_projects_does_not_read_is_refused_and_its_report_says
     assert_eq!(files_of(&asked.given.report)[REFUSALS], format!("{refused}\n"));
 }
 
+/// A command can register a project while the run begins. Were the index read first, that project would be in the
+/// checksums and unknown to the run: the old build would not be asked for it, and nothing would say so. Which of
+/// the two is read first shows by what a folder is refused for in which neither can be read.
+#[test]
+fn every_file_has_its_checksum_taken_before_the_index_of_projects_is_read() {
+    let [old_fwd, judge] = plain();
+    let asked = Asked::small(old_fwd, judge);
+    let from = fs::canonicalize(&asked.given.from).unwrap();
+    // The one sort of file that is not opened when the folder is looked at.
+    let unreadable = from.join("projects/99cbe9a3-5687-46c1-a9db-477e26c43161/anchors.sqlite-wal");
+    fs::write(&unreadable, "").unwrap();
+    fs::set_permissions(&unreadable, fs::Permissions::from_mode(0o000)).unwrap();
+    fs::write(from.join("projects.toml"), "[[project").unwrap();
+    let refused = asked.convert().unwrap_err();
+    assert!(matches!(&refused, RunError::Folder(FolderError::File(file)) if file.path == unreadable), "{refused:?}");
+}
+
 #[test]
 fn a_folder_with_something_left_to_migrate_is_refused_with_the_answer_in_the_report() {
     let old_fwd = StandIn::for_the_old_build().on("migrate", "echo '{\"assigned\": [\"a title\"]}'; exit 0");
