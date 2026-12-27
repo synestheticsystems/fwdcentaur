@@ -1,24 +1,31 @@
 //! The reason a task is on hold for, through the operations on an in-process durable node: the
 //! comment a hold writes, by whom and naming what, and what leaves none; which comment gives the
-//! reason where a task has several, one that is blank or one that does not read; and whom a hold and a
-//! release tell. What a hold does to its task is tested in hold.rs, and the commands in
-//! crates/fwd/tests/hold_reason.rs and task_hold.rs.
+//! reason where a task has several, one that is blank or one that does not read; whom a hold and a
+//! release tell; and the comment a migration made of a reason, told from one someone wrote. What a
+//! hold does to its task is tested in hold.rs, and the commands in crates/fwd/tests/task_hold.rs.
 
 use ankurah::property::{Json, Ref};
-use ankurah::{policy::DEFAULT_CONTEXT, Context, EntityId};
+use ankurah::signals::{Peek, Subscribe};
+use ankurah::{policy::DEFAULT_CONTEXT, Context, EntityId, LiveQuery};
 use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::Result;
 use fwd_core::hold::{self, HELD};
 use fwd_core::model::*;
 use fwd_core::ops::{self, CreateTask, MOVE_KEY};
-use fwd_core::project_graph::{ProjectGraph, ProjectGraphError};
+use fwd_core::project_graph::{NodeGraph, ProjectGraph, ProjectGraphError};
 use fwd_core::rules::{RuleError, Verb};
 use fwd_core::working_set::{self, Extent, Holder, Holding, RecordKind, SectionKind};
-use fwd_core::{durable, routing};
+use fwd_core::{durable, migrated, routing};
 use serde_json::{json, Value};
+use std::time::Duration;
+
+mod common;
 
 /// Why the tasks here are put on hold.
 const REASON: &str = "waits for the merge of pull request 12";
+
+/// The migration that makes a comment of the reason a task once held.
+const MIGRATION: &str = "ankurah-0.10/hold-reason";
 
 /// A project alone in a store in memory: the node's context, through which a test writes what no
 /// command does, the person who files its tasks, and the agent that does them.
@@ -30,7 +37,10 @@ struct Project {
 }
 
 async fn project() -> Result<Project> {
-    let store = SqliteStorageEngine::open_in_memory().await?;
+    project_over(SqliteStorageEngine::open_in_memory().await?).await
+}
+
+async fn project_over(store: SqliteStorageEngine) -> Result<Project> {
     let node = durable::open(store).await?.context_async(DEFAULT_CONTEXT).await?;
     let graph = ProjectGraph::ensure(node.clone(), uuid::Uuid::new_v4(), "test").await?;
     let person = ops::ensure_principal(&graph, "tester", "Tester", PrincipalKind::Human, None).await?;
@@ -318,5 +328,76 @@ async fn a_hold_tells_whom_a_comment_tells_and_a_release_tells_no_one() -> Resul
     assert_eq!(told(task).await?, by_the_hold);
     ops::release(&p.graph, task).await?;
     assert_eq!(told(task).await?, by_the_hold, "the release adds nothing");
+    Ok(())
+}
+
+/// A comment a migration made of the reason a task once held reads as any hold's: its text as it was
+/// typed, a handle and a reference to something no record is named by among it, whole and unchanged, and
+/// no reader fails on either. It names the migration that made it, where one a hold wrote names none.
+#[tokio::test]
+async fn a_comment_a_migration_made_gives_the_reason_as_it_was_typed_and_names_the_migration() -> Result<()> {
+    let p = project().await?;
+    for typed in ["  waits for @tester to rule", "waits for [[the merge of 12]]"] {
+        let task = p.task("Draw the panel").await?;
+        ops::hold(&p.graph, p.agent, task, REASON).await?;
+        let written = p.comments(task).await?.remove(0);
+        let trx = p.graph.begin();
+        let mark = Migrated { migration: MIGRATION.into() };
+        let carried = trx.create(&(p.comment(task, typed, i64::MAX), mark)).await?.0.id();
+        trx.commit().await?;
+
+        assert_eq!(p.reason(task).await?.as_deref(), Some(typed));
+        let listed = p.assigned(true).await?;
+        assert!(listed.sections[0].records.iter().any(|r| r.id == task && r.hold_reason() == Some(typed)));
+        let carried: MessageView = p.graph.get(carried).await?;
+        assert_eq!(migrated::migration_of(&p.graph, &carried).await?.as_deref(), Some(MIGRATION));
+        assert_eq!(migrated::migration_of(&p.graph, &written).await?, None);
+    }
+    Ok(())
+}
+
+/// The ids of the messages `query` holds, once it has its first results.
+async fn held(query: &LiveQuery<(MessageView, MigratedView)>) -> Result<Vec<EntityId>> {
+    query.wait_initialized().await?;
+    Ok(query.peek().iter().map(|(message, _)| message.id()).collect())
+}
+
+/// The page's standing read of the messages a migration made answers on a store that holds more records
+/// than one statement takes values (`common`), where a read of every record fails: with none while no
+/// message carries the mark, loading nothing else; and with one that comes to carry it, of whichever
+/// project.
+#[tokio::test]
+async fn the_messages_a_migration_made_are_followed_on_a_store_too_large_to_read_whole() -> Result<()> {
+    let (store, cap) = common::store_to_cap().await?;
+    let p = project_over(store).await?;
+    let elsewhere = ProjectGraph::ensure(p.node.clone(), uuid::Uuid::new_v4(), "elsewhere").await?;
+    let task = p.task("Draw the panel").await?;
+    let trx = p.graph.begin();
+    for n in 0..common::VALUES_PER_STATEMENT + 8 {
+        trx.create(&p.comment(task, "a remark", i64::from(n))).await?;
+    }
+    trx.commit().await?;
+    cap.lower().await?;
+    let all = NodeGraph::new(p.node.clone()).all::<MessageView>().await;
+    let refused = all.map(|all| all.len()).expect_err("more than one read takes");
+    assert!(refused.to_string().contains("too many SQL variables"), "{refused}");
+
+    let none_yet = p.graph.query_migrated_messages()?;
+    assert_eq!(held(&none_yet).await?, []);
+    let (heard, mut arrivals) = tokio::sync::mpsc::unbounded_channel();
+    let _hearing = none_yet.subscribe(move |_: ankurah::changes::ChangeSet<(MessageView, MigratedView)>| {
+        let _ = heard.send(());
+    });
+    let trx = elsewhere.begin();
+    let comment = Message { project: elsewhere.project(), ..p.comment(task, REASON, 1) };
+    let carried = trx.create(&(comment, Migrated { migration: MIGRATION.into() })).await?.0.id();
+    trx.commit().await?;
+    while held(&none_yet).await?.is_empty() {
+        let arrived = tokio::time::timeout(Duration::from_secs(60), arrivals.recv()).await;
+        arrived.expect("the message arrives").expect("the query stays open");
+    }
+    assert_eq!(held(&none_yet).await?, [carried], "it arrives in the query that stands");
+    assert_eq!(held(&p.graph.query_migrated_messages()?).await?, [carried], "and is in one opened after it");
+    assert!(none_yet.error().value().is_none());
     Ok(())
 }

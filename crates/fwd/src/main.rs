@@ -15,6 +15,7 @@ use fwd_core::decision_log;
 use fwd_core::dormancy;
 use fwd_core::former_ids::FormerIds;
 use fwd_core::hold;
+use fwd_core::migrated;
 use fwd_core::model::*;
 use fwd_core::naming;
 use fwd_core::not_before;
@@ -4105,10 +4106,27 @@ async fn asked_of(app: &App, to: Option<&str>) -> Result<Option<String>> {
     Ok(None)
 }
 
-/// A message as every command prints it: its JSON, with the `references` its text makes (each
-/// thing it names inline: id, kind and name), so a reader need not look them up.
-async fn message_json(graph: &ProjectGraph, m: &MessageView) -> Result<Value> {
+/// What every command prints of the message `m` itself: its JSON, and for one a migration made, the
+/// migration's name as `migrated`, so that its words are not taken for its author's
+/// ([`author_line`]). Every message a command prints is made here, before anything is added to it.
+async fn json_of_message(graph: &ProjectGraph, m: &MessageView) -> Result<Value> {
     let mut v = ops::json_of_message(m)?;
+    if let Some(migration) = migrated::migration_of(graph, m).await? {
+        v["migrated"] = json!(migration);
+    }
+    Ok(v)
+}
+
+/// `author`, the handle of the author of the message `m`, as a line for people names them: for a
+/// message a migration made (`migrated`, [`json_of_message`]), with the words that say so.
+fn author_line(author: &str, m: &Value) -> String {
+    migrated::author_line(author, m["migrated"].is_string())
+}
+
+/// A message as every command prints it: its JSON ([`json_of_message`]), with the `references` its
+/// text makes (each thing it names inline: id, kind and name), so a reader need not look them up.
+async fn message_json(graph: &ProjectGraph, m: &MessageView) -> Result<Value> {
+    let mut v = json_of_message(graph, m).await?;
     v["references"] = Value::Array(ops::references_json(graph, v["content"].as_str().unwrap_or("")).await?);
     // A message of another project, as the messages about a record are wherever they were written
     // and a reply through a notification is where its thread is, is named with that project.
@@ -4121,8 +4139,8 @@ async fn message_json(graph: &ProjectGraph, m: &MessageView) -> Result<Value> {
 }
 
 /// Prints the message `id` as `fwd message show` does: its JSON ([`message_json`]), or as text its
-/// id, its author, its status and how long ago it was edited when it was, by whom when an agent
-/// that succeeded its author edited it, then its text with each reference named.
+/// id, its author ([`author_line`]), its status and how long ago it was edited when it was, by whom
+/// when an agent that succeeded its author edited it, then its text with each reference named.
 async fn show_message(app: &App, id: EntityId) -> Result<()> {
     let graph = app.graph();
     let m: MessageView = graph.get(id).await?;
@@ -4137,7 +4155,8 @@ async fn show_message(app: &App, id: EntityId) -> Result<()> {
                 None => String::new(),
             };
             let edited = m.edited()?.map(|t| format!(", edited {}{by}", fwd_core::reason::ago(t))).unwrap_or_default();
-            println!("{} @{author} [{status}{edited}]\n{}", v["id"].as_str().unwrap_or(""), readable(&v, false));
+            let (id, author) = (v["id"].as_str().unwrap_or(""), author_line(&author, &v));
+            println!("{id} @{author} [{status}{edited}]\n{}", readable(&v, false));
             Ok(())
         }
         _ => app.print(v),
@@ -4205,11 +4224,13 @@ async fn with_authors(graph: &ProjectGraph, messages: Vec<Value>) -> Result<Vec<
 }
 
 /// The messages whose `field` holds the record `id` (`ops::messages_about`), oldest first, as a
-/// command lists them beneath the record: each with its author's handle and its references
-/// ([`with_authors`]).
+/// command lists them beneath the record: each as [`json_of_message`] gives it, with its author's
+/// handle and its references ([`with_authors`]).
 async fn messages_about_json(graph: &ProjectGraph, field: &str, id: EntityId) -> Result<Vec<Value>> {
-    let messages =
-        ops::messages_about(graph, field, id).await?.iter().map(ops::json_of_message).collect::<Result<_>>()?;
+    let mut messages = Vec::new();
+    for m in ops::messages_about(graph, field, id).await? {
+        messages.push(json_of_message(graph, &m).await?);
+    }
     with_authors(graph, messages).await
 }
 
@@ -4297,6 +4318,7 @@ async fn end_json(graph: &ProjectGraph, relation: &RelationView, other: EntityId
             ("task", Some((title.title()?, project)), Some(ops::shown_status(&t)?.to_string()))
         } else if let Followed::Held { project, found: m, .. } = graph.follow::<MessageView>(other).await? {
             let author = ops::handle_of(graph, m.author()?.id()?).await?;
+            let author = migrated::author_line(&author, migrated::migration_of(graph, &m).await?.is_some());
             let words = format!("{author}: {}", snippet(&ops::text(m.content())?, 80));
             ("message", Some((words, project)), Some(m.status()?.to_string()))
         } else {
@@ -4437,7 +4459,7 @@ fn decision_text(d: &Value) -> String {
             // what a comment names.
             lines.push(format!(
                 "  {} ({when}): {}",
-                c["author_handle"].as_str().unwrap_or(""),
+                author_line(c["author_handle"].as_str().unwrap_or(""), c),
                 snippet(&readable(c, false), 400)
             ));
         }
@@ -4749,7 +4771,7 @@ fn message_lines(m: &Value, indent: usize) -> Vec<String> {
     let age = m["created"].as_i64().map(fwd_core::reason::ago).unwrap_or_default();
     let mut lines = vec![format!(
         "{pad}@{}{asks} (id {}, {}, {age})",
-        field("author_handle"),
+        author_line(&field("author_handle"), m),
         short_id(&field("id")),
         field("status")
     )];
@@ -4990,7 +5012,7 @@ fn listed_text(entry: &Value, actor: Option<&str>, agent: bool) -> String {
             let mut lines: Vec<String> = readable(m, agent).lines().map(str::to_string).collect();
             let another = m["author"].as_str().is_some_and(|author| Some(author) != actor);
             if let (true, Some(first), Some(handle)) = (another, lines.first_mut(), m["author_handle"].as_str()) {
-                *first = format!("@{handle}: {first}");
+                *first = format!("@{}: {first}", author_line(handle, m));
             }
             lines
         })
@@ -6895,6 +6917,18 @@ mod tests {
         assert_eq!(about("on_hold", waits), "unassigned · hold: waits for the merge of pull request 12");
         assert_eq!(about("on_hold", Value::Null), "unassigned");
         assert_eq!(about("open", Value::Null), "unassigned");
+    }
+
+    /// A comment a batch lists that another than the batch's actor wrote begins with its author's
+    /// handle, followed for one a migration made by the words that say so.
+    #[test]
+    fn a_batchs_comment_a_migration_made_says_so_after_its_authors_handle() {
+        let comment = json!({"author": "a", "author_handle": "impl-bob", "content": "waits for the merge"});
+        let mut carried = comment.clone();
+        carried["migrated"] = json!("ankurah-0.10/hold-reason");
+        let listed = |comment: Value| listed_text(&json!({"comment": comment}), Some("b"), false);
+        assert_eq!(listed(comment), "\n    @impl-bob: waits for the merge");
+        assert_eq!(listed(carried), "\n    @impl-bob, carried over at the migration: waits for the merge");
     }
 
     /// The words of every command that runs (`task create`, `inbox` and `inbox pop`), for the

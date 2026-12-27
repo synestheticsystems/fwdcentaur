@@ -15,7 +15,7 @@ use crate::session::{self, graph};
 use crate::store::{self, Arrivals};
 use crate::thread::{Hooks, ThreadState};
 use crate::waiting::Sorted;
-use crate::{keys, notification_card, speech, whose};
+use crate::{keys, message_row, notification_card, speech, whose};
 use ankurah::signals::{Get as AnkurahGet, Peek, SubscriptionGuard};
 use ankurah::{EntityId, LiveQuery};
 use futures::future::{select, Either};
@@ -393,7 +393,7 @@ impl Page {
             }
             Item::Section(_) | Item::Fold(_) => return None,
         };
-        let author = message.author().ok().and_then(|a| a.id().ok()).map(store::handle_of).unwrap_or_default();
+        let author = message_row::author(&message);
         let priority = message.priority().map(|p| p.to_string()).unwrap_or_default();
         Some(format!("{author}, priority {priority}. {}", ops::text(message.content()).unwrap_or_default()))
     }

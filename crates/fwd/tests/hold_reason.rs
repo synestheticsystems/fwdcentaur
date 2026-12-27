@@ -1,7 +1,8 @@
 //! The reason a task is on hold for, as the CLI takes and prints it: the comment that keeps it, named
 //! for people as a message's text is, what refuses a hold without one, and a comment of a hold that
-//! does not read, which fails the command that would print the reason. Each test runs the CLI against
-//! a scratch daemon of its own.
+//! does not read, which fails the command that would print the reason. And the comment a migration made
+//! of such a reason, whose author may never have written it: every command that prints it with its
+//! author says that it was carried over. Each test runs the CLI against a scratch daemon of its own.
 
 use ankurah::policy::DEFAULT_CONTEXT;
 use ankurah::property::{Json, Ref};
@@ -10,7 +11,7 @@ use anyhow::{anyhow, Result};
 use fwd_core::anchoring::git;
 use fwd_core::daemon::{self, Autostart, Client};
 use fwd_core::hold::HELD;
-use fwd_core::model::{MessagePriority, MessageStatus};
+use fwd_core::model::{MessagePriority, MessageStatus, Migrated};
 use fwd_core::ops::MOVE_KEY;
 use fwd_core::project::{NamedProject, Paths};
 use serde_json::{json, Value};
@@ -204,5 +205,87 @@ async fn a_comment_of_a_hold_that_does_not_read_fails_the_command_that_would_giv
     }
     let held = s.text(&["context", "--include", "assigned"])?;
     assert!(held.contains("On hold: 1"), "{held}");
+    Ok(())
+}
+
+/// The reason a migration made a comment of is given as it was typed, a handle and a reference that
+/// names nothing among it. Wherever the comment is printed with its author, it says that it was carried
+/// over: as JSON under `migrated`, the migration's name, and for people after the author's name. A
+/// comment someone wrote has no such key and no such words.
+#[tokio::test]
+async fn a_comment_a_migration_made_says_so_beside_its_author_and_no_other_does() -> Result<()> {
+    const MIGRATION: &str = "ankurah-0.10/hold-reason";
+    const TYPED: &str = "waits for @tester to rule, see [[the merge of 12]]";
+    let s = Scratch::new()?;
+    let task = s.made(&["task", "create", "Draw the panel"])?;
+    let remark = s.made(&["comment", &task, "Draw it twice."])?;
+    let client = s.client().await?;
+    let graph = &client.graph;
+    let trx = graph.begin();
+    let carried = trx
+        .create(&(
+            fwd_core::model::Message {
+                project: graph.project(),
+                author: Ref::new(s.tester()?),
+                created: i64::MAX,
+                content: TYPED.into(),
+                priority: MessagePriority::Next,
+                status: MessageStatus::Active,
+                task: Some(Ref::new(task.parse()?)),
+                anchor: None,
+                scope: None,
+                decision: None,
+                reply_to: None,
+                thread: None,
+                context: Json::new(json!({ MOVE_KEY: HELD })),
+                resolved_by: None,
+                resolved: None,
+                edited: None,
+                edited_by: None,
+            },
+            Migrated { migration: MIGRATION.into() },
+        ))
+        .await?
+        .0
+        .id()
+        .to_base64();
+    trx.commit().await?;
+
+    // Each message as it is printed: its id and what it says of the migration, which is nothing where
+    // there is no key.
+    let marks = |messages: &Value| -> Vec<(String, Option<Value>)> {
+        let messages = messages.as_array().into_iter().flatten();
+        messages.map(|m| (m["id"].as_str().unwrap_or_default().to_string(), m.get("migrated").cloned())).collect()
+    };
+    let expected = vec![(remark.clone(), None), (carried.clone(), Some(json!(MIGRATION)))];
+    // Ready, it is the next task.
+    assert_eq!(marks(&s.json(&["task", "next"])?["messages"]), expected);
+    assert_eq!(marks(&s.json(&["task", "explain", &task])?["messages"]), expected);
+
+    s.json(&["task", "hold", &task, "--reason", "for a reason a later comment gives"])?;
+    let shown = s.json(&["task", "show", &task, "--include", "messages"])?;
+    assert_eq!(shown["hold_reason"], json!(TYPED));
+    let of_the_hold = marks(&shown["messages"]).into_iter().filter(|(id, _)| expected.iter().any(|(e, _)| e == id));
+    assert_eq!(of_the_hold.collect::<Vec<_>>(), expected);
+    let text = s.text(&["task", "show", &task, "--include", "messages"])?;
+    assert!(text.contains(&format!(" · hold: {TYPED}\n")), "the reason, with no author, says no more: {text}");
+    assert!(text.contains(&format!("\n  @tester, carried over at the migration (id {}, ", short(&carried))), "{text}");
+    assert!(text.contains(&format!("\n  @tester (id {}, ", short(&remark))), "{text}");
+
+    assert_eq!(s.json(&["message", "show", &carried])?["migrated"], json!(MIGRATION));
+    assert_eq!(s.json(&["message", "show", &remark])?.get("migrated"), None);
+    let line = |id: &str| -> Result<String> {
+        Ok(s.text(&["message", "show", id])?.lines().next().unwrap_or_default().to_string())
+    };
+    assert_eq!(line(&carried)?, format!("{carried} @tester, carried over at the migration [active]"));
+    assert_eq!(line(&remark)?, format!("{remark} @tester [active]"));
+
+    // A decision made in the comment, and one the comment cites, each name it by its author.
+    s.json(&["decision", "create", "Draw it once", "--decision", "Once.", "--from", &carried])?;
+    s.json(&["cite", &carried, "D1"])?;
+    let shown = s.text(&["decision", "show", "D1"])?;
+    assert_eq!(shown.matches("message tester, carried over at the migration: waits for").count(), 2, "{shown}");
+    let log = s.text(&["decision", "export"])?;
+    assert!(log.contains("” by tester, carried over at the migration"), "{log}");
     Ok(())
 }

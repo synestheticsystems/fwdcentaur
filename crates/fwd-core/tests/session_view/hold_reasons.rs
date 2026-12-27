@@ -146,3 +146,21 @@ async fn a_task_whose_reason_does_not_read_is_drawn_once_it_does() -> Result<()>
     }
     Ok(())
 }
+
+/// The reason a migration made a comment of is shown as it was typed, an at-sign's name and a reference
+/// that names nothing among it.
+#[tokio::test]
+async fn the_reason_a_migration_carried_over_is_shown_as_it_was_typed() -> Result<()> {
+    let t = two().await?;
+    for typed in ["waits for @tester to rule", "waits for [[the merge of 12]]"] {
+        let task = t.assigned("Draw the panel", false, false).await?;
+        ops::hold(&t.alpha, t.lead, task, "for no reason that stands").await?;
+        let trx = t.alpha.begin();
+        let comment = trx.edit(&ops::messages_about(&t.alpha, "task", task).await?.remove(0))?;
+        comment.content()?.replace(typed)?;
+        comment.add_components(Migrated { migration: "ankurah-0.10/hold-reason".into() }).await?;
+        trx.commit().await?;
+        assert!(on_hold(&t, 0).await?.0.contains(&(json!("Draw the panel"), json!(typed))), "{typed}");
+    }
+    Ok(())
+}

@@ -808,7 +808,8 @@ impl ProjectGraph {
 /// project's records through standing queries that name no project, so a record whose project
 /// changes stays in them, and it routes each change by the rules of the record's own project,
 /// through that project's graph ([`NodeGraph::graph_of`]). Nothing that lists or shows records
-/// reads through it: a list is one project's ([`ProjectGraph`]).
+/// reads through it: a list is one project's ([`ProjectGraph`]). A page's read of the messages a
+/// migration made ([`ProjectGraph::query_migrated_messages`]) goes through it, and lists none.
 #[derive(Clone)]
 pub struct NodeGraph {
     ctx: Context,

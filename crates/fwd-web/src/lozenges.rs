@@ -1041,12 +1041,7 @@ fn name_view(target: Target) -> AnyView {
         Target::Message(id) => {
             let message = Memo::new(move |_| {
                 store::message(id).map(|m| {
-                    let author = m
-                        .author()
-                        .ok()
-                        .and_then(|a| a.id().ok())
-                        .map(|a| store::handle_beside(a, &m))
-                        .unwrap_or_default();
+                    let author = message_row::author_beside(&m);
                     let words = first_words(&references::plain(&ops::text(m.content()).unwrap_or_default()));
                     (author, store::named(format!("“{words}”"), &m))
                 })
@@ -1436,7 +1431,7 @@ fn message_preview(id: EntityId) -> AnyView {
         let Some(m) = store::message(id) else {
             return view! { <p class="muted">{empty::absent(id, Some(Model::Message))}</p> }.into_any();
         };
-        let author = m.author().ok().and_then(|a| a.id().ok()).map(store::handle_of).unwrap_or_default();
+        let author = message_row::author(&m);
         let to = message_row::addressee(&m);
         view! {
             <div class="loz-preview-head">

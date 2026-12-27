@@ -11,7 +11,7 @@
 //! ([`ProjectTransaction::edit_part`](super::ProjectTransaction::edit_part)).
 
 use super::{InProject, InProjectView, ProjectGraph};
-use crate::model::Project;
+use crate::model::{Migrated, MigratedView, Project};
 use ankurah::component::{Component, Components, Projection, Views};
 use ankurah::error::RetrievalError;
 use ankurah::{Ref, View};
@@ -84,6 +84,7 @@ parts!(
     Created => CreatedView,
     Quotation => QuotationView,
     Repository => RepositoryView,
+    Migrated => MigratedView,
 );
 
 /// A tuple of parts is the parts of one record that a read names. A read may name up to eleven, so

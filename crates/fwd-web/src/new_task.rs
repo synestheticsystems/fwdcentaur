@@ -29,7 +29,7 @@ use crate::referents::Mode;
 use crate::route::{self, Route};
 use crate::scope_filter::ScopeChoice;
 use crate::session::{self, graph};
-use crate::{fmt, keys, labels, modes, panel, references, store};
+use crate::{fmt, keys, labels, message_row, modes, panel, references, store};
 use ankurah::EntityId;
 use fwd_core::former_ids::FormerIds;
 use fwd_core::ops::{self, CreateTask, Kind};
@@ -247,7 +247,7 @@ fn offered(slot: Slot) -> Vec<(&'static str, Vec<(EntityId, String)>)> {
             .iter()
             .take(MESSAGES_OFFERED)
             .map(|m| {
-                let author = m.author().ok().and_then(|a| a.id().ok()).map(store::handle_of).unwrap_or_default();
+                let author = message_row::author(m);
                 let text = references::plain(&ops::text(m.content()).unwrap_or_default());
                 (m.id(), format!("{author} “{}”", fmt::truncate(&text, 60)))
             })

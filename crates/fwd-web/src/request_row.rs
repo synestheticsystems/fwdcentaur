@@ -39,7 +39,7 @@ use crate::referents::Models;
 use crate::session::{self, graph};
 use crate::thread::{self, Hooks, Model};
 use crate::waiting::{Kind, Row, Sorted};
-use crate::{claim, empty, fmt, keys, notification_card, references, store, whose};
+use crate::{claim, empty, fmt, keys, message_row, notification_card, references, store, whose};
 use ankurah::EntityId;
 use fwd_core::model::*;
 use fwd_core::not_before;
@@ -349,7 +349,7 @@ fn title(kind: Kind, subject: EntityId) -> AnyView {
             let Some(m) = store::message(subject) else {
                 return view! { <span class="muted">{empty::absent(subject, Some(Model::Message))}</span> }.into_any();
             };
-            let asker = m.author().ok().and_then(|a| a.id().ok()).map(store::handle_of).unwrap_or_default();
+            let asker = message_row::author(&m);
             let text = references::plain(&ops::text(m.content()).unwrap_or_default());
             view! { <span class="who">{asker}</span> " " {first_line(&text, 200)} }.into_any()
         })
@@ -1005,7 +1005,7 @@ pub fn RequestRow(
         let originator: Value = n.originator().ok()?.into();
         let line = match id_at(&originator["message_id"]).and_then(store::message) {
             Some(m) => {
-                let author = m.author().ok().and_then(|a| a.id().ok()).map(store::handle_of).unwrap_or_default();
+                let author = message_row::author(&m);
                 let text = first_line(&references::plain(&ops::text(m.content()).unwrap_or_default()), 200);
                 view! { <span class="who">{author}</span> " " {text} }.into_any()
             }

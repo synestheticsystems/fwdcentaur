@@ -8,7 +8,12 @@
 //! the text (`thread::edit_box`). Beneath it hang its replies and the forwards of it (messages
 //! whose `reply_to` is this message), each drawn as the row of its own models. That row is the
 //! message's embedded mode; its list item is who wrote it and how it begins, and its full mode the
-//! row standing alone with its references.
+//! row standing alone with its references. Every place that shows a message with its author names them
+//! as [`author`] does.
+
+mod author;
+
+pub use author::{author, author_beside};
 
 use crate::lozenges::{self, Target};
 use crate::referents::{Child, Listing, Models};
@@ -72,7 +77,7 @@ pub fn addressee(m: &MessageView) -> Option<String> {
 /// own only when it is another still (`store::handle_beside`).
 pub fn name(id: EntityId) -> Option<String> {
     let m = store::message(id)?;
-    let author = m.author().ok().and_then(|a| a.id().ok()).map(|a| store::handle_beside(a, &m)).unwrap_or_default();
+    let author = author_beside(&m);
     let text = references::plain(&ops::text(m.content()).unwrap_or_default());
     Some(store::named(format!("{author} “{}”", fmt::truncate(&text, 60)), &m))
 }
@@ -90,7 +95,7 @@ pub fn list_item(id: EntityId) -> AnyView {
             let absent = format!("{}: {}", fmt::short(id), empty::absent(id, Some(Model::Message)));
             return view! { <span class="list-item muted">{absent}</span> }.into_any();
         };
-        let author = m.author().ok().and_then(|a| a.id().ok()).map(store::handle_of).unwrap_or_default();
+        let author = author(&m);
         let text = references::plain(&ops::text(m.content()).unwrap_or_default());
         let first = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("").to_string();
         let resolved = m.status().ok() == Some(MessageStatus::Resolved);
@@ -149,7 +154,7 @@ pub fn MessageRow(state: ThreadState, at: RowAt) -> impl IntoView {
     // closure, which redraws when the message changes.
     let message = Memo::new(move |_| store::message(id));
     let author_id = move || message.get().and_then(|m| m.author().ok()).and_then(|r| r.id().ok());
-    let author = move || author_id().map(store::handle_of);
+    let author = move || message.get().map(|m| author(&m));
     let to = move || message.get().and_then(|m| addressee(&m));
     let meta = move || {
         message.get().map(|m| {

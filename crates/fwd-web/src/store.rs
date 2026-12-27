@@ -92,6 +92,9 @@ struct Store {
     messages: Option<Records<MessageView>>,
     anchors: Option<Records<CodeAnchorView>>,
     decisions: Option<Records<DecisionView>>,
+    /// The messages a migration made, of every project, each with its mark: which of the messages
+    /// the page shows, from wherever it reads them, are such ([`is_migrated`]). They are few.
+    migrated_messages: Option<LiveQuery<(MessageView, MigratedView)>>,
     /// Whether the daemon has answered every standing query above (`standing_loaded`).
     answered: ArcRwSignal<bool>,
     /// The ids readers meet that the queries above list no record by, and what the daemon answers
@@ -163,12 +166,20 @@ pub enum Collection {
     Messages,
     Anchors,
     Decisions,
+    /// The messages a migration made, which every page that names a message's author reads.
+    MigratedMessages,
 }
 
 impl Collection {
     /// Every collection: the app's pages read them all between them.
-    pub const ALL: [Collection; 5] =
-        [Collection::Scopes, Collection::Principals, Collection::Messages, Collection::Anchors, Collection::Decisions];
+    pub const ALL: [Collection; 6] = [
+        Collection::Scopes,
+        Collection::Principals,
+        Collection::Messages,
+        Collection::Anchors,
+        Collection::Decisions,
+        Collection::MigratedMessages,
+    ];
 }
 
 static STORE: OnceLock<SendWrapper<Store>> = OnceLock::new();
@@ -229,6 +240,9 @@ pub fn open_with(tasks: Tasks, reads: &[Collection]) -> Result<(), String> {
     let decisions = named(Collection::Decisions)
         .then(|| records(&graph, graph.query_all::<DecisionView>()).map_err(refused("decisions")))
         .transpose()?;
+    let migrated_messages = named(Collection::MigratedMessages)
+        .then(|| graph.query_migrated_messages().map_err(refused("migrated messages")))
+        .transpose()?;
     // Watched from before any of them answers, so that every arrival is heard.
     let (arrivals, ends) = (Arrivals::default(), Ends::default());
     let mut watching = vec![
@@ -237,6 +251,7 @@ pub fn open_with(tasks: Tasks, reads: &[Collection]) -> Result<(), String> {
         ends.watch(relations_elsewhere.live().live(), RelationRead::MadeElsewhere),
         arrivals.watch(&projects),
     ];
+    watching.extend(migrated_messages.as_ref().map(|query| arrivals.hear(query, |(message, _)| message.id())));
     for records in [
         Some(arrivals.watch_records(&tasks)),
         Some(arrivals.watch_records(&relations)),
@@ -264,6 +279,7 @@ pub fn open_with(tasks: Tasks, reads: &[Collection]) -> Result<(), String> {
         messages,
         anchors,
         decisions,
+        migrated_messages,
         answered: ArcRwSignal::new(false),
         former_id_lookups,
         arrivals,
@@ -316,6 +332,10 @@ fn anchor_records(store: &Store) -> &Records<CodeAnchorView> {
 fn decision_records(store: &Store) -> &Records<DecisionView> {
     opened(&store.decisions, Collection::Decisions)
 }
+/// The messages a migration made, which the page lists nowhere.
+fn migrated_messages(store: &Store) -> &LiveQuery<(MessageView, MigratedView)> {
+    opened(&store.migrated_messages, Collection::MigratedMessages)
+}
 
 pub fn tasks() -> Vec<(TaskView, TaskParts)> {
     store().tasks.listed.get()
@@ -339,6 +359,18 @@ pub fn messages() -> Vec<MessageView> {
 /// a closure, which then runs again when that changes.
 pub fn messages_answer() -> Answer {
     standing_answer(&message_records(store()).listed)
+}
+
+/// Whether a migration made the message `message`, of whichever project, as far as the page has read
+/// ([`migrated_answer`]): read inside a closure, which then runs again when it learns of the mark.
+pub fn is_migrated(message: EntityId) -> bool {
+    member(migrated_messages(store()), message).is_some()
+}
+
+/// What the page can say of a message that [`is_migrated`] does not find, as [`messages_answer`] says
+/// it: that no migration made it only once the daemon has answered the query.
+pub fn migrated_answer() -> Answer {
+    standing_answer(migrated_messages(store()))
 }
 
 /// What the page can say of a record that `query`, a standing query, does not hold: the query keeps
@@ -426,6 +458,9 @@ async fn record_the_daemons_answer() {
     }
     if let Some(decisions) = &store.decisions {
         answers.push(("decisions", decisions.listed.wait_durable_answered().await));
+    }
+    if let Some(migrated) = &store.migrated_messages {
+        answers.push(("migrated messages", migrated.wait_durable_answered().await));
     }
     for (what, answer) in answers {
         if let Err(e) = answer {

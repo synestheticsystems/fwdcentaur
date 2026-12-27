@@ -4,7 +4,7 @@
 
 use super::{
     among, answers_to, comparing, equals, open_questions_by, open_questions_to, selecting, touching,
-    unfinished_tasks_assigned_to, unfinished_tasks_assigned_to_any, ProjectGraph, RecordViews,
+    unfinished_tasks_assigned_to, unfinished_tasks_assigned_to_any, NodeGraph, ProjectGraph, RecordViews,
 };
 use crate::model::*;
 use ankurah::ankql::ast::{ComparisonOperator, Parsed, Predicate};
@@ -73,6 +73,15 @@ impl ProjectGraph {
     /// own conversation.
     pub fn query_messages_about(&self, field: &str, about: EntityId) -> Result<LiveQuery<MessageView>, RetrievalError> {
         self.ctx.query::<Message>(selecting(equals(field, Value::Ref(about))))
+    }
+
+    /// A live query on every message a migration made, of every project, each with its mark: by which a
+    /// page tells such a message wherever it shows one, among its project's, in a reference or in a
+    /// notification (`crate::migrated`). It names no property of the mark: where no record of the store
+    /// carries it, the store's engine would answer a selection that does by loading every record it
+    /// holds.
+    pub fn query_migrated_messages(&self) -> Result<LiveQuery<(MessageView, MigratedView)>, RetrievalError> {
+        NodeGraph::new(self.ctx.clone()).query_all()
     }
 
     /// A live query on every project of the node: the names by which a page names a record of
