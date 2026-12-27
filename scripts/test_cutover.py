@@ -7,7 +7,9 @@ two folders is the real one."""
 import json
 import os
 import re
+import shutil
 import signal
+import subprocess
 import sys
 import unittest
 from pathlib import Path
@@ -179,6 +181,23 @@ class RunsRefused(CutoverTest):
             with self.subTest(report=report):
                 self.assert_refused_with_the_daemon_at_work(machine, machine.cutover("forward", report=report), 1, reason)
                 self.assertFalse(report.exists())
+
+    def test_a_run_with_no_daemon_or_with_that_of_another_folder_is_refused(self):
+        for direction in DIRECTIONS:
+            with self.subTest(direction=direction, answers="no daemon"):
+                machine = self.machine("ankurah-0.10", DIRECTIONS[direction][0])
+                self.daemon = None
+                ended = machine.cutover(direction)
+                self.assert_refused_with_the_daemon_at_work(machine, ended, 1, f"no daemon answers through {machine.runtime}")
+            with self.subTest(direction=direction, answers="the daemon of another folder"):
+                machine = self.machine("ankurah-0.10", DIRECTIONS[direction][0])
+                another = machine.home / "another-folder"
+                shutil.copytree(machine.data, another)
+                machine.start_daemon(FWD_DATA_DIR=str(another))
+                self.daemon = machine.daemon()
+                ended = machine.cutover(direction)
+                self.assert_refused_with_the_daemon_at_work(machine, ended, 1, f"does not name --data-dir {machine.data}: ")
+                self.assertEqual(machine.standing(), DIRECTIONS[direction][0])
 
     def test_a_run_that_meets_no_installed_fwd_or_an_answer_it_cannot_read_says_so_and_changes_nothing(self):
         for direction, build in (("forward", "old"), ("back", "new")):
@@ -395,6 +414,50 @@ class RunsStoppedWhileTheToolWorks(CutoverTest):
         self.assert_rests(machine, CONVERTED)
         machine.converter_does = ""
         steps.finish("forward")
+
+
+class LocksThatAnotherHolds(CutoverTest):
+    """A command that starts a daemon holds the one lock, and a daemon that serves the other. Whoever has
+    either is not driven over."""
+
+    def another_waits_for(self, machine, name):
+        """A process that takes the lock `name` as soon as it is free, and keeps it."""
+        takes = "import fcntl, sys, time; file = open(sys.argv[1], 'a'); print('waits', flush=True); fcntl.flock(file, fcntl.LOCK_EX); time.sleep(600)"
+        another = subprocess.Popen([sys.executable, "-c", takes, machine.runtime / name], stdout=subprocess.PIPE, text=True)
+        self.addCleanup(another.stdout.close)
+        self.addCleanup(another.wait)
+        self.addCleanup(another.kill)
+        self.assertEqual(another.stdout.readline(), "waits\n")
+        return another
+
+    def test_a_run_ends_with_the_daemon_at_work_while_a_command_holds_the_bootstrap_lock(self):
+        for direction, (before, _, _, incoming) in DIRECTIONS.items():
+            with self.subTest(direction=direction):
+                machine = self.switchable("ankurah-0.10", direction)
+                daemon, another = machine.daemon(), self.another_waits_for(machine, "daemon.bootstrap.lock")
+                wait_until(lambda: machine.lock_is_held("daemon.bootstrap.lock"), "the other process to have the lock")
+                machine.limits = {"LOCK_WAIT": 1}
+                ended = machine.cutover(direction)
+                self.assertEqual(ended.status, 1, ended.said)
+                self.assertRegex(ended.said, "the bootstrap lock at .* is held by another process")
+                self.assertIn("nothing is switched over", ended.said)
+                self.assertNotIn("stopping the daemon", ended.said)
+                another.kill()
+                another.wait()
+                self.assert_rests(machine, before, serving="old" if incoming == "new" else "new")
+                self.assertEqual(machine.daemon(), daemon)
+
+    def test_a_run_switches_nothing_where_another_gets_the_lifetime_lock_as_the_daemon_ends(self):
+        for direction, (before, _, _, _) in DIRECTIONS.items():
+            with self.subTest(direction=direction):
+                machine = self.switchable("ankurah-0.10", direction)
+                another = self.another_waits_for(machine, "daemon.lock")
+                ended = machine.cutover(direction)
+                self.assertRegex(ended.said, "the lifetime lock at .* is held by another process")
+                self.assertNotIn("backing up", ended.said)
+                another.kill()
+                another.wait()
+                self.assert_undone(machine, ended, before)
 
 
 class RunsThatFail(CutoverTest):
