@@ -1,13 +1,14 @@
-//! A record of several components. A record of fwd's is one entity, and one of its components
-//! names its project: fwd's own component of the kind (`Task`, `Scope`), or, where none of the
-//! kind's components names one, as an intention's and a message's do not, the
-//! [`Placement`](crate::model::Placement) fwd puts on it. The graph reads a record through the view of
-//! that component, alone or beside the views of its other components ([`RecordViews`], [`Parts`]), by
-//! one family of reads and under one rule: a list reads the components in one selection that carries the project, and a record read by
-//! its id is the project's, or followed into whichever project it is in. A record is made with every
-//! component of its kind at once, the one that names the project first ([`NewRecord`]). A component
-//! that only some records carry is read from the record ([`ProjectGraph::component_of`]), and a
-//! component other than the one that names the project is changed through the view that names it
+//! A record of several components. A record of fwd's is one entity, and one of its components names
+//! its project: fwd's own component of the kind (`Task`, `Scope`), or, where none of the kind's
+//! components names one, as an intention's and a message's do not, the
+//! [`Placement`](crate::model::Placement) fwd puts on it. The graph reads a record through the view
+//! of that component, alone or beside the views of its other components ([`RecordViews`],
+//! [`Parts`]), by one family of reads and under one rule: a list reads the components in one
+//! selection that carries the project, and a record read by its id is the project's, or followed
+//! into whichever project it is in. A record is made with every component of its kind at once, the
+//! one that names the project first ([`NewRecord`]). A component that only some records carry is
+//! read from the record ([`ProjectGraph::component_of`]), and a component other than the one that
+//! names the project is changed through the view that names it
 //! ([`ProjectTransaction::edit_part`](super::ProjectTransaction::edit_part)).
 
 use super::{InProject, InProjectView, ProjectGraph};

@@ -996,9 +996,9 @@ pub fn task_scope(task: EntityId) -> Option<EntityId> {
     store::scopes_of_task(task).first().copied()
 }
 
-/// The scope the work of a question, whose routing is `m`, is in: the scope it asks, for one asked of no one in particular;
-/// else the scope it names, the scope its task is worked in, or the scope its decision governs,
-/// as the Questions page places it (`questions.rs`).
+/// The scope the work of a question, whose routing is `m`, is in: the scope it asks, for one asked
+/// of no one in particular; else the scope it names, the scope its task is worked in, or the scope
+/// its decision governs, as the Questions page places it (`questions.rs`).
 pub fn question_scope(m: &MessageRoutingView) -> Option<EntityId> {
     let context: Value = m.context().map(Into::into).unwrap_or(Value::Null);
     if context[ops::ASKS_KEY].as_str() == Some(ops::ASKS_PROJECT) {

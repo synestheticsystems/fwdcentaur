@@ -252,13 +252,13 @@ impl Question {
     }
 }
 
-/// The scopes the message whose routing is `m` is about, so that the page lists a question under the scopes of the
-/// work it asks about: the scope it names (a question about the scope itself), else the scopes the
-/// task it is about is worked in, each of them, read through the page's index of relations by
-/// their ends (`store::scopes_of_task`), else the scope the decision it is about is attached to
-/// (`governs` holding each attached decision's scope). None when it is about none of these: about
-/// nothing, about a highlight alone, about a task worked in no scope or a ruling for the whole
-/// project. A reply, a forward among them, carries what the message it answers is about
+/// The scopes the message whose routing is `m` is about, so that the page lists a question under
+/// the scopes of the work it asks about: the scope it names (a question about the scope itself),
+/// else the scopes the task it is about is worked in, each of them, read through the page's index
+/// of relations by their ends (`store::scopes_of_task`), else the scope the decision it is about is
+/// attached to (`governs` holding each attached decision's scope). None when it is about none of
+/// these: about nothing, about a highlight alone, about a task worked in no scope or a ruling for
+/// the whole project. A reply, a forward among them, carries what the message it answers is about
 /// (`ops::post_message`), so a question forwarded stays where it was.
 fn scope_about(m: &MessageRoutingView, governs: &HashMap<EntityId, EntityId>) -> Vec<EntityId> {
     let named = m.scope().ok().flatten().and_then(|r| r.id().ok());

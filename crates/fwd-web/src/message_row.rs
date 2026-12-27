@@ -57,11 +57,11 @@ pub fn listing(parent: EntityId, link: Link, query: Option<&Query>) -> Listing<E
     }
 }
 
-/// Whom a message asks, as its routing says, when it asks someone: a principal's handle; for a question asked of no one
-/// in particular (`asks: project`), "the scope" and the name of the scope it asks, whose triage
-/// agent answers it (`asks_scope`), or "the project" for one that asks no scope, which the triage
-/// agent that serves the whole project answers (docs/DECISIONS.md, D122). A `to` that is no
-/// principal's id is shown as the word it holds.
+/// Whom a message asks, as its routing says, when it asks someone: a principal's handle; for a
+/// question asked of no one in particular (`asks: project`), "the scope" and the name of the scope
+/// it asks, whose triage agent answers it (`asks_scope`), or "the project" for one that asks no
+/// scope, which the triage agent that serves the whole project answers (docs/DECISIONS.md, D122). A
+/// `to` that is no principal's id is shown as the word it holds.
 pub fn addressee(routing: &MessageRoutingView) -> Option<String> {
     let context: Value = routing.context().map(Into::into).unwrap_or(Value::Null);
     if context[ops::ASKS_KEY].as_str() == Some(ops::ASKS_PROJECT) {

@@ -1,15 +1,15 @@
 //! A record of several components through its project's graph (`fwd_core::project_graph`,
 //! `record`), shown on an intention, which is built on the Commons' components and placed in its
-//! project by fwd's `Placement`: one creation makes it whole, by one event, as it makes a quotation,
-//! a repository, a task and a message, and none makes a record of another project; the reads that serve a record of
-//! one component list it in its project alone, read it by its id and follow it from another project,
-//! through its placement and its other components, and none of them finds a record that lacks a
-//! component the read names; a second node of the same SQLite store reads it, and changes a
-//! component it has not read through the view that names the project, and none the record does not
-//! carry; a change aimed at another project's record is refused, and nothing of its transaction is
-//! written; the two live reads a page keeps hold it through each of its views; and one no project
-//! placed is no record of fwd's. That each read finds an intention whatever it leaves out is tested
-//! in `intention_reads.rs`.
+//! project by fwd's `Placement`: one creation makes it whole, by one event, as it makes a
+//! quotation, a repository, a task and a message, and none makes a record of another project; the
+//! reads that serve a record of one component list it in its project alone, read it by its id and
+//! follow it from another project, through its placement and its other components, and none of them
+//! finds a record that lacks a component the read names; a second node of the same SQLite store
+//! reads it, and changes a component it has not read through the view that names the project, and
+//! none the record does not carry; a change aimed at another project's record is refused, and
+//! nothing of its transaction is written; the two live reads a page keeps hold it through each of
+//! its views; and one no project placed is no record of fwd's. That each read finds an intention
+//! whatever it leaves out is tested in `intention_reads.rs`.
 
 use ankurah::changes::ChangeSet;
 use ankurah::error::{MutationError, RetrievalError};
