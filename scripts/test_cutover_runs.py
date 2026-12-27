@@ -1,0 +1,81 @@
+"""What cutover.py leaves when a run ends well, for every hop and in both directions, and how it calls
+the programs that it is given."""
+
+import os
+import time
+from pathlib import Path
+
+import cutover
+from cutover_testing.case import CutoverTest
+from cutover_testing.machine import PROJECT, sha256
+from cutover_testing.states import NEW_PAIR, OLD_PAIR
+
+
+class RunsThatEndWell(CutoverTest):
+    def test_forward_and_back_twice_leave_each_pair_in_place_and_every_write_kept(self):
+        for hop in cutover.HOPS:
+            with self.subTest(hop=hop):
+                machine = self.switchable(hop, "forward")
+                for turn in ("first", "second"):
+                    machine.report = machine.home / f"{turn}-report"
+                    ended = machine.cutover("forward")
+                    self.assertEqual(ended.status, 0, ended.said)
+                    self.assert_rests(machine, NEW_PAIR, serving="new")
+                    machine.run_fwd("note", f"written after the {turn} cutover")
+
+                    ended = machine.cutover("back")
+                    self.assertEqual(ended.status, 0, ended.said)
+                    self.assert_rests(machine, OLD_PAIR, serving="old")
+                    notes = machine.store_in(machine.path("data.new"), machine.new)["notes"]
+                    self.assertEqual(notes, [f"written after the {turn} cutover"])
+                    self.assertEqual(machine.store_in(machine.data, machine.old)["notes"], [])
+
+                    # The names a next forward and back need free.
+                    os.rename(machine.path("data.new"), machine.home / f"kept-after-the-{turn}")
+                    machine.path("fwd.new").unlink()
+
+    def test_what_tells_the_builds_and_the_projects_apart_is_said_before_the_daemon_is_stopped(self):
+        machine = self.switchable("ankurah-0.10", "forward")
+        ended = machine.cutover("forward")
+        before = ended.said[:ended.said.index("holding the bootstrap lock")]
+        for binary, build in ((machine.fwd, "old"), (machine.staged, "new")):
+            checksum = next(checksum for checksum, its in machine.builds.items() if its == build)
+            self.assertIn(f"SHA-256 {checksum}  {binary}", before)
+        for program in (machine.converter, machine.judge):
+            self.assertIn(f"SHA-256 {sha256(program)}  {program}", before)
+        self.assertIn(f"{PROJECT}: tasks, relations, decisions (4, 2, 1)", before)
+
+    def test_the_tool_is_called_with_what_its_hop_gives_it_while_both_locks_are_held(self):
+        for hop, its in cutover.HOPS.items():
+            with self.subTest(hop=hop):
+                machine = self.switchable(hop, "forward")
+                ended = machine.cutover("forward")
+                self.assertEqual(ended.status, 0, ended.said)
+                expected = ["--from", machine.data, "--to", machine.path("data.new")]
+                if hop == "ankurah-0.10":
+                    expected += ["--old-fwd", machine.fwd, "--judge", machine.judge, "--report", machine.report]
+                self.assertEqual(machine.called(), {"arguments": [str(part) for part in expected], "locks held": True})
+
+    def test_the_backup_takes_no_earlier_one_away(self):
+        machine = self.switchable("ankurah-0.10", "forward")
+        earlier = [machine.backups / f"backup-of-{day}" for day in ("monday", "tuesday")]
+        for age, backup in enumerate(reversed(earlier), start=1):
+            backup.mkdir()
+            os.utime(backup, times=(time.time() - age * 86400,) * 2)
+        ended = machine.cutover("forward")
+        self.assertEqual(ended.status, 0, ended.said)
+        there = set(machine.backups.iterdir())
+        self.assertLess(set(earlier), there)
+        self.assertEqual(len(there), 3, "with that of this run")
+
+    def test_what_the_tool_says_on_its_error_stream_is_told_though_it_ended_well(self):
+        machine = self.switchable("ankurah-0.10", "forward")
+        machine.converter_does = "warns"
+        ended = machine.cutover("forward")
+        self.assertEqual(ended.status, 0, ended.said)
+        self.assertIn("the hop's tool said on its error stream: a copy of the store is left behind", ended.said)
+
+    def test_the_one_store_is_no_file_beside_the_stores_by_either_name(self):
+        machine = self.machine("ankurah-0.10", NEW_PAIR)
+        for folder in (machine.data, machine.path("data.old")):
+            self.assertEqual(set(cutover.files_beside_stores(folder)), {Path("projects.toml")})

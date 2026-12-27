@@ -1,0 +1,117 @@
+"""What cutover.py leaves when a run fails, or is stopped by a signal or a kill, at each change of state,
+for every hop, in both directions and in the undo; and that the steps by hand finish what a kill leaves."""
+
+import signal
+
+import cutover
+from cutover_testing.case import CutoverTest, IN_THE_UNDO, at, undone
+from cutover_testing.machine import wait_until
+from cutover_testing.states import BEFORE_FORWARD, CONVERTED, DIRECTIONS
+from cutover_testing.steps_by_hand import StepsByHand
+
+
+class RunsStopped(CutoverTest):
+    """Each run is stopped at one change of state. A kill after a change leaves what a kill before
+    the next one does, so the kills are before each change and after the last; a signal does not, since
+    the script holds it back while it makes a change and notes it."""
+
+    def test_a_kill_during_the_backup_leaves_a_partial_one_that_is_cleared_by_hand(self):
+        machine = self.switchable("ankurah-0.10", "forward")
+        machine.faults = [f"{machine.old}:backup-killed-with-its-caller"]
+        ended = machine.cutover("forward")
+        self.assertEqual(ended.status, -signal.SIGKILL, ended.said)
+        self.assertEqual(len(list(machine.backups.glob("*.partial"))), 1)
+        self.assert_rests(machine, BEFORE_FORWARD)
+        StepsByHand(self, machine).finish("forward")
+
+    def test_a_failure_before_any_change_is_undone(self):
+        for hop, direction, change, _, _ in self.changes():
+            with self.subTest(hop=hop, direction=direction, change=change):
+                machine = self.switchable(hop, direction)
+                ended = machine.cutover(direction, at(change, "before", "failure"))
+                self.assertIn(f"FAILED: made to fail before the {change}", ended.said)
+                self.assert_undone(machine, ended, undone(direction, change, "before"))
+
+    def test_a_signal_on_either_side_of_any_change_is_undone_until_the_daemon_has_answered(self):
+        for hop, direction, change, _, after in self.changes():
+            for side in ("before", "after"):
+                with self.subTest(hop=hop, direction=direction, change=change, side=side):
+                    machine = self.switchable(hop, direction)
+                    ended = machine.cutover(direction, at(change, side, "SIGTERM"))
+                    if (change, side) == ("answer", "after"):
+                        self.assertEqual(ended.status, 1, ended.said)
+                        self.assertIn("FAILED AFTER THE SWITCH: received SIGTERM", ended.said)
+                        self.assert_rests(machine, after, serving=DIRECTIONS[direction][3])
+                    else:
+                        self.assertIn("FAILED: received SIGTERM", ended.said)
+                        self.assert_undone(machine, ended, undone(direction, change, side))
+
+    def test_a_kill_between_any_two_changes_leaves_what_the_steps_by_hand_finish(self):
+        for hop, direction, change, before, after in self.changes():
+            for side, standing in self.kills(change, before, after, last="answer"):
+                with self.subTest(hop=hop, direction=direction, change=change, side=side):
+                    machine = self.switchable(hop, direction)
+                    ended = machine.cutover(direction, at(change, side, "SIGKILL"))
+                    self.assertEqual(ended.status, -signal.SIGKILL, ended.said)
+                    started = change == "answer"
+                    if started:
+                        wait_until(machine.daemon, "the daemon that the killed run started")
+                    self.assert_rests(machine, standing, serving=DIRECTIONS[direction][3] if started else None)
+                    if hop == "ankurah-0.10":
+                        StepsByHand(self, machine).finish(direction)
+
+    def test_two_signals_that_come_together_are_undone_as_one(self):
+        machine = self.switchable("ankurah-0.10", "forward")
+        ended = machine.cutover("forward", at("exchange", "before", "SIGTERM"), at("exchange", "before", "SIGHUP"))
+        self.assert_undone(machine, ended, CONVERTED)
+
+    def test_an_undo_that_fails_leaves_what_the_steps_by_hand_finish_and_says_where_they_are(self):
+        for hop, direction, change, before, _ in self.changes_of_the_undo():
+            with self.subTest(hop=hop, direction=direction, change=change):
+                machine = self.switchable(hop, direction)
+                self.make_the_next_daemon_refuse(machine, direction)
+                ended = machine.cutover(direction, at(change, "before", "failure", call=IN_THE_UNDO))
+                self.assertEqual(ended.status, 2, ended.said)
+                self.assertIn(f"THE UNDO FAILED: made to fail before the {change}", ended.said)
+                self.assert_names_its_steps(machine, ended.said)
+                self.assert_rests(machine, before)
+                if hop == "ankurah-0.10":
+                    StepsByHand(self, machine).finish(direction)
+
+    def test_a_kill_between_any_two_changes_of_the_undo_leaves_what_the_steps_by_hand_finish(self):
+        for hop, direction, change, before, after in self.changes_of_the_undo():
+            for side, standing in self.kills(change, before, after, last="exchange"):
+                with self.subTest(hop=hop, direction=direction, change=change, side=side):
+                    machine = self.switchable(hop, direction)
+                    self.make_the_next_daemon_refuse(machine, direction)
+                    ended = machine.cutover(direction, at(change, side, "SIGKILL", call=IN_THE_UNDO))
+                    self.assertEqual(ended.status, -signal.SIGKILL, ended.said)
+                    self.assert_rests(machine, standing)
+                    if hop == "ankurah-0.10":
+                        StepsByHand(self, machine).finish(direction)
+
+    def test_a_signal_during_the_undo_does_not_cut_it_short(self):
+        for hop, direction, change, _, _ in self.changes_of_the_undo():
+            with self.subTest(hop=hop, direction=direction, change=change):
+                machine = self.switchable(hop, direction)
+                self.make_the_next_daemon_refuse(machine, direction)
+                ended = machine.cutover(direction, at(change, "before", "SIGTERM", call=IN_THE_UNDO))
+                self.assert_undone(machine, ended, undone(direction))
+
+    def kills(self, change, before, after, last):
+        return [("before", before), ("after", after)] if change == last else [("before", before)]
+
+    def changes(self):
+        for hop in cutover.HOPS:
+            for direction, (_, changes, _, _) in DIRECTIONS.items():
+                for change, before, after in changes:
+                    yield hop, direction, change, before, after
+
+    def changes_of_the_undo(self):
+        for hop in cutover.HOPS:
+            for direction, (_, _, changes, _) in DIRECTIONS.items():
+                for change, before, after in changes:
+                    yield hop, direction, change, before, after
+
+    def make_the_next_daemon_refuse(self, machine, direction):
+        machine.faults = [f"{machine.new if direction == 'forward' else machine.old}:refuses"]

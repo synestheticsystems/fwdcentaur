@@ -1,5 +1,5 @@
 """A scratch machine: a data folder, a runtime folder and an installed fwd of its own, laid out where
-a person's are, with the stand-ins of this folder for every program cutover.py is given."""
+a person's are, with a stand-in for every program cutover.py is given."""
 
 import fcntl
 import hashlib
@@ -54,7 +54,7 @@ class ScratchMachine:
 
     def write_program(self, stand_in, path, **constants):
         """A copy of a stand-in with its constants written in, so that two builds differ by their bytes."""
-        source = (HERE / f"{stand_in}.py").read_text()
+        source = (HERE / "stand_ins" / f"{stand_in}.py").read_text()
         if constants:
             unnamed = f"{', '.join(constants)} = {', '.join(['"unnamed"'] * len(constants))}"
             assert unnamed in source, unnamed

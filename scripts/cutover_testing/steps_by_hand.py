@@ -4,8 +4,8 @@ below its heading, and run in the shell a person has on macOS."""
 import re
 import subprocess
 
-from cutover_stand_ins.machine import PROJECT, SCRIPT
-from cutover_stand_ins.states import DIRECTIONS
+from cutover_testing.machine import PROJECT, SCRIPT
+from cutover_testing.states import DIRECTIONS
 
 BY_HAND = SCRIPT.with_name("cutover-ankurah-0.10-by-hand.md")
 
