@@ -67,6 +67,8 @@ pub fn read<F: Format>(file: &StoreFile, side: Side, findings: &mut Findings) ->
     let mut unreadable = |id: &str, what: &str, error: DecodeError| {
         findings.in_store(Check::Undecodable, side, Id::from_text(id), Some(format!("{what}: {error}")));
     };
+    // What a second row would replace unseen, by the record it is of, where it is of one.
+    let mut twice = Vec::new();
     let mut events = Vec::new();
     for row in file.events()? {
         match F::event(&row) {
@@ -78,7 +80,9 @@ pub fn read<F: Format>(file: &StoreFile, side: Side, findings: &mut Findings) ->
     for row in file.states()? {
         match state::<F>(&row) {
             Ok((id, state)) => {
-                states.insert(id, state);
+                if states.insert(id, state).is_some() {
+                    twice.push((Some(id), "a state"));
+                }
             }
             Err(error) => unreadable(&row.id, "a state", error),
         }
@@ -101,17 +105,24 @@ pub fn read<F: Format>(file: &StoreFile, side: Side, findings: &mut Findings) ->
                 None => unreadable("", "a row of a component's table", DecodeError::Id),
             }
         }
-        tables.insert(component, ComponentTable { name, ids });
+        if tables.insert(component, ComponentTable { name, ids }).is_some() {
+            twice.push((None, "a component's table"));
+        }
     }
     let mut memberships: BTreeMap<Component, BTreeSet<Id>> = BTreeMap::new();
     for (id, key) in file.memberships()? {
         match (Id::from_text(&id), F::component(&key)) {
             (Some(record), Ok(component)) => {
-                memberships.entry(component).or_default().insert(record);
+                if !memberships.entry(component).or_default().insert(record) {
+                    twice.push((Some(record), "a membership"));
+                }
             }
             (None, _) => unreadable(&id, "a membership", DecodeError::Id),
             (_, Err(error)) => unreadable(&id, "a membership", error),
         }
+    }
+    for (record, what) in twice {
+        findings.in_store(Check::RecordedTwice, side, record, Some(what.to_owned()));
     }
     Ok(Store::new(events, states, tables, memberships))
 }

@@ -59,8 +59,9 @@ folders write the same report.
 **That the old store is read rightly.** Every blob decodes and encodes back to its bytes; every event's id is
 the hash of the event; every record has one creation event, and every other event names parents of the same
 record at the generations it says; every head is the events that no other names; every value is of the
-kind its property declares, and is what the record's events give. Nothing is attested and no event names an
-author. Where one of these does not hold nothing is compared.
+kind its property declares, and is what the record's events give. No record has two states, and no membership and no
+component's table is listed twice. Nothing is attested and no event names an author. Where one of these does not hold
+nothing is compared.
 
 **That the new store holds together by itself.** The same, and: the catalog defines every component and every
 property in use, each component under a label of its own; every text is what the record's edits give when

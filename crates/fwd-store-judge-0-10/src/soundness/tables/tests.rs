@@ -78,6 +78,37 @@ fn a_component_s_table_without_a_member_or_with_a_stranger_is_a_fault() {
     );
 }
 
+/// Makes a table anew without the key that keeps a row from standing in it twice.
+fn without_its_key(table: &str) -> String {
+    format!(
+        r#"ALTER TABLE "{table}" RENAME TO "keyed"; CREATE TABLE "{table}" AS SELECT * FROM "keyed"; DROP TABLE "keyed";"#
+    )
+}
+
+#[test]
+fn a_member_s_row_that_stands_twice_does_not_make_up_for_one_that_is_missing() {
+    let things = Things::new();
+    let sql = format!(
+        r#"{} DELETE FROM "thing" WHERE "id" = '{}'; INSERT INTO "thing" SELECT * FROM "thing""#,
+        without_its_key("thing"),
+        things.first
+    );
+    assert_eq!(faults_after(&things, &sql), [Check::TableRowsNotTheMembers].into());
+}
+
+#[test]
+fn a_state_a_membership_or_a_component_s_table_that_the_engine_s_tables_give_twice_is_a_fault() {
+    let things = Things::new();
+    for (table, row) in [
+        ("_ankurah_entity", format!(r#""id" = '{}'"#, things.first)),
+        ("_ankurah_entity_model", format!(r#""entity_id" = '{}'"#, things.first)),
+        ("_ankurah_sqlite_model_map", r#""materialization_table_name" = 'thing'"#.to_owned()),
+    ] {
+        let sql = format!(r#"{} INSERT INTO "{table}" SELECT * FROM "{table}" WHERE {row}"#, without_its_key(table));
+        assert_eq!(faults_after(&things, &sql), [Check::RecordedTwice].into(), "{table}");
+    }
+}
+
 #[test]
 fn a_table_that_no_component_has_is_a_fault() {
     let sql = r#"CREATE TABLE "things_kept" ("id" TEXT)"#;

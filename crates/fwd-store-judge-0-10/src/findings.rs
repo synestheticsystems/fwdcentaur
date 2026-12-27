@@ -47,6 +47,7 @@ checks! {
     LabelOfTwoComponents => "two components have one label",
     FileDamaged => "SQLite's integrity check does not say ok",
     OrderedMapHoldsEntries => "the engine's ordered maps hold entries, which nothing of fwd's writes",
+    RecordedTwice => "a record has two states, or a membership or a component's table is listed twice",
     MembershipRowsNotOfEvents => "the engine's list of memberships is not what the events add",
     TableRowsNotTheMembers => "a component's table does not have one row for each member",
     ColumnNotThePresentValue => "a column of a component's table does not hold the present value",

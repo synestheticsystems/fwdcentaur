@@ -40,7 +40,7 @@ pub fn check_rows(store: &Store, file: &StoreFile, findings: &mut Findings) -> R
     for (component, expected) in &members {
         let name = store.catalog.name_of_component(*component);
         let ids = store.tables.get(component).map(|table| table.ids.as_slice()).unwrap_or_default();
-        if ids.len() != expected.len() || !ids.iter().all(|id| expected.contains(id)) {
+        if ids.len() != expected.len() || ids.iter().copied().collect::<BTreeSet<_>>() != *expected {
             findings.in_store(Check::TableRowsNotTheMembers, Side::New, None, Some(name));
         }
         if let Some(table) = store.tables.get(component) {
