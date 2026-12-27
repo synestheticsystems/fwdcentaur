@@ -17,7 +17,7 @@ use command::fwd_in;
 use common::Scratch;
 use fwd_core::anchoring;
 use fwd_core::daemon::{self, Autostart};
-use fwd_core::intentions;
+use fwd_core::intentions::{self, IntentionParts};
 use fwd_core::messages;
 use fwd_core::model::*;
 use fwd_core::ops::{self, CreateDecision, CreateScope, CreateTask, MessageContext};
@@ -184,6 +184,31 @@ async fn whole_messages(client: &daemon::Client) -> Result<Vec<Value>> {
     Ok(found)
 }
 
+/// Every task, scope, decision and intention of the project, as a list reads them, by their ids. A read
+/// of all of a kind finds a record only by the table the store keeps for each of its components;
+/// `fwd <kind> show` reads one by its id, which asks none of them.
+async fn listed(client: &daemon::Client) -> Result<[Vec<Value>; 4]> {
+    let graph = &client.graph;
+    let mut tasks: Vec<(TaskView, TaskParts)> = graph.all().await?;
+    tasks.sort_by_key(|(task, _)| task.id());
+    let mut scopes: Vec<(ScopeView, TitleView)> = graph.all().await?;
+    scopes.sort_by_key(|(scope, _)| scope.id());
+    let mut decisions: Vec<(DecisionView, TitleView)> = graph.all().await?;
+    decisions.sort_by_key(|(decision, _)| decision.id());
+    let mut wanted: Vec<(PlacementView, IntentionParts)> = graph.all().await?;
+    wanted.sort_by_key(|(placement, _)| placement.id());
+    let whole = |(placement, (intention, title, words, created)): &(PlacementView, IntentionParts)| {
+        let (title, words) = (title.to_model()?, words.to_model()?);
+        Ok(json!([placement.to_model()?, intention.to_model()?, title, words, created.to_model()?]))
+    };
+    Ok([
+        tasks.iter().map(|task| ops::json_of_task(task, None, None)).collect::<Result<_>>()?,
+        scopes.iter().map(ops::json_of_scope).collect::<Result<_>>()?,
+        decisions.iter().map(ops::json_of_decision).collect::<Result<_>>()?,
+        wanted.iter().map(whole).collect::<Result<_>>()?,
+    ])
+}
+
 /// A record of each kind that no command prints whole, which the test reads through the graph.
 struct ReadByTheGraph {
     principal: EntityId,
@@ -250,8 +275,8 @@ impl ReadByTheGraph {
 /// A store with a record of each kind is backed up and restored into a new folder, and the daemon that
 /// hosts the folder reads each back with all it said. Those a person reads by a command are compared as
 /// it prints them: a task, a scope, a decision, a message and an intention, with the titles, the texts,
-/// the priority, the labels, and whose words an intention has. The message is compared by every property
-/// of its components too. A repository is compared by its upstream, and a principal, a relation, a
+/// the priority, the labels, and whose words an intention has. These five are compared as a list of
+/// their kind holds them too, the message by every property of its components. A repository is compared by its upstream, and a principal, a relation, a
 /// highlight, a notification and a session's conversation by every property. A `FormerId` is not there,
 /// since nothing in fwd makes one anew.
 #[tokio::test]
@@ -301,7 +326,7 @@ async fn a_restored_folder_holds_every_kind_of_record_with_all_it_says() -> Resu
         records.iter().map(|(kind, id)| shown(paths, widgets, kind, *id)).collect()
     };
     let (before, upstreams) = (each_shown(&paths)?, repositories(&client).await?);
-    let messages_said = whole_messages(&client).await?;
+    let (messages_said, in_lists) = (whole_messages(&client).await?, listed(&client).await?);
     let properties = by_the_graph.properties(&client).await?;
     let held = [
         &["Index the widgets", "An index", "The list is long", "A search answers"][..],
@@ -316,6 +341,8 @@ async fn a_restored_folder_holds_every_kind_of_record_with_all_it_says() -> Resu
     assert_eq!(before[0]["priority"], 2, "{}", before[0]);
     assert_eq!(before[0]["labels"], json!(["search"]));
     assert_eq!(before[2]["decision"], "One index");
+    // The task depends on one filed with it.
+    assert_eq!(in_lists.each_ref().map(Vec::len), [2, 1, 1, 1], "tasks, scopes, decisions, intentions");
     let [message_said] = &messages_said[..] else { panic!("one message was posted: {messages_said:?}") };
     let named = [graph.record(), ines, task].map(|id| json!(id.to_base64()));
     assert_eq!([&message_said[0]["project"], &message_said[2]["by"], &message_said[3]["task"]], named.each_ref());
@@ -345,6 +372,7 @@ async fn a_restored_folder_holds_every_kind_of_record_with_all_it_says() -> Resu
 
     let there = root.paths("restored-run", "restored");
     let client = daemon::ensure_daemon(&there, widgets, spawn()).await?;
+    assert_eq!(listed(&client).await?, in_lists, "each is in the list of its kind as it was");
     assert_eq!(each_shown(&there)?, before, "each record is read back as it was");
     assert_eq!(repositories(&client).await?, upstreams);
     assert_eq!(whole_messages(&client).await?, messages_said);
