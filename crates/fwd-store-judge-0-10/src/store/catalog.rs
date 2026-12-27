@@ -97,16 +97,26 @@ impl Catalog {
     /// A property as a finding names it: its component's label and its own name, or its id where the
     /// catalog does not say them.
     pub fn name_of(&self, property: Property) -> String {
-        let id = match property {
-            Property::BuiltIn(property) => return property.name().to_owned(),
-            Property::Defined(id) => id,
-        };
-        let definition = self.properties.get(&id);
-        let label = definition.and_then(|definition| self.label(definition.component?));
-        match (label, definition.and_then(|definition| definition.name.as_deref())) {
-            (Some(label), Some(name)) => format!("{label}.{name}"),
-            _ => id.to_string(),
+        match property {
+            Property::BuiltIn(property) => property.name().to_owned(),
+            Property::Defined(id) => self.label_and_name(id).unwrap_or_else(|| id.to_string()),
         }
+    }
+
+    /// A property as a finding of a column that is not there once names it. Findings that say the same are one, and
+    /// two properties of one component can have one name: a property that is not built in is named with its id.
+    pub fn name_with_id_of(&self, property: Property) -> String {
+        match property {
+            Property::BuiltIn(property) => property.name().to_owned(),
+            Property::Defined(id) => {
+                self.label_and_name(id).map_or_else(|| id.to_string(), |name| format!("{name} {id}"))
+            }
+        }
+    }
+
+    fn label_and_name(&self, property: Id) -> Option<String> {
+        let definition = self.properties.get(&property)?;
+        Some(format!("{}.{}", self.label(definition.component?)?, definition.name.as_deref()?))
     }
 
     /// A component as a finding names it. Findings that say the same are one, and labels can be equal: a component

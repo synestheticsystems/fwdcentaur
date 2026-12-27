@@ -91,17 +91,16 @@ impl Things {
             write(&document, &key("body"), " and more")
         };
         let entries = [(key("name"), Some(Value::String("the second".to_owned()))), (key("tags"), None)];
-        events.push(Event {
-            entity_id: made.entity_id,
-            parent: Clock::singleton(&made),
-            body: EventBody::Update {
-                nonce: [22; 32],
-                timestamp: 22,
-                author: AuthorId::Unknown,
-                operations: OperationSet(vec![set(entries.into()), edit(body)]),
-            },
-        });
+        events.push(update(22, &made, vec![set(entries.into()), edit(body)]));
         Self { events, component, properties, first, second: made.entity_id }
+    }
+
+    /// Gives a property another name by a later event. It stays under the old one in `properties`.
+    pub fn rename_property(&mut self, property: &str, name: &str) {
+        let id = self.properties[property];
+        let made = self.events.iter().find(|event| event.entity_id == id).unwrap();
+        let entry = (PropertyId::System(SystemProperty::Name), Some(Value::String(name.to_owned())));
+        self.events.push(update(23, made, vec![set([entry].into())]));
     }
 
     /// Writes the store into `folder`.
@@ -186,6 +185,20 @@ pub fn without_its_key(table: &str) -> String {
 /// The creation event that `nonce` alone tells from others that do the same.
 pub fn creation(nonce: u8, operations: Vec<Operation>) -> Event {
     Event::genesis_from_parts([nonce; 32], u64::from(nonce), AuthorId::Unknown, OperationSet(operations))
+}
+
+/// The event that follows `parent` alone.
+fn update(nonce: u8, parent: &Event, operations: Vec<Operation>) -> Event {
+    Event {
+        entity_id: parent.entity_id,
+        parent: Clock::singleton(parent),
+        body: EventBody::Update {
+            nonce: [nonce; 32],
+            timestamp: u64::from(nonce),
+            author: AuthorId::Unknown,
+            operations: OperationSet(operations),
+        },
+    }
 }
 
 pub fn set(entries: Set) -> Operation {

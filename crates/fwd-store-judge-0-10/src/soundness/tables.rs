@@ -79,7 +79,8 @@ fn columns_by_component(store: &Store, file: &StoreFile, findings: &mut Findings
             (Ok(component), Ok(Some(property))) => {
                 if columns.entry(component).or_default().insert(property, row.column).is_some() {
                     let catalog = &store.catalog;
-                    let name = format!("{}: {}", catalog.name_of_component(component), catalog.name_of(property));
+                    let name =
+                        format!("{}: {}", catalog.name_of_component(component), catalog.name_with_id_of(property));
                     findings.in_store(Check::RecordedTwice, Side::New, None, Some(name));
                 }
             }
@@ -146,7 +147,7 @@ fn check_table(
             }
         }
         for property in expected.into_keys() {
-            let name = format!("{table}: {}", store.catalog.name_of(property));
+            let name = format!("{table}: {}", store.catalog.name_with_id_of(property));
             findings.in_store(Check::PresentValueWithoutColumn, Side::New, Some(id), Some(name));
         }
     }

@@ -188,6 +188,29 @@ fn a_component_labelled_as_a_built_in_one_is_called_has_findings_of_its_own() {
 }
 
 #[test]
+fn two_properties_of_one_name_have_findings_of_their_own() {
+    let mut things = Things::new();
+    things.rename_property("done", "count");
+    let columns = "_ankurah_sqlite_column_map";
+    let both = r#""column_name" IN ('count', 'count_2')"#;
+    let mut names = ["count", "done"].map(|property| format!("thing.count {}", things.properties[property]));
+    names.sort();
+    let twice =
+        format!(r#"{} INSERT INTO "{columns}" SELECT * FROM "{columns}" WHERE {both}"#, without_its_key(columns));
+    let without = format!(r#"DELETE FROM "{columns}" WHERE {both}"#);
+    let of_component = names.clone().map(|name| format!("thing {}: {name}", things.component)).to_vec();
+    let of_each_record = [things.first, things.second].map(|_| names.clone().map(|name| format!("thing: {name}")));
+    for (check, sql, expected) in [
+        (Check::RecordedTwice, twice, of_component),
+        (Check::PresentValueWithoutColumn, without, of_each_record.concat()),
+    ] {
+        let found = findings_after(&things, &sql).into_iter().filter(|finding| finding.check == check);
+        let named: Vec<String> = found.map(|finding| finding.name.unwrap()).collect();
+        assert_eq!(named, expected, "{sql}");
+    }
+}
+
+#[test]
 fn a_table_that_no_component_has_is_a_fault() {
     let sql = r#"CREATE TABLE "things_kept" ("id" TEXT)"#;
     assert_eq!(faults_after(&Things::new(), sql), [Check::TableOfNoComponent].into());
