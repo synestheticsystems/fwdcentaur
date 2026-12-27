@@ -5,7 +5,7 @@
 //! what a socket would carry, where the requests can be counted.
 
 use ankurah::core::connector::{PeerSender, SendError};
-use ankurah::proto::{NodeMessage, NodeRequestBody};
+use ankurah::proto::NodeMessage;
 use ankurah::{policy::DEFAULT_CONTEXT, EntityId, Node, PermissiveAgent};
 use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::Result;
@@ -40,22 +40,22 @@ impl PeerSender for Way {
     }
 }
 
-/// The ids of the records a client has asked the daemon for by their ids, one for each time.
+/// What a client has asked the daemon for, one text for each request: whatever a request asks, a record
+/// by its id or the records a query selects, its text holds each id it names.
 #[derive(Clone, Default)]
-struct Asked(Arc<Mutex<Vec<EntityId>>>);
+struct Asked(Arc<Mutex<Vec<String>>>);
 
 impl Asked {
     fn hear(&self, message: &NodeMessage) {
         if let NodeMessage::Request { request, .. } = message {
-            if let NodeRequestBody::Get { ids } = &request.body {
-                self.0.lock().expect("no test panicked holding it").extend(ids);
-            }
+            self.0.lock().expect("no test panicked holding it").push(format!("{:?}", request.body));
         }
     }
 
-    /// How many times the daemon has been asked for `id`.
+    /// How many requests to the daemon have named `id`.
     fn times(&self, id: EntityId) -> usize {
-        self.0.lock().expect("no test panicked holding it").iter().filter(|asked| **asked == id).count()
+        let id = id.to_base64();
+        self.0.lock().expect("no test panicked holding it").iter().filter(|asked| asked.contains(&id)).count()
     }
 }
 
