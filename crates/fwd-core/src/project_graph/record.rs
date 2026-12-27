@@ -60,10 +60,10 @@ impl<V: InProjectView, R: Parts> RecordViews for (V, R) {
 /// The views of a record's components other than the one that names its project: one component's
 /// view (`RepositoryView`) or a tuple of them (`IntentionParts`). Each view that a read names, or a
 /// creation makes ([`NewRecord`]), beside the one that names the project is listed once, below, and
-/// none of them names a project, which the build holds of each. The graph adds the project to a list's selection as a bare name,
-/// which Ankurah refuses where two of a read's components declare it as different properties; and a
-/// creation asks the project of its first component alone, so another that named one could name
-/// another project than the record is made in.
+/// none of them names a project, which the build holds of each. The graph adds the project to a
+/// list's selection as a bare name, which Ankurah refuses where two of a read's components declare
+/// it as different properties; and a creation asks the project of its first component alone, so
+/// another that named one could name another project than the record is made in.
 pub trait Parts: Views + Clone + Send + Sync + 'static {
     /// The components these are the views of.
     type Components: Projection<Views = Self>;
