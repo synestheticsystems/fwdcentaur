@@ -102,8 +102,8 @@ pub struct Given {
 
 /// Makes the data folder that `given.from` becomes, once the old build of fwd has nothing left to carry over in it
 /// and the judge has passed what was made. Gives what the report says to a person. Where it fails, nothing is at
-/// `given.to`. The last look at whether the run is asked to end is right before that folder gets its name. A run that
-/// is asked to after that look ends well, with the folder there.
+/// `given.to`. The last look at whether the run is asked to end is right before that folder gets its name. What is
+/// asked after that look no longer ends the run.
 pub fn convert(given: &Given, stop: Stop) -> Result<String, RunError> {
     let mut run = Run::begin();
     let minted = Minted::of_the_table()?;

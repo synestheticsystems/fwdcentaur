@@ -51,9 +51,9 @@ makes the new data folder. Nothing gets the name `--to` before all of this is do
 A run that fails, or that SIGINT, SIGTERM or SIGHUP asks to end, leaves nothing but its report: it kills every
 program that it started, waits without a limit until each is gone, and removes what it made. Where something of that
 cannot be removed, the run says so and names the place. It looks for such a signal for the last time right before the
-new folder gets its name: one that comes after that look no longer ends the run, which then ends well. A run that
-is killed can leave the copy at `<to>.check-<its process's id>`, with a daemon on it, the new folder as far as it came
-at `<to>.partial-<its process's id>`, and in the report a copy of the store, or a file whose name ends in `.draft`.
+new folder gets its name: one that comes after that look no longer ends the run. A run that is killed can leave the
+copy at `<to>.check-<its process's id>`, with a daemon on it, the new folder as far as it came at
+`<to>.partial-<its process's id>`, and in the report a copy of the store, or a file whose name ends in `.draft`.
 
 While a conversion runs, nothing else may write to `--to`, to those two names beside it or to the report's folder, nor
 put something else in the place of one of them, and no other run may be given one of these paths: the tool goes by their

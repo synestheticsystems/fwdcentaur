@@ -161,7 +161,8 @@ impl Drop for Running {
             self.kill_group();
         }
         // Neither wait has a limit: a killed program that is in a call of the system which does not return is there
-        // until it does. What the program had open is closed only then, and a folder that it works in is to stay so long.
+        // until it does. What the program had open is closed only then, and a folder that it works in is to stay so
+        // long.
         let _ = self.program.wait();
     }
 }
