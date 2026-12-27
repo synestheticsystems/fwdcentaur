@@ -49,24 +49,58 @@ impl Program {
 /// How often a program that is waited for is looked at.
 const EVERY: Duration = Duration::from_millis(20);
 
-/// A program that was started. It is ended when this is dropped, with every process it has started.
+/// A program that was started. It is ended when this is dropped, with every process it has started. Where it ends
+/// before, those are ended once that is seen.
 #[derive(Debug)]
-pub struct Running(Child);
+pub struct Running {
+    program: Child,
+    /// Once it was waited for. Its id can be another's from then on, so no signal goes to it or to its group.
+    status: Option<ExitStatus>,
+}
 
 impl Running {
     /// Starts `command` with nothing to read. It gets a group of its own, by which its processes are ended with
     /// it, and which a Ctrl-C at the terminal does not reach: whether it ends is for the run to say.
     pub fn start(mut command: Command) -> io::Result<Self> {
-        command.stdin(Stdio::null()).process_group(0).spawn().map(Self)
+        command.stdin(Stdio::null()).process_group(0).spawn().map(|program| Self { program, status: None })
     }
 
     pub fn id(&self) -> u32 {
-        self.0.id()
+        self.program.id()
     }
 
     /// Its status, if it has ended.
     pub fn ended(&mut self) -> io::Result<Option<ExitStatus>> {
-        self.0.try_wait()
+        if self.status.is_none() && self.has_ended(libc::WNOHANG)? {
+            self.kill_group();
+            self.status = Some(self.program.wait()?);
+        }
+        Ok(self.status)
+    }
+
+    /// Whether it has ended. With `WNOHANG` for `option` this answers at once, and with 0 when it has. It does not
+    /// count as waiting for the program, whose id stays its own.
+    fn has_ended(&self, option: libc::c_int) -> io::Result<bool> {
+        // SAFETY: zeroes are a `siginfo_t`, and `waitid` has no precondition but one to write into.
+        let (answer, ended) = unsafe {
+            let mut told = std::mem::zeroed();
+            let options = libc::WEXITED | libc::WNOWAIT | option;
+            let answer = libc::waitid(libc::P_PID, self.program.id() as libc::id_t, &mut told, options);
+            (answer, told.si_pid())
+        };
+        match answer {
+            // It is 0 for a program that runs still too, and only the id that was written tells the two apart.
+            0 => Ok(ended != 0),
+            _ => Err(io::Error::last_os_error()),
+        }
+    }
+
+    /// Kills what is in its group, which is its own only while it was not waited for.
+    fn kill_group(&self) {
+        let id = libc::pid_t::try_from(self.program.id()).expect("the id that the system gave");
+        // It fails where nothing but the ended program is left in the group, and then there is nothing to end.
+        // SAFETY: the call has no precondition.
+        unsafe { libc::kill(-id, libc::SIGKILL) };
     }
 
     /// Waits until it has ended, or, where that comes first, until `limit` has passed since `began`, and gives
@@ -101,22 +135,16 @@ pub enum Waiting {
 
 impl Drop for Running {
     fn drop(&mut self) {
-        // The id of one that was waited for can be another's by now.
-        if !matches!(self.0.try_wait(), Ok(None)) {
+        // One that cannot be asked for is not known to have its id still.
+        if !matches!(self.ended(), Ok(None)) {
             return;
         }
-        let id = libc::pid_t::try_from(self.0.id()).expect("the id that the system gave");
-        // SAFETY: neither call has a precondition, and `waitid` writes into what it is given. The group is the
-        // program's own: the id cannot be another's before the program is waited for, which this does not count as.
-        unsafe {
-            libc::kill(-id, libc::SIGKILL);
-            // One that it was starting at that moment can have come through. It starts none once it is dead.
-            let mut told = std::mem::zeroed();
-            libc::waitid(libc::P_PID, id as libc::id_t, &mut told, libc::WEXITED | libc::WNOWAIT);
-            libc::kill(-id, libc::SIGKILL);
-        }
+        self.kill_group();
+        // One that it was starting at that moment can have come through. It starts none once it is dead.
+        let _ = self.has_ended(0);
+        self.kill_group();
         // This ends, since nothing keeps a killed process, and what the program had open is closed then.
-        let _ = self.0.wait();
+        let _ = self.program.wait();
     }
 }
 
@@ -142,6 +170,21 @@ mod tests {
         shell
     }
 
+    /// Of the process whose id is written at `id`.
+    fn assert_is_gone(id: &Path) {
+        let id = fs::read_to_string(id).unwrap().trim().parse().unwrap();
+        // One that nobody waits for is there for a moment after its end.
+        // SAFETY: signal 0 is not sent: `kill` says whether it could be.
+        let gone = || unsafe { libc::kill(id, 0) } != 0;
+        for _ in 0..500 {
+            if gone() {
+                return;
+            }
+            thread::sleep(EVERY);
+        }
+        panic!("it runs still");
+    }
+
     #[test]
     fn a_program_that_is_not_waited_for_any_longer_is_ended_with_every_process_it_started() {
         let scratch = TempDir::new().unwrap();
@@ -151,17 +194,25 @@ mod tests {
         let stopped = program.wait(Stop::when(&|| is_known.exists()));
         assert!(matches!(stopped, Err(Waiting::Stopped(_))), "{stopped:?}");
         drop(program);
-        let of_the_sleep = fs::read_to_string(id).unwrap().trim().parse().unwrap();
-        // One that nobody waits for is there for a moment after its end.
-        // SAFETY: signal 0 is not sent: `kill` says whether it could be.
-        let gone = || unsafe { libc::kill(of_the_sleep, 0) } != 0;
-        for _ in 0..500 {
-            if gone() {
-                return;
-            }
-            thread::sleep(EVERY);
-        }
-        panic!("it runs still");
+        assert_is_gone(&id);
+    }
+
+    #[test]
+    fn what_a_program_left_running_is_ended_though_the_program_ended_first() {
+        let scratch = TempDir::new().unwrap();
+        let id = scratch.path().join("id");
+        let left_running = || Running::start(shell(&format!("sleep 600 & echo $! > '{}'; exit 3", id.display())));
+
+        let mut program = left_running().unwrap();
+        let status = program.wait(Stop::NEVER).unwrap();
+        assert_eq!(in_words(status), "status 3");
+        assert_is_gone(&id);
+        assert_eq!(program.ended().unwrap(), Some(status), "it is told again");
+
+        let program = left_running().unwrap();
+        assert!(program.has_ended(0).unwrap());
+        drop(program);
+        assert_is_gone(&id);
     }
 
     #[test]
