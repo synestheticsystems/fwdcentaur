@@ -41,7 +41,7 @@
 //!   is, the more former ids a read of it selects, down to no start at all, which selects every
 //!   one.
 //!
-//! Two things lie outside it. Whose page a route names is asked of the daemon by `whose.rs`,
+//! Two things lie outside it. Whose page a route names is asked of the daemon by `whose/lookup.rs`,
 //! through the rule every name typed for a principal is read by
 //! (`fwd_core::naming::principal_named`), which reads the former ids that start with the name; the
 //! answer is kept there, for the name the route gives. And which typed names need no read, since
