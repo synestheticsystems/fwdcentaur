@@ -43,14 +43,13 @@ pub use text::one_line;
 
 use crate::live_read::LiveRead;
 use crate::messages::MessageParts;
-use crate::model::{MessagePriority, PlacementView, PrincipalKind, TaskStatus};
+use crate::model::{MessagePriority, PlacementView, TaskStatus};
 use crate::naming;
 use crate::project_graph::{ProjectGraph, ProjectGraphError, ProjectRecord};
 use crate::reason;
 use crate::route::{page_path, Route};
 use crate::rules::ListedAs;
 use crate::session_key;
-use crate::subject;
 use crate::working_set::{self, Addressee, Extent, Holding, Known, Party, Record, SectionKind, SessionHoldings};
 use ankurah::property::PropertyAccessError;
 use ankurah::EntityId;
@@ -494,7 +493,7 @@ impl Held {
             reads.extend(
                 h.asked_by().filter(|(r, to)| self.person.asked(r, to)).map(|(r, _)| LiveRead::AnswersTo(r.id)),
             );
-            if h.subject.as_deref().is_some_and(subject::is_main_thread) {
+            if h.is_own_thread() {
                 reads.insert(LiveRead::IntentionsAssignedTo(h.principal));
             }
             let about = h.sections.iter().flat_map(|s| &s.records).filter_map(|r| r.about);
@@ -624,7 +623,7 @@ impl Held {
             .filter(|(_, rows, lines)| !rows.is_empty() || !lines.is_empty())
             .map(|(kind, records, lines)| kind.list(lines, records))
             .collect();
-        let own_thread = h.subject.as_deref().is_some_and(subject::is_main_thread);
+        let own_thread = h.is_own_thread();
         Group {
             id: h.principal,
             title: plain(&h.handle, TITLE_LIMIT),
@@ -640,12 +639,7 @@ impl Held {
     /// has, so that its group says what it works on before any section does, and its unread
     /// notifications.
     fn group_tags(&self, h: &Holding, own_thread: bool) -> Vec<Tag> {
-        let what = match (h.kind, h.role) {
-            (PrincipalKind::Human, _) => "person".to_string(),
-            (_, Some(role)) => role.to_string(),
-            (_, None) => "agent".to_string(),
-        };
-        let mut tags = vec![Tag::plain(&what), Tag::plain(&h.project.name)];
+        let mut tags = vec![Tag::plain(&h.role_word()), Tag::plain(&h.project.name)];
         if !own_thread {
             let doing = h.assigned().find(|(_, status)| *status == TaskStatus::InProgress);
             tags.extend(doing.map(|(r, _)| Tag::plain(&self.cited.plain(&r.title))));

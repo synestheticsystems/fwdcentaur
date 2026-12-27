@@ -13,7 +13,7 @@ mod questions;
 mod tasks;
 
 use super::*;
-use crate::model::{AgentRole, MessagePriority};
+use crate::model::{AgentRole, MessagePriority, PrincipalKind};
 use crate::working_set::{Asking, RecordKind, Section};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;

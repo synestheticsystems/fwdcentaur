@@ -10,7 +10,6 @@ use crate::intentions::{self, Assigned, IntentionParts};
 use crate::model::{PlacementView, PrincipalKind, PrincipalView};
 use crate::ops::{and_list, text};
 use crate::project_graph::{Followed, ProjectGraph, ProjectRecord, Whose};
-use crate::subject;
 use crate::working_set::Holding;
 use ankurah::EntityId;
 use ankurah_commons::records::{ClosedView, EditedView};
@@ -36,8 +35,7 @@ pub(super) struct HeldIntention {
 /// assigned (`intentions::assigned_to`), read through `graph`, any project's graph of the node.
 pub(super) async fn held_by_own_thread(graph: &ProjectGraph, holdings: &[Holding]) -> Result<Vec<HeldIntention>> {
     let mut held: Vec<HeldIntention> = Vec::new();
-    let own_thread = holdings.iter().filter(|h| h.subject.as_deref().is_some_and(subject::is_main_thread));
-    for h in own_thread {
+    for h in holdings.iter().filter(|h| h.is_own_thread()) {
         let there = graph.graph_of_project(&h.project);
         for Assigned { id, at, intention: followed } in intentions::assigned_to(&there, h.principal).await? {
             match held.iter_mut().find(|i| i.id == id) {
