@@ -1,9 +1,10 @@
 //! fwd's own components, and the reads that name them beside the Commons'. A record is one entity
 //! of one component or of several: a task carries fwd's [`Task`] and the Commons' components that
-//! [`TaskParts`] reads. Shapes and reasons are in docs/design/data-model.md; the message,
-//! notification and task shapes follow the simplikeys models Daniel pointed at (durable, visible
-//! messages and tasks with one status field; thin per-recipient notifications with Json `target`
-//! and `originator` refs; Json `context` maps).
+//! [`TaskParts`] reads, and a scope and a decision each carry fwd's own and the Commons' `Title`.
+//! Shapes and reasons are in docs/design/data-model.md; the message, notification and task shapes
+//! follow the simplikeys models Daniel pointed at (durable, visible messages and tasks with one status
+//! field; thin per-recipient notifications with Json `target` and `originator` refs; Json `context`
+//! maps).
 //!
 //! A daemon keeps every project it hosts in one node and one store (docs/DECISIONS.md, D135), so
 //! every record of a project's work names its [`Project`] in a `project` field, set when the record is
