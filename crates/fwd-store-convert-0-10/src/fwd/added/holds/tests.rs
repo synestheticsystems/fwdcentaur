@@ -95,6 +95,7 @@ fn the_comment_of_a_hold_has_the_form_of_a_message_that_was_never_edited_or_reso
         assert!(comment.values.remove(&migration).is_some());
         for message in &forms {
             assert_eq!((&comment.operations, &comment.components), (&message.operations, &message.components));
+            assert_eq!(comment.texts, message.texts);
             assert!(comment.values.keys().eq(message.values.keys()));
             // One that is cleared in either is of no kind that shows.
             let kinds = comment.values.values().zip(message.values.values());

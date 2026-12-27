@@ -26,12 +26,12 @@ const FORMER_SHAPES: [&str; 6] = [
 
 const PRIORITIES: &[&str] = &["now", "next", "later"];
 
-/// The properties of fwd's own components that hold one of a fixed set of words, with the words. A task on
-/// hold is not among them: no build that wrote the former format stored that word.
+/// The properties of fwd's own components that hold one of a fixed set of words, with the words that a build on
+/// Ankurah 0.10.2 has. No build that wrote the former format stored `on_hold`.
 const WORDS: [(&str, &str, &[&str]); 13] = [
     ("principal", "kind", &["human", "agent"]),
     ("principal", "agent_role", &["lead", "triage", "implementer", "reviewer"]),
-    ("task", "status", &["proposed", "open", "in_progress", "in_review", "done", "cancelled", "rejected"]),
+    ("task", "status", &["proposed", "open", "in_progress", "on_hold", "in_review", "done", "cancelled", "rejected"]),
     (
         "relation",
         "kind",

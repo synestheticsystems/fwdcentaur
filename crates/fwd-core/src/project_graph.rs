@@ -82,7 +82,8 @@ use ankurah::ankql::ast::{Parsed, Predicate, Selection};
 use ankurah::component::Component;
 use ankurah::error::{MutationError, RetrievalError};
 use ankurah::property::{PropertyAccessError, PropertyError};
-use ankurah::{Context, Entity, EntityId, MatchArgs, Ref, Value, View};
+use ankurah::types::ComponentStructDescriptor;
+use ankurah::{BaseComponent, Context, Entity, EntityId, MatchArgs, Ref, Value, View};
 use ankurah_commons::cognition::IntentionView;
 use ankurah_commons::messaging::{Message, MessageView};
 use ankurah_commons::records::{Created, TitleView};
@@ -154,7 +155,14 @@ macro_rules! in_project {
                 record.project()?.set(project)
             }
         }
-    )*};
+    )*
+
+    /// The components whose records each name their project, as a store's catalog describes them. The tool that
+    /// carries a store over (crates/fwd-store-convert-0-10) has a list of its own, which its tests hold to this one.
+    pub fn components_in_project() -> Vec<&'static ComponentStructDescriptor> {
+        vec![$(<$component>::descriptor()),*]
+    }
+    };
 }
 
 in_project!(

@@ -1,31 +1,26 @@
 [package]
 name = "fwd-store-judge-0-10"
 description = "fwdcentaur: decides whether a store carried over from Ankurah c8df01cc's format to 0.10.2's holds what the old one held"
-version = "0.0.1"
-edition = "2021"
-license = "AGPL-3.0-only"
-repository = "https://github.com/synestheticsystems/fwdcentaur"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
 publish = false
 
-# Its own workspace: it links the published Ankurah 0.10.2, and what it judges is made beside it, not
-# from it, so nothing of the root workspace is a dependency of it.
-[workspace]
-
 [dependencies]
-# The published types of the new format and the readers of its state buffers. No storage engine: an
-# engine writes beside the file it opens, and the judge only reads.
-ankurah = { version = "=0.10.2", default-features = false, features = ["core"] }
-# The text library both Ankurahs build on, at the version both name.
-yrs = "=0.24.0"
+# The published types of the new format and the readers of its state buffers, and so not the workspace's line,
+# which brings the derive of components as well. No storage engine: an engine writes beside the file it opens,
+# and the judge only reads. Nothing of what makes a store that it judges is a dependency of it either.
+ankurah = { version = "0.10.2", default-features = false, features = ["core"] }
+yrs = { workspace = true }
 # `functions` gives SQLite the function that both engines index records by.
-rusqlite = { version = "0.32", features = ["bundled", "functions"] }
-# The encoding both Ankurahs store events, states and keys in; the same major as theirs.
-bincode = "1.3"
-serde = { version = "1.0", features = ["derive"] }
-serde_json = "1.0"
-sha2 = "0.10"
-base64 = "0.22"
-thiserror = "2.0"
+rusqlite = { workspace = true, features = ["functions"] }
+bincode = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+base64 = { workspace = true }
+thiserror = { workspace = true }
 
 [dev-dependencies]
-tempfile = "3.10"
+tempfile = { workspace = true }

@@ -11,6 +11,9 @@ Nothing is written into the folder.
 
 ## Use
 
+In fwd's source, `cargo build --release -p fwd-store-convert-0-10 -p fwd-store-judge-0-10` builds the tool and the
+judge that it runs.
+
 Stop the daemon that serves the folder first, and keep it stopped: what is looked at when the tool
 starts is no lock.
 
@@ -243,4 +246,6 @@ beside it.
 | `src/testing.rs` | what the tests of several modules run on and with |
 
 The tests read the folders in `crates/fixtures/store-c8df01cc`, whose README says what each holds. In the place of
-the old build and of the judge they run the scripts in `tests/stand-ins`.
+the old build and of the judge they run the scripts in `tests/stand-ins`. Those in `tests/joined` run the judge and
+fwd themselves, which they have cargo build first, and a stand-in for the old build alone. What the new store holds is
+held to fwd's own code, in the tests beside what writes it.

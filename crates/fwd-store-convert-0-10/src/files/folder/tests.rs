@@ -1,3 +1,5 @@
+mod by_fwd;
+
 use std::os::unix::fs::{symlink, PermissionsExt};
 
 use rusqlite::Connection;

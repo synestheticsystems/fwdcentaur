@@ -1,3 +1,5 @@
+mod declared;
+
 use super::*;
 use crate::carry::c8df01cc::survey::Unknown;
 use crate::fwd::Refusal;
