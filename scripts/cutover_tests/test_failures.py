@@ -18,18 +18,19 @@ def the_way_back(machine):
 class RunsThatFail(CutoverTest):
     def test_a_program_that_fails_leaves_nothing_switched(self):
         for hop in HOPS:
-            for faults, converter_does, reason, standing in (
-                ([("old", "backup-fails")], "", "this backup is made to fail", BEFORE_FORWARD),
-                ([], "fails", "the conversion failed: this conversion is made to fail,\nfor a reason that has a line of its own", BEFORE_FORWARD),
-                ([], "edits-the-index-at-its-end", "these files changed during the conversion, so nothing is switched; run it again: projects.toml", CONVERTED),
-                ([("new", "refuses")], "", "the daemon it started exited with status 1", CONVERTED),
-                ([("new", "silent")], "", "the daemon it started did not answer within 1 s", CONVERTED),
+            for faults, converter_does, looked_up, goes_on, standing in (
+                ([("old", "backup-fails")], "", "failed:", " this backup is made to fail", BEFORE_FORWARD),
+                ([], "fails", "the conversion failed", ": this conversion is made to fail,\nfor a reason that has a line of its own", BEFORE_FORWARD),
+                ([], "edits-the-index-at-its-end", "these files changed during the conversion", ", so nothing is switched; run it again: projects.toml", CONVERTED),
+                ([("new", "refuses")], "", "the daemon it started exited with status", " 1", CONVERTED),
+                ([("new", "silent")], "", "the daemon it started did not answer within", " 1 s", CONVERTED),
             ):
-                with self.subTest(hop=hop, reason=reason):
+                with self.subTest(hop=hop, reason=looked_up):
                     machine = self.switchable(hop, "forward")
                     machine.faults, machine.converter_does = [f"{getattr(machine, build)}:{fault}" for build, fault in faults], converter_does
                     ended = machine.cutover("forward", start_wait=1 if ("new", "silent") in faults else None)
-                    self.assertIn(reason, ended.said)
+                    self.assertIn(looked_up + goes_on, ended.said)
+                    self.assert_has_a_row_by_hand("forward", looked_up, ended.said)
                     self.assert_undone(machine, ended, standing)
 
     def test_a_write_beside_the_stores_during_the_conversion_ends_a_run_that_is_only_made_again(self):

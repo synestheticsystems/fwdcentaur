@@ -44,11 +44,11 @@ fn what_a_run_says_is_quoted_in_the_table_of_what_is_to_be_done() {
 /// Where the judge does not pass a folder, `refusals.txt` has the one sentence that it did not, and a folder that is
 /// refused as it is opened has no report.
 #[test]
-fn the_last_row_sends_a_person_to_the_files_that_a_refused_run_leaves() {
+fn the_row_for_a_conversion_that_failed_sends_a_person_to_the_files_that_a_refused_run_leaves() {
     let table = table_of_the_runs_undone();
-    let last = table.lines().rfind(|line| line.starts_with("| ")).unwrap();
-    for named in ["`the conversion failed`", "`refusals.txt`", "`judge.txt`", "the folder `judge`", "has no report"] {
-        assert!(last.contains(named), "{named} in {last}");
+    let row = table.lines().find(|line| line.starts_with("| `the conversion failed`")).expect("a row for it");
+    for named in ["`refusals.txt`", "`judge.txt`", "the folder `judge`", "has no report"] {
+        assert!(row.contains(named), "{named} in {row}");
     }
 }
 
