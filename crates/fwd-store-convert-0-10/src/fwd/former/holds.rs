@@ -23,7 +23,7 @@ pub struct Holds {
     pub entries: usize,
     /// The reasons of holds that were ended.
     pub ended: usize,
-    /// The reasons that another one took the place of while the task was on hold.
+    /// The reasons that one in other words took the place of while the task was on hold.
     pub replaced: usize,
 }
 
@@ -107,10 +107,11 @@ impl Holds {
     fn count(&mut self, task: &Record, hold: PropertyId) {
         let entries: Vec<_> = task.writes.iter().filter(|write| write.property == hold).collect();
         self.entries += entries.len();
-        for two in entries.windows(2).filter(|two| two[0].value.is_some()) {
-            match two[1].value {
-                None => self.ended += 1,
-                Some(_) => self.replaced += 1,
+        for two in entries.windows(2) {
+            match (&two[0].value, &two[1].value) {
+                (Some(_), None) => self.ended += 1,
+                (Some(reason), Some(next)) if reason != next => self.replaced += 1,
+                _ => {}
             }
         }
     }

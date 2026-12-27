@@ -21,6 +21,21 @@ fn the_fixtures_holds_are_those_that_its_readme_tells_of() {
     assert_eq!((ended, replaced), (over("ended"), over("replaced")));
 }
 
+/// The report says of a replaced reason that it stands in the old entry alone, and words that were written
+/// again stand in the comment too.
+#[test]
+fn a_reason_that_is_written_again_word_for_word_is_replaced_by_none() {
+    let mut store = MadeStore::new();
+    let before = store.converted().holds.replaced;
+    let held = |store: &mut MadeStore, reasons: [&str; 2]| {
+        let task = store.task(&[("task.hold", string(reasons[0]))]);
+        store.update(task, &[], &[("task.hold", string(reasons[1]))]);
+        store.converted().holds.replaced - before
+    };
+    assert_eq!(held(&mut store, ["Wait for tar.", "Wait for tar."]), 0);
+    assert_eq!(held(&mut store, ["Wait for tar.", "Wait for rope."]), 1);
+}
+
 #[test]
 fn a_task_gets_the_status_on_hold_where_it_was_open_or_in_progress() {
     let hold = |status: &str| Hold {
