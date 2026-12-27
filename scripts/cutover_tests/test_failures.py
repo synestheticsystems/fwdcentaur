@@ -55,6 +55,18 @@ class RunsThatFail(CutoverTest):
                 machine.converter_does = ""
                 StepsByHand(self, machine).run_again("forward")
 
+    def test_a_project_registered_right_before_the_folders_are_exchanged_is_not_left_behind(self):
+        for direction in DIRECTIONS:
+            with self.subTest(direction=direction):
+                machine = self.switchable("ankurah-0.10", direction)
+                index = machine.data / "projects.toml"
+                registered = index.read_text() + '\n[[project]]\nid = "2f4c9a31-0c8e-4b57-9d3e-6a1b7c2d8e90"\nname = "registered late"\n'
+                ended = machine.cutover_while(direction, "exchange", lambda: index.write_text(registered))
+                self.assertIn(": projects.toml\n", ended.said)
+                self.assert_has_a_row_by_hand(direction, "these files changed right before the folders were exchanged", ended.said)
+                self.assert_undone(machine, ended, undone(direction))
+                self.assertEqual(index.read_text(), registered)
+
     def test_a_name_that_another_takes_after_the_look_is_left_to_it(self):
         for direction, name in (("forward", "fwd.incoming"), ("forward", "fwd.old"), ("back", "fwd.new")):
             with self.subTest(direction=direction, name=name):

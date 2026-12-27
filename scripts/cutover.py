@@ -52,7 +52,9 @@ forward:
       the project index or the anchors' cache without a daemon); if one did, stop with nothing
       switched
    6. look once more for a daemon of another runtime folder, and exchange the folders in one rename;
-      the old one then rests as <data>.<old>
+      the old one then rests as <data>.<old>. Check there once more that no file other than the stores
+      changed: what a command wrote after the last look is not in the folder that is in place now, so
+      the switch is undone
    7. install the staged fwd by a rename; the old binary rests as <installed>.<old>. Both are held to
       the SHA-256 that step 0 printed, since another can have replaced either during the conversion
    8. release the lifetime lock and start the new daemon; commands reach it once it answers, for which

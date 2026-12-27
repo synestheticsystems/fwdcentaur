@@ -4,7 +4,7 @@ import os
 import signal
 import sys
 
-from cutover_run.machine import NoDaemon
+from cutover_run.machine import NoDaemon, files_beside_stores
 from cutover_run.steps.undo import Progress, paths_now, say_where_its_log_is, undo
 from cutover_run.system import folders, locks, programs, signals
 from cutover_run.words import Failure, in_words, say
@@ -43,12 +43,12 @@ def switch(machine, hop, back_up, make_incoming, install, uninstall, resting_fol
         lifetime.take(0)
         machine.refuse_other_daemons()
         back_up()
-        snapshot = machine.files_beside_stores()
+        snapshot = files_beside_stores(machine.data)
         make_incoming()
-        now = machine.files_beside_stores()
-        changed = sorted(str(path) for path in set(snapshot) | set(now) if snapshot.get(path) != now.get(path))
+        now = files_beside_stores(machine.data)
+        changed = what_changed(snapshot, now)
         if changed:
-            raise Failure(f"these files changed during the conversion, so nothing is switched; run it again: {', '.join(changed)}")
+            raise Failure(f"these files changed during the conversion, so nothing is switched; run it again: {changed}")
         machine.refuse_other_daemons()
         with signals.uninterrupted():
             folders.swap(machine.data, incoming_folder)
@@ -56,6 +56,11 @@ def switch(machine, hop, back_up, make_incoming, install, uninstall, resting_fol
         with signals.uninterrupted():
             os.rename(incoming_folder, resting_folder)
             progress.rested = True
+        # No lock holds off a command that writes such a file, and between the look above and the exchange
+        # one can: what it wrote rests with the previous folder then, and the one in place lacks it.
+        changed = what_changed(now, files_beside_stores(resting_folder))
+        if changed:
+            raise Failure(f"these files changed right before the folders were exchanged, so the switch is undone; run it again: {changed}")
         say(f"{machine.data} is now the incoming folder; the previous one rests as {resting_folder}")
         install(progress)
         version = programs.answer_to(lambda: machine.fwd("--version")).strip()
@@ -106,3 +111,8 @@ def switch(machine, hop, back_up, make_incoming, install, uninstall, resting_fol
         sys.exit(1)
     bootstrap.release()
     say("done")
+
+
+def what_changed(before, after):
+    """The names of the files that two looks beside the stores do not both have alike."""
+    return ", ".join(sorted(str(path) for path in set(before) | set(after) if before.get(path) != after.get(path)))

@@ -32,6 +32,18 @@ class NoDaemon(Failure):
     it met."""
 
 
+def files_beside_stores(folder):
+    """Every file in a data folder but the stores, which only a daemon writes, by its SHA-256: each
+    project's own store in the per-project layout, else the one store, by the name each format gives it."""
+
+    def store(path):
+        relative = path.relative_to(folder)
+        one_store = relative in (Path("store.sqlite"), Path("store-0.10.sqlite"))
+        return one_store or (path.name == "project.sqlite" and path.parent.parent == folder / "projects")
+
+    return {path.relative_to(folder): sha256(path) for path in sorted(folder.rglob("*")) if path.is_file() and not store(path)}
+
+
 class Machine:
     """The data folder, the runtime folder and the installed binary this run switches over."""
 
@@ -48,22 +60,6 @@ class Machine:
         """Whether a path leads into the data folder or into one of the two that rest beside it in this hop."""
         folders = (self.data, self.resting(self.data, hop.old), self.resting(self.data, hop.new))
         return any(path.resolve().is_relative_to(folder.resolve()) for folder in folders)
-
-    def files_beside_stores(self):
-        """Every file in the data folder but the stores, which only a daemon writes, by its SHA-256:
-        each project's own store in the per-project layout, else the one store, by the name each format
-        gives it."""
-
-        def store(path):
-            relative = path.relative_to(self.data)
-            one_store = relative in (Path("store.sqlite"), Path("store-0.10.sqlite"))
-            return one_store or (path.name == "project.sqlite" and path.parent.parent == self.data / "projects")
-
-        return {
-            path.relative_to(self.data): sha256(path)
-            for path in sorted(self.data.rglob("*"))
-            if path.is_file() and not store(path)
-        }
 
     def locks(self):
         """The one that a launcher holds and the one that a daemon does, neither taken yet."""
