@@ -1,9 +1,9 @@
 use std::collections::BTreeSet;
 
 use crate::findings::Check;
-use crate::store::{Id, Operation, Value};
+use crate::store::{Component, Id, Operation, Value};
 use crate::test_stores::carried::{
-    added, carried, faults, faults_after, own_property, partner, record, text_written, Events, OLD,
+    added, carried, carried_alone, faults, faults_after, own_property, partner, record, text_written, Events, OLD,
 };
 
 const TASK: &str = "Nail up the south board";
@@ -57,4 +57,24 @@ fn an_old_record_whose_project_is_no_project_is_a_fault() {
     let old = old.store();
     // The former id that the task gets all the same is of nothing, since none is right for it.
     assert_eq!(faults(&old, &carried(&old).store()), [Check::NotOfOneProject, Check::FormerIdOfNothing].into());
+}
+
+#[test]
+fn a_former_id_is_a_fault_where_the_old_store_does_not_define_all_that_one_holds_and_none_is_needed() {
+    // The definitions alone, and nothing that needs a former id. What a former id leads to has none.
+    let leads_to = own_property(&OLD, "formerid", "record");
+    let mut old = Events::of(&OLD);
+    old.events.retain(|event| {
+        let is_definition =
+            OLD.records[&event.record].components.iter().any(|component| matches!(component, Component::BuiltIn(_)));
+        let is_of_it = event.record == leads_to
+            || OLD.catalog.declarations.get(&event.record).is_some_and(|declares| declares.property == Some(leads_to));
+        (is_definition || !OLD.made_in_a_node(event.record)) && !is_of_it
+    });
+    let old = old.store();
+    let mut new = carried_alone(&old);
+    assert_eq!(faults(&old, &new.store()), [].into());
+    let former_id = carried(&OLD).event(added("former id", record(TASK))).clone();
+    new.events.push(former_id);
+    assert_eq!(faults(&old, &new.store()), [Check::FormerIdOfNothing].into());
 }

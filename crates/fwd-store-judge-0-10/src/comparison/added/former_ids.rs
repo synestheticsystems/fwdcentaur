@@ -25,6 +25,10 @@ pub fn check(rules: &Rules<'_>, added: &Added<'_>, findings: &mut Findings) {
         for old in expected.keys() {
             findings.in_store(Check::FormerIdMissing, Side::Old, Some(*old), None);
         }
+        // No record can be a whole former id without all three, also where none is needed.
+        for (id, _) in added {
+            findings.in_store(Check::FormerIdOfNothing, Side::New, Some(*id), None);
+        }
         return;
     };
     let mut by_text: BTreeMap<String, Added<'_>> = BTreeMap::new();
