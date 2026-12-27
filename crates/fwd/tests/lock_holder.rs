@@ -17,7 +17,7 @@ use fwd_core::project::{self, Paths};
 use std::io::BufRead;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
+use std::process::{Output, Stdio};
 use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
@@ -44,6 +44,15 @@ fn fwd(repo: &Path, paths: &Paths, args: &[&str]) -> tokio::process::Command {
         .stderr(Stdio::piped())
         .kill_on_drop(true);
     command
+}
+
+/// What `command` prints and how it ends, where it ends within a minute. One that never gives up on a daemon
+/// that does not listen is ended then, so that it fails its test rather than hold it for good.
+async fn ended_within_a_minute(mut command: tokio::process::Command) -> Result<Output> {
+    match tokio::time::timeout(Duration::from_secs(60), command.output()).await {
+        Ok(output) => Ok(output?),
+        Err(_) => Err(anyhow!("{:?} had not ended after a minute", command.as_std())),
+    }
 }
 
 /// A launcher that spawns this build's daemon.
@@ -286,7 +295,7 @@ async fn a_command_that_gives_up_on_a_daemon_another_process_is_starting_is_told
     project::init(&paths, &checkout, Default::default())?;
     let _bootstrap = daemon::try_lock(&paths.bootstrap_lock())?.ok_or_else(|| anyhow!("the bootstrap lock is held"))?;
     let (_starting, _held_open) = stuck_before_it_listens(&paths)?;
-    let listed = fwd(&checkout, &paths, &["task", "list"]).output().await?;
+    let listed = ended_within_a_minute(fwd(&checkout, &paths, &["task", "list"])).await?;
     let said = String::from_utf8(listed.stderr)?;
     assert!(!listed.status.success() && said.contains("ask again"), "{said}");
     assert!(!said.contains("kill"), "{said}");
@@ -305,13 +314,14 @@ async fn a_command_whose_own_daemon_is_still_starting_is_told_to_ask_again() -> 
     std::fs::create_dir(&checkout)?;
     project::init(&paths, &checkout, Default::default())?;
     let held_open = settings_that_hold_the_daemon(&paths)?;
-    let listed = fwd(&checkout, &paths, &["task", "list"]).output().await?;
+    let listed = ended_within_a_minute(fwd(&checkout, &paths, &["task", "list"])).await;
     let started = daemon::lock_holder(&paths)?.map(|holder| (holder.pid, holder.listening_on));
     let held_open = held_open.recv_timeout(Duration::from_secs(60))??;
     std::fs::remove_file(paths.daemon_config_path())?;
     drop(held_open);
     let answering = daemon::ensure_running(&paths, &a_launcher()).await?;
 
+    let listed = listed?;
     let said = String::from_utf8(listed.stderr)?;
     assert!(!said.contains("kill"), "{said}");
     assert_eq!(
