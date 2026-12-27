@@ -121,8 +121,8 @@ impl Lookup {
         let refused = |(asked, answer): &Answered| *asked == handle && matches!(answer, PrincipalAnswer::Refused(_));
         let refused = self.answered.with(|answered| answered.as_ref().is_some_and(refused));
         let latest = self.latest.get_value();
-        let refused_among_others = refused && !latest.under_way && latest.principals != principals;
-        (before != Some(handle.as_str()) || refused_among_others).then_some(handle)
+        let refused_before_the_list_changed = refused && !latest.under_way && latest.principals != principals;
+        (before != Some(handle.as_str()) || refused_before_the_list_changed).then_some(handle)
     }
 
     /// Asks again about a name whose lookup failed each time the connection to the daemon comes
