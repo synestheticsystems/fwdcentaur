@@ -397,6 +397,12 @@ def uninterrupted():
         signal.pthread_sigmask(signal.SIG_UNBLOCK, STOPPING)
 
 
+def hold_signals_back():
+    """From here to the end of the run, so that a signal neither cuts short what is left to do nor has a
+    run that is done end as one that changed nothing."""
+    signal.pthread_sigmask(signal.SIG_BLOCK, STOPPING)
+
+
 def stop_by_signal(signum, _frame):
     """Ends the run at the first signal. The next ones do nothing, one that came together with the
     first among them: raised in turn, it would cut short the undo that the first set off."""
@@ -618,9 +624,14 @@ def switch(machine, hop, back_up, make_incoming, install, uninstall, resting_fol
         if others:
             say(f"to read: {others}; end it, so that every command reaches one daemon")
         check(status, projects, before)
+        hold_signals_back()
     except Exception as error:  # an answer of the new build that this script cannot read among them
-        # A signal must not cut short what follows, whatever this error came of.
-        signal.pthread_sigmask(signal.SIG_BLOCK, STOPPING)
+        # A signal must not cut short what follows, whatever this error came of. One that comes in
+        # between raises here, and the next ones do nothing (`stop_by_signal`).
+        try:
+            hold_signals_back()
+        except Failure:
+            hold_signals_back()
         if progress.answered:
             # Clients may have written to the new daemon since it answered: undoing now would
             # strand those writes in the resting folder. So the failure is reported, not undone.

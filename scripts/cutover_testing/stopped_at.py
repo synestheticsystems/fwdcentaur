@@ -25,6 +25,8 @@ CHANGES = {
     "install": (os, "replace"),
     "start": (cutover.Machine, "start_daemon"),
     "answer": (cutover.Machine, "await_answer"),
+    "release": (cutover.Lock, "release"),
+    "holding back of signals": (cutover, "hold_signals_back"),
 }
 
 

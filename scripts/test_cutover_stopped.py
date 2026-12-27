@@ -9,6 +9,8 @@ from cutover_testing.machine import wait_until
 from cutover_testing.states import BEFORE_FORWARD, CONVERTED, DIRECTIONS
 from cutover_testing.steps_by_hand import StepsByHand
 
+LAST_RELEASE = 2  # of the bootstrap lock, once all is checked; the lifetime lock's is before the new daemon starts
+
 
 class RunsStopped(CutoverTest):
     """Each run is stopped at one change of state. A kill after a change leaves what a kill before
@@ -45,6 +47,24 @@ class RunsStopped(CutoverTest):
                     else:
                         self.assertIn("FAILED: received SIGTERM", ended.said)
                         self.assert_undone(machine, ended, undone(direction, change, side))
+
+    def test_a_signal_that_comes_right_after_a_failure_does_not_keep_the_undo_from_running(self):
+        for direction in DIRECTIONS:
+            with self.subTest(direction=direction):
+                machine = self.switchable("ankurah-0.10", direction)
+                ended = machine.cutover(direction, at("start", "before", "failure"), at("holding back of signals", "before", "SIGTERM"))
+                self.assertIn("FAILED: made to fail before the start", ended.said)
+                self.assert_undone(machine, ended, undone(direction))
+
+    def test_a_signal_after_the_last_check_leaves_a_run_that_ended_well(self):
+        for direction, (_, changes, _, incoming) in DIRECTIONS.items():
+            for side in ("before", "after"):
+                with self.subTest(direction=direction, side=side):
+                    machine = self.switchable("ankurah-0.10", direction)
+                    ended = machine.cutover(direction, at("release", side, "SIGTERM", call=LAST_RELEASE))
+                    self.assertEqual(ended.status, 0, ended.said)
+                    self.assertNotIn("nothing was changed", ended.said)
+                    self.assert_rests(machine, changes[-1][2], serving=incoming)
 
     def test_a_kill_between_any_two_changes_leaves_what_the_steps_by_hand_finish(self):
         for hop, direction, change, before, after in self.changes():
