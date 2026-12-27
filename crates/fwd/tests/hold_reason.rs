@@ -1,9 +1,9 @@
 //! The reason a task is on hold for, as the CLI takes and prints it: the comment that keeps it, named
 //! for people as a message's text is, what refuses a hold without one, and a comment of a hold that
-//! does not read, which fails the command that would print the reason, but not one that has changed the
-//! task. And the comment a migration made
-//! of such a reason, whose author may never have written it: every command that prints it with its
-//! author says that it was carried over. Each test runs the CLI against a scratch daemon of its own.
+//! does not read, which fails the command that would print the reason, but not a hold or an amendment,
+//! which are answered as made. And the comment a migration made of such a reason, whose author may
+//! never have written it: every command that prints it with its author says that it was carried over.
+//! Each test runs the CLI against a scratch daemon of its own.
 
 #[path = "common/checkout.rs"]
 mod checkout;
@@ -100,9 +100,9 @@ async fn a_comment_of_a_hold_that_does_not_read_fails_the_command_that_would_giv
 }
 
 /// A hold and an amendment are answered as made where a comment that does not read keeps the task from
-/// being read back: the command succeeds with the task's id, and says beside it that the change was made
-/// and that running it again would make it twice. Taken for failures and run again, the hold would give the
-/// task a second comment and the amendment would append its text twice.
+/// being read back: the command succeeds with the task's id, and says beside it that the change was made,
+/// and what running it again would do: the hold would give the task a second comment, and an amendment that
+/// appends would append its text twice. One that sets a title anew would change nothing, and says nothing.
 #[tokio::test]
 async fn a_change_to_a_task_that_cannot_be_read_back_is_answered_as_made() -> Result<()> {
     let s = Checkout::new("reason")?;
@@ -113,9 +113,16 @@ async fn a_change_to_a_task_that_cannot_be_read_back_is_answered_as_made() -> Re
     trx.create(&unreadable_message::on_task(client.graph.project(), id, s.tester()?, 1, "Draw it twice.")).await?;
     trx.commit().await?;
 
-    for (args, done) in [
-        (["task", "hold", &task, "--reason", "waits for the review"], "put on hold"),
-        (["task", "amend", &task, "--why-append", "Twice a week."], "amended"),
+    let twice = "; running this command again would append its text twice\n";
+    for (args, done, again) in [
+        (
+            ["task", "hold", &task, "--reason", "waits for the review"],
+            "put on hold",
+            "; running this command again would add a second comment of the hold\n",
+        ),
+        (["task", "amend", &task, "--why-append", "Twice a week."], "amended", twice),
+        (["task", "amend", &task, "--done-when-append", "It is drawn."], "amended", twice),
+        (["task", "amend", &task, "--title", "Draw the side panel"], "amended", ")\n"),
     ] {
         let out = s.output("json", &args)?;
         let said = String::from_utf8(out.stderr)?;
@@ -124,7 +131,8 @@ async fn a_change_to_a_task_that_cannot_be_read_back_is_answered_as_made() -> Re
         let made =
             format!("NOTE: the task {} was {done}, but it could not be read back (why the task {task}", short(&task));
         assert!(said.starts_with(&made), "{args:?}: {said}");
-        assert!(said.ends_with("running this command again would do it twice\n"), "{args:?}: {said}");
+        assert!(said.ends_with(again), "{args:?}: {said}");
+        assert_eq!(said.contains("again"), again != ")\n", "{args:?}: {said}");
     }
     let mut comments = Vec::new();
     for (_, (said, ..)) in client.graph.messages_about::<(PlacementView, MessageParts)>("task", id).await? {

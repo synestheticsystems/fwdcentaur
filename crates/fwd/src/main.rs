@@ -4508,14 +4508,15 @@ async fn task_json(app: &App, id: EntityId) -> Result<Value> {
 }
 
 /// Prints the task `id`, which the command has changed, as changed, whatever fails as it is read back: a
-/// caller that took the command for a failure and ran it again would give the task a second comment of its
-/// hold, or append an amendment's text twice. A task that cannot be read back is answered by its id alone,
-/// and a note says that it was `done` ("put on hold", "amended") and why it is not shown.
-async fn print_changed_task(app: &App, id: EntityId, done: &str) -> Result<()> {
+/// caller that took the command for a failure would run it again. A task that cannot be read back is
+/// answered by its id alone, and a note says that it was `done` ("put on hold", "amended"), why it is not
+/// shown, and what running the command `again` would do, where that is more than was done already.
+async fn print_changed_task(app: &App, id: EntityId, done: &str, again: Option<&str>) -> Result<()> {
     let answer = task_json(app, id).await.unwrap_or_else(|why| {
         let id = id.to_base64();
+        let again = again.map(|would| format!("; running this command again would {would}")).unwrap_or_default();
         app.note(format!(
-            "NOTE: the task {} was {done}, but it could not be read back ({why:#}); running this command again would do it twice",
+            "NOTE: the task {} was {done}, but it could not be read back ({why:#}){again}",
             short_id(&id)
         ));
         json!({ "id": id })
@@ -5498,6 +5499,7 @@ async fn run(app: &App, command: Command) -> Result<()> {
             TaskCommand::Rejustify { id, reason } => transition(app, &id, Verb::Rejustify, Some(&reason)).await,
             TaskCommand::Amend(a) => {
                 let id = app.id(&a.id, &[Kind::Task]).await?;
+                let appends = a.why_append.is_some() || a.done_when_append.is_some();
                 ops::amend(
                     graph,
                     id,
@@ -5515,12 +5517,12 @@ async fn run(app: &App, command: Command) -> Result<()> {
                     },
                 )
                 .await?;
-                print_changed_task(app, id, "amended").await
+                print_changed_task(app, id, "amended", appends.then_some("append its text twice")).await
             }
             TaskCommand::Hold { id, reason } => {
                 let id = app.id(&id, &[Kind::Task]).await?;
                 ops::hold(graph, app.me, id, &reason).await?;
-                print_changed_task(app, id, "put on hold").await
+                print_changed_task(app, id, "put on hold", Some("add a second comment of the hold")).await
             }
             TaskCommand::Release { id } => {
                 let id = app.id(&id, &[Kind::Task]).await?;
