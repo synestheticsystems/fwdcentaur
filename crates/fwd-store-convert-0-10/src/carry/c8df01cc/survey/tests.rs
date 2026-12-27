@@ -17,7 +17,7 @@ fn property(survey: &Survey, label: &str, name: &str) -> PropertyId {
 
 #[test]
 fn each_fixture_is_read_with_the_counts_its_readme_gives() {
-    for folder in ["migrated", "unmigrated"] {
+    for folder in ["migrated", "unmigrated", "unmarked"] {
         let (survey, readme) = (fixture::survey(folder), fixture::readme_of(folder));
         let says =
             |sentence: String| assert!(readme.contains(&sentence), "{folder}: the README does not say: {sentence}");

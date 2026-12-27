@@ -1,6 +1,6 @@
 //! The data folders in `crates/fixtures/store-c8df01cc`, whose README says what each holds.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -10,6 +10,7 @@ use tempfile::TempDir;
 use crate::carry::c8df01cc::shapes::Id32;
 use crate::carry::c8df01cc::store::OldStore;
 use crate::carry::c8df01cc::survey::{Survey, SurveyError};
+use crate::folder::sha256_of;
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/store-c8df01cc")
@@ -140,4 +141,21 @@ pub fn everything_in(folder: &Path) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
 pub fn everything_inside(folder: &Path) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
     let everything = everything_in(folder).into_iter();
     everything.map(|(path, bytes)| (path.strip_prefix(folder).unwrap().to_owned(), bytes)).collect()
+}
+
+/// What builds and tests go by is these bytes, so a file that is altered, left out or added is told of here first.
+#[test]
+fn the_list_of_the_files_names_every_file_of_the_folders_with_its_size_and_checksum() {
+    let folders = fs::read_dir(root()).unwrap().map(|entry| entry.unwrap().path());
+    let folders = folders.filter(|path| path.is_dir() && !path.ends_with("recipe"));
+    let everything = folders.flat_map(|folder| everything_in(&folder));
+    let files = everything.filter_map(|(path, bytes)| Some((path, bytes?.len())));
+    let row = |(path, size): (PathBuf, usize)| {
+        let name = path.strip_prefix(root()).unwrap().display().to_string();
+        format!("{name}\t{size}\t{}", sha256_of(&path).unwrap())
+    };
+    let there: BTreeSet<String> = files.map(row).collect();
+    let list = fs::read_to_string(root().join("FILES.tsv")).unwrap();
+    let listed = list.strip_prefix("file\tbytes\tsha256\n").expect("the header");
+    assert_eq!(listed.lines().map(str::to_owned).collect::<BTreeSet<_>>(), there);
 }

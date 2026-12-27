@@ -1,4 +1,4 @@
-//! The fixture's two stores, every event of them.
+//! The fixture's three former stores, every event of them.
 
 use std::cell::Cell;
 use std::collections::BTreeSet;
@@ -21,7 +21,7 @@ fn plan_for(survey: &Survey) -> Plan {
 
 #[test]
 fn every_event_of_a_store_is_carried_with_its_nonce_its_time_and_its_place() {
-    for folder in ["migrated", "unmigrated"] {
+    for folder in ["migrated", "unmigrated", "unmarked"] {
         let survey = fixture::survey(folder);
         let translation = Translation::of(&survey, &plan_for(&survey)).unwrap_or_else(|error| panic!("{error}"));
         assert_eq!(translation.records.len(), survey.records.len() - 1);
