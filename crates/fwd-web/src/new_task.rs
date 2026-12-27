@@ -22,8 +22,8 @@
 //! then shows the task made, and the list, which reads the page's standing query, shows it as soon
 //! as its filters keep it. The form keeps what was written while the panel shows a task and back,
 //! until the task is made or Clear empties it. What the form sends and what it refuses (no title; a
-//! name that stands for no entity its picker takes) are worked out without the browser and tested
-//! natively.
+//! name that stands for no entity its picker takes; a scope the page cannot tell yet) are worked out
+//! without the browser and tested natively.
 
 use crate::referents::Mode;
 use crate::route::{self, Route};
@@ -174,7 +174,7 @@ impl Filled {
 /// The prose goes as typed, and the title without the spaces around it. The task is worked in the
 /// scope the header's selector chose, `scope`, as `fwd task create` makes a task worked in the
 /// scope the command works in, and in none while it chooses all scopes or no scope.
-pub fn spec(filled: &Filled, known: &Known, scope: Option<ScopeChoice>) -> Result<CreateTask, String> {
+pub fn spec(filled: &Filled, known: &Known, scope: ScopeChoice) -> Result<CreateTask, String> {
     let title = filled.title.trim();
     if title.is_empty() {
         return Err("a task needs a title: what to do, verb first".into());
@@ -194,8 +194,15 @@ pub fn spec(filled: &Filled, known: &Known, scope: Option<ScopeChoice>) -> Resul
         under: one(&filled.part_of, PART_OF)?,
         from: one(&filled.came_from, CAME_FROM)?,
         motivated_by: one(&filled.motivated_by, MOTIVATED_BY)?,
-        scope: scope.and_then(ScopeChoice::scope),
+        scope: scope.scope(),
     })
+}
+
+/// The choice of the header's selector that a task is made under, or why none can be made yet. The page
+/// has no choice until it can tell which scope its address names, and a task made meanwhile would be
+/// in no scope, without a word.
+fn chosen_scope(choice: Option<ScopeChoice>) -> Result<ScopeChoice, String> {
+    choice.ok_or_else(|| "the page cannot tell yet which scope the task would be in: try again in a moment".into())
 }
 
 /// What the page's standing queries hold that a picker can name.
@@ -424,7 +431,7 @@ impl Draft {
 
 /// The panel's form. `scope` is the scope the Tasks page's list keeps, the header's selector's
 /// choice, which the task made is worked in when it is one scope ([`spec`]) and which the page keeps
-/// once the task is made.
+/// once the task is made; until the page has it, no task is made ([`chosen_scope`]).
 #[component]
 pub fn NewTask(draft: Draft, scope: Memo<Option<ScopeChoice>>) -> impl IntoView {
     let error = RwSignal::new(None::<String>);
@@ -434,7 +441,14 @@ pub fn NewTask(draft: Draft, scope: Memo<Option<ScopeChoice>>) -> impl IntoView 
         if busy.get_untracked() {
             return;
         }
-        let (filled, scope) = (draft.read(), scope.get_untracked());
+        let scope = match chosen_scope(scope.get_untracked()) {
+            Ok(scope) => scope,
+            Err(why) => {
+                error.set(Some(why));
+                return;
+            }
+        };
+        let filled = draft.read();
         busy.set(true);
         spawn_local(async move {
             // The names typed into the pickers are read once the daemon has answered for them.
@@ -452,7 +466,7 @@ pub fn NewTask(draft: Draft, scope: Memo<Option<ScopeChoice>>) -> impl IntoView 
                     session::wrote(me);
                     error.try_set(None);
                     draft.clear();
-                    route::go(Route::tasks(Some(id), scope));
+                    route::go(Route::tasks(Some(id), Some(scope)));
                 }
                 Err(why) => {
                     error.try_set(Some(why));
@@ -705,12 +719,14 @@ mod tests {
         for title in ["", "   \n"] {
             let filled = Filled { title: title.into(), why: "a reason".into(), ..Filled::default() };
             assert_eq!(
-                spec(&filled, &known, None),
+                spec(&filled, &known, ScopeChoice::All),
                 Err("a task needs a title: what to do, verb first".into()),
                 "{title:?}"
             );
         }
-        let made = spec(&Filled { title: "  Cap the retry delay ".into(), ..Filled::default() }, &known, None).unwrap();
+        let made =
+            spec(&Filled { title: "  Cap the retry delay ".into(), ..Filled::default() }, &known, ScopeChoice::All)
+                .unwrap();
         assert_eq!(made, CreateTask { title: "Cap the retry delay".into(), ..CreateTask::default() });
     }
 
@@ -732,7 +748,7 @@ mod tests {
             motivated_by: Picked { chosen: vec![b], typed: String::new() },
         };
         assert_eq!(
-            spec(&filled, &known, None),
+            spec(&filled, &known, ScopeChoice::All),
             Ok(CreateTask {
                 title: "Cap the retry delay".into(),
                 what: "Double the wait, up to 30 seconds.\n".into(),
@@ -754,16 +770,27 @@ mod tests {
 
     /// The task is worked in the scope the header's selector chose, as `fwd task create` makes its
     /// task worked in the scope the command works in (task cToJvD22), and in none while the
-    /// selector chooses all scopes or no scope, or before the page has chosen.
+    /// selector chooses all scopes or no scope.
     #[test]
     fn the_task_is_worked_in_the_scope_the_header_chose_and_in_none_under_all_or_no_scope() {
         let (known, _) = known();
         let filled = Filled { title: "Cap the retry delay".into(), ..Filled::default() };
-        let worked_in = |choice: Option<ScopeChoice>| spec(&filled, &known, choice).map(|t| t.scope);
+        let worked_in = |choice: ScopeChoice| spec(&filled, &known, choice).map(|t| t.scope);
         let scope = id(6);
-        assert_eq!(worked_in(Some(ScopeChoice::Scope(scope))), Ok(Some(scope)));
-        for choice in [Some(ScopeChoice::All), Some(ScopeChoice::NoScope), None] {
+        assert_eq!(worked_in(ScopeChoice::Scope(scope)), Ok(Some(scope)));
+        for choice in [ScopeChoice::All, ScopeChoice::NoScope] {
             assert_eq!(worked_in(choice), Ok(None), "{choice:?}");
+        }
+    }
+
+    /// The address may name its scope by an id from before a renumbering, which the page asks the
+    /// daemon about: "Create task" pressed meanwhile is refused, and any choice made is taken as it is.
+    #[test]
+    fn no_task_is_made_before_the_page_can_tell_which_scope_its_address_names() {
+        let refused = chosen_scope(None).expect_err("no choice yet");
+        assert!(refused.starts_with("the page cannot tell yet which scope"), "{refused}");
+        for choice in [ScopeChoice::All, ScopeChoice::NoScope, ScopeChoice::Scope(id(6))] {
+            assert_eq!(chosen_scope(Some(choice)), Ok(choice));
         }
     }
 
@@ -775,7 +802,7 @@ mod tests {
             waits_on: Picked { chosen: vec![a], typed: waits_on.into() },
             ..Filled::default()
         };
-        let refused = |typed: &str| spec(&with(typed), &known, None).unwrap_err();
+        let refused = |typed: &str| spec(&with(typed), &known, ScopeChoice::All).unwrap_err();
         assert!(refused("abc").starts_with("waits on: `abc` is not an entity id"), "{}", refused("abc"));
         assert!(refused("zzzzzzz").contains("no task has an id starting with `zzzzzzz`"), "{}", refused("zzzzzzz"));
         let shared: String = a.to_base64().chars().take(6).collect();
@@ -786,7 +813,7 @@ mod tests {
         let whole = message.to_base64();
         assert!(refused(&whole).contains("is not the id of a task this page holds"), "{}", refused(&whole));
         // A name that fits the picker goes through, the chosen ones first.
-        assert_eq!(spec(&with(&start(c)), &known, None).map(|t| t.after), Ok(vec![a, c]));
+        assert_eq!(spec(&with(&start(c)), &known, ScopeChoice::All).map(|t| t.after), Ok(vec![a, c]));
     }
 
     /// An id a task had before it was renumbered names the task, whole and by its first six
