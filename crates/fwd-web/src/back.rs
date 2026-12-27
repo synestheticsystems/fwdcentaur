@@ -793,6 +793,24 @@ mod tests {
     }
 
     #[test]
+    fn a_task_opened_from_another_has_its_own_panel_though_one_of_them_came_by_a_former_id_before() {
+        // Task 1 came by the id 11 it had before, and the page put its present id in the route.
+        let (was, now, other) = (task(11), task(1), task(2));
+        let mut trail = Trail::default();
+        trail.arrive(was, None, false);
+        trail.remember_renumbered(&at(was), &at(now));
+        trail.arrive(now, Some(at(was)), true);
+        // Task 1 opened from task 2 later, by its present id.
+        trail.arrive(other, Some(list()), true);
+        trail.arrive(now, Some(at(other)), true);
+        assert_eq!(trail.back(now, list()), at(other));
+        // Task 2 opened from task 1, which came by its former id again.
+        trail.arrive(was, Some(list()), true);
+        trail.arrive(other, Some(at(was)), true);
+        assert_eq!(trail.back(other, list()), at(was));
+    }
+
+    #[test]
     fn a_decision_without_back_has_none_under_its_former_id_or_its_present_one() {
         // The Decisions page's own list opened it.
         let (was, now) = (decision(14), decision(4));
