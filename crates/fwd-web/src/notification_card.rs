@@ -193,6 +193,8 @@ impl Names for StoreNames {
 /// The names `names` finds, each asked for by the id its record has now, which `current` gives. A
 /// sentence quotes the first words of a thread, whose text may name a record by an id it had
 /// before it was renumbered, and `fwd inbox` names that record too (`fwd_core::reason::fetch`).
+/// An intention's title is not among them: the page holds no intention, so the daemon would be
+/// asked which one an id names now for nothing, and the sentence says "an intention".
 struct ByPresentId<N> {
     names: N,
     current: fn(EntityId) -> EntityId,
@@ -222,9 +224,6 @@ impl<N: Names> Names for ByPresentId<N> {
     }
     fn relation(&self, id: EntityId) -> Option<RelationFacts> {
         self.names.relation((self.current)(id))
-    }
-    fn intention_title(&self, id: EntityId) -> Option<String> {
-        self.names.intention_title((self.current)(id))
     }
 }
 
@@ -427,14 +426,14 @@ mod tests {
     /// before; every other id is its record's own.
     fn current(named: EntityId) -> EntityId {
         match named.to_bytes()[0] {
-            n @ 11..=18 => id(n - 10),
+            n @ 11..=17 => id(n - 10),
             _ => named,
         }
     }
 
     /// The page's store in miniature, one record of each kind, found by its present id alone: the
     /// person 1, the task 2, the decision 3, the anchor 4, the scope 5, the message 6, which opens
-    /// a thread, the relation 7 and the intention 8.
+    /// a thread, and the relation 7.
     struct SmallStore {
         opening: String,
     }
@@ -463,9 +462,6 @@ mod tests {
             let facts = || RelationFacts { kind: RelationKind::DependsOn, from: id(2), to: id(2) };
             (relation == id(7)).then(facts)
         }
-        fn intention_title(&self, intention: EntityId) -> Option<String> {
-            (intention == id(8)).then(|| "Readers keep their place".into())
-        }
     }
 
     #[test]
@@ -490,6 +486,18 @@ mod tests {
         assert_eq!(names.scope_name(id(15)).as_deref(), Some("sync"));
         assert_eq!(names.message(id(16)).map(|m| m.content).as_deref(), Some("it drops"));
         assert_eq!(names.relation(id(17)).map(|r| r.kind), Some(RelationKind::DependsOn));
-        assert_eq!(names.intention_title(id(18)).as_deref(), Some("Readers keep their place"));
+    }
+
+    #[test]
+    fn a_comment_on_an_intention_is_told_without_asking_which_intention_its_id_names() {
+        let current = |named| {
+            assert_ne!(named, id(8), "the page holds no intention's title to find by the answer");
+            named
+        };
+        let names = ByPresentId { names: SmallStore { opening: String::new() }, current };
+        let target = json!({"type": "Intention", "id": id(8).to_base64()});
+        let cause = json!({"actor_id": id(1).to_base64()});
+        let said = reason::sentence(&names, id(20), None, NotificationType::IntentionCommented, &target, &cause);
+        assert_eq!(reason::plain(&said), "lead-sam commented on an intention");
     }
 }
