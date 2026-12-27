@@ -8,7 +8,8 @@ use rusqlite::types::Value as Sql;
 use crate::findings::{Check, Findings, Side};
 use crate::raw_bytes::json_text;
 use crate::store::{
-    property_of_column, Column, Component, FileError, Format, Id, NewFormat, Property, Record, Store, StoreFile, Value,
+    property_of_column, Column, ColumnKind, Component, FileError, Format, Id, NewFormat, Property, Record, Store,
+    StoreFile, Value,
 };
 
 /// Whether every table is the engine's or a component's, in a store of either format.
@@ -66,8 +67,9 @@ fn check_memberships(store: &Store, findings: &mut Findings) {
 /// The column of the record's own id in the table of every component.
 const ID_COLUMN: &str = "id";
 
-/// The column of each property in the table of each component. The record's own id has one everywhere,
-/// which the rows are found by.
+/// The column of each property in the table of each component. The record's own id, which the rows are found by, is
+/// not among them. The engine's map has a row for it too, and one that is missing is no fault: the engine writes it
+/// when it opens the table.
 type Columns = BTreeMap<Component, BTreeMap<Property, String>>;
 
 fn columns_by_component(store: &Store, file: &StoreFile, findings: &mut Findings) -> Result<Columns, FileError> {
@@ -75,7 +77,11 @@ fn columns_by_component(store: &Store, file: &StoreFile, findings: &mut Findings
     for row in file.property_columns()? {
         match (NewFormat::component(&row.component), property_of_column(&row.property)) {
             (Ok(component), Ok(Some(property))) => {
-                columns.entry(component).or_default().insert(property, row.column);
+                if columns.entry(component).or_default().insert(property, row.column).is_some() {
+                    let catalog = &store.catalog;
+                    let name = format!("{}: {}", catalog.name_of_component(component), catalog.name_of(property));
+                    findings.in_store(Check::RecordedTwice, Side::New, None, Some(name));
+                }
             }
             (Ok(_), Ok(None)) if row.column == ID_COLUMN => {}
             (Ok(component), Ok(None)) => {
@@ -115,7 +121,7 @@ fn check_table(
     }
     let read: Vec<(Property, &str)> = columns
         .iter()
-        .filter(|(_, column)| present.get(*column) == Some(&true))
+        .filter(|(_, column)| present.get(*column) == Some(&ColumnKind::Written))
         .map(|(property, column)| (*property, column.as_str()))
         .collect();
     let selected: Vec<Column<'_>> =

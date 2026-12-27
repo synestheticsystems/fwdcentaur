@@ -68,9 +68,10 @@ property in use, each component under a label of its own; every text is what the
 made again; SQLite finds the file whole, with no trigger and no view in it; the engine's settings hold the version
 of its protocol alone; and the tables that fwd's lists are read from say what the states say, row by row and column
 by column, with no table and no column named after an id. In the engine's map of columns every key is as the engine
-writes it, a record's own id has the column `id`, and no column of a component's table is left out. A column of JSON
-in which an object gives a key twice is a fault, since a path into it finds the first value and a parser keeps the
-last.
+writes it, no property stands twice for one component, a record's own id has no other column than `id`, and no column
+of a component's table is left out. That the map lacks the row of that id is no fault, since the engine writes it when
+it opens the table. A column of JSON in which an object gives a key twice is one, since a path into it finds the first
+value and a parser keeps the last.
 
 **That the two correspond.** Each old event has one partner, with the same nonce, the same time, the partners
 of its parents and the same operations in the same order, each with its ids replaced. The memberships that an

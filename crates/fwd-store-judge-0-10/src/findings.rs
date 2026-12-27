@@ -49,7 +49,7 @@ checks! {
     OrderedMapHoldsEntries => "the engine's ordered maps hold entries, which nothing of fwd's writes",
     SettingBesideTheVersion => "the engine's settings hold more than the version of its protocol",
     TriggerOrView => "the store has a trigger or a view, and the engine makes neither",
-    RecordedTwice => "a record has two states, or a membership or a component's table is listed twice",
+    RecordedTwice => "a record has two states, or a membership, a component's table or a property's column is listed twice",
     MembershipRowsNotOfEvents => "the engine's list of memberships is not what the events add",
     TableRowsNotTheMembers => "a component's table does not have one row for each member",
     ColumnNotThePresentValue => "a column of a component's table does not hold the present value",

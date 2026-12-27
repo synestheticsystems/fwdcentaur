@@ -79,6 +79,12 @@ fn a_record_s_id_that_the_map_of_columns_puts_elsewhere_is_a_fault() {
 }
 
 #[test]
+fn a_record_s_id_that_the_map_of_columns_does_not_have_is_no_fault() {
+    let sql = r#"DELETE FROM "_ankurah_sqlite_column_map" WHERE "column_name" = 'id'"#;
+    assert_eq!(faults_after(&Things::new(), sql), [].into());
+}
+
+#[test]
 fn a_membership_that_the_engine_s_list_lacks_or_has_beside_is_a_fault() {
     let things = Things::new();
     let gone = format!(r#"DELETE FROM "_ankurah_entity_model" WHERE "entity_id" = '{}'"#, things.first);
@@ -117,12 +123,19 @@ fn a_member_s_row_that_stands_twice_does_not_make_up_for_one_that_is_missing() {
 }
 
 #[test]
-fn a_state_a_membership_or_a_component_s_table_that_the_engine_s_tables_give_twice_is_a_fault() {
+fn a_member_s_row_that_stands_twice_is_a_fault_though_none_is_missing() {
+    let sql = format!(r#"{} INSERT INTO "thing" SELECT * FROM "thing""#, without_its_key("thing"));
+    assert_eq!(faults_after(&Things::new(), &sql), [Check::TableRowsNotTheMembers].into());
+}
+
+#[test]
+fn a_state_a_membership_a_component_s_table_or_a_column_that_the_engine_s_tables_give_twice_is_a_fault() {
     let things = Things::new();
     for (table, row) in [
         ("_ankurah_entity", format!(r#""id" = '{}'"#, things.first)),
         ("_ankurah_entity_model", format!(r#""entity_id" = '{}'"#, things.first)),
         ("_ankurah_sqlite_model_map", r#""materialization_table_name" = 'thing'"#.to_owned()),
+        ("_ankurah_sqlite_column_map", r#""column_name" = 'count'"#.to_owned()),
     ] {
         let sql = format!(r#"{} INSERT INTO "{table}" SELECT * FROM "{table}" WHERE {row}"#, without_its_key(table));
         assert_eq!(faults_after(&things, &sql), [Check::RecordedTwice].into(), "{table}");

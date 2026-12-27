@@ -171,11 +171,13 @@ impl StoreFile {
         Ok(self.rows(&format!(r#"SELECT count(*) FROM "{MAPS}""#), |row| row.get::<_, u64>(0))?.into_iter().sum())
     }
 
-    /// The columns of a table by name, each with whether it can be written: a generated one, which SQLite works
-    /// out from others, cannot.
-    pub fn columns_of(&self, table: &str) -> Result<BTreeMap<String, bool>, FileError> {
+    /// The columns of a table by name.
+    pub fn columns_of(&self, table: &str) -> Result<BTreeMap<String, ColumnKind>, FileError> {
         let query = format!("PRAGMA table_xinfo({})", quoted(table));
-        let columns = self.rows(&query, |row| Ok((row.get("name")?, row.get::<_, i64>("hidden")? == 0)))?;
+        let columns = self.rows(&query, |row| {
+            let kind = if row.get::<_, i64>("hidden")? == 0 { ColumnKind::Written } else { ColumnKind::Generated };
+            Ok((row.get("name")?, kind))
+        })?;
         Ok(columns.into_iter().collect())
     }
 
@@ -212,6 +214,15 @@ impl StoreFile {
             || -> rusqlite::Result<Vec<T>> { self.connection.prepare(query)?.query_map([], read)?.collect() };
         read_all().map_err(|source| FileError::Sqlite { path: self.path.clone(), source })
     }
+}
+
+/// Where what stands in a column comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ColumnKind {
+    /// From whoever writes the row.
+    Written,
+    /// From SQLite, which works it out from other columns and lets nobody write it.
+    Generated,
 }
 
 /// A column to read, and whether JSON stands in it.

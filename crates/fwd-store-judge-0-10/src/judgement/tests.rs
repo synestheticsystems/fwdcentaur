@@ -8,7 +8,7 @@ use crate::folder::{DataFolder, FolderError, NEW_STORE};
 use crate::store::{Component, FileError, Operation, Property, Value};
 use crate::test_stores::carried::{carried, fixture_folder, judged as judged_in_memory, OLD, TABLE};
 use crate::test_stores::pair_of_folders::{run_sql, PairOfFolders};
-use crate::test_stores::small_store::Things;
+use crate::test_stores::small_store::{without_its_key, Things};
 
 mod kept_pair;
 
@@ -80,6 +80,14 @@ fn nothing_is_compared_with_an_old_store_that_does_not_hold_together() {
     let checks: Vec<Check> = judgement.findings.iter().map(|finding| finding.check).collect();
     assert_eq!(checks, [Check::Attested]);
     assert!(judgement.to_string().ends_with("so nothing was compared\n"));
+}
+
+#[test]
+fn a_state_that_stands_twice_is_a_fault_of_the_old_store_too() {
+    let pair = PairOfFolders::copied();
+    let again = r#"INSERT INTO "_ankurah_entity" SELECT * FROM "_ankurah_entity" WHERE "rowid" = 1"#;
+    run_sql(&pair.old_store(), &format!("{} {again}", without_its_key("_ankurah_entity")));
+    assert_eq!(pair.faults(), [Check::RecordedTwice].into());
 }
 
 #[test]
