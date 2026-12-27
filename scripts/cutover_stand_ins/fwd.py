@@ -68,8 +68,8 @@ def carry_out(args):
             print("stopped" if stop() else "no daemon was running")
         case ["daemon", "serve", "--runtime-dir", _, "--data-dir", _]:
             serve()
-        case ["admin", "backup", "--to", into, "--keep", _]:
-            back_up(into)
+        case ["admin", "backup", "--to", into, "--keep", most]:
+            back_up(into, int(most))
         case ["graph", "--all"]:
             start_if_none_answers()
             store = read_store()
@@ -196,7 +196,8 @@ def stop():
     return True
 
 
-def back_up(into):
+def back_up(into, most):
+    """Removes the oldest backups there beyond `most`, as fwd does."""
     import shutil
 
     if faulty("backup-fails"):
@@ -207,6 +208,9 @@ def back_up(into):
         os.kill(os.getppid(), signal.SIGKILL)
         os.kill(os.getpid(), signal.SIGKILL)
     os.rename(f"{whole}.partial", whole)
+    backups = [os.path.join(into, name) for name in os.listdir(into) if not name.endswith(".partial")]
+    for oldest in sorted(backups, key=os.path.getmtime)[:-most]:
+        shutil.rmtree(oldest)
 
 
 main(sys.argv[1:])

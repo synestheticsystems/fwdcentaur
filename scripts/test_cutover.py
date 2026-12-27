@@ -11,6 +11,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import time
 import unittest
 from pathlib import Path
 
@@ -128,6 +129,18 @@ class RunsThatEndWell(CutoverTest):
                 if hop == "ankurah-0.10":
                     expected += ["--old-fwd", machine.fwd, "--judge", machine.judge, "--report", machine.report]
                 self.assertEqual(machine.called(), {"arguments": [str(part) for part in expected], "locks held": True})
+
+    def test_the_backup_takes_no_earlier_one_away(self):
+        machine = self.switchable("ankurah-0.10", "forward")
+        earlier = [machine.backups / f"backup-of-{day}" for day in ("monday", "tuesday")]
+        for age, backup in enumerate(reversed(earlier), start=1):
+            backup.mkdir()
+            os.utime(backup, times=(time.time() - age * 86400,) * 2)
+        ended = machine.cutover("forward")
+        self.assertEqual(ended.status, 0, ended.said)
+        there = set(machine.backups.iterdir())
+        self.assertLess(set(earlier), there)
+        self.assertEqual(len(there), 3, "with that of this run")
 
     def test_what_the_tool_says_on_its_error_stream_is_told_though_it_ended_well(self):
         machine = self.switchable("ankurah-0.10", "forward")
