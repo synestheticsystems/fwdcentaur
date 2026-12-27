@@ -128,3 +128,39 @@ fn is_array_of_strings(value: &Value) -> bool {
     let Value::Json(serde_json::Value::Array(items)) = value else { return false };
     items.iter().all(serde_json::Value::is_string)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::converted::FIXTURE;
+
+    /// The plan has each record brought into all of them. This is what would tell if it no longer did.
+    #[test]
+    fn a_record_is_told_of_for_each_component_that_a_read_of_its_kind_asks_for_and_it_lacks() {
+        let own = Own::of(&FIXTURE.old.catalog).unwrap();
+        let translation = &FIXTURE.conversion.translation;
+        let reads = WholeReads::of(&own, translation);
+        for (kind, asked_for) in [
+            (Kind::Task, 7),
+            (Kind::Scope, 2),
+            (Kind::Decision, 2),
+            (Kind::Message, 4),
+            (Kind::Intention, 5),
+            (Kind::Quotation, 3),
+            (Kind::Repository, 2),
+        ] {
+            let of_the_kind = |old: &Id32| FIXTURE.conversion.kinds.kind(old) == Some(kind);
+            let record = translation.records.iter().find(|record| of_the_kind(&record.old)).unwrap();
+            assert!(reads.lacking(kind, record.old, &record.present()).is_empty(), "{kind}");
+            let mut told = 0;
+            for component in record.present().components {
+                let mut without = record.present();
+                without.components.remove(&component);
+                let lacking = reads.lacking(kind, record.old, &without);
+                assert!(matches!(lacking[..], [] | [Refusal::LacksComponent { .. }]), "{kind}: {lacking:?}");
+                told += lacking.len();
+            }
+            assert_eq!(told, asked_for, "{kind}");
+        }
+    }
+}
