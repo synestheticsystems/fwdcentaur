@@ -137,6 +137,8 @@ fn a_folder_whose_every_project_has_a_store_of_its_own_is_backed_up_and_the_rest
     let folder = Folder::new()?;
     let own = folder.put_the_projects_own_store()?;
     let backup = backed_up_and_restored(&folder, "still in a store of its own", "and is converted after")?;
+    let manifest: Value = serde_json::from_str(&std::fs::read_to_string(backup.join("backup.json"))?)?;
+    assert_eq!(manifest["format"], 2, "this build's own format, though the stores in it are of the former one");
     let copy = rusqlite::Connection::open(backup.join(own))?;
     assert_eq!(copy.query_row("SELECT text FROM kept", [], |row| row.get::<_, String>(0))?, "a record");
     Ok(())

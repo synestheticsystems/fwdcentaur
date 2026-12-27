@@ -38,7 +38,9 @@ pub const MANIFEST: &str = "backup.json";
 /// Format 1: the store is in the format before Ankurah 0.10, or each project has one of its own.
 ///
 /// Format 2: the store is in the format that began with Ankurah 0.10, which a build that writes
-/// format 1 cannot read.
+/// format 1 cannot read; or the folder is one the daemon refuses, since every project still has a
+/// store of its own, in the format before Ankurah 0.10. That folder is copied as it is, and only a
+/// build that writes format 2 restores it.
 const FORMAT: u32 = 2;
 
 /// What a backup holds, as its manifest records it.
@@ -128,7 +130,9 @@ pub fn default_dir(paths: &Paths) -> PathBuf {
 ///
 /// A folder whose store is of the format before Ankurah 0.10 is refused, since this build opens no
 /// such store and a backup copies a database through SQLite. Any other folder the daemon would refuse
-/// is copied as it is, so that no byte of it is lost, and the answer says why it would.
+/// is copied, so that nothing in it is lost, and the answer says why it would: one whose every project
+/// still has a store of its own among them, though those stores are of that former format too and are
+/// copied through SQLite as any database is.
 pub fn take(paths: &Paths, to: &Path, keep: usize) -> Result<Taken> {
     let data_dir = resolved(&paths.data_dir)?;
     let to = resolved(to)?;
