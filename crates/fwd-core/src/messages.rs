@@ -14,10 +14,11 @@
 //! find no other message: each is read from the message it may be on, through
 //! `ProjectGraph::component_of`.
 //!
-//! What replaces a message's text ([`edit`]) and what resolves it or makes it active again
-//! ([`set_status`]) stand here too. Who may write or change one, and what a text's references name, is
-//! decided before, by the operation that calls these (`ops::post_message`, `ops::edit_message`,
-//! `ops::resolve_message`).
+//! What replaces a message's text ([`edit`]), what resolves it or makes it active again
+//! ([`set_status`]) and what says anew how soon it wants an answer ([`set_priority`]) stand here too.
+//! Who may write or change one, and what a text's references name, is decided before, by the operation
+//! that calls these (`ops::post_message`, `ops::edit_message`, `ops::resolve_message`,
+//! `question_priority::set`).
 
 mod mention;
 pub mod migrated;
@@ -173,4 +174,14 @@ pub(crate) async fn set_status(
         }
     }
     Ok(())
+}
+
+/// Gives the message `message` places, one of the transaction's project, the priority `priority` in
+/// `trx`. It is no edit of the message's text, so it leaves no `Edited`.
+pub(crate) async fn set_priority(
+    trx: &ProjectTransaction,
+    message: &PlacementView,
+    priority: MessagePriority,
+) -> Result<()> {
+    Ok(trx.edit_part::<MessageRouting>(message).await?.priority()?.set(&priority)?)
 }
