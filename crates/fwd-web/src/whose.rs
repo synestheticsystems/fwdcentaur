@@ -51,15 +51,11 @@ pub enum Found {
 /// connection comes back, and so is one under way then that fails after.
 pub fn found(named: Memo<Option<String>>) -> Memo<Found> {
     let lookup = Lookup::of(named, Memo::new(|_| store::principals().len()));
-    Effect::new(move |_| {
-        if let Some(handle) = named.get() {
+    Effect::new(move |before: Option<Option<String>>| {
+        if let Some(handle) = lookup.due(before.flatten().as_deref()) {
             lookup.ask(handle);
         }
-    });
-    Effect::new(move |_| {
-        if let Some(handle) = lookup.refused_among_others() {
-            lookup.ask(handle);
-        }
+        named.get()
     });
     let again = lookup.ask_again_on_return(&store::connected());
     on_cleanup(move || drop(again));
@@ -96,7 +92,7 @@ struct Asking {
     /// Whether the daemon has yet to answer it.
     under_way: bool,
     /// Whether the connection to the daemon has come back since it was made.
-    returned: bool,
+    connection_returned: bool,
     /// How many principals the page's list held as it was made.
     principals: usize,
 }
@@ -134,7 +130,7 @@ impl Lookup {
     fn begin(self) -> u64 {
         let number = self.latest.get_value().number + 1;
         let principals = self.principals.get_untracked();
-        self.latest.set_value(Asking { number, under_way: true, returned: false, principals });
+        self.latest.set_value(Asking { number, under_way: true, connection_returned: false, principals });
         number
     }
 
@@ -154,27 +150,28 @@ impl Lookup {
         if self.named.try_get_untracked().flatten().as_ref() != Some(&answer.0) {
             return None;
         }
-        if latest.returned && matches!(answer.1, PrincipalAnswer::Failed(_)) {
+        if latest.connection_returned && matches!(answer.1, PrincipalAnswer::Failed(_)) {
             return Some(answer.0);
         }
         let _ = self.answered.try_set(Some(answer));
         None
     }
 
-    /// The name to ask about again since the page's principals changed: the one the route gives,
-    /// where the daemon refused it when the page's list held another number of them than it does
-    /// now. The page's list settles a new principal's name and whole id by itself, and not the
-    /// start of its id. The refusal stands until the daemon has answered again. None while an
-    /// asking is under way: when that one ends in a refusal, the list is compared with what it held
-    /// as that asking was made, so a list that changes many times as it loads has the daemon asked
-    /// one thing at a time. Read inside a closure, which then runs again as the list changes and as
-    /// the daemon answers.
-    fn refused_among_others(self) -> Option<String> {
+    /// The name to ask the daemon about now, the route having given `before` when this was last read:
+    /// the one the route gives, where it is another than that; or where the daemon refused it when the
+    /// page's list held another number of principals than it does now, since the page's list settles a
+    /// new principal's name and whole id by itself, and not the start of its id. The refusal stands
+    /// until that asking has ended. A name is not asked about again while an asking is under way: when
+    /// that one ends in a refusal, the list is compared with what it held as that asking was made, so a
+    /// list that changes many times as it loads has the daemon asked one thing at a time. Read inside a
+    /// closure, which then runs again as the route's name and the list change and as the daemon answers.
+    fn due(self, before: Option<&str>) -> Option<String> {
         let (handle, principals) = (self.named.get()?, self.principals.get());
         let refused = |(asked, answer): &Answered| *asked == handle && matches!(answer, PrincipalAnswer::Refused(_));
         let refused = self.answered.with(|answered| answered.as_ref().is_some_and(refused));
         let latest = self.latest.get_value();
-        (refused && !latest.under_way && latest.principals != principals).then_some(handle)
+        let refused_among_others = refused && !latest.under_way && latest.principals != principals;
+        (before != Some(handle.as_str()) || refused_among_others).then_some(handle)
     }
 
     /// Asks again about a name whose lookup failed each time the connection to the daemon comes
@@ -198,7 +195,7 @@ impl Lookup {
     #[must_use = "the page waits for the answer about the name it gives"]
     fn came_back(self) -> Option<String> {
         let handle = self.named.try_get_untracked().flatten()?;
-        self.latest.update_value(|latest| latest.returned = true);
+        self.latest.update_value(|latest| latest.connection_returned = true);
         let failed = |(asked, answer): &Answered| *asked == handle && matches!(answer, PrincipalAnswer::Failed(_));
         if !self.answered.try_with_untracked(|answered| answered.as_ref().is_some_and(failed))? {
             return None;
@@ -453,32 +450,42 @@ mod tests {
     /// The start of an id in the address that names no one yet names a principal once one is made
     /// whose id it starts, which the page's own principals do not settle.
     #[test]
-    fn a_refused_name_is_asked_about_again_when_the_principals_change() {
+    fn a_name_is_asked_about_when_the_route_gives_it_and_a_refused_one_again_when_the_principals_change() {
         let owner = Owner::new();
         owner.set();
         let (route, principals) = (RwSignal::new(Some("Aa1Aa1Aa".to_string())), RwSignal::new(2));
         let lookup = Lookup::of(Memo::new(move |_| route.get()), Memo::new(move |_| principals.get()));
         let refused = || ("Aa1Aa1Aa".to_string(), PrincipalAnswer::Refused("No principal has it.".into()));
         let again = || Some("Aa1Aa1Aa".to_string());
+        assert_eq!(lookup.due(None), again(), "the route has just given it");
         assert_eq!(lookup.keep(lookup.begin(), refused()), None);
-        assert_eq!(lookup.refused_among_others(), None, "refused among the principals there are");
+        assert_eq!(lookup.due(Some("Aa1Aa1Aa")), None, "refused among the principals there are");
         principals.set(3);
-        assert_eq!(lookup.refused_among_others(), again());
+        assert_eq!(lookup.due(Some("Aa1Aa1Aa")), again());
         // It is asked about again. The refusal stands meanwhile, and a second change asks nothing
         // beside the asking under way, which may have been answered before that change was made: so
         // its refusal has the name asked about once more.
         let asking = lookup.begin();
         principals.set(4);
-        assert_eq!(lookup.refused_among_others(), None, "one is under way");
+        assert_eq!(lookup.due(Some("Aa1Aa1Aa")), None, "one is under way");
         assert_eq!(lookup.answered.get_untracked(), Some(refused()));
         assert_eq!(lookup.keep(asking, refused()), None);
-        assert_eq!(lookup.refused_among_others(), again());
+        assert_eq!(lookup.due(Some("Aa1Aa1Aa")), again());
         assert_eq!(lookup.keep(lookup.begin(), refused()), None);
-        assert_eq!(lookup.refused_among_others(), None);
-        // The route goes on to a name the daemon has yet to answer for.
+        assert_eq!(lookup.due(Some("Aa1Aa1Aa")), None);
+        // Where the asking again fails, that shows in the refusal's place, and the name is asked about
+        // at the return of the connection as any whose lookup failed.
         principals.set(5);
+        let failed = ("Aa1Aa1Aa".to_string(), PrincipalAnswer::Failed("the daemon is away".into()));
+        assert_eq!(lookup.keep(lookup.begin(), failed.clone()), None);
+        assert_eq!(lookup.answered.get_untracked(), Some(failed));
+        assert_eq!(lookup.came_back(), again());
+        assert_eq!(lookup.keep(lookup.begin(), refused()), None);
+        // The route goes on to a name the daemon has yet to answer for.
+        principals.set(6);
         route.set(Some("Bb2Bb2Bb".into()));
-        assert_eq!(lookup.refused_among_others(), None, "the refusal is of the name the route has left");
+        assert_eq!(lookup.due(Some("Aa1Aa1Aa")), Some("Bb2Bb2Bb".into()));
+        assert_eq!(lookup.due(Some("Bb2Bb2Bb")), None, "the refusal is of the name the route has left");
         // No other answer is asked about again for a change of the principals: a failed lookup is
         // made again when the connection comes back.
         for answer in [
@@ -487,7 +494,7 @@ mod tests {
         ] {
             answers(lookup, "Bb2Bb2Bb", answer.clone());
             principals.update(|principals| *principals += 1);
-            assert_eq!(lookup.refused_among_others(), None, "{answer:?}");
+            assert_eq!(lookup.due(Some("Bb2Bb2Bb")), None, "{answer:?}");
         }
     }
 
