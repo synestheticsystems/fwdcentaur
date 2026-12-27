@@ -1,7 +1,8 @@
 //! The SQLite file of a store, read as one that does not change, and its rows as they stand. Both
 //! formats keep the same tables; what the blobs in them say is each format's own.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
+use std::io;
 use std::path::{Path, PathBuf};
 
 use rusqlite::functions::FunctionFlags;
@@ -33,8 +34,12 @@ pub const SIDECARS: [&str; 3] = ["-wal", "-shm", "-journal"];
 pub enum FileError {
     #[error("{0} is not there")]
     Absent(PathBuf),
-    #[error("{0} stands beside a database: what it holds would be missed")]
+    #[error(
+        "{0} has the name of what SQLite keeps beside a database that was not closed: what that holds would be missed"
+    )]
     NotClosed(PathBuf),
+    #[error("{path}: {source}")]
+    Unread { path: PathBuf, source: io::Error },
     #[error("{path}: {source}")]
     Sqlite { path: PathBuf, source: rusqlite::Error },
     #[error("{path}: a store of the protocol version {found:?}, not \"1\"")]
@@ -77,8 +82,10 @@ impl StoreFile {
             let mut beside = path.as_os_str().to_owned();
             beside.push(ending);
             let beside = PathBuf::from(beside);
-            if beside.symlink_metadata().is_ok() {
-                return Err(FileError::NotClosed(beside));
+            match beside.symlink_metadata() {
+                Ok(_) => return Err(FileError::NotClosed(beside)),
+                Err(source) if source.kind() == io::ErrorKind::NotFound => {}
+                Err(source) => return Err(FileError::Unread { path: beside, source }),
             }
         }
         let sqlite = |source| FileError::Sqlite { path: path.to_owned(), source };
@@ -143,6 +150,18 @@ impl StoreFile {
         Ok(tables)
     }
 
+    /// The key of each of the engine's settings but for the version, which every store has that could be opened.
+    /// A second version is among them.
+    pub fn settings_beside_the_version(&self) -> Result<Vec<String>, FileError> {
+        let query = format!(r#"SELECT "key" FROM "{META}" ORDER BY "key" IS NOT 'protocol_version'"#);
+        Ok(self.rows(&query, |row| row.get(0))?.into_iter().skip(1).collect())
+    }
+
+    /// The triggers and the views of the store, by name.
+    pub fn triggers_and_views(&self) -> Result<Vec<String>, FileError> {
+        self.rows(r#"SELECT "name" FROM "sqlite_master" WHERE "type" IN ('trigger', 'view')"#, |row| row.get(0))
+    }
+
     /// How many entries the new engine's ordered maps hold; none where the table is not there.
     pub fn map_entries(&self) -> Result<u64, FileError> {
         let query = format!(r#"SELECT count(*) FROM "sqlite_master" WHERE "type" = 'table' AND "name" = '{MAPS}'"#);
@@ -152,9 +171,14 @@ impl StoreFile {
         Ok(self.rows(&format!(r#"SELECT count(*) FROM "{MAPS}""#), |row| row.get::<_, u64>(0))?.into_iter().sum())
     }
 
-    pub fn columns_of(&self, table: &str) -> Result<BTreeSet<String>, FileError> {
-        let query = format!("PRAGMA table_info({})", quoted(table));
-        Ok(self.rows(&query, |row| row.get(1))?.into_iter().collect())
+    /// The columns of a table by name.
+    pub fn columns_of(&self, table: &str) -> Result<BTreeMap<String, ColumnKind>, FileError> {
+        let query = format!("PRAGMA table_xinfo({})", quoted(table));
+        let columns = self.rows(&query, |row| {
+            let kind = if row.get::<_, i64>("hidden")? == 0 { ColumnKind::Written } else { ColumnKind::Generated };
+            Ok((row.get("name")?, kind))
+        })?;
+        Ok(columns.into_iter().collect())
     }
 
     /// The ids in a component's table, in the order of its rows.
@@ -190,6 +214,15 @@ impl StoreFile {
             || -> rusqlite::Result<Vec<T>> { self.connection.prepare(query)?.query_map([], read)?.collect() };
         read_all().map_err(|source| FileError::Sqlite { path: self.path.clone(), source })
     }
+}
+
+/// Where what stands in a column comes from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ColumnKind {
+    /// From whoever writes the row.
+    Written,
+    /// From SQLite, which works it out from other columns and lets nobody write it.
+    Generated,
 }
 
 /// A column to read, and whether JSON stands in it.

@@ -74,14 +74,23 @@ impl Census {
     }
 }
 
-/// Each project of the new store with its UUID, which is kept as a collaborative text. What is of a project
-/// without one could not be counted, so that is a finding.
+/// Each project of the new store with its UUID, which is kept as a collaborative text. A project without one, or with
+/// one that another has too, is a finding: fwd finds a project by its UUID and opens none where two have it, and the
+/// counts are given by it.
 fn uuids_of_projects(new: &Store, findings: &mut Findings) -> BTreeMap<Id, String> {
     let uuid = component(new, Own("project")).and_then(|project| new.catalog.property_of(project, "uuid"));
+    let uuid_of = |id: &Id| {
+        let text = new.records[id].state.as_ref()?.texts.get(&uuid?)?;
+        (!text.is_empty()).then_some(text)
+    };
+    let projects = listed(new, Own("project"));
+    let mut projects_with: BTreeMap<&String, u32> = BTreeMap::new();
+    for uuid in projects.iter().filter_map(uuid_of) {
+        *projects_with.entry(uuid).or_default() += 1;
+    }
     let mut uuids = BTreeMap::new();
-    for id in listed(new, Own("project")) {
-        let texts = new.records[&id].state.as_ref().map(|state| &state.texts);
-        match uuid.and_then(|uuid| texts?.get(&uuid)).filter(|uuid| !uuid.is_empty()) {
+    for id in projects {
+        match uuid_of(&id).filter(|uuid| projects_with[uuid] == 1) {
             Some(uuid) => {
                 uuids.insert(id, uuid.clone());
             }
@@ -176,8 +185,10 @@ fn check_selected_by(new: &Store, messages: &BTreeSet<Id>, findings: &mut Findin
     }
 }
 
-/// Whether a selection by a property that `holders` records have a value of loads more records of the store than
-/// a statement can name.
+/// Whether the engine may be unable to select messages by a property, in a store of so many records, where `holders`
+/// of the messages have a value of it now. Where no message ever had a value it loads the whole store, by a statement
+/// that can name no more than `MOST_SELECTED`. Where one had a value that was cleared since it would answer, and this
+/// is true all the same.
 fn is_unanswerable(records: u64, holders: u64) -> bool {
     holders == 0 && records > MOST_SELECTED
 }

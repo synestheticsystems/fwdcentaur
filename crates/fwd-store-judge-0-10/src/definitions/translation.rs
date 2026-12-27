@@ -11,6 +11,7 @@ pub struct Translation<'a> {
     table: &'a DefinitionTable,
     /// Each old record that has a partner, with it.
     partners: &'a BTreeMap<Id, Id>,
+    /// Each property that stands elsewhere now, with the one that has its values.
     moved: BTreeMap<Id, Option<Id>>,
     brought: BTreeMap<Id, Vec<Option<Id>>>,
 }
@@ -33,9 +34,10 @@ impl<'a> Translation<'a> {
 
     /// What a definition is now, by which the catalog's own references and every key are carried.
     pub fn definition(&self, old: Id) -> Option<Id> {
-        match self.table.line_of(old) {
-            Some(line) => line.new_id,
-            None => self.record(old),
+        match (self.moved.get(&old), self.table.line_of(old)) {
+            (Some(now), _) => *now,
+            (None, Some(line)) => line.new_id,
+            (None, None) => self.record(old),
         }
     }
 
@@ -59,11 +61,7 @@ impl<'a> Translation<'a> {
     pub fn property(&self, old: Property) -> Option<Property> {
         match old {
             Property::BuiltIn(_) => Some(old),
-            Property::Defined(id) => self.text_key(id).map(Property::Defined),
+            Property::Defined(id) => self.definition(id).map(Property::Defined),
         }
-    }
-
-    pub fn text_key(&self, old: Id) -> Option<Id> {
-        self.moved.get(&old).copied().unwrap_or_else(|| self.definition(old))
     }
 }

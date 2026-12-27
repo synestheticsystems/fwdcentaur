@@ -30,7 +30,7 @@ struct Hold<'a> {
     reason: &'a str,
     /// The old event that wrote it.
     since: &'a Event,
-    /// Who has the task, or made it where nobody has it.
+    /// Who has the task, or made it where nobody has it; `None` too where the task names a record that is no principal.
     author: Option<Id>,
     project: Option<Id>,
     /// Whether a task that stands as this one does can be put on hold. An earlier fwd let any be held.
@@ -43,15 +43,21 @@ impl<'a> Holds<'a> {
         let mut holds = Self { status: property("status"), by_task: BTreeMap::new() };
         let Some(hold) = property("hold") else { return holds };
         let projects = Projects::of_the_old(old);
+        let principal = own_component(old, "principal").map(Component::Defined);
+        let is_principal = |id: &Id| {
+            let components = old.records.get(id).map(|record| &record.components);
+            components.zip(principal).is_some_and(|(components, principal)| components.contains(&principal))
+        };
         for (id, record) in &old.records {
             let Some(reason) = record.value(hold).and_then(Value::as_text) else { continue };
             let present = |name| record.value(property(name)?);
             let written = &record.state.as_ref().expect("a present value stands in a state").values[&hold];
             let status = present("status").and_then(Value::as_text);
+            let author = present("assignee").or_else(|| present("created_by")).and_then(Value::as_reference);
             let hold = Hold {
                 reason,
                 since: old.event(written.event).expect("the old store's present values are what its events give"),
-                author: present("assignee").or_else(|| present("created_by")).and_then(Value::as_reference),
+                author: author.filter(is_principal),
                 project: projects.one_of_record(record),
                 puts_on_hold: matches!(status, Some("open" | "in_progress")),
             };

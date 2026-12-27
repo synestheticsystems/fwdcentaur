@@ -25,6 +25,19 @@ fn new_property(label: &str, name: &str) -> Property {
     Property::Defined(became(own_property(&OLD, label, name)))
 }
 
+/// A message of the fixture that was never edited and never resolved.
+const PLAIN: &str = "Does anyone have the old log?";
+
+/// The fixture's message that begins with these words.
+fn message(words: &str) -> Id {
+    let content = own_property(&OLD, "message", "content");
+    let says = |id: &&Id| {
+        let state = OLD.records[id].state.as_ref().unwrap();
+        state.texts.get(&content).is_some_and(|text| text.starts_with(words))
+    };
+    *OLD.records.keys().find(says).unwrap()
+}
+
 fn counts_of_the_fixture() -> BTreeMap<String, u64> {
     let mut counts = BTreeMap::new();
     let mut count = |what: &str, number: u64| assert!(counts.insert(what.to_owned(), number).is_none(), "{what}");
@@ -54,6 +67,7 @@ fn counts_of_the_fixture() -> BTreeMap<String, u64> {
         ("messages of the old store that were resolved", 1),
         ("messages of the new store in org.ankurah.commons.records.closed", 1),
         ("records of the new store that are placed in a project", 64),
+        ("old files of anchors, which are not carried", 1),
     ] {
         count(what, number);
     }

@@ -3,23 +3,12 @@
 
 use std::collections::BTreeSet;
 
+use super::{message, PLAIN};
 use crate::findings::Check;
 use crate::store::{Component, Event, Id, Operation, Property, Value};
 use crate::test_stores::carried::{commons, commons_component, entries, own_property, Events, OLD};
 use crate::test_stores::pair_of_folders::{became, faults_after, PairOfFolders};
 
-/// The fixture's message that begins with these words.
-fn message(words: &str) -> Id {
-    let content = own_property(&OLD, "message", "content");
-    let says = |id: &&Id| {
-        let state = OLD.records[id].state.as_ref().unwrap();
-        state.texts.get(&content).is_some_and(|text| text.starts_with(words))
-    };
-    *OLD.records.keys().find(says).unwrap()
-}
-
-/// One that was never edited and never resolved.
-const PLAIN: &str = "Does anyone have the old log?";
 /// One that answers another than the first of its thread.
 const ANSWER: &str = "And back along the rail.";
 const EDITED: &str = "The gauge reads low at dawn";

@@ -3,7 +3,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::{is_unanswerable, take, Census, MOST_OF_A_KIND, MOST_SELECTED};
 use crate::findings::{Check, Findings};
 use crate::store::{Component, Id, Store};
-use crate::test_stores::carried::{carried, judged, partner, OLD};
+use crate::test_stores::carried::{carried, judged, own_property, partner, OLD};
 use crate::test_stores::pair_of_folders::NEW;
 
 const HARBOR: &str = "6f1c2a90-3b5d-4c7e-8a21-0d9e4b7c5f13";
@@ -77,10 +77,26 @@ fn the_fixture_has_its_known_number_of_records_of_every_kind_in_each_project() {
 
 #[test]
 fn a_project_whose_records_cannot_be_counted_is_a_fault() {
+    let (project, uuid) = (partner(one_in("project")), partner(own_property(&OLD, "project", "uuid")));
+    // Its UUID is not there, or is empty.
+    for text in [None, Some(String::new())] {
+        let mut new = carried(&OLD).store();
+        let texts = &mut new.records.get_mut(&project).unwrap().state.as_mut().unwrap().texts;
+        texts.remove(&uuid).unwrap();
+        texts.extend(text.map(|text| (uuid, text)));
+        assert_eq!(taken(&new).1, [Check::ProjectWithoutUuid].into());
+    }
+}
+
+#[test]
+fn two_projects_with_one_uuid_are_a_fault_and_the_records_of_neither_are_counted() {
     let mut new = carried(&OLD).store();
-    let project = partner(one_in("project"));
-    new.records.get_mut(&project).unwrap().state.as_mut().unwrap().texts.clear();
-    assert_eq!(taken(&new).1, [Check::ProjectWithoutUuid].into());
+    let states = new.records.values_mut().filter_map(|record| record.state.as_mut());
+    let uuid_of_orchard = states.flat_map(|state| state.texts.values_mut()).find(|text| *text == ORCHARD);
+    *uuid_of_orchard.unwrap() = HARBOR.to_owned();
+    let (census, found, _) = taken(&new);
+    assert_eq!(found, [Check::ProjectWithoutUuid].into());
+    assert_eq!(census.by_project, [].into());
 }
 
 #[test]

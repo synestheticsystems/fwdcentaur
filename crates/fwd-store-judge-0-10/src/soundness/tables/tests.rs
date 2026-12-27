@@ -1,5 +1,5 @@
 use crate::findings::Check;
-use crate::test_stores::small_store::{faults_after, Things};
+use crate::test_stores::small_store::{faults_after, without_its_key, Things};
 
 #[test]
 fn a_store_laid_out_as_the_engine_lays_it_out_has_no_fault() {
@@ -28,6 +28,14 @@ fn a_column_that_does_not_hold_the_present_value_is_a_fault_of_whatever_kind_it_
 }
 
 #[test]
+fn a_column_of_json_that_gives_a_key_twice_is_a_fault_though_the_last_is_as_it_is_at_present() {
+    let things = Things::new();
+    // A selection by the path to `b` finds the first.
+    let sql = format!(r#"UPDATE "thing" SET "tags" = jsonb('["a",{{"b":2,"b":1}}]') WHERE "id" = '{}'"#, things.first);
+    assert_eq!(faults_after(&things, &sql), [Check::ColumnNotThePresentValue].into());
+}
+
+#[test]
 fn a_column_with_a_value_that_the_record_cleared_is_a_fault() {
     let things = Things::new();
     let sql = format!(r#"UPDATE "thing" SET "tags" = jsonb('1') WHERE "id" = '{}'"#, things.second);
@@ -38,9 +46,42 @@ fn a_column_with_a_value_that_the_record_cleared_is_a_fault() {
 fn a_present_value_without_a_column_is_a_fault() {
     let things = Things::new();
     let sql = r#"DELETE FROM "_ankurah_sqlite_column_map" WHERE "column_name" = 'count'"#;
-    assert_eq!(faults_after(&things, sql), [Check::PresentValueWithoutColumn].into());
-    let sql = r#"ALTER TABLE "thing" DROP COLUMN "count""#;
-    assert_eq!(faults_after(&things, sql), [Check::PresentValueWithoutColumn].into());
+    assert_eq!(faults_after(&things, sql), [Check::PresentValueWithoutColumn, Check::ColumnOfNoProperty].into());
+    let dropped = r#"ALTER TABLE "thing" DROP COLUMN "count""#;
+    // The engine cannot write a generated column, whatever it says.
+    let generated = format!(r#"{dropped}; ALTER TABLE "thing" ADD COLUMN "count" GENERATED ALWAYS AS (3)"#);
+    for sql in [dropped, &generated] {
+        assert_eq!(faults_after(&things, sql), [Check::PresentValueWithoutColumn].into(), "{sql}");
+    }
+}
+
+#[test]
+fn a_column_that_the_map_of_columns_does_not_name_is_a_fault() {
+    for column in [r#""kept""#, r#""kept" TEXT NOT NULL DEFAULT ''"#, r#""kept" GENERATED ALWAYS AS ("name")"#] {
+        let sql = format!(r#"ALTER TABLE "thing" ADD COLUMN {column}"#);
+        assert_eq!(faults_after(&Things::new(), &sql), [Check::ColumnOfNoProperty].into(), "{column}");
+    }
+}
+
+#[test]
+fn a_property_that_the_map_of_columns_spells_in_a_second_way_is_a_fault() {
+    let sql = r#"ALTER TABLE "thing" ADD COLUMN "other"; UPDATE "thing" SET "other" = "count";
+                 INSERT INTO "_ankurah_sqlite_column_map" SELECT "model_key", ' ' || "property_key", 'other'
+                 FROM "_ankurah_sqlite_column_map" WHERE "column_name" = 'count'"#;
+    let expected = [Check::Undecodable, Check::ColumnOfNoProperty];
+    assert_eq!(faults_after(&Things::new(), sql), expected.into());
+}
+
+#[test]
+fn a_record_s_id_that_the_map_of_columns_puts_elsewhere_is_a_fault() {
+    let sql = r#"UPDATE "_ankurah_sqlite_column_map" SET "column_name" = 'key' WHERE "column_name" = 'id'"#;
+    assert_eq!(faults_after(&Things::new(), sql), [Check::IdInAnotherColumn].into());
+}
+
+#[test]
+fn a_record_s_id_that_the_map_of_columns_does_not_have_is_no_fault() {
+    let sql = r#"DELETE FROM "_ankurah_sqlite_column_map" WHERE "column_name" = 'id'"#;
+    assert_eq!(faults_after(&Things::new(), sql), [].into());
 }
 
 #[test]
@@ -68,6 +109,37 @@ fn a_component_s_table_without_a_member_or_with_a_stranger_is_a_fault() {
         [Check::TableRowsNotTheMembers].into(),
         "a component whose table is not there"
     );
+}
+
+#[test]
+fn a_member_s_row_that_stands_twice_does_not_make_up_for_one_that_is_missing() {
+    let things = Things::new();
+    let sql = format!(
+        r#"{} DELETE FROM "thing" WHERE "id" = '{}'; INSERT INTO "thing" SELECT * FROM "thing""#,
+        without_its_key("thing"),
+        things.first
+    );
+    assert_eq!(faults_after(&things, &sql), [Check::TableRowsNotTheMembers].into());
+}
+
+#[test]
+fn a_member_s_row_that_stands_twice_is_a_fault_though_none_is_missing() {
+    let sql = format!(r#"{} INSERT INTO "thing" SELECT * FROM "thing""#, without_its_key("thing"));
+    assert_eq!(faults_after(&Things::new(), &sql), [Check::TableRowsNotTheMembers].into());
+}
+
+#[test]
+fn a_state_a_membership_a_component_s_table_or_a_column_that_the_engine_s_tables_give_twice_is_a_fault() {
+    let things = Things::new();
+    for (table, row) in [
+        ("_ankurah_entity", format!(r#""id" = '{}'"#, things.first)),
+        ("_ankurah_entity_model", format!(r#""entity_id" = '{}'"#, things.first)),
+        ("_ankurah_sqlite_model_map", r#""materialization_table_name" = 'thing'"#.to_owned()),
+        ("_ankurah_sqlite_column_map", r#""column_name" = 'count'"#.to_owned()),
+    ] {
+        let sql = format!(r#"{} INSERT INTO "{table}" SELECT * FROM "{table}" WHERE {row}"#, without_its_key(table));
+        assert_eq!(faults_after(&things, &sql), [Check::RecordedTwice].into(), "{table}");
+    }
 }
 
 #[test]

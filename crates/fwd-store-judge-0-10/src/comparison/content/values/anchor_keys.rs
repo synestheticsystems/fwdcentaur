@@ -4,17 +4,18 @@
 use std::collections::BTreeMap;
 
 use crate::definitions::own_property;
-use crate::sha256;
+use crate::raw_bytes::sha256;
 use crate::store::{Event, Id, Property, Store, Value};
 
-/// The properties of an anchor that its key is made of, and the key.
+/// The key of an anchor and the properties that it is made of. The old catalog may lack one of these: the key is then
+/// a key still, and one that is made of what is not there cannot be its anchor's.
 pub struct AnchorProperties {
     pub key: Property,
-    repository: Property,
-    path: Property,
-    basis: Property,
-    first_line: Property,
-    last_line: Property,
+    repository: Option<Property>,
+    path: Option<Property>,
+    basis: Option<Property>,
+    first_line: Option<Property>,
+    last_line: Option<Property>,
     /// Not in a store whose anchors were all made before a whole file could be anchored.
     whole_file: Option<Property>,
 }
@@ -33,11 +34,11 @@ impl AnchorProperties {
         let property = |name| own_property(old, "codeanchor", name);
         Some(Self {
             key: property("anchor_key")?,
-            repository: property("repo")?,
-            path: property("path")?,
-            basis: property("basis_blob")?,
-            first_line: property("start_line")?,
-            last_line: property("end_line")?,
+            repository: property("repo"),
+            path: property("path"),
+            basis: property("basis_blob"),
+            first_line: property("start_line"),
+            last_line: property("end_line"),
             whole_file: property("whole_file"),
         })
     }
@@ -46,13 +47,13 @@ impl AnchorProperties {
     /// do not give all that a key is made of.
     pub fn after(&self, old: &Store, event: &Event) -> Option<Anchor> {
         let values = values_after(old, event);
-        let value = |property| values.get(&property).copied().flatten();
+        let value = |property: Option<Property>| values.get(&property?).copied().flatten();
         let text = |property| value(property).and_then(Value::as_text).map(str::to_owned);
         let number = |property| match value(property) {
             Some(Value::I64(number)) => Some(*number),
             _ => None,
         };
-        let whole = self.whole_file.and_then(value) == Some(&Value::Bool(true));
+        let whole = value(self.whole_file) == Some(&Value::Bool(true));
         Some(Anchor {
             repository: value(self.repository)?.as_reference()?,
             path: text(self.path)?,
@@ -73,13 +74,5 @@ impl Anchor {
 
 /// The last-writer-wins values that `event` and every event before it in its record's history give.
 fn values_after<'a>(old: &'a Store, event: &'a Event) -> BTreeMap<Property, Option<&'a Value>> {
-    let mut history = BTreeMap::new();
-    let mut waiting = vec![event];
-    while let Some(event) = waiting.pop() {
-        if history.insert((event.generation(), event.id), event).is_none() {
-            waiting.extend(event.parents.iter().filter_map(|(_, parent)| old.event(*parent)));
-        }
-    }
-    let entries = history.into_values().flat_map(Event::entries);
-    entries.map(|(property, value)| (*property, value.as_ref())).collect()
+    old.history(event).flat_map(Event::entries).map(|(property, value)| (*property, value.as_ref())).collect()
 }

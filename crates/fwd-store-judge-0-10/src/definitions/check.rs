@@ -49,6 +49,7 @@ pub fn check_lines(table: &DefinitionTable, old: &Store, new: &Store, findings: 
     }
     check_dropped(table, old, findings);
     check_general(new, findings);
+    check_names(old, findings);
     check_placement(old, findings);
     if let Some(edge_kind) = table.component(EDGE_KIND).and_then(|line| line.new_id) {
         for (id, record) in &new.records {
@@ -124,6 +125,19 @@ fn new_says(table: &DefinitionTable, old: &Store, new: &Store, line: &Line, id: 
 /// The general component that has a moved property of the Commons' own, which it is named after.
 fn home_of(line: &Line) -> Option<&'static GeneralComponent> {
     general_component(&format!("records.{}", line.name))
+}
+
+/// Whether no component of fwd's own has two properties of one name in the old catalog. What moved is found by its name,
+/// so what stands under the second would stay where no build of fwd looks for it.
+fn check_names(old: &Store, findings: &mut Findings) {
+    let mut named = BTreeSet::new();
+    for (id, definition) in &old.catalog.properties {
+        let (Some(component), Some(name)) = (definition.component, &definition.name) else { continue };
+        if old.made_in_a_node(component) && !named.insert((component, name)) {
+            let name = old.catalog.name_of(Property::Defined(*id));
+            findings.in_store(Check::NameOfTwoProperties, Side::Old, Some(*id), Some(name));
+        }
+    }
 }
 
 /// Whether the old catalog defines where a message's project stands now, which fwd's own components make and

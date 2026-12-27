@@ -47,10 +47,15 @@ checks! {
     LabelOfTwoComponents => "two components have one label",
     FileDamaged => "SQLite's integrity check does not say ok",
     OrderedMapHoldsEntries => "the engine's ordered maps hold entries, which nothing of fwd's writes",
+    SettingBesideTheVersion => "the engine's settings hold more than the version of its protocol",
+    TriggerOrView => "the store has a trigger or a view, and the engine makes neither",
+    RecordedTwice => "a record has two states, or a membership, a component's table or a property's column is listed twice",
     MembershipRowsNotOfEvents => "the engine's list of memberships is not what the events add",
     TableRowsNotTheMembers => "a component's table does not have one row for each member",
     ColumnNotThePresentValue => "a column of a component's table does not hold the present value",
     PresentValueWithoutColumn => "a present value has no column in a component's table",
+    ColumnOfNoProperty => "a column of a component's table is no property's and not the id's",
+    IdInAnotherColumn => "the engine's map gives the id of a component's records another column than `id`",
     NamedAfterAnId => "a table or a column is named after an id",
 
     // The folder around the store.
@@ -58,7 +63,10 @@ checks! {
     FileMissing => "a file of the old folder is not in the new one",
     FileDiffers => "a file of the new folder is not the old one byte for byte",
     FileAdded => "the new folder holds a file that the old one does not account for",
-    CheckoutsNotJson => "a list of checkouts is no JSON",
+    FolderMissing => "a folder in the old folder is not in the new one",
+    FolderAdded => "a folder in the new folder is not in the old one",
+    PermissionsDiffer => "something in the new folder does not have the permissions of what it comes of",
+    CheckoutsNotJson => "a list of checkouts is no JSON, or gives a key twice",
     NeitherFileNorFolder => "something in a folder is neither a file nor a folder, and nothing says what becomes of it",
 
     // The definitions, in the old catalog and in the new.
@@ -67,6 +75,7 @@ checks! {
     NewDefinitionNotAsMinted => "a definition of the new catalog is not what its mint file says",
     DefinitionMissing => "the new catalog lacks a definition that it must hold",
     DroppedPropertyHeld => "the old store holds something under a property that the new Commons does not have",
+    NameOfTwoProperties => "two properties of one of fwd's own components in the old catalog have one name",
     PlacementNotDefined => "the old store holds messages and does not define what places a record in a project",
     EdgeKindInNewStore => "the new store holds a kind of edge",
 
@@ -81,7 +90,7 @@ checks! {
     OldRecordWithoutPartner => "an old record that must be carried has no partner",
     OldEventWithoutPartner => "an event of a carried record has no partner",
     RecordNotCarriedHasPartner => "an old record that must not be carried has a partner",
-    RecordNotCarriedHoldsMore => "an old record that is not carried has a second event or a second component",
+    RecordNotCarriedHoldsMore => "an old record that is not carried holds more than its reason accounts for",
     NewRecordWithoutPartner => "a new record has no partner and is none that may be added",
     NewEventWithoutPartner => "an event of a carried record has no partner and is none that may be added",
 
@@ -90,7 +99,7 @@ checks! {
     AddedRecordNotOfItsShape => "an added record's event is not one change, one edit and the memberships of its kind",
     AddedValueDiffers => "a value or a text of an added record is not what the old store gives for it",
     AddedAtAnotherTime => "an added event bears another time than the old store gives for it",
-    MarkNotDefined => "the mark of what fwd's own programs added is not defined, where the old store does not define it",
+    MarkNotDefined => "the mark of what fwd's own programs added is not defined",
     NotOfOneProject => "an old record names no project, or two, so no former id could lead to what it became",
     FormerIdMissing => "nothing in the new store leads from the id of an old record",
     FormerIdTwice => "two added former ids hold the id of one old record",
@@ -98,7 +107,7 @@ checks! {
     FormerIdNotItsOwn => "a former id is the id of a record too, or leads to two",
     FormerIdBeginsAsAnother => "the first characters of a former id lead to two records of its project",
     NotOneCommentOfAHold => "a held task does not have one comment that says why",
-    HoldOfNobody => "an old task on hold names nobody who is carried, so its comment has nobody to be by",
+    HoldOfNobody => "an old task on hold names no principal who is carried, so its comment has nobody to be by",
     CommentOfNoHold => "a comment that says why a task was held is on one that was not",
     StatusEventDiffers => "the event that puts a task on hold does something else, or does not follow all others",
 
@@ -110,18 +119,19 @@ checks! {
     EntryAdded => "the new event has an entry that the old one does not account for",
     TextEditDiffers => "the new event does not make the old one's edit of the texts",
     DescriptionSetTwice => "an old event sets a description twice, or beside an edit of a text",
+    DescriptionSetOnTwoBranches => "two old events set a description and neither follows the other",
     DescriptionDiffers => "a description after an event is not what the old event set",
 
     // A message's edit and its resolving.
     MessageInAnotherComponent => "an old message is in a component besides its own",
-    NameWithoutTime => "an old message says who edited or resolved it and not when",
+    NameWithoutTime => "an old event says who edited or resolved a message, and neither it nor one before it says when",
     EditCleared => "an old event takes back that a message was edited",
     FirstTimeTwice => "two old events each edit or resolve a message first",
     ResolvedInAnotherStatus => "an old message was resolved at a time and has another status",
 
     // What fwd reads of the new store.
     NotInEveryComponentOfItsKind => "a record is not in every component that fwd reads its kind by",
-    ProjectWithoutUuid => "a project has no UUID, so its records are not counted",
+    ProjectWithoutUuid => "a project has no UUID of its own, so its records are not counted",
     TooManyOfAKind => "there are more records of a kind than fwd reads at once",
     EditedOrResolvedDiffer => "the messages that say they were edited, or resolved, are not those that were",
     SelectedByNothing => "no message has a value that fwd selects messages by, in a store too large to load whole",
@@ -186,9 +196,9 @@ impl Findings {
         self.found.push(Finding { check, old, new, name });
     }
 
-    /// What is wrong with a file of a data folder, by its path from there.
-    pub fn in_folder(&mut self, check: Check, side: Side, file: &Path) {
-        self.in_store(check, side, None, Some(file.to_string_lossy().into_owned()));
+    /// What is wrong with something in a data folder, by its path from there.
+    pub fn in_folder(&mut self, check: Check, side: Side, path: &Path) {
+        self.in_store(check, side, None, Some(path.to_string_lossy().into_owned()));
     }
 
     pub fn between(&mut self, check: Check, pair: Pair) {

@@ -217,7 +217,7 @@ impl EventCheck<'_, '_> {
             self.findings.between(Check::OperationsDiffer, pair);
         }
         for (expected, found) in expected.iter().zip(found) {
-            match expected.edit.with_keys(|key| self.translation.text_key(key)) {
+            match expected.edit.with_keys(|key| self.translation.definition(key)) {
                 Ok(edit) if edit == found.edit => self.findings.count("edits of texts compared", 1),
                 Ok(_) => self.findings.between(Check::TextEditDiffers, pair),
                 Err(key) => {

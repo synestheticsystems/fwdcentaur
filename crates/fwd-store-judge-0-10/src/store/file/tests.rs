@@ -25,6 +25,19 @@ fn a_store_that_was_not_closed_is_refused() {
 }
 
 #[test]
+fn a_store_beside_which_a_name_cannot_be_looked_up_is_refused() {
+    let folder = tempfile::tempdir().unwrap();
+    // With `-journal` after it the name has more than the 255 bytes that a file system takes.
+    let path = folder.path().join("s".repeat(250));
+    std::fs::rename(Things::new().write(folder.path()), &path).unwrap();
+    let refused = StoreFile::open(&path).err();
+    assert!(
+        matches!(&refused, Some(FileError::Unread { path: found, .. }) if *found == beside(&path, "-journal")),
+        "{refused:?}"
+    );
+}
+
+#[test]
 fn reading_a_store_writes_nothing_into_its_folder_whatever_the_folder_is_called() {
     let folder = tempfile::tempdir().unwrap();
     let named = folder.path().join("what is 100% #1?");
