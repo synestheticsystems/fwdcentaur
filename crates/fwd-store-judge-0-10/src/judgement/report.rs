@@ -37,7 +37,7 @@ pub struct ReportFolder(PathBuf);
 
 impl ReportFolder {
     /// Makes the folder, for which the one above it must be there. A folder that is there already is refused and not
-    /// touched: a link in it, by the name of one of the report's files, could lead the writing into a judged store.
+    /// touched: it may hold the files of an earlier run, whose verdict could be taken for this run's.
     pub fn make(path: &Path, judged: [&Path; 2]) -> Result<Self, ReportError> {
         let real = |path: &Path| path.canonicalize().map_err(of(path));
         let absolute = std::path::absolute(path).map_err(of(path))?;

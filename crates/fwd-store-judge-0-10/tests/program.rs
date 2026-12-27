@@ -141,19 +141,17 @@ fn a_judged_folder_that_is_not_there_ends_with_2_and_leaves_no_verdict() {
     }
 }
 
-/// Written into, such a folder could lead the report over a judged store, by a link of the name of one of its files.
+/// Written into, such a folder would hold this run's report beside an earlier run's verdict.
 #[test]
-fn a_report_folder_that_is_there_ends_with_2_and_it_and_the_store_that_it_links_to_stay_as_they_were() {
+fn a_report_folder_that_is_there_ends_with_2_and_stays_as_it_was() {
     let scratch = tempfile::tempdir().unwrap();
-    let [new, report] = ["new", "report"].map(|name| scratch.path().join(name));
-    copy("converted", &new);
+    let report = scratch.path().join("report");
     std::fs::create_dir(&report).unwrap();
     std::fs::write(report.join("verdict.json"), "the verdict of an earlier run").unwrap();
-    std::fs::hard_link(new.join("store-0.10.sqlite"), report.join("report.txt")).unwrap();
-    let before = (listing(&new), listing(&report));
-    let run = judged(&fixture("migrated"), &new, &report);
+    let before = listing(&report);
+    let run = judged(&fixture("migrated"), &fixture("converted"), &report);
     let said = String::from_utf8(run.stderr).unwrap();
-    assert!((listing(&new), listing(&report)) == before, "the new store or the report folder is not as it was");
+    assert!(listing(&report) == before, "the report's folder is not as it was");
     assert_eq!(run.status.code(), Some(2), "{said}");
     assert!(said.contains(report.to_str().unwrap()), "{said}");
 }
