@@ -3,7 +3,8 @@
 //! whether the read names one component of it or several, one for a record that another cites,
 //! whichever kind it proves to be (`ProjectGraph::follow_any`), and one for each part of the records
 //! whose messages it reads together (`ProjectGraph::messages_about_any`), as a task's move reads the
-//! replies in its threads. Every trip more is paid by each record a command or a page reads so.
+//! replies in its threads and `fwd graph` the messages of the tasks it lists. Every trip more is paid by
+//! each record a command or a page reads so.
 
 #[path = "common/highlight.rs"]
 mod highlight;
@@ -17,6 +18,7 @@ use ankurah::{policy::DEFAULT_CONTEXT, EntityId};
 use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::Result;
 use fwd_core::durable;
+use fwd_core::hold;
 use fwd_core::intentions::{self, IntentionParts};
 use fwd_core::model::{MessagePriority, MessageRoutingView, PlacementView, PrincipalKind, RelationKind, TaskView};
 use fwd_core::ops::{self, CreateDecision, CreateScope, CreateTask, MessageContext};
@@ -171,6 +173,53 @@ async fn a_client_asks_the_daemon_once_for_each_part_of_the_tasks_whose_messages
         requests.push((read.len(), asked.in_all() - before));
     }
     assert_eq!(requests, [(0, 0), (2, 1), (2, 2)], "the messages found and the requests made");
+    Ok(())
+}
+
+/// Where many tasks are given together (`hold::messages_and_reasons`), the messages about one on hold are
+/// asked for once, so that its count holds the comment its reason is taken from whatever is written
+/// meanwhile, and those about the tasks that are not on hold in a request of their own.
+#[tokio::test]
+async fn a_client_asks_the_daemon_once_for_the_messages_it_counts_and_takes_a_holds_reason_from() -> Result<()> {
+    let daemon = durable::open(SqliteStorageEngine::open_in_memory().await?).await?;
+    let uuid = uuid::Uuid::new_v4();
+    let hosted = ProjectGraph::ensure(daemon.context_async(DEFAULT_CONTEXT).await?, uuid, "alpha").await?;
+    let ines = ops::ensure_principal(&hosted, "ines", "Ines", PrincipalKind::Human, None).await?;
+    let mut tasks = Vec::new();
+    for title in ["Cap the retry delay", "Log each retry", "Name the page"] {
+        tasks.push(ops::create_task(&hosted, ines, CreateTask { title: title.into(), ..Default::default() }).await?);
+    }
+    let [held, open, quiet] = tasks[..] else { panic!("three tasks: {tasks:?}") };
+    for task in [held, open] {
+        let on_it = MessageContext { task_id: Some(task), ..Default::default() };
+        ops::post_message(&hosted, ines, "Is it capped?", MessagePriority::Next, on_it).await?;
+    }
+    hold::hold(&hosted, ines, held, "waits for the review").await?;
+
+    let (client, asked) = client_of(&daemon).await?;
+    let alpha = ProjectGraph::open(client.context_async(DEFAULT_CONTEXT).await?, uuid).await?;
+    let on_hold = Some((2, Some("waits for the review".to_string())));
+    let mut requests = Vec::new();
+    for (listed, expected) in
+        [(&[held][..], vec![on_hold.clone()]), (&[held, open, quiet], vec![on_hold, Some((1, None)), None])]
+    {
+        let mut views: Vec<TaskView> = Vec::new();
+        for task in listed {
+            views.push(alpha.get(*task).await?);
+        }
+        let before = (asked.in_all(), asked.times(held));
+        let mut about = hold::messages_and_reasons(&alpha, &views).await?;
+        requests.push((asked.in_all() - before.0, asked.times(held) - before.1));
+        let mut given = Vec::new();
+        for task in listed {
+            given.push(match about.remove(task) {
+                Some(messages) => Some((messages.count, messages.hold_reason?)),
+                None => None,
+            });
+        }
+        assert_eq!(given, expected, "each task's messages and the reason of its hold, none for one with none");
+    }
+    assert_eq!(requests, [(1, 1), (2, 1)], "the requests made, and those that name the task on hold");
     Ok(())
 }
 

@@ -6,19 +6,21 @@
 //! The reason is a comment on the task, by whoever put it on hold, whose `context.move` names the
 //! move ([`HELD`]). So it says whose it is and when it was given, names what it names, reaches whom
 //! a comment on the task reaches, and is edited where it stands. [`reason`] picks it out of a task's
-//! comments; how those are got is each reader's own: natively [`reason_of`] reads them, and the page
-//! has them from its standing query of messages.
+//! comments; how those are got is each reader's own: natively [`reason_of`] reads them, or
+//! [`messages_and_reasons`] for many tasks together, and the page has them from its standing query of
+//! messages.
 
 use crate::messages::{self, MessageParts};
 use crate::model::*;
 use crate::ops::{self, MOVE_KEY};
 use crate::project_graph::{text, ProjectGraph, ProjectGraphError};
 use crate::rules::{self, Verb};
-use ankurah::property::PropertyAccessError;
+use ankurah::property::{PropertyAccessError, PropertyError};
 use ankurah::EntityId;
 use ankurah_commons::messaging::MessageView;
 use anyhow::Result;
 use serde_json::Value;
+use std::collections::{BTreeSet, HashMap};
 
 /// The move a hold's comment names in its `context.move` ([`MOVE_KEY`]), by which its text is read as
 /// the reason of the hold.
@@ -127,4 +129,46 @@ pub async fn reason_of(graph: &ProjectGraph, task: &TaskView) -> Result<Option<S
         return Ok(None);
     }
     Ok(reason(&graph.messages_about("task", task.id()).await?)?)
+}
+
+/// What the messages about a task say of it where many tasks are given together
+/// ([`messages_and_reasons`]).
+pub struct TaskMessages {
+    /// How many there are.
+    pub count: usize,
+    /// The reason the task is on hold for ([`reason`]); none for a task that is not on hold.
+    pub hold_reason: Result<Option<String>, PropertyAccessError>,
+}
+
+/// How many messages each of `tasks` has and the reason each on hold is on hold for, by the task; a task
+/// with no message is not there. The messages about a task on hold are read once, whole, and both are taken
+/// from them, so that a count holds the comment whose reason stands beside it whatever is written
+/// meanwhile; those about any other task are only counted, and read by what they are about alone.
+pub async fn messages_and_reasons(
+    graph: &ProjectGraph,
+    tasks: impl IntoIterator<Item = &TaskView>,
+) -> Result<HashMap<EntityId, TaskMessages>, ProjectGraphError> {
+    let (mut on_hold, mut others) = (BTreeSet::new(), BTreeSet::new());
+    for task in tasks {
+        let among = if task.status()? == TaskStatus::OnHold { &mut on_hold } else { &mut others };
+        among.insert(task.id());
+    }
+    let mut comments_on_hold: HashMap<EntityId, Vec<(PlacementView, MessageParts)>> = HashMap::new();
+    for comment in graph.messages_about_any::<(PlacementView, MessageParts)>("task", &on_hold).await? {
+        let (_, (_, _, routing)) = &comment;
+        if let Some(task) = routing.task()? {
+            comments_on_hold.entry(task.id().map_err(PropertyError::from)?).or_default().push(comment);
+        }
+    }
+    let mut about: HashMap<EntityId, TaskMessages> = HashMap::new();
+    for (task, comments) in comments_on_hold {
+        about.insert(task, TaskMessages { count: comments.len(), hold_reason: reason(&comments) });
+    }
+    for (_, routing) in graph.messages_about_any::<(PlacementView, MessageRoutingView)>("task", &others).await? {
+        if let Some(task) = routing.task()? {
+            let task = task.id().map_err(PropertyError::from)?;
+            about.entry(task).or_insert(TaskMessages { count: 0, hold_reason: Ok(None) }).count += 1;
+        }
+    }
+    Ok(about)
 }
