@@ -192,7 +192,7 @@ fn a_string_that_is_json_as_text_has_the_new_id_of_a_record_and_else_the_same_by
 }
 
 #[test]
-fn json_as_text_that_names_a_record_and_would_be_written_otherwise_is_refused() {
+fn json_as_text_that_names_a_record_and_would_be_written_otherwise_or_does_not_parse_is_refused() {
     let Store { mut made, kind, word, named, .. } = a_store();
     let id = named.to_string();
     let (first, rest) = id.split_at(1);
@@ -204,6 +204,9 @@ fn json_as_text_that_names_a_record_and_would_be_written_otherwise_is_refused() 
         format!(r#"{{"ref":"{named}","x":1,"x":2}}"#),
         // Of a member that is given twice the first is lost, and here it is the one that names the record.
         format!(r#"{{"ref":"{named}","ref":2}}"#),
+        // Both are JSON, and serde_json reads neither: it follows no more than 127 arrays, and has no number so large.
+        format!(r#"{}"{named}"{}"#, "[".repeat(150), "]".repeat(150)),
+        format!(r#"{{"ref":"{named}","n":1e999}}"#),
     ];
     let records = texts.each_ref().map(|text| made.record(&[kind], &[(word, string(text))]));
     let plan = plan_with(&made, word, HoldsIds::JsonAsText);

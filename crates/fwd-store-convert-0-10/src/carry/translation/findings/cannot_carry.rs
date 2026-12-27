@@ -63,7 +63,7 @@ pub enum CannotCarry {
     Text(#[from] TextError),
     #[error("the JSON it writes under {property} does not parse: {error}")]
     Json { property: PropertyId, error: serde_json::Error },
-    #[error("the JSON it writes under {property} is of other bytes once it is written again")]
+    #[error("the JSON it writes under {property} is not as serde_json writes it")]
     JsonNotAsWritten { property: PropertyId },
     #[error("the JSON it writes under {property} has the id of a record, {id}, for the key of an object")]
     IdIsKey { property: PropertyId, id: Id32 },
