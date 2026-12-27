@@ -9,10 +9,9 @@ use std::io;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
-use serde_json::Value as Json;
-
 use crate::comparison::JsonIds;
 use crate::findings::{Check, Findings, Side};
+use crate::json_text;
 use crate::sha256;
 use crate::store::{FileError, SIDECARS};
 
@@ -275,7 +274,7 @@ fn check_signpost(new: &DataFolder, findings: &mut Findings) -> Result<(), Folde
 }
 
 fn check_checkouts(file: &Path, old: &[u8], new: &[u8], ids: Option<&JsonIds<'_>>, findings: &mut Findings) {
-    let parsed = |bytes| serde_json::from_slice::<Json>(bytes).ok();
+    let parsed = |bytes| json_text::read(bytes).ok();
     let (old, new) = match (parsed(old), parsed(new)) {
         (Some(old), Some(new)) => (old, new),
         (old, _) => {

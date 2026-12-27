@@ -65,7 +65,8 @@ author. Where one of these does not hold nothing is compared.
 **That the new store holds together by itself.** The same, and: the catalog defines every component and every
 property in use, each component under a label of its own; every text is what the record's edits give when
 they are made again; SQLite finds the file whole; and the tables that fwd's lists are read from say what the
-states say, row by row and column by column, with no table and no column named after an id.
+states say, row by row and column by column, with no table and no column named after an id. A column of JSON in
+which an object gives a key twice is a fault, since a path into it finds the first value and a parser keeps the last.
 
 **That the two correspond.** Each old event has one partner, with the same nonce, the same time, the partners
 of its parents and the same operations in the same order, each with its ids replaced. The memberships that an
@@ -73,7 +74,8 @@ event adds beside one another are held as a set, since no reader goes by their o
 
 - A record's id becomes its partner's: in a reference, in a string of a JSON value that is an id whole, and in
   the scopes a principal serves. A reference to a record that the old store does not hold stays as it is and
-  is listed. The key of a code anchor is worked out anew from the anchor.
+  is listed. What a principal serves is the same string to the byte where it names no old record, is no JSON or
+  gives a key twice. The key of a code anchor is worked out anew from the anchor.
 - A definition of fwd's own is a record like any other. One of the Commons' becomes what the table says.
 - The title of a task, a scope and a decision, and a task's `what`, `why`, `done_when`, priority and labels
   stand under the Commons' general components, which the record is a member of besides its own. So do an
@@ -92,9 +94,9 @@ each value written by the partner of the event that wrote it.
 
 **That the files are as they must be.** In the place of the old store stands a file that begins with the line
 `fwd store: store-0.10.sqlite`, by which a build of fwd tells that the store has moved; what follows the line is
-for a person. A project's `checkouts.json` is the same but for the ids in it, and its `anchors.sqlite` is not
-there, nor is a file that SQLite kept beside it, since fwd makes it anew; how many such files the old folder holds
-is counted. A project's files are those in a folder below `projects/` whose name has the form of a UUID, as fwd
+for a person. A project's `checkouts.json` gives no key twice and is the same but for the ids in it, and its
+`anchors.sqlite` is not there, nor is a file that SQLite kept beside it, since fwd makes it anew; how many such
+files the old folder holds is counted. A project's files are those in a folder below `projects/` whose name has the form of a UUID, as fwd
 names it, whether or not `projects.toml` has the project. Every other file is the same byte for byte, and there is
 no other. Every folder is there, also one of which nothing is carried, and there is no other.
 

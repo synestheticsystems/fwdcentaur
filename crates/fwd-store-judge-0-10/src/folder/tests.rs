@@ -262,6 +262,19 @@ fn a_list_of_checkouts_with_an_old_id_or_another_value_or_that_is_no_json_is_a_f
 }
 
 #[test]
+fn a_list_of_checkouts_that_gives_a_key_twice_is_a_fault_in_either_folder_though_the_last_is_right() {
+    for of in ["old", "new"] {
+        let pair = PairOfFolders::copied();
+        let path = pair.old.with_file_name(of).join(CHECKOUTS);
+        let list = fs::read_to_string(&path).unwrap();
+        let twice = list.replace(r#""branch":"#, r#""branch": "other", "branch":"#);
+        assert_ne!(twice, list);
+        fs::write(&path, twice).unwrap();
+        assert_eq!(pair.faults(), [Check::CheckoutsNotJson].into(), "{of}");
+    }
+}
+
+#[test]
 fn a_list_of_checkouts_that_names_a_record_which_is_not_carried_is_a_fault_though_its_id_is_as_it_was() {
     let list = fs::read_to_string(fixture_folder("migrated").join(CHECKOUTS)).unwrap();
     let carried = OLD.records.keys().filter(|id| !list.contains(&id.to_string()));

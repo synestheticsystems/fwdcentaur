@@ -61,7 +61,7 @@ checks! {
     FolderMissing => "a folder in the old folder is not in the new one",
     FolderAdded => "a folder in the new folder is not in the old one",
     PermissionsDiffer => "something in the new folder does not have the permissions of what it comes of",
-    CheckoutsNotJson => "a list of checkouts is no JSON",
+    CheckoutsNotJson => "a list of checkouts is no JSON, or gives a key twice",
     NeitherFileNorFolder => "something in a folder is neither a file nor a folder, and nothing says what becomes of it",
 
     // The definitions, in the old catalog and in the new.

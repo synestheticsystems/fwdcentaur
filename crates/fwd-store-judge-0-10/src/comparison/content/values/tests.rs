@@ -150,6 +150,19 @@ fn an_id_in_the_scopes_that_a_principal_serves_left_as_it_was_is_a_fault() {
 }
 
 #[test]
+fn scopes_that_a_principal_serves_with_a_key_given_twice_are_not_read_as_json() {
+    let scope = record("Pier boards");
+    let once = |id: Id| Value::Text(format!(r#"{{"scopes":["{id}"]}}"#));
+    let twice = |id: Id| Value::Text(format!(r#"{{"scopes":[],"scopes":["{id}"]}}"#));
+    let serves = |was, is| faults_with_both("mira", ("principal", "serves"), was, is);
+    assert_eq!(serves(once(scope), once(partner(scope))), [].into());
+    assert_eq!(serves(once(scope), twice(partner(scope))), [Check::ValueDiffers].into());
+    // An old one is the same to the byte then, like one that is no JSON.
+    assert_eq!(serves(twice(scope), twice(scope)), [].into());
+    assert_eq!(serves(twice(scope), twice(partner(scope))), [Check::ValueDiffers].into());
+}
+
+#[test]
 fn an_anchor_key_over_the_old_repository_is_a_fault() {
     let anchor = OLD.records[&record("tides.txt")].clone();
     let key = own_property(&OLD, "codeanchor", "anchor_key");

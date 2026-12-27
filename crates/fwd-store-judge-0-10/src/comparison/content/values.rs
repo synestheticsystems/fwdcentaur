@@ -7,6 +7,7 @@ use serde_json::Value as Json;
 
 use crate::definitions::{own_property, Translation};
 use crate::findings::{Check, Findings, Pair};
+use crate::json_text;
 use crate::store::{Event, Id, Property, Store, Value};
 
 mod anchor_keys;
@@ -175,16 +176,17 @@ impl<'a> ValueRules<'a> {
         }
     }
 
-    /// The scopes that a principal answers for stand as JSON in a string.
+    /// The scopes that a principal answers for stand as JSON in a string. One that is no JSON, or gives a key twice, is
+    /// the same string.
     fn check_serves(&self, pair: Pair, property: Property, old: &str, new: &Value, findings: &mut Findings) {
-        let parsed = serde_json::from_str::<Json>(old).ok().filter(|json| self.json.holds_an_old_id(json));
+        let parsed = json_text::read(old.as_bytes()).ok().filter(|json| self.json.holds_an_old_id(json));
         let Some(parsed) = parsed else {
             if new.as_text() != Some(old) {
                 self.differs(Check::ValueDiffers, pair, property, findings);
             }
             return;
         };
-        match new.as_text().and_then(|new| serde_json::from_str::<Json>(new).ok()) {
+        match new.as_text().and_then(|new| json_text::read(new.as_bytes()).ok()) {
             Some(new) => self.check_json(pair, property, &parsed, &new, findings),
             None => self.differs(Check::ValueDiffers, pair, property, findings),
         }

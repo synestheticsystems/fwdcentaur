@@ -9,6 +9,7 @@ mod comparison;
 mod definitions;
 mod findings;
 mod folder;
+mod json_text;
 mod judgement;
 mod sha256;
 mod soundness;

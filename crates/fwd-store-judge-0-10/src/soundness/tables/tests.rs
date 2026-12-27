@@ -28,6 +28,14 @@ fn a_column_that_does_not_hold_the_present_value_is_a_fault_of_whatever_kind_it_
 }
 
 #[test]
+fn a_column_of_json_that_gives_a_key_twice_is_a_fault_though_the_last_is_as_it_is_at_present() {
+    let things = Things::new();
+    // A selection by the path to `b` finds the first.
+    let sql = format!(r#"UPDATE "thing" SET "tags" = jsonb('["a",{{"b":2,"b":1}}]') WHERE "id" = '{}'"#, things.first);
+    assert_eq!(faults_after(&things, &sql), [Check::ColumnNotThePresentValue].into());
+}
+
+#[test]
 fn a_column_with_a_value_that_the_record_cleared_is_a_fault() {
     let things = Things::new();
     let sql = format!(r#"UPDATE "thing" SET "tags" = jsonb('1') WHERE "id" = '{}'"#, things.second);

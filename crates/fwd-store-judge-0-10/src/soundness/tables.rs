@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use rusqlite::types::Value as Sql;
 
 use crate::findings::{Check, Findings, Side};
+use crate::json_text;
 use crate::store::{
     property_of_column, Column, Component, FileError, Format, Id, NewFormat, Property, Record, Store, StoreFile, Value,
 };
@@ -168,9 +169,7 @@ fn stands_for(held: &Sql, present: Option<Present<'_>>) -> bool {
     match (held, value) {
         (Sql::Text(held), Value::Text(text)) => held == text,
         (Sql::Text(held), Value::Reference(id)) => *held == id.to_string(),
-        (Sql::Text(held), Value::Json(json)) => {
-            serde_json::from_str::<serde_json::Value>(held).is_ok_and(|held| held == *json)
-        }
+        (Sql::Text(held), Value::Json(json)) => json_text::read(held.as_bytes()).is_ok_and(|held| held == *json),
         (Sql::Integer(held), Value::I16(number)) => *held == i64::from(*number),
         (Sql::Integer(held), Value::I32(number)) => *held == i64::from(*number),
         (Sql::Integer(held), Value::I64(number)) => held == number,
