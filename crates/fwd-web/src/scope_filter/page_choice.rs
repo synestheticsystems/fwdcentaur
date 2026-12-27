@@ -188,9 +188,7 @@ pub fn follow(route: ArcRwSignal<Route>) -> PageScope {
                     let failed = FailedLists::read();
                     let scope_of = |named| untrack(|| scope_of(named));
                     let start = start_on(&here, store::names_now, failed, scope_of, opening);
-                    for_now.set(start.for_now());
-                    if let Start::On(choice) = start {
-                        kept.set(Some(choice));
+                    if let Some(choice) = start.apply(kept, for_now) {
                         route::replace(here.with_scope(choice));
                     }
                 }
@@ -279,13 +277,22 @@ enum Start {
 }
 
 impl Start {
-    /// The choice the page lists by only for now from this step on ([`lists_by`]): none while it waits,
-    /// also where it listed by one before, as when the read that had failed is made again.
-    fn for_now(self) -> Option<ScopeChoice> {
-        match self {
-            Start::ForNow(choice) => Some(choice),
-            Start::Waits | Start::On(_) => None,
+    /// Has the page list by what this step says from now on ([`lists_by`]), `kept` being its own choice
+    /// and `for_now` the one it lists by only for now, and answers the choice to put in its route, once
+    /// it has one of its own. While it waits it lists by none, also where it listed by one for now
+    /// before, as when the read that had failed is made again.
+    #[must_use = "the choice is the caller's to put in the route"]
+    fn apply(self, kept: RwSignal<Option<ScopeChoice>>, for_now: RwSignal<Option<ScopeChoice>>) -> Option<ScopeChoice> {
+        let (own, meanwhile) = match self {
+            Start::Waits => (None, None),
+            Start::ForNow(choice) => (None, Some(choice)),
+            Start::On(choice) => (Some(choice), None),
+        };
+        for_now.set(meanwhile);
+        if own.is_some() {
+            kept.set(own);
         }
+        own
     }
 }
 
@@ -571,14 +578,20 @@ mod tests {
 
     /// When the connection comes back, the page asks again about the id whose read failed. It lists by no
     /// choice until the daemon has answered, as it did before the read was first made, and not by the one
-    /// it listed by while the read had failed.
+    /// it listed by while the read had failed. Then it opens on the scope of the record the id names.
     #[test]
     fn a_page_that_waits_for_its_routes_id_again_lists_by_nothing_it_listed_by_for_now() {
-        let here = Route::task(id(40));
-        let failed = starts(&here, NamesNow::Failed).for_now();
-        assert_eq!(lists_by(RouteChoice::Unnamed, None, failed), Some(Scope(id(1))));
-        let waits = starts(&here, NamesNow::Waiting).for_now();
-        assert_eq!(lists_by(RouteChoice::Unnamed, None, waits), None, "the read is made again");
+        let owner = Owner::new();
+        owner.set();
+        let here = Route::task(id(20));
+        let (kept, for_now) = (RwSignal::new(None), RwSignal::new(None));
+        let scope = PageScope::of(Memo::new(|_| RouteChoice::Unnamed), kept, for_now);
+        let shown = || (scope.listed.get_untracked(), scope.linked.get_untracked());
+        let step = |names_now| starts(&here, names_now).apply(kept, for_now);
+        assert_eq!((step(NamesNow::Failed), shown()), (None, (Some(Scope(id(1))), None)));
+        assert_eq!((step(NamesNow::Waiting), shown()), (None, (None, None)), "the read is made again");
+        let own = Some(Scope(id(2)));
+        assert_eq!((step(NamesNow::Record(id(20))), shown()), (own, (own, own)));
     }
 
     /// Where a list the page opens by did not load, the choice made without it may be the wrong one: with
@@ -771,7 +784,7 @@ mod tests {
     /// What the page lists by and what its links carry differ while it lists by a choice only for now, and
     /// while it waits for the scope its address names, and are one choice again once the page has its own.
     #[test]
-    fn the_page_lists_by_the_choice_for_now_while_its_links_leave_it_out() {
+    fn what_the_page_lists_by_and_what_its_links_carry_differ_only_until_it_has_its_own_choice() {
         let owner = Owner::new();
         owner.set();
         let (named_scope, kept_scope, now) = (id(40), Scope(id(3)), Scope(id(1)));
