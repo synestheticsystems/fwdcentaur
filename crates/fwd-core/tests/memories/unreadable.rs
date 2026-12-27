@@ -250,8 +250,9 @@ async fn a_touch_whose_words_cannot_be_read_stops_its_own_agent_before_anything_
     Ok(())
 }
 
-/// One made without its why and its description, and one whose placement names no project, as other
-/// writers may leave them: each is among those that could not be read, and the rest is listed.
+/// Two made without a why and a description, and one whose placement names no project, as other writers
+/// may leave them: each that is attached is among those that could not be read, the project counts the one
+/// that is attached to no one too, and the rest is listed.
 #[tokio::test]
 async fn a_memory_that_lacks_a_part_or_its_project_fails_no_list_of_the_others() -> Result<()> {
     let w = world().await?;
@@ -261,8 +262,9 @@ async fn a_memory_that_lacks_a_part_or_its_project_fails_no_list_of_the_others()
     let by_sam = || Created { created: Timestamp::from_unix_millis(1), by: *created.by().expect("a maker") };
     let title = |title: &str| Title { title: title.into() };
     let trx = w.widgets.begin();
-    let placement = Placement { project: w.widgets.project() };
-    let partly = trx.create(&(placement, Memory {}, title("The backoff has a cap"), by_sam())).await?.0.id();
+    let placement = || Placement { project: w.widgets.project() };
+    let partly = trx.create(&(placement(), Memory {}, title("The backoff has a cap"), by_sam())).await?.0.id();
+    let attached_to_no_one = trx.create(&(placement(), Memory {}, title("It is read once"), by_sam())).await?.0.id();
     trx.commit().await?;
     let trx = w.node.begin();
     let (reason, description) =
@@ -279,7 +281,7 @@ async fn a_memory_that_lacks_a_part_or_its_project_fails_no_list_of_the_others()
     let project = memories::of_project(&w.widgets).await?;
     assert_eq!(
         (project.listed.iter().map(|(m, _)| id(m)).collect::<Vec<_>>(), ids(&project.unreadable)),
-        (vec![id(&kept)], unread)
+        (vec![id(&kept)], BTreeSet::from([partly, nowhere, attached_to_no_one]))
     );
     Ok(())
 }

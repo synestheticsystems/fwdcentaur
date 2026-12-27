@@ -5,13 +5,13 @@
 use super::attachments::{made_once_read, stands};
 use super::unread::count;
 use super::{outcome_once_read, MemoriesRead, Outcome, PlacedMemory, RelationNotRead, Unreadable};
-use crate::model::{RelationKind, RelationView};
+use crate::model::{MemoryView, PlacementView, RelationKind, RelationView};
 use crate::project_graph::ProjectGraph;
 use ankurah::EntityId;
 use ankurah_commons::records::ClosedView;
 use anyhow::Result;
 use std::cmp::Reverse;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 /// Where a memory stands, each of its values read once as it was made.
 #[derive(Debug)]
@@ -56,8 +56,8 @@ pub async fn standing(graph: &ProjectGraph, memory: &PlacedMemory) -> Result<Sta
 
 /// Every memory of the graph's project with where it stands, by when it was written down, the newest
 /// first, and of two written down at the same moment the lesser id first. The attachments, which live
-/// with the memories in the project, are read at once. A memory that an attachment names and the read
-/// did not find whole is among those that could not be read.
+/// with the memories in the project, are read at once. One that lacks a part every memory has, attached
+/// or not, is among those that could not be read, and so is what an attachment names and no read found.
 pub async fn of_project(graph: &ProjectGraph) -> Result<MemoriesRead<(PlacedMemory, Standing)>> {
     let mut unreadable = Unreadable::new();
     let mut attachments: HashMap<EntityId, Vec<RelationView>> = HashMap::new();
@@ -67,9 +67,14 @@ pub async fn of_project(graph: &ProjectGraph) -> Result<MemoriesRead<(PlacedMemo
             Err(unread) => count(&mut unreadable, RelationNotRead::new(&r, unread)),
         }
     }
+    // By the two components that say that it is one. Read before the whole of each, so that none written
+    // down between the two reads is taken for one that lacks a part.
+    let placed = graph.all::<(PlacementView, MemoryView)>().await?;
+    let mut lacking: BTreeSet<EntityId> = placed.iter().map(|(placement, _)| placement.id()).collect();
     let mut written = Vec::new();
     for memory in graph.all::<PlacedMemory>().await? {
         let id = memory.0.id();
+        lacking.remove(&id);
         let closed = graph.component_of::<ClosedView>(&memory.0).await?;
         let attachments = attachments.remove(&id).unwrap_or_default();
         let (_, (.., created)) = &memory;
@@ -85,6 +90,6 @@ pub async fn of_project(graph: &ProjectGraph) -> Result<MemoriesRead<(PlacedMemo
         }
     }
     written.sort_by_key(|(key, _)| *key);
-    unreadable.extend(attachments.into_keys().map(|memory| (memory, None)));
+    unreadable.extend(attachments.into_keys().chain(lacking).map(|memory| (memory, None)));
     Ok(MemoriesRead { listed: written.into_iter().map(|(_, read)| read).collect(), unreadable })
 }
