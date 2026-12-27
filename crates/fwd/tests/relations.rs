@@ -3,7 +3,7 @@
 //! another build wrote may: each command answers with the relations it knows and says how many it passed
 //! over and of which words, and says nothing where it passed over none; what is no kind fails it; and no
 //! command changes such a relation. And what reads no relation, or only those of the kinds it names, goes
-//! on answering on such a store, the daemon's start among them. Each test runs the CLI
+//! on answering on such a store, the daemon's start and its routing among them. Each test runs the CLI
 //! against a scratch daemon of its own.
 
 #[path = "common/checkout.rs"]
@@ -11,6 +11,7 @@ mod checkout;
 #[path = "../../fwd-core/tests/common/relation_of_a_word.rs"]
 mod relation_of_a_word;
 
+use ankurah::EntityId;
 use anyhow::{anyhow, Result};
 use checkout::Checkout;
 use fwd_core::model::{AgentRole, RelationStatus, RelationView};
@@ -267,5 +268,23 @@ async fn what_reads_no_relation_of_an_unknown_kind_answers_beside_one() -> Resul
     let shown = s.json(&["task", "show", &j.task, "--include", "messages"])?;
     assert!(shown["messages"][0]["content"] == "the kinds first", "{shown}");
     assert_eq!(s.json(&["message", "show", &comment])?["content"], "the kinds first");
+    Ok(())
+}
+
+/// Routing passes over a new relation of a kind this build does not know, says so in the daemon's log, and
+/// goes on: what is written after it is told.
+#[tokio::test]
+async fn routing_passes_over_a_new_relation_of_an_unknown_kind_and_goes_on() -> Result<()> {
+    let s = Checkout::new("widgets")?;
+    let j = joined(&s)?;
+    s.json(&["principal", "add", "impl-sam", "--role", "implementer"])?;
+    let relation = s.related(Some("seconded_by"), (&j.task, &j.prerequisite), RelationStatus::Proposed).await?;
+    s.json(&["task", "assign", &j.task, "impl-sam"])?;
+    s.text(&["--as", "impl-sam", "watch", "--count", "1", "--timeout", "60"])?;
+    let log = std::fs::read_to_string(s.paths().log_path())?;
+    let relation: EntityId = relation.parse()?;
+    let line =
+        format!("routing passes over the relation {relation}, of a kind this build does not know, `seconded_by`");
+    assert_eq!(log.matches(&line).count(), 1, "{log}");
     Ok(())
 }
