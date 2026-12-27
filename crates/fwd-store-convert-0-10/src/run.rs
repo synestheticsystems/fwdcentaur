@@ -53,6 +53,9 @@ impl RunError {
         match self {
             Self::Store(SurveyError::Unsound(faults)) => faults.0.iter().map(ToString::to_string).collect(),
             Self::Refused(refusals) => refusals.0.iter().map(ToString::to_string).collect(),
+            Self::NewStore(NewStoreError::NotAsWritten(differences)) => {
+                differences.0.iter().map(ToString::to_string).collect()
+            }
             one => vec![one.to_string()],
         }
     }

@@ -6,9 +6,11 @@ use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 
+use ankurah::EntityId;
 use tempfile::TempDir;
 
 use super::*;
+use crate::carry::new_store::{Difference, Differences};
 use crate::fixture::{self, alter_store, copy, everything_in, everything_inside};
 use crate::fwd::former::kinds::Kind;
 use crate::report::{REFUSALS, TEXT};
@@ -211,6 +213,21 @@ fn a_store_that_does_not_agree_with_itself_is_refused_with_every_fault_in_the_re
     let files = files_of(&report);
     assert_eq!(files.keys().collect::<Vec<_>>(), [REFUSALS]);
     assert_eq!(files[REFUSALS].lines().filter(|line| line.ends_with("event(s) and no state")).count(), 2);
+}
+
+#[test]
+fn a_new_store_that_differs_in_several_records_is_refused_with_each_of_them_in_the_report() {
+    let scratch = TempDir::new().unwrap();
+    let report = Report::begin(scratch.path().join("report")).unwrap();
+    let differing = [(1, "yrs"), (2, "yrs"), (3, "lww")].map(|(nth, backend)| Difference::NotAsReplayed {
+        record: EntityId::from_bytes([nth; 32]),
+        backend: backend.into(),
+    });
+    let each = differing.each_ref().map(ToString::to_string);
+    let refused = RunError::from(NewStoreError::NotAsWritten(Differences(differing.into()))).told_in(&report);
+    assert!(refused.to_string().ends_with(&format!("{}, and 2 more such", each[0])), "{refused}");
+    let told = fs::read_to_string(report.path(REFUSALS)).unwrap();
+    assert_eq!(told.lines().collect::<Vec<_>>(), each);
 }
 
 #[test]
