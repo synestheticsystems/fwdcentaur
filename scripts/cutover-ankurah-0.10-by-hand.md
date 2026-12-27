@@ -8,6 +8,7 @@ crash, a power cut) it undoes nothing, and an undo can fail too. What it said la
 | --- | --- | --- |
 | that a path `exists already`, or that one `is missing, so there is nothing to go back to`; or, on a line with no time before it, another reason not to begin, such as `does not run` or `no daemon answers through` | What stood there before the run, which began nothing. | [When a run refuses to begin](#when-a-run-refuses-to-begin) |
 | `nothing was changed, and the daemon was not stopped`, or `nothing is switched over` | The folder and the `fwd` from before the run. | [When a run undid itself](#when-a-run-undid-itself) |
+| `done`, and before it a line that begins `to read` | The pair that the run was to put in place, with its daemon at work. | [Check what the daemon hosts](#check-what-the-daemon-hosts), which says what each such line means |
 | `FAILED AFTER THE SWITCH` | The pair that the run was to put in place, with its daemon at work. | [When it failed after the switch](#when-it-failed-after-the-switch) |
 | `THE UNDO FAILED`, or none of these, since it was killed | The screen does not say. | Steps 1 to 3, which follow, and then [a kill during `forward`](#a-kill-during-forward) or [during `back`](#a-kill-during-back) |
 
@@ -336,6 +337,15 @@ Some differences are no fault. The script tells them in lines that say `to read,
   and the stop, and they end relations and register projects as they work.
 - After a `back`, a lower number of any kind, or a project that is not there. That is
   `what was written since the cutover is only in` the converted folder, at `$data.ankurah-0.10`, where it is kept.
+
+Two more lines that begin `to read` are of another daemon, one that a command started through a runtime folder of its
+own. After `done` the switch is made for all that, and is not run again:
+
+- That the folder `is served through another runtime folder`: `kill` the process that the line names, and wait until
+  it is gone. If it began before the folders were exchanged, what was written through it is only in the folder that
+  rests, `$data.c8df01cc` after a `forward` and `$data.ankurah-0.10` after a `back`. Look there before you go on.
+- That whether another daemon serves the folder `is not known, since the look for one gave no answer`: make the look
+  with the command of [step 2](#2-end-what-still-runs).
 
 This checks what the daemon reads, and not the store. That every record is there is the judge's word,
 which the converter had before it gave the folder its name.

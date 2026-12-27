@@ -6,6 +6,8 @@ import shutil
 from cutover_testing.case import CutoverTest, undone
 from cutover_testing.states import CONVERTED, DIRECTIONS, NEW_PAIR
 
+CHECK = "Check what the daemon hosts"  # where the steps by hand say what a person does after a run that ended well
+
 
 class DaemonsThroughAnotherRuntimeFolder(CutoverTest):
     def assert_names_the_other(self, machine, said):
@@ -48,6 +50,7 @@ class DaemonsThroughAnotherRuntimeFolder(CutoverTest):
                 ended = machine.cutover(direction)
                 self.assertEqual(ended.status, 0, ended.said)
                 self.assert_names_the_other(machine, ended.said)
+                self.assert_said_as_the_steps_by_hand_have_it("is served through another runtime folder", ended.said, CHECK)
                 self.assertLess(ended.said.index("another runtime folder"), ended.said.index("done"))
                 self.assert_rests(machine, changes[-1][2], serving=incoming)
 
@@ -82,6 +85,7 @@ class DaemonsThroughAnotherRuntimeFolder(CutoverTest):
                 ended = machine.cutover(direction)
                 self.assertEqual(ended.status, 0, ended.said)
                 self.assert_says_that_the_look_failed(machine, ended.said)
+                self.assert_said_as_the_steps_by_hand_have_it("is not known, since the look for one gave no answer", ended.said, CHECK)
                 self.assertIn("it hosts", ended.said)
                 self.assert_rests(machine, changes[-1][2], serving=incoming)
 
