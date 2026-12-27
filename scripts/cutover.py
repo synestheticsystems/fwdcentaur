@@ -76,6 +76,9 @@ that takes; another signal kills the tool. Where that or anything else has kille
 says what the tool can have left at work and beside the data folder.
 Every call of fwd has a limit, since a command that hangs would else hold the locks for good. One that
 only reads is made again when it gives no answer, three times in all; one that can write is not.
+The hop's tool and its judge have none, since a limit would end one that is right and only slow. So
+whoever runs this watches them: "When the conversion does not end", in the file named below for
+ankurah-0.10, says by what.
 Once the new daemon has answered, clients may have written to it, so a failure in step 9 is
 reported and the new pair is left in place, with a word on its daemon where that has ended meanwhile;
 going back is the person's decision, and the command for it is printed.

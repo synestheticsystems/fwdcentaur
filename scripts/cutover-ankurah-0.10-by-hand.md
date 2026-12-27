@@ -10,6 +10,7 @@ crash, a power cut) it undoes nothing, and an undo can fail too. What it said la
 | `nothing was changed, and the daemon was not stopped`, or `nothing is switched over` | The folder and the `fwd` from before the run. | [When a run undid itself](#when-a-run-undid-itself) |
 | `done`, and before it a line that begins `to read` | The pair that the run was to put in place, with its daemon at work. | [Check what the daemon hosts](#check-what-the-daemon-hosts), which says what each such line means |
 | `FAILED AFTER THE SWITCH` | The pair that the run was to put in place, with its daemon at work unless the script says that it has ended. | [When it failed after the switch](#when-it-failed-after-the-switch) |
+| `converting` one folder `into` another, and nothing after it for a long time | The folder and the `fwd` from before the run, with no daemon. The run is at work and holds both locks. | [When the conversion does not end](#when-the-conversion-does-not-end) |
 | `THE UNDO FAILED`, or none of these, since it was killed | The screen does not say. | Steps 1 to 3, which follow, and then [a kill during `forward`](#a-kill-during-forward) or [during `back`](#a-kill-during-back) |
 
 In every case [name the paths](#1-name-the-paths) first. `cutover.py --help` numbers the steps that the tables
@@ -51,8 +52,9 @@ What the script started can outlive it.
 ps -axww -o pid=,command= | grep -F -e cutover.py -e "$data" -e "$backups" | grep -v -F grep
 ```
 
-- `cutover.py` with this run's folders: the script is not dead. Everything here waits until it is. One
-  that names other folders, as its test does, is left alone.
+- `cutover.py` with this run's folders: the script is not dead. Everything here waits until it is. Where
+  it goes on because the conversion does, see [there](#when-the-conversion-does-not-end). One that names other
+  folders, as its test does, is left alone.
 - `fwd admin backup`: let it end, or `kill` it.
 - The converter (`--from "$data"`): let it end, or `kill` it once and wait until it is gone. It then
   removes what it was making, and ends the judge and the daemon it had started. Only if it does not
@@ -104,6 +106,32 @@ before the look of [step 3](#3-look-into-each-folder). Then go by the first row 
 | the converted folder at `$data`, and the old `$fwd` | A `forward` that was cut off between the folders and the binary. | [Finish `forward`](#finish-forward) or [undo `forward`](#undo-forward), then [the check](#check-what-the-daemon-hosts). |
 | the original at `$data`, and the new `$fwd` | A `back` that was cut off so. | [Finish `back`](#finish-back), then [the check](#check-what-the-daemon-hosts). |
 | anything else | | Change nothing, and ask. |
+
+## When the conversion does not end
+
+Between `converting` and the end of the converter the script says nothing, so silence is no fault. Neither the
+converter nor the judge has a limit: one would end a judge that is right and only slow, on a Mac that is busy.
+Meanwhile no command of `fwd` is answered. So look twice, a minute apart, from another terminal in which the
+[paths are named](#1-name-the-paths):
+
+```sh
+ps -axww -o pid=,time=,command= | grep -F -e "--from $data" -e "--old $data" | grep -v -F grep
+```
+
+It lists the converter (`--from`) and, once that has made the new folder, the judge (`--old`), each with the
+processor time it has used. While the judge is listed go by its line alone, since the converter only waits for it.
+
+- Its time has grown by seconds: it works. Wait.
+- The converter is alone, and its time has hardly grown: it can be waiting for the old build, which it calls on its
+  copy of the folder. Each of those calls has 300 seconds. Look again after that.
+- The time still stands, or the judge's does: it hangs. End the run by one Ctrl-C in its terminal, or by one `kill`
+  of the `cutover.py` that the command of [step 2](#2-end-what-still-runs) lists. The script passes that on, the
+  converter ends the judge and clears away what it made, and [the run undoes itself](#when-a-run-undid-itself).
+
+Do not end the judge or the converter instead. A judge that is killed is told as a conversion that failed, and a
+converter that is killed with `kill -9` leaves the judge and a daemon at work. Only where the converter has not
+ended some minutes after the script said that it waits for it does a second signal to the script kill it: what that
+leaves is told in the row for `which killed the hop's tool`.
 
 ## When a run undid itself
 

@@ -2,6 +2,7 @@
 
 import json
 import os
+import re
 import signal
 
 from cutover_testing.case import CutoverTest
@@ -21,6 +22,14 @@ class RunsStoppedWhileTheToolWorks(CutoverTest):
         self.addCleanup(script.stdout.close)
         wait_until((machine.record / "at-work.json").exists, "the tool to be at work")
         return machine, script, json.loads((machine.record / "at-work.json").read_text())
+
+    def test_the_look_whether_the_conversion_goes_on_lists_the_tool_and_its_judge_with_their_processor_time(self):
+        machine, script, tool = self.start_and_wait_for_the_tool("ankurah-0.10", "works")
+        looked = StepsByHand(self, machine).run("When the conversion does not end")
+        _, judge = tool["children"]
+        self.assertEqual(sorted(map(int, re.findall(r"^ *(\d+) +[\d:.]+ ", looked, re.MULTILINE))), sorted([tool["pid"], judge]), looked)
+        script.terminate()
+        script.communicate(timeout=60)
 
     def test_a_signal_leaves_nothing_of_the_tool(self):
         for received in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
