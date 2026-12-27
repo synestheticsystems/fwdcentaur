@@ -63,8 +63,10 @@ fn a_folder_that_passes_ends_with_0_and_two_runs_leave_both_as_they_were_and_wri
     assert_eq!(run.status.code(), Some(0), "{said}");
     assert!(said.ends_with("The new folder passes\n"), "{said}");
     let written = listing(&report);
-    judged(&old, &new, &report);
-    assert!(listing(&report) == written, "two runs on one pair do not write one report");
+    let second = scratch.path().join("second report");
+    let run = judged(&old, &new, &second);
+    assert_eq!(run.status.code(), Some(0), "{}", String::from_utf8_lossy(&run.stderr));
+    assert!(listing(&second) == written, "two runs on one pair do not write one report");
     assert!((listing(&old), listing(&new)) == before, "a judged folder is not as it was, or a file stands beside it");
 
     let names: Vec<&str> = written.keys().map(|name| name.to_str().unwrap()).collect();
