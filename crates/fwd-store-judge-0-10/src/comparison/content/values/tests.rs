@@ -3,9 +3,10 @@ use std::collections::BTreeSet;
 use serde_json::json;
 
 use crate::findings::Check;
-use crate::sha256;
 use crate::store::{Id, Property, Value};
 use crate::test_stores::carried::{carried, entries, faults, faults_after, own_property, partner, record, Events, OLD};
+
+mod anchor_keys;
 
 /// The checks that do not hold once the value under fwd's `property` in the record's creation event, or in
 /// the first event of any record that sets one where no record is named, is changed in the new store.
@@ -24,24 +25,9 @@ fn faults_with_value(property: (&str, &str), of: Option<Id>, change: impl Fn(&mu
     })
 }
 
-/// The same for the old store, whose new one is as it was made of the fixture.
-fn faults_with_old_value(property: (&str, &str), change: impl Fn(&mut Value)) -> BTreeSet<Check> {
-    let mut old = Events::of(&OLD);
-    let value = old.values(own_property(&OLD, property.0, property.1)).find_map(|(_, value)| value.as_mut());
-    change(value.unwrap());
-    faults(&old.store(), &carried(&OLD).store())
-}
-
 /// The id of a record that is not carried.
 fn not_carried() -> Id {
     *OLD.catalog.components.keys().find(|id| !OLD.made_in_a_node(**id)).unwrap()
-}
-
-fn text(value: &mut Value) -> &mut String {
-    match value {
-        Value::Text(text) => text,
-        _ => panic!("{value:?} is no text"),
-    }
 }
 
 fn json(value: &mut Value) -> &mut serde_json::Value {
@@ -160,44 +146,6 @@ fn scopes_that_a_principal_serves_with_a_key_given_twice_are_not_read_as_json() 
     // An old one is the same to the byte then, like one that is no JSON.
     assert_eq!(serves(twice(scope), twice(scope)), [].into());
     assert_eq!(serves(twice(scope), twice(partner(scope))), [Check::ValueDiffers].into());
-}
-
-#[test]
-fn an_anchor_key_over_the_old_repository_is_a_fault() {
-    let anchor = OLD.records[&record("tides.txt")].clone();
-    let key = own_property(&OLD, "codeanchor", "anchor_key");
-    let old = anchor.value(Property::Defined(key)).unwrap().clone();
-    let found = faults_with_value(("codeanchor", "anchor_key"), None, |value| *value = old.clone());
-    assert_eq!(found, [Check::AnchorKeyNotOfItsAnchor].into());
-}
-
-#[test]
-fn an_old_anchor_key_that_is_not_its_anchor_s_is_a_fault() {
-    let found = faults_with_old_value(("codeanchor", "anchor_key"), |value| text(value).push('0'));
-    assert_eq!(found, [Check::AnchorKeyNotOfItsAnchor].into());
-}
-
-#[test]
-fn the_key_of_an_anchor_that_a_later_event_moved_is_made_of_what_it_was_on_before() {
-    let anchor = record("tides.txt");
-    let of = |name| Property::Defined(own_property(&OLD, "codeanchor", name));
-    let value = |name| OLD.records[&anchor].value(of(name)).unwrap();
-    let (Value::I64(first), Value::I64(last)) = (value("start_line"), value("end_line")) else { panic!("no lines") };
-    let (repository, basis) = (value("repo").as_reference().unwrap(), value("basis_blob").as_text().unwrap());
-    let digits = sha256::of_bytes(format!("{repository}\0moved.txt\0{basis}\0{first}-{last}\0"));
-    let text = |text: &str| Some(Value::Text(text.to_owned()));
-    let mut old = Events::of(&OLD);
-    let before = OLD.events_of(&OLD.records[&anchor]).last().unwrap().id;
-    let changes = [(of("path"), text("moved.txt")), (of("anchor_key"), text(&format!("fwd-anchor:1:{digits}")))];
-    let moved = old.event_after(before, changes.into());
-    old.events.push(moved);
-    let old = old.store();
-    let new = carried(&old).store();
-    let key = Property::Defined(partner(own_property(&OLD, "codeanchor", "anchor_key")));
-    let keys = new.events_of(&new.records[&partner(anchor)]).flat_map(|event| event.entries());
-    let keys: Vec<_> = keys.filter(|(property, _)| **property == key).map(|(_, value)| value).collect();
-    assert!(keys.len() == 2 && keys[0] != keys[1], "{keys:?}");
-    assert_eq!(faults(&old, &new), [].into());
 }
 
 /// The relation of the fixture that names a record the store does not hold, by its property.

@@ -129,18 +129,24 @@ impl<'a> ValueRules<'a> {
         findings.between_named(check, pair, self.old.catalog.name_of(property));
     }
 
+    /// The id that a record is named by now: its partner's, or its own where the old store does not hold it. `None`
+    /// for a record that is not carried.
+    fn record_now(&self, id: Id) -> Option<Id> {
+        if self.old.records.contains_key(&id) {
+            self.translation.record(id)
+        } else {
+            Some(id)
+        }
+    }
+
     fn check_reference(&self, pair: Pair, property: Property, id: Id, new: &Value, findings: &mut Findings) {
-        let expected = match (self.old.records.contains_key(&id), property) {
-            (false, _) => id,
+        let expected = match property {
             // The catalog's own references are to definitions, which the table carries too.
-            (true, Property::BuiltIn(_)) => match self.translation.definition(id) {
-                Some(partner) => partner,
-                None => return self.differs(Check::NamesARecordNotCarried, pair, property, findings),
-            },
-            (true, Property::Defined(_)) => match self.translation.record(id) {
-                Some(partner) => partner,
-                None => return self.differs(Check::NamesARecordNotCarried, pair, property, findings),
-            },
+            Property::BuiltIn(_) if self.old.records.contains_key(&id) => self.translation.definition(id),
+            _ => self.record_now(id),
+        };
+        let Some(expected) = expected else {
+            return self.differs(Check::NamesARecordNotCarried, pair, property, findings);
         };
         if *new != Value::Reference(expected) {
             self.differs(Check::ReferenceDiffers, pair, property, findings);
@@ -192,8 +198,8 @@ impl<'a> ValueRules<'a> {
         }
     }
 
-    /// An anchor's key is a hash over its repository's id, so it is another now. Both keys are worked out
-    /// from the anchor's own values as they stand after the event that sets the key.
+    /// An anchor's key is a hash over its repository's id, so it is another now wherever that id is. Both keys are
+    /// worked out from the anchor's own values as they stand after the event that sets the key.
     fn check_anchor_key(
         &self,
         event: &Event,
@@ -205,7 +211,7 @@ impl<'a> ValueRules<'a> {
     ) {
         let anchor = self.anchor.as_ref().and_then(|properties| properties.after(self.old, event));
         let keys = anchor.and_then(|anchor| {
-            let repository = self.translation.record(anchor.repository)?;
+            let repository = self.record_now(anchor.repository)?;
             Some((anchor.key_in(anchor.repository), anchor.key_in(repository)))
         });
         match keys {

@@ -276,7 +276,7 @@ impl<'a> Carrying<'a> {
             Some(Value::Bool(true)) => String::new(),
             _ => format!("{}-{}", number("start_line"), number("end_line")),
         };
-        let repository = partner(value("repo").and_then(Value::as_reference).unwrap());
+        let repository = self.record(value("repo").and_then(Value::as_reference).unwrap());
         let parts = format!("{repository}\0{}\0{}\0{lines}\0", text("path"), text("basis_blob"));
         let digits: String = Sha256::digest(parts).iter().map(|byte| format!("{byte:02x}")).collect();
         format!("fwd-anchor:1:{digits}")

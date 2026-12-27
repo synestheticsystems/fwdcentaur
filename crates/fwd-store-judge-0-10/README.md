@@ -75,7 +75,8 @@ event adds beside one another are held as a set, since no reader goes by their o
 - A record's id becomes its partner's: in a reference, in a string of a JSON value that is an id whole, and in
   the scopes a principal serves. A reference to a record that the old store does not hold stays as it is and
   is listed. What a principal serves is the same string to the byte where it names no old record, is no JSON or
-  gives a key twice. The key of a code anchor is worked out anew from the anchor.
+  gives a key twice. The key of a code anchor is worked out anew from the anchor, and is the same where
+  the old store does not hold its repository.
 - A definition of fwd's own is a record like any other. One of the Commons' becomes what the table says.
 - The title of a task, a scope and a decision, and a task's `what`, `why`, `done_when`, priority and labels
   stand under the Commons' general components, which the record is a member of besides its own. So do an
