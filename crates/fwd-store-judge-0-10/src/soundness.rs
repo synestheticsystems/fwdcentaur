@@ -33,7 +33,8 @@ pub fn check(store: &Store, side: Side, findings: &mut Findings) {
 }
 
 /// What holds for a store of the new format besides: its catalog defines all it uses under labels of
-/// their own, its texts are what the events give, and its file is whole.
+/// their own, its texts are what the events give, and its file is whole, with nothing in it that the engine
+/// does not put there.
 pub fn check_new(store: &Store, file: &StoreFile, findings: &mut Findings) -> Result<(), FileError> {
     if file.integrity()? != ["ok"] {
         findings.in_store(Check::FileDamaged, Side::New, None, None);
@@ -43,6 +44,9 @@ pub fn check_new(store: &Store, file: &StoreFile, findings: &mut Findings) -> Re
     }
     for setting in file.settings_beside_the_version()? {
         findings.in_store(Check::SettingBesideTheVersion, Side::New, None, Some(setting));
+    }
+    for name in file.triggers_and_views()? {
+        findings.in_store(Check::TriggerOrView, Side::New, None, Some(name));
     }
     check_catalog(store, findings);
     for (id, record) in &store.records {

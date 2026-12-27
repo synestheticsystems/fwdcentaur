@@ -109,9 +109,13 @@ fn check_table(
     if present.is_empty() {
         return Ok(()); // A table that was never made. That its members are not in it is found above.
     }
+    let named: BTreeSet<&str> = columns.values().map(String::as_str).chain([ID_COLUMN]).collect();
+    for column in present.keys().filter(|column| !named.contains(column.as_str())) {
+        findings.in_store(Check::ColumnOfNoProperty, Side::New, None, Some(format!("{table}.{column}")));
+    }
     let read: Vec<(Property, &str)> = columns
         .iter()
-        .filter(|(_, column)| present.contains(*column))
+        .filter(|(_, column)| present.get(*column) == Some(&true))
         .map(|(property, column)| (*property, column.as_str()))
         .collect();
     let selected: Vec<Column<'_>> =

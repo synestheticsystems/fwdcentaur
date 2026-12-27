@@ -1,7 +1,7 @@
 //! The SQLite file of a store, read as one that does not change, and its rows as they stand. Both
 //! formats keep the same tables; what the blobs in them say is each format's own.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -157,6 +157,11 @@ impl StoreFile {
         Ok(self.rows(&query, |row| row.get(0))?.into_iter().skip(1).collect())
     }
 
+    /// The triggers and the views of the store, by name.
+    pub fn triggers_and_views(&self) -> Result<Vec<String>, FileError> {
+        self.rows(r#"SELECT "name" FROM "sqlite_master" WHERE "type" IN ('trigger', 'view')"#, |row| row.get(0))
+    }
+
     /// How many entries the new engine's ordered maps hold; none where the table is not there.
     pub fn map_entries(&self) -> Result<u64, FileError> {
         let query = format!(r#"SELECT count(*) FROM "sqlite_master" WHERE "type" = 'table' AND "name" = '{MAPS}'"#);
@@ -166,9 +171,12 @@ impl StoreFile {
         Ok(self.rows(&format!(r#"SELECT count(*) FROM "{MAPS}""#), |row| row.get::<_, u64>(0))?.into_iter().sum())
     }
 
-    pub fn columns_of(&self, table: &str) -> Result<BTreeSet<String>, FileError> {
-        let query = format!("PRAGMA table_info({})", quoted(table));
-        Ok(self.rows(&query, |row| row.get(1))?.into_iter().collect())
+    /// The columns of a table by name, each with whether it can be written: a generated one, which SQLite works
+    /// out from others, cannot.
+    pub fn columns_of(&self, table: &str) -> Result<BTreeMap<String, bool>, FileError> {
+        let query = format!("PRAGMA table_xinfo({})", quoted(table));
+        let columns = self.rows(&query, |row| Ok((row.get("name")?, row.get::<_, i64>("hidden")? == 0)))?;
+        Ok(columns.into_iter().collect())
     }
 
     /// The ids in a component's table, in the order of its rows.

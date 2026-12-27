@@ -46,9 +46,21 @@ fn a_column_with_a_value_that_the_record_cleared_is_a_fault() {
 fn a_present_value_without_a_column_is_a_fault() {
     let things = Things::new();
     let sql = r#"DELETE FROM "_ankurah_sqlite_column_map" WHERE "column_name" = 'count'"#;
-    assert_eq!(faults_after(&things, sql), [Check::PresentValueWithoutColumn].into());
-    let sql = r#"ALTER TABLE "thing" DROP COLUMN "count""#;
-    assert_eq!(faults_after(&things, sql), [Check::PresentValueWithoutColumn].into());
+    assert_eq!(faults_after(&things, sql), [Check::PresentValueWithoutColumn, Check::ColumnOfNoProperty].into());
+    let dropped = r#"ALTER TABLE "thing" DROP COLUMN "count""#;
+    // The engine cannot write a generated column, whatever it says.
+    let generated = format!(r#"{dropped}; ALTER TABLE "thing" ADD COLUMN "count" GENERATED ALWAYS AS (3)"#);
+    for sql in [dropped, &generated] {
+        assert_eq!(faults_after(&things, sql), [Check::PresentValueWithoutColumn].into(), "{sql}");
+    }
+}
+
+#[test]
+fn a_column_that_the_map_of_columns_does_not_name_is_a_fault() {
+    for column in [r#""kept""#, r#""kept" TEXT NOT NULL DEFAULT ''"#, r#""kept" GENERATED ALWAYS AS ("name")"#] {
+        let sql = format!(r#"ALTER TABLE "thing" ADD COLUMN {column}"#);
+        assert_eq!(faults_after(&Things::new(), &sql), [Check::ColumnOfNoProperty].into(), "{column}");
+    }
 }
 
 #[test]
@@ -56,7 +68,8 @@ fn a_property_that_the_map_of_columns_spells_in_a_second_way_is_a_fault() {
     let sql = r#"ALTER TABLE "thing" ADD COLUMN "other"; UPDATE "thing" SET "other" = "count";
                  INSERT INTO "_ankurah_sqlite_column_map" SELECT "model_key", ' ' || "property_key", 'other'
                  FROM "_ankurah_sqlite_column_map" WHERE "column_name" = 'count'"#;
-    assert_eq!(faults_after(&Things::new(), sql), [Check::Undecodable].into());
+    let expected = [Check::Undecodable, Check::ColumnOfNoProperty];
+    assert_eq!(faults_after(&Things::new(), sql), expected.into());
 }
 
 #[test]

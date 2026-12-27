@@ -229,6 +229,16 @@ fn an_entry_in_the_engine_s_ordered_maps_is_a_fault_and_an_empty_table_of_them_i
 }
 
 #[test]
+fn a_trigger_or_a_view_is_a_fault() {
+    for sql in [
+        r#"CREATE TRIGGER "refuse" BEFORE INSERT ON "thing" BEGIN SELECT RAISE(ABORT, 'no more'); END"#,
+        r#"CREATE VIEW "names" AS SELECT "name" FROM "thing""#,
+    ] {
+        assert_eq!(faults_after(&Things::new(), sql), [Check::TriggerOrView].into(), "{sql}");
+    }
+}
+
+#[test]
 fn a_setting_beside_the_version_is_a_fault_and_so_is_a_second_version() {
     for setting in ["'compacted', '1'", "'protocol_version', '2'"] {
         let sql = format!(r#"{} INSERT INTO "_ankurah_meta" VALUES ({setting})"#, without_its_key("_ankurah_meta"));
