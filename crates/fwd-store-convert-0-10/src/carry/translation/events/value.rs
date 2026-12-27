@@ -80,8 +80,8 @@ impl Values<'_> {
         if as_written {
             return Ok(json.to_string());
         }
-        // A member that is given twice is in `json` once, so the text itself is asked too. An id has no character
-        // that JSON escapes: it stands whole between two quotation marks.
+        // A member that is given twice is in `json` once, so the text itself is asked too, for an id between two
+        // quotation marks. An id that is written with an escape in such a lost member is not seen.
         names_a_record |= text.split('"').any(|string| self.ids.record_of_the_store(string).is_some());
         match names_a_record {
             true => Err(CannotCarry::JsonNotAsWritten { property: *property }),
