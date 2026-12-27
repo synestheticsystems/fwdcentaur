@@ -3285,9 +3285,11 @@ impl Post {
 /// the reference's new place among the references; a reference to anything else gets a relation
 /// that `via` marks as written by the edit (`messages::EDITED_KEY`), which routing turns into
 /// `Mentioned` for a person or an agent the message did not name before; and a relation to what the
-/// text no longer names is retracted with the reason, which tells no one. A blank text is refused,
-/// and a text that stores as the message's own changes nothing, not even its `Edited`, also where the
-/// message's own was written before the records it names were renumbered ([`with_present_ids`]).
+/// text no longer names is retracted with the reason, which tells no one. Where another edit was made at
+/// the same moment, the relations are then brought to what the text the two came to names. A blank
+/// text is refused, and a text that stores as the message's own changes nothing, not even its `Edited`,
+/// also where the message's own was written before the records it names were renumbered
+/// ([`with_present_ids`]).
 pub async fn edit_message(graph: &ProjectGraph, by: EntityId, message: EntityId, content: &str) -> Result<()> {
     let (placement, (said, written, _)): (PlacementView, MessageParts) =
         graph.get(message).await.context("the message to edit")?;
@@ -3477,7 +3479,7 @@ pub async fn current_record(graph: &ProjectGraph, id: EntityId) -> Result<Option
 /// `content`, a stored text, as it would be stored now: each reference that names a record by an id
 /// it had before it was renumbered names it by the id it has now ([`current_record`]). A reference to
 /// what the node does not hold stays as it is.
-async fn with_present_ids(graph: &ProjectGraph, content: &str) -> Result<String> {
+pub(crate) async fn with_present_ids(graph: &ProjectGraph, content: &str) -> Result<String> {
     let mut present = std::collections::HashMap::new();
     for (_, id) in crate::references::stored(content) {
         if let Some((record, _)) = current_record(graph, id).await? {

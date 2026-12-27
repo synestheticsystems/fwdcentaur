@@ -17,7 +17,7 @@
 //! What replaces a message's text ([`edit`]) and what resolves it or makes it active again
 //! ([`set_status`]) stand here too. Who may write or change one, and what a text's references name, is
 //! decided before, by the operation that calls these (`ops::post_message`, `ops::edit_message`,
-//! `ops::resolve_message`).
+//! `ops::resolve_message`); only what the text that two edits made at once come to names is read here.
 
 mod mention;
 pub mod migrated;
@@ -26,12 +26,14 @@ pub use mention::{mention_ordinal, EDITED_KEY};
 
 use crate::lifecycle;
 use crate::model::*;
+use crate::ops;
 use crate::project_graph::{Followed, ProjectGraph, ProjectTransaction};
+use crate::references;
 use ankurah::property::{Json, PropertyAccessError, PropertyError, Ref};
 use ankurah::EntityId;
 use ankurah_commons::messaging::{Message, MessageView};
 use ankurah_commons::records::{CreatedView, EditedView};
-use anyhow::Result;
+use anyhow::{Context, Result};
 use mention::{write_mentions, WrittenBy};
 use serde_json::{json, Value};
 
@@ -136,7 +138,8 @@ pub(crate) async fn author_of(graph: &ProjectGraph, id: EntityId) -> Result<Opti
 
 /// Replaces the text of the message `message` places, one of `graph`'s project, with `text`, as `by`,
 /// in one transaction with who edited it and when and with the `mention` relations that `named`, what
-/// the new text's references name, asks for.
+/// the new text's references name, asks for; and then brings those relations to the text the message
+/// has, where another edit was made at the same moment ([`settle_mentions`]).
 pub(crate) async fn edit(
     graph: &ProjectGraph,
     message: &PlacementView,
@@ -150,7 +153,40 @@ pub(crate) async fn edit(
     trx.edit_part::<Message>(message).await?.content()?.replace(text)?;
     lifecycle::record_edit(graph, &trx, message, by, at).await?;
     write_mentions(&trx, by, message.id(), named, WrittenBy::Edit { before }, at).await?;
-    Ok(trx.commit().await?)
+    trx.commit().await?;
+    settle_mentions(graph, message.id(), by, text, named)
+        .await
+        .context("the message has its new text, but its mentions could not be brought to it")
+}
+
+/// Brings the `mention` relations of the message `id` to the text it has, once `by` has given it `text`,
+/// which names `named`. Two edits made at once each write the relations their own text asks for, by those
+/// they found, while the text comes to be the later one, or to hold the words of both. Each looks again
+/// after it has written, so the one that writes last sees all that was written, and looks until it finds
+/// nothing to change.
+async fn settle_mentions(
+    graph: &ProjectGraph,
+    id: EntityId,
+    by: EntityId,
+    text: &str,
+    named: &[EntityId],
+) -> Result<()> {
+    loop {
+        let (_, message): (PlacementView, MessageView) = graph.get(id).await?;
+        let stored = ops::text(message.content())?;
+        let named = if stored == text {
+            named.to_vec()
+        } else {
+            let present = ops::with_present_ids(graph, &stored).await?;
+            references::stored(&present).into_iter().map(|(_, id)| id).collect()
+        };
+        let before = graph.relations_from(id, Some(RelationKind::Mention)).await?;
+        let trx = graph.begin();
+        if !write_mentions(&trx, by, id, &named, WrittenBy::Edit { before }, crate::now_ms()).await? {
+            return Ok(());
+        }
+        trx.commit().await?;
+    }
 }
 
 /// Moves the message `message` places, one of `graph`'s project, to `status` in `trx`, and says so in the

@@ -5,7 +5,8 @@
 //! each of the five reads finds it: a list of its project's, a read by its id, one followed from
 //! another project, a live query, and the live read of the records a page names. A message of another
 //! project is neither made nor changed. The Commons' `Edited` and `Closed` come to a message at its
-//! first edit and its first resolving, each once. What a sentence about a message is made from is read
+//! first edit and its first resolving, each once. Two
+//! edits of a message at once leave it the mentions its text holds. What a sentence about a message is made from is read
 //! from whichever of the four holds it. A list of messages ends on the id, since a store hands them out
 //! in no order, the reads by what a message answers hold on a store too large to read whole, and a read of
 //! the messages about many records finds each message, though it asks in parts. That each maker makes a
@@ -18,27 +19,38 @@ mod highlight;
 mod message;
 #[path = "common/nobodys.rs"]
 mod nobodys;
+#[path = "common/peers.rs"]
+mod peers;
 #[path = "common/two.rs"]
 mod two;
 
 use ankurah::changes::ChangeSet;
+use ankurah::policy::DEFAULT_CONTEXT;
+use ankurah::proto::NodeRequestBody;
 use ankurah::signals::{Peek, Subscribe};
 use ankurah::types::BaseComponent;
 use ankurah::{Context, EntityId, LiveQuery, View};
 use ankurah_commons::messaging::Message;
 use ankurah_commons::property::Timestamp;
 use ankurah_commons::records::{ClosedView, Edited, EditedView};
+use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::Result;
+use fwd_core::durable;
 use fwd_core::messages::{self, MessageParts};
 use fwd_core::model::{
-    MessagePriority, MessageRouting, MessageRoutingView, MessageStatus, PlacementView, PrincipalKind,
+    FormerId, MessagePriority, MessageRouting, MessageRoutingView, MessageStatus, PlacementView, PrincipalKind,
+    RelationKind, RelationStatus,
 };
 use fwd_core::ops::{self, CreateDecision, CreateScope, CreateTask, MessageContext};
 use fwd_core::project_graph::{Followed, NodeGraph, ProjectGraph, ProjectGraphError, RecordViews, IDS_PER_READ};
 use fwd_core::reason::MessageFacts;
+use fwd_core::references;
 use nobodys::nobodys;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
+use std::future::{poll_fn, Future};
+use std::pin::{pin, Pin};
+use std::task::Poll;
 use std::time::Duration;
 use tokio::sync::mpsc;
 use two::{two, two_over};
@@ -211,6 +223,120 @@ async fn the_first_edit_of_a_message_says_when_and_by_whom_and_a_later_one_says_
     let edited = t.alpha.component_of::<EditedView>(&read.0).await?;
     let printed = ops::json_of_message(&read, edited.as_ref())?;
     assert_eq!((&printed["edited"], &printed["edited_by"]), (&json!(7), &Value::Null));
+    Ok(())
+}
+
+/// What the text of the message `id` names, a reference each, in the order the text places them, and what
+/// its standing `mention` relations name, in the order of the places they record.
+async fn named_and_mentioned(graph: &ProjectGraph, id: EntityId) -> Result<(Vec<EntityId>, Vec<EntityId>)> {
+    let (_, (message, ..)): Whole = graph.get(id).await?;
+    let named = references::stored(&ops::text(message.content())?).into_iter().map(|(_, named)| named).collect();
+    let mut standing = graph.relations_from(id, Some(RelationKind::Mention)).await?;
+    standing.retain(|r| r.status().ok() == Some(RelationStatus::Accepted));
+    standing.sort_by_key(messages::mention_ordinal);
+    Ok((named, standing.iter().map(|r| r.to_id()).collect::<Result<_, _>>()?))
+}
+
+/// What `act` came to, or nothing once it has waited `waits` times and waits again, where it is left standing.
+async fn until_it_waits(act: &mut Pin<&mut impl Future<Output = Result<()>>>, waits: usize) -> Option<Result<()>> {
+    let mut waited = 0;
+    poll_fn(|cx| match act.as_mut().poll(cx) {
+        Poll::Ready(done) => Poll::Ready(Some(done)),
+        Poll::Pending if waited == waits => Poll::Ready(None),
+        Poll::Pending => {
+            waited += 1;
+            Poll::Pending
+        }
+    })
+    .await
+}
+
+/// An edit of a message made on the daemon's node while another stands at any one of its waits leaves the
+/// message a mention for each reference of the text the two come to, and no other, whether each names a
+/// thing of its own, the one that stood drops what the other keeps, or both name one thing anew.
+#[tokio::test]
+async fn an_edit_made_during_another_leaves_the_message_the_mentions_its_text_holds() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    // A store in memory has one connection, which an edit that stands may hold.
+    let t = two_over(SqliteStorageEngine::open(dir.path().join("fwd.sqlite")).await?).await?;
+    let filed = async |title: &str| -> Result<String> {
+        let task = CreateTask { title: title.into(), ..Default::default() };
+        Ok(format!("[[{}]]", ops::create_task(&t.alpha, t.ines, task).await?.to_base64()))
+    };
+    let (page, panel, catalog) =
+        (filed("Name the page").await?, filed("Draw the panel").await?, filed("Write the catalog").await?);
+    let pairs = [
+        (format!("After {panel}."), format!("After {catalog}.")),
+        ("After nothing.".to_string(), format!("Still after {page}.")),
+        (format!("After {panel}."), format!("After {page} and {panel}.")),
+    ];
+    for (standing, other) in &pairs {
+        for waits in 0.. {
+            let id = posted(&t.alpha, t.ines, &format!("After {page}."), None).await?;
+            let mut first = pin!(ops::edit_message(&t.alpha, t.ines, id, standing));
+            if let Some(ended) = until_it_waits(&mut first, waits).await {
+                ended?;
+                assert!(waits > 0, "an edit that never waits has none made during it");
+                break;
+            }
+            let mut second = pin!(ops::edit_message(&t.alpha, t.ines, id, other));
+            // Where the first stands on what the second needs, they go on together.
+            let (made, during) = match tokio::time::timeout(Duration::from_millis(100), &mut second).await {
+                Ok(during) => (first.await, during),
+                Err(_) => tokio::join!(first, second),
+            };
+            // Ankurah refuses one that read the message before the other changed it and stood on what it read.
+            for refused in [made, during].into_iter().filter_map(Result::err) {
+                assert_eq!(format!("{refused:#}"), "TOCTOU attempts exhausted");
+            }
+            let (named, mentioned) = named_and_mentioned(&t.alpha, id).await?;
+            let text = said(&t.node, id).await?;
+            assert_eq!(mentioned, named, "{other:?} at wait {waits} of {standing:?} came to {text:?}");
+        }
+    }
+    Ok(())
+}
+
+/// A client's edit that takes a reference out of a message, written just after another edit that keeps it,
+/// leaves the words of both, so what the message still names keeps a mention: also where the other's words
+/// name it by an id it had before it was renumbered, whose mention is of the id it has now.
+#[tokio::test]
+async fn an_edit_that_drops_a_reference_another_keeps_at_once_leaves_it_mentioned() -> Result<()> {
+    for by_a_former_id in [false, true] {
+        let daemon = durable::open(SqliteStorageEngine::open_in_memory().await?).await?;
+        let uuid = uuid::Uuid::new_v4();
+        let hosted = ProjectGraph::ensure(daemon.context_async(DEFAULT_CONTEXT).await?, uuid, "test").await?;
+        let ines = ops::ensure_principal(&hosted, "ines", "Ines", PrincipalKind::Human, None).await?;
+        let task = CreateTask { title: "Name the page".into(), ..Default::default() };
+        let (page, former) = (ops::create_task(&hosted, ines, task).await?, EntityId::random());
+        let trx = hosted.begin();
+        trx.create(&FormerId { project: hosted.project(), former: former.to_base64(), record: page }).await?;
+        trx.commit().await?;
+        let id = posted(&hosted, ines, &format!("After [[{}]].", page.to_base64()), None).await?;
+
+        let there = hosted.clone();
+        let writes_the_message = move |request: &NodeRequestBody| {
+            matches!(request, NodeRequestBody::CommitTransaction { .. })
+                && format!("{request:?}").contains(&id.to_base64())
+        };
+        let kept = if by_a_former_id { former } else { page };
+        let keeps = format!("Still after [[{}]].", kept.to_base64());
+        let keep = async move {
+            if !by_a_former_id {
+                return ops::edit_message(&there, ines, id, &keeps).await;
+            }
+            // An edit stores the id a record has now, so words that hold a former one are written by hand.
+            let (placement, _): Whole = there.get(id).await?;
+            let trx = there.begin();
+            trx.edit_part::<Message>(&placement).await?.content()?.replace(&keeps)?;
+            Ok(trx.commit().await?)
+        };
+        let (client, mut done) = peers::client_with_a_moment(&daemon, writes_the_message, keep).await?;
+        let graph = ProjectGraph::open(client.context_async(DEFAULT_CONTEXT).await?, uuid).await?;
+        ops::edit_message(&graph, ines, id, "After nothing.").await?;
+        done.try_recv()??;
+        assert_eq!(named_and_mentioned(&hosted, id).await?, (vec![kept], vec![page]));
+    }
     Ok(())
 }
 

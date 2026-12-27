@@ -37,7 +37,7 @@ pub(super) enum WrittenBy {
 /// rest of its `via`; a reference that keeps none gets a new relation, whose `via` records that it
 /// was written inline, its place and, for an edit, that the edit wrote it; and a relation that no
 /// reference keeps is retracted with the reason, which tells no one. A message being created has no
-/// relations to keep.
+/// relations to keep. Whether anything was to be written.
 pub(super) async fn write_mentions(
     trx: &ProjectTransaction,
     by: EntityId,
@@ -45,19 +45,22 @@ pub(super) async fn write_mentions(
     named: &[EntityId],
     written_by: WrittenBy,
     t: i64,
-) -> Result<()> {
+) -> Result<bool> {
     let (before, edited) = match written_by {
         WrittenBy::Post => (Vec::new(), false),
         WrittenBy::Edit { before } => (before, true),
     };
     // Each reference keeps the first standing relation to what it names, in the order the text
-    // placed them; the relations no reference keeps are what the text no longer names.
+    // placed them; the relations no reference keeps are what the text no longer names. The order ends on
+    // the id, so that where two edits made at once each wrote one for the same reference, both keep the
+    // same one.
     let mut unkept: Vec<RelationView> =
         before.into_iter().filter(|r| r.status().ok() == Some(RelationStatus::Accepted)).collect();
     unkept.sort_by_key(|r| {
         let ordinal = mention_ordinal(r);
-        (ordinal.is_none(), ordinal, r.created().unwrap_or(0))
+        (ordinal.is_none(), ordinal, r.created().unwrap_or(0), r.id())
     });
+    let mut wrote = false;
     for (n, to) in named.iter().enumerate() {
         let ordinal = n as u64 + 1;
         match unkept.iter().position(|r| r.to_id().ok() == Some(*to)) {
@@ -70,6 +73,7 @@ pub(super) async fn write_mentions(
                     }
                     via["ordinal"] = json!(ordinal);
                     trx.edit(&kept)?.via()?.set(&Json::new(via))?;
+                    wrote = true;
                 }
             }
             None => {
@@ -94,9 +98,11 @@ pub(super) async fn write_mentions(
                     closed_reason: None,
                 })
                 .await?;
+                wrote = true;
             }
         }
     }
+    wrote |= !unkept.is_empty();
     for gone in &unkept {
         let r = trx.edit(gone)?;
         r.status()?.set(&RelationStatus::Retracted)?;
@@ -104,7 +110,7 @@ pub(super) async fn write_mentions(
         r.closed()?.set(&Some(t))?;
         r.closed_reason()?.set(&Some(NO_LONGER_NAMED.to_string()))?;
     }
-    Ok(())
+    Ok(wrote)
 }
 
 /// A `mention` relation's place among its message's references (the first is 1), as its `via`
