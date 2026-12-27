@@ -4,6 +4,9 @@
 //! weighs a dependency wherever it leads, a cycle through two projects is refused, and a relation is
 //! changed in the project that made it, whichever projects its ends are in.
 
+#[path = "common/highlight.rs"]
+mod highlight;
+
 use ankurah::{policy::DEFAULT_CONTEXT, Context, EntityId};
 use ankurah_commons::messaging::MessageView;
 use ankurah_commons::records::CreatedView;
@@ -15,6 +18,7 @@ use fwd_core::model::*;
 use fwd_core::ops::{self, CreateScope, CreateTask, Kind, MessageContext};
 use fwd_core::project_graph::{ProjectGraph, ProjectGraphError, Whose};
 use fwd_core::rules::{NotReadyReason, Readiness, Verb};
+use highlight::whole_file;
 use serde_json::json;
 
 /// alpha and beta, each with the person and an implementer of the same handles, over one store,
@@ -415,48 +419,6 @@ async fn a_scope_of_another_project_is_named_by_its_id_and_a_title_names_this_pr
     ops::attach_decision(&t.alpha, t.daniel, decision, theirs).await?;
     assert_eq!(ops::governs(&t.alpha.get::<DecisionView>(decision).await?)?, Some(theirs));
     Ok(())
-}
-
-/// A highlight on the whole of a file of `graph`'s project, made by `by`, in a repository of its
-/// own.
-async fn whole_file(graph: &ProjectGraph, by: EntityId) -> Result<EntityId> {
-    let trx = graph.begin();
-    let repository = ankurah_commons::git::Repository {
-        name: "simulator".into(),
-        remote_urls: ankurah::property::Json::new(json!(["git@example.com:acme/simulator.git"])),
-        default_branch: "main".into(),
-    };
-    let repo = trx.create(&(Placement { project: trx.project() }, repository)).await?.0.id();
-    let anchor = trx
-        .create(&CodeAnchor {
-            project: graph.project(),
-            repo,
-            path: "src/net/ws.rs".into(),
-            anchor_key: Some("fwd-anchor:1:00".into()),
-            span_key: None,
-            basis_blob: None,
-            head_blob: None,
-            index_blob: None,
-            nearest_blob: None,
-            basis_patch: None,
-            blob_sha: None,
-            commit_sha: None,
-            side: DiffSide::Worktree,
-            start_line: 0,
-            end_line: 0,
-            whole_file: Some(true),
-            anchored_text: String::new(),
-            context_before: String::new(),
-            context_after: String::new(),
-            pieces: ankurah::property::Json::new(json!([])),
-            symbol_path: None,
-            created_by: ankurah::property::Ref::new(by),
-            created: fwd_core::now_ms(),
-        })
-        .await?
-        .id();
-    trx.commit().await?;
-    Ok(anchor)
 }
 
 /// A whole-file highlight of beta's, named at a version in a text written in alpha by the start of

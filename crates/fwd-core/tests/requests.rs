@@ -1,8 +1,12 @@
 //! What a client's read of a record costs in requests to the daemon, as a command's node and a
 //! page's are clients: one, for a record of its project read by its id (`ProjectGraph::get`),
-//! whether the read names one component of it or several. Every trip more is paid by each record a
-//! command or a page reads so. The client's node and the daemon's stand in this process, joined by
-//! what a socket would carry, where the requests can be counted.
+//! whether the read names one component of it or several, and one for a record that another cites,
+//! whichever kind it proves to be (`ProjectGraph::follow_any`). Every trip more is paid by each
+//! record a command or a page reads so. The client's node and the daemon's stand in this process,
+//! joined by what a socket would carry, where the requests can be counted.
+
+#[path = "common/highlight.rs"]
+mod highlight;
 
 use ankurah::core::connector::{PeerSender, SendError};
 use ankurah::proto::NodeMessage;
@@ -11,9 +15,10 @@ use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::Result;
 use fwd_core::durable;
 use fwd_core::intentions::{self, IntentionParts};
-use fwd_core::model::{PlacementView, PrincipalKind, TaskView};
-use fwd_core::ops::{self, CreateTask};
-use fwd_core::project_graph::ProjectGraph;
+use fwd_core::model::{MessagePriority, PlacementView, PrincipalKind, RelationKind, TaskView};
+use fwd_core::ops::{self, CreateDecision, CreateScope, CreateTask, MessageContext};
+use fwd_core::project_graph::{Followed, ProjectGraph, Referent};
+use serde_json::json;
 use std::sync::{Arc, Mutex};
 use tokio::sync::mpsc;
 
@@ -104,5 +109,56 @@ async fn a_client_asks_the_daemon_once_for_a_record_it_reads_by_its_id() -> Resu
     let (_, (_, title, ..)): (PlacementView, IntentionParts) = alpha.get(intention).await?;
     assert_eq!(title.title()?, "Readers keep their place");
     assert_eq!(asked.times(intention), 1, "an intention, read whole");
+    Ok(())
+}
+
+/// A record that another cites is asked for once, whichever kind it is, since what cites it does not say
+/// the kind; and an id the node holds no record under is asked for once, and once more among the former
+/// ids.
+#[tokio::test]
+async fn a_client_asks_the_daemon_once_for_a_cited_record_of_whichever_kind() -> Result<()> {
+    let daemon = durable::open(SqliteStorageEngine::open_in_memory().await?).await?;
+    let uuid = uuid::Uuid::new_v4();
+    let hosted = ProjectGraph::ensure(daemon.context_async(DEFAULT_CONTEXT).await?, uuid, "alpha").await?;
+    let ines = ops::ensure_principal(&hosted, "ines", "Ines", PrincipalKind::Human, None).await?;
+    let task = CreateTask { title: "Cap the retry delay".into(), ..Default::default() };
+    let task = ops::create_task(&hosted, ines, task).await?;
+    let scope = CreateScope { title: "Replication".into(), ..Default::default() };
+    let scope = ops::create_scope(&hosted, ines, scope).await?;
+    let decision = CreateDecision { title: "Two seconds at most".into(), ..Default::default() };
+    let decision = ops::create_decision(&hosted, ines, decision).await?;
+    let on_nothing = MessageContext::default();
+    let message = ops::post_message(&hosted, ines, "Is it capped?", MessagePriority::Next, on_nothing).await?;
+    let worked = ops::link(&hosted, ines, RelationKind::WorkedIn, task, scope, None, false, json!({})).await?;
+    let anchor = highlight::whole_file(&hosted, ines).await?;
+    let intention =
+        intentions::create(&hosted, ines, "Readers keep their place", "The list stays.".into(), None).await?;
+
+    let client = Node::new(Arc::new(SqliteStorageEngine::open_in_memory().await?), PermissiveAgent::new());
+    let asked = join(&client, &daemon).await?;
+    let alpha = ProjectGraph::open(client.context_async(DEFAULT_CONTEXT).await?, uuid).await?;
+    type Is = fn(&Referent) -> bool;
+    let cited: [(EntityId, Is); 8] = [
+        (task, |found| matches!(found, Referent::Task { title, .. } if title == "Cap the retry delay")),
+        (scope, |found| matches!(found, Referent::Scope { title, .. } if title == "Replication")),
+        (decision, |found| matches!(found, Referent::Decision { title, .. } if title == "Two seconds at most")),
+        (message, |found| matches!(found, Referent::Message { words, .. } if words == "Is it capped?")),
+        (worked, |found| matches!(found, Referent::Relation { kind: RelationKind::WorkedIn })),
+        (anchor, |found| matches!(found, Referent::Anchor { path, lines: None } if path == "src/net/ws.rs")),
+        (ines, |found| matches!(found, Referent::Principal { handle } if handle == "ines")),
+        (
+            intention.0.id(),
+            |found| matches!(found, Referent::Intention(title) if title.title().is_ok_and(|t| t == "Readers keep their place")),
+        ),
+    ];
+    for (id, is) in cited {
+        let before = asked.times(id);
+        let Followed::Held { found, .. } = alpha.follow_any(id).await? else { panic!("{id} is not held") };
+        assert!(is(&found), "{found:?}");
+        assert_eq!(asked.times(id) - before, 1, "{found:?}");
+    }
+    let nobodys = EntityId::random();
+    assert!(matches!(alpha.follow_any(nobodys).await?, Followed::NotHeld));
+    assert_eq!(asked.times(nobodys), 2, "an id nothing holds, and then the former ids");
     Ok(())
 }

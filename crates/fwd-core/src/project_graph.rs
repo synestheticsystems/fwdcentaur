@@ -78,10 +78,10 @@ use ankurah::ankql::ast::{Parsed, Predicate, Selection};
 use ankurah::component::Component;
 use ankurah::error::{MutationError, RetrievalError};
 use ankurah::property::{PropertyAccessError, PropertyError};
-use ankurah::{Context, EntityId, MatchArgs, Ref, Value, View};
-use ankurah_commons::cognition::Intention;
-use ankurah_commons::messaging::Message;
-use ankurah_commons::records::{Created, Title, TitleView};
+use ankurah::{Context, Entity, EntityId, MatchArgs, Ref, Value, View};
+use ankurah_commons::cognition::IntentionView;
+use ankurah_commons::messaging::{Message, MessageView};
+use ankurah_commons::records::{Created, TitleView};
 use std::collections::BTreeSet;
 use uuid::Uuid;
 
@@ -560,38 +560,47 @@ impl ProjectGraph {
     }
 
     /// The record `id` wherever in the node it is, its project and what [`Referent`] keeps of it;
-    /// none when the node holds no record of a kind a reference names.
+    /// none when the node holds no record of a kind a reference names. The record is read once and
+    /// asked for the components of each kind in turn, since what cites it does not say its kind: a
+    /// read for each kind would ask the daemon again each time, and the session view names every
+    /// cited record at each of its reads.
     async fn referent(&self, id: EntityId) -> Result<Option<(EntityId, EntityId, Referent)>, ProjectGraphError> {
         let at = |project: Result<EntityId, PropertyAccessError>, referent| Ok(Some((id, project?, referent)));
-        if let Some((t, title)) = absent(self.ctx.get::<(Task, Title)>(id).await)? {
-            return at(t.project_id(), Referent::Task { title: title.title()?, status: t.status()? });
+        let Some(record) = absent(self.ctx.get::<Entity>(id).await)? else { return Ok(None) };
+        if let Some(title) = self.component_of::<TitleView>(&record).await? {
+            if let Some(t) = self.component_of::<TaskView>(&record).await? {
+                return at(t.project_id(), Referent::Task { title: title.title()?, status: t.status()? });
+            }
+            if let Some(d) = self.component_of::<DecisionView>(&record).await? {
+                let referent = Referent::Decision { number: d.number()?, title: title.title()?, status: d.status()? };
+                return at(d.project_id(), referent);
+            }
+            if let Some(s) = self.component_of::<ScopeView>(&record).await? {
+                return at(s.project_id(), Referent::Scope { title: title.title()?, status: s.status()? });
+            }
+            // One no project placed is no record of fwd's.
+            if self.component_of::<IntentionView>(&record).await?.is_some() {
+                if let Some(placement) = self.component_of::<PlacementView>(&record).await? {
+                    return at(placement.project_id(), Referent::Intention(title));
+                }
+            }
         }
-        if let Some((d, title)) = absent(self.ctx.get::<(Decision, Title)>(id).await)? {
-            let referent = Referent::Decision { number: d.number()?, title: title.title()?, status: d.status()? };
-            return at(d.project_id(), referent);
+        if let Some(m) = self.component_of::<MessageView>(&record).await? {
+            let routing = self.component_of::<MessageRoutingView>(&record).await?;
+            if let (Some(routing), Some(placement)) = (routing, self.component_of::<PlacementView>(&record).await?) {
+                let words = crate::reason::first_words(&text(m.content())?, crate::reason::NAME_WORDS);
+                return at(placement.project_id(), Referent::Message { words, status: routing.status()? });
+            }
         }
-        if let Some((s, title)) = absent(self.ctx.get::<(Scope, Title)>(id).await)? {
-            return at(s.project_id(), Referent::Scope { title: title.title()?, status: s.status()? });
-        }
-        if let Some((placement, (m, routing))) =
-            absent(self.ctx.get::<(Placement, (Message, MessageRouting))>(id).await)?
-        {
-            let words = crate::reason::first_words(&text(m.content())?, crate::reason::NAME_WORDS);
-            return at(placement.project_id(), Referent::Message { words, status: routing.status()? });
-        }
-        if let Some(a) = absent(self.ctx.get::<CodeAnchor>(id).await)? {
+        if let Some(a) = self.component_of::<CodeAnchorView>(&record).await? {
             let lines = if a.whole_file()?.unwrap_or(false) { None } else { Some((a.start_line()?, a.end_line()?)) };
             return at(a.project_id(), Referent::Anchor { path: a.path()?, lines });
         }
-        if let Some(p) = absent(self.ctx.get::<Principal>(id).await)? {
+        if let Some(p) = self.component_of::<PrincipalView>(&record).await? {
             return at(p.project_id(), Referent::Principal { handle: p.handle()? });
         }
-        if let Some(r) = absent(self.ctx.get::<Relation>(id).await)? {
+        if let Some(r) = self.component_of::<RelationView>(&record).await? {
             return at(r.project_id(), Referent::Relation { kind: r.kind()? });
-        }
-        // Read with the placement that names its project: one no project placed is no record of fwd's.
-        if let Some((placement, (_, title))) = absent(self.ctx.get::<(Placement, (Intention, Title))>(id).await)? {
-            return at(placement.project_id(), Referent::Intention(title));
         }
         Ok(None)
     }
