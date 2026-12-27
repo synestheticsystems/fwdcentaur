@@ -10,7 +10,8 @@ mod text;
 
 use std::collections::BTreeMap;
 use std::fmt::Display;
-use std::fs::{self, DirBuilder};
+use std::fs::{self, DirBuilder, File};
+use std::io::Write;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 
@@ -117,8 +118,18 @@ impl Report {
         self.write(TEXT, &self.text)
     }
 
+    /// Writes a file made new, `<name>.draft`, and gives it its name. What stood under that name, an earlier text or
+    /// what somebody put there, loses it and is not written into: it could be a link to the former store.
     fn write(&self, name: &str, text: &str) -> Result<(), ReportError> {
-        let path = self.path(name);
-        fs::write(&path, text).map_err(|error| ReportError { path, error })
+        let (path, draft) = (self.path(name), self.path(&format!("{name}.draft")));
+        let mut file = File::create_new(&draft).map_err(|error| ReportError { path: draft.clone(), error })?;
+        file.write_all(text.as_bytes()).and_then(|()| fs::rename(&draft, &path)).map_err(|error| {
+            // A run that fails can write the same file once more. Where the draft stays, that says so.
+            let _ = fs::remove_file(&draft);
+            ReportError { path, error }
+        })
     }
 }
+
+#[cfg(test)]
+mod tests;

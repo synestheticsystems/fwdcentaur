@@ -66,7 +66,8 @@ pub fn require_passed(judge: &Program, pair: &Pair, report: &Report, stop: Stop)
     let folder = report.path(REPORT);
     let printed = report.path(PRINTED);
     let io = |error| JudgeError::Io { path: printed.clone(), error };
-    let output = File::create(&printed).map_err(io)?;
+    // One that is there already could be one of the stores by another name.
+    let output = File::create_new(&printed).map_err(io)?;
     let mut command = judge.command();
     command.arg("--old").arg(pair.old).arg("--new").arg(pair.new);
     command.arg("--definitions").arg(report.path(DEFINITIONS)).arg("--report").arg(&folder);

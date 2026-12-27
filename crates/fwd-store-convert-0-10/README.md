@@ -53,7 +53,7 @@ program that it started, waits without a limit until each is gone, and removes w
 for the last time right before the new folder gets its name: one that comes after that look no longer ends the run,
 which then ends well. A run that is killed can leave the copy at
 `<to>.check-<its process's id>`, with a daemon on it, the new folder as far as it came at
-`<to>.partial-<its process's id>`, and a copy of the store in the report.
+`<to>.partial-<its process's id>`, and in the report a copy of the store, or a file whose name ends in `.draft`.
 
 ```
 fwd-store-convert-0-10 survey --from <data folder> --report <a folder that is not there>
@@ -83,6 +83,11 @@ what. Beside the UUIDs of the projects and the names of components and propertie
 three things: each word under a property that fwd reads one of a fixed set
 from, now or in an earlier event, whatever string stands there; what the old build answered, in `old-build.txt`,
 where it had something left to carry over; and the copy of the store.
+
+While it runs, the tool writes into no file that stands in that folder already, since one could be a link to the
+former store. Each of its own texts is written into a file made new, `<name>.draft`, which then takes the name from
+whatever has it. Where something stands under the name of a draft, of `judge.txt`, of the copy of the store or of its
+checksum, the run fails and leaves that as it is.
 
 | File | Holds |
 | --- | --- |

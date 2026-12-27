@@ -61,6 +61,21 @@ fn a_judge_is_not_started_where_the_run_is_to_end() {
 }
 
 #[test]
+fn a_judge_does_not_print_into_a_file_that_is_in_the_report_already() {
+    let scratch = TempDir::new().unwrap();
+    let store = scratch.path().join(OLD);
+    fs::write(&store, "a store").unwrap();
+    let report = Report::begin(scratch.path().join("report")).unwrap();
+    fs::hard_link(&store, report.path("judge.txt")).unwrap();
+    let judge = StandIn::for_the_judge();
+    let pair = Pair { old: scratch.path(), old_store: "", new: scratch.path(), new_store: "" };
+    let refused = require_passed(&judge.program(), &pair, &report, Stop::NEVER);
+    assert_eq!(fs::read_to_string(&store).unwrap(), "a store");
+    assert!(matches!(&refused, Err(JudgeError::Io { path, .. }) if path.ends_with("judge.txt")), "{refused:?}");
+    assert!(judge.calls().is_empty());
+}
+
+#[test]
 fn a_judge_that_does_not_say_that_the_pair_passes_refuses_it() {
     for status in [1, 2, 3] {
         let refused = after(&format!("status={status}"));
