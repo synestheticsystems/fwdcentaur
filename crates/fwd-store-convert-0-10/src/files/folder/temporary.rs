@@ -1,5 +1,5 @@
 use std::fs::{self, DirBuilder, Permissions};
-use std::io::{stderr, Result as IoResult, Write};
+use std::io::{self, stderr, Write};
 use std::mem;
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
@@ -72,7 +72,7 @@ fn remove(folder: &Path) -> Result<(), FolderError> {
 
 /// Lets the owner write into `folder` and into every folder in it. A copy has the permissions of what it is a copy
 /// of, and they can forbid to take a file out of it.
-fn let_the_owner_write(folder: &Path) -> IoResult<()> {
+fn let_the_owner_write(folder: &Path) -> io::Result<()> {
     let mode = fs::metadata(folder)?.permissions().mode();
     fs::set_permissions(folder, Permissions::from_mode(mode | 0o700))?;
     for entry in fs::read_dir(folder)? {
