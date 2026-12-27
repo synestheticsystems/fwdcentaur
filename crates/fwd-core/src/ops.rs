@@ -1418,7 +1418,9 @@ pub fn joins(kind: RelationKind) -> &'static [Join] {
         RelationKind::AnchoredAt => &[Join { from: TASK, to: OneOf(&[Kind::Anchor]) }],
         RelationKind::WorkedIn => &[Join { from: TASK, to: OneOf(&[Kind::Scope]) }],
         RelationKind::AssignedTo => &[Join { from: OneOf(&[Kind::Intention]), to: OneOf(&[Kind::Principal]) }],
-        RelationKind::AttachedTo => &[Join { from: OneOf(&[Kind::Memory]), to: OneOf(&[Kind::Principal]) }],
+        RelationKind::AttachedTo | RelationKind::TouchedBy => {
+            &[Join { from: OneOf(&[Kind::Memory]), to: OneOf(&[Kind::Principal]) }]
+        }
         RelationKind::StepOf => &[Join { from: Anything, to: TASK }],
         RelationKind::Concerns => {
             &[Join { from: MESSAGE, to: OneOf(&[Kind::Task, Kind::Relation, Kind::Scope, Kind::Intention]) }]
@@ -1427,7 +1429,10 @@ pub fn joins(kind: RelationKind) -> &'static [Join] {
             Join { from: OneOf(&[Kind::Task, Kind::Message, Kind::Decision]), to: DECISION },
             Join { from: DECISION, to: TASK_OR_MESSAGE },
         ],
-        RelationKind::Mention => &[Join { from: MESSAGE, to: Anything }],
+        RelationKind::Mention => &[
+            Join { from: MESSAGE, to: Anything },
+            Join { from: OneOf(&[Kind::Relation]), to: OneOf(&[Kind::Task, Kind::Message, Kind::Intention]) },
+        ],
         RelationKind::RelatesTo => &[Join { from: Anything, to: Anything }],
     }
 }
@@ -1457,7 +1462,7 @@ pub fn joins_words(kind: RelationKind) -> String {
 }
 
 /// One entity of `kind`, as a sentence names it: `a task`, `an anchor`.
-fn one(kind: Kind) -> String {
+pub(crate) fn one(kind: Kind) -> String {
     let name = kind.name();
     let article = if name.starts_with(['a', 'e', 'i', 'o', 'u']) { "an" } else { "a" };
     format!("{article} {name}")
@@ -1603,12 +1608,13 @@ pub async fn link(
 }
 
 /// Why [`link`] and [`unlink`] refuse a relation of `kind`, for a kind that the acts on an intention
-/// or a memory alone make and take off (`intentions::assign`, `memories::attach`), by their rules of
-/// who may do it to whom: the sentence that names those acts. None for every other kind.
+/// or a memory alone make and take off (`intentions::assign`, `memories::attach`, `memories::touch`), by
+/// their rules of who may do it to whom: the sentence that names those acts. None for every other kind.
 fn made_by_its_acts(kind: RelationKind) -> Option<&'static str> {
     match kind {
         RelationKind::AssignedTo => Some("an intention is assigned with `fwd intention assign <intention>` and taken off with `fwd intention unassign <intention>`, not linked or unlinked; who does a task is its assignee (`fwd task assign <task> @handle`)"),
         RelationKind::AttachedTo => Some("a memory is attached with `fwd memory attach <memory>` and detached with `fwd memory detach --reason <why> <memory>`, not linked or unlinked"),
+        RelationKind::TouchedBy => Some("a memory is touched with `fwd memory touch --for <what it bore on> <memory>`, not linked, and a touch is not taken back"),
         _ => None,
     }
 }
@@ -1640,6 +1646,7 @@ pub(crate) fn new_relation(
         closed_by: None,
         closed: None,
         closed_reason: None,
+        last_used: None,
     }
 }
 
@@ -1647,7 +1654,8 @@ pub(crate) fn new_relation(
 /// reason. Returns how many. A supersession of one decision by another is refused: retracting it
 /// would leave the old decision Superseded with no successor, and nothing moves a superseded
 /// decision back, so a supersession is never undone; a new decision supersedes the successor
-/// instead. A kind whose own acts make it is refused as [`link`] refuses it ([`made_by_its_acts`]).
+/// instead. A kind whose own acts make it is refused as [`link`] refuses it ([`made_by_its_acts`]), and
+/// so is a mention that starts at a touch of a memory, whose words stand and name what it is to.
 /// The relations are changed in the graph's project, which a command that retracts them runs in,
 /// whichever project their ends are in (docs/DECISIONS.md, D181); one of another project is refused
 /// by the transaction (`ProjectGraphError::OfAnotherProject`).
@@ -1661,6 +1669,15 @@ pub async fn unlink(
 ) -> Result<usize> {
     if let Some(refusal) = made_by_its_acts(kind) {
         bail!(refusal);
+    }
+    if kind == RelationKind::Mention {
+        if let Followed::Held { found: naming, .. } = graph.follow::<RelationView>(from).await? {
+            if naming.stored_kind()? == StoredRelationKind::Known(RelationKind::TouchedBy) {
+                bail!(
+                    "a touch of a memory names what the memory bore on, and that stands as long as the touch does: it is not unlinked"
+                );
+            }
+        }
     }
     if kind == RelationKind::Supersedes {
         if let (Ok(old), Ok(new)) = (graph.get::<DecisionView>(to).await, graph.get::<DecisionView>(from).await) {
@@ -2207,6 +2224,7 @@ pub async fn create_task(graph: &ProjectGraph, by: EntityId, spec: CreateTask) -
             closed_by: None,
             closed: None,
             closed_reason: None,
+            last_used: None,
         })
         .await?;
     }
@@ -2397,6 +2415,7 @@ pub async fn start(graph: &ProjectGraph, by: EntityId, task: EntityId, scope: Op
                 closed_by: None,
                 closed: None,
                 closed_reason: None,
+                last_used: None,
             })
             .await?;
         }
@@ -3282,6 +3301,7 @@ impl Post {
                 closed_by: None,
                 closed: None,
                 closed_reason: None,
+                last_used: None,
             })
             .await?;
         }
@@ -3427,7 +3447,7 @@ async fn resolve_references(
 /// rules. The error says why nothing was found, in words for the refusal to quote, and that brackets
 /// name nothing by its type ([`NamesNothing`]); a handle that two or more principals of the project
 /// share is refused, listing them ([`naming::Refused`]).
-async fn resolve_reference(graph: &ProjectGraph, written: &crate::references::Written) -> Result<EntityId> {
+pub(crate) async fn resolve_reference(graph: &ProjectGraph, written: &crate::references::Written) -> Result<EntityId> {
     use crate::references::Written;
     match written {
         // An at-sign names a person by handle, and failing that anything by its id or the start of
@@ -3979,6 +3999,7 @@ pub async fn create_decision(graph: &ProjectGraph, by: EntityId, spec: CreateDec
             closed_by: None,
             closed: None,
             closed_reason: None,
+            last_used: None,
         })
         .await?;
     }
@@ -4271,6 +4292,7 @@ pub async fn supersede_decision(
         closed_by: None,
         closed: None,
         closed_reason: None,
+        last_used: None,
     })
     .await?;
     let comment = move_comment(DecisionMove::Supersede, Some(new_view.number()?), &reason.text);
@@ -4384,8 +4406,9 @@ pub fn json_of_readiness(r: &Readiness) -> Value {
     }
 }
 
+/// A relation as JSON, with `last_used` where it is set, on an attachment of a memory that was touched.
 pub fn json_of_relation(r: &RelationView) -> Result<Value> {
-    Ok(json!({
+    let mut v = json!({
         "id": r.id().to_base64(),
         "kind": r.stored_kind()?.to_string(),
         "from": r.from_id()?.to_base64(),
@@ -4398,7 +4421,11 @@ pub fn json_of_relation(r: &RelationView) -> Result<Value> {
         "closed_by": r.closed_by()?.map(|r| r.id()).transpose()?.map(|id| id.to_base64()),
         "closed": r.closed()?,
         "closed_reason": r.closed_reason()?,
-    }))
+    });
+    if let Some(at) = r.last_used()? {
+        v["last_used"] = json!(at);
+    }
+    Ok(v)
 }
 
 pub fn json_of_scope((s, title): &(ScopeView, TitleView)) -> Result<Value> {

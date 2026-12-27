@@ -1499,6 +1499,7 @@ mod tests {
             RelationKind::AnchoredAt,
             RelationKind::AssignedTo,
             RelationKind::AttachedTo,
+            RelationKind::TouchedBy,
             RelationKind::Concerns,
             RelationKind::Cites,
             RelationKind::WorkedIn,

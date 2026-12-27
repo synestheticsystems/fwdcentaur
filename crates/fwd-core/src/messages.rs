@@ -23,6 +23,7 @@
 mod mention;
 pub mod migrated;
 
+pub(crate) use mention::write_mentions_of_new;
 pub use mention::{mention_ordinal, EDITED_KEY};
 
 use crate::lifecycle;
@@ -99,7 +100,7 @@ pub(crate) async fn create(trx: &ProjectTransaction, message: NewMessage<'_>, at
     let written = lifecycle::created(message.author, at);
     let (made, ..) = trx.create(&(Placement { project: trx.project() }, said, written, routing)).await?;
     let id = made.id();
-    write_mentions(trx, message.author, id, message.named, WrittenBy::Post, at).await?;
+    write_mentions_of_new(trx, message.author, id, message.named, at).await?;
     Ok(id)
 }
 

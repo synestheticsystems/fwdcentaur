@@ -15,16 +15,21 @@
 //! more broadly than where it was learned. What is done to several memories at once is done to all of
 //! a project's or to none (`several`).
 //!
+//! That a memory bore on an agent's work is said by a touch, a `touched_by` relation of its own, which
+//! says when, in which scope and on what (`touches`).
+//!
 //! Nothing here acts by how old a memory is or by how long nobody used it.
 
 mod actor;
 mod attachments;
 mod several;
 mod standing;
+mod touches;
 
 pub use actor::Actor;
 pub use attachments::{attach, attached_to_any, detach, Attached, Detached};
 pub use standing::{of_project, standing, Standing};
+pub use touches::{bears_on, touch, touches, NotWork, Occasion, Touch, BEARS_ON_KEY};
 
 use crate::lifecycle;
 use crate::model::{Memory, MemoryView, Placement, PlacementView, Relation, RelationKind, RelationStatus};

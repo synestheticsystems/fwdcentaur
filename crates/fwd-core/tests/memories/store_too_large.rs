@@ -14,6 +14,8 @@ async fn every_read_finds(w: &World, expected: &[&PlacedMemory]) -> Result<()> {
     assert_eq!(BTreeSet::from_iter(project.listed.iter().map(|(m, _)| id(m))), ids, "of the project");
     for memory in expected {
         assert_eq!(held_by(w, memory).await?, [w.sam], "where it stands");
+        let touches = memories::touches(&w.widgets, id(memory)).await?;
+        assert_eq!(touches.len(), 1, "its touches");
         let start = fwd_core::rules::short_id(&id(memory));
         for graph in [&w.widgets, &w.relay] {
             assert_eq!(ops::resolve_id(graph, &start, &[Kind::Memory]).await?, id(memory), "by its start");
@@ -32,8 +34,9 @@ async fn every_read_finds(w: &World, expected: &[&PlacedMemory]) -> Result<()> {
 }
 
 /// Makes what a store in use holds before its first memory: an intention, whose placement a memory has
-/// too, a relation, and a record of each kind an id names and of a former id, so that every property
-/// that a typed id is looked for by has a column but those of a memory.
+/// too, a relation, never dated, and a record of each kind an id names and of a former id, so that every
+/// property that a typed id is looked for by has a column. No relation has a time of a last use, so a read
+/// that selected by it would fail here.
 async fn before_the_first_memory(w: &World) -> Result<()> {
     let it = intentions::create(&w.widgets, w.omar, "Readers keep their place", String::new(), None).await?;
     intentions::assign(&w.widgets, w.lead, &it, w.lead).await?;
@@ -87,6 +90,8 @@ async fn every_read_of_a_memory_answers_on_a_store_too_large_to_read_whole_befor
 
     every_read_finds(&w, &[]).await?;
     let first = memory(&w.widgets, &w.sam().await?, RETRY).await?;
+    let occasion = memories::Occasion { words: "the reconnect", scope: None, at: fwd_core::now_ms() };
+    memories::touch(&w.widgets, &w.sam().await?, std::slice::from_ref(&first), occasion).await?;
     every_read_finds(&w, &[&first]).await?;
     Ok(())
 }

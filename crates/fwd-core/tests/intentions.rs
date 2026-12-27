@@ -303,6 +303,7 @@ async fn assigned_at(w: &World, intention: EntityId, principal: EntityId, create
         closed_by: None,
         closed: None,
         closed_reason: None,
+        last_used: None,
     })
     .await?;
     trx.commit().await?;

@@ -2,7 +2,8 @@
 //! `making`: what a memory is made of, what is refused, and that it comes with its attachment.
 //! `attaching`: who attaches and detaches one, off whom, and what stays of it. `reading`: what is
 //! attached to an agent and to its session, in what order, a project's memories with where each
-//! stands, and a memory named in a message. `whole`: a memory found whole by each read of a record of
+//! stands, and a memory named in a message. `touching`: what a touch keeps, what it is joined to, when one
+//! is written, and whose attachment it dates. `whole`: a memory found whole by each read of a record of
 //! several components. `unreadable`: what is said of memories that cannot be read. `store_too_large`:
 //! every read on a store that holds more records than SQLite takes values in one statement.
 
@@ -10,6 +11,7 @@ mod attaching;
 mod making;
 mod reading;
 mod store_too_large;
+mod touching;
 mod unreadable;
 mod whole;
 
@@ -138,15 +140,8 @@ async fn held_by(w: &World, memory: &PlacedMemory) -> Result<Vec<EntityId>> {
 
 /// A relation of `kind` from `memory` to `principal`, made at `created` in the project of `graph`,
 /// as a write from another node leaves one, so that no order rests on a clock's resolution.
-async fn related_at(
-    graph: &ProjectGraph,
-    kind: RelationKind,
-    memory: EntityId,
-    principal: EntityId,
-    created: i64,
-) -> Result<()> {
-    let trx = graph.begin();
-    trx.create(&Relation {
+fn accepted(graph: &ProjectGraph, kind: RelationKind, memory: EntityId, principal: EntityId, created: i64) -> Relation {
+    Relation {
         project: graph.project(),
         kind,
         from_id: memory,
@@ -160,8 +155,20 @@ async fn related_at(
         closed_by: None,
         closed: None,
         closed_reason: None,
-    })
-    .await?;
+        last_used: None,
+    }
+}
+
+/// Makes [`accepted`]'s relation.
+async fn related_at(
+    graph: &ProjectGraph,
+    kind: RelationKind,
+    memory: EntityId,
+    principal: EntityId,
+    created: i64,
+) -> Result<()> {
+    let trx = graph.begin();
+    trx.create(&accepted(graph, kind, memory, principal, created)).await?;
     Ok(trx.commit().await?)
 }
 

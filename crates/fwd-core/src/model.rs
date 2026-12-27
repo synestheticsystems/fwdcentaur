@@ -352,6 +352,10 @@ pub enum RelationKind {
     /// is of, each principal by a relation of its own (`crate::memories::attach`). Detaching
     /// retracts it with who, when and why on the relation itself, which stays.
     AttachedTo,
+    /// Memory -> Principal: the memory bore on the principal's work when the relation was made, on
+    /// what its `note` says (`crate::memories::touch`). `via` holds the scope the principal worked in
+    /// and the work the note names. Never retracted.
+    TouchedBy,
     /// Message -> Task, Relation, Scope or Intention: a comment linked to what it concerns. A comment
     /// on an intention is joined to it by one as it is written (`ops::Post::concerning`), which
     /// routing reads to tell whoever holds the intention (docs/DECISIONS.md, D274).
@@ -370,7 +374,8 @@ pub enum RelationKind {
     StepOf,
     /// Message -> any entity: the message's text names `to` inline (`@handle`, `[[id]]`,
     /// `[[D12]]`), one edge per reference, written with the text; `via` records that it was
-    /// inline and its place among the message's references.
+    /// inline and its place among the message's references. From a `touched_by` relation, the words
+    /// the memory was touched for name the task, the question or the intention `to`.
     Mention,
 }
 string_enum_property!(RelationKind);
@@ -424,6 +429,14 @@ pub struct Relation {
     pub closed: Option<i64>,
     #[active_type(LWW)]
     pub closed_reason: Option<String>,
+    /// When the memory an `attached_to` is of was last touched by an agent of the session it is
+    /// attached to, in milliseconds since the epoch, set by the touch (`crate::memories::touch`), so
+    /// that a reader of what a session has attached reads no touch. None before the first, and on every
+    /// other kind. No read selects by it: until the first touch dates an attachment no relation of the
+    /// store has it, and the store's engine answers a selection that names a property no record has by
+    /// loading every record it holds (`crate::project_graph`, `conversations`).
+    #[active_type(LWW)]
+    pub last_used: Option<i64>,
 }
 
 // ---------------------------------------------------------------------------------------------

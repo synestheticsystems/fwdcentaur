@@ -69,7 +69,7 @@ fn declared_words() -> BTreeMap<(&'static str, &'static str), BTreeSet<String>> 
         }),
         declared!(Relation.kind: RelationKind {
             DependsOn, SubtaskOf, MotivatedBy, DiscoveredFrom, RelatesTo, Supersedes, Duplicates, AnchoredAt,
-            AssignedTo, AttachedTo, Concerns, Cites, WorkedIn, StepOf, Mention,
+            AssignedTo, AttachedTo, TouchedBy, Concerns, Cites, WorkedIn, StepOf, Mention,
         }),
         declared!(Relation.status: RelationStatus { Proposed, Accepted, Retracted, Rejected, Resolved }),
         declared!(CodeAnchor.side: DiffSide { Base, Modified, Worktree }),

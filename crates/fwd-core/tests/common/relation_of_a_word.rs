@@ -51,6 +51,8 @@ pub struct Relation {
     pub closed: Option<i64>,
     #[active_type(LWW)]
     pub closed_reason: Option<String>,
+    #[active_type(LWW)]
+    pub last_used: Option<i64>,
 }
 
 impl InProject for Relation {
@@ -92,6 +94,7 @@ pub async fn make_relation(
         closed_by: None,
         closed: None,
         closed_reason: None,
+        last_used: None,
     };
     let id = trx.create(&relation).await?.id();
     trx.commit().await?;

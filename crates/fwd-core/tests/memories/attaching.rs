@@ -1,4 +1,6 @@
 use super::*;
+use fwd_core::memories::{Occasion, Touch};
+use fwd_core::ops::CreateTask;
 
 /// The attachments there have been of `memory`, those that ended first: to whom, and why it was let
 /// go.
@@ -196,15 +198,31 @@ async fn a_memory_that_has_ended_is_not_attached() -> Result<()> {
 }
 
 #[tokio::test]
-async fn an_attachment_is_neither_linked_nor_unlinked_by_hand() -> Result<()> {
+async fn an_attachment_and_a_touch_are_neither_linked_nor_unlinked_by_hand() -> Result<()> {
     let w = world().await?;
-    let it = memory(&w.widgets, &w.sam().await?, RETRY).await?;
+    let sam = w.sam().await?;
+    let it = memory(&w.widgets, &sam, RETRY).await?;
+    let task = CreateTask { title: "Cap the backoff".into(), ..Default::default() };
+    let task = ops::create_task(&w.widgets, w.omar, task).await?;
+    let words = format!("the cap: [[{}]]", task.to_base64());
+    let occasion = Occasion { words: &words, scope: None, at: 10 };
+    let touched = memories::touch(&w.widgets, &sam, std::slice::from_ref(&it), occasion).await?;
+    let [Touch::Written(touched)] = &touched[..] else { panic!("one touch: {touched:?}") };
+
     let before = w.written().await?;
-    let (kind, via) = (RelationKind::AttachedTo, serde_json::json!({}));
-    let linked = refusal(ops::link(&w.widgets, w.tide, kind, id(&it), w.tide, None, false, via).await);
-    let unlinked = refusal(ops::unlink(&w.widgets, w.sam, kind, id(&it), w.sam, "done").await);
-    let said = "`fwd memory attach <memory>`";
-    assert!(linked.contains(said) && unlinked.contains(said), "{linked}; {unlinked}");
+    for (kind, said) in [
+        (RelationKind::AttachedTo, "`fwd memory attach <memory>`"),
+        (RelationKind::TouchedBy, "`fwd memory touch --for <what it bore on> <memory>`"),
+    ] {
+        let via = serde_json::json!({});
+        let linked = refusal(ops::link(&w.widgets, w.tide, kind, id(&it), w.tide, None, false, via).await);
+        let unlinked = refusal(ops::unlink(&w.widgets, w.sam, kind, id(&it), w.sam, "done").await);
+        assert!(linked.contains(said) && unlinked.contains(said), "{linked}; {unlinked}");
+    }
+    // Nor the tie from the touch to the task its words name, which stands as long as the touch.
+    let mention = RelationKind::Mention;
+    let untied = refusal(ops::unlink(&w.widgets, w.sam, mention, touched.id(), task, "done").await);
+    assert!(untied.contains("stands as long as the touch does"), "{untied}");
     assert_eq!(w.written().await?, before);
     Ok(())
 }
