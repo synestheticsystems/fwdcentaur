@@ -1,7 +1,10 @@
 //! What the rows of a table hold, and the order that they stand in.
 
+use ankurah::core::property::backend::LWWBackend;
+
 use super::*;
 use crate::carry::added::update;
+use crate::carry::c8df01cc::made::{add, batch, change, set};
 
 /// Two events of one generation are told apart by their ids, which are others in the new store. Where the later
 /// write or the only one gives a value, that changes nothing.
@@ -59,6 +62,34 @@ fn a_value_that_stands_by_its_events_id_stands_in_the_new_store() {
         let name: String = store.query_row(r#"SELECT "name" FROM "berth""#, [], |row| row.get(0)).unwrap();
         assert_eq!(name, stands);
     }
+}
+
+/// The events are carried with every write in its place, so that it is the engine alone that says which one stands.
+#[test]
+fn of_several_writes_of_a_value_in_one_event_the_last_stands_in_the_new_store() {
+    let mut made = Made::with_a_root();
+    let (berth, name) = made.component("berth", "name");
+    let string = |string: &str| Some(Value::String(string.into()));
+    let two_changes = |one, other| batch("lww", vec![change(&[(name, one)]), change(&[(name, other)])]);
+    let in_two_batches =
+        made.record_of(vec![two_changes(string("north"), string("east")), set(&[(name, string("west"))]), add(berth)]);
+    let cleared = made.record(&[berth], &[(name, string("south"))]);
+    made.update_of(cleared, vec![two_changes(string("south by east"), None)]);
+    let small = Small::of(made, vec![in_two_batches, cleared], name);
+    small.write().unwrap_or_else(|error| panic!("{error}"));
+
+    let states = small.states();
+    let property = PropertyId::EntityId(small.new_id(small.property));
+    let in_the_state = |record: &Id32| {
+        let values = LWWBackend::from_state_buffer(&states[&small.new_id(*record)]["lww"]).unwrap().property_values();
+        values[&property].clone()
+    };
+    let west = ankurah::Value::String("west".into());
+    assert_eq!(small.records.iter().map(in_the_state).collect::<Vec<_>>(), [Some(west), None]);
+    let store = Connection::open(small.path()).unwrap();
+    let mut names = store.prepare(r#"SELECT "name" FROM "berth" ORDER BY "rowid""#).unwrap();
+    let names = names.query_map([], |row| row.get(0)).unwrap();
+    assert_eq!(names.map(Result::unwrap).collect::<Vec<Option<String>>>(), [Some("west".into()), None]);
 }
 
 #[test]

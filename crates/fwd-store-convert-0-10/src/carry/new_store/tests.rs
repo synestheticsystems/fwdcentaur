@@ -6,6 +6,7 @@ mod rows;
 mod states;
 
 use std::cell::Cell;
+use std::collections::BTreeMap;
 
 use ankurah::core::property::backend::PropertyBackend;
 use ankurah::proto::StateBuffers;
@@ -118,6 +119,17 @@ impl Small {
         let mut ids = store.prepare(r#"SELECT "id" FROM "berth" ORDER BY "rowid""#).unwrap();
         let ids = ids.query_map([], |row| row.get::<_, String>(0)).unwrap();
         ids.map(|id| EntityId::from_base64(id.unwrap()).unwrap()).collect()
+    }
+
+    /// What each record of the store holds in each backend.
+    fn states(&self) -> BTreeMap<EntityId, StateBuffers> {
+        let store = Connection::open(self.path()).unwrap();
+        let mut states = store.prepare(r#"SELECT "id", "state_buffer" FROM "_ankurah_entity""#).unwrap();
+        let states = states.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, Vec<u8>>(1)?))).unwrap();
+        let decoded = |(id, buffers): (String, Vec<u8>)| {
+            (EntityId::from_base64(id).unwrap(), StateBuffers(bincode::deserialize(&buffers).unwrap()))
+        };
+        states.map(|state| decoded(state.unwrap())).collect()
     }
 
     /// What is found wrong with the store once `alter` has changed it.

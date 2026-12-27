@@ -1,6 +1,6 @@
 //! The states of records with collaborative texts, byte for byte.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use ankurah::core::property::backend::YrsBackend;
 use ankurah::proto::EventId;
@@ -89,19 +89,6 @@ fn with_a_fork(time: u64) -> Small {
 fn fork(small: &Small) -> [EventId; 2] {
     let record = small.translation.records.iter().find(|record| record.old == small.records[0]).unwrap();
     [1, 2].map(|nth| record.events[nth].new.id())
-}
-
-impl Small {
-    /// What each record of the store holds in each backend.
-    fn states(&self) -> BTreeMap<EntityId, StateBuffers> {
-        let store = Connection::open(self.path()).unwrap();
-        let mut states = store.prepare(r#"SELECT "id", "state_buffer" FROM "_ankurah_entity""#).unwrap();
-        let states = states.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, Vec<u8>>(1)?))).unwrap();
-        let decoded = |(id, buffers): (String, Vec<u8>)| {
-            (EntityId::from_base64(id).unwrap(), StateBuffers(bincode::deserialize(&buffers).unwrap()))
-        };
-        states.map(|state| decoded(state.unwrap())).collect()
-    }
 }
 
 /// The texts as the engine writes them once it has read them.
