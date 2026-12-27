@@ -75,8 +75,8 @@ event adds beside one another are held as a set, since no reader goes by their o
 - A record's id becomes its partner's: in a reference, in a string of a JSON value that is an id whole, and in
   the scopes a principal serves. A reference to a record that the old store does not hold stays as it is and
   is listed. What a principal serves is the same string to the byte where it names no old record, is no JSON or
-  gives a key twice. The key of a code anchor is worked out anew from the anchor, and is the same where
-  the old store does not hold its repository.
+  gives a key twice. The key of a code anchor is worked out anew from the anchor, and is the same where the old
+  store does not hold its repository.
 - A definition of fwd's own is a record like any other. One of the Commons' becomes what the table says.
 - The title of a task, a scope and a decision, and a task's `what`, `why`, `done_when`, priority and labels
   stand under the Commons' general components, which the record is a member of besides its own. So do an
@@ -98,9 +98,10 @@ each value written by the partner of the event that wrote it.
 `fwd store: store-0.10.sqlite`, by which a build of fwd tells that the store has moved; what follows the line is
 for a person. A project's `checkouts.json` gives no key twice and is the same but for the ids in it, and its
 `anchors.sqlite` is not there, nor is a file that SQLite kept beside it, since fwd makes it anew; how many such
-files the old folder holds is counted. A project's files are those in a folder below `projects/` whose name has the form of a UUID, as fwd
-names it, whether or not `projects.toml` has the project. Every other file is the same byte for byte, and there is
-no other. Every folder is there, also one of which nothing is carried, and there is no other.
+files the old folder holds is counted. A project's files are those in a folder below `projects/` whose name has
+the form of a UUID, as fwd names it, whether or not `projects.toml` has the project. Every other file is the
+same byte for byte, and there is no other. Every folder is there, also one of which nothing is carried, and
+there is no other.
 
 Each file and folder has the permissions of what it comes of, the new store and the file in the place of the old one
 those of the old store. Not compared are the permissions of the two folders that the judge is given: whoever makes the
@@ -112,7 +113,7 @@ Every record of the new store that no old one became is one of these, and has it
 worked out from the old store, and is compared whole: its memberships, its values, its text and its time.
 
 - **The definitions of the Commons' present mint.** The new catalog must have those of every component that fwd
-  writes or that a carried record is in.
+  writes or that a carried record is in, and each one that a carried definition names.
 - **The definition of the mark**, a component labelled `migrated`, where the old store does not have it.
 - **A former id** for every old record that is of a project and is no former id itself, by which fwd finds the
   record under the id it had. An old record that names no project, or two, is a fault. Every former id, those that

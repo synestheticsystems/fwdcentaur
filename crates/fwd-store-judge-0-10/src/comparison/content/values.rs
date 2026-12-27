@@ -30,6 +30,7 @@ pub struct AbsentReference {
 
 pub struct ValueRules<'a> {
     old: &'a Store,
+    new: &'a Store,
     translation: &'a Translation<'a>,
     json: JsonIds<'a>,
     /// Properties of fwd's own whose values have a rule of their own, where the old catalog has them.
@@ -42,9 +43,10 @@ pub struct ValueRules<'a> {
 }
 
 impl<'a> ValueRules<'a> {
-    pub fn new(old: &'a Store, new: &Store, translation: &'a Translation<'a>) -> Self {
+    pub fn new(old: &'a Store, new: &'a Store, translation: &'a Translation<'a>) -> Self {
         Self {
             old,
+            new,
             translation,
             json: JsonIds::new(old, translation.partners()),
             serves: own_property(old, "principal", "serves"),
@@ -148,6 +150,11 @@ impl<'a> ValueRules<'a> {
         let Some(expected) = expected else {
             return self.differs(Check::NamesARecordNotCarried, pair, property, findings);
         };
+        // The table gives a minted definition its id whether or not the new store has it, and what a carried one names
+        // must be there.
+        if self.old.records.contains_key(&id) && !self.new.records.contains_key(&expected) {
+            self.differs(Check::DefinitionMissing, pair, property, findings);
+        }
         if *new != Value::Reference(expected) {
             self.differs(Check::ReferenceDiffers, pair, property, findings);
         }

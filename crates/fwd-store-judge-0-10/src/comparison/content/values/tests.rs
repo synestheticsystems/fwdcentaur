@@ -3,8 +3,10 @@ use std::collections::BTreeSet;
 use serde_json::json;
 
 use crate::findings::Check;
-use crate::store::{Id, Property, Value};
-use crate::test_stores::carried::{carried, entries, faults, faults_after, own_property, partner, record, Events, OLD};
+use crate::store::{BuiltInProperty, Id, Property, Store, Value};
+use crate::test_stores::carried::{
+    carried, entries, faults, faults_after, own_property, partner, record, Events, OLD, TABLE,
+};
 
 mod anchor_keys;
 
@@ -44,6 +46,25 @@ fn a_reference_to_another_record_is_a_fault() {
         *value = Value::Reference(other);
     });
     assert_eq!(found, [Check::ReferenceDiffers].into());
+}
+
+#[test]
+fn a_carried_definition_that_names_one_which_the_new_store_does_not_have_is_a_fault() {
+    let without_fragments = |old: &Store| {
+        let lines = TABLE.lines().iter().filter(|line| line.label == "text.fragment");
+        let definitions: BTreeSet<Id> = lines.filter_map(|line| line.new_id).collect();
+        let mut new = carried(old);
+        new.events.retain(|event| !definitions.contains(&event.id));
+        faults(old, &new.store())
+    };
+    assert_eq!(without_fragments(&OLD), [].into(), "nothing names a fragment");
+    let mut old = Events::of(&OLD);
+    let fragment = Value::Reference(TABLE.component("text.fragment").unwrap().old_id);
+    entries(old.event(own_property(&OLD, "task", "created_by")))
+        .insert(Property::BuiltIn(BuiltInProperty::TargetModel), Some(fragment));
+    let old = old.store();
+    assert_eq!(faults(&old, &carried(&old).store()), [].into());
+    assert_eq!(without_fragments(&old), [Check::DefinitionMissing].into());
 }
 
 #[test]
