@@ -131,7 +131,7 @@ checks! {
 
     // What fwd reads of the new store.
     NotInEveryComponentOfItsKind => "a record is not in every component that fwd reads its kind by",
-    ProjectWithoutUuid => "a project has no UUID, so its records are not counted",
+    ProjectWithoutUuid => "a project has no UUID of its own, so its records are not counted",
     TooManyOfAKind => "there are more records of a kind than fwd reads at once",
     EditedOrResolvedDiffer => "the messages that say they were edited, or resolved, are not those that were",
     SelectedByNothing => "no message has a value that fwd selects messages by, in a store too large to load whole",

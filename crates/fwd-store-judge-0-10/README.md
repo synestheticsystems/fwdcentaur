@@ -139,6 +139,7 @@ for the comments of holds.
 - fwd lists a kind of record by a read over several components, which passes over a record that is not in all of
   them. So each kind is counted by the components that mark it and by those of its whole read, and the two are the
   same records. Every record that is placed in a project is an intention, a quotation, a repository or a message.
+- Every project has a UUID that no other project has. fwd finds a project by it, and opens none where two have it.
 - No kind has more than 30,000 records in a project, and none that the daemon reads whole at its start has more
   over all of them.
 - The messages that say they were edited, or resolved, are those that some old event edited or resolved.

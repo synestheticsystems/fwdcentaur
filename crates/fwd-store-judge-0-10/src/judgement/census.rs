@@ -74,14 +74,23 @@ impl Census {
     }
 }
 
-/// Each project of the new store with its UUID, which is kept as a collaborative text. What is of a project
-/// without one could not be counted, so that is a finding.
+/// Each project of the new store with its UUID, which is kept as a collaborative text. A project without one,
+/// or with one that another has too, is a finding: fwd opens none by it, and what is of the project could not
+/// be told from what is of another.
 fn uuids_of_projects(new: &Store, findings: &mut Findings) -> BTreeMap<Id, String> {
     let uuid = component(new, Own("project")).and_then(|project| new.catalog.property_of(project, "uuid"));
+    let uuid_of = |id: &Id| {
+        let text = new.records[id].state.as_ref()?.texts.get(&uuid?)?;
+        (!text.is_empty()).then_some(text)
+    };
+    let projects = listed(new, Own("project"));
+    let mut projects_with: BTreeMap<&String, u32> = BTreeMap::new();
+    for uuid in projects.iter().filter_map(uuid_of) {
+        *projects_with.entry(uuid).or_default() += 1;
+    }
     let mut uuids = BTreeMap::new();
-    for id in listed(new, Own("project")) {
-        let texts = new.records[&id].state.as_ref().map(|state| &state.texts);
-        match uuid.and_then(|uuid| texts?.get(&uuid)).filter(|uuid| !uuid.is_empty()) {
+    for id in projects {
+        match uuid_of(&id).filter(|uuid| projects_with[uuid] == 1) {
             Some(uuid) => {
                 uuids.insert(id, uuid.clone());
             }

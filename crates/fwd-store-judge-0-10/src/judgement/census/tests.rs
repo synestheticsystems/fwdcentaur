@@ -84,6 +84,17 @@ fn a_project_whose_records_cannot_be_counted_is_a_fault() {
 }
 
 #[test]
+fn two_projects_with_one_uuid_are_a_fault_and_the_records_of_neither_are_counted() {
+    let mut new = carried(&OLD).store();
+    let states = new.records.values_mut().filter_map(|record| record.state.as_mut());
+    let uuid_of_orchard = states.flat_map(|state| state.texts.values_mut()).find(|text| *text == ORCHARD);
+    *uuid_of_orchard.unwrap() = HARBOR.to_owned();
+    let (census, found, _) = taken(&new);
+    assert_eq!(found, [Check::ProjectWithoutUuid].into());
+    assert_eq!(census.by_project, [].into());
+}
+
+#[test]
 fn as_many_records_of_a_kind_as_fwd_reads_pass_and_one_more_does_not() {
     let census = |by_project: [u64; 2], whole| {
         let by_project = [HARBOR, ORCHARD].into_iter().zip(by_project);
