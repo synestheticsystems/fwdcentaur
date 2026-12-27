@@ -25,8 +25,8 @@ impl<'a> Stop<'a> {
     }
 }
 
-#[cfg(test)]
 impl Stop<'static> {
+    /// Never asks. It is for a run that a signal can end on the spot, since it makes nothing but its report.
     pub const NEVER: Self = Self(&|| false);
 }
 

@@ -80,7 +80,7 @@ pub fn survey(from: &Path, report: &Path) -> Result<String, RunError> {
     let minted = Minted::of_the_table()?;
     let folder = DataFolder::open(from)?;
     let mut report = Report::begin(folder.new_beside(report, &[])?)?;
-    WorkedOut::of(&folder, &minted, &mut report).map_err(|error| error.told_in(&report))?;
+    WorkedOut::of(&folder, &minted, &mut report, Stop::NEVER).map_err(|error| error.told_in(&report))?;
     Ok(report.into_text())
 }
 
@@ -143,7 +143,7 @@ impl Work {
         let before = folder.checksums()?;
         let projects = folder.projects()?;
         run.used(format!("{OLD_STORE}, the former store"), before.of_the_store());
-        let WorkedOut { conversion, checkouts } = WorkedOut::of(folder, minted, report)?;
+        let WorkedOut { conversion, checkouts } = WorkedOut::of(folder, minted, report, stop)?;
         run.did("the former folder is read, and what it becomes is worked out");
 
         let mut told = String::new();
@@ -186,9 +186,10 @@ struct WorkedOut {
 
 impl WorkedOut {
     /// Reads `folder` and works out what it becomes, and has `report` say that.
-    fn of(folder: &DataFolder, minted: &Minted, report: &mut Report) -> Result<Self, RunError> {
+    fn of(folder: &DataFolder, minted: &Minted, report: &mut Report, stop: Stop) -> Result<Self, RunError> {
         let survey = Survey::read(&OldStore::open(&folder.store()).map_err(SurveyError::from)?)?;
         report.of_the_old_store(&survey, &known(minted).words)?;
+        stop.look()?;
         let conversion = Conversion::of(&survey, minted).map_err(RunError::Refused)?;
         let mut checkouts = BTreeMap::new();
         for (file, text) in folder.checkouts()? {

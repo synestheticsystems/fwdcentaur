@@ -291,6 +291,16 @@ fn a_run_that_is_asked_to_end_at_any_step_leaves_nothing() {
 }
 
 #[test]
+fn a_run_that_is_asked_to_end_while_the_store_is_read_does_not_go_on_to_work_out_what_it_becomes() {
+    let [old_fwd, judge] = plain();
+    let asked = Asked::small(old_fwd, judge);
+    let is_read = || asked.given.report.join(TEXT).exists();
+    convert(&asked.given, Stop::when(&is_read)).unwrap_err();
+    let report = files_of(&asked.given.report);
+    assert_eq!(report.keys().collect::<Vec<_>>(), [REFUSALS, TEXT, "run.txt"]);
+}
+
+#[test]
 fn a_panic_leaves_nothing() {
     for (point, is_reached) in [POINTS[1], POINTS[2], POINTS[4]] {
         let [old_fwd, judge] = plain();
