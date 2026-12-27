@@ -365,6 +365,16 @@ pub fn messages_answer() -> Answer {
     standing_answer(&message_records(store()).listed)
 }
 
+/// What the page can say of a task that [`tasks`] does not hold, as [`messages_answer`] says it.
+pub fn tasks_answer() -> Answer {
+    standing_answer(&task_records(store()).listed)
+}
+
+/// What the page can say of a decision that [`decisions`] does not hold, as [`messages_answer`] says it.
+pub fn decisions_answer() -> Answer {
+    standing_answer(&decision_records(store()).listed)
+}
+
 /// Whether a migration made the message `message`, of whichever project, as far as the page has read
 /// ([`migrated_answer`]): read inside a closure, which then runs again when it learns of the mark.
 pub fn is_migrated(message: EntityId) -> bool {

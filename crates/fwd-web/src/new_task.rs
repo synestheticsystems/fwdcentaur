@@ -14,7 +14,9 @@
 //!
 //! An id an entity had before it was renumbered counts as its id. The page holds no collection of
 //! those, so before a typed name is read, the daemon is asked for the project's former ids that
-//! start with it, unless something the page holds answers the name ([`known`]).
+//! start with it, unless something the page holds answers the name ([`known`]). The start of an id may
+//! start another's too, one the page has not loaded yet, so it is refused until the lists it is read
+//! against have loaded ([`resolve`]).
 //!
 //! "Create task" (or Ctrl+Enter in any field) writes the task through `ops::create_task`, as
 //! `fwd task create` does, as whoever the page acts as and worked in the scope the header's
@@ -25,11 +27,13 @@
 //! name that stands for no entity its picker takes; a scope the page cannot tell yet) are worked out
 //! without the browser and tested natively.
 
+use crate::followed::Answer;
 use crate::referents::Mode;
 use crate::route::{self, Route};
 use crate::scope_filter::ScopeChoice;
 use crate::session::{self, graph};
 use crate::{fmt, keys, labels, message_row, modes, panel, references, store};
+use ankurah::error::RetrievalError;
 use ankurah::EntityId;
 use fwd_core::former_ids::FormerIds;
 use fwd_core::messages;
@@ -96,6 +100,8 @@ pub struct Known {
     pub entities: Vec<(EntityId, Kind)>,
     pub numbers: Vec<(EntityId, i64)>,
     pub former_ids: FormerIds,
+    /// Of each kind in `entities`, what the page can say of a record of it that is not there.
+    pub answers: Vec<(Kind, Answer)>,
 }
 
 impl Known {
@@ -110,27 +116,55 @@ impl Known {
     /// The names among `typed` into the pickers that nothing the page holds answers: what is
     /// handed to the read of the project's former ids (`store::own_former_ids_starting`), which
     /// asks the daemon about each that may be an id. Not a blank; and not a name that gives the
-    /// number of a decision the page holds, or that is the whole id of an entity it holds, since
-    /// that decision or that entity answers the name. The start of an id is handed on even where
-    /// an entity's id starts so, since a former id of another may start so too, which refuses the
-    /// name.
+    /// number of a decision the page holds, or that is the whole id, its own or a former one, of an
+    /// entity it holds, since that decision or that entity answers the name. The start of an id is
+    /// handed on even where an entity's id starts so, since a former id of another may start so too,
+    /// which refuses the name.
     fn unanswered<'a>(&self, typed: &[&'a str]) -> Vec<&'a str> {
-        let holds_whole =
-            |text: &str| text.parse::<EntityId>().is_ok_and(|id| self.entities.iter().any(|(e, _)| *e == id));
+        let holds_whole = |text: &str| {
+            let whole = self.former_ids.named(text).or_else(|| text.parse().ok());
+            whole.is_some_and(|id| self.entities.iter().any(|(e, _)| *e == id))
+        };
         typed
             .iter()
             .map(|text| text.trim())
             .filter(|text| !text.is_empty() && self.numbered(text).is_empty() && !holds_whole(text))
             .collect()
     }
+
+    /// Why `text`, typed into the picker `slot`, cannot be read yet, where it may be an id and nothing
+    /// the page holds answers it ([`Known::unanswered`]): a list that may hold what it names, of a kind
+    /// the picker takes, or of the decisions where it may be the number of one, is still loading or did
+    /// not load.
+    fn unread(&self, text: &str, slot: Slot) -> Option<String> {
+        if !ops::may_start_an_id(text) || self.unanswered(&[text]).is_empty() {
+            return None;
+        }
+        let may_name = |kind: Kind| {
+            slot.kinds.contains(&kind) || (kind == Kind::Decision && rules::decision_number(text).is_some())
+        };
+        self.answers.iter().filter(|(kind, _)| may_name(*kind)).find_map(|(kind, answer)| match answer {
+            Answer::NotHeld => None,
+            Answer::Waiting => {
+                Some(format!("`{text}` cannot be looked up yet: the project's {}s are still loading", kind.name()))
+            }
+            Answer::Failed(why) => {
+                Some(format!("`{text}` cannot be looked up: the project's {}s did not load: {why}", kind.name()))
+            }
+        })
+    }
 }
 
 /// The entity a name typed into a picker stands for, by the rule a command line runs
 /// (`ops::name_to_id`: the whole id, the start of one, six characters or more, or `D<n>` for a
-/// decision), among what the page holds of the picker's kinds. The command line takes any whole
-/// id as it is; the picker takes only one of the kinds it offers.
+/// decision), among what the page holds of the picker's kinds, once it holds all there is of them
+/// ([`Known::unread`]). The command line takes any whole id as it is; the picker takes only one of the
+/// kinds it offers.
 pub fn resolve(text: &str, slot: Slot, known: &Known) -> Result<EntityId, String> {
     let text = text.trim();
+    if let Some(why) = known.unread(text, slot) {
+        return Err(why);
+    }
     let numbered = known.numbered(text);
     let id = ops::name_to_id(text, slot.kinds, &numbered, &known.entities, &known.former_ids, &|_| None)
         .map_err(|e| e.to_string())?;
@@ -212,20 +246,33 @@ fn held() -> Known {
     entities.extend(store::messages().iter().map(|(placement, _)| (placement.id(), Kind::Message)));
     entities.extend(decisions.iter().map(|(d, _)| (d.id(), Kind::Decision)));
     let numbers = decisions.iter().filter_map(|(d, _)| Some((d.id(), d.number().ok()?))).collect();
-    Known { entities, numbers, former_ids: FormerIds::default() }
+    let answers = vec![
+        (Kind::Task, store::tasks_answer()),
+        (Kind::Message, store::messages_answer()),
+        (Kind::Decision, store::decisions_answer()),
+    ];
+    Known { entities, numbers, former_ids: FormerIds::default(), answers }
 }
 
 /// What a picker can name once the daemon has answered for the names `typed` into the pickers:
-/// what the page holds ([`held`]), and the project's former ids that start with each name that
+/// what the page holds by then ([`held`]), and the project's former ids that start with each name that
 /// nothing of it answers ([`Known::unanswered`]), one read for each such name that may be an id,
 /// however many pickers hold it. For the task an event's callback starts, where the page can wait
 /// for the daemon.
 async fn known(typed: &[&str]) -> Result<Known, String> {
-    let held = held();
-    let former_ids = store::own_former_ids_starting(&held.unanswered(typed))
-        .await
-        .map_err(|e| format!("what was typed could not be looked up: {e}"))?;
-    Ok(Known { former_ids, ..held })
+    known_by(typed, || untrack(held), async |names: &[&str]| store::own_former_ids_starting(names).await).await
+}
+
+/// What [`known`] answers for `typed`, given what the page holds each time `held` is asked and the
+/// former ids that `ask` has of the daemon.
+async fn known_by(
+    typed: &[&str],
+    held: impl Fn() -> Known,
+    ask: impl AsyncFnOnce(&[&str]) -> Result<FormerIds, RetrievalError>,
+) -> Result<Known, String> {
+    let former_ids =
+        ask(&held().unanswered(typed)).await.map_err(|e| format!("what was typed could not be looked up: {e}"))?;
+    Ok(Known { former_ids, ..held() })
 }
 
 /// How many messages a picker's list offers, the newest; the start of any message's id names it.
@@ -675,6 +722,8 @@ fn Picker(of: Slot, pick: Pick, hint: &'static str, choose: &'static str) -> imp
 #[cfg(test)]
 mod tests {
     use super::*;
+    use futures::executor::block_on;
+    use std::cell::RefCell;
 
     fn id(n: u8) -> EntityId {
         EntityId::from_bytes([n; 32])
@@ -685,6 +734,14 @@ mod tests {
         let mut offered = [(1, id(1)), (2, id(3)), (3, id(4)), (2, id(2))];
         offered.sort_by_key(|(written, id)| by_newest(*written, *id));
         assert_eq!(offered, [(3, id(4)), (2, id(2)), (2, id(3)), (1, id(1))]);
+    }
+
+    /// The page's lists of tasks, messages and decisions as the daemon has answered for them, but for
+    /// those of `but`.
+    fn answers(but: &[(Kind, Answer)]) -> Vec<(Kind, Answer)> {
+        let answer =
+            |kind| but.iter().find(|(of, _)| *of == kind).map_or(Answer::NotHeld, |(_, answer)| answer.clone());
+        [Kind::Task, Kind::Message, Kind::Decision].map(|kind| (kind, answer(kind))).into()
     }
 
     /// Three tasks, a message and a decision, D7; the first two tasks' ids start alike.
@@ -705,6 +762,7 @@ mod tests {
             ],
             numbers: vec![(decision, 7)],
             former_ids: FormerIds::default(),
+            answers: answers(&[]),
         };
         (known, [a, b, c, message, decision])
     }
@@ -836,6 +894,71 @@ mod tests {
         let refused = resolve(&cited, PART_OF, &read(message)).unwrap_err();
         assert!(refused.contains("is not the id of a task this page holds"), "{refused}");
         assert_eq!(resolve(&cited[..6], CAME_FROM, &read(message)), Ok(message), "where a message is taken");
+    }
+
+    /// The start of an id is read only against lists that have loaded, since one still loading, or that
+    /// failed, may lack a record whose id starts so too: of the kinds the picker takes and, for a name
+    /// that may be a decision's number, of the decisions. A name the page has the one answer to is not
+    /// held up, nor a form in which none is typed.
+    #[test]
+    fn a_start_of_an_id_is_refused_while_a_list_it_is_read_against_has_not_loaded() {
+        let (held, [_, _, c, ..]) = known();
+        let cited = id(40).to_base64();
+        let known = |but: &[(Kind, Answer)]| Known {
+            former_ids: [(cited.clone(), c)].into_iter().collect(),
+            answers: answers(but),
+            ..held.clone()
+        };
+        let failed = Answer::Failed("the daemon refused the query".into());
+        let unloaded = [(Answer::Waiting, "are still loading"), (failed, "the daemon refused the query")];
+        for typed in [&start(c), &cited[..8]] {
+            for (answer, why) in &unloaded {
+                let messages = known(&[(Kind::Message, answer.clone())]);
+                let refused = resolve(typed, CAME_FROM, &messages).expect_err("a message's id may start so too");
+                assert!(refused.contains("the project's messages") && refused.contains(why), "{typed}: {refused}");
+                assert_eq!(resolve(typed, PART_OF, &messages), Ok(c), "{typed}, where no message is taken");
+                let tasks = known(&[(Kind::Task, answer.clone())]);
+                let refused = resolve(typed, PART_OF, &tasks).expect_err("another task's id may start so too");
+                assert!(refused.contains("the project's tasks") && refused.contains(why), "{typed}: {refused}");
+            }
+            assert_eq!(resolve(typed, CAME_FROM, &known(&[])), Ok(c), "{typed}, once they have loaded");
+        }
+
+        let none_loaded = known(&[Kind::Task, Kind::Message, Kind::Decision].map(|kind| (kind, Answer::Waiting)));
+        for whole in [&c.to_base64(), &cited] {
+            assert_eq!(resolve(whole, CAME_FROM, &none_loaded), Ok(c), "{whole} is an id of one record alone");
+        }
+        let filled = Filled { title: "Cap the retry delay".into(), ..Filled::default() };
+        assert!(spec(&filled, &none_loaded, ScopeChoice::All).is_ok(), "no name is typed");
+
+        let numbered: EntityId = format!("D12345{}", "A".repeat(37)).parse().unwrap();
+        let with_numbered = |but: &[(Kind, Answer)]| Known { entities: vec![(numbered, Kind::Task)], ..known(but) };
+        assert_eq!(resolve("D12345", PART_OF, &with_numbered(&[])), Ok(numbered), "no decision has the number");
+        let refused = resolve("D12345", PART_OF, &with_numbered(&[(Kind::Decision, Answer::Waiting)]));
+        assert!(refused.clone().is_err_and(|why| why.contains("the project's decisions are still")), "{refused:?}");
+    }
+
+    /// The page's lists may change while the daemon is asked about a name: the name is read against
+    /// what they hold once it has answered.
+    #[test]
+    fn a_typed_name_is_read_against_what_the_page_holds_once_the_daemon_has_answered() {
+        let (after, [a, ..]) = known();
+        let before = Known { entities: vec![(a, Kind::Task)], ..after.clone() };
+        let shared: String = a.to_base64().chars().take(6).collect();
+        assert_eq!(resolve(&shared, PART_OF, &before), Ok(a), "the start of one task's id alone");
+        let holds = RefCell::new(before);
+        let read = block_on(known_by(
+            &[&shared],
+            || holds.borrow().clone(),
+            async |asked: &[&str]| {
+                assert_eq!(asked, [&shared]);
+                holds.replace(after);
+                Ok(FormerIds::default())
+            },
+        ))
+        .unwrap();
+        let refused = resolve(&shared, PART_OF, &read).expect_err("two tasks' ids start so");
+        assert!(refused.contains("starts the ids of 2 entities"), "{refused}");
     }
 
     /// A picker takes the project's records alone, and refuses one of another project in the same
