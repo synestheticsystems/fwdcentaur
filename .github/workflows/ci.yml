@@ -50,7 +50,7 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - run: python3 -m unittest discover -s scripts -p 'test_cutover*.py' -v
+      - run: python3 -m unittest discover -s scripts/cutover_tests -t scripts -v
   # The wallboard's runtime in Node and its browser checks in Playwright's Chromium, against the
   # production WASM that scripts/build-wallboard.sh builds, all on synthetic data: nothing here reaches
   # a daemon. On a person's machine scripts/check-wallboard.py runs these and the rust job's wallboard
