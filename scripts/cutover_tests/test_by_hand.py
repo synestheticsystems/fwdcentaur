@@ -58,7 +58,8 @@ class StepsByHandWithoutAKill(CutoverTest):
 
     def test_the_undo_of_a_forward_gets_through_while_sessions_go_on_starting_the_old_build(self):
         machine = self.machine("ankurah-0.10", FORWARD_RENAMED)
-        env, undone = machine.env(STAND_IN_FAULTS=f"{machine.old}:tries-for-long"), threading.Event()
+        # The command gives up, and lets go of the one lock, long before the daemon that it started, which has the other.
+        env, undone = machine.env(STAND_IN_FAULTS=f"{machine.old}:tries-for-long,{machine.old}:start-gives-up"), threading.Event()
 
         def call_fwd_again_and_again():
             while not undone.is_set():
@@ -69,8 +70,9 @@ class StepsByHandWithoutAKill(CutoverTest):
         self.addCleanup(session.join)
         self.addCleanup(undone.set)
         wait_until(lambda: machine.lock_is_held("daemon.lock"), "a daemon of the old build to try the converted folder")
-        StepsByHand(self, machine).run("Undo `forward`")
+        said = StepsByHand(self, machine).run("Undo `forward`")
         self.assertEqual(machine.standing(), {"data": "original", "fwd": "old", "data.aside": "converted"})
+        self.assertLess(said.index("holding the bootstrap lock"), said.index("holding the lifetime lock"))
 
     def test_the_log_of_a_daemon_that_was_killed_is_folded_in_though_a_start_gives_up_before_the_daemon_answers(self):
         machine = self.switchable("ankurah-0.10", "forward")
