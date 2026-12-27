@@ -62,6 +62,7 @@ use fwd_core::ops;
 use fwd_core::project_graph::ProjectGraphError;
 use leptos::prelude::{on_cleanup, Owner};
 use std::collections::{BTreeMap, BTreeSet};
+use std::future::Future;
 use std::sync::{Arc, Mutex};
 use wasm_bindgen_futures::spawn_local;
 
@@ -469,14 +470,27 @@ fn may_be_ids<'a>(typed: &[&'a str]) -> BTreeSet<&'a str> {
 }
 
 /// The project's own former ids that the names `typed` may be, each with the record it names now:
-/// one read for each name that may be one ([`may_be_ids`]), side by side, and none where the node
-/// keeps no former id (`fwd_core::project_graph::ProjectGraph::own_former_ids_starting`).
-/// For the task an event's callback starts, where the page can wait for the daemon; nothing of the
-/// answer is kept here once the task has it.
+/// what [`read_each`] finds for them, by a read that the graph does not make where the node keeps no
+/// former id (`fwd_core::project_graph::ProjectGraph::own_former_ids_starting`). For the task an
+/// event's callback starts, where the page can wait for the daemon; nothing of the answer is kept
+/// here once the task has it.
 pub async fn own_former_ids_starting(typed: &[&str]) -> Result<FormerIds, RetrievalError> {
     let graph = &graph();
-    let reads = may_be_ids(typed).into_iter().map(|start| graph.own_former_ids_starting(start));
-    Ok(FormerIds::from_views(&try_join_all(reads).await?.concat()))
+    let found = read_each(typed, |start| graph.own_former_ids_starting(start)).await?;
+    Ok(FormerIds::from_views(&found))
+}
+
+/// All that `read` finds for the names `typed` that may be an id, one read for each, once
+/// ([`may_be_ids`]), the reads side by side.
+async fn read_each<'a, Found, Read>(
+    typed: &[&'a str],
+    read: impl FnMut(&'a str) -> Read,
+) -> Result<Vec<Found>, RetrievalError>
+where
+    Read: Future<Output = Result<Vec<Found>, RetrievalError>>,
+{
+    let found = try_join_all(may_be_ids(typed).into_iter().map(read)).await?;
+    Ok(found.into_iter().flatten().collect())
 }
 
 #[cfg(test)]

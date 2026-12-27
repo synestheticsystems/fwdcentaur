@@ -1,6 +1,7 @@
 use super::*;
 use crate::references::editable;
 use ankurah::signals::Mut;
+use futures::executor::block_on;
 use fwd_core::references::Written;
 use leptos::prelude::{ArcMemo, Get, RwSignal, Set};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -518,17 +519,27 @@ fn a_record_a_standing_query_lists_is_listed_and_no_other_is_judged_before_the_d
     assert_eq!(Standing::of(false, || true), Standing::NotListed);
 }
 
+/// The names a read is made for, in turn, of those `typed`.
+fn read_for<'a>(typed: &[&'a str]) -> Vec<&'a str> {
+    let mut read = Vec::new();
+    let found = block_on(read_each(typed, |start| {
+        read.push(start);
+        async move { Ok(vec![start]) }
+    }));
+    assert_eq!(found.ok().as_ref(), Some(&read), "and each read's answer is given");
+    read
+}
+
 #[test]
 fn a_name_too_short_to_start_an_id_starts_no_read() {
     let whole = id(1).to_base64();
-    assert!(may_be_ids(&["", "abcde", "D12", "six or more, but no id's characters"]).is_empty());
-    assert_eq!(may_be_ids(&["abcde", &whole[..6], "D12", &whole]), [&whole[..6], &whole].into());
+    assert!(read_for(&["", "abcde", "D12", "six or more, but no id's characters"]).is_empty());
+    assert_eq!(read_for(&["abcde", &whole[..6], "D12", &whole]), [&whole[..6], &whole]);
 }
 
 #[test]
 fn a_name_typed_more_than_once_starts_one_read() {
     let whole = id(1).to_base64();
     // As one id typed into two pickers of a form, and its start into a third.
-    let reads: Vec<&str> = may_be_ids(&[&whole, &whole[..6], &whole]).into_iter().collect();
-    assert_eq!(reads, [&whole[..6], &whole]);
+    assert_eq!(read_for(&[&whole, &whole[..6], &whole]), [&whole[..6], &whole]);
 }
