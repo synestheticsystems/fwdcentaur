@@ -8,17 +8,19 @@
 
 #[path = "common/two.rs"]
 mod two;
+#[path = "common/untitled.rs"]
+mod untitled;
 
 use ankurah::changes::ChangeSet;
 use ankurah::error::RetrievalError;
 use ankurah::property::PropertyAccessError;
 use ankurah::signals::{Peek, Subscribe};
-use ankurah::{EntityId, LiveQuery, Ref};
+use ankurah::{EntityId, LiveQuery, Ref, View};
 use ankurah_commons::records::{Title, TitleView};
 use anyhow::Result;
 use fwd_core::decision_log;
-use fwd_core::model::{Decision, DecisionStatus, DecisionView, Project};
-use fwd_core::ops::{self, CreateDecision, Kind};
+use fwd_core::model::{Decision, DecisionStatus, DecisionView, Project, RelationView, ScopeView, TaskView};
+use fwd_core::ops::{self, CreateDecision, CreateScope, CreateTask, Kind};
 use fwd_core::project_graph::{Followed, ProjectGraph, ProjectGraphError, Whose};
 use serde_json::json;
 use std::collections::BTreeSet;
@@ -308,5 +310,53 @@ async fn a_decision_whose_number_does_not_read_gives_its_number_to_no_other() ->
     assert_eq!(ops::resolve_id(&t.alpha, "D1", &[Kind::Decision]).await?, first);
     let unread = ops::resolve_id(&t.alpha, "D2", &[Kind::Decision]).await.unwrap_err();
     assert!(unread.is::<PropertyAccessError>(), "{unread:?}");
+    Ok(())
+}
+
+/// The log is a file a project keeps, so a title that does not read fails it, of a decision, of the scope
+/// a decision governs and of a task one was decided in; of a scope that governs no decision, it is not
+/// read.
+#[tokio::test]
+async fn a_title_that_does_not_read_fails_the_log_and_is_never_a_blank_in_it() -> Result<()> {
+    let read_by = async |log: &ProjectGraph| match decision_log::entries(log).await {
+        Ok(entries) => Ok(entries.into_iter().map(|e| (e.title, e.decided_in)).collect::<Vec<_>>()),
+        Err(e) if e.is::<PropertyAccessError>() => Err("a property that does not read"),
+        Err(e) => panic!("{e:?}"),
+    };
+    let t = two().await?;
+    let spec = CreateScope { title: "Replication".into(), intention: "One log.".into(), ..Default::default() };
+    let scope = ops::create_scope(&t.alpha, t.ines, spec).await?;
+    let trx = t.node.begin();
+    let untitled_scope = trx.create(&(t.alpha.get::<ScopeView>(scope).await?.to_model()?, untitled::Title {})).await?;
+    let untitled_scope = untitled_scope.0.id();
+    trx.commit().await?;
+    let ruled = ops::create_decision(&t.alpha, t.ines, bare("Retries back off")).await?;
+    ops::attach_decision(&t.alpha, t.ines, ruled, scope).await?;
+    assert_eq!(read_by(&t.alpha).await, Ok(vec![("Retries back off".to_string(), vec![])]));
+    let trx = t.alpha.begin();
+    trx.edit(&t.alpha.get::<DecisionView>(ruled).await?)?.scope()?.set(&Some(Ref::new(untitled_scope)))?;
+    trx.commit().await?;
+    assert!(read_by(&t.alpha).await.is_err(), "of the scope it governs");
+
+    let task = ops::create_task(&t.beta, t.omar, CreateTask { title: "Bill".into(), ..Default::default() }).await?;
+    let from = CreateDecision { from: vec![task], ..bare("Bill per seat") };
+    ops::create_decision(&t.beta, t.omar, from).await?;
+    let decided_in = vec!["task “Bill”".to_string()];
+    assert_eq!(read_by(&t.beta).await, Ok(vec![("Bill per seat".to_string(), decided_in)]));
+    let trx = t.node.begin();
+    let untitled_task =
+        trx.create(&(t.beta.get::<TaskView>(task).await?.to_model()?, untitled::Title {})).await?.0.id();
+    trx.commit().await?;
+    let trx = t.beta.begin();
+    let cites = t.beta.fetch::<RelationView>("kind = 'cites'").await?.remove(0);
+    trx.edit(&cites)?.to_id()?.set(&untitled_task)?;
+    trx.commit().await?;
+    assert!(read_by(&t.beta).await.is_err(), "of a task it was decided in");
+
+    let gamma = ProjectGraph::ensure(t.node.clone(), uuid::Uuid::new_v4(), "gamma").await?;
+    let trx = t.node.begin();
+    trx.create(&(proposal(gamma.project(), 1, t.ines), untitled::Title {})).await?;
+    trx.commit().await?;
+    assert!(read_by(&gamma).await.is_err(), "of the decision itself");
     Ok(())
 }

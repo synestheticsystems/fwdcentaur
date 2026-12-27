@@ -4764,12 +4764,21 @@ fn matching<'a>(
 pub async fn resolve_scope(graph: &ProjectGraph, name: &str) -> Result<EntityId> {
     let wanted = name.trim();
     let scopes = scopes_oldest_first(graph.all().await?);
-    let held: Vec<(EntityId, String)> =
-        scopes.iter().map(|(s, title)| (s.id(), title.title().unwrap_or_default())).collect();
+    let (mut held, mut unread) = (Vec::with_capacity(scopes.len()), None);
+    for (scope, title) in &scopes {
+        match title.title() {
+            Ok(title) => held.push((scope.id(), title)),
+            Err(e) => unread = Some(e),
+        }
+    }
     if let Some(scope) = scope_titled(wanted, &held)? {
         return Ok(scope);
     }
-    let unnamed = || anyhow!("no scope has the title `{wanted}` or an id starting with it");
+    // What fits no scope may be the title that did not read, so the error of that read is the answer.
+    let unnamed = || match unread {
+        Some(e) => e.into(),
+        None => anyhow!("no scope has the title `{wanted}` or an id starting with it"),
+    };
     if wanted.parse::<EntityId>().is_err() && !may_start_an_id(wanted) {
         return Err(unnamed());
     }

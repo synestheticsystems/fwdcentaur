@@ -6,12 +6,14 @@
 
 #[path = "common/two.rs"]
 mod two;
+#[path = "common/untitled.rs"]
+mod untitled;
 
 use ankurah::changes::ChangeSet;
 use ankurah::error::RetrievalError;
-use ankurah::property::Json;
+use ankurah::property::{Json, PropertyAccessError};
 use ankurah::signals::{Peek, Subscribe};
-use ankurah::{EntityId, LiveQuery, Ref};
+use ankurah::{EntityId, LiveQuery, Ref, View};
 use ankurah_commons::records::{Title, TitleView};
 use anyhow::Result;
 use fwd_core::model::{Project, Scope, ScopeStatus, ScopeView};
@@ -211,5 +213,27 @@ async fn scopes_are_listed_oldest_first_and_by_id_where_two_were_made_at_the_sam
         refused,
         format!("4 scopes have the title `replication` ({starts}); give one's id or its first characters")
     );
+    Ok(())
+}
+
+/// A name that fits no scope may be the title that does not read, so the answer is that read's error, not
+/// that no scope has it; every other scope is named by its title all the same, and the one whose title
+/// does not read by its id.
+#[tokio::test]
+async fn a_scope_whose_title_does_not_read_is_named_by_its_id_and_hides_no_other_scope() -> Result<()> {
+    let t = two().await?;
+    let spec = CreateScope { intention: "One log.".into(), ..bare("Replication") };
+    let replication = ops::create_scope(&t.alpha, t.ines, spec).await?;
+    let trx = t.node.begin();
+    let scope = t.alpha.get::<ScopeView>(replication).await?.to_model()?;
+    let unread = trx.create(&(scope, untitled::Title {})).await?.0.id();
+    trx.commit().await?;
+
+    assert_eq!(ops::resolve_scope(&t.alpha, "replication").await?, replication);
+    assert_eq!(ops::resolve_scope(&t.alpha, &unread.to_base64()).await?, unread);
+    let refused = ops::resolve_scope(&t.alpha, "Cloud Hosting").await.unwrap_err();
+    assert!(refused.is::<PropertyAccessError>(), "{refused:?}");
+    let refused = ops::resolve_scope(&t.beta, "Cloud Hosting").await.unwrap_err().to_string();
+    assert_eq!(refused, "no scope has the title `Cloud Hosting` or an id starting with it", "beta reads each title");
     Ok(())
 }

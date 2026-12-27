@@ -39,7 +39,7 @@ pub fn parse_date(s: &str) -> Result<i64> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ScopeName {
     pub id: EntityId,
-    /// Its name, or the start of its id when the scope cannot be read.
+    /// Its name, or the start of its id when it is no scope of this project's.
     pub name: String,
 }
 
@@ -235,7 +235,9 @@ pub async fn why_closed(graph: &ProjectGraph, d: &DecisionView) -> Result<Option
     })
 }
 
-/// Every decision of the project as the log shows it.
+/// Every decision of the project as the log shows it. A title that does not read, of a decision, of the
+/// scope it governs or of a task it was decided in, is an error, since a project keeps the log as a
+/// file and a blank in it would say nothing of the fault.
 pub async fn entries(graph: &ProjectGraph) -> Result<Vec<Entry>> {
     let decisions = ops::decisions(graph).await?;
     let number: HashMap<EntityId, i64> =
@@ -249,14 +251,10 @@ pub async fn entries(graph: &ProjectGraph) -> Result<Vec<Entry>> {
             .unwrap_or_else(|| id.to_base64()[..8].to_string())
     };
     let scopes: Vec<(ScopeView, TitleView)> = graph.all().await?;
-    let scope_name = |id: EntityId| ScopeName {
-        id,
-        name: scopes
-            .iter()
-            .find(|(s, _)| s.id() == id)
-            .and_then(|(_, title)| title.title().ok())
-            .filter(|t| !t.trim().is_empty())
-            .unwrap_or_else(|| id.to_base64()[..8].to_string()),
+    let scope_name = |id: EntityId| -> Result<ScopeName> {
+        let title = scopes.iter().find(|(s, _)| s.id() == id).map(|(_, title)| title.title()).transpose()?;
+        let named = title.filter(|title| !title.trim().is_empty());
+        Ok(ScopeName { id, name: named.unwrap_or_else(|| id.to_base64()[..8].to_string()) })
     };
     let cites: Vec<RelationView> = graph.fetch("kind = 'cites'").await?;
     let supersedes: Vec<RelationView> = graph.fetch("kind = 'supersedes'").await?;
@@ -274,11 +272,11 @@ pub async fn entries(graph: &ProjectGraph) -> Result<Vec<Entry>> {
             if let Followed::Held { project, found: (_, title), .. } =
                 graph.follow::<(TaskView, TitleView)>(*to).await?
             {
-                decided_in.push(ops::in_project(format!("task “{}”", title.title().unwrap_or_default()), &project));
+                decided_in.push(ops::in_project(format!("task “{}”", title.title()?), &project));
             } else if let Followed::Held { project, found: (placement, (message, written, _)), .. } =
                 graph.follow::<(PlacementView, MessageParts)>(*to).await?
             {
-                let content = ops::text(message.content()).unwrap_or_default();
+                let content = ops::text(message.content())?;
                 let words: String = content.split_whitespace().collect::<Vec<_>>().join(" ");
                 let short: String = words.chars().take(80).collect();
                 let more = if words.chars().count() > 80 { "…" } else { "" };
@@ -295,10 +293,10 @@ pub async fn entries(graph: &ProjectGraph) -> Result<Vec<Entry>> {
         let closing_note = why_closed(graph, d).await?;
         out.push(Entry {
             number: d.number().unwrap_or(0),
-            title: title.title().unwrap_or_default(),
+            title: title.title()?,
             status: d.status().ok(),
             area: d.area().ok().flatten(),
-            scope: ops::governs(d).ok().flatten().map(scope_name),
+            scope: ops::governs(d).ok().flatten().map(scope_name).transpose()?,
             context: ops::text(d.context()).unwrap_or_default(),
             decision: ops::text(d.decision()).unwrap_or_default(),
             consequences: ops::text(d.consequences()).unwrap_or_default(),
