@@ -42,7 +42,8 @@ pub use person::{Person, Reader};
 pub use text::one_line;
 
 use crate::live_read::LiveRead;
-use crate::model::{PrincipalKind, TaskStatus};
+use crate::messages::MessageParts;
+use crate::model::{PlacementView, PrincipalKind, TaskStatus};
 use crate::naming;
 use crate::project_graph::{ProjectGraph, ProjectGraphError, ProjectRecord};
 use crate::reason;
@@ -395,7 +396,10 @@ pub async fn read(graph: &ProjectGraph, named: &str, reader: Reader<'_>) -> Resu
     for question in waiting {
         let answers = graph.answers_to(question).await?;
         // An answer whose author cannot be read is not known to be the person's.
-        if answers.iter().any(|m| m.author().ok().and_then(|r| r.id().ok()).is_some_and(|author| person.is(author))) {
+        let by_the_person = |(_, (_, written, _)): &(PlacementView, MessageParts)| {
+            written.by().ok().and_then(|r| r.id().ok()).is_some_and(|author| person.is(author))
+        };
+        if answers.iter().any(by_the_person) {
             person.answered.insert(question);
         }
     }

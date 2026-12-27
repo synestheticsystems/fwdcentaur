@@ -13,10 +13,12 @@ mod common;
 use ankurah::changes::ChangeSet;
 use ankurah::signals::Subscribe;
 use ankurah::EntityId;
+use ankurah_commons::records::CreatedView;
 use anyhow::{anyhow, Result};
 use common::Scratch;
 use fwd_core::anchoring::git;
 use fwd_core::daemon::{self, Autostart, Client};
+use fwd_core::messages::MessageParts;
 use fwd_core::model::*;
 use fwd_core::ops::MessageContext;
 use fwd_core::project::{NamedProject, Paths};
@@ -202,8 +204,8 @@ async fn records(graph: &ProjectGraph) -> Result<BTreeMap<EntityId, Value>> {
     for a in graph.all::<CodeAnchorView>().await? {
         all.insert(a.id(), ops::json_of_anchor(&a)?);
     }
-    for m in graph.all::<MessageRoutingView>().await? {
-        all.insert(m.id(), ops::json_of_message(&m)?);
+    for m in graph.all::<(PlacementView, MessageParts)>().await? {
+        all.insert(m.0.id(), ops::json_of_message(&m)?);
     }
     for n in graph.all::<NotificationView>().await? {
         all.insert(n.id(), ops::json_of_notification(&n)?);
@@ -578,10 +580,10 @@ async fn a_write_through_another_projects_id_is_made_there_by_the_caller_there_a
     assert!(said.contains(&format!("NOTE: `{named}` is from project `beta`, so this command ran there")), "{said}");
     assert_eq!(made["from_project"], "beta", "{made}");
     let comment: EntityId = made["record"]["id"].as_str().ok_or_else(|| anyhow!("no id in {made}"))?.parse()?;
-    let written: MessageRoutingView = beta.graph.get(comment).await?;
+    let (_, (_, written, routing)): (PlacementView, MessageParts) = beta.graph.get(comment).await?;
     let carol = ops::person_by_handle(&beta.graph, "carol").await?;
-    assert_eq!(written.author()?.id()?, carol, "written by carol's principal in beta");
-    assert_eq!(written.task()?.map(|r| r.id()).transpose()?, Some(b.retry.parse()?));
+    assert_eq!(written.by()?.id()?, carol, "written by carol's principal in beta");
+    assert_eq!(routing.task()?.map(|r| r.id()).transpose()?, Some(b.retry.parse()?));
 
     let shown = ran_in_beta(&daemon, &["--as", "impl-bea", "task", "show", &b.retry])?;
     assert_eq!(shown["id"], b.retry);
@@ -645,13 +647,13 @@ async fn a_recipient_of_another_project_replies_and_forwards_through_her_notific
     let (replied, _) = daemon.json_and_said(&daemon.beta, &["--as", "impl-alice", "reply", &told, "on it"])?;
     let reply: EntityId = replied["record"]["id"].as_str().ok_or_else(|| anyhow!("{replied}"))?.parse()?;
     assert_eq!(replied["settled"], told, "{replied}");
-    let made: MessageRoutingView = alpha.graph.get(reply).await?;
+    let (_, (said, written, _)): (PlacementView, MessageParts) = alpha.graph.get(reply).await?;
     assert_eq!(
-        made.reply_to()?.map(|r| r.id()).transpose()?,
+        said.reply_to()?.map(|r| r.id()).transpose()?,
         Some(comment.parse()?),
         "a message of the comment's thread"
     );
-    assert_eq!(made.author()?.id()?, alice, "by her, beta's principal");
+    assert_eq!(written.by()?.id()?, alice, "by her, beta's principal");
     assert_eq!(beta.graph.get::<NotificationView>(told.parse()?).await?.status()?, NotificationStatus::Read);
 
     let comment = daemon.made(&daemon.alpha, &["comment", &a.retry, &mention])?;
@@ -659,9 +661,9 @@ async fn a_recipient_of_another_project_replies_and_forwards_through_her_notific
     let args = ["--as", "impl-alice", "forward", &told, "--to", "dnorman", "--note", "yours, I think"];
     let (forwarded, _) = daemon.json_and_said(&daemon.beta, &args)?;
     let forward = forwarded["record"]["id"].as_str().ok_or_else(|| anyhow!("{forwarded}"))?.to_string();
-    let made: MessageRoutingView = alpha.graph.get(forward.parse()?).await?;
-    assert_eq!(made.reply_to()?.map(|r| r.id()).transpose()?, Some(comment.parse()?));
-    assert_eq!(Value::from(made.context()?)["to"], daniel.to_base64(), "it asks beta's person");
+    let (_, (said, _, routing)): (PlacementView, MessageParts) = alpha.graph.get(forward.parse()?).await?;
+    assert_eq!(said.reply_to()?.map(|r| r.id()).transpose()?, Some(comment.parse()?));
+    assert_eq!(Value::from(routing.context()?)["to"], daniel.to_base64(), "it asks beta's person");
     assert_eq!(beta.graph.get::<NotificationView>(told.parse()?).await?.status()?, NotificationStatus::Read);
     his.told_of(&forward).await?;
     Ok(())
@@ -1072,7 +1074,7 @@ async fn an_mcp_call_on_the_others_record_or_in_its_scope_runs_there_as_the_thre
     assert!(given["notes"].to_string().contains(&note), "{given}");
     assert_eq!(given["result"]["from_project"], "beta", "{given}");
     let id: EntityId = given["result"]["record"]["id"].as_str().ok_or_else(|| anyhow!("no id in {given}"))?.parse()?;
-    let author = beta.graph.get::<MessageRoutingView>(id).await?.author()?.id()?;
+    let author = beta.graph.get::<(PlacementView, CreatedView)>(id).await?.1.by()?.id()?;
     let bound = beta.graph.get::<PrincipalView>(author).await?.subject()?.unwrap_or_default();
     assert!(bound.starts_with("codex:") && bound.ends_with("0000000b2fb0"), "the thread's principal in beta: {bound}");
     assert_eq!(records(&alpha.graph).await?, before, "nothing of alpha's changed, and no principal was made there");

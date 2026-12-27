@@ -15,6 +15,7 @@ use fwd_core::decision_log;
 use fwd_core::dormancy;
 use fwd_core::former_ids::FormerIds;
 use fwd_core::hold;
+use fwd_core::messages::{self, MessageParts};
 use fwd_core::migrated;
 use fwd_core::model::*;
 use fwd_core::naming;
@@ -3756,8 +3757,8 @@ async fn message_behind(app: &App, id: &str, settles: bool) -> Result<(EntityId,
 
 /// The message `id`, wherever in the node it is: a reply or a forward through a notification is
 /// made in the project of the message it answers.
-async fn message_anywhere(graph: &ProjectGraph, id: EntityId) -> Result<MessageRoutingView> {
-    match graph.follow::<MessageRoutingView>(id).await? {
+async fn message_anywhere(graph: &ProjectGraph, id: EntityId) -> Result<(PlacementView, MessageParts)> {
+    match graph.follow::<(PlacementView, MessageParts)>(id).await? {
         Followed::Held { found, .. } => Ok(found),
         Followed::NotHeld => bail!("the node holds no message {}", id.to_base64()),
     }
@@ -3969,7 +3970,7 @@ async fn scope_words(graph: &ProjectGraph, scope: EntityId) -> Result<String> {
 /// Says on standard error, once `fwd ask` or `fwd forward` has made `message`, whether it waits for
 /// a triage agent ([`waiting_notice`]). Failing to tell is said in its place and is not the
 /// command's failure: the message stands, and running the command again would make it twice.
-async fn say_waiting(app: &App, message: &MessageRoutingView) {
+async fn say_waiting(app: &App, message: &(PlacementView, MessageParts)) {
     match waiting_notice(app.graph(), &app.project.name, message).await {
         Ok(Some(notice)) => app.note(notice),
         Ok(None) => {}
@@ -3991,12 +3992,17 @@ async fn say_waiting(app: &App, message: &MessageRoutingView) {
 /// the scope's own project; asking none, or a scope the node does not hold, by the one that serves
 /// the message's project whole. The guidance's commands are run in that project, and it and the
 /// message's project are each named when they are not the command's.
-async fn waiting_notice(graph: &ProjectGraph, here: &str, message: &MessageRoutingView) -> Result<Option<String>> {
+async fn waiting_notice(
+    graph: &ProjectGraph,
+    here: &str,
+    message: &(PlacementView, MessageParts),
+) -> Result<Option<String>> {
     let mc = MessageContext::from_view(message)?;
     if !mc.asks_project {
         return Ok(None);
     }
-    let made_in = graph.graph_of(message)?;
+    let (placement, _) = message;
+    let made_in = graph.graph_of(placement)?;
     let scope = fwd_core::routing::asked_scope(&made_in, &mc).await?;
     if ops::triage_for(&made_in, scope).await?.is_some() {
         return Ok(None);
@@ -4006,10 +4012,10 @@ async fn waiting_notice(graph: &ProjectGraph, here: &str, message: &MessageRouti
         Some(scope) => format!("of the scope {}", scope_words(graph, scope).await?),
         None => "of the project".to_string(),
     };
-    let message_in = if graph.owns(message) {
+    let message_in = if graph.owns(placement) {
         Whose::This
     } else {
-        project_of::<MessageRoutingView>(graph, message.id()).await?.unwrap_or(Whose::This)
+        project_of::<PlacementView>(graph, placement.id()).await?.unwrap_or(Whose::This)
     };
     let answered_in = match scope {
         Some(scope) => project_of::<ScopeView>(graph, scope).await?.unwrap_or_else(|| message_in.clone()),
@@ -4109,9 +4115,10 @@ async fn asked_of(app: &App, to: Option<&str>) -> Result<Option<String>> {
 /// What every command prints of the message `m` itself: its JSON, and for one a migration made, the
 /// migration's name as `migrated`, so that its words are not taken for its author's
 /// ([`author_line`]). Every message a command prints is made here, before anything is added to it.
-async fn json_of_message(graph: &ProjectGraph, m: &MessageRoutingView) -> Result<Value> {
+async fn json_of_message(graph: &ProjectGraph, m: &(PlacementView, MessageParts)) -> Result<Value> {
     let mut v = ops::json_of_message(m)?;
-    if let Some(migration) = migrated::migration_of(graph, m).await? {
+    let (placement, _) = m;
+    if let Some(migration) = migrated::migration_of(graph, placement).await? {
         v["migrated"] = json!(migration);
     }
     Ok(v)
@@ -4125,13 +4132,14 @@ fn author_line(author: &str, m: &Value) -> String {
 
 /// A message as every command prints it: its JSON ([`json_of_message`]), with the `references` its
 /// text makes (each thing it names inline: id, kind and name), so a reader need not look them up.
-async fn message_json(graph: &ProjectGraph, m: &MessageRoutingView) -> Result<Value> {
+async fn message_json(graph: &ProjectGraph, m: &(PlacementView, MessageParts)) -> Result<Value> {
     let mut v = json_of_message(graph, m).await?;
     v["references"] = Value::Array(ops::references_json(graph, v["content"].as_str().unwrap_or("")).await?);
     // A message of another project, as the messages about a record are wherever they were written
     // and a reply through a notification is where its thread is, is named with that project.
-    if !graph.owns(m) {
-        if let Followed::Held { project: Whose::Other(p), .. } = graph.follow::<MessageRoutingView>(m.id()).await? {
+    let (placement, _) = m;
+    if !graph.owns(placement) {
+        if let Some(Whose::Other(p)) = project_of::<PlacementView>(graph, placement.id()).await? {
             v["project"] = json!(p.name);
         }
     }
@@ -4143,18 +4151,20 @@ async fn message_json(graph: &ProjectGraph, m: &MessageRoutingView) -> Result<Va
 /// when an agent that succeeded its author edited it, then its text with each reference named.
 async fn show_message(app: &App, id: EntityId) -> Result<()> {
     let graph = app.graph();
-    let m: MessageRoutingView = graph.get(id).await?;
+    let m: (PlacementView, MessageParts) = graph.get(id).await?;
     let v = message_json(graph, &m).await?;
     match app.format {
         Format::Text => {
-            let author_id = m.author()?.id()?;
+            let (_, (_, written, routing)) = &m;
+            let author_id = written.by()?.id()?;
             let author = ops::handle_of(graph, author_id).await?;
             let status = v["status"].as_str().unwrap_or("");
-            let by = match m.edited_by()?.map(|r| r.id()).transpose()?.filter(|by| *by != author_id) {
+            let by = match routing.edited_by()?.map(|r| r.id()).transpose()?.filter(|by| *by != author_id) {
                 Some(by) => format!(" by @{}", ops::handle_of(graph, by).await?),
                 None => String::new(),
             };
-            let edited = m.edited()?.map(|t| format!(", edited {}{by}", fwd_core::reason::ago(t))).unwrap_or_default();
+            let edited =
+                routing.edited()?.map(|t| format!(", edited {}{by}", fwd_core::reason::ago(t))).unwrap_or_default();
             let (id, author) = (v["id"].as_str().unwrap_or(""), author_line(&author, &v));
             println!("{id} @{author} [{status}{edited}]\n{}", readable(&v, false));
             Ok(())
@@ -4316,11 +4326,13 @@ async fn end_json(graph: &ProjectGraph, relation: &RelationView, other: EntityId
             graph.follow::<(TaskView, TitleView)>(other).await?
         {
             ("task", Some((title.title()?, project)), Some(t.status()?.to_string()))
-        } else if let Followed::Held { project, found: m, .. } = graph.follow::<MessageRoutingView>(other).await? {
-            let author = ops::handle_of(graph, m.author()?.id()?).await?;
-            let author = migrated::author_line(&author, migrated::migration_of(graph, &m).await?.is_some());
-            let words = format!("{author}: {}", snippet(&ops::text(m.content())?, 80));
-            ("message", Some((words, project)), Some(m.status()?.to_string()))
+        } else if let Followed::Held { project, found: (placement, (message, written, routing)), .. } =
+            graph.follow::<(PlacementView, MessageParts)>(other).await?
+        {
+            let author = ops::handle_of(graph, written.by()?.id()?).await?;
+            let author = migrated::author_line(&author, migrated::migration_of(graph, &placement).await?.is_some());
+            let words = format!("{author}: {}", snippet(&ops::text(message.content())?, 80));
+            ("message", Some((words, project)), Some(routing.status()?.to_string()))
         } else {
             ("unknown", None, None)
         };
@@ -4603,7 +4615,9 @@ async fn step_json(graph: &ProjectGraph, edge: &RelationView, n: usize) -> Resul
         v["excerpt"] = json!(snippet(&ops::text(a.anchored_text())?, 50));
         v["first_line"] = json!(AnchorName::of(&a).code);
         v["thread"] = match ops::first_thread(graph, step).await? {
-            Some(m) => json!({"id": m.id().to_base64(), "status": m.status()?.to_string()}),
+            Some((placement, (_, _, routing))) => {
+                json!({"id": placement.id().to_base64(), "status": routing.status()?.to_string()})
+            }
             None => Value::Null,
         };
     } else if let Followed::Held { found: t, .. } = graph.follow::<TaskView>(step).await? {
@@ -4824,7 +4838,7 @@ async fn remove_step(app: &App, task: &str, step: &str, reason: &str, retire: bo
     removed["reason"] = json!(reason.trim());
     let mut resolved = Vec::with_capacity(retired.messages.len());
     for id in &retired.messages {
-        resolved.push(message_json(graph, &graph.get::<MessageRoutingView>(*id).await?).await?);
+        resolved.push(message_json(graph, &graph.get::<(PlacementView, MessageParts)>(*id).await?).await?);
     }
     let checked = moved_steps_json(graph, &retired.steps).await?;
     let steps = steps_json(graph, task).await?;
@@ -4886,7 +4900,7 @@ fn moved_step_line(s: &Value, checked: bool) -> String {
 /// people, the message's line, then a line for each step.
 async fn print_message_moved(app: &App, message: EntityId, moved: &rules::Changes, resolved: bool) -> Result<()> {
     let graph = app.graph();
-    let m: MessageRoutingView = graph.get(message).await?;
+    let m: (PlacementView, MessageParts) = graph.get(message).await?;
     let mut v = message_json(graph, &m).await?;
     let steps = moved_steps_json(graph, &moved.steps).await?;
     match app.format {
@@ -5042,12 +5056,14 @@ async fn listed_json(graph: &ProjectGraph, batch: &fwd_core::routing::Batch) -> 
     use fwd_core::reason::{self, BatchEntry, Held};
     let mut said = std::collections::HashMap::new();
     for message in batch.messages() {
-        if let Followed::Held { found, .. } = graph.follow::<MessageRoutingView>(message).await? {
+        if let Followed::Held { found, .. } = graph.follow::<(PlacementView, MessageParts)>(message).await? {
             said.insert(message, found);
         }
     }
-    let on =
-        |message: EntityId| said.get(&message).and_then(|m: &MessageRoutingView| m.anchor().ok().flatten()?.id().ok());
+    let on = |message: EntityId| {
+        let (_, (_, _, routing)): &(PlacementView, MessageParts) = said.get(&message)?;
+        routing.anchor().ok().flatten()?.id().ok()
+    };
     let held: Vec<Held<EntityId>> = batch.items.iter().map(Held::from).collect();
     let mut out = Vec::new();
     for entry in reason::batch_entries(&held, on) {
@@ -5092,7 +5108,7 @@ async fn notification_with_message(
     }
     // The message behind it, followed wherever in the node it is.
     let message = match nj["originator"]["message_id"].as_str().and_then(|s| s.parse::<EntityId>().ok()) {
-        Some(mid) => match graph.follow::<MessageRoutingView>(mid).await? {
+        Some(mid) => match graph.follow::<(PlacementView, MessageParts)>(mid).await? {
             Followed::Held { found, .. } => Some(message_json(graph, &found).await?),
             Followed::NotHeld => None,
         },
@@ -5502,7 +5518,8 @@ async fn run(app: &App, command: Command) -> Result<()> {
                 // The step is the record made, and its first comment stands beside it.
                 let mut printed = made_json(step_json(graph, &graph.get::<RelationView>(edge).await?, n).await?);
                 if let Some(mid) = message {
-                    printed["message"] = message_json(graph, &graph.get::<MessageRoutingView>(mid).await?).await?;
+                    printed["message"] =
+                        message_json(graph, &graph.get::<(PlacementView, MessageParts)>(mid).await?).await?;
                 }
                 app.print_made(printed, step_line)
             }
@@ -5710,7 +5727,7 @@ async fn run(app: &App, command: Command) -> Result<()> {
                 }
                 ops::post_message(graph, app.me, &text, priority.of_message(), mc).await?
             };
-            let m: MessageRoutingView = graph.get(mid).await?;
+            let m: (PlacementView, MessageParts) = graph.get(mid).await?;
             app.print_made(made_json(message_json(graph, &m).await?), to_text)
         }
         Command::Anchor { command } => match command {
@@ -5795,7 +5812,7 @@ async fn run(app: &App, command: Command) -> Result<()> {
                 }
                 None => ops::post_message(graph, app.me, &text, priority.of_message(), mc).await?,
             };
-            let m: MessageRoutingView = graph.get(mid).await?;
+            let m: (PlacementView, MessageParts) = graph.get(mid).await?;
             app.print_made(made_json(message_json(graph, &m).await?), to_text)?;
             say_waiting(app, &m).await;
             Ok(())
@@ -5824,8 +5841,8 @@ async fn run(app: &App, command: Command) -> Result<()> {
             }
             let to = asked_of(app, to.as_deref()).await?;
             let original_view = message_anywhere(graph, original).await?;
-            let quoted =
-                ops::text(original_view.content())?.lines().map(|l| format!("> {l}")).collect::<Vec<_>>().join("\n");
+            let (_, (said, _, routing)) = &original_view;
+            let quoted = ops::text(said.content())?.lines().map(|l| format!("> {l}")).collect::<Vec<_>>().join("\n");
             let body = format!("{note}\n\n{quoted}");
             let mut mc = MessageContext {
                 reply_to: Some(original),
@@ -5839,7 +5856,7 @@ async fn run(app: &App, command: Command) -> Result<()> {
             if mc.asks_project && app.scope_typed {
                 mc.asks_scope = app.scope;
             }
-            let posted = ops::post_settling(graph, app.me, &body, original_view.priority()?, mc, notification).await?;
+            let posted = ops::post_settling(graph, app.me, &body, routing.priority()?, mc, notification).await?;
             print_reply(app, "forward", posted).await
         }
         Command::Intention { command } => intentions::intention(app, command).await,
@@ -5955,7 +5972,7 @@ async fn run(app: &App, command: Command) -> Result<()> {
         },
         Command::Message { command } => match command {
             MessageCommand::List { on, open } => {
-                let mut msgs: Vec<MessageRoutingView> = match on {
+                let mut msgs: Vec<(PlacementView, MessageParts)> = match on {
                     Some(id) => {
                         let id = app.id(&id, &[Kind::Task, Kind::Anchor, Kind::Scope, Kind::Decision]).await?;
                         let mut all = ops::messages_about(graph, "task", id).await?;
@@ -5967,11 +5984,10 @@ async fn run(app: &App, command: Command) -> Result<()> {
                     None => graph.all().await?,
                 };
                 if open {
-                    msgs.retain(|m| m.status().ok() == Some(MessageStatus::Active));
+                    msgs.retain(|(_, (_, _, routing))| routing.status().ok() == Some(MessageStatus::Active));
                 }
-                msgs.sort_by_key(|m| m.created().unwrap_or(0));
                 let mut out = Vec::with_capacity(msgs.len());
-                for m in &msgs {
+                for m in &messages::oldest_first(msgs) {
                     out.push(message_json(graph, m).await?);
                 }
                 app.print(Value::Array(out))
@@ -6107,15 +6123,19 @@ async fn run(app: &App, command: Command) -> Result<()> {
             for read in &tasks {
                 let (t, _) = read;
                 let r = ops::readiness(graph, t).await?;
-                // Read to be counted, a task's comments give the reason of its hold with no other read.
-                let messages = ops::messages_about(graph, "task", t.id()).await?;
-                let hold_reason = match t.status()? {
-                    TaskStatus::OnHold => hold::reason(&messages).with_context(|| reason_not_read(t.id()))?,
-                    _ => None,
+                // Read whole where they give the reason of the task's hold, a task's comments are counted
+                // with no other read; to be counted alone, they are read by what they are about.
+                let (message_count, hold_reason) = if t.status()? == TaskStatus::OnHold {
+                    let messages: Vec<(PlacementView, MessageParts)> = graph.messages_about("task", t.id()).await?;
+                    (messages.len(), hold::reason(&messages).with_context(|| reason_not_read(t.id()))?)
+                } else {
+                    let messages: Vec<(PlacementView, MessageRoutingView)> =
+                        graph.messages_about("task", t.id()).await?;
+                    (messages.len(), None)
                 };
                 let mut v = ops::json_of_task(read, Some(&r), hold_reason.as_deref())?;
                 with_scopes(graph, &mut v, t.id(), false).await?;
-                v["message_count"] = json!(messages.len());
+                v["message_count"] = json!(message_count);
                 nodes.push(v);
             }
             let relations: Vec<RelationView> = graph.fetch("status = 'accepted' OR status = 'proposed'").await?;

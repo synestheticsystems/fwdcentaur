@@ -58,6 +58,7 @@ use crate::scope_filter::ScopeChoice;
 use crate::tasks::TaskDetail;
 use crate::{clock, fmt, page_state, session, store};
 use ankurah::EntityId;
+use fwd_core::messages::MessageParts;
 use fwd_core::model::*;
 use fwd_core::not_before;
 use fwd_core::ops;
@@ -699,7 +700,7 @@ fn render(
     tasks: &[(TaskView, TaskParts)],
     relations: &[RelationView],
     scopes: &[ScopeView],
-    messages: &[MessageRoutingView],
+    messages: &[(PlacementView, MessageParts)],
     choice: ScopeChoice,
     selected: Option<EntityId>,
 ) -> String {

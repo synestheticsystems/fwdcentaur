@@ -4,22 +4,31 @@
 //! release tell; and the comment a migration made of a reason, told from one someone wrote. What a
 //! hold does to its task is tested in hold.rs, and the commands in crates/fwd/tests/task_hold.rs.
 
+use ankurah::changes::ChangeSet;
 use ankurah::property::{Json, Ref};
 use ankurah::signals::{Peek, Subscribe};
 use ankurah::{policy::DEFAULT_CONTEXT, Context, EntityId, LiveQuery};
+use ankurah_commons::messaging::MessageView;
 use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::Result;
 use fwd_core::hold::{self, HELD};
+use fwd_core::messages::MessageParts;
+use fwd_core::migrated::{self, MarkedMessage};
 use fwd_core::model::*;
 use fwd_core::ops::{self, CreateTask, MOVE_KEY};
 use fwd_core::project_graph::{NodeGraph, ProjectGraph, ProjectGraphError};
 use fwd_core::rules::{RuleError, Verb};
 use fwd_core::working_set::{self, Extent, Holder, Holding, RecordKind, SectionKind};
-use fwd_core::{durable, migrated, routing};
+use fwd_core::{durable, routing};
+use message::ByHand;
 use serde_json::{json, Value};
 use std::time::Duration;
 
 mod common;
+#[path = "common/message.rs"]
+mod message;
+#[path = "common/unreadable_message.rs"]
+mod unreadable_message;
 
 /// Why the tasks here are put on hold.
 const REASON: &str = "waits for the merge of pull request 12";
@@ -68,7 +77,7 @@ impl Project {
     }
 
     /// The comments on `task`, oldest first.
-    async fn comments(&self, task: EntityId) -> Result<Vec<MessageRoutingView>> {
+    async fn comments(&self, task: EntityId) -> Result<Vec<(PlacementView, MessageParts)>> {
         ops::messages_about(&self.graph, "task", task).await
     }
 
@@ -77,31 +86,15 @@ impl Project {
     /// and refuses a blank one.
     async fn records_a_hold(&self, task: EntityId, reason: &str, created: i64) -> Result<EntityId> {
         let trx = self.graph.begin();
-        let id = trx.create(&self.comment(task, reason, created)).await?.id();
+        let id = trx.create(&self.comment(task, reason, created)).await?.0.id();
         trx.commit().await?;
         Ok(id)
     }
 
-    fn comment(&self, task: EntityId, reason: &str, created: i64) -> MessageRouting {
-        MessageRouting {
-            project: self.graph.project(),
-            author: Ref::new(self.person),
-            created,
-            content: reason.into(),
-            priority: MessagePriority::Next,
-            status: MessageStatus::Active,
-            task: Some(Ref::new(task)),
-            anchor: None,
-            scope: None,
-            decision: None,
-            reply_to: None,
-            thread: None,
-            context: Json::new(json!({ MOVE_KEY: HELD })),
-            resolved_by: None,
-            resolved: None,
-            edited: None,
-            edited_by: None,
-        }
+    fn comment(&self, task: EntityId, reason: &str, created: i64) -> ByHand {
+        let (placement, said, written, routing) = message::by_hand(self.graph.project(), self.person, created, reason);
+        let context = Json::new(json!({ MOVE_KEY: HELD }));
+        (placement, said, written, MessageRouting { task: Some(Ref::new(task)), context, ..routing })
     }
 
     /// What the agent is assigned, with the reasons of its holds or without.
@@ -114,9 +107,9 @@ impl Project {
 }
 
 /// `m`'s author, the move it names, and its text.
-fn said(m: &MessageRoutingView) -> Result<(EntityId, Value, String)> {
-    let context: Value = m.context()?.into();
-    Ok((m.author()?.id()?, context, ops::text(m.content())?))
+fn said((_, (message, written, routing)): &(PlacementView, MessageParts)) -> Result<(EntityId, Value, String)> {
+    let context: Value = routing.context()?.into();
+    Ok((written.by()?.id()?, context, ops::text(message.content())?))
 }
 
 /// A hold writes one comment on its task, by whoever ran it, naming the move `held`, its text the reason
@@ -133,7 +126,7 @@ async fn a_hold_writes_one_comment_whose_text_is_the_reason_alone() -> Result<()
     let comments = p.comments(task).await?;
     let [comment] = &comments[..] else { panic!("one comment, not {}", comments.len()) };
     assert_eq!(said(comment)?, (p.agent, json!({"move": "held"}), stored.clone()));
-    let mentions = ops::relations_from(&p.graph, comment.id(), Some(RelationKind::Mention)).await?;
+    let mentions = ops::relations_from(&p.graph, comment.0.id(), Some(RelationKind::Mention)).await?;
     let mut named = mentions.iter().map(|r| Ok(r.to_id()?)).collect::<Result<Vec<_>>>()?;
     named.sort_by_key(|id| *id != other);
     assert_eq!(named, [other, p.person]);
@@ -181,15 +174,15 @@ async fn the_latest_comment_of_a_hold_gives_the_reason_whatever_order_they_come_
     p.records_a_hold(task, "the first", 10).await?;
     let mut alike = [p.records_a_hold(task, "one", 20).await?, p.records_a_hold(task, "another", 20).await?];
     alike.sort();
-    let returned =
-        MessageRouting { context: Json::new(json!({ MOVE_KEY: "returned" })), ..p.comment(task, "Returned: no", 30) };
     let trx = p.graph.begin();
-    trx.create(&returned).await?;
-    trx.create(&MessageRouting { context: Json::new(json!({})), ..p.comment(task, "a remark", 40) }).await?;
+    for (context, text, at) in [(json!({ MOVE_KEY: "returned" }), "Returned: no", 30), (json!({}), "a remark", 40)] {
+        let (placement, said, written, routing) = p.comment(task, text, at);
+        trx.create(&(placement, said, written, MessageRouting { context: Json::new(context), ..routing })).await?;
+    }
     trx.commit().await?;
 
     let mut comments = p.comments(task).await?;
-    let later = ops::text(p.graph.get::<MessageRoutingView>(alike[1]).await?.content())?;
+    let later = ops::text(p.graph.get::<(PlacementView, MessageView)>(alike[1]).await?.1.content())?;
     for _ in 0..comments.len() {
         comments.rotate_left(1);
         assert_eq!(hold::reason(&comments)?, Some(later.clone()));
@@ -235,30 +228,6 @@ async fn a_task_released_or_moved_on_has_no_reason_of_a_hold() -> Result<()> {
     Ok(())
 }
 
-/// A message that leaves out when it was written: a component of the label of
-/// `fwd_core::model::MessageRouting`, so that it is read as one, with fewer properties.
-mod sparse {
-    use ankurah::property::{Json, Ref};
-    use ankurah::Component;
-    use fwd_core::model::{MessagePriority, MessageStatus, Principal, Project, Task};
-    use serde::{Deserialize, Serialize};
-
-    #[derive(Component, Debug, Clone, Serialize, Deserialize)]
-    #[component(label = "message", no_ffi)]
-    pub struct MessageRouting {
-        pub project: Ref<Project>,
-        pub author: Ref<Principal>,
-        #[active_type(YrsString)]
-        pub content: String,
-        #[active_type(LWW)]
-        pub priority: MessagePriority,
-        #[active_type(LWW)]
-        pub status: MessageStatus,
-        pub task: Option<Ref<Task>>,
-        pub context: Json,
-    }
-}
-
 /// A comment of a hold that does not read is an error and never no reason. What the agent is assigned,
 /// read with the reasons of its holds, says that the task could not be read, and lists the others; read
 /// without them, as `fwd context` reads it, it meets no comment and lists the task as on hold.
@@ -270,16 +239,7 @@ async fn a_comment_of_a_hold_that_does_not_read_is_an_error_and_its_task_is_said
         ops::hold(&p.graph, p.agent, task, REASON).await?;
     }
     let trx = p.node.begin();
-    trx.create(&sparse::MessageRouting {
-        project: p.graph.project(),
-        author: Ref::new(p.agent),
-        content: "waits for a name".into(),
-        priority: MessagePriority::Next,
-        status: MessageStatus::Active,
-        task: Some(Ref::new(task)),
-        context: Json::new(json!({ MOVE_KEY: HELD })),
-    })
-    .await?;
+    trx.create(&unreadable_message::on_task(p.graph.project(), task, p.agent, 1, "waits for a name")).await?;
     trx.commit().await?;
 
     let refused = hold::reason_of(&p.graph, &p.view(task).await?).await.expect_err("it does not read");
@@ -342,23 +302,24 @@ async fn a_comment_a_migration_made_gives_the_reason_as_it_was_typed_and_names_t
         let written = p.comments(task).await?.remove(0);
         let trx = p.graph.begin();
         let mark = Migrated { migration: MIGRATION.into() };
-        let carried = trx.create(&(p.comment(task, typed, i64::MAX), mark)).await?.0.id();
+        let (placement, said, by, routing) = p.comment(task, typed, i64::MAX);
+        let carried = trx.create(&(placement, said, by, routing, mark)).await?.0.id();
         trx.commit().await?;
 
         assert_eq!(p.reason(task).await?.as_deref(), Some(typed));
         let listed = p.assigned(true).await?;
         assert!(listed.sections[0].records.iter().any(|r| r.id == task && r.hold_reason() == Some(typed)));
-        let carried: MessageRoutingView = p.graph.get(carried).await?;
+        let carried: PlacementView = p.graph.get(carried).await?;
         assert_eq!(migrated::migration_of(&p.graph, &carried).await?.as_deref(), Some(MIGRATION));
-        assert_eq!(migrated::migration_of(&p.graph, &written).await?, None);
+        assert_eq!(migrated::migration_of(&p.graph, &written.0).await?, None);
     }
     Ok(())
 }
 
 /// The ids of the messages `query` holds, once it has its first results.
-async fn held(query: &LiveQuery<(MessageRoutingView, MigratedView)>) -> Result<Vec<EntityId>> {
+async fn held(query: &LiveQuery<MarkedMessage>) -> Result<Vec<EntityId>> {
     query.wait_initialized().await?;
-    Ok(query.peek().iter().map(|(message, _)| message.id()).collect())
+    Ok(query.peek().iter().map(|(placement, _)| placement.id()).collect())
 }
 
 /// The page's standing read of the messages a migration made answers on a store that holds more records
@@ -377,19 +338,20 @@ async fn the_messages_a_migration_made_are_followed_on_a_store_too_large_to_read
     }
     trx.commit().await?;
     cap.lower().await?;
-    let all = NodeGraph::new(p.node.clone()).all::<MessageRoutingView>().await;
+    let all = NodeGraph::new(p.node.clone()).all::<(PlacementView, MessageParts)>().await;
     let refused = all.map(|all| all.len()).expect_err("more than one read takes");
     assert!(refused.to_string().contains("too many SQL variables"), "{refused}");
 
     let none_yet = p.graph.query_migrated_messages()?;
     assert_eq!(held(&none_yet).await?, []);
     let (heard, mut arrivals) = tokio::sync::mpsc::unbounded_channel();
-    let _hearing = none_yet.subscribe(move |_: ankurah::changes::ChangeSet<(MessageRoutingView, MigratedView)>| {
+    let _hearing = none_yet.subscribe(move |_: ChangeSet<MarkedMessage>| {
         let _ = heard.send(());
     });
     let trx = elsewhere.begin();
-    let comment = MessageRouting { project: elsewhere.project(), ..p.comment(task, REASON, 1) };
-    let carried = trx.create(&(comment, Migrated { migration: MIGRATION.into() })).await?.0.id();
+    let (_, said, by, routing) = p.comment(task, REASON, 1);
+    let there = Placement { project: elsewhere.project() };
+    let carried = trx.create(&(there, said, by, routing, Migrated { migration: MIGRATION.into() })).await?.0.id();
     trx.commit().await?;
     while held(&none_yet).await?.is_empty() {
         let arrived = tokio::time::timeout(Duration::from_secs(60), arrivals.recv()).await;

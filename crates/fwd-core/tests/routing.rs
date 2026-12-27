@@ -5,6 +5,7 @@
 //! in its recipient's project, whose inbox lists it, whichever project's record caused it.
 
 use ankurah::{policy::DEFAULT_CONTEXT, EntityId};
+use ankurah_commons::records::CreatedView;
 use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::Result;
 use fwd_core::durable;
@@ -289,10 +290,10 @@ async fn a_comment_is_joined_to_its_intention_by_a_relation_that_tells_no_one_an
     let [joined] = &ops::relations_from(&a.graph, comment, Some(RelationKind::Concerns)).await?[..] else {
         panic!("one relation joins the comment to its intention")
     };
-    let written: MessageRoutingView = a.graph.get(comment).await?;
+    let (_, written): (PlacementView, CreatedView) = a.graph.get(comment).await?;
     assert_eq!(
         (joined.to_id()?, joined.status()?, joined.created_by()?.id()?, joined.created()?),
-        (it.0.id(), RelationStatus::Accepted, a.daniel, written.created()?),
+        (it.0.id(), RelationStatus::Accepted, a.daniel, written.created()?.unix_millis()),
         "written with the comment, by its author"
     );
     assert!(routing::plan_for_relation(&a.graph, joined).await?.is_empty(), "the relation tells no one");

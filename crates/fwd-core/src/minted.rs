@@ -1,5 +1,6 @@
-//! The Commons' components that fwd's operations write (`intentions`, `ops::create_task`,
-//! `ops::ensure_repo`), which a durable node binds before anyone joins it (`durable::open`).
+//! The Commons' components that fwd's operations write (`intentions`, `messages`,
+//! `ops::create_task`, `ops::ensure_repo`), which a durable node binds before anyone joins it
+//! (`durable::open`).
 //!
 //! Each is minted: its definition comes with the Commons, and a node installs it at its own first use
 //! of the component. Where a client is the first in a store to use one, the definition stays in the
@@ -13,6 +14,7 @@ use ankurah::error::RetrievalError;
 use ankurah::Context;
 use ankurah_commons::cognition::Intention;
 use ankurah_commons::git::Repository;
+use ankurah_commons::messaging::Message;
 use ankurah_commons::records::{
     AcceptanceCriteria, Attribution, Closed, Created, Description, Edited, Labels, Priority, Reason, Title,
 };
@@ -37,6 +39,8 @@ pub(crate) async fn bind(ctx: &Context) -> Result<(), RetrievalError> {
     ctx.resolve_model_id::<AcceptanceCriteria>().await?;
     ctx.resolve_model_id::<Priority>().await?;
     ctx.resolve_model_id::<Labels>().await?;
+    // What a message says and what it answers, beside its `Created`.
+    ctx.resolve_model_id::<Message>().await?;
     // A repository that code is anchored in.
     ctx.resolve_model_id::<Repository>().await?;
     Ok(())

@@ -18,6 +18,7 @@
 
 use crate::dormancy;
 use crate::former_ids::FormerIds;
+use crate::messages::{self, MessageParts};
 use crate::model::*;
 use crate::ops;
 use crate::project_graph::{ProjectGraph, RecordViews};
@@ -363,7 +364,7 @@ pub struct Work<'a, T> {
     pub relations: &'a [RelationView],
     pub scopes: &'a [ScopeView],
     /// The messages whose authors' scopes are asked for; others are passed over.
-    pub messages: &'a [MessageRoutingView],
+    pub messages: &'a [(PlacementView, MessageParts)],
 }
 
 /// The scopes `principal`'s work is in, the scope it worked in most recently first
@@ -401,13 +402,13 @@ pub fn scopes_of<T: RecordViews<Own = TaskView>>(principal: EntityId, work: &Wor
             saw(vec![s.id()], s.created().unwrap_or(0));
         }
     }
-    for m in work.messages {
-        if m.author().ok().and_then(|r| r.id().ok()) != Some(principal) {
+    for (_, (_, written, routing)) in work.messages {
+        if written.by().ok().and_then(|r| r.id().ok()) != Some(principal) {
             continue;
         }
-        let when = m.created().unwrap_or(0);
-        saw(m.scope().ok().flatten().and_then(|r| r.id().ok()).into_iter().collect(), when);
-        if let Some(task) = m.task().ok().flatten().and_then(|r| r.id().ok()) {
+        let when = messages::written_at(written).unwrap_or(0);
+        saw(routing.scope().ok().flatten().and_then(|r| r.id().ok()).into_iter().collect(), when);
+        if let Some(task) = routing.task().ok().flatten().and_then(|r| r.id().ok()) {
             saw(scopes_of_task(task), when);
         }
     }
@@ -428,7 +429,7 @@ pub struct Loaded {
     tasks: Vec<TaskView>,
     relations: Vec<RelationView>,
     scopes: Vec<ScopeView>,
-    messages: Vec<MessageRoutingView>,
+    messages: Vec<(PlacementView, MessageParts)>,
 }
 
 impl Loaded {
@@ -437,7 +438,7 @@ impl Loaded {
         let relations: Vec<RelationView> = graph.fetch("kind = 'worked_in' AND status = 'accepted'").await?;
         let mut messages = Vec::new();
         for p in principals {
-            messages.extend(graph.fetch::<MessageRoutingView>(with_id("author = ?", *p)?).await?);
+            messages.extend(graph.fetch::<(PlacementView, MessageParts)>(with_id("Created::by = ?", *p)?).await?);
         }
         Ok(Loaded { tasks: graph.all().await?, relations, scopes: graph.all().await?, messages })
     }

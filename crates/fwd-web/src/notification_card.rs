@@ -86,7 +86,9 @@ pub fn place(n: &NotificationView) -> Place {
     match about(n) {
         Some((message, Model::Message)) => {
             let first = store::message(message)
-                .and_then(|m| m.thread().ok().flatten().or(m.reply_to().ok().flatten()).and_then(|r| r.id().ok()))
+                .and_then(|(_, (said, ..))| {
+                    said.thread().ok().flatten().or(said.reply_to().ok().flatten()).and_then(|r| r.id().ok())
+                })
                 .unwrap_or(message);
             Place { key: first, root: Some((first, Model::Message)) }
         }
@@ -222,8 +224,10 @@ fn parts_view(parts: Vec<Part>) -> Vec<AnyView> {
 /// lozenge of the highlight it is on.
 fn batch_view(batch: Batch) -> AnyView {
     let held: Vec<Held<EntityId>> = batch.items.iter().map(Held::from).collect();
-    let on =
-        |message: EntityId| store::message(message).and_then(|m| m.anchor().ok().flatten()).and_then(|r| r.id().ok());
+    let on = |message: EntityId| {
+        let (_, (_, _, routing)) = store::message(message)?;
+        routing.anchor().ok().flatten()?.id().ok()
+    };
     let entries = Memo::new(move |_| reason::batch_entries(&held, on));
     let comment =
         |message: EntityId| modes::draw(Mode::Embedded, Mode::ListItem, message, &Models::one(Model::Message));

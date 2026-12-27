@@ -5,10 +5,10 @@
 //! others, so an intention made without one of them would be missing with no error: every maker
 //! gives every component, an empty description's among them, and what only some intentions carry,
 //! `Edited` and `Closed`, is in no whole read. A count over a store of every placed kind holds the
-//! same of quotations and repositories.
+//! same of quotations, repositories and messages.
 
 use ankurah::signals::Peek;
-use ankurah::{policy::DEFAULT_CONTEXT, EntityId, LiveQuery};
+use ankurah::{policy::DEFAULT_CONTEXT, Context, EntityId, LiveQuery};
 use ankurah_commons::cognition::IntentionView;
 use ankurah_commons::git::RepositoryView;
 use ankurah_commons::records::{ClosedView, EditedView};
@@ -18,7 +18,8 @@ use anyhow::Result;
 use fwd_core::anchoring::git;
 use fwd_core::durable;
 use fwd_core::intentions::{self, IntentionParts, Quoted};
-use fwd_core::model::{PlacementView, PrincipalKind};
+use fwd_core::messages::MessageParts;
+use fwd_core::model::{MessageRouting, PlacementView, PrincipalKind};
 use fwd_core::ops;
 use fwd_core::project_graph::{Followed, ProjectGraph, RecordViews};
 use std::collections::BTreeSet;
@@ -26,8 +27,10 @@ use std::collections::BTreeSet;
 /// An intention as a read takes it whole: its placement beside the views every intention carries.
 type Whole = (PlacementView, IntentionParts);
 
-/// alpha, whose person Ines records its intentions, and beta, over one store in memory.
+/// alpha, whose person Ines records its intentions, and beta, over one store in memory, and the node's
+/// context, through which a test reads one component alone.
 struct Two {
+    node: Context,
     alpha: ProjectGraph,
     beta: ProjectGraph,
     ines: EntityId,
@@ -37,9 +40,9 @@ async fn two() -> Result<Two> {
     let node = durable::open(SqliteStorageEngine::open_in_memory().await?).await?;
     let ctx = node.context_async(DEFAULT_CONTEXT).await?;
     let alpha = ProjectGraph::ensure(ctx.clone(), uuid::Uuid::new_v4(), "alpha").await?;
-    let beta = ProjectGraph::ensure(ctx, uuid::Uuid::new_v4(), "beta").await?;
+    let beta = ProjectGraph::ensure(ctx.clone(), uuid::Uuid::new_v4(), "beta").await?;
     let ines = ops::ensure_principal(&alpha, "ines", "Ines", PrincipalKind::Human, None).await?;
-    Ok(Two { alpha, beta, ines })
+    Ok(Two { node: ctx, alpha, beta, ines })
 }
 
 /// Three intentions of alpha's, each leaving out what the others have: one with no description,
@@ -137,7 +140,9 @@ async fn found<R: RecordViews>(graph: &ProjectGraph) -> Result<usize> {
 
 /// Every record of a placed kind carries every component of its kind: as many intentions are found
 /// by the component that marks one, beside its placement, as by the intention's whole read, and so
-/// with quotations and repositories, and the three kinds are every record alpha placed.
+/// with quotations and repositories; as many messages, the comments that say what was done to the
+/// intentions, by fwd's own component alone, so that one with no placement would show; and the four
+/// kinds are every record alpha placed.
 #[tokio::test]
 async fn as_many_records_of_a_placed_kind_are_found_by_what_marks_it_as_by_its_whole_read() -> Result<()> {
     let t = two().await?;
@@ -152,7 +157,10 @@ async fn as_many_records_of_a_placed_kind_are_found_by_what_marks_it_as_by_its_w
     let quotations = found::<(PlacementView, QuotationView)>(&t.alpha).await?;
     assert_eq!(quotations, found::<(PlacementView, Quoted)>(&t.alpha).await?, "quotations");
     let repositories = found::<(PlacementView, RepositoryView)>(&t.alpha).await?;
-    assert_eq!((quotations, repositories), (3, 1));
-    assert_eq!(found::<PlacementView>(&t.alpha).await?, marked + quotations + repositories, "every record placed");
+    let messages = t.node.fetch::<MessageRouting>("true").await?.len();
+    assert_eq!(messages, found::<(PlacementView, MessageParts)>(&t.alpha).await?, "messages");
+    assert_eq!((quotations, repositories, messages), (3, 1, 4));
+    let placed = found::<PlacementView>(&t.alpha).await?;
+    assert_eq!(placed, marked + quotations + repositories + messages, "every record placed");
     Ok(())
 }

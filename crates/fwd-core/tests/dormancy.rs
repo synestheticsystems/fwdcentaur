@@ -7,6 +7,7 @@ use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::Result;
 use fwd_core::dormancy;
 use fwd_core::durable;
+use fwd_core::messages::MessageParts;
 use fwd_core::model::*;
 use fwd_core::naming;
 use fwd_core::ops::{self, MessageContext};
@@ -121,7 +122,7 @@ async fn an_agent_quiet_for_thirteen_hours_is_dormant_and_its_next_write_brings_
     assert_eq!(naming::principal_named(&graph, "impl-quiet", None).await?.map(|p| p.id()), Some(quiet));
     let to = MessageContext { to: Some(quiet.to_base64()), ..Default::default() };
     let asked = ops::post_message(&graph, daniel, "still there?", MessagePriority::Next, to).await?;
-    let plan = routing::plan_for_message(&graph, &graph.get::<MessageRoutingView>(asked).await?).await?;
+    let plan = routing::plan_for_message(&graph, &graph.get::<(PlacementView, MessageParts)>(asked).await?).await?;
     assert!(
         plan.iter().any(|p| p.recipient == quiet && p.notification_type == NotificationType::QuestionAsked),
         "a question addressed to a dormant agent reaches it"

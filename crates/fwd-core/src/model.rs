@@ -6,12 +6,12 @@
 //! and `originator` refs; Json `context` maps).
 //!
 //! A daemon keeps every project it hosts in one node and one store (docs/DECISIONS.md, D135), so
-//! every record of the eight components a project's work is made of names its [`Project`] in a
-//! `project` field, set when the record is made; only a task's move to another project
-//! (`crate::task_move`) changes it, for the task and what belongs to it. That field groups a
-//! project's records: the project's graph (`crate::project_graph`) adds it to every list, every
-//! live query and every creation, while the ids one record holds of another are followed whichever
-//! project that other is in (D176).
+//! every record of a project's work names its [`Project`] in a `project` field, set when the record is
+//! made: that of fwd's own component of the kind, or of the [`Placement`] beside components that have
+//! none, as a message's have not. Only a task's move to another project (`crate::task_move`) changes
+//! it, for the task and what belongs to it. The field groups a project's records: the project's graph
+//! (`crate::project_graph`) adds it to every list, every live query and every creation, while the ids
+//! one record holds of another are followed whichever project that other is in (D176).
 //!
 //! Enumerations (`string_enum_property!`) are stored as their snake_case names (`"in_progress"`), so predicates read
 //! `status = 'in_progress'` and unknown values survive as strings. Identity is the Ankurah
@@ -600,43 +600,36 @@ pub enum MessageStatus {
 }
 string_enum_property!(MessageStatus);
 
-/// A comment or note: free text, durable, visible, with a status. Some messages ask questions or
-/// make proposals; that is the writer's choice, not a type. What it is about lives in typed
-/// reference fields (`task`, `anchor`, `scope`, `decision`, `reply_to`, `thread`) so reverse
-/// queries work over the wire; `context` keeps the rest: on a message that asks something, either
-/// `to`, the id of the one principal it asks, or `asks` set to `"project"` (`ops::ASKS_KEY`), a
-/// question asked of no one in particular, which the triage agent of the scope `asks_scope` names
-/// answers (`ops::ASKS_SCOPE_KEY`), else the one that serves the whole project; the scope its
-/// author wrote it in, `written_in` (`ops::WRITTEN_IN_KEY`); and `move` (`ops::MOVE_KEY`)
-/// on the comment that records why a decision moved, or a task (a return, a reject, a cancel, a
-/// reopen or a rejustify: `ops::transition`; a hold, whose reason is read from it: `crate::hold`), which
-/// every such move writes and routing reads so that no one hears of a repeal or a supersession twice
+/// What routing and the lists read of a message: how soon it wants an answer, whether it is still
+/// open, what it is about and whom it asks. It is fwd's own component on a message, beside the
+/// Commons' that hold the rest (`crate::messages`): what it says and what it answers, who wrote it and
+/// when. The `Placement` on the message names its project.
+///
+/// What it is about lives in typed reference fields (`task`, `anchor`, `scope`, `decision`), so that
+/// reverse queries work over the wire; `context` keeps whom it asks, among the rest: on a message that
+/// asks something, either `to`, the id of the one principal it asks, or `asks` set to `"project"`
+/// (`ops::ASKS_KEY`), a question asked of no one in particular, which the triage agent of the scope
+/// `asks_scope` names answers (`ops::ASKS_SCOPE_KEY`), else the one that serves the whole project; the
+/// scope its author wrote it in, `written_in` (`ops::WRITTEN_IN_KEY`); and `move` (`ops::MOVE_KEY`) on
+/// the comment that records why a decision moved, or a task (a return, a reject, a cancel, a reopen or
+/// a rejustify: `ops::transition`; a hold, whose reason is read from it: `crate::hold`), which every
+/// such move writes and routing reads so that no one hears of a repeal or a supersession twice
 /// (docs/design/agents-and-inbox.md, rules 11 and 12; docs/DECISIONS.md, D34, "Decision records live
 /// in the graph, with statuses, an area, links to what they govern, and a page listing them all"); and
 /// on the comment that records an intention taken off principals, those principals
 /// (`ops::TAKEN_OFF_KEY`), which routing alone reads. A comment on an intention is joined to it by a
 /// `concerns` relation, not by a field (docs/DECISIONS.md, D274).
-/// Its author, or an agent that succeeded its author, may edit its text later
-/// (`ops::edit_message`), which changes nothing else about it but saying when and by whom.
 ///
 /// A store knows the component by its label, `message`, which every message in it carries: by another
 /// label it would be another component, and those messages would be in no read of it.
 #[derive(Component, Debug, Clone, Serialize, Deserialize)]
 #[component(label = "message")]
 pub struct MessageRouting {
-    /// The project the record belongs to, set when it is made; only a move to another project
-    /// changes it.
-    pub project: Ref<Project>,
-    pub author: Ref<Principal>,
-    pub created: i64,
-    /// Markdown, in a collaborative text type. Only the author, or an agent that succeeded the
-    /// author, edits it (`rules::can_edit_message`), replacing it whole; the text it had before
-    /// stays in the entity's history.
-    #[active_type(YrsString)]
-    pub content: String,
-    /// Set by the author, editable by the triage agent (re-triage).
+    /// How soon it wants an answer or a look, set by its author.
     #[active_type(LWW)]
     pub priority: MessagePriority,
+    /// Whether it is still open. The reads of open messages select by it, and no reader goes by when
+    /// it was resolved in its place.
     #[active_type(LWW)]
     pub status: MessageStatus,
     pub task: Option<Ref<Task>>,
@@ -644,9 +637,6 @@ pub struct MessageRouting {
     pub scope: Option<Ref<Scope>>,
     /// A comment on a decision, such as the reason recorded when the decision moved.
     pub decision: Option<Ref<Decision>>,
-    pub reply_to: Option<Ref<MessageRouting>>,
-    /// The root message of the thread, for replies.
-    pub thread: Option<Ref<MessageRouting>>,
     pub context: Json,
     pub resolved_by: Option<Ref<Principal>>,
     #[active_type(LWW)]
@@ -911,9 +901,10 @@ pub struct Decision {
 // ---------------------------------------------------------------------------------------------
 // Placement
 
-/// The project a record built on the Commons' components alone is placed in, as a component on the
-/// record's own entity: the Commons' name no project, and a project's lists are read by it as they
-/// are by the `project` field of fwd's own components (`crate::project_graph`).
+/// The project a record is placed in, as a component on the record's own entity, where no other of its
+/// components names one: an intention, a quotation, a repository and a message. The Commons' components
+/// name no project, and a project's lists are read by this one as they are by the `project` field of
+/// fwd's own (`crate::project_graph`).
 #[derive(Component, Debug, Clone, Serialize, Deserialize)]
 pub struct Placement {
     pub project: Ref<Project>,

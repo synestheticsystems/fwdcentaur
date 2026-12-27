@@ -12,9 +12,10 @@ use ankurah::{policy::DEFAULT_CONTEXT, EntityId, LiveQuery, View};
 use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::Result;
 use fwd_core::durable;
+use fwd_core::messages::MessageParts;
 use fwd_core::model::*;
 use fwd_core::ops::{self, CreateTask, MessageContext};
-use fwd_core::project_graph::{InProjectView, ProjectGraph};
+use fwd_core::project_graph::{ProjectGraph, RecordViews};
 use fwd_core::rules::Verb;
 use std::collections::BTreeSet;
 
@@ -37,9 +38,9 @@ async fn two() -> Result<Two> {
 }
 
 /// The ids of what `query` holds once it has its first results.
-async fn held<V: InProjectView + Clone + 'static>(query: &LiveQuery<V>) -> Result<BTreeSet<EntityId>> {
+async fn held<R: RecordViews>(query: &LiveQuery<R>) -> Result<BTreeSet<EntityId>> {
     query.wait_initialized().await?;
-    Ok(query.peek().iter().map(View::id).collect())
+    Ok(query.peek().iter().map(|read| read.own().id()).collect())
 }
 
 fn ids(of: &[EntityId]) -> BTreeSet<EntityId> {
@@ -166,15 +167,15 @@ async fn the_comments_on_a_task_are_followed_and_an_edit_of_one_is_told() -> Res
     assert_eq!(held(&comments).await?, ids(&[]));
     ops::hold(&t.alpha, t.agent, other, "waits for nothing here").await?;
     ops::hold(&t.alpha, t.agent, task, "waits for the merge").await?;
-    let comment = ops::messages_about(&t.alpha, "task", task).await?.remove(0).id();
+    let comment = ops::messages_about(&t.alpha, "task", task).await?.remove(0).0.id();
     assert_eq!(held(&comments).await?, ids(&[comment]));
 
     let changed = t.alpha.get::<TaskView>(task).await?.updated()?;
     let (told, mut edits) = tokio::sync::mpsc::unbounded_channel();
-    let _telling = comments.subscribe(move |changes: ChangeSet<MessageRoutingView>| {
+    let _telling = comments.subscribe(move |changes: ChangeSet<(PlacementView, MessageParts)>| {
         for change in &changes.changes {
-            if let ItemChange::Update { item, .. } = change {
-                let _ = told.send(ops::text(item.content()).ok());
+            if let ItemChange::Update { item: (_, (said, ..)), .. } = change {
+                let _ = told.send(ops::text(said.content()).ok());
             }
         }
     });

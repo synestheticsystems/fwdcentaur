@@ -55,11 +55,11 @@
 //!   ([`ProjectGraph::record_formerly`]).
 //!
 //! - A record is read through the view of the component that names its project, alone or beside
-//!   the views of its other components, by the same reads and under the same rule (`record`). A
-//!   record built on the Commons' components alone names no project: the `Placement` component on
-//!   its entity does (`model::Placement`), so a list reads its components with its `Placement` in
-//!   one selection that carries the project, and one read by its id is the project's or followed
-//!   into its own.
+//!   the views of its other components, by the same reads and under the same rule (`record`). Where
+//!   none of a kind's own components names a project, as none of an intention's or a message's does,
+//!   the `Placement` component on the record's entity does (`model::Placement`), so a list reads the
+//!   others with its `Placement` in one selection that carries the project, and one read by its id is
+//!   the project's or followed into its own.
 //!
 //! - A record changes project in one write alone, [`ProjectTransaction::take_in`], which a task's
 //!   move to another project makes (`task_move`), and a record of another project is changed
@@ -72,6 +72,7 @@
 //! remembered, so a record moved to another project leaves this graph's lists and live queries and
 //! joins the other's.
 
+use crate::messages::MessageParts;
 use crate::model::*;
 use crate::ops::{ASKS_KEY, ASKS_PROJECT};
 use crate::query::{with_id, with_ids, with_string};
@@ -81,7 +82,8 @@ use ankurah::error::{MutationError, RetrievalError};
 use ankurah::property::{PropertyAccessError, PropertyError};
 use ankurah::{Context, EntityId, LiveQuery, MatchArgs, Ref, Value, View};
 use ankurah_commons::cognition::Intention;
-use ankurah_commons::records::{Title, TitleView};
+use ankurah_commons::messaging::Message;
+use ankurah_commons::records::{Created, Title, TitleView};
 use std::collections::BTreeSet;
 use uuid::Uuid;
 
@@ -94,9 +96,9 @@ pub use live::LiveFollow;
 pub use record::{NewRecord, Parts, RecordViews};
 pub use transaction::ProjectTransaction;
 
-/// A component whose records each name their project: the eight components of a project's work,
-/// [`FormerId`], [`SessionConversation`], and [`Placement`], which places a record built on the
-/// Commons' components.
+/// A component whose records each name their project: seven of fwd's own of a project's work,
+/// [`FormerId`], [`SessionConversation`], and [`Placement`], which places a record none of whose other
+/// components names one.
 pub trait InProject: Component {
     /// The project the record names.
     fn project_ref(&self) -> Ref<Project>;
@@ -145,7 +147,6 @@ in_project!(
     Task => TaskView,
     Relation => RelationView,
     CodeAnchor => CodeAnchorView,
-    MessageRouting => MessageRoutingView,
     Notification => NotificationView,
     Scope => ScopeView,
     Decision => DecisionView,
@@ -321,9 +322,10 @@ fn open_questions_by(principal: EntityId) -> anyhow::Result<Selection<Parsed>> {
     // The browser's IndexedDB engine fails a whole read, a live query as a fetch, on a row that
     // lacks a property or a JSON path the predicate compares, where SQLite skips the row (Ankurah
     // task g5M3ZVqe, seen in Ankurah 0.10.2), so each comparison of one a row may lack is guarded by
-    // IS NOT NULL, which selects the same rows.
+    // IS NOT NULL, which selects the same rows. Several of the Commons' components name a principal as
+    // `by`, so whose this one is, is written out.
     let asking = format!(
-        "author = ? AND status = '{}' AND (context.to IS NOT NULL OR (context.{ASKS_KEY} IS NOT NULL AND context.{ASKS_KEY} = '{ASKS_PROJECT}'))",
+        "Created::by = ? AND status = '{}' AND (context.to IS NOT NULL OR (context.{ASKS_KEY} IS NOT NULL AND context.{ASKS_KEY} = '{ASKS_PROJECT}'))",
         MessageStatus::Active
     );
     with_id(&asking, principal)
@@ -541,13 +543,14 @@ impl ProjectGraph {
     /// The messages whose `field`, one of the fields that say what a message is about (`task`,
     /// `anchor`, `scope`, `decision`) or which thread it is in (`thread`, `reply_to`), holds the
     /// record `about`, whichever project wrote them: a message about a record is a connection to it,
-    /// as a relation is, so it shows on the record wherever it was written (D176).
-    pub async fn messages_about(
+    /// as a relation is, so it shows on the record wherever it was written (D176). Each is read as
+    /// `R`, whole or as the parts a reader needs, the one that holds `field` among them.
+    pub async fn messages_about<R: RecordViews<Own = PlacementView>>(
         &self,
         field: &str,
         about: EntityId,
-    ) -> Result<Vec<MessageRoutingView>, RetrievalError> {
-        self.ctx.fetch::<MessageRouting>(selecting(equals(field, Value::Ref(about)))).await
+    ) -> Result<Vec<R>, RetrievalError> {
+        self.ctx.fetch::<R::Select>(selecting(equals(field, Value::Ref(about)))).await
     }
 
     /// The relation `id`, whichever project made it, as a record's relations hold it
@@ -672,9 +675,11 @@ impl ProjectGraph {
         if let Some(s) = absent(self.ctx.get::<Scope>(id).await)? {
             return at(s.project_id(), Referent::Scope { title: s.title()?, status: s.status()? });
         }
-        if let Some(m) = absent(self.ctx.get::<MessageRouting>(id).await)? {
+        if let Some((placement, (m, routing))) =
+            absent(self.ctx.get::<(Placement, (Message, MessageRouting))>(id).await)?
+        {
             let words = crate::reason::first_words(&text(m.content())?, crate::reason::NAME_WORDS);
-            return at(m.project_id(), Referent::Message { words, status: m.status()? });
+            return at(placement.project_id(), Referent::Message { words, status: routing.status()? });
         }
         if let Some(a) = absent(self.ctx.get::<CodeAnchor>(id).await)? {
             let lines = if a.whole_file()?.unwrap_or(false) { None } else { Some((a.start_line()?, a.end_line()?)) };
@@ -777,21 +782,26 @@ impl ProjectGraph {
 
     /// The open messages `principal` wrote that ask someone, or no one in particular, of every
     /// project: a message moved with its task keeps its author.
-    pub async fn open_questions_by(&self, principal: EntityId) -> anyhow::Result<Vec<MessageRoutingView>> {
-        Ok(self.ctx.fetch::<MessageRouting>(open_questions_by(principal)?).await?)
+    pub async fn open_questions_by(&self, principal: EntityId) -> anyhow::Result<Vec<(PlacementView, MessageParts)>> {
+        self.messages(open_questions_by(principal)?).await
     }
 
     /// The open messages that ask `principal` by its id, of every project: a message moved with its
     /// task keeps its addressee.
-    pub async fn open_questions_to(&self, principal: EntityId) -> anyhow::Result<Vec<MessageRoutingView>> {
-        Ok(self.ctx.fetch::<MessageRouting>(open_questions_to(principal)?).await?)
+    pub async fn open_questions_to(&self, principal: EntityId) -> anyhow::Result<Vec<(PlacementView, MessageParts)>> {
+        self.messages(open_questions_to(principal)?).await
     }
 
     /// The messages that answer `message` in its thread, whichever project wrote them: those that
     /// reply to it, and those of the thread it opens. A question asked of the person has been
     /// answered once one of these is theirs (`session_view`), as the page's Waiting on you counts it.
-    pub async fn answers_to(&self, message: EntityId) -> anyhow::Result<Vec<MessageRoutingView>> {
-        Ok(self.ctx.fetch::<MessageRouting>(answers_to(message)?).await?)
+    pub async fn answers_to(&self, message: EntityId) -> anyhow::Result<Vec<(PlacementView, MessageParts)>> {
+        self.messages(answers_to(message)?).await
+    }
+
+    /// The messages `selection` names, whole, whichever project wrote them.
+    async fn messages(&self, selection: Selection<Parsed>) -> anyhow::Result<Vec<(PlacementView, MessageParts)>> {
+        Ok(self.ctx.fetch::<(Placement, (Message, Created, MessageRouting))>(selection).await?)
     }
 
     /// The project of each of `projects`, project records as [`ProjectGraph::ids_in_every_project`]
@@ -939,7 +949,7 @@ mod tests {
     #[test]
     fn the_questions_by_and_to_a_principal_skip_a_message_without_the_paths_they_compare() {
         let principal = EntityId::from_bytes([1; 32]);
-        let mine = || [("author", Value::Ref(principal)), ("status", Value::String("active".into()))];
+        let mine = || [("Created::by", Value::Ref(principal)), ("status", Value::String("active".into()))];
         let reply = mine();
         let [author, status] = mine();
         let asking = [author.clone(), status.clone(), ("context.to", Value::String(principal.to_base64()))];

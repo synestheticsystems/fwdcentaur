@@ -273,8 +273,8 @@ pub fn comment_words(comments: usize, new: usize) -> Option<String> {
 /// What the row's moves are worked out from, read from the page's standing queries by id.
 fn move_facts(kind: Kind, subject: EntityId) -> MoveFacts {
     match kind {
-        Kind::Question => store::message(subject).map_or(MoveFacts::Absent, |m| MoveFacts::Question {
-            open: m.status().ok() == Some(MessageStatus::Active),
+        Kind::Question => store::message(subject).map_or(MoveFacts::Absent, |(_, (_, _, routing))| {
+            MoveFacts::Question { open: routing.status().ok() == Some(MessageStatus::Active) }
         }),
         Kind::Ruling => store::decision(subject)
             .and_then(|d| d.status().ok())
@@ -350,7 +350,8 @@ fn title(kind: Kind, subject: EntityId) -> AnyView {
                 return view! { <span class="muted">{empty::absent(subject, Some(Model::Message))}</span> }.into_any();
             };
             let asker = message_row::author(&m);
-            let text = references::plain(&ops::text(m.content()).unwrap_or_default());
+            let (_, (said, ..)) = &m;
+            let text = references::plain(&ops::text(said.content()).unwrap_or_default());
             view! { <span class="who">{asker}</span> " " {first_line(&text, 200)} }.into_any()
         })
         .into_any(),
@@ -397,7 +398,7 @@ fn meta(kind: Kind, subject: EntityId, sender: Option<EntityId>, at: Memo<i64>, 
     let ago = move || fmt::ago(at.get());
     let said: AnyView = match kind {
         Kind::Question => (move || {
-            let m = store::message(subject)?;
+            let (_, (_, _, m)) = store::message(subject)?;
             let task = m.task().ok().flatten().and_then(|t| t.id().ok()).map(Target::Task);
             let decision = m.decision().ok().flatten().and_then(|d| d.id().ok()).map(Target::Decision);
             let anchor = m.anchor().ok().flatten().and_then(|a| a.id().ok()).map(Target::Anchor);
@@ -673,7 +674,9 @@ pub fn RequestRow(
         hold();
         spawn_local(async move {
             // At the priority of what it answers, as `fwd reply` and a reply box send it.
-            let priority = store::message(subject).and_then(|m| m.priority().ok()).unwrap_or(MessagePriority::Next);
+            let priority = store::message(subject)
+                .and_then(|(_, (_, _, routing))| routing.priority().ok())
+                .unwrap_or(MessagePriority::Next);
             let mc = MessageContext { reply_to: Some(subject), ..Default::default() };
             match ops::post_message(&graph(), me, &text, priority, mc).await {
                 Ok(_) => {
@@ -861,7 +864,10 @@ pub fn RequestRow(
     let asker = Memo::new(move |_| {
         (kind == Kind::Question)
             .then(|| {
-                store::message(subject).and_then(|m| m.author().ok()).and_then(|a| a.id().ok()).map(store::handle_of)
+                store::message(subject)
+                    .and_then(|(_, (_, written, _))| written.by().ok())
+                    .and_then(|a| a.id().ok())
+                    .map(store::handle_of)
             })
             .flatten()
             .unwrap_or_default()
@@ -952,7 +958,8 @@ pub fn RequestRow(
         let held = match kind {
             Kind::Question => {
                 let text = move || {
-                    store::message(subject).map(|m| references::content(&ops::text(m.content()).unwrap_or_default()))
+                    store::message(subject)
+                        .map(|(_, (said, ..))| references::content(&ops::text(said.content()).unwrap_or_default()))
                 };
                 view! {
                     <p class="content">{text}</p>
@@ -1006,7 +1013,8 @@ pub fn RequestRow(
         let line = match id_at(&originator["message_id"]).and_then(store::message) {
             Some(m) => {
                 let author = message_row::author(&m);
-                let text = first_line(&references::plain(&ops::text(m.content()).unwrap_or_default()), 200);
+                let (_, (said, ..)) = &m;
+                let text = first_line(&references::plain(&ops::text(said.content()).unwrap_or_default()), 200);
                 view! { <span class="who">{author}</span> " " {text} }.into_any()
             }
             None => notification_card::sentence(page.whose, &n).into_any(),

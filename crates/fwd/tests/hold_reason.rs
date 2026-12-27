@@ -4,6 +4,11 @@
 //! of such a reason, whose author may never have written it: every command that prints it with its
 //! author says that it was carried over. Each test runs the CLI against a scratch daemon of its own.
 
+#[path = "../../fwd-core/tests/common/message.rs"]
+mod message;
+#[path = "../../fwd-core/tests/common/unreadable_message.rs"]
+mod unreadable_message;
+
 use ankurah::policy::DEFAULT_CONTEXT;
 use ankurah::property::{Json, Ref};
 use ankurah::EntityId;
@@ -11,7 +16,7 @@ use anyhow::{anyhow, Result};
 use fwd_core::anchoring::git;
 use fwd_core::daemon::{self, Autostart, Client};
 use fwd_core::hold::HELD;
-use fwd_core::model::{MessagePriority, MessageStatus, Migrated};
+use fwd_core::model::{MessageRouting, Migrated};
 use fwd_core::ops::MOVE_KEY;
 use fwd_core::project::{NamedProject, Paths};
 use serde_json::{json, Value};
@@ -152,30 +157,6 @@ fn a_holds_reason_is_kept_as_a_comment_and_named_for_people() -> Result<()> {
     Ok(())
 }
 
-/// A message that leaves out when it was written: a component of the label of
-/// `fwd_core::model::MessageRouting`, so that it is read as one, with fewer properties.
-mod sparse {
-    use ankurah::property::{Json, Ref};
-    use ankurah::Component;
-    use fwd_core::model::{MessagePriority, MessageStatus, Principal, Project, Task};
-    use serde::{Deserialize, Serialize};
-
-    #[derive(Component, Debug, Clone, Serialize, Deserialize)]
-    #[component(label = "message", no_ffi)]
-    pub struct MessageRouting {
-        pub project: Ref<Project>,
-        pub author: Ref<Principal>,
-        #[active_type(YrsString)]
-        pub content: String,
-        #[active_type(LWW)]
-        pub priority: MessagePriority,
-        #[active_type(LWW)]
-        pub status: MessageStatus,
-        pub task: Option<Ref<Task>>,
-        pub context: Json,
-    }
-}
-
 /// A comment of a hold that does not read fails each command that would print its reason, and none of
 /// them prints the task as on hold for no reason; `fwd context`, which counts the tasks on hold and
 /// gives no reason, still answers.
@@ -187,16 +168,8 @@ async fn a_comment_of_a_hold_that_does_not_read_fails_the_command_that_would_giv
     s.json(&["task", "hold", &task, "--reason", "waits for the review"])?;
     let client = s.client().await?;
     let trx = client.node.context_async(DEFAULT_CONTEXT).await?.begin();
-    trx.create(&sparse::MessageRouting {
-        project: client.graph.project(),
-        author: Ref::new(s.tester()?),
-        content: "waits for a name".into(),
-        priority: MessagePriority::Next,
-        status: MessageStatus::Active,
-        task: Some(Ref::new(task.parse()?)),
-        context: Json::new(json!({ MOVE_KEY: HELD })),
-    })
-    .await?;
+    let unread = unreadable_message::on_task(client.graph.project(), task.parse()?, s.tester()?, 1, "waits for a name");
+    trx.create(&unread).await?;
     trx.commit().await?;
     for args in [&["task", "show", &task][..], &["task", "explain", &task], &["task", "list"], &["graph"]] {
         let refusal = s.refusal(args)?;
@@ -222,33 +195,11 @@ async fn a_comment_a_migration_made_says_so_beside_its_author_and_no_other_does(
     let client = s.client().await?;
     let graph = &client.graph;
     let trx = graph.begin();
-    let carried = trx
-        .create(&(
-            fwd_core::model::MessageRouting {
-                project: graph.project(),
-                author: Ref::new(s.tester()?),
-                created: i64::MAX,
-                content: TYPED.into(),
-                priority: MessagePriority::Next,
-                status: MessageStatus::Active,
-                task: Some(Ref::new(task.parse()?)),
-                anchor: None,
-                scope: None,
-                decision: None,
-                reply_to: None,
-                thread: None,
-                context: Json::new(json!({ MOVE_KEY: HELD })),
-                resolved_by: None,
-                resolved: None,
-                edited: None,
-                edited_by: None,
-            },
-            Migrated { migration: MIGRATION.into() },
-        ))
-        .await?
-        .0
-        .id()
-        .to_base64();
+    let (placement, said, written, routing) = message::by_hand(graph.project(), s.tester()?, i64::MAX, TYPED);
+    let context = Json::new(json!({ MOVE_KEY: HELD }));
+    let routing = MessageRouting { task: Some(Ref::new(task.parse()?)), context, ..routing };
+    let mark = Migrated { migration: MIGRATION.into() };
+    let carried = trx.create(&(placement, said, written, routing, mark)).await?.0.id().to_base64();
     trx.commit().await?;
 
     // Each message as it is printed: its id and what it says of the migration, which is nothing where

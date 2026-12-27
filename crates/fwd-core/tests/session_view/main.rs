@@ -40,6 +40,10 @@ use tokio::sync::mpsc;
 // What this suite shares with others of the crate lies beside this folder, not in it.
 #[path = "../common/mod.rs"]
 mod common;
+#[path = "../common/message.rs"]
+mod message;
+#[path = "../common/unreadable_message.rs"]
+mod unreadable_message;
 
 const PAGE: &str = "http://127.0.0.1:4242/";
 

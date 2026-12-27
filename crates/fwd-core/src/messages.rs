@@ -1,21 +1,37 @@
-//! How a message is written: what makes one ([`create`]), what replaces its text ([`edit`]) and what
-//! resolves it or makes it active again ([`set_status`]). Every message fwd makes, a post's, a reply's
-//! or the comment that records a move, is made by the one function, so that none lacks what a reader
-//! of messages asks for and each tells whom its text names (`mention`). Who may write or change one,
-//! and what a text's references name, is decided before, by the operation that calls these
-//! (`ops::post_message`, `ops::edit_message`, `ops::resolve_message`).
+//! Messages: a comment, a question, a reply, a forward, or the comment that records why something
+//! moved. Free text, durable, visible, with a status; some ask a question or make a proposal, which is
+//! the writer's choice and not a type.
+//!
+//! Each is one entity, which carries four components from its making, whatever it says: fwd's
+//! `Placement`, which names its project; the Commons' `Message`, what it says and what it answers, and
+//! `Created`, who wrote it and when; and fwd's own `MessageRouting`, what it is about, whom it asks and
+//! whether it is still open. A read hands out the views of the four, `(PlacementView, MessageParts)`,
+//! and finds no message that lacks one of them, so every message fwd makes is made by [`create`]. One
+//! that a migration made carries its mark besides (`crate::migrated`), read through
+//! `ProjectGraph::component_of`.
+//!
+//! What replaces a message's text ([`edit`]) and what resolves it or makes it active again
+//! ([`set_status`]) stand here too. Who may write or change one, and what a text's references name, is
+//! decided before, by the operation that calls these (`ops::post_message`, `ops::edit_message`,
+//! `ops::resolve_message`).
 
 mod mention;
 
 pub use mention::{mention_ordinal, EDITED_KEY};
 
+use crate::lifecycle;
 use crate::model::*;
-use crate::project_graph::{ProjectGraph, ProjectTransaction};
-use ankurah::property::{Json, Ref};
+use crate::project_graph::{Followed, ProjectGraph, ProjectTransaction};
+use ankurah::property::{Json, PropertyAccessError, Ref};
 use ankurah::EntityId;
+use ankurah_commons::messaging::{Message, MessageView};
+use ankurah_commons::records::CreatedView;
 use anyhow::Result;
 use mention::{write_mentions, WrittenBy};
 use serde_json::{json, Value};
+
+/// The components every message carries beside its placement, which a read takes it by.
+pub type MessageParts = (MessageView, CreatedView, MessageRoutingView);
 
 /// A message to be made ([`create`]).
 pub(crate) struct NewMessage<'a> {
@@ -57,41 +73,63 @@ impl<'a> NewMessage<'a> {
 }
 
 /// Makes `message` in `trx`, in the transaction's project, as one written at `at`, with a `mention`
-/// relation to each thing its text names. The message's id.
+/// relation to each thing its text names. The message's id. Its four components are given in the one
+/// creation, before its id is asked for, which settles the event that makes it.
 pub(crate) async fn create(trx: &ProjectTransaction, message: NewMessage<'_>, at: i64) -> Result<EntityId> {
-    let NewMessage { author, text, named, .. } = message;
-    let id = trx
-        .create(&MessageRouting {
-            project: trx.project(),
-            author: Ref::new(author),
-            created: at,
-            content: text,
-            priority: message.priority,
-            status: MessageStatus::Active,
-            task: message.task.map(Ref::new),
-            anchor: message.anchor.map(Ref::new),
-            scope: message.scope.map(Ref::new),
-            decision: message.decision.map(Ref::new),
-            reply_to: message.reply_to.map(Ref::new),
-            thread: message.thread.map(Ref::new),
-            context: Json::new(message.context),
-            resolved_by: None,
-            resolved: None,
-            edited: None,
-            edited_by: None,
-        })
-        .await?
-        .id();
-    write_mentions(trx, author, id, named, WrittenBy::Post, at).await?;
+    let said = Message {
+        content: message.text,
+        reply_to: message.reply_to.map(Ref::new),
+        thread: message.thread.map(Ref::new),
+    };
+    let routing = MessageRouting {
+        priority: message.priority,
+        status: MessageStatus::Active,
+        task: message.task.map(Ref::new),
+        anchor: message.anchor.map(Ref::new),
+        scope: message.scope.map(Ref::new),
+        decision: message.decision.map(Ref::new),
+        context: Json::new(message.context),
+        resolved_by: None,
+        resolved: None,
+        edited: None,
+        edited_by: None,
+    };
+    let written = lifecycle::created(message.author, at);
+    let (made, ..) = trx.create(&(Placement { project: trx.project() }, said, written, routing)).await?;
+    let id = made.id();
+    write_mentions(trx, message.author, id, message.named, WrittenBy::Post, at).await?;
     Ok(id)
 }
 
-/// Replaces the text of the message `message` shows, one of `graph`'s project, with `text`, as `by`,
+/// When the message `written` says it was, in milliseconds since the Unix epoch, as fwd's own times are.
+pub fn written_at(written: &CreatedView) -> Result<i64, PropertyAccessError> {
+    Ok(written.created()?.unix_millis())
+}
+
+/// `messages`, as a read gave them, in the order a list of them comes in: the one written first first,
+/// and two of one millisecond by their ids, since a read promises no order. One whose time cannot be
+/// read comes first.
+pub fn oldest_first(mut messages: Vec<(PlacementView, MessageParts)>) -> Vec<(PlacementView, MessageParts)> {
+    messages.sort_by_cached_key(|(placement, (_, written, _))| (written_at(written).unwrap_or(0), placement.id()));
+    messages
+}
+
+/// Who wrote the message `id`, wherever in the node it is; none when the node holds no such message.
+pub(crate) async fn author_of(graph: &ProjectGraph, id: EntityId) -> Result<Option<EntityId>> {
+    // The routing says that the record is a message: an intention has a placement and a maker too.
+    type Written = (PlacementView, (CreatedView, MessageRoutingView));
+    Ok(match graph.follow::<Written>(id).await? {
+        Followed::Held { found: (_, (written, _)), .. } => Some(written.by()?.id()?),
+        Followed::NotHeld => None,
+    })
+}
+
+/// Replaces the text of the message `message` places, one of `graph`'s project, with `text`, as `by`,
 /// in one transaction with who edited it and when and with the `mention` relations that `named`, what
 /// the new text's references name, asks for.
 pub(crate) async fn edit(
     graph: &ProjectGraph,
-    message: &MessageRoutingView,
+    message: &PlacementView,
     by: EntityId,
     text: &str,
     named: &[EntityId],
@@ -99,24 +137,24 @@ pub(crate) async fn edit(
     let before = graph.relations_from(message.id(), Some(RelationKind::Mention)).await?;
     let at = crate::now_ms();
     let trx = graph.begin();
-    let m = trx.edit(message)?;
-    m.content()?.replace(text)?;
+    trx.edit_part::<Message>(message).await?.content()?.replace(text)?;
+    let m = trx.edit_part::<MessageRouting>(message).await?;
     m.edited()?.set(&Some(at))?;
     m.edited_by()?.set(&Some(Ref::new(by)))?;
     write_mentions(&trx, by, message.id(), named, WrittenBy::Edit { before }, at).await?;
     Ok(trx.commit().await?)
 }
 
-/// Moves the message `message` shows to `status` in `trx`: resolved, with `by` and the time `at` as who
-/// resolved it and when, or back to active, forgetting both.
-pub(crate) fn set_status(
+/// Moves the message `message` places to `status` in `trx`: resolved, with `by` and the time `at` as
+/// who resolved it and when, or back to active, forgetting both.
+pub(crate) async fn set_status(
     trx: &ProjectTransaction,
-    message: &MessageRoutingView,
+    message: &PlacementView,
     status: MessageStatus,
     by: EntityId,
     at: i64,
 ) -> Result<()> {
-    let m = trx.edit(message)?;
+    let m = trx.edit_part::<MessageRouting>(message).await?;
     let resolved = status == MessageStatus::Resolved;
     m.status()?.set(&status)?;
     m.resolved_by()?.set(&resolved.then(|| Ref::new(by)))?;

@@ -6,13 +6,16 @@ use super::cards::Cards;
 use super::columns;
 use crate::{fmt, layout};
 use ankurah::EntityId;
-use fwd_core::model::{MessageRoutingView, TaskStatus};
+use fwd_core::messages::MessageParts;
+use fwd_core::model::{PlacementView, TaskStatus};
 use std::collections::HashMap;
 
 /// The number of messages on each task that has any, counted in one pass over them all.
-pub(super) fn message_counts(messages: &[MessageRoutingView]) -> HashMap<EntityId, usize> {
+pub(super) fn message_counts(messages: &[(PlacementView, MessageParts)]) -> HashMap<EntityId, usize> {
     let mut counts = HashMap::new();
-    for task in messages.iter().filter_map(|m| m.task().ok().flatten().and_then(|r| r.id().ok())) {
+    let subject =
+        |(_, (_, _, routing)): &(PlacementView, MessageParts)| routing.task().ok().flatten().and_then(|r| r.id().ok());
+    for task in messages.iter().filter_map(subject) {
         *counts.entry(task).or_default() += 1;
     }
     counts

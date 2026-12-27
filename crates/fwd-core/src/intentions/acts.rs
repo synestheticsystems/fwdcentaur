@@ -8,9 +8,8 @@
 //! project, where it is placed, whichever project's graph an act is given; what the comment's text
 //! names is read in the graph the act is given, the project its writer names things in.
 
-use super::{
-    assignments, at, followed_principal, outcome, principal_ref, quotation, whose_words, IntentionParts, Outcome,
-};
+use super::{assignments, followed_principal, outcome, quotation, whose_words, IntentionParts, Outcome};
+use crate::lifecycle::{at, principal_ref};
 use crate::model::{MessagePriority, PlacementView, PrincipalKind, PrincipalView, RelationStatus};
 use crate::now_ms;
 use crate::ops::{self, MessageContext, Post};

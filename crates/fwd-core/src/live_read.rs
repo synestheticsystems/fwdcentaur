@@ -135,7 +135,10 @@ impl LiveRead {
             LiveRead::QuestionsTo(principal) => listening(graph.query_open_questions_to(*principal)?, listener),
             LiveRead::QuestionsByName { project, handle, of_no_one } => {
                 let there = graph.graph_of_project(project);
-                listening(there.query::<MessageRoutingView>(questions_by_name(handle, *of_no_one)?)?, listener)
+                listening(
+                    there.query::<(PlacementView, MessageRoutingView)>(questions_by_name(handle, *of_no_one)?)?,
+                    listener,
+                )
             }
             LiveRead::Unread { project, principal } => {
                 let unread = with_id("recipient = ? AND status = 'unread'", *principal)?;

@@ -32,9 +32,11 @@ use crate::session::{self, graph};
 use crate::{fmt, keys, labels, message_row, modes, panel, references, store};
 use ankurah::EntityId;
 use fwd_core::former_ids::FormerIds;
+use fwd_core::messages;
 use fwd_core::ops::{self, CreateTask, Kind};
 use fwd_core::rules;
 use leptos::prelude::*;
+use std::cmp::Reverse;
 use wasm_bindgen_futures::spawn_local;
 
 /// One of the form's pickers: what it is called, the kinds of entity it takes, and whether it
@@ -200,7 +202,7 @@ pub fn spec(filled: &Filled, known: &Known, scope: Option<ScopeChoice>) -> Resul
 fn held() -> Known {
     let decisions = store::decisions();
     let mut entities: Vec<(EntityId, Kind)> = store::tasks().iter().map(|(t, _)| (t.id(), Kind::Task)).collect();
-    entities.extend(store::messages().iter().map(|m| (m.id(), Kind::Message)));
+    entities.extend(store::messages().iter().map(|(placement, _)| (placement.id(), Kind::Message)));
     entities.extend(decisions.iter().map(|d| (d.id(), Kind::Decision)));
     let numbers = decisions.iter().filter_map(|d| Some((d.id(), d.number().ok()?))).collect();
     Known { entities, numbers, former_ids: FormerIds::default() }
@@ -222,6 +224,12 @@ async fn known(typed: &[&str]) -> Result<Known, String> {
 /// How many messages a picker's list offers, the newest; the start of any message's id names it.
 const MESSAGES_OFFERED: usize = 200;
 
+/// Where the message `id`, written at `written`, comes among those a picker offers: the newest first, and
+/// those of one millisecond by their ids, since the page's query gives them in no order.
+fn place(written: i64, id: EntityId) -> (Reverse<i64>, EntityId) {
+    (Reverse(written), id)
+}
+
 /// The groups of a picker's list, each a heading and its entities' ids and names: tasks by title,
 /// those still to do first; the newest messages.
 fn offered(slot: Slot) -> Vec<(&'static str, Vec<(EntityId, String)>)> {
@@ -242,14 +250,17 @@ fn offered(slot: Slot) -> Vec<(&'static str, Vec<(EntityId, String)>)> {
     }
     if slot.kinds.contains(&Kind::Message) {
         let mut messages = store::messages();
-        messages.sort_by_key(|m| std::cmp::Reverse(m.created().unwrap_or(0)));
+        messages.sort_by_cached_key(|(placement, (_, written, _))| {
+            place(messages::written_at(written).unwrap_or(0), placement.id())
+        });
         let named = messages
             .iter()
             .take(MESSAGES_OFFERED)
             .map(|m| {
                 let author = message_row::author(m);
-                let text = references::plain(&ops::text(m.content()).unwrap_or_default());
-                (m.id(), format!("{author} “{}”", fmt::truncate(&text, 60)))
+                let (placement, (said, ..)) = m;
+                let text = references::plain(&ops::text(said.content()).unwrap_or_default());
+                (placement.id(), format!("{author} “{}”", fmt::truncate(&text, 60)))
             })
             .collect();
         groups.push(("messages, newest first", named));
@@ -653,6 +664,13 @@ mod tests {
 
     fn id(n: u8) -> EntityId {
         EntityId::from_bytes([n; 32])
+    }
+
+    #[test]
+    fn the_messages_offered_are_the_newest_first_and_by_their_ids_where_two_are_of_one_millisecond() {
+        let mut offered = [(1, id(1)), (2, id(3)), (3, id(4)), (2, id(2))];
+        offered.sort_by_key(|(written, id)| place(*written, *id));
+        assert_eq!(offered, [(3, id(4)), (2, id(2)), (2, id(3)), (1, id(1))]);
     }
 
     /// Three tasks, a message and a decision, D7; the first two tasks' ids start alike.

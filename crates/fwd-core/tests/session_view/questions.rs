@@ -4,6 +4,8 @@
 //! by id.
 
 use super::*;
+use ankurah_commons::property::Timestamp;
+use ankurah_commons::records::Created;
 use fwd_core::ops::Amend;
 use fwd_core::project::Paths;
 use fwd_core::project_graph::ProjectRecord;
@@ -41,7 +43,8 @@ async fn a_question_edited_since_it_was_asked_is_dated_by_the_edit_and_is_fresh_
     // Asked on 2026-11-13, as far as the question says.
     let (asked, asked_at) = (1_794_600_000_000, "2026-11-13T20:00:00Z");
     let trx = t.alpha.begin();
-    trx.edit(&t.alpha.get::<MessageRoutingView>(question).await?)?.created()?.set(&asked)?;
+    let placement: PlacementView = t.alpha.get(question).await?;
+    trx.edit_part::<Created>(&placement).await?.created()?.set(&Timestamp::from_unix_millis(asked))?;
     trx.commit().await?;
     // The tags of the question's row, each with the time it gives.
     let tags = || async {
@@ -54,7 +57,13 @@ async fn a_question_edited_since_it_was_asked_is_dated_by_the_edit_and_is_fresh_
     assert_eq!(Freshness::since(asked), Freshness::Old);
 
     ops::edit_message(&t.alpha, t.lead, question, "Is the backoff doubled, or capped at two seconds?").await?;
-    let edited = t.alpha.get::<MessageRoutingView>(question).await?.edited()?.expect("an edit says when it was made");
+    let edited = t
+        .alpha
+        .get::<(PlacementView, MessageRoutingView)>(question)
+        .await?
+        .1
+        .edited()?
+        .expect("an edit says when it was made");
     let [asking, touched] = &tags().await?[..] else {
         panic!("the tag that says it was asked, then when it was touched")
     };
@@ -173,26 +182,11 @@ async fn a_cited_record_is_named_and_linked_and_no_id_shows() -> Result<()> {
     // can hold.
     let gone = EntityId::from_bytes([7; 32]);
     let trx = t.alpha.begin();
-    trx.create(&MessageRouting {
-        project: t.alpha.project(),
-        author: Ref::new(t.lead),
-        content: format!("Was [[{}]] ever finished, and by whom?", gone.to_base64()),
-        priority: MessagePriority::Now,
-        status: MessageStatus::Active,
-        created: 1,
-        context: Json::new(json!({"to": t.tester.to_base64()})),
-        task: None,
-        anchor: None,
-        scope: None,
-        decision: None,
-        reply_to: None,
-        thread: None,
-        resolved: None,
-        resolved_by: None,
-        edited: None,
-        edited_by: None,
-    })
-    .await?;
+    let words = format!("Was [[{}]] ever finished, and by whom?", gone.to_base64());
+    let (placement, said, written, routing) = message::by_hand(t.alpha.project(), t.lead, 1, &words);
+    let context = Json::new(json!({"to": t.tester.to_base64()}));
+    let routing = MessageRouting { priority: MessagePriority::Now, context, ..routing };
+    trx.create(&(placement, said, written, routing)).await?;
     trx.commit().await?;
 
     let json = view(&t.alpha, Reader::Identity("tester")).await?;

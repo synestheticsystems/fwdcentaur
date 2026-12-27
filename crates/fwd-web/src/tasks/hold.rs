@@ -9,7 +9,8 @@ use crate::followed::Answer;
 use crate::{fmt, references, store};
 use ankurah::property::PropertyAccessError;
 use ankurah::EntityId;
-use fwd_core::model::{MessageRoutingView, TaskStatus};
+use fwd_core::messages::MessageParts;
+use fwd_core::model::{PlacementView, TaskStatus};
 use leptos::prelude::*;
 
 /// What the page says where the reason of a hold could not be read.
@@ -51,7 +52,9 @@ pub fn reason(id: EntityId) -> Memo<Option<Reason>> {
             return None;
         }
         let messages = store::messages();
-        let on_it = |m: &&MessageRoutingView| m.task().ok().flatten().and_then(|r| r.id().ok()) == Some(id);
+        let on_it = |(_, (_, _, routing)): &&(PlacementView, MessageParts)| {
+            routing.task().ok().flatten().and_then(|r| r.id().ok()) == Some(id)
+        };
         let read = fwd_core::hold::reason(messages.iter().filter(on_it));
         Some(Reason::of(read, store::messages_answer()))
     })

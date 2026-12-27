@@ -6,14 +6,14 @@
 //! move to the Commons' edges. Each wording given makes a quotation, so an intention reworded keeps
 //! the quotations of its words before, and its latest says whose words it holds now.
 
-use super::{at, principal_ref};
+use crate::lifecycle::{at, created, principal_ref};
 use crate::model::{Placement, PlacementView, RelationKind, RelationStatus};
 use crate::ops;
 use crate::project_graph::{Followed, ProjectGraph, ProjectTransaction};
 use crate::rules;
 use ankurah::property::{PropertyAccessError, PropertyError};
 use ankurah::EntityId;
-use ankurah_commons::records::{Attribution, AttributionView, Created, CreatedView};
+use ankurah_commons::records::{Attribution, AttributionView, CreatedView};
 use ankurah_commons::text::{Quotation, QuotationView};
 use anyhow::Result;
 use serde_json::json;
@@ -36,8 +36,7 @@ pub(super) async fn quote_given(
 ) -> Result<()> {
     let said = (speaker == by).then(|| at(now));
     let quotation = Quotation { text: words, said, source: None };
-    let created = Created { created: at(now), by: principal_ref(by) };
-    let (made, _, _) = trx.create(&(Placement { project: trx.project() }, quotation, created)).await?;
+    let (made, _, _) = trx.create(&(Placement { project: trx.project() }, quotation, created(by, now))).await?;
     // Added before the quotation's id is first asked for, which settles the event that makes it, so
     // that one event carries the quotation whole.
     if speaker != by {

@@ -14,6 +14,7 @@ use crate::referents::{Child, Listing, Models};
 use crate::thread::{self, Actions, Link, Model, Query, RowAt, ThreadState};
 use crate::{empty, fmt, labels, steps, store};
 use ankurah::EntityId;
+use fwd_core::messages;
 use fwd_core::model::{NotificationType, RelationKind, RelationStatus, TaskParts, TaskView};
 use fwd_core::ops;
 use leptos::prelude::*;
@@ -82,15 +83,15 @@ pub fn open(parent: EntityId, link: Link) -> Option<Query> {
 /// The messages beneath the task `parent` through `link`.
 pub fn listing(parent: EntityId, link: Link, query: Option<&Query>) -> Listing<EntityId, Model, Link> {
     match link {
-        Link::Comments => thread::from_messages(query, |m| {
-            let on_task = m.task().ok().flatten().and_then(|r| r.id().ok()) == Some(parent);
-            let answers_another = m.reply_to().ok().flatten().is_some();
+        Link::Comments => thread::from_messages(query, |(placement, (message, written, routing))| {
+            let on_task = routing.task().ok().flatten().and_then(|r| r.id().ok()) == Some(parent);
+            let answers_another = message.reply_to().ok().flatten().is_some();
             (on_task && !answers_another).then(|| Child {
-                id: m.id(),
+                id: placement.id(),
                 models: Models::one(Model::Message),
                 link,
                 label: String::new(),
-                created: m.created().unwrap_or(0),
+                created: messages::written_at(written).unwrap_or(0),
             })
         }),
         Link::Concerns => concerning(parent, link),
@@ -130,7 +131,9 @@ fn concerning(parent: EntityId, link: Link) -> Listing<EntityId, Model, Link> {
             models: Models::one(Model::Message),
             link,
             label: if proposed { "about it (proposed)".into() } else { "about it".into() },
-            created: store::message(id).and_then(|m| m.created().ok()).unwrap_or(made),
+            created: store::message(id)
+                .and_then(|(_, (_, written, _))| messages::written_at(&written).ok())
+                .unwrap_or(made),
         })
         .collect();
     Listing::Ready(children)

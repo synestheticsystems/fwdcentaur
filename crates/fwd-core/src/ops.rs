@@ -7,7 +7,7 @@
 
 use crate::former_ids::FormerIds;
 pub use crate::hold::{hold, release};
-use crate::messages::{self, NewMessage};
+use crate::messages::{self, MessageParts, NewMessage};
 use crate::model::*;
 use crate::naming;
 pub use crate::project_graph::text;
@@ -1937,7 +1937,7 @@ pub async fn remove_step(
     m.closed()?.set(&Some(t))?;
     m.closed_reason()?.set(&Some(reason.to_string()))?;
     for id in &retired.messages {
-        set_message_status(&trx, &messages, *id, MessageStatus::Resolved, by, t)?;
+        set_message_status(&trx, &messages, *id, MessageStatus::Resolved, by, t).await?;
     }
     for (id, status) in &retired.steps {
         set_step_status(&trx, &relations, *id, *status, by, t)?;
@@ -1950,12 +1950,14 @@ pub async fn remove_step(
 // A step and its highlight's first thread
 
 /// A message as `rules::move_step_and_thread` reads it.
-pub fn thread_message(m: &MessageRoutingView) -> Result<rules::ThreadMessage> {
+pub fn thread_message(
+    (placement, (message, created, routing)): &(PlacementView, MessageParts),
+) -> Result<rules::ThreadMessage> {
     Ok(rules::ThreadMessage {
-        id: m.id(),
-        answers: m.thread()?.is_some() || m.reply_to()?.is_some(),
-        status: m.status()?,
-        created: m.created()?,
+        id: placement.id(),
+        answers: message.thread()?.is_some() || message.reply_to()?.is_some(),
+        status: routing.status()?,
+        created: messages::written_at(created)?,
     })
 }
 
@@ -1966,11 +1968,11 @@ pub fn step_edge(r: &RelationView) -> Result<rules::StepEdge> {
 
 /// The first message of the first thread on the highlight `anchor` (`rules::first_thread`), which
 /// moves with the highlight's steps; none while no one has started a thread on it.
-pub async fn first_thread(graph: &ProjectGraph, anchor: EntityId) -> Result<Option<MessageRoutingView>> {
+pub async fn first_thread(graph: &ProjectGraph, anchor: EntityId) -> Result<Option<(PlacementView, MessageParts)>> {
     let messages = messages_about(graph, "anchor", anchor).await?;
     let on_highlight = messages.iter().map(thread_message).collect::<Result<Vec<_>>>()?;
     let first = rules::first_thread(&on_highlight);
-    Ok(messages.into_iter().find(|m| Some(m.id()) == first))
+    Ok(messages.into_iter().find(|(placement, _)| Some(placement.id()) == first))
 }
 
 /// The messages on the highlight `anchor` and its `step_of` relations: what moves together when one
@@ -1980,11 +1982,11 @@ pub async fn first_thread(graph: &ProjectGraph, anchor: EntityId) -> Result<Opti
 async fn highlight_parts(
     graph: &ProjectGraph,
     anchor: EntityId,
-) -> Result<(Vec<MessageRoutingView>, Vec<RelationView>)> {
+) -> Result<(Vec<(PlacementView, MessageParts)>, Vec<RelationView>)> {
     let steps = graph.relations_from(anchor, Some(RelationKind::StepOf)).await?;
     let messages = messages_about(graph, "anchor", anchor).await?;
     Ok((
-        messages.into_iter().filter(|m| graph.owns(m)).collect(),
+        messages.into_iter().filter(|(placement, _)| graph.owns(placement)).collect(),
         steps.into_iter().filter(|r| graph.owns(r)).collect(),
     ))
 }
@@ -1996,7 +1998,7 @@ async fn write_changes(
     graph: &ProjectGraph,
     by: EntityId,
     changes: &rules::Changes,
-    messages: &[MessageRoutingView],
+    messages: &[(PlacementView, MessageParts)],
     relations: &[RelationView],
 ) -> Result<()> {
     if changes.is_empty() {
@@ -2005,7 +2007,7 @@ async fn write_changes(
     let t = now();
     let trx = graph.begin();
     if let Some((id, status)) = changes.message {
-        set_message_status(&trx, messages, id, status, by, t)?;
+        set_message_status(&trx, messages, id, status, by, t).await?;
     }
     for (id, status) in &changes.steps {
         set_step_status(&trx, relations, *id, *status, by, t)?;
@@ -2016,16 +2018,19 @@ async fn write_changes(
 
 /// Moves the message `id`, one of `messages`, to `status` in `trx`: resolved, with `by` and the
 /// time `t` as who resolved it and when, or back to active, forgetting both.
-fn set_message_status(
+async fn set_message_status(
     trx: &ProjectTransaction,
-    messages: &[MessageRoutingView],
+    messages: &[(PlacementView, MessageParts)],
     id: EntityId,
     status: MessageStatus,
     by: EntityId,
     t: i64,
 ) -> Result<()> {
-    let view = messages.iter().find(|m| m.id() == id).ok_or_else(|| anyhow!("message {id} is not loaded"))?;
-    messages::set_status(trx, view, status, by, t)
+    let (placement, _) = messages
+        .iter()
+        .find(|(placement, _)| placement.id() == id)
+        .ok_or_else(|| anyhow!("message {id} is not loaded"))?;
+    messages::set_status(trx, placement, status, by, t).await
 }
 
 /// Moves the step `id`, one of `relations`, to `status` in `trx`: checked, with `by` and the time
@@ -2902,9 +2907,10 @@ pub const FIRST_OF_STEP_KEY: &str = "first_of_step";
 /// and never carried on to a reply.
 pub const TAKEN_OFF_KEY: &str = "taken_off";
 
-/// Where a message points. Subjects are typed fields on the component; whom it asks, and whom an
-/// act on an intention took it off, live in `context`. The intention a comment is on is neither: a
-/// `concerns` relation joins the comment to it ([`Post::concerning`]; docs/DECISIONS.md, D274).
+/// Where a message points. Subjects are typed fields of its [`MessageRouting`]; whom it asks, and whom
+/// an act on an intention took it off, live in that component's `context`. The intention a comment is
+/// on is neither: a `concerns` relation joins the comment to it ([`Post::concerning`];
+/// docs/DECISIONS.md, D274).
 #[derive(Debug, Clone, Default)]
 pub struct MessageContext {
     pub task_id: Option<EntityId>,
@@ -2933,16 +2939,17 @@ pub struct MessageContext {
 }
 
 impl MessageContext {
-    pub fn from_view(m: &MessageRoutingView) -> Result<Self> {
-        let context: Value = m.context()?.into();
+    /// Where the message a read hands out points.
+    pub fn from_view((placement, (message, _, routing)): &(PlacementView, MessageParts)) -> Result<Self> {
+        let context: Value = routing.context()?.into();
         let id_at = |key: &str| context.get(key).and_then(Value::as_str).and_then(|s| s.parse::<EntityId>().ok());
         Ok(Self {
-            task_id: m.task()?.map(|r| r.id()).transpose()?,
-            anchor_id: m.anchor()?.map(|r| r.id()).transpose()?,
-            scope_id: m.scope()?.map(|r| r.id()).transpose()?,
-            decision_id: m.decision()?.map(|r| r.id()).transpose()?,
+            task_id: routing.task()?.map(|r| r.id()).transpose()?,
+            anchor_id: routing.anchor()?.map(|r| r.id()).transpose()?,
+            scope_id: routing.scope()?.map(|r| r.id()).transpose()?,
+            decision_id: routing.decision()?.map(|r| r.id()).transpose()?,
             taken_off: match context.get(TAKEN_OFF_KEY) {
-                Some(listed) => principals_listed(m.id(), listed)?,
+                Some(listed) => principals_listed(placement.id(), listed)?,
                 None => Vec::new(),
             },
             to: context.get("to").and_then(Value::as_str).map(str::to_string),
@@ -2950,7 +2957,7 @@ impl MessageContext {
             asks_scope: id_at(ASKS_SCOPE_KEY),
             written_in: id_at(WRITTEN_IN_KEY),
             first_of_step: id_at(FIRST_OF_STEP_KEY),
-            reply_to: m.reply_to()?.map(|r| r.id()).transpose()?,
+            reply_to: message.reply_to()?.map(|r| r.id()).transpose()?,
         })
     }
 }
@@ -3125,11 +3132,13 @@ impl Post {
         // A reply inherits its thread root and its subject so participants and topics are one query
         // away, and is made where its thread is, whichever project that is.
         if let Some(reply_to) = mc.reply_to {
-            let Followed::Held { found: parent, .. } = graph.follow::<MessageRoutingView>(reply_to).await? else {
+            let Followed::Held { found: parent, .. } = graph.follow::<(PlacementView, MessageParts)>(reply_to).await?
+            else {
                 bail!("the message being replied to, {reply_to}, is no message the node holds");
             };
-            made_in = graph.graph_of(&parent)?;
-            thread = Some(parent.thread()?.map(|r| r.id()).transpose()?.unwrap_or(reply_to));
+            let (placement, (said, ..)) = &parent;
+            made_in = graph.graph_of(placement)?;
+            thread = Some(said.thread()?.map(|r| r.id()).transpose()?.unwrap_or(reply_to));
             let parent_mc = MessageContext::from_view(&parent)?;
             mc.task_id = mc.task_id.or(parent_mc.task_id);
             mc.anchor_id = mc.anchor_id.or(parent_mc.anchor_id);
@@ -3264,8 +3273,9 @@ impl Post {
 /// what the text no longer names is retracted with the reason, which tells no one. A blank text is
 /// refused, and a text that stores as the message's own changes nothing, not even `edited`.
 pub async fn edit_message(graph: &ProjectGraph, by: EntityId, message: EntityId, content: &str) -> Result<()> {
-    let view: MessageRoutingView = graph.get(message).await.context("the message to edit")?;
-    let author = view.author()?.id()?;
+    let (placement, (said, written, _)): (PlacementView, MessageParts) =
+        graph.get(message).await.context("the message to edit")?;
+    let author = written.by()?.id()?;
     let successors = crate::routing::Successors::load(graph).await?.chain(author);
     match rules::can_edit_message(author, &successors, by) {
         Err(rules::RuleError::NeitherAuthorNorSuccessor { author, successor }) => {
@@ -3290,10 +3300,10 @@ pub async fn edit_message(graph: &ProjectGraph, by: EntityId, message: EntityId,
     let named = resolve_references(graph, by, &found).await?;
     let stored = crate::references::rewrite(content, &found, &named);
     let named = ids_of(&named);
-    if stored == text(view.content())? {
+    if stored == text(said.content())? {
         return Ok(());
     }
-    messages::edit(graph, &view, by, &stored, &named).await
+    messages::edit(graph, &placement, by, &stored, &named).await
 }
 
 /// The ids of what `named` names, in order, as the `mention` relations beside a text point at them.
@@ -3603,12 +3613,13 @@ pub async fn unresolve_message(graph: &ProjectGraph, by: EntityId, message: Enti
 /// Resolves `message` (`resolve`) or sets it back to active, with the steps of its highlight when
 /// it is the first message of the highlight's first thread.
 async fn move_message(graph: &ProjectGraph, by: EntityId, message: EntityId, resolve: bool) -> Result<rules::Changes> {
-    let view: MessageRoutingView = graph.get(message).await.context("that message")?;
-    let (mut messages, relations) = match view.anchor()? {
+    let view: (PlacementView, MessageParts) = graph.get(message).await.context("that message")?;
+    let (_, (_, _, routing)) = &view;
+    let (mut messages, relations) = match routing.anchor()? {
         Some(anchor) => highlight_parts(graph, anchor.id()?).await?,
         None => (Vec::new(), Vec::new()),
     };
-    if !messages.iter().any(|m| m.id() == message) {
+    if !messages.iter().any(|(placement, _)| placement.id() == message) {
         messages.push(view.clone());
     }
     let on_highlight = messages.iter().map(thread_message).collect::<Result<Vec<_>>>()?;
@@ -3620,15 +3631,18 @@ async fn move_message(graph: &ProjectGraph, by: EntityId, message: EntityId, res
 }
 
 /// Messages whose `field` (`task`, `anchor`, `scope`, `decision`, `thread` or `reply_to`) points
-/// at `id`, oldest first, whichever project wrote them (`ProjectGraph::messages_about`): a message
-/// about a record is a connection to it. A list of a project's messages is that project's alone.
-pub async fn messages_about(graph: &ProjectGraph, field: &str, id: EntityId) -> Result<Vec<MessageRoutingView>> {
+/// at `id`, in the order of `messages::oldest_first`, whichever project wrote them
+/// (`ProjectGraph::messages_about`): a message about a record is a connection to it. A list of a
+/// project's messages is that project's alone.
+pub async fn messages_about(
+    graph: &ProjectGraph,
+    field: &str,
+    id: EntityId,
+) -> Result<Vec<(PlacementView, MessageParts)>> {
     if !matches!(field, "task" | "anchor" | "scope" | "decision" | "thread" | "reply_to") {
         bail!("messages are looked up by task, anchor, scope, decision, thread or reply_to, not `{field}`");
     }
-    let mut found = graph.messages_about(field, id).await?;
-    found.sort_by_key(|m| m.created().unwrap_or(0));
-    Ok(found)
+    Ok(messages::oldest_first(graph.messages_about(field, id).await?))
 }
 
 pub async fn create_notification(
@@ -4024,6 +4038,8 @@ fn move_note(mv: DecisionMove, comment: &str) -> &str {
 /// comments.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DecisionComment {
+    /// The message, whose id tells two of one millisecond apart.
+    pub id: EntityId,
     /// When it was written, which picks between two moves that raced.
     pub created: i64,
     /// Its `context`, where the comment a move writes names the move ([`MOVE_KEY`]).
@@ -4034,8 +4050,13 @@ pub struct DecisionComment {
 
 impl DecisionComment {
     /// The message `m`, a comment on a decision, as [`closing_note`] reads it.
-    pub fn of(m: &MessageRoutingView) -> Result<Self> {
-        Ok(Self { created: m.created()?, context: m.context()?.into(), text: text(m.content())? })
+    pub fn of((placement, (message, written, routing)): &(PlacementView, MessageParts)) -> Result<Self> {
+        Ok(Self {
+            id: placement.id(),
+            created: messages::written_at(written)?,
+            context: routing.context()?.into(),
+            text: text(message.content())?,
+        })
     }
 }
 
@@ -4048,7 +4069,7 @@ impl DecisionComment {
 /// The comment keeps each reference as the move resolved it, `[[<full id>]]`, and the note is its
 /// text after the words the move opened it with ([`move_note`]). When two moves of the decision
 /// raced, both comments stand (docs/design/data-model.md, Decision), and the later one's note is
-/// given. None for a decision still open, and for one closed before its moves wrote comments,
+/// given, by when each was written and then by its id. None for a decision still open, and for one closed before its moves wrote comments,
 /// whose note is its `closed_reason` alone.
 pub fn closing_note(status: DecisionStatus, comments: &[DecisionComment]) -> Option<&str> {
     let mv = DecisionMove::closing(status)?;
@@ -4056,7 +4077,7 @@ pub fn closing_note(status: DecisionStatus, comments: &[DecisionComment]) -> Opt
     comments
         .iter()
         .filter(|c| c.context.get(MOVE_KEY).and_then(Value::as_str) == Some(named.as_str()))
-        .max_by_key(|c| c.created)
+        .max_by_key(|c| (c.created, c.id))
         .map(|c| move_note(mv, &c.text))
 }
 
@@ -4217,8 +4238,8 @@ pub async fn author_of(graph: &ProjectGraph, id: EntityId) -> Result<Option<Enti
     if let Followed::Held { found, .. } = graph.follow::<TaskView>(id).await? {
         return Ok(Some(found.created_by()?.id()?));
     }
-    if let Followed::Held { found, .. } = graph.follow::<MessageRoutingView>(id).await? {
-        return Ok(Some(found.author()?.id()?));
+    if let Some(author) = messages::author_of(graph, id).await? {
+        return Ok(Some(author));
     }
     if let Followed::Held { found, .. } = graph.follow::<DecisionView>(id).await? {
         return Ok(Some(found.author()?.id()?));
@@ -4303,24 +4324,24 @@ pub fn json_of_scope(s: &ScopeView) -> Result<Value> {
     }))
 }
 
-pub fn json_of_message(m: &MessageRoutingView) -> Result<Value> {
+pub fn json_of_message((placement, (message, written, routing)): &(PlacementView, MessageParts)) -> Result<Value> {
     Ok(json!({
-        "id": m.id().to_base64(),
-        "author": m.author()?.id()?.to_base64(),
-        "created": m.created()?,
-        "content": text(m.content())?,
-        "priority": m.priority()?.to_string(),
-        "status": m.status()?.to_string(),
-        "task": m.task()?.map(|r| r.id()).transpose()?.map(|id| id.to_base64()),
-        "anchor": m.anchor()?.map(|r| r.id()).transpose()?.map(|id| id.to_base64()),
-        "scope": m.scope()?.map(|r| r.id()).transpose()?.map(|id| id.to_base64()),
-        "decision": m.decision()?.map(|r| r.id()).transpose()?.map(|id| id.to_base64()),
-        "reply_to": m.reply_to()?.map(|r| r.id()).transpose()?.map(|id| id.to_base64()),
-        "thread": m.thread()?.map(|r| r.id()).transpose()?.map(|id| id.to_base64()),
-        "context": Value::from(m.context()?),
-        "edited": m.edited()?,
+        "id": placement.id().to_base64(),
+        "author": written.by()?.id()?.to_base64(),
+        "created": messages::written_at(written)?,
+        "content": text(message.content())?,
+        "priority": routing.priority()?.to_string(),
+        "status": routing.status()?.to_string(),
+        "task": routing.task()?.map(|r| r.id()).transpose()?.map(|id| id.to_base64()),
+        "anchor": routing.anchor()?.map(|r| r.id()).transpose()?.map(|id| id.to_base64()),
+        "scope": routing.scope()?.map(|r| r.id()).transpose()?.map(|id| id.to_base64()),
+        "decision": routing.decision()?.map(|r| r.id()).transpose()?.map(|id| id.to_base64()),
+        "reply_to": message.reply_to()?.map(|r| r.id()).transpose()?.map(|id| id.to_base64()),
+        "thread": message.thread()?.map(|r| r.id()).transpose()?.map(|id| id.to_base64()),
+        "context": Value::from(routing.context()?),
+        "edited": routing.edited()?,
         // Who last edited its text: its author, or an agent that succeeded its author.
-        "edited_by": m.edited_by()?.map(|r| r.id()).transpose()?.map(|id| id.to_base64()),
+        "edited_by": routing.edited_by()?.map(|r| r.id()).transpose()?.map(|id| id.to_base64()),
     }))
 }
 
@@ -4435,7 +4456,7 @@ impl Kind {
     async fn ids(self, graph: &ProjectGraph, prefix: &str, formerly: &[EntityId]) -> Result<Vec<EntityId>> {
         Ok(match self {
             Kind::Task => graph.ids_starting::<TaskView>(prefix, formerly).await?,
-            Kind::Message => graph.ids_starting::<MessageRoutingView>(prefix, formerly).await?,
+            Kind::Message => graph.ids_starting::<(PlacementView, MessageRoutingView)>(prefix, formerly).await?,
             Kind::Decision => graph.ids_starting::<DecisionView>(prefix, formerly).await?,
             Kind::Scope => graph.ids_starting::<ScopeView>(prefix, formerly).await?,
             Kind::Anchor => graph.ids_starting::<CodeAnchorView>(prefix, formerly).await?,
@@ -4457,7 +4478,9 @@ impl Kind {
     ) -> Result<Vec<(EntityId, EntityId)>> {
         Ok(match self {
             Kind::Task => graph.ids_in_every_project::<TaskView>(prefix, formerly).await?,
-            Kind::Message => graph.ids_in_every_project::<MessageRoutingView>(prefix, formerly).await?,
+            Kind::Message => {
+                graph.ids_in_every_project::<(PlacementView, MessageRoutingView)>(prefix, formerly).await?
+            }
             Kind::Decision => graph.ids_in_every_project::<DecisionView>(prefix, formerly).await?,
             Kind::Scope => graph.ids_in_every_project::<ScopeView>(prefix, formerly).await?,
             Kind::Anchor => graph.ids_in_every_project::<CodeAnchorView>(prefix, formerly).await?,
@@ -4480,7 +4503,7 @@ impl Kind {
         }
         match self {
             Kind::Task => held::<TaskView>(graph, id).await,
-            Kind::Message => held::<MessageRoutingView>(graph, id).await,
+            Kind::Message => held::<(PlacementView, MessageRoutingView)>(graph, id).await,
             Kind::Decision => held::<DecisionView>(graph, id).await,
             Kind::Scope => held::<ScopeView>(graph, id).await,
             Kind::Anchor => held::<CodeAnchorView>(graph, id).await,

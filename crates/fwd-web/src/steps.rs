@@ -191,9 +191,11 @@ pub fn checked_with<I: Copy + Ord>(
 /// so that its resolve button says so. A message on no highlight checks none, and its button reads
 /// nothing more.
 pub fn checked_by_resolving(message: EntityId) -> Vec<EntityId> {
-    let highlight = store::message(message).and_then(|m| m.anchor().ok().flatten()).and_then(|r| r.id().ok());
+    let highlight = store::message(message)
+        .and_then(|(_, (_, _, routing))| routing.anchor().ok().flatten())
+        .and_then(|r| r.id().ok());
     let Some(highlight) = highlight else { return Vec::new() };
-    let first = anchor_row::first_thread(highlight).map(|m| m.id());
+    let first = anchor_row::first_thread(highlight).map(|(placement, _)| placement.id());
     checked_with(message, Some(highlight), first, edges(&store::relations_of(highlight)))
 }
 
@@ -406,7 +408,8 @@ pub fn Steps(task: EntityId) -> impl IntoView {
         let (edge, entity) = (step.edge, step.entity);
         let checked = Memo::new(move |_| steps.with(|all| all.iter().any(|s| s.edge == edge && s.checked)));
         // The first thread on a highlight, which the box moves with the step; none for any other step.
-        let thread = Memo::new(move |_| anchor_row::first_thread(entity).and_then(|m| m.status().ok()));
+        let thread =
+            Memo::new(move |_| anchor_row::first_thread(entity).and_then(|(_, (_, _, routing))| routing.status().ok()));
         let pressing = move || box_words(checked.get(), thread.get().is_some());
         let models = Memo::new(move |_| modes::models_of(entity));
         let open = Memo::new(move |_| expanded.with(|e| e.contains(&edge)));

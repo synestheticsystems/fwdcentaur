@@ -41,6 +41,8 @@ use crate::session::graph;
 use crate::store;
 use ankurah::signals::Get as AnkurahGet;
 use ankurah::EntityId;
+use ankurah_commons::messaging::MessageView;
+use ankurah_commons::records::CreatedView;
 use fwd_core::model::*;
 use fwd_core::ops;
 use fwd_core::query::with_id;
@@ -227,10 +229,10 @@ impl Note {
         let unread = status == Some(NotificationStatus::Unread);
         let (t, at, priority) = (n.notification_type().ok(), ops::notification_time(n), n.priority().ok());
         let placed = |message: EntityId| {
-            let m = store::message(message)?;
+            let (_, (said, ..)) = store::message(message)?;
             Some(Placed {
-                reply_to: m.reply_to().ok().flatten().and_then(|r| r.id().ok()),
-                thread: m.thread().ok().flatten().and_then(|r| r.id().ok()),
+                reply_to: said.reply_to().ok().flatten().and_then(|r| r.id().ok()),
+                thread: said.thread().ok().flatten().and_then(|r| r.id().ok()),
             })
         };
         Some(Note::read(n.id(), t, unread, &target, &originator, at, priority, placed))
@@ -859,8 +861,9 @@ pub fn answered_by(
 /// as answered.
 pub fn answers(reader: EntityId) -> (Memo<HashSet<EntityId>>, RwSignal<bool>) {
     let answered = RwSignal::new(false);
-    let query =
-        with_id("author = ?", reader).ok().and_then(|selection| graph().query::<MessageRoutingView>(selection).ok());
+    let query = with_id("Created::by = ?", reader)
+        .ok()
+        .and_then(|selection| graph().query::<(PlacementView, (MessageView, CreatedView))>(selection).ok());
     if let Some(query) = query.clone() {
         spawn_local(async move {
             if let Err(e) = query.wait_durable_answered().await {
@@ -875,10 +878,10 @@ pub fn answers(reader: EntityId) -> (Memo<HashSet<EntityId>>, RwSignal<bool>) {
         let Some(query) = &query else { return HashSet::new() };
         answered_by(
             reader,
-            query.get().iter().filter_map(|m| {
-                let author = m.author().ok()?.id().ok()?;
-                let reply_to = m.reply_to().ok().flatten().and_then(|r| r.id().ok());
-                let thread = m.thread().ok().flatten().and_then(|r| r.id().ok());
+            query.get().iter().filter_map(|(_, (said, written))| {
+                let author = written.by().ok()?.id().ok()?;
+                let reply_to = said.reply_to().ok().flatten().and_then(|r| r.id().ok());
+                let thread = said.thread().ok().flatten().and_then(|r| r.id().ok());
                 Some((author, reply_to, thread))
             }),
         )
@@ -918,12 +921,12 @@ impl Holds for StoreHolds<'_> {
     fn facts(&self, kind: Kind, subject: EntityId) -> Facts {
         match kind {
             Kind::Question => match store::message(subject) {
-                Some(m) => Facts {
+                Some((_, (_, _, routing))) => Facts {
                     subject: Subject::Question {
-                        open: m.status().ok() == Some(MessageStatus::Active),
+                        open: routing.status().ok() == Some(MessageStatus::Active),
                         answered: self.answered.contains(&subject),
                     },
-                    scope: question_scope(&m),
+                    scope: question_scope(&routing),
                     cites: Vec::new(),
                 },
                 None => Facts::absent(),
@@ -970,7 +973,7 @@ impl Holds for StoreHolds<'_> {
     }
 
     fn resolved(&self, first: EntityId) -> bool {
-        store::message(first).is_some_and(|m| m.status().ok() == Some(MessageStatus::Resolved))
+        store::message(first).is_some_and(|(_, (_, _, routing))| routing.status().ok() == Some(MessageStatus::Resolved))
     }
 }
 
@@ -993,7 +996,7 @@ pub fn task_scope(task: EntityId) -> Option<EntityId> {
     store::scopes_of_task(task).first().copied()
 }
 
-/// The scope a question's work is in: the scope it asks, for one asked of no one in particular;
+/// The scope the work of a question, whose routing is `m`, is in: the scope it asks, for one asked of no one in particular;
 /// else the scope it names, the scope its task is worked in, or the scope its decision governs,
 /// as the Questions page places it (`questions.rs`).
 pub fn question_scope(m: &MessageRoutingView) -> Option<EntityId> {

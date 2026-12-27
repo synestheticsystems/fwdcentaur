@@ -3,6 +3,7 @@
 //! comments of the tasks on hold it shows, and of no other.
 
 use super::*;
+use ankurah_commons::messaging::Message;
 use fwd_core::hold::HELD;
 
 /// What the view of `s1` listens to of the comments on tasks.
@@ -52,7 +53,7 @@ async fn an_edit_of_a_holds_comment_wakes_the_view_with_no_change_to_the_task() 
     for read in &reads {
         following.until(read, 1).await;
     }
-    let comment = ops::messages_about(&t.alpha, "task", task).await?.remove(0).id();
+    let comment = ops::messages_about(&t.alpha, "task", task).await?.remove(0).0.id();
     ops::edit_message(&t.alpha, t.lead, comment, "waits for the review").await?;
     assert_eq!(following.next().await, Some(LiveRead::CommentsOnTask(task)));
     assert_eq!(on_hold(&t, 0).await?.0, [(json!("Draw the panel"), json!("waits for the review"))]);
@@ -75,30 +76,6 @@ async fn what_a_reason_names_is_shown_by_name() -> Result<()> {
     Ok(())
 }
 
-/// A message that leaves out when it was written: a component of the label of
-/// `fwd_core::model::MessageRouting`, so that it is read as one, with fewer properties.
-mod sparse {
-    use ankurah::property::{Json, Ref};
-    use ankurah::Component;
-    use fwd_core::model::{MessagePriority, MessageStatus, Principal, Project, Task};
-    use serde::{Deserialize, Serialize};
-
-    #[derive(Component, Debug, Clone, Serialize, Deserialize)]
-    #[component(label = "message", no_ffi)]
-    pub struct MessageRouting {
-        pub project: Ref<Project>,
-        pub author: Ref<Principal>,
-        #[active_type(YrsString)]
-        pub content: String,
-        #[active_type(LWW)]
-        pub priority: MessagePriority,
-        #[active_type(LWW)]
-        pub status: MessageStatus,
-        pub task: Option<Ref<Task>>,
-        pub context: Json,
-    }
-}
-
 /// A comment of a hold that does not read sets its task among those the view says it could not read,
 /// with no row, and the view listens to that task's comments all the same: once the comment reads, the
 /// task alone unchanged, the view is woken and draws the row with its reason. So it is for a task a
@@ -110,18 +87,8 @@ async fn a_task_whose_reason_does_not_read_is_drawn_once_it_does() -> Result<()>
         let task = t.assigned("Draw the panel", false, false).await?;
         ops::hold(&t.alpha, t.lead, task, "waits for the merge of pull request 12").await?;
         let trx = t.node.begin();
-        let comment = trx
-            .create(&sparse::MessageRouting {
-                project: t.alpha.project(),
-                author: Ref::new(t.lead),
-                content: "waits for the review".into(),
-                priority: MessagePriority::Next,
-                status: MessageStatus::Active,
-                task: Some(Ref::new(task)),
-                context: Json::new(json!({ ops::MOVE_KEY: HELD })),
-            })
-            .await?
-            .id();
+        let unread = unreadable_message::on_task(t.alpha.project(), task, t.lead, i64::MAX, "waits for the review");
+        let comment = trx.create(&unread).await?.0.id();
         trx.commit().await?;
         // The lead's group is the first; once it retires, its group stands after the active ones.
         let group = if retired {
@@ -138,7 +105,9 @@ async fn a_task_whose_reason_does_not_read_is_drawn_once_it_does() -> Result<()>
             following.until(read, 1).await;
         }
         let trx = t.alpha.begin();
-        trx.edit(&t.alpha.get::<MessageRoutingView>(comment).await?)?.created()?.set(&i64::MAX)?;
+        let comment: PlacementView = t.alpha.get(comment).await?;
+        let routing = trx.edit_part::<MessageRouting>(&comment).await?;
+        routing.context()?.set(&Json::new(json!({ ops::MOVE_KEY: HELD })))?;
         trx.commit().await?;
         assert_eq!(following.next().await, Some(LiveRead::CommentsOnTask(task)), "retired: {retired}");
         let row = (json!("Draw the panel"), json!("waits for the review"));
@@ -156,9 +125,9 @@ async fn the_reason_a_migration_carried_over_is_shown_as_it_was_typed() -> Resul
         let task = t.assigned("Draw the panel", false, false).await?;
         ops::hold(&t.alpha, t.lead, task, "for no reason that stands").await?;
         let trx = t.alpha.begin();
-        let comment = trx.edit(&ops::messages_about(&t.alpha, "task", task).await?.remove(0))?;
-        comment.content()?.replace(typed)?;
-        comment.add_components(Migrated { migration: "ankurah-0.10/hold-reason".into() }).await?;
+        let (comment, _) = ops::messages_about(&t.alpha, "task", task).await?.remove(0);
+        trx.edit_part::<Message>(&comment).await?.content()?.replace(typed)?;
+        trx.edit(&comment)?.add_components(Migrated { migration: "ankurah-0.10/hold-reason".into() }).await?;
         trx.commit().await?;
         assert!(on_hold(&t, 0).await?.0.contains(&(json!("Draw the panel"), json!(typed))), "{typed}");
     }

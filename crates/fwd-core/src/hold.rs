@@ -9,12 +9,14 @@
 //! comments; how those are got is each reader's own: natively [`reason_of`] reads them, and the page
 //! has them from its standing query of messages.
 
+use crate::messages::{self, MessageParts};
 use crate::model::*;
 use crate::ops::{self, MOVE_KEY};
 use crate::project_graph::{text, ProjectGraph, ProjectGraphError};
 use crate::rules::{self, Verb};
 use ankurah::property::PropertyAccessError;
 use ankurah::EntityId;
+use ankurah_commons::messaging::MessageView;
 use anyhow::Result;
 use serde_json::Value;
 
@@ -70,21 +72,21 @@ pub async fn release(graph: &ProjectGraph, task: EntityId) -> Result<TaskStatus>
 /// latest is blank, which is no reason and in whose place no earlier hold's is given. An error where
 /// one of them does not read, so that no reader takes a reason it could not read for none.
 pub fn reason<'a>(
-    comments: impl IntoIterator<Item = &'a MessageRoutingView>,
+    comments: impl IntoIterator<Item = &'a (PlacementView, MessageParts)>,
 ) -> Result<Option<String>, PropertyAccessError> {
-    let mut latest: Option<((i64, EntityId), &MessageRoutingView)> = None;
-    for comment in comments {
-        let context: Value = comment.context()?.into();
+    let mut latest: Option<((i64, EntityId), &MessageView)> = None;
+    for (placement, (said, created, routing)) in comments {
+        let context: Value = routing.context()?.into();
         if context.get(MOVE_KEY).and_then(Value::as_str) != Some(HELD) {
             continue;
         }
-        let written = (comment.created()?, comment.id());
+        let written = (messages::written_at(created)?, placement.id());
         if latest.is_none_or(|(latest, _)| latest < written) {
-            latest = Some((written, comment));
+            latest = Some((written, said));
         }
     }
-    let Some((_, comment)) = latest else { return Ok(None) };
-    Ok(Some(text(comment.content())?).filter(|reason| !reason.trim().is_empty()))
+    let Some((_, said)) = latest else { return Ok(None) };
+    Ok(Some(text(said.content())?).filter(|reason| !reason.trim().is_empty()))
 }
 
 /// The reason `task` is on hold for ([`reason`]), read from the comments on it wherever they were

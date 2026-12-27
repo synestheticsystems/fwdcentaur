@@ -42,6 +42,7 @@ use crate::thread::{self, Model, OpenQueries, ThreadState};
 use crate::whose::{self, Found, WhosePicker};
 use crate::{ask, session, store};
 use ankurah::EntityId;
+use fwd_core::messages::{self, MessageParts};
 use fwd_core::model::*;
 use fwd_core::ops;
 use leptos::prelude::*;
@@ -93,7 +94,11 @@ fn QuestionsFor(
     let questions = Memo::new(move |_| {
         let governs: HashMap<EntityId, EntityId> =
             store::decisions().iter().filter_map(|d| Some((d.id(), ops::governs(d).ok().flatten()?))).collect();
-        store::messages().iter().filter_map(|m| Question::of(m, scope_about(m, &governs))).collect::<Vec<_>>()
+        let of = |m: &(PlacementView, MessageParts)| {
+            let (_, (_, _, routing)) = m;
+            Question::of(m, scope_about(routing, &governs))
+        };
+        store::messages().iter().filter_map(of).collect::<Vec<_>>()
     });
     // The question selected, which the page lists whatever the filters.
     let chosen = move || match selected.get() {
@@ -224,8 +229,11 @@ impl Question {
     /// (`scope_about`). A question asked of no one asks the scope it recorded as it was posted
     /// (`ops::ASKS_SCOPE_KEY`), else, from before it recorded one (2026-09-30), the first scope of
     /// its work, and is about the scope it asks alone.
-    fn of(m: &MessageRoutingView, about: Vec<EntityId>) -> Option<Question> {
-        let context: Value = m.context().map(Into::into).unwrap_or(Value::Null);
+    fn of(
+        (placement, (_, written, routing)): &(PlacementView, MessageParts),
+        about: Vec<EntityId>,
+    ) -> Option<Question> {
+        let context: Value = routing.context().map(Into::into).unwrap_or(Value::Null);
         let (asks, about) = if context[ops::ASKS_KEY].as_str() == Some(ops::ASKS_PROJECT) {
             let recorded = context[ops::ASKS_SCOPE_KEY].as_str().and_then(|s| s.parse::<EntityId>().ok());
             let asked = recorded.or_else(|| about.first().copied());
@@ -234,17 +242,17 @@ impl Question {
             (Asks::Principal(context["to"].as_str()?.to_string()), about)
         };
         Some(Question {
-            id: m.id(),
+            id: placement.id(),
             asks,
-            open: m.status().ok() == Some(MessageStatus::Active),
-            priority: m.priority().ok(),
-            created: m.created().unwrap_or(0),
+            open: routing.status().ok() == Some(MessageStatus::Active),
+            priority: routing.priority().ok(),
+            created: messages::written_at(written).unwrap_or(0),
             about,
         })
     }
 }
 
-/// The scopes the message `m` is about, so that the page lists a question under the scopes of the
+/// The scopes the message whose routing is `m` is about, so that the page lists a question under the scopes of the
 /// work it asks about: the scope it names (a question about the scope itself), else the scopes the
 /// task it is about is worked in, each of them, read through the page's index of relations by
 /// their ends (`store::scopes_of_task`), else the scope the decision it is about is attached to

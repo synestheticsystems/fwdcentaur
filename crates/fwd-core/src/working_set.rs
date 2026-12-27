@@ -12,6 +12,7 @@
 //! ([`SessionHoldings`]).
 
 use crate::live_read::LiveRead;
+use crate::messages::{self, MessageParts};
 use crate::model::*;
 use crate::ops::{self, MessageContext, ASKS_KEY, ASKS_PROJECT};
 use crate::project_graph::{InProjectView, ProjectGraph, ProjectGraphError, ProjectRecord};
@@ -463,10 +464,10 @@ impl Read<'_> {
         principals: &[PrincipalView],
     ) -> Result<(Listed, Listed)> {
         let me = p.id();
-        let mut asked: Vec<MessageRoutingView> = graph.open_questions_to(me).await?;
-        let mut candidates: Vec<MessageRoutingView> =
+        let mut asked: Vec<(PlacementView, MessageParts)> = graph.open_questions_to(me).await?;
+        let mut candidates: Vec<(PlacementView, MessageParts)> =
             graph.fetch(questions_by_name(&p.handle()?, ops::holds(p, AgentRole::Triage))?).await?;
-        candidates.retain(|m| asked.iter().all(|a| a.id() != m.id()));
+        candidates.retain(|(m, _)| asked.iter().all(|(a, _)| a.id() != m.id()));
         let mut asked_of_you = Listed::default();
         for m in candidates {
             match MessageContext::from_view(&m) {
@@ -475,7 +476,7 @@ impl Read<'_> {
                         asked.push(m);
                     }
                 }
-                Err(_) => asked_of_you.unreadable.push(m.id()),
+                Err(_) => asked_of_you.unreadable.push(m.0.id()),
             }
         }
         let wrote = graph.open_questions_by(me).await?;
@@ -491,15 +492,15 @@ impl Read<'_> {
     async fn questions_as_records(
         &mut self,
         graph: &ProjectGraph,
-        messages: Vec<MessageRoutingView>,
+        messages: Vec<(PlacementView, MessageParts)>,
         asked_of: bool,
         listed: &mut Listed,
     ) -> Result<()> {
         let mut keyed = Vec::new();
         for m in messages {
             match question_facts(&m) {
-                Ok(facts) => keyed.push((facts, m)),
-                Err(_) => listed.unreadable.push(m.id()),
+                Ok(facts) => keyed.push((facts, m.0)),
+                Err(_) => listed.unreadable.push(m.0.id()),
             }
         }
         keyed.sort_by_key(|(f, m)| (f.priority, Reverse(f.created), m.id()));
@@ -741,16 +742,17 @@ struct QuestionFacts {
     about: Option<EntityId>,
 }
 
-fn question_facts(m: &MessageRoutingView) -> Result<QuestionFacts> {
-    let context = MessageContext::from_view(m)?;
+fn question_facts(question: &(PlacementView, MessageParts)) -> Result<QuestionFacts> {
+    let context = MessageContext::from_view(question)?;
+    let (_, (message, written, routing)) = question;
     Ok(QuestionFacts {
-        author: m.author()?.id()?,
+        author: written.by()?.id()?,
         to: context.to,
-        priority: m.priority()?,
-        created: m.created()?,
-        edited: m.edited()?,
-        content: ops::text(m.content())?,
-        about: m.task()?.map(|r| r.id()).transpose()?,
+        priority: routing.priority()?,
+        created: messages::written_at(written)?,
+        edited: routing.edited()?,
+        content: ops::text(message.content())?,
+        about: context.task_id,
     })
 }
 

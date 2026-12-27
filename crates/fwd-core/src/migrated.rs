@@ -3,9 +3,13 @@
 //! who may never have written the words, so wherever such a comment is shown with its author the
 //! author's name is followed by [`CARRIED_OVER`]. Its text is shown as any comment's is.
 
-use crate::model::MigratedView;
+use crate::model::{MessageRoutingView, MigratedView, PlacementView};
 use crate::project_graph::{ProjectGraph, ProjectGraphError};
 use ankurah::View;
+
+/// A message that carries the mark, as a read of such messages alone takes it, with the routing that says
+/// it is a message.
+pub type MarkedMessage = (PlacementView, (MessageRoutingView, MigratedView));
 
 /// What follows the author's name of a message that carries the mark.
 pub const CARRIED_OVER: &str = "carried over at the migration";

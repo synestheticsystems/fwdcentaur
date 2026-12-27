@@ -42,6 +42,8 @@ use ankurah::signals::{Get as AnkurahGet, Subscribe, SubscriptionGuard};
 use ankurah::{EntityId, LiveQuery, View};
 use fwd_core::dormancy;
 use fwd_core::former_ids::FormerIds;
+use fwd_core::messages::MessageParts;
+use fwd_core::migrated::MarkedMessage;
 use fwd_core::model::*;
 use fwd_core::naming::{self, Named, Settled, Work};
 use fwd_core::ops;
@@ -89,12 +91,12 @@ struct Store {
     /// the page names it.
     scopes: Option<Records<ScopeView>>,
     principals: Option<Records<PrincipalView>>,
-    messages: Option<Records<MessageRoutingView>>,
+    messages: Option<Records<(PlacementView, MessageParts)>>,
     anchors: Option<Records<CodeAnchorView>>,
     decisions: Option<Records<DecisionView>>,
     /// The messages a migration made, of every project, each with its mark: which of the messages
     /// the page shows, from wherever it reads them, are such ([`is_migrated`]). They are few.
-    migrated_messages: Option<LiveQuery<(MessageRoutingView, MigratedView)>>,
+    migrated_messages: Option<LiveQuery<MarkedMessage>>,
     /// Whether the daemon has answered every standing query above (`standing_loaded`).
     answered: ArcRwSignal<bool>,
     /// The ids readers meet that the queries above list no record by, and what the daemon answers
@@ -232,7 +234,7 @@ pub fn open_with(tasks: Tasks, reads: &[Collection]) -> Result<(), String> {
         .then(|| records(&graph, graph.query_all::<PrincipalView>()).map_err(refused("principals")))
         .transpose()?;
     let messages = named(Collection::Messages)
-        .then(|| records(&graph, graph.query_all::<MessageRoutingView>()).map_err(refused("messages")))
+        .then(|| records(&graph, graph.query_all::<(PlacementView, MessageParts)>()).map_err(refused("messages")))
         .transpose()?;
     let anchors = named(Collection::Anchors)
         .then(|| records(&graph, graph.query_all::<CodeAnchorView>()).map_err(refused("anchors")))
@@ -251,7 +253,7 @@ pub fn open_with(tasks: Tasks, reads: &[Collection]) -> Result<(), String> {
         ends.watch(relations_elsewhere.live().live(), RelationRead::MadeElsewhere),
         arrivals.watch(&projects),
     ];
-    watching.extend(migrated_messages.as_ref().map(|query| arrivals.hear(query, |(message, _)| message.id())));
+    watching.extend(migrated_messages.as_ref().map(|query| arrivals.hear(query, |(placement, _)| placement.id())));
     for records in [
         Some(arrivals.watch_records(&tasks)),
         Some(arrivals.watch_records(&relations)),
@@ -323,7 +325,7 @@ fn scope_records(store: &Store) -> &Records<ScopeView> {
 fn principal_records(store: &Store) -> &Records<PrincipalView> {
     opened(&store.principals, Collection::Principals)
 }
-fn message_records(store: &Store) -> &Records<MessageRoutingView> {
+fn message_records(store: &Store) -> &Records<(PlacementView, MessageParts)> {
     opened(&store.messages, Collection::Messages)
 }
 fn anchor_records(store: &Store) -> &Records<CodeAnchorView> {
@@ -333,7 +335,7 @@ fn decision_records(store: &Store) -> &Records<DecisionView> {
     opened(&store.decisions, Collection::Decisions)
 }
 /// The messages a migration made, which the page lists nowhere.
-fn migrated_messages(store: &Store) -> &LiveQuery<(MessageRoutingView, MigratedView)> {
+fn migrated_messages(store: &Store) -> &LiveQuery<MarkedMessage> {
     opened(&store.migrated_messages, Collection::MigratedMessages)
 }
 
@@ -349,7 +351,7 @@ pub fn scopes() -> Vec<ScopeView> {
 pub fn principals() -> Vec<PrincipalView> {
     principal_records(store()).listed.get()
 }
-pub fn messages() -> Vec<MessageRoutingView> {
+pub fn messages() -> Vec<(PlacementView, MessageParts)> {
     message_records(store()).listed.get()
 }
 
@@ -711,7 +713,7 @@ pub fn task(id: EntityId) -> Option<(TaskView, TaskParts)> {
 pub fn scope(id: EntityId) -> Option<ScopeView> {
     look_up(scope_records, id)
 }
-pub fn message(id: EntityId) -> Option<MessageRoutingView> {
+pub fn message(id: EntityId) -> Option<(PlacementView, MessageParts)> {
     look_up(message_records, id)
 }
 pub fn anchor(id: EntityId) -> Option<CodeAnchorView> {
@@ -980,7 +982,7 @@ struct Held {
     tasks: Vec<(TaskView, TaskParts)>,
     relations: Vec<RelationView>,
     scopes: Vec<ScopeView>,
-    messages: Vec<MessageRoutingView>,
+    messages: Vec<(PlacementView, MessageParts)>,
 }
 
 impl Held {
@@ -1260,8 +1262,11 @@ fn dependency(to: EntityId, found: Option<Followed<Option<TaskStatus>>>) -> rule
     }
 }
 
-pub fn message_count(task: EntityId, messages: &[MessageRoutingView]) -> usize {
-    messages.iter().filter(|m| m.task().ok().flatten().and_then(|r| r.id().ok()) == Some(task)).count()
+pub fn message_count(task: EntityId, messages: &[(PlacementView, MessageParts)]) -> usize {
+    let on_it = |(_, (_, _, routing)): &&(PlacementView, MessageParts)| {
+        routing.task().ok().flatten().and_then(|r| r.id().ok()) == Some(task)
+    };
+    messages.iter().filter(on_it).count()
 }
 
 #[cfg(test)]

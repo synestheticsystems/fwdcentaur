@@ -3,13 +3,17 @@
 //! typed reverse queries and a JSON-path query. Every record names its project, and a former id
 //! names the record it was renumbered to.
 
+#[path = "common/message.rs"]
+mod message;
+
 use ankurah::{
     policy::DEFAULT_CONTEXT,
     property::{Json, Ref},
     EntityId, Node, PermissiveAgent,
 };
 use ankurah_commons::git::Repository;
-use ankurah_commons::records::{AcceptanceCriteria, Description, Labels, Priority, Reason, Title};
+use ankurah_commons::messaging::Message;
+use ankurah_commons::records::{AcceptanceCriteria, Created, Description, Labels, Priority, Reason, Title};
 use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::Result;
 use fwd_core::durable;
@@ -157,28 +161,10 @@ async fn populate(node: &Node<SqliteStorageEngine, PermissiveAgent>) -> Result<I
         .await?
         .id();
 
-    let message = trx
-        .create(&MessageRouting {
-            project: Ref::new(project),
-            author: Ref::new(daniel),
-            created: now,
-            content: "Back off, don't hammer the server on reconnect.".into(),
-            priority: MessagePriority::Next,
-            status: MessageStatus::Active,
-            task: Some(Ref::new(t_retry)),
-            anchor: Some(Ref::new(anchor)),
-            scope: None,
-            decision: None,
-            reply_to: None,
-            thread: None,
-            context: Json::new(serde_json::json!({})),
-            resolved_by: None,
-            resolved: None,
-            edited: None,
-            edited_by: None,
-        })
-        .await?
-        .id();
+    let words = "Back off, don't hammer the server on reconnect.";
+    let (placement, said, written, routing) = message::by_hand(Ref::new(project), daniel, now, words);
+    let routing = MessageRouting { task: Some(Ref::new(t_retry)), anchor: Some(Ref::new(anchor)), ..routing };
+    let message = trx.create(&(placement, said, written, routing)).await?.0.id();
 
     let notification = trx
         .create(&Notification {
@@ -277,12 +263,12 @@ async fn components_round_trip_through_sqlite() -> Result<()> {
     assert_eq!(originator["message_id"], ids.message.to_base64());
 
     // Typed reverse query from the anchor to the messages on it.
-    let on_anchor = ctx.fetch::<MessageRouting>(with_id("anchor = ?", ids.anchor)?).await?;
-    assert_eq!(on_anchor.len(), 1);
-    assert_eq!(on_anchor[0].id(), ids.message);
-    assert_eq!(on_anchor[0].content()?, "Back off, don't hammer the server on reconnect.");
-    assert_eq!(on_anchor[0].edited()?, None, "a message never edited has no time of an edit");
-    assert!(on_anchor[0].edited_by()?.is_none(), "nor anyone who edited it");
+    let on_anchor = ctx.fetch::<(Message, MessageRouting)>(with_id("anchor = ?", ids.anchor)?).await?;
+    let [(said, routing)] = &on_anchor[..] else { panic!("one message is on it: {}", on_anchor.len()) };
+    assert_eq!(said.id(), ids.message);
+    assert_eq!(said.content()?, "Back off, don't hammer the server on reconnect.");
+    assert_eq!(routing.edited()?, None, "a message never edited has no time of an edit");
+    assert!(routing.edited_by()?.is_none(), "nor anyone who edited it");
 
     let anchor = ctx.get::<CodeAnchor>(ids.anchor).await?;
     assert_eq!(anchor.basis_blob()?.as_deref(), Some("9f3c0000"));
@@ -303,7 +289,7 @@ async fn components_round_trip_through_sqlite() -> Result<()> {
         ctx.fetch::<Scope>(in_project("created > 0")?).await?.len(),
         ctx.fetch::<Relation>(in_project("created > 0")?).await?.len(),
         ctx.fetch::<CodeAnchor>(in_project("created > 0")?).await?.len(),
-        ctx.fetch::<MessageRouting>(in_project("created > 0")?).await?.len(),
+        ctx.fetch::<(Placement, (Message, Created, MessageRouting))>(in_project("created > 0")?).await?.len(),
         ctx.fetch::<Notification>(in_project("created > 0")?).await?.len(),
         ctx.fetch::<Decision>(in_project("number = 1")?).await?.len(),
     ] {

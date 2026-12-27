@@ -33,6 +33,7 @@ use crate::{anchor_row, decision_row, empty, fmt, message_row, person, reference
 use ankurah::EntityId;
 use fwd_core::anchor_name::{self, AnchorName};
 use fwd_core::file_mention::Version;
+use fwd_core::messages::{self, MessageParts};
 use fwd_core::model::*;
 use fwd_core::ops;
 use fwd_core::project_graph::ProjectRecord;
@@ -676,7 +677,7 @@ fn elsewhere(target: Target) -> Option<ProjectRecord> {
     match target {
         Target::Task(id) => store::task(id).and_then(|(t, _)| store::elsewhere(&t)),
         Target::Decision(id) => store::decision(id).and_then(|v| store::elsewhere(&v)),
-        Target::Message(id) => store::message(id).and_then(|v| store::elsewhere(&v)),
+        Target::Message(id) => store::message(id).and_then(|(placement, _)| store::elsewhere(&placement)),
         Target::Scope(id) => store::scope(id).and_then(|v| store::elsewhere(&v)),
         Target::Anchor(id) | Target::File(id, _) => store::anchor(id).and_then(|v| store::elsewhere(&v)),
         Target::Principal(_) | Target::Unknown(_) => None,
@@ -701,24 +702,24 @@ pub fn link_to_task(id: EntityId, text: String) -> AnyView {
 }
 
 fn is_question(id: EntityId) -> bool {
-    store::message(id).is_some_and(|m| message_row::addressee(&m).is_some())
+    store::message(id).is_some_and(|(_, (_, _, routing))| message_row::addressee(&routing).is_some())
 }
 
 /// Where a message shows best: its own card on the Questions page when it asks someone, its
 /// question's card when it answers one, else the panel of what it is on, else the inbox.
 fn message_route(id: EntityId) -> Route {
-    let Some(m) = store::message(id) else { return Route::inbox() };
-    if message_row::addressee(&m).is_some() {
+    let Some((_, (said, _, routing))) = store::message(id) else { return Route::inbox() };
+    if message_row::addressee(&routing).is_some() {
         return Route::question(id);
     }
-    let root = m.thread().ok().flatten().or(m.reply_to().ok().flatten()).and_then(|r| r.id().ok());
+    let root = said.thread().ok().flatten().or(said.reply_to().ok().flatten()).and_then(|r| r.id().ok());
     if let Some(root) = root.filter(|root| is_question(*root)) {
         return Route::question(root);
     }
-    if let Some(task) = m.task().ok().flatten().and_then(|r| r.id().ok()) {
+    if let Some(task) = routing.task().ok().flatten().and_then(|r| r.id().ok()) {
         return Route::task(task);
     }
-    if let Some(decision) = m.decision().ok().flatten().and_then(|r| r.id().ok()) {
+    if let Some(decision) = routing.decision().ok().flatten().and_then(|r| r.id().ok()) {
         return Route::decision(decision);
     }
     Route::inbox()
@@ -741,7 +742,9 @@ fn end(id: EntityId, readiness: bool) -> (End, Option<i64>) {
                 };
             (End::Task { status: t.status().unwrap_or(TaskStatus::Proposed), blocked }, t.created().ok())
         }),
-        Some(Model::Message) => (End::Message, store::message(id).and_then(|m| m.created().ok())),
+        Some(Model::Message) => {
+            (End::Message, store::message(id).and_then(|(_, (_, written, _))| messages::written_at(&written).ok()))
+        }
         Some(Model::Scope) => (End::Scope, store::scope(id).and_then(|s| s.created().ok())),
         Some(Model::Anchor) => (End::Anchor, store::anchor(id).and_then(|a| a.created().ok())),
         Some(Model::Principal) => (End::Principal, None),
@@ -775,8 +778,8 @@ fn planned(id: EntityId, parent: Option<EntityId>, leave_out: &'static [Facet]) 
         }
         // What a message was written on, when it opens a thread: a reply carries its thread's
         // task or decision too, which the thread's first message already names.
-        let opens_thread = |m: &MessageRoutingView| m.reply_to().ok().flatten().is_none();
-        if let Some(m) = store::message(id).filter(opens_thread) {
+        let opens_thread = |(_, (said, ..)): &(PlacementView, MessageParts)| said.reply_to().ok().flatten().is_none();
+        if let Some((_, (_, _, m))) = store::message(id).filter(opens_thread) {
             let subjects = [
                 m.task().ok().flatten().and_then(|r| r.id().ok()),
                 m.decision().ok().flatten().and_then(|r| r.id().ok()),
@@ -1042,8 +1045,9 @@ fn name_view(target: Target) -> AnyView {
             let message = Memo::new(move |_| {
                 store::message(id).map(|m| {
                     let author = message_row::author_beside(&m);
-                    let words = first_words(&references::plain(&ops::text(m.content()).unwrap_or_default()));
-                    (author, store::named(format!("“{words}”"), &m))
+                    let (placement, (said, ..)) = &m;
+                    let words = first_words(&references::plain(&ops::text(said.content()).unwrap_or_default()));
+                    (author, store::named(format!("“{words}”"), placement))
                 })
             });
             view! {
@@ -1432,14 +1436,15 @@ fn message_preview(id: EntityId) -> AnyView {
             return view! { <p class="muted">{empty::absent(id, Some(Model::Message))}</p> }.into_any();
         };
         let author = message_row::author(&m);
-        let to = message_row::addressee(&m);
+        let (_, (said, written, routing)) = &m;
+        let to = message_row::addressee(routing);
         view! {
             <div class="loz-preview-head">
                 <strong>{author}</strong>
                 {to.map(|to| view! { <span class="muted">" to "</span><span>{to}</span> })}
-                " "<span class="muted">{fmt::ago(m.created().unwrap_or(0))}</span>
+                " "<span class="muted">{fmt::ago(messages::written_at(written).unwrap_or(0))}</span>
             </div>
-            <p class="clamp clamp-6">{references::plain(&ops::text(m.content()).unwrap_or_default())}</p>
+            <p class="clamp clamp-6">{references::plain(&ops::text(said.content()).unwrap_or_default())}</p>
         }
         .into_any()
     })

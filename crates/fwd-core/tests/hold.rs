@@ -92,8 +92,8 @@ impl Project {
     async fn stands(&self, task: EntityId) -> Result<Stands> {
         let view = self.view(task).await?;
         let mut comments = Vec::new();
-        for comment in ops::messages_about(&self.graph, "task", task).await? {
-            comments.push(ops::text(comment.content())?);
+        for (_, (said, ..)) in ops::messages_about(&self.graph, "task", task).await? {
+            comments.push(ops::text(said.content())?);
         }
         Ok(Stands { status: view.status()?, assignee: ops::assignee_of(&view)?, updated: view.updated()?, comments })
     }

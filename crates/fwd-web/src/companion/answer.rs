@@ -17,7 +17,7 @@ use crate::keys;
 use crate::session::{self, graph};
 use ankurah::EntityId;
 use anyhow::{bail, Context as _};
-use fwd_core::model::MessageRoutingView;
+use fwd_core::model::{MessageRoutingView, PlacementView};
 use fwd_core::ops::{self, MessageContext};
 use fwd_core::project_graph::Followed;
 use fwd_core::session_view::Input;
@@ -155,8 +155,8 @@ pub(super) fn send(
 /// at a priority made up for it would misstate it.
 async fn reply(me: EntityId, question: EntityId, text: &str) -> anyhow::Result<()> {
     const UNREAD: &str = "the question this answers could not be read, so nothing was sent";
-    let priority = match graph().follow::<MessageRoutingView>(question).await.context(UNREAD)? {
-        Followed::Held { found, .. } => found.priority().context(UNREAD)?,
+    let priority = match graph().follow::<(PlacementView, MessageRoutingView)>(question).await.context(UNREAD)? {
+        Followed::Held { found: (_, routing), .. } => routing.priority().context(UNREAD)?,
         Followed::NotHeld => bail!("this page finds no such question, so nothing was sent"),
     };
     let mc = MessageContext { reply_to: Some(question), ..Default::default() };

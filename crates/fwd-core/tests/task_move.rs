@@ -9,9 +9,11 @@ use ankurah::changes::{ChangeSet, ItemChange};
 use ankurah::policy::DEFAULT_CONTEXT;
 use ankurah::signals::Subscribe;
 use ankurah::{Context, EntityId, LiveQuery, View};
+use ankurah_commons::records::CreatedView;
 use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::Result;
 use fwd_core::durable;
+use fwd_core::messages::MessageParts;
 use fwd_core::model::*;
 use fwd_core::ops::{self, CreateDecision, CreateScope, CreateTask, MessageContext};
 use fwd_core::project::Paths;
@@ -228,7 +230,7 @@ async fn a_moved_task_takes_what_belongs_to_it_and_leaves_what_does_not() -> Res
     let after = ops::json_of_task(&t.beta.get::<(TaskView, TaskParts)>(f.task).await?, None, None)?;
     assert_eq!(after, before, "every field unchanged");
     for message in [f.comment, f.reply, f.step_note] {
-        assert_eq!(project_of::<MessageRoutingView>(&t, message).await?, "beta");
+        assert_eq!(project_of::<PlacementView>(&t, message).await?, "beta");
     }
     for relation in [f.mention, f.depends_on, f.cites, f.in_inbox, f.steps[1]] {
         assert_eq!(project_of::<RelationView>(&t, relation).await?, "beta", "relation {relation}");
@@ -251,10 +253,11 @@ async fn a_moved_task_takes_what_belongs_to_it_and_leaves_what_does_not() -> Res
     let left = t.beta.relation(f.in_inbox).await?;
     assert_eq!(left.status()?, RelationStatus::Retracted);
     assert_eq!(left.closed_reason()?.as_deref(), Some("the task moved from alpha to beta"));
-    let comment: MessageRoutingView = t.beta.get(moved.comment.expect("the move's comment")).await?;
-    assert_eq!(ops::text(comment.content())?, "Moved from alpha to beta: it is beta's work");
+    let (_, (said, written, comment)): (PlacementView, MessageParts) =
+        t.beta.get(moved.comment.expect("the move's comment")).await?;
+    assert_eq!(ops::text(said.content())?, "Moved from alpha to beta: it is beta's work");
     assert_eq!(comment.task()?.map(|r| r.id()).transpose()?, Some(f.task));
-    assert_eq!(comment.author()?.id()?, t.daniel, "by the mover, alpha's principal");
+    assert_eq!(written.by()?.id()?, t.daniel, "by the mover, alpha's principal");
     let comments = ops::messages_about(&t.beta, "task", f.task).await?;
     assert_eq!(comments.len(), 4, "the move wrote one comment beside the three");
     Ok(())
@@ -325,11 +328,11 @@ async fn the_principals_a_moved_task_names_stay_alphas_and_are_named_with_alpha(
     let moving: TaskView = t.beta.get(f.task).await?;
     assert_eq!(ops::assignee_of(&moving)?, Some(t.alice));
     assert_eq!(ops::handle_of(&t.beta, t.alice).await?, "impl-alice in alpha");
-    let comment: MessageRoutingView = t.beta.get(f.comment).await?;
-    assert_eq!(comment.author()?.id()?, t.daniel);
+    let (_, comment): (PlacementView, CreatedView) = t.beta.get(f.comment).await?;
+    assert_eq!(comment.by()?.id()?, t.daniel);
     assert_eq!(t.beta.relation(f.depends_on).await?.created_by()?.id()?, t.daniel);
-    let record: MessageRoutingView = t.beta.get(moved.comment.expect("the move's comment")).await?;
-    assert_eq!(record.author()?.id()?, t.daniel);
+    let (_, record): (PlacementView, CreatedView) = t.beta.get(moved.comment.expect("the move's comment")).await?;
+    assert_eq!(record.by()?.id()?, t.daniel);
     assert_eq!(ops::handle_of(&t.beta, t.daniel).await?, "dnorman in alpha", "not beta's dnorman");
     assert_ne!(t.daniel, t.their_daniel);
     Ok(())
@@ -359,7 +362,7 @@ async fn the_former_ids_of_a_moved_task_and_its_messages_find_them_in_the_destin
 async fn a_move_stopped_before_the_task_moved_finishes_when_run_again() -> Result<()> {
     let t = two().await?;
     let f = filed(&t).await?;
-    put::<MessageRoutingView>(&t, &t.beta, f.comment).await?;
+    put::<PlacementView>(&t, &t.beta, f.comment).await?;
     put::<RelationView>(&t, &t.beta, f.depends_on).await?;
     put::<RelationView>(&t, &t.beta, f.steps[1]).await?;
 
@@ -369,7 +372,7 @@ async fn a_move_stopped_before_the_task_moved_finishes_when_run_again() -> Resul
     assert_eq!(moved.brought, Brought { messages: 2, relations: 3, former_ids: 2 }, "what was left");
     assert_eq!(project_of::<TaskView>(&t, f.task).await?, "beta");
     for message in [f.comment, f.reply, f.step_note] {
-        assert_eq!(project_of::<MessageRoutingView>(&t, message).await?, "beta");
+        assert_eq!(project_of::<PlacementView>(&t, message).await?, "beta");
     }
     for relation in [f.mention, f.depends_on, f.cites, f.in_inbox, f.steps[1]] {
         assert_eq!(project_of::<RelationView>(&t, relation).await?, "beta", "relation {relation}");
@@ -387,7 +390,7 @@ async fn a_task_there_already_takes_in_a_record_left_behind_and_keeps_its_scopes
     let t = two().await?;
     let f = filed(&t).await?;
     moving(&t, &t.alpha, t.daniel, &[f.task], to_beta(&t).await?, None).await?;
-    put::<MessageRoutingView>(&t, &t.alpha, f.reply).await?;
+    put::<PlacementView>(&t, &t.alpha, f.reply).await?;
     let lock = MoveLock::take(&t.paths, || panic!("no other move holds the lock")).await?;
     let placed = task_move::place(&t.alpha, &[f.task], to_beta(&t).await?, lock).await?;
     assert_eq!(placed.runs_in(&t.alpha), Whose::Other(placed.destination().project.clone()), "it runs in beta");
@@ -397,7 +400,7 @@ async fn a_task_there_already_takes_in_a_record_left_behind_and_keeps_its_scopes
     assert!(!again.moved && again.comment.is_none() && !again.kept_scopes, "{again:?}");
     assert_eq!(again.from.name, "beta");
     assert_eq!(again.brought, Brought { messages: 1, ..Default::default() });
-    assert_eq!(project_of::<MessageRoutingView>(&t, f.reply).await?, "beta");
+    assert_eq!(project_of::<PlacementView>(&t, f.reply).await?, "beta");
     assert_eq!(ops::messages_about(&t.beta, "task", f.task).await?.len(), 4, "no second comment");
 
     let once_more = moving(&t, &t.beta, t.their_daniel, &[f.task], to_beta(&t).await?, None).await?.remove(0);
@@ -417,7 +420,7 @@ async fn everything(graph: &ProjectGraph) -> Result<Vec<EntityId>> {
     let mut all: Vec<EntityId> = Vec::new();
     all.extend(graph.all::<TaskView>().await?.iter().map(View::id));
     all.extend(graph.all::<RelationView>().await?.iter().map(View::id));
-    all.extend(graph.all::<MessageRoutingView>().await?.iter().map(View::id));
+    all.extend(graph.all::<(PlacementView, MessageRoutingView)>().await?.iter().map(|(placement, _)| placement.id()));
     all.extend(graph.all::<FormerIdView>().await?.iter().map(View::id));
     all.extend(graph.all::<ScopeView>().await?.iter().map(View::id));
     all.sort();

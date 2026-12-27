@@ -7,25 +7,30 @@ use crate::empty::LOADING;
 use crate::followed::Answer;
 use crate::store;
 use ankurah::EntityId;
+use fwd_core::messages::MessageParts;
 use fwd_core::migrated;
-use fwd_core::model::MessageRoutingView;
+use fwd_core::model::PlacementView;
 
 /// The author of `m` as `store::handle_of` names a principal, with what the page knows of the mark
 /// after the name; nothing where the author cannot be read. Read inside a closure, which then runs
 /// again when either changes.
-pub fn author(m: &MessageRoutingView) -> String {
+pub fn author(m: &(PlacementView, MessageParts)) -> String {
     named(m, store::handle_of)
 }
 
 /// The author of `m` where the message is named with its project (`store::handle_beside`), as
 /// [`author`] says it.
-pub fn author_beside(m: &MessageRoutingView) -> String {
-    named(m, |author| store::handle_beside(author, m))
+pub fn author_beside(m: &(PlacementView, MessageParts)) -> String {
+    let (placement, _) = m;
+    named(m, |author| store::handle_beside(author, placement))
 }
 
-fn named(m: &MessageRoutingView, name: impl FnOnce(EntityId) -> String) -> String {
-    let author = m.author().ok().and_then(|author| author.id().ok()).map(name);
-    author.map(|author| line(&author, store::is_migrated(m.id()), store::migrated_answer)).unwrap_or_default()
+fn named(
+    (placement, (_, written, _)): &(PlacementView, MessageParts),
+    name: impl FnOnce(EntityId) -> String,
+) -> String {
+    let author = written.by().ok().and_then(|author| author.id().ok()).map(name);
+    author.map(|author| line(&author, store::is_migrated(placement.id()), store::migrated_answer)).unwrap_or_default()
 }
 
 /// `author`, the name of whoever a message says wrote it, alone only where the page knows that no
