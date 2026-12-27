@@ -225,7 +225,8 @@ fn ids(records: &[EntityId]) -> String {
 }
 
 /// `<field> <operator> <value>`, with the value a typed literal: a string literal compared with a
-/// `Ref` field misses live updates (Ankurah issue #259).
+/// `Ref` field once missed live updates (Ankurah issue #259); 0.10.2 casts it to the property's
+/// type, which no test here shows.
 fn comparing(field: &str, operator: ComparisonOperator, value: Value) -> Predicate<Parsed> {
     Predicate::Comparison {
         left: Box::new(Expr::Path(PathExpr::simple(field))),
