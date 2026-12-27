@@ -1,6 +1,7 @@
 use super::bound::LIMITS;
 use super::*;
 use crate::carry::c8df01cc::shapes::Id32;
+use crate::carry::translation::AbsentReference;
 use crate::converted::FIXTURE;
 use crate::fixture;
 use crate::fwd::made_store::{id, json, number, string, MadeStore};
@@ -101,6 +102,19 @@ fn a_store_that_passes_what_fwd_or_one_statement_can_read_is_refused() {
 
     let refusals = refused(Limits { in_a_statement: 708, ..LIMITS });
     let [Refusal::NoHolder { property: "scope", records: 709 }] = refusals[..] else { panic!("{refusals:?}") };
+}
+
+/// What a record held before is in its events still, and each is carried with the reference as it was.
+#[test]
+fn a_reference_to_a_record_that_is_not_there_is_carried_and_told_where_a_later_event_names_another() {
+    let mut store = MadeStore::new();
+    let nowhere = Id32([3; 32]);
+    let task = store.task(&[("task.assignee", id(nowhere))]);
+    store.update(task, &[], &[("task.assignee", id(store.principal))]);
+    let absent = store.converted().expected.absent;
+    let of_the_task = absent.iter().map(|absent| absent.reference).find(|reference| reference.record == task);
+    let property = store.property("task.assignee");
+    assert_eq!(of_the_task, Some(AbsentReference { record: task, event: task, property, to: nowhere }));
 }
 
 #[test]
