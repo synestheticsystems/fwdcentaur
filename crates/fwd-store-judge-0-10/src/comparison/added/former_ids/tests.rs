@@ -61,7 +61,8 @@ fn an_old_record_whose_project_is_no_project_is_a_fault() {
 
 #[test]
 fn a_former_id_is_a_fault_where_the_old_store_does_not_define_all_that_one_holds_and_none_is_needed() {
-    // The definitions alone, and nothing that needs a former id. What a former id leads to has none.
+    // The definitions alone but for that of `record`, the property by which a former id says what it leads to, and no
+    // record that needs a former id.
     let leads_to = own_property(&OLD, "formerid", "record");
     let mut old = Events::of(&OLD);
     old.events.retain(|event| {

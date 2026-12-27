@@ -1,7 +1,7 @@
 use yrs::{ReadTxn, Text, Transact};
 
 use crate::findings::Check;
-use crate::store::{Entries, Event, Id, Operation, Property, Store, TextChange, Value};
+use crate::store::{Component, Entries, Event, Id, Operation, Property, Store, TextChange, Value};
 use crate::test_stores::carried::{
     added, carried, commons, entries, faults, faults_after, judged, new_property, own_property, partner, record,
     Events, OLD,
@@ -92,13 +92,15 @@ fn a_hold_with_nobody_to_say_why_is_a_fault_of_the_old_task() {
 #[test]
 fn a_hold_whose_task_names_a_record_that_is_no_principal_is_a_fault_of_the_old_task() {
     let task = record(HELD);
-    let project = OLD.records[&task].value(Property::Defined(own_property(&OLD, "task", "project"))).cloned();
-    assert!(project.is_some());
-    for name in ["assignee", "created_by"] {
+    let of_the_task = |name| OLD.records[&task].value(Property::Defined(own_property(&OLD, "task", name))).cloned();
+    let (project, maker) = (of_the_task("project"), of_the_task("created_by"));
+    let principals = Component::Defined(OLD.catalog.labelled("principal").next().unwrap());
+    let maker_is_a = &OLD.records[&maker.as_ref().and_then(Value::as_reference).unwrap()].components;
+    assert!(project.is_some() && maker_is_a.contains(&principals));
+    // Whoever made a task that somebody has is not taken in the place of an assignee who is no principal.
+    for (assignee, maker, who) in [(&project, &maker, "the assignee"), (&None, &project, "the maker")] {
         let mut old = Events::of(&OLD);
-        // Nobody has the task but where the assignee is the one that is asked about.
-        let named = [("assignee", project.clone().filter(|_| name == "assignee")), ("created_by", project.clone())];
-        for (name, value) in named {
+        for (name, value) in [("assignee", assignee), ("created_by", maker)] {
             let entries = old.values(own_property(&OLD, "task", name));
             for (_, was) in entries.filter(|(event, _)| OLD.event(*event).unwrap().record == task) {
                 *was = value.clone();
@@ -106,11 +108,11 @@ fn a_hold_whose_task_names_a_record_that_is_no_principal_is_a_fault_of_the_old_t
         }
         let old = old.store();
         let present = |name| old.records[&task].value(Property::Defined(own_property(&old, "task", name)));
-        assert_eq!(present(name), project.as_ref());
+        assert_eq!((present("assignee"), present("created_by")), (assignee.as_ref(), maker.as_ref()));
         // The comment is by the project, as the task has it.
         let found = judged(&old, &carried(&old).store()).0;
         let found: Vec<_> = found.iter().map(|finding| (finding.check, finding.old, finding.new)).collect();
-        assert_eq!(found, [(Check::HoldOfNobody, Some(task), None)], "{name}");
+        assert_eq!(found, [(Check::HoldOfNobody, Some(task), None)], "{who}");
     }
 }
 

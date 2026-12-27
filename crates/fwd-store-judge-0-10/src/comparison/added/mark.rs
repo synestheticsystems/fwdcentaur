@@ -21,17 +21,12 @@ pub struct Mark {
 pub fn check<'a>(rules: &Rules<'_>, added: Added<'a>, findings: &mut Findings) -> (Mark, Added<'a>) {
     let catalog = &rules.new.catalog;
     if let Some(old) = rules.old.catalog.labelled(LABEL).next() {
-        return (carried(rules, old, findings), added);
+        return (check_carried(rules, old, findings), added);
     }
     let component = catalog.labelled(LABEL).next();
     let property = component.and_then(|component| catalog.property_of(component, PROPERTY));
-    let mut declarations = catalog.declarations.iter().filter(|(_, declaration)| {
-        component.is_some()
-            && declaration.component == component
-            && property.is_some()
-            && declaration.property == property
-    });
-    let declaration = declarations.next().map(|(id, _)| *id);
+    let declaration =
+        component.zip(property).and_then(|(component, property)| catalog.declaration_of(component, property));
     let of_the_component = [(BuiltInProperty::Label, text(LABEL)), (BuiltInProperty::Name, text(NAME))];
     let of_the_property = [
         (BuiltInProperty::Name, text(PROPERTY)),
@@ -66,21 +61,23 @@ pub fn check<'a>(rules: &Rules<'_>, added: Added<'a>, findings: &mut Findings) -
     (Mark { component: component.map(Component::Defined), migration: property.map(Property::Defined) }, others)
 }
 
-/// What the mark that the old store has as `component` became. Its definition is carried as it is, so what it lacks
-/// there the new store lacks too.
-fn carried(rules: &Rules<'_>, component: Id, findings: &mut Findings) -> Mark {
+/// Checks that the old store defines the mark it has as `component` as fwd's own model has it, and gives what the mark
+/// became. The definition is carried as it is, so what it lacks there the new store lacks too. Why each word of it
+/// counts is said at `defines`.
+fn check_carried(rules: &Rules<'_>, component: Id, findings: &mut Findings) -> Mark {
     let catalog = &rules.old.catalog;
+    let is_named = catalog.components[&component].name.as_deref() == Some(NAME);
     let property = catalog.property_of(component, PROPERTY);
     let is_a_word = property.and_then(|id| catalog.properties.get(&id)).is_some_and(|definition| {
         definition.backend.as_deref() == Some("lww") && definition.value_type.as_deref() == Some("string")
     });
-    let is_declared = property.is_some()
-        && catalog
-            .declarations
-            .values()
-            .any(|declaration| declaration.component == Some(component) && declaration.property == property);
-    for (is_there, part) in [(is_a_word, "its property"), (is_declared, "its declaration")] {
-        if !is_there {
+    let declaration = property.and_then(|property| catalog.declaration_of(component, property));
+    let is_declared = declaration.is_some_and(|id| {
+        rules.old.records[&id].value(Property::BuiltIn(BuiltInProperty::Optional)) == Some(&Value::Bool(false))
+    });
+    for (is_right, part) in [(is_named, "its component"), (is_a_word, "its property"), (is_declared, "its declaration")]
+    {
+        if !is_right {
             findings.in_store(Check::MarkNotDefined, Side::Old, Some(component), Some(part.to_owned()));
         }
     }

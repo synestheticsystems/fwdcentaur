@@ -85,6 +85,15 @@ impl Catalog {
         found.map(|(id, _)| *id)
     }
 
+    /// The declaration of the property for the component.
+    pub fn declaration_of(&self, component: Id, property: Id) -> Option<Id> {
+        let mut declarations = self.declarations.iter();
+        let found = declarations.find(|(_, declaration)| {
+            declaration.component == Some(component) && declaration.property == Some(property)
+        });
+        found.map(|(id, _)| *id)
+    }
+
     /// A property as a finding names it: its component's label and its own name, or its id where the
     /// catalog does not say them.
     pub fn name_of(&self, property: Property) -> String {
