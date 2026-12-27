@@ -13,7 +13,9 @@
 //! associated with this session in whatever form"), in sections that stand once each for the whole
 //! session (D309, "On the Current Session page Waiting On You and Working On are top-level sections:
 //! questions are listed by priority with a muted lozenge for who asks, and only Working On may be
-//! divided by agent"). Each part of the page takes the id of what it draws and looks it up in the
+//! divided by agent"). At the right of its title the header says how many questions wait on the
+//! person, while any does, and leads there, since a long list of intentions can put the first
+//! question out of sight. Each part of the page takes the id of what it draws and looks it up in the
 //! document as the document changes, so that a record is drawn again only when it changes itself,
 //! and stays open or closed as the person left it. A reply the person sent that the daemon has not
 //! confirmed is the page's, not its row's (`replies.rs`), and so is an intention they removed from
@@ -35,7 +37,7 @@ use follow::{Follow, ReadCount};
 use fwd_core::session_view::{Document, ListKind, OUT_OF_REACH, TITLE};
 use leptos::prelude::*;
 use replies::{Replies, RepliesApart};
-use section::{Lines, Section};
+use section::{show_waiting_on_you, Lines, Section};
 use send_wrapper::SendWrapper;
 use std::time::Duration;
 
@@ -79,6 +81,8 @@ pub fn Companion(session: String) -> impl IntoView {
     // The tab says what the page shows, and the app's name again once the page shows the app.
     Effect::new(move |_| set_tab_title(&title.get()));
     on_cleanup(|| set_tab_title("fwd"));
+    let waiting = Memo::new(move |_| doc.with(|d| d.as_ref().map_or(0, how_many_wait)));
+    let any_waits = Memo::new(move |_| waiting.get() > 0);
     let lines = Memo::new(move |_| doc.with(|d| d.as_ref().map(|d| d.lines.clone()).unwrap_or_default()));
     let sections = Memo::new(move |_| doc.with(|d| d.as_ref().map(sections_of).unwrap_or_default()));
     // The question opened at the page's first draw, ready to answer: decided once, by the first
@@ -91,7 +95,14 @@ pub fn Companion(session: String) -> impl IntoView {
     view! {
         <div class="companion">
             <NewerBuild/>
-            <header class="companion-header">{move || view! { <Title title=title.get()/> }}</header>
+            <header class="companion-header">
+                {move || view! { <Title title=title.get()/> }}
+                {move || any_waits.get().then(|| view! {
+                    <button type="button" class="waiting-count" on:click=|_| show_waiting_on_you()>
+                        {move || waiting.get()} " waiting on you"
+                    </button>
+                })}
+            </header>
             {move || (!connected.get()).then(|| view! { <p class="connection-note" role="status">{OUT_OF_REACH}</p> })}
             <RepliesApart doc=doc/>
             <main class="companion-content">
@@ -130,6 +141,11 @@ fn sections_of(document: &Document) -> Vec<ListKind> {
 /// draw: the first of what waits on them.
 fn first_waiting(document: &Document) -> Option<EntityId> {
     document.section(ListKind::WaitsOnYou)?.records.first().map(|r| r.id)
+}
+
+/// How many questions of `document` wait on the person.
+fn how_many_wait(document: &Document) -> usize {
+    document.section(ListKind::WaitsOnYou).map_or(0, |waiting| waiting.of)
 }
 
 /// Keeps the ages the page shows current, reading the clock again once a minute, for as long as the
@@ -203,5 +219,16 @@ mod tests {
         let waiting = list(ListKind::WaitsOnYou, &[2, 3]);
         assert_eq!(first_waiting(&document(vec![intentions.clone(), waiting, others.clone()])), Some(id(2)));
         assert_eq!(first_waiting(&document(vec![intentions, others])), None);
+    }
+
+    /// The header counts what waits on the person and nothing else the session holds: several, one,
+    /// and none, where the document has no such section.
+    #[test]
+    fn the_header_counts_the_questions_that_wait_on_the_person_alone() {
+        let (intentions, others) = (list(ListKind::ActiveIntentions, &[1]), list(ListKind::WaitsOnOthers, &[4, 5]));
+        let waiting = |rows| document(vec![intentions.clone(), list(ListKind::WaitsOnYou, rows), others.clone()]);
+        assert_eq!(how_many_wait(&waiting(&[2, 3, 6])), 3);
+        assert_eq!(how_many_wait(&waiting(&[2])), 1);
+        assert_eq!(how_many_wait(&document(vec![intentions.clone(), others.clone()])), 0);
     }
 }

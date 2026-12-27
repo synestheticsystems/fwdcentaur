@@ -36,6 +36,18 @@ fn items_of(list: &List, removals: &Removals) -> Vec<ListItem> {
     records.into_iter().map(ListItem::Record).chain(list.agents.iter().flat_map(work)).collect()
 }
 
+/// The id on the page of the section Waiting On You, by which [`show_waiting_on_you`] finds it.
+const WAITING_ON_YOU: &str = "waiting-on-you";
+
+/// Scrolls the page to its section Waiting On You. The page's route stands after the `#` of its
+/// address, so a link to the section's id would leave the page.
+pub fn show_waiting_on_you() {
+    let section = web_sys::window().and_then(|w| w.document()).and_then(|d| d.get_element_by_id(WAITING_ON_YOU));
+    if let Some(section) = section {
+        section.scroll_into_view();
+    }
+}
+
 /// The section `section` of the document `doc` shows, with `first`, the question opened ready to
 /// answer at the page's first draw.
 #[component]
@@ -69,8 +81,8 @@ pub fn Section(doc: Signal<Option<Document>>, section: ListKind, first: Signal<O
     });
     let primary = move || prominence.get() == Some(Prominence::Primary);
     view! {
-        <section class="companion-section" class:primary=primary class:collapsible=collapsible
-            class:collapsed=move || !shown.get()>
+        <section id=(section == ListKind::WaitsOnYou).then_some(WAITING_ON_YOU) class="companion-section"
+            class:primary=primary class:collapsible=collapsible class:collapsed=move || !shown.get()>
             <h2>
                 {move || {
                     if collapsible.get() {

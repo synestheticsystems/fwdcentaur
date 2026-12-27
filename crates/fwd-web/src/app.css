@@ -735,9 +735,13 @@ table.list.decisions td.title { width: 34%; }
    The places of the line's caret and mark and that inset are all written in these measures, so
    that a change to one is a change to the others. */
 .companion { --record-pad: 4px; --record-caret: 12px; --record-mark: 11px; --record-gap: 7px; --record-inset: calc(var(--record-pad) + var(--record-caret) + var(--record-mark) + 2 * var(--record-gap)); }
-.companion-header { padding: 11px 16px; border-bottom: 1px solid var(--line); }
+.companion-header { display: flex; align-items: center; gap: 12px; padding: 11px 16px; border-bottom: 1px solid var(--line); }
 .companion-header h1 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 1rem; font-weight: 400; }
 .companion-header .brand { order: 0; }
+/* How many questions wait on the person, at the right of the title while any does: it looks as the
+   app's links do, and scrolls the page to them. */
+.waiting-count { margin-left: auto; padding: 0; border: 0; background: none; color: var(--accent); font: inherit; font-size: calc(12rem / 14); white-space: nowrap; cursor: pointer; }
+.waiting-count:hover { text-decoration: underline; }
 /* While the connection to the daemon is lost: a quiet line under the title, above what the page
    last showed. */
 .connection-note { margin: 0; padding: 8px 16px; color: var(--muted); background: var(--bg); border-bottom: 1px solid var(--line); font-size: calc(12rem / 14); }
@@ -950,9 +954,11 @@ summary.record-head[hidden] { display: none; }
 .removal-receipt .removal-reason { margin-top: 7px; }
 /* The controls of the view take a touch: nothing waits on a hover, and on a screen with no pointer
    that hovers each is a finger's height. */
-.companion .btn:focus-visible, .companion .copy-id:focus-visible, .crossout-option input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.companion .btn:focus-visible, .companion .copy-id:focus-visible, .waiting-count:focus-visible, .crossout-option input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 @media (hover: none) {
-  .companion .btn, .companion .copy-id, .companion .record-head, .companion .section-toggle { min-height: 44px; }
+  .companion .btn, .companion .copy-id, .companion .record-head, .companion .section-toggle, .waiting-count { min-height: 44px; }
+  /* It reaches into the header's padding, so that the header is no taller for it. */
+  .waiting-count { margin-block: -12px; }
 }
 /* A reply the daemon has not confirmed whose question's row is gone (companion/replies.rs): under
    the title, above what the view shows, with its words as sent, why, and what the person can do. */
