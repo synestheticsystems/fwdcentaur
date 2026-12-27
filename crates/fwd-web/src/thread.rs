@@ -48,8 +48,9 @@ const PAGE: usize = 50;
 /// How long a sent reply may take to arrive and still take the focus.
 const PENDING_FOCUS_MS: f64 = 5_000.0;
 
-/// The record's components an entity can carry, by the page's names for them. Every fwdcentaur entity
-/// carries exactly one of them today; Manifold's are meant to sit beside them on the same entities.
+/// The record's components an entity can carry, by the page's names for them. Every entity the page
+/// draws as a row carries one of the page's models today; Manifold's are meant to sit beside them on
+/// the same entities.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Model {
     Message,

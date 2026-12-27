@@ -66,7 +66,7 @@ pub fn found(named: Memo<Option<String>>) -> Memo<Found> {
 
 /// What the page has of the daemon on a name a route gave.
 #[derive(Clone, Debug, PartialEq, Eq)]
-enum Answer {
+enum PrincipalAnswer {
     /// The principal the name names.
     Principal(EntityId),
     /// The daemon answered, and the name names no one the page can show: no principal has it, or
@@ -78,7 +78,7 @@ enum Answer {
 }
 
 /// What the page has on a name a route gave: the name, and the daemon's answer.
-type Answered = (String, Answer);
+type Answered = (String, PrincipalAnswer);
 
 /// The lookup of the name a route gives.
 #[derive(Clone, Copy)]
@@ -133,7 +133,7 @@ impl Lookup {
     #[must_use = "the page waits for the answer about the name it gives"]
     fn came_back(self) -> Option<String> {
         let handle = self.named.try_get_untracked().flatten()?;
-        let failed = |(asked, answer): &Answered| *asked == handle && matches!(answer, Answer::Failed(_));
+        let failed = |(asked, answer): &Answered| *asked == handle && matches!(answer, PrincipalAnswer::Failed(_));
         if !self.answered.try_with_untracked(|answered| answered.as_ref().is_some_and(failed))? {
             return None;
         }
@@ -145,12 +145,12 @@ impl Lookup {
 /// What the page has on `handle` once its lookup has ended with `named`: the principal it names;
 /// that the daemon refuses it, as one no principal has or one that several share; or, of a lookup
 /// that failed, that the page cannot tell, and why, which is neither.
-fn told(handle: &str, named: anyhow::Result<Option<EntityId>>) -> Answer {
+fn told(handle: &str, named: anyhow::Result<Option<EntityId>>) -> PrincipalAnswer {
     match named {
-        Ok(Some(principal)) => Answer::Principal(principal),
-        Ok(None) => Answer::Refused(format!("No principal has the handle `{handle}`.")),
-        Err(e) if e.downcast_ref::<naming::Refused>().is_some() => Answer::Refused(format!("{e}.")),
-        Err(e) => Answer::Failed(format!("The principal `{handle}` could not be looked up: {e}")),
+        Ok(Some(principal)) => PrincipalAnswer::Principal(principal),
+        Ok(None) => PrincipalAnswer::Refused(format!("No principal has the handle `{handle}`.")),
+        Err(e) if e.downcast_ref::<naming::Refused>().is_some() => PrincipalAnswer::Refused(format!("{e}.")),
+        Err(e) => PrincipalAnswer::Failed(format!("The principal `{handle}` could not be looked up: {e}")),
     }
 }
 
@@ -167,8 +167,8 @@ fn found_for(handle: &str, held: Option<Result<EntityId, String>>, answered: Opt
         Some(Err(why)) => Found::Refused(format!("{why}.")),
         None => match answered {
             Some((asked, answer)) if asked == handle => match answer {
-                Answer::Principal(principal) => Found::Principal(*principal),
-                Answer::Refused(why) | Answer::Failed(why) => Found::Refused(why.clone()),
+                PrincipalAnswer::Principal(principal) => Found::Principal(*principal),
+                PrincipalAnswer::Refused(why) | PrincipalAnswer::Failed(why) => Found::Refused(why.clone()),
             },
             _ => Found::Waiting,
         },
@@ -285,7 +285,7 @@ pub fn no_one_to_show(
 
 #[cfg(test)]
 mod tests {
-    use super::{acts, found_for, named, told, Answer, Found, Lookup};
+    use super::{acts, found_for, named, told, Found, Lookup, PrincipalAnswer};
     use ankurah::signals::Mut;
     use ankurah::EntityId;
     use anyhow::anyhow;
@@ -300,12 +300,14 @@ mod tests {
         // for the same name: its refusal against their principal, and its principal against their
         // refusal.
         assert_eq!(found_for("impl-alice", Some(Ok(alice)), None), Found::Principal(alice));
-        let refused =
-            ("impl-alice".to_string(), Answer::Refused("No principal has the handle `impl-alice`.".to_string()));
+        let refused = (
+            "impl-alice".to_string(),
+            PrincipalAnswer::Refused("No principal has the handle `impl-alice`.".to_string()),
+        );
         assert_eq!(found_for("impl-alice", Some(Ok(alice)), Some(&refused)), Found::Principal(alice));
         let shared = || "2 principals of this project are named `impl`".to_string();
         assert_eq!(found_for("impl", Some(Err(shared())), None), Found::Refused(format!("{}.", shared())));
-        let theirs = ("impl".to_string(), Answer::Principal(bob));
+        let theirs = ("impl".to_string(), PrincipalAnswer::Principal(bob));
         assert_eq!(found_for("impl", Some(Err(shared())), Some(&theirs)), Found::Refused(format!("{}.", shared())));
         // A name they do not settle, since the ids principals had before have a say in it
         // (`fwd_core::naming::settled`): an id from before the renumbering, and the start of an
@@ -314,16 +316,17 @@ mod tests {
         let start = &alice.to_base64()[..8];
         for cited in ["Zz9Zz9Zz", start] {
             assert_eq!(found_for(cited, None, None), Found::Waiting, "{cited}");
-            let for_cited = (cited.to_string(), Answer::Principal(bob));
+            let for_cited = (cited.to_string(), PrincipalAnswer::Principal(bob));
             assert_eq!(found_for(cited, None, Some(&for_cited)), Found::Principal(bob), "{cited}");
             assert_eq!(found_for("another", None, Some(&for_cited)), Found::Waiting, "not this name's answer");
         }
         // Or it is the daemon's refusal: of a start that the id of one principal and an id another
         // had before both begin with, and of a name no principal has.
         let two = format!("`{start}` starts the ids of 2 principals of this project.");
-        let neither = (start.to_string(), Answer::Refused(two.clone()));
+        let neither = (start.to_string(), PrincipalAnswer::Refused(two.clone()));
         assert_eq!(found_for(start, None, Some(&neither)), Found::Refused(two));
-        let no_one = ("nobody".to_string(), Answer::Refused("No principal has the handle `nobody`.".to_string()));
+        let no_one =
+            ("nobody".to_string(), PrincipalAnswer::Refused("No principal has the handle `nobody`.".to_string()));
         assert_eq!(
             found_for("nobody", None, Some(&no_one)),
             Found::Refused("No principal has the handle `nobody`.".into())
@@ -342,32 +345,32 @@ mod tests {
         // The route's name changes while the daemon is asked about the first, and the daemon
         // answers for the second before it answers for the first.
         route.set(Some("Bb2Bb2Bb".into()));
-        lookup.keep(("Bb2Bb2Bb".into(), Answer::Principal(bob)));
+        lookup.keep(("Bb2Bb2Bb".into(), PrincipalAnswer::Principal(bob)));
         assert_eq!(shown("Bb2Bb2Bb"), Found::Principal(bob));
-        lookup.keep(("Aa1Aa1Aa".into(), Answer::Principal(alice)));
+        lookup.keep(("Aa1Aa1Aa".into(), PrincipalAnswer::Principal(alice)));
         assert_eq!(shown("Bb2Bb2Bb"), Found::Principal(bob), "the late answer for the first is dropped");
         // Or it answers for the first before it answers for the second.
         lookup.answered.set(None);
         route.set(Some("Cc3Cc3Cc".into()));
-        lookup.keep(("Bb2Bb2Bb".into(), Answer::Principal(bob)));
+        lookup.keep(("Bb2Bb2Bb".into(), PrincipalAnswer::Principal(bob)));
         assert_eq!(lookup.answered.get_untracked(), None, "nothing is kept of a name the route has left");
-        lookup.keep(("Cc3Cc3Cc".into(), Answer::Principal(alice)));
+        lookup.keep(("Cc3Cc3Cc".into(), PrincipalAnswer::Principal(alice)));
         assert_eq!(shown("Cc3Cc3Cc"), Found::Principal(alice));
     }
 
     #[test]
     fn a_failed_lookup_is_not_the_daemons_refusal_of_the_name() {
         let alice = EntityId::from_bytes([1; 32]);
-        assert_eq!(told("impl-alice", Ok(Some(alice))), Answer::Principal(alice));
-        assert_eq!(told("nobody", Ok(None)), Answer::Refused("No principal has the handle `nobody`.".into()));
+        assert_eq!(told("impl-alice", Ok(Some(alice))), PrincipalAnswer::Principal(alice));
+        assert_eq!(told("nobody", Ok(None)), PrincipalAnswer::Refused("No principal has the handle `nobody`.".into()));
         let shared = Refused("2 principals of this project are named `impl`".into());
         assert_eq!(
             told("impl", Err(shared.into())),
-            Answer::Refused("2 principals of this project are named `impl`.".into())
+            PrincipalAnswer::Refused("2 principals of this project are named `impl`.".into())
         );
         assert_eq!(
             told("impl-alice", Err(anyhow!("the daemon is away"))),
-            Answer::Failed("The principal `impl-alice` could not be looked up: the daemon is away".into())
+            PrincipalAnswer::Failed("The principal `impl-alice` could not be looked up: the daemon is away".into())
         );
     }
 
@@ -381,7 +384,8 @@ mod tests {
         let route = RwSignal::new(Some("Aa1Aa1Aa".to_string()));
         let lookup = Lookup::of(Memo::new(move |_| route.get()));
         let shown = |name: &str| lookup.answered.with_untracked(|answered| found_for(name, None, answered.as_ref()));
-        let fails = |name: &str| lookup.keep((name.into(), Answer::Failed(format!("`{name}`: the daemon is away"))));
+        let fails =
+            |name: &str| lookup.keep((name.into(), PrincipalAnswer::Failed(format!("`{name}`: the daemon is away"))));
         let why = |name: &str| Found::Refused(format!("`{name}`: the daemon is away"));
         assert_eq!(lookup.came_back(), None, "its first lookup is under way");
         for _ in 0..2 {
@@ -391,8 +395,10 @@ mod tests {
             assert_eq!(shown("Aa1Aa1Aa"), Found::Waiting, "the page waits for the answer again");
             assert_eq!(lookup.came_back(), None, "it is under way: asked about once");
         }
-        for answer in [Answer::Principal(EntityId::from_bytes([1; 32])), Answer::Refused("No principal has it.".into())]
-        {
+        for answer in [
+            PrincipalAnswer::Principal(EntityId::from_bytes([1; 32])),
+            PrincipalAnswer::Refused("No principal has it.".into()),
+        ] {
             lookup.keep(("Aa1Aa1Aa".into(), answer.clone()));
             assert_eq!(lookup.came_back(), None, "{answer:?}");
             assert_eq!(lookup.answered.get_untracked(), Some(("Aa1Aa1Aa".into(), answer)), "and it stays");
@@ -417,7 +423,7 @@ mod tests {
         let connection = Mut::new(true);
         let lookup = Lookup::of(Memo::new(|_| Some("Aa1Aa1Aa".to_string())));
         let _again = lookup.ask_again_on_return(&connection.read());
-        let failed = ("Aa1Aa1Aa".to_string(), Answer::Failed("the daemon is away".into()));
+        let failed = ("Aa1Aa1Aa".to_string(), PrincipalAnswer::Failed("the daemon is away".into()));
         lookup.keep(failed.clone());
         connection.set(false);
         assert_eq!(lookup.answered.get_untracked(), Some(failed));

@@ -5036,16 +5036,13 @@ pub async fn ensure_repo(graph: &ProjectGraph, root: &std::path::Path) -> Result
     };
     let key = repo_key(&remote);
     // Every repository of the project: a handful of entities, matched in Rust because the
-    // remote URLs live in a Json list. Two commands at once can each record one upstream, and no
-    // read promises an order, so of several it is the one with the least id, for every caller.
+    // remote URLs live in a Json list.
     let mut recorded = Vec::new();
     for (placement, r) in graph.all::<(PlacementView, RepositoryView)>().await? {
-        if repo_upstreams(&r)?.contains(&key) {
-            recorded.push(placement.id());
-        }
+        recorded.push((placement.id(), repo_upstreams(&r)?));
     }
-    if let Some(least) = recorded.into_iter().min() {
-        return Ok(least);
+    if let Some(repo) = repo_of_upstream(recorded, &key) {
+        return Ok(repo);
     }
     let default_branch = crate::anchoring::git(root, &["symbolic-ref", "--short", "HEAD"])
         .ok()
@@ -5057,6 +5054,14 @@ pub async fn ensure_repo(graph: &ProjectGraph, root: &std::path::Path) -> Result
     let id = placement.id();
     trx.commit().await?;
     Ok(id)
+}
+
+/// The repository that answers to the upstream `key`, of `recorded`, each given with the keys it
+/// answers to. Two commands at once can each record one upstream, and no read promises an order, so
+/// of several it is the one with the least id, for every caller.
+#[cfg(feature = "native")]
+fn repo_of_upstream(recorded: impl IntoIterator<Item = (EntityId, Vec<String>)>, key: &str) -> Option<EntityId> {
+    recorded.into_iter().filter(|(_, upstreams)| upstreams.iter().any(|u| u == key)).map(|(id, _)| id).min()
 }
 
 /// The upstream keys a repository answers to (its remote URLs, normalized).
@@ -5445,4 +5450,24 @@ pub fn json_of_anchor(a: &CodeAnchorView) -> Result<Value> {
         "created_by": a.created_by()?.id()?.to_base64(),
         "created": a.created()?,
     }))
+}
+
+#[cfg(all(test, feature = "native"))]
+mod tests {
+    use super::*;
+
+    /// Of the repositories that answer to an upstream, the one with the least id is taken,
+    /// whichever the read gives first, and one of another upstream never is.
+    #[test]
+    fn the_repository_of_an_upstream_is_the_one_with_the_least_id_in_whatever_order_they_are_read() {
+        let [anothers, least, other] = [1, 2, 3].map(|n| EntityId::from_bytes([n; 32]));
+        let key = "example.com/acme/simulator";
+        let compiler = (anothers, vec!["example.com/acme/compiler".to_string()]);
+        let simulator = |id| (id, vec!["example.com/acme/sim".to_string(), key.to_string()]);
+        for ids in [[least, other], [other, least]] {
+            let [first, second] = ids.map(simulator);
+            assert_eq!(repo_of_upstream([compiler.clone(), first, second], key), Some(least), "read as {ids:?}");
+        }
+        assert_eq!(repo_of_upstream([compiler], key), None);
+    }
 }

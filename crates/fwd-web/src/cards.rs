@@ -294,8 +294,9 @@ impl Page {
                     // a conflict; the daemon's echo of the same changes to the page's live queries
                     // lands there meanwhile, and the retries run out: marking 220 notifications read
                     // failed with "TOCTOU attempts exhausted" every time while the daemon held all
-                    // 220 read (task kH7MFKfH). So the page asks the daemon once whether it holds
-                    // them marked, and says the write failed only when it does not.
+                    // 220 read (at Ankurah f8e85d2, task kH7MFKfH; seen again at 0.10.2 with 60).
+                    // So the page asks the daemon once whether it holds them marked, and says the
+                    // write failed only when it does not.
                     Err(e) => {
                         let left = unmarked(self.whose, &ids, status).await;
                         if left == Some(0) {

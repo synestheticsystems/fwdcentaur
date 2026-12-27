@@ -1,6 +1,6 @@
-//! Small helpers for building Ankurah selections with typed `EntityId` literals. A string
-//! literal in a `Ref` predicate misses live updates (Ankurah issue #259); a typed literal does
-//! not.
+//! Small helpers for building Ankurah selections with typed `EntityId` literals. A string literal
+//! in a `Ref` predicate once missed live updates (Ankurah issue #259), and a typed one did not;
+//! 0.10.2 casts the string to the property's type, which no test here shows.
 
 use ankurah::ankql::ast::{Expr, Parsed, Selection};
 use ankurah::ankql::parser::parse_selection;

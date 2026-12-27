@@ -99,9 +99,9 @@ impl ProjectTransaction {
     /// it, which is checked, and the record changed is that view's own, so that no view of another
     /// record can stand in. A record of another project is refused as [`ProjectTransaction::edit`]
     /// refuses it, before anything is staged, and a component the record does not carry is not
-    /// there to change (`RetrievalError::MissingComponent`). It waits, where `edit` does not: what
-    /// the store lacks of `C`'s declaration, as a store an older build made lacks a property added
-    /// since, is registered first, where the edit alone would refuse the record
+    /// there to change (`RetrievalError::MissingComponent`). It waits, where `edit` does not: a
+    /// node that has not used `C` yet, as one that read the record through its placement alone,
+    /// binds it first, where the edit alone would be refused
     /// (`RetrievalError::UnboundDeclaration`).
     pub async fn edit_part<'rec, 'trx: 'rec, C: Component>(
         &'trx self,

@@ -25,7 +25,7 @@
 //! and so is that a write which leaves the task's scopes as they are draws nothing again
 //! ([`drawn`]).
 
-use crate::name_box::{Move, NameBox};
+use crate::name_box::{NameBox, NamedMove};
 use crate::referents::{Mode, Models};
 use crate::scope_filter::ordered_scopes;
 use crate::session::{self, graph};
@@ -158,7 +158,7 @@ fn showing(loaded: Signal<bool>, scopes: Memo<Vec<EntityId>>, name_box: NameBox)
 /// What the control's elements read and do, besides what it shows.
 #[derive(Clone, Copy)]
 struct Moves {
-    /// The box, open in place of "+ scope", and why the last move was refused.
+    /// The box, open in place of "+ scope", and why its name or the last move was refused.
     name_box: NameBox,
     /// The box's element, which takes the focus as it opens.
     field: NodeRef<leptos::html::Input>,
@@ -236,7 +236,7 @@ fn drawn(showing: Memo<Shows>, moves: Moves, list: String) -> impl Fn() -> AnyVi
 }
 
 /// The scopes control on `task`'s panel, beside the words "scope" (or "scopes"), and after it why
-/// a move was refused.
+/// a name or a move was refused.
 #[component]
 pub fn TaskScopes(task: EntityId) -> impl IntoView {
     let name_box = NameBox::new();
@@ -263,7 +263,8 @@ pub fn TaskScopes(task: EntityId) -> impl IntoView {
     let take = Callback::new(move |()| {
         // Whoever the page acts as now makes the move, and the box is taken as it stands now,
         // whatever happens to either while the daemon is asked.
-        let taken = name_box.take(session::me());
+        let Some(me) = session::me() else { return };
+        let taken = name_box.take(me);
         let (offers, all) = (offers.get_untracked(), ordered_scopes());
         let not_in = left(&all, &scopes.get_untracked());
         spawn_local(async move {
@@ -274,8 +275,8 @@ pub fn TaskScopes(task: EntityId) -> impl IntoView {
                 Ok(former) => scope_to_add(taken.text(), &offers, |name| scope_named(name, &not_in, &all, &former)),
                 Err(e) => Err(format!("`{}` could not be looked up: {e}", taken.text().trim())),
             };
-            if let Some(Move { by, named }) = name_box.answered(taken, named) {
-                change_as(by, vec![named], Vec::new());
+            if let Some(NamedMove { by, record }) = name_box.answered(taken, named) {
+                change_as(by, vec![record], Vec::new());
             }
         });
     });
@@ -293,7 +294,7 @@ pub fn TaskScopes(task: EntityId) -> impl IntoView {
         <span class="field-label">{move || field_label(scopes.with(Vec::len))}</span>
         {shown}
         {labels::datalist(list, move || offers.get().into_iter().map(|(_, option)| option).collect())}
-        {move || name_box.refusal().map(|why| view! { <span class="error">{why}</span> })}
+        {move || name_box.refusals().into_iter().map(|why| view! { <span class="error">{why}</span> }).collect_view()}
     }
 }
 

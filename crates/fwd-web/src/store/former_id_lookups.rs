@@ -105,7 +105,7 @@ pub enum NamesNow {
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum FormerIdAnswer {
     /// The daemon has not answered yet the read that the settling of this number made
-    /// ([`Settled::asking`]).
+    /// ([`SettledIds::asking`]).
     Waiting(u64),
     /// The id is one this record had before it was renumbered.
     Renumbered(EntityId),
@@ -129,7 +129,7 @@ enum Met {
 
 /// What settling the ids found ([`Asked::settle`]).
 #[derive(Debug, Default, PartialEq, Eq)]
-struct Settled {
+struct SettledIds {
     /// Which settling this is, counted from the first: what the reads it starts are known by when
     /// they end ([`Asked::answered`]).
     asking: u64,
@@ -201,7 +201,7 @@ impl Asked {
     /// and that has neither an answer nor a read under way is to be asked about now, once. A reader
     /// that ran again meanwhile, giving its id back and naming it anew, finds its answer kept, or
     /// its read still under way, and starts no second read.
-    fn settle(&mut self) -> Settled {
+    fn settle(&mut self) -> SettledIds {
         self.pending = false;
         self.settlings += 1;
         let asking = self.settlings;
@@ -215,7 +215,7 @@ impl Asked {
         for id in &ask {
             self.answers.insert(*id, FormerIdAnswer::Waiting(asking));
         }
-        Settled { asking, ask, let_go }
+        SettledIds { asking, ask, let_go }
     }
 
     /// The read that the settling `asking` made for `id` ended, with `answer`: true when that is
@@ -300,12 +300,15 @@ impl FormerIdLookups {
     /// Which record `id` names now: its own when the page lists a record by it (`standing`), and
     /// else what the daemon was asked and has answered of it says ([`Asked::names_now`]). The reader
     /// running now names `id` until it runs again or leaves the page, and runs again when the daemon
-    /// answers for it.
+    /// answers for it. Outside any reader, as in an event handler, the daemon is asked nothing: the
+    /// page can tell the record of an id it lists one by, and of no other.
     pub(super) fn names_now(&self, id: EntityId, standing: Standing) -> NamesNow {
-        // A lookup made outside any reader, as in an event handler, names nothing, since nothing
-        // would give the id back.
+        // Nothing would give the id back where no reader runs, so it is not named.
         if Owner::current().is_none() {
-            return NamesNow::Record(id);
+            return match standing {
+                Standing::Listed => NamesNow::Record(id),
+                Standing::Loading | Standing::NotListed => NamesNow::Waiting,
+            };
         }
         let met = lock(&self.asked).take(id, standing);
         let settle = match met {
@@ -380,7 +383,7 @@ impl FormerIdLookups {
     /// about now, with the number their reads are known by. Of the readers of an id let go nothing
     /// is kept from here on.
     fn next_reads(&self) -> (u64, Vec<EntityId>) {
-        let Settled { asking, ask, let_go } = lock(&self.asked).settle();
+        let SettledIds { asking, ask, let_go } = lock(&self.asked).settle();
         for id in let_go {
             self.readers.forget(id);
         }

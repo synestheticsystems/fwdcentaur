@@ -3,20 +3,25 @@
 //! or a property's as it stores a record of it waits one second for each, in case the name is on its
 //! way, and then names the table or the column by an id for as long as the store lasts. A client's
 //! own definition of a component the Commons mint never reaches the daemon, so the daemon knows them
-//! only because it binds them before anyone joins it (`fwd_core::durable`). What a wait leaves
-//! behind is read here from the daemon's store, and not a time, which a loaded machine stretches.
+//! only because it binds them before anyone joins it, at every start (`fwd_core::durable`): the
+//! store here is a standing one, which a build that knew none of them wrote. What a wait leaves
+//! behind is read from the daemon's store, and not a time, which a loaded machine stretches.
 
 mod common;
 
+use ankurah::{policy::DEFAULT_CONTEXT, Node, PermissiveAgent};
+use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::{anyhow, Result};
 use common::Scratch;
 use fwd_core::daemon::{self, Autostart};
 use fwd_core::model::{AgentRole, PrincipalKind};
-use fwd_core::project::{self, Paths};
+use fwd_core::project::{self, NamedProject, Paths};
+use fwd_core::project_graph::ProjectGraph;
 use fwd_core::{intentions, ops};
 use rusqlite::{Connection, OpenFlags};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 /// The tables of the store under `paths`, and the columns of each as `<table>.<column>`.
 fn tables_and_columns(paths: &Paths) -> Result<(BTreeSet<String>, BTreeSet<String>)> {
@@ -31,6 +36,16 @@ fn tables_and_columns(paths: &Paths) -> Result<(BTreeSet<String>, BTreeSet<Strin
         found.0.insert(table);
     }
     Ok(found)
+}
+
+/// Writes the store under `paths` as a build that knew none of the Commons' components left it: it
+/// holds `project`'s record, and no definition of theirs.
+async fn written_by_an_earlier_build(paths: &Paths, project: &NamedProject) -> Result<()> {
+    let store = SqliteStorageEngine::open(paths.store_path()).await?;
+    let node = Node::new_durable(Arc::new(store), PermissiveAgent::new());
+    node.wait_ready().await?;
+    ProjectGraph::ensure(node.context_async(DEFAULT_CONTEXT).await?, project.id, &project.name).await?;
+    Ok(())
 }
 
 /// The store of a daemon that hosts one project, as its client's writes leave it.
@@ -74,6 +89,7 @@ async fn a_client_is_the_first_in_a_store_to_write_each_of_the_commons_component
     std::fs::create_dir(&checkout)?;
     let options = project::InitOptions { name: Some("simulator"), ..Default::default() };
     let project = project::init(&paths, &checkout, options)?.0.project;
+    written_by_an_earlier_build(&paths, &project).await?;
     let spawn = Autostart::Spawn { daemon_bin: PathBuf::from(env!("CARGO_BIN_EXE_fwd")) };
     let client = daemon::ensure_daemon(&paths, &project, spawn).await?;
     let graph = &client.graph;

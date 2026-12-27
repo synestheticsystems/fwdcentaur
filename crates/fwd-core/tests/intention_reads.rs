@@ -7,8 +7,11 @@
 //! `Edited` and `Closed`, is in no whole read. A count over a store of every placed kind holds the
 //! same of quotations and repositories.
 
-use ankurah::signals::Peek;
-use ankurah::{policy::DEFAULT_CONTEXT, EntityId, LiveQuery};
+// What this suite shares with record.rs: an intention read whole.
+#[path = "common/whole.rs"]
+mod whole;
+
+use ankurah::{policy::DEFAULT_CONTEXT, EntityId};
 use ankurah_commons::cognition::IntentionView;
 use ankurah_commons::git::RepositoryView;
 use ankurah_commons::records::{ClosedView, EditedView};
@@ -17,14 +20,12 @@ use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::Result;
 use fwd_core::anchoring::git;
 use fwd_core::durable;
-use fwd_core::intentions::{self, IntentionParts, Quoted};
+use fwd_core::intentions::{self, Quoted};
 use fwd_core::model::{PlacementView, PrincipalKind};
 use fwd_core::ops;
 use fwd_core::project_graph::{Followed, ProjectGraph, RecordViews};
 use std::collections::BTreeSet;
-
-/// An intention as a read takes it whole: its placement beside the views every intention carries.
-type Whole = (PlacementView, IntentionParts);
+use whole::{held, Whole};
 
 /// alpha, whose person Ines records its intentions, and beta, over one store in memory.
 struct Two {
@@ -74,11 +75,6 @@ impl Three {
     fn ids(&self) -> BTreeSet<EntityId> {
         self.each().map(|(placement, _)| placement.id()).into()
     }
-}
-
-/// The ids of the records `query` holds now, each held through every view the read names.
-fn held(query: &LiveQuery<Whole>) -> BTreeSet<EntityId> {
-    query.peek().iter().map(|(placement, _)| placement.id()).collect()
 }
 
 /// An intention with no description, one never reworded and one still open are each found by the
