@@ -3409,7 +3409,9 @@ async fn decisions_are_numbered_moved_by_verbs_and_named_by_number() -> Result<(
         .unwrap_err()
         .to_string()
         .contains("names a decision"));
-    assert!(ops::resolve_id(&graph, "D9", ops::ANY).await.unwrap_err().to_string().contains("no decision D9"));
+    let no_such = ops::resolve_id(&graph, "D9", ops::ANY).await.unwrap_err();
+    assert_eq!(no_such.to_string(), "there is no decision D9");
+    assert!(matches!(no_such.downcast_ref(), Some(ops::NamesNothing::DecisionNumber(9))), "said by its type too");
     assert!(ops::resolve_id(&graph, &d1.to_base64()[..5], ops::ANY).await.is_err(), "five characters are too few");
     assert!(ops::resolve_id(&graph, &d1.to_base64()[..8], &[ops::Kind::Task]).await.is_err(), "not among tasks");
 

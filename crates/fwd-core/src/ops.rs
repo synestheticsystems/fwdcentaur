@@ -3414,8 +3414,9 @@ async fn resolve_references(
 
 /// The entity one inline reference names: a principal by handle, or anything by its full id (which
 /// must name something), the start of its id, or `D<number>`, under the command line's prefix
-/// rules. The error says why nothing was found, in words for the refusal to quote; a handle that
-/// two or more principals of the project share is refused, listing them ([`naming::Refused`]).
+/// rules. The error says why nothing was found, in words for the refusal to quote, and that brackets
+/// name nothing by its type ([`NamesNothing`]); a handle that two or more principals of the project
+/// share is refused, listing them ([`naming::Refused`]).
 async fn resolve_reference(graph: &ProjectGraph, written: &crate::references::Written) -> Result<EntityId> {
     use crate::references::Written;
     match written {
@@ -3432,7 +3433,7 @@ async fn resolve_reference(graph: &ProjectGraph, written: &crate::references::Wr
                     bail!("no one has the handle `{handle}`, and no id starts with it")
                 }
                 _ => match resolve_id(graph, handle, MENTIONABLE).await {
-                    Err(e) if e.is::<UnmatchedPrefix>() => {
+                    Err(e) if starts_no_id(&e) => {
                         bail!("no one has the handle `{handle}`, and no id starts with it")
                     }
                     found => found,
@@ -3440,11 +3441,11 @@ async fn resolve_reference(graph: &ProjectGraph, written: &crate::references::Wr
             },
             several => Err(naming::refused(graph, handle, several, false).await?.into()),
         },
-        Written::Bracketed(inner) if inner.is_empty() => bail!("the brackets are empty"),
+        Written::Bracketed(inner) if inner.is_empty() => Err(NamesNothing::EmptyBrackets.into()),
         Written::Bracketed(inner) => match inner.parse::<EntityId>() {
             Ok(id) => match current_record(graph, id).await? {
                 Some((record, _)) => Ok(record),
-                None => bail!("nothing the node holds has that id"),
+                None => Err(NamesNothing::Id.into()),
             },
             Err(_) => resolve_id(graph, inner, MENTIONABLE).await,
         },
@@ -4718,7 +4719,7 @@ pub fn name_to_id(
             [] if s.len() >= MIN_PREFIX => {}
             _ if !kinds.contains(&Kind::Decision) => bail!("`{s}` names a decision, and this takes a {}", wanted()),
             [one] => return Ok(*one),
-            [] => bail!("there is no decision D{n}"),
+            [] => return Err(NamesNothing::DecisionNumber(n).into()),
             several => bail!(
                 "D{n} names {} decisions ({}); give one's id",
                 several.len(),
@@ -4731,7 +4732,7 @@ pub fn name_to_id(
     }
     match matching(s, kinds, found, former).as_slice() {
         [(id, _, _)] => Ok(*id),
-        [] => Err(UnmatchedPrefix { kinds: wanted(), typed: s.to_string() }.into()),
+        [] => Err(NamesNothing::StartOfAnId { kinds: wanted(), typed: s.to_string() }.into()),
         several => {
             let start = |id: &str| id.chars().take(s.len() + 4).collect::<String>();
             let listed: Vec<String> = several
@@ -4754,14 +4755,29 @@ pub fn name_to_id(
     }
 }
 
-/// A start of an id that starts the id of no entity among the kinds a command takes, as
-/// [`name_to_id`] refuses it: told apart from a start several ids share, so that a reader of names
+/// Why a name names no record, as [`name_to_id`] and the reader of a text's references refuse it:
+/// told apart from a start several ids share, from what is no name of a record and from a read that
+/// failed, so that a caller says that a name names nothing only where it does, and a reader of names
 /// that are not all ids, such as [`resolve_scope`], says what else the name could have been.
 #[derive(Debug, thiserror::Error)]
-#[error("no {kinds} has an id starting with `{typed}`")]
-pub struct UnmatchedPrefix {
-    kinds: String,
-    typed: String,
+pub enum NamesNothing {
+    /// A start of an id that starts the id of no entity among the kinds a command takes.
+    #[error("no {kinds} has an id starting with `{typed}`")]
+    StartOfAnId { kinds: String, typed: String },
+    /// A whole id the node holds no record by.
+    #[error("nothing the node holds has that id")]
+    Id,
+    /// A decision's number that no decision of the project has.
+    #[error("there is no decision D{0}")]
+    DecisionNumber(i64),
+    /// Double brackets with nothing between them.
+    #[error("the brackets are empty")]
+    EmptyBrackets,
+}
+
+/// Whether `e` refuses a start of an id that starts no entity's ([`NamesNothing::StartOfAnId`]).
+fn starts_no_id(e: &anyhow::Error) -> bool {
+    matches!(e.downcast_ref(), Some(NamesNothing::StartOfAnId { .. }))
 }
 
 /// Each entity of `found` among `kinds` whose id, or one of whose former ids among `former`,
@@ -4817,7 +4833,7 @@ pub async fn resolve_scope(graph: &ProjectGraph, name: &str) -> Result<EntityId>
         return Err(unnamed());
     }
     match locate_scope(graph, wanted).await {
-        Err(e) if e.is::<UnmatchedPrefix>() => Err(unnamed()),
+        Err(e) if starts_no_id(&e) => Err(unnamed()),
         found => Ok(found?.id),
     }
 }
