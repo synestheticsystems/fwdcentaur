@@ -7,8 +7,8 @@
 //! move ([`HELD`]). So it says whose it is and when it was given, names what it names, reaches whom
 //! a comment on the task reaches, and is edited where it stands. [`reason`] picks it out of a task's
 //! comments; how those are got is each reader's own: natively [`reason_of`] reads them, or
-//! [`messages_and_reasons`] for many tasks together, and the page has them from its standing query of
-//! messages.
+//! [`messages_and_reasons`] for many tasks together, and the page finds them among the messages of its
+//! standing query ([`reason_on`]).
 
 use crate::messages::{self, MessageParts};
 use crate::model::*;
@@ -108,13 +108,42 @@ pub fn reason<'a>(
     Ok(Some(text(said.content())?).filter(|reason| !reason.trim().is_empty()))
 }
 
+/// The reason `task` is on hold for ([`reason`]), found among `messages`, which may be on anything. An
+/// error too where one that records a hold does not say of which task, since it may be the latest hold of
+/// this one, and where one says neither its task nor whether it records a hold.
+pub fn reason_on<'a>(
+    task: EntityId,
+    messages: impl IntoIterator<Item = &'a (PlacementView, MessageParts)>,
+) -> Result<Option<String>, PropertyAccessError> {
+    let mut on_it = Vec::new();
+    for message in messages {
+        let (_, (_, _, routing)) = message;
+        match task_of(routing) {
+            Ok(about) if about == Some(task) => on_it.push(message),
+            Err(unread) if records_a_hold(routing).unwrap_or(true) => return Err(unread),
+            Ok(_) | Err(_) => {}
+        }
+    }
+    reason(on_it)
+}
+
+/// The task a message is on, by its `routing`; none for one on no task.
+fn task_of(routing: &MessageRoutingView) -> Result<Option<EntityId>, PropertyAccessError> {
+    Ok(routing.task()?.map(|task| task.id().map_err(PropertyError::from)).transpose()?)
+}
+
+/// Whether a message records a hold ([`HELD`]), by its `routing`.
+fn records_a_hold(routing: &MessageRoutingView) -> Result<bool, PropertyAccessError> {
+    let context: Value = routing.context()?.into();
+    Ok(context.get(MOVE_KEY).and_then(Value::as_str) == Some(HELD))
+}
+
 /// When `comment` was written, and its id, which say between them which of a task's holds is the latest; none
 /// for a comment that records no hold ([`HELD`]).
 fn held_at(
     (placement, (_, created, routing)): &(PlacementView, MessageParts),
 ) -> Result<Option<(i64, EntityId)>, PropertyAccessError> {
-    let context: Value = routing.context()?.into();
-    if context.get(MOVE_KEY).and_then(Value::as_str) != Some(HELD) {
+    if !records_a_hold(routing)? {
         return Ok(None);
     }
     Ok(Some((messages::written_at(created)?, placement.id())))
@@ -156,8 +185,8 @@ pub async fn messages_and_reasons(
     let mut comments_on_hold: HashMap<EntityId, Vec<(PlacementView, MessageParts)>> = HashMap::new();
     for comment in graph.messages_about_any::<(PlacementView, MessageParts)>("task", &on_hold).await? {
         let (_, (_, _, routing)) = &comment;
-        if let Some(task) = routing.task()? {
-            comments_on_hold.entry(task.id().map_err(PropertyError::from)?).or_default().push(comment);
+        if let Some(task) = task_of(routing)? {
+            comments_on_hold.entry(task).or_default().push(comment);
         }
     }
     let mut about: HashMap<EntityId, TaskMessages> = HashMap::new();
@@ -165,8 +194,7 @@ pub async fn messages_and_reasons(
         about.insert(task, TaskMessages { count: comments.len(), hold_reason: reason(&comments) });
     }
     for (_, routing) in graph.messages_about_any::<(PlacementView, MessageRoutingView)>("task", &others).await? {
-        if let Some(task) = routing.task()? {
-            let task = task.id().map_err(PropertyError::from)?;
+        if let Some(task) = task_of(&routing)? {
             about.entry(task).or_insert(TaskMessages { count: 0, hold_reason: Ok(None) }).count += 1;
         }
     }

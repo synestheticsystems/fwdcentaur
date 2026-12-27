@@ -1,7 +1,7 @@
 //! What a task's panel says of its hold: the pill of its status with the reason on hover, and the
 //! section that gives the reason whole. The reason is the one the command gives
-//! (`fwd_core::hold::reason`), found among the page's messages on the task, and drawn as a message's
-//! text is. Where the page cannot read it, or has not yet, it says that: a task shown on hold with no
+//! (`fwd_core::hold::reason`), found among the page's messages (`fwd_core::hold::reason_on`), and drawn
+//! as a message's text is. Where the page cannot read it, or has not yet, it says that: a task shown on hold with no
 //! word of why is one put on hold for no reason that is known.
 
 use crate::empty::LOADING;
@@ -9,8 +9,7 @@ use crate::followed::Answer;
 use crate::{fmt, references, store};
 use ankurah::property::PropertyAccessError;
 use ankurah::EntityId;
-use fwd_core::messages::MessageParts;
-use fwd_core::model::{PlacementView, TaskStatus};
+use fwd_core::model::TaskStatus;
 use leptos::prelude::*;
 
 /// What the page says where the reason of a hold could not be read.
@@ -26,7 +25,8 @@ pub enum Reason {
     /// The daemon has not answered the page's query of messages yet, so what it holds of them may lack
     /// the latest.
     Loading,
-    /// A comment did not read, or the query of messages did not load.
+    /// A comment of a hold did not read, of this task or of one it does not say, or the query of messages
+    /// did not load.
     Unread,
 }
 
@@ -51,11 +51,7 @@ pub fn reason(id: EntityId) -> Memo<Option<Reason>> {
         if task.status().ok() != Some(TaskStatus::OnHold) {
             return None;
         }
-        let messages = store::messages();
-        let on_it = |(_, (_, _, routing)): &&(PlacementView, MessageParts)| {
-            routing.task().ok().flatten().and_then(|r| r.id().ok()) == Some(id)
-        };
-        let read = fwd_core::hold::reason(messages.iter().filter(on_it));
+        let read = fwd_core::hold::reason_on(id, &store::messages());
         Some(Reason::of(read, store::messages_answer()))
     })
 }
