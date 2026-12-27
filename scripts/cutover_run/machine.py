@@ -44,6 +44,11 @@ class Machine:
     def resting(self, path, pin):
         return path.with_name(f"{path.name}.{pin}")
 
+    def moves(self, path, hop):
+        """Whether a path leads into the data folder or into one of the two that rest beside it in this hop."""
+        folders = (self.data, self.resting(self.data, hop.old), self.resting(self.data, hop.new))
+        return any(path.resolve().is_relative_to(folder.resolve()) for folder in folders)
+
     def files_beside_stores(self):
         """Every file in the data folder but the stores, which only a daemon writes, by its SHA-256:
         each project's own store in the per-project layout, else the one store, by the name each format

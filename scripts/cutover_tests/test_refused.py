@@ -82,6 +82,30 @@ class RunsRefused(CutoverTest):
                 self.assertEqual((incoming.is_symlink(), incoming.read_bytes()), (its_link, its_content))
                 self.assertIn(f"  {incoming}\n", StepsByHand(self, machine).run("3. Look into each folder"))
 
+    def test_a_runtime_folder_or_an_installed_fwd_that_would_move_with_a_folder_is_refused(self):
+        for direction, folder, by_a_link in (
+            ("forward", "data", False), ("forward", "data", True), ("back", "data", False), ("back", "data", True), ("back", "data.old", False),
+        ):
+            for moves, option in (("runtime", "--runtime-dir"), ("fwd", "--installed")):
+                with self.subTest(direction=direction, moves=moves, folder=folder, by_a_link=by_a_link):
+                    machine = self.machine("ankurah-0.10", DIRECTIONS[direction][0])
+                    inside = machine.path(folder) / "inside"
+                    inside.mkdir()
+                    if by_a_link:
+                        (machine.home / "way-in").symlink_to(inside)
+                        inside = machine.home / "way-in"
+                    if moves == "runtime":
+                        machine.runtime = inside
+                    else:
+                        machine.fwd = machine.fwd.rename(inside / "fwd")
+                    machine.start_daemon()
+                    self.daemon = machine.daemon()
+                    ended = machine.cutover(direction)
+                    self.assert_refused_with_the_daemon_at_work(machine, ended, 1, f"{getattr(machine, moves)} lies in a folder that this run moves")
+                    self.assert_said_as_the_steps_by_hand_have_it("lies in a folder that this run moves", ended.said)
+                    self.assertIn(option, ended.said)
+                    self.assertTrue(machine.lock_is_held("daemon.lock"))
+
     def test_a_run_over_what_an_earlier_one_left_has_a_person_look_before_anything_is_moved(self):
         for direction, standing, reason in (
             ("forward", FORWARD_EXCHANGED, "exists already"), ("forward", FORWARD_RENAMED, "exists already"), ("forward", NEW_PAIR, "exists already"),

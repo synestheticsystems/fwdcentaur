@@ -32,7 +32,8 @@ where it finds one. After the new daemon answers, and once an undo has put the f
 says what it found.
 
 forward:
-   0. check that every program runs and that every name this run needs is free, and print each
+   0. check that neither the runtime folder nor the installed fwd lies in a folder that is exchanged,
+      that every program runs and that every name this run needs is free, and print each
       binary's SHA-256, which tells the two builds apart whatever they are named afterwards; then
       confirm that the daemon answering through the runtime folder serves the data folder (its
       command line names it) and that no other daemon does, and print the projects it hosts and each
@@ -132,6 +133,13 @@ def main():
         if any((given is not None) != hop.judged for given in (args.judge, args.report)):
             parser.error(f"the tool of {args.hop} {'needs' if hop.judged else 'takes neither'} --judge {'and' if hop.judged else 'nor'} --report")
     try:
+        # The locks are files of the runtime folder: moved with the data folder, they would hold no one off.
+        for path, option in ((machine.runtime, "--runtime-dir"), (machine.installed, "--installed")):
+            if machine.moves(path, hop):
+                raise SystemExit(
+                    f"{path} lies in a folder that this run moves, and would move with it: have it outside the data folder, and "
+                    f"name that place with {option}"
+                )
         if args.direction == "forward":
             forward(
                 machine, hop, args.staged.absolute(), args.converter.absolute(), args.backups.absolute(),

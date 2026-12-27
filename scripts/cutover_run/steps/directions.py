@@ -25,7 +25,7 @@ def forward(machine, hop, staged, converter, backups, judge, report):
             raise SystemExit(f"{report} exists already; name a folder for the report that does not")
         if not report.parent.is_dir():
             raise SystemExit(f"{report.parent} is no folder, so the report cannot be made in it; name another for the report")
-        if any(report.resolve().is_relative_to(folder.resolve()) for folder in (machine.data, converted, old_rest)):
+        if machine.moves(report, hop):
             raise SystemExit(f"{report} lies in a folder that this run reads or moves; name another for the report")
     given = [binary for binary in (staged, converter, judge) if binary is not None]
     for binary in given:
