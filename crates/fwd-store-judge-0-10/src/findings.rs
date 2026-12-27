@@ -99,7 +99,7 @@ checks! {
     AddedRecordNotOfItsShape => "an added record's event is not one change, one edit and the memberships of its kind",
     AddedValueDiffers => "a value or a text of an added record is not what the old store gives for it",
     AddedAtAnotherTime => "an added event bears another time than the old store gives for it",
-    MarkNotDefined => "the mark of what fwd's own programs added is not defined",
+    MarkNotDefined => "the mark of what fwd's own programs added is not defined as fwd defines it",
     NotOfOneProject => "an old record names no project, or two, so no former id could lead to what it became",
     FormerIdMissing => "nothing in the new store leads from the id of an old record",
     FormerIdTwice => "two added former ids hold the id of one old record",
