@@ -31,7 +31,7 @@ use ankurah::policy::DEFAULT_CONTEXT;
 use ankurah::{Context as NodeContext, Node, PermissiveAgent};
 use ankurah_storage_sqlite::SqliteStorageEngine;
 use ankurah_websocket_server::WebsocketServer;
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result};
 use axum::extract::{ConnectInfo, Path as RoutePath, Request, State};
 use axum::handler::Handler;
 use axum::http::{header, HeaderName, HeaderValue, Method, StatusCode, Uri};
@@ -45,7 +45,7 @@ use fwd_core::daemon_socket;
 use fwd_core::durable;
 use fwd_core::project::{self, Index, NamedProject, Paths};
 use fwd_core::project_graph::{NodeGraph, ProjectGraph};
-use fwd_core::store_signpost::{FolderState, StoreSignpost};
+use fwd_core::store_signpost::{FolderState, StoreSignpost, MOVE_THEM};
 use include_dir::{include_dir, Dir};
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
 use rmcp::transport::streamable_http_server::{StreamableHttpServerConfig, StreamableHttpService};
@@ -257,29 +257,6 @@ struct Unmoved {
     store: PathBuf,
 }
 
-/// Refuses to start over a data folder whose every project still has its records in a store of its
-/// own and which has no store of the daemon's yet: the store the daemon would make there could host
-/// none of them, and the folder is left as the per-project build wrote it, for that build or for
-/// the tool that moves its stores.
-fn refuse_a_folder_not_moved(paths: &Paths, index: &Index, folder: &FolderState) -> Result<()> {
-    if *folder != FolderState::Fresh || index.projects.is_empty() {
-        return Ok(());
-    }
-    let unmoved: Vec<PathBuf> =
-        index.projects.iter().filter_map(|entry| paths.unmoved_store(&NamedProject::from(entry))).collect();
-    if unmoved.len() < index.projects.len() {
-        return Ok(());
-    }
-    bail!(
-        "every project's records are still in a store of its own ({}), and this build of fwd does not read those; {MOVE_THEM}",
-        unmoved.iter().map(|path| path.display().to_string()).collect::<Vec<_>>().join(", ")
-    )
-}
-
-/// Where the tool that brings a project's own store into the daemon's one store is found, for the
-/// refusals here to name: at an earlier commit of fwd's source, since this build holds none.
-const MOVE_THEM: &str = "the tool that moves every project's store into the daemon's one store is not in this build: fwd's source holds it, with its README, at commit bf9443ec. The store it makes is of the format before Ankurah 0.10, and is converted after";
-
 /// The checkouts of a project seen on this machine: local-only, persisted beside the database so
 /// it survives a restart, refreshed from git when a client reports.
 #[derive(Default)]
@@ -319,7 +296,6 @@ pub async fn serve(paths: Paths) -> Result<()> {
     };
     let config = DaemonConfig::load(&paths)?;
     let index = Index::load(&paths)?;
-    refuse_a_folder_not_moved(&paths, &index, &folder)?;
 
     // The daemon's dev-runner entry, first cleared of what a crashed daemon for this data directory
     // left. Only under the lifetime lock: without it, those files could be a running daemon's.

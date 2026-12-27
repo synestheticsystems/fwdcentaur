@@ -237,13 +237,21 @@ async fn a_file_of_a_database_beside_no_store_is_refused_when_it_holds_something
 #[test]
 fn a_folder_whose_every_project_has_a_store_of_its_own_is_refused_and_left_as_it_was() -> Result<()> {
     let folder = Folder::new()?;
-    let own = folder.paths.storage_dir(&folder.project);
-    std::fs::create_dir_all(&own)?;
-    std::fs::write(own.join("project.sqlite"), "")?;
+    folder.put_the_projects_own_store()?;
     let said = ["still in a store of its own", "is of the format before Ankurah 0.10, and is converted after"];
     folder.is_refused(&said)?;
     folder.put(STORE, "")?;
     folder.is_refused(&said)
+}
+
+/// The one store of the former format holds what the projects' own stores held before they were moved
+/// into it, so the folder is one to convert, and no longer one whose stores are to be moved.
+#[test]
+fn a_store_of_the_former_format_beside_projects_own_stores_is_refused_as_the_former_store() -> Result<()> {
+    let folder = Folder::new()?;
+    folder.put_the_projects_own_store()?;
+    folder.put_database(SIGNPOST)?;
+    folder.is_refused(&["is a store of the format before Ankurah 0.10", "the converter is not in this build"])
 }
 
 /// A daemon killed between making its store and writing the signpost, or while it wrote the

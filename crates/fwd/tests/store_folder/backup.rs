@@ -140,21 +140,30 @@ fn a_backup_of_a_folder_the_daemon_hosts_has_neither_key_of_what_it_found() -> R
     Ok(())
 }
 
-/// A backup of format 1, as a build from before the store's format took it. No build of this format
-/// writes one, so the test does, with a database of its own in the store's place: what a real store
-/// of that format holds is not shown here.
 #[test]
-fn a_backup_of_format_1_is_restored_and_its_folder_is_refused_as_one_of_the_former_format() -> Result<()> {
+fn a_folder_whose_every_project_has_a_store_of_its_own_is_backed_up_and_the_restore_says_it_is_refused() -> Result<()> {
     let folder = Folder::new()?;
-    folder.put_database("store.sqlite")?;
+    let own = folder.put_the_projects_own_store()?;
+    let backup = backed_up_and_restored(&folder, "still in a store of its own", "and is converted after")?;
+    let copy = rusqlite::Connection::open(backup.join(own))?;
+    assert_eq!(copy.query_row("SELECT text FROM kept", [], |row| row.get::<_, String>(0))?, "a record");
+    Ok(())
+}
+
+/// Restores a backup of format 1 that holds the index of `folder` and the database `store`, as a build
+/// from before the store's format took it; what the restore says of the folder, and what the daemon
+/// does. No build of this format writes such a backup, so this does, with a database of its own in the
+/// store's place: what a real store of that format holds is not shown here.
+fn restored_from_format_1(folder: &Folder, store: &str) -> Result<[String; 2]> {
     let backup = folder.root.path().join("earlier");
-    std::fs::create_dir(&backup)?;
     let mut files = Vec::new();
-    for name in ["projects.toml", "store.sqlite"] {
+    for name in ["projects.toml", store] {
         let bytes = std::fs::read(folder.at(name))?;
-        std::fs::write(backup.join(name), &bytes)?;
+        let copy = backup.join(name);
+        std::fs::create_dir_all(copy.parent().expect("a folder of the backup"))?;
+        std::fs::write(copy, &bytes)?;
         let sha256 = format!("{:x}", Sha256::digest(&bytes));
-        files.push(json!({"path": name, "bytes": bytes.len(), "sha256": sha256, "database": name == "store.sqlite"}));
+        files.push(json!({"path": name, "bytes": bytes.len(), "sha256": sha256, "database": name == store}));
     }
     let manifest = json!({
         "format": 1, "taken": 1_766_000_000_000_i64, "host": "a-machine", "data_dir": folder.paths.data_dir,
@@ -164,11 +173,31 @@ fn a_backup_of_format_1_is_restored_and_its_folder_is_refused_as_one_of_the_form
 
     let into = folder.root.path().join("restored");
     let args = ["restore", backup.to_str().expect("utf-8"), "--into", into.to_str().expect("utf-8")];
-    let text = printed(&admin(&folder, "text", &args)?);
-    assert_eq!(std::fs::read(into.join("store.sqlite"))?, std::fs::read(folder.at("store.sqlite"))?);
-    for said in [text, refusal_of_the_daemon(&folder.root.paths("restored-run", "restored"))?] {
+    let text = printed(&admin(folder, "text", &args)?);
+    assert_eq!(std::fs::read(into.join(store))?, std::fs::read(folder.at(store))?);
+    assert!(!text.contains("To open it without"), "it sends no one to a folder the daemon refuses: {text}");
+    Ok([text, refusal_of_the_daemon(&folder.root.paths("restored-run", "restored"))?])
+}
+
+#[test]
+fn a_backup_of_format_1_is_restored_and_its_folder_is_refused_as_one_of_the_former_format() -> Result<()> {
+    let folder = Folder::new()?;
+    folder.put_database("store.sqlite")?;
+    for said in restored_from_format_1(&folder, "store.sqlite")? {
         assert!(said.contains("of the format before Ankurah 0.10"), "{said}");
         assert!(said.contains("the converter is not in this build"), "{said}");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_backup_of_format_1_with_each_projects_own_store_is_restored_and_its_folder_is_refused_as_not_moved() -> Result<()>
+{
+    let folder = Folder::new()?;
+    let own = folder.put_the_projects_own_store()?;
+    for said in restored_from_format_1(&folder, &own)? {
+        assert!(said.contains("every project's records are still in a store of its own"), "{said}");
+        assert!(said.contains("is not in this build: fwd's source holds it"), "{said}");
     }
     Ok(())
 }

@@ -53,6 +53,15 @@ impl Folder {
         Ok(database.execute_batch("CREATE TABLE kept (text TEXT); INSERT INTO kept VALUES ('a record')")?)
     }
 
+    /// Puts a small database where a build from before the one store kept the project's records, and
+    /// gives its name in the data folder.
+    fn put_the_projects_own_store(&self) -> Result<String> {
+        let name = format!("projects/{}/project.sqlite", self.project.id);
+        std::fs::create_dir_all(self.paths.storage_dir(&self.project))?;
+        self.put_database(&name)?;
+        Ok(name)
+    }
+
     fn put(&self, name: &str, text: &str) -> Result<()> {
         Ok(std::fs::write(self.at(name), text)?)
     }

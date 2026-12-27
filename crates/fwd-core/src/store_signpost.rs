@@ -14,7 +14,7 @@
 //! on a text it tries for half a minute. A backup and a restore (`backup.rs`) say what they find by
 //! the same state. No command of this build opens the file at the former name as a store.
 
-use crate::project::{fsync_dir, Paths, STORE_FILE};
+use crate::project::{fsync_dir, Index, NamedProject, Paths, STORE_FILE};
 use anyhow::{Context as _, Result};
 use serde::{Serialize, Serializer};
 use std::fs::File;
@@ -38,7 +38,7 @@ pub enum FolderState {
 }
 
 impl FolderState {
-    /// Reads the data folder of `paths`, and writes nothing.
+    /// Reads the data folder of `paths`, with its index where no store is there, and writes nothing.
     pub fn read(paths: &Paths) -> Result<FolderState> {
         let (former, store) = (paths.former_store_path(), paths.store_path());
         let (at_former, at_store) = (Found::at(&former)?, Found::at(&store)?);
@@ -84,7 +84,13 @@ impl FolderState {
         if !matches!(at_store, Found::Nothing | Found::Empty) {
             strays.insert(0, Stray::Foreign { path: store, found: at_store });
         }
-        Ok(if strays.is_empty() { FolderState::Fresh } else { FolderState::Refused(RefusedFolder::Strays(strays)) })
+        if !strays.is_empty() {
+            return Ok(FolderState::Refused(RefusedFolder::Strays(strays)));
+        }
+        Ok(match stores_not_moved(paths)? {
+            Some(stores) => FolderState::Refused(RefusedFolder::NotMoved { stores }),
+            None => FolderState::Fresh,
+        })
     }
 
     /// Why the daemon would refuse the folder, when it would.
@@ -95,6 +101,20 @@ impl FolderState {
         }
     }
 }
+
+/// Each project's own store, where every project of the folder's index still has its records in one: a
+/// store of the daemon's made there could host none of them. Where some project has none, the daemon
+/// makes its store and refuses the others one by one.
+fn stores_not_moved(paths: &Paths) -> Result<Option<Vec<PathBuf>>> {
+    let projects = Index::load(paths)?.projects;
+    let stores: Vec<PathBuf> =
+        projects.iter().filter_map(|entry| paths.unmoved_store(&NamedProject::from(entry))).collect();
+    Ok((!projects.is_empty() && stores.len() == projects.len()).then_some(stores))
+}
+
+/// Where the tool that brings a project's own store into the daemon's one store is found, for the
+/// refusals of such a store to name: at an earlier commit of fwd's source, since this build holds none.
+pub const MOVE_THEM: &str = "the tool that moves every project's store into the daemon's one store is not in this build: fwd's source holds it, with its README, at commit bf9443ec. The store it makes is of the format before Ankurah 0.10, and is converted after";
 
 /// Why this build does not host a data folder: what it found there, and what the person does next.
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
@@ -109,8 +129,13 @@ pub enum RefusedFolder {
     /// something: SQLite plays them into whatever database is put at the store's name.
     #[error("{} says that this folder's store is {}, and at that name there is {found}; fwd makes no store in its place, since every project would look empty over records that are somewhere else. Put that store back at its name, or restore a backup into a new folder (`fwd admin restore <backup> --into <folder>`){}", .signpost.display(), .store.display(), left_beside(.beside))]
     StoreMissing { signpost: PathBuf, store: PathBuf, found: Found, beside: Vec<PathBuf> },
+    /// No store of the daemon's, and every project's records in a store of its own, as the builds
+    /// before the one store left them. The folder stays so, for such a build or for the tool that
+    /// moves its stores.
+    #[error("every project's records are still in a store of its own ({}), and this build of fwd does not read those; {MOVE_THEM}", listed_paths(.stores.iter().map(PathBuf::as_path), ", "))]
+    NotMoved { stores: Vec<PathBuf> },
     /// Files that are neither the store nor its signpost, in their places or beside them.
-    #[error("{}; move {} out of the folder, and delete nothing, since it may hold records", listed(.0, "; "), listed_paths(.0))]
+    #[error("{}; move {} out of the folder, and delete nothing, since it may hold records", listed(.0, "; "), listed_paths(.0.iter().map(Stray::path), " and "))]
     Strays(Vec<Stray>),
 }
 
@@ -165,7 +190,7 @@ fn left_beside(files: &[PathBuf]) -> String {
     if files.is_empty() {
         return String::new();
     }
-    let files = listed(&files.iter().map(|path| path.display()).collect::<Vec<_>>(), " and ");
+    let files = listed_paths(files.iter().map(PathBuf::as_path), " and ");
     format!(". What SQLite kept beside it, {files}, belongs to the store that stood there: leave it where it is if you put that very file back, and move it out of the folder, deleting nothing, before you put any other copy there")
 }
 
@@ -173,8 +198,8 @@ fn listed(items: &[impl ToString], between: &str) -> String {
     items.iter().map(ToString::to_string).collect::<Vec<_>>().join(between)
 }
 
-fn listed_paths(strays: &[Stray]) -> String {
-    listed(&strays.iter().map(|stray| stray.path().display()).collect::<Vec<_>>(), " and ")
+fn listed_paths<'a>(paths: impl Iterator<Item = &'a Path>, between: &str) -> String {
+    listed(&paths.map(Path::display).collect::<Vec<_>>(), between)
 }
 
 /// What stands at a name in the data folder.
