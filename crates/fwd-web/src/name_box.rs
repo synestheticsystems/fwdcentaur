@@ -49,7 +49,7 @@ pub struct NameBox {
 /// The counts that tell whether an answer for the box still stands ([`Taken::stands`]).
 #[derive(Clone, Default)]
 struct Changes {
-    /// How many times the box was typed in, closed or taken.
+    /// How many times the box was typed in or closed.
     of_box: Arc<AtomicU64>,
     /// How many times a name was taken in the box or the box closed for a move made elsewhere, in this
     /// box and in those it shares the count with ([`TaskChanges`]).
@@ -100,9 +100,9 @@ impl Taken {
         &self.text
     }
 
-    /// Whether the box was neither typed in, closed nor taken again since, whether or not it is
-    /// still on the page, and no other box of its task was taken with a name in it or closed for a
-    /// move made elsewhere.
+    /// Whether the box was neither typed in nor closed since, whether or not it is still on the page,
+    /// and no box of its task, this one or another, was taken with a name in it or closed for a move
+    /// made elsewhere.
     fn stands(&self) -> bool {
         self.changes.now() == self.changes_then
     }
@@ -194,11 +194,10 @@ impl NameBox {
         self.refused_name.set(None);
     }
 
-    /// Takes the box as it stands, for `by`, the principal the page acts as now. An earlier taking
-    /// whose answer is still to come no longer stands, and where the box holds a name, nor does one in
-    /// another of the task's boxes.
+    /// Takes the box as it stands, for `by`, the principal the page acts as now. Where it holds a name,
+    /// no name taken earlier whose answer is still to come stands any longer, in this box or in another
+    /// of the task's; taken blank it comes to no move, and a name taken in another still stands.
     pub fn take(self, by: EntityId) -> Taken {
-        self.box_changed();
         if !self.is_blank() {
             self.task_changed();
         }
