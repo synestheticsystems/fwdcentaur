@@ -1911,14 +1911,17 @@ mod tests {
         }
     }
 
-    /// Neither is said of it, whether or not its status alone already says that it is not ready.
+    /// Neither is said of it, whether or not its status alone already says that it is not ready, and
+    /// wherever among its dependencies the one that could not be read stands.
     #[test]
     fn a_task_with_a_dependency_nobody_could_read_is_not_known_to_be_held_up_nor_said_to_be_free() {
         for status in [TaskStatus::Open, TaskStatus::InProgress, TaskStatus::InReview] {
             let task = TaskSnapshot { id: id(), status, not_before: None };
-            let deps = [Dependency::Here(id(), Some(TaskStatus::Done)), Dependency::Here(id(), None)];
-            assert!(!known_to_be_held_up(&readiness(&task, &deps, NOW)), "{status:?}");
-            assert!(!nothing_holds_up(&task, &deps, NOW), "{status:?}");
+            let [done, unread] = [Some(TaskStatus::Done), None].map(|status| Dependency::Here(id(), status));
+            for deps in [[done.clone(), unread.clone()], [unread, done]] {
+                assert!(!known_to_be_held_up(&readiness(&task, &deps, NOW)), "{status:?} {deps:?}");
+                assert!(!nothing_holds_up(&task, &deps, NOW), "{status:?} {deps:?}");
+            }
         }
     }
 }
