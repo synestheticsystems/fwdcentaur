@@ -4,11 +4,11 @@
 use crate::model::{MessagePriority, TaskStatus};
 use crate::naming;
 use crate::project_graph::ProjectRecord;
-use crate::reason;
 use crate::route::page_path;
 use crate::session_view::action::{pane_action, Act, Action, Input};
 use crate::session_view::text::{
-    block, first_line_and_rest, one_line, plain, HOLD_REASON_LIMIT, TAG_LIMIT, TITLE_LIMIT,
+    block, first_line_and_rest, one_line, opening_words, plain, HOLD_REASON_LIMIT, QUESTION_TITLE_LIMIT, TAG_LIMIT,
+    TITLE_LIMIT,
 };
 use crate::session_view::{Held, NOT_FOUND};
 use crate::working_set::{Addressee, Party, Record};
@@ -28,11 +28,14 @@ pub struct Row {
     pub id: EntityId,
     pub kind: RowKind,
     /// Plain text on one line: a task's or an intention's title; a question's first line, whole,
-    /// where its text goes on after that line, and else its first words.
+    /// where its text goes on after that line, and else its text, whole where it takes 120
+    /// characters or fewer and cut after a word where it is longer.
     pub title: String,
-    /// Whether `title` is the start of the text the first of `lines` holds, cut short, as that of
-    /// a question of one line is where the line is longer than its title. A reader that shows that
-    /// text need not show the title above it.
+    /// Whether the first of `lines` gives the text `title` is taken from, so that a reader that
+    /// shows that line need not show the title above it: where the title is the start of the text,
+    /// cut short, as that of a question of one line is where the line is longer than its title; and
+    /// where it holds the whole of a question that cites a record with a page, which the line links
+    /// and the title only names.
     pub title_is_cut: bool,
     /// How soon a question under Waiting On You wants its answer: `now` is a blocker, which holds up
     /// the asker's work, `next` is wanted soon, and `later` is fine to answer someday (D312, "A
@@ -60,10 +63,11 @@ pub struct Row {
     pub tags: Vec<Tag>,
     /// The record's own text as one Markdown block, cut where it is long, its references named,
     /// which for a question titled by its first line is the rest of its text; none for a task with
-    /// no what, and none where the title holds the whole text, which `lines` never repeats.
-    /// Before it, for a task on hold, a line that gives the reason of its hold;
-    /// after it, why it cannot be answered, where it cannot. An intention's is its description,
-    /// and for one since fulfilled or withdrawn a line saying so.
+    /// no what, and none where the title holds the whole text, unless it is a question's that cites
+    /// a record with a page: its line then holds the link, which a title cannot, and `title_is_cut`
+    /// says that it takes the title's place. Before it, for a task on hold, a line that gives the
+    /// reason of its hold; after it, why it cannot be answered, where it cannot. An intention's is
+    /// its description, and for one since fulfilled or withdrawn a line saying so.
     pub lines: Vec<String>,
     /// Whose words an intention's `lines` hold and when they were written down, as its latest
     /// quotation says, kept apart from the words so that a reader can show it beside them, less
@@ -187,16 +191,18 @@ impl Held {
     /// after its first line, that line is its title, whole, and the rest its line, so that a
     /// question written as a line and what explains it reads as a title over a description; one
     /// whose first line is longer than a title takes, and one of a single line, is titled by its
-    /// first words, its references named, a cut of its text where that is longer. It carries the
-    /// task it was asked about, where it was asked about one, and it is answerable where it asks the
-    /// person and they have a principal of their own where it is. It is dated by when it was last
-    /// touched, the later of its asking and the last edit of its text: an edit of a question's text
-    /// amends the same record, so it is a touch of it (D289, "A record is amended when its detail,
-    /// nuance or framing changes, and superseded only when its identity changes; supersession is
-    /// never a way to keep history").
-    /// While it stands as it was asked, the tag that says whom it asks gives that time; once its
-    /// text was edited, that tag gives none, so that no asking is dated by an edit, and the row's
-    /// last tag says when it was edited ([`TOUCHED`]).
+    /// text, its references named, up to the last word that ends within [`QUESTION_TITLE_LIMIT`]
+    /// characters, a cut of its text where that is longer. Such a question's text is its line where
+    /// the title is a cut of it, and also where the title holds it whole but it cites a record that
+    /// has a page, since a title is plain text and holds no link. It carries the task it was asked
+    /// about, where it was asked about one, and it is answerable where it asks the person and they
+    /// have a principal of their own where it is. It is dated by when it was last touched, the later
+    /// of its asking and the last edit of its text: an edit of a question's text amends the same
+    /// record, so it is a touch of it (D289, "A record is amended when its detail, nuance or framing
+    /// changes, and superseded only when its identity changes; supersession is never a way to keep
+    /// history"). While it stands as it was asked, the tag that says whom it asks gives that time;
+    /// once its text was edited, that tag gives none, so that no asking is dated by an edit, and the
+    /// row's last tag says when it was edited ([`TOUCHED`]).
     pub(super) fn ask_row(&self, home: Option<&ProjectRecord>, r: &Record, asked: Asked<'_>, page: &str) -> Row {
         let first_line = r
             .text
@@ -207,8 +213,8 @@ impl Held {
         let (title, body, titled_by_first_line) = match first_line {
             Some((first, rest)) => (first, Some(rest), true),
             None => {
-                let first_words = |text: &str| reason::first_words(&self.cited.plain(text), reason::NAME_WORDS);
-                let title = r.text.as_deref().map_or_else(|| self.cited.plain(&r.title), first_words);
+                let opening = |text: &str| opening_words(&self.cited.plain(text), QUESTION_TITLE_LIMIT);
+                let title = r.text.as_deref().map_or_else(|| self.cited.plain(&r.title), opening);
                 (title, r.text.as_deref(), false)
             }
         };
@@ -228,8 +234,8 @@ impl Held {
         };
         let mut row = self.row(home, r, RowKind::Ask, &title, body, vec![tag], page);
         row.priority = r.priority.filter(|_| matches!(asked, Asked::You));
-        // A text that could be read is the row's line unless the title, its first words, holds it
-        // whole; why it cannot be answered comes after.
+        // A text that could be read is the row's line, in the title's place, unless the title, its
+        // opening, holds it whole and the text links nothing; why it cannot be answered comes after.
         row.title_is_cut = !titled_by_first_line && r.text.is_some() && !row.lines.is_empty();
         row.about = r.about.map(|task| self.cited.about(task));
         row.tags.extend(edited.map(Tag::touched));
@@ -265,8 +271,9 @@ impl Held {
 
     /// A row of `r` with `title` and `tags`: the record's project named when it is not `home`,
     /// which is none where the list's agents have no one project, and `text`, the record's own, as
-    /// its line, unless the title holds it whole; where its text could not be read, and `text` is
-    /// none, a line says so.
+    /// its line, unless the title holds it whole; a question's that links a record stays its line
+    /// then too, since it can take the title's place ([`Row::title_is_cut`]), as no task's text does.
+    /// Where its text could not be read, and `text` is none, a line says so.
     #[allow(clippy::too_many_arguments)]
     fn row(
         &self,
@@ -282,9 +289,12 @@ impl Held {
             tags.push(Tag::plain(&format!("in {}", r.project.name)));
         }
         let title = plain(title, TITLE_LIMIT);
+        let says_no_more = |text: &str| {
+            one_line(&self.cited.plain(text)) == title && !(kind == RowKind::Ask && self.cited.links(text))
+        };
         let lines = match text {
             None => vec!["Its text could not be read.".into()],
-            Some(text) if one_line(&self.cited.plain(text)) == title => Vec::new(),
+            Some(text) if says_no_more(text) => Vec::new(),
             Some(text) => block(&self.cited.markdown(text, page)).into_iter().collect(),
         };
         Row {

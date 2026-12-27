@@ -255,19 +255,23 @@ async fn a_cited_record_is_named_and_linked_and_no_id_shows() -> Result<()> {
     )
     .await?;
     let text = format!(
-        "Does [[{}]] cover the page too, or only the command line? I would leave the page out.",
+        "Does [[{}]] cover the page too, or only the command line? I would leave the page out, since an open page draws itself again once the daemon answers.",
         task.to_base64()
     );
     ops::post_message(&t.alpha, t.lead, &text, MessagePriority::Now, asking(t.tester)).await?;
     let intention = intentions::create(&t.alpha, t.tester, "Readers keep their place", String::new(), None).await?;
     let intention = intention.0.id();
-    let about = format!("Is [[{}]] still what you want from the page, or has it changed?", intention.to_base64());
+    let about = format!(
+        "Is [[{}]] still what you want from the page, or has it changed? The new list opens at its top each time, which is simpler, but loses the place.",
+        intention.to_base64()
+    );
     ops::post_message(&t.alpha, t.lead, &about, MessagePriority::Now, asking(t.tester)).await?;
     // A reference stored before what it names was taken away, as a text written in another store
     // can hold.
+    let traceless = "The project has no trace of it, and what cites it waits for what it decided.";
     let gone = EntityId::from_bytes([7; 32]);
     let trx = t.alpha.begin();
-    let words = format!("Was [[{}]] ever finished, and by whom?", gone.to_base64());
+    let words = format!("Was [[{}]] ever finished, and by whom? {traceless}", gone.to_base64());
     let (placement, said, written, routing) = message::by_hand(t.alpha.project(), t.lead, 1, &words);
     let context = Json::new(json!({"to": t.tester.to_base64()}));
     let routing = MessageRouting { priority: MessagePriority::Now, context, ..routing };
@@ -280,21 +284,30 @@ async fn a_cited_record_is_named_and_linked_and_no_id_shows() -> Result<()> {
         .iter()
         .find(|r| r["title"].as_str().is_some_and(|t| t.starts_with("Does")))
         .expect("the citing question");
-    assert_eq!(cites["title"], "Does Retry on disconnect cover the page too,…");
+    assert_eq!(
+        cites["title"],
+        "Does Retry on disconnect cover the page too, or only the command line? I would leave the page out, since an open page…"
+    );
     let beta = t.beta.projects().await?.into_iter().find(|p| p.name == "beta").expect("beta").uuid;
     assert_eq!(
         cites["lines"],
-        json!([format!("Does [Retry on disconnect]({PAGE}?p={beta}#/tasks/{}) cover the page too, or only the command line? I would leave the page out.", task.to_base64())])
+        json!([format!("Does [Retry on disconnect]({PAGE}?p={beta}#/tasks/{}) cover the page too, or only the command line? I would leave the page out, since an open page draws itself again once the daemon answers.", task.to_base64())])
     );
     let missing =
         waiting.iter().find(|r| r["title"].as_str().is_some_and(|t| t.starts_with("Was"))).expect("the other");
-    assert_eq!(missing["title"], "Was something fwd cannot find ever finished, and…");
-    assert_eq!(missing["lines"], json!(["Was something fwd cannot find ever finished, and by whom?"]));
+    assert_eq!(
+        missing["title"],
+        "Was something fwd cannot find ever finished, and by whom? The project has no trace of it, and what cites it waits for…"
+    );
+    assert_eq!(
+        missing["lines"],
+        json!([format!("Was something fwd cannot find ever finished, and by whom? {traceless}")])
+    );
     let wanted =
         waiting.iter().find(|r| r["title"].as_str().is_some_and(|t| t.starts_with("Is"))).expect("the intention's");
     assert_eq!(
         wanted["lines"],
-        json!(["Is Readers keep their place still what you want from the page, or has it changed?"])
+        json!(["Is Readers keep their place still what you want from the page, or has it changed? The new list opens at its top each time, which is simpler, but loses the place."])
     );
     for row in &waiting {
         let shown = format!("{} {}", row["title"], row["lines"]);
@@ -303,5 +316,43 @@ async fn a_cited_record_is_named_and_linked_and_no_id_shows() -> Result<()> {
         let ids = [task, gone, intention].map(|id| id.to_base64()[..8].to_string());
         assert!(ids.iter().all(|id| !without_links.contains(id)), "{shown}");
     }
+    Ok(())
+}
+
+/// A question short enough for its title to hold the whole of it still leads to what it cites: one
+/// that cites a task has its text as its line, the task a link there, and its title is marked as
+/// given again by that line, so that the text is read once. One that cites only an intention, which
+/// has no page to lead to, has no line; nor does a task whose what only repeats its title, though it
+/// cites the other task, since no line takes the place of a task's title.
+#[tokio::test]
+async fn a_short_question_that_cites_a_record_with_a_page_keeps_the_link_to_it() -> Result<()> {
+    let t = two().await?;
+    let task = t.assigned("Retry on disconnect", false, false).await?;
+    let text =
+        |cited: &str| format!("Does {cited} cover the page too, or only the command line? I would leave the page out.");
+    let asked = text(&format!("[[{}]]", task.to_base64()));
+    ops::post_message(&t.alpha, t.lead, &asked, MessagePriority::Now, asking(t.tester)).await?;
+    let intention = intentions::create(&t.alpha, t.tester, "Readers keep their place", String::new(), None).await?;
+    let asked = format!("Is [[{}]] still what you want?", intention.0.id().to_base64());
+    ops::post_message(&t.alpha, t.lead, &asked, MessagePriority::Next, asking(t.tester)).await?;
+
+    let title = format!("Draw the page's part of [[{}]]", task.to_base64());
+    let spec = CreateTask { title: title.clone(), what: title, ..Default::default() };
+    let part = ops::create_task(&t.alpha, t.tester, spec).await?;
+    ops::assign(&t.alpha, t.tester, part, Some(t.lead)).await?;
+
+    let json = view(&t.alpha, Reader::Identity("tester")).await?;
+    let alpha = t.alpha.projects().await?.into_iter().find(|p| p.name == "alpha").expect("alpha").uuid;
+    let link = format!("[Retry on disconnect]({PAGE}?p={alpha}#/tasks/{})", task.to_base64());
+    let shown = |row: &&Value| json!([row["title"], row["title_is_cut"], row["lines"]]);
+    assert_eq!(
+        rows(&json, "waits_on_you").iter().map(shown).collect::<Vec<_>>(),
+        [
+            json!([text("Retry on disconnect"), true, [text(&link)]]),
+            json!(["Is Readers keep their place still what you want?", false, []]),
+        ]
+    );
+    let part = rows(&json, "backlog").into_iter().find(|r| r["id"] == part.to_base64()).expect("the task");
+    assert_eq!(shown(&part), json!(["Draw the page's part of Retry on disconnect", false, []]));
     Ok(())
 }

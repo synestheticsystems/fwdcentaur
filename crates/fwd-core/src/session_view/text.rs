@@ -18,6 +18,10 @@ use crate::references::code_ranges;
 pub(super) const TEXT_LIMIT: usize = 1_500;
 /// How many characters of a principal's name or a record's title the view shows.
 pub(super) const TITLE_LIMIT: usize = 200;
+/// How many characters of a question's text its row's title takes ([`opening_words`]) where the
+/// question has no first line of its own to be titled by: two or three lines of a row, enough
+/// to tell apart questions that open alike.
+pub(super) const QUESTION_TITLE_LIMIT: usize = 120;
 /// How many characters of a tag's text the view shows.
 pub(super) const TAG_LIMIT: usize = 80;
 /// How many characters of the reason of a hold a row gives as its first words
@@ -51,6 +55,17 @@ pub(super) fn plain(text: &str, limit: usize) -> String {
     cut.truncate(cut.trim_end().len());
     cut.push('…');
     cut
+}
+
+/// `text` on one line ([`one_line`]): whole where it takes `limit` characters or fewer, and else its
+/// words up to the last that ends within them, the cut marked after them. A first word longer than
+/// that is cut inside, so that only a blank text gives an empty line.
+pub(super) fn opening_words(text: &str, limit: usize) -> String {
+    let line = one_line(text);
+    let Some((end, next)) = line.char_indices().nth(limit) else { return line };
+    let within = &line[..end];
+    let words = if next == ' ' { within } else { within.rfind(' ').map_or(within, |space| &within[..space]) };
+    format!("{words}…")
 }
 
 /// `text` parted after its first line, where it goes on after one: that line and the rest, each
@@ -119,6 +134,17 @@ mod tests {
         assert_eq!(plain("abc\u{202E}def\u{2066}g\u{200D}h", 80), "abcdefg\u{200D}h", "a joiner stays");
         assert_eq!(plain(&"x".repeat(300), 200).chars().count(), 200);
         assert!(plain(&"word ".repeat(100), 20).ends_with('…'));
+    }
+
+    /// The limit counts characters, never bytes, and the mark of the cut stands past it.
+    #[test]
+    fn a_texts_opening_is_the_whole_of_it_or_its_words_that_end_within_the_limit() {
+        assert_eq!(opening_words(" Où est\n la  clé ?", 15), "Où est la clé ?", "no more than the limit");
+        assert_eq!(opening_words("Où est la clé ?", 13), "Où est la clé…", "a word that ends at the limit stays");
+        assert_eq!(opening_words("Où est la clé ?", 12), "Où est la…");
+        assert_eq!(opening_words("Où est la clé ?", 10), "Où est la…", "the limit falls after a space");
+        assert_eq!(opening_words("éééé la clé", 3), "ééé…", "a first word longer than the limit");
+        assert_eq!(opening_words(" \n", 3), "");
     }
 
     #[test]

@@ -108,6 +108,12 @@ impl Cited {
         })
     }
 
+    /// Whether `text` cites a record that has a page, which [`Cited::markdown`] makes a link and
+    /// [`Cited::plain`] only names.
+    pub(in crate::session_view) fn links(&self, text: &str) -> bool {
+        references::stored(text).into_iter().any(|(_, id)| self.place(id).is_some())
+    }
+
     fn label(&self, named: &Named) -> String {
         let Some(Some(found)) = self.found.get(&named.id) else { return NOT_FOUND.into() };
         match &found.referent {

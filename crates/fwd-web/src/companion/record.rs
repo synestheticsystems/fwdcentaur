@@ -143,7 +143,7 @@ pub(super) fn Head(
     let agent = Memo::new(move |_| row.with(|r| r.as_ref().and_then(|r| r.agent.clone())));
     let reason = Memo::new(move |_| row.with(|r| r.as_ref().and_then(|r| r.hold_reason.clone())));
     let cut = Memo::new(move |_| row.with(|r| r.as_ref().is_some_and(|r| r.title_is_cut)));
-    // The first line takes the title's place once the record opens, where the title is cut from it.
+    // The first line takes the title's place once the record opens, where it holds the title's text.
     let full = Memo::new(move |_| {
         row.with(|r| r.as_ref().filter(|r| r.title_is_cut).and_then(|r| r.lines.first()).map(|l| markdown::html(l)))
     });
