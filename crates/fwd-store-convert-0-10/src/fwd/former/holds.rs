@@ -107,7 +107,9 @@ impl Holds {
     }
 
     fn count(&mut self, task: &Record, hold: PropertyId) {
-        let entries: Vec<_> = task.writes.iter().filter(|write| write.property == hold).collect();
+        let mut entries: Vec<_> = task.writes.iter().filter(|write| write.property == hold).collect();
+        // The last is then the one that stands. The sort keeps the order of two that one event wrote.
+        entries.sort_by_key(|write| write.rank());
         self.entries += entries.len();
         let stands = task.value(&hold);
         for two in entries.windows(2) {

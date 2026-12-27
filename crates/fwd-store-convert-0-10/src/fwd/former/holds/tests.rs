@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::*;
 use crate::testing::fixture;
@@ -48,6 +48,31 @@ fn a_reason_is_counted_as_ended_or_replaced_where_it_is_not_the_one_that_stands_
     assert_eq!(over(&[tar, None, rope]), (1, 0));
     assert_eq!(over(&[tar, None, tar]), (0, 0));
     assert_eq!(over(&[tar, None]), (1, 0));
+}
+
+/// Which of two reasons that were given without knowledge of each other stands goes by the ids of their events.
+#[test]
+fn of_two_reasons_given_at_once_one_is_counted_as_replaced_whichever_of_their_rows_is_first() {
+    let replaced = |store: &MadeStore| {
+        // Of such stores a conversion refuses some, by how the new ids fall, so the holds are looked at alone.
+        let survey = store.survey();
+        let (kinds, _) = Kinds::of(&survey, &store.minted, |_| true);
+        Holds::of(&survey, &Own::of(&survey.catalog).unwrap(), &kinds).0.replaced
+    };
+    let mut store = MadeStore::new();
+    let before = replaced(&store);
+    let hold = store.property("task.hold");
+    let tasks = 16;
+    let mut the_first_stands = BTreeSet::new();
+    for _ in 0..tasks {
+        let task = store.task(&[]);
+        let creation = store.made.head(&task);
+        let [first, second] = ["Wait for tar.", "Wait for rope."]
+            .map(|reason| store.made.update_after(creation.clone(), task, &[], &[(hold, string(reason))]));
+        the_first_stands.insert(first > second);
+    }
+    assert_eq!(the_first_stands.len(), 2, "these tasks do not show it");
+    assert_eq!(replaced(&store) - before, tasks);
 }
 
 #[test]
