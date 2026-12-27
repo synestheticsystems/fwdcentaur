@@ -43,11 +43,12 @@
 //!
 //! Two things lie outside it. Whose page a route names is asked of the daemon by `whose/lookup.rs`,
 //! through the rule every name typed for a principal is read by
-//! (`fwd_core::naming::principal_named`), which reads the former ids that start with the name, also
-//! where no project keeps any; the answer is kept there, for the name the route gives. And which
-//! typed names need no read, since what the page holds answers them already, is each box's to say,
-//! where it reads what it offers: the new-task form's pickers and a task's scope box say it
-//! themselves, and the assignee's box through the store (`store::former_ids_for_principal_named`).
+//! (`fwd_core::naming::principal_named`), which reads the former ids that start with a name the
+//! project's principals alone do not settle (`fwd_core::naming::former_id_start`), also where no
+//! project keeps any; the answer is kept there, for the name the route gives. And which typed names
+//! need no read, since what the page holds answers them already, is each box's to say, where it
+//! reads what it offers: the new-task form's pickers and a task's scope box say it themselves, and
+//! the assignee's box through the store (`store::former_ids_for_principal_named`).
 
 use super::{lock, Arrivals};
 use crate::followed::{self, Leases};
