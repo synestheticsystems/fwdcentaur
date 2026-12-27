@@ -4113,11 +4113,12 @@ async fn asked_of(app: &App, to: Option<&str>) -> Result<Option<String>> {
     Ok(None)
 }
 
-/// What every command prints of the message `m` itself: its JSON, with what only some messages carry,
-/// read here: when it was last edited and by whom, and for one a migration made, the migration's name as
-/// `migrated`, so that its words are not taken for its author's ([`author_line`]). Every message a
-/// command prints is made here, before anything is added to it.
-async fn json_of_message(graph: &ProjectGraph, m: &(PlacementView, MessageParts)) -> Result<Value> {
+/// What every command prints of the message `m` itself: its JSON, with what only some messages
+/// carry, read here: when it was last edited and by whom, and for one a migration made, the
+/// migration's name as `migrated`, so that its words are not taken for its author's
+/// ([`author_line_of`]). Every message a command prints is made here, before anything is added to
+/// it.
+async fn message_alone_json(graph: &ProjectGraph, m: &(PlacementView, MessageParts)) -> Result<Value> {
     let (placement, _) = m;
     let edited = graph.component_of::<EditedView>(placement).await?;
     let mut v = ops::json_of_message(m, edited.as_ref())?;
@@ -4128,15 +4129,15 @@ async fn json_of_message(graph: &ProjectGraph, m: &(PlacementView, MessageParts)
 }
 
 /// `author`, the handle of the author of the message `m`, as a line for people names them: for a
-/// message a migration made (`migrated`, [`json_of_message`]), with the words that say so.
-fn author_line(author: &str, m: &Value) -> String {
+/// message a migration made (`migrated`, [`message_alone_json`]), with the words that say so.
+fn author_line_of(author: &str, m: &Value) -> String {
     migrated::author_line(author, m["migrated"].is_string())
 }
 
-/// A message as every command prints it: its JSON ([`json_of_message`]), with the `references` its
+/// A message as every command prints it: its JSON ([`message_alone_json`]), with the `references` its
 /// text makes (each thing it names inline: id, kind and name), so a reader need not look them up.
 async fn message_json(graph: &ProjectGraph, m: &(PlacementView, MessageParts)) -> Result<Value> {
-    let mut v = json_of_message(graph, m).await?;
+    let mut v = message_alone_json(graph, m).await?;
     v["references"] = Value::Array(ops::references_json(graph, v["content"].as_str().unwrap_or("")).await?);
     // A message of another project, as the messages about a record are wherever they were written
     // and a reply through a notification is where its thread is, is named with that project.
@@ -4149,9 +4150,10 @@ async fn message_json(graph: &ProjectGraph, m: &(PlacementView, MessageParts)) -
     Ok(v)
 }
 
-/// Prints the message `id` as `fwd message show` does: its JSON ([`message_json`]), or as text its
-/// id, its author ([`author_line`]), its status and how long ago it was edited when it was, by whom
-/// when an agent that succeeded its author edited it, then its text with each reference named.
+/// Prints the message `id` as `fwd message show` does: its JSON ([`message_json`]), or as text
+/// its id, its author ([`author_line_of`]), its status and how long ago it was edited when it
+/// was, by whom when an agent that succeeded its author edited it, then its text with each
+/// reference named.
 async fn show_message(app: &App, id: EntityId) -> Result<()> {
     let graph = app.graph();
     let v = message_json(graph, &graph.get(id).await?).await?;
@@ -4166,7 +4168,7 @@ async fn show_message(app: &App, id: EntityId) -> Result<()> {
             };
             let edited =
                 v["edited"].as_i64().map(|t| format!(", edited {}{by}", fwd_core::reason::ago(t))).unwrap_or_default();
-            let (id, author) = (v["id"].as_str().unwrap_or(""), author_line(&author, &v));
+            let (id, author) = (v["id"].as_str().unwrap_or(""), author_line_of(&author, &v));
             println!("{id} @{author} [{status}{edited}]\n{}", readable(&v, false));
             Ok(())
         }
@@ -4235,12 +4237,12 @@ async fn with_authors(graph: &ProjectGraph, messages: Vec<Value>) -> Result<Vec<
 }
 
 /// The messages whose `field` holds the record `id` (`ops::messages_about`), oldest first, as a
-/// command lists them beneath the record: each as [`json_of_message`] gives it, with its author's
+/// command lists them beneath the record: each as [`message_alone_json`] gives it, with its author's
 /// handle and its references ([`with_authors`]).
 async fn messages_about_json(graph: &ProjectGraph, field: &str, id: EntityId) -> Result<Vec<Value>> {
     let mut messages = Vec::new();
     for m in ops::messages_about(graph, field, id).await? {
-        messages.push(json_of_message(graph, &m).await?);
+        messages.push(message_alone_json(graph, &m).await?);
     }
     with_authors(graph, messages).await
 }
@@ -4475,7 +4477,7 @@ fn decision_text(d: &Value) -> String {
             // what a comment names.
             lines.push(format!(
                 "  {} ({when}): {}",
-                author_line(c["author_handle"].as_str().unwrap_or(""), c),
+                author_line_of(c["author_handle"].as_str().unwrap_or(""), c),
                 snippet(&readable(c, false), 400)
             ));
         }
@@ -4497,13 +4499,13 @@ async fn move_decision(app: &App, id: &str, mv: DecisionMove, note: &str, decide
 }
 
 async fn task_json(app: &App, id: EntityId) -> Result<Value> {
-    json_of_task(app.graph(), &app.graph().get(id).await?).await
+    task_json_of(app.graph(), &app.graph().get(id).await?).await
 }
 
 /// What every command prints of the task `read`: its JSON, with its readiness and, where it is on
 /// hold, the reason of its hold, each read here. `fwd graph` alone, which has read each task's comments
 /// already, takes the reason from those.
-async fn json_of_task(graph: &ProjectGraph, read: &(TaskView, TaskParts)) -> Result<Value> {
+async fn task_json_of(graph: &ProjectGraph, read: &(TaskView, TaskParts)) -> Result<Value> {
     let readiness = ops::readiness(graph, &read.0).await?;
     let hold_reason = hold::reason_of(graph, &read.0).await.with_context(|| reason_not_read(read.0.id()))?;
     ops::json_of_task(read, Some(&readiness), hold_reason.as_deref())
@@ -4790,7 +4792,7 @@ fn message_lines(m: &Value, indent: usize) -> Vec<String> {
     let age = m["created"].as_i64().map(fwd_core::reason::ago).unwrap_or_default();
     let mut lines = vec![format!(
         "{pad}@{}{asks} (id {}, {}, {age})",
-        author_line(&field("author_handle"), m),
+        author_line_of(&field("author_handle"), m),
         short_id(&field("id")),
         field("status")
     )];
@@ -5044,7 +5046,7 @@ fn listed_text(entry: &Value, actor: Option<&str>, agent: bool) -> String {
             let mut lines: Vec<String> = readable(m, agent).lines().map(str::to_string).collect();
             let another = m["author"].as_str().is_some_and(|author| Some(author) != actor);
             if let (true, Some(first), Some(handle)) = (another, lines.first_mut(), m["author_handle"].as_str()) {
-                *first = format!("@{}: {first}", author_line(handle, m));
+                *first = format!("@{}: {first}", author_line_of(handle, m));
             }
             lines
         })
@@ -5390,7 +5392,7 @@ async fn run(app: &App, command: Command) -> Result<()> {
                 }
                 let mut out = Vec::new();
                 for read in tasks.iter().take(limit) {
-                    out.push(json_of_task(graph, read).await?);
+                    out.push(task_json_of(graph, read).await?);
                 }
                 app.print(Value::Array(out))?;
                 // A list the limit cut looks like a whole one, so it says so beside the answer,
@@ -5680,7 +5682,7 @@ async fn run(app: &App, command: Command) -> Result<()> {
                         let task = r.from_id()?;
                         out.push(match graph.follow::<(TaskView, TaskParts)>(task).await? {
                             Followed::Held { project, found, .. } => {
-                                let mut v = json_of_task(graph, &found).await?;
+                                let mut v = task_json_of(graph, &found).await?;
                                 if let Whose::Other(p) = project {
                                     v["project"] = json!(p.name);
                                 }
