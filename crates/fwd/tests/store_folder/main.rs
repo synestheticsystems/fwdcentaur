@@ -86,17 +86,17 @@ impl Folder {
     }
 }
 
+/// `fwd daemon serve` on the folders of `paths`.
+fn daemon_serve(paths: &Paths) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_fwd"));
+    command.args(["daemon", "serve", "--runtime-dir"]).arg(&paths.runtime_dir).arg("--data-dir").arg(&paths.data_dir);
+    command
+}
+
 /// What `fwd daemon serve` says on its standard error as it refuses the data folder of `paths`. One that
 /// hosts the folder instead is stopped, and the test fails, where waiting for its end would last.
 fn refusal_of_the_daemon(paths: &Paths) -> Result<String> {
-    let mut daemon = Command::new(env!("CARGO_BIN_EXE_fwd"))
-        .args(["daemon", "serve", "--runtime-dir"])
-        .arg(&paths.runtime_dir)
-        .arg("--data-dir")
-        .arg(&paths.data_dir)
-        .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()?;
+    let mut daemon = daemon_serve(paths).stdout(Stdio::null()).stderr(Stdio::piped()).spawn()?;
     while daemon.try_wait()?.is_none() {
         if paths.port_file().exists() {
             daemon.kill()?;

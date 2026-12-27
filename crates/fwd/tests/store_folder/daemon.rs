@@ -2,7 +2,7 @@
 //! is fresh, and leaves the signpost at the store's former name; every other folder it refuses, with
 //! what it found and what the person does next, and changes nothing in it.
 
-use crate::{listing, refusal_of_the_daemon, Folder, SIGNPOST_LINE, SQLITE_FILE_SUFFIXES};
+use crate::{daemon_serve, listing, refusal_of_the_daemon, Folder, SIGNPOST_LINE, SQLITE_FILE_SUFFIXES};
 use anyhow::Result;
 use fwd_core::daemon::{self, Autostart, Client};
 use fwd_core::model::{PrincipalKind, TaskView};
@@ -272,6 +272,34 @@ async fn a_store_without_its_signpost_is_hosted_and_given_one() -> Result<()> {
     folder.put("store.sqlite.tmp", "fwd sto")?;
     assert_eq!(folder.titles_with("second").await?, ["first", "second"]);
     folder.has_its_store_and_signpost()
+}
+
+/// Without its signpost a store is hosted by no daemon, since an older build would make a store of its
+/// own beside it. A folder at the name of the signpost's draft keeps it from being written. The store is
+/// made before it, so that a start that ends between the two leaves no signpost to a store that is not
+/// there, which every later start would refuse.
+#[tokio::test]
+async fn a_start_that_cannot_write_the_signpost_ends_naming_it_once_the_store_is_made() -> Result<()> {
+    let folder = Folder::new()?;
+    std::fs::create_dir(folder.at("store.sqlite.tmp"))?;
+    let error = refusal_of_the_daemon(&folder.paths)?;
+    assert!(error.contains(&format!("could not be written at {}", folder.named(SIGNPOST))), "{error}");
+    assert!(std::fs::read(folder.at(STORE))?.starts_with(b"SQLite format 3\0"), "the store was made first");
+    assert!(!folder.at(SIGNPOST).exists());
+    std::fs::remove_dir(folder.at("store.sqlite.tmp"))?;
+    folder.is_hosted_and_signposted().await
+}
+
+/// What the folder holds is read under the lifetime lock: beside a daemon that holds it, another one
+/// ends quietly and reads nothing. The folder here is one it would refuse.
+#[test]
+fn a_second_daemon_ends_quietly_before_it_reads_the_folder() -> Result<()> {
+    let folder = Folder::new()?;
+    folder.put_signpost()?;
+    let _held = daemon::try_lock(&folder.paths.lifetime_lock())?.expect("the lock is free");
+    let out = daemon_serve(&folder.paths).output()?;
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    Ok(())
 }
 
 /// A daemon that is killed, or whose machine loses power, leaves its last writes in the write-ahead log
