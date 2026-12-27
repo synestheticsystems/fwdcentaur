@@ -27,10 +27,11 @@
 //! last write, so that a second move of the same tasks begun at the same moment sees what the first
 //! did, as if run after it. The writes are ordered so that an interrupted move is no problem: first,
 //! in one transaction of the destination, everything that belongs to the task but the task, and
-//! its scopes; last, in another, the task itself with the comment that records the move. A second
-//! run finds made what the first made and makes the rest, so a move that stopped partway finishes
-//! when it is run again, and a task wholly in the destination already is reported as there, with
-//! nothing written.
+//! its scopes; then, in another, the task itself with the comment that records the move; and last,
+//! what was written about the task in the project it left while the first two ran, such as the comment
+//! that gives the reason of a hold. A second run finds made what the first made and makes the rest, so a move that
+//! stopped partway finishes when it is run again, and a task wholly in the destination already is
+//! reported as there, with nothing written.
 
 use crate::messages::{self, NewMessage};
 use crate::model::*;
@@ -45,6 +46,7 @@ use anyhow::{Context, Result};
 use fs4::fs_std::FileExt;
 use serde_json::json;
 use std::collections::BTreeSet;
+use std::ops::AddAssign;
 
 /// Why a move was refused before anything was written, with what to do instead.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -92,8 +94,9 @@ fn short(id: EntityId) -> String {
 /// take it, through the runtime directory a client finds its daemon by, so they agree on it
 /// whatever data directory each was given. It is an advisory lock on an open file, released when
 /// the holder drops it or its process ends, killed or not. It orders moves alone: a comment or an
-/// amend written while a move runs is not held up, and lands where the task was when it was placed
-/// (a comment is found on its task by id, and any later move of the task takes it in).
+/// amend written while a move runs is not held up. A comment lands where the task was when it was placed,
+/// and the move takes it in once the task has moved; one written after that is found on its task by id
+/// all the same, and any later move of the task takes it in.
 pub struct MoveLock {
     _held: std::fs::File,
 }
@@ -300,6 +303,14 @@ pub struct Brought {
     pub former_ids: usize,
 }
 
+impl AddAssign for Brought {
+    fn add_assign(&mut self, more: Brought) {
+        self.messages += more.messages;
+        self.relations += more.relations;
+        self.former_ids += more.former_ids;
+    }
+}
+
 /// Moves `task`, as [`Move::make`] says, by `by`, of `graph`'s project, where the move runs, to
 /// `to`, whose graph is `there`.
 async fn move_one(
@@ -344,10 +355,23 @@ async fn move_one(
     }
 
     let why = format!("the task moved from {} to {}", from.name, to.project.name);
-    let brought = bring(there, by, task, &held, (&leaving, &why), joining).await?;
-    // Last, the task itself, so that a move interrupted before this point is run again from a
-    // known place, and one that got this far is the task in the destination.
-    let comment = if moving { Some(arrive(there, to, by, &view, &from, reason).await?) } else { None };
+    let mut brought = bring(there, by, task, &held, (&leaving, &why), joining).await?;
+    let mut comment = None;
+    if moving {
+        // The task itself only now, so that a move interrupted before this point is run again from a
+        // known place, and one that got this far is the task in the destination.
+        comment = Some(arrive(there, to, by, &view, &from, reason).await?);
+        // What was written about the task after its belongings were gathered is still a record of the
+        // project it left. A round may find what was written during the one before it, so the last is one
+        // that finds nothing.
+        loop {
+            let late = bring(there, by, task, &Belongings::of(graph, task).await?, (&[], &why), None).await?;
+            if late == Brought::default() {
+                break;
+            }
+            brought += late;
+        }
+    }
     let worked_in = ops::worked_in(there, task).await?;
     let kept_scopes = !moving && to.scope.as_ref().is_some_and(|(scope, _)| !worked_in.contains(scope));
     Ok(Moved { task, from, moved: moving, brought, taken_off, worked_in, kept_scopes, comment })

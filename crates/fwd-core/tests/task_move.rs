@@ -7,9 +7,12 @@
 
 #[path = "common/message.rs"]
 mod message;
+#[path = "common/peers.rs"]
+mod peers;
 
 use ankurah::changes::{ChangeSet, ItemChange};
 use ankurah::policy::DEFAULT_CONTEXT;
+use ankurah::proto::NodeRequestBody;
 use ankurah::signals::Subscribe;
 use ankurah::{Context, EntityId, LiveQuery, Ref, View};
 use ankurah_commons::messaging::Message;
@@ -308,6 +311,47 @@ async fn a_moved_task_takes_the_replies_of_each_of_its_threads() -> Result<()> {
         now_in.push(project_of::<PlacementView>(&t, reply).await?);
     }
     assert_eq!(now_in, ["beta", "beta", "alpha"]);
+    Ok(())
+}
+
+/// A comment written in alpha after a move gathered what belongs to the task, here the reason of a hold made
+/// just before the task itself is moved, goes to beta with the task all the same and is counted.
+#[tokio::test]
+async fn a_hold_made_while_its_task_is_moved_has_its_reason_in_the_destination() -> Result<()> {
+    let daemon = durable::open(SqliteStorageEngine::open_in_memory().await?).await?;
+    let ctx = daemon.context_async(DEFAULT_CONTEXT).await?;
+    let uuid = uuid::Uuid::new_v4();
+    let hosted = ProjectGraph::ensure(ctx.clone(), uuid, "alpha").await?;
+    let beta = ProjectGraph::ensure(ctx, uuid::Uuid::new_v4(), "beta").await?;
+    let ines = ops::ensure_principal(&hosted, "ines", "Ines", PrincipalKind::Human, None).await?;
+    let on_hold = task(&hosted, ines, "Write the catalog").await?;
+
+    let there = hosted.clone();
+    let moves_the_task = move |request: &NodeRequestBody| {
+        matches!(request, NodeRequestBody::CommitTransaction { .. })
+            && format!("{request:?}").contains(&on_hold.to_base64())
+    };
+    let hold = async move { ops::hold(&there, ines, on_hold, "waits for the ontology").await.map(drop) };
+    let (client, mut held) = peers::client_with_a_moment(&daemon, moves_the_task, hold).await?;
+    let alpha = ProjectGraph::open(client.context_async(DEFAULT_CONTEXT).await?, uuid).await?;
+    let folders = tempfile::tempdir()?;
+    let paths = Paths { runtime_dir: folders.path().join("run"), data_dir: folders.path().join("data") };
+    paths.ensure()?;
+    let lock = MoveLock::take(&paths, || panic!("no other move holds the lock")).await?;
+    let to = Destination::named(&alpha, "beta", None).await?;
+    let moved = task_move::place(&alpha, &[on_hold], to, lock).await?.make(&alpha, ines, None).await?.remove(0);
+    held.try_recv()??;
+
+    let view: TaskView = beta.get(on_hold).await?;
+    assert_eq!(view.status()?, TaskStatus::OnHold);
+    let mut comments = Vec::new();
+    for (placement, (said, ..)) in ops::messages_about(&beta, "task", on_hold).await? {
+        comments.push((ops::text(said.content())?, beta.owns(&placement)));
+    }
+    comments.sort();
+    let both = [("Moved from alpha to beta.".into(), true), ("waits for the ontology".into(), true)];
+    assert_eq!(comments, both, "each comment, and whether it is beta's");
+    assert_eq!(moved.brought, Brought { messages: 1, ..Default::default() });
     Ok(())
 }
 

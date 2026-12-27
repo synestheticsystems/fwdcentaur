@@ -174,7 +174,8 @@ async fn a_client_asks_the_daemon_once_for_each_part_of_the_tasks_whose_messages
     Ok(())
 }
 
-/// A task's move asks once for the replies in all the threads about it, however many they are.
+/// A task's move gathers what belongs to the task before it moves and once more after, and each time asks
+/// once for the replies in all the threads about it, however many they are.
 #[tokio::test]
 async fn a_client_asks_the_daemon_once_for_the_replies_in_every_thread_of_a_task_it_moves() -> Result<()> {
     let daemon = durable::open(SqliteStorageEngine::open_in_memory().await?).await?;
@@ -198,6 +199,6 @@ async fn a_client_asks_the_daemon_once_for_the_replies_in_every_thread_of_a_task
     let beta = Destination::named(&alpha, "beta", None).await?;
     let moved = task_move::place(&alpha, &[task], beta, lock).await?.make(&alpha, ines, None).await?.remove(0);
     assert_eq!(moved.brought.messages, 2);
-    assert_eq!(asked.times_by("thread"), 1, "the replies to both comments");
+    assert_eq!(asked.times_by("thread"), 2, "the replies to both comments, before the task moved and after");
     Ok(())
 }
