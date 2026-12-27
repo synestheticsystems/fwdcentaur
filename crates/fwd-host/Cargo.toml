@@ -29,13 +29,15 @@ anyhow = "1"
 tracing = "0.1"
 tracing-wasm = "0.2"
 
-# Until Daniel pushes the Ankurah branch that carries storage/sqlite-node, that crate comes by
-# path from his worktree, whose own `../../core` path dependencies would otherwise be a second
-# copy of every Ankurah crate beside the git ones above. These entries point the two git
-# dependencies (`ankurah`, which fwd-core names too, and the WebSocket client) at the same
-# worktree (same commit); inside the worktree every other Ankurah dependency is a path, so the
-# graph has one copy of each crate. When the branch is pushed, every Ankurah dependency becomes
-# `git = ..., rev = <that commit>` and this section goes away.
+# Until a published Ankurah carries storage/sqlite-node, that crate comes by path from Daniel's
+# worktree of the branch that has it, whose own `../../core` path dependencies would otherwise be a
+# second copy of every Ankurah crate beside the git ones above. These entries point the two git
+# dependencies (`ankurah` and the WebSocket client) at the same worktree (same commit); inside the
+# worktree every other Ankurah dependency is a path, so the crates named here share one copy of each.
+# fwd-core takes the published 0.10.2, which these entries do not reach, so the graph holds a second
+# Ankurah, whose types are not this one's, and the extension host is out of service. Once a published
+# Ankurah carries the engine, every Ankurah dependency here becomes that version and this section goes
+# away.
 [patch."https://github.com/ankurah/ankurah"]
 ankurah = { path = "../../../ankurah-storage-node-sqlite/ankurah" }
 ankurah-websocket-client-wasm = { path = "../../../ankurah-storage-node-sqlite/connectors/websocket-client-wasm" }
