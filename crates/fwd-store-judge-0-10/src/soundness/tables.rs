@@ -114,7 +114,7 @@ fn check_table(
         };
         let mut expected = present_values(record);
         for ((property, column), held) in read.iter().zip(held) {
-            if !stands_for(&held, expected.remove(property).as_ref()) {
+            if !stands_for(&held, expected.remove(property)) {
                 findings.in_store(
                     Check::ColumnNotThePresentValue,
                     Side::New,
@@ -140,30 +140,43 @@ fn holds_json(store: &Store, property: Property) -> bool {
     }
 }
 
+/// What a record has under a property at present, lent by its state: the row of every component it is in is held
+/// against the same values.
+enum Present<'a> {
+    Value(&'a Value),
+    /// The string of a collaborative text.
+    Text(&'a str),
+}
+
 /// Every value a record has at present, its texts among them, as the engine writes them into the table of
 /// each component the record is in.
-fn present_values(record: &Record) -> BTreeMap<Property, Value> {
+fn present_values(record: &Record) -> BTreeMap<Property, Present<'_>> {
     let Some(state) = &record.state else { return BTreeMap::new() };
-    let texts = state.texts.iter().map(|(key, text)| (Property::Defined(*key), Value::Text(text.clone())));
-    let values = state.values.iter().filter_map(|(property, written)| Some((*property, written.value.clone()?)));
+    let texts = state.texts.iter().map(|(key, text)| (Property::Defined(*key), Present::Text(text)));
+    let values = state.values.iter();
+    let values = values.filter_map(|(property, written)| Some((*property, Present::Value(written.value.as_ref()?))));
     texts.chain(values).collect()
 }
 
-/// Whether `held`, as SQLite gives it, is how the engine writes `value`; no value stands as NULL.
-fn stands_for(held: &Sql, value: Option<&Value>) -> bool {
+/// Whether `held`, as SQLite gives it, is how the engine writes what is present; nothing stands as NULL.
+fn stands_for(held: &Sql, present: Option<Present<'_>>) -> bool {
+    let value = match present {
+        None => return *held == Sql::Null,
+        Some(Present::Text(text)) => return matches!(held, Sql::Text(held) if held == text),
+        Some(Present::Value(value)) => value,
+    };
     match (held, value) {
-        (Sql::Null, None) => true,
-        (Sql::Text(held), Some(Value::Text(text))) => held == text,
-        (Sql::Text(held), Some(Value::Reference(id))) => *held == id.to_string(),
-        (Sql::Text(held), Some(Value::Json(json))) => {
+        (Sql::Text(held), Value::Text(text)) => held == text,
+        (Sql::Text(held), Value::Reference(id)) => *held == id.to_string(),
+        (Sql::Text(held), Value::Json(json)) => {
             serde_json::from_str::<serde_json::Value>(held).is_ok_and(|held| held == *json)
         }
-        (Sql::Integer(held), Some(Value::I16(number))) => *held == i64::from(*number),
-        (Sql::Integer(held), Some(Value::I32(number))) => *held == i64::from(*number),
-        (Sql::Integer(held), Some(Value::I64(number))) => held == number,
-        (Sql::Integer(held), Some(Value::Bool(truth))) => *held == i64::from(*truth),
-        (Sql::Real(held), Some(Value::F64(number))) => held.to_bits() == *number,
-        (Sql::Blob(held), Some(Value::Object(bytes) | Value::Binary(bytes))) => held == bytes,
+        (Sql::Integer(held), Value::I16(number)) => *held == i64::from(*number),
+        (Sql::Integer(held), Value::I32(number)) => *held == i64::from(*number),
+        (Sql::Integer(held), Value::I64(number)) => held == number,
+        (Sql::Integer(held), Value::Bool(truth)) => *held == i64::from(*truth),
+        (Sql::Real(held), Value::F64(number)) => held.to_bits() == *number,
+        (Sql::Blob(held), Value::Object(bytes) | Value::Binary(bytes)) => held == bytes,
         _ => false,
     }
 }
