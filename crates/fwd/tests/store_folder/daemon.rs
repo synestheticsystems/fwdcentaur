@@ -182,6 +182,21 @@ async fn an_empty_file_at_the_stores_name_with_nothing_else_is_a_fresh_folder() 
     folder.is_hosted_and_signposted().await
 }
 
+/// The first statement on a new store makes its first page under a rollback journal. A daemon killed
+/// there leaves the store's file empty and the journal's header beside it, whose bytes these are, as
+/// SQLite 3.46.0 wrote them: no magic number and no page, a nonce, the size of a sector and of a page.
+#[tokio::test]
+async fn a_folder_left_by_a_start_killed_while_sqlite_made_the_store_is_a_fresh_folder() -> Result<()> {
+    let mut journal = [0; 512];
+    journal[12..16].copy_from_slice(&[0xe5, 0x25, 0xfb, 0xfa]);
+    journal[20..24].copy_from_slice(&512u32.to_be_bytes());
+    journal[24..28].copy_from_slice(&4096u32.to_be_bytes());
+    let folder = Folder::new()?;
+    folder.put(STORE, "")?;
+    std::fs::write(folder.at(&format!("{STORE}-journal")), journal)?;
+    folder.is_hosted_and_signposted().await
+}
+
 #[test]
 fn a_text_or_a_folder_at_the_stores_name_with_no_signpost_is_refused_and_none_is_written() -> Result<()> {
     let folder = Folder::new()?;
@@ -202,10 +217,13 @@ async fn a_file_of_a_database_beside_no_store_is_refused_when_it_holds_something
         let way_on = format!("move {} out of the folder, and delete nothing", folder.named(&file));
         folder.put(&file, "the writes of a store that is gone")?;
         folder.is_refused(&["is a file SQLite keeps beside a database", &way_on])?;
-        folder.put(STORE, "")?;
-        folder.is_refused(&["is a file SQLite keeps beside a database", &way_on])?;
+        // Beside an empty file, a journal is what a start cut short leaves.
+        if suffix != "-journal" {
+            folder.put(STORE, "")?;
+            folder.is_refused(&["is a file SQLite keeps beside a database", &way_on])?;
+            std::fs::remove_file(folder.at(STORE))?;
+        }
 
-        std::fs::remove_file(folder.at(STORE))?;
         folder.put(&file, "")?;
         folder.is_hosted_and_signposted().await?;
     }

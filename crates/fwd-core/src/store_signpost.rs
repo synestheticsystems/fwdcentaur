@@ -25,7 +25,8 @@ use std::path::{Path, PathBuf};
 #[derive(Debug, PartialEq, Eq)]
 pub enum FolderState {
     /// No store and nothing in the way of one: the daemon makes its store, and then the signpost. An
-    /// empty file at the store's name counts as none, since a start cut short may have left it.
+    /// empty file at the store's name counts as none, with a rollback journal beside it or without,
+    /// since a start cut short may have left them.
     Fresh,
     /// The store, with nothing at the former name: the daemon writes the signpost and hosts. A daemon
     /// that ended between making its store and writing the signpost leaves this.
@@ -70,8 +71,16 @@ impl FolderState {
             return Ok(FolderState::WithoutSignpost);
         }
         // SQLite deletes a write-ahead log it finds beside an empty database, so one that holds
-        // something is refused beside an empty file as beside none. An empty one holds nothing.
+        // something is refused beside an empty file as beside none, and so is a log's index. A
+        // rollback journal beside an empty file is passed over: a start that ends while SQLite writes
+        // the first page of a new store leaves one, which says no more than that the file was empty,
+        // and SQLite deletes it. With no file there no start left it, and it is refused. A file that
+        // is empty holds nothing.
+        let cut_short = (at_store == Found::Empty).then(|| file_beside(&store, JOURNAL_SUFFIX));
         for path in files_beside(&store) {
+            if cut_short.as_ref() == Some(&path) {
+                continue;
+            }
             if !matches!(Found::at(&path)?, Found::Nothing | Found::Empty) {
                 strays.push(Stray::BesideNoDatabase { path, database: store.clone() });
             }
@@ -226,15 +235,18 @@ const DATABASE_HEADER: &[u8] = b"SQLite format 3\0";
 
 /// What SQLite adds to a database's name for the files it keeps beside it: the write-ahead log, the
 /// log's index and the rollback journal.
-pub(crate) const SQLITE_FILE_SUFFIXES: [&str; 3] = ["-wal", "-shm", "-journal"];
+pub(crate) const SQLITE_FILE_SUFFIXES: [&str; 3] = ["-wal", "-shm", JOURNAL_SUFFIX];
+const JOURNAL_SUFFIX: &str = "-journal";
 
 /// The names of the files SQLite keeps beside `database`.
 fn files_beside(database: &Path) -> [PathBuf; 3] {
-    SQLITE_FILE_SUFFIXES.map(|suffix| {
-        let mut name = database.as_os_str().to_owned();
-        name.push(suffix);
-        PathBuf::from(name)
-    })
+    SQLITE_FILE_SUFFIXES.map(|suffix| file_beside(database, suffix))
+}
+
+fn file_beside(database: &Path, suffix: &str) -> PathBuf {
+    let mut name = database.as_os_str().to_owned();
+    name.push(suffix);
+    PathBuf::from(name)
 }
 
 /// True when the file begins with the header every SQLite database begins with.
