@@ -124,11 +124,32 @@ fn a_folder_is_converted_and_the_old_build_sees_no_folder_and_no_variable_of_the
 
 #[test]
 fn each_signal_that_ends_a_program_ends_a_run_with_nothing_left() {
+    assert_each_signal_ends_a_run(|command| command);
+}
+
+/// A process can be started with a signal blocked, which then waits until it is let through.
+#[test]
+fn each_signal_ends_a_run_though_the_caller_had_it_blocked() {
+    assert_each_signal_ends_a_run(|command| {
+        // SAFETY: zeroes are a `sigset_t`, and each call may be made between a fork and what follows it.
+        unsafe {
+            command.pre_exec(|| {
+                let mut blocked = std::mem::zeroed();
+                libc::sigfillset(&mut blocked);
+                libc::pthread_sigmask(libc::SIG_BLOCK, &blocked, std::ptr::null_mut());
+                Ok(())
+            })
+        }
+    });
+}
+
+/// Of a run whose command is `started` in some way.
+fn assert_each_signal_ends_a_run(started: impl Fn(&mut Command) -> &mut Command) {
     for signal in ["INT", "TERM", "HUP"] {
         let conversion = ScratchRun::new();
-        // The stand-in is started by the run itself, and would hang for good.
+        // The stand-in is started by the run itself, and would hang until the limit passes.
         fs::write(conversion.at("old-build/on-migrate"), format!("kill -{signal} $PPID; sleep 600")).unwrap();
-        let run = conversion.command().output().unwrap();
+        let run = started(conversion.command().args(["--old-fwd-timeout", "60"])).output().unwrap();
         let said = String::from_utf8(run.stderr).unwrap();
         assert_eq!((run.status.code(), run.stdout.is_empty()), (Some(1), true), "{signal}: {said}");
         assert_eq!(said, "error: data is not converted: the run was asked to end before it was done\n");

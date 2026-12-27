@@ -38,9 +38,18 @@ pub fn on_a_signal() -> Stop<'static> {
     extern "C" fn ask(_: libc::c_int) {
         SIGNALLED.store(true, Ordering::Relaxed);
     }
-    for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
-        // SAFETY: the handler does nothing but store into an atomic, which a signal may interrupt anything for.
-        unsafe { libc::signal(signal, ask as extern "C" fn(libc::c_int) as libc::sighandler_t) };
+    // SAFETY: zeroes are a `sigset_t`, and the handler does nothing but store into an atomic, which a signal may
+    // interrupt anything for.
+    unsafe {
+        let mut asking = std::mem::zeroed();
+        libc::sigemptyset(&mut asking);
+        for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+            libc::signal(signal, ask as extern "C" fn(libc::c_int) as libc::sighandler_t);
+            libc::sigaddset(&mut asking, signal);
+        }
+        // Whoever started this process can have had them blocked, and then it would never be asked. One that came
+        // before is let through here, now that it has its handler.
+        libc::pthread_sigmask(libc::SIG_UNBLOCK, &asking, std::ptr::null_mut());
     }
     Stop(&|| SIGNALLED.load(Ordering::Relaxed))
 }
