@@ -175,6 +175,8 @@ messages:
     is 30s the cap?
 ```
 
+Relations of kinds this build does not know are left out, by `task explain` too, which says so as `fwd relations` does ("Relations", below).
+
 `anchors` and `history`, designed beside them in this document's first draft, are refused as not built yet, and any other value is refused naming the two that are.
 
 ### Moving tasks to another project
@@ -182,6 +184,7 @@ messages:
 `fwd task move` is for work filed in one project that belongs to another: a person's own tasks, filed first where they were thought of, grouped afterwards with the project they serve, with every connection they have kept (Daniel, 2026-11-12: tasks are "interconnected across projects, and that's actually desirable! important to keep those connections"; `../DECISIONS.md`, D175). It makes each task it names, and everything that belongs to it, records of the project `--to` names (its name, as `fwd project list` gives it, or its id), and cuts, copies and rewrites no connection (`crates/fwd-core/src/task_move.rs`):
 
 - **What moves with a task**: the task, every field as it was (its id, status, priority, labels, assignee and the rest); the relations from it, whatever their kind or state; the messages about it, replies included, and the relations from them, their mentions among them; and the former ids of each of these. A relation is a record of its `from` end's project, always: a step written as one of the task's messages moves with it, with that message's `step_of`, while a task or a highlight that serves as one of its steps keeps its `step_of` in its own project, and the checklist still shows it, since a record's relations are read by its id. A task that is a step moves only when the command names it too.
+- **What no move takes along**: a relation of a kind this build does not know, from the task or from one of its messages, which the move would change (`data-model.md`, Relation, "A kind a build does not know"). While a task the command names has one that is not in the destination already, no task is moved, and the refusal gives each such task with how many it has and of which words: "`Ab3dEf12` has 3 relations of kinds this build does not know: borrowed_from 1, seconded_by 2".
 - **What stays**: the relations into the task from records that stay, which are found by its id; notifications, which are their recipients' inboxes; highlights; decisions; scopes; and principals. Every reference to a person or an agent (an author, the assignee, the submitter, a question's addressee, a relation's maker) names the principal of the project the task left, as before, shown with that project's name (`@alice in alpha`); nothing is matched or copied.
 - **The scope**: the task's scopes of the project it leaves are taken off it, their `worked_in` retracted with the move as the reason, and it is worked in the scope `--to-scope` names (its title among that project's scopes, its id or the start of it), unless it is already. Without `--to-scope` it arrives in no scope, as tasks without a scope are ordinary in every project. A task there already keeps the scopes it has: the answer names them, and says when `--to-scope` names another, which it does not apply, since `fwd link <task> worked_in <scope>` and `fwd unlink` change a task's scopes.
 - **The record of the move**: each task the run moved gets a comment by the mover, `Moved from alpha to beta: <note>`, which tells whom a comment on the task tells (its assignee, the triage agents of its scopes); the change of project tells no one by itself (`agents-and-inbox.md`, "Routing across projects").
@@ -257,6 +260,27 @@ fwd relations T72 [--kind depends_on] [--direction in|out|both] [--status accept
 ```
 
 Each kind joins entities of the kinds `data-model.md`'s table of relations gives, and `link` refuses a relation whose ends are of other kinds, since what every page reads from a relation rests on them (a task worked in a decision showed the decision's short id as its scope, task 7dq1vEd_): the sentence says what the kind joins and what the two ends are, "`worked_in` joins a task to a scope, not a task to a decision", or which id names nothing the node holds. Either end may be a record of another project: `link` runs in the project of `from`, and the relation is that project's. `task create` refuses the relations its `--after`, `--under`, `--from` and `--motivated-by` would make from the new task the same way, with the same sentence, and makes no task (task iDJpHjiB): the CLI passes a whole id through whatever it names, and reads `D<number>` given to `--from` or `--motivated-by` as the decision it names, which neither relation joins. `depends_on`, `subtask_of` and `duplicates` join a task to a task; `motivated_by` and `discovered_from` a task to a task or a message; `supersedes` a task to a task, or a decision to a decision, which only `fwd decision supersede` makes; `anchored_at` a task to an anchor; `worked_in` a task to a scope; `step_of` anything to a task; `concerns` a message to a task, a relation, a scope or an intention; `cites` a task, a message or a decision to a decision, or a decision to a task or a message; and `relates_to` anything to anything. `fwd link --help` lists them, from `fwd_core::ops::joins`, which the refusals read too. A `link` that would close a `depends_on`, `subtask_of` or `step_of` cycle exits 5 and prints the cycle. `fwd link <x> step_of T72` is `fwd step add T72 <x>`. `fwd link T72 worked_in S3` adds S3 to the scopes the task is worked in, any number of them (`../DECISIONS.md`, D136, "A task may be worked in several scopes"; until 2026-10-03 a second `worked_in` was refused), and answers with the relation that stands when the task is worked in S3 already; `fwd unlink T72 worked_in S3 --reason "..."` takes S3 off, the last one too, which leaves the task in no scope; neither tells anyone. `mention` is not linked (posting a message makes it), and `assigned_to` is made by `fwd intention assign` and taken off by `fwd intention unassign` (Intentions, below): `link` refuses one, naming `fwd intention assign`, and `unlink` refuses one with the same sentence.
+
+A store may hold relations of kinds this build does not know, which another build wrote (`data-model.md`, Relation, "A kind a build does not know"). The four commands that print relations leave them out and say, after the answer or in it, how many they passed over and how many of each word, the words in alphabetical order; one that passed over none prints its answer alone. For people it is one line after the answer:
+
+```text
+fwd: passed over 3 relations of kinds this build does not know: borrowed_from 1, seconded_by 2
+```
+
+As JSON it is the field `relations_passed_over` where the answer is an object, and that line on standard error (for an MCP caller, among the result's notes) where the answer is a list, which has no field:
+
+```json
+"relations_passed_over": { "count": 3, "kinds": { "borrowed_from": 1, "seconded_by": 2 } }
+```
+
+| command | what it passes over | as JSON |
+|---|---|---|
+| `fwd relations <id>` | those that touch the record; none with `--kind`, which reads that kind alone | the line, on standard error |
+| `fwd task show --include relations` | those that touch the task | the field |
+| `fwd task explain` | those that touch the task | the field |
+| `fwd graph` | those, accepted or proposed, that touch a task it lists | the field |
+
+A relation of a kind this build knows is printed whatever is at its other end: where that is a relation of a kind it does not know, `other` gives its id, `relation` as its kind and "a relation of a kind this build does not know, `seconded_by`" as its name. `relation approve` and `relation reject` refuse such a relation, naming it and its word.
 
 ## Scopes
 
@@ -541,7 +565,7 @@ fwd log [--since ...] [--by triage-bot] [--on T72]     # receipts
 fwd explain <id>                     # why this entity is in the state it is in
 ```
 
-`fwd graph` prints the project's open tasks with their readiness, and the relations the project made that touch one of them; an end that is not one of them, a task of another project among them, is named under `other`, as `fwd relations` names it.
+`fwd graph` prints the project's open tasks with their readiness, and the relations the project made that touch one of them; an end that is not one of them, a task of another project among them, is named under `other`, as `fwd relations` names it. Relations of kinds this build does not know are left out and counted ("Relations", above).
 
 ## Maintenance
 
