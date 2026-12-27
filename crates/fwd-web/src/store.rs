@@ -1219,12 +1219,21 @@ pub fn scopes_of_task(task: EntityId) -> Vec<EntityId> {
 /// blocks as one that cannot be followed here. Read inside a closure, which runs again when a
 /// dependency or its status changes.
 pub fn readiness(task: &TaskView) -> Readiness {
-    let snapshot = TaskSnapshot {
+    rules::readiness(&snapshot(task), &dependencies(task.id()), clock::present())
+}
+
+/// Whether nothing holds `task` up, as far as the page can tell (`fwd_core::rules::nothing_holds_up`).
+pub fn nothing_holds_up(task: &TaskView) -> bool {
+    rules::nothing_holds_up(&snapshot(task), &dependencies(task.id()), clock::present())
+}
+
+/// What the rules read of `task` itself.
+fn snapshot(task: &TaskView) -> TaskSnapshot {
+    TaskSnapshot {
         id: task.id(),
         status: task.status().unwrap_or(TaskStatus::Proposed),
         not_before: task.not_before().unwrap_or(None),
-    };
-    rules::readiness(&snapshot, &dependencies(task.id()), clock::present())
+    }
 }
 
 /// The accepted `depends_on` targets of the task `id`, each as readiness weighs it.
