@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 use ankurah::core::property::backend::{PropertyBackend, YrsBackend};
 
 use super::*;
+use crate::carry::c8df01cc::shapes::EventBody;
 use crate::carry::plan::HoldsIds;
 use crate::fixture;
 
@@ -33,7 +34,8 @@ fn every_event_of_a_store_is_carried_with_its_nonce_its_time_and_its_place() {
             for (CarriedEvent { new, old: of }, old) in record.events.iter().zip(&old.events) {
                 assert_eq!((of, new.entity_id), (&old.id, record.new));
                 new.validate_structure().unwrap();
-                assert_eq!((new.nonce(), new.timestamp()), (old.body.nonce(), old.body.timestamp()));
+                let (EventBody::Genesis { nonce, .. } | EventBody::Update { nonce, .. }) = &old.body;
+                assert_eq!((new.nonce(), new.timestamp()), (nonce, old.body.timestamp()));
                 assert_eq!((new.author(), new.is_entity_create()), (proto::AuthorId::Unknown, old.body.is_genesis()));
                 assert_eq!(translation.event_ids[&old.id], new.id());
                 let mut parents: Vec<_> =

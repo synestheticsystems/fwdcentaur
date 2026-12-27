@@ -288,12 +288,21 @@ fn a_definition_whose_state_does_not_decode_is_a_fault() {
 #[test]
 fn a_definition_that_lacks_a_value_is_a_fault() {
     let survey = fixture::survey("migrated");
-    let definition = a_definition(&survey);
-    let label = PropertyId::System(SystemProperty::Label);
-    let faults = faults_after(|db| {
-        change_state(db, definition, |present| present.retain(|(property, _)| *property != label));
-    });
-    assert_found!(faults, Fault::CatalogValueMissing { record, lacking: "label" } if *record == definition.id);
+    let one_of = |kind| survey.records.iter().find(|record| record.system_model() == Some(kind)).unwrap();
+    for (kind, value) in [
+        (SystemModel::Model, SystemProperty::Label),
+        (SystemModel::Model, SystemProperty::Name),
+        (SystemModel::Property, SystemProperty::Name),
+        (SystemModel::ModelProperty, SystemProperty::Optional),
+    ] {
+        let definition = one_of(kind);
+        let without = PropertyId::System(value);
+        let faults = faults_after(|db| {
+            change_state(db, definition, |present| present.retain(|(property, _)| *property != without));
+        });
+        assert_found!(faults, Fault::CatalogValueMissing { record, lacking }
+            if (*record, *lacking) == (definition.id, value.as_str()));
+    }
 }
 
 #[test]

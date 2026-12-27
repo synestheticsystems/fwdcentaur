@@ -22,7 +22,6 @@ pub enum ComponentName {
 #[derive(Debug, Clone)]
 pub struct ModelDef {
     pub label: String,
-    pub name: String,
     /// Whether its creation event names a system root, as that of every record a node makes does.
     pub node_made: bool,
 }
@@ -34,7 +33,6 @@ pub struct PropertyDef {
     pub backend: String,
     pub value_type: String,
     pub minted_for: Option<Id32>,
-    pub target_model: Option<Id32>,
 }
 
 /// That a component declares a property.
@@ -43,7 +41,6 @@ pub struct Declaration {
     pub id: Id32,
     pub model: Id32,
     pub property: Id32,
-    pub optional: bool,
 }
 
 #[derive(Debug, Default, Clone)]
@@ -65,7 +62,8 @@ impl Catalog {
         catalog
     }
 
-    /// Adds what a catalog record defines, or says what it lacks for that.
+    /// Adds what a catalog record defines, or says what it lacks for that, also of what nobody reads here: one
+    /// that lacks it is none that a node or the Commons wrote.
     fn add(&mut self, record: &Record, system: SystemModel) -> Result<(), &'static str> {
         let value = |property: SystemProperty| record.value(&PropertyId::System(property));
         let text = |property: SystemProperty| match value(property) {
@@ -80,26 +78,26 @@ impl Catalog {
             SystemModel::System => {}
             SystemModel::Model => {
                 let node_made = !matches!(record.genesis().body, EventBody::Genesis { system: None, .. });
-                let (label, name) = (text(SystemProperty::Label)?, text(SystemProperty::Name)?);
-                self.models.insert(record.id, ModelDef { label, name, node_made });
+                let label = text(SystemProperty::Label)?;
+                text(SystemProperty::Name)?;
+                self.models.insert(record.id, ModelDef { label, node_made });
             }
             SystemModel::Property => {
                 let definition = PropertyDef {
                     name: text(SystemProperty::Name)?,
                     backend: text(SystemProperty::Backend)?,
                     value_type: text(SystemProperty::ValueType)?,
-                    // A property may have been made for no one component, and refer to none.
+                    // A property may have been made for no one component.
                     minted_for: reference(SystemProperty::MintedFor).ok(),
-                    target_model: reference(SystemProperty::TargetModel).ok(),
                 };
                 self.properties.insert(record.id, definition);
             }
             SystemModel::ModelProperty => {
-                let Some(Value::Bool(optional)) = value(SystemProperty::Optional) else {
+                let Some(Value::Bool(_)) = value(SystemProperty::Optional) else {
                     return Err(SystemProperty::Optional.as_str());
                 };
                 let (model, property) = (reference(SystemProperty::Model)?, reference(SystemProperty::Property)?);
-                self.declarations.push(Declaration { id: record.id, model, property, optional: *optional });
+                self.declarations.push(Declaration { id: record.id, model, property });
             }
         }
         Ok(())

@@ -206,12 +206,6 @@ impl EventBody {
         matches!(self, Self::Genesis { .. })
     }
 
-    pub fn nonce(&self) -> &[u8; 32] {
-        match self {
-            Self::Genesis { nonce, .. } | Self::Update { nonce, .. } => nonce,
-        }
-    }
-
     pub fn timestamp(&self) -> u64 {
         match self {
             Self::Genesis { timestamp, .. } | Self::Update { timestamp, .. } => *timestamp,
