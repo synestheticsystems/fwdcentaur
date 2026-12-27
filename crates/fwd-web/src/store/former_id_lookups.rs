@@ -43,11 +43,11 @@
 //!
 //! Two things lie outside it. Whose page a route names is asked of the daemon by `whose/lookup.rs`,
 //! through the rule every name typed for a principal is read by
-//! (`fwd_core::naming::principal_named`), which reads the former ids that start with the name; the
-//! answer is kept there, for the name the route gives. And which typed names need no read, since
-//! what the page holds answers them already, is each box's to say, where it reads what it offers:
-//! the new-task form's pickers and a task's scope box say it themselves, and the assignee's box
-//! through the store (`store::former_ids_for_principal_named`).
+//! (`fwd_core::naming::principal_named`), which reads the former ids that start with the name, also
+//! where no project keeps any; the answer is kept there, for the name the route gives. And which
+//! typed names need no read, since what the page holds answers them already, is each box's to say,
+//! where it reads what it offers: the new-task form's pickers and a task's scope box say it
+//! themselves, and the assignee's box through the store (`store::former_ids_for_principal_named`).
 
 use super::{lock, Arrivals};
 use crate::followed::{self, Leases};
@@ -57,12 +57,10 @@ use ankurah::signals::{Subscribe, SubscriptionGuard};
 use ankurah::EntityId;
 use futures::future::try_join_all;
 use fwd_core::former_ids::FormerIds;
-use fwd_core::model::FormerIdView;
 use fwd_core::ops;
 use fwd_core::project_graph::ProjectGraphError;
 use leptos::prelude::{on_cleanup, Owner};
 use std::collections::{BTreeMap, BTreeSet};
-use std::future::Future;
 use std::sync::{Arc, Mutex};
 use wasm_bindgen_futures::spawn_local;
 
@@ -467,32 +465,14 @@ fn may_be_ids<'a>(typed: &[&'a str]) -> BTreeSet<&'a str> {
 }
 
 /// The project's own former ids that the names `typed` may be, each with the record it names now:
-/// what [`read_each`] answers for them. For the task an event's callback starts, where the page
-/// can wait for the daemon; nothing of the answer is kept here once the task has it.
+/// one read for each name that may be one ([`may_be_ids`]), side by side, and none where the node
+/// keeps no former id (`fwd_core::project_graph::ProjectGraph::own_former_ids_starting_where_kept`).
+/// For the task an event's callback starts, where the page can wait for the daemon; nothing of the
+/// answer is kept here once the task has it.
 pub async fn own_former_ids_starting(typed: &[&str]) -> Result<FormerIds, RetrievalError> {
     let graph = &graph();
-    // One read of a range for each name.
-    let read = |start| graph.own_former_ids_starting(start);
-    let found: Vec<Vec<FormerIdView>> = read_each(typed, graph.holds_former_ids(), read).await?;
-    Ok(FormerIds::from_views(&found.concat()))
-}
-
-/// What `read` answers for each of the names `typed` that may be an id, one read for each, once
-/// ([`may_be_ids`]), the reads side by side; and nothing, with no read made, where the node keeps
-/// no former id, which `any_kept` says and is asked only for a name that may be an id.
-async fn read_each<'a, Read, Found>(
-    typed: &[&'a str],
-    any_kept: impl Future<Output = Result<bool, RetrievalError>>,
-    read: impl FnMut(&'a str) -> Read,
-) -> Result<Vec<Found>, RetrievalError>
-where
-    Read: Future<Output = Result<Found, RetrievalError>>,
-{
-    let names = may_be_ids(typed);
-    if names.is_empty() || !any_kept.await? {
-        return Ok(Vec::new());
-    }
-    try_join_all(names.into_iter().map(read)).await
+    let reads = may_be_ids(typed).into_iter().map(|start| graph.own_former_ids_starting_where_kept(start));
+    Ok(FormerIds::from_views(&try_join_all(reads).await?.concat()))
 }
 
 #[cfg(test)]

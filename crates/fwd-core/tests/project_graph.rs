@@ -348,8 +348,9 @@ async fn one_read_finds_the_record_a_former_id_names_the_projects_own_before_any
 
 /// Where no record was renumbered, no store has a column for a former id, and one that holds more
 /// records than one statement takes values (`common`) refuses a read by one, which would load them
-/// all. A page's lookup of an id there answers that no record had it and makes no such read, for
-/// each id anew, until a project keeps a former id, which alpha's page then finds.
+/// all. A page's lookup of an id there answers that no record had it, and that of a name typed into a
+/// picker that no former id starts with it; neither makes such a read, for each id and each name anew,
+/// until a project keeps a former id, which alpha's page then finds.
 #[tokio::test]
 async fn an_id_is_no_former_one_where_none_is_kept_also_on_a_store_too_large_to_read_whole() -> Result<()> {
     use ankurah::EntityId;
@@ -370,12 +371,21 @@ async fn an_id_is_no_former_one_where_none_is_kept_also_on_a_store_too_large_to_
         assert_eq!(alpha.renumbered_own_first(id).await?, None);
         assert_eq!(statements_naming(id), 0, "no read by the id");
     }
+    let typed = former.to_base64();
+    assert!(alpha.own_former_ids_starting(&typed[..8]).await.is_err(), "as a command reads it");
+    assert_eq!(alpha.own_former_ids_starting_where_kept(&typed[..8]).await?.len(), 0);
 
     let trx = beta.begin();
     trx.create(&FormerId { project: beta.project(), former: former.to_base64(), record }).await?;
     trx.commit().await?;
     assert_eq!(alpha.renumbered_own_first(former).await?, Some(record), "the first one kept, which is beta's");
     assert_eq!(alpha.renumbered_own_first(nobodys).await?, None);
+    assert_eq!(alpha.own_former_ids_starting_where_kept(&typed[..8]).await?.len(), 0, "a picker takes no other's");
+    let trx = alpha.begin();
+    trx.create(&FormerId { project: alpha.project(), former: former.to_base64(), record }).await?;
+    trx.commit().await?;
+    let found = alpha.own_former_ids_starting_where_kept(&typed[..8]).await?;
+    assert_eq!(found.iter().map(|kept| kept.record()).collect::<Result<Vec<_>, _>>()?, [record]);
     Ok(())
 }
 

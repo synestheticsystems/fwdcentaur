@@ -2,11 +2,11 @@
 //! page's are clients: one, for a record of its project read by its id (`ProjectGraph::get`),
 //! whether the read names one component of it or several, one for a record that another cites,
 //! whichever kind it proves to be (`ProjectGraph::follow_any`), one for an id a page looks for among
-//! the former ids (`ProjectGraph::renumbered_own_first`), and one for each part of the records
-//! whose messages it reads together (`ProjectGraph::messages_about_any`), as a task's move reads the
-//! replies in its threads. Every trip more is paid by each record a command or a page reads so. The
-//! client's node and the daemon's stand in this process, joined by what a socket would carry, where the
-//! requests can be counted.
+//! the former ids (`ProjectGraph::renumbered_own_first`) and one more until it has learned that the
+//! node keeps any, and one for each part of the records whose messages it reads together
+//! (`ProjectGraph::messages_about_any`), as a task's move reads the replies in its threads. Every trip
+//! more is paid by each record a command or a page reads so. The client's node and the daemon's stand
+//! in this process, joined by what a socket would carry, where the requests can be counted.
 
 #[path = "common/highlight.rs"]
 mod highlight;

@@ -29,7 +29,8 @@ impl KnownHeld {
     /// the store has said so, and until then read by a selection that names no property, which the
     /// store's engine answers loading one record at most: at once where the component has no table,
     /// and where it has one by walking the store's index of ids to the first of the component's
-    /// records.
+    /// records. Askers that overlap before the first yes each ask: the question is small, and none
+    /// waits for another's.
     pub(super) async fn ask<C: Projection>(&self, ctx: &Context) -> Result<bool, RetrievalError> {
         let KnownHeld(known) = self;
         if known.load(Ordering::Relaxed) {

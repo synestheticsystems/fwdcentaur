@@ -518,9 +518,12 @@ impl ProjectGraph {
     /// Whether the node keeps a former id, in any project: asked of the store until it has said yes
     /// (`held`). A node whose records were never renumbered, as none of a new store were, keeps
     /// none, so a reader that asks this first makes no read by a former id there, each of which
-    /// would load the whole store. A page asks for every id it meets that it lists no record by
-    /// ([`ProjectGraph::renumbered_own_first`]) and every name typed into a picker that may be an id.
-    /// The other reads by a former id, which the commands make, do not ask it.
+    /// would load the whole store. A page's lookups of the ids it meets and lists no record by
+    /// ([`ProjectGraph::renumbered_own_first`]) and of the names typed into its pickers
+    /// ([`ProjectGraph::own_former_ids_starting_where_kept`]) ask it. The other reads by a former id do
+    /// not: those the commands make, and those the page makes through what it shares with them
+    /// (`naming::principal_named`, [`ProjectGraph::follow`] of a record the node does not hold, and the
+    /// references of a posted text).
     pub async fn holds_former_ids(&self) -> Result<bool, RetrievalError> {
         self.former_ids_held.ask::<FormerId>(&self.ctx).await
     }
@@ -705,6 +708,15 @@ impl ProjectGraph {
             return Ok(Vec::new());
         }
         self.fetch(selecting(starting("former", prefix))).await
+    }
+
+    /// [`ProjectGraph::own_former_ids_starting`] for a name typed into a page's picker: none, with no
+    /// read by the name, while the node keeps no former id ([`ProjectGraph::holds_former_ids`]).
+    pub async fn own_former_ids_starting_where_kept(&self, prefix: &str) -> Result<Vec<FormerIdView>, RetrievalError> {
+        if !self.holds_former_ids().await? {
+            return Ok(Vec::new());
+        }
+        self.own_former_ids_starting(prefix).await
     }
 
     /// The tasks assigned to `principal` that are not done, cancelled or rejected, of every
