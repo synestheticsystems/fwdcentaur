@@ -28,8 +28,9 @@
 //! did, as if run after it. The writes are ordered so that an interrupted move is no problem: first,
 //! in one transaction of the destination, everything that belongs to the task but the task, and
 //! its scopes; then, in another, the task itself with the comment that records the move; and last,
-//! what was written about the task in the project it left while the first two ran, such as the comment
-//! that gives the reason of a hold. A second run finds made what the first made and makes the rest, so a move that
+//! what was written about the task in the project it left while the first two ran, such as the
+//! comment that gives the reason of a hold, or a scope it was put in there, which it is taken off as
+//! off the others. A second run finds made what the first made and makes the rest, so a move that
 //! stopped partway finishes when it is run again, and a task wholly in the destination already is
 //! reported as there, with nothing written.
 
@@ -334,19 +335,10 @@ async fn move_one(
     // The scopes of the project it leaves that it is worked in, which it is taken off; and the
     // destination's scope, unless it is worked in that one already. A task there already keeps
     // the scopes it has.
-    let mut leaving: Vec<EntityId> = Vec::new();
-    let mut taken_off: Vec<EntityId> = Vec::new();
+    let mut taken_off = Vec::new();
     let mut joining = None;
     if moving {
-        for r in held.relations.iter().filter(|r| worked_in(r, task)) {
-            let scope = r.to_id()?;
-            if let Followed::Held { found, .. } = graph.follow::<ScopeView>(scope).await? {
-                if found.project_id()? == from.record {
-                    leaving.push(r.id());
-                    taken_off.push(scope);
-                }
-            }
-        }
+        taken_off = in_scopes_of(graph, &from, &held, task).await?;
         joining = to
             .scope
             .as_ref()
@@ -355,31 +347,35 @@ async fn move_one(
     }
 
     let why = format!("the task moved from {} to {}", from.name, to.project.name);
-    let mut brought = bring(there, by, task, &held, (&leaving, &why), joining).await?;
+    let mut brought = bring(there, by, task, &held, (&taken_off, &why), joining).await?;
     let mut comment = None;
     if moving {
         // The task itself only now, so that a move interrupted before this point is run again from a
         // known place, and one that got this far is the task in the destination.
         comment = Some(arrive(there, to, by, &view, &from, reason).await?);
         // What was written about the task after its belongings were gathered is still a record of the
-        // project it left. A round may find what was written during the one before it, so the last is one
-        // that finds nothing.
+        // project it left, and a scope of that project it was put in meanwhile is one it leaves. A round
+        // may find what was written during the one before it, so the last is one that finds nothing.
         loop {
-            let late = bring(there, by, task, &Belongings::of(graph, task).await?, (&[], &why), None).await?;
-            if late == Brought::default() {
+            let held = Belongings::of(graph, task).await?;
+            let leaving = in_scopes_of(graph, &from, &held, task).await?;
+            let late = bring(there, by, task, &held, (&leaving, &why), None).await?;
+            if late == Brought::default() && leaving.is_empty() {
                 break;
             }
             brought += late;
+            taken_off.extend(leaving);
         }
     }
+    let taken_off = taken_off.into_iter().map(|(_, scope)| scope).collect();
     let worked_in = ops::worked_in(there, task).await?;
     let kept_scopes = !moving && to.scope.as_ref().is_some_and(|(scope, _)| !worked_in.contains(scope));
     Ok(Moved { task, from, moved: moving, brought, taken_off, worked_in, kept_scopes, comment })
 }
 
 /// Takes into the destination's graph `there`, in one transaction, what of `held`, the
-/// belongings of `task`, is not there yet; retracts the relations `leaving` names, the task's
-/// scopes of the project it leaves, with `by` as who took it off them and the reason `why`; and
+/// belongings of `task`, is not there yet; retracts the relations `leaving` gives, each with the
+/// scope of the project it leaves that the task is taken off, by `by` and for the reason `why`; and
 /// makes `task` worked in the scope `joining`, by `by`. Answers how many of each kind it took in,
 /// and commits nothing when there is nothing to write.
 async fn bring(
@@ -387,7 +383,7 @@ async fn bring(
     by: EntityId,
     task: EntityId,
     held: &Belongings,
-    (leaving, why): (&[EntityId], &str),
+    (leaving, why): (&[(EntityId, EntityId)], &str),
     joining: Option<EntityId>,
 ) -> Result<Brought> {
     let t = crate::now_ms();
@@ -398,7 +394,7 @@ async fn bring(
         brought.messages += 1;
     }
     for r in &held.relations {
-        let retracting = leaving.contains(&r.id());
+        let retracting = leaving.iter().any(|(relation, _)| *relation == r.id());
         let arriving = !there.owns(r);
         if !arriving && !retracting {
             continue;
@@ -473,6 +469,26 @@ fn worked_in(r: &RelationView, task: EntityId) -> bool {
     r.kind().ok() == Some(RelationKind::WorkedIn)
         && r.from_id().ok() == Some(task)
         && r.status().ok() == Some(RelationStatus::Accepted)
+}
+
+/// The relations of `held`, the belongings of `task`, that put it in a scope of the project `from`
+/// ([`worked_in`]), each with that scope.
+async fn in_scopes_of(
+    graph: &ProjectGraph,
+    from: &ProjectRecord,
+    held: &Belongings,
+    task: EntityId,
+) -> Result<Vec<(EntityId, EntityId)>> {
+    let mut found = Vec::new();
+    for r in held.relations.iter().filter(|r| worked_in(r, task)) {
+        let scope = r.to_id()?;
+        if let Followed::Held { found: view, .. } = graph.follow::<ScopeView>(scope).await? {
+            if view.project_id()? == from.record {
+                found.push((r.id(), scope));
+            }
+        }
+    }
+    Ok(found)
 }
 
 /// What belongs to a task and changes project with it, wherever each is now: read by the task's
