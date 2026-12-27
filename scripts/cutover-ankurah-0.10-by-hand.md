@@ -64,6 +64,9 @@ ps -axww -o pid=,command= | grep -F -e cutover.py -e "$data" -e "$backups" | gre
 - A daemon whose `--data-dir` is `$data` itself is the installed build's. It stays. Where there are two, a
   command started one of them through another runtime folder: that is the one whose process
   `"$fwd" daemon status` does not name. `kill` it, and wait until it is gone.
+- A daemon whose `--data-dir` is `$data.c8df01cc` or `$data.ankurah-0.10` was started by a command that looked into
+  a folder that rests. `kill` it, and wait until it is gone: were that folder put in place under it, two daemons
+  would have one store open.
 
 ## 3. Look into each folder
 
@@ -152,7 +155,7 @@ A `forward` that is run again is given another `--report`, and
 | --- | --- | --- |
 | the daemon `was asked to stop, and its process is still there` | either | Both locks are released and nothing is backed up or converted. The script does not signal the daemon. Under load it can need long to end: `ps -p <pid>`, with the id that the script names, shows whether it is still there, and `--stop-wait` gives it more than 300 seconds. If it never ends, `kill <pid>`, and after that `kill -9 <pid>`, which can leave a write-ahead log: the row for `store.sqlite-wal`. |
 | no `fwd daemon stop` `is known to have reached the daemon` | either | The daemon serves as before. It can be sound and only slow to answer, so do not `kill` it for this. Run the same command again when the Mac is less busy. |
-| the data folder `is served through another runtime folder` | either | A second daemon has the folder open. A command that had a `TMPDIR` or an `FWD_RUNTIME_DIR` of its own started it, and the script's locks do not hold it off. End the process that the line names, and no other: `kill <pid>`, once, and wait until `ps -p <pid>` lists it no more. Then run the same command again. If a second daemon is there again, a session still has that variable: find it first. Where the line begins with `to read`, that daemon can have begun before the undo put the folders back. What was written through it is then in the folder that the line names last, and nowhere else. |
+| the data folder, or the one that is to take its place, `is served through another runtime folder` | either | A second daemon has the folder open. A command that had a `TMPDIR` or an `FWD_RUNTIME_DIR` of its own started it, as one can that looked into the resting folder, and the script's locks do not hold it off. End the process that the line names, and no other: `kill <pid>`, once, and wait until `ps -p <pid>` lists it no more. Then run the same command again. If a second daemon is there again, a session still has that variable: find it first. Where the line begins with `to read`, that daemon can have begun before the undo put the folders back. What was written through it is then in the folder that the line names last, and nowhere else. |
 | `the bootstrap lock at` a path `is held by another process` | either | Another command was starting a daemon, or looking for one, for more than 60 seconds. The daemon was not stopped. Run the same command again. |
 | that another daemon `took the place of the one that was looked at` | either | The daemon ended between the script's first look and its lock, and a command started the next one. That one was not stopped, and serves as before. Run the same command again, which looks at it anew. |
 | `the lifetime lock at` a path `is held by another process` | either | The daemon ended as it was asked to, and another took its place before the script could. `pgrep -fl 'fwd daemon serve'` lists it. If `"$fwd" daemon status` answers, that is the installed build's daemon on the folder from before: run the same command again. If it does not answer, it can still be opening its projects, and a `kill` would cut that off: ask again for some minutes. Only if it never answers, `kill` the one that names this run's runtime folder. |
@@ -406,9 +409,10 @@ Some differences are no fault. The script tells them in lines that say `to read,
 Two more lines that begin `to read` are of another daemon, one that a command started through a runtime folder of its
 own. After `done` the switch is made for all that, and is not run again:
 
-- That the folder `is served through another runtime folder`: `kill` the process that the line names, and wait until
-  it is gone. If it began before the folders were exchanged, what was written through it is only in the folder that
-  rests, `$data.c8df01cc` after a `forward` and `$data.ankurah-0.10` after a `back`. Look there before you go on.
+- That `$data`, or the folder that took its place, `is served through another runtime folder`: `kill` the process that
+  the line names, and wait until it is gone. If the line names `$data`, and the process began before the folders were
+  exchanged, what was written through it is only in the folder that rests, `$data.c8df01cc` after a `forward` and
+  `$data.ankurah-0.10` after a `back`. Look there before you go on.
 - That whether another daemon serves the folder `is not known, since the look for one gave no answer`: make the look
   with the command of [step 2](#2-end-what-still-runs).
 

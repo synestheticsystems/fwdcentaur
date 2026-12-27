@@ -4,7 +4,7 @@ import os
 import signal
 import sys
 
-from cutover_run.machine import NoDaemon, files_beside_stores
+from cutover_run.machine import NoDaemon, files_beside_stores, is_a_daemon_of
 from cutover_run.steps.undo import Progress, paths_now, say_where_its_log_is, undo
 from cutover_run.system import folders, locks, programs, signals
 from cutover_run.words import Failure, in_words, say
@@ -24,9 +24,10 @@ def switch(machine, hop, back_up, make_incoming, install, uninstall, resting_fol
             "confirm which folders it serves (or pass --runtime-dir)"
         ) from None
     serving = programs.processes().get(status["pid"], "no process has that id")
-    if not machine.is_served_by(serving):
+    if not is_a_daemon_of(serving, machine.data):
         raise SystemExit(f"the daemon (pid {status['pid']}) that answers through {machine.runtime} does not name --data-dir {machine.data}: {serving}")
-    machine.refuse_other_daemons(own=status["pid"])
+    in_place_by_turns = (machine.data, incoming_folder)
+    machine.refuse_other_daemons(in_place_by_turns, own=status["pid"])
     projects = {project["id"] for project in status.get("projects", [])}
     before = machine.counts(projects)
     for project, counts in before.items():
@@ -41,7 +42,7 @@ def switch(machine, hop, back_up, make_incoming, install, uninstall, resting_fol
         machine.refuse_another_than(status["pid"])
         machine.stop_daemon(status["pid"])
         lifetime.take(0)
-        machine.refuse_other_daemons()
+        machine.refuse_other_daemons(in_place_by_turns)
         back_up()
         snapshot = files_beside_stores(machine.data)
         make_incoming()
@@ -50,7 +51,7 @@ def switch(machine, hop, back_up, make_incoming, install, uninstall, resting_fol
         changed = what_changed(snapshot, now)
         if changed:
             raise Failure(f"these files changed during the conversion, so nothing is switched; run it again: {changed}")
-        machine.refuse_other_daemons()
+        machine.refuse_other_daemons(in_place_by_turns)
         with signals.uninterrupted():
             folders.swap(machine.data, incoming_folder)
             progress.exchanged = True
@@ -72,7 +73,7 @@ def switch(machine, hop, back_up, make_incoming, install, uninstall, resting_fol
             progress.daemon = machine.start_daemon()
         status = machine.await_answer(progress)
         say(f"the daemon it started (pid {status['pid']}) answers")
-        machine.tell_of_other_daemons("end it, so that every command reaches one daemon", own=status["pid"])
+        machine.tell_of_other_daemons(in_place_by_turns, "end it, so that every command reaches one daemon", own=status["pid"])
         check(status, projects, before)
         signals.hold_signals_back()
     except Exception as error:  # an answer of the new build that this script cannot read among them

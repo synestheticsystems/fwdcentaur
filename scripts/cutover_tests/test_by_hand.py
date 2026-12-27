@@ -56,6 +56,17 @@ class StepsByHandWithoutAKill(CutoverTest):
         steps.run("Undo `forward`")
         self.assert_rests(machine, {"data": "original", "fwd": "old", "data.aside": "converted"})
 
+    def test_the_undo_of_a_forward_goes_no_further_while_a_daemon_serves_the_original_by_either_name_that_it_rests_under(self):
+        for standing, name, program in ((NEW_PAIR, "data.old", "fwd.old"), (FORWARD_EXCHANGED, "data.new", "fwd")):
+            with self.subTest(rests_at=name):
+                machine = self.machine("ankurah-0.10", standing)
+                resting = str(machine.path(name))
+                machine.start_daemon(machine.path(program), FWD_DATA_DIR=resting, FWD_RUNTIME_DIR=str(machine.another_runtime))
+                said = StepsByHand(self, machine).run("Undo `forward`", does="nothing", fails=True)
+                self.assertIn(f"{resting} is served through another runtime folder", said)
+                self.assertIsNotNone(machine.daemon(machine.another_runtime))
+                self.assert_rests(machine, standing)
+
     def test_the_undo_of_a_forward_gets_through_while_sessions_go_on_starting_the_old_build(self):
         machine = self.machine("ankurah-0.10", FORWARD_RENAMED)
         # The command gives up, and lets go of the one lock, long before the daemon that it started, which has the other.

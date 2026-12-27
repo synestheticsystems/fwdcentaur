@@ -26,9 +26,9 @@ next daemon itself: meanwhile no daemon of either build that uses this runtime f
 data folder. The folders are exchanged and the binary installed by renames, while both locks are held.
 The locks hold off nothing that uses another runtime folder, as a command with a TMPDIR or an
 FWD_RUNTIME_DIR of its own does, and neither build takes a lock in the data folder. So the script also
-looks among the processes of the machine for another daemon of the data folder: before it stops the
-daemon, once it has the lifetime lock and right before it exchanges the folders, and it goes no further
-where it finds one. After the new daemon answers, and once an undo has put the folders back, it only
+looks among the processes of the machine for another daemon of the data folder, or of the folder that is
+to take its place: before it stops the daemon, once it has the lifetime lock and right before it exchanges
+the folders, and it goes no further where it finds one. After the new daemon answers, and once an undo has put the folders back, it only
 says what it found.
 
 forward:
@@ -36,9 +36,9 @@ forward:
       that every program runs and that every name this run needs is free, and print each
       binary's SHA-256, which tells the two builds apart whatever they are named afterwards; then
       confirm that the daemon answering through the runtime folder serves the data folder (its
-      command line names it) and that no other daemon does, and print the projects it hosts and each
-      one's counts. Keep what is printed here: a switch that has to be finished or undone by hand goes
-      by it
+      command line names it) and that no other daemon serves it or the folder that is to take its place,
+      and print the projects it hosts and each one's counts. Keep what is printed here: a switch that has
+      to be finished or undone by hand goes by it
    1. take the bootstrap lock (no command can start a daemon from here on), and stop there where another
       daemon than the one that was looked at answers by now
    2. ask the daemon to stop, and wait until its process is gone, whatever `fwd daemon stop` says of

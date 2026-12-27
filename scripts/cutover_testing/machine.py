@@ -155,11 +155,11 @@ class ScratchMachine:
         assert done.returncode == 0, f"fwd {' '.join(args)}: {done.stderr}"
         return done.stdout
 
-    def start_daemon(self, **more):
-        """Starts a daemon of the installed build, with the faults that the machine has by then, and with
-        the variables `more` instead of the machine's own."""
+    def start_daemon(self, program=None, **more):
+        """Starts a daemon of the build that `program` is, or else of the installed one, with the faults that the
+        machine has by then, and with the variables `more` instead of the machine's own."""
         env = self.env(STAND_IN_FAULTS=",".join(self.faults), **more)
-        subprocess.run([self.fwd, "daemon", "start"], env=env, check=True, timeout=60)
+        subprocess.run([program or self.fwd, "daemon", "start"], env=env, check=True, timeout=60)
 
     def daemon(self, runtime=None):
         """The pid and build of the daemon that answers through the runtime folder, or None."""

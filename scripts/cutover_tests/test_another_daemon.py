@@ -4,20 +4,26 @@ another runtime folder than the one it was given, whose locks do not hold that d
 import shutil
 
 from cutover_testing.case import CutoverTest, undone
-from cutover_testing.states import CONVERTED, DIRECTIONS, NEW_PAIR
+from cutover_testing.states import CONVERTED, DIRECTIONS, NEW_PAIR, OLD_PAIR
 
 CHECK = "Check what the daemon hosts"  # where the steps by hand say what a person does after a run that ended well
 
 
 class DaemonsThroughAnotherRuntimeFolder(CutoverTest):
-    def assert_names_the_other(self, machine, said):
-        """The daemon of the other runtime folder is named by its process, and is still at work."""
+    def assert_names_the_other(self, machine, said, folder=None):
+        """The daemon of the other runtime folder is named by its process and by the folder that it serves, the data
+        folder where no other is given, and is still at work."""
         other = machine.daemon(machine.another_runtime)
         self.assertIsNotNone(other, said)
-        self.assertRegex(said, rf"{machine.data} is served through another runtime folder .*\(pid {other['pid']}\)")
+        self.assertRegex(said, rf"{folder or machine.data} is served through another runtime folder .*\(pid {other['pid']}\)")
+
+    def start_on_the_resting_folder(self, machine):
+        """A look into the original, once it rests, leaves a daemon of the old build there."""
+        program, folder = machine.path("fwd.old"), machine.path("data.old")
+        machine.start_daemon(program, FWD_DATA_DIR=str(folder), FWD_RUNTIME_DIR=str(machine.another_runtime))
 
     def assert_says_that_the_look_failed(self, machine, said):
-        self.assertRegex(said, rf"\] to read: whether another daemon serves {machine.data} is not known, .* this look is made to fail\n")
+        self.assertRegex(said, rf"\] to read: whether another daemon serves {machine.data}.* is not known, .* this look is made to fail\n")
 
     def test_a_run_is_refused_with_its_daemon_at_work_while_another_serves_the_folder(self):
         for direction, (before, _, _, incoming) in DIRECTIONS.items():
@@ -41,6 +47,28 @@ class DaemonsThroughAnotherRuntimeFolder(CutoverTest):
                 self.assert_names_the_other(machine, ended.said)
                 self.assert_has_a_row_by_hand(direction, "is served through another runtime folder", ended.said)
                 self.assert_undone(machine, ended, standing)
+
+    def test_a_back_is_refused_while_another_serves_the_folder_that_it_would_put_in_place(self):
+        machine = self.switchable("ankurah-0.10", "back")
+        self.start_on_the_resting_folder(machine)
+        ended = machine.cutover("back")
+        self.assertEqual(ended.status, 1, ended.said)
+        self.assert_names_the_other(machine, ended.said, machine.path("data.old"))
+        self.assertIn("nothing was changed, and the daemon was not stopped", ended.said)
+        self.assert_rests(machine, NEW_PAIR, serving="new")
+
+    def test_one_that_starts_on_the_resting_folder_during_a_back_is_met_before_the_folders_are_exchanged(self):
+        machine = self.switchable("ankurah-0.10", "back")
+        ended = machine.cutover_while("back", "sync", lambda: self.start_on_the_resting_folder(machine))
+        self.assert_names_the_other(machine, ended.said, machine.path("data.old"))
+        self.assert_undone(machine, ended, NEW_PAIR)
+
+    def test_one_that_starts_on_the_resting_folder_after_the_last_look_of_a_back_is_told_of(self):
+        machine = self.switchable("ankurah-0.10", "back")
+        ended = machine.cutover_while("back", "exchange", lambda: self.start_on_the_resting_folder(machine))
+        self.assertEqual(ended.status, 0, ended.said)
+        self.assert_names_the_other(machine, ended.said, machine.path("data.old"))
+        self.assert_rests(machine, OLD_PAIR, serving="old")
 
     def test_one_that_starts_on_the_new_folder_is_told_of_and_stops_nothing(self):
         for direction, (_, changes, _, incoming) in DIRECTIONS.items():

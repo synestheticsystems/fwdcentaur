@@ -44,6 +44,13 @@ def files_beside_stores(folder):
     return {path.relative_to(folder): sha256(path) for path in sorted(folder.rglob("*")) if path.is_file() and not store(path)}
 
 
+def is_a_daemon_of(command, folder):
+    """Whether a process with this command line is a daemon of the folder, whatever its runtime folder. Its
+    line ends with the folder: that of another folder can begin with the same path, such as the copy on which
+    a hop's tool runs a daemon."""
+    return " daemon serve " in command and command.endswith(f" --data-dir {folder}")
+
+
 class Machine:
     """The data folder, the runtime folder and the installed binary this run switches over."""
 
@@ -94,37 +101,41 @@ class Machine:
         if answering not in (None, pid):
             raise Failure(f"another daemon (pid {answering}) took the place of the one that was looked at (pid {pid}): run this again")
 
-    def is_served_by(self, command):
-        """Whether a process with this command line is a daemon of the data folder, whatever its runtime
-        folder. Its line ends with the folder: that of another folder can begin with the same path, such
-        as the copy on which a hop's tool runs a daemon."""
-        return " daemon serve " in command and command.endswith(f" --data-dir {self.data}")
+    def other_daemons(self, folders, own=None):
+        """The process ids of each of these folders' daemons beside `own`, the one of this runtime folder, by
+        the folder; one that has none is left out."""
+        commands = programs.processes()
+        found = {
+            folder: sorted(pid for pid, command in commands.items() if pid != own and is_a_daemon_of(command, folder))
+            for folder in folders
+        }
+        return {folder: others for folder, others in found.items() if others}
 
-    def other_daemons(self, own=None):
-        """The process ids of the data folder's daemons beside `own`, the one of this runtime folder."""
-        return sorted(pid for pid, command in programs.processes().items() if pid != own and self.is_served_by(command))
-
-    def refuse_other_daemons(self, own=None):
-        others = self.other_daemons(own)
+    def refuse_other_daemons(self, folders, own=None):
+        """`folders` are the data folder and each that is to take its place: a daemon that serves that one goes
+        on with it there, beside the one that is started then."""
+        others = self.other_daemons(folders, own)
         if others:
             raise Failure(f"{self.served_by_others(others)}: end it, wait until `ps` lists it no more, and run this again")
 
-    def tell_of_other_daemons(self, what_next, own=None):
-        """Says which other daemons there are and what a person does about them, `what_next`, where a run
-        goes on whatever the look finds, and where it cannot be made."""
+    def tell_of_other_daemons(self, folders, what_next, own=None):
+        """Says which other daemons of these folders there are and what a person does about them, `what_next`,
+        where a run goes on whatever the look finds, and where it cannot be made."""
         try:
-            others = self.other_daemons(own)
+            others = self.other_daemons(folders, own)
         except (NoAnswer, OSError) as error:
-            say(f"to read: whether another daemon serves {self.data} is not known, since the look for one gave no answer: {error}")
+            of_these = " or ".join(map(str, folders))
+            say(f"to read: whether another daemon serves {of_these} is not known, since the look for one gave no answer: {error}")
             return
         if others:
             say(f"to read: {self.served_by_others(others)}; {what_next}")
 
     def served_by_others(self, others):
-        """What a person is told of the `others` that serve the data folder too."""
-        return (
-            f"{self.data} is served through another runtime folder than {self.runtime} (pid {', '.join(map(str, others))}), "
+        """What a person is told of `others`, as `other_daemons` gives them."""
+        return ", and ".join(
+            f"{folder} is served through another runtime folder than {self.runtime} (pid {', '.join(map(str, pids))}), "
             "by a daemon that the locks of this one do not hold off"
+            for folder, pids in others.items()
         )
 
     def counts(self, projects):
