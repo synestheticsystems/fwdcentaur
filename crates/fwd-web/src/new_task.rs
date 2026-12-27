@@ -25,8 +25,8 @@
 //! then shows the task made, and the list, which reads the page's standing query, shows it as soon
 //! as its filters keep it. The form keeps what was written while the panel shows a task and back,
 //! until the task is made or Clear empties it. What the form sends and what it refuses (no title; a
-//! name that stands for no entity its picker takes; a scope the page cannot tell yet) are worked out
-//! without the browser and tested natively.
+//! name that stands for no entity its picker takes; a scope the page cannot tell yet or could not
+//! read) are worked out without the browser and tested natively.
 
 use crate::referents::Mode;
 use crate::route::{self, Route};
@@ -112,13 +112,16 @@ struct MadeUnder {
 /// until it can tell which scope its address names, and a task made meanwhile would be in no scope,
 /// without a word. Where that scope could not be read, the page lists by another for now, and the task
 /// would be in that one, though the address says where the person means it to be: so none is made until
-/// the scope is read or another is chosen in the header, which puts it in the address.
+/// the scope is read or one is chosen in the header, which puts it in the address. The header's select shows
+/// the one listed by for now, and choosing what a select shows already sends no event: the refusal says how
+/// to choose that one all the same.
 fn made_under(scope: PageScope) -> Result<MadeUnder, String> {
     let carried = scope.linked.get_untracked();
     match scope.listed.get_untracked() {
         Some(worked_in) if carried.is_none_or(|named| named == worked_in) => Ok(MadeUnder { worked_in, carried }),
         Some(_) => Err("the scope the address names could not be read, and the task would be in another: choose its \
-                        scope in the header, or try again once the daemon answers"
+                        scope in the header (if the header shows that scope already, choose another first, then \
+                        that one), or try again once the daemon answers"
             .into()),
         None => Err("the page cannot tell yet which scope the task would be in: try again in a moment".into()),
     }
@@ -673,7 +676,9 @@ mod tests {
     }
 
     /// Where the read of the scope the address names failed, the page lists by another choice for now, and
-    /// a task made under that one would be in a scope the person did not ask for.
+    /// a task made under that one would be in a scope the person did not ask for. The header already shows
+    /// that choice, and a select tells the page nothing when what it shows is chosen, so a person who wants
+    /// the task there is told to choose another first.
     #[test]
     fn no_task_is_made_in_another_scope_than_the_address_names_where_that_one_could_not_be_read() {
         let owner = Owner::new();
@@ -682,6 +687,7 @@ mod tests {
         for for_now in [ScopeChoice::All, ScopeChoice::NoScope, ScopeChoice::Scope(id(6))] {
             let refused = made_under(page_scope(Some(for_now), named)).expect_err("another scope");
             assert!(refused.starts_with("the scope the address names could not be read"), "{for_now:?}: {refused}");
+            assert!(refused.contains("choose another first, then that one"), "{for_now:?}: {refused}");
         }
     }
 
