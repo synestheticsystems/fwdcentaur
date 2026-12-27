@@ -21,6 +21,11 @@ from cutover_testing.states import (
 )
 from cutover_testing.steps_by_hand import StepsByHand
 
+# Stands in for the python3 that the undo by hand calls as `python3 -c <code> <scripts> ...`, and calls it.
+WAITS_A_SECOND_FOR_A_LOCK = """code="$2"; shift 2; exec /usr/bin/python3 -c "import sys; sys.path.insert(0, sys.argv[1])
+from cutover_run.system import locks; locks.LOCK_WAIT = 1
+$code" "$@" """
+
 
 class StepsByHandWithoutAKill(CutoverTest):
     def test_the_limits_are_those_of_the_script(self):
@@ -120,6 +125,41 @@ class StepsByHandWithoutAKill(CutoverTest):
         steps.run("Undo `forward`")
         self.assert_rests(machine, {"data": "original", "fwd": "old", "data.aside": "converted"})
         steps.check("old")
+
+    def with_a_new_daemon_that_never_listens(self):
+        """The new pair with such a daemon at work on it, the steps, and the process that step 2 lists for it."""
+        machine = self.machine("ankurah-0.10", NEW_PAIR)
+        machine.faults = [f"{machine.new}:silent", f"{machine.new}:start-gives-up"]
+        with self.assertRaises(subprocess.CalledProcessError):
+            machine.start_daemon()
+        steps = StepsByHand(self, machine)
+        (hangs,) = steps.pids_of_the_installed_build()
+        self.addCleanup(lambda: is_running(hangs) and os.kill(hangs, signal.SIGKILL))
+        return machine, steps, hangs
+
+    def test_the_undo_of_a_forward_gets_through_once_a_new_daemon_that_never_listens_is_killed(self):
+        machine, steps, hangs = self.with_a_new_daemon_that_never_listens()
+        shorter = steps.stand_in("python3", WAITS_A_SECOND_FOR_A_LOCK)
+        said = steps.run("Undo `forward`", does="nothing", fails=True)
+        self.assert_said_as_the_steps_by_hand_have_it("the lifetime lock at", said, "Undo `forward`")
+        self.assertEqual(machine.standing(), NEW_PAIR)
+        shorter.unlink()
+        os.kill(hangs, signal.SIGTERM)
+        wait_until(lambda: not is_running(hangs), "the daemon that was killed")
+        steps.run("Undo `forward`")
+        self.assert_rests(machine, {"data": "original", "fwd": "old", "data.aside": "converted"})
+
+    def test_the_undo_of_a_forward_gets_through_where_such_a_daemon_is_killed_while_the_block_waits_for_it(self):
+        machine, steps, hangs = self.with_a_new_daemon_that_never_listens()
+        said = []
+        block = threading.Thread(target=lambda: said.append(steps.run("Undo `forward`")))
+        block.start()
+        self.addCleanup(block.join)
+        wait_until(lambda: machine.lock_is_held("daemon.bootstrap.lock"), "the block to keep every command from starting a daemon")
+        os.kill(hangs, signal.SIGTERM)
+        block.join()
+        self.assert_said_as_the_steps_by_hand_have_it("holding the bootstrap lock", said[0], "Undo `forward`")
+        self.assert_rests(machine, {"data": "original", "fwd": "old", "data.aside": "converted"})
 
     def test_the_undo_of_a_forward_leaves_the_daemon_of_another_folder_at_work(self):
         machine = self.machine("ankurah-0.10", NEW_PAIR)

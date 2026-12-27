@@ -69,9 +69,10 @@ ps -axww -o pid=,command= | grep -F -e cutover.py -e "$data" -e "$backups" -e "a
   end is it killed with `kill -9`. After that, or where it was killed before, these are ended one by one:
   - the judge (`--old "$data"`);
   - a daemon whose `--data-dir` lies in `<data>.ankurah-0.10.check-<pid>`, the converter's copy.
-- A daemon whose `--data-dir` is `$data` itself is the installed build's. It stays. Where there are two, a
-  command started one of them through another runtime folder: that is the one whose process
-  `"$fwd" daemon status` does not name. `kill` it, and wait until it is gone.
+- A daemon whose `--data-dir` is `$data` itself is the installed build's. It stays, but where it never answers and
+  keeps a `forward` from being undone: [there](#undo-forward) it is ended. Where there are two, a command started
+  one of them through another runtime folder: that is the one whose process `"$fwd" daemon status` does not name.
+  `kill` it, and wait until it is gone.
 - A daemon whose `--data-dir` is `$data.c8df01cc` or `$data.ankurah-0.10` was started by a command that looked into
   a folder that rests. `kill` it, and wait until it is gone: were that folder put in place under it, two daemons
   would have one store open.
@@ -409,6 +410,15 @@ get one, and then the whole block is pasted again. It says so too where the daem
 `does not name --data-dir` with `$data`: that one serves another folder, and is not stopped. Then `data` or the
 runtime folder is not the run's, and [step 1](#1-name-the-paths) says which they are; or, where both are, a command
 that had an `FWD_DATA_DIR` of its own started it: end it by `"$fwd" daemon stop`, and paste the block again.
+
+It can go on saying that `the lifetime lock at` a path is held by another process. An old build that tries the folder
+gives up by itself, but the new build's daemon has that lock from its first moment, and one that hangs before it answers
+keeps it for good. So where the block has said this for some minutes, and `"$fwd" daemon status` still finds no daemon
+that answers, `kill` the one that the command of [step 2](#2-end-what-still-runs) lists with `$data` as its
+`--data-dir`, by `kill -9` if it does not end, wait until it is gone, and paste the block again. A write-ahead log that
+it leaves is moved aside with its store. If a command has started the next one before you paste, paste the block, and
+`kill` that one from another terminal once the block has said `holding the bootstrap lock`: from then on no command
+starts another.
 
 The two folders are exchanged in one step: were `$data` to name nothing for a moment, a command could make an
 empty folder there. The converted folder is then moved aside.

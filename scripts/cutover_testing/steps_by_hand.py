@@ -51,8 +51,15 @@ class StepsByHand:
 
     def pids_still_running(self):
         """What the file has a person end: all it lists but the installed build's daemon."""
+        return [pid for pid, is_its_daemon in self.listed_as_running() if not is_its_daemon]
+
+    def pids_of_the_installed_build(self):
+        return [pid for pid, is_its_daemon in self.listed_as_running() if is_its_daemon]
+
+    def listed_as_running(self):
+        """The process id of each line, and whether that is a daemon on the data folder itself."""
         listed = [line for line in self.run("2. End what still runs").splitlines() if str(self.machine.home) in line]
-        return [int(line.split()[0]) for line in listed if not line.endswith(f"--data-dir {self.machine.data}")]
+        return [(int(line.split()[0]), line.endswith(f"--data-dir {self.machine.data}")) for line in listed]
 
     def finish(self, direction, change, side="before", in_the_undo=False):
         """Does what the file says of a run, or of its undo, that was cut off on that side of a change. It leads to the
