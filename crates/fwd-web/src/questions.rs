@@ -92,7 +92,7 @@ fn QuestionsFor(
     // Every question, each with the scopes it is about.
     let questions = Memo::new(move |_| {
         let governs: HashMap<EntityId, EntityId> =
-            store::decisions().iter().filter_map(|d| Some((d.id(), ops::governs(d).ok().flatten()?))).collect();
+            store::decisions().iter().filter_map(|(d, _)| Some((d.id(), ops::governs(d).ok().flatten()?))).collect();
         store::messages().iter().filter_map(|m| Question::of(m, scope_about(m, &governs))).collect::<Vec<_>>()
     });
     // The question selected, which the page lists whatever the filters.

@@ -12,12 +12,13 @@ use ankurah::changes::ChangeSet;
 use ankurah::property::{Json, Ref};
 use ankurah::signals::{Get, Subscribe};
 use ankurah::{policy::DEFAULT_CONTEXT, Context, EntityId, LiveQuery, View};
+use ankurah_commons::records::TitleView;
 use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::Result;
 use fwd_core::durable;
 use fwd_core::model::*;
 use fwd_core::ops::{self, CreateDecision, CreateScope, CreateTask, Kind, MessageContext};
-use fwd_core::project_graph::{Followed, InProjectView, ProjectGraph, ProjectGraphError, Whose};
+use fwd_core::project_graph::{Followed, ProjectGraph, ProjectGraphError, RecordViews, Whose};
 use fwd_core::query::with_id;
 use fwd_core::rules::{DecisionMove, Verb};
 use fwd_core::{decision_log, naming, routing};
@@ -205,7 +206,7 @@ async fn every_list_of_one_project_holds_its_own_records_and_none_of_the_others(
     none_of(&others, "an inbox", ids_of(&inbox));
     assert_eq!(inbox.len(), 1, "the question to her, and no other");
     let decisions = ops::decisions(&alpha).await?;
-    assert_eq!(ids_of(&decisions), vec![a.decision]);
+    assert_eq!(decisions.iter().map(|(d, _)| d.id()).collect::<Vec<_>>(), vec![a.decision]);
     let log = decision_log::entries(&alpha).await?;
     assert_eq!(log.len(), 1, "the decision log holds this project's ruling alone");
     none_of(&others, "the anchors at a path", ids_of(&ops::anchors_in_path(&alpha, "src/net/ws.rs").await?));
@@ -355,13 +356,13 @@ struct Heard {
 }
 
 impl Heard {
-    fn on<V: InProjectView>(query: &LiveQuery<V>) -> Heard {
+    fn on<R: RecordViews>(query: &LiveQuery<R>) -> Heard {
         let named = Arc::new(Mutex::new(Vec::new()));
         let (tx, arrived) = mpsc::unbounded_channel();
         let kept = named.clone();
-        let _guard = query.subscribe(move |changes: ChangeSet<V>| {
+        let _guard = query.subscribe(move |changes: ChangeSet<R>| {
             for change in &changes.changes {
-                let id = change.entity().id();
+                let id = change.entity().own().id();
                 kept.lock().expect("heard").push(id);
                 let _ = tx.send(id);
             }
@@ -392,9 +393,9 @@ struct Opened {
 }
 
 impl Opened {
-    fn on<V: InProjectView + Clone + Send + Sync + 'static>(name: &'static str, query: LiveQuery<V>) -> Opened {
+    fn on<R: RecordViews>(name: &'static str, query: LiveQuery<R>) -> Opened {
         let heard = Heard::on(&query);
-        Opened { name, heard, holds: Box::new(move || query.get().iter().map(View::id).collect()) }
+        Opened { name, heard, holds: Box::new(move || query.get().iter().map(|read| read.own().id()).collect()) }
     }
 }
 
@@ -412,11 +413,11 @@ impl Standing {
         Ok(Standing(vec![
             Opened::on("tasks", graph.query_all::<TaskView>()?),
             Opened::on("relations", graph.query_all::<RelationView>()?),
-            Opened::on("scopes", graph.query_all::<ScopeView>()?),
+            Opened::on("scopes", graph.query_all::<(ScopeView, TitleView)>()?),
             Opened::on("principals", graph.query_all::<PrincipalView>()?),
             Opened::on("messages", graph.query_all::<MessageView>()?),
             Opened::on("anchors", graph.query_all::<CodeAnchorView>()?),
-            Opened::on("decisions", graph.query_all::<DecisionView>()?),
+            Opened::on("decisions", graph.query_all::<(DecisionView, TitleView)>()?),
             Opened::on("the inbox", graph.query::<NotificationView>(inbox)?),
             Opened::on("a reader's messages", graph.query::<MessageView>(with_id("author = ?", reader)?)?),
             Opened::on("the wallboard's tasks", graph.query::<TaskView>(wallboard)?),

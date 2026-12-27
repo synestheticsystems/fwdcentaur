@@ -13,6 +13,7 @@ mod common;
 use ankurah::changes::ChangeSet;
 use ankurah::signals::Subscribe;
 use ankurah::EntityId;
+use ankurah_commons::records::TitleView;
 use anyhow::{anyhow, Result};
 use common::Scratch;
 use fwd_core::anchoring::git;
@@ -208,11 +209,11 @@ async fn records(graph: &ProjectGraph) -> Result<BTreeMap<EntityId, Value>> {
     for n in graph.all::<NotificationView>().await? {
         all.insert(n.id(), ops::json_of_notification(&n)?);
     }
-    for s in graph.all::<ScopeView>().await? {
-        all.insert(s.id(), ops::json_of_scope(&s)?);
+    for s in graph.all::<(ScopeView, TitleView)>().await? {
+        all.insert(s.0.id(), ops::json_of_scope(&s)?);
     }
-    for d in graph.all::<DecisionView>().await? {
-        all.insert(d.id(), ops::json_of_decision(&d)?);
+    for d in graph.all::<(DecisionView, TitleView)>().await? {
+        all.insert(d.0.id(), ops::json_of_decision(&d)?);
     }
     for f in graph.all::<FormerIdView>().await? {
         all.insert(f.id(), serde_json::json!({"former": f.former()?, "record": f.record()?.to_base64()}));

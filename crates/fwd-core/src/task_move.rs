@@ -38,6 +38,7 @@ use crate::project::Paths;
 use crate::project_graph::{Followed, InProjectView, ProjectGraph, ProjectRecord, Whose};
 use ankurah::property::{Json, Ref};
 use ankurah::{EntityId, View};
+use ankurah_commons::records::TitleView;
 use anyhow::{Context, Result};
 use fs4::fs_std::FileExt;
 use serde_json::json;
@@ -158,15 +159,17 @@ impl Destination {
 /// title.
 async fn scope_of(there: &ProjectGraph, project: &ProjectRecord, named: &str) -> Result<(EntityId, String)> {
     let id = ops::resolve_scope(there, named).await?;
-    match there.follow::<ScopeView>(id).await? {
-        Followed::Held { record, project: Whose::This, found } => Ok((record, found.title()?)),
-        Followed::Held { record, project: Whose::Other(elsewhere), found } => Err(Refused::ScopeElsewhere {
-            scope: short(record),
-            title: found.title()?,
-            project: elsewhere.name,
-            destination: project.name.clone(),
+    match there.follow::<(ScopeView, TitleView)>(id).await? {
+        Followed::Held { record, project: Whose::This, found: (_, title) } => Ok((record, title.title()?)),
+        Followed::Held { record, project: Whose::Other(elsewhere), found: (_, title) } => {
+            Err(Refused::ScopeElsewhere {
+                scope: short(record),
+                title: title.title()?,
+                project: elsewhere.name,
+                destination: project.name.clone(),
+            }
+            .into())
         }
-        .into()),
         Followed::NotHeld => Err(Refused::NoScope { named: named.into(), destination: project.name.clone() }.into()),
     }
 }

@@ -166,14 +166,14 @@ impl Names for StoreNames {
         store::task(id).map(|t| store::named(t.title().unwrap_or_default(), &t))
     }
     fn decision(&self, id: EntityId) -> Option<DecisionFacts> {
-        store::decision(id).map(|d| DecisionFacts {
+        store::decision(id).map(|(d, title)| DecisionFacts {
             number: d.number().unwrap_or(0),
-            title: d.title().unwrap_or_default(),
+            title: title.title().unwrap_or_default(),
             elsewhere: store::elsewhere(&d).map(|project| project.name),
         })
     }
     fn scope_name(&self, id: EntityId) -> Option<String> {
-        store::scope(id).map(|s| store::named(s.title().unwrap_or_default(), &s))
+        store::scope(id).map(|(s, title)| store::named(title.title().unwrap_or_default(), &s))
     }
     fn anchor(&self, id: EntityId) -> Option<(String, Option<(i64, i64)>)> {
         let a = store::anchor(id)?;

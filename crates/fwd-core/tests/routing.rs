@@ -172,7 +172,7 @@ async fn a_message_that_names_another_projects_principal_tells_it_in_its_inbox()
         let ruling = CreateDecision { title: "Cap retries at 30s".into(), decided_by: Some(by), ..Default::default() };
         ops::create_decision(graph, by, ruling).await?;
     }
-    let ours = ops::decisions(&a.graph).await?[0].id();
+    let ours = ops::decisions(&a.graph).await?[0].0.id();
     let text = format!("does [[{ours}]] hold, [[{}]]?", b.alice);
     let posted = ops::post_message(&a.graph, a.daniel, &text, MessagePriority::Next, MessageContext::default()).await?;
     let planned = routing::plan_for_message(&a.graph, &a.graph.get(posted).await?).await?;

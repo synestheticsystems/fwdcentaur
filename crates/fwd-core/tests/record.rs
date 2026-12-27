@@ -29,7 +29,7 @@ use fwd_core::anchoring::git;
 use fwd_core::durable;
 use fwd_core::intentions;
 use fwd_core::model::{Placement, PlacementView, PrincipalKind, Project, TaskView};
-use fwd_core::ops::{self, CreateTask};
+use fwd_core::ops::{self, CreateDecision, CreateScope, CreateTask};
 use fwd_core::project_graph::{Followed, ProjectGraph, ProjectGraphError, Whose};
 use std::collections::BTreeSet;
 use std::future::{poll_fn, Future};
@@ -161,8 +161,9 @@ fn events_and_components(path: &Path, id: EntityId) -> Result<(i64, i64)> {
 
 /// Each maker of a record of several components makes it by one event, which carries them all: an
 /// intention its five; a quotation of its recorder's own words three, and one of someone else's
-/// words an `Attribution` beside them; and a repository its two. A component given after a record's
-/// id was asked for would be in a second event, an update of the record.
+/// words an `Attribution` beside them; a repository its two; and a scope and a decision each its two. A
+/// component given after a record's id was asked for would be in a second event, an update of the
+/// record.
 #[tokio::test]
 async fn each_maker_makes_its_record_by_one_event_that_carries_every_component() -> Result<()> {
     let dir = tempfile::tempdir()?;
@@ -177,6 +178,9 @@ async fn each_maker_makes_its_record_by_one_event_that_carries_every_component()
     git(&checkout, &["init", "-q"])?;
     git(&checkout, &["remote", "add", "origin", "git@example.com:acme/simulator.git"])?;
     let repository = ops::ensure_repo(&alpha, &checkout).await?;
+    let scope = ops::create_scope(&alpha, ines, CreateScope { title: "Reading".into(), ..Default::default() }).await?;
+    let ruling = CreateDecision { title: "Lists load whole".into(), ..Default::default() };
+    let decision = ops::create_decision(&alpha, ines, ruling).await?;
 
     for (record, components) in [(&own, 3), (&hers, 4)] {
         assert_eq!(events_and_components(&path, record.0.id())?, (1, 5), "an intention");
@@ -184,6 +188,8 @@ async fn each_maker_makes_its_record_by_one_event_that_carries_every_component()
         assert_eq!(events_and_components(&path, quotation)?, (1, components), "a quotation");
     }
     assert_eq!(events_and_components(&path, repository)?, (1, 2), "a repository");
+    assert_eq!(events_and_components(&path, scope)?, (1, 2), "a scope");
+    assert_eq!(events_and_components(&path, decision)?, (1, 2), "a decision");
     Ok(())
 }
 

@@ -3,6 +3,7 @@
 
 use ankurah::EntityId;
 use ankurah_commons::git::RepositoryView;
+use ankurah_commons::records::TitleView;
 use anyhow::{anyhow, bail, Context as _, Result};
 use clap::parser::ValueSource;
 use clap::{ArgMatches, Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
@@ -1759,7 +1760,8 @@ impl App {
         let Some((branch, scopes)) = &self.several else { return Ok(self.scope) };
         let mut named = Vec::with_capacity(scopes.len());
         for &id in scopes {
-            let title = self.graph().get::<ScopeView>(id).await.ok().and_then(|s| s.title().ok()).unwrap_or_default();
+            let read = self.graph().get::<(ScopeView, TitleView)>(id).await;
+            let title = read.ok().and_then(|(_, title)| title.title().ok()).unwrap_or_default();
             named.push((id, title));
         }
         Err(rules::RuleError::SeveralScopesHere { branch: branch.clone(), scopes: named }.into())
@@ -4213,15 +4215,16 @@ fn snippet(text: &str, n: usize) -> String {
 /// name as the exported log gives it ([`decision_log::why_closed`]), beside `closed_reason`, the
 /// note as typed. `--format text` prints `closing_note`.
 async fn decision_json(app: &App, id: EntityId) -> Result<Value> {
-    let d: DecisionView = app.graph().get(id).await.context("that decision")?;
-    let mut v = ops::json_of_decision(&d)?;
+    let read: (DecisionView, TitleView) = app.graph().get(id).await.context("that decision")?;
+    let mut v = ops::json_of_decision(&read)?;
+    let (d, _) = &read;
     for key in ["author", "decided_by", "closed_by"] {
         if let Some(principal) = v[key].as_str().and_then(|s| s.parse::<EntityId>().ok()) {
             v[format!("{key}_handle")] = json!(ops::handle_of(app.graph(), principal).await?);
         }
     }
-    v["scope_title"] = json!(scope_title(app.graph(), ops::governs(&d)?).await?);
-    v["closing_note"] = json!(decision_log::why_closed(app.graph(), &d).await?);
+    v["scope_title"] = json!(scope_title(app.graph(), ops::governs(d)?).await?);
+    v["closing_note"] = json!(decision_log::why_closed(app.graph(), d).await?);
     Ok(v)
 }
 
@@ -4229,8 +4232,8 @@ async fn decision_json(app: &App, id: EntityId) -> Result<Value> {
 /// is, with its project's name after it when that is another (`Replication in beta`).
 async fn scope_title(graph: &ProjectGraph, scope: Option<EntityId>) -> Result<Option<String>> {
     let Some(scope) = scope else { return Ok(None) };
-    Ok(match graph.follow::<ScopeView>(scope).await? {
-        Followed::Held { project, found, .. } => Some(ops::in_project(found.title()?, &project)),
+    Ok(match graph.follow::<(ScopeView, TitleView)>(scope).await? {
+        Followed::Held { project, found: (_, title), .. } => Some(ops::in_project(title.title()?, &project)),
         Followed::NotHeld => None,
     })
 }
@@ -4248,11 +4251,12 @@ async fn with_scopes(graph: &ProjectGraph, v: &mut Value, task: EntityId, named:
     for scope in &scopes {
         listed.push(if named {
             let mut v = json!({"id": scope.to_base64(), "title": null});
-            if let Followed::Held { project, found, .. } = graph.follow::<ScopeView>(*scope).await? {
+            if let Followed::Held { project, found, .. } = graph.follow::<(ScopeView, TitleView)>(*scope).await? {
+                let (_, title) = found;
                 if let Whose::Other(p) = &project {
                     v["project"] = json!(p.name);
                 }
-                v["title"] = json!(ops::in_project(found.title()?, &project));
+                v["title"] = json!(ops::in_project(title.title()?, &project));
             }
             v
         } else {
@@ -4274,8 +4278,9 @@ async fn with_scopes(graph: &ProjectGraph, v: &mut Value, task: EntityId, named:
 /// node does not hold is named as one that cannot be followed here.
 async fn end_json(graph: &ProjectGraph, relation: &RelationView, other: EntityId) -> Result<Value> {
     let (kind, named, status) =
-        if let Followed::Held { project, found: d, .. } = graph.follow::<DecisionView>(other).await? {
-            ("decision", Some((format!("D{} {}", d.number()?, d.title()?), project)), Some(d.status()?.to_string()))
+        if let Followed::Held { project, found, .. } = graph.follow::<(DecisionView, TitleView)>(other).await? {
+            let (d, title) = found;
+            ("decision", Some((format!("D{} {}", d.number()?, title.title()?), project)), Some(d.status()?.to_string()))
         } else if let Followed::Held { project, found: t, .. } = graph.follow::<TaskView>(other).await? {
             ("task", Some((t.title()?, project)), Some(ops::shown_status(&t)?.to_string()))
         } else if let Followed::Held { project, found: m, .. } = graph.follow::<MessageView>(other).await? {
@@ -5558,7 +5563,7 @@ async fn run(app: &App, command: Command) -> Result<()> {
                 }
                 let spec = CreateScope { title, intention, repo, branches, status: ScopeStatus::Active };
                 let id = ops::create_scope(graph, app.me, spec).await?;
-                let s: ScopeView = graph.get(id).await?;
+                let s: (ScopeView, TitleView) = graph.get(id).await?;
                 app.print_made(made_json(ops::json_of_scope(&s)?), to_text)
             }
             ScopeCommand::Branches { id, add, remove } => {
@@ -5577,7 +5582,7 @@ async fn run(app: &App, command: Command) -> Result<()> {
                     }
                 })
                 .await?;
-                let s: ScopeView = graph.get(id).await?;
+                let s: (ScopeView, TitleView) = graph.get(id).await?;
                 app.print(ops::json_of_scope(&s)?)
             }
             ScopeCommand::AttachDir { id, path, clear } => {
@@ -5598,14 +5603,13 @@ async fn run(app: &App, command: Command) -> Result<()> {
                 app.print(json!({"scope": scope.to_base64(), "checkout": checkout, "bound": !clear}))
             }
             ScopeCommand::List => {
-                let scopes: Vec<ScopeView> = graph
-                    .fetch("status = 'active' OR status = 'planned' OR status = 'paused' OR status = 'blocked'")
-                    .await?;
+                let open = "status = 'active' OR status = 'planned' OR status = 'paused' OR status = 'blocked'";
+                let scopes = ops::scopes_oldest_first(graph.fetch(open).await?);
                 app.print(Value::Array(scopes.iter().map(ops::json_of_scope).collect::<Result<_>>()?))
             }
             ScopeCommand::Show { id } => {
                 let id = app.id(&id, &[Kind::Scope]).await?;
-                let s: ScopeView = graph.get(id).await?;
+                let s: (ScopeView, TitleView) = graph.get(id).await?;
                 let mut v = ops::json_of_scope(&s)?;
                 // The tasks worked in it, whichever project each is in: a task of another project with
                 // that project's name as `project`.
@@ -5633,20 +5637,20 @@ async fn run(app: &App, command: Command) -> Result<()> {
             ScopeCommand::Rename { id, name } => {
                 let id = app.id(&id, &[Kind::Scope]).await?;
                 ops::rename_scope(graph, id, &name).await?;
-                let s: ScopeView = graph.get(id).await?;
+                let s: (ScopeView, TitleView) = graph.get(id).await?;
                 app.print(ops::json_of_scope(&s)?)
             }
             ScopeCommand::Intention { id, set, append } => {
                 let id = app.id(&id, &[Kind::Scope]).await?;
                 let edit = EditScope { intention: set, intention_append: append, ..EditScope::default() };
                 ops::edit_scope(graph, id, edit).await?;
-                let s: ScopeView = graph.get(id).await?;
+                let s: (ScopeView, TitleView) = graph.get(id).await?;
                 app.print(ops::json_of_scope(&s)?)
             }
             ScopeCommand::Status { id, status } => {
                 let id = app.id(&id, &[Kind::Scope]).await?;
                 ops::set_scope_status(graph, id, status).await?;
-                let s: ScopeView = graph.get(id).await?;
+                let s: (ScopeView, TitleView) = graph.get(id).await?;
                 app.print(ops::json_of_scope(&s)?)
             }
         },
@@ -5870,7 +5874,8 @@ async fn run(app: &App, command: Command) -> Result<()> {
                     (None, false) => true,
                 };
                 let mut out = Vec::new();
-                for d in ops::decisions(graph).await? {
+                for read in ops::decisions(graph).await? {
+                    let (d, _) = &read;
                     if status.is_some_and(|s| d.status().ok() != Some(s)) {
                         continue;
                     }
@@ -5880,11 +5885,11 @@ async fn run(app: &App, command: Command) -> Result<()> {
                     if area.as_ref().is_some_and(|wanted| !in_area(wanted)) {
                         continue;
                     }
-                    let governs = ops::governs(&d)?;
+                    let governs = ops::governs(d)?;
                     if !kept(governs) {
                         continue;
                     }
-                    let mut v = ops::json_of_decision(&d)?;
+                    let mut v = ops::json_of_decision(&read)?;
                     v["scope_title"] = json!(scope_title(graph, governs).await?);
                     out.push(v);
                 }
@@ -6111,7 +6116,7 @@ async fn run(app: &App, command: Command) -> Result<()> {
                 }
                 edges.push(e);
             }
-            let scopes: Vec<ScopeView> = graph.fetch("status = 'active'").await?;
+            let scopes = ops::scopes_oldest_first(graph.fetch("status = 'active'").await?);
             app.print(json!({
                 "tasks": nodes,
                 "relations": edges,

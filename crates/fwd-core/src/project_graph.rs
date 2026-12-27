@@ -670,12 +670,12 @@ impl ProjectGraph {
         if let Some(t) = absent(self.ctx.get::<Task>(id).await)? {
             return at(t.project_id(), Referent::Task { title: t.title()?, status: t.status()? });
         }
-        if let Some(d) = absent(self.ctx.get::<Decision>(id).await)? {
-            let referent = Referent::Decision { number: d.number()?, title: d.title()?, status: d.status()? };
+        if let Some((d, title)) = absent(self.ctx.get::<(Decision, Title)>(id).await)? {
+            let referent = Referent::Decision { number: d.number()?, title: title.title()?, status: d.status()? };
             return at(d.project_id(), referent);
         }
-        if let Some(s) = absent(self.ctx.get::<Scope>(id).await)? {
-            return at(s.project_id(), Referent::Scope { title: s.title()?, status: s.status()? });
+        if let Some((s, title)) = absent(self.ctx.get::<(Scope, Title)>(id).await)? {
+            return at(s.project_id(), Referent::Scope { title: title.title()?, status: s.status()? });
         }
         if let Some(m) = absent(self.ctx.get::<Message>(id).await)? {
             let words = crate::reason::first_words(&text(m.content())?, crate::reason::NAME_WORDS);

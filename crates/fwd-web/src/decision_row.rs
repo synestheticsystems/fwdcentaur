@@ -52,8 +52,8 @@ pub fn listing(parent: EntityId, link: Link, query: Option<&Query>) -> Listing<E
 
 /// `D12` and the decision's title, to name it where it shows again.
 pub fn name(id: EntityId) -> Option<String> {
-    let d = store::decision(id)?;
-    Some(store::named(format!("D{} {}", d.number().unwrap_or(0), d.title().unwrap_or_default()), &d))
+    let (d, title) = store::decision(id)?;
+    Some(store::named(format!("D{} {}", d.number().unwrap_or(0), title.title().unwrap_or_default()), &d))
 }
 
 /// The lozenge mode: `D12` and its title, a fallen ruling in the warning colour.
@@ -65,7 +65,7 @@ pub fn lozenge(id: EntityId) -> AnyView {
 /// page's line begins.
 pub fn list_item(id: EntityId) -> AnyView {
     (move || {
-        let Some(d) = store::decision(id) else {
+        let Some((d, title)) = store::decision(id) else {
             let absent = format!("{}: {}", fmt::short(id), empty::absent(id, Some(Model::Decision)));
             return view! { <span class="list-item muted">{absent}</span> }.into_any();
         };
@@ -73,7 +73,7 @@ pub fn list_item(id: EntityId) -> AnyView {
             <span class="list-item decision-item">
                 <span class="decision-number">{format!("D{}", d.number().unwrap_or(0))}</span>
                 " "
-                <a href=move || lozenges::href(Target::Decision(id))>{store::named(d.title().unwrap_or_default(), &d)}</a>
+                <a href=move || lozenges::href(Target::Decision(id))>{store::named(title.title().unwrap_or_default(), &d)}</a>
                 " "
                 {d.status().ok().map(|s| view! { <span class=format!("pill decision-{s}")>{s.to_string()}</span> })}
             </span>
@@ -110,7 +110,7 @@ pub fn why_it_closed(
 /// changes, not whenever any message of the project does.
 pub fn closing_section(id: EntityId) -> impl IntoView {
     let note = Memo::new(move |_| {
-        let d = store::decision(id)?;
+        let (d, _) = store::decision(id)?;
         let comments: Vec<DecisionComment> = store::messages()
             .iter()
             .filter(|m| m.decision().ok().flatten().and_then(|r| r.id().ok()) == Some(id))
@@ -177,23 +177,23 @@ pub fn DecisionRow(state: ThreadState, at: RowAt) -> impl IntoView {
     let card = at.is_card_row();
     // Changes only when the decision arrives or goes; each field below redraws on its own.
     let decision = Memo::new(move |_| store::decision(id));
-    let number = move || decision.get().and_then(|d| d.number().ok()).map(|n| format!("D{n}")).unwrap_or_default();
+    let number = move || decision.get().and_then(|(d, _)| d.number().ok()).map(|n| format!("D{n}")).unwrap_or_default();
     let title = move || match decision.get() {
-        Some(d) => store::named(d.title().unwrap_or_default(), &d),
+        Some((d, title)) => store::named(title.title().unwrap_or_default(), &d),
         None => empty::absent(id, Some(Model::Decision)),
     };
-    let status = move || decision.get().and_then(|d| d.status().ok());
-    let area = move || decision.get().and_then(|d| d.area().ok().flatten());
+    let status = move || decision.get().and_then(|(d, _)| d.status().ok());
+    let area = move || decision.get().and_then(|(d, _)| d.area().ok().flatten());
     // The scope it governs, unless the panel the row heads shows it above with its picker.
     let governs = (!at.joined_drawn_above()).then_some(move || match decision.get() {
         None => ().into_any(),
-        Some(d) => match ops::governs(&d).ok().flatten() {
+        Some((d, _)) => match ops::governs(&d).ok().flatten() {
             Some(scope) => modes::draw(Mode::Embedded, Mode::Lozenge, scope, &Models::one(Model::Scope)),
             None => view! { <span class="governs muted">"project-wide"</span> }.into_any(),
         },
     });
-    let words = move || decision.get().map(|d| ops::text(d.decision()).unwrap_or_default()).unwrap_or_default();
-    let prose = move |field: fn(&DecisionView) -> String| decision.get().map(|d| field(&d)).unwrap_or_default();
+    let words = move || decision.get().map(|(d, _)| ops::text(d.decision()).unwrap_or_default()).unwrap_or_default();
+    let prose = move |field: fn(&DecisionView) -> String| decision.get().map(|(d, _)| field(&d)).unwrap_or_default();
     let (edit, report, me) = (state.edit(&at), state.report(at.appearance), state.me);
     // A move made from a card's own row deals with what the card is about, as a reply does.
     let dealt_with = at.card_sent().filter(|_| card);
@@ -253,9 +253,9 @@ pub fn DecisionRow(state: ThreadState, at: RowAt) -> impl IntoView {
         let others = move || {
             store::decisions()
                 .into_iter()
-                .filter(|d| d.id() != id && d.status().ok() == Some(DecisionStatus::Accepted))
-                .map(|d| {
-                    let label = format!("D{} {}", d.number().unwrap_or(0), d.title().unwrap_or_default());
+                .filter(|(d, _)| d.id() != id && d.status().ok() == Some(DecisionStatus::Accepted))
+                .map(|(d, title)| {
+                    let label = format!("D{} {}", d.number().unwrap_or(0), title.title().unwrap_or_default());
                     let chosen = successor.get_untracked() == Some(d.id());
                     view! { <option value=d.id().to_base64() selected=chosen>{label}</option> }
                 })
@@ -313,7 +313,7 @@ pub fn DecisionRow(state: ThreadState, at: RowAt) -> impl IntoView {
             {move || status().map(|s| view! { <span class=format!("pill decision-{s}")>{s.to_string()}</span> })}
             {move || area().map(|a| view! { <span class="pill area">{a}</span> })}
             {governs}
-            <span class="meta">{move || decision.get().map(|d| ruled(&d))}</span>
+            <span class="meta">{move || decision.get().map(|(d, _)| ruled(&d))}</span>
             " "
             {strip}
             {(!card).then(|| view! { <p class="content" title=words>{move || fmt::truncate(&words(), 160)}</p> })}

@@ -201,8 +201,8 @@ fn held() -> Known {
     let decisions = store::decisions();
     let mut entities: Vec<(EntityId, Kind)> = store::tasks().iter().map(|t| (t.id(), Kind::Task)).collect();
     entities.extend(store::messages().iter().map(|m| (m.id(), Kind::Message)));
-    entities.extend(decisions.iter().map(|d| (d.id(), Kind::Decision)));
-    let numbers = decisions.iter().filter_map(|d| Some((d.id(), d.number().ok()?))).collect();
+    entities.extend(decisions.iter().map(|(d, _)| (d.id(), Kind::Decision)));
+    let numbers = decisions.iter().filter_map(|(d, _)| Some((d.id(), d.number().ok()?))).collect();
     Known { entities, numbers, former_ids: FormerIds::default() }
 }
 

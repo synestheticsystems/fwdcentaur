@@ -40,6 +40,7 @@ use ankurah::changes::{ChangeSet, ItemChange};
 use ankurah::component::Views;
 use ankurah::signals::{Get as AnkurahGet, Subscribe, SubscriptionGuard};
 use ankurah::{EntityId, LiveQuery, View};
+use ankurah_commons::records::TitleView;
 use fwd_core::dormancy;
 use fwd_core::former_ids::FormerIds;
 use fwd_core::model::*;
@@ -87,11 +88,11 @@ struct Store {
     projects: LiveQuery<ProjectView>,
     /// The collections the page reads beside its tasks and their relations, each opened only when
     /// the page names it.
-    scopes: Option<Records<ScopeView>>,
+    scopes: Option<Records<(ScopeView, TitleView)>>,
     principals: Option<Records<PrincipalView>>,
     messages: Option<Records<MessageView>>,
     anchors: Option<Records<CodeAnchorView>>,
-    decisions: Option<Records<DecisionView>>,
+    decisions: Option<Records<(DecisionView, TitleView)>>,
     /// Whether the daemon has answered every standing query above (`standing_loaded`).
     answered: ArcRwSignal<bool>,
     /// The ids readers meet that the queries above list no record by, and what the daemon answers
@@ -215,7 +216,7 @@ pub fn open_with(tasks: Tasks, reads: &[Collection]) -> Result<(), String> {
         .map_err(refused("relations made elsewhere"))?;
     let projects = graph.query_projects().map_err(refused("projects"))?;
     let scopes = named(Collection::Scopes)
-        .then(|| records(&graph, graph.query_all::<ScopeView>()).map_err(refused("scopes")))
+        .then(|| records(&graph, graph.query_all::<(ScopeView, TitleView)>()).map_err(refused("scopes")))
         .transpose()?;
     let principals = named(Collection::Principals)
         .then(|| records(&graph, graph.query_all::<PrincipalView>()).map_err(refused("principals")))
@@ -227,7 +228,7 @@ pub fn open_with(tasks: Tasks, reads: &[Collection]) -> Result<(), String> {
         .then(|| records(&graph, graph.query_all::<CodeAnchorView>()).map_err(refused("anchors")))
         .transpose()?;
     let decisions = named(Collection::Decisions)
-        .then(|| records(&graph, graph.query_all::<DecisionView>()).map_err(refused("decisions")))
+        .then(|| records(&graph, graph.query_all::<(DecisionView, TitleView)>()).map_err(refused("decisions")))
         .transpose()?;
     // Watched from before any of them answers, so that every arrival is heard.
     let (arrivals, ends) = (Arrivals::default(), Ends::default());
@@ -301,7 +302,7 @@ fn task_records(store: &Store) -> &Records<TaskView> {
 fn relation_records(store: &Store) -> &Records<RelationView> {
     &store.relations
 }
-fn scope_records(store: &Store) -> &Records<ScopeView> {
+fn scope_records(store: &Store) -> &Records<(ScopeView, TitleView)> {
     opened(&store.scopes, Collection::Scopes)
 }
 fn principal_records(store: &Store) -> &Records<PrincipalView> {
@@ -313,7 +314,7 @@ fn message_records(store: &Store) -> &Records<MessageView> {
 fn anchor_records(store: &Store) -> &Records<CodeAnchorView> {
     opened(&store.anchors, Collection::Anchors)
 }
-fn decision_records(store: &Store) -> &Records<DecisionView> {
+fn decision_records(store: &Store) -> &Records<(DecisionView, TitleView)> {
     opened(&store.decisions, Collection::Decisions)
 }
 
@@ -323,7 +324,8 @@ pub fn tasks() -> Vec<TaskView> {
 pub fn relations() -> Vec<RelationView> {
     store().relations.listed.get()
 }
-pub fn scopes() -> Vec<ScopeView> {
+/// Every scope of the project, each with its title.
+pub fn scopes() -> Vec<(ScopeView, TitleView)> {
     scope_records(store()).listed.get()
 }
 pub fn principals() -> Vec<PrincipalView> {
@@ -332,11 +334,9 @@ pub fn principals() -> Vec<PrincipalView> {
 pub fn messages() -> Vec<MessageView> {
     message_records(store()).listed.get()
 }
-/// Every decision, by number (then by creation, should two share a number).
-pub fn decisions() -> Vec<DecisionView> {
-    let mut found = decision_records(store()).listed.get();
-    found.sort_by_key(|d| (d.number().unwrap_or(0), d.created().unwrap_or(0)));
-    found
+/// Every decision of the project, each with its title, by number (`ops::decisions_by_number`).
+pub fn decisions() -> Vec<(DecisionView, TitleView)> {
+    ops::decisions_by_number(decision_records(store()).listed.get())
 }
 
 /// The record `id` names now: the one it was renumbered to when it is an id a record had before,
@@ -654,7 +654,7 @@ fn answer_for<R: RecordViews>(records: fn(&Store) -> &Records<R>, id: EntityId) 
 pub fn task(id: EntityId) -> Option<TaskView> {
     look_up(task_records, id)
 }
-pub fn scope(id: EntityId) -> Option<ScopeView> {
+pub fn scope(id: EntityId) -> Option<(ScopeView, TitleView)> {
     look_up(scope_records, id)
 }
 pub fn message(id: EntityId) -> Option<MessageView> {
@@ -663,7 +663,7 @@ pub fn message(id: EntityId) -> Option<MessageView> {
 pub fn anchor(id: EntityId) -> Option<CodeAnchorView> {
     look_up(anchor_records, id)
 }
-pub fn decision(id: EntityId) -> Option<DecisionView> {
+pub fn decision(id: EntityId) -> Option<(DecisionView, TitleView)> {
     look_up(decision_records, id)
 }
 pub fn principal(id: EntityId) -> Option<PrincipalView> {
@@ -925,7 +925,7 @@ pub fn scope_titles_of(id: EntityId) -> Vec<String> {
 struct Held {
     tasks: Vec<TaskView>,
     relations: Vec<RelationView>,
-    scopes: Vec<ScopeView>,
+    scopes: Vec<(ScopeView, TitleView)>,
     messages: Vec<MessageView>,
 }
 
@@ -1126,7 +1126,7 @@ pub fn handle_beside<V: InProjectView>(author: EntityId, record: &V) -> String {
 /// has no owner: scopes are not assigned to principals").
 pub fn scope_label(scope: EntityId) -> String {
     match self::scope(scope) {
-        Some(s) => named(s.title().unwrap_or_default(), &s),
+        Some((s, title)) => named(title.title().unwrap_or_default(), &s),
         None => unheld(scope, Some(Model::Scope)),
     }
 }

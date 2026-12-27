@@ -775,7 +775,9 @@ string_enum_property!(ScopeStatus);
 /// An area of work, which anyone may work in and several people and agents share
 /// (docs/DECISIONS.md, D108, "A scope has no owner: scopes are not assigned to principals"). Tasks
 /// attach through `worked_in` relations; who does a task is its `assignee`. Local-only fields
-/// (working directory, worktree, attached sessions) live in the daemon, not here.
+/// (working directory, worktree, attached sessions) live in the daemon, not here. A scope's title is
+/// the Commons' `Title`, which every scope carries beside this, so a read of a scope that shows its
+/// title names both: `(ScopeView, TitleView)`.
 #[derive(Component, Debug, Clone, Serialize, Deserialize)]
 pub struct Scope {
     /// The project the record belongs to, set when it is made; only a move to another project
@@ -783,8 +785,6 @@ pub struct Scope {
     pub project: Ref<Project>,
     #[active_type(LWW)]
     pub status: ScopeStatus,
-    #[active_type(LWW)]
-    pub title: String,
     /// What the work in it is trying to achieve.
     #[active_type(YrsString)]
     pub intention: String,
@@ -833,7 +833,9 @@ string_enum_property!(DecisionStatus);
 /// found and re-justified. Architecture is one area among several: product, process, UX, naming
 /// and dependency rulings are cited and repealed the same way. A ruling governs the scope it is
 /// attached to, or the whole project when it is attached to none. Moves are verbs (accept,
-/// reject, supersede, repeal), each recording its reason as a comment on the decision.
+/// reject, supersede, repeal), each recording its reason as a comment on the decision. A decision's
+/// title is the Commons' `Title`, which every decision carries beside this, so a read of a decision
+/// that shows its title names both: `(DecisionView, TitleView)`.
 #[derive(Component, Debug, Clone, Serialize, Deserialize)]
 pub struct Decision {
     /// The project the record belongs to, set when it is made; only a move to another project
@@ -842,8 +844,6 @@ pub struct Decision {
     /// The project's counter, shown as `D<number>`: the next after the highest in its project,
     /// assigned at creation. Two clients creating at once can draw the same number; v1 is single-user.
     pub number: i64,
-    #[active_type(LWW)]
-    pub title: String,
     #[active_type(LWW)]
     pub status: DecisionStatus,
     /// What kind of ruling it is, free text: by convention architecture, product, process, ux,

@@ -31,7 +31,7 @@ use crate::{fmt, session, store};
 use ankurah::EntityId;
 use fwd_core::model::ScopeStatus;
 use fwd_core::ops;
-use fwd_core::project_graph::{InProjectView, Whose};
+use fwd_core::project_graph::{RecordViews, Whose};
 use fwd_core::rules::ShownStatus;
 use leptos::prelude::*;
 use std::sync::OnceLock;
@@ -88,7 +88,10 @@ fn name(choice: ScopeChoice, label: &str) -> String {
 pub fn ordered_scopes() -> Vec<(EntityId, String)> {
     let mut scopes: Vec<(bool, String, EntityId)> = store::scopes()
         .iter()
-        .map(|s| (s.status().ok() != Some(ScopeStatus::Active), s.title().unwrap_or_default().to_lowercase(), s.id()))
+        .map(|(s, title)| {
+            let not_active = s.status().ok() != Some(ScopeStatus::Active);
+            (not_active, title.title().unwrap_or_default().to_lowercase(), s.id())
+        })
         .collect();
     scopes.sort();
     scopes.into_iter().map(|(_, _, id)| (id, store::scope_label(id))).collect()
@@ -365,14 +368,14 @@ fn scope_of(named: RouteRecord) -> Option<ScopeChoice> {
             .map(|_| store::scopes_of_task(task).first().copied().map_or(ScopeChoice::NoScope, ScopeChoice::Scope)),
         RouteRecord::Decision(decision) => store::decision(decision)
             .filter(is_this_projects)
-            .and_then(|d| ops::governs(&d).ok().flatten())
+            .and_then(|(d, _)| ops::governs(&d).ok().flatten())
             .map(ScopeChoice::Scope),
     }
 }
 
 /// Whether `record` is one of the project the page shows.
-fn is_this_projects<V: InProjectView>(record: &V) -> bool {
-    store::whose(record) == Some(Whose::This)
+fn is_this_projects<R: RecordViews>(record: &R) -> bool {
+    store::whose(record.own()) == Some(Whose::This)
 }
 
 /// The choice a page opens on when neither its route nor what the route names says:
@@ -392,7 +395,7 @@ fn opening_scope() -> ScopeChoice {
         .collect();
     let scopes: Vec<ScopeFacts> = store::scopes()
         .iter()
-        .map(|s| ScopeFacts {
+        .map(|(s, _)| ScopeFacts {
             id: s.id(),
             active: s.status().ok() == Some(ScopeStatus::Active),
             started: s.started().ok().flatten(),

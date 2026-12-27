@@ -9,6 +9,7 @@ use ankurah::{
     EntityId, Node, PermissiveAgent,
 };
 use ankurah_commons::git::Repository;
+use ankurah_commons::records::Title;
 use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::Result;
 use fwd_core::durable;
@@ -66,18 +67,21 @@ async fn populate(node: &Node<SqliteStorageEngine, PermissiveAgent>) -> Result<I
     let repo = trx.create(&(Placement { project: Ref::new(project) }, repository)).await?.0.id();
 
     let scope = trx
-        .create(&Scope {
-            project: Ref::new(project),
-            status: ScopeStatus::Active,
-            title: "Inbox delivery for Claude sessions".into(),
-            intention: "Get a comment on code to an implementer mid-task.".into(),
-            context: Json::new(serde_json::json!({"repo_id": repo.to_base64(), "branch": "feat/inbox"})),
-            started: Some(now),
-            ended: None,
-            created_by: Ref::new(daniel),
-            created: now,
-        })
+        .create(&(
+            Scope {
+                project: Ref::new(project),
+                status: ScopeStatus::Active,
+                intention: "Get a comment on code to an implementer mid-task.".into(),
+                context: Json::new(serde_json::json!({"repo_id": repo.to_base64(), "branch": "feat/inbox"})),
+                started: Some(now),
+                ended: None,
+                created_by: Ref::new(daniel),
+                created: now,
+            },
+            Title { title: "Inbox delivery for Claude sessions".into() },
+        ))
         .await?
+        .0
         .id();
 
     let task = |title: &str, status: TaskStatus| Task {
@@ -193,10 +197,9 @@ async fn populate(node: &Node<SqliteStorageEngine, PermissiveAgent>) -> Result<I
         .await?
         .id();
 
-    trx.create(&Decision {
+    let ruling = Decision {
         project: Ref::new(project),
         number: 1,
-        title: "Back off exponentially on reconnect".into(),
         status: DecisionStatus::Accepted,
         area: Some("architecture".into()),
         scope: Some(Ref::new(scope)),
@@ -211,8 +214,8 @@ async fn populate(node: &Node<SqliteStorageEngine, PermissiveAgent>) -> Result<I
         closed: None,
         closed_reason: None,
         closed_reason_message: None,
-    })
-    .await?;
+    };
+    trx.create(&(ruling, Title { title: "Back off exponentially on reconnect".into() })).await?;
 
     let former = trx
         .create(&FormerId {
@@ -296,7 +299,7 @@ async fn components_round_trip_through_sqlite() -> Result<()> {
         ctx.fetch::<CodeAnchor>(in_project("created > 0")?).await?.len(),
         ctx.fetch::<Message>(in_project("created > 0")?).await?.len(),
         ctx.fetch::<Notification>(in_project("created > 0")?).await?.len(),
-        ctx.fetch::<Decision>(in_project("number = 1")?).await?.len(),
+        ctx.fetch::<(Decision, Title)>(in_project("number = 1")?).await?.len(),
     ] {
         assert_eq!(named, 1, "each record names its project");
     }

@@ -1,5 +1,6 @@
-//! The Commons' components that fwd's operations write (`intentions`, `ops::ensure_repo`), which a
-//! durable node binds before anyone joins it (`durable::open`).
+//! The Commons' components that fwd's operations write (`intentions`, `ops::create_scope`,
+//! `ops::create_decision`, `ops::ensure_repo`), which a durable node binds before anyone joins it
+//! (`durable::open`).
 //!
 //! Each is minted: its definition comes with the Commons, and a node installs it at its own first use
 //! of the component. Where a client is the first in a store to use one, the definition stays in the
@@ -20,7 +21,8 @@ use ankurah_commons::text::Quotation;
 /// has them is left as it is. Every component of the Commons that an operation writes is named here,
 /// one that a record gains later in its life among them.
 pub(crate) async fn bind(ctx: &Context) -> Result<(), RetrievalError> {
-    // An intention as it is made, what its first rewording adds, and what its end does.
+    // An intention as it is made, whose `Title` a scope and a decision have too, what its first
+    // rewording adds, and what its end does.
     ctx.resolve_model_id::<Intention>().await?;
     ctx.resolve_model_id::<Title>().await?;
     ctx.resolve_model_id::<Description>().await?;
