@@ -161,7 +161,8 @@ A `forward` that is run again is given another `--report`, and
 | the daemon `was asked to stop, and its process is still there` | either | Both locks are released and nothing is backed up or converted. The script does not signal the daemon. Under load it can need long to end: `ps -p <pid>`, with the id that the script names, shows whether it is still there, and `--stop-wait` gives it more than 300 seconds. If it never ends, `kill <pid>`, and after that `kill -9 <pid>`, which can leave a write-ahead log: the row for `store.sqlite-wal`. |
 | no `fwd daemon stop` `is known to have reached the daemon` | either | The daemon serves as before. It can be sound and only slow to answer, so do not `kill` it for this. Run the same command again when the Mac is less busy. |
 | that the daemon that answers `does not name --data-dir` with the data folder | either | The runtime folder is that of another data folder's daemon, or a command that had an `FWD_DATA_DIR` of its own started one through this one. The script did not stop it. Give the run the `--data-dir` and the `--runtime-dir` that belong together, or end that daemon by `"$fwd" daemon stop`. Any `fwd` command starts the data folder's then. Run the same command again. |
-| the data folder, or the one that is to take its place, `is served through another runtime folder` | either | A second daemon has the folder open. A command that had a `TMPDIR` or an `FWD_RUNTIME_DIR` of its own started it, as one can that looked into the resting folder, and the script's locks do not hold it off. End the process that the line names, and no other: `kill <pid>`, once, and wait until `ps -p <pid>` lists it no more. Then run the same command again. If a second daemon is there again, a session still has that variable: find it first. Where the line begins with `to read`, that daemon can have begun before the undo put the folders back. What was written through it is then in the folder that the line names last, and nowhere else. |
+| the data folder, or the one that is to take its place, `is served through another runtime folder` | either | A second daemon has the folder open. A command that had a `TMPDIR` or an `FWD_RUNTIME_DIR` of its own started it, maybe to look into the resting folder, and the script's locks do not hold it off. End the process that the line names, and no other: `kill <pid>`, once, and wait until `ps -p <pid>` lists it no more. Then run the same command again. If a second daemon is there again, a session still has that variable: find it first. Where the line begins with `to read`, the next row holds too. |
+| of such a daemon, that `once the folders are put back it goes on serving` another folder, or that `where it began before the folders were put back it serves` another | either | The folders were exchanged back under that daemon. What was written through it is in the folder that the line names after these words, and nowhere else. Only each project's `checkouts.json` it writes by the path that it began with, which is in `$data`. End it before any other command of `fwd` is run, and [look after the checkouts](#look-after-the-checkouts). |
 | `the bootstrap lock at` a path `is held by another process` | either | Another command was starting a daemon, or looking for one, for more than 60 seconds. The daemon was not stopped. Run the same command again. |
 | that another daemon `took the place of the one that was looked at` | either | The daemon ended between the script's first look and its lock, and a command started the next one. That one was not stopped, and serves as before. Run the same command again, which looks at it anew. |
 | `the lifetime lock at` a path `is held by another process` | either | The daemon ended as it was asked to, and another took its place before the script could. `pgrep -fl 'fwd daemon serve'` lists it. If `"$fwd" daemon status` answers, that is the installed build's daemon on the folder from before: run the same command again. If it does not answer, it can still be opening its projects, and a `kill` would cut that off: ask again for some minutes. Only if it never answers, `kill` the one that names this run's runtime folder. |
@@ -311,6 +312,28 @@ else
 fi
 ```
 
+### Look after the checkouts
+
+A daemon writes each project's `checkouts.json` by the path that it began with. One that went on while the folders were
+exchanged under it can so have written that file into the folder at `$data`, in which each scope has another id than in
+its own. The daemon of `$data` passes over an id that it does not know, and a checkout that was bound to that scope is
+then bound to none.
+
+After a `forward` that undid itself, the backup that it made has the files as they were. `<name>` is that backup's whole
+name, the newest that `ls "$backups"` lists. This is run once the other daemon is gone, and before any command of `fwd`:
+
+```sh
+(cd "$backups/<name>" && for file in projects/*/checkouts.json; do cmp "$file" "$data/$file"; done)
+```
+
+It prints nothing where the files are alike. One that it says differs is put back by a `cp` from the backup, while no
+daemon serves `$data`.
+
+If a command of `fwd` was run first, a difference can be its daemon's own. After a `back` that undid itself, and after
+`done`, no backup need have the ids of the folder at `$data`. Go then by what `"$fwd" --project <project id> checkouts`
+lists: where `"$fwd" --project <project id> scope show` does not find the `scope` of a checkout, bind that checkout anew,
+in its own folder, with `"$fwd" scope attach-dir <scope id>`.
+
 ### Finish `forward`
 
 ```sh
@@ -422,7 +445,8 @@ own. After `done` the switch is made for all that, and is not run again:
 - That `$data`, or the folder that took its place, `is served through another runtime folder`: `kill` the process that
   the line names, and wait until it is gone. If the line names `$data`, and the process began before the folders were
   exchanged, what was written through it is only in the folder that rests, `$data.c8df01cc` after a `forward` and
-  `$data.ankurah-0.10` after a `back`. Look there before you go on.
+  `$data.ankurah-0.10` after a `back`. Look there before you go on, and [look after the checkouts](#look-after-the-checkouts),
+  which it can have written into `$data`.
 - That whether another daemon serves the folder `is not known, since the look for one gave no answer`: make the look
   with the command of [step 2](#2-end-what-still-runs).
 

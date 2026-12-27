@@ -108,34 +108,35 @@ class Machine:
         if not is_a_daemon_of(command, self.data):
             raise Failure(f"the daemon (pid {pid}) that answers through {self.runtime} does not name --data-dir {self.data}: {command}")
 
-    def other_daemons(self, folders, own=None):
-        """The process ids of each of these folders' daemons beside `own`, the one of this runtime folder, by
-        the folder; one that has none is left out."""
+    def other_daemons(self, folders, besides=()):
+        """The process ids of each of these folders' daemons but those in `besides`, such as the one of this
+        runtime folder, by the folder; one that has none is left out."""
         commands = programs.processes()
         found = {
-            folder: sorted(pid for pid, command in commands.items() if pid != own and is_a_daemon_of(command, folder))
+            folder: sorted(pid for pid, command in commands.items() if pid not in besides and is_a_daemon_of(command, folder))
             for folder in folders
         }
         return {folder: others for folder, others in found.items() if others}
 
-    def refuse_other_daemons(self, folders, own=None):
+    def refuse_other_daemons(self, folders, besides=()):
         """`folders` are the data folder and each that is to take its place: a daemon that serves that one goes
         on with it there, beside the one that is started then."""
-        others = self.other_daemons(folders, own)
+        others = self.other_daemons(folders, besides)
         if others:
             raise Failure(f"{self.served_by_others(others)}: end it, wait until `ps` lists it no more, and run this again")
 
-    def tell_of_other_daemons(self, folders, what_next, own=None):
+    def tell_of_other_daemons(self, folders, what_next, besides=()):
         """Says which other daemons of these folders there are and what a person does about them, `what_next`,
-        where a run goes on whatever the look finds, and where it cannot be made."""
+        where a run goes on whatever the look finds, and where it cannot be made. The process ids it told of."""
         try:
-            others = self.other_daemons(folders, own)
+            others = self.other_daemons(folders, besides)
         except (NoAnswer, OSError) as error:
             of_these = " or ".join(map(str, folders))
             say(f"to read: whether another daemon serves {of_these} is not known, since the look for one gave no answer: {error}")
-            return
+            return []
         if others:
             say(f"to read: {self.served_by_others(others)}; {what_next}")
+        return [pid for pids in others.values() for pid in pids]
 
     def served_by_others(self, others):
         """What a person is told of `others`, as `other_daemons` gives them."""

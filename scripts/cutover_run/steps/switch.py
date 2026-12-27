@@ -25,7 +25,7 @@ def switch(machine, hop, back_up, make_incoming, install, uninstall, resting_fol
         ) from None
     machine.refuse_a_daemon_of_another_folder(status["pid"])
     in_place_by_turns = (machine.data, incoming_folder)
-    machine.refuse_other_daemons(in_place_by_turns, own=status["pid"])
+    machine.refuse_other_daemons(in_place_by_turns, besides=(status["pid"],))
     projects = {project["id"] for project in status.get("projects", [])}
     before = machine.counts(projects)
     for project, counts in before.items():
@@ -71,7 +71,7 @@ def switch(machine, hop, back_up, make_incoming, install, uninstall, resting_fol
             progress.daemon = machine.start_daemon()
         status = machine.await_answer(progress)
         say(f"the daemon it started (pid {status['pid']}) answers")
-        machine.tell_of_other_daemons(in_place_by_turns, "end it, so that every command reaches one daemon", own=status["pid"])
+        machine.tell_of_other_daemons(in_place_by_turns, "end it, so that every command reaches one daemon", besides=(status["pid"],))
         check(status, projects, before)
         signals.hold_signals_back()
     except Exception as error:  # an answer of the new build that this script cannot read among them

@@ -12,7 +12,7 @@ from cutover_run.system.locks import LOCK_WAIT
 from cutover_run.system.programs import READ_LIMIT, READ_TRIES
 from cutover_testing.by_hand_file import BY_HAND, headings, places_linked
 from cutover_testing.case import CutoverTest
-from cutover_testing.machine import is_running, wait_until
+from cutover_testing.machine import PROJECT, is_running, wait_until
 from cutover_testing.states import (
     BACK_EXCHANGED, BACK_RENAMED, BEFORE_FORWARD, CONVERTED, DIRECTIONS, FORWARD_COPIED, FORWARD_EXCHANGED, FORWARD_LINKED,
     FORWARD_RENAMED, NEW_PAIR,
@@ -34,6 +34,21 @@ class StepsByHandWithoutAKill(CutoverTest):
 
     def test_whatever_sends_a_person_on_names_a_heading_of_the_file(self):
         self.assertLessEqual(set(places_linked(BY_HAND.read_text())), set(headings()))
+
+    def test_the_checkouts_that_a_daemon_wrote_into_the_folder_put_back_under_it_are_told_by_the_backup(self):
+        machine = self.switchable("ankurah-0.10", "forward")
+        checkouts = machine.data / "projects" / PROJECT / "checkouts.json"
+        checkouts.parent.mkdir(parents=True)
+        checkouts.write_text('[{"root": "/a/checkout", "scope": "a scope by its id in the original"}]')
+        machine.faults = [f"{machine.new}:starts-another-at-version", f"{machine.new}:refuses"]
+        ended, steps = machine.cutover("forward"), StepsByHand(self, machine)
+        self.assert_undone(machine, ended, CONVERTED)
+        (backup,) = machine.backups.iterdir()
+        as_it_was = (backup / checkouts.relative_to(machine.data)).read_bytes()
+        wait_until(lambda: checkouts.read_bytes() != as_it_was, "the other daemon to write by the path that it began with")
+        self.assertIn(f"{PROJECT}/checkouts.json differ", steps.run("Look after the checkouts", fails=True, name=backup.name))
+        checkouts.write_bytes(as_it_was)
+        self.assertEqual(steps.run("Look after the checkouts", name=backup.name), "")
 
     def test_the_undo_of_a_forward_puts_the_old_pair_back_from_each_state_of_the_switch(self):
         for standing in (FORWARD_EXCHANGED, FORWARD_RENAMED, FORWARD_COPIED, FORWARD_LINKED, NEW_PAIR):

@@ -11,7 +11,8 @@ STAND_IN_FAULTS makes one build fail in a named way, as `<build>:<fault>`. Of a 
 error; `hangs-once-at-<call>` and `fails-once-at-<call>` do so the first time alone. `ends-the-daemon-at-<call>`
 has the daemon end as the first such call begins, which then starts another as any call does where none answers. With
 `starts-another-at-<call>` a second daemon, which has none of these faults, is at work on the data folder
-from the first such call on, through the runtime folder that STAND_IN_ANOTHER_RUNTIME names."""
+from the first such call on, through the runtime folder that STAND_IN_ANOTHER_RUNTIME names. Once another folder
+has the name of its own, that one writes a project's checkouts by the path that it began with, as fwd's do."""
 
 import fcntl
 import json
@@ -46,7 +47,7 @@ def main(args):
         os.kill(answering()["pid"], signal.SIGTERM)
         lock("daemon.lock", wait=30).close()  # which it has until it has done its last
     if faulty(f"starts-another-at-{call}") and is_first(call):
-        its_own = {"FWD_RUNTIME_DIR": os.environ["STAND_IN_ANOTHER_RUNTIME"], "STAND_IN_FAULTS": ""}
+        its_own = {"FWD_RUNTIME_DIR": os.environ["STAND_IN_ANOTHER_RUNTIME"], "STAND_IN_FAULTS": f"{BUILD}:writes-checkouts-once-moved"}
         subprocess.run([sys.argv[0], "daemon", "start"], env=os.environ | its_own, check=True)
     carry_out(args)
     if faulty(f"hangs-at-{call}") or faulty(f"hangs-once-at-{call}") and is_first(call):
@@ -144,10 +145,20 @@ def register(project):
         index.write(f'\n[[project]]\nid = "{project}"\nname = "made up"\n')
 
 
+def write_checkouts(project):
+    folder = os.path.join(data, "projects", project)
+    os.makedirs(folder, exist_ok=True)
+    write_whole(os.path.join(folder, "checkouts.json"), [{"root": "/a/checkout", "scope": f"a scope by its id in {BUILD}"}])
+
+
 def write_port_file(answer):
-    with open(f"{port_file}.tmp", "w") as file:
-        json.dump(answer, file)
-    os.rename(f"{port_file}.tmp", port_file)
+    write_whole(port_file, answer)
+
+
+def write_whole(path, content):
+    with open(f"{path}.tmp", "w") as file:
+        json.dump(content, file)
+    os.rename(f"{path}.tmp", path)
 
 
 def lock(name, wait):
@@ -226,8 +237,12 @@ def serve():
     open(write_ahead_log, "a").close()
     if not faulty("silent"):
         write_port_file({"pid": os.getpid(), "build": BUILD, "projects": projects})
+    served, writes_checkouts = os.stat(data).st_ino, faulty("writes-checkouts-once-moved")
     try:
         while os.path.exists(runtime):  # a scratch machine that is gone needs no daemon
+            if writes_checkouts and os.stat(data).st_ino != served:
+                write_checkouts(projects[0]["id"])
+                writes_checkouts = False
             time.sleep(0.2)
     finally:
         for its in (port_file, write_ahead_log):
