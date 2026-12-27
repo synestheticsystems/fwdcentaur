@@ -68,6 +68,13 @@ fn asked(script: &str) -> Checked {
     checked(StandIn::for_the_old_build().on("migrate", script), PATIENT, Stop::NEVER)
 }
 
+/// Whether the process whose id is written at `id` was waited for. Until then it takes a signal, though it has ended.
+fn was_waited_for(id: &Path) -> bool {
+    let id = fs::read_to_string(id).ok().and_then(|id| id.trim().parse().ok());
+    // SAFETY: signal 0 is not sent: `kill` says whether it could be.
+    id.is_some_and(|id| unsafe { libc::kill(id, 0) } != 0)
+}
+
 #[test]
 fn a_build_that_changes_nothing_in_any_project_passes_the_folder_and_what_it_answered_is_told() {
     let Checked { done, told, stand_in } = asked("");
@@ -199,6 +206,20 @@ fn a_run_that_is_to_end_by_the_time_the_folder_is_copied_starts_no_daemon() {
         old_build.require_nothing_to_migrate(&folder, &projects, &destination, &mut told, Stop::when(&is_copied));
     assert!(matches!(done, Err(OldBuildError::Waiting(Waiting::Stopped(_)))), "{done:?}");
     assert!(everything_in(scratch.path()) == before, "something changed, or is left");
+}
+
+/// The call that is waited for last has removed the program, so to start the next one would fail: that of the second
+/// project, and after that the one that asks the daemon to end.
+#[test]
+fn a_run_that_is_to_end_by_the_time_a_call_was_waited_for_starts_no_other() {
+    for (nth, project) in [HARBOR, ORCHARD].into_iter().enumerate() {
+        let last = format!("case \"$*\" in *{project}*) rm \"$here/program\"; echo $$ > \"$here/last\";; esac");
+        let stand_in = StandIn::for_the_old_build().on("migrate", &last);
+        let last = stand_in.path().with_file_name("last");
+        let Checked { done, stand_in, .. } = checked(stand_in, PATIENT, Stop::when(&|| was_waited_for(&last)));
+        assert!(matches!(done, Err(OldBuildError::Waiting(Waiting::Stopped(_)))), "{project}: {done:?}");
+        assert_eq!(stand_in.calls().len(), nth + 2);
+    }
 }
 
 /// The copy has the permissions of the folder, and holds all that its store does.
