@@ -35,8 +35,8 @@ makes the new data folder. Nothing gets the name `--to` before all of this is do
    the folder, with a daemon of its own and an environment that names nothing outside the copy. The copy
    is without `daemon.toml`, by which its daemon would listen where the folder's own did, to whoever still waits
    for that one. It holds all that the store does, so it is removed before the run goes on, and a run that leaves
-   something of it fails. A call that takes longer than `--old-fwd-timeout` seconds, 300 where that is not given, gave no
-   answer, and none is run twice: a run that begins anew makes another copy.
+   something of it fails. A call that still runs when `--old-fwd-timeout` seconds have passed, 300 where that is not
+   given, gave no answer, and none is run twice: a run that begins anew makes another copy.
 3. The new store is written and read back, and the other files are laid beside it.
 4. The judge passes the new folder, having read these two stores, and its maps are the ones made here. It is a
    program of its own that shares nothing with this one. It has no time limit: one that hangs is waited for until a
@@ -49,11 +49,15 @@ makes the new data folder. Nothing gets the name `--to` before all of this is do
    written once that last look has begun need not be.
 
 A run that fails, or that SIGINT, SIGTERM or SIGHUP asks to end, leaves nothing but its report: it kills every
-program that it started, waits without a limit until each is gone, and removes what it made. It looks for such a signal
-for the last time right before the new folder gets its name: one that comes after that look no longer ends the run,
-which then ends well. A run that is killed can leave the copy at
-`<to>.check-<its process's id>`, with a daemon on it, the new folder as far as it came at
-`<to>.partial-<its process's id>`, and in the report a copy of the store, or a file whose name ends in `.draft`.
+program that it started, waits without a limit until each is gone, and removes what it made. Where something of that
+cannot be removed, the run says so and names the place. It looks for such a signal for the last time right before the
+new folder gets its name: one that comes after that look no longer ends the run, which then ends well. A run that
+is killed can leave the copy at `<to>.check-<its process's id>`, with a daemon on it, the new folder as far as it came
+at `<to>.partial-<its process's id>`, and in the report a copy of the store, or a file whose name ends in `.draft`.
+
+While a conversion runs, nothing else may write to `--to`, to those two names beside it or to the report's folder, nor
+put something else in the place of one of them, and no other run may be given one of these paths: the tool goes by their
+names, and can write into, rename or remove what has the name by then.
 
 ```
 fwd-store-convert-0-10 survey --from <data folder> --report <a folder that is not there>
@@ -167,8 +171,9 @@ What a translation refuses, since no rule says what it becomes:
 - an event that is attested or has an author, one that adds a record to no component or to one twice, one
   of which nothing is left, and one with a change of another backend than Ankurah's two;
 - a value under what is no property, or of another kind than its property's; JSON that `serde_json` would
-  write in other bytes or does not read, but for JSON kept as text that names no record, which is carried as it
-  is; JSON that has a record's id for a key;
+  write in other bytes or does not read, but for JSON kept as text in which no record's id is seen, which is carried
+  as it is; JSON that has a record's id for a key. An id that is spelt with an escape is not seen in a text that
+  `serde_json` does not read, nor in what a member that is given twice holds before the last time;
 - a component, a property, a reference or an id in a value, a plain string among them, that names a record that
   is not carried, as a declaration does by which a component has another's property that moved, under any other
   name than that of a moved property of its own; a reference to a record that is not there, unless the plan names
