@@ -244,25 +244,35 @@ fn a_return_of_the_connection_wants_a_settling_for_a_failed_read_unless_one_is_o
 
 /// A read may be under way still as the daemon goes and comes back, and fail only then. That return
 /// found nothing that had failed, and the next may be long in coming, so the read is made again now,
-/// once: one begun since the return that fails keeps its failure until the next.
+/// once, and its readers run again only at the end that is kept: one begun since the return that fails
+/// keeps its failure until the next.
 #[test]
 fn a_read_under_way_as_the_connection_comes_back_that_then_fails_is_made_again_once() {
     let lookups = FormerIdLookups::default();
-    let unanswered = |n: u8| lock(&lookups.asked).unanswered(id(n));
     let failed = || FormerIdAnswer::Failed("the daemon went away".into());
     for n in 1..=3 {
         lock(&lookups.asked).take(id(n), Standing::NotListed);
     }
+    let runs = Arc::new(AtomicUsize::new(0));
+    let reader = ArcMemo::new({
+        let (lookups, runs) = (lookups.clone(), runs.clone());
+        move |_| {
+            runs.fetch_add(1, Ordering::SeqCst);
+            lookups.unanswered(id(1))
+        }
+    });
+    let told = || (reader.get(), runs.load(Ordering::SeqCst));
     let (before, _) = lookups.next_reads();
+    assert_eq!(told(), (Some(followed::Answer::Waiting), 1));
     assert!(!lookups.came_back(), "no read has failed yet");
     assert!(lookups.read_ended(id(1), before, failed()), "nothing else puts a settling on its way");
-    assert_eq!(unanswered(1), Some(followed::Answer::Waiting), "its reader waits on");
+    assert_eq!(told(), (Some(followed::Answer::Waiting), 1), "its reader waits on, and does not run");
     assert!(!lookups.read_ended(id(2), before, failed()), "the settling on its way serves");
     assert!(!lookups.read_ended(id(3), before, FormerIdAnswer::NotFormer), "the daemon has answered");
     let (since, ask) = lookups.next_reads();
     assert_eq!(ask, vec![id(1), id(2)], "each is asked about once more");
     assert!(!lookups.read_ended(id(1), since, failed()), "a read begun since the return");
-    assert_eq!(unanswered(1), Some(followed::Answer::Failed("the daemon went away".into())));
+    assert_eq!(told(), (Some(followed::Answer::Failed("the daemon went away".into())), 2));
     assert_eq!(lookups.next_reads().1, vec![], "no settling makes it again");
     // The connection comes back while the second read of 2 is under way still.
     assert!(lookups.came_back(), "1 is asked about again");
