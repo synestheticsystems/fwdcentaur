@@ -122,8 +122,11 @@ A store of fwd's:
 
 - with a record in a component that no build on the former pin had; with a present value that is not one of
   the words fwd reads there, while a word that earlier events alone hold is listed and refuses nothing;
-- that lacks one of the definitions that the Commons minted, or has a record that is not carried and holds
-  more than its creation event, which would be lost;
+- that lacks one of the definitions that the Commons minted;
+- with a record that is not carried and holds more than it is left behind for, which would be lost: a minted
+  definition with a second event, the definition of a property that moved with one or with anything else in
+  its first, or an undone conversation that is in another component too or has an event that writes what was
+  not made for a conversation;
 - with a record of no kind that fwd writes, or of two; one that names no project that is carried, or two;
 - with a task on hold whose reason is blank, or that names neither an assignee nor who made it, or a message
   that says already that it is such a reason;

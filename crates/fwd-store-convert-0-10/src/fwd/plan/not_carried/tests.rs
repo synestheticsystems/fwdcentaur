@@ -1,5 +1,6 @@
 use super::*;
-use crate::carry::c8df01cc::shapes::Value;
+use crate::carry::c8df01cc::made::{add, batch, change, set, text};
+use crate::carry::c8df01cc::shapes::{Operation, Value};
 use crate::carry::translation::{CannotCarry, Refused};
 use crate::testing::made_store::{id, json, number, string, MadeStore};
 
@@ -101,6 +102,76 @@ fn a_record_that_is_not_carried_and_holds_more_than_its_creation_event_is_refuse
     assert!(expected.iter().all(|one| refused.contains(one)), "{refused:?}");
 }
 
+/// What the creation event of a definition has beside what makes it one.
+#[derive(Clone, Default)]
+struct More {
+    /// In the change that has the definition's own values.
+    values: Vec<(PropertyId, Option<Value>)>,
+    /// In the batch of that change.
+    changes: Vec<Vec<u8>>,
+    operations: Vec<Operation>,
+}
+
+/// The store of the fixture with the component `scope` made anew, whose one property that moves is its title,
+/// and with the ids of what defines the title and of what declares it, which have `defines` and `declares` too.
+fn with_another_title_of_a_scope(defines: More, declares: More) -> (MadeStore, [Id32; 2]) {
+    use SystemProperty::*;
+    let string = |string: &str| Some(Value::String(string.into()));
+    let mut store = MadeStore::new();
+    store.take_out_component("scope");
+    let mut made = |values: &[(SystemProperty, Option<Value>)], more: More, model| {
+        let values = values.iter().map(|(of, value)| (PropertyId::System(*of), value.clone()));
+        let values: Vec<_> = values.chain(more.values).collect();
+        let values = batch("lww", [vec![change(&values)], more.changes].concat());
+        store.made.record_of([vec![values, add(ModelId::System(model))], more.operations].concat())
+    };
+    let scope = made(&[(Label, string("scope")), (Name, string("scope"))], More::default(), SystemModel::Model);
+    let title = [
+        (Name, string("title")),
+        (MintedFor, id(scope)),
+        (Backend, string("lww")),
+        (ValueType, string("string")),
+        (TargetModel, None),
+    ];
+    let title = made(&title, defines, SystemModel::Property);
+    let declared = [(Model, id(scope)), (Property, id(title)), (Optional, Some(Value::Bool(false)))];
+    let declared = made(&declared, declares, SystemModel::ModelProperty);
+    (store, [title, declared])
+}
+
+/// What refuses `store`, which is that `record` holds more than it is left for.
+fn assert_more_than_left(store: &MadeStore, of: Id32, for_reason: WhyLeft) {
+    let refusal = store.refusal();
+    let is_it = matches!(refusal, Refusal::MoreThanLeft { record, reason } if (record, reason) == (of, for_reason));
+    assert!(is_it, "{refusal}");
+}
+
+#[test]
+fn a_moved_definition_that_says_more_in_its_creation_event_is_refused() {
+    let (store, moved) = with_another_title_of_a_scope(More::default(), More::default());
+    let not_carried = store.converted().not_carried;
+    assert!(moved.iter().all(|id| not_carried.0[id] == WhyLeft::MovedDefinition));
+
+    let (what, content) = (store.property("task.what"), store.property("message.content"));
+    let label = PropertyId::System(SystemProperty::Label);
+    let name = PropertyId::System(SystemProperty::Name);
+    let more = [
+        More { values: vec![(what, string("tide"))], ..More::default() },
+        More { values: vec![(what, None)], ..More::default() },
+        // Neither a property nor a declaration has a label.
+        More { values: vec![(label, string("tide"))], ..More::default() },
+        More { changes: vec![change(&[(name, string("title"))])], ..More::default() },
+        More { operations: vec![batch("yrs", vec![text(content, "tide")])], ..More::default() },
+        More { operations: vec![batch("a third", vec![vec![7]])], ..More::default() },
+    ];
+    for more in more {
+        let (store, [title, _]) = with_another_title_of_a_scope(more.clone(), More::default());
+        assert_more_than_left(&store, title, WhyLeft::MovedDefinition);
+        let (store, [_, declared]) = with_another_title_of_a_scope(More::default(), more);
+        assert_more_than_left(&store, declared, WhyLeft::MovedDefinition);
+    }
+}
+
 #[test]
 fn a_property_that_moves_and_that_the_store_calls_otherwise_is_refused() {
     let mut store = MadeStore::new();
@@ -152,17 +223,61 @@ fn a_root_that_is_no_plain_one_and_a_second_root_are_refused() {
     assert!(matches!(store.refused()[0], Refusal::NoPlainRoot { record } if record == second));
 }
 
+/// A conversation that was undone, as fwd writes one but for its texts.
+fn undone_conversation(store: &mut MadeStore) -> Id32 {
+    let project = id(store.project);
+    let values = [("sessionconversation.project", project), ("sessionconversation.undone", number(2))];
+    store.record(&["sessionconversation"], &values, &[])
+}
+
+#[test]
+fn an_undone_conversation_that_is_something_else_too_is_refused() {
+    let mut store = MadeStore::new();
+    let task = store.task(&[("sessionconversation.undone", number(2))]);
+    store.update(task, &["sessionconversation"], &[]);
+    assert_more_than_left(&store, task, WhyLeft::UndoneSessionRecord);
+
+    // In another component, and with nothing under it.
+    let mut store = MadeStore::new();
+    let undone = undone_conversation(&mut store);
+    store.update(undone, &["scope"], &[]);
+    assert_more_than_left(&store, undone, WhyLeft::UndoneSessionRecord);
+}
+
+#[test]
+fn a_record_that_has_the_time_of_an_undoing_and_is_no_conversation_is_carried() {
+    let mut store = MadeStore::new();
+    let task = store.task(&[("sessionconversation.undone", number(2))]);
+    let conversion = store.converted();
+    assert!(!conversion.not_carried.contains(&task));
+    assert_eq!(conversion.kinds.kind(&task), Some(Kind::Task));
+}
+
+#[test]
+fn an_undone_conversation_with_an_event_that_writes_what_was_not_made_for_one_is_refused() {
+    let store = MadeStore::new();
+    let [title, content] = ["task.title", "message.content"].map(|name| store.property(name));
+    let more = [
+        set(&[(title, string("tide"))]),
+        set(&[(title, None)]),
+        set(&[(PropertyId::System(SystemProperty::Name), string("tide"))]),
+        batch("yrs", vec![text(content, "tide")]),
+        batch("yrs", vec![vec![7]]),
+        batch("a third", vec![vec![7]]),
+    ];
+    for more in more {
+        let mut store = MadeStore::new();
+        let undone = undone_conversation(&mut store);
+        store.made.update_of(undone, vec![more]);
+        assert_more_than_left(&store, undone, WhyLeft::UndoneSessionRecord);
+    }
+}
+
 /// A session record that fwd passes over is left, and what names it would name nothing.
 #[test]
 fn a_record_that_names_an_undone_session_record_is_refused() {
     let mut store = MadeStore::new();
-    let project = store.project;
-    let values = [
-        ("sessionconversation.project", id(project)),
-        ("sessionconversation.first_carried", number(1)),
-        ("sessionconversation.undone", number(2)),
-    ];
-    let undone = store.record(&["sessionconversation"], &values, &[]);
+    let undone = undone_conversation(&mut store);
     assert_eq!(store.converted().not_carried.0[&undone], WhyLeft::UndoneSessionRecord);
     let task = store.task(&[("task.context", json(&format!(r#"{{"tide":"{undone}"}}"#)))]);
     let refusal = store.refusal();
