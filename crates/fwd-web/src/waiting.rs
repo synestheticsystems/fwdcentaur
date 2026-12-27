@@ -47,7 +47,7 @@ use fwd_core::model::*;
 use fwd_core::ops;
 use fwd_core::query::with_id;
 use fwd_core::routing;
-use fwd_core::rules::{NotReadyReason, Readiness};
+use fwd_core::rules::nothing_holds_up;
 use leptos::prelude::*;
 use serde_json::Value;
 use std::cmp::Reverse;
@@ -978,19 +978,6 @@ impl Holds for StoreHolds<'_> {
     }
 }
 
-/// Whether nothing a task depends on, no hold and no date to come keeps it from being started: its
-/// readiness, leaving out every status but on hold, so that a move made on the task (a start, a mark
-/// done) does not make it "waiting" and move its row. What cannot be known holds it up.
-pub fn nothing_holds_up(readiness: &Readiness) -> bool {
-    match readiness {
-        Readiness::Ready => true,
-        Readiness::NotReady(reasons) => {
-            reasons.iter().all(|r| matches!(r, NotReadyReason::Status(s) if *s != TaskStatus::OnHold))
-        }
-        Readiness::Unknown(_) => false,
-    }
-}
-
 /// The scope the task `task` is worked in, the first of them for a task worked in several (D136),
 /// from the relations at it.
 pub fn task_scope(task: EntityId) -> Option<EntityId> {
@@ -1501,20 +1488,6 @@ mod tests {
         let kept = sort(&notes, &after, id(READER), true, Some(Keep { subject: id(29), stood }));
         assert_eq!(shown(&kept), ids(&[20, 21, 22, 23, 24, 25, 26, 27, 29]));
         assert_eq!(kept.group(Kind::Assignment).map(|g| g.hidden(false)), Some(1), "the ninth waits behind N more");
-    }
-
-    #[test]
-    fn a_task_is_held_up_by_being_on_hold_and_by_what_it_waits_on_not_by_a_move_made_on_it() {
-        use fwd_core::rules::{NotReadyReason as R, Readiness};
-        assert!(nothing_holds_up(&Readiness::Ready));
-        assert!(nothing_holds_up(&Readiness::NotReady(vec![R::Status(TaskStatus::InProgress)])), "started");
-        assert!(!nothing_holds_up(&Readiness::NotReady(vec![R::BlockedBy(id(3))])));
-        let on_hold = R::Status(TaskStatus::OnHold);
-        assert!(!nothing_holds_up(&Readiness::NotReady(vec![on_hold.clone()])), "on hold");
-        assert!(!nothing_holds_up(&Readiness::NotReady(vec![on_hold, R::BlockedBy(id(3))])), "and blocked too");
-        assert!(!nothing_holds_up(&Readiness::NotReady(vec![R::DependencyClosed(id(3), TaskStatus::Cancelled)])));
-        assert!(!nothing_holds_up(&Readiness::NotReady(vec![R::NotYetDue(0)])));
-        assert!(!nothing_holds_up(&Readiness::Unknown(Vec::new())));
     }
 
     #[test]

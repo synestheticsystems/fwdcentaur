@@ -150,6 +150,19 @@ impl Readiness {
     }
 }
 
+/// Whether nothing a task depends on, no hold and no date to come keeps it from being started: its
+/// readiness, leaving out every status but on hold, so that a move made on the task (a start, a mark
+/// done) does not make it one that waits. What cannot be known holds it up.
+pub fn nothing_holds_up(readiness: &Readiness) -> bool {
+    match readiness {
+        Readiness::Ready => true,
+        Readiness::NotReady(reasons) => {
+            reasons.iter().all(|r| matches!(r, NotReadyReason::Status(s) if *s != TaskStatus::OnHold))
+        }
+        Readiness::Unknown(_) => false,
+    }
+}
+
 /// Whether a task filed early is still not actionable at `now`, so that the views it would crowd
 /// leave it out: it is proposed, open or on hold, and `now` is before its not-before date. A task on
 /// hold is worked on by no one, and a release returns it to open, where the date holds it back again.
@@ -1863,5 +1876,19 @@ mod tests {
             }
         }
         assert!(refused > 0, "the random walk should have attempted at least one cycle");
+    }
+
+    #[test]
+    fn a_task_is_held_up_by_being_on_hold_and_by_what_it_waits_on_not_by_a_move_made_on_it() {
+        use super::NotReadyReason as R;
+        assert!(nothing_holds_up(&Readiness::Ready));
+        assert!(nothing_holds_up(&Readiness::NotReady(vec![R::Status(TaskStatus::InProgress)])), "started");
+        assert!(!nothing_holds_up(&Readiness::NotReady(vec![R::BlockedBy(id())])));
+        let on_hold = R::Status(TaskStatus::OnHold);
+        assert!(!nothing_holds_up(&Readiness::NotReady(vec![on_hold.clone()])), "on hold");
+        assert!(!nothing_holds_up(&Readiness::NotReady(vec![on_hold, R::BlockedBy(id())])), "and blocked too");
+        assert!(!nothing_holds_up(&Readiness::NotReady(vec![R::DependencyClosed(id(), TaskStatus::Cancelled)])));
+        assert!(!nothing_holds_up(&Readiness::NotReady(vec![R::NotYetDue(0)])));
+        assert!(!nothing_holds_up(&Readiness::Unknown(Vec::new())));
     }
 }
