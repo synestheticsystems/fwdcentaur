@@ -37,17 +37,21 @@ impl MadeStore {
         store
     }
 
+    /// The records of the fixture that are in the component labelled `label`.
+    fn members(&self, label: &str) -> impl Iterator<Item = Id32> + '_ {
+        let component = self.component(label);
+        let members = self.fixture.records.iter().filter(move |record| record.memberships.contains(&component));
+        members.map(|record| record.id)
+    }
+
     /// The first record of the fixture that is in the component labelled `label`.
     pub fn first_in(&self, label: &str) -> Id32 {
-        let component = self.component(label);
-        self.fixture.records.iter().find(|record| record.memberships.contains(&component)).unwrap().id
+        self.members(label).next().unwrap()
     }
 
     /// The first record of the fixture that is in the component labelled `label` and is not `than`.
     pub fn another(&self, label: &str, than: Id32) -> Id32 {
-        let component = self.component(label);
-        let mut members = self.fixture.records.iter().filter(|record| record.memberships.contains(&component));
-        members.find(|record| record.id != than).unwrap().id
+        self.members(label).find(|record| *record != than).unwrap()
     }
 
     /// The component of the old store labelled `label`: the minted one where there are two.
@@ -151,9 +155,7 @@ impl MadeStore {
 
     /// Takes out the messages of the fixture.
     pub fn take_out_messages(&mut self) {
-        let message = self.component("message");
-        let messages = self.fixture.records.iter().filter(|record| record.memberships.contains(&message));
-        let messages: BTreeSet<Id32> = messages.map(|record| record.id).collect();
+        let messages: BTreeSet<Id32> = self.members("message").collect();
         self.made.take_out(|record| messages.contains(record));
     }
 

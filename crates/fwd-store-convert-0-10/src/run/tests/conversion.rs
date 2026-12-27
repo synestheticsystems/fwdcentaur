@@ -295,7 +295,9 @@ fn a_run_that_is_asked_to_end_while_the_store_is_read_does_not_go_on_to_work_out
     let [old_fwd, judge] = plain();
     let asked = Asked::small(old_fwd, judge);
     let is_read = || asked.given.report.join(TEXT).exists();
-    convert(&asked.given, Stop::when(&is_read)).unwrap_err();
+    let stopped = convert(&asked.given, Stop::when(&is_read)).unwrap_err().to_string();
+    assert_eq!(stopped, "the run was asked to end before it was done");
+    asked.assert_nothing_made();
     let report = files_of(&asked.given.report);
     assert_eq!(report.keys().collect::<Vec<_>>(), [REFUSALS, TEXT, "run.txt"]);
 }

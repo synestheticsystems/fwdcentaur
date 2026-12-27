@@ -89,9 +89,7 @@ fn a_records_events_come_parents_first_whatever_their_order_in_the_file() {
 
 /// The first record with at least `events` events, one after the other, that is no definition.
 pub(super) fn with_events(survey: &Survey, events: usize) -> &Record {
-    let in_line = |record: &&Record| record.events.iter().all(|event| event.parent.0.len() < 2);
-    let enough = |record: &&Record| record.events.len() >= events && record.state.head.0.len() == 1;
-    survey.records.iter().filter(in_line).find(enough).unwrap()
+    survey.records.iter().find(|record| record.in_line && record.events.len() >= events).unwrap()
 }
 
 fn a_definition(survey: &Survey) -> &Record {
