@@ -39,6 +39,7 @@ def forward(machine, hop, staged, converter, backups, judge, report):
                 folders.copy_to_a_free_name(staged, incoming)
                 made.append(incoming)
             refuse_another_program(staged, incoming, printed)
+            folders.sync(incoming)
             with signals.uninterrupted():
                 os.link(machine.installed, old_binary)
                 made.append(old_binary)

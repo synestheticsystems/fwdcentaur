@@ -22,6 +22,7 @@ from cutover_run.system import folders, locks, programs, signals
 CHANGES = {
     "backup": (directions, "back_up"),
     "conversion": (tool, "convert"),
+    "sync": (folders, "sync"),
     "exchange": (folders, "swap"),
     "rename": (os, "rename"),
     "copy": (folders, "copy_to_a_free_name"),

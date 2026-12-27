@@ -193,9 +193,10 @@ class ScratchMachine:
         output, _ = script.communicate(timeout=300)
         return Ended(script.returncode, output)
 
-    def cutover_while(self, direction, change, meanwhile):
-        """Runs cutover.py to its end, and has `meanwhile` done while it stands still before `change`."""
-        script = self.start_cutover(direction, {"change": change, "side": "before", "call": 1, "by": "SIGSTOP"})
+    def cutover_while(self, direction, change, meanwhile, call=1):
+        """Runs cutover.py to its end, and has `meanwhile` done while it stands still before `change`, or before
+        the one that is its `call`th of that sort."""
+        script = self.start_cutover(direction, {"change": change, "side": "before", "call": call, "by": "SIGSTOP"})
         _, status = os.waitpid(script.pid, os.WUNTRACED)
         assert os.WIFSTOPPED(status), f"cutover.py did not come to the {change}: {script.communicate()[0]}"
         try:

@@ -1,6 +1,8 @@
-"""The exchange of two folders, a copy that takes no name from another, and what tells whether a file changed."""
+"""The exchange of two folders, a copy that takes no name from another, what has the disk hold either, and what
+tells whether a file changed."""
 
 import ctypes
+import fcntl
 import hashlib
 import os
 import shutil
@@ -26,6 +28,20 @@ def copy_to_a_free_name(source, target):
     except BaseException:
         target.unlink(missing_ok=True)
         raise
+
+
+def sync(path):
+    """Returns once the disk holds a file, or a folder with all that is below it. Without this a loss of power
+    can leave the names that a rename gave, and behind them files that are empty or cut short."""
+    for name in (*(below for below in path.rglob("*") if below.is_file() or below.is_dir()), path):
+        fd = os.open(name, os.O_RDONLY)
+        try:
+            os.fsync(fd)
+            if name == path:
+                # `fsync` hands the drive what is to be written, and the drive can keep that in its memory for a while.
+                fcntl.fcntl(fd, fcntl.F_FULLFSYNC)
+        finally:
+            os.close(fd)
 
 
 def sha256(path):

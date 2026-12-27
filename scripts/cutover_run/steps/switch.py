@@ -45,6 +45,7 @@ def switch(machine, hop, back_up, make_incoming, install, uninstall, resting_fol
         back_up()
         snapshot = files_beside_stores(machine.data)
         make_incoming()
+        folders.sync(incoming_folder)  # before the last look below: it takes time, in which a command can write
         now = files_beside_stores(machine.data)
         changed = what_changed(snapshot, now)
         if changed:

@@ -48,15 +48,17 @@ forward:
       on), and look again for one of another
    4. back up the data folder with the installed fwd (`fwd admin backup`), the safety copy
    5. make the incoming folder <data>.<new> from the folder as it is on disk now, with the hop's
-      tool, then check that no file other than the stores changed meanwhile (a command can write
+      tool, and have the disk hold it, so that a loss of power leaves no name on a half-written
+      folder; then check that no file other than the stores changed meanwhile (a command can write
       the project index or the anchors' cache without a daemon); if one did, stop with nothing
       switched
    6. look once more for a daemon of another runtime folder, and exchange the folders in one rename;
       the old one then rests as <data>.<old>. Check there once more that no file other than the stores
       changed: what a command wrote after the last look is not in the folder that is in place now, so
       the switch is undone
-   7. install the staged fwd by a rename; the old binary rests as <installed>.<old>. Both are held to
-      the SHA-256 that step 0 printed, since another can have replaced either during the conversion
+   7. install the staged fwd by a rename, once the disk holds its copy; the old binary rests as
+      <installed>.<old>. Both are held to the SHA-256 that step 0 printed, since another can have
+      replaced either during the conversion
    8. release the lifetime lock and start the new daemon; commands reach it once it answers, for which
       it has --start-wait seconds
    9. check that it hosts every project the old one did, none with an error, and that it reads no

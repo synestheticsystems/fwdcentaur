@@ -7,7 +7,7 @@ import signal
 from cutover_run.hops import HOPS
 from cutover_testing.case import CutoverTest, undone
 from cutover_testing.machine import Ended, PROJECT, SCRIPT, sha256, wait_until
-from cutover_testing.states import BEFORE_FORWARD, CONVERTED, DIRECTIONS
+from cutover_testing.states import BEFORE_FORWARD, CONVERTED, DIRECTIONS, FORWARD_COPIED, NEW_PAIR
 from cutover_testing.steps_by_hand import StepsByHand
 
 
@@ -101,6 +101,27 @@ class RunsThatFail(CutoverTest):
         ended = machine.cutover_while("forward", "exchange", machine.staged.unlink)
         self.assertIn(f"No such file or directory: '{machine.staged}'", ended.said)
         self.assert_undone(machine, ended, CONVERTED)
+
+    def test_what_the_disk_does_not_hold_yet_is_not_put_in_place(self):
+        for direction, call, incoming, unsynced, standing in (
+            ("forward", 1, "data.new", "projects/unreadable", CONVERTED),
+            ("forward", 2, "fwd.incoming", "", FORWARD_COPIED),
+            ("back", 1, "data.old", "projects/unreadable", NEW_PAIR),
+        ):
+            with self.subTest(direction=direction, incoming=incoming):
+                machine = self.switchable("ankurah-0.10", direction)
+                stood, path = [], machine.path(incoming) / unsynced
+
+                def make_unreadable():
+                    stood.append(machine.standing())
+                    path.parent.mkdir(exist_ok=True)
+                    path.touch()
+                    path.chmod(0)
+
+                ended = machine.cutover_while(direction, "sync", make_unreadable, call)
+                self.assertEqual(stood, [standing])
+                self.assertIn(f"FAILED: [Errno 13] Permission denied: '{path}'", ended.said)
+                self.assert_undone(machine, ended, undone(direction))
 
     def test_the_log_of_a_daemon_that_does_not_start_is_named_where_the_undo_leaves_it(self):
         for direction, (_, _, _, incoming) in DIRECTIONS.items():
