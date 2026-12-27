@@ -72,7 +72,8 @@ That daemon has --stop-wait seconds to end too, and is killed after that. A comm
 that daemon before this script did, so the folder it served can hold a write that is nowhere else:
 it is moved aside when its name is needed, and never removed. A signal while the hop's tool works is
 passed on to the tool, and this script waits until the tool has cleaned up and ended, however long
-that takes; another signal kills the tool.
+that takes; another signal kills the tool. Where that or anything else has killed it, this script
+says what the tool can have left at work and beside the data folder.
 Every call of fwd has a limit, since a command that hangs would else hold the locks for good. One that
 only reads is made again when it gives no answer, three times in all; one that can write is not.
 Once the new daemon has answered, clients may have written to it, so a failure in step 9 is

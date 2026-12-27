@@ -16,10 +16,12 @@ def convert(machine, hop, converter, converted, judge, report):
     if hop.judged:
         command += ["--old-fwd", str(machine.installed), "--judge", str(judge), "--report", str(report)]
     status, errors = run_tool(command, hop)
-    if status != 0:
+    if status > 0:
         raise Failure(f"the conversion failed: {errors.strip() or 'a store was refused'}")
     for line in errors.splitlines():
         say(f"the hop's tool said on its error stream: {line}")
+    if status < 0:  # by a signal that this script did not send: no refusal
+        raise Failure(f"the conversion was cut off by {signal.Signals(-status).name}, {which_killed_the_tool(hop)}")
 
 
 def run_tool(command, hop):
@@ -46,11 +48,7 @@ def run_tool(command, hop):
             elif received:
                 os.killpg(tool.pid, signal.SIGKILL)
                 tool.wait()
-                stopped += (
-                    f" and then {received}, which killed the hop's tool: beside the data folder it can have left what it was "
-                    f"making and a copy of the data folder, and at work a daemon on that copy and the judge; to end and "
-                    f"remove them, {hop.finishing_by_hand()}"
-                )
+                stopped += f" and then {received}, {which_killed_the_tool(hop)}"
             time.sleep(0.1)
         output.seek(0)
         for line in output.read().decode(errors="replace").splitlines():
@@ -59,3 +57,11 @@ def run_tool(command, hop):
             raise Failure(stopped)
         errors.seek(0)
         return tool.returncode, errors.read().decode(errors="replace")
+
+
+def which_killed_the_tool(hop):
+    """What a person is told of a signal that gave the tool no time to clean up."""
+    return (
+        "which killed the hop's tool: beside the data folder it can have left what it was making and a copy of the data "
+        f"folder, and at work a daemon on that copy and the judge; to end and remove them, {hop.finishing_by_hand()}"
+    )

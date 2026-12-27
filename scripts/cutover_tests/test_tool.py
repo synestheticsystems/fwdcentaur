@@ -1,4 +1,4 @@
-"""What is left when cutover.py is stopped while the hop's tool works."""
+"""What is left when cutover.py or the hop's tool is stopped while the tool works."""
 
 import json
 import os
@@ -53,6 +53,18 @@ class RunsStoppedWhileTheToolWorks(CutoverTest):
         script.send_signal(signal.SIGINT)
         said += script.communicate(timeout=60)[0]
         self.assertIn("received SIGTERM and then SIGINT, which killed the hop's tool", said)
+        self.assert_has_a_row_by_hand("forward", "which killed the hop's tool", said)
+        self.assertIn("at work a daemon on that copy and the judge", said)
+        self.assert_names_its_steps(machine, said)
+        self.assert_undone(machine, Ended(script.returncode, said), BEFORE_FORWARD)
+        self.clear_and_go_forward(machine, tool)
+
+    def test_a_tool_that_another_kills_is_no_refusal_and_what_it_left_is_cleared(self):
+        machine, script, tool = self.start_and_wait_for_the_tool("ankurah-0.10", "works")
+        os.kill(tool["pid"], signal.SIGKILL)
+        said, _ = script.communicate(timeout=60)
+        self.assertIn("SIGKILL, which killed the hop's tool", said)
+        self.assertNotIn("a store was refused", said)
         self.assert_has_a_row_by_hand("forward", "which killed the hop's tool", said)
         self.assertIn("at work a daemon on that copy and the judge", said)
         self.assert_names_its_steps(machine, said)
