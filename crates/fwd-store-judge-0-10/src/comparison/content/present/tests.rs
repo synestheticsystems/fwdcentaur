@@ -1,8 +1,12 @@
 use std::collections::BTreeSet;
 
+use yrs::{ReadTxn, StateVector, Text, Transact};
+
 use crate::findings::Check;
-use crate::store::{Edit, Id, Property, State, Value, Written};
-use crate::test_stores::carried::{carried, faults, general, judged, own_property, partner, record, OLD};
+use crate::store::{Edit, Entries, Id, Operation, Property, Record, State, TextChange, Value, Written};
+use crate::test_stores::carried::{
+    carried, commons, faults, general, judged, own_property, partner, record, Events, OLD,
+};
 
 /// The checks that do not hold once the present state of the record called `name` is changed while its
 /// events stay as they are.
@@ -78,6 +82,40 @@ fn a_description_whose_log_is_of_another_text_is_a_fault() {
     let other = carried(&OLD).store().records[&partner(record(TASK))].state.clone().unwrap().edit;
     let found = faults_in_state("A board survives a storm", |state| state.edit = other);
     assert_eq!(found, [Check::PresentTextDiffers].into());
+}
+
+#[test]
+fn the_log_of_another_text_that_is_gone_from_beside_a_description_is_a_fault() {
+    let intention = record("A board survives a storm");
+    let last = OLD.events_of(&OLD.records[&intention]).last().unwrap().id;
+    let mut old = Events::of(&OLD);
+    let mut edit = old.event_after(last, Entries::new());
+    // By a writer that a description's edits are never by.
+    let document = yrs::Doc::with_client_id(77);
+    let why = document.get_or_insert_text(own_property(&OLD, "task", "why").to_string().as_str());
+    why.push(&mut document.transact_mut(), "It stood");
+    let written = document.transact().encode_diff_v2(&StateVector::default());
+    edit.operations = vec![Operation::Edits(vec![TextChange::read(written).unwrap()])];
+    old.events.push(edit);
+    let old = old.store();
+    let mut new = carried(&old).store();
+    assert_eq!(faults(&old, &new), [].into());
+    let state = new.records.get_mut(&partner(intention)).unwrap().state.as_mut().unwrap();
+    let of_the_old = &old.records[&intention].state.as_ref().unwrap().edit;
+    state.edit = std::mem::take(&mut state.edit).split_by_writers_of(of_the_old).1;
+    assert_eq!(faults(&old, &new), [Check::PresentTextDiffers].into());
+}
+
+#[test]
+fn how_a_resolving_came_out_written_by_another_event_is_a_fault() {
+    let outcome = Property::Defined(commons("records.closed", "outcome"));
+    let resolved = own_property(&OLD, "message", "resolved");
+    let is_resolved = |record: &&Record| record.value(Property::Defined(resolved)).is_some();
+    let message = OLD.creation_of(OLD.records.values().find(is_resolved).unwrap()).unwrap().id;
+    let mut new = carried(&OLD).store();
+    let state = new.records.get_mut(&partner(message)).unwrap().state.as_mut().unwrap();
+    state.values.get_mut(&outcome).unwrap().generation += 1;
+    assert_eq!(faults(&OLD, &new), [Check::PresentValueByAnotherEvent].into());
 }
 
 #[test]

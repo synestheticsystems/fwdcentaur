@@ -1,5 +1,7 @@
 use std::collections::BTreeSet;
 
+use yrs::{ReadTxn, StateVector, Transact};
+
 use crate::findings::Check;
 use crate::store::{Component, Entries, Event, Id, Operation, Property, TextChange, Value};
 use crate::test_stores::carried::{
@@ -173,6 +175,21 @@ fn an_edit_with_another_letter_is_a_fault_though_a_later_one_took_the_text_away(
         *edit = TextChange::read(bytes).unwrap();
     });
     assert_eq!(found, [Check::TextEditDiffers].into());
+}
+
+#[test]
+fn an_edit_more_in_a_batch_is_a_fault_though_it_does_nothing() {
+    let nothing = yrs::Doc::new().transact().encode_diff_v2(&StateVector::default());
+    let nothing = TextChange::read(nothing).unwrap();
+    let found = faults_after(|new| {
+        let operations = &mut creation_of(new, "Draw and hang the north pier's board").operations;
+        let edits = operations.iter_mut().find_map(|operation| match operation {
+            Operation::Edits(edits) => Some(edits),
+            _ => None,
+        });
+        edits.unwrap().push(nothing);
+    });
+    assert_eq!(found, [Check::OperationsDiffer].into());
 }
 
 #[test]

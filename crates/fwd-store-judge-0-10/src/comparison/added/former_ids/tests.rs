@@ -78,6 +78,25 @@ fn a_former_id_that_begins_as_the_id_of_another_record_of_its_project_is_a_fault
 }
 
 #[test]
+fn two_former_ids_that_begin_alike_and_lead_to_two_records_of_a_project_are_a_fault() {
+    let another = record("Sweep the pier").to_string();
+    let found = faults_with_former_id(&format!("{}{}", &another[..8], "A".repeat(35)));
+    let expected = [Check::FormerIdMissing, Check::FormerIdOfNothing, Check::FormerIdBeginsAsAnother];
+    assert_eq!(found, expected.into());
+}
+
+#[test]
+fn an_old_record_whose_project_is_no_project_is_a_fault() {
+    let (task, project) = (record("Sweep the pier"), own_property(&OLD, "task", "project"));
+    let mut old = Events::of(&OLD);
+    let named = old.values(project).find(|(event, _)| *event == task).unwrap().1;
+    *named = Some(Value::Reference(record("mira")));
+    let old = old.store();
+    // The former id that the task gets all the same is of nothing, since none is right for it.
+    assert_eq!(faults(&old, &carried(&old).store()), [Check::NotOfOneProject, Check::FormerIdOfNothing].into());
+}
+
+#[test]
 fn an_old_record_that_names_no_project_or_two_is_a_fault() {
     let task = record("Sweep the pier");
     let project = own_property(&OLD, "task", "project");

@@ -19,6 +19,8 @@ fn a_record_out_of_a_component_that_its_kind_is_read_by_is_a_fault() {
     for (old, component) in [
         (record("Sweep the pier"), Component::Defined(general("reason").0)),
         (record("A board survives a storm"), Component::Defined(general("description").0)),
+        (one_in("scope"), Component::Defined(general("title").0)),
+        (one_in("decision"), Component::Defined(general("title").0)),
         (one_in("text.quotation"), Component::Defined(commons_component("records.created"))),
         (message, new_component("message")),
         (message, new_component("placement")),
