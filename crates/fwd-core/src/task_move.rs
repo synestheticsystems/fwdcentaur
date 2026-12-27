@@ -44,6 +44,7 @@ use ankurah_commons::records::TitleView;
 use anyhow::{Context, Result};
 use fs4::fs_std::FileExt;
 use serde_json::json;
+use std::collections::BTreeSet;
 
 /// Why a move was refused before anything was written, with what to do instead.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -471,13 +472,12 @@ impl Belongings {
         let opens_a_thread = |(_, (message, _)): &&(PlacementView, (MessageView, MessageRoutingView))| {
             message.thread().ok().flatten().is_none()
         };
-        let roots: Vec<EntityId> = about.iter().filter(opens_a_thread).map(|(placement, _)| placement.id()).collect();
+        let roots: BTreeSet<EntityId> =
+            about.iter().filter(opens_a_thread).map(|(placement, _)| placement.id()).collect();
         let mut messages: Vec<PlacementView> = about.into_iter().map(|(placement, _)| placement).collect();
-        for root in roots {
-            for (reply, _) in graph.messages_about::<(PlacementView, MessageView)>("thread", root).await? {
-                if !messages.iter().any(|m| m.id() == reply.id()) {
-                    messages.push(reply);
-                }
+        for (reply, _) in graph.messages_about_any::<(PlacementView, MessageView)>("thread", &roots).await? {
+            if !messages.iter().any(|m| m.id() == reply.id()) {
+                messages.push(reply);
             }
         }
         let mut relations = graph.relations_from(task, None).await?;

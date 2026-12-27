@@ -7,14 +7,17 @@
 //! project is neither made nor changed. The Commons' `Edited` and `Closed` come to a message at its
 //! first edit and its first resolving, each once. What a sentence about a message is made from is read
 //! from whichever of the four holds it. A list of messages ends on the id, since a store hands them out
-//! in no order, and the reads by what a message answers hold on a store too large to read whole. That
-//! each maker makes a message by one event is tested with the makers of the other records (record.rs).
+//! in no order, the reads by what a message answers hold on a store too large to read whole, and a read of
+//! the messages about many records finds each message, though it asks in parts. That each maker makes a
+//! message by one event is tested with the makers of the other records (record.rs).
 
 mod common;
 #[path = "common/highlight.rs"]
 mod highlight;
 #[path = "common/message.rs"]
 mod message;
+#[path = "common/nobodys.rs"]
+mod nobodys;
 #[path = "common/two.rs"]
 mod two;
 
@@ -31,8 +34,9 @@ use fwd_core::model::{
     MessagePriority, MessageRouting, MessageRoutingView, MessageStatus, PlacementView, PrincipalKind,
 };
 use fwd_core::ops::{self, CreateDecision, CreateScope, CreateTask, MessageContext};
-use fwd_core::project_graph::{Followed, NodeGraph, ProjectGraph, ProjectGraphError, RecordViews};
+use fwd_core::project_graph::{Followed, NodeGraph, ProjectGraph, ProjectGraphError, RecordViews, IDS_PER_READ};
 use fwd_core::reason::MessageFacts;
+use nobodys::nobodys;
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::time::Duration;
@@ -285,6 +289,34 @@ async fn messages_written_in_one_millisecond_are_listed_by_their_ids() -> Result
     let listed = ops::messages_about(&t.alpha, "thread", root).await?;
     let listed: Vec<EntityId> = listed.iter().map(|(placement, _)| placement.id()).collect();
     assert_eq!(listed, [alike, vec![last]].concat());
+    Ok(())
+}
+
+/// The messages about several records are found whichever part of the read asks for each: here the first of
+/// two tasks is the last id of the first part, and the second the first id of the next. Each message comes
+/// once, whichever project wrote it, and none about a record that was not named.
+#[tokio::test]
+async fn the_messages_about_records_that_two_parts_of_a_read_ask_for_are_all_found() -> Result<()> {
+    let t = two().await?;
+    let mut tasks = Vec::new();
+    for title in ["Cap the retry delay", "Log each retry", "Name the page"] {
+        let task = CreateTask { title: title.into(), ..Default::default() };
+        tasks.push(ops::create_task(&t.alpha, t.ines, task).await?);
+    }
+    let not_named = tasks.pop().expect("the third");
+    let mut about = BTreeSet::new();
+    for (graph, by) in [(&t.alpha, t.ines), (&t.beta, t.omar)] {
+        for task in &tasks {
+            let on_it = MessageContext { task_id: Some(*task), ..Default::default() };
+            about.insert(ops::post_message(graph, by, "Is it capped?", MessagePriority::Next, on_it).await?);
+        }
+    }
+    let on_another = MessageContext { task_id: Some(not_named), ..Default::default() };
+    ops::post_message(&t.alpha, t.ines, "Which page?", MessagePriority::Next, on_another).await?;
+
+    let named: BTreeSet<EntityId> = nobodys(IDS_PER_READ - 1).chain(tasks).collect();
+    let read: Vec<Whole> = t.alpha.messages_about_any("task", &named).await?;
+    assert_eq!((ids(&read), read.len()), (about, 4));
     Ok(())
 }
 

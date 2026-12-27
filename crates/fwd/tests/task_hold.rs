@@ -168,23 +168,31 @@ fn a_task_on_hold_reads_on_hold_wherever_a_command_prints_its_status() -> Result
 }
 
 /// `fwd graph` counts each task's messages, whether the task is on hold, where the comments of its
-/// holds are among them, or not.
+/// holds are among them, or not, and gives each task on hold the reason of its own hold.
 #[test]
-fn the_graph_counts_the_messages_of_a_task_on_hold_and_of_any_other() -> Result<()> {
+fn the_graph_counts_each_tasks_messages_and_gives_each_hold_its_own_reason() -> Result<()> {
     let s = Checkout::new("hold")?;
     let (held, open, quiet) = (s.file("Cap the backoff", &[])?, s.file("Name the page", &[])?, s.file("Log it", &[])?);
+    let held_too = s.file("Retry on disconnect", &[])?;
     s.json(&["comment", &held, "Two seconds?"])?;
     s.hold(&held)?;
+    s.json(&["task", "hold", &held_too, "--reason", "waits for the review"])?;
     for remark in ["Reports?", "Or Lists?"] {
         s.json(&["comment", &open, remark])?;
     }
     let graph = s.json(&["graph"])?;
-    let mut counted: Vec<(&str, &Value)> = Vec::new();
+    let mut given: Vec<(&str, &Value, &Value)> = Vec::new();
     for task in graph["tasks"].as_array().into_iter().flatten() {
-        counted.push((task["id"].as_str().unwrap_or_default(), &task["message_count"]));
+        given.push((task["id"].as_str().unwrap_or_default(), &task["message_count"], &task["hold_reason"]));
     }
-    counted.sort_by_key(|(id, _)| [&held, &open, &quiet].iter().position(|task| task == id));
-    assert_eq!(counted, [(held.as_str(), &json!(2)), (open.as_str(), &json!(2)), (quiet.as_str(), &json!(0))]);
+    given.sort_by_key(|(id, ..)| [&held, &held_too, &open, &quiet].iter().position(|task| task == id));
+    let expected = [
+        (held.as_str(), &json!(2), &json!(REASON)),
+        (held_too.as_str(), &json!(1), &json!("waits for the review")),
+        (open.as_str(), &json!(2), &Value::Null),
+        (quiet.as_str(), &json!(0), &Value::Null),
+    ];
+    assert_eq!(given, expected);
     Ok(())
 }
 

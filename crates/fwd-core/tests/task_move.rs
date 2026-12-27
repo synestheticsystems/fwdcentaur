@@ -142,6 +142,22 @@ struct Filed {
     notification: EntityId,
 }
 
+/// A reply by `by` to the message `opening`, which opens a thread, that names its thread and not the task
+/// the thread is about.
+async fn replied_in_the_thread_alone(
+    graph: &ProjectGraph,
+    by: EntityId,
+    opening: EntityId,
+    text: &str,
+) -> Result<EntityId> {
+    let (placement, said, created, routing) = by_hand(graph.project(), by, fwd_core::now_ms(), text);
+    let said = Message { reply_to: Some(Ref::new(opening)), thread: Some(Ref::new(opening)), ..said };
+    let trx = graph.begin();
+    let reply = trx.create(&(placement, said, created, routing)).await?.0.id();
+    trx.commit().await?;
+    Ok(reply)
+}
+
 async fn filed(t: &Two) -> Result<Filed> {
     let (alpha, daniel, alice) = (&t.alpha, t.daniel, t.alice);
     let prerequisite = task(alpha, daniel, "Pick the store").await?;
@@ -162,11 +178,7 @@ async fn filed(t: &Two) -> Result<Filed> {
         ops::post_message(alpha, daniel, "@impl-alice, the catalog first", MessagePriority::Next, on_it).await?;
     let answer = MessageContext { reply_to: Some(comment), ..Default::default() };
     let reply = ops::post_message(alpha, alice, "on it", MessagePriority::Next, answer).await?;
-    let (placement, said, created, routing) = by_hand(alpha.project(), alice, fwd_core::now_ms(), "half done");
-    let said = Message { reply_to: Some(Ref::new(comment)), thread: Some(Ref::new(comment)), ..said };
-    let trx = alpha.begin();
-    let reply_of_the_thread_alone = trx.create(&(placement, said, created, routing)).await?.0.id();
-    trx.commit().await?;
+    let reply_of_the_thread_alone = replied_in_the_thread_alone(alpha, alice, comment, "half done").await?;
     let mention = ops::relations_from(alpha, comment, Some(RelationKind::Mention)).await?[0].id();
     let depends_on = ops::relations_from(alpha, moving, Some(RelationKind::DependsOn)).await?[0].id();
     let spec = CreateTask { title: "Publish the catalog".into(), after: vec![moving], ..Default::default() };
@@ -273,6 +285,29 @@ async fn a_moved_task_takes_what_belongs_to_it_and_leaves_what_does_not() -> Res
     assert_eq!(written.by()?.id()?, t.daniel, "by the mover, alpha's principal");
     let comments = ops::messages_about(&t.beta, "task", f.task).await?;
     assert_eq!(comments.len(), 4, "the move wrote one comment beside the three");
+    Ok(())
+}
+
+/// A task with several threads takes the replies of each with it, those that name their thread alone among
+/// them, and none of a thread about another task.
+#[tokio::test]
+async fn a_moved_task_takes_the_replies_of_each_of_its_threads() -> Result<()> {
+    let t = two().await?;
+    let (moving_on, staying) =
+        (task(&t.alpha, t.daniel, "Write the catalog").await?, task(&t.alpha, t.daniel, "Pick the store").await?);
+    let mut replies = Vec::new();
+    for (about, text) in [(moving_on, "Which kinds?"), (moving_on, "In which order?"), (staying, "Which engine?")] {
+        let on_it = MessageContext { task_id: Some(about), ..Default::default() };
+        let opening = ops::post_message(&t.alpha, t.daniel, text, MessagePriority::Next, on_it).await?;
+        replies.push(replied_in_the_thread_alone(&t.alpha, t.alice, opening, "as it was").await?);
+    }
+    let moved = moving(&t, &t.alpha, t.daniel, &[moving_on], to_beta(&t).await?, None).await?.remove(0);
+    assert_eq!(moved.brought.messages, 4, "two comments and a reply to each");
+    let mut now_in = Vec::new();
+    for reply in replies {
+        now_in.push(project_of::<PlacementView>(&t, reply).await?);
+    }
+    assert_eq!(now_in, ["beta", "beta", "alpha"]);
     Ok(())
 }
 

@@ -29,6 +29,7 @@ use fwd_core::task_move;
 use fwd_core::working_set::Holder;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::collections::{BTreeSet, HashMap};
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -4503,8 +4504,8 @@ async fn task_json(app: &App, id: EntityId) -> Result<Value> {
 }
 
 /// What every command prints of the task `read`: its JSON, with its readiness and, where it is on
-/// hold, the reason of its hold, each read here. `fwd graph` alone, which has read each task's comments
-/// already, takes the reason from those.
+/// hold, the reason of its hold, each read here. `fwd graph` alone, which reads the comments on all its
+/// tasks on hold together, takes each reason from those.
 async fn task_json_of(graph: &ProjectGraph, read: &(TaskView, TaskParts)) -> Result<Value> {
     let readiness = ops::readiness(graph, &read.0).await?;
     let hold_reason = hold::reason_of(graph, &read.0).await.with_context(|| reason_not_read(read.0.id()))?;
@@ -6141,23 +6142,41 @@ async fn run(app: &App, command: Command) -> Result<()> {
             };
             // Oldest first, since the store gives them in no order.
             tasks.sort_by_key(|(t, _)| (t.created().unwrap_or(0), t.id()));
+            let mut listed = BTreeSet::new();
+            let mut on_hold = BTreeSet::new();
+            for (t, _) in &tasks {
+                listed.insert(t.id());
+                if t.status()? == TaskStatus::OnHold {
+                    on_hold.insert(t.id());
+                }
+            }
+            // To be counted, messages are read by what they are about alone, and whole only where they
+            // give the reason of a hold.
+            let mut message_counts: HashMap<EntityId, usize> = HashMap::new();
+            for (_, routing) in graph.messages_about_any::<(PlacementView, MessageRoutingView)>("task", &listed).await?
+            {
+                if let Some(task) = routing.task()? {
+                    *message_counts.entry(task.id()?).or_default() += 1;
+                }
+            }
+            let mut comments_on_hold: HashMap<EntityId, Vec<(PlacementView, MessageParts)>> = HashMap::new();
+            for comment in graph.messages_about_any::<(PlacementView, MessageParts)>("task", &on_hold).await? {
+                let (_, (_, _, routing)) = &comment;
+                if let Some(task) = routing.task()? {
+                    comments_on_hold.entry(task.id()?).or_default().push(comment);
+                }
+            }
             let mut nodes = Vec::new();
             for read in &tasks {
                 let (t, _) = read;
                 let r = ops::readiness(graph, t).await?;
-                // Read whole where they give the reason of the task's hold, a task's comments are counted
-                // with no other read; to be counted alone, they are read by what they are about.
-                let (message_count, hold_reason) = if t.status()? == TaskStatus::OnHold {
-                    let messages: Vec<(PlacementView, MessageParts)> = graph.messages_about("task", t.id()).await?;
-                    (messages.len(), hold::reason(&messages).with_context(|| reason_not_read(t.id()))?)
-                } else {
-                    let messages: Vec<(PlacementView, MessageRoutingView)> =
-                        graph.messages_about("task", t.id()).await?;
-                    (messages.len(), None)
+                let hold_reason = match comments_on_hold.get(&t.id()) {
+                    Some(comments) => hold::reason(comments).with_context(|| reason_not_read(t.id()))?,
+                    None => None,
                 };
                 let mut v = ops::json_of_task(read, Some(&r), hold_reason.as_deref())?;
                 with_scopes(graph, &mut v, t.id(), false).await?;
-                v["message_count"] = json!(message_count);
+                v["message_count"] = json!(message_counts.get(&t.id()).copied().unwrap_or(0));
                 nodes.push(v);
             }
             let relations: Vec<RelationView> = graph.fetch("status = 'accepted' OR status = 'proposed'").await?;

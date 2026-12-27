@@ -12,7 +12,8 @@
 //!   named below.
 //! - What connects records is read wherever in the node it is. The relations that touch a record
 //!   are read by that record's id ([`ProjectGraph::relations_from`], `relations_to`, `relation`),
-//!   and so are the messages about it ([`ProjectGraph::messages_about`]), whichever project made
+//!   and so are the messages about it ([`ProjectGraph::messages_about`], and
+//!   [`ProjectGraph::messages_about_any`] for several records together), whichever project made
 //!   them, so a relation made in another project shows on the record it points at, and a command
 //!   that changes a relation runs in the project that made it, as any command that acts on a
 //!   record of another project does. An id a record holds (a relation's
@@ -98,9 +99,14 @@ pub use record::{NewRecord, Parts, RecordViews};
 pub use transaction::ProjectTransaction;
 
 use selections::{
-    answers_to, equals, named_by_start, open_questions_by, open_questions_to, selecting, starting, touching,
+    among, answers_to, equals, named_by_start, open_questions_by, open_questions_to, selecting, starting, touching,
     unfinished_tasks_assigned_to, unfinished_tasks_assigned_to_any,
 };
+
+/// The most ids one read of [`ProjectGraph::messages_about_any`] selects by. SQLite binds a value for each
+/// id and one for each message found, 32,766 at most in one statement, and refuses the whole read past
+/// that, so the ids of a read are few enough that a part's messages come nowhere near it.
+pub const IDS_PER_READ: usize = 100;
 
 /// A component whose records each name their project: seven of fwd's own of a project's work,
 /// [`FormerId`], [`SessionConversation`], and [`Placement`], which places a record none of whose other
@@ -437,6 +443,24 @@ impl ProjectGraph {
         about: EntityId,
     ) -> Result<Vec<R>, RetrievalError> {
         self.ctx.fetch::<R::Select>(selecting(equals(field, Value::Ref(about)))).await
+    }
+
+    /// The messages whose `field` holds any of the records `ids`, each read as `R`, as
+    /// [`ProjectGraph::messages_about`] reads those of one: in one read for each [`IDS_PER_READ`] of the
+    /// ids, since each read walks every message the store holds, whatever it finds. For no ids nothing is
+    /// read. The messages come in no order, and a caller tells whose each is by its `field`.
+    pub async fn messages_about_any<R: RecordViews<Own = PlacementView>>(
+        &self,
+        field: &str,
+        ids: &BTreeSet<EntityId>,
+    ) -> Result<Vec<R>, RetrievalError> {
+        let ids: Vec<EntityId> = ids.iter().copied().collect();
+        let mut messages = Vec::new();
+        for part in ids.chunks(IDS_PER_READ) {
+            let part = BTreeSet::from_iter(part.iter().copied());
+            messages.extend(self.ctx.fetch::<R::Select>(selecting(among(field, &part))).await?);
+        }
+        Ok(messages)
     }
 
     /// The relation `id`, whichever project made it, as a record's relations hold it
