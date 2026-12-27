@@ -57,8 +57,8 @@ impl Project {
     }
 
     /// A comment on `task` by the person that records a hold, its text `reason`, written at `created`,
-    /// as no command writes one: the unit that puts a task on hold gives each the time it is written,
-    /// and refuses a blank one.
+    /// as no command writes one: a hold dates its own comment, by the clock or after the task's latest
+    /// hold, and refuses a blank reason.
     async fn records_a_hold(&self, task: EntityId, reason: &str, created: i64) -> Result<EntityId> {
         let trx = self.graph.begin();
         let id = trx.create(&self.comment(task, reason, created)).await?.0.id();
@@ -205,6 +205,23 @@ async fn a_new_hold_gives_the_reason_though_an_earlier_ones_comment_is_dated_lat
         ops::hold(&p.graph, p.agent, task, "waits for the review").await?;
         assert_eq!(p.reason(task).await?.as_deref(), Some("waits for the review"), "released between: {released}");
     }
+    Ok(())
+}
+
+/// A task is put on hold again also where its latest hold is dated at the last time there is, after which no
+/// comment can be dated.
+#[tokio::test]
+async fn a_hold_dated_at_the_last_time_there_is_keeps_no_one_from_putting_the_task_on_hold() -> Result<()> {
+    let p = project().await?;
+    let task = p.task("Draw the panel").await?;
+    p.records_a_hold(task, "waits for the clock", i64::MAX).await?;
+    ops::hold(&p.graph, p.agent, task, REASON).await?;
+    assert_eq!(p.view(task).await?.status()?, TaskStatus::OnHold);
+    let mut written = Vec::new();
+    for (_, (_, created, _)) in p.comments(task).await? {
+        written.push(messages::written_at(&created)?);
+    }
+    assert_eq!(written, [i64::MAX; 2]);
     Ok(())
 }
 
