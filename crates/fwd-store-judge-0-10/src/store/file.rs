@@ -2,6 +2,7 @@
 //! formats keep the same tables; what the blobs in them say is each format's own.
 
 use std::collections::BTreeSet;
+use std::io;
 use std::path::{Path, PathBuf};
 
 use rusqlite::functions::FunctionFlags;
@@ -35,6 +36,8 @@ pub enum FileError {
     Absent(PathBuf),
     #[error("{0} stands beside a database: what it holds would be missed")]
     NotClosed(PathBuf),
+    #[error("{path}: {source}")]
+    Unread { path: PathBuf, source: io::Error },
     #[error("{path}: {source}")]
     Sqlite { path: PathBuf, source: rusqlite::Error },
     #[error("{path}: a store of the protocol version {found:?}, not \"1\"")]
@@ -77,8 +80,10 @@ impl StoreFile {
             let mut beside = path.as_os_str().to_owned();
             beside.push(ending);
             let beside = PathBuf::from(beside);
-            if beside.symlink_metadata().is_ok() {
-                return Err(FileError::NotClosed(beside));
+            match beside.symlink_metadata() {
+                Ok(_) => return Err(FileError::NotClosed(beside)),
+                Err(source) if source.kind() == io::ErrorKind::NotFound => {}
+                Err(source) => return Err(FileError::Unread { path: beside, source }),
             }
         }
         let sqlite = |source| FileError::Sqlite { path: path.to_owned(), source };

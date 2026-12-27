@@ -3,8 +3,10 @@
 //! stayed as it was while it was judged.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::ffi::OsStr;
 use std::fs;
 use std::io;
+use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 
 use serde_json::Value as Json;
@@ -115,8 +117,9 @@ fn store_in(folder: &Path, side: Side) -> PathBuf {
 }
 
 /// The name of the database that SQLite keeps a file of the name `name` beside; none where it is no such name.
-fn database_beside(name: &str) -> Option<&str> {
-    SIDECARS.iter().find_map(|ending| name.strip_suffix(ending))
+fn database_beside(name: &OsStr) -> Option<&OsStr> {
+    let database = |ending: &&str| name.as_bytes().strip_suffix(ending.as_bytes());
+    SIDECARS.iter().find_map(database).map(OsStr::from_bytes)
 }
 
 /// What stands in a folder and in those below it, by the paths from there.
@@ -134,8 +137,8 @@ impl Names {
         let mut names = Self::default();
         names.add(folder, Path::new(""))?;
         for file in &names.files {
-            let name = file.to_string_lossy();
-            let not_closed = database_beside(&name).is_some_and(|database| names.files.contains(Path::new(database)));
+            let database = database_beside(file.as_os_str());
+            let not_closed = database.is_some_and(|database| names.files.contains(Path::new(database)));
             if not_closed && !is_left_out(file, side) {
                 return Err(FileError::NotClosed(folder.join(file)).into());
             }
@@ -181,8 +184,8 @@ enum Becomes {
 }
 
 fn becomes(file: &Path) -> Becomes {
-    let parts: Vec<_> = file.iter().map(|part| part.to_string_lossy()).collect();
-    match &parts[..] {
+    let parts: Vec<&OsStr> = file.iter().collect();
+    match parts[..] {
         [store] if store == OLD_STORE => Becomes::Store,
         [projects, _, name] if projects == "projects" && name == "checkouts.json" => Becomes::Checkouts,
         [projects, _, name] if projects == "projects" && database_beside(name).unwrap_or(name) == "anchors.sqlite" => {

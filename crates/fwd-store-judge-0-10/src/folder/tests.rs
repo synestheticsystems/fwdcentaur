@@ -1,8 +1,10 @@
 use std::collections::BTreeMap;
+use std::ffi::OsStr;
 use std::fs;
+use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
-use super::{check_checkouts, DataFolder, FolderError, NEW_STORE, OLD_STORE, SIGNPOST};
+use super::{check_checkouts, database_beside, DataFolder, FolderError, NEW_STORE, OLD_STORE, SIGNPOST};
 use crate::comparison::JsonIds;
 use crate::findings::{Check, Findings, Side};
 use crate::store::{FileError, Id};
@@ -61,6 +63,13 @@ fn a_folder_with_a_database_that_was_not_closed_is_refused() {
         }
         assert!(DataFolder::read(folder, side).is_ok());
     }
+}
+
+#[test]
+fn the_database_beside_a_file_is_known_by_the_bytes_of_its_name() {
+    // Asked of the name alone, since not every file system takes one that is no text.
+    assert_eq!(database_beside(OsStr::from_bytes(b"\xff-wal")), Some(OsStr::from_bytes(b"\xff")));
+    assert_eq!(database_beside(OsStr::from_bytes(b"\xff-wal-")), None);
 }
 
 #[test]
