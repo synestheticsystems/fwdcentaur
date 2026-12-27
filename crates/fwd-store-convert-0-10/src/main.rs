@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use clap::{Args, Parser, Subcommand};
 use fwd_store_convert_0_10::run::{self, Given};
-use fwd_store_convert_0_10::stop;
+use fwd_store_convert_0_10::{programs, stop};
 
 /// Makes out of a fwd data folder whose store Ankurah c8df01cc wrote one whose store Ankurah 0.10 reads. The
 /// former folder is only read. The new one gets its name once the judge has passed it.
@@ -64,6 +64,7 @@ fn main() -> ExitCode {
         Command { conversion: Some(ConvertArgs { from, to, old_fwd, old_fwd_timeout, judge, report }), .. } => {
             let old_fwd_limit = Duration::from_secs(old_fwd_timeout);
             let given = Given { from, to, old_fwd, old_fwd_limit, judge, report };
+            programs::keep_each_until_waited_for();
             let done = run::convert(&given, stop::on_a_signal());
             let done = done.map(|text| format!("{text}\n{} is made and judged\n", given.to.display()));
             (given.from, done)

@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::symlink;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -136,6 +137,22 @@ fn each_signal_that_ends_a_program_ends_a_run_with_nothing_left() {
         let runs = Command::new("kill").args(["-0", daemon.trim()]).output().unwrap();
         assert!(!runs.status.success(), "{signal}: the daemon runs still");
     }
+}
+
+/// A process can be started with that signal ignored, and Linux then keeps none of its children until it is waited for.
+#[test]
+fn a_folder_is_converted_though_the_caller_ignores_the_signal_that_tells_of_a_childs_end() {
+    let conversion = ScratchRun::new();
+    let mut command = conversion.command();
+    // SAFETY: `signal` may be called between a fork and what follows it.
+    unsafe {
+        command.pre_exec(|| {
+            libc::signal(libc::SIGCHLD, libc::SIG_IGN);
+            Ok(())
+        })
+    };
+    let run = command.output().unwrap();
+    assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
 }
 
 /// It can hang for good, and a daemon of it can need a minute on a busy machine.

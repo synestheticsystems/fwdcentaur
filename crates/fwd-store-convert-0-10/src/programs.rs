@@ -46,6 +46,13 @@ impl Program {
     }
 }
 
+/// Has the system keep every program that has ended until it was waited for, from now on. Where a process was started
+/// with SIGCHLD ignored, Linux keeps none: how a program ended is lost then, and its id can be another's at once.
+pub fn keep_each_until_waited_for() {
+    // SAFETY: the call has no precondition.
+    unsafe { libc::signal(libc::SIGCHLD, libc::SIG_DFL) };
+}
+
 /// How often a program that is waited for is looked at.
 const EVERY: Duration = Duration::from_millis(20);
 
@@ -151,9 +158,11 @@ impl Drop for Running {
             return;
         }
         self.kill_group();
-        // One that it was starting at that moment can have come through. It starts none once it is dead.
-        let _ = self.wait_until_over();
-        self.kill_group();
+        // One that it was starting at that moment can have come through. It starts none once it is dead. Where the
+        // wait fails, the program is not known to have its id still.
+        if self.wait_until_over().is_ok() {
+            self.kill_group();
+        }
         // This ends, since nothing keeps a killed process, and what the program had open is closed then.
         let _ = self.program.wait();
     }
@@ -225,6 +234,28 @@ mod tests {
         assert!(program.is_over().unwrap());
         drop(program);
         assert_is_gone(&id);
+    }
+
+    /// The second signal would go to an id that is no longer known to be the program's, which `kill_group` asserts.
+    #[test]
+    fn a_program_that_the_system_does_not_keep_at_its_end_gets_no_second_signal() {
+        const ALONE: &str = "FWD_TEST_ALONE_IN_ITS_PROCESS";
+        if env::var_os(ALONE).is_none() {
+            // What a process does with a signal holds for all its threads, so this test runs in one of its own.
+            let name = "programs::tests::a_program_that_the_system_does_not_keep_at_its_end_gets_no_second_signal";
+            let alone = Command::new(env::current_exe().unwrap())
+                .args(["--exact", name, "--nocapture"])
+                .env(ALONE, "")
+                .output()
+                .unwrap();
+            let said = String::from_utf8_lossy(&alone.stdout) + String::from_utf8_lossy(&alone.stderr);
+            assert!(alone.status.success() && said.contains("1 passed"), "{said}");
+            return;
+        }
+        let program = Running::start(shell("sleep 600")).unwrap();
+        // SAFETY: the call has no precondition.
+        unsafe { libc::signal(libc::SIGCHLD, libc::SIG_IGN) };
+        drop(program);
     }
 
     #[test]
