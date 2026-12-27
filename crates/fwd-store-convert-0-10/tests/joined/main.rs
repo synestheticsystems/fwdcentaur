@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::LazyLock;
 
 /// One of the fixture's data folders.
 fn fixture(folder: &str) -> PathBuf {
@@ -29,31 +30,22 @@ fn listing(folder: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     files
 }
 
-/// The program `name` of another crate of the workspace, which stands beside the converter's own.
-///
-/// # Panics
-/// Where it is not there, or a source that it was built of has changed since. Cargo builds another crate's program
-/// for the tests of the whole workspace and not for those of this crate alone, and a program that an earlier run
-/// left would be tested in the place of the one that stands in the sources.
+/// The program `name` of another crate of the workspace, as its sources stand. Cargo builds it for the tests of the
+/// whole workspace and not for those of this crate alone, where one that an earlier build left would be tested in its
+/// place, so the tests that run it have cargo build it themselves.
 fn program(name: &str) -> PathBuf {
-    let program = Path::new(env!("CARGO_BIN_EXE_fwd-store-convert-0-10")).with_file_name(name);
-    let changed = |path: &Path| fs::metadata(path).and_then(|file| file.modified());
-    let Ok(built) = changed(&program) else { panic!("{program:?} is not there: `cargo build --workspace` makes it") };
-    let is_as_built = |source: &Path| changed(source).is_ok_and(|changed| changed <= built);
-    if let Some(source) = sources(&program).iter().find(|source| !is_as_built(source)) {
-        panic!("{program:?} was built before {source:?} changed: `cargo build --workspace` makes it anew");
-    }
-    program
-}
-
-/// The Rust sources of this workspace that `program` was built of, as cargo says in a file beside it.
-fn sources(program: &Path) -> Vec<PathBuf> {
-    let told = fs::read_to_string(program.with_extension("d")).unwrap();
-    let (_, sources) = told.split_once(": ").expect("the program, and what it was built of");
-    // A space that stands in a path is written with a backslash before it.
-    let sources = sources.replace("\\ ", "\0");
-    let sources = sources.split_whitespace().map(|source| PathBuf::from(source.replace('\0', " ")));
-    let sources: Vec<PathBuf> = sources.filter(|source| source.extension().is_some_and(|kind| kind == "rs")).collect();
-    assert!(!sources.is_empty(), "{told}");
-    sources
+    static BUILT: LazyLock<PathBuf> = LazyLock::new(|| {
+        let folder = Path::new(env!("CARGO_BIN_EXE_fwd-store-convert-0-10")).parent().unwrap();
+        // The folder has the name of its profile, but for this one.
+        let profile = match folder.file_name().unwrap().to_str().unwrap() {
+            "debug" => "dev",
+            named => named,
+        };
+        let mut cargo = Command::new(env!("CARGO"));
+        cargo.args(["build", "--locked", "-p", "fwd", "-p", "fwd-store-judge-0-10", "--profile", profile]);
+        let build = cargo.arg("--target-dir").arg(folder.parent().unwrap()).output().unwrap();
+        assert!(build.status.success(), "{}", String::from_utf8_lossy(&build.stderr));
+        folder.to_owned()
+    });
+    BUILT.join(name)
 }
