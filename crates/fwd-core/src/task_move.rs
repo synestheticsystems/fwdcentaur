@@ -32,12 +32,14 @@
 //! when it is run again, and a task wholly in the destination already is reported as there, with
 //! nothing written.
 
+use crate::messages::{self, NewMessage};
 use crate::model::*;
-use crate::ops::{self, MoveReason, WrittenBy};
+use crate::ops::{self, MoveReason};
 use crate::project::Paths;
 use crate::project_graph::{Followed, InProjectView, ProjectGraph, ProjectRecord, Whose};
 use ankurah::property::{Json, Ref};
 use ankurah::{EntityId, View};
+use ankurah_commons::messaging::MessageView;
 use ankurah_commons::records::TitleView;
 use anyhow::{Context, Result};
 use fs4::fs_std::FileExt;
@@ -433,32 +435,10 @@ async fn arrive(
         Some(reason) => (format!("{opening}: {}", reason.text), reason.named.as_slice()),
         None => (format!("{opening}."), &[][..]),
     };
-    let t = crate::now_ms();
     let trx = there.begin();
     trx.take_in(view)?;
-    let comment = trx
-        .create(&Message {
-            project: trx.project(),
-            author: Ref::new(by),
-            created: t,
-            content,
-            priority: MessagePriority::Next,
-            status: MessageStatus::Active,
-            task: Some(Ref::new(view.id())),
-            anchor: None,
-            scope: None,
-            decision: None,
-            reply_to: None,
-            thread: None,
-            context: Json::new(json!({})),
-            resolved_by: None,
-            resolved: None,
-            edited: None,
-            edited_by: None,
-        })
-        .await?
-        .id();
-    ops::write_mentions(&trx, by, comment, named, WrittenBy::Post, t).await?;
+    let comment = NewMessage { task: Some(view.id()), ..NewMessage::comment(by, content, named) };
+    let comment = messages::create(&trx, comment, crate::now_ms()).await?;
     trx.commit().await?;
     Ok(comment)
 }
@@ -473,8 +453,8 @@ fn worked_in(r: &RelationView, task: EntityId) -> bool {
 /// What belongs to a task and changes project with it, wherever each is now: read by the task's
 /// id and its messages' ids, with no project term.
 struct Belongings {
-    /// The messages about the task, and the replies in their threads.
-    messages: Vec<MessageView>,
+    /// The placements of the messages about the task, and of the replies in their threads.
+    messages: Vec<PlacementView>,
     /// The relations from the task and from its messages, whatever their kind or state: a step
     /// written as one of its messages among them, and no relation into it, which is its `from`
     /// end's.
@@ -485,13 +465,16 @@ struct Belongings {
 
 impl Belongings {
     async fn of(graph: &ProjectGraph, task: EntityId) -> Result<Belongings> {
-        let mut messages = graph.messages_about("task", task).await?;
+        let about: Vec<(PlacementView, (MessageView, MessageRoutingView))> = graph.messages_about("task", task).await?;
         // A reply takes its thread's subject as it is posted; one written before replies did
         // names only its thread.
-        let roots: Vec<EntityId> =
-            messages.iter().filter(|m| m.thread().ok().flatten().is_none()).map(View::id).collect();
+        let opens_a_thread = |(_, (message, _)): &&(PlacementView, (MessageView, MessageRoutingView))| {
+            message.thread().ok().flatten().is_none()
+        };
+        let roots: Vec<EntityId> = about.iter().filter(opens_a_thread).map(|(placement, _)| placement.id()).collect();
+        let mut messages: Vec<PlacementView> = about.into_iter().map(|(placement, _)| placement).collect();
         for root in roots {
-            for reply in graph.messages_about("thread", root).await? {
+            for (reply, _) in graph.messages_about::<(PlacementView, MessageView)>("thread", root).await? {
                 if !messages.iter().any(|m| m.id() == reply.id()) {
                     messages.push(reply);
                 }

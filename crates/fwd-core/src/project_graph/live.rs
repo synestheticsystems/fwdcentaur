@@ -4,12 +4,16 @@
 
 use super::{
     among, answers_to, comparing, equals, open_questions_by, open_questions_to, selecting, touching,
-    unfinished_tasks_assigned_to, unfinished_tasks_assigned_to_any, ProjectGraph, RecordViews,
+    unfinished_tasks_assigned_to, unfinished_tasks_assigned_to_any, NodeGraph, ProjectGraph, RecordViews,
 };
+use crate::messages::MessageParts;
+use crate::migrated::MarkedMessage;
 use crate::model::*;
 use ankurah::ankql::ast::{ComparisonOperator, Parsed, Predicate};
 use ankurah::error::RetrievalError;
 use ankurah::{EntityId, LiveQuery, MatchArgs, Value};
+use ankurah_commons::messaging::{Message, MessageView};
+use ankurah_commons::records::{Created, CreatedView};
 use std::collections::BTreeSet;
 
 /// The live forms of a project's lists, and of the relations to a record.
@@ -71,8 +75,22 @@ impl ProjectGraph {
     /// them: the conversation a page shows beneath a record, read live as
     /// [`ProjectGraph::messages_about`] reads it, so that a record of another project shows with its
     /// own conversation.
-    pub fn query_messages_about(&self, field: &str, about: EntityId) -> Result<LiveQuery<MessageView>, RetrievalError> {
-        self.ctx.query::<Message>(selecting(equals(field, Value::Ref(about))))
+    pub fn query_messages_about(
+        &self,
+        field: &str,
+        about: EntityId,
+    ) -> Result<LiveQuery<(PlacementView, MessageParts)>, RetrievalError> {
+        let on_it = selecting(equals(field, Value::Ref(about)));
+        self.ctx.query::<(Placement, (Message, Created, MessageRouting))>(on_it)
+    }
+
+    /// A live query on every message a migration made, of every project, each with its mark: by which a
+    /// page tells such a message wherever it shows one, among its project's, in a reference or in a
+    /// notification (`crate::migrated`). It names no property of the mark: where no record of the store
+    /// carries it, the store's engine would answer a selection that does by loading every record it
+    /// holds.
+    pub fn query_migrated_messages(&self) -> Result<LiveQuery<MarkedMessage>, RetrievalError> {
+        NodeGraph::new(self.ctx.clone()).query_all()
     }
 
     /// A live query on every project of the node: the names by which a page names a record of
@@ -86,7 +104,9 @@ impl ProjectGraph {
 /// The live forms of the reads of what an agent holds, each given one principal's id, several
 /// principals' or one message's, and building its own selection, as the reads do, and of the
 /// following of an id one of its records holds: what a view that follows a working set listens to,
-/// to read it again when one of them changes (`live_read`).
+/// to read it again when one of them changes (`live_read`). Those of questions and of answers read no
+/// more of a message than they select it by, since a change to any component of a record is told all
+/// the same.
 impl ProjectGraph {
     /// A live query on what [`ProjectGraph::unfinished_tasks_assigned_to`] reads.
     pub fn query_unfinished_tasks_assigned_to(&self, principal: EntityId) -> anyhow::Result<LiveQuery<TaskView>> {
@@ -102,18 +122,24 @@ impl ProjectGraph {
     }
 
     /// A live query on what [`ProjectGraph::open_questions_by`] reads.
-    pub fn query_open_questions_by(&self, principal: EntityId) -> anyhow::Result<LiveQuery<MessageView>> {
-        Ok(self.ctx.query::<Message>(open_questions_by(principal)?)?)
+    pub fn query_open_questions_by(
+        &self,
+        principal: EntityId,
+    ) -> anyhow::Result<LiveQuery<(PlacementView, (CreatedView, MessageRoutingView))>> {
+        Ok(self.ctx.query::<(Placement, (Created, MessageRouting))>(open_questions_by(principal)?)?)
     }
 
     /// A live query on what [`ProjectGraph::open_questions_to`] reads.
-    pub fn query_open_questions_to(&self, principal: EntityId) -> anyhow::Result<LiveQuery<MessageView>> {
-        Ok(self.ctx.query::<Message>(open_questions_to(principal)?)?)
+    pub fn query_open_questions_to(
+        &self,
+        principal: EntityId,
+    ) -> anyhow::Result<LiveQuery<(PlacementView, MessageRoutingView)>> {
+        Ok(self.ctx.query::<(Placement, MessageRouting)>(open_questions_to(principal)?)?)
     }
 
     /// A live query on what [`ProjectGraph::answers_to`] reads.
-    pub fn query_answers_to(&self, message: EntityId) -> anyhow::Result<LiveQuery<MessageView>> {
-        Ok(self.ctx.query::<Message>(answers_to(message)?)?)
+    pub fn query_answers_to(&self, message: EntityId) -> anyhow::Result<LiveQuery<(PlacementView, MessageView)>> {
+        Ok(self.ctx.query::<(Placement, Message)>(answers_to(message)?)?)
     }
 
     /// A live query on the record `id` read as `R`, wherever it is: the live form of following

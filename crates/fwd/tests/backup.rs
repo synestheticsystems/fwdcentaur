@@ -11,6 +11,7 @@ mod common;
 
 use ankurah::{EntityId, View};
 use ankurah_commons::git::RepositoryView;
+use ankurah_commons::records::TitleView;
 use anyhow::Result;
 use command::fwd_in;
 use common::Scratch;
@@ -64,8 +65,8 @@ fn refused(output: &Output) -> String {
 }
 
 async fn titles(client: &daemon::Client) -> Result<Vec<String>> {
-    let tasks = client.graph.all::<TaskView>().await?;
-    let mut titles = tasks.iter().map(|task| task.title()).collect::<Result<Vec<_>, _>>()?;
+    let tasks = client.graph.all::<(TaskView, TitleView)>().await?;
+    let mut titles = tasks.iter().map(|(_, title)| title.title()).collect::<Result<Vec<_>, _>>()?;
     titles.sort();
     Ok(titles)
 }

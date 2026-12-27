@@ -740,7 +740,7 @@ fn FoldItem(id: EntityId, page: Page) -> impl IntoView {
     let thread = move || {
         let message = message.get().filter(|_| shown.get())?;
         let first = store::message(message)
-            .and_then(|m| m.thread().ok().flatten())
+            .and_then(|(_, (said, ..))| said.thread().ok().flatten())
             .and_then(|r| r.id().ok())
             .unwrap_or(message);
         Some(thread::card_row(page.thread, id, first, Models::one(Model::Message), Hooks::default()))

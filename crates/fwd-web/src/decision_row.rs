@@ -17,6 +17,7 @@ use crate::thread::{self, Actions, Editor, Link, Model, Query, RowAt, Sending, T
 use crate::{empty, fmt, keys, modes, references, store};
 use ankurah::EntityId;
 use fwd_core::decision_log;
+use fwd_core::messages;
 use fwd_core::model::{DecisionStatus, DecisionView, MessagePriority};
 use fwd_core::ops::{self, DecisionComment, MessageContext};
 use fwd_core::rules::DecisionMove;
@@ -35,15 +36,15 @@ pub fn open(parent: EntityId, link: Link) -> Option<Query> {
 /// no other message (a reply belongs under what it answers).
 pub fn listing(parent: EntityId, link: Link, query: Option<&Query>) -> Listing<EntityId, Model, Link> {
     match link {
-        Link::DecisionComments => thread::from_messages(query, |m| {
-            let on_decision = m.decision().ok().flatten().and_then(|r| r.id().ok()) == Some(parent);
-            let answers_another = m.reply_to().ok().flatten().is_some();
+        Link::DecisionComments => thread::from_messages(query, |(placement, (message, written, routing))| {
+            let on_decision = routing.decision().ok().flatten().and_then(|r| r.id().ok()) == Some(parent);
+            let answers_another = message.reply_to().ok().flatten().is_some();
             (on_decision && !answers_another).then(|| Child {
-                id: m.id(),
+                id: placement.id(),
                 models: Models::one(Model::Message),
                 link,
                 label: String::new(),
-                created: m.created().unwrap_or(0),
+                created: messages::written_at(written).unwrap_or(0),
             })
         }),
         other => Listing::Failed(format!("a decision does not follow {other:?}")),
@@ -113,7 +114,7 @@ pub fn closing_section(id: EntityId) -> impl IntoView {
         let (d, _) = store::decision(id)?;
         let comments: Vec<DecisionComment> = store::messages()
             .iter()
-            .filter(|m| m.decision().ok().flatten().and_then(|r| r.id().ok()) == Some(id))
+            .filter(|(_, (_, _, routing))| routing.decision().ok().flatten().and_then(|r| r.id().ok()) == Some(id))
             .filter_map(|m| DecisionComment::of(m).ok())
             .collect();
         why_it_closed(d.status().ok(), d.closed_reason().ok().flatten(), &comments)
@@ -381,9 +382,9 @@ mod tests {
 
     /// A comment on a decision written at `created`, whose `context.move` names the move that wrote
     /// it, if a move did.
-    fn comment(created: i64, mv: Option<&str>, text: &str) -> DecisionComment {
+    fn comment(created: u8, mv: Option<&str>, text: &str) -> DecisionComment {
         let context = mv.map_or_else(|| serde_json::json!({}), |mv| serde_json::json!({ ops::MOVE_KEY: mv }));
-        DecisionComment { created, context, text: text.into() }
+        DecisionComment { id: EntityId::from_bytes([created; 32]), created: created.into(), context, text: text.into() }
     }
 
     #[test]

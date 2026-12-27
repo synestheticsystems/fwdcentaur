@@ -153,7 +153,7 @@ fn drawn(showing: Memo<Shows>, moves: Moves, list: String) -> impl Fn() -> AnyVi
 #[component]
 pub fn TaskAssignee(task: EntityId) -> impl IntoView {
     let name_box = NameBox::new();
-    let assignee = Memo::new(move |_| store::task(task).and_then(|t| ops::assignee_of(&t).ok().flatten()));
+    let assignee = Memo::new(move |_| store::task(task).and_then(|(t, _)| ops::assignee_of(&t).ok().flatten()));
     // A new assignee, set here or anywhere else, closes the box.
     Effect::new(move |_| {
         assignee.track();

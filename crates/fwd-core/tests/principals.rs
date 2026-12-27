@@ -10,6 +10,7 @@ use ankurah::{policy::DEFAULT_CONTEXT, Context, EntityId};
 use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::Result;
 use fwd_core::durable;
+use fwd_core::messages::MessageParts;
 use fwd_core::model::*;
 use fwd_core::naming;
 use fwd_core::ops::{self, CreateScope, CreateTask, MessageContext};
@@ -357,7 +358,8 @@ async fn a_rule_that_reached_the_supervisors_reaches_one_triage_agent() -> Resul
     .await?;
     let asked = MessageContext { asks_project: true, task_id: Some(task), ..Default::default() };
     let question = ops::post_message(&graph, daniel, "who takes it?", MessagePriority::Now, asked).await?;
-    let planned = routing::plan_for_message(&graph, &graph.get::<MessageView>(question).await?).await?;
+    let planned =
+        routing::plan_for_message(&graph, &graph.get::<(PlacementView, MessageParts)>(question).await?).await?;
     assert_eq!(told(&planned), vec![(first, NotificationType::QuestionAsked, "triage".into())]);
     let comment = ops::post_message(
         &graph,
@@ -367,7 +369,8 @@ async fn a_rule_that_reached_the_supervisors_reaches_one_triage_agent() -> Resul
         MessageContext { task_id: Some(task), ..Default::default() },
     )
     .await?;
-    let planned = routing::plan_for_message(&graph, &graph.get::<MessageView>(comment).await?).await?;
+    let planned =
+        routing::plan_for_message(&graph, &graph.get::<(PlacementView, MessageParts)>(comment).await?).await?;
     assert_eq!(told(&planned), vec![(first, NotificationType::TaskCommented, "triage".into())]);
     let proposed =
         ops::create_task(&graph, alice, CreateTask { title: "Jitter".into(), propose: true, ..Default::default() })

@@ -8,7 +8,8 @@ use anyhow::{bail, Result};
 use clap::Subcommand;
 use fwd_core::decision_log::date;
 use fwd_core::intentions::{self, Assigned, IntentionParts};
-use fwd_core::model::{MessageView, PlacementView, RelationView};
+use fwd_core::messages::MessageParts;
+use fwd_core::model::{PlacementView, RelationView};
 use fwd_core::ops::{self, Kind};
 use fwd_core::project_graph::{Followed, InProjectView, ProjectGraph, Whose};
 use fwd_core::rules::short_id;
@@ -142,7 +143,7 @@ pub(crate) async fn intention(app: &App, command: IntentionCommand) -> Result<()
         IntentionCommand::List { active: true } => {
             // The principals `fwd context` reads for the caller, in every project, without their
             // sections.
-            let principals = Extent { sections: Vec::new(), ready_in: None, ready: 0, unread: 0 };
+            let principals = Extent { sections: Vec::new(), ready_in: None, ready: 0, unread: 0, hold_reasons: false };
             let (mut listed, mut active, mut unreadable) = (HashSet::new(), Vec::new(), Vec::new());
             for h in working_set::read(graph, app.holder(), &principals).await? {
                 for Assigned { id, intention: assigned, .. } in intentions::assigned_to(graph, h.principal).await? {
@@ -183,7 +184,7 @@ pub(crate) async fn intention(app: &App, command: IntentionCommand) -> Result<()
             if app.format == Format::Pane {
                 return Ok(());
             }
-            let m: MessageView = graph.graph_of(&record.0)?.get(made).await?;
+            let m: (PlacementView, MessageParts) = graph.graph_of(&record.0)?.get(made).await?;
             app.print_made(made_json(message_json(graph, &m).await?), to_text)
         }
         IntentionCommand::Reword { id, mut title, mut words, said_by, mut note } => {

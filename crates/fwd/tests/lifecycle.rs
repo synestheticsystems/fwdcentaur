@@ -14,8 +14,8 @@
 
 mod common;
 
-use ankurah::property::{Json, Ref};
 use ankurah::EntityId;
+use ankurah_commons::records::TitleView;
 use anyhow::{anyhow, Result};
 use common::Scratch;
 use fwd_core::daemon::{self, Autostart, Bind, DaemonConfig, PortFile, LOST_AFTER};
@@ -23,6 +23,7 @@ use fwd_core::model::*;
 use fwd_core::naming;
 use fwd_core::ops::{self, CreateTask, MessageContext};
 use fwd_core::project::{self, NamedProject, Paths};
+use fwd_core::project_graph::ProjectGraph;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -105,32 +106,9 @@ async fn data_persists_across_daemon_restarts() -> Result<()> {
             })
             .await?
             .id();
-        let now = fwd_core::now_ms();
-        let task = trx
-            .create(&Task {
-                project: client.graph.project(),
-                title: "Survive a restart".into(),
-                what: "".into(),
-                why: "".into(),
-                done_when: "".into(),
-                status: TaskStatus::Open,
-                needs_review: false,
-                hold: None,
-                not_before: None,
-                assignee: None,
-                priority: None,
-                labels: Json::new(serde_json::json!([])),
-                context: Json::new(serde_json::json!({})),
-                created_by: Ref::new(me),
-                created: now,
-                updated: now,
-                closed: None,
-                closed_reason: None,
-            })
-            .await?
-            .id();
         trx.commit().await?;
-        task
+        let survivor = CreateTask { title: "Survive a restart".into(), ..Default::default() };
+        ops::create_task(&client.graph, me, survivor).await?
     };
     let first = daemon::read_port_file(&paths.port_file())?.expect("port file");
     assert!(daemon::stop(&paths).await?);
@@ -144,8 +122,8 @@ async fn data_persists_across_daemon_restarts() -> Result<()> {
         Some(second.port),
         "the daemon records its port to try it first next time"
     );
-    let task: TaskView = client.graph.get(task_id).await?;
-    assert_eq!(task.title()?, "Survive a restart");
+    let (_, title): (TaskView, TitleView) = client.graph.get(task_id).await?;
+    assert_eq!(title.title()?, "Survive a restart");
     assert!(daemon::stop(&paths).await?);
     Ok(())
 }
@@ -262,10 +240,13 @@ async fn one_daemon_hosts_every_project_and_each_is_reachable() -> Result<()> {
     let task = ops::create_task(&a.graph, me, CreateTask { title: "first only".into(), ..Default::default() }).await?;
     let you = ops::ensure_principal(&b.graph, "e", "E", PrincipalKind::Human, None).await?;
     ops::create_task(&b.graph, you, CreateTask { title: "second only".into(), ..Default::default() }).await?;
-    let titles = |tasks: Vec<TaskView>| tasks.iter().map(|t| t.title().unwrap_or_default()).collect::<Vec<_>>();
-    assert_eq!(titles(a.graph.all::<TaskView>().await?), vec!["first only"]);
-    assert_eq!(titles(b.graph.all::<TaskView>().await?), vec!["second only"]);
-    assert_eq!(a.graph.get::<TaskView>(task).await?.title()?, "first only");
+    let titles = async |graph: &ProjectGraph| -> Result<Vec<String>> {
+        let tasks: Vec<(TaskView, TitleView)> = graph.all().await?;
+        Ok(tasks.iter().map(|(_, title)| title.title()).collect::<Result<_, _>>()?)
+    };
+    assert_eq!(titles(&a.graph).await?, ["first only"]);
+    assert_eq!(titles(&b.graph).await?, ["second only"]);
+    assert!(a.graph.get::<TaskView>(task).await.is_ok(), "read by its id");
 
     drop(a);
     drop(b);

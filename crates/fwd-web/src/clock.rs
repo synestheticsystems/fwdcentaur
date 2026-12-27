@@ -103,7 +103,7 @@ pub fn keep_time() {
 /// Holds the tasks the page has up against the wall clock.
 fn check() {
     let tasks = store::tasks();
-    let dated = tasks.iter().filter_map(|t| Some((t.status().ok()?, t.not_before().ok()?)));
+    let dated = tasks.iter().filter_map(|(t, _)| Some((t.status().ok()?, t.not_before().ok()?)));
     page_clock().check(dated, fwd_core::now_ms());
 }
 
@@ -244,6 +244,7 @@ mod tests {
             assert!(changed(&[open(EARLIER + 1)]), "a date between the two, from {judged} to {now}");
             assert!(changed(&[open(LATER)]), "a date exactly at the later, from {judged} to {now}");
             assert!(changed(&[open(LATER + 1), (TaskStatus::Proposed, Some(LATER))]), "one of several");
+            assert!(changed(&[(TaskStatus::OnHold, Some(LATER))]), "a task on hold, held back till its date");
             assert!(!changed(&[open(LATER + 1)]), "a date still to come at both, from {judged} to {now}");
             assert!(!changed(&[open(EARLIER)]), "a date passed at both, from {judged} to {now}");
             assert!(!changed(&[(TaskStatus::Open, None)]), "no date");

@@ -17,6 +17,7 @@
 //! thread's first message. The names come from a [`Names`] lookup, so the CLI builds the sentence
 //! from what it fetched ([`gather`]) and the page from its standing queries, and both say the same.
 
+use crate::messages::MessageParts;
 use crate::model::*;
 use crate::project_graph::ProjectGraph;
 use crate::routing::{self, Why};
@@ -85,20 +86,20 @@ pub struct MessageFacts {
 }
 
 impl MessageFacts {
-    pub fn of(m: &MessageView) -> MessageFacts {
-        let context: Value = m.context().map(Into::into).unwrap_or(Value::Null);
+    pub fn of((_, (message, written, routing)): &(PlacementView, MessageParts)) -> MessageFacts {
+        let context: Value = routing.context().map(Into::into).unwrap_or(Value::Null);
         MessageFacts {
-            author: m.author().ok().and_then(|r| r.id().ok()),
-            content: crate::ops::text(m.content()).unwrap_or_default(),
+            author: written.by().ok().and_then(|r| r.id().ok()),
+            content: crate::ops::text(message.content()).unwrap_or_default(),
             to: context.get("to").and_then(Value::as_str).map(str::to_string),
             asks_project: context.get(crate::ops::ASKS_KEY).and_then(Value::as_str) == Some(crate::ops::ASKS_PROJECT),
             asks_scope: id_at(&context, crate::ops::ASKS_SCOPE_KEY),
-            reply_to: m.reply_to().ok().flatten().and_then(|r| r.id().ok()),
-            thread: m.thread().ok().flatten().and_then(|r| r.id().ok()),
-            task: m.task().ok().flatten().and_then(|r| r.id().ok()),
-            decision: m.decision().ok().flatten().and_then(|r| r.id().ok()),
-            scope: m.scope().ok().flatten().and_then(|r| r.id().ok()),
-            anchor: m.anchor().ok().flatten().and_then(|r| r.id().ok()),
+            reply_to: message.reply_to().ok().flatten().and_then(|r| r.id().ok()),
+            thread: message.thread().ok().flatten().and_then(|r| r.id().ok()),
+            task: routing.task().ok().flatten().and_then(|r| r.id().ok()),
+            decision: routing.decision().ok().flatten().and_then(|r| r.id().ok()),
+            scope: routing.scope().ok().flatten().and_then(|r| r.id().ok()),
+            anchor: routing.anchor().ok().flatten().and_then(|r| r.id().ok()),
         }
     }
 
@@ -986,8 +987,8 @@ async fn fetch(graph: &ProjectGraph, f: &mut Fetched, want: Want, id: EntityId) 
             }
         }
         Want::Task => {
-            if let Held { project, found, .. } = graph.follow::<TaskView>(id).await? {
-                f.tasks.insert(id, in_project(found.title()?, &project));
+            if let Held { project, found: (_, title), .. } = graph.follow::<(TaskView, TitleView)>(id).await? {
+                f.tasks.insert(id, in_project(title.title()?, &project));
             }
         }
         Want::Decision => {
@@ -1012,7 +1013,7 @@ async fn fetch(graph: &ProjectGraph, f: &mut Fetched, want: Want, id: EntityId) 
             }
         }
         Want::Message => {
-            if let Held { found, .. } = graph.follow::<MessageView>(id).await? {
+            if let Held { found, .. } = graph.follow::<(PlacementView, MessageParts)>(id).await? {
                 f.messages.insert(id, MessageFacts::of(&found));
             }
         }

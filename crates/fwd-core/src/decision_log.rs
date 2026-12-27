@@ -10,6 +10,8 @@
 //! calendar: this machine's time zone, or the browser's in the page.
 
 use crate::calendar::{local_offset_ms, parse_day, DAY_MS};
+use crate::messages::MessageParts;
+use crate::migrated;
 use crate::model::*;
 use crate::ops;
 use crate::project_graph::{Followed, ProjectGraph};
@@ -270,14 +272,19 @@ pub async fn entries(graph: &ProjectGraph) -> Result<Vec<Entry>> {
         for (_, to) in cites.iter().filter(|(from, to)| *from == id && !number.contains_key(to)) {
             // What it was decided in, followed wherever in the node it is, with its project's name
             // when that is another (docs/DECISIONS.md, D176).
-            if let Followed::Held { project, found: t, .. } = graph.follow::<TaskView>(*to).await? {
-                decided_in.push(ops::in_project(format!("task “{}”", t.title().unwrap_or_default()), &project));
-            } else if let Followed::Held { project, found: m, .. } = graph.follow::<MessageView>(*to).await? {
-                let content = ops::text(m.content()).unwrap_or_default();
+            if let Followed::Held { project, found: (_, title), .. } =
+                graph.follow::<(TaskView, TitleView)>(*to).await?
+            {
+                decided_in.push(ops::in_project(format!("task “{}”", title.title().unwrap_or_default()), &project));
+            } else if let Followed::Held { project, found: (placement, (message, written, _)), .. } =
+                graph.follow::<(PlacementView, MessageParts)>(*to).await?
+            {
+                let content = ops::text(message.content()).unwrap_or_default();
                 let words: String = content.split_whitespace().collect::<Vec<_>>().join(" ");
                 let short: String = words.chars().take(80).collect();
                 let more = if words.chars().count() > 80 { "…" } else { "" };
-                let by = ops::handle_of(graph, m.author()?.id()?).await?;
+                let carried_over = migrated::migration_of(graph, &placement).await?.is_some();
+                let by = migrated::author_line(&ops::handle_of(graph, written.by()?.id()?).await?, carried_over);
                 decided_in.push(ops::in_project(format!("the message “{short}{more}” by {by}"), &project));
             }
         }

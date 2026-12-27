@@ -16,6 +16,7 @@ mod quotation;
 pub use acts::{fulfil, respond, reword, unassign_from, withdraw};
 pub use quotation::{joined_to, quotation_of, speaker, whose_words, whose_words_among, Quoted};
 
+use crate::lifecycle;
 use crate::model::{
     Placement, PlacementView, PrincipalKind, PrincipalView, RelationKind, RelationStatus, RelationView,
 };
@@ -24,12 +25,10 @@ use crate::ops;
 use crate::project_graph::{Followed, ProjectGraph};
 use crate::rules;
 use ankurah::component::Mutable;
-use ankurah::property::{PropertyAccessError, PropertyError, Ref};
+use ankurah::property::{PropertyAccessError, PropertyError};
 use ankurah::EntityId;
 use ankurah_commons::cognition::{Intention, IntentionView};
-use ankurah_commons::identity::Principal as CommonsPrincipal;
-use ankurah_commons::property::Timestamp;
-use ankurah_commons::records::{ClosedView, Created, CreatedView, Description, DescriptionView, Title, TitleView};
+use ankurah_commons::records::{ClosedView, CreatedView, Description, DescriptionView, Title, TitleView};
 use anyhow::{bail, Result};
 use serde_json::json;
 use std::collections::HashSet;
@@ -64,18 +63,6 @@ pub fn outcome(closed: Option<&ClosedView>) -> Result<Option<Outcome>, PropertyA
 /// Where an intention stands, as fwd prints it: `open`, else how it ended.
 pub fn status(outcome: Option<Outcome>) -> &'static str {
     outcome.map_or("open", Into::into)
-}
-
-/// The principal `id` as a component of the Commons refers to one (`Created.by`, `Edited.by`,
-/// `Closed.by`, `Attribution.speaker`): the id names a fwd principal (`model::Principal`), which
-/// does not carry the Commons' principal component yet.
-pub(crate) fn principal_ref(id: EntityId) -> Ref<CommonsPrincipal> {
-    Ref::new(id)
-}
-
-/// `millis` since the Unix epoch, as the Commons' components hold a moment.
-fn at(millis: i64) -> Timestamp {
-    Timestamp::from_unix_millis(millis)
 }
 
 /// The principal `said_by` names, with its kind, wherever in the node it is: whose words a write
@@ -114,7 +101,7 @@ pub async fn create(
             Intention {},
             Title { title },
             Description { description: words.clone() },
-            Created { created: at(now), by: principal_ref(by) },
+            lifecycle::created(by, now),
         ))
         .await?;
     // Read through the transaction, the views follow the record once it is committed.

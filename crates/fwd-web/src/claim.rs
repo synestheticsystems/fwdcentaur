@@ -38,8 +38,7 @@ use wasm_bindgen_futures::spawn_local;
 
 /// Whether Start shows on the panel of a task with `status` and `assignee` for `viewer`, the
 /// principal the page acts as: where `ops::start` would let the viewer start it
-/// (`rules::can_start`: an open task assigned to the starter or to nobody; the transition table,
-/// which `ops::start` reads too, lets Start out of Open alone). A task assigned to someone else is
+/// (`rules::can_start`: a task open or on hold that is assigned to the starter or to nobody). A task assigned to someone else is
 /// reassigned first, and a page acting as no one starts nothing.
 pub fn shows(status: TaskStatus, assignee: Option<EntityId>, viewer: Option<EntityId>) -> bool {
     viewer.is_some_and(|viewer| rules::can_start(status, assignee, viewer).is_ok())
@@ -171,7 +170,7 @@ pub fn control(
         spawn_local(async move {
             // `ops::start` in that scope, the start `fwd task start --scope <its id>` runs.
             match ops::claim(&graph(), me, task, scope.id).await {
-                Ok(()) => {
+                Ok(_) => {
                     session::wrote(me);
                     error.try_set(None)
                 }
@@ -245,7 +244,7 @@ pub fn row_control<Then: FnOnce() + 'static>(
         let then = started();
         spawn_local(async move {
             match ops::claim(&graph(), me, task, scope.id).await {
-                Ok(()) => {
+                Ok(_) => {
                     session::wrote(me);
                     error.try_set(None);
                     then();
@@ -289,35 +288,24 @@ mod tests {
         scope(12, "Reviews and Highlights")
     }
 
-    const STATUSES: [TaskStatus; 7] = [
-        TaskStatus::Proposed,
-        TaskStatus::Open,
-        TaskStatus::InProgress,
-        TaskStatus::InReview,
-        TaskStatus::Done,
-        TaskStatus::Cancelled,
-        TaskStatus::Rejected,
-    ];
-
     #[test]
-    fn start_shows_on_an_open_task_assigned_to_the_viewer_or_to_nobody_and_not_to_someone_else() {
+    fn start_shows_on_a_task_open_or_on_hold_that_is_the_viewers_or_nobodys_and_on_no_one_elses() {
         let (viewer, someone_else) = (id(1), id(2));
-        assert!(shows(TaskStatus::Open, Some(viewer), Some(viewer)), "assigned to the viewer");
-        assert!(shows(TaskStatus::Open, None, Some(viewer)), "assigned to nobody");
-        // `ops::start` refuses it: the task is reassigned first.
-        assert!(!shows(TaskStatus::Open, Some(someone_else), Some(viewer)), "assigned to someone else");
-        for status in STATUSES.into_iter().filter(|s| *s != TaskStatus::Open) {
+        for status in TaskStatus::all() {
+            let starts = matches!(status, TaskStatus::Open | TaskStatus::OnHold);
             for assignee in [None, Some(viewer)] {
-                assert!(!shows(status, assignee, Some(viewer)), "a task {status} assigned to {assignee:?}");
+                assert_eq!(shows(status, assignee, Some(viewer)), starts, "a task {status} assigned to {assignee:?}");
             }
+            // `ops::start` refuses it: the task is reassigned first.
+            assert!(!shows(status, Some(someone_else), Some(viewer)), "a task {status} assigned to someone else");
+            assert!(!shows(status, None, None), "a page acting as no one starts nothing");
         }
-        assert!(!shows(TaskStatus::Open, None, None), "a page acting as no one starts nothing");
     }
 
     #[test]
     fn start_shows_exactly_where_the_checks_ops_start_runs_let_the_start_through() {
         let (viewer, someone_else) = (id(1), id(2));
-        for status in STATUSES {
+        for status in TaskStatus::all() {
             for assignee in [None, Some(viewer), Some(someone_else)] {
                 for needs_review in [false, true] {
                     let let_through = rules::can_start(status, assignee, viewer).is_ok()

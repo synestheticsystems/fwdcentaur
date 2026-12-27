@@ -1,16 +1,16 @@
 //! A record of several components through its project's graph (`fwd_core::project_graph`,
 //! `record`), shown on an intention, which is built on the Commons' components and placed in its
-//! project by fwd's `Placement`: one creation makes it whole, by one event, as it makes a quotation
-//! and a repository, and none makes a record of another project; the reads that serve a record of
-//! one component list it in its project alone, read it by its id and follow it from another project,
-//! through its placement and its other components, and none of them finds a record that lacks a
-//! component the read names; a second node of the same SQLite store reads it, and changes a
-//! component it has not read through the view that names the project, and none the record does not
-//! carry; a change aimed at another project's record is refused, and nothing of its transaction is
-//! written, as is one aimed at a record that leaves the project while the change waits; the two
-//! live reads a page keeps hold it through each of its views; and one no project placed is no
-//! record of fwd's. That each read finds an intention whatever it leaves out is tested in
-//! `intention_reads.rs`.
+//! project by fwd's `Placement`: one creation makes it whole, by one event, as it makes a
+//! quotation, a repository, a scope, a decision, a task and a message, and none makes a record of
+//! another project; the reads that serve a record of one component list it in its project alone,
+//! read it by its id and follow it from another project, through its placement and its other
+//! components, and none of them finds a record that lacks a component the read names; a second node
+//! of the same SQLite store reads it, and changes a component it has not read through the view that
+//! names the project, and none the record does not carry; a change aimed at another project's record
+//! is refused, and nothing of its transaction is written, as is one aimed at a record that leaves
+//! the project while the change waits; the two live reads a page keeps hold it through each of its
+//! views; and one no project placed is no record of fwd's. That each read finds an intention
+//! whatever it leaves out is tested in `intention_reads.rs`.
 
 // What this suite shares with intention_reads.rs: an intention read whole.
 #[path = "common/whole.rs"]
@@ -28,9 +28,12 @@ use anyhow::Result;
 use fwd_core::anchoring::git;
 use fwd_core::durable;
 use fwd_core::intentions;
-use fwd_core::model::{Placement, PlacementView, PrincipalKind, Project, TaskView};
-use fwd_core::ops::{self, CreateDecision, CreateScope, CreateTask};
+use fwd_core::model::{MessagePriority, Placement, PlacementView, PrincipalKind, Project, TaskView};
+use fwd_core::ops::{self, CreateDecision, CreateScope, CreateTask, MessageContext};
+use fwd_core::project::Paths;
 use fwd_core::project_graph::{Followed, ProjectGraph, ProjectGraphError, Whose};
+use fwd_core::rules::{DecisionMove, Verb};
+use fwd_core::task_move::{self, Destination, MoveLock};
 use std::collections::BTreeSet;
 use std::future::{poll_fn, Future};
 use std::path::Path;
@@ -161,9 +164,9 @@ fn events_and_components(path: &Path, id: EntityId) -> Result<(i64, i64)> {
 
 /// Each maker of a record of several components makes it by one event, which carries them all: an
 /// intention its five; a quotation of its recorder's own words three, and one of someone else's
-/// words an `Attribution` beside them; a repository its two; and a scope and a decision each its two. A
-/// component given after a record's id was asked for would be in a second event, an update of the
-/// record.
+/// words an `Attribution` beside them; a repository its two; a scope and a decision each its two; and
+/// a task its seven. A component given after a record's id was asked for would be in a second event,
+/// an update of the record.
 #[tokio::test]
 async fn each_maker_makes_its_record_by_one_event_that_carries_every_component() -> Result<()> {
     let dir = tempfile::tempdir()?;
@@ -190,6 +193,9 @@ async fn each_maker_makes_its_record_by_one_event_that_carries_every_component()
     assert_eq!(events_and_components(&path, repository)?, (1, 2), "a repository");
     assert_eq!(events_and_components(&path, scope)?, (1, 2), "a scope");
     assert_eq!(events_and_components(&path, decision)?, (1, 2), "a decision");
+    let task =
+        ops::create_task(&alpha, ines, CreateTask { title: "Cap the backoff".into(), ..Default::default() }).await?;
+    assert_eq!(events_and_components(&path, task)?, (1, 7), "a task");
     Ok(())
 }
 
@@ -471,5 +477,47 @@ async fn an_intention_no_project_placed_is_a_reference_that_cannot_be_followed()
     trx.commit().await?;
     assert!(matches!(ops::reference(&alpha, placed).await?, ops::Reference::Followed { .. }));
     assert_eq!(ops::reference(&alpha, unplaced).await?, ops::Reference::NotFollowed);
+    Ok(())
+}
+
+/// Each of the four that make a message makes it by one event, which carries its four components,
+/// whatever its text names: a post, the comment that says why a task moved, a hold's among them, the one
+/// that says why a decision moved, and the one that says a task moved to another project.
+#[tokio::test]
+async fn each_maker_of_a_message_makes_it_by_one_event_that_carries_its_four_components() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("fwd.sqlite");
+    let ctx = node_on(&path).await?;
+    let alpha = ProjectGraph::ensure(ctx.clone(), uuid::Uuid::new_v4(), "alpha").await?;
+    ProjectGraph::ensure(ctx, uuid::Uuid::new_v4(), "beta").await?;
+    let ines = ops::ensure_principal(&alpha, "ines", "Ines", PrincipalKind::Human, None).await?;
+    let task = CreateTask { title: "Cap the backoff".into(), ..Default::default() };
+    let task = ops::create_task(&alpha, ines, task).await?;
+    let ruling = CreateDecision { title: "Cap retries at 30s".into(), propose: true, ..Default::default() };
+    let ruling = ops::create_decision(&alpha, ines, ruling).await?;
+
+    let on_task = MessageContext { task_id: Some(task), ..Default::default() };
+    ops::post_message(&alpha, ines, "@ines looks at it", MessagePriority::Next, on_task).await?;
+    ops::hold(&alpha, ines, task, "waits for @ines").await?;
+    ops::transition(&alpha, ines, task, Verb::Cancel, Some("@ines dropped it")).await?;
+    ops::move_decision(&alpha, ines, ruling, DecisionMove::Reject, "@ines wants no cap").await?;
+    let on_the_task = ops::messages_about(&alpha, "task", task).await?;
+    let on_the_ruling = ops::messages_about(&alpha, "decision", ruling).await?;
+    assert_eq!(
+        (on_the_task.len(), on_the_ruling.len()),
+        (3, 1),
+        "the post, the hold's, the cancellation's; the ruling's"
+    );
+    for (comment, _) in on_the_task.iter().chain(&on_the_ruling) {
+        assert_eq!(events_and_components(&path, comment.id())?, (1, 4));
+    }
+
+    let paths = Paths { runtime_dir: dir.path().join("run"), data_dir: dir.path().join("data") };
+    paths.ensure()?;
+    let lock = MoveLock::take(&paths, || panic!("no other move holds the lock")).await?;
+    let beta = Destination::named(&alpha, "beta", None).await?;
+    let moved = task_move::place(&alpha, &[task], beta, lock).await?.make(&alpha, ines, Some("@ines asked")).await?;
+    let comment = moved[0].comment.expect("the move's comment");
+    assert_eq!(events_and_components(&path, comment)?, (1, 4), "the move's to another project");
     Ok(())
 }

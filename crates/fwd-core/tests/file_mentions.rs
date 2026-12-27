@@ -5,11 +5,14 @@
 //! exists; and read again with no checkout, as a forward and an edit read a stored text.
 
 use ankurah::{policy::DEFAULT_CONTEXT, EntityId};
+use ankurah_commons::messaging::MessageView;
+use ankurah_commons::records::EditedView;
 use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::Result;
 use fwd_core::anchoring::{self, git};
 use fwd_core::durable;
 use fwd_core::file_mention::reading_files_in;
+use fwd_core::messages::MessageParts;
 use fwd_core::model::*;
 use fwd_core::ops::{self, MessageContext};
 use fwd_core::project_graph::ProjectGraph;
@@ -58,7 +61,7 @@ async fn in_checkout<F: Future>(root: &Path, work: F) -> F::Output {
 
 /// What the stored text of `message` names, in order.
 async fn named(graph: &ProjectGraph, message: EntityId) -> Result<Vec<Named>> {
-    let m: MessageView = graph.get(message).await?;
+    let (_, m): (PlacementView, MessageView) = graph.get(message).await?;
     Ok(references::stored_named(&ops::text(m.content())?).into_iter().map(|(_, n)| n).collect())
 }
 
@@ -88,7 +91,7 @@ async fn a_file_is_named_on_disk_in_the_index_and_at_a_commit() -> Result<()> {
     assert_eq!((a.path()?, a.whole_file()?), ("docs/using-fwd.md".to_string(), Some(true)));
     let blob = git(&root, &["hash-object", "docs/using-fwd.md"])?.trim().to_string();
     assert_eq!(a.basis_blob()?, Some(blob), "the highlight holds the file as it stood on disk");
-    let stored: MessageView = graph.get(m).await?;
+    let (_, stored): (PlacementView, MessageView) = graph.get(m).await?;
     assert_eq!(
         ops::text(stored.content())?,
         format!("The primer is [[{}@worktree]], the how-to.", on_disk.id.to_base64()),
@@ -168,7 +171,7 @@ async fn an_existing_whole_file_highlight_is_the_one_a_mention_names() -> Result
     assert_eq!(whole_files(&graph).await?, before, "no highlight made");
 
     // Each is named with its version when the text is read.
-    let stored: MessageView = graph.get(m).await?;
+    let (_, stored): (PlacementView, MessageView) = graph.get(m).await?;
     let text = ops::text(stored.content())?;
     let short: String = head.chars().take(7).collect();
     assert_eq!(
@@ -214,7 +217,7 @@ async fn a_file_not_there_is_refused_naming_it_and_the_text_writes_nothing() -> 
     let err = refused("[[docs/using-fwd.md]] and [[zzzzzzzz]]").await.expect_err("a typo").to_string();
     assert!(err.contains("`[[zzzzzzzz]]`"), "{err}");
     assert_eq!(whole_files(&graph).await?, before, "a refused text makes no highlight");
-    assert!(graph.all::<MessageView>().await?.is_empty(), "nor a message");
+    assert!(graph.all::<(PlacementView, MessageParts)>().await?.is_empty(), "nor a message");
     Ok(())
 }
 
@@ -245,7 +248,7 @@ async fn a_stored_file_mention_reads_again_with_no_checkout_keeping_its_version(
     let (root, head) = checkout(dir.path())?;
     let m = post_in(&graph, &root, me, "The primer is [[docs/using-fwd.md@HEAD]].").await?;
     let [file] = named(&graph, m).await?.try_into().expect("one reference");
-    let stored: MessageView = graph.get(m).await?;
+    let (_, stored): (PlacementView, MessageView) = graph.get(m).await?;
     let text = ops::text(stored.content())?;
 
     // A forward quotes the stored text, and posts it with no checkout to read.
@@ -259,9 +262,9 @@ async fn a_stored_file_mention_reads_again_with_no_checkout_keeping_its_version(
     let start: String = file.id.to_base64().chars().take(8).collect();
     assert_eq!(editable, format!("The primer is [[{start}@{head}]]."));
     ops::edit_message(&graph, me, m, &editable).await?;
-    let after: MessageView = graph.get(m).await?;
-    assert_eq!(ops::text(after.content())?, text, "the same text");
-    assert_eq!(after.edited()?, None, "an edit that changes nothing marks nothing");
+    let (after, said): (PlacementView, MessageView) = graph.get(m).await?;
+    assert_eq!(ops::text(said.content())?, text, "the same text");
+    assert!(graph.component_of::<EditedView>(&after).await?.is_none(), "an edit that changes nothing marks nothing");
     ops::edit_message(&graph, me, m, &format!("The staged primer is [[{start}@index]].")).await?;
     assert_eq!(
         named(&graph, m).await?,

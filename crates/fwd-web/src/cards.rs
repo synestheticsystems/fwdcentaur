@@ -15,7 +15,7 @@ use crate::session::{self, graph};
 use crate::store::{self, Arrivals};
 use crate::thread::{Hooks, ThreadState};
 use crate::waiting::Sorted;
-use crate::{keys, notification_card, speech, whose};
+use crate::{keys, message_row, notification_card, speech, whose};
 use ankurah::signals::{Get as AnkurahGet, Peek, SubscriptionGuard};
 use ankurah::{EntityId, LiveQuery};
 use futures::future::{select, Either};
@@ -375,7 +375,7 @@ impl Page {
                 let originator: Value = newest.originator().ok()?.into();
                 let text = id_at(&originator["message_id"])
                     .and_then(store::message)
-                    .map(|m| ops::text(m.content()).unwrap_or_default())
+                    .map(|(_, (said, ..))| ops::text(said.content()).unwrap_or_default())
                     .unwrap_or_default();
                 return Some(format!("{why}. {text}"));
             }
@@ -386,7 +386,7 @@ impl Page {
                 let newest = sorted.with_untracked(|s| s.row(subject).and_then(|r| r.newest_request()))?;
                 let newest = untrack(|| self.notifications.get(newest))?;
                 let why = notification_card::sentence(self.whose, &newest);
-                let text = store::message(subject).map(|m| ops::text(m.content()).unwrap_or_default());
+                let text = store::message(subject).map(|(_, (said, ..))| ops::text(said.content()).unwrap_or_default());
                 return Some(match text {
                     Some(text) => format!("{why}. {text}"),
                     None => why,
@@ -394,9 +394,10 @@ impl Page {
             }
             Item::Section(_) | Item::Fold(_) => return None,
         };
-        let author = message.author().ok().and_then(|a| a.id().ok()).map(store::handle_of).unwrap_or_default();
-        let priority = message.priority().map(|p| p.to_string()).unwrap_or_default();
-        Some(format!("{author}, priority {priority}. {}", ops::text(message.content()).unwrap_or_default()))
+        let author = message_row::author(&message);
+        let (_, (said, _, routing)) = &message;
+        let priority = routing.priority().map(|p| p.to_string()).unwrap_or_default();
+        Some(format!("{author}, priority {priority}. {}", ops::text(said.content()).unwrap_or_default()))
     }
 
     /// What a card's rows and the page tell each other. A reply sent from an inbox card, or a move

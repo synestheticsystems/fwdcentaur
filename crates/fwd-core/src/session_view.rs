@@ -22,7 +22,7 @@
 //! active tasks, the questions asked of it and then the tasks assigned to it that it works on now;
 //! its backlog, the tasks assigned to it that are next up; its tasks on hold; and what waits on
 //! others, the open questions it asked of anyone else or of no one in particular. Which of the
-//! three a task stands in is `fwd context`'s rule too (`ShownStatus::listed_as`). Its unread
+//! three a task stands in is `fwd context`'s rule too (`TaskStatus::listed_as`). Its unread
 //! notifications are counted on its group, and the ready tasks are not in the view. A retired
 //! principal is left out, but for the tasks it left on hold, which stand in a group of its own
 //! after the others, so that work an agent parked before its job ended stays in view until someone
@@ -42,12 +42,13 @@ pub use person::{Person, Reader};
 pub use text::one_line;
 
 use crate::live_read::LiveRead;
-use crate::model::PrincipalKind;
+use crate::messages::MessageParts;
+use crate::model::{PlacementView, PrincipalKind, TaskStatus};
 use crate::naming;
 use crate::project_graph::{ProjectGraph, ProjectGraphError, ProjectRecord};
 use crate::reason;
 use crate::route::{page_path, Route};
-use crate::rules::{ListedAs, ShownStatus};
+use crate::rules::ListedAs;
 use crate::session_key;
 use crate::subject;
 use crate::working_set::{self, Addressee, Extent, Holding, Known, Party, Record, SectionKind, SessionHoldings};
@@ -189,9 +190,9 @@ pub struct Row {
     /// The task the row is about: a question's, where it was asked about one; none for any other
     /// row.
     pub about: Option<About>,
-    /// The first words of the reason of its hold, plain text on one line, for a task shown on hold;
-    /// none for any other row, and none for a hold an earlier build stored with a blank reason. The
-    /// first of `lines` gives the reason whole.
+    /// The first words of the reason of its hold, plain text on one line, for a task on hold;
+    /// none for any other row, and none for a hold with no reason or a blank one. The first of `lines`
+    /// gives the reason whole.
     pub hold_reason: Option<String>,
     /// What the row is tagged with, one of them, the only one with an `at`, saying when it was last
     /// touched: a question's is the tag that says when it was asked, while it stands as it was
@@ -353,14 +354,15 @@ pub struct Held {
     quoted: Vec<EntityId>,
 }
 
-/// What a working set is read for the view: no ready tasks, and the unread notifications counted
-/// rather than listed.
+/// What a working set is read for the view: no ready tasks, the unread notifications counted rather
+/// than listed, and the tasks on hold with their reasons.
 fn extent() -> Extent {
     Extent {
         sections: vec![SectionKind::AskedOfYou, SectionKind::YouAsked, SectionKind::Assigned, SectionKind::Unread],
         ready_in: None,
         ready: 0,
         unread: 0,
+        hold_reasons: true,
     }
 }
 
@@ -394,7 +396,10 @@ pub async fn read(graph: &ProjectGraph, named: &str, reader: Reader<'_>) -> Resu
     for question in waiting {
         let answers = graph.answers_to(question).await?;
         // An answer whose author cannot be read is not known to be the person's.
-        if answers.iter().any(|m| m.author().ok().and_then(|r| r.id().ok()).is_some_and(|author| person.is(author))) {
+        let by_the_person = |(_, (_, written, _)): &(PlacementView, MessageParts)| {
+            written.by().ok().and_then(|r| r.id().ok()).is_some_and(|author| person.is(author))
+        };
+        if answers.iter().any(by_the_person) {
             person.answered.insert(question);
         }
     }
@@ -452,10 +457,11 @@ impl Held {
     /// The live queries whose changes can change the view: the projects, the records of the
     /// conversation the view was asked for by, where it was asked for by one, which say the
     /// session it belongs to ([`Held::conversation_records`]), each project's principals bound to the
-    /// session, each principal's working set, the tasks of the session's retired principals, read
-    /// at once, the threads of the questions asked of the person, the task each question is about,
-    /// the intentions assigned to the principals of the session's own thread, each of those
-    /// intentions with the relations that join its quotations to it, and each record they join.
+    /// session, each principal's working set, with the comments on its tasks on hold, the tasks of the
+    /// session's retired principals, read at once, with the comments on those they left on hold, the
+    /// threads of the questions asked of the person, the task each question is about, the intentions
+    /// assigned to the principals of the session's own thread, each of those intentions with the
+    /// relations that join its quotations to it, and each record they join.
     pub fn live_reads(&self) -> BTreeSet<LiveRead> {
         let mut reads = BTreeSet::from([LiveRead::Projects]);
         reads.extend(self.conversation_records.clone());
@@ -479,6 +485,7 @@ impl Held {
         if !self.retired.is_empty() {
             reads.insert(LiveRead::TasksAssignedToAny(self.retired.clone()));
         }
+        reads.extend(self.left_on_hold.iter().flat_map(Holding::live_hold_reasons));
         reads.extend(
             self.assigned.iter().flat_map(|id| [LiveRead::AssignedIntention(*id), LiveRead::QuotationsOf(*id)]),
         );
@@ -621,7 +628,7 @@ impl Held {
         };
         let mut tags = vec![Tag::plain(&what), Tag::plain(&h.project.name)];
         if !own_thread {
-            let doing = h.assigned().find(|(_, status)| *status == ShownStatus::InProgress);
+            let doing = h.assigned().find(|(_, status)| *status == TaskStatus::InProgress);
             tags.extend(doing.map(|(r, _)| Tag::plain(&self.cited.plain(&r.title))));
             let active = h.assigned().filter(|(_, status)| status.listed_as() == Some(ListedAs::Active)).count();
             tags.push(Tag::plain(&match active {
@@ -690,19 +697,19 @@ impl Held {
         row
     }
 
-    /// `r`, a task assigned to `h`'s principal, as a row tagged by the status it is shown with. One
-    /// on hold stands under a heading that says so, and no tag of its says it again: the row
-    /// carries the first words of the reason of its hold ([`Row::hold_reason`]), its references
-    /// named, and a line before its own text gives the reason whole; a hold an earlier build stored
-    /// with a blank reason has neither. Its last tag says when it was last touched: when it last
-    /// changed, which is no earlier than its assignment to the principal.
-    fn task_row(&self, h: &Holding, r: &Record, status: ShownStatus, page: &str) -> Row {
+    /// `r`, a task assigned to `h`'s principal, as a row tagged by its status. One on hold stands
+    /// under a heading that says so, and no tag of its says it again: the row carries the first words of
+    /// the reason of its hold ([`Row::hold_reason`]), its references named, and a line before its own
+    /// text gives the reason whole; a hold with no reason, or a blank one, has neither. Its last tag says
+    /// when it was last touched: when it last changed, which is no earlier than its assignment to the
+    /// principal.
+    fn task_row(&self, h: &Holding, r: &Record, status: TaskStatus, page: &str) -> Row {
         let reason = match status {
-            ShownStatus::OnHold => r.hold_reason().map(str::trim).filter(|reason| !reason.is_empty()),
+            TaskStatus::OnHold => r.hold_reason().map(str::trim).filter(|reason| !reason.is_empty()),
             _ => None,
         };
         let tags = match status {
-            ShownStatus::OnHold => Vec::new(),
+            TaskStatus::OnHold => Vec::new(),
             status => vec![Tag::plain(&status_words(status))],
         };
         let mut row = self.row(h, r, RowKind::Task, &self.cited.plain(&r.title), r.text.as_deref(), tags, page);
@@ -837,9 +844,9 @@ impl Tag {
     }
 }
 
-/// The status a task is shown with as a person reads it, as a task's row is tagged by it:
-/// `in progress`, not `in_progress`.
-pub fn status_words(status: ShownStatus) -> String {
+/// A task's status as a person reads it, as a task's row is tagged by it: `in progress`, not
+/// `in_progress`.
+pub fn status_words(status: TaskStatus) -> String {
     status.to_string().replace('_', " ")
 }
 

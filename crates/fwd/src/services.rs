@@ -20,6 +20,7 @@ use ankurah::component::Views;
 use ankurah::signals::Subscribe;
 use ankurah::{EntityId, LiveQuery};
 use anyhow::{anyhow, Result};
+use fwd_core::messages::MessageParts;
 use fwd_core::model::*;
 use fwd_core::project_graph::{NodeGraph, ProjectGraph};
 use fwd_core::{ops, routing};
@@ -34,7 +35,7 @@ use tracing::{info, warn};
 /// event its view may already show a later change. Read then, a creation and a move made right
 /// after it would show the same status twice, and no one would be told of the move.
 enum Event {
-    Message(MessageView),
+    Message((PlacementView, MessageParts)),
     TaskAdded(TaskView, Option<TaskStatus>, Assigned),
     TaskUpdated(TaskView, Option<TaskStatus>, Assigned),
     Relation(RelationView),
@@ -49,7 +50,7 @@ impl Event {
     /// The graph of the project the record that changed is in now, whose rules route the change.
     fn graph(&self, node: &NodeGraph) -> Result<ProjectGraph> {
         Ok(match self {
-            Event::Message(m) => node.graph_of(m),
+            Event::Message((placement, _)) => node.graph_of(placement),
             Event::TaskAdded(t, ..) | Event::TaskUpdated(t, ..) => node.graph_of(t),
             Event::Relation(r) => node.graph_of(r),
             Event::DecisionAdded(d, _) | Event::DecisionUpdated(d, _) => node.graph_of(d),
@@ -78,7 +79,7 @@ impl Assigned {
 
 /// Keeps the subscriptions and the worker alive; drop to stop routing.
 pub struct Routing {
-    _messages: LiveQuery<MessageView>,
+    _messages: LiveQuery<(PlacementView, MessageParts)>,
     _tasks: LiveQuery<TaskView>,
     _relations: LiveQuery<RelationView>,
     _decisions: LiveQuery<DecisionView>,
@@ -94,7 +95,7 @@ pub async fn start(node: NodeGraph) -> Result<Routing> {
 
     let statuses = Statuses::seed(&node).await?;
 
-    let messages = node.query_all::<MessageView>()?;
+    let messages = node.query_all::<(PlacementView, MessageParts)>()?;
     let tasks = node.query_all::<TaskView>()?;
     let relations = node.query_all::<RelationView>()?;
     let decisions = node.query_all::<DecisionView>()?;
@@ -108,7 +109,7 @@ pub async fn start(node: NodeGraph) -> Result<Routing> {
     let mut guards = Vec::new();
     {
         let tx = tx.clone();
-        guards.push(messages.subscribe(move |cs: ChangeSet<MessageView>| {
+        guards.push(messages.subscribe(move |cs: ChangeSet<(PlacementView, MessageParts)>| {
             tracing::debug!(
                 initial = cs.initial().len(),
                 added = cs.added().len(),
@@ -244,7 +245,7 @@ async fn worker(node: NodeGraph, mut rx: mpsc::UnboundedReceiver<Event>, mut sta
     while let Some(event) = rx.recv().await {
         // Creation events are routed once per entity, whatever the change set reports.
         let key = match &event {
-            Event::Message(m) => Some(m.id()),
+            Event::Message((placement, _)) => Some(placement.id()),
             Event::TaskAdded(t, ..) => Some(t.id()),
             Event::Relation(r) => Some(r.id()),
             Event::DecisionAdded(d, _) => Some(d.id()),
@@ -616,7 +617,8 @@ mod tests {
         let edge = ops::add_step(&graph, alice, review, highlight).await?;
         let on = MessageContext { anchor_id: Some(highlight), ..Default::default() };
         let comment = ops::post_message(&graph, alice, "look here", MessagePriority::Next, on).await?;
-        let (step, said): (RelationView, MessageView) = (graph.get(edge).await?, graph.get(comment).await?);
+        let step: RelationView = graph.get(edge).await?;
+        let said: (PlacementView, MessageParts) = graph.get(comment).await?;
         route(
             &node,
             vec![
@@ -648,7 +650,7 @@ mod tests {
         let it = intentions::create(&graph, alice, "Readers keep their place", words, Some(daniel)).await?;
         intentions::assign(&graph, alice, &it, alice).await?;
         intentions::withdraw(&graph, daniel, &it, "not my intention", None, None).await?;
-        let comment = graph.all::<MessageView>().await?.pop().expect("the withdrawal's comment");
+        let comment = graph.all::<(PlacementView, MessageParts)>().await?.pop().expect("the withdrawal's comment");
         route(&node, vec![Event::Message(comment)]).await?;
         let unread = ops::inbox(&graph, alice, true).await?;
         assert_eq!(unread.len(), 1);
@@ -1102,6 +1104,38 @@ mod tests {
             routed.extend(m);
         }
         assert_eq!(routed, vec![fresh]);
+        Ok(())
+    }
+
+    /// A message's first edit and its first resolving, each of which gives it a component it did not carry,
+    /// are changes of a message the standing query holds: routing takes the message once, as it is
+    /// posted, and neither of the two.
+    #[tokio::test]
+    async fn a_message_is_routed_as_it_is_posted_and_not_as_it_is_edited_or_resolved() -> Result<()> {
+        let (node, graph) = project().await?;
+        let ines = ops::ensure_principal(&graph, "ines", "Ines", PrincipalKind::Human, None).await?;
+        let query = node.query_all::<(PlacementView, MessageParts)>()?;
+        query.wait_initialized().await?;
+        let (tx, mut changes) = mpsc::unbounded_channel();
+        let _guard = query.subscribe(move |cs: ChangeSet<(PlacementView, MessageParts)>| {
+            let routed: Vec<EntityId> = made(&cs).iter().map(|(placement, _)| placement.id()).collect();
+            let _ = tx.send((routed, cs.updated().len()));
+        });
+        let about_nothing = MessageContext::default();
+        let posted = ops::post_message(&graph, ines, "Name the page.", MessagePriority::Next, about_nothing).await?;
+        ops::edit_message(&graph, ines, posted, "Name each page.").await?;
+        ops::resolve_message(&graph, ines, posted).await?;
+
+        // The minute only detects a change that never comes.
+        let (mut routed, mut updates) = (Vec::new(), 0);
+        while updates < 2 {
+            let (made, updated) = tokio::time::timeout(std::time::Duration::from_secs(60), changes.recv())
+                .await?
+                .ok_or_else(|| anyhow!("the query ended"))?;
+            routed.extend(made);
+            updates += updated;
+        }
+        assert_eq!(routed, vec![posted]);
         Ok(())
     }
 }

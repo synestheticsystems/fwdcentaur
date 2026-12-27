@@ -21,14 +21,15 @@ ankurah                = { version = "0.10.2", default-features = false, feature
 ankurah-storage-sqlite = "0.10.2"
 ankurah-websocket-server = "0.10.2"
 ankurah-websocket-client = "0.10.2"
-# The shared component definitions fwd's intentions are built on, pinned by hash
-# (docs/DECISIONS.md, D23: fwdcentaur tracks the storage-engine-contract line, pinned by hash), since
-# the Commons is not published; this commit builds on any release compatible with Ankurah 0.10.2, so
-# Cargo gives it the crates above. Each component carries its minted definition, which a node installs
-# at the component's first use. `text` holds the quotation that says whose words an intention's
-# description holds, and `git` the repository a project records. `no-ffi` keeps the Commons' components
-# out of the bindings the page's build and a build with `uniffi` make for fwd's own.
-ankurah-commons        = { git = "https://github.com/ankurah/commons", rev = "0af4df6df043e6662bb06644abcd71ce98a82d40", default-features = false, features = ["cognition", "git", "identity", "records", "text", "no-ffi"] }
+# The shared component definitions fwd's intentions, its messages and a task's parts are built on,
+# pinned by hash (docs/DECISIONS.md, D23: fwdcentaur tracks the storage-engine-contract line, pinned
+# by hash), since the Commons is not published; this commit builds on any release compatible with
+# Ankurah 0.10.2, so Cargo gives it the crates above. Each component carries its minted definition,
+# which a node installs at the component's first use. `messaging` holds what a message says and what it
+# answers, `text` the quotation that says whose words an intention's description holds, and `git` the
+# repository a project records. `no-ffi` keeps the Commons' components out of the bindings the page's
+# build and a build with `uniffi` make for fwd's own.
+ankurah-commons        = { git = "https://github.com/ankurah/commons", rev = "0af4df6df043e6662bb06644abcd71ce98a82d40", default-features = false, features = ["cognition", "git", "identity", "messaging", "records", "text", "no-ffi"] }
 # The connection pool ankurah-storage-sqlite is built on, the same major: the CLI builds the pool
 # of its in-memory store itself (crates/fwd-core/src/daemon.rs, `ephemeral_store`).
 bb8                    = "0.9"

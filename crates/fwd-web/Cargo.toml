@@ -25,8 +25,9 @@ fwd-core = { path = "../fwd-core", default-features = false, features = ["wasm"]
 # built with it all the same, since Ankurah's wasm socket client below turns it on whatever this line
 # asks.
 ankurah = { version = "0.10.2", default-features = false, features = ["core", "derive", "wasm"] }
-# The shared components the page names a record's views by (`TitleView`).
-ankurah-commons = { git = "https://github.com/ankurah/commons", rev = "0af4df6df043e6662bb06644abcd71ce98a82d40", default-features = false, features = ["cognition", "git", "identity", "records", "text", "no-ffi"] }
+# The shared components the page names a record's views by (`TitleView`); `messaging` holds what a
+# message says and what it answers.
+ankurah-commons = { git = "https://github.com/ankurah/commons", rev = "0af4df6df043e6662bb06644abcd71ce98a82d40", default-features = false, features = ["cognition", "git", "identity", "messaging", "records", "text", "no-ffi"] }
 # Leptos reads Ankurah signals through the reactive_graph bridge (ReactiveGraphObserver), not
 # the React bindings: never turn on `ankurah/react` here.
 ankurah-signals = { version = "0.10.2", features = ["reactive-graph"] }

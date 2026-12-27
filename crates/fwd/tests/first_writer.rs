@@ -3,9 +3,10 @@
 //! or a property's as it stores a record of it waits one second for each, in case the name is on its
 //! way, and then names the table or the column by an id for as long as the store lasts. A client's
 //! own definition of a component the Commons mint never reaches the daemon, so the daemon knows them
-//! only because it binds them before anyone joins it, at every start (`fwd_core::durable`): the
-//! store here is a standing one, which a build that knew none of them wrote. What a wait leaves
-//! behind is read from the daemon's store, and not a time, which a loaded machine stretches.
+//! because it binds each before anyone joins it, at every start (`fwd_core::durable`, where that is
+//! tested: routing's standing query of messages would install `Message` and `Created` too). The store
+//! here is a standing one, which a build that knew none of them wrote. What a wait leaves behind is
+//! read from it, and not a time, which a loaded machine stretches.
 
 mod common;
 
@@ -14,12 +15,12 @@ use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::{anyhow, Result};
 use common::Scratch;
 use fwd_core::daemon::{self, Autostart};
-use fwd_core::model::{AgentRole, PrincipalKind};
+use fwd_core::model::{AgentRole, MessagePriority, PrincipalKind};
 use fwd_core::project::{self, NamedProject, Paths};
 use fwd_core::project_graph::ProjectGraph;
 use fwd_core::{
     intentions,
-    ops::{self, CreateScope},
+    ops::{self, CreateScope, CreateTask, MessageContext},
 };
 use rusqlite::{Connection, OpenFlags};
 use std::collections::BTreeSet;
@@ -79,12 +80,11 @@ impl Store {
     }
 }
 
-/// The nine components of the Commons that fwd writes, each with the write that is its first use
-/// here: a scope, whose title is the first `Title`; an intention recorded in someone else's words,
-/// with the quotation of them; its rewording; its end; and a repository that code is anchored in.
-/// Someone else's words come before any other of an intention, since the daemon binds `Attribution`
-/// itself once it routes a comment on an intention, as a rewording writes one, to whoever's words it
-/// is in.
+/// The fourteen components of the Commons that fwd writes, each with the write that is its first use
+/// here: a message posted, edited and resolved; a scope, whose title is the first `Title`; an
+/// intention recorded in someone else's words, with the quotation of them; a repository that code is
+/// anchored in; and a task, with its why, its done-when, its priority and its labels, beside the title
+/// a scope had written before it and the description an intention had.
 #[tokio::test]
 async fn a_client_is_the_first_in_a_store_to_write_each_of_the_commons_components_and_waits_for_none() -> Result<()> {
     let root = Scratch::new()?;
@@ -101,21 +101,26 @@ async fn a_client_is_the_first_in_a_store_to_write_each_of_the_commons_component
     let tide = ops::add_principal(graph, "impl-tide", Some(AgentRole::Implementer), None, None, None, None).await?;
     let mut store = Store { had: tables_and_columns(&paths)?.0, paths: paths.clone() };
 
+    let about_nothing = MessageContext::default();
+    let posted = ops::post_message(graph, ines, "Name the page.", MessagePriority::Next, about_nothing).await?;
+    store.first_used("posting a message", &["message", "created"])?;
+    ops::edit_message(graph, ines, posted, "Name each page.").await?;
+    store.first_used("editing a message", &["edited"])?;
+    ops::resolve_message(graph, ines, posted).await?;
+    store.first_used("resolving a message", &["closed"])?;
     ops::create_scope(graph, ines, CreateScope { title: "Reading".into(), ..Default::default() }).await?;
     store.first_used("making a scope", &["scope", "title"])?;
     let words = "The list stays.".to_string();
-    let hers = intentions::create(graph, tide, "Readers keep their place", words, Some(ines)).await?;
-    let made = ["intention", "description", "created", "quotation", "attribution"];
+    intentions::create(graph, tide, "Readers keep their place", words, Some(ines)).await?;
+    let made = ["intention", "description", "quotation", "attribution"];
     store.first_used("recording an intention in someone else's words", &made)?;
-    intentions::reword(graph, ines, &hers, Some("Readers keep their places"), None, None, None).await?;
-    store.first_used("rewording an intention", &["edited"])?;
-    intentions::fulfil(graph, ines, &hers, Some("shipped"), None, None).await?;
-    store.first_used("ending an intention", &["closed"])?;
     for args in [&["init", "-q"][..], &["remote", "add", "origin", "git@example.com:acme/simulator.git"]] {
         fwd_core::anchoring::git(&checkout, args)?;
     }
     ops::ensure_repo(graph, &checkout).await?;
     store.first_used("recording a repository", &["repository"])?;
+    ops::create_task(graph, ines, CreateTask { title: "Cap the backoff".into(), ..Default::default() }).await?;
+    store.first_used("filing a task", &["reason", "acceptancecriteria", "priority", "labels"])?;
 
     drop(client);
     match daemon::stop(&paths).await? {

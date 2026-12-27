@@ -1,0 +1,175 @@
+//! Messages: a comment, a question, a reply, a forward, or the comment that records why something
+//! moved. Free text, durable, visible, with a status; some ask a question or make a proposal, which is
+//! the writer's choice and not a type.
+//!
+//! Each is one entity, which carries four components from its making, whatever it says: fwd's
+//! `Placement`, which names its project; the Commons' `Message`, what it says and what it answers, and
+//! `Created`, who wrote it and when; and fwd's own `MessageRouting`, what it is about, whom it asks and
+//! whether it is still open. A read hands out the views of the four, `(PlacementView, MessageParts)`,
+//! and finds no message that lacks one of them, so every message fwd makes is made by [`create`].
+//!
+//! A message carries more once there is something for it to say (`crate::lifecycle`): the Commons'
+//! `Edited` from its first edit on, and `Closed` from its first resolving on; and one that a migration
+//! made carries its mark (`crate::migrated`). No read of whole messages names one of these, since it
+//! would find no other message: each is read from the message it may be on, through
+//! `ProjectGraph::component_of`.
+//!
+//! What replaces a message's text ([`edit`]) and what resolves it or makes it active again
+//! ([`set_status`]) stand here too. Who may write or change one, and what a text's references name, is
+//! decided before, by the operation that calls these (`ops::post_message`, `ops::edit_message`,
+//! `ops::resolve_message`).
+
+mod mention;
+
+pub use mention::{mention_ordinal, EDITED_KEY};
+
+use crate::lifecycle;
+use crate::model::*;
+use crate::project_graph::{Followed, ProjectGraph, ProjectTransaction};
+use ankurah::property::{Json, PropertyAccessError, PropertyError, Ref};
+use ankurah::EntityId;
+use ankurah_commons::messaging::{Message, MessageView};
+use ankurah_commons::records::{CreatedView, EditedView};
+use anyhow::Result;
+use mention::{write_mentions, WrittenBy};
+use serde_json::{json, Value};
+
+/// The components every message carries beside its placement, which a read takes it by.
+pub type MessageParts = (MessageView, CreatedView, MessageRoutingView);
+
+/// A message to be made ([`create`]).
+pub(crate) struct NewMessage<'a> {
+    pub(crate) author: EntityId,
+    /// Its text as it is stored, each reference in it as `[[<full id>]]`.
+    pub(crate) text: String,
+    /// What the text's references name, in the order the text places them.
+    pub(crate) named: &'a [EntityId],
+    pub(crate) priority: MessagePriority,
+    pub(crate) task: Option<EntityId>,
+    pub(crate) anchor: Option<EntityId>,
+    pub(crate) scope: Option<EntityId>,
+    pub(crate) decision: Option<EntityId>,
+    /// The message it answers, and the first message of the thread that one is in.
+    pub(crate) reply_to: Option<EntityId>,
+    pub(crate) thread: Option<EntityId>,
+    /// A JSON object: whom it asks, among the rest (`MessageRouting::context`).
+    pub(crate) context: Value,
+}
+
+impl<'a> NewMessage<'a> {
+    /// A comment by `author` that asks no one, answers nothing and is on nothing: what the comment that
+    /// records a move is made from, which says besides what it is on.
+    pub(crate) fn comment(author: EntityId, text: String, named: &'a [EntityId]) -> NewMessage<'a> {
+        NewMessage {
+            author,
+            text,
+            named,
+            priority: MessagePriority::Next,
+            task: None,
+            anchor: None,
+            scope: None,
+            decision: None,
+            reply_to: None,
+            thread: None,
+            context: json!({}),
+        }
+    }
+}
+
+/// Makes `message` in `trx`, in the transaction's project, as one written at `at`, with a `mention`
+/// relation to each thing its text names. The message's id. Its four components are given in the one
+/// creation, before its id is asked for, which settles the event that makes it.
+pub(crate) async fn create(trx: &ProjectTransaction, message: NewMessage<'_>, at: i64) -> Result<EntityId> {
+    let said = Message {
+        content: message.text,
+        reply_to: message.reply_to.map(Ref::new),
+        thread: message.thread.map(Ref::new),
+    };
+    let routing = MessageRouting {
+        priority: message.priority,
+        status: MessageStatus::Active,
+        task: message.task.map(Ref::new),
+        anchor: message.anchor.map(Ref::new),
+        scope: message.scope.map(Ref::new),
+        decision: message.decision.map(Ref::new),
+        context: Json::new(message.context),
+    };
+    let written = lifecycle::created(message.author, at);
+    let (made, ..) = trx.create(&(Placement { project: trx.project() }, said, written, routing)).await?;
+    let id = made.id();
+    write_mentions(trx, message.author, id, message.named, WrittenBy::Post, at).await?;
+    Ok(id)
+}
+
+/// When the message `written` says it was, in milliseconds since the Unix epoch, as fwd's own times are.
+pub fn written_at(written: &CreatedView) -> Result<i64, PropertyAccessError> {
+    Ok(written.created()?.unix_millis())
+}
+
+/// When a message's text was last changed, as its `Edited` says, in milliseconds since the Unix epoch, and
+/// by whom: its author, or an agent that succeeded its author, by whose name a reader knows whose words
+/// the text holds now. No one is named on a message last edited before 2026-09-30, when only its author
+/// edited one.
+pub fn last_edit(edited: &EditedView) -> Result<(i64, Option<EntityId>), PropertyAccessError> {
+    let by = edited.by()?.map(|by| by.id().map_err(PropertyError::from)).transpose()?;
+    Ok((edited.edited()?.unix_millis(), by))
+}
+
+/// `messages`, as a read gave them, in the order a list of them comes in: the one written first first,
+/// and two of one millisecond by their ids, since a read promises no order. One whose time cannot be
+/// read comes first.
+pub fn oldest_first(mut messages: Vec<(PlacementView, MessageParts)>) -> Vec<(PlacementView, MessageParts)> {
+    messages.sort_by_cached_key(|(placement, (_, written, _))| (written_at(written).unwrap_or(0), placement.id()));
+    messages
+}
+
+/// Who wrote the message `id`, wherever in the node it is; none when the node holds no such message.
+pub(crate) async fn author_of(graph: &ProjectGraph, id: EntityId) -> Result<Option<EntityId>> {
+    // The routing says that the record is a message: an intention has a placement and a maker too.
+    type Written = (PlacementView, (CreatedView, MessageRoutingView));
+    Ok(match graph.follow::<Written>(id).await? {
+        Followed::Held { found: (_, (written, _)), .. } => Some(written.by()?.id()?),
+        Followed::NotHeld => None,
+    })
+}
+
+/// Replaces the text of the message `message` places, one of `graph`'s project, with `text`, as `by`,
+/// in one transaction with who edited it and when and with the `mention` relations that `named`, what
+/// the new text's references name, asks for.
+pub(crate) async fn edit(
+    graph: &ProjectGraph,
+    message: &PlacementView,
+    by: EntityId,
+    text: &str,
+    named: &[EntityId],
+) -> Result<()> {
+    let before = graph.relations_from(message.id(), Some(RelationKind::Mention)).await?;
+    let at = crate::now_ms();
+    let trx = graph.begin();
+    trx.edit_part::<Message>(message).await?.content()?.replace(text)?;
+    lifecycle::record_edit(graph, &trx, message, by, at).await?;
+    write_mentions(&trx, by, message.id(), named, WrittenBy::Edit { before }, at).await?;
+    Ok(trx.commit().await?)
+}
+
+/// Moves the message `message` places, one of `graph`'s project, to `status` in `trx`, and says so in the
+/// Commons' words beside it: resolved, by `by` at `at`, or open again, as one made active is. Readers go
+/// by the status.
+pub(crate) async fn set_status(
+    graph: &ProjectGraph,
+    trx: &ProjectTransaction,
+    message: &PlacementView,
+    status: MessageStatus,
+    by: EntityId,
+    at: i64,
+) -> Result<()> {
+    trx.edit_part::<MessageRouting>(message).await?.status()?.set(&status)?;
+    match status {
+        MessageStatus::Active => lifecycle::record_reopening(graph, trx, message).await?,
+        MessageStatus::Resolved | MessageStatus::Deleted => {
+            let closed = lifecycle::closed(by, at, status.to_string(), None);
+            lifecycle::record_ending(graph, trx, message, closed).await?;
+        }
+    }
+    Ok(())
+}

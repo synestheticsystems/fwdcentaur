@@ -12,18 +12,24 @@ use super::*;
 /// holds it, which is read from a node, in crates/fwd-core/tests/session_view/; one fwd cannot
 /// find gives nothing to listen to. The tasks of the session's retired principals are listened to
 /// as one read, those of a principal that left nothing on hold among them, and a retired
-/// principal's working set is not.
+/// principal's working set is not. The comments on each task on hold are listened to, one that a
+/// retired principal left among them, whether or not the task is shown as a row, and those on no
+/// other task.
 #[test]
 fn the_live_reads_cover_what_the_document_is_made_from() {
     let mut about_a_task = ask(11, by(to(30)), 0);
     about_a_task.about = Some(id(98));
     let asked = vec![ask(10, by(to(1)), 0), about_a_task];
-    let sections = vec![section(SectionKind::YouAsked, asked), section(SectionKind::Assigned, Vec::new())];
-    let mut view = held(vec![holding(20, "lead-sam", "main", sections, 0)], person(&[id(10)]));
+    let assigned = vec![on_hold(41, "waits for the review", ""), task(42, TaskStatus::InProgress, "", 0)];
+    let unread = Section { unreadable: vec![id(43)], ..section(SectionKind::Assigned, assigned) };
+    let sections = vec![section(SectionKind::YouAsked, asked), unread];
+    let lead = Holding { on_hold: vec![id(41), id(43)], ..holding(20, "lead-sam", "main", sections, 0) };
+    let mut view = held(vec![lead], person(&[id(10)]));
     view.assigned = vec![id(50), id(51)];
     view.quoted = vec![id(60)];
     let left = vec![section(SectionKind::Assigned, vec![on_hold(40, "waits for the merge", "")])];
-    view.left_on_hold = vec![Holding { sections: left, ..holding(70, "impl-done", "a2", Vec::new(), 0) }];
+    view.left_on_hold =
+        vec![Holding { sections: left, on_hold: vec![id(40)], ..holding(70, "impl-done", "a2", Vec::new(), 0) }];
     view.retired = BTreeSet::from([id(70), id(71)]);
     let session = |n| LiveRead::SessionPrincipals { project: project(n), session: "s1".into() };
     let expected = BTreeSet::from([
@@ -37,6 +43,9 @@ fn the_live_reads_cover_what_the_document_is_made_from() {
         LiveRead::QuestionsByName { project: project(0), handle: "lead-sam".into(), of_no_one: false },
         LiveRead::TasksAssignedTo(id(20)),
         LiveRead::TasksAssignedToAny(BTreeSet::from([id(70), id(71)])),
+        LiveRead::CommentsOnTask(id(40)),
+        LiveRead::CommentsOnTask(id(41)),
+        LiveRead::CommentsOnTask(id(43)),
         LiveRead::Unread { project: project(0), principal: id(20) },
         LiveRead::AnswersTo(id(10)),
         LiveRead::IntentionsAssignedTo(id(20)),

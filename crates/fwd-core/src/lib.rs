@@ -28,9 +28,13 @@ pub mod durable;
 pub mod file_mention;
 pub mod former_ids;
 pub mod guidance;
+pub mod hold;
 pub mod intentions;
 pub mod labels;
+mod lifecycle;
 pub mod live_read;
+pub mod messages;
+pub mod migrated;
 #[cfg(feature = "native")]
 mod minted;
 pub mod model;

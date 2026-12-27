@@ -3,13 +3,17 @@
 //! typed reverse queries and a JSON-path query. Every record names its project, and a former id
 //! names the record it was renumbered to.
 
+#[path = "common/message.rs"]
+mod message;
+
 use ankurah::{
     policy::DEFAULT_CONTEXT,
     property::{Json, Ref},
     EntityId, Node, PermissiveAgent,
 };
 use ankurah_commons::git::Repository;
-use ankurah_commons::records::Title;
+use ankurah_commons::messaging::Message;
+use ankurah_commons::records::{AcceptanceCriteria, Created, Description, Labels, Priority, Reason, Title};
 use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::Result;
 use fwd_core::durable;
@@ -84,28 +88,31 @@ async fn populate(node: &Node<SqliteStorageEngine, PermissiveAgent>) -> Result<I
         .0
         .id();
 
-    let task = |title: &str, status: TaskStatus| Task {
-        project: Ref::new(project),
-        title: title.into(),
-        what: format!("{title}: spec"),
-        why: "Laptops behind NAT drop; agents lose inbox delivery".into(),
-        done_when: "Reconnect within 5s; test covers 3 drops".into(),
-        status,
-        needs_review: true,
-        hold: None,
-        not_before: None,
-        assignee: None,
-        priority: Some(1),
-        labels: Json::new(serde_json::json!(["daemon"])),
-        context: Json::new(serde_json::json!({"scope_id": scope.to_base64()})),
-        created_by: Ref::new(daniel),
-        created: now,
-        updated: now,
-        closed: None,
-        closed_reason: None,
+    let task = |title: &str, status: TaskStatus| {
+        (
+            Task {
+                project: Ref::new(project),
+                status,
+                needs_review: true,
+                not_before: None,
+                assignee: None,
+                context: Json::new(serde_json::json!({"scope_id": scope.to_base64()})),
+                created_by: Ref::new(daniel),
+                created: now,
+                updated: now,
+                closed: None,
+                closed_reason: None,
+            },
+            Title { title: title.into() },
+            Description { description: format!("{title}: spec") },
+            Reason { reason: "Laptops behind NAT drop; agents lose inbox delivery".into() },
+            AcceptanceCriteria { criteria: "Reconnect within 5s; test covers 3 drops".into() },
+            Priority { priority: Some(1) },
+            Labels { labels: Json::new(serde_json::json!(["daemon"])) },
+        )
     };
-    let t_ws = trx.create(&task("WebSocket connector", TaskStatus::Open)).await?.id();
-    let t_retry = trx.create(&task("Retry on websocket disconnect", TaskStatus::Proposed)).await?.id();
+    let t_ws = trx.create(&task("WebSocket connector", TaskStatus::Open)).await?.0.id();
+    let t_retry = trx.create(&task("Retry on websocket disconnect", TaskStatus::Proposed)).await?.0.id();
 
     let relation = trx
         .create(&Relation {
@@ -157,28 +164,10 @@ async fn populate(node: &Node<SqliteStorageEngine, PermissiveAgent>) -> Result<I
         .await?
         .id();
 
-    let message = trx
-        .create(&Message {
-            project: Ref::new(project),
-            author: Ref::new(daniel),
-            created: now,
-            content: "Back off, don't hammer the server on reconnect.".into(),
-            priority: MessagePriority::Next,
-            status: MessageStatus::Active,
-            task: Some(Ref::new(t_retry)),
-            anchor: Some(Ref::new(anchor)),
-            scope: None,
-            decision: None,
-            reply_to: None,
-            thread: None,
-            context: Json::new(serde_json::json!({})),
-            resolved_by: None,
-            resolved: None,
-            edited: None,
-            edited_by: None,
-        })
-        .await?
-        .id();
+    let words = "Back off, don't hammer the server on reconnect.";
+    let (placement, said, written, routing) = message::by_hand(Ref::new(project), daniel, now, words);
+    let routing = MessageRouting { task: Some(Ref::new(t_retry)), anchor: Some(Ref::new(anchor)), ..routing };
+    let message = trx.create(&(placement, said, written, routing)).await?.0.id();
 
     let notification = trx
         .create(&Notification {
@@ -242,10 +231,15 @@ async fn components_round_trip_through_sqlite() -> Result<()> {
     let ctx = node.context_async(DEFAULT_CONTEXT).await?;
 
     // Direct reads.
-    let t_retry = ctx.get::<Task>(ids.t_retry).await?;
-    assert_eq!(t_retry.title()?, "Retry on websocket disconnect");
+    let (t_retry, title, what, why, done_when, priority, labels) =
+        ctx.get::<(Task, Title, Description, Reason, AcceptanceCriteria, Priority, Labels)>(ids.t_retry).await?;
     assert_eq!(t_retry.status()?, TaskStatus::Proposed);
-    assert_eq!(t_retry.why()?, "Laptops behind NAT drop; agents lose inbox delivery");
+    assert_eq!(title.title()?, "Retry on websocket disconnect");
+    assert_eq!(what.description()?, "Retry on websocket disconnect: spec");
+    assert_eq!(why.reason()?, "Laptops behind NAT drop; agents lose inbox delivery");
+    assert_eq!(done_when.criteria()?, "Reconnect within 5s; test covers 3 drops");
+    assert_eq!(priority.priority()?, Some(1));
+    assert_eq!(labels.labels()?, Json::new(serde_json::json!(["daemon"])));
     let scope = ctx.get::<Scope>(ids.scope).await?;
     assert_eq!(scope.status()?, ScopeStatus::Active);
     assert_eq!(scope.created_by()?.id()?, ids.daniel);
@@ -271,12 +265,10 @@ async fn components_round_trip_through_sqlite() -> Result<()> {
     assert_eq!(originator["message_id"], ids.message.to_base64());
 
     // Typed reverse query from the anchor to the messages on it.
-    let on_anchor = ctx.fetch::<Message>(with_id("anchor = ?", ids.anchor)?).await?;
-    assert_eq!(on_anchor.len(), 1);
-    assert_eq!(on_anchor[0].id(), ids.message);
-    assert_eq!(on_anchor[0].content()?, "Back off, don't hammer the server on reconnect.");
-    assert_eq!(on_anchor[0].edited()?, None, "a message never edited has no time of an edit");
-    assert!(on_anchor[0].edited_by()?.is_none(), "nor anyone who edited it");
+    let on_anchor = ctx.fetch::<(Message, MessageRouting)>(with_id("anchor = ?", ids.anchor)?).await?;
+    let [(said, _)] = &on_anchor[..] else { panic!("one message is on it: {}", on_anchor.len()) };
+    assert_eq!(said.id(), ids.message);
+    assert_eq!(said.content()?, "Back off, don't hammer the server on reconnect.");
 
     let anchor = ctx.get::<CodeAnchor>(ids.anchor).await?;
     assert_eq!(anchor.basis_blob()?.as_deref(), Some("9f3c0000"));
@@ -297,7 +289,7 @@ async fn components_round_trip_through_sqlite() -> Result<()> {
         ctx.fetch::<Scope>(in_project("created > 0")?).await?.len(),
         ctx.fetch::<Relation>(in_project("created > 0")?).await?.len(),
         ctx.fetch::<CodeAnchor>(in_project("created > 0")?).await?.len(),
-        ctx.fetch::<Message>(in_project("created > 0")?).await?.len(),
+        ctx.fetch::<(Placement, (Message, Created, MessageRouting))>(in_project("created > 0")?).await?.len(),
         ctx.fetch::<Notification>(in_project("created > 0")?).await?.len(),
         ctx.fetch::<(Decision, Title)>(in_project("number = 1")?).await?.len(),
     ] {

@@ -85,8 +85,8 @@ pub fn beneath(state: ThreadState, at: &RowAt) -> AnyView {
     let (message, me, above) = (at.id, state.me, state.shown_above(at));
     // Changes only when the message's text or what its references name does.
     let shown = Memo::new(move |_| {
-        let text = store::message(message).map(|m| ops::text(m.content()).unwrap_or_default()).unwrap_or_default();
-        attached(&text, modes::models_of, &above)
+        let text = store::message(message).map(|(_, (said, ..))| ops::text(said.content()).unwrap_or_default());
+        attached(&text.unwrap_or_default(), modes::models_of, &above)
     });
     view! { <Attachments message=message me=me shown=shown/> }.into_any()
 }

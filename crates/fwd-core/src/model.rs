@@ -1,15 +1,17 @@
-//! The Ankurah models. One collection per model. Shapes and reasons are in
-//! docs/design/data-model.md; the message, notification and task shapes follow the simplikeys
-//! models Daniel pointed at (durable, visible messages and tasks with one status field; thin
-//! per-recipient notifications with Json `target` and `originator` refs; Json `context` maps).
+//! fwd's own components, and the reads that name them beside the Commons'. A record is one entity
+//! of one component or of several: a task carries fwd's [`Task`] and the Commons' components that
+//! [`TaskParts`] reads. Shapes and reasons are in docs/design/data-model.md; the message,
+//! notification and task shapes follow the simplikeys models Daniel pointed at (durable, visible
+//! messages and tasks with one status field; thin per-recipient notifications with Json `target`
+//! and `originator` refs; Json `context` maps).
 //!
 //! A daemon keeps every project it hosts in one node and one store (docs/DECISIONS.md, D135), so
-//! every record of the eight components a project's work is made of names its [`Project`] in a
-//! `project` field, set when the record is made; only a task's move to another project
-//! (`crate::task_move`) changes it, for the task and what belongs to it. That field groups a
-//! project's records: the project's graph (`crate::project_graph`) adds it to every list, every
-//! live query and every creation, while the ids one record holds of another are followed whichever
-//! project that other is in (D176).
+//! every record of a project's work names its [`Project`] in a `project` field, set when the record is
+//! made: that of fwd's own component of the kind, or of the [`Placement`] beside components that have
+//! none, as a message's have not. Only a task's move to another project (`crate::task_move`) changes
+//! it, for the task and what belongs to it. The field groups a project's records: the project's graph
+//! (`crate::project_graph`) adds it to every list, every live query and every creation, while the ids
+//! one record holds of another are followed whichever project that other is in (D176).
 //!
 //! Enumerations (`string_enum_property!`) are stored as their snake_case names (`"in_progress"`), so predicates read
 //! `status = 'in_progress'` and unknown values survive as strings. Identity is the Ankurah
@@ -19,6 +21,9 @@
 use ankurah::{
     property::{Json, Ref},
     Component, EntityId,
+};
+use ankurah_commons::records::{
+    AcceptanceCriteriaView, DescriptionView, LabelsView, PriorityView, ReasonView, TitleView,
 };
 use serde::{Deserialize, Serialize};
 
@@ -196,13 +201,24 @@ pub struct Principal {
 // ---------------------------------------------------------------------------------------------
 // Task
 
-/// The status a task stores. Whatever prints, lists or filters a task's status reads the status
-/// the task is shown with instead (`rules::ShownStatus`), which is on hold while a task that is
-/// open or in progress here has a hold ([`Task::hold`]).
+/// Where a task stands, its statuses in the order of a task's life. It moves by the rules' table alone
+/// (`rules::transition`).
 #[cfg_attr(feature = "wasm", ::wasm_bindgen::prelude::wasm_bindgen)]
 #[cfg_attr(feature = "uniffi", derive(::uniffi::Enum))]
 #[derive(
-    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, strum::Display, strum::EnumString,
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Serialize,
+    Deserialize,
+    strum::Display,
+    strum::EnumString,
+    strum::EnumIter,
 )]
 #[strum(serialize_all = "snake_case")]
 pub enum TaskStatus {
@@ -212,6 +228,11 @@ pub enum TaskStatus {
     Open,
     /// Started; starting sets the assignee to whoever started it.
     InProgress,
+    /// Parked for a reason, which a comment on the task gives (`crate::hold`): nobody works on it until
+    /// it is started, released or otherwise moved (D281, "A task on hold has the status on hold: it is
+    /// in progress nowhere"; D293, "Hold is a status of a task and means stop working on it. Task has
+    /// no hold field, and why a task is held is said in a comment").
+    OnHold,
     /// Submitted with evidence; awaiting acceptance.
     InReview,
     Done,
@@ -222,25 +243,25 @@ pub enum TaskStatus {
 }
 string_enum_property!(TaskStatus);
 
-/// The unit of work. Three prose fields answer three questions: what, why, and how we will know
-/// it is done. One status field; one optional assignee, the person or agent doing it; where the
-/// work happens is a `worked_in` relation to a scope; readiness is derived, never stored.
+impl TaskStatus {
+    /// Every status a task may have, in the order of a task's life.
+    pub fn all() -> impl Iterator<Item = TaskStatus> {
+        <TaskStatus as strum::IntoEnumIterator>::iter()
+    }
+}
+
+/// The unit of work: what fwd itself says of a task, beside what the Commons' components on the
+/// same entity say, all of which every task carries ([`TaskParts`]). Its title is a `Title`. Three
+/// texts answer three questions: what, in its `Description`; why, in its `Reason`; and how we will
+/// know it is done, in its `AcceptanceCriteria`. How urgent it is, is its `Priority`, and what kind
+/// of work it is, its `Labels`. Here are its one status field; one optional assignee, the person or
+/// agent doing it; and what only fwd keeps. Where the work happens is a `worked_in` relation to a
+/// scope; readiness is derived, never stored.
 #[derive(Component, Debug, Clone, Serialize, Deserialize)]
 pub struct Task {
     /// The project the record belongs to, set when it is made; only a move to another project
     /// changes it.
     pub project: Ref<Project>,
-    #[active_type(LWW)]
-    pub title: String,
-    /// Spec / description.
-    #[active_type(YrsString)]
-    pub what: String,
-    /// Motivation in prose; `motivated_by` relations carry the graph form.
-    #[active_type(YrsString)]
-    pub why: String,
-    /// Acceptance criteria.
-    #[active_type(YrsString)]
-    pub done_when: String,
     #[active_type(LWW)]
     pub status: TaskStatus,
     /// Who is doing the work: a field, never an edge, and optional, since a task may wait for
@@ -250,28 +271,13 @@ pub struct Task {
     pub assignee: Option<Ref<Principal>>,
     /// If true, Done requires `accept` by someone other than the submitter.
     pub needs_review: bool,
-    /// The reason the task is on hold, set by `fwd task hold` and cleared by a release or by the
-    /// task's next move. While it is set on an open task or one in progress, the task is shown
-    /// with the status on hold (`rules::shown_status`), which is never stored: `status` keeps what
-    /// the task was, so that a release returns it there (D281, "A task on hold has the status on
-    /// hold: it is in progress nowhere").
-    #[active_type(LWW)]
-    pub hold: Option<String>,
     /// Keeps a task filed early out of the views it would crowd until it is actionable
     /// (`rules::not_yet_due`): the instant it comes due, in milliseconds since the epoch, so that
     /// every machine reads one moment. None on a task with no such date, and on one written before
     /// the field existed.
-    // TODO: split this into its own component once Ankurah can query one entity by two components (Ankurah project task y6qJ_l3s; Daniel, 2026-11-05).
+    // TODO: move a task's date to a component of its own (Daniel, 2026-11-05). Until then it stays here.
     #[active_type(LWW)]
     pub not_before: Option<i64>,
-    /// 0 (urgent) .. 4; None = unranked. The CLI takes it as a word, now, next or later
-    /// ([`MessagePriority::task_number`]).
-    #[active_type(LWW)]
-    pub priority: Option<i64>,
-    /// What kind of work it is, in words (`["bug", "cli"]`): free text, `bug` and `feature` by
-    /// convention, each once and in the form `labels.rs` stores (docs/DECISIONS.md, D97, "A
-    /// task's kind, such as bug or feature, is a label, not a task type").
-    pub labels: Json,
     /// Who moved the task, kept so that later moves and routing can act on it, and read in Rust,
     /// never queried (docs/design/data-model.md, "Json fields"): who last set its assignee
     /// (`assigned_by`, or `"migration"` for one carried over from an `assigned_to`
@@ -293,6 +299,13 @@ pub struct Task {
     #[active_type(LWW)]
     pub closed_reason: Option<String>,
 }
+
+/// The components every task carries beside its [`Task`], which a read of the whole task takes it by,
+/// `(TaskView, TaskParts)`: its title, its what, its why, its done-when, its priority and its
+/// labels (`ops::create_task`). A read that names one of them does not find a task that lacks it, so
+/// a task carries each also where it has nothing to say: an empty text, no priority, an empty list.
+/// A reader that names a task by its title alone reads `(TaskView, TitleView)`.
+pub type TaskParts = (TitleView, DescriptionView, ReasonView, AcceptanceCriteriaView, PriorityView, LabelsView);
 
 // ---------------------------------------------------------------------------------------------
 // Relation
@@ -587,38 +600,37 @@ pub enum MessageStatus {
 }
 string_enum_property!(MessageStatus);
 
-/// A comment or note: free text, durable, visible, with a status. Some messages ask questions or
-/// make proposals; that is the writer's choice, not a type. What it is about lives in typed
-/// reference fields (`task`, `anchor`, `scope`, `decision`, `reply_to`, `thread`) so reverse
-/// queries work over the wire; `context` keeps the rest: on a message that asks something, either
-/// `to`, the id of the one principal it asks, or `asks` set to `"project"` (`ops::ASKS_KEY`), a
-/// question asked of no one in particular, which the triage agent of the scope `asks_scope` names
-/// answers (`ops::ASKS_SCOPE_KEY`), else the one that serves the whole project; the scope its
-/// author wrote it in, `written_in` (`ops::WRITTEN_IN_KEY`); and `move` (`ops::MOVE_KEY`)
-/// on the comment that records why a decision moved, or a task (a return, a reject, a cancel, a
-/// reopen or a rejustify: `ops::transition`), which every such move writes and routing reads so that
-/// no one hears of a repeal or a supersession twice (docs/design/agents-and-inbox.md, rules 11 and 12; docs/DECISIONS.md,
-/// D34, "Decision records live in the graph, with statuses, an area, links to what they govern,
-/// and a page listing them all"); and on the comment that records an intention taken off
-/// principals, those principals (`ops::TAKEN_OFF_KEY`), which routing alone reads. A comment on an
-/// intention is joined to it by a `concerns` relation, not by a field (docs/DECISIONS.md, D274).
-/// Its author, or an agent that succeeded its author, may edit its text later
-/// (`ops::edit_message`), which changes nothing else about it but saying when and by whom.
+/// What routing and the lists read of a message: how soon it wants an answer, whether it is still
+/// open, what it is about and whom it asks. It is fwd's own component on a message, beside the
+/// Commons' that hold the rest (`crate::messages`): what it says and what it answers, who wrote it and
+/// when, and, once they have, who edited it and who resolved it. The `Placement` on the message names
+/// its project.
+///
+/// What it is about lives in typed reference fields (`task`, `anchor`, `scope`, `decision`), so that
+/// reverse queries work over the wire; `context` keeps whom it asks, among the rest: on a message that
+/// asks something, either `to`, the id of the one principal it asks, or `asks` set to `"project"`
+/// (`ops::ASKS_KEY`), a question asked of no one in particular, which the triage agent of the scope
+/// `asks_scope` names answers (`ops::ASKS_SCOPE_KEY`), else the one that serves the whole project; the
+/// scope its author wrote it in, `written_in` (`ops::WRITTEN_IN_KEY`); and `move` (`ops::MOVE_KEY`) on
+/// the comment that records why a decision moved, or a task (a return, a reject, a cancel, a reopen or
+/// a rejustify: `ops::transition`; a hold, whose reason is read from it: `crate::hold`), which every
+/// such move writes and routing reads so that no one hears of a repeal or a supersession twice
+/// (docs/design/agents-and-inbox.md, rules 11 and 12; docs/DECISIONS.md, D34, "Decision records live
+/// in the graph, with statuses, an area, links to what they govern, and a page listing them all"); and
+/// on the comment that records an intention taken off principals, those principals
+/// (`ops::TAKEN_OFF_KEY`), which routing alone reads. A comment on an intention is joined to it by a
+/// `concerns` relation, not by a field (docs/DECISIONS.md, D274).
+///
+/// A store knows the component by its label, `message`, which every message in it carries: by another
+/// label it would be another component, and those messages would be in no read of it.
 #[derive(Component, Debug, Clone, Serialize, Deserialize)]
-pub struct Message {
-    /// The project the record belongs to, set when it is made; only a move to another project
-    /// changes it.
-    pub project: Ref<Project>,
-    pub author: Ref<Principal>,
-    pub created: i64,
-    /// Markdown, in a collaborative text type. Only the author, or an agent that succeeded the
-    /// author, edits it (`rules::can_edit_message`), replacing it whole; the text it had before
-    /// stays in the entity's history.
-    #[active_type(YrsString)]
-    pub content: String,
-    /// Set by the author, editable by the triage agent (re-triage).
+#[component(label = "message")]
+pub struct MessageRouting {
+    /// How soon it wants an answer or a look, set by its author.
     #[active_type(LWW)]
     pub priority: MessagePriority,
+    /// Whether it is still open. The reads of open messages select by it, and no reader goes by when
+    /// it was resolved in its place.
     #[active_type(LWW)]
     pub status: MessageStatus,
     pub task: Option<Ref<Task>>,
@@ -626,24 +638,7 @@ pub struct Message {
     pub scope: Option<Ref<Scope>>,
     /// A comment on a decision, such as the reason recorded when the decision moved.
     pub decision: Option<Ref<Decision>>,
-    pub reply_to: Option<Ref<Message>>,
-    /// The root message of the thread, for replies.
-    pub thread: Option<Ref<Message>>,
     pub context: Json,
-    pub resolved_by: Option<Ref<Principal>>,
-    #[active_type(LWW)]
-    pub resolved: Option<i64>,
-    /// When its author, or an agent that succeeded its author, last edited its text (`edited_by`
-    /// says which), so a reader knows the words changed after they were sent. Absent on a message
-    /// never edited, and on every message written before the field existed, which older readers
-    /// never ask for.
-    #[active_type(LWW)]
-    pub edited: Option<i64>,
-    /// Who last edited its text, set with `edited` by every edit: its author, or an agent that
-    /// succeeded its author (task sVCUXcEg), so that a reader knows whose words the text holds now
-    /// when they are not the author's. Absent on a message never edited, and on one last edited
-    /// before the field existed (2026-09-30), when only its author edited a message.
-    pub edited_by: Option<Ref<Principal>>,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -887,15 +882,16 @@ pub struct Decision {
     /// The comment that gave the reason for its repeal or supersession, written in the same
     /// transaction, so the notifications the move causes carry that comment and no later one.
     /// Absent on a decision closed before this field existed.
-    pub closed_reason_message: Option<Ref<Message>>,
+    pub closed_reason_message: Option<Ref<MessageRouting>>,
 }
 
 // ---------------------------------------------------------------------------------------------
 // Placement
 
-/// The project a record built on the Commons' components is placed in, as a component on the
-/// record's own entity: the Commons' name no project, and a project's lists are read by it as they
-/// are by the `project` field of fwd's own components (`crate::project_graph`).
+/// The project a record is placed in, as a component on the record's own entity, where no other of its
+/// components names one: an intention, a quotation, a repository and a message. The Commons' components
+/// name no project, and a project's lists are read by this one as they are by the `project` field of
+/// fwd's own (`crate::project_graph`).
 #[derive(Component, Debug, Clone, Serialize, Deserialize)]
 pub struct Placement {
     pub project: Ref<Project>,
@@ -904,14 +900,16 @@ pub struct Placement {
 // ---------------------------------------------------------------------------------------------
 // Migrated
 
-/// The migration that made the record, as a component on the record's own entity. What a migration
-/// makes from records people wrote, such as a quotation of the words an intention once held itself,
-/// states what it read in them, and the mark tells it from a record someone made. A migration is no
-/// record of its own, so it is named by text. No command of fwd makes a record that carries one.
+/// That a migration made the record, and which, named by `migration`, as a component on the record's
+/// own entity. What a migration makes from what another record held, a quotation of the words an
+/// intention once held itself or a comment of the reason a task once held for its hold, states what it
+/// read there, and the mark tells it from a record someone made: a comment that carries it is shown as
+/// carried over beside its author (`crate::migrated`). A migration is no record of its own, so it is
+/// named by text. No command of fwd makes a record that carries one.
 #[derive(Component, Debug, Clone, Serialize, Deserialize)]
 #[component(no_ffi)]
 pub struct Migrated {
-    /// The migration's name, such as `intention_words`.
+    /// The migration's name, such as `intention_words` or `ankurah-0.10/hold-reason`.
     #[active_type(LWW)]
     pub migration: String,
 }

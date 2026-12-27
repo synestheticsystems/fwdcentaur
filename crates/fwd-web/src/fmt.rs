@@ -2,7 +2,7 @@
 
 use crate::store::Group;
 use ankurah::EntityId;
-use fwd_core::rules::ShownStatus;
+use fwd_core::model::TaskStatus;
 use leptos::prelude::*;
 use wasm_bindgen_futures::{spawn_local, JsFuture};
 
@@ -139,11 +139,8 @@ pub fn truncate(s: &str, n: usize) -> String {
     out
 }
 
-/// A task's status as a person reads it: `in progress`, not `in_progress`. It takes the status a
-/// task is shown with (`ops::shown_status`), as [`status_rank`] and [`is_closed`] do, so that
-/// whatever prints, orders or filters by a task's status reads a task on hold as on hold (D281, "A
-/// task on hold has the status on hold: it is in progress nowhere").
-pub fn status_label(s: ShownStatus) -> String {
+/// A task's status as a person reads it: `in progress`, not `in_progress`.
+pub fn status_label(s: TaskStatus) -> String {
     s.to_string().replace('_', " ")
 }
 
@@ -153,21 +150,21 @@ pub fn priority_label(p: Option<i64>) -> String {
 
 /// The order tasks list in: live work first, then the backlog, then what is on hold, then what is
 /// closed.
-pub fn status_rank(s: ShownStatus) -> u8 {
+pub fn status_rank(s: TaskStatus) -> u8 {
     match s {
-        ShownStatus::InProgress => 0,
-        ShownStatus::InReview => 1,
-        ShownStatus::Open => 2,
-        ShownStatus::Proposed => 3,
-        ShownStatus::OnHold => 4,
-        ShownStatus::Done => 5,
-        ShownStatus::Cancelled => 6,
-        ShownStatus::Rejected => 7,
+        TaskStatus::InProgress => 0,
+        TaskStatus::InReview => 1,
+        TaskStatus::Open => 2,
+        TaskStatus::Proposed => 3,
+        TaskStatus::OnHold => 4,
+        TaskStatus::Done => 5,
+        TaskStatus::Cancelled => 6,
+        TaskStatus::Rejected => 7,
     }
 }
 
-pub fn is_closed(s: ShownStatus) -> bool {
-    matches!(s, ShownStatus::Done | ShownStatus::Cancelled | ShownStatus::Rejected)
+pub fn is_closed(s: TaskStatus) -> bool {
+    matches!(s, TaskStatus::Done | TaskStatus::Cancelled | TaskStatus::Rejected)
 }
 
 pub fn escape(s: &str) -> String {
@@ -188,16 +185,16 @@ pub fn escape(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::{clock_at, is_closed, status_label, status_rank};
-    use fwd_core::rules::ShownStatus;
+    use fwd_core::model::TaskStatus;
 
     /// A task on hold lists after the live work and the backlog and before what is closed, is not
     /// closed, and reads as on hold.
     #[test]
     fn a_task_on_hold_lists_after_the_backlog_and_before_what_is_closed() {
-        assert!(status_rank(ShownStatus::Proposed) < status_rank(ShownStatus::OnHold));
-        assert!(status_rank(ShownStatus::OnHold) < status_rank(ShownStatus::Done));
-        assert!(!is_closed(ShownStatus::OnHold));
-        assert_eq!(status_label(ShownStatus::OnHold), "on hold");
+        assert!(status_rank(TaskStatus::Proposed) < status_rank(TaskStatus::OnHold));
+        assert!(status_rank(TaskStatus::OnHold) < status_rank(TaskStatus::Done));
+        assert!(!is_closed(TaskStatus::OnHold));
+        assert_eq!(status_label(TaskStatus::OnHold), "on hold");
     }
 
     /// 2026-09-28 16:40 UTC.

@@ -29,10 +29,9 @@ use crate::route::{self, Route};
 use crate::store::NamesNow;
 use crate::{fmt, session, store};
 use ankurah::EntityId;
-use fwd_core::model::ScopeStatus;
+use fwd_core::model::{ScopeStatus, TaskStatus};
 use fwd_core::ops;
 use fwd_core::project_graph::{RecordViews, Whose};
-use fwd_core::rules::ShownStatus;
 use leptos::prelude::*;
 use std::sync::OnceLock;
 
@@ -386,7 +385,8 @@ fn opening_scope() -> ScopeChoice {
     let me = session::me();
     let working: Vec<(i64, EntityId)> = store::tasks()
         .iter()
-        .filter(|t| me.is_some() && ops::shown_status(t).ok() == Some(ShownStatus::InProgress))
+        .map(|(t, _)| t)
+        .filter(|t| me.is_some() && t.status().ok() == Some(TaskStatus::InProgress))
         .filter(|t| ops::assignee_of(t).ok().flatten() == me)
         .flat_map(|t| {
             let changed = t.updated().unwrap_or(0);

@@ -1,8 +1,8 @@
-//! What `fwd task show --include` adds after the checklist, so that a task's thread and its links
-//! can be read from the command line (task 4ujMsNeQ, "Let fwd task show print the task's comments
-//! and replies"): `messages`, each thread under its first message, and `relations`, what the task
-//! points at and what points at it, each as JSON and as text. Each test runs the CLI against a
-//! scratch daemon of its own.
+//! What `fwd task show` prints of a task: the keys of its JSON, whatever the task leaves out; and what
+//! `--include` adds after the checklist, so that a task's thread and its links can be read from the
+//! command line (task 4ujMsNeQ, "Let fwd task show print the task's comments and replies"):
+//! `messages`, each thread under its first message, and `relations`, what the task points at and what
+//! points at it, each as JSON and as text. Each test runs the CLI against a scratch daemon of its own.
 
 use anyhow::{anyhow, Result};
 use fwd_core::anchoring::git;
@@ -80,6 +80,70 @@ impl Drop for Scratch {
 /// The first eight characters of an id, as the text gives them.
 fn short(id: &str) -> &str {
     &id[..8]
+}
+
+/// The keys of a task as every command prints one, in their alphabetical order.
+const KEYS: [&str; 19] = [
+    "assignee",
+    "closed",
+    "closed_reason",
+    "context",
+    "created",
+    "created_by",
+    "done_when",
+    "hold_reason",
+    "id",
+    "labels",
+    "needs_review",
+    "not_before",
+    "priority",
+    "readiness",
+    "status",
+    "title",
+    "updated",
+    "what",
+    "why",
+];
+
+/// The keys of `printed`, an object, in their alphabetical order.
+fn keys(printed: &Value) -> Vec<&str> {
+    let mut keys: Vec<&str> = printed.as_object().into_iter().flatten().map(|(key, _)| key.as_str()).collect();
+    keys.sort();
+    keys
+}
+
+/// A task filed with nothing but its title is listed and shown with every key a task has, its texts
+/// empty, its priority none and its labels an empty list; `fwd task show` adds its scopes and its
+/// checklist to those keys, and, for one that is assigned and worked in a scope, its assignee's handle
+/// and that scope's title.
+#[test]
+fn a_task_is_printed_with_the_same_keys_whatever_it_leaves_out() -> Result<()> {
+    let s = Scratch::new()?;
+    let bare = s.made(&["task", "create", "Retry on disconnect"])?;
+    let listed = s.json(&["task", "list"])?;
+    assert_eq!(listed.as_array().map(Vec::len), Some(1), "{listed}");
+    let shown = s.json(&["task", "show", &bare])?;
+    let mut expected = [&KEYS[..], &["progress", "scopes", "steps", "worked_in"]].concat();
+    expected.sort();
+    assert_eq!((keys(&listed[0]), keys(&shown)), (KEYS.to_vec(), expected.clone()));
+    for printed in [&listed[0], &shown] {
+        let said = json!([printed["title"], printed["what"], printed["why"], printed["done_when"]]);
+        assert_eq!(said, json!(["Retry on disconnect", "", "", ""]));
+        assert_eq!((&printed["priority"], &printed["labels"]), (&Value::Null, &json!([])));
+    }
+
+    let scope = s.made(&["scope", "create", "Replication", "--intention", "Rejoin fast"])?;
+    let given = ["--what", "Double the delay.", "--why", "Laptops drop.", "--done-when", "One rejoins."];
+    let ranked = ["--priority", "now", "--label", "bug,cli", "--scope", &scope];
+    let full = s.made(&[&["task", "create", "Cap the backoff"][..], &given, &ranked].concat())?;
+    s.run(&["task", "assign", &full, "@tester"])?;
+    let shown = s.json(&["task", "show", &full])?;
+    expected.extend(["assignee_handle", "worked_in_title"]);
+    expected.sort();
+    assert_eq!(keys(&shown), expected);
+    let said = json!([shown["what"], shown["why"], shown["done_when"], shown["priority"], shown["labels"]]);
+    assert_eq!(said, json!(["Double the delay.", "Laptops drop.", "One rejoins.", 1, ["bug", "cli"]]));
+    Ok(())
 }
 
 /// `--include messages` gives the task's comments and questions and their replies, oldest first:

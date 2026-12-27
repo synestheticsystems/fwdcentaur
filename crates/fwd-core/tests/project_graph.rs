@@ -78,6 +78,7 @@ async fn task(graph: &ProjectGraph, by: ankurah::EntityId, title: &str) -> Resul
 
 #[tokio::test]
 async fn following_an_id_reads_its_record_in_whichever_project_with_that_projects_name() -> Result<()> {
+    use ankurah_commons::records::TitleView;
     use fwd_core::model::{FormerId, PrincipalKind, TaskView};
     use fwd_core::project_graph::{Followed, Whose};
     let (alpha, beta) = two().await?;
@@ -85,9 +86,9 @@ async fn following_an_id_reads_its_record_in_whichever_project_with_that_project
     let theirs = task(&beta, person, "Retry on disconnect").await?;
     let ours = task(&alpha, person, "Cap the retry delay").await?;
 
-    match alpha.follow::<TaskView>(theirs).await? {
-        Followed::Held { record, project: Whose::Other(p), found } => {
-            assert_eq!((record, p.name.as_str(), found.title()?), (theirs, "beta", "Retry on disconnect".into()));
+    match alpha.follow::<(TaskView, TitleView)>(theirs).await? {
+        Followed::Held { record, project: Whose::Other(p), found: (_, title) } => {
+            assert_eq!((record, p.name.as_str(), title.title()?), (theirs, "beta", "Retry on disconnect".into()));
         }
         other => panic!("beta's task, followed from alpha: {other:?}"),
     }
