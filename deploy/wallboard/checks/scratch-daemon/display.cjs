@@ -47,10 +47,10 @@ const READ = async runtime => {
     connection: document.querySelector('.wallboard-connection')?.dataset.connected };
 };
 
-// The collections a page's browser cache keeps a store for: one for each component that its standing
-// queries read, by the name Ankurah gives it. Read from the cache's own register of them, the
-// IndexedDB store model_registrations of Ankurah 0.10.2, which is no interface: a later Ankurah may
-// move it.
+// The collections a page's browser cache keeps a store for: one for each component that a record it
+// has stored carries, whether or not a standing query names it, by the name Ankurah gives it. Read
+// from the cache's own register of them, the IndexedDB store model_registrations of Ankurah 0.10.2,
+// which is no interface: a later Ankurah may move it.
 const CACHED = async () => {
   const request = indexedDB.open(sessionStorage.getItem('fwd.web.db'));
   const db = await new Promise((resolve, reject) => { request.onsuccess = () => resolve(request.result); request.onerror = () => reject(request.error); });
