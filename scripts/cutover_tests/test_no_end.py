@@ -7,7 +7,7 @@ import signal
 
 from cutover_run.hops import HOPS
 from cutover_testing.case import CutoverTest, IN_THE_UNDO, at, undone
-from cutover_testing.machine import Ended, is_running, wait_until
+from cutover_testing.machine import PROJECT, Ended, is_running, wait_until
 from cutover_testing.states import CONVERTED, DIRECTIONS, NEW_PAIR
 from cutover_testing.steps_by_hand import StepsByHand
 
@@ -47,11 +47,15 @@ class CallsWithoutAnAnswer(CutoverTest):
                     machine.limits = {"READ_LIMIT": 2, "BACKUP_LIMIT": 2}
                     machine.faults = [f"{getattr(machine, build)}:hangs-at-{call}"]
                     ended = machine.cutover(direction, start_wait=6)
-                    self.assertEqual(ended.status, 1, ended.said)
+                    goes_past_it = direction == "back" and build == outgoing and call in ("graph", "decisions")
+                    self.assertEqual(ended.status, 0 if goes_past_it else 1, ended.said)
                     self.assert_has_a_row_by_hand(direction, "had not ended after", ended.said)
                     if (build, call) != (incoming, "status"):  # which is asked for as long as the daemon has to answer
                         self.assertEqual(ended.said.count(f"(try {tries} of 3)"), 1 if tries > 1 else 0, ended.said)
-                    if build == outgoing and call != "backup" or call == "version-of-the-staged":
+                    if goes_past_it:
+                        self.assertIn(f"to read: {PROJECT} is not counted", ended.said)
+                        self.assert_rests(machine, changes[-1][2], serving=incoming)
+                    elif build == outgoing and call != "backup" or call == "version-of-the-staged":
                         self.assertIn("does not run" if build == incoming else "nothing was changed, and the daemon was not stopped", ended.said)
                         self.assertNotIn("stopping the daemon", ended.said)
                         self.assertEqual(machine.daemon(), daemon)

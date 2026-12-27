@@ -12,7 +12,7 @@ from cutover_run.machine import START_WAIT, STOP_WAIT
 from cutover_run.steps.directions import BACKUP_LIMIT
 from cutover_run.system.locks import LOCK_WAIT
 from cutover_run.system.programs import READ_LIMIT, READ_TRIES
-from cutover_testing.by_hand_file import BY_HAND, headings, places_linked
+from cutover_testing.by_hand_file import BY_HAND, headings, places_linked, rows_of_the_runs_undone
 from cutover_testing.case import CutoverTest
 from cutover_testing.machine import PROJECT, is_running, wait_until
 from cutover_testing.states import (
@@ -108,6 +108,18 @@ class StepsByHandWithoutAKill(CutoverTest):
         machine.start_daemon()
         steps.run("Undo `forward`")
         self.assert_rests(machine, {"data": "original", "fwd": "old", "data.aside": "converted"})
+
+    def test_the_undo_of_a_forward_is_the_way_back_where_a_back_cannot_go_though_the_new_daemon_answers(self):
+        machine = self.switchable("ankurah-0.10", "back")
+        machine.faults = [f"{machine.new}:unreadable"]
+        daemon, ended, steps = machine.daemon(), machine.cutover("back"), StepsByHand(self, machine)
+        self.assertIn("KeyError: 'tasks'; nothing was changed, and the daemon was not stopped", ended.said)
+        self.assertEqual(machine.daemon(), daemon)
+        (told,) = [done for says, _, done in rows_of_the_runs_undone() if "`KeyError:`" in says]
+        self.assertEqual([headings()[place] for place in places_linked(told)], ["Undo `forward`"])
+        steps.run("Undo `forward`")
+        self.assert_rests(machine, {"data": "original", "fwd": "old", "data.aside": "converted"})
+        steps.check("old")
 
     def test_the_undo_of_a_forward_leaves_the_daemon_of_another_folder_at_work(self):
         machine = self.machine("ankurah-0.10", NEW_PAIR)

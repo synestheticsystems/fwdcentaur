@@ -1,13 +1,14 @@
 """What cutover.py says where the daemon it started hosts other projects, or reads fewer records, than the one
-it stopped did, and no fault of the switch is the reason."""
+it stopped did, and no fault of the switch is the reason; and where the one to be stopped does not open a project."""
 
 import re
 
 from cutover_testing.case import CutoverTest
 from cutover_testing.machine import PROJECT
-from cutover_testing.states import NEW_PAIR, OLD_PAIR
+from cutover_testing.states import BEFORE_FORWARD, DIRECTIONS, NEW_PAIR, OLD_PAIR
 
 ANOTHER_PROJECT = "6fa459ea-ee8a-4ca4-894e-db77e160355e"
+COUNTS = r"tasks, relations, decisions \(4, 2, 1\)"  # of each project on a scratch machine, which all read its one store
 
 
 class CountsThatDiffer(CutoverTest):
@@ -47,3 +48,36 @@ class CountsThatDiffer(CutoverTest):
         ended = machine.cutover("forward")
         line = r"it hosts one project more, [0-9a-f-]{36}, which entered projects\.toml meanwhile"
         self.assert_ended_well_with_a_line_to_read(machine, ended, NEW_PAIR, "new", line)
+
+
+class ProjectsThatTheDaemonToBeStoppedDoesNotOpen(CutoverTest):
+    def with_a_project_that_does_not_open(self, direction):
+        """A machine whose daemon hosts two projects and opens the second alone."""
+        standing, _, _, incoming = DIRECTIONS[direction]
+        machine = self.machine("ankurah-0.10", standing)
+        for index in machine.data.parent.glob("*/projects.toml"):  # of the folder that rests too
+            with open(index, "a") as file:
+                file.write(f'\n[[project]]\nid = "{ANOTHER_PROJECT}"\nname = "made up too"\n')
+        machine.faults = [f"{machine.new if incoming == 'old' else machine.old}:project-error"]
+        machine.start_daemon()
+        return machine
+
+    def test_a_back_goes_past_it_to_the_build_that_reads_it(self):
+        machine = self.with_a_project_that_does_not_open("back")
+        ended = machine.cutover("back")
+        self.assertEqual(ended.status, 0, ended.said)
+        self.assertRegex(ended.said, rf"\] to read: {PROJECT} is not counted, .* this project is made not to open\n")
+        self.assert_said_as_the_steps_by_hand_have_it("is not counted", ended.said, "Check what the daemon hosts")
+        before_the_stop, _, after = ended.said.partition("stopping the daemon")
+        self.assertEqual(re.findall(rf"\]   (.*): {COUNTS}\n", before_the_stop), [ANOTHER_PROJECT])
+        self.assertEqual(re.findall(rf"\]   (.*): {COUNTS}\n", after), [PROJECT, ANOTHER_PROJECT])
+        self.assert_rests(machine, OLD_PAIR, serving="old")
+
+    def test_a_forward_is_refused_with_the_daemon_at_work(self):
+        machine = self.with_a_project_that_does_not_open("forward")
+        daemon = machine.daemon()
+        ended = machine.cutover("forward")
+        self.assertEqual(ended.status, 1, ended.said)
+        self.assertIn("this project is made not to open; nothing was changed, and the daemon was not stopped", ended.said)
+        self.assert_rests(machine, BEFORE_FORWARD, serving="old")
+        self.assertEqual(machine.daemon(), daemon)

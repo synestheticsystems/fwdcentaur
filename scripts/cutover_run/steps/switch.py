@@ -10,8 +10,9 @@ from cutover_run.system import folders, locks, programs, signals
 from cutover_run.words import Failure, in_words, say
 
 
-def switch(machine, hop, back_up, make_incoming, install, uninstall, resting_folder, incoming_folder, check, in_place, what_next):
-    """Steps 0 to 10 for either direction: `make_incoming` makes `incoming_folder` from the data
+def switch(machine, hop, count, back_up, make_incoming, install, uninstall, resting_folder, incoming_folder, check, in_place, what_next):
+    """Steps 0 to 10 for either direction: `count` gives what the daemon that is to be stopped reads of the
+    projects it hosts, by the project, and `make_incoming` makes `incoming_folder` from the data
     folder, which then rests as `resting_folder` while `incoming_folder` takes its place, and
     `install` puts the binary for it in place. `check` holds the daemon that serves it then to what the
     one before it hosted and read; where it fails, `in_place` says which pair stays, and `what_next` what
@@ -27,7 +28,7 @@ def switch(machine, hop, back_up, make_incoming, install, uninstall, resting_fol
     in_place_by_turns = (machine.data, incoming_folder)
     machine.refuse_other_daemons(in_place_by_turns, besides=(status["pid"],))
     projects = {project["id"] for project in status.get("projects", [])}
-    before = machine.counts(projects)
+    before = count(projects)
     for project, counts in before.items():
         say(f"  {project}: tasks, relations, decisions {counts}")
 

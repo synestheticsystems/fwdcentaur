@@ -74,7 +74,9 @@ forward:
 
 back: the same steps with the resting folder and binary, without the backup and the tool; the
 incoming folder then rests as <data>.<new>. What was written after the cutover is only there, so in
-step 9 a project that is missing and a lower count of any kind are lines to read too.
+step 9 a project that is missing and a lower count of any kind are lines to read too. So is, in step 0, a
+project that the new daemon does not open: it is not counted, and `back` goes on. One that the old daemon
+does not open ends a `forward`.
 
 A failure, SIGINT, SIGTERM or SIGHUP up to step 8 undoes whatever was switched and ends the daemon
 this script started, so the next command starts the previous build's daemon on the previous folder.

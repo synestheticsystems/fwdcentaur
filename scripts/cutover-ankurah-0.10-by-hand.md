@@ -185,7 +185,7 @@ A `forward` that is run again is given another `--report`, and
 | that `these files changed right before the folders were exchanged` | either | Another command wrote the project index or a cache after the script's last look at them, so that the folder which came into place did not have it. The folders are exchanged back, and what it wrote is in `$data`. Nothing is to be mended: run the same command again. |
 | of the installed or the staged `fwd`, that it `is not the program whose SHA-256 this run printed` | `forward` | Another program took its place during the conversion, most likely a `cargo install` or a build. The line names which of the two, and the SHA-256 of what is there now. If it was the staged one, put the new `fwd` back there. If it was the installed one, that other program is `$fwd` now, and the `fwd` from before the run is no longer there. Ask it for `"$fwd" daemon start`: if it serves the folder, it reads the old store, and the next run prints its SHA-256 as that of the installed one. If it refuses the folder, put a build of the old `fwd` back at `$fwd` first. See that no one installs or builds `fwd` until the next run is done, and run `forward` again. |
 | `the conversion failed`, and none of the rows above | `forward` | The converter refuses the folder. What it refuses stands after these words, each thing by itself. If the report's folder is there, its `refusals.txt` says the same; if it was the judge that did not pass the new folder, what the judge met is in `judge.txt` and in the folder `judge` there. A folder that is refused as it is opened, for a link in it or a file that SQLite keeps beside a database, has no report. The store stays as it is, and the installed build serves it, until that is settled: do not run `forward` again before. |
-| anything else, such as an error of the system as the folders are exchanged, or a `KeyError:` | either | If the words name what is to be mended, mend it and run the same command again. If they do not, ask. |
+| anything else, such as an error of the system as the folders are exchanged, or a `KeyError:` | either | If the words name what is to be mended, mend it and run the same command again. If they do not, ask. A `back` that ends so each time is not the only way back: [undo `forward`](#undo-forward). |
 
 ## When it failed after the switch
 
@@ -212,8 +212,8 @@ Make [the check](#check-what-the-daemon-hosts) by hand, and then:
   while you decide. Before you go back, look at the two that rest as [step 3](#3-look-into-each-folder) does:
   `$data.c8df01cc` is to be the original, and `$fwd.c8df01cc` to have the SHA-256 that `forward` printed of the
   installed `fwd`. `back` puts in place what has these names. Where either is something else, do not go back, and
-  ask. `back` needs a daemon that answers. Where the new one does not even start any more, [undo `forward`](#undo-forward)
-  by hand.
+  ask. `back` needs a daemon that answers. Where the new one does not even start any more, or where it answers and
+  `back` cannot go all the same, [undo `forward`](#undo-forward) by hand.
 - It finds a fault after a `back`: leave everything as it is, and ask.
 
 ## A kill during `forward`
@@ -224,11 +224,11 @@ Make [the check](#check-what-the-daemon-hosts) by hand, and then:
 | step 5, or after a signal that killed the converter: a second one to the script, or one of another's to the converter alone | The original at `$data` and the old `$fwd`. Beside them, maybe: a converted folder at `$data.ankurah-0.10`; the converter's copy of the data folder, `$data.ankurah-0.10.check-<pid>`, which begins with `SQLite format 3` too; what it was making, `$data.ankurah-0.10.partial-<pid>`; its report's folder, maybe with a copy of the new store, which no `fwd` reads. | [Clear what the converter left](#clear-what-the-converter-left), [move the converted folder aside](#move-a-converted-folder-aside), and run `forward` again with another `--report`. Where the look shows the original at `$data.ankurah-0.10`, this is the next row. |
 | step 6 | The converted folder at `$data`, the original at `$data.ankurah-0.10` or at `$data.c8df01cc`, the old `$fwd`. | [Finish `forward`](#finish-forward) or [undo `forward`](#undo-forward), then [the check](#check-what-the-daemon-hosts). |
 | step 7 | The same, with the original at `$data.c8df01cc`, and maybe `$fwd.incoming` and `$fwd.c8df01cc`, a link to the old binary. `$fwd` is still the old build: where it is the new one the step was done, and the next row holds. | As for step 6. |
-| the end of step 7, or steps 8 to 10 | The new pair in place, with the original at `$data.c8df01cc` and the old binary at `$fwd.c8df01cc`. A daemon that the script started keeps running. | Nothing is to be moved. [The check](#check-what-the-daemon-hosts). If `"$fwd" daemon status` answers, commands can have written to the folder, so nothing is undone by hand: to go back, run `cutover.py back --hop ankurah-0.10`. Only where the new daemon does not start is [undo `forward`](#undo-forward) the way. |
+| the end of step 7, or steps 8 to 10 | The new pair in place, with the original at `$data.c8df01cc` and the old binary at `$fwd.c8df01cc`. A daemon that the script started keeps running. | Nothing is to be moved. [The check](#check-what-the-daemon-hosts). If `"$fwd" daemon status` answers, commands can have written to the folder, so nothing is undone by hand: to go back, run `cutover.py back --hop ankurah-0.10`. Only where the new daemon does not start, or where `back` cannot go though it answers, is [undo `forward`](#undo-forward) the way. |
 | the undo, or an undo that failed | The undo puts back the binary, then the folder's name, then the folder. Until the last of these the look shows the converted folder at `$data`, with the new `$fwd` at first and then with the old one. After it the original is at `$data` with the old `$fwd`, and the converted folder at `$data.ankurah-0.10`. | With the new `$fwd`, as for the row above; with the old one, as for step 6. After the last, [move the converted folder aside](#move-a-converted-folder-aside). |
 
 Finishing and then `cutover.py back --hop ankurah-0.10` also undoes a `forward`, but `back` asks for a daemon
-that answers. Where the new build's daemon does not start, undo by hand.
+that answers. Where the new build's daemon does not start, or where `back` cannot go though it answers, undo by hand.
 
 ## A kill during `back`
 
@@ -396,9 +396,11 @@ not do twice.
 
 ### Undo `forward`
 
-Not while the new build's daemon answers: this stops that daemon, and what commands have written to it is then
-only in the folder that is set aside, where [a look](#look-for-what-a-command-wrote) tells whether there is any.
-`cutover.py back --hop ankurah-0.10` goes back from there.
+Where a `forward` is done and the new build's daemon answers, `cutover.py back --hop ankurah-0.10` is the way back,
+and it goes past a project that the new build does not open. Only where it cannot go all the same, since each `back`
+ends without having switched anything and what it says is not to be mended, is this the way though the daemon answers:
+the block stops that daemon itself. What commands have written to it is then only in the folder that is set aside,
+where [a look](#look-for-what-a-command-wrote) tells whether there is any.
 
 The script's own function undoes it, as the script would have. It takes both locks first, so that no
 other command starts a daemon meanwhile, stops a daemon that answers, and waits for one that still tries
@@ -475,6 +477,10 @@ Some differences are no fault. The script tells them in lines that say `to read,
   The original has all that it had when `forward` converted it, though. So a project that `forward` listed before it
   stopped the daemon, and that is not there after the `back` or has fewer tasks or decisions than `forward` printed
   for it, is a fault, unless a session moved a task or took the project out between that count and the stop.
+
+A `back` says before the stop that a project `is not counted`, where the new build gives no answer for it. That is the
+new build's fault, and `back` goes on. Its last lines have no number from before for that project: hold the tasks and
+decisions that the check lists for it to those that `forward` printed.
 
 Two more lines that begin `to read` are of another daemon, one that a command started through a runtime folder of its
 own. After `done` the switch is made for all that, and is not run again:

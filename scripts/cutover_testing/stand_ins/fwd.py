@@ -10,7 +10,8 @@ STAND_IN_FAULTS makes one build fail in a named way, as `<build>:<fault>`. Of a 
 `hangs-at-<call>` has it answer and then not end, and `fails-at-<call>` has it do nothing but end with an
 error; `hangs-once-at-<call>` and `fails-once-at-<call>` do so the first time alone. `ends-the-daemon-at-<call>`
 has the daemon end as the first such call begins, which then starts another as any call does where none answers.
-`stops-once-it-listens` has the daemon end as one does that is asked to stop as soon as it listens. With
+`project-error` has the daemon not open the first project that its index lists, and each call that names this
+project fail. `stops-once-it-listens` has the daemon end as one does that is asked to stop as soon as it listens. With
 `starts-another-at-<call>` a second daemon, which has none of these faults, is at work on the data folder
 from the first such call on, through the runtime folder that STAND_IN_ANOTHER_RUNTIME names. Once another folder
 has the name of its own, that one writes a project's checkouts by the path that it began with, as fwd's do."""
@@ -28,6 +29,7 @@ BUILD, STORE = "unnamed", "unnamed"  # the scratch machine writes in what this c
 DATABASE = b"SQLite format 3\0"
 data, runtime = os.environ.get("FWD_DATA_DIR", ""), os.environ.get("FWD_RUNTIME_DIR", "")
 port_file = os.path.join(runtime, "daemon.ws")
+NOT_OPENED = "this project is made not to open"
 CALLS = {
     ("--version",): "version", ("daemon", "status"): "status", ("daemon", "stop"): "stop",
     ("admin", "backup"): "backup", ("graph", "--all"): "graph", ("decision", "list"): "decisions",
@@ -37,13 +39,16 @@ CALLS = {
 def main(args):
     if os.path.exists("broken-worktree"):
         sys.exit("the project of this folder cannot be told")
+    project = None
     if args[0] == "--project":
-        args = args[2:]
+        _, project, *args = args
     call = CALLS.get(tuple(args[:2]))
     if call == "version" and os.path.basename(os.path.dirname(sys.argv[0])) == "staged":
         call = "version-of-the-staged"
     if faulty(f"fails-at-{call}") or faulty(f"fails-once-at-{call}") and is_first(call):
         sys.exit("this call is made to fail")
+    if faulty("project-error") and project == registered()[0]["id"]:
+        sys.exit(f"Error: the daemon could not open {project}\n\nCaused by:\n    {NOT_OPENED}")
     if faulty(f"ends-the-daemon-at-{call}") and is_first(call):
         os.kill(answering()["pid"], signal.SIGTERM)
         lock("daemon.lock", wait=30).close()  # which it has until it has done its last
@@ -230,7 +235,7 @@ def serve():
     if faulty("refuses"):
         sys.exit("this daemon is made to refuse its folder")
     if faulty("project-error"):
-        projects[0]["error"] = "this project is made not to open"
+        projects[0]["error"] = NOT_OPENED
     if faulty("hosts-none"):
         projects = []
     write_ahead_log = os.path.join(data, f"{STORE}-wal")

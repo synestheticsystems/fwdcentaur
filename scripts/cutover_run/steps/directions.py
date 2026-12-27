@@ -10,6 +10,7 @@ from cutover_run.steps.checks import check_new_daemon, check_previous_daemon
 from cutover_run.steps.switch import switch
 from cutover_run.system import folders, programs, signals
 from cutover_run.system.folders import sha256
+from cutover_run.system.programs import NoAnswer
 from cutover_run.words import Failure, say
 
 BACKUP_LIMIT = 1800  # seconds `fwd admin backup` has to copy the stores and check the copies
@@ -51,6 +52,7 @@ def forward(machine, hop, staged, converter, backups, judge, report):
     switch(
         machine,
         hop,
+        count=machine.counts,
         back_up=lambda: back_up(machine, backups),
         make_incoming=lambda: tool.convert(machine, hop, converter, converted, judge, report),
         install=install,
@@ -94,6 +96,7 @@ def back(machine, hop):
     switch(
         machine,
         hop,
+        count=lambda projects: counts_of_those_read(machine, projects),
         back_up=lambda: None,
         make_incoming=lambda: None,
         install=install,
@@ -104,6 +107,21 @@ def back(machine, hop):
         in_place="the previous pair",
         what_next=f"to go forward again, {hop.by_hand}",
     )
+
+
+def counts_of_those_read(machine, projects):
+    """For `back`, which would else end at the very fault for which a person goes back: a project that the new
+    build does not open. Such a one is told of and left out, so that nothing is held to it later."""
+    counts = {}
+    for project in sorted(projects):
+        try:
+            counts |= machine.counts({project})
+        except NoAnswer as error:
+            say(
+                f"to read: {project} is not counted, since the daemon that is to be stopped gives no answer for it, so what the "
+                f"next one reads of it is compared with nothing: {error}"
+            )
+    return counts
 
 
 def refuse_taken(hop, names):
