@@ -87,3 +87,6 @@ impl fmt::Display for TableOrder {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests;

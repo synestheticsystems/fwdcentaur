@@ -14,6 +14,8 @@ mod not_carried;
 mod pairing;
 mod row_order;
 
+#[cfg(test)]
+pub use content::AbsentReference;
 pub use content::{CarriedAsItIs, JsonIds};
 pub use not_carried::{Account, Reason};
 pub use pairing::{EventPair, Pairing};
