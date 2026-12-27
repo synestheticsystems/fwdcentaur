@@ -8,8 +8,9 @@
 //! looked for among every project's former ids, by one read, and the project's own decide where it
 //! keeps such a one (`fwd_core::project_graph::ProjectGraph::renumbered_own_first`). While no project
 //! keeps a former id, as on a store whose records were never renumbered, no such read is made, for an
-//! id or for a typed name: the daemon would load its whole store for each, and is asked instead
-//! whether it keeps any (`fwd_core::project_graph::ProjectGraph::holds_former_ids`).
+//! id or for a typed name: the daemon would load its whole store for each, so the read of an id and
+//! that of a name (`fwd_core::project_graph::ProjectGraph::own_former_ids_starting`) each ask it
+//! first whether it keeps any.
 //!
 //! Which ids are asked about, what was answered and when an answer is let go is decided here:
 //!

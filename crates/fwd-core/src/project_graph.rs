@@ -518,7 +518,7 @@ impl ProjectGraph {
     /// Whether the node keeps a former id, in any project: asked of the store until it has said yes
     /// (`held`), so that where former ids are kept a command and a page each ask this small question
     /// once. A node whose records were never renumbered, as none of a new store's were, keeps none.
-    pub async fn holds_former_ids(&self) -> Result<bool, RetrievalError> {
+    async fn holds_former_ids(&self) -> Result<bool, RetrievalError> {
         self.former_ids_held.ask::<FormerId>(&self.ctx).await
     }
 
