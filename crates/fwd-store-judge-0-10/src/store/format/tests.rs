@@ -1,5 +1,7 @@
 use std::path::Path;
 
+use ankurah::proto::{AuthorId, EventBody};
+
 use super::{encode, read, DecodeError, Format, NewFormat, OldFormat};
 use crate::findings::{Check, Findings, Side};
 use crate::soundness;
@@ -55,6 +57,16 @@ fn an_attestation_is_seen_in_either_format() {
     attested.attestations = encode(&vec![vec![1u8, 2]]).unwrap();
     assert!(NewFormat::event(&attested).unwrap().attested);
     assert!(!NewFormat::event(&row()).unwrap().attested);
+}
+
+#[test]
+fn an_author_that_an_event_of_the_new_format_names_is_seen() {
+    assert!(!NewFormat::event(&row()).unwrap().names_author);
+    let mut event = Things::new().events.pop().unwrap();
+    let EventBody::Update { author, .. } = &mut event.body else { panic!("{event:?}") };
+    *author = AuthorId::Id(event.entity_id);
+    let named = EventRow { body: bincode::serialize(&event.body).unwrap(), ..row() };
+    assert!(NewFormat::event(&named).unwrap().names_author);
 }
 
 #[test]
