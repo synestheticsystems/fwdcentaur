@@ -1452,12 +1452,13 @@ enum MessageCommand {
     /// person it asks reads as a blocker, wanted soon, or fine to answer someday.
     ///
     /// On the page of the asker's session (`fwd session view`) their questions stand in that order,
-    /// each with its word before its title, and the blockers stand out, so that they answer first
-    /// what holds up work: say `now` for a question that blocks your work, and lower it once it no
-    /// longer does. Whoever asked the question sets it, or an agent that succeeded its asker (`fwd
-    /// principal add --succeeds`), and so does the person it asks; anyone else is refused, and so is
-    /// a message that asks no one. Once the question has moved to another project with its task, its
-    /// asker cannot yet set it by the question's id; the person it asks can.
+    /// a blocker with its word before its title, where it stands out, and any other with its word
+    /// beside its age, so that they answer first what holds up work: say `now` for a question that
+    /// blocks your work, and lower it once it no longer does. Whoever asked the question sets it, or
+    /// an agent that succeeded its asker (`fwd principal add --succeeds`), and so does the person it
+    /// asks; anyone else is refused, and so is a message that asks no one. Once the question has
+    /// moved to another project with its task, its asker cannot yet set it by the question's id; the
+    /// person it asks can.
     #[command(after_long_help = "fwd message priority NlBXRW2Z now")]
     Priority {
         /// The question's id, or a notification id for the question behind it.
@@ -1622,17 +1623,25 @@ enum SessionCommand {
     /// which fwd reads as the agent that runs it. For any other command it prints nothing, and the
     /// command runs as it would without the plugin. It needs no project and starts no daemon.
     Stamp,
-    /// The person's view of a Claude Code session, for a pane beside the chat: what each principal
-    /// bound to the session's own thread, then to its subagents, holds, in every project, as one
-    /// JSON document on one line, each record with its text and what the person can do from it.
+    /// The person's view of a Claude Code session, for a pane beside the chat: what the session's
+    /// agents, its own thread and its subagents, hold in every project, as one JSON document on one
+    /// line, each record with its text and what the person can do from it.
     ///
-    /// For each principal: the questions it asked the person that the person has not answered,
-    /// what it holds (the questions asked of it, then the tasks assigned to it), and the questions
-    /// it asked anyone else or no one in particular; its unread notifications are counted. It reads
-    /// for the person this machine's identity file names (`fwd init --handle`), or the person --as or
-    /// FWD_AS names by a name or a principal's id, from any directory, and writes no record of the
-    /// project's work. No visible text holds an id, and an action acts as the person's principal it
-    /// names by its id.
+    /// Each section stands once, for the whole session, in this order: Active Intentions, those of
+    /// the session's own thread; Waiting On You, the questions its agents asked the person that the
+    /// person has not answered, the most pressing first; Active Tasks, the questions its agents are
+    /// asked, those they ask one another among them, then the tasks assigned to them that are in
+    /// progress or in review, under each agent's name where several have work there; Backlog, the
+    /// tasks assigned to them that are open or proposed; On Hold, those that are on hold; and
+    /// Waiting On Others, the other questions its agents asked, of anyone else or of no one in
+    /// particular. Active Intentions always stands; another section that holds nothing is left out.
+    /// A document longer than a pane takes loses rows, those that concern the person least first,
+    /// and each section that lost some says so.
+    ///
+    /// It reads for the person this machine's identity file names (`fwd init --handle`), or the
+    /// person --as or FWD_AS names by a name or a principal's id, from any directory, and writes no
+    /// record of the project's work. No visible text holds an id, and an action acts as the
+    /// person's principal it names by its id.
     View {
         /// The Claude Code session's id.
         session: String,

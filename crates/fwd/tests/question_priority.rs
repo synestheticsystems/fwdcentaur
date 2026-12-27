@@ -125,7 +125,7 @@ fn a_question_to_a_person_is_wanted_soon_unless_said_and_says_so_in_one_line() -
     w.json_in_session(&["principal", "add", "lead-b", "--role", "lead"])?;
     w.json_in_session(&["ask", "--to", "@tester", "Which colours do we offer?"])?;
     let document = w.json(&["session", "view", SESSION])?;
-    let waiting = document["principals"][0]["sections"]
+    let waiting = document["sections"]
         .as_array()
         .and_then(|sections| sections.iter().find(|section| section["section"] == "waits_on_you"))
         .ok_or_else(|| anyhow!("no Waiting On You in {document}"))?;

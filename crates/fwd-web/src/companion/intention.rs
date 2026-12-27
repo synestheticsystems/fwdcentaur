@@ -25,7 +25,6 @@ mod retitle;
 pub use removals::{RemovalReceipt, Removals};
 
 use super::record::{Head, Words};
-use super::section::SectionAt;
 use crate::fmt::CopyId;
 use crate::session::{self, graph};
 use ankurah::EntityId;
@@ -35,7 +34,7 @@ use fwd_core::intentions::IntentionParts;
 use fwd_core::model::PlacementView;
 use fwd_core::ops::and_list;
 use fwd_core::project_graph::{Followed, ProjectGraph};
-use fwd_core::session_view::{Act, Action, Document, Row, Tone};
+use fwd_core::session_view::{Act, Action, Document, ListKind, Row, Tone};
 use leptos::prelude::*;
 use respond::Respond;
 use retitle::Retitle;
@@ -115,12 +114,12 @@ enum Doing {
     CrossingOut,
 }
 
-/// The intention `id` of the section `at` of the document `doc`, as `row`, which the record looked
-/// up there, says it, open from the start when `opened`.
+/// The intention `id` of the section `section` of the document `doc`, as `row`, which the record
+/// looked up there, says it, open from the start when `opened`.
 #[component]
 pub fn Intention(
     doc: Signal<Option<Document>>,
-    at: SectionAt,
+    section: ListKind,
     id: EntityId,
     row: Memo<Option<Row>>,
     opened: bool,
@@ -130,10 +129,7 @@ pub fn Intention(
         row.with(|r| r.as_ref().is_some_and(|r| r.tags.iter().any(|t| t.tone == Some(Tone::Ended))))
     });
     let title = Memo::new(move |_| row.with(|r| r.as_ref().map(|r| r.title.clone()).unwrap_or_default()));
-    let holders = Memo::new(move |_| {
-        let from = offers.with(|o| o.unassign.as_ref().map(|u| u.from.clone()).unwrap_or_default());
-        doc.with(|d| d.as_ref().map(|d| holders_named(d, &from)).unwrap_or_default())
-    });
+    let holders = Memo::new(move |_| row.with(|r| r.as_ref().map(holders_of).unwrap_or_default()));
     let respond = Memo::new(move |_| offers.with(|o| o.respond.clone()));
     let retitle = Memo::new(move |_| offers.with(|o| o.retitle.clone()));
     let crosses_out = Memo::new(move |_| offers.with(Offers::crosses_out));
@@ -166,7 +162,7 @@ pub fn Intention(
                 }
             })}
             <details open=opened>
-                <Head doc=doc row=row at=at hidden=Signal::derive(move || doing.get() == Doing::Retitling)/>
+                <Head doc=doc row=row section=section hidden=Signal::derive(move || doing.get() == Doing::Retitling)/>
                 <div class="record-body">
                     <Words row=row/>
                     // Hidden rather than taken away while the person does something else, so that
@@ -180,7 +176,7 @@ pub fn Intention(
                         let withdraw = Signal::derive(move || offers.with(|o| o.withdraw.clone()));
                         let unassign = Signal::derive(move || offers.with(|o| o.unassign.clone()));
                         view! {
-                            <CrossOut doc=doc at=at intention=id title=title.into() withdraw=withdraw unassign=unassign
+                            <CrossOut doc=doc section=section intention=id title=title.into() withdraw=withdraw unassign=unassign
                                 ended=ended.into() close=Callback::new(move |()| back_from(cross))/>
                         }
                     })}
@@ -206,10 +202,10 @@ pub fn Intention(
     }
 }
 
-/// The names of `from`, principals of the session that hold an intention, as `document` names
-/// their groups, in its order; one it does not name is left out.
-fn holders_named(document: &Document, from: &[EntityId]) -> Vec<String> {
-    document.principals.iter().filter(|g| from.contains(&g.id)).map(|g| g.title.clone()).collect()
+/// The names of the session's principals that hold the intention of `row`, as the document gives
+/// them; empty where it names none.
+fn holders_of(row: &Row) -> Vec<String> {
+    row.holders.clone().unwrap_or_default()
 }
 
 /// What an act on an intention says once the daemon has it, `done`, and whom its comment reached:
@@ -288,7 +284,7 @@ fn stamp(there: ProjectGraph, by: EntityId) {
 mod tests {
     use super::*;
     use anyhow::anyhow;
-    use fwd_core::session_view::{Group, Input, TITLE};
+    use fwd_core::session_view::{Input, RowKind};
 
     fn id(n: u8) -> EntityId {
         EntityId::from_bytes([n; 32])
@@ -352,32 +348,39 @@ mod tests {
         assert_eq!(Offers::of(&[answer]), Offers::default(), "an answer is no intention's act");
     }
 
-    /// The line an act ends with names the session's principals that hold the intention, as the
-    /// document names them, in its order, one it does not name left out, and never says they are
-    /// all it reached, since the comment reaches whoever else holds it too; with none named, it
-    /// names no one.
+    /// Whom an act's line names comes from the row: every holder the document names on it, in the
+    /// document's order, and no one where it names none.
     #[test]
-    fn an_acts_line_names_the_sessions_holders_without_claiming_they_are_all_it_reached() {
-        let group = |n: u8, name: &str| Group {
-            id: id(n),
-            title: name.into(),
-            own_thread: true,
+    fn an_intentions_holders_are_those_its_row_names_in_their_order() {
+        let row = |holders: Option<Vec<String>>| Row {
+            id: id(1),
+            kind: RowKind::Intention,
+            title: String::new(),
+            title_is_cut: false,
+            priority: None,
+            about: None,
+            agent: None,
+            hold_reason: None,
             tags: Vec::new(),
             lines: Vec::new(),
-            sections: Vec::new(),
+            attribution: None,
+            holders,
+            path: None,
+            actions: Vec::new(),
         };
-        let document = Document {
-            title: TITLE.into(),
-            page: None,
-            companion: None,
-            lines: Vec::new(),
-            sections: Vec::new(),
-            principals: vec![group(1, "lead-sam"), group(2, "lead-ines"), group(3, "helper")],
-        };
-        let named = holders_named(&document, &[id(2), id(1), id(9)]);
-        assert_eq!(named, ["lead-sam", "lead-ines"]);
+        let named = ["lead-sam", "lead-ines"].map(String::from).to_vec();
+        assert_eq!(holders_of(&row(Some(named.clone()))), named);
+        assert_eq!(holders_of(&row(None)), Vec::<String>::new());
+    }
+
+    /// The line an act ends with names the session's principals that hold the intention, and never
+    /// says they are all it reached, since the comment reaches whoever else holds it too; with none
+    /// named, it names no one.
+    #[test]
+    fn an_acts_line_names_the_sessions_holders_without_claiming_they_are_all_it_reached() {
+        let named = ["lead-sam", "lead-ines"].map(String::from);
         let line = sent_to("Recorded here", &named);
-        assert!(line.contains("lead-sam") && line.contains("lead-ines") && !line.contains("helper"), "{line}");
+        assert!(line.contains("lead-sam") && line.contains("lead-ines"), "{line}");
         assert!(line.ends_with("and whoever else holds it."), "the holders it names are not all it reached: {line}");
         let unnamed = sent_to("Recorded here", &[]);
         assert_eq!(unnamed, "Recorded here · sent to whoever holds it.");

@@ -1,32 +1,35 @@
 //! One record of the companion view: a small quiet mark for the kind of thing it is, its title,
 //! which opens it, under the title the lozenge of the task it is about, where it is about one, and
-//! its tags, smaller, at the right of the title's last line, or of the lozenge's; opened, its
-//! lines, an intention's attribution at the right, smaller and quieter (Daniel, D227: "the Name and
-//! the date of any citations should be to the right side, smaller, subtler. Attribution is
-//! secondary to the context, not primary"), then what the person can do with it: with an intention,
-//! what `intention.rs` offers; with a question, its Answer where the document offers one
-//! (`answer.rs`); and a link to its page in the app, in a new tab, where it has one. A title cut
-//! from the text the first line holds gives way to that line when the record opens, so that nothing
-//! is said twice (Daniel: "we need to be extremely efficient with layout, ergonomics, and
-//! non-repetition"), and no tag says again what the heading above it says ([`shown_tags`]). A task
-//! on hold reads in one direction: under its title, the first words of the reason of its hold, as
-//! the document gives them (`Row::hold_reason`), and its tags at the right of the reason's last
-//! line; opened, its lines give the reason whole, and its line does not say it. Every record opens,
-//! so that its short id, which copies its whole id, shows in the opened record and never in the
-//! list, which stays titles alone, for the person to name the record to an agent or to the CLI.
+//! its tags, smaller, the first of them, where the document says whose row it is, the agent's name
+//! in a small muted lozenge. The title takes the row's whole width, and the tags stand at the right
+//! of the last line the title and its lozenge take where they fit there, and else on the next line,
+//! by one rule for every row (the stylesheet's, at `.record-head`). Of the questions that wait on
+//! the person a blocker alone has its word before its title, in the title's line; one wanted soon or
+//! fine to answer someday has its word among its tags, after the agent's name. A closed task on hold
+//! says under its title the first words of the reason of its hold, as the document gives them
+//! (`Row::hold_reason`); opened, its lines give the reason whole, and its line does not say it.
+//! Opened, a record shows its lines, an intention's attribution at the right, smaller and quieter
+//! (Daniel, D227: "the Name and the date of any citations should be to the right side, smaller,
+//! subtler. Attribution is secondary to the context, not primary"), then what the person can do
+//! with it: with an intention, what `intention.rs` offers; with a question, its Answer where the
+//! document offers one (`answer.rs`); and a link to its page in the app, in a new tab, where it has
+//! one. A title cut from the text the first line holds gives way to that line when the record
+//! opens, so that nothing is said twice (Daniel: "we need to be extremely efficient with layout,
+//! ergonomics, and non-repetition"), and no tag says again what the heading above it says
+//! ([`shown_tags`]). Every record opens, so that its short id, which copies its whole id, shows in
+//! the opened record and never in the list, which stays titles alone, for the person to name the
+//! record to an agent or to the CLI.
 
 use super::answer::Answer;
 use super::follow::ReadCount;
 use super::intention::{Intention, RemovalReceipt, Removals};
 use super::markdown;
-use super::section::SectionAt;
 use super::Minute;
 use crate::fmt::{self, CopyId};
-use crate::lozenges;
 use ankurah::EntityId;
 use fwd_core::model::{MessagePriority, TaskStatus};
 use fwd_core::session_view::{
-    status_words, About, Act, Byline, Document, Freshness, Input, ListKind, Row, RowKind, Tag, Tone, TOUCHED,
+    status_words, About, Act, Byline, Document, Freshness, Input, ListKind, Row, RowAgent, RowKind, Tag, Tone, TOUCHED,
 };
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
@@ -35,15 +38,15 @@ use wasm_bindgen::JsCast;
 /// arrow after it says the page opens in a new tab.
 const OPEN: &str = "open";
 
-/// The record `id` of the section `at` of the document `doc` shows, open from the start when
+/// The record `id` of the section `section` of the document `doc` shows, open from the start when
 /// `opened`: an intention with what the person can do with it (`intention.rs`), a question or a
 /// task with its Answer or the link to its page, or, where the person removed an intention from
 /// this session, the removal, in the row's place (`intention/removals.rs`).
 #[component]
-pub fn Record(doc: Signal<Option<Document>>, at: SectionAt, id: EntityId, opened: bool) -> impl IntoView {
+pub fn Record(doc: Signal<Option<Document>>, section: ListKind, id: EntityId, opened: bool) -> impl IntoView {
     let removals = expect_context::<RwSignal<Removals>>();
     let count = expect_context::<Signal<ReadCount>>();
-    let row = Memo::new(move |_| doc.with(|d| d.as_ref().and_then(|d| at.row(d, id)).cloned()));
+    let row = Memo::new(move |_| doc.with(|d| row_in(d.as_ref()?, section, id).cloned()));
     let kind = Memo::new(move |_| row.with(|r| r.as_ref().map(|r| r.kind)));
     // The read that gave the document the row is looked up in.
     let read = Memo::new(move |_| count.with(|c| c.shown));
@@ -59,22 +62,29 @@ pub fn Record(doc: Signal<Option<Document>>, at: SectionAt, id: EntityId, opened
     move || match (removed.get(), kind.get()) {
         (true, _) => view! { <RemovalReceipt intention=id/> }.into_any(),
         (false, Some(RowKind::Intention)) => {
-            view! { <Intention doc=doc at=at id=id row=row opened=opened/> }.into_any()
+            view! { <Intention doc=doc section=section id=id row=row opened=opened/> }.into_any()
         }
         (false, Some(RowKind::Ask | RowKind::Task)) => {
-            view! { <QuestionOrTask doc=doc at=at id=id row=row opened=opened/> }.into_any()
+            view! { <QuestionOrTask doc=doc section=section id=id row=row opened=opened/> }.into_any()
         }
         // Gone from the document, and no removal keeps its place.
         (false, None) => ().into_any(),
     }
 }
 
+/// The row of the record `id` in the section `section` of `document`, under whichever agent it
+/// stands there.
+fn row_in(document: &Document, section: ListKind, id: EntityId) -> Option<&Row> {
+    document.section(section)?.rows().find(|r| r.id == id)
+}
+
 /// The record `id`, a question or a task, as `row` says it: opened, its words, then a question's
-/// Answer where the document offers one, its short id, and the link to its page where it has one.
+/// Answer where the document offers one, and, on the line of the Answer's button where it has one,
+/// its short id and the link to its page.
 #[component]
 fn QuestionOrTask(
     doc: Signal<Option<Document>>,
-    at: SectionAt,
+    section: ListKind,
     id: EntityId,
     row: Memo<Option<Row>>,
     opened: bool,
@@ -91,14 +101,14 @@ fn QuestionOrTask(
     view! {
         <li class="record">
             <details open=opened>
-                <Head doc=doc row=row at=at hidden=false/>
+                <Head doc=doc row=row section=section hidden=false/>
                 <div class="record-body">
                     <Words row=row/>
                     {move || match answer.get() {
-                        // The Answer's own footer holds the link to the question's page.
+                        // The Answer's own footer holds the question's short id and the link to its
+                        // page.
                         Some((label, input)) => view! {
                             <Answer question=id title=title.into() label=label input=input writing=opened link=link.into()/>
-                            <div class="record-footer"><CopyId id=id/></div>
                         }
                         .into_any(),
                         None => view! {
@@ -112,18 +122,19 @@ fn QuestionOrTask(
     }
 }
 
-/// A record's line, which opens and closes it: its caret, the mark of its kind, how soon a question
-/// that waits on the person wants its answer ([`priority_lozenge`]), its title, the lozenge of the
-/// task it is about, and its tags, in the section `at`, as `row` says them, the task's lozenge
-/// leading into the page `doc` names; out of sight while something takes its place, as `hidden`
-/// says. The first words of the reason of a task's hold, where the row carries them
-/// (`Row::hold_reason`), are an element of their own, after the title, which the stylesheet puts
-/// under the title, with the tags at its right, and hides once the record is opened.
+/// A record's line, which opens and closes it: its caret, the mark of its kind, a blocker's word
+/// ([`priority_before_title`]), its title, the lozenge of the task it is about, and its tags, in the
+/// section `section`, as `row` says them, the task's lozenge leading into the page `doc` names; out
+/// of sight while something takes its place, as `hidden` says. The word before the title and the
+/// title share one element, so that the word stays in the title's line where the lozenge has the
+/// title keep lines of its own. The first words of the reason of a task's hold, where the row
+/// carries them (`Row::hold_reason`), stand after the tags, which float, so that the tags keep to
+/// the title's last line; the stylesheet hides them once the record is opened.
 #[component]
 pub(super) fn Head(
     doc: Signal<Option<Document>>,
     row: Memo<Option<Row>>,
-    at: SectionAt,
+    section: ListKind,
     #[prop(into)] hidden: Signal<bool>,
 ) -> impl IntoView {
     let kind = Memo::new(move |_| row.with(|r| r.as_ref().map(|r| r.kind)));
@@ -131,28 +142,30 @@ pub(super) fn Head(
         let about = row.with(|r| r.as_ref().and_then(|r| r.about.clone()))?;
         Some((about, doc.with(|d| d.as_ref().and_then(|d| d.page.clone()))))
     });
-    let priority = Memo::new(move |_| row.with(|r| r.as_ref().and_then(|r| r.priority)));
+    let blocker = Memo::new(move |_| row.with(|r| r.as_ref().and_then(priority_before_title)));
     let title = Memo::new(move |_| row.with(|r| r.as_ref().map(|r| r.title.clone()).unwrap_or_default()));
-    let tags = Memo::new(move |_| row.with(|r| r.as_ref().map(|r| shown_tags(at.kind, r)).unwrap_or_default()));
+    let tags = Memo::new(move |_| row.with(|r| r.as_ref().map(|r| shown_tags(section, r)).unwrap_or_default()));
+    let agent = Memo::new(move |_| row.with(|r| r.as_ref().and_then(|r| r.agent.clone())));
     let reason = Memo::new(move |_| row.with(|r| r.as_ref().and_then(|r| r.hold_reason.clone())));
     let cut = Memo::new(move |_| row.with(|r| r.as_ref().is_some_and(|r| r.title_is_cut)));
-    // The first line takes the title's place once the record opens, where the title is cut from it.
+    // The first line takes the title's place once the record opens, where it holds the title's text.
     let full = Memo::new(move |_| {
         row.with(|r| r.as_ref().filter(|r| r.title_is_cut).and_then(|r| r.lines.first()).map(|l| markdown::html(l)))
     });
     view! {
-        <summary class="record-head" class:with-reason=move || reason.with(Option::is_some)
-            hidden=move || hidden.get() on:click=keep_selection>
+        <summary class="record-head" hidden=move || hidden.get() on:click=keep_selection>
             <span class="chevron" aria-hidden="true"></span>
             {move || kind.get().map(kind_mark)}
             <span class="record-title">
-                {move || priority.get().map(|priority| view! { {priority_lozenge(priority)} " " })}
-                <span class="closed-title" class:cut=cut>{title}</span>
-                {move || full.get().map(|html| view! { <span class="open-title md" inner_html=html></span> })}
+                <span class="title-text">
+                    {move || blocker.get().map(|word| view! { <span class="badge">{word}</span> " " })}
+                    <span class="closed-title" class:cut=cut>{title}</span>
+                    {move || full.get().map(|html| view! { <span class="open-title md" inner_html=html></span> })}
+                </span>
                 {move || about.get().map(|(about, page)| about_lozenge(&about, page.as_deref()))}
             </span>
+            <Tags agent=agent.into() tags=tags.into()/>
             {move || reason.get().map(|reason| view! { <span class="hold-reason">{reason}</span> })}
-            <Tags tags=tags.into()/>
         </summary>
     }
 }
@@ -169,32 +182,31 @@ pub(super) fn kind_mark(kind: RowKind) -> impl IntoView {
     view! { <span class=class role="img" aria-label=word title=word></span> }
 }
 
-/// How soon a question under Waiting On You wants its answer, as a lozenge at the start of its
-/// title, so that the person sees at a glance which questions hold up an agent's work.
-fn priority_lozenge(priority: MessagePriority) -> impl IntoView {
-    let (class, word) = priority_look(priority);
-    view! { <span class=class>{word}</span> }
+/// How soon `row`, a question, wants its answer, where that is said before its title, in a filled
+/// lozenge: of a blocker alone, so that the person sees at a glance which questions hold up an
+/// agent's work.
+fn priority_before_title(row: &Row) -> Option<&'static str> {
+    (row.priority == Some(MessagePriority::Now)).then_some("Blocker")
 }
 
-/// The lozenge of a question's priority, by the name the page's styles give it, and its word: a
-/// blocker's is filled, as the header's count of what waits on the person is, and the other two
-/// are as quiet as a count.
-fn priority_look(priority: MessagePriority) -> (&'static str, &'static str) {
-    match priority {
-        MessagePriority::Now => ("badge", "Blocker"),
-        MessagePriority::Next => ("pill", "Soon"),
-        MessagePriority::Later => ("pill", "Someday"),
+/// How soon `row`, a question, wants its answer, where that is said among its tags, as a plain word
+/// like theirs: of one that is no blocker.
+fn priority_among_tags(row: &Row) -> Option<&'static str> {
+    match row.priority? {
+        MessagePriority::Now => None,
+        MessagePriority::Next => Some("Soon"),
+        MessagePriority::Later => Some("Someday"),
     }
 }
 
-/// The task a row is about, as that task's lozenge (`lozenges.rs`): its title, cut as a lozenge
-/// cuts one and whole on hover, in the look and leading where [`about_look`] says, in a new tab,
-/// as the view's other links do.
+/// The task a row is about, as that task's lozenge: its whole title, which the stylesheet cuts
+/// where the row's room ends, and whole on hover, in the look and leading where [`about_look`]
+/// says, in a new tab, as the view's other links do.
 fn about_lozenge(about: &About, page: Option<&str>) -> impl IntoView {
     let (tone, href) = about_look(about, page);
     view! {
         <a class=format!("loz alone {tone}") href=href target="_blank" rel="noopener noreferrer" title=about.title.clone()>
-            <span class="loz-name">{lozenges::task_words(&about.title)}</span>
+            <span class="loz-name">{about.title.clone()}</span>
         </a>
     }
 }
@@ -215,7 +227,7 @@ fn about_look(about: &About, page: Option<&str>) -> (&'static str, Option<String
 }
 
 /// A record's words, as `row` says them: its lines, less one its title gave way to, and an
-/// intention's attribution at the right.
+/// intention's attribution, which the stylesheet sets at the right of their last line.
 #[component]
 pub(super) fn Words(row: Memo<Option<Row>>) -> impl IntoView {
     let lines = Memo::new(move |_| {
@@ -238,13 +250,18 @@ pub(super) fn Words(row: Memo<Option<Row>>) -> impl IntoView {
     }
 }
 
-/// A row's tags, smaller, at the right of its title's last line, or of what stands under the title,
-/// the lozenge of the task it is about or, under On Hold, the reason of its hold: each one's words
+/// A row's tags, smaller, where the stylesheet puts them (this module's head): each one's words
 /// and, for one that dates something, how long ago, by this page's clock, the time itself on hover.
+/// Before them, where the document says whose row it is, `agent`, the agent's name in a small muted
+/// lozenge, and on hover how the row is its, in the document's words: beside what the list is read
+/// by, never before it (D309, "On the Current Session page Waiting On You and Working On are
+/// top-level sections: questions are listed by priority with a muted lozenge for who asks, and only
+/// Working On may be divided by agent").
 #[component]
-fn Tags(tags: Signal<Vec<Shown>>) -> impl IntoView {
+fn Tags(agent: Signal<Option<RowAgent>>, tags: Signal<Vec<Shown>>) -> impl IntoView {
     view! {
         <span class="row-tags">
+            {move || agent.get().map(|agent| view! { <span class="row-agent" title=agent.whose>{agent.name}</span> })}
             {move || {
                 tags.get()
                     .into_iter()
@@ -252,9 +269,11 @@ fn Tags(tags: Signal<Vec<Shown>>) -> impl IntoView {
                     .map(|(n, tag)| {
                         let at = tag.at.as_deref().map(instant_ms);
                         view! {
-                            {(n > 0).then_some(" · ")}
+                            // A line the tags are broken over ends with the dot and never begins
+                            // with it.
+                            {(n > 0).then_some("\u{a0}· ")}
                             {tag.text.clone()}
-                            {(tag.text.is_some() && at.is_some()).then_some(" · ")}
+                            {(tag.text.is_some() && at.is_some()).then_some("\u{a0}· ")}
                             {at.flatten().map(|ms| view! { <Age ms=ms/> })}
                         }
                     })
@@ -287,7 +306,7 @@ fn Age(ms: i64) -> impl IntoView {
     }
 }
 
-/// Whose words an intention holds and when they were last written down, at the right, smaller.
+/// Whose words an intention holds and when they were last written down, smaller.
 #[component]
 fn Attribution(byline: Byline) -> impl IntoView {
     view! {
@@ -349,33 +368,35 @@ struct Shown {
     at: Option<String>,
 }
 
-/// The tags `row` shows in the section `kind`, less what the section's heading says already and
+/// The tags `row` shows in the section `section`, less what the section's heading says already and
 /// what an age says by itself: under Waiting On You, that a question waits on the person, whose
 /// time stays where it gives one, as it does until the question's text is edited; under Active
 /// Tasks and under Backlog, a task's usual state there, in progress and open; and of the tag that
-/// says when a row was last touched, its words.
-fn shown_tags(kind: ListKind, row: &Row) -> Vec<Shown> {
-    let usual = match (kind, row.kind) {
+/// says when a row was last touched, its words. First stands how soon a question that is no blocker
+/// wants its answer ([`priority_among_tags`]).
+fn shown_tags(section: ListKind, row: &Row) -> Vec<Shown> {
+    let usual = match (section, row.kind) {
         (ListKind::ActiveTasks, RowKind::Task) => Some(status_words(TaskStatus::InProgress)),
         (ListKind::Backlog, RowKind::Task) => Some(status_words(TaskStatus::Open)),
         _ => None,
     };
-    row.tags
+    let tags = row
+        .tags
         .iter()
         .filter(|tag| usual.as_ref() != Some(&tag.text) || tag.at.is_some())
         .map(|tag: &Tag| {
-            let waits_on_you = kind == ListKind::WaitsOnYou && tag.tone == Some(Tone::Attention);
+            let waits_on_you = section == ListKind::WaitsOnYou && tag.tone == Some(Tone::Attention);
             let age_alone = waits_on_you || (tag.at.is_some() && tag.text == TOUCHED);
             Shown { text: (!age_alone).then(|| tag.text.clone()), at: tag.at.clone() }
         })
-        .filter(|shown| shown.text.is_some() || shown.at.is_some())
-        .collect()
+        .filter(|shown| shown.text.is_some() || shown.at.is_some());
+    priority_among_tags(row).map(|word| Shown { text: Some(word.into()), at: None }).into_iter().chain(tags).collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fwd_core::session_view::Action;
+    use fwd_core::session_view::{Action, AgentWork, List, Prominence};
 
     fn tag(text: &str, tone: Option<Tone>, at: Option<&str>) -> Tag {
         Tag { text: text.into(), tone, at: at.map(str::to_string) }
@@ -389,10 +410,12 @@ mod tests {
             title_is_cut: false,
             priority: None,
             about: None,
+            agent: None,
             hold_reason: None,
             tags,
             lines: Vec::new(),
             attribution: None,
+            holders: None,
             path: None,
             actions: Vec::new(),
         }
@@ -445,6 +468,47 @@ mod tests {
         assert_eq!(shown_tags(ListKind::WaitsOnOthers, &to), [shown(Some("to no one in particular"), Some(AT))]);
     }
 
+    /// A record is found in its section by its id whether the section is one list or is divided by
+    /// agent, whichever agent's it is and wherever it stands among that agent's, so that its row
+    /// stays drawn when the section becomes the other; and in no other section.
+    #[test]
+    fn a_record_is_found_in_its_section_whichever_agents_it_is_divided_by() {
+        let task = |n: u8| Row { id: EntityId::from_bytes([n; 32]), ..row(RowKind::Task, Vec::new()) };
+        let listing = |records: Vec<Row>, agents: Vec<AgentWork>| Document {
+            title: String::new(),
+            page: None,
+            companion: None,
+            lines: Vec::new(),
+            sections: vec![List {
+                section: ListKind::ActiveTasks,
+                prominence: Prominence::Secondary,
+                title: String::new(),
+                lines: Vec::new(),
+                shown: 4,
+                of: 4,
+                blockers: None,
+                more: None,
+                records,
+                agents,
+            }],
+        };
+        let work = |agent: u8, tasks: [u8; 2]| AgentWork {
+            id: EntityId::from_bytes([agent; 32]),
+            title: String::new(),
+            tags: Vec::new(),
+            records: tasks.map(task).into(),
+        };
+        let whole = listing([1, 2, 3, 4].map(task).into(), Vec::new());
+        let divided = listing(Vec::new(), vec![work(20, [1, 2]), work(21, [3, 4])]);
+        for document in [whole, divided] {
+            for n in [1, 2, 3, 4] {
+                let id = EntityId::from_bytes([n; 32]);
+                assert_eq!(row_in(&document, ListKind::ActiveTasks, id), Some(&task(n)), "task {n}");
+                assert_eq!(row_in(&document, ListKind::Backlog, id), None);
+            }
+        }
+    }
+
     /// The lozenge of the task a row is about looks as what the task is, whether or not the page has
     /// an address to lead to: a task under way leads to its page, a finished one is struck through,
     /// and one fwd could not find is quiet and leads nowhere.
@@ -461,11 +525,19 @@ mod tests {
         assert_eq!(about_look(&about(None, Some(path)), None), ("link", None));
     }
 
-    /// Each of the three priorities has its own word, and the blocker's lozenge alone is filled.
+    /// Each of the three priorities has its own word, once: a blocker's before the title, and the
+    /// other two first among the tags, before the age. A row with no priority says none.
     #[test]
-    fn a_questions_priority_reads_as_its_word_and_a_blocker_alone_stands_out() {
-        let looks = [MessagePriority::Now, MessagePriority::Next, MessagePriority::Later].map(priority_look);
-        assert_eq!(looks, [("badge", "Blocker"), ("pill", "Soon"), ("pill", "Someday")]);
+    fn a_questions_priority_reads_as_its_word_a_blockers_before_its_title_and_the_others_among_the_tags() {
+        let says = |priority| {
+            let asked = Row { priority, ..row(RowKind::Ask, vec![tag("asked", Some(Tone::Attention), Some(AT))]) };
+            (priority_before_title(&asked), shown_tags(ListKind::WaitsOnYou, &asked))
+        };
+        let age = shown(None, Some(AT));
+        assert_eq!(says(Some(MessagePriority::Now)), (Some("Blocker"), vec![age.clone()]));
+        assert_eq!(says(Some(MessagePriority::Next)), (None, vec![shown(Some("Soon"), None), age.clone()]));
+        assert_eq!(says(Some(MessagePriority::Later)), (None, vec![shown(Some("Someday"), None), age.clone()]));
+        assert_eq!(says(None), (None, vec![age]));
     }
 
     /// A row's Answer is the document's action to answer it, whatever else on it asks for words:

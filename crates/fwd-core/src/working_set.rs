@@ -98,6 +98,21 @@ impl Holding {
         })
     }
 
+    /// Whether the principal is bound to its session's own thread, not to a subagent.
+    pub fn is_own_thread(&self) -> bool {
+        self.subject.as_deref().is_some_and(subject::is_main_thread)
+    }
+
+    /// What the principal is, as a sentence or a tag beside its name says it: its role, `agent` for
+    /// one that has none, and `person` for a person, who has none.
+    pub fn role_word(&self) -> String {
+        match (self.kind, self.role) {
+            (PrincipalKind::Human, _) => "person".to_string(),
+            (PrincipalKind::Agent, Some(role)) => role.to_string(),
+            (PrincipalKind::Agent, None) => "agent".to_string(),
+        }
+    }
+
     /// The questions asked of the principal, each with whom it is from.
     pub fn asked_of(&self) -> impl Iterator<Item = (&Record, &Party)> {
         self.records(SectionKind::AskedOfYou).filter_map(|r| match &r.kind {
@@ -127,9 +142,12 @@ impl Holding {
         self.sections.iter().filter(move |s| s.kind == kind).flat_map(|s| &s.records)
     }
 
-    /// The live queries whose changes can change what this holding's sections hold: the live form
-    /// of each read the sections came from, given the principal's id, or in its project its name.
-    /// The ready tasks have none, since the frontier is read across the project's whole graph.
+    /// The live queries whose changes can change the questions and the assigned tasks this
+    /// holding's sections hold, the reasons of those on hold among them: the live form of each read
+    /// they came from, given the principal's id, or in its project its name. The ready tasks have
+    /// none, since the frontier is read across the project's whole graph, nor have the unread
+    /// notifications, which the one reader that follows a holding, the person's view of a session
+    /// (`session_view`), does not show.
     pub fn live_reads(&self) -> Vec<LiveRead> {
         let has = |kind| self.sections.iter().any(|s| s.kind == kind);
         let mut reads = Vec::new();
@@ -146,9 +164,6 @@ impl Holding {
             reads.push(LiveRead::TasksAssignedTo(self.principal));
         }
         reads.extend(self.live_hold_reasons());
-        if has(SectionKind::Unread) {
-            reads.push(LiveRead::Unread { project: self.project.clone(), principal: self.principal });
-        }
         reads
     }
 
@@ -397,7 +412,7 @@ pub async fn read_session(
     }
     // A stable sort, so that those of each thread keep the order they were read in.
     for holdings in [&mut active, &mut left_on_hold] {
-        holdings.sort_by_key(|h| !h.subject.as_deref().is_some_and(subject::is_main_thread));
+        holdings.sort_by_key(|h| !h.is_own_thread());
     }
     Ok(SessionHoldings { active, left_on_hold, retired })
 }
@@ -845,9 +860,36 @@ pub fn questions_by_name(handle: &str, of_no_one: bool) -> Result<Selection<Pars
 
 #[cfg(test)]
 mod tests {
-    use super::questions_by_name;
+    use super::*;
     use crate::query::evaluate;
     use ankurah::Value;
+    use uuid::Uuid;
+
+    /// A principal is named by its role; an agent that selected none is an `agent`, never a blank
+    /// or a role it did not select; and a person is a `person`.
+    #[test]
+    fn a_principal_is_what_its_role_says_and_an_agent_with_none_is_an_agent() {
+        let word = |kind, role| {
+            let holding = Holding {
+                project: ProjectRecord {
+                    record: EntityId::from_bytes([1; 32]),
+                    uuid: Uuid::nil(),
+                    name: "alpha".into(),
+                },
+                principal: EntityId::from_bytes([2; 32]),
+                handle: "sam".into(),
+                kind,
+                role,
+                subject: None,
+                sections: Vec::new(),
+                hold_reasons_read_of: Vec::new(),
+            };
+            holding.role_word()
+        };
+        assert_eq!(word(PrincipalKind::Agent, Some(AgentRole::Implementer)), "implementer");
+        assert_eq!(word(PrincipalKind::Agent, None), "agent");
+        assert_eq!(word(PrincipalKind::Human, None), "person");
+    }
 
     /// The questions asked of a principal by its name skip a message that lacks the paths they
     /// compare, as SQL skips it, where the browser's engine would fail the whole fetch (Ankurah task

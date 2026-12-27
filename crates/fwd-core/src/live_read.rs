@@ -7,7 +7,6 @@
 
 use crate::model::*;
 use crate::project_graph::{ProjectGraph, ProjectRecord};
-use crate::query::with_id;
 use crate::subject;
 use crate::working_set::questions_by_name;
 use ankurah::component::Views;
@@ -52,8 +51,6 @@ pub enum LiveRead {
     /// The open questions of a project that ask a principal by its name, and, for a triage agent
     /// (`of_no_one`), those asked of no one in particular ([`questions_by_name`]).
     QuestionsByName { project: ProjectRecord, handle: String, of_no_one: bool },
-    /// A principal's unread notifications, in its project.
-    Unread { project: ProjectRecord, principal: EntityId },
     /// The answers in a question's thread, wherever they were written.
     AnswersTo(EntityId),
     /// The task a row is about, a question's where it was asked about one, wherever the task is:
@@ -139,10 +136,6 @@ impl LiveRead {
                     there.query::<(PlacementView, MessageRoutingView)>(questions_by_name(handle, *of_no_one)?)?,
                     listener,
                 )
-            }
-            LiveRead::Unread { project, principal } => {
-                let unread = with_id("recipient = ? AND status = 'unread'", *principal)?;
-                listening(graph.graph_of_project(project).query::<NotificationView>(unread)?, listener)
             }
             LiveRead::AnswersTo(question) => listening(graph.query_answers_to(*question)?, listener),
             LiveRead::AboutTask(task) => listening(graph.query_followed::<TaskView>(*task)?, listener),
