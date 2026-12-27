@@ -2,7 +2,8 @@
 //! says or leaves out, a comment on each kind of record, a question of each form, a reply, one edited
 //! and one resolved; which of them `--open` lists, and how soon a forward wants a look; and the order
 //! in which `fwd message list` lists them, by when each was written and then by its id, since a store
-//! hands them out in no order. And what a client that holds a message hears of an edit of it.
+//! hands them out in no order. What a client that holds a message hears of an edit of it. And how
+//! a message prints that names a record by an id the record had before it was renumbered.
 
 #[path = "../../fwd-core/tests/common/highlight.rs"]
 mod highlight;
@@ -12,7 +13,7 @@ mod message;
 mod common;
 
 use ankurah::error::RetrievalError;
-use ankurah::property::Ref;
+use ankurah::property::{Json, Ref};
 use ankurah::signals::{Peek, Subscribe};
 use ankurah::EntityId;
 use ankurah_commons::records::EditedView;
@@ -20,12 +21,12 @@ use anyhow::{anyhow, Result};
 use common::Scratch;
 use fwd_core::daemon::{self, Autostart, Client};
 use fwd_core::messages::{self, MessageParts};
-use fwd_core::model::{MessageRouting, PlacementView, PrincipalKind};
+use fwd_core::model::{AgentRole, FormerId, MessageRouting, PlacementView, PrincipalKind};
 use fwd_core::ops::{self, CreateDecision, CreateScope};
 use fwd_core::project::{self, Paths};
 use serde_json::{json, Value};
 use std::path::PathBuf;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// The project `simulator` in a scratch daemon of its own, which the person Ines acts in, and a client
 /// of that daemon.
@@ -50,10 +51,10 @@ impl Simulator {
         Ok(Simulator { client, ines, paths, _root: root })
     }
 
-    /// The JSON `fwd <args>` prints for Ines.
-    fn json(&self, args: &[&str]) -> Result<Value> {
+    /// What `fwd --format <format> <args>` prints for Ines.
+    fn printed(&self, format: &str, args: &[&str]) -> Result<String> {
         let out = std::process::Command::new(env!("CARGO_BIN_EXE_fwd"))
-            .args(["--project", "simulator", "--as", "ines", "--format", "json"])
+            .args(["--project", "simulator", "--as", "ines", "--format", format])
             .args(args)
             .env("FWD_RUNTIME_DIR", &self.paths.runtime_dir)
             .env("FWD_DATA_DIR", &self.paths.data_dir)
@@ -63,12 +64,41 @@ impl Simulator {
         if !out.status.success() {
             return Err(anyhow!("fwd {} failed: {}", args.join(" "), String::from_utf8_lossy(&out.stderr)));
         }
-        Ok(serde_json::from_slice(&out.stdout)?)
+        Ok(String::from_utf8(out.stdout)?)
+    }
+
+    /// The JSON `fwd <args>` prints for Ines.
+    fn json(&self, args: &[&str]) -> Result<Value> {
+        Ok(serde_json::from_str(&self.printed("json", args)?)?)
     }
 
     /// What `fwd <args>`, a command that makes a message, printed of the message it made.
     fn made(&self, args: &[&str]) -> Result<Value> {
         Ok(self.json(args)?["record"].clone())
+    }
+
+    /// An id that `record` had before it was renumbered, recorded as the move that renumbers records
+    /// writes it.
+    async fn former_id_of(&self, record: EntityId) -> Result<EntityId> {
+        let former = EntityId::random();
+        let trx = self.client.graph.begin();
+        trx.create(&FormerId { project: self.client.graph.project(), former: former.to_base64(), record }).await?;
+        trx.commit().await?;
+        Ok(former)
+    }
+
+    /// A message by `author` on the task `task` that asks Ines `text`, stored as it is given: a post
+    /// stores a reference by the id its record has now, and only one written before the record was
+    /// renumbered holds the id it had then.
+    async fn asked_by_hand(&self, author: EntityId, task: EntityId, text: &str) -> Result<String> {
+        let trx = self.client.graph.begin();
+        let project = self.client.graph.project();
+        let (placement, said, created, routing) = message::by_hand(project, author, fwd_core::now_ms(), text);
+        let context = Json::new(json!({"to": self.ines.to_base64()}));
+        let routing = MessageRouting { task: Some(Ref::new(task)), context, ..routing };
+        let id = trx.create(&(placement, said, created, routing)).await?.0.id().to_base64();
+        trx.commit().await?;
+        Ok(id)
     }
 }
 
@@ -249,5 +279,41 @@ async fn messages_written_in_one_millisecond_are_listed_by_their_ids() -> Result
         let ids: Vec<&str> = listed.as_array().into_iter().flatten().filter_map(|m| m["id"].as_str()).collect();
         assert_eq!(ids, expected, "{args:?}");
     }
+    Ok(())
+}
+
+/// A text written before its records were renumbered names them by the ids they had then. It prints with
+/// each record's name all the same, for a person and in what a hook gives an agent, beside a reference by
+/// the present id; and the short id an agent is given is the present one.
+#[tokio::test]
+async fn a_message_that_names_a_record_by_a_former_id_prints_its_name_and_its_present_id() -> Result<()> {
+    let s = Simulator::new().await?;
+    let graph = &s.client.graph;
+    let alice = ops::add_principal(graph, "impl-alice", Some(AgentRole::Implementer), None, None, None, None).await?;
+    let task: EntityId = told_apart(&s.made(&["task", "create", "Retry on disconnect"])?).0.parse()?;
+    let file = highlight::whole_file(graph, s.ines).await?;
+    let (was_task, was_file) = (s.former_id_of(task).await?, s.former_id_of(file).await?);
+    let text = format!("Is [[{was_task}]] done? [[{task}]] changes [[{was_file}@worktree]].");
+    let asked = s.asked_by_hand(alice, task, &text).await?;
+
+    let for_people = "Is [Retry on disconnect] done? [Retry on disconnect] changes [src/net/ws.rs on disk].";
+    let id = task.to_base64();
+    for args in [&["message", "show", &asked][..], &["task", "show", &id, "--include", "messages"]] {
+        let printed = s.printed("text", args)?;
+        assert!(printed.contains(for_people), "{args:?}: {printed}");
+    }
+
+    // The daemon's routing tells Ines of the question a moment after it is asked.
+    let deadline = Instant::now() + Duration::from_secs(60);
+    while s.json(&["inbox", "--unread"])?.as_array().is_none_or(Vec::is_empty) {
+        assert!(Instant::now() < deadline, "Ines was not told of the question");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let popped = s.printed("hook", &["inbox", "pop"])?;
+    let (task, file) = (&id[..8], &file.to_base64()[..8]);
+    let for_an_agent = format!(
+        "Is [Retry on disconnect]({task}) done? [Retry on disconnect]({task}) changes [src/net/ws.rs on disk]({file})."
+    );
+    assert!(popped.contains(&for_an_agent), "{popped}");
     Ok(())
 }

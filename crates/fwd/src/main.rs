@@ -4179,21 +4179,24 @@ async fn show_message(app: &App, id: EntityId) -> Result<()> {
 
 /// A message's text for reading: each inline reference by the name its JSON's `references` give,
 /// a person as `@handle` and anything else in brackets; with `ids`, for an agent, a bracketed name
-/// keeps the first eight characters of the id, which a command takes (`fwd task show <them>`).
+/// keeps the first eight characters of the record's id, which a command takes (`fwd task show
+/// <them>`). It is the id the record has now, also where the text was written before the record was
+/// renumbered and names it by the id it had then.
 fn readable(m: &Value, ids: bool) -> String {
     let content = m["content"].as_str().unwrap_or("");
-    // By the id and, for a file mention, the version it names: one whole-file highlight can be
-    // named at two versions in one text.
-    let names: std::collections::HashMap<(&str, Option<&str>), (&str, &str)> = m["references"]
+    // By the id as the text holds it, which is the entry's `former_id` where it has one
+    // (`ops::named_json`), and, for a file mention, the version it names: one whole-file highlight
+    // can be named at two versions in one text.
+    let references: std::collections::HashMap<(&str, Option<&str>), &Value> = m["references"]
         .as_array()
         .into_iter()
         .flatten()
-        .filter_map(|r| Some(((r["id"].as_str()?, r["version"].as_str()), (r["kind"].as_str()?, r["name"].as_str()?))))
+        .filter_map(|r| Some(((r["former_id"].as_str().or(r["id"].as_str())?, r["version"].as_str()), r)))
         .collect();
     fwd_core::references::render_named(content, |named| {
-        let full = named.id.to_base64();
-        let (kind, name) = names.get(&(full.as_str(), named.version.as_ref().map(|v| v.as_str())))?;
-        reference_text(kind, name, &full, ids)
+        let held = named.id.to_base64();
+        let r = references.get(&(held.as_str(), named.version.as_ref().map(|v| v.as_str())))?;
+        reference_text(r["kind"].as_str()?, r["name"].as_str()?, r["id"].as_str()?, ids)
     })
 }
 
