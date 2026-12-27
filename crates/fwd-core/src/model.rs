@@ -375,7 +375,8 @@ pub enum RelationKind {
     /// Message -> any entity: the message's text names `to` inline (`@handle`, `[[id]]`,
     /// `[[D12]]`), one edge per reference, written with the text; `via` records that it was
     /// inline and its place among the message's references. From a `touched_by` relation, the words
-    /// the memory was touched for name the task, the question or the intention `to`.
+    /// the memory was touched for name the task, the question or the intention `to`, with one edge
+    /// for each, however often they name it.
     Mention,
 }
 string_enum_property!(RelationKind);
