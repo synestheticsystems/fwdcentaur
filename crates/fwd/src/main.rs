@@ -1452,13 +1452,12 @@ enum MessageCommand {
     /// person it asks reads as a blocker, wanted soon, or fine to answer someday.
     ///
     /// On the page of the asker's session (`fwd session view`) their questions stand in that order,
-    /// a blocker with its word before its title, where it stands out, and any other with its word
-    /// beside its age, so that they answer first what holds up work: say `now` for a question that
-    /// blocks your work, and lower it once it no longer does. Whoever asked the question sets it, or
-    /// an agent that succeeded its asker (`fwd principal add --succeeds`), and so does the person it
-    /// asks; anyone else is refused, and so is a message that asks no one. Once the question has
-    /// moved to another project with its task, its asker cannot yet set it by the question's id; the
-    /// person it asks can.
+    /// each with its word before its title, and the blockers stand out, so that they answer first
+    /// what holds up work: say `now` for a question that blocks your work, and lower it once it no
+    /// longer does. Whoever asked the question sets it, or an agent that succeeded its asker (`fwd
+    /// principal add --succeeds`), and so does the person it asks; anyone else is refused, and so is
+    /// a message that asks no one. Once the question has moved to another project with its task, its
+    /// asker cannot yet set it by the question's id; the person it asks can.
     #[command(after_long_help = "fwd message priority NlBXRW2Z now")]
     Priority {
         /// The question's id, or a notification id for the question behind it.
