@@ -16,10 +16,10 @@ fn a_store_that_was_not_closed_is_refused() {
     let folder = tempfile::tempdir().unwrap();
     let path = Things::new().write(folder.path());
     for ending in ["-wal", "-shm", "-journal"] {
-        let left = beside(&path, ending);
-        std::fs::write(&left, "").unwrap();
-        assert!(matches!(StoreFile::open(&path), Err(FileError::NotClosed(found)) if found == left));
-        std::fs::remove_file(&left).unwrap();
+        let sidecar = beside(&path, ending);
+        std::fs::write(&sidecar, "").unwrap();
+        assert!(matches!(StoreFile::open(&path), Err(FileError::NotClosed(found)) if found == sidecar));
+        std::fs::remove_file(&sidecar).unwrap();
     }
     assert!(StoreFile::open(&path).is_ok());
 }

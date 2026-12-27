@@ -19,7 +19,7 @@ both are only read. Two runs on the same folders write the same report.
 | `record-map.tsv` | every old record that has a partner, with it |
 | `event-map.tsv` | every old event that has a partner, with it, their generation and their records |
 | `not-carried.tsv` | every old record that is not carried, with the reason, and the id that a definition has in the Commons now |
-| `counts.tsv` | the new records of each kind in each project, and over every project of the kinds that fwd reads so; and the old records and events, those that were carried and those left for each reason |
+| `counts.tsv` | the new records of each kind in each project, and over every project of the kinds that fwd reads so; and the old records and events, those that were carried and those that were not for each reason |
 | `report.txt` | the rest: every count, every check with the number of places where it does not hold, and each place by its old id, its new id and the name of the property, the component or the file, never by a value |
 
 `--version` alone prints the version.
@@ -32,7 +32,7 @@ both are only read. Two runs on the same folders write the same report.
 - It reads both files with plain SQLite, as files that nobody writes, and opens no engine: an engine writes
   beside the file it opens. A folder with a write-ahead log, a shared-memory file or a journal beside a
   database is refused, since what the log holds would be missed.
-- The old format is read by shapes written out here (`src/store/format/former.rs`), since no published
+- The old format is read by shapes written out here (`src/store/format/old.rs`), since no published
   Ankurah reads it. The new one is read by the types that 0.10.2 publishes.
 - `--definitions` is the table that gives each definition the Commons minted, by its id in the old store,
   the id it has in the Commons now. The judge knows the table by its SHA-256 and refuses another, and it

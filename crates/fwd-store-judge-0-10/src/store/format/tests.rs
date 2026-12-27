@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use super::{encode, read, DecodeError, Format, Former, Published};
+use super::{encode, read, DecodeError, Format, NewFormat, OldFormat};
 use crate::findings::{Check, Findings, Side};
 use crate::soundness;
 use crate::store::{EventRow, StoreFile};
@@ -15,7 +15,7 @@ fn the_fixture_s_stores_are_read_whole_and_hold_together() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/store-c8df01cc").join(folder);
         let file = StoreFile::open(&path.join("store.sqlite")).unwrap();
         let mut findings = Findings::default();
-        let store = read::<Former>(&file, Side::Old, &mut findings).unwrap();
+        let store = read::<OldFormat>(&file, Side::Old, &mut findings).unwrap();
         soundness::check(&store, Side::Old, &mut findings);
         soundness::check_tables(&store, &file, Side::Old, &mut findings).unwrap();
         assert_eq!(findings.into_parts().0, [], "{folder}");
@@ -37,35 +37,35 @@ fn row() -> EventRow {
 
 #[test]
 fn an_event_with_bytes_to_spare_is_not_as_it_was_written() {
-    assert!(Published::event(&row()).is_ok());
+    assert!(NewFormat::event(&row()).is_ok());
     let mut longer = row();
     longer.body.push(0);
-    assert!(matches!(Published::event(&longer), Err(DecodeError::NotAsWritten)));
+    assert!(matches!(NewFormat::event(&longer), Err(DecodeError::NotAsWritten)));
     let mut spaced = row();
     spaced.parents.push(' ');
-    assert!(matches!(Published::event(&spaced), Err(DecodeError::NotAsWritten)));
+    assert!(matches!(NewFormat::event(&spaced), Err(DecodeError::NotAsWritten)));
     let mut cut = row();
     cut.body.pop();
-    assert!(matches!(Published::event(&cut), Err(DecodeError::Shape)));
+    assert!(matches!(NewFormat::event(&cut), Err(DecodeError::Shape)));
 }
 
 #[test]
 fn an_attestation_is_seen_in_either_format() {
     let mut attested = row();
     attested.attestations = encode(&vec![vec![1u8, 2]]).unwrap();
-    assert!(Published::event(&attested).unwrap().attested);
-    assert!(!Published::event(&row()).unwrap().attested);
+    assert!(NewFormat::event(&attested).unwrap().attested);
+    assert!(!NewFormat::event(&row()).unwrap().attested);
 }
 
 #[test]
 fn a_state_of_values_in_another_version_is_refused_in_either_format() {
     let empty = [&[0xA2][..], &0u64.to_le_bytes()].concat();
-    assert!(Former::values(&empty).unwrap().is_empty());
-    assert!(Published::values(&empty).unwrap().is_empty());
+    assert!(OldFormat::values(&empty).unwrap().is_empty());
+    assert!(NewFormat::values(&empty).unwrap().is_empty());
     let earlier = [&[0xA1][..], &0u64.to_le_bytes()].concat();
-    assert!(matches!(Former::values(&earlier), Err(DecodeError::Version)));
-    assert!(Published::values(&earlier).is_err());
-    assert!(matches!(Former::values(&[]), Err(DecodeError::Version)));
+    assert!(matches!(OldFormat::values(&earlier), Err(DecodeError::Version)));
+    assert!(NewFormat::values(&earlier).is_err());
+    assert!(matches!(OldFormat::values(&[]), Err(DecodeError::Version)));
 }
 
 #[test]

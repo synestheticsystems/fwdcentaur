@@ -100,7 +100,7 @@ fn an_undone_session_record_that_the_new_store_holds_is_a_fault() {
         event.operations.push(Operation::Membership(new_component("sessionconversation")));
         new.events.push(event);
     });
-    assert!(found.contains(&Check::LeftRecordWithPartner), "{found:?}");
+    assert!(found.contains(&Check::RecordNotCarriedHasPartner), "{found:?}");
 }
 
 #[test]
@@ -254,5 +254,5 @@ fn a_kind_of_edge_that_became_a_record_of_the_new_store_is_a_fault() {
         event.operations.push(Operation::Membership(Component::Defined(commons_component("text.quotation"))));
         new.events.push(event);
     });
-    assert!(found.contains(&Check::LeftRecordWithPartner), "{found:?}");
+    assert!(found.contains(&Check::RecordNotCarriedHasPartner), "{found:?}");
 }

@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use super::general::{GeneralComponent, GENERAL};
-use super::{Label, Table, COMMONS, INTENTION};
+use super::{DefinitionTable, Label, COMMONS, INTENTION};
 use crate::store::{Id, Property, Store};
 use Label::{Commons, Own};
 
@@ -68,13 +68,13 @@ pub fn moved_properties(old: &Store) -> impl Iterator<Item = Id> + '_ {
 
 /// Where definitions stand now that no partner says: `None` for one that the new store has nowhere, since the
 /// old one never defined what of fwd's own takes its place.
-pub(super) struct Places<'a> {
+pub(super) struct MovedPlaces<'a> {
     pub old: &'a Store,
-    pub table: &'a Table,
+    pub table: &'a DefinitionTable,
     pub partners: &'a BTreeMap<Id, Id>,
 }
 
-impl Places<'_> {
+impl MovedPlaces<'_> {
     /// Each moved property of the old catalog, with the one that has its values now.
     pub fn properties(&self) -> BTreeMap<Id, Option<Id>> {
         let placed = MOVED.iter().filter_map(|moved| {
@@ -122,12 +122,12 @@ fn property_made_for(store: &Store, label: &str, name: &str) -> Option<Id> {
 }
 
 /// The present id of the Commons' component with this label, which `COMMONS` stands before now.
-pub fn commons_component(table: &Table, label: &str) -> Option<Id> {
+pub fn commons_component(table: &DefinitionTable, label: &str) -> Option<Id> {
     general_component(label).map(|general| general.component).or_else(|| table.component(label)?.new_id)
 }
 
 /// The present id of a property of the Commons, by the label of its component and its name.
-pub fn commons_property(table: &Table, label: &str, name: &str) -> Option<Id> {
+pub fn commons_property(table: &DefinitionTable, label: &str, name: &str) -> Option<Id> {
     match general_component(label) {
         Some(general) => (general.name == name).then_some(general.property),
         None => table.property(label, name)?.new_id,

@@ -12,7 +12,7 @@ use crate::store::{Component, Entries, Id, Property, Record, Value};
 const PREFIX: usize = 8;
 
 /// Where the parts of a former id stand in the new store.
-struct Places {
+struct FormerIdProperties {
     component: Component,
     former: Id,
     project: Property,
@@ -21,7 +21,7 @@ struct Places {
 
 pub fn check(rules: &Rules<'_>, added: &Added<'_>, findings: &mut Findings) {
     let expected = former_ids_expected(rules, findings);
-    let Some(places) = places(rules) else {
+    let Some(properties) = properties(rules) else {
         for old in expected.keys() {
             findings.in_store(Check::FormerIdMissing, Side::Old, Some(*old), None);
         }
@@ -29,7 +29,7 @@ pub fn check(rules: &Rules<'_>, added: &Added<'_>, findings: &mut Findings) {
     };
     let mut by_text: BTreeMap<String, Added<'_>> = BTreeMap::new();
     for (id, record) in added {
-        by_text.entry(former_text(record, places.former)).or_default().push((*id, record));
+        by_text.entry(former_text(record, properties.former)).or_default().push((*id, record));
     }
     for (old, (record, project)) in expected {
         let text = old.to_string();
@@ -39,12 +39,12 @@ pub fn check(rules: &Rules<'_>, added: &Added<'_>, findings: &mut Findings) {
         }
         let making = Making {
             time: rules.time,
-            components: [places.component].into(),
+            components: [properties.component].into(),
             entries: Entries::from([
-                (places.project, Some(Value::Reference(project))),
-                (places.record, Some(Value::Reference(record))),
+                (properties.project, Some(Value::Reference(project))),
+                (properties.record, Some(Value::Reference(record))),
             ]),
-            text: (places.former, text),
+            text: (properties.former, text),
         };
         for (at, (id, found)) in found.into_iter().enumerate() {
             rules.check_making(id, found, &making, findings);
@@ -56,11 +56,11 @@ pub fn check(rules: &Rules<'_>, added: &Added<'_>, findings: &mut Findings) {
     for (id, _) in by_text.into_values().flatten() {
         findings.in_store(Check::FormerIdOfNothing, Side::New, Some(id), None);
     }
-    check_leads(rules, &places, added, findings);
+    check_leads(rules, &properties, added, findings);
 }
 
-fn places(rules: &Rules<'_>) -> Option<Places> {
-    Some(Places {
+fn properties(rules: &Rules<'_>) -> Option<FormerIdProperties> {
+    Some(FormerIdProperties {
         component: rules.component("formerid")?,
         former: rules.text_key("formerid", "former")?,
         project: rules.property("formerid", "project")?,
@@ -104,7 +104,7 @@ fn former_ids_expected(rules: &Rules<'_>, findings: &mut Findings) -> BTreeMap<I
 
 /// Whether every former id of the new store, those that were carried among them, leads to one record: by the
 /// whole of it over every project, and by its first characters in its own.
-fn check_leads(rules: &Rules<'_>, places: &Places, added: &Added<'_>, findings: &mut Findings) {
+fn check_leads(rules: &Rules<'_>, properties: &FormerIdProperties, added: &Added<'_>, findings: &mut Findings) {
     let added: BTreeSet<Id> = added.iter().map(|(id, _)| *id).collect();
     let projects = Projects::of_the_new(rules.new);
     // What each former id leads to, and in each project what each beginning of an id does.
@@ -114,9 +114,9 @@ fn check_leads(rules: &Rules<'_>, places: &Places, added: &Added<'_>, findings: 
     for (id, record) in &rules.new.records {
         let Some(project) = projects.one_of_record(record) else { continue };
         beginnings.entry((project, beginning(&id.to_string()))).or_default().insert(Some(*id));
-        if record.components.contains(&places.component) {
-            let text = former_text(record, places.former);
-            let leads_to = record.value(places.record).and_then(Value::as_reference);
+        if record.components.contains(&properties.component) {
+            let text = former_text(record, properties.former);
+            let leads_to = record.value(properties.record).and_then(Value::as_reference);
             whole.entry(text.clone()).or_default().insert(leads_to);
             beginnings.entry((project, beginning(&text))).or_default().insert(leads_to);
             former_ids.push((*id, project, text));

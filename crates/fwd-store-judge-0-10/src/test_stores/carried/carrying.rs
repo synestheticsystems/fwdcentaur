@@ -5,7 +5,8 @@ use std::collections::{BTreeMap, BTreeSet};
 use sha2::{Digest, Sha256};
 
 use super::{
-    commons, commons_component, creation, general, own_property, partner, rewrite, sorted, Events, Rows, TABLE,
+    commons, commons_component, creation, general, own_property, partner, rewrite, sorted, ComponentTable, Events,
+    TABLE,
 };
 use crate::definitions::{Kind, GENERAL};
 use crate::store::{
@@ -40,7 +41,7 @@ const OF_A_MESSAGE: [(&str, &str, &str); 9] = [
 
 pub struct Carrying<'a> {
     pub(super) old: &'a Store,
-    pub(super) left: BTreeSet<Id>,
+    pub(super) not_carried: BTreeSet<Id>,
     /// What each key and each reference to a definition becomes where it is not the partner.
     definitions: BTreeMap<Id, Id>,
     /// The old component by its id, with the new ones it brings.
@@ -50,10 +51,10 @@ pub struct Carrying<'a> {
 
 impl<'a> Carrying<'a> {
     pub fn of(old: &'a Store) -> Self {
-        let mut left = BTreeSet::new();
+        let mut not_carried = BTreeSet::new();
         let mut definitions = BTreeMap::new();
         for line in TABLE.lines() {
-            left.insert(line.old_id);
+            not_carried.insert(line.old_id);
             definitions.extend(line.new_id.map(|new| (line.old_id, new)));
         }
         let general_moves = TO_GENERAL.map(|(label, name, now)| (label, name, general(now).1));
@@ -62,15 +63,16 @@ impl<'a> Carrying<'a> {
         for (label, name, now) in general_moves.into_iter().chain(message_moves).chain([placed]) {
             let property = own_property(old, label, name);
             definitions.insert(property, now);
-            left.insert(property);
+            not_carried.insert(property);
             let declarations = old.catalog.declarations.iter();
-            left.extend(declarations.filter(|(_, declares)| declares.property == Some(property)).map(|(id, _)| *id));
+            not_carried
+                .extend(declarations.filter(|(_, declares)| declares.property == Some(property)).map(|(id, _)| *id));
         }
         let undone = Property::Defined(own_property(old, "sessionconversation", "undone"));
         for (id, record) in &old.records {
             let root = record.components.contains(&Component::BuiltIn(BuiltInComponent::System));
             if root || record.value(undone).is_some() {
-                left.insert(*id);
+                not_carried.insert(*id);
             }
         }
         let labelled = |label| old.catalog.labelled(label).next().unwrap();
@@ -88,7 +90,7 @@ impl<'a> Carrying<'a> {
             (labelled("message"), of_a_message),
         ]);
         let description = own_property(old, "cognition.intention", "description");
-        Self { old, left, definitions, brings, description }
+        Self { old, not_carried, definitions, brings, description }
     }
 
     pub fn events(&self) -> Events {
@@ -96,12 +98,12 @@ impl<'a> Carrying<'a> {
         let minted: Vec<Id> = events.iter().map(|event| event.record).collect();
         let mut descriptions: BTreeMap<Id, yrs::Doc> = BTreeMap::new();
         for record in self.old.records.values() {
-            for event in self.old.events_of(record).filter(|event| !self.left.contains(&event.record)) {
+            for event in self.old.events_of(record).filter(|event| !self.not_carried.contains(&event.record)) {
                 events.push(self.event(event, &mut descriptions));
             }
         }
-        let table = |(component, table): (&Component, &Rows)| {
-            let carried = table.ids.iter().filter(|id| !self.left.contains(id)).map(|id| partner(*id));
+        let table = |(component, table): (&Component, &ComponentTable)| {
+            let carried = table.ids.iter().filter(|id| !self.not_carried.contains(id)).map(|id| partner(*id));
             let ids = minted.iter().copied().chain(carried).collect();
             Some((self.component(*component)?, ids))
         };

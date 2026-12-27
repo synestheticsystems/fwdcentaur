@@ -1,4 +1,4 @@
-use super::left::{Account, Reason, Tally};
+use super::not_carried::{Account, Reason, Tally};
 use crate::findings::{Check, Finding};
 use crate::store::{Entries, Id, Operation, Origin};
 use crate::test_stores::carried::{carried, creation, faults_after, general, judged, OLD};
@@ -18,14 +18,14 @@ fn the_fixture_carried_over_by_the_rules_has_no_fault_and_its_known_counts() {
         assert_eq!(counts.get(what), Some(&number), "{what}");
     }
     let tally = |records, events| Tally { records, events };
-    let left = [
+    let not_carried = [
         (Reason::SystemRoot, tally(1, 1)),
         (Reason::MintedDefinition, tally(209, 209)),
         (Reason::MintedKindOfEdge, tally(20, 20)),
         (Reason::MovedDefinition, tally(36, 36)),
         (Reason::UndoneSessionRecord, tally(1, 3)),
     ];
-    assert_eq!(comparison.account, Account { carried: tally(462, 659), left: left.into() });
+    assert_eq!(comparison.account, Account { carried: tally(462, 659), not_carried: not_carried.into() });
     assert_eq!((OLD.records.len(), OLD.events.len()), (729, 928));
     let [reference] = &comparison.carried_as_it_is.absent_references[..] else {
         panic!("{:?}", comparison.carried_as_it_is.absent_references)

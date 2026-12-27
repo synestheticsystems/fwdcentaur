@@ -13,9 +13,9 @@ use crate::store::{
     Value, Values, Written,
 };
 
-pub struct Published;
+pub struct NewFormat;
 
-impl Format for Published {
+impl Format for NewFormat {
     fn event(row: &EventRow) -> Result<Event, DecodeError> {
         let id = Id::from_text(&row.id).ok_or(DecodeError::Id)?;
         let record = Id::from_text(&row.record).ok_or(DecodeError::Id)?;

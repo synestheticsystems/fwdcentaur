@@ -8,18 +8,18 @@ use serde::de::DeserializeOwned;
 use serde::Serialize;
 
 use super::file::{EventRow, FileError, StateRow, StoreFile};
-use super::{Clock, Component, Edit, Event, Id, State, Store, Table, TextError, Values};
+use super::{Clock, Component, ComponentTable, Edit, Event, Id, State, Store, TextError, Values};
 use crate::findings::{Check, Findings, Side};
 
-mod former;
-mod published;
+mod new;
+mod old;
 #[cfg(test)]
 mod writing;
 
-pub use former::Former;
 #[cfg(test)]
-pub use published::column_key;
-pub use published::{property_of_column, Published};
+pub use new::column_key;
+pub use new::{property_of_column, NewFormat};
+pub use old::OldFormat;
 #[cfg(test)]
 pub use writing::{clock_text, nothing_attested, Writing};
 
@@ -101,7 +101,7 @@ pub fn read<F: Format>(file: &StoreFile, side: Side, findings: &mut Findings) ->
                 None => unreadable("", "a row of a component's table", DecodeError::Id),
             }
         }
-        tables.insert(component, Table { name, ids });
+        tables.insert(component, ComponentTable { name, ids });
     }
     let mut memberships: BTreeMap<Component, BTreeSet<Id>> = BTreeMap::new();
     for (id, key) in file.memberships()? {

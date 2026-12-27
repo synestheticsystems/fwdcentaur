@@ -1,7 +1,7 @@
 //! What a carried record holds, beside the old one: each event, each description after the events that set it,
 //! and what stands at present.
 
-use crate::definitions::{Table, Translation};
+use crate::definitions::{DefinitionTable, Translation};
 use crate::findings::Findings;
 use crate::store::{Id, Store};
 
@@ -31,7 +31,7 @@ pub fn check(
     (old, new): (&Store, &Store),
     pairing: &Pairing,
     translation: &Translation<'_>,
-    table: &Table,
+    table: &DefinitionTable,
     holds: &Holds<'_>,
     findings: &mut Findings,
 ) -> CarriedAsItIs {

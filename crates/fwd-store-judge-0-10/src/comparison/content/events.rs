@@ -108,15 +108,17 @@ impl EventCheck<'_, '_> {
         let mut added = BTreeSet::new();
         // Two components can bring one and the same, which the record comes to be in once.
         let once = expected.iter().filter_map(|expected| match expected {
-            Expected::Membership(component) => added.insert(*component).then_some(Step::Memberships(vec![*component])),
-            Expected::Changes(_) => Some(Step::Changes),
-            Expected::Edits(_) | Expected::Description => Some(Step::Edits),
+            Expected::Membership(component) => {
+                added.insert(*component).then_some(OperationKind::Memberships(vec![*component]))
+            }
+            Expected::Changes(_) => Some(OperationKind::Changes),
+            Expected::Edits(_) | Expected::Description => Some(OperationKind::Edits),
         });
-        let expected = steps(once);
-        let found = steps(found.iter().map(|operation| match operation {
-            Operation::Membership(component) => Step::Memberships(vec![Some(*component)]),
-            Operation::Changes(_) => Step::Changes,
-            Operation::Edits(_) => Step::Edits,
+        let expected = kinds(once);
+        let found = kinds(found.iter().map(|operation| match operation {
+            Operation::Membership(component) => OperationKind::Memberships(vec![Some(*component)]),
+            Operation::Changes(_) => OperationKind::Changes,
+            Operation::Edits(_) => OperationKind::Edits,
         }));
         if memberships(&expected) != memberships(&found) {
             self.findings.between(Check::MembershipsDiffer, pair);
@@ -241,32 +243,34 @@ impl EventCheck<'_, '_> {
 /// An operation by its kind, and the memberships that stand next to one another as one, in the order of the
 /// components.
 #[derive(PartialEq)]
-enum Step {
+enum OperationKind {
     Memberships(Vec<Option<Component>>),
     Changes,
     Edits,
 }
 
-fn steps(operations: impl Iterator<Item = Step>) -> Vec<Step> {
-    let mut steps: Vec<Step> = Vec::new();
+fn kinds(operations: impl Iterator<Item = OperationKind>) -> Vec<OperationKind> {
+    let mut kinds: Vec<OperationKind> = Vec::new();
     for operation in operations {
-        match (steps.last_mut(), operation) {
-            (Some(Step::Memberships(together)), Step::Memberships(more)) => together.extend(more),
-            (_, operation) => steps.push(operation),
+        match (kinds.last_mut(), operation) {
+            (Some(OperationKind::Memberships(together)), OperationKind::Memberships(more)) => together.extend(more),
+            (_, operation) => kinds.push(operation),
         }
     }
-    for step in &mut steps {
-        if let Step::Memberships(together) = step {
+    for kind in &mut kinds {
+        if let OperationKind::Memberships(together) = kind {
             together.sort_unstable();
         }
     }
-    steps
+    kinds
 }
 
 /// Every membership of an event, wherever it stands in it.
-fn memberships(steps: &[Step]) -> Vec<Option<Component>> {
+fn memberships(kinds: &[OperationKind]) -> Vec<Option<Component>> {
     let all =
-        steps.iter().filter_map(|step| if let Step::Memberships(together) = step { Some(together) } else { None });
+        kinds
+            .iter()
+            .filter_map(|kind| if let OperationKind::Memberships(together) = kind { Some(together) } else { None });
     let mut all: Vec<_> = all.flatten().copied().collect();
     all.sort_unstable();
     all

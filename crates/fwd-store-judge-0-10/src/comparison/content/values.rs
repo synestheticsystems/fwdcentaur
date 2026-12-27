@@ -93,9 +93,9 @@ impl<'a> ValueRules<'a> {
             if old.is_some() || new.is_some() {
                 self.differs(Check::ValueDiffers, pair, property, findings);
             }
-            // The id of a record that was left is a fault whatever the new store has in its place.
+            // The id of a record that is not carried is a fault whatever the new store has in its place.
             if let Some(old) = old {
-                self.check_names_no_left_record(old, pair, property, findings);
+                self.check_names_carried_records(old, pair, property, findings);
             }
             return;
         };
@@ -103,7 +103,7 @@ impl<'a> ValueRules<'a> {
             (Value::Reference(id), _) => self.check_reference(pair, property, *id, new, findings),
             (Value::Json(old), Value::Json(new)) => self.check_json(pair, property, old, new, findings),
             (Value::Json(_), _) => {
-                self.check_names_no_left_record(old, pair, property, findings);
+                self.check_names_carried_records(old, pair, property, findings);
                 self.differs(Check::ValueDiffers, pair, property, findings);
             }
             (Value::Text(text), _) if self.serves == Some(property) => {
@@ -134,11 +134,11 @@ impl<'a> ValueRules<'a> {
             // The catalog's own references are to definitions, which the table carries too.
             (true, Property::BuiltIn(_)) => match self.translation.definition(id) {
                 Some(partner) => partner,
-                None => return self.differs(Check::NamesALeftRecord, pair, property, findings),
+                None => return self.differs(Check::NamesARecordNotCarried, pair, property, findings),
             },
             (true, Property::Defined(_)) => match self.translation.record(id) {
                 Some(partner) => partner,
-                None => return self.differs(Check::NamesALeftRecord, pair, property, findings),
+                None => return self.differs(Check::NamesARecordNotCarried, pair, property, findings),
             },
         };
         if *new != Value::Reference(expected) {
@@ -212,14 +212,14 @@ impl<'a> ValueRules<'a> {
         }
     }
 
-    fn check_names_no_left_record(&self, old: &Value, pair: Pair, property: Property, findings: &mut Findings) {
-        let is_left = |id| self.old.records.contains_key(&id) && self.translation.record(id).is_none();
+    fn check_names_carried_records(&self, old: &Value, pair: Pair, property: Property, findings: &mut Findings) {
+        let is_not_carried = |id| self.old.records.contains_key(&id) && self.translation.record(id).is_none();
         let faults = match (property, old) {
-            (Property::Defined(_), Value::Reference(id)) if is_left(*id) => vec![Check::NamesALeftRecord],
+            (Property::Defined(_), Value::Reference(id)) if is_not_carried(*id) => vec![Check::NamesARecordNotCarried],
             (_, Value::Json(json)) => self.json.faults(json, None),
             _ => Vec::new(),
         };
-        for check in faults.into_iter().filter(|check| *check == Check::NamesALeftRecord) {
+        for check in faults.into_iter().filter(|check| *check == Check::NamesARecordNotCarried) {
             self.differs(check, pair, property, findings);
         }
     }

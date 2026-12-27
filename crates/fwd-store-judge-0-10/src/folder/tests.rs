@@ -38,11 +38,11 @@ fn a_folder_with_a_database_that_was_not_closed_is_refused() {
         [(&pair.old, OLD_STORE), (&pair.old, ANCHORS), (&pair.new, OLD_STORE), (&pair.new, NEW_STORE)]
     {
         for ending in ["-wal", "-shm", "-journal"] {
-            let left = folder.join(format!("{database}{ending}"));
-            fs::write(&left, "").unwrap();
+            let sidecar = folder.join(format!("{database}{ending}"));
+            fs::write(&sidecar, "").unwrap();
             let refused = DataFolder::read(folder);
-            assert!(matches!(refused, Err(FolderError::Store(FileError::NotClosed(found))) if found == left));
-            fs::remove_file(&left).unwrap();
+            assert!(matches!(refused, Err(FolderError::Store(FileError::NotClosed(found))) if found == sidecar));
+            fs::remove_file(&sidecar).unwrap();
         }
         assert!(DataFolder::read(folder).is_ok());
     }
@@ -103,7 +103,7 @@ fn a_list_of_checkouts_that_names_a_record_which_is_not_carried_is_a_fault_thoug
     let bytes = list.as_bytes();
     check_checkouts(Path::new(CHECKOUTS), bytes, bytes, Some(&JsonIds::new(&OLD, &partners)), &mut findings);
     let found: Vec<Check> = findings.into_parts().0.into_iter().map(|finding| finding.check).collect();
-    assert_eq!(found, [Check::NamesALeftRecord]);
+    assert_eq!(found, [Check::NamesARecordNotCarried]);
 }
 
 #[test]

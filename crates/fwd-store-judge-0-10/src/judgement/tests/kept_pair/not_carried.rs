@@ -18,12 +18,12 @@ fn a_second_event_on_a_definition_that_is_not_carried_is_a_fault() {
             let second = event_after(old, definition, Entries::new());
             old.events.push(second);
         });
-        assert_eq!(pair.faults(), [Check::LeftRecordHoldsMore].into());
+        assert_eq!(pair.faults(), [Check::RecordNotCarriedHoldsMore].into());
     }
 }
 
 /// Has both stores say `value` under fwd's property in the event, where it names a record that is not carried.
-fn assert_names_a_left_record(label: &str, name: &str, event: Id, value: &Value) {
+fn assert_names_a_record_not_carried(label: &str, name: &str, event: Id, value: &Value) {
     let property = own_property(&OLD, label, name);
     let pair = PairOfFolders::copied();
     pair.change_old(|old| {
@@ -32,15 +32,15 @@ fn assert_names_a_left_record(label: &str, name: &str, event: Id, value: &Value)
     pair.change_new(|new| {
         entries(new.event(became(event))).insert(Property::Defined(became(property)), Some(value.clone())).unwrap();
     });
-    assert_eq!(pair.faults(), [Check::NamesALeftRecord].into(), "{label}.{name}");
+    assert_eq!(pair.faults(), [Check::NamesARecordNotCarried].into(), "{label}.{name}");
 }
 
 #[test]
 fn the_id_of_a_record_that_is_not_carried_is_a_fault_though_the_new_store_has_it_as_it_was() {
-    let left = TABLE.component("text.quotation").unwrap().old_id;
+    let not_carried = TABLE.component("text.quotation").unwrap().old_id;
     let from = own_property(&OLD, "relation", "from_id");
     let sets_it = OLD.events.iter().find(|event| event.entries().any(|(key, _)| *key == Property::Defined(from)));
-    assert_names_a_left_record("relation", "from_id", sets_it.unwrap().id, &Value::Reference(left));
-    let deep = Value::Json(json!({ "deep": [left.to_string()] }));
-    assert_names_a_left_record("task", "context", record("Sweep the pier"), &deep);
+    assert_names_a_record_not_carried("relation", "from_id", sets_it.unwrap().id, &Value::Reference(not_carried));
+    let deep = Value::Json(json!({ "deep": [not_carried.to_string()] }));
+    assert_names_a_record_not_carried("task", "context", record("Sweep the pier"), &deep);
 }

@@ -6,7 +6,7 @@
 use std::collections::BTreeSet;
 
 use super::pairing::Pairing;
-use crate::definitions::{minted_ids, own_component, own_property, Table, Translation};
+use crate::definitions::{minted_ids, own_component, own_property, DefinitionTable, Translation};
 use crate::findings::{Check, Findings, Side};
 use crate::store::{Component, Entries, Event, Id, Operation, Property, Record, Store, TextChange, Texts, Value};
 
@@ -25,7 +25,7 @@ pub fn check(
     (old, new): (&Store, &Store),
     pairing: &Pairing,
     translation: &Translation<'_>,
-    table: &Table,
+    table: &DefinitionTable,
     holds: &Holds<'_>,
     findings: &mut Findings,
 ) -> Option<u64> {

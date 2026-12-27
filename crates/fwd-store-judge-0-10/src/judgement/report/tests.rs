@@ -55,7 +55,7 @@ fn the_verdict_says_whether_the_folder_passed_and_of_which_stores() {
 }
 
 #[test]
-fn the_maps_name_every_pair_and_the_records_left_have_their_reason() {
+fn the_maps_name_every_pair_and_the_records_not_carried_have_their_reason() {
     let scratch = tempfile::tempdir().unwrap();
     let report = write(&good(), scratch.path());
     let records = rows(&report, "record-map.tsv", "old record\tnew record");
@@ -71,17 +71,17 @@ fn the_maps_name_every_pair_and_the_records_left_have_their_reason() {
     let line = format!("{line}\t{}\t{board}\t{}", last.generation(), partner(board));
     assert!(last.generation() > 1 && events.contains(&line), "{line}");
 
-    let left = rows(&report, "not-carried.tsv", "old record\treason\tnew id");
-    assert_eq!(left.len(), 267);
-    let reasons: BTreeSet<&str> = left.iter().map(|line| line.split('\t').nth(1).unwrap()).collect();
+    let not_carried = rows(&report, "not-carried.tsv", "old record\treason\tnew id");
+    assert_eq!(not_carried.len(), 267);
+    let reasons: BTreeSet<&str> = not_carried.iter().map(|line| line.split('\t').nth(1).unwrap()).collect();
     let five = ["system root", "minted definition", "minted kind of edge", "moved definition", "undone session record"];
     assert_eq!(reasons, five.into());
     // The table gives a minted definition an id, and has none for one of fwd's own that moved.
     let quotation = TABLE.component("text.quotation").unwrap();
     let line = format!("{}\tminted definition\t{}", quotation.old_id, quotation.new_id.unwrap());
-    assert!(left.contains(&line), "{line}");
+    assert!(not_carried.contains(&line), "{line}");
     let title = crate::test_stores::carried::own_property(&OLD, "task", "title");
-    assert!(left.contains(&format!("{title}\tmoved definition\t")));
+    assert!(not_carried.contains(&format!("{title}\tmoved definition\t")));
 }
 
 #[test]

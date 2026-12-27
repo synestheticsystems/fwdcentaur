@@ -20,7 +20,7 @@ pub use check::{check_lines, check_required};
 pub use general::GENERAL;
 pub use moved::{commons_component, commons_property, moved_properties, own_component, own_property};
 pub use projects::Projects;
-pub use table::{Kind, Line, Road, Table, TableError};
+pub use table::{DefinitionTable, DefinitionTableError, Kind, Line, Road};
 pub use translation::Translation;
 
 /// What the Commons' labels begin with in the new catalog.
@@ -49,7 +49,7 @@ pub const INTENTION: &str = "cognition.intention";
 pub const DESCRIPTION: &str = "description";
 
 /// The new ids that a definition of the Commons' mint can have in the new catalog.
-pub fn minted_ids(table: &Table) -> BTreeSet<Id> {
+pub fn minted_ids(table: &DefinitionTable) -> BTreeSet<Id> {
     let lines = table.lines().iter().filter(|line| line.kind != Kind::Edge).filter_map(|line| line.new_id);
     lines.chain(GENERAL.iter().flat_map(|component| component.ids())).collect()
 }

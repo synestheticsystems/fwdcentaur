@@ -15,14 +15,14 @@ use crate::findings::{Check, Findings, Side};
 use crate::folder::{DataFolder, NEW_STORE, OLD_STORE};
 use crate::judgement::{judge, Judgement};
 use crate::store::{
-    read, Component, Event, Former, Id, Operation, Places, Published, Record, Store, StoreFile, StoreWriter,
+    read, Component, Event, Id, NewFormat, OldFormat, Operation, Record, RowPlaces, Store, StoreFile, StoreWriter,
     TextChange, Value, Writing,
 };
 use crate::test_stores::carried::{fixture_folder, Events, OLD, TABLE};
 
 /// The store that the fixture's was carried over to.
 pub static NEW: LazyLock<Store> =
-    LazyLock::new(|| read_store::<Published>(&fixture_folder("converted").join(NEW_STORE), Side::New));
+    LazyLock::new(|| read_store::<NewFormat>(&fixture_folder("converted").join(NEW_STORE), Side::New));
 
 static PAIRING: LazyLock<Pairing> = LazyLock::new(|| compare(&OLD, &NEW, &TABLE, &mut Findings::default()).pairing);
 
@@ -88,7 +88,7 @@ impl PairOfFolders {
     /// Changes the old store's events, and has the new store's former ids lead from the ids that the old records
     /// have for it. What else the new store holds stays.
     pub fn change_old(&self, change: impl FnOnce(&mut Events)) {
-        let renamed = change_events::<Former>(&self.old_store(), Side::Old, change);
+        let renamed = change_events::<OldFormat>(&self.old_store(), Side::Old, change);
         let renamed = renamed.iter().filter(|(was, is)| was != is).map(|(was, is)| (was.to_string(), is.to_string()));
         let renamed: Vec<(String, String)> = renamed.collect();
         if renamed.is_empty() {
@@ -109,14 +109,14 @@ impl PairOfFolders {
     }
 
     pub fn change_new(&self, change: impl FnOnce(&mut Events)) {
-        change_events::<Published>(&self.new_store(), Side::New, change);
+        change_events::<NewFormat>(&self.new_store(), Side::New, change);
     }
 
     /// Changes what records of the new store hold at present, and their rows with it, while their events stay.
     pub fn change_new_states(&self, change: impl FnOnce(&mut Store)) {
         let mut changed = Events::of(&NEW).store();
         change(&mut changed);
-        rewrite::<Published>(&self.new_store(), &NEW, &changed, &BTreeMap::new());
+        rewrite::<NewFormat>(&self.new_store(), &NEW, &changed, &BTreeMap::new());
     }
 
     pub fn judged(&self) -> Judgement {
@@ -228,12 +228,12 @@ fn rewrite<F: Writing>(path: &Path, before: &Store, after: &Store, renamed: &BTr
         _ => false,
     };
     let writer = StoreWriter::<F>::open(path);
-    let mut places: BTreeMap<Id, Places> = BTreeMap::new();
+    let mut places: BTreeMap<Id, RowPlaces> = BTreeMap::new();
     for (id, record) in before.records.iter().filter(|(id, _)| !is_the_same(id)) {
         places.insert(*renamed.get(id).unwrap_or(id), writer.remove_record(*id, record));
     }
     for id in after.records.keys().filter(|id| !is_the_same(id)) {
-        writer.write_record(after, *id, places.get(id).unwrap_or(&Places::new()));
+        writer.write_record(after, *id, places.get(id).unwrap_or(&RowPlaces::new()));
     }
 }
 

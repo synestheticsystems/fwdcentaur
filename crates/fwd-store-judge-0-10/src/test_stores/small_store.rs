@@ -14,7 +14,7 @@ use yrs::{ReadTxn, Text, Transact};
 
 use crate::findings::{Check, Findings, Side};
 use crate::soundness;
-use crate::store::{read, EventRow, Format, Places, Published, Store, StoreFile, StoreWriter};
+use crate::store::{read, EventRow, Format, NewFormat, RowPlaces, Store, StoreFile, StoreWriter};
 use crate::test_stores::carried::Events;
 
 /// A component `thing` with a property of every kind that fwd's records have, and two things in it: one as
@@ -117,11 +117,11 @@ impl Things {
         }
         drop(file);
         let store = store_of(&self.events);
-        let writer = StoreWriter::<Published>::open(&path);
+        let writer = StoreWriter::<NewFormat>::open(&path);
         let mut written = BTreeSet::new();
         for event in &store.events {
             if written.insert(event.record) {
-                writer.write_record(&store, event.record, &Places::new());
+                writer.write_record(&store, event.record, &RowPlaces::new());
             }
         }
         path
@@ -137,7 +137,7 @@ pub fn store_of(events: &[Event]) -> Store {
         parents: serde_json::to_string(&event.parent).unwrap(),
         attestations: bincode::serialize(&AttestationSet::default()).unwrap(),
     });
-    let events = rows.map(|row| Published::event(&row).unwrap()).collect();
+    let events = rows.map(|row| NewFormat::event(&row).unwrap()).collect();
     Events { events, order: BTreeMap::new() }.store()
 }
 
@@ -145,7 +145,7 @@ pub fn store_of(events: &[Event]) -> Store {
 pub fn faults(path: &Path) -> BTreeSet<Check> {
     let mut findings = Findings::default();
     let file = StoreFile::open(path).unwrap();
-    let store: Store = read::<Published>(&file, Side::New, &mut findings).unwrap();
+    let store: Store = read::<NewFormat>(&file, Side::New, &mut findings).unwrap();
     soundness::check(&store, Side::New, &mut findings);
     soundness::check_new(&store, &file, &mut findings).unwrap();
     soundness::check_tables(&store, &file, Side::New, &mut findings).unwrap();

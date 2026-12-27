@@ -10,12 +10,12 @@ use ankurah::{ComponentId, EntityId, PropertyId};
 
 use super::super::writing::{change_of, nothing_attested, state_of, Writing};
 use super::super::{encode, LAST_WRITER_WINS, TEXT};
-use super::Published;
+use super::NewFormat;
 use crate::store::{
     self, BuiltInComponent, BuiltInProperty, Component, EventRow, Id, Origin, Property, Value, Values, Written,
 };
 
-impl Writing for Published {
+impl Writing for NewFormat {
     fn event_row(event: &store::Event) -> EventRow {
         let (nonce, timestamp, author) = (event.nonce, event.timestamp, AuthorId::Unknown);
         let operations = OperationSet(event.operations.iter().map(operation).collect());
@@ -79,7 +79,7 @@ fn component_id(component: Component) -> ComponentId {
     match component {
         Component::Defined(id) => ComponentId::EntityId(entity(id)),
         Component::BuiltIn(built_in) => ComponentId::System(match built_in {
-            BuiltInComponent::System => panic!("the published format has no component of the system root"),
+            BuiltInComponent::System => panic!("the new format has no component of the system root"),
             BuiltInComponent::Component => SystemComponent::Model,
             BuiltInComponent::Property => SystemComponent::Property,
             BuiltInComponent::Declaration => SystemComponent::ModelProperty,
@@ -91,7 +91,7 @@ fn property_id(property: Property) -> PropertyId {
     match property {
         Property::Defined(id) => PropertyId::EntityId(entity(id)),
         Property::BuiltIn(built_in) => PropertyId::System(match built_in {
-            BuiltInProperty::Item => panic!("the published format has no item of the system root"),
+            BuiltInProperty::Item => panic!("the new format has no item of the system root"),
             BuiltInProperty::Label => SystemProperty::Label,
             BuiltInProperty::Name => SystemProperty::Name,
             BuiltInProperty::MintedFor => SystemProperty::MintedFor,

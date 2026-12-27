@@ -3,12 +3,12 @@
 
 use std::collections::BTreeMap;
 
-use super::moved::Places;
-use super::Table;
+use super::moved::MovedPlaces;
+use super::DefinitionTable;
 use crate::store::{Component, Id, Property, Store};
 
 pub struct Translation<'a> {
-    table: &'a Table,
+    table: &'a DefinitionTable,
     /// Each old record that has a partner, with it.
     partners: &'a BTreeMap<Id, Id>,
     moved: BTreeMap<Id, Option<Id>>,
@@ -16,8 +16,8 @@ pub struct Translation<'a> {
 }
 
 impl<'a> Translation<'a> {
-    pub fn new(old: &Store, table: &'a Table, partners: &'a BTreeMap<Id, Id>) -> Self {
-        let places = Places { old, table, partners };
+    pub fn new(old: &Store, table: &'a DefinitionTable, partners: &'a BTreeMap<Id, Id>) -> Self {
+        let places = MovedPlaces { old, table, partners };
         Self { table, partners, moved: places.properties(), brought: places.components_brought() }
     }
 

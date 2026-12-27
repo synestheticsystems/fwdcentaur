@@ -15,7 +15,7 @@ mod store;
 #[cfg(test)]
 mod test_stores;
 
-use definitions::{Table, TableError};
+use definitions::{DefinitionTable, DefinitionTableError};
 use folder::{DataFolder, FolderError};
 use judgement::report::{ReportError, ReportFolder};
 
@@ -30,7 +30,7 @@ enum JudgeError {
     #[error("{path}: {source}")]
     Definitions { path: PathBuf, source: std::io::Error },
     #[error(transparent)]
-    Table(#[from] TableError),
+    DefinitionTable(#[from] DefinitionTableError),
     #[error(transparent)]
     Folder(#[from] FolderError),
     #[error(transparent)]
@@ -87,7 +87,7 @@ fn run(given: Vec<OsString>) -> Result<bool, JudgeError> {
     let report = ReportFolder::make(&arguments.report, [&arguments.old, &arguments.new])?;
     let definitions = std::fs::read(&arguments.definitions)
         .map_err(|source| JudgeError::Definitions { path: arguments.definitions.clone(), source })?;
-    let table = Table::read(&definitions)?;
+    let table = DefinitionTable::read(&definitions)?;
     let (old, new) = (DataFolder::read(&arguments.old)?, DataFolder::read(&arguments.new)?);
     let judgement = judgement::judge(&old, &new, &table)?;
     report.write(&judgement, (&old, &new), &table)?;

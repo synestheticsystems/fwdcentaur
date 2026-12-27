@@ -106,9 +106,9 @@ pub(super) enum StoredValue {
 /// A present value, with the generation and the id of the event that wrote it.
 type StoredWritten = (Option<StoredValue>, (u32, Id));
 
-pub struct Former;
+pub struct OldFormat;
 
-impl Format for Former {
+impl Format for OldFormat {
     fn event(row: &EventRow) -> Result<Event, DecodeError> {
         let id = Id::from_text(&row.id).ok_or(DecodeError::Id)?;
         let record = Id::from_text(&row.record).ok_or(DecodeError::Id)?;

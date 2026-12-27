@@ -3,7 +3,7 @@
 use super::super::writing::{change_of, clock_text, nothing_attested, state_of, Writing};
 use super::*;
 
-impl Writing for Former {
+impl Writing for OldFormat {
     fn event_row(event: &Event) -> EventRow {
         let (nonce, timestamp, author) = (event.nonce, event.timestamp, StoredAuthor::Unknown);
         let operations = event.operations.iter().map(operation).collect();

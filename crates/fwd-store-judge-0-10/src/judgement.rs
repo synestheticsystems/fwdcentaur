@@ -4,11 +4,11 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use crate::comparison::{compare, Account, CarriedAsItIs, Comparison, JsonIds, TableOrder};
-use crate::definitions::Table;
+use crate::definitions::DefinitionTable;
 use crate::findings::{Check, Finding, Findings, Side};
 use crate::folder::{self, DataFolder, FolderError, NEW_STORE, OLD_STORE};
 use crate::soundness;
-use crate::store::{read, FileError, Former, Id, Published, Store, StoreFile};
+use crate::store::{read, FileError, Id, NewFormat, OldFormat, Store, StoreFile};
 
 mod census;
 pub mod report;
@@ -26,7 +26,7 @@ pub struct Judgement {
 }
 
 /// Judges the data folder `new` as the one that `old` was carried over to.
-pub fn judge(old: &DataFolder, new: &DataFolder, table: &Table) -> Result<Judgement, FolderError> {
+pub fn judge(old: &DataFolder, new: &DataFolder, table: &DefinitionTable) -> Result<Judgement, FolderError> {
     let mut findings = Findings::default();
     let (old_store, new_store) = (StoreFile::open(&old.path_of(OLD_STORE))?, StoreFile::open(&new.path_of(NEW_STORE))?);
     let compared = compare_stores(&old_store, &new_store, table, &mut findings)?;
@@ -50,16 +50,16 @@ struct Compared {
 fn compare_stores(
     old: &StoreFile,
     new: &StoreFile,
-    table: &Table,
+    table: &DefinitionTable,
     findings: &mut Findings,
 ) -> Result<Option<Compared>, FileError> {
-    let old_store = read::<Former>(old, Side::Old, findings)?;
+    let old_store = read::<OldFormat>(old, Side::Old, findings)?;
     soundness::check(&old_store, Side::Old, findings);
     soundness::check_tables(&old_store, old, Side::Old, findings)?;
     if !findings.are_none() {
         return Ok(None);
     }
-    let new_store = read::<Published>(new, Side::New, findings)?;
+    let new_store = read::<NewFormat>(new, Side::New, findings)?;
     soundness::check(&new_store, Side::New, findings);
     soundness::check_new(&new_store, new, findings)?;
     soundness::check_tables(&new_store, new, Side::New, findings)?;
@@ -127,7 +127,7 @@ impl fmt::Display for Comparison {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.account.fmt(f)?;
         writeln!(f, "Old records without a partner: the old id, the reason")?;
-        for (id, reason) in &self.left {
+        for (id, reason) in &self.not_carried {
             writeln!(f, "  {id}\t{reason}")?;
         }
         if let Some(time) = self.time_of_additions {

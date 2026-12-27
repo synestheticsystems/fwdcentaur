@@ -71,7 +71,7 @@ fn a_folder_that_passes_ends_with_0_and_two_runs_leave_both_as_they_were_and_wri
     let files = ["counts.tsv", "event-map.tsv", "not-carried.tsv", "record-map.tsv", "report.txt", "verdict.json"];
     assert_eq!(names, files);
     assert!(String::from_utf8_lossy(&written[Path::new("verdict.json")]).contains("\"passed\":true"));
-    // Under its heading each file of columns has a line for each pair, for each record left, or for each count.
+    // Under its heading each file of columns has a line for each pair, for each record not carried, or for each count.
     for (file, lines) in [("record-map.tsv", 462), ("event-map.tsv", 659), ("not-carried.tsv", 267), ("counts.tsv", 43)]
     {
         assert_eq!(written[Path::new(file)].iter().filter(|byte| **byte == b'\n').count() - 1, lines, "{file}");

@@ -4,7 +4,7 @@
 
 use std::collections::BTreeSet;
 
-use crate::definitions::{commons_component, commons_property, own_component, own_property, Table};
+use crate::definitions::{commons_component, commons_property, own_component, own_property, DefinitionTable};
 use crate::findings::{Check, Findings, Side};
 use crate::store::{Component, Event, Id, Property, Record, Store, Value};
 
@@ -35,7 +35,7 @@ struct Moment {
 }
 
 impl Messages {
-    pub fn of(old: &Store, table: &Table) -> Self {
+    pub fn of(old: &Store, table: &DefinitionTable) -> Self {
         let component = own_component(old, "message").map(Component::Defined);
         let moment = |time, by, now, outcome: Option<&str>| Moment {
             time: own_property(old, "message", time),

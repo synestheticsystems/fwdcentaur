@@ -80,8 +80,8 @@ checks! {
     NumberOfEventsDiffers => "a carried record has not as many events as the old one, or one more to put it on hold",
     OldRecordWithoutPartner => "an old record that must be carried has no partner",
     OldEventWithoutPartner => "an event of a carried record has no partner",
-    LeftRecordWithPartner => "an old record that must not be carried has a partner",
-    LeftRecordHoldsMore => "an old record that is not carried has a second event or a second component",
+    RecordNotCarriedHasPartner => "an old record that must not be carried has a partner",
+    RecordNotCarriedHoldsMore => "an old record that is not carried has a second event or a second component",
     NewRecordWithoutPartner => "a new record has no partner and is none that may be added",
     NewEventWithoutPartner => "an event of a carried record has no partner and is none that may be added",
 
@@ -130,7 +130,7 @@ checks! {
     ReferenceDiffers => "a reference does not name the partner of the record the old one named",
     JsonIdDiffers => "an id in a JSON value is not the partner's",
     JsonKeyIsAnId => "a key of a JSON value is the id of an old record",
-    NamesALeftRecord => "a value holds the id of an old record that has no partner",
+    NamesARecordNotCarried => "a value holds the id of an old record that has no partner",
     AnchorKeyNotOfItsAnchor => "an anchor's key is not made of the anchor's own values",
     FormerIdLeadsElsewhere => "a former id does not lead to the partner of the record it led to",
 

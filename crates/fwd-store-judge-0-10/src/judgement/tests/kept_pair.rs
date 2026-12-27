@@ -11,8 +11,8 @@ use crate::test_stores::pair_of_folders::{became, faults_after, run_sql, PairOfF
 mod added;
 mod events;
 mod kinds;
-mod left;
 mod messages;
+mod not_carried;
 mod rows;
 
 /// What fwd's own component with this label has become.

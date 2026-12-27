@@ -3,7 +3,7 @@
 use sha2::{Digest, Sha256};
 
 use super::{
-    Former, StoredAuthor, StoredBuiltInComponent, StoredBuiltInProperty, StoredComponent, StoredMembership,
+    OldFormat, StoredAuthor, StoredBuiltInComponent, StoredBuiltInProperty, StoredComponent, StoredMembership,
     StoredOperation, StoredProperty, StoredValue,
 };
 use crate::store::file::EventRow;
@@ -71,7 +71,7 @@ fn the_id_of_a_creation_event_is_the_hash_of_its_root_and_all_else_it_says() {
     for (root, stored) in [(None, vec![0]), (Some(ID), [&[1][..], &ID.0].concat())] {
         let said = [&stored[..], &[3; 32], &rest(&number(2))].concat();
         let hash = Id(Sha256::digest([b"org.ankurah.genesis.v0", &said[..]].concat()).into());
-        let event = Former::event(&row(hash, hash, [number(0), said].concat(), "[]".to_owned())).unwrap();
+        let event = OldFormat::event(&row(hash, hash, [number(0), said].concat(), "[]".to_owned())).unwrap();
         assert_eq!((event.hash, event.origin), (hash, Origin::Creation { root }));
         assert_eq!((event.nonce, event.timestamp, event.names_author), ([3; 32], 1_720_000_000_123, false));
     }
@@ -87,7 +87,7 @@ fn the_id_of_an_update_is_the_hash_of_its_record_what_it_says_and_its_parents() 
     let hashed = [b"org.ankurah.event.v0", &record.0[..], &author, &[3; 32], &after_author, &clock].concat();
     let hash = Id(Sha256::digest(hashed).into());
     let parents = format!("[[4,\"{parent}\"]]");
-    let event = Former::event(&row(hash, record, [number(1), body].concat(), parents)).unwrap();
+    let event = OldFormat::event(&row(hash, record, [number(1), body].concat(), parents)).unwrap();
     assert_eq!((event.hash, event.origin, event.generation()), (hash, Origin::Update, 5));
     assert!(event.names_author);
 }
@@ -95,9 +95,9 @@ fn the_id_of_an_update_is_the_hash_of_its_record_what_it_says_and_its_parents() 
 #[test]
 fn a_clock_out_of_order_or_at_generation_0_is_not_as_it_was_written() {
     let (low, high) = (Id([1; 32]), Id([2; 32]));
-    assert_eq!(Former::clock(&format!("[[2,\"{low}\"],[1,\"{high}\"]]")).unwrap(), [(2, low), (1, high)]);
+    assert_eq!(OldFormat::clock(&format!("[[2,\"{low}\"],[1,\"{high}\"]]")).unwrap(), [(2, low), (1, high)]);
     for text in [format!("[[1,\"{high}\"],[2,\"{low}\"]]"), format!("[[0,\"{low}\"]]"), "[ ]".to_owned()] {
-        assert!(matches!(Former::clock(&text), Err(DecodeError::NotAsWritten)), "{text}");
+        assert!(matches!(OldFormat::clock(&text), Err(DecodeError::NotAsWritten)), "{text}");
     }
 }
 

@@ -13,7 +13,7 @@ use crate::store::format::{clock_text, column_key, nothing_attested, Writing};
 use crate::store::{Catalog, Id, Property, Record, State, Store, Value};
 
 /// Where a record's rows stand in the tables of its components, by the table's name.
-pub type Places = BTreeMap<String, i64>;
+pub type RowPlaces = BTreeMap<String, i64>;
 
 pub struct StoreWriter<F> {
     file: Connection,
@@ -32,7 +32,7 @@ impl<F: Writing> StoreWriter<F> {
 
     /// Writes a record of `store` with its events, its state and its row in the table of each of its
     /// components: in its place where `places` gives one, and after the others where it does not.
-    pub fn write_record(&self, store: &Store, id: Id, places: &Places) {
+    pub fn write_record(&self, store: &Store, id: Id, places: &RowPlaces) {
         let record = &store.records[&id];
         for event in store.events_of(record) {
             let row = F::event_row(event);
@@ -52,8 +52,8 @@ impl<F: Writing> StoreWriter<F> {
     }
 
     /// Takes away all that the store has of a record, and says where its rows stood.
-    pub fn remove_record(&self, id: Id, record: &Record) -> Places {
-        let mut places = Places::new();
+    pub fn remove_record(&self, id: Id, record: &Record) -> RowPlaces {
+        let mut places = RowPlaces::new();
         for component in &record.components {
             let table = self.table_of(&F::component_key(*component));
             let place = format!(r#"SELECT "rowid" FROM {} WHERE "id" = ?"#, quoted(&table));
@@ -80,7 +80,7 @@ impl<F: Writing> StoreWriter<F> {
 
     /// Writes the record's row in the table of the component with this key: every present value of the record,
     /// also one of another component.
-    fn write_row(&self, catalog: &Catalog, id: Id, record: &Record, key: &[u8], places: &Places) {
+    fn write_row(&self, catalog: &Catalog, id: Id, record: &Record, key: &[u8], places: &RowPlaces) {
         let table = self.table_of(key);
         let insert = format!(r#"INSERT INTO {} ("rowid", "id") VALUES (?, ?)"#, quoted(&table));
         self.run(&insert, params![places.get(&table), id.to_string()]);

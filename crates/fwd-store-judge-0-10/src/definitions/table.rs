@@ -13,7 +13,7 @@ const SHA256: &str = "76015263db7c88de3cebca9bda8d309e609769d0134006d5105e8a8d1b
 const HEADER: &str = "old_id\tkind\tlabel\tname\tnew_id\troad";
 
 #[derive(Debug, thiserror::Error)]
-pub enum TableError {
+pub enum DefinitionTableError {
     #[error("this is not the table of definitions the judge knows: its SHA-256 is {0}")]
     AnotherTable(String),
     #[error("line {0} of the table of definitions is not of its shape")]
@@ -54,28 +54,28 @@ pub struct Line {
     pub road: Road,
 }
 
-pub struct Table {
+pub struct DefinitionTable {
     lines: Vec<Line>,
     by_old_id: BTreeMap<Id, usize>,
 }
 
-impl Table {
-    pub fn read(bytes: &[u8]) -> Result<Self, TableError> {
+impl DefinitionTable {
+    pub fn read(bytes: &[u8]) -> Result<Self, DefinitionTableError> {
         let found: String = Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect();
         if found != SHA256 {
-            return Err(TableError::AnotherTable(found));
+            return Err(DefinitionTableError::AnotherTable(found));
         }
         Self::parse(bytes)
     }
 
-    pub(super) fn parse(bytes: &[u8]) -> Result<Self, TableError> {
-        let text = std::str::from_utf8(bytes).map_err(|_| TableError::Line(1))?;
+    pub(super) fn parse(bytes: &[u8]) -> Result<Self, DefinitionTableError> {
+        let text = std::str::from_utf8(bytes).map_err(|_| DefinitionTableError::Line(1))?;
         let mut rows = text.lines().enumerate();
         if rows.next().map(|(_, header)| header) != Some(HEADER) {
-            return Err(TableError::Line(1));
+            return Err(DefinitionTableError::Line(1));
         }
         let lines: Vec<Line> =
-            rows.map(|(at, row)| line(row).ok_or(TableError::Line(at + 1))).collect::<Result<_, _>>()?;
+            rows.map(|(at, row)| line(row).ok_or(DefinitionTableError::Line(at + 1))).collect::<Result<_, _>>()?;
         let by_old_id = lines.iter().enumerate().map(|(at, line)| (line.old_id, at)).collect();
         Ok(Self { lines, by_old_id })
     }

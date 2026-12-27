@@ -1,13 +1,13 @@
 use std::collections::BTreeSet;
 
 use super::{check_lines, check_required};
-use crate::definitions::{Table, TableError};
+use crate::definitions::{DefinitionTable, DefinitionTableError};
 use crate::findings::{Check, Findings};
 use crate::store::{BuiltInProperty, Component, Entries, Event, Id, Operation, Property, Store, Value};
 use crate::test_stores::carried::{carried, commons_component, creation, general, Events, OLD, TABLE};
 use crate::test_stores::pair_of_folders::NEW;
 
-fn faults(table: &Table, old: &Store, new: &Store) -> BTreeSet<Check> {
+fn faults(table: &DefinitionTable, old: &Store, new: &Store) -> BTreeSet<Check> {
     let mut findings = Findings::default();
     check_lines(table, old, new, &mut findings);
     check_required(table, old, |id| old.made_in_a_node(id), new, &mut findings);
@@ -40,8 +40,8 @@ fn two_properties_of_one_name_exchanged_in_the_table_are_a_fault() {
     let (created, edited) = (line("records.created", "by").1.to_string(), line("records.edited", "by").1.to_string());
     let text = std::str::from_utf8(include_bytes!("../definitions.tsv")).unwrap();
     let exchanged = text.replace(&created, "-").replace(&edited, &created).replace("\t-\t", &format!("\t{edited}\t"));
-    assert!(matches!(Table::read(exchanged.as_bytes()), Err(TableError::AnotherTable(_))));
-    let table = Table::parse(exchanged.as_bytes()).unwrap();
+    assert!(matches!(DefinitionTable::read(exchanged.as_bytes()), Err(DefinitionTableError::AnotherTable(_))));
+    let table = DefinitionTable::parse(exchanged.as_bytes()).unwrap();
     for new in [&carried(&OLD).store(), &*NEW] {
         assert_eq!(faults(&table, &OLD, new), [Check::NewDefinitionNotAsListed].into());
     }

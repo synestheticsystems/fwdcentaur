@@ -7,7 +7,7 @@ use rusqlite::types::Value as Sql;
 
 use crate::findings::{Check, Findings, Side};
 use crate::store::{
-    property_of_column, Column, Component, FileError, Format, Id, Property, Published, Record, Store, StoreFile, Value,
+    property_of_column, Column, Component, FileError, Format, Id, NewFormat, Property, Record, Store, StoreFile, Value,
 };
 
 /// Whether every table is the engine's or a component's, in a store of either format.
@@ -69,7 +69,7 @@ type Columns = BTreeMap<Component, BTreeMap<Property, String>>;
 fn columns_by_component(file: &StoreFile, findings: &mut Findings) -> Result<Columns, FileError> {
     let mut columns = Columns::new();
     for row in file.property_columns()? {
-        match (Published::component(&row.component), property_of_column(&row.property)) {
+        match (NewFormat::component(&row.component), property_of_column(&row.property)) {
             (Ok(component), Ok(Some(property))) => {
                 columns.entry(component).or_default().insert(property, row.column);
             }

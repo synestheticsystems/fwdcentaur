@@ -11,7 +11,7 @@ use sha2::{Digest, Sha256};
 
 use super::Judgement;
 use crate::comparison::EventPair;
-use crate::definitions::Table;
+use crate::definitions::DefinitionTable;
 use crate::folder::{DataFolder, NEW_STORE, OLD_STORE};
 
 const VERDICT: &str = "verdict.json";
@@ -57,7 +57,7 @@ impl ReportFolder {
         &self,
         judgement: &Judgement,
         (old, new): (&DataFolder, &DataFolder),
-        table: &Table,
+        table: &DefinitionTable,
     ) -> Result<(), ReportError> {
         let old_sha256 = sha256_of(&old.path_of(OLD_STORE))?;
         let new_sha256 = sha256_of(&new.path_of(NEW_STORE))?;
@@ -121,10 +121,13 @@ fn event_map(judgement: &Judgement) -> String {
 }
 
 /// Every old record that is not carried, with the reason and the id that the table gives a definition now.
-fn not_carried(judgement: &Judgement, table: &Table) -> String {
-    let left = judgement.comparison.iter().flat_map(|comparison| &comparison.left);
+fn not_carried(judgement: &Judgement, table: &DefinitionTable) -> String {
+    let not_carried = judgement.comparison.iter().flat_map(|comparison| &comparison.not_carried);
     let new_id = |old| table.line_of(old).and_then(|line| line.new_id).map(|id| id.to_string()).unwrap_or_default();
-    tsv(&["old record", "reason", "new id"], left.map(|(old, reason)| format!("{old}\t{reason}\t{}", new_id(*old))))
+    tsv(
+        &["old record", "reason", "new id"],
+        not_carried.map(|(old, reason)| format!("{old}\t{reason}\t{}", new_id(*old))),
+    )
 }
 
 /// The counts that both programs make. One that is 0 has its line too.

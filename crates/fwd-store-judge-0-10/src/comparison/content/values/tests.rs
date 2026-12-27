@@ -32,7 +32,7 @@ fn faults_with_old_value(property: (&str, &str), change: impl Fn(&mut Value)) ->
 }
 
 /// The id of a record that is not carried.
-fn left() -> Id {
+fn not_carried() -> Id {
     *OLD.catalog.components.keys().find(|id| !OLD.made_in_a_node(**id)).unwrap()
 }
 
@@ -148,24 +148,25 @@ fn a_former_id_that_leads_elsewhere_is_a_fault() {
 fn a_reference_to_a_record_that_is_not_carried_is_a_fault_though_the_new_store_has_it_as_it_was() {
     let mut old = Events::of(&OLD);
     let mut new = carried(&OLD);
-    let (key, left) = (own_property(&OLD, "relation", "from_id"), left());
+    let (key, not_carried) = (own_property(&OLD, "relation", "from_id"), not_carried());
     let event = old.values(key).next().unwrap().0;
     for (events, key, event) in [(&mut old, key, event), (&mut new, partner(key), partner(event))] {
-        *events.values(key).find(|(id, _)| *id == event).unwrap().1 = Some(Value::Reference(left));
+        *events.values(key).find(|(id, _)| *id == event).unwrap().1 = Some(Value::Reference(not_carried));
     }
-    assert_eq!(faults(&old.store(), &new.store()), [Check::NamesALeftRecord].into());
+    assert_eq!(faults(&old.store(), &new.store()), [Check::NamesARecordNotCarried].into());
 }
 
 #[test]
 fn the_id_of_a_record_that_is_not_carried_is_a_fault_in_json_too() {
     let mut old = Events::of(&OLD);
     let mut new = carried(&OLD);
-    let (key, left) = (own_property(&OLD, "task", "context"), left().to_string());
+    let (key, not_carried) = (own_property(&OLD, "task", "context"), not_carried().to_string());
     let task = record("Sweep the pier");
     for (events, key, event) in [(&mut old, key, task), (&mut new, partner(key), partner(task))] {
-        *events.values(key).find(|(id, _)| *id == event).unwrap().1 = Some(Value::Json(json!({ "deep": [left] })));
+        *events.values(key).find(|(id, _)| *id == event).unwrap().1 =
+            Some(Value::Json(json!({ "deep": [not_carried] })));
     }
-    assert_eq!(faults(&old.store(), &new.store()), [Check::NamesALeftRecord].into());
+    assert_eq!(faults(&old.store(), &new.store()), [Check::NamesARecordNotCarried].into());
 }
 
 #[test]
@@ -187,7 +188,7 @@ fn the_id_of_a_record_that_is_not_carried_is_a_fault_though_the_new_store_has_no
     let mut new = carried(&OLD);
     let key = own_property(&OLD, "relation", "from_id");
     let event = old.values(key).next().unwrap().0;
-    *old.values(key).next().unwrap().1 = Some(Value::Reference(left()));
+    *old.values(key).next().unwrap().1 = Some(Value::Reference(not_carried()));
     *new.values(partner(key)).find(|(id, _)| *id == partner(event)).unwrap().1 = None;
-    assert_eq!(faults(&old.store(), &new.store()), [Check::ValueDiffers, Check::NamesALeftRecord].into());
+    assert_eq!(faults(&old.store(), &new.store()), [Check::ValueDiffers, Check::NamesARecordNotCarried].into());
 }

@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use super::general::GeneralComponent;
 use super::moved::{general_component, own_component};
-use super::{Kind, Line, Road, Table, COMMONS, GENERAL};
+use super::{DefinitionTable, Kind, Line, Road, COMMONS, GENERAL};
 use crate::findings::{Check, Findings, Pair, Side};
 use crate::store::{Component, Id, Property, Store, Value};
 
@@ -31,7 +31,7 @@ const WRITTEN_BY_FWD: [&str; 8] = [
 
 /// Checks every line of the table against the two catalogs, and the general components against their mint
 /// files.
-pub fn check_lines(table: &Table, old: &Store, new: &Store, findings: &mut Findings) {
+pub fn check_lines(table: &DefinitionTable, old: &Store, new: &Store, findings: &mut Findings) {
     for line in table.lines() {
         let name = format!("{}.{}", line.label, line.name);
         if !old_says(table, old, line) {
@@ -60,7 +60,7 @@ pub fn check_lines(table: &Table, old: &Store, new: &Store, findings: &mut Findi
 }
 
 /// Whether the old catalog's record of the line's old id is what the line says it is.
-fn old_says(table: &Table, old: &Store, line: &Line) -> bool {
+fn old_says(table: &DefinitionTable, old: &Store, line: &Line) -> bool {
     let component = table.component(&line.label).map(|line| line.old_id);
     match line.kind {
         Kind::Component => old.catalog.components.get(&line.old_id).is_some_and(|definition| {
@@ -85,7 +85,7 @@ fn old_says(table: &Table, old: &Store, line: &Line) -> bool {
 }
 
 /// Whether the new catalog's record of the line's new id, `id`, is what the old one has become.
-fn new_says(table: &Table, old: &Store, new: &Store, line: &Line, id: Id) -> bool {
+fn new_says(table: &DefinitionTable, old: &Store, new: &Store, line: &Line, id: Id) -> bool {
     let component = match line.road {
         Road::Moved => home_of(line).map(|general| general.component),
         _ => table.component(&line.label).and_then(|line| line.new_id),
@@ -173,7 +173,7 @@ fn check_general(new: &Store, findings: &mut Findings) {
 /// writes and each minted one that a record of the old store's is in that `is_carried`. One that is not carried
 /// asks for nothing: no kind of edge is, so their component is not missed.
 pub fn check_required(
-    table: &Table,
+    table: &DefinitionTable,
     old: &Store,
     is_carried: impl Fn(Id) -> bool,
     new: &Store,
@@ -199,7 +199,7 @@ pub fn check_required(
 
 /// Whether the old store holds nothing under the properties that the new Commons does not have: no value,
 /// none that was cleared, and no text. There is nowhere to carry one to.
-fn check_dropped(table: &Table, old: &Store, findings: &mut Findings) {
+fn check_dropped(table: &DefinitionTable, old: &Store, findings: &mut Findings) {
     let dropped = table.lines().iter().filter(|line| line.road == Road::Dropped && line.kind == Kind::Property);
     let dropped: BTreeSet<Id> = dropped.map(|line| line.old_id).collect();
     let mut held = |holder: Id, property: Id| {

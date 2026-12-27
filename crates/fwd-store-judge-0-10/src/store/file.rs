@@ -227,4 +227,4 @@ mod tests;
 #[cfg(test)]
 mod writing;
 #[cfg(test)]
-pub use writing::{Places, StoreWriter};
+pub use writing::{RowPlaces, StoreWriter};

@@ -29,11 +29,11 @@ fn an_undone_session_record_that_the_new_store_still_holds_is_a_fault() {
         *value = None;
     }
     let found = faults(&OLD, &carried(&nothing_undone.store()).store());
-    assert!(found.contains(&Check::LeftRecordWithPartner), "{found:?}");
+    assert!(found.contains(&Check::RecordNotCarriedHasPartner), "{found:?}");
 }
 
 #[test]
-fn a_definition_that_is_left_with_a_second_event_is_a_fault() {
+fn a_definition_that_is_not_carried_and_has_a_second_event_is_a_fault() {
     let minted = TABLE.component("text.quotation").unwrap().old_id;
     let task = OLD.catalog.labelled("task").next().unwrap();
     let moved = OLD.catalog.property_of(task, "title").unwrap();
@@ -41,7 +41,7 @@ fn a_definition_that_is_left_with_a_second_event_is_a_fault() {
         let mut old = Events::of(&OLD);
         old.events.push(second_event(definition));
         let found = faults(&old.store(), &carried(&OLD).store());
-        assert_eq!(found, [Check::LeftRecordHoldsMore].into());
+        assert_eq!(found, [Check::RecordNotCarriedHoldsMore].into());
     }
 }
 
@@ -51,7 +51,7 @@ fn a_kind_of_edge_that_is_in_a_second_component_is_a_fault() {
     let mut old = Events::of(&OLD);
     let quotation = TABLE.component("text.quotation").unwrap().old_id;
     old.event(edge).operations.push(Operation::Membership(Component::Defined(quotation)));
-    assert_eq!(faults(&old.store(), &carried(&OLD).store()), [Check::LeftRecordHoldsMore].into());
+    assert_eq!(faults(&old.store(), &carried(&OLD).store()), [Check::RecordNotCarriedHoldsMore].into());
 }
 
 #[test]

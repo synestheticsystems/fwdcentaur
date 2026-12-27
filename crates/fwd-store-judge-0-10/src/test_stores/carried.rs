@@ -11,12 +11,11 @@ use sha2::{Digest, Sha256};
 use yrs::{ReadTxn, Text, Transact};
 
 use crate::comparison::{compare, Comparison};
-use crate::definitions::{Table, GENERAL};
+use crate::definitions::{DefinitionTable, GENERAL};
 use crate::findings::{Check, Finding, Findings, Side};
-use crate::store::Table as Rows;
 use crate::store::{
-    read, Clock, Component, Edit, Entries, Event, Former, Id, Operation, Origin, Property, State, Store, StoreFile,
-    TextChange, Texts, Value, Written,
+    read, Clock, Component, ComponentTable, Edit, Entries, Event, Id, OldFormat, Operation, Origin, Property, State,
+    Store, StoreFile, TextChange, Texts, Value, Written,
 };
 
 mod adding;
@@ -38,13 +37,13 @@ fn fixture(folder: &str) -> Store {
     let path = fixture_folder(folder);
     let mut findings = Findings::default();
     let file = StoreFile::open(&path.join("store.sqlite")).unwrap();
-    let store = read::<Former>(&file, Side::Old, &mut findings).unwrap();
+    let store = read::<OldFormat>(&file, Side::Old, &mut findings).unwrap();
     assert!(findings.are_none(), "{:?}", findings.into_parts().0);
     store
 }
 
-pub static TABLE: LazyLock<Table> =
-    LazyLock::new(|| Table::read(include_bytes!("../definitions/definitions.tsv")).unwrap());
+pub static TABLE: LazyLock<DefinitionTable> =
+    LazyLock::new(|| DefinitionTable::read(include_bytes!("../definitions/definitions.tsv")).unwrap());
 
 /// Compares `new` with `old` and gives what was found.
 pub fn judged(old: &Store, new: &Store) -> (Vec<Finding>, BTreeMap<String, u64>, Comparison) {
@@ -110,7 +109,7 @@ impl Events {
             let given = self.order.get(&component).into_iter().flatten().filter(|id| members.contains(id)).copied();
             let mut ids: Vec<Id> = given.collect();
             ids.extend(members.iter().filter(|id| !ids.contains(id)).copied().collect::<Vec<_>>());
-            (component, Rows { name: format!("{component:?}"), ids })
+            (component, ComponentTable { name: format!("{component:?}"), ids })
         };
         let memberships = members.iter().map(|(component, ids)| (*component, ids.iter().copied().collect())).collect();
         Store::new(events, states, members.into_iter().map(table).collect(), memberships)

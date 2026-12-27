@@ -31,7 +31,7 @@ impl<'a> JsonIds<'a> {
         match old {
             Json::String(text) => match self.old_record(text) {
                 Some(id) => match self.partners.get(&id) {
-                    None => faults.push(Check::NamesALeftRecord),
+                    None => faults.push(Check::NamesARecordNotCarried),
                     Some(partner) if new.and_then(Json::as_str) != Some(&partner.to_string()) => {
                         faults.push(Check::JsonIdDiffers);
                     }

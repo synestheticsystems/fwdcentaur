@@ -14,10 +14,10 @@ mod value;
 pub use catalog::Catalog;
 pub use file::{Column, FileError, StoreFile, SIDECARS};
 #[cfg(test)]
-pub use file::{EventRow, Places, StoreWriter};
+pub use file::{EventRow, RowPlaces, StoreWriter};
 #[cfg(test)]
 pub use format::Writing;
-pub use format::{property_of_column, read, Format, Former, Published};
+pub use format::{property_of_column, read, Format, NewFormat, OldFormat};
 pub use id::Id;
 pub use text::{Edit, TextChange, TextError, Texts};
 pub use value::{BuiltInComponent, BuiltInProperty, Component, Entries, Property, Value, Values, Written};
@@ -128,7 +128,7 @@ impl Record {
 
 /// The table the engine keeps for a component: its name, and the ids of its rows in their order.
 #[derive(Clone, Debug)]
-pub struct Table {
+pub struct ComponentTable {
     pub name: String,
     pub ids: Vec<Id>,
 }
@@ -137,7 +137,7 @@ pub struct Store {
     /// In the order they were stored.
     pub events: Vec<Event>,
     pub records: BTreeMap<Id, Record>,
-    pub tables: BTreeMap<Component, Table>,
+    pub tables: BTreeMap<Component, ComponentTable>,
     /// The records that the engine lists as in each component.
     pub memberships: BTreeMap<Component, BTreeSet<Id>>,
     pub catalog: Catalog,
@@ -148,7 +148,7 @@ impl Store {
     pub fn new(
         events: Vec<Event>,
         states: BTreeMap<Id, State>,
-        tables: BTreeMap<Component, Table>,
+        tables: BTreeMap<Component, ComponentTable>,
         memberships: BTreeMap<Component, BTreeSet<Id>>,
     ) -> Self {
         let mut records: BTreeMap<Id, Record> = BTreeMap::new();

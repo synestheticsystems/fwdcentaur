@@ -62,7 +62,7 @@ impl Carrying<'_> {
     fn add_former_ids(&self, new: &mut Events, time: u64) {
         let own = |label: &str| Component::Defined(self.old.catalog.labelled(label).next().unwrap());
         let key = |name| partner(own_property(self.old, "formerid", name));
-        for (id, record) in self.old.records.iter().filter(|(id, _)| !self.left.contains(id)) {
+        for (id, record) in self.old.records.iter().filter(|(id, _)| !self.not_carried.contains(id)) {
             let is_in = |component| record.components.contains(&component);
             if is_in(own("project"))
                 || is_in(own("formerid"))

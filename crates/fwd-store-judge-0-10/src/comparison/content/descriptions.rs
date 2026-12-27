@@ -5,12 +5,12 @@
 use std::collections::BTreeMap;
 
 use crate::comparison::pairing::Pairing;
-use crate::definitions::{Table, DESCRIPTION, GENERAL, INTENTION};
+use crate::definitions::{DefinitionTable, DESCRIPTION, GENERAL, INTENTION};
 use crate::findings::{Check, Findings, Pair, Side};
 use crate::store::{Event, Id, Property, Record, Store, TextError, Texts, Value};
 
 /// What an old event does to its record's description.
-pub struct Step {
+pub struct DescriptionStep {
     /// The description after the event; empty where the event cleared it.
     pub text: String,
     /// Whether the new event has an edit for it. One that leaves an empty description empty has none.
@@ -23,14 +23,14 @@ pub struct Descriptions {
     /// The text that has it now.
     new: Id,
     /// By the old event.
-    steps: BTreeMap<Id, Step>,
+    steps: BTreeMap<Id, DescriptionStep>,
     /// The old events that set it in two entries, or beside an edit of a text. No rule says what
     /// they become.
     unruled: Vec<Id>,
 }
 
 impl Descriptions {
-    pub fn of(old: &Store, table: &Table) -> Self {
+    pub fn of(old: &Store, table: &DefinitionTable) -> Self {
         let property = table.property(INTENTION, DESCRIPTION);
         let old_property = property.map(|line| Property::Defined(line.old_id));
         let general = GENERAL.iter().find(|general| general.name == DESCRIPTION);
@@ -51,8 +51,10 @@ impl Descriptions {
                 [] => {}
                 [value] if event.text_changes().next().is_none() => {
                     let text = value.as_ref().and_then(Value::as_text).unwrap_or_default().to_owned();
-                    self.steps
-                        .insert(event.id, Step { edits: !(text.is_empty() && before.is_empty()), text: text.clone() });
+                    self.steps.insert(
+                        event.id,
+                        DescriptionStep { edits: !(text.is_empty() && before.is_empty()), text: text.clone() },
+                    );
                     before = text;
                 }
                 _ => self.unruled.push(event.id),
@@ -70,7 +72,7 @@ impl Descriptions {
         self.new
     }
 
-    pub fn step(&self, event: Id) -> Option<&Step> {
+    pub fn step(&self, event: Id) -> Option<&DescriptionStep> {
         self.steps.get(&event)
     }
 
