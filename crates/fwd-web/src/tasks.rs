@@ -28,6 +28,7 @@ use crate::route::{self, Route};
 use crate::scope_filter::{PageScope, ScopeChoice};
 use crate::session::{self, graph};
 use crate::steps::{self, Steps};
+use crate::thread::unsent::Apart;
 use crate::thread::{self, Hooks, Model, ThreadState};
 use crate::{
     assignee, back, claim, fmt, keys, labels, lozenges, modes, new_task, page_state, references, scope_row, store,
@@ -302,6 +303,7 @@ fn readiness_mark(r: &Readiness) -> impl IntoView {
 pub fn TaskDetail(id: EntityId) -> impl IntoView {
     let error = RwSignal::new(None::<String>);
     let note = RwSignal::new(String::new());
+    let unsent = Apart::new();
     // The move whose note is being written, and what that note is called.
     let pending = RwSignal::new(None::<(verbs::Button, &'static str)>);
     // The scope chosen in Start's picker, kept while the panel redraws.
@@ -310,14 +312,17 @@ pub fn TaskDetail(id: EntityId) -> impl IntoView {
     let act = move |verb: Verb, note_text: Option<String>| {
         let Some(me) = session::me() else { return };
         spawn_local(async move {
-            match ops::transition(&graph(), me, id, verb, note_text.as_deref()).await {
+            match session::while_writing(ops::transition(&graph(), me, id, verb, note_text.as_deref())).await {
                 Ok(_) => {
                     session::wrote(me);
                     error.set(None);
                     pending.set(None);
                     note.set(String::new());
                 }
-                Err(e) => error.set(Some(e.to_string())),
+                Err(e) => error.set(match note_text {
+                    Some(sent) => unsent.put_back(Some(note), sent, e.to_string()),
+                    None => Some(e.to_string()),
+                }),
             }
         });
     };
@@ -429,6 +434,7 @@ pub fn TaskDetail(id: EntityId) -> impl IntoView {
                 </div>
             })}
             {move || error.get().map(|e| view! { <p class="error">{e}</p> })}
+            {unsent.view()}
             <section class="prose">
                 <h4>"Readiness"</h4>
                 {readiness_view(&readiness)}

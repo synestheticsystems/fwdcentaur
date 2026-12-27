@@ -16,9 +16,10 @@ use super::replies::{Replies, Reply};
 use super::Connected;
 use crate::fmt::CopyId;
 use crate::keys;
+use crate::message_row::reply_priority;
 use crate::session::{self, graph};
 use ankurah::EntityId;
-use anyhow::{bail, Context as _};
+use anyhow::Context as _;
 use fwd_core::model::{MessageRoutingView, PlacementView};
 use fwd_core::ops::{self, MessageContext};
 use fwd_core::project_graph::Followed;
@@ -156,14 +157,16 @@ pub(super) fn send(
 }
 
 /// Posts `text` as `me`'s reply in the thread of `question`, at the priority of what it answers,
-/// as the Inbox's reply box posts one, and succeeds only once the daemon has it. A question the
-/// page cannot read, or whose priority it cannot, is refused before anything is sent, since a reply
-/// at a priority made up for it would misstate it.
+/// as the Inbox's reply box posts one ([`reply_priority`], which refuses a question whose priority
+/// cannot be read), and succeeds only once the daemon has it.
 async fn reply(me: EntityId, question: EntityId, text: &str) -> anyhow::Result<()> {
-    const UNREAD: &str = "the question this answers could not be read, so nothing was sent";
-    let priority = match graph().follow::<(PlacementView, MessageRoutingView)>(question).await.context(UNREAD)? {
-        Followed::Held { found: (_, routing), .. } => routing.priority().context(UNREAD)?,
-        Followed::NotHeld => bail!("this page finds no such question, so nothing was sent"),
+    let followed = graph()
+        .follow::<(PlacementView, MessageRoutingView)>(question)
+        .await
+        .context("the question this answers could not be read, so nothing was sent")?;
+    let priority = match followed {
+        Followed::Held { found: (_, routing), .. } => reply_priority(Some(routing.priority()))?,
+        Followed::NotHeld => reply_priority(None)?,
     };
     let mc = MessageContext { reply_to: Some(question), ..Default::default() };
     session::while_writing(ops::post_message(&graph(), me, text, priority, mc)).await?;

@@ -10,6 +10,7 @@
 //! natively.
 
 use crate::session::{self, graph};
+use crate::thread::unsent::Apart;
 use crate::{fmt, keys, store};
 use ankurah::EntityId;
 use ankurah_commons::records::LabelsView;
@@ -142,11 +143,13 @@ pub fn LabelFilter(chosen: RwSignal<Option<String>>) -> impl IntoView {
 /// pressed or the box is left (as a picker's box on the form for a new task chooses), suggesting
 /// `bug` and `feature` first, then the other labels in use, less those the task has. The writes
 /// are `ops::label_task` and `ops::unlabel_task`, which change a task's labels by the rule
-/// `fwd task amend --label` and `--unlabel` follow, and a refusal shows beside the box.
+/// `fwd task amend --label` and `--unlabel` follow; a refusal shows beside the box, with the
+/// labels not yet written back in it (`thread/unsent.rs`).
 #[component]
 pub fn TaskLabels(task: EntityId) -> impl IntoView {
     let text = RwSignal::new(String::new());
     let error = RwSignal::new(None::<String>);
+    let unsent = Apart::new();
     // Nothing to say about a task that has not arrived yet.
     let loaded = Memo::new(move |_| store::task(task).is_some());
     let labels =
@@ -160,9 +163,10 @@ pub fn TaskLabels(task: EntityId) -> impl IntoView {
         // Whoever the page acts as labels the task, though `ops::label_task` takes no principal.
         let me = session::me();
         spawn_local(async move {
-            for label in wanted {
-                if let Err(e) = ops::label_task(&graph(), task, &label).await {
-                    error.try_set(Some(e.to_string()));
+            for (written, label) in wanted.iter().enumerate() {
+                if let Err(e) = session::while_writing(ops::label_task(&graph(), task, label)).await {
+                    let unwritten = wanted[written..].join(", ");
+                    error.try_set(unsent.put_back(Some(text), unwritten, e.to_string()));
                     return;
                 }
                 me.into_iter().for_each(session::wrote);
@@ -173,7 +177,7 @@ pub fn TaskLabels(task: EntityId) -> impl IntoView {
     let take_off = move |label: String| {
         let me = session::me();
         spawn_local(async move {
-            match ops::unlabel_task(&graph(), task, &label).await {
+            match session::while_writing(ops::unlabel_task(&graph(), task, &label)).await {
                 Ok(()) => {
                     me.into_iter().for_each(session::wrote);
                     error.try_set(None)
@@ -218,6 +222,7 @@ pub fn TaskLabels(task: EntityId) -> impl IntoView {
                 on:change=move |_| add()/>
             {datalist(list, suggested)}
             {move || error.get().map(|e| view! { <span class="error">{e}</span> })}
+            {unsent.view()}
         </div>
     }
 }

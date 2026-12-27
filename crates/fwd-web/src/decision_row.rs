@@ -13,6 +13,7 @@ use crate::fmt::CopyId;
 use crate::lozenges::{self, Target};
 use crate::referents::{Child, Listing, Mode, Models};
 use crate::session::{self, graph};
+use crate::thread::unsent::Apart;
 use crate::thread::{self, Actions, Editor, Link, Model, Query, RowAt, Sending, ThreadState};
 use crate::{empty, fmt, keys, modes, references, store};
 use ankurah::EntityId;
@@ -210,6 +211,7 @@ pub fn DecisionRow(state: ThreadState, at: RowAt) -> impl IntoView {
     let pending = RwSignal::new(None::<DecisionMove>);
     let note = RwSignal::new(String::new());
     let successor = RwSignal::new(None::<EntityId>);
+    let unsent = Apart::new();
     let choose = move |mv: Option<DecisionMove>| {
         pending.try_set(mv);
         note.try_set(String::new());
@@ -225,9 +227,11 @@ pub fn DecisionRow(state: ThreadState, at: RowAt) -> impl IntoView {
         let new = successor.get_untracked();
         spawn_local(async move {
             let done = match (mv, new) {
-                (DecisionMove::Supersede, Some(new)) => ops::supersede_decision(&graph(), me, id, new, &why).await,
+                (DecisionMove::Supersede, Some(new)) => {
+                    session::while_writing(ops::supersede_decision(&graph(), me, id, new, &why)).await
+                }
                 (DecisionMove::Supersede, None) => Err(anyhow::anyhow!("choose the ruling that replaces it")),
-                _ => ops::move_decision(&graph(), me, id, mv, &why).await.map(|_| ()),
+                _ => session::while_writing(ops::move_decision(&graph(), me, id, mv, &why)).await.map(|_| ()),
             };
             match done {
                 Ok(()) => {
@@ -238,7 +242,11 @@ pub fn DecisionRow(state: ThreadState, at: RowAt) -> impl IntoView {
                     }
                 }
                 Err(e) => {
-                    report.try_run(e.to_string());
+                    // The form cancelled meanwhile has dropped its note.
+                    let held = (pending.try_get_untracked().flatten() == Some(mv)).then_some(note);
+                    if let Some(reason) = unsent.put_back(held, why, e.to_string()) {
+                        report.try_run(reason);
+                    }
                 }
             }
         });
@@ -338,6 +346,7 @@ pub fn DecisionRow(state: ThreadState, at: RowAt) -> impl IntoView {
             </span>
             {card.then_some(moves)}
             {card.then_some(form)}
+            {unsent.view()}
         </div>
     }
     .into_any();
@@ -356,10 +365,13 @@ fn move_label(mv: DecisionMove) -> &'static str {
 /// A decision's comment box: what is written in it becomes a comment on the decision.
 const COMMENT: Editor = Editor { placeholder: "comment on this decision", send: send_comment };
 
+/// Posts `text` as `me`'s comment on `decision`, once the daemon has it.
 fn send_comment(me: EntityId, decision: EntityId, text: String) -> Sending {
     Box::pin(async move {
         let mc = MessageContext { decision_id: Some(decision), ..Default::default() };
-        ops::post_message(&graph(), me, &text, MessagePriority::Next, mc).await.map_err(|e| e.to_string())
+        session::while_writing(ops::post_message(&graph(), me, &text, MessagePriority::Next, mc))
+            .await
+            .map_err(|e| e.to_string())
     })
 }
 

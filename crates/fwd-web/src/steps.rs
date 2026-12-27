@@ -38,6 +38,7 @@
 use crate::lozenges::{self, Target};
 use crate::referents::Mode;
 use crate::session::{self, graph};
+use crate::thread::unsent::Apart;
 use crate::{anchor_row, keys, modes, store};
 use ankurah::EntityId;
 use fwd_core::model::{MessageStatus, RelationKind, RelationStatus, RelationView};
@@ -296,7 +297,7 @@ pub fn Steps(task: EntityId) -> impl IntoView {
     let press = move |edge: EntityId, was_checked: bool| {
         let Some(me) = session::me() else { return };
         spawn_local(async move {
-            match ops::check_step(&graph(), me, edge, !was_checked).await {
+            match session::while_writing(ops::check_step(&graph(), me, edge, !was_checked)).await {
                 Ok(_) => {
                     session::wrote(me);
                     error.try_set(None)
@@ -331,6 +332,7 @@ pub fn Steps(task: EntityId) -> impl IntoView {
     let reason = RwSignal::new(String::new());
     let retire = RwSignal::new(false);
     let refusal = RwSignal::new(None::<String>);
+    let unsent = Apart::new();
     let open_removal = move |edge: Option<EntityId>| {
         removing.try_set(edge);
         reason.try_set(String::new());
@@ -353,14 +355,18 @@ pub fn Steps(task: EntityId) -> impl IntoView {
         let at = all.iter().position(|s| s.edge == edge);
         let next = at.and_then(|i| all.get(i + 1).or(i.checked_sub(1).and_then(|j| all.get(j)))).map(|s| s.edge);
         spawn_local(async move {
-            match ops::remove_step(&graph(), me, task, edge, &why, retiring).await {
+            match session::while_writing(ops::remove_step(&graph(), me, task, edge, &why, retiring)).await {
                 Ok(_) => {
                     session::wrote(me);
                     open_removal(None);
                     next.into_iter().for_each(focus_step);
                 }
                 Err(e) => {
-                    refusal.try_set(Some(e.to_string()));
+                    // The form cancelled meanwhile, or opened for another step, has dropped its reason.
+                    let held = (removing.try_get_untracked().flatten() == Some(edge)).then_some(reason);
+                    if let Some(why_not) = unsent.put_back(held, why, e.to_string()) {
+                        refusal.try_set(Some(why_not));
+                    }
                 }
             }
         });
@@ -519,6 +525,7 @@ pub fn Steps(task: EntityId) -> impl IntoView {
         <section class="prose steps" class:empty=move || steps.with(Vec::is_empty)>
             <h4>"Steps " <span class="step-progress">{move || progress_words(steps.with(|s| progress(s)))}</span></h4>
             {move || error.get().map(|e| view! { <p class="error">{e}</p> })}
+            {unsent.view()}
             <ul class="step-list" on:keydown=on_key>
                 <For each=move || steps.get() key=|step| step.edge children=item/>
             </ul>

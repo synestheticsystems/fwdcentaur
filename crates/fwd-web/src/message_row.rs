@@ -22,6 +22,7 @@ use crate::thread::{self, Actions, Editor, Hooks, Link, Model, Query, RowAt, Sen
 use crate::{empty, fmt, references, steps, store};
 use ankurah::property::PropertyAccessError;
 use ankurah::EntityId;
+use anyhow::{bail, Context as _};
 use fwd_core::messages::{self, LastEdit};
 use fwd_core::model::{MessagePriority, MessageRoutingView, MessageStatus, PlacementView};
 use fwd_core::ops::{self, MessageContext};
@@ -268,16 +269,27 @@ pub fn MessageRow(state: ThreadState, at: RowAt) -> impl IntoView {
 /// A message's reply box: what is written in it becomes a reply to the message.
 const REPLY: Editor = Editor { placeholder: "your reply", send: send_reply };
 
-/// Posts `text` as `me`'s reply to `parent`, at the priority of what it answers, as `fwd reply`
-/// does.
+/// Posts `text` as `me`'s reply to `parent`, at the priority of what it answers ([`reply_priority`]),
+/// as `fwd reply` does, once the daemon has it.
 fn send_reply(me: EntityId, parent: EntityId, text: String) -> Sending {
     Box::pin(async move {
-        let priority = store::message(parent)
-            .and_then(|(_, (_, _, routing))| routing.priority().ok())
-            .unwrap_or(MessagePriority::Next);
+        let answered = store::message(parent).map(|(_, (_, _, routing))| routing.priority());
+        let priority = reply_priority(answered).map_err(|e| e.to_string())?;
         let mc = MessageContext { reply_to: Some(parent), ..Default::default() };
-        ops::post_message(&graph(), me, &text, priority, mc).await.map_err(|e| e.to_string())
+        session::while_writing(ops::post_message(&graph(), me, &text, priority, mc)).await.map_err(|e| e.to_string())
     })
+}
+
+/// The priority a reply is posted at, that of the message it answers: `answered` is that message's
+/// as it was read, none where the page finds no such message. One that could not be read refuses the
+/// reply before anything is sent, since a reply at a priority made up for it would misstate it.
+pub fn reply_priority(
+    answered: Option<Result<MessagePriority, PropertyAccessError>>,
+) -> anyhow::Result<MessagePriority> {
+    match answered {
+        Some(read) => read.context("the priority of what this answers could not be read, so nothing was sent"),
+        None => bail!("this page finds no such message to answer, so nothing was sent"),
+    }
 }
 
 /// The resolve button's label and title: on the first message of a step's highlight's first thread,
@@ -303,13 +315,16 @@ const EDIT: Editor = Editor { placeholder: "what the message should say", send: 
 /// nothing, a blank text) comes back in the words `ops::edit_message` gives it.
 fn save_edit(me: EntityId, message: EntityId, text: String) -> Sending {
     Box::pin(async move {
-        ops::edit_message(&graph(), me, message, &text).await.map(|()| message).map_err(|e| e.to_string())
+        session::while_writing(ops::edit_message(&graph(), me, message, &text))
+            .await
+            .map(|()| message)
+            .map_err(|e| e.to_string())
     })
 }
 
 fn resolve(me: EntityId, message: EntityId, report: Callback<String>) {
     spawn_local(async move {
-        match ops::resolve_message(&graph(), me, message).await {
+        match session::while_writing(ops::resolve_message(&graph(), me, message)).await {
             Ok(_) => session::wrote(me),
             Err(e) => {
                 report.try_run(e.to_string());
@@ -322,6 +337,17 @@ fn resolve(me: EntityId, message: EntityId, report: Callback<String>) {
 mod tests {
     use super::*;
     use ankurah::property::PropertyError;
+
+    #[test]
+    fn a_reply_takes_the_priority_of_what_it_answers_and_one_that_cannot_be_read_refuses_it() {
+        for priority in [MessagePriority::Now, MessagePriority::Next, MessagePriority::Later] {
+            assert_eq!(reply_priority(Some(Ok(priority))).unwrap(), priority);
+        }
+        for unread in [Some(Err(PropertyError::Missing.into())), None] {
+            let refusal = reply_priority(unread).unwrap_err().to_string();
+            assert!(refusal.ends_with("so nothing was sent"), "{refusal}");
+        }
+    }
 
     #[test]
     fn its_author_and_the_agents_that_succeeded_its_author_are_offered_to_edit_a_message() {

@@ -12,7 +12,7 @@
 
 use crate::lozenges::{self, Target};
 use crate::referents::{Child, Listing, Models};
-use crate::session::graph;
+use crate::session::{self, graph};
 use crate::thread::{self, Actions, Editor, Link, Model, Query, RowAt, Sending, ThreadState};
 use crate::{empty, fmt, store};
 use ankurah::EntityId;
@@ -221,7 +221,7 @@ fn AnchorRow(state: ThreadState, at: RowAt) -> impl IntoView {
             <a class="mono anchor-caption" href=crate::route::Route::Anchor(id).hash()
                 on:click=move |ev| {
                     // In the VS Code webview the editor shows the lines instead.
-                    if crate::session::reveal(id, None) {
+                    if session::reveal(id, None) {
                         ev.prevent_default();
                     }
                 }>
@@ -251,10 +251,13 @@ fn AnchorRow(state: ThreadState, at: RowAt) -> impl IntoView {
 /// author on one task reaches a person as one notification").
 const COMMENT: Editor = Editor { placeholder: "comment on this highlight", send: send_comment };
 
+/// Posts `text` as `me`'s comment on `anchor`, once the daemon has it.
 fn send_comment(me: EntityId, anchor: EntityId, text: String) -> Sending {
     Box::pin(async move {
         let mc = MessageContext { anchor_id: Some(anchor), ..Default::default() };
-        ops::post_message(&graph(), me, &text, MessagePriority::Next, mc).await.map_err(|e| e.to_string())
+        session::while_writing(ops::post_message(&graph(), me, &text, MessagePriority::Next, mc))
+            .await
+            .map_err(|e| e.to_string())
     })
 }
 

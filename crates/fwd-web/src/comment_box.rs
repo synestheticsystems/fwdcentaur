@@ -6,6 +6,7 @@
 use crate::keys;
 use crate::mentions::{MentionList, Mentions};
 use crate::session::{self, graph};
+use crate::thread::unsent::Apart;
 use ankurah::EntityId;
 use fwd_core::model::MessagePriority;
 use fwd_core::ops::{self, MessageContext};
@@ -39,6 +40,7 @@ impl Subject {
 pub fn CommentBox(about: Subject) -> impl IntoView {
     let text = RwSignal::new(String::new());
     let error = RwSignal::new(None::<String>);
+    let unsent = Apart::new();
     let field = NodeRef::<leptos::html::Textarea>::new();
     let mentions = Mentions::new(field);
     let send = move || {
@@ -46,20 +48,15 @@ pub fn CommentBox(about: Subject) -> impl IntoView {
         let Some(me) = session::me().filter(|_| !comment.is_empty()) else { return };
         text.set(String::new());
         spawn_local(async move {
-            match ops::post_message(&graph(), me, &comment, MessagePriority::Next, about.context()).await {
+            let context = about.context();
+            match session::while_writing(ops::post_message(&graph(), me, &comment, MessagePriority::Next, context))
+                .await
+            {
                 Ok(_) => {
                     session::wrote(me);
                     error.set(None);
                 }
-                Err(e) => {
-                    error.set(Some(e.to_string()));
-                    // Back in the box, unless something new was written there meanwhile.
-                    text.update(|t| {
-                        if t.is_empty() {
-                            *t = comment;
-                        }
-                    });
-                }
+                Err(e) => error.set(unsent.put_back(Some(text), comment, e.to_string())),
             }
         });
     };
@@ -88,6 +85,7 @@ pub fn CommentBox(about: Subject) -> impl IntoView {
                 <button class="btn primary" on:click=move |_| send()>"Comment"</button>
                 {move || error.get().map(|e| view! { <span class="error">{e}</span> })}
             </div>
+            {unsent.view()}
         </div>
     }
 }

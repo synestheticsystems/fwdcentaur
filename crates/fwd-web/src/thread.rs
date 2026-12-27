@@ -19,8 +19,9 @@
 //! `query_cache.rs`. Rows are keyed by their appearance with a keyed `<For>` and read what can
 //! change about their entity inside closures, so a row keeps its focus, its reply box and its
 //! queries while rows around it arrive, move and leave. What must outlive a row (the focus, which
-//! rows are open, drafts, errors, the row to focus once it arrives) lives in [`ThreadState`],
-//! keyed by appearance, so a live update never resets it.
+//! rows are open, drafts, errors, the texts whose write failed (`thread/unsent.rs`), the row to
+//! focus once it arrives) lives in [`ThreadState`], keyed by appearance, so a live update never
+//! resets it.
 
 use crate::empty::LOADING;
 use crate::mentions::{MentionList, Mentions};
@@ -42,6 +43,9 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::OnceLock;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::spawn_local;
+
+pub mod unsent;
+use unsent::{put_back, Unsent};
 
 /// How many children a row shows before "N more", and how many more each click shows.
 const PAGE: usize = 50;
@@ -396,6 +400,8 @@ pub struct ThreadState {
     /// The rows whose own text is being edited in place, with what their edit box holds.
     edits: RwSignal<HashMap<Appearance, String>>,
     errors: RwSignal<HashMap<Appearance, String>>,
+    /// The texts sent from a row's boxes whose write failed and which their box could not take back.
+    unsent: RwSignal<HashMap<Appearance, Vec<Unsent>>>,
     pending: StoredValue<Option<PendingFocus<EntityId>>>,
     mounted: StoredValue<Mounted<EntityId>>,
     /// Changes whenever rows arrive on the page or leave it, for the notes on repeated rows.
@@ -449,6 +455,7 @@ impl ThreadState {
             drafts: RwSignal::new(HashMap::new()),
             edits: RwSignal::new(HashMap::new()),
             errors: RwSignal::new(HashMap::new()),
+            unsent: RwSignal::new(HashMap::new()),
             pending: StoredValue::new(None),
             mounted: StoredValue::new(Mounted::default()),
             arrivals: RwSignal::new(0),
@@ -503,7 +510,8 @@ impl ThreadState {
     /// Saves what the row's edit box holds as the row's own text, through `editor`, as the acting
     /// principal. Once the write succeeds the box closes (unless something new was written in it
     /// meanwhile) and the row, showing the new text, takes the focus when the box had it; a refusal
-    /// shows under the row, and the box stays open with the text as written, to correct.
+    /// shows under the row, and the box stays open with the text as written, to correct, or where
+    /// the box closed or was written in meanwhile, the text shows under the row too.
     fn save_edit(self, row: Appearance, editor: Editor) {
         let Some(text) = self.edits.with_untracked(|edits| edits.get(&row).cloned()) else { return };
         let (me, id) = (self.me, self.entity(row));
@@ -523,12 +531,22 @@ impl ThreadState {
                     }
                 }
                 Err(reason) => {
-                    self.errors.try_update(|errors| {
-                        errors.insert(row, reason);
-                    });
+                    self.edits.try_update(|edits| self.put_back(row, edits.get_mut(&row), text, reason));
                 }
             }
         });
+    }
+
+    /// Puts back `text`, sent from a box of `row` holding `held` now, whose write failed for
+    /// `reason` ([`put_back`]), and shows the reason under the row.
+    fn put_back(self, row: Appearance, held: Option<&mut String>, text: String, reason: String) {
+        let reason =
+            self.unsent.try_update(|unsent| put_back(held, unsent.entry(row).or_default(), text, reason)).flatten();
+        if let Some(reason) = reason {
+            self.errors.try_update(|errors| {
+                errors.insert(row, reason);
+            });
+        }
     }
 
     /// Once a box inside the row has gone, gives the row the focus if the box took it along.
@@ -695,7 +713,8 @@ impl ThreadState {
     /// Sends what is written in `row`'s reply box. The card's own box stays open with the caret in
     /// it, ready for the next reply; any other box closes, its row opens so the reply shows
     /// beneath it, and the reply's row takes the focus when it arrives. A failed send puts the
-    /// text back (unless something new was written meanwhile) with the reason under the row.
+    /// text back with the reason under the row, where the text shows too when something new was
+    /// written in the box meanwhile.
     fn send(self, tree: Tree, row: Appearance) {
         let text =
             self.drafts.with_untracked(|drafts| drafts.get(&row).map(|t| t.trim().to_string()).unwrap_or_default());
@@ -729,11 +748,8 @@ impl ThreadState {
                     }
                 }
                 Err(reason) => {
-                    self.errors.try_update(|errors| {
-                        errors.insert(row, reason);
-                    });
                     self.drafts.try_update(|drafts| {
-                        drafts.entry(row).or_insert(text);
+                        self.put_back(row, Some(drafts.entry(row).or_default()), text, reason);
                     });
                     if !card_box {
                         self.editors.try_update(|editors| {
@@ -1211,6 +1227,16 @@ pub fn frame(state: ThreadState, at: RowAt, line: AnyView, actions: Actions) -> 
     };
     let error =
         move || state.errors.with(|errors| errors.get(&row).cloned()).map(|e| view! { <p class="error">{e}</p> });
+    let unsent = unsent::shown(
+        Memo::new(move |_| state.unsent.with(|unsent| unsent.get(&row).cloned().unwrap_or_default())).into(),
+        move |at| {
+            state.unsent.update(|unsent| {
+                unsent.entry(row).and_modify(|texts| {
+                    texts.remove(at);
+                });
+            })
+        },
+    );
     let child = move |listed: Row<EntityId, Model, Link>| {
         let opened_by_hand = state.by_hand.with_value(|rows| rows.contains(&row));
         let at = RowAt {
@@ -1281,6 +1307,7 @@ pub fn frame(state: ThreadState, at: RowAt, line: AnyView, actions: Actions) -> 
             tabindex=move || if tree.tabbable.get() == row { "0" } else { "-1" }>
             <div class="row-line">{caret}{label}{line}{also}</div>
             {error}
+            {unsent}
             <ul role="group" class="thread-rows" aria-busy=move || level.with(|level| level.state() == State::Loading).to_string()>
                 <For each=move || shown.get() key=|listed| listed.appearance children=child/>
                 {more}

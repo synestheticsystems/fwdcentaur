@@ -533,8 +533,10 @@ fn Governs(decision: EntityId) -> impl IntoView {
         let change = reattach(governs.get_untracked(), chosen);
         spawn_local(async move {
             let done = match change {
-                Reattach::Attach(scope) => ops::attach_decision(&graph(), me, decision, scope).await,
-                Reattach::Detach => ops::detach_decision(&graph(), me, decision).await,
+                Reattach::Attach(scope) => {
+                    session::while_writing(ops::attach_decision(&graph(), me, decision, scope)).await
+                }
+                Reattach::Detach => session::while_writing(ops::detach_decision(&graph(), me, decision)).await,
                 Reattach::Keep => Ok(()),
             };
             match done {
