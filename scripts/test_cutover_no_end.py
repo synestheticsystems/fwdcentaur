@@ -5,7 +5,7 @@ import os
 import re
 import signal
 
-import cutover
+from cutover_run.hops import HOPS
 from cutover_testing.case import CutoverTest, IN_THE_UNDO, at, undone
 from cutover_testing.machine import Ended, is_running, wait_until
 from cutover_testing.states import CONVERTED, DIRECTIONS, NEW_PAIR
@@ -20,7 +20,7 @@ class CallsWithoutAnAnswer(CutoverTest):
         reads = {"old": ("status", "graph", "decisions"), "new": ("version-of-the-staged", "version", "status", "graph", "decisions")}
         # A status that fails says that no daemon answers, and a program that ends with an error does not run.
         no_second_call = ("status", "version-of-the-staged")
-        for hop, fault in [(hop, "fails") for hop in cutover.HOPS] + [("ankurah-0.10", "hangs")]:
+        for hop, fault in [(hop, "fails") for hop in HOPS] + [("ankurah-0.10", "hangs")]:
             with self.subTest(hop=hop, fault=fault):
                 machine = self.switchable(hop, "forward")
                 machine.limits = {"READ_LIMIT": 3}

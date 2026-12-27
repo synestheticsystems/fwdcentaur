@@ -5,7 +5,7 @@ import sys
 import unittest
 from pathlib import Path
 
-import cutover
+from cutover_run.hops import HOPS
 from cutover_testing.machine import ScratchMachine
 from cutover_testing.states import BEFORE_FORWARD, CONVERTED, DIRECTIONS, NEW_PAIR
 from cutover_testing.steps_by_hand import BY_HAND, rows_of_the_runs_undone
@@ -32,7 +32,7 @@ class CutoverTest(unittest.TestCase):
         """A scratch machine on which the folders and binaries stand as `standing` says. A test has one
         at a time: the one before goes with its daemon."""
         self.doCleanups()
-        its = cutover.HOPS[hop]
+        its = HOPS[hop]
         machine = ScratchMachine(self, hop, its.old, its.new, its.judged)
         if standing != BEFORE_FORWARD:
             machine.arrange(standing)
@@ -83,6 +83,6 @@ class CutoverTest(unittest.TestCase):
         place = str(BY_HAND) if machine.hop == "ankurah-0.10" else "bf9443ec, crates/fwd-store-convert/README.md"
         self.assertIn(place, said)
         self.assertIn(f"rest under the name {machine.old}, the new ones under {machine.new}", said)
-        for other in cutover.HOPS.values():
+        for other in HOPS.values():
             if other.old != machine.old:
                 self.assertNotIn(other.old, said)

@@ -3,7 +3,7 @@ for every hop, in both directions and in the undo; and that the steps by hand fi
 
 import signal
 
-import cutover
+from cutover_run.hops import HOPS
 from cutover_testing.case import CutoverTest, IN_THE_UNDO, at, undone
 from cutover_testing.machine import wait_until
 from cutover_testing.states import BEFORE_FORWARD, CONVERTED, DIRECTIONS
@@ -136,13 +136,13 @@ class RunsStopped(CutoverTest):
         return [("before", before), ("after", after)] if change == last else [("before", before)]
 
     def changes(self):
-        for hop in cutover.HOPS:
+        for hop in HOPS:
             for direction, (_, changes, _, _) in DIRECTIONS.items():
                 for change, before, after in changes:
                     yield hop, direction, change, before, after
 
     def changes_of_the_undo(self):
-        for hop in cutover.HOPS:
+        for hop in HOPS:
             for direction, (_, _, changes, _) in DIRECTIONS.items():
                 for change, before, after in changes:
                     yield hop, direction, change, before, after

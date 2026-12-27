@@ -2,7 +2,7 @@
 
 import signal
 
-import cutover
+from cutover_run.hops import HOPS
 from cutover_testing.case import CutoverTest, undone
 from cutover_testing.machine import Ended, PROJECT, SCRIPT, wait_until
 from cutover_testing.states import BEFORE_FORWARD, CONVERTED, DIRECTIONS
@@ -17,7 +17,7 @@ def the_way_back(machine):
 
 class RunsThatFail(CutoverTest):
     def test_a_program_that_fails_leaves_nothing_switched(self):
-        for hop in cutover.HOPS:
+        for hop in HOPS:
             for faults, converter_does, reason, standing in (
                 ([("old", "backup-fails")], "", "this backup is made to fail", BEFORE_FORWARD),
                 ([], "fails", "the conversion failed: this conversion is made to fail,\nfor a reason that has a line of its own", BEFORE_FORWARD),
@@ -79,14 +79,14 @@ class RunsThatFail(CutoverTest):
                         self.assertIn(f"{machine.report / 'counts.tsv'} has both numbers", ended.said)
                     in_place, what_next = {
                         "forward": ("the new pair", f"going back is your decision: {the_way_back(machine)}"),
-                        "back": ("the previous pair", f"to go forward again, {cutover.HOPS['ankurah-0.10'].by_hand}"),
+                        "back": ("the previous pair", f"to go forward again, {HOPS['ankurah-0.10'].by_hand}"),
                     }[direction]
                     self.assertIn(f"{in_place} is in place and serving", ended.said)
                     self.assertIn(what_next, ended.said)
                     self.assert_rests(machine, changes[-1][2], serving=build)
 
     def test_a_write_made_before_the_script_saw_the_daemon_answer_is_kept_by_the_undo(self):
-        for hop in cutover.HOPS:
+        for hop in HOPS:
             for direction, incoming, written in (("forward", "data.new", "new"), ("back", "data.old", "old")):
                 with self.subTest(hop=hop, direction=direction):
                     machine = self.switchable(hop, direction)

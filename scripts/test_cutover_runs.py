@@ -5,7 +5,8 @@ import os
 import time
 from pathlib import Path
 
-import cutover
+from cutover_run.hops import HOPS
+from cutover_run.system.folders import files_beside_stores
 from cutover_testing.case import CutoverTest
 from cutover_testing.machine import PROJECT, sha256
 from cutover_testing.states import DIRECTIONS, NEW_PAIR, OLD_PAIR
@@ -13,7 +14,7 @@ from cutover_testing.states import DIRECTIONS, NEW_PAIR, OLD_PAIR
 
 class RunsThatEndWell(CutoverTest):
     def test_forward_and_back_twice_leave_each_pair_in_place_and_every_write_kept(self):
-        for hop in cutover.HOPS:
+        for hop in HOPS:
             with self.subTest(hop=hop):
                 machine = self.switchable(hop, "forward")
                 for turn in ("first", "second"):
@@ -46,7 +47,7 @@ class RunsThatEndWell(CutoverTest):
         self.assertIn(f"{PROJECT}: tasks, relations, decisions (4, 2, 1)", before)
 
     def test_the_tool_is_called_with_what_its_hop_gives_it_while_both_locks_are_held(self):
-        for hop, its in cutover.HOPS.items():
+        for hop, its in HOPS.items():
             with self.subTest(hop=hop):
                 machine = self.switchable(hop, "forward")
                 ended = machine.cutover("forward")
@@ -89,4 +90,4 @@ class RunsThatEndWell(CutoverTest):
     def test_the_one_store_is_no_file_beside_the_stores_by_either_name(self):
         machine = self.machine("ankurah-0.10", NEW_PAIR)
         for folder in (machine.data, machine.path("data.old")):
-            self.assertEqual(set(cutover.files_beside_stores(folder)), {Path("projects.toml")})
+            self.assertEqual(set(files_beside_stores(folder)), {Path("projects.toml")})

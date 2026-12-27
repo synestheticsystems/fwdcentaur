@@ -6,7 +6,10 @@ import signal
 import subprocess
 import threading
 
-import cutover
+from cutover_run.machine import START_WAIT, STOP_WAIT
+from cutover_run.steps.directions import BACKUP_LIMIT
+from cutover_run.system.locks import LOCK_WAIT
+from cutover_run.system.programs import READ_LIMIT, READ_TRIES
 from cutover_testing.case import CutoverTest
 from cutover_testing.machine import is_running, wait_until
 from cutover_testing.states import BEFORE_FORWARD, CONVERTED, FORWARD_COPIED, FORWARD_EXCHANGED, FORWARD_LINKED, FORWARD_RENAMED, NEW_PAIR
@@ -17,11 +20,11 @@ class StepsByHandWithoutAKill(CutoverTest):
     def test_the_limits_are_those_of_the_script(self):
         text = " ".join(BY_HAND.read_text().split())
         for words in (
-            f"`--stop-wait` gives it more than {cutover.STOP_WAIT} seconds",
-            f"`--start-wait` gives it more than {cutover.START_WAIT} seconds",
-            f"gives one that only reads {cutover.READ_LIMIT} seconds and makes it {['once', 'twice', 'three times'][cutover.READ_TRIES - 1]}",
-            f"the backup {cutover.BACKUP_LIMIT} seconds",
-            f"for each lock {cutover.LOCK_WAIT} seconds at most",
+            f"`--stop-wait` gives it more than {STOP_WAIT} seconds",
+            f"`--start-wait` gives it more than {START_WAIT} seconds",
+            f"gives one that only reads {READ_LIMIT} seconds and makes it {['once', 'twice', 'three times'][READ_TRIES - 1]}",
+            f"the backup {BACKUP_LIMIT} seconds",
+            f"for each lock {LOCK_WAIT} seconds at most",
         ):
             self.assertIn(words, text)
 

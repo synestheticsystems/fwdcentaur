@@ -2,7 +2,7 @@
 <cutover.py's arguments>`. The plan is JSON: `stops`, a list of {change, side, call, by}, where `call`
 counts how often this run has come to that change (an undo comes to it a second time), and `by` is
 `failure`, `surprise` (an error of a sort that no change of state is known to fail with) or a signal's
-name; and `limits`, the seconds that cutover.py's constants of those names have in this run. Every
+name; and `limits`, the seconds that the limits of those names (LIMITS) have in this run. Every
 change is the real one, made between the two sides."""
 
 import importlib.util
@@ -14,21 +14,27 @@ import sys
 
 path, plan = sys.argv[1], json.loads(sys.argv[2])
 spec = importlib.util.spec_from_file_location("cutover", path)
-cutover = sys.modules["cutover"] = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(cutover)
+cutover = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(cutover)  # which also has Python find the modules beside it
+from cutover_run import machine
+from cutover_run.steps import directions, tool
+from cutover_run.system import folders, locks, programs, signals
+
 CHANGES = {
-    "backup": (cutover, "back_up"),
-    "conversion": (cutover, "convert"),
-    "exchange": (cutover, "swap"),
+    "backup": (directions, "back_up"),
+    "conversion": (tool, "convert"),
+    "exchange": (folders, "swap"),
     "rename": (os, "rename"),
     "copy": (shutil, "copy2"),
     "link": (os, "link"),
     "install": (os, "replace"),
-    "start": (cutover.Machine, "start_daemon"),
-    "answer": (cutover.Machine, "await_answer"),
-    "release": (cutover.Lock, "release"),
-    "holding back of signals": (cutover, "hold_signals_back"),
+    "start": (machine.Machine, "start_daemon"),
+    "answer": (machine.Machine, "await_answer"),
+    "release": (locks.Lock, "release"),
+    "holding back of signals": (signals, "hold_signals_back"),
 }
+# The limits that a test can have shorter, by the module that reads each.
+LIMITS = {"READ_LIMIT": programs, "BACKUP_LIMIT": directions, "ASK_AGAIN": machine, "LOCK_WAIT": locks}
 
 
 def stopping(change, make):
@@ -57,7 +63,7 @@ def stopping(change, make):
 for change, (owner, name) in CHANGES.items():
     setattr(owner, name, stopping(change, getattr(owner, name)))
 for limit, seconds in plan["limits"].items():
-    getattr(cutover, limit)  # one that cutover.py has
-    setattr(cutover, limit, seconds)
+    getattr(LIMITS[limit], limit)  # one that the module has
+    setattr(LIMITS[limit], limit, seconds)
 sys.argv = [path, *sys.argv[3:]]
 cutover.main()
