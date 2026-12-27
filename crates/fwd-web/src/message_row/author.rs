@@ -1,14 +1,14 @@
-//! Who wrote a message, as every place of the page that shows one with its author names them, so that
-//! a message a migration made says so wherever it is shown: its author may never have written its words
-//! (`fwd_core::migrated`). A render cannot wait to read the mark of the message it draws, so the page
-//! asks its standing read of the messages that carry it (`store::is_migrated`).
+//! Who wrote a message, as every place of the page that shows one with its author names them, so that a
+//! message a migration made says so wherever it is shown: its author may never have written its words
+//! (`fwd_core::messages::migrated`). A render cannot wait to read the mark of the message it draws, so
+//! the page asks its standing read of the messages that carry it (`store::is_migrated`).
 
 use crate::empty::LOADING;
 use crate::followed::Answer;
 use crate::store;
 use ankurah::EntityId;
+use fwd_core::messages::migrated;
 use fwd_core::messages::MessageParts;
-use fwd_core::migrated;
 use fwd_core::model::PlacementView;
 
 /// The author of `m` as `store::handle_of` names a principal, with what the page knows of the mark

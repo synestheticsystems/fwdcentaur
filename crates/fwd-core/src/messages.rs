@@ -10,8 +10,8 @@
 //!
 //! A message carries more once there is something for it to say (`crate::lifecycle`): the Commons'
 //! `Edited` from its first edit on, and `Closed` from its first resolving on; and one that a migration
-//! made carries its mark (`crate::migrated`). No read of whole messages names one of these, since it
-//! would find no other message: each is read from the message it may be on, through
+//! made carries its mark (`migrated`). No read of whole messages names one of these, since it would
+//! find no other message: each is read from the message it may be on, through
 //! `ProjectGraph::component_of`.
 //!
 //! What replaces a message's text ([`edit`]) and what resolves it or makes it active again
@@ -20,6 +20,7 @@
 //! `ops::resolve_message`).
 
 mod mention;
+pub mod migrated;
 
 pub use mention::{mention_ordinal, EDITED_KEY};
 

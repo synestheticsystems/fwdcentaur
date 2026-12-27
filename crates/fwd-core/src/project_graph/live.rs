@@ -6,8 +6,8 @@ use super::{
     among, answers_to, comparing, equals, open_questions_by, open_questions_to, selecting, touching,
     unfinished_tasks_assigned_to, unfinished_tasks_assigned_to_any, NodeGraph, ProjectGraph, RecordViews,
 };
+use crate::messages::migrated::MarkedMessage;
 use crate::messages::MessageParts;
-use crate::migrated::MarkedMessage;
 use crate::model::*;
 use ankurah::ankql::ast::{ComparisonOperator, Parsed, Predicate};
 use ankurah::error::RetrievalError;
@@ -86,9 +86,9 @@ impl ProjectGraph {
 
     /// A live query on every message a migration made, of every project, each with its mark: by which a
     /// page tells such a message wherever it shows one, among its project's, in a reference or in a
-    /// notification (`crate::migrated`). It names no property of the mark: where no record of the store
-    /// carries it, the store's engine would answer a selection that does by loading every record it
-    /// holds.
+    /// notification (`crate::messages::migrated`). It names no property of the mark: where no record of
+    /// the store carries it, the store's engine would answer a selection that does by loading every
+    /// record it holds.
     pub fn query_migrated_messages(&self) -> Result<LiveQuery<MarkedMessage>, RetrievalError> {
         NodeGraph::new(self.ctx.clone()).query_all()
     }

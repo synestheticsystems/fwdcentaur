@@ -905,8 +905,8 @@ pub struct Placement {
 /// own entity. What a migration makes from what another record held, a quotation of the words an
 /// intention once held itself or a comment of the reason a task once held for its hold, states what it
 /// read there, and the mark tells it from a record someone made: a comment that carries it is shown as
-/// carried over beside its author (`crate::migrated`). A migration is no record of its own, so it is
-/// named by text. No command of fwd makes a record that carries one.
+/// carried over beside its author (`crate::messages::migrated`). A migration is no record of its own,
+/// so it is named by text. No command of fwd makes a record that carries one.
 #[derive(Component, Debug, Clone, Serialize, Deserialize)]
 #[component(no_ffi)]
 pub struct Migrated {

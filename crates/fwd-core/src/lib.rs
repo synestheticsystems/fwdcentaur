@@ -34,7 +34,6 @@ pub mod labels;
 mod lifecycle;
 pub mod live_read;
 pub mod messages;
-pub mod migrated;
 #[cfg(feature = "native")]
 mod minted;
 pub mod model;

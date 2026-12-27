@@ -10,8 +10,7 @@
 //! calendar: this machine's time zone, or the browser's in the page.
 
 use crate::calendar::{local_offset_ms, parse_day, DAY_MS};
-use crate::messages::MessageParts;
-use crate::migrated;
+use crate::messages::{migrated, MessageParts};
 use crate::model::*;
 use crate::ops;
 use crate::project_graph::{Followed, ProjectGraph};
