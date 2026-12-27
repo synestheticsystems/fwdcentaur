@@ -5,13 +5,16 @@ that of Ankurah 0.10.2 may be used: whether it holds what the old one held, and 
 not account for.
 
 ```
-fwd-store-judge-0-10 --old <old data folder> --new <new data folder> --definitions <the table> --report <folder>
+fwd-store-judge-0-10 --old <old data folder> --new <new data folder> --definitions <the table>
+                     --report <a folder that is not there>
 ```
 
 It ends with status 0 only if every check holds, with 1 if one does not, and with 2 if it could not judge.
 It prints each check that does not hold with the number of places where it does not, and writes the whole
-into the report's folder, which it makes. That folder cannot stand in one of the two that are judged, since
-both are only read. Two runs on the same folders write the same report.
+into the report's folder, which it makes, in a folder that is there. Each run is given a new one: one that is there
+already is refused and left as it was, since a link in it could lead the report over one of the stores. The
+report's folder cannot stand in one of the two that are judged, since both are only read. Two runs on the same
+folders write the same report.
 
 | File of the report | What it holds |
 | --- | --- |

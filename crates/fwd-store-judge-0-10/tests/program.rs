@@ -113,10 +113,8 @@ fn a_folder_with_a_database_that_was_not_closed_ends_with_2_and_leaves_no_verdic
     let [old, new, report] = ["old", "new", "report"].map(|name| scratch.path().join(name));
     copy("migrated", &old);
     copy("converted", &new);
-    std::fs::create_dir(&report).unwrap();
     for store in [old.join("store.sqlite"), new.join("store.sqlite"), new.join("store-0.10.sqlite")] {
         for ending in ["-wal", "-shm", "-journal"] {
-            std::fs::write(report.join("verdict.json"), "the verdict of an earlier run").unwrap();
             let beside = PathBuf::from(format!("{}{ending}", store.display()));
             std::fs::write(&beside, "").unwrap();
             let run = judged(&old, &new, &report);
@@ -124,6 +122,36 @@ fn a_folder_with_a_database_that_was_not_closed_ends_with_2_and_leaves_no_verdic
             assert!(String::from_utf8(run.stderr).unwrap().contains(beside.to_str().unwrap()), "{beside:?}");
             assert!(!report.join("verdict.json").exists(), "{beside:?}");
             std::fs::remove_file(&beside).unwrap();
+            std::fs::remove_dir_all(&report).unwrap();
         }
     }
+}
+
+#[test]
+fn a_judged_folder_that_is_not_there_ends_with_2_and_leaves_no_verdict() {
+    let scratch = tempfile::tempdir().unwrap();
+    let [absent, report] = ["absent", "report"].map(|name| scratch.path().join(name));
+    for (old, new) in [(&fixture("migrated"), &absent), (&absent, &fixture("converted"))] {
+        let run = judged(old, new, &report);
+        assert_eq!(run.status.code(), Some(2));
+        assert!(String::from_utf8(run.stderr).unwrap().contains(absent.to_str().unwrap()));
+        assert!(!report.join("verdict.json").exists());
+    }
+}
+
+/// Written into, such a folder could lead the report over a judged store, by a link of the name of one of its files.
+#[test]
+fn a_report_folder_that_is_there_ends_with_2_and_it_and_the_store_that_it_links_to_stay_as_they_were() {
+    let scratch = tempfile::tempdir().unwrap();
+    let [new, report] = ["new", "report"].map(|name| scratch.path().join(name));
+    copy("converted", &new);
+    std::fs::create_dir(&report).unwrap();
+    std::fs::write(report.join("verdict.json"), "the verdict of an earlier run").unwrap();
+    std::fs::hard_link(new.join("store-0.10.sqlite"), report.join("report.txt")).unwrap();
+    let before = (listing(&new), listing(&report));
+    let run = judged(&fixture("migrated"), &new, &report);
+    let said = String::from_utf8(run.stderr).unwrap();
+    assert!((listing(&new), listing(&report)) == before, "the new store or the report folder is not as it was");
+    assert_eq!(run.status.code(), Some(2), "{said}");
+    assert!(said.contains(report.to_str().unwrap()), "{said}");
 }

@@ -22,7 +22,8 @@ use folder::{DataFolder, FolderError};
 use judgement::report::{ReportError, ReportFolder};
 
 const USAGE: &str = "\
-usage: fwd-store-judge-0-10 --old <old data folder> --new <new data folder> --definitions <the table> --report <folder>
+usage: fwd-store-judge-0-10 --old <old data folder> --new <new data folder> --definitions <the table>
+                            --report <a folder that is not there>
        fwd-store-judge-0-10 --version";
 
 #[derive(Debug, thiserror::Error)]
@@ -85,7 +86,7 @@ fn main() -> ExitCode {
 /// checks do not hold. Answers whether the new folder may stand for the old.
 fn run(given: Vec<OsString>) -> Result<bool, JudgeError> {
     let arguments = Arguments::parse(given.into_iter()).ok_or(JudgeError::Arguments)?;
-    // First, so that no verdict of an earlier report outlasts a judgement that comes to no end.
+    // First, so that a report that has no place is refused before the stores are read.
     let report = ReportFolder::make(&arguments.report, [&arguments.old, &arguments.new])?;
     let definitions = std::fs::read(&arguments.definitions)
         .map_err(|source| JudgeError::Definitions { path: arguments.definitions.clone(), source })?;
