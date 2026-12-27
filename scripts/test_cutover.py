@@ -6,6 +6,7 @@ two folders is the real one."""
 
 import json
 import os
+import re
 import signal
 import sys
 import unittest
@@ -198,8 +199,8 @@ class RunsRefused(CutoverTest):
                     self.assertIn("nothing was changed, and the daemon was not stopped", ended.said)
                     self.assertNotIn("Traceback", ended.said)
 
-        for hop, reason in (("ankurah-0.10", "needs --judge and --report"), ("one-store", "takes neither --judge nor --report")):
     def test_the_judge_and_the_report_are_asked_for_by_the_hop_that_takes_them_and_by_no_other(self):
+        for hop, reason in (("ankurah-0.10", "needs --judge and --report"), ("one-store", "takes neither --judge nor --report")):
             with self.subTest(hop=hop):
                 machine = self.switchable(hop, "forward")
                 self.daemon = machine.daemon()
@@ -560,6 +561,29 @@ class DaemonsThatAreSlowToEnd(CutoverTest):
                 self.assertNotIn("backing up", ended.said)
                 if direction == "forward":
                     self.end_it_by_hand_and_go_forward(machine, daemon["pid"])
+
+    def undone_with_a_daemon_that(self, fault, direction, stop_wait):
+        """A run that starts a daemon which never answers and, once the undo asks it to end, has `fault`."""
+        machine = self.switchable("ankurah-0.10", direction)
+        incoming = machine.new if direction == "forward" else machine.old
+        machine.limits = {"START_WAIT": 1}
+        machine.faults = [f"{incoming}:silent", f"{incoming}:{fault}"]
+        ended = machine.cutover(direction, stop_wait=stop_wait)
+        self.assert_undone(machine, ended, undone(direction))
+        self.assertIn(f"its process has {stop_wait} s, and is killed after that", ended.said)
+        self.assertNotIn(True, [is_running(int(pid)) for pid in re.findall(r"it started \(pid (\d+)\)", ended.said)])
+        return machine, ended
+
+    def test_an_undo_kills_a_daemon_it_started_once_that_has_had_its_time_to_end(self):
+        for direction in DIRECTIONS:
+            with self.subTest(direction=direction):
+                _, ended = self.undone_with_a_daemon_that("never-ends", direction, stop_wait=2)
+                self.assertRegex(ended.said, r"killed the daemon it started \(pid \d+\), which had not ended after 2 s")
+
+    def test_an_undo_waits_for_a_daemon_that_is_late_to_end_and_leaves_no_log_beside_the_original(self):
+        machine, ended = self.undone_with_a_daemon_that("late-to-end", "back", stop_wait=60)
+        self.assertNotIn("killed", ended.said.replace("is killed after that", ""))
+        self.assertEqual(list(machine.path("data.old").glob("store.sqlite-*")), [])
 
     def end_it_by_hand_and_go_forward(self, machine, pid):
         log = machine.data / "store.sqlite-wal"

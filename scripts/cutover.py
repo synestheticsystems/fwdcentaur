@@ -53,11 +53,12 @@ back: the same steps with the resting folder and binary, without the backup and 
 incoming folder then rests as <data>.<new>. What was written after the cutover is only there.
 
 A failure, SIGINT, SIGTERM or SIGHUP up to step 8 undoes whatever was switched and ends the daemon
-this script started, so the next command starts the previous build's daemon on the previous
-folder. A command can have reached that daemon before this script did, so the folder it served can
-hold a write that is nowhere else: it is moved aside when its name is needed, and never removed. A
-signal while the hop's tool works is passed on to the tool, and this script waits until the tool
-has cleaned up and ended, however long that takes; another signal kills the tool.
+this script started, so the next command starts the previous build's daemon on the previous folder.
+That daemon has --stop-wait seconds to end too, and is killed after that. A command can have reached
+that daemon before this script did, so the folder it served can hold a write that is nowhere else:
+it is moved aside when its name is needed, and never removed. A signal while the hop's tool works is
+passed on to the tool, and this script waits until the tool has cleaned up and ended, however long
+that takes; another signal kills the tool.
 Every call of fwd has a limit, since a command that hangs would else hold the locks for good. One that
 only reads is made again when it gives no answer, three times in all; one that can write is not.
 Once the new daemon has answered, clients may have written to it, so a failure in step 9 is
@@ -133,7 +134,7 @@ def main():
     parser.add_argument("--installed", type=Path, default=Path.home() / ".cargo/bin/fwd", help="the fwd other sessions run")
     parser.add_argument(
         "--stop-wait", type=int, default=STOP_WAIT, metavar="SECONDS",
-        help="how long the daemon has to end once it is asked to stop (default: %(default)s)",
+        help="how long a daemon has to end once it is asked to stop (default: %(default)s)",
     )
     parser.add_argument("--staged", type=Path, help="forward: the fwd built for the new layout, to install")
     parser.add_argument("--converter", type=Path, help="forward: the hop's tool, run as `<tool> --from <data folder> --to <incoming folder>`")
@@ -581,13 +582,17 @@ def check_projects(machine, status, projects, before):
 def undo(machine, lifetime, progress, uninstall, resting_folder, incoming_folder):
     """Undoes what `progress` records, ending the daemon this run started first."""
     if progress.daemon is not None and progress.daemon.poll() is None:
+        pid = progress.daemon.pid
+        say(f"asked the daemon it started (pid {pid}) to end; its process has {machine.stop_wait} s, and is killed after that")
         progress.daemon.terminate()
         try:
-            progress.daemon.wait(10)
+            progress.daemon.wait(machine.stop_wait)
+            say(f"ended the daemon it started (pid {pid})")
         except subprocess.TimeoutExpired:
+            # What it had not folded into the store yet stays in a write-ahead log beside it.
             progress.daemon.kill()
             progress.daemon.wait()
-        say(f"ended the daemon it started (pid {progress.daemon.pid})")
+            say(f"killed the daemon it started (pid {pid}), which had not ended after {machine.stop_wait} s")
     if not progress.exchanged:
         return
     lifetime.take(30)
@@ -652,15 +657,15 @@ def in_words(error):
     return str(error) if isinstance(error, (Failure, OSError)) else f"{type(error).__name__}: {error}"
 
 
+def runs(binary):
+    try:
+        return answer_to(lambda: run([str(binary), "--version"], READ_LIMIT)).returncode == 0
+    except (NoAnswer, OSError):
         return False
 
 
 def answer_to(read):
     """What `read` gives, a call that changes nothing and so is made again where it gave no answer,
-def runs(binary):
-    try:
-        return answer_to(lambda: run([str(binary), "--version"], READ_LIMIT)).returncode == 0
-    except (NoAnswer, OSError):
     READ_TRIES times in all."""
     for made in range(1, READ_TRIES + 1):
         try:

@@ -150,8 +150,9 @@ def start_if_none_answers():
 
 
 def end(*_):
-    if faulty("slow-to-end"):
-        time.sleep(1)
+    for fault, seconds in (("slow-to-end", 1), ("late-to-end", 12)):
+        if faulty(fault):
+            time.sleep(seconds)
     if not faulty("never-ends"):
         sys.exit(0)
 
