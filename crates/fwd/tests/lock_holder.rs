@@ -3,7 +3,8 @@
 //! daemon of 2026-11-11, or before it listens, `fwd daemon status`, a command that gives up and
 //! `fwd daemon stop` name the daemon by its pid, say why no command reaches it and give the `kill`
 //! line that ends it; stop sends no signal and fails, and once that daemon has ended the next
-//! command starts a fresh one. A process that holds the lock naming no daemon there is reported as
+//! command starts a fresh one. A command that gives up while another process is starting the daemon is
+//! told to ask again instead. A process that holds the lock naming no daemon there is reported as
 //! such. The daemons a test ends are its own children, which nobody else reaps.
 
 mod common;
@@ -219,15 +220,10 @@ async fn another_command_holding_the_bootstrap_lock_is_reported_as_such() -> Res
     Ok(())
 }
 
-/// A daemon stuck before it listens is named as one that has not begun to listen, since it names
-/// itself in the lock before it reads its settings; ended with SIGTERM, as the printed line does,
-/// it lets the next command start a fresh daemon that answers. Here its settings file is a pipe this
-/// test holds open for writing and never writes, so the daemon waits there, holding the lock;
-/// opening the pipe returns only once the daemon has opened it to read.
-#[tokio::test]
-async fn a_daemon_stuck_before_it_listens_is_named_and_once_ended_replaced() -> Result<()> {
-    let dir = Scratch::new()?;
-    let paths = dir.paths("run", "data");
+/// A daemon on `paths` that waits before it listens, holding the daemon lock, for as long as the file
+/// beside it is open: its settings file is a pipe that the test holds open for writing and never writes.
+/// Opening the pipe returns only once the daemon has opened it to read.
+fn stuck_before_it_listens(paths: &Paths) -> Result<(OwnDaemon, std::fs::File)> {
     paths.ensure()?;
     let settings = paths.daemon_config_path();
     let pipe = std::ffi::CString::new(settings.as_os_str().as_bytes())?;
@@ -235,13 +231,22 @@ async fn a_daemon_stuck_before_it_listens_is_named_and_once_ended_replaced() -> 
     if unsafe { libc::mkfifo(pipe.as_ptr(), 0o600) } != 0 {
         return Err(std::io::Error::last_os_error().into());
     }
-    let mut stuck = OwnDaemon::start(&paths)?;
+    let stuck = OwnDaemon::start(paths)?;
     // On a thread of its own, so that a daemon that fails before it reads its settings fails the
     // test rather than leave it waiting on the pipe.
     let (opened, settings_opened) = std::sync::mpsc::channel();
-    let opening = settings.clone();
-    std::thread::spawn(move || opened.send(std::fs::OpenOptions::new().write(true).open(opening)));
-    let held_open = settings_opened.recv_timeout(Duration::from_secs(60))??;
+    std::thread::spawn(move || opened.send(std::fs::OpenOptions::new().write(true).open(settings)));
+    Ok((stuck, settings_opened.recv_timeout(Duration::from_secs(60))??))
+}
+
+/// A daemon stuck before it listens is named as one that has not begun to listen, since it names
+/// itself in the lock before it reads its settings; ended with SIGTERM, as the printed line does,
+/// it lets the next command start a fresh daemon that answers.
+#[tokio::test]
+async fn a_daemon_stuck_before_it_listens_is_named_and_once_ended_replaced() -> Result<()> {
+    let dir = Scratch::new()?;
+    let paths = dir.paths("run", "data");
+    let (mut stuck, held_open) = stuck_before_it_listens(&paths)?;
 
     let pid = stuck.pid();
     let status = fwd(dir.path(), &paths, &["daemon", "status"]).output().await?;
@@ -252,9 +257,29 @@ async fn a_daemon_stuck_before_it_listens_is_named_and_once_ended_replaced() -> 
 
     stuck.end()?;
     drop(held_open);
-    std::fs::remove_file(&settings)?;
+    std::fs::remove_file(paths.daemon_config_path())?;
     let fresh = daemon::ensure_running(&paths, &a_launcher()).await?;
     assert_ne!(fresh.pf.pid, pid, "a fresh daemon serves");
     assert!(daemon::stop(&paths).await?);
+    Ok(())
+}
+
+/// While a process that starts a daemon holds the bootstrap lock, and the daemon has not begun to listen,
+/// as one that opens a large store has not for longer than a command waits, a command that gives up on the
+/// lock says to ask again. It does not name the daemon, whose starting is in hand, nor print the line that
+/// would end it.
+#[tokio::test]
+async fn a_command_that_gives_up_on_a_daemon_another_process_is_starting_is_told_to_ask_again() -> Result<()> {
+    let dir = Scratch::new()?;
+    let paths = dir.paths("run", "data");
+    let checkout = dir.path().join("app");
+    std::fs::create_dir(&checkout)?;
+    project::init(&paths, &checkout, Default::default())?;
+    let _bootstrap = daemon::try_lock(&paths.bootstrap_lock())?.ok_or_else(|| anyhow!("the bootstrap lock is held"))?;
+    let (_starting, _held_open) = stuck_before_it_listens(&paths)?;
+    let listed = fwd(&checkout, &paths, &["task", "list"]).output().await?;
+    let said = String::from_utf8(listed.stderr)?;
+    assert!(!listed.status.success() && said.contains("ask again"), "{said}");
+    assert!(!said.contains("kill"), "{said}");
     Ok(())
 }

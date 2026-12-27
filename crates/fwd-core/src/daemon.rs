@@ -581,15 +581,19 @@ pub async fn ensure_running(paths: &Paths, autostart: &Autostart) -> Result<Runn
 
 /// What a launcher that waited the whole start deadline for the bootstrap lock reports: the
 /// daemon, should one answer now; else the daemon the lifetime lock's record names, behind a probe
-/// that has just failed; else that another command has held the bootstrap lock all along.
+/// that has just failed; else that another command has held the bootstrap lock all along, which is said
+/// also of a daemon that has not begun to listen: whoever holds that lock is starting it, on a large
+/// store for longer than a command waits, and to name it would hand the line that ends it to every
+/// command that waits. One stuck there with nobody starting it is named by the command that then takes
+/// the lock.
 async fn gave_up_on_bootstrap(paths: &Paths) -> Result<Running> {
     let unanswered = match probe(paths).await? {
         Probe::Answering(running) => return Ok(running),
         Probe::Unanswered(unanswered) => unanswered,
     };
     Err(match not_answering(paths, &unanswered)? {
-        Some(daemon) => daemon.into(),
-        None => NotStarted::BootstrapHeld { path: paths.bootstrap_lock() }.into(),
+        Some(daemon) if daemon.why != Unreached::NotListening => daemon.into(),
+        _ => NotStarted::BootstrapHeld { path: paths.bootstrap_lock() }.into(),
     })
 }
 
