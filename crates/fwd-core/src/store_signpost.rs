@@ -61,30 +61,26 @@ impl FolderState {
         if !strays.is_empty() {
             return Ok(FolderState::Refused(RefusedFolder::Strays(strays)));
         }
-        if at_former == Found::Signpost {
-            return Ok(match at_store {
-                Found::Database => FolderState::Signposted,
-                found => FolderState::Refused(RefusedFolder::StoreMissing { signpost: former, store, found }),
+        if at_store == Found::Database {
+            return Ok(match at_former {
+                Found::Signpost => FolderState::Signposted,
+                _ => FolderState::WithoutSignpost,
             });
         }
-        if at_store == Found::Database {
-            return Ok(FolderState::WithoutSignpost);
+        let mut beside = written_beside(&store)?;
+        if at_former == Found::Signpost {
+            let missing = RefusedFolder::StoreMissing { signpost: former, store, found: at_store, beside };
+            return Ok(FolderState::Refused(missing));
         }
         // SQLite deletes a write-ahead log it finds beside an empty database, so one that holds
         // something is refused beside an empty file as beside none, and so is a log's index. A
         // rollback journal beside an empty file is passed over: a start that ends while SQLite writes
         // the first page of a new store leaves one, which says no more than that the file was empty,
-        // and SQLite deletes it. With no file there no start left it, and it is refused. A file that
-        // is empty holds nothing.
-        let cut_short = (at_store == Found::Empty).then(|| file_beside(&store, JOURNAL_SUFFIX));
-        for path in files_beside(&store) {
-            if cut_short.as_ref() == Some(&path) {
-                continue;
-            }
-            if !matches!(Found::at(&path)?, Found::Nothing | Found::Empty) {
-                strays.push(Stray::BesideNoDatabase { path, database: store.clone() });
-            }
+        // and SQLite deletes it. With no file there no start left it, and it is refused.
+        if at_store == Found::Empty {
+            beside.retain(|path| *path != file_beside(&store, JOURNAL_SUFFIX));
         }
+        strays.extend(beside.into_iter().map(|path| Stray::BesideNoDatabase { path, database: store.clone() }));
         if !matches!(at_store, Found::Nothing | Found::Empty) {
             strays.insert(0, Stray::Foreign { path: store, found: at_store });
         }
@@ -109,9 +105,10 @@ pub enum RefusedFolder {
     /// A store of each format.
     #[error("the folder holds two stores, {} of the format before Ankurah 0.10 and {} of the format that began with it, and this build of fwd chooses neither; move the one that is not this folder's store out of the folder, with every -wal, -shm and -journal file of its name, and delete nothing. The daemon then hosts {}, or says how a folder with {} alone is brought to this build", .former.display(), .store.display(), .store.display(), .former.display())]
     TwoStores { former: PathBuf, store: PathBuf },
-    /// The signpost to a store that is not there.
-    #[error("{} says that this folder's store is {}, and at that name there is {found}; fwd makes no store in its place, since every project would look empty over records that are somewhere else. Put that store back at its name, or restore a backup into a new folder (`fwd admin restore <backup> --into <folder>`)", .signpost.display(), .store.display())]
-    StoreMissing { signpost: PathBuf, store: PathBuf, found: Found },
+    /// The signpost to a store that is not there, with the files SQLite left `beside` it that hold
+    /// something: SQLite plays them into whatever database is put at the store's name.
+    #[error("{} says that this folder's store is {}, and at that name there is {found}; fwd makes no store in its place, since every project would look empty over records that are somewhere else. Put that store back at its name, or restore a backup into a new folder (`fwd admin restore <backup> --into <folder>`){}", .signpost.display(), .store.display(), left_beside(.beside))]
+    StoreMissing { signpost: PathBuf, store: PathBuf, found: Found, beside: Vec<PathBuf> },
     /// Files that are neither the store nor its signpost, in their places or beside them.
     #[error("{}; move {} out of the folder, and delete nothing, since it may hold records", listed(.0, "; "), listed_paths(.0))]
     Strays(Vec<Stray>),
@@ -161,6 +158,15 @@ impl std::fmt::Display for Stray {
 
 fn and_beside(beside: &Option<Stray>) -> String {
     beside.as_ref().map(|stray| format!(" (and {stray})")).unwrap_or_default()
+}
+
+/// What becomes of the files a missing store left beside it, by which database is put at its name.
+fn left_beside(files: &[PathBuf]) -> String {
+    if files.is_empty() {
+        return String::new();
+    }
+    let files = listed(&files.iter().map(|path| path.display()).collect::<Vec<_>>(), " and ");
+    format!(". What SQLite kept beside it, {files}, belongs to the store that stood there: leave it where it is if you put that very file back, and move it out of the folder, deleting nothing, before you put any other copy there")
 }
 
 fn listed(items: &[impl ToString], between: &str) -> String {
@@ -241,6 +247,17 @@ const JOURNAL_SUFFIX: &str = "-journal";
 /// The names of the files SQLite keeps beside `database`.
 fn files_beside(database: &Path) -> [PathBuf; 3] {
     SQLITE_FILE_SUFFIXES.map(|suffix| file_beside(database, suffix))
+}
+
+/// The files SQLite kept beside `database` that hold something.
+fn written_beside(database: &Path) -> Result<Vec<PathBuf>> {
+    let mut written = Vec::new();
+    for path in files_beside(database) {
+        if !matches!(Found::at(&path)?, Found::Nothing | Found::Empty) {
+            written.push(path);
+        }
+    }
+    Ok(written)
 }
 
 fn file_beside(database: &Path, suffix: &str) -> PathBuf {

@@ -95,8 +95,10 @@ fn a_folder_with_a_store_of_the_former_format_is_not_backed_up() -> Result<()> {
 fn a_folder_whose_store_is_gone_is_backed_up_as_it_is_and_the_restore_says_it_is_refused() -> Result<()> {
     let folder = Folder::new()?;
     folder.put_signpost()?;
+    backed_up_and_restored(&folder, "there is nothing", "Put that store back at its name")?;
     folder.put("store-0.10.sqlite-wal", "the last writes")?;
-    let backup = backed_up_and_restored(&folder, "there is nothing", "Put that store back at its name")?;
+    let way_on = "store-0.10.sqlite-wal, belongs to the store that stood there: leave it where it is if you put that very file back, and move it out of the folder, deleting nothing, before you put any other copy there";
+    let backup = backed_up_and_restored(&folder, "there is nothing", way_on)?;
     holds_every_file(&folder, &backup)
 }
 
