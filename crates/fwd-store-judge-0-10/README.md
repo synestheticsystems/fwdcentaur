@@ -122,9 +122,10 @@ worked out from the old store, and is compared whole: its memberships, its value
 - **The definition of the mark**, a component labelled `migrated`, where the old store does not have it. One that has
   it without its property `migration`, a last-writer-wins string, or without the declaration of that is a fault.
 - **A former id** for every old record that is of a project and is no former id itself, by which fwd finds the
-  record under the id it had. An old record that names no project, or two, is a fault. Every former id, those that
-  were there among them, leads to one record alone: by the whole of it in the whole store, and by its first eight
-  characters in its project.
+  record under the id it had. An old record that names no project, or two, is a fault. No former id, those that were
+  there among them, leads to two records: by the whole of it in the whole store, where it is no record's id either,
+  and by its first eight characters in its project. One that led to no record in the old store leads to none in the
+  new.
 - **The comment of a hold** for every task whose `hold` has a reason: a message on the task with that reason, by
   whoever has the task or else made it, at the time it was held. An old task on hold is a fault where it names
   neither, or names there a record that is no principal or is not carried.
