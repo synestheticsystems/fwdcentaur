@@ -145,6 +145,39 @@ fn a_signpost_to_a_store_that_is_not_there_is_refused_and_no_store_is_made() -> 
     folder.with_each_foreign_thing(STORE, |found| refused_over(found))
 }
 
+/// The daemon makes a project's folder only once its store is open, so one in a folder with neither the
+/// store nor the signpost says that the records are somewhere else. The store put back is hosted.
+#[tokio::test]
+async fn a_folder_that_lost_its_store_and_the_signpost_is_refused_and_no_store_is_made() -> Result<()> {
+    let folder = Folder::new()?;
+    assert_eq!(folder.titles_with("first").await?, ["first"]);
+    let kept = folder.root.path().join("kept.sqlite");
+    std::fs::rename(folder.at(STORE), &kept)?;
+    std::fs::remove_file(folder.at(SIGNPOST))?;
+    let refused_over = |found: &str| {
+        folder.is_refused(&[
+            &format!(
+                "neither the store {} nor the signpost to it, {}, is there",
+                folder.named(STORE),
+                folder.named(SIGNPOST)
+            ),
+            &folder.paths.storage_dir(&folder.project).display().to_string(),
+            found,
+            "Put that store back at its name, or restore a backup into a new folder",
+        ])
+    };
+    refused_over("there is nothing")?;
+    folder.with_each_foreign_thing(STORE, |found| refused_over(found))?;
+    let log = format!("{STORE}-wal");
+    folder.put(&log, "the last writes")?;
+    refused_over(&format!("What SQLite kept beside it, {}, belongs to the store", folder.named(&log)))?;
+    std::fs::remove_file(folder.at(&log))?;
+
+    std::fs::rename(&kept, folder.at(STORE))?;
+    assert_eq!(folder.titles_with("second").await?, ["first", "second"]);
+    folder.has_its_store_and_signpost()
+}
+
 #[test]
 fn a_file_at_the_signposts_name_that_is_neither_a_store_nor_the_signpost_is_refused() -> Result<()> {
     for with_store in [false, true] {

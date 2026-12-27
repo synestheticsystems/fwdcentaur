@@ -24,9 +24,10 @@ use std::path::{Path, PathBuf};
 /// What a data folder holds of the daemon's store, which decides what the daemon does there.
 #[derive(Debug, PartialEq, Eq)]
 pub enum FolderState {
-    /// No store and nothing in the way of one: the daemon makes its store, and then the signpost. An
-    /// empty file at the store's name counts as none, with the rollback journal of an empty database
-    /// beside it or without, since a start cut short may have left them.
+    /// No store, nothing that shows that one was here, and nothing in the way of one: the daemon makes
+    /// its store, and then the signpost. An empty file at the store's name counts as none, with the
+    /// rollback journal of an empty database beside it or without, since a start cut short may have left
+    /// them.
     Fresh,
     /// The store, with nothing at the former name: the daemon writes the signpost and hosts. A daemon
     /// that ended between making its store and writing the signpost leaves this.
@@ -80,6 +81,17 @@ impl FolderState {
         if at_store == Found::Empty && is_journal_of_an_empty_database(&journal)? {
             beside.retain(|path| *path != journal);
         }
+        let projects: Vec<NamedProject> = Index::load(paths)?.projects.iter().map(NamedProject::from).collect();
+        if let Some(project_folder) = folder_of_a_hosted_project(paths, &projects) {
+            let missing = RefusedFolder::StoreAndSignpostMissing {
+                project_folder,
+                signpost: former,
+                store,
+                found: at_store,
+                beside,
+            };
+            return Ok(FolderState::Refused(missing));
+        }
         strays.extend(beside.into_iter().map(|path| Stray::BesideNoDatabase { path, database: store.clone() }));
         if !matches!(at_store, Found::Nothing | Found::Empty) {
             strays.insert(0, Stray::Foreign { path: store, found: at_store });
@@ -87,7 +99,7 @@ impl FolderState {
         if !strays.is_empty() {
             return Ok(FolderState::Refused(RefusedFolder::Strays(strays)));
         }
-        Ok(match stores_not_moved(paths)? {
+        Ok(match stores_not_moved(paths, &projects) {
             Some(stores) => FolderState::Refused(RefusedFolder::NotMoved { stores }),
             None => FolderState::Fresh,
         })
@@ -105,16 +117,28 @@ impl FolderState {
 /// Each project's own store, where every project of the folder's index still has its records in one: a
 /// store of the daemon's made there could host none of them. Where some project has none, the daemon
 /// makes its store and refuses the others one by one.
-fn stores_not_moved(paths: &Paths) -> Result<Option<Vec<PathBuf>>> {
-    let projects = Index::load(paths)?.projects;
-    let stores: Vec<PathBuf> =
-        projects.iter().filter_map(|entry| paths.unmoved_store(&NamedProject::from(entry))).collect();
-    Ok((!projects.is_empty() && stores.len() == projects.len()).then_some(stores))
+fn stores_not_moved(paths: &Paths, projects: &[NamedProject]) -> Option<Vec<PathBuf>> {
+    let stores: Vec<PathBuf> = projects.iter().filter_map(|project| paths.unmoved_store(project)).collect();
+    (!projects.is_empty() && stores.len() == projects.len()).then_some(stores)
+}
+
+/// The folder of a project of the index that the daemon hosted here, if there is one. The daemon makes
+/// it only once its store is open, so it stands without one only where the store was lost. A project
+/// with a store of its own has such a folder from an earlier build.
+fn folder_of_a_hosted_project(paths: &Paths, projects: &[NamedProject]) -> Option<PathBuf> {
+    projects
+        .iter()
+        .filter(|project| paths.unmoved_store(project).is_none())
+        .map(|project| paths.storage_dir(project))
+        .find(|folder| folder.is_dir())
 }
 
 /// Where the tool that brings a project's own store into the daemon's one store is found, for the
 /// refusals of such a store to name: at an earlier commit of fwd's source, since this build holds none.
 pub const MOVE_THEM: &str = "the tool that moves every project's store into the daemon's one store is not in this build: fwd's source holds it, with its README, at commit bf9443ec. The store it makes is of the format before Ankurah 0.10, and is converted after";
+
+/// Why the daemon makes no store where one is missing, and what the person does next.
+const PUT_IT_BACK: &str = "fwd makes no store in its place, since every project would look empty over records that are somewhere else. Put that store back at its name, or restore a backup into a new folder (`fwd admin restore <backup> --into <folder>`)";
 
 /// Why this build does not host a data folder: what it found there, and what the person does next.
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
@@ -127,8 +151,18 @@ pub enum RefusedFolder {
     TwoStores { former: PathBuf, store: PathBuf },
     /// The signpost to a store that is not there, with the files SQLite left `beside` it that hold
     /// something: SQLite plays them into whatever database is put at the store's name.
-    #[error("{} says that this folder's store is {}, and at that name there is {found}; fwd makes no store in its place, since every project would look empty over records that are somewhere else. Put that store back at its name, or restore a backup into a new folder (`fwd admin restore <backup> --into <folder>`){}", .signpost.display(), .store.display(), left_beside(.beside))]
+    #[error("{} says that this folder's store is {}, and at that name there is {found}; {PUT_IT_BACK}{}", .signpost.display(), .store.display(), left_beside(.beside))]
     StoreMissing { signpost: PathBuf, store: PathBuf, found: Found, beside: Vec<PathBuf> },
+    /// Neither the store nor its signpost, in a folder where a daemon hosted a project, as the
+    /// project's own folder shows; with the files SQLite left `beside` the store.
+    #[error("a daemon that had its store open here made {}, and neither the store {} nor the signpost to it, {}, is there: at the store's name there is {found}; {PUT_IT_BACK}{}", .project_folder.display(), .store.display(), .signpost.display(), left_beside(.beside))]
+    StoreAndSignpostMissing {
+        project_folder: PathBuf,
+        signpost: PathBuf,
+        store: PathBuf,
+        found: Found,
+        beside: Vec<PathBuf>,
+    },
     /// No store of the daemon's, and every project's records in a store of its own, as the builds
     /// before the one store left them. The folder stays so, for such a build or for the tool that
     /// moves its stores.
@@ -500,6 +534,22 @@ mod tests {
             assert_eq!(std::fs::read(&draft).expect("the file"), there);
             assert_eq!(names(&paths), ["store.sqlite.tmp"], "no signpost is written");
         }
+    }
+
+    #[test]
+    fn a_project_the_daemon_hosted_keeps_a_folder_from_being_fresh_beside_one_that_has_a_store_of_its_own() {
+        let (_root, paths) = folder();
+        let [unmoved, hosted] =
+            ["unmoved", "hosted"].map(|name| NamedProject { id: uuid::Uuid::new_v4(), name: name.into() });
+        for project in [&unmoved, &hosted] {
+            Index::update(&paths, |index| index.register(project, None)).expect("the index");
+        }
+        std::fs::create_dir_all(paths.storage_dir(&unmoved)).expect("its folder");
+        std::fs::write(paths.storage_dir(&unmoved).join("project.sqlite"), "its records").expect("its store");
+        assert_eq!(FolderState::read(&paths).expect("read"), FolderState::Fresh, "the other was never hosted");
+        std::fs::create_dir_all(paths.storage_dir(&hosted)).expect("its folder");
+        let refusal = FolderState::read(&paths).expect("read").refusal().expect("refused").to_string();
+        assert!(refusal.contains(&paths.storage_dir(&hosted).display().to_string()), "{refusal}");
     }
 
     #[cfg(unix)]
