@@ -4,8 +4,14 @@ import signal
 
 import cutover
 from cutover_testing.case import CutoverTest, undone
-from cutover_testing.machine import Ended, PROJECT, wait_until
+from cutover_testing.machine import Ended, PROJECT, SCRIPT, wait_until
 from cutover_testing.states import BEFORE_FORWARD, CONVERTED, DIRECTIONS
+
+
+def the_way_back(machine):
+    """The whole command, as a person can paste it."""
+    folders = f"--data-dir '{machine.data}' --runtime-dir {machine.runtime} --installed {machine.fwd}"
+    return f"python3 {SCRIPT} back --hop ankurah-0.10 {folders}"
 
 
 class RunsThatFail(CutoverTest):
@@ -56,7 +62,7 @@ class RunsThatFail(CutoverTest):
                     if fault == "shrunk":
                         self.assertIn(f"{machine.report / 'counts.tsv'} has both numbers", ended.said)
                     in_place, what_next = {
-                        "forward": ("the new pair", "going back is your decision: cutover.py back"),
+                        "forward": ("the new pair", f"going back is your decision: {the_way_back(machine)}"),
                         "back": ("the previous pair", f"to go forward again, {cutover.HOPS['ankurah-0.10'].by_hand}"),
                     }[direction]
                     self.assertIn(f"{in_place} is in place and serving", ended.said)

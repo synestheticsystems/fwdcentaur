@@ -73,7 +73,8 @@ that takes; another signal kills the tool.
 Every call of fwd has a limit, since a command that hangs would else hold the locks for good. One that
 only reads is made again when it gives no answer, three times in all; one that can write is not.
 Once the new daemon has answered, clients may have written to it, so a failure in step 9 is
-reported and the new pair is left in place; going back is the person's decision (`cutover.py back`).
+reported and the new pair is left in place; going back is the person's decision, and the command for
+it is printed.
 Run one hop at a time, and go back across the later hop before the earlier one.
 A SIGKILL runs no undo: what it leaves at the step it cut off is finished or undone by hand. What
 that is at each step of `forward` and of `back`, and the commands that finish or undo it, are read
@@ -88,6 +89,7 @@ import hashlib
 import json
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -103,6 +105,7 @@ from pathlib import Path
 class Hop:
     """What one hop has of its own, so that no step asks which hop it is."""
 
+    name: str  # what --hop calls it
     old: str  # the name the old layout's folder and binary rest under
     new: str  # the name the new layout's folder and binary rest under
     by_hand: str  # where a person reads how to finish or undo a switch that this script could not
@@ -118,13 +121,17 @@ NOVEMBERS_STEPS = (
     "read how in fwd's source at commit bf9443ec, crates/fwd-store-convert/README.md, \"Switching a machine over\", and "
     "before any `rm` there see which folder holds the original, whatever its name"
 )
+SCRIPT = Path(__file__).resolve()
 HOPS = {
-    "ankurah-main": Hop("f8e85d2", "5d8a000b", NOVEMBERS_STEPS),
-    "one-store": Hop("per-project", "one-store", NOVEMBERS_STEPS),
-    "ankurah-0.10": Hop(
-        "c8df01cc", "ankurah-0.10", f"read how in {Path(__file__).resolve().with_name('cutover-ankurah-0.10-by-hand.md')}",
-        judged=True,
-    ),
+    hop.name: hop
+    for hop in (
+        Hop("ankurah-main", "f8e85d2", "5d8a000b", NOVEMBERS_STEPS),
+        Hop("one-store", "per-project", "one-store", NOVEMBERS_STEPS),
+        Hop(
+            "ankurah-0.10", "c8df01cc", "ankurah-0.10", f"read how in {SCRIPT.with_name('cutover-ankurah-0.10-by-hand.md')}",
+            judged=True,
+        ),
+    )
 }
 RENAME_SWAP = 0x2  # renamex_np(2): exchange the two paths in one step
 LOCK_WAIT = 60  # seconds to wait for a launcher to let go of the bootstrap lock
@@ -465,8 +472,14 @@ def forward(machine, hop, staged, converter, backups, judge, report):
         incoming_folder=converted,
         check=lambda status, projects, before: check_new_daemon(machine, status, projects, before, report),
         in_place="the new pair",
-        what_next="going back is your decision: cutover.py back",
+        what_next=f"going back is your decision: {the_way_back(machine, hop)}",
     )
+
+
+def the_way_back(machine, hop):
+    """The command that goes back over this run's switch, whole, for a person to paste."""
+    folders = ["--data-dir", machine.data, "--runtime-dir", machine.runtime, "--installed", machine.installed]
+    return shlex.join(map(str, ["python3", SCRIPT, "back", "--hop", hop.name, *folders]))
 
 
 def back(machine, hop):
