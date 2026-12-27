@@ -394,3 +394,56 @@ fn a_store_that_sqlite_finds_damaged_is_refused_with_what_it_finds() {
     let damaged = close(&small.path());
     assert!(matches!(&damaged, Err(NewStoreError::Damaged(found)) if found == &["NULL value in a.b"]), "{damaged:?}");
 }
+
+// ---- What `write` itself does with what it finds ----
+
+/// Writes `small`, and calls `at` each time that the run looks whether it is to end, with how many looks there
+/// were before.
+fn write_with(small: &Small, at: impl Fn(usize)) -> Result<(), NewStoreError> {
+    let looks = Cell::new(0);
+    let look = || {
+        at(looks.replace(looks.get() + 1));
+        false
+    };
+    write(&small.path(), &small.contents(), Stop::when(&look))
+}
+
+/// The last look of a run that ends well, which comes while the store is read back.
+fn last_look(small: &Small) -> usize {
+    let last = Cell::new(0);
+    write_with(small, |look| last.set(look)).unwrap_or_else(|error| panic!("{error}"));
+    std::fs::remove_file(small.path()).unwrap();
+    last.get()
+}
+
+#[test]
+fn a_store_that_something_opens_while_it_is_read_back_is_refused_since_it_is_not_one_file() {
+    let small = Small::new();
+    let (last, open) = (last_look(&small), Cell::new(None));
+    let written = write_with(&small, |look| {
+        if look == last {
+            let store = Connection::open(small.path()).unwrap();
+            store.execute_batch(r#"SELECT count(*) FROM "_ankurah_entity""#).unwrap();
+            open.set(Some(store));
+        }
+    });
+    assert!(open.take().is_some());
+    assert!(
+        matches!(&written, Err(NewStoreError::NotOneFile(beside)) if beside.starts_with(small.scratch.path())),
+        "{written:?}"
+    );
+}
+
+#[test]
+fn a_warning_refuses_the_store_whether_it_comes_while_the_store_is_written_or_while_it_is_read_back() {
+    let small = Small::new();
+    for nth in [0, last_look(&small)] {
+        let written = write_with(&small, |look| {
+            if look == nth {
+                tracing::warn!("it is passed over");
+            }
+        });
+        std::fs::remove_file(small.path()).unwrap();
+        assert!(matches!(&written, Err(NewStoreError::Warned(warnings)) if warnings.len() == 1), "{nth}: {written:?}");
+    }
+}
