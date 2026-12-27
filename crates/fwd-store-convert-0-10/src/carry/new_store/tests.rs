@@ -78,6 +78,30 @@ impl Small {
         write(&self.path(), &self.contents(), Stop::NEVER)
     }
 
+    /// The order of rows in which every record stands where the translation has it.
+    fn as_translated(&self) -> RowOrder {
+        RowOrder { records: (0..self.translation.records.len()).collect(), contradicted: vec![] }
+    }
+
+    /// How often the writing of the store looks whether the run is to end, once it was seen to end at each look.
+    fn stopped_at_every_look(&self) -> usize {
+        let looks = Cell::new(0);
+        let ending_at = |last: usize| {
+            looks.set(0);
+            let is_last = || looks.replace(looks.get() + 1) == last;
+            let written = write(&self.path(), &self.contents(), Stop::when(&is_last));
+            std::fs::remove_file(self.path()).unwrap();
+            written
+        };
+        ending_at(usize::MAX).unwrap();
+        let every = looks.get();
+        for last in 0..every {
+            assert!(matches!(ending_at(last), Err(NewStoreError::Stopped(_))));
+            assert_eq!(looks.get(), last + 1);
+        }
+        every
+    }
+
     /// The ids of the records in the one table, in the order of its rows.
     fn rows(&self) -> Vec<EntityId> {
         let store = Connection::open(self.path()).unwrap();
@@ -133,23 +157,10 @@ fn a_store_that_is_written_is_one_file_in_which_every_record_stands() {
 
 #[test]
 fn a_store_is_not_written_or_read_any_further_once_the_run_is_to_end() {
-    let small = Small::new();
-    let looks = Cell::new(0);
-    let nth = |last: usize| {
-        looks.set(0);
-        let is_last = || looks.replace(looks.get() + 1) == last;
-        let written = write(&small.path(), &small.contents(), Stop::when(&is_last));
-        std::fs::remove_file(small.path()).unwrap();
-        written
-    };
-    // One before each record is written, and one before each is read back.
-    nth(usize::MAX).unwrap();
-    let every = looks.get();
-    assert_eq!(every, 2 * small.translation.records.len());
-    for last in [0, every / 2 - 1, every / 2, every - 1] {
-        assert!(matches!(nth(last), Err(NewStoreError::Stopped(_))));
-        assert_eq!(looks.get(), last + 1);
-    }
+    let mut small = Small::new();
+    small.row_order = small.as_translated();
+    // One before each record is written, one before its rows are written anew, and one before it is read back.
+    assert_eq!(small.stopped_at_every_look(), 3 * small.translation.records.len());
 }
 
 /// Two events of one generation are told apart by their ids, which are others in the new store. Where the later
