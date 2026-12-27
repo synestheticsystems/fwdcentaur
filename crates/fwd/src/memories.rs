@@ -10,6 +10,7 @@ use crate::{after_the_flags, given_text, given_texts, principal_anywhere, App};
 use anyhow::{bail, Result};
 use clap::Subcommand;
 use fwd_core::memories::{self, Actor, NewMemory, Occasion, PlacedMemory};
+use fwd_core::model::{MemoryView, PlacementView};
 use fwd_core::ops::Kind;
 use fwd_core::project_graph::Followed;
 use fwd_core::rules::short_id;
@@ -138,7 +139,7 @@ pub(crate) async fn memory(app: &App, command: MemoryCommand) -> Result<()> {
             printer.attached(memories::attached_to_any(graph, actor.principals()).await?, "you").await
         }
         MemoryCommand::Show { id } => {
-            let memory = graph.get::<PlacedMemory>(app.id(&id, MEMORY).await?).await?;
+            let memory = followed(app, &id).await?;
             printer.shown(&memory).await
         }
         MemoryCommand::Attach { id } => {
@@ -169,11 +170,18 @@ pub(crate) async fn memory(app: &App, command: MemoryCommand) -> Result<()> {
 }
 
 /// The memory `typed` names, wherever it is: one is attached, touched and detached from whichever
-/// project the command runs in, by an agent of that project.
+/// project the command runs in, by an agent of that project. One that lacks a part, whose id a list gives
+/// among those that could not be read, is refused as one that cannot be, and not as one there is none of.
 async fn followed(app: &App, typed: &str) -> Result<PlacedMemory> {
-    let id = app.id(typed, MEMORY).await?;
-    match app.graph().follow::<PlacedMemory>(id).await? {
-        Followed::Held { found, .. } => Ok(found),
+    let (graph, id) = (app.graph(), app.id(typed, MEMORY).await?);
+    if let Followed::Held { found, .. } = graph.follow::<PlacedMemory>(id).await? {
+        return Ok(found);
+    }
+    // By the two components that say that it is a memory, since any other may be the one it lacks.
+    match graph.follow::<(PlacementView, MemoryView)>(id).await? {
+        Followed::Held { .. } => {
+            bail!("the memory {} cannot be read: it lacks a part that every memory has", short_id(&id))
+        }
         Followed::NotHeld => bail!("{} names no memory the node holds", short_id(&id)),
     }
 }

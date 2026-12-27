@@ -6,15 +6,17 @@
 #[path = "../../fwd-core/tests/common/relation_of_a_word.rs"]
 mod relation_of_a_word;
 
+use ankurah::property::Ref;
 use ankurah::EntityId;
 use ankurah_commons::property::Timestamp;
-use ankurah_commons::records::Closed;
+use ankurah_commons::records::{Closed, Created, Description, Reason, Title};
 use anyhow::{anyhow, Result};
 use fwd_core::daemon::{self, Autostart, Client};
 use fwd_core::memories::PlacedMemory;
-use fwd_core::model::PrincipalKind;
+use fwd_core::model::{Memory, Placement, PrincipalKind, RelationStatus};
 use fwd_core::ops;
 use fwd_core::project::{NamedProject, Paths};
+use fwd_core::rules::short_id;
 use relation_of_a_word::make_relation;
 use serde_json::{json, Value};
 use std::io::Write;
@@ -291,6 +293,43 @@ async fn memories_that_could_not_be_read_are_said_where_none_is_listed() -> Resu
     );
     assert!(out.status.success() && said.contains(&not_compared), "{said}");
     assert_eq!(serde_json::from_slice::<Value>(&out.stdout)?["record"]["title"], RETRY);
+    Ok(())
+}
+
+/// A memory without its why and one without its title, as another writer may leave them, attached to the
+/// lead: the list counts them, and each command that is given the id of one says that it cannot be read,
+/// where one that is given an id of nothing says that there is no such memory.
+#[tokio::test]
+async fn a_memory_that_lacks_a_part_is_refused_as_one_that_cannot_be_read() -> Result<()> {
+    let s = Scratch::new()?;
+    let client = s.client().await?;
+    let shown = s.json(&s.widgets, LEAD, &["whoami"])?;
+    let lead = entity(shown["principal"]["id"].as_str().ok_or_else(|| anyhow!("no principal in {shown}"))?)?;
+    let placement = || Placement { project: client.graph.project() };
+    let description = || Description { description: "thirty seconds".into() };
+    let created = || Created { created: Timestamp::from_unix_millis(1), by: Ref::new(lead) };
+    let (title, why) = (Title { title: BACKOFF.into() }, Reason { reason: WHY.into() });
+    let trx = client.graph.begin();
+    let without_why = trx.create(&(placement(), Memory {}, title, description(), created())).await?.0.id();
+    let without_title = trx.create(&(placement(), Memory {}, why, description(), created())).await?.0.id();
+    trx.commit().await?;
+    for id in [without_why, without_title] {
+        make_relation(&client.graph, lead, Some("attached_to"), (id, lead), RelationStatus::Accepted).await?;
+    }
+
+    let out = s.run(&s.widgets, LEAD, &["memory", "list"])?;
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(said.contains("fwd: 2 memories attached to you could not be read"), "{said}");
+    let lacks =
+        |id: EntityId| format!("the memory {} cannot be read: it lacks a part that every memory has", short_id(&id));
+    let nothing = EntityId::random();
+    let none = format!("{} names no memory the node holds", short_id(&nothing));
+    for (id, why) in [(without_why, lacks(without_why)), (without_title, lacks(without_title)), (nothing, none)] {
+        for command in [&["show"][..], &["attach"], &["touch", "--for", "the cap"], &["detach", "--reason", "merged"]] {
+            let refused = s.refused(LEAD, &[&["memory"], command, &[&id.to_base64()]].concat())?;
+            assert!(refused.contains(&why), "`fwd memory {}`: {refused}", command[0]);
+        }
+    }
     Ok(())
 }
 
