@@ -19,7 +19,7 @@ class RunsThatFail(CutoverTest):
     def test_a_program_that_fails_leaves_nothing_switched(self):
         for hop in HOPS:
             for faults, converter_does, looked_up, goes_on, standing in (
-                ([("old", "backup-fails")], "", "failed:", " this backup is made to fail", BEFORE_FORWARD),
+                ([("old", "backup-fails")], "", "failed:", " Error: nothing was backed up into ", BEFORE_FORWARD),
                 ([], "fails", "the conversion failed", ": this conversion is made to fail,\nfor a reason that has a line of its own", BEFORE_FORWARD),
                 ([], "edits-the-index-at-its-end", "these files changed during the conversion", ", so nothing is switched; run it again: projects.toml", CONVERTED),
                 ([("new", "refuses")], "", "the daemon it started exited with status", " 1", CONVERTED),
@@ -32,6 +32,12 @@ class RunsThatFail(CutoverTest):
                     self.assertIn(looked_up + goes_on, ended.said)
                     self.assert_has_a_row_by_hand("forward", looked_up, ended.said)
                     self.assert_undone(machine, ended, standing)
+
+    def test_what_fwd_says_of_a_call_that_failed_is_told_with_its_cause(self):
+        machine = self.switchable("ankurah-0.10", "forward")
+        machine.faults = [f"{machine.old}:backup-fails"]
+        ended = machine.cutover("forward")
+        self.assertRegex(ended.said, "FAILED: .* failed: Error: nothing was backed up into .* was removed; Caused by: this backup is made to fail\n")
 
     def test_a_write_beside_the_stores_during_the_conversion_ends_a_run_that_is_only_made_again(self):
         for converter_does, words, standing in (

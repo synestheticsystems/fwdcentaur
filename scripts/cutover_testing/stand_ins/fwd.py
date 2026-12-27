@@ -77,7 +77,7 @@ def carry_out(args):
                 if not is_first("stop"):  # once it has taken a stop it listens no more
                     sys.exit("`fwd daemon stop` stopped nothing, as it sends no signal")
                 os.kill(answering()["pid"], signal.SIGTERM)
-                sys.exit("the daemon acknowledged the stop but has not exited")
+                sys.exit("a warning that comes before it\nError: the daemon acknowledged the stop but has not exited")
             print("stopped" if stop() else "no daemon was running")
         case ["daemon", "serve", "--runtime-dir", _, "--data-dir", _]:
             serve()
@@ -251,7 +251,7 @@ def back_up(into, most):
     import shutil
 
     if faulty("backup-fails"):
-        sys.exit("this backup is made to fail")
+        sys.exit(f"Error: nothing was backed up into {into}, and no backup was removed\n\nCaused by:\n    this backup is made to fail")
     if faulty("a-project-is-registered-at-backup"):  # by another command, which needs no daemon for it
         register("3d813cbb-47fb-42ba-91df-831e1593ac29")
     whole = os.path.join(into, f"backup-{os.getpid()}")

@@ -68,14 +68,14 @@ class Machine:
         """What the installed fwd prints. It has READ_LIMIT seconds where `limit` gives no other."""
         done = programs.run([str(self.installed), *args], limit or programs.READ_LIMIT, env=self.env)
         if done.returncode != 0:
-            raise NoAnswer(f"`fwd {' '.join(args)}` failed: {programs.first_line(done.stderr)}")
+            raise NoAnswer(f"`fwd {' '.join(args)}` failed: {programs.on_one_line(done.stderr)}")
         return done.stdout
 
     def status(self, limit=None):
         """The answering daemon's status (pid and hosted projects); starts nothing."""
         done = programs.run([str(self.installed), "daemon", "status"], limit or programs.READ_LIMIT, env=self.env)
         if done.returncode != 0 or not done.stdout.startswith("{"):
-            raise NoDaemon(programs.first_line(done.stderr) or programs.first_line(done.stdout) or f"`fwd daemon status` ended with status {done.returncode}")
+            raise NoDaemon(programs.on_one_line(done.stderr) or programs.on_one_line(done.stdout) or f"`fwd daemon status` ended with status {done.returncode}")
         return json.loads(done.stdout)
 
     def is_served_by(self, command):
@@ -170,7 +170,7 @@ class Machine:
                     asking.kill()
                     asking.wait()
             printed.seek(0)
-            return status, programs.first_line(printed.read().decode(errors="replace")) or "it said nothing"
+            return status, programs.on_one_line(printed.read().decode(errors="replace")) or "it said nothing"
 
     def start_daemon(self):
         """Starts `fwd daemon serve` as a launcher does (crates/fwd-core/src/daemon.rs,
