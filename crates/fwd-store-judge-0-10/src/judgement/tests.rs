@@ -104,10 +104,15 @@ fn there_is_no_judgement_on_a_folder_that_did_not_stay_as_it_was() {
     assert!(matches!(old_written, FolderError::StoreWritten(store) if store.ends_with("old/store.sqlite")));
     let new_written = refused_after(|pair| write(&pair.new_store()));
     assert!(matches!(new_written, FolderError::StoreWritten(store) if store.ends_with("new/store-0.10.sqlite")));
-    // Beside a database that the judge does not open, where nothing but the second look at the folder finds it.
+    // Beside a file that the judge does not open, where nothing but the second look at the folder finds it.
+    let not_closed = refused_after(|pair| std::fs::write(pair.new.join("store.sqlite-wal"), "").unwrap());
+    let FolderError::Store(FileError::NotClosed(found)) = not_closed else { panic!("{not_closed:?}") };
+    assert!(found.ends_with("new/store.sqlite-wal"));
+    // An old folder may have this one, but it may not come between the two looks.
     let log = "projects/6f1c2a90-3b5d-4c7e-8a21-0d9e4b7c5f13/anchors.sqlite-wal";
-    let not_closed = refused_after(|pair| std::fs::write(pair.old.join(log), "").unwrap());
-    assert!(matches!(not_closed, FolderError::Store(FileError::NotClosed(found)) if found.ends_with(log)));
+    let written_to = refused_after(|pair| std::fs::write(pair.old.join(log), "").unwrap());
+    let FolderError::CameOrWent(found) = written_to else { panic!("{written_to:?}") };
+    assert!(found.ends_with(log));
 }
 
 /// Why the two folders are not judged where `change` is made to them after they were read.

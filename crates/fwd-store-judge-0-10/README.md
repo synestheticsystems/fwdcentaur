@@ -31,7 +31,8 @@ both are only read. Two runs on the same folders write the same report.
   nonces of their events, which are carried as they are.
 - It reads both files with plain SQLite, as files that nobody writes, and opens no engine: an engine writes
   beside the file it opens. A folder with a write-ahead log, a shared-memory file or a journal beside a
-  database is refused, since what the log holds would be missed.
+  database is refused, since what the log holds would be missed. Beside a project's `anchors.sqlite` in the old
+  folder they are passed over, since nothing of it is carried.
 - What it says is of the stores it read. It takes the SHA-256 of both before it opens them, and looks at both
   folders once more when everything is read. Where a store was written meanwhile, or a file came, went or stands
   beside a database, it ends with status 2, names the file and leaves no verdict.
@@ -83,7 +84,8 @@ each value written by the partner of the event that wrote it.
 **That the files are as they must be.** In the place of the old store stands a file that begins with the line
 `fwd store: store-0.10.sqlite`, by which a build of fwd tells that the store has moved; what follows the line is
 for a person. A project's `checkouts.json` is the same but for the ids in it, and its `anchors.sqlite` is not
-there, since fwd makes it anew. Every other file is the same byte for byte, and there is no other.
+there, nor is a file that SQLite kept beside it, since fwd makes it anew. Every other file is the same byte for
+byte, and there is no other.
 
 ## What was added
 

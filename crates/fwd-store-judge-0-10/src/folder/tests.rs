@@ -11,6 +11,8 @@ use crate::test_stores::pair_of_folders::{run_sql, PairOfFolders};
 
 const CHECKOUTS: &str = "projects/6f1c2a90-3b5d-4c7e-8a21-0d9e4b7c5f13/checkouts.json";
 const ANCHORS: &str = "projects/6f1c2a90-3b5d-4c7e-8a21-0d9e4b7c5f13/anchors.sqlite";
+/// A database beside the anchors that no build of fwd makes.
+const BESIDE_ANCHORS: &str = "projects/6f1c2a90-3b5d-4c7e-8a21-0d9e4b7c5f13/more.sqlite";
 
 #[test]
 fn a_folder_passes_whatever_the_signpost_says_after_its_line() {
@@ -34,20 +36,53 @@ fn a_signpost_that_is_empty_or_wrong_or_not_there_is_a_fault() {
 #[test]
 fn a_folder_with_a_database_that_was_not_closed_is_refused() {
     let pair = PairOfFolders::copied();
+    // Named as a project's anchors are, and in no project's folder.
+    let of_no_project = "anchors.sqlite";
     for (folder, side, database) in [
         (&pair.old, Side::Old, OLD_STORE),
-        (&pair.old, Side::Old, ANCHORS),
+        (&pair.old, Side::Old, BESIDE_ANCHORS),
+        (&pair.old, Side::Old, of_no_project),
         (&pair.new, Side::New, OLD_STORE),
         (&pair.new, Side::New, NEW_STORE),
+        (&pair.new, Side::New, ANCHORS),
     ] {
+        if !folder.join(database).exists() {
+            fs::write(folder.join(database), "").unwrap();
+        }
         for ending in ["-wal", "-shm", "-journal"] {
             let sidecar = folder.join(format!("{database}{ending}"));
             fs::write(&sidecar, "").unwrap();
             let refused = DataFolder::read(folder, side);
-            assert!(matches!(refused, Err(FolderError::Store(FileError::NotClosed(found))) if found == sidecar));
+            assert!(
+                matches!(refused, Err(FolderError::Store(FileError::NotClosed(found))) if found == sidecar),
+                "{sidecar:?}"
+            );
             fs::remove_file(&sidecar).unwrap();
         }
         assert!(DataFolder::read(folder, side).is_ok());
+    }
+}
+
+#[test]
+fn an_old_folder_whose_anchors_were_not_closed_passes_and_none_of_their_files_is_in_the_new_one() {
+    let pair = PairOfFolders::copied();
+    for ending in ["-wal", "-shm", "-journal"] {
+        fs::write(pair.old.join(format!("{ANCHORS}{ending}")), "what a killed command left").unwrap();
+    }
+    assert!(pair.old.join(ANCHORS).exists() && !pair.new.join(ANCHORS).exists());
+    assert_eq!(pair.faults(), [].into());
+}
+
+#[test]
+fn what_is_left_of_anchors_that_are_gone_passes_in_the_old_folder_and_is_a_fault_in_the_new_one() {
+    for ending in ["-wal", "-shm", "-journal"] {
+        let pair = PairOfFolders::copied();
+        fs::remove_file(pair.old.join(ANCHORS)).unwrap();
+        let left = format!("{ANCHORS}{ending}");
+        fs::write(pair.old.join(&left), "what a killed command left").unwrap();
+        assert_eq!(pair.faults(), [].into(), "{left}");
+        fs::copy(pair.old.join(&left), pair.new.join(&left)).unwrap();
+        assert_eq!(pair.faults(), [Check::FileAdded].into(), "{left}");
     }
 }
 

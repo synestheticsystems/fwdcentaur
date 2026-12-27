@@ -45,7 +45,8 @@ pub struct DataFolder {
 
 impl DataFolder {
     /// Lists the folder and takes the SHA-256 of its store. A folder in which a database was not closed is refused,
-    /// since what stands beside the database would be missed.
+    /// since what stands beside the database would be missed. In an old folder that is no loss where the file
+    /// becomes nothing.
     pub fn read(path: &Path, side: Side) -> Result<Self, FolderError> {
         if !path.is_dir() {
             return Err(FolderError::Absent(path.to_owned()));
@@ -53,8 +54,9 @@ impl DataFolder {
         let listing = Listing::of(path)?;
         for file in &listing.files {
             let name = file.to_string_lossy();
-            let database = SIDECARS.iter().find_map(|ending| name.strip_suffix(ending));
-            if database.is_some_and(|database| listing.files.contains(Path::new(database))) {
+            let not_closed = database_beside(&name).is_some_and(|name| listing.files.contains(Path::new(name)));
+            let would_be_missed = side == Side::New || !matches!(becomes(file), Becomes::Nothing);
+            if not_closed && would_be_missed {
                 return Err(FileError::NotClosed(path.join(file)).into());
             }
         }
@@ -100,6 +102,11 @@ fn store_in(folder: &Path, side: Side) -> PathBuf {
         Side::Old => OLD_STORE,
         Side::New => NEW_STORE,
     })
+}
+
+/// The name of the database that SQLite keeps a file of the name `name` beside; none where it is no such name.
+fn database_beside(name: &str) -> Option<&str> {
+    SIDECARS.iter().find_map(|ending| name.strip_suffix(ending))
 }
 
 /// What stands in a folder and in those below it, by the paths from there.
@@ -148,7 +155,8 @@ enum Becomes {
     Store,
     /// The list of a project's checkouts, each with the scope it is of.
     Checkouts,
-    /// What the anchors of a project were resolved to, by the ids they had. fwd makes it anew.
+    /// What the anchors of a project were resolved to, by the ids they had, and what SQLite keeps beside it. A
+    /// command that is killed leaves that behind, with the database or without it. fwd makes the whole anew.
     Nothing,
     TheSame,
 }
@@ -158,7 +166,9 @@ fn becomes(file: &Path) -> Becomes {
     match &parts[..] {
         [store] if store == OLD_STORE => Becomes::Store,
         [projects, _, name] if projects == "projects" && name == "checkouts.json" => Becomes::Checkouts,
-        [projects, _, name] if projects == "projects" && name == "anchors.sqlite" => Becomes::Nothing,
+        [projects, _, name] if projects == "projects" && database_beside(name).unwrap_or(name) == "anchors.sqlite" => {
+            Becomes::Nothing
+        }
         _ => Becomes::TheSame,
     }
 }
