@@ -5,7 +5,7 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 
 /// A client built for another store than the daemon keeps, by the path at which it asks for its
-/// socket, which would read or write the store wrongly (`fwd_core::daemon_socket` says how).
+/// socket, which the daemon refuses there (`fwd_core::daemon_socket` says why).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum ClientOfAnotherGeneration {
     /// Built for the daemons that kept a store per project.

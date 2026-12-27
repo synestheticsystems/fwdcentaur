@@ -18,8 +18,9 @@ from settings import validate_settings
 
 # The project's socket on the daemon, as crates/fwd-core/src/daemon_socket.rs names it for the
 # daemon and the page, with the `/ws` Ankurah's connector appends: the one store, and its generation.
-# The daemon refuses the path of every other generation, so a launcher and a page of a build made for
-# one are refused until both are deployed again.
+# The daemon refuses the path of every other generation it knows of, and finds nothing at that of a
+# later one, so a launcher and a page of a build made for one do not join until both are deployed
+# again.
 SOCKET_PATH = "/p/{project}/one-store/5/ws"
 
 
