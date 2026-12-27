@@ -5,15 +5,24 @@ use crate::store_signpost::{is_database, SQLITE_FILE_SUFFIXES};
 use anyhow::{Context as _, Result};
 use std::path::{Path, PathBuf};
 
-/// Every file under `root` a backup copies, relative to `root`, in order. Folders are walked, and what
-/// `left_out` names is skipped. A symbolic link is followed only where it stands at the store's name and
+/// The files under a data folder as a backup takes them, relative to it and in order.
+pub(super) struct FilesUnder {
+    pub(super) copied: Vec<PathBuf>,
+    /// What stands beside a link at the store's name as SQLite's own files stand beside a database, and is
+    /// not copied.
+    pub(super) beside_the_linked_store: Vec<PathBuf>,
+}
+
+/// The files under `root` as a backup takes them. Folders are walked, and what `left_out` names is
+/// skipped. A symbolic link is followed only where it stands at the store's name and
 /// leads to a file, since the daemon hosts the store it leads to; any other is skipped.
 ///
 /// The files SQLite keeps beside a database are skipped too, whose committed content the database's own
 /// copy holds. A linked store has its own beside the file the link leads to: one beside the link is not
-/// its, and SQLite would play it into the copy. Where the database is not among the files copied, such a
-/// file is copied as it is: it may hold the only writes of a store that is gone.
-pub(super) fn files_under(root: &Path) -> Result<Vec<PathBuf>> {
+/// its, and SQLite would play it into the copy. That one may hold the only writes of a store that was
+/// moved away, so it is named instead. Where the database is not among the files copied, such a file is
+/// copied as it is: it may hold the only writes of a store that is gone.
+pub(super) fn files_under(root: &Path) -> Result<FilesUnder> {
     let store = root.join(STORE_FILE);
     let mut files = Vec::new();
     let mut folders = vec![root.to_path_buf()];
@@ -31,15 +40,19 @@ pub(super) fn files_under(root: &Path) -> Result<Vec<PathBuf>> {
         }
     }
     files.sort();
-    let mut copied = Vec::new();
+    let (mut copied, mut beside_the_linked_store) = (Vec::new(), Vec::new());
     for file in &files {
-        let database = database_beside(file).filter(|database| files.binary_search(database).is_ok());
-        let covered = database.map(|database| is_database(&root.join(database))).transpose()?.unwrap_or(false);
-        if !covered {
-            copied.push(file.clone());
+        let beside = database_beside(file).filter(|name| files.binary_search(name).is_ok()).map(|name| root.join(name));
+        match beside {
+            Some(database) if is_database(&database)? => {
+                if database.is_symlink() {
+                    beside_the_linked_store.push(file.clone());
+                }
+            }
+            _ => copied.push(file.clone()),
         }
     }
-    Ok(copied)
+    Ok(FilesUnder { copied, beside_the_linked_store })
 }
 
 /// The name of the database that `file`, by its own name, is kept beside.
@@ -83,7 +96,7 @@ mod tests {
                 std::fs::write(root.path().join(format!("{name}.sqlite{suffix}")), "writes")?;
             }
         }
-        let files: Vec<String> = files_under(root.path())?.iter().map(|file| slashed(file)).collect();
+        let files: Vec<String> = files_under(root.path())?.copied.iter().map(|file| slashed(file)).collect();
         assert_eq!(
             files,
             [
@@ -114,7 +127,7 @@ mod tests {
         }
         for (leads_to, copied) in [("a-file", vec![PathBuf::from(STORE_FILE)]), ("nothing", vec![]), ("", vec![])] {
             symlink(elsewhere.path().join(leads_to), &store)?;
-            assert_eq!(files_under(root.path())?, copied, "a link to {leads_to:?}");
+            assert_eq!(files_under(root.path())?.copied, copied, "a link to {leads_to:?}");
             std::fs::remove_file(&store)?;
         }
         Ok(())

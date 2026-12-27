@@ -1,15 +1,16 @@
 //! Backups of this machine's data folder, taken while the daemon runs, and restores of them.
 //!
 //! The data folder holds the only copy of every project's graph on this machine, in the daemon's
-//! one store (`Paths` in `project.rs`). `take` copies it into a new dated folder: each SQLite database through SQLite's
-//! online backup (`copy_database` says why never as a file), every other file as it is, leaving
-//! out logs, locks and files still being written. It checks each copied database with SQLite's
-//! integrity check, writes a manifest naming every file with its size and SHA-256 last, and then
-//! removes the oldest backups of the same data folder, in this build's format, beyond the number to
-//! keep (`prune` says which it never removes). `restore` checks a backup against its manifest and copies it into a data folder that is
-//! empty or does not exist yet, so it never overwrites a graph, and never into the data folder while
-//! this environment's daemon serves it. Both say when the daemon would refuse the folder they read or
-//! wrote (`store_signpost`). See docs/design/daemon.md, "Backups".
+//! one store (`Paths` in `project.rs`). `take` copies it into a new dated folder: each SQLite
+//! database through SQLite's online backup (`copy_database` says why never as a file), every other
+//! file as it is, leaving out logs, locks and files still being written. It checks each copied
+//! database with SQLite's integrity check, writes a manifest naming every file with its size and
+//! SHA-256 last, and then removes the oldest backups of the same data folder, in this build's format,
+//! beyond the number to keep (`prune` says which it never removes). `restore` checks a backup against
+//! its manifest and copies it into a data folder that is empty or does not exist yet, so it never
+//! overwrites a graph, and never into the data folder while this environment's daemon serves it. Both
+//! say when the daemon would refuse the folder they read or wrote (`store_signpost`). See
+//! docs/design/daemon.md, "Backups".
 
 mod files;
 mod prune;
@@ -18,7 +19,7 @@ use crate::daemon::{read_port_file, try_lock};
 use crate::project::{fsync_dir, Index, NamedProject, Paths, STORE_FILE};
 use crate::store_signpost::{is_database, FolderState, RefusedFolder};
 use anyhow::{anyhow, bail, Context as _, Result};
-use files::files_under;
+use files::{files_under, FilesUnder};
 use prune::{prune, Pruned};
 use rusqlite::backup::{Backup, StepResult};
 use rusqlite::{Connection, OpenFlags};
@@ -91,6 +92,10 @@ pub struct Taken {
     /// build's: they are neither counted nor removed, since this build could not take one again.
     #[serde(skip_serializing_if = "is_zero")]
     pub other_format_left: usize,
+    /// The files in the data folder that the backup leaves out because they stand beside a store that is
+    /// a link, though they may hold what nothing else does (`files_under` says why).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub beside_the_linked_store: Vec<PathBuf>,
     /// Why the daemon would refuse the data folder, when it would: the backup holds what is there
     /// all the same.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -162,7 +167,8 @@ pub fn take(paths: &Paths, to: &Path, keep: usize) -> Result<Taken> {
     let name = LocalTime::at(taken).folder_name();
     let partial = to.join(format!("{name}.{}.partial", std::process::id()));
     create_new_private_dir(&partial)?;
-    let finished = copy_out(&data_dir, &partial, taken).and_then(|manifest| {
+    let finished = files_under(&data_dir).and_then(|FilesUnder { copied, beside_the_linked_store }| {
+        let manifest = copy_out(&data_dir, &partial, copied, taken)?;
         // The files are opened one after another by their paths, and the folder may have been exchanged
         // for another since it was looked at.
         if refusal_of(paths, &partial)?.is_some_and(|refusal| refusal.holds_the_former_store()) {
@@ -172,9 +178,10 @@ pub fn take(paths: &Paths, to: &Path, keep: usize) -> Result<Taken> {
             );
         }
         let backup = settle(&to, &partial, &name)?;
-        Ok((manifest, backup))
+        let left_out = beside_the_linked_store.iter().map(|file| data_dir.join(file)).collect();
+        Ok((manifest, backup, left_out))
     });
-    let (manifest, backup) = match finished {
+    let (manifest, backup, beside_the_linked_store) = match finished {
         Ok(done) => done,
         Err(e) => {
             let _ = std::fs::remove_dir_all(&partial);
@@ -183,7 +190,7 @@ pub fn take(paths: &Paths, to: &Path, keep: usize) -> Result<Taken> {
     };
     let Pruned { kept, removed, other_format_left } = prune(&to, &backup, &manifest, keep)
         .with_context(|| format!("the backup {} is written, but removing the older ones failed", backup.display()))?;
-    Ok(Taken { backup, manifest, keep, kept, removed, other_format_left, folder_refused })
+    Ok(Taken { backup, manifest, keep, kept, removed, other_format_left, beside_the_linked_store, folder_refused })
 }
 
 /// Why the daemon would refuse `data_dir` as the data folder of `paths`, when it would.
@@ -192,11 +199,11 @@ fn refusal_of(paths: &Paths, data_dir: &Path) -> Result<Option<RefusedFolder>> {
     Ok(FolderState::read(&there)?.refusal())
 }
 
-/// Copies every file of the data folder into `partial`, checks each database copied, and writes
-/// the manifest last.
-fn copy_out(data_dir: &Path, partial: &Path, taken: i64) -> Result<Manifest> {
+/// Copies the files `copied` of the data folder into `partial`, checks each database among them, and
+/// writes the manifest last.
+fn copy_out(data_dir: &Path, partial: &Path, copied: Vec<PathBuf>, taken: i64) -> Result<Manifest> {
     let mut files = Vec::new();
-    for relative in files_under(data_dir)? {
+    for relative in copied {
         let (from, to) = (data_dir.join(&relative), partial.join(&relative));
         if let Some(folder) = to.parent() {
             std::fs::create_dir_all(folder).with_context(|| format!("creating {}", folder.display()))?;

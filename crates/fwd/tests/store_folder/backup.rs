@@ -132,7 +132,9 @@ fn a_backup_of_a_folder_the_daemon_hosts_has_neither_key_of_what_it_found() -> R
 }
 
 /// The person keeps the store in another folder, and the daemon hosts what the link leads to. The files
-/// SQLite keeps beside a linked database lie beside the database, and not in the data folder.
+/// SQLite keeps beside a linked database lie beside the database, and not in the data folder. A log beside
+/// the link is another store's, left where a store was moved away without it: SQLite would play it into the
+/// copy, so the backup leaves it out and names it, since it may hold the only copy of its writes.
 #[cfg(unix)]
 #[test]
 fn a_store_that_is_a_link_is_copied_as_the_database_it_leads_to_with_the_writes_still_in_its_log() -> Result<()> {
@@ -143,13 +145,24 @@ fn a_store_that_is_a_link_is_copied_as_the_database_it_leads_to_with_the_writes_
     daemon.pragma_update(None, "journal_mode", "WAL")?;
     daemon.execute_batch("CREATE TABLE kept (text TEXT); INSERT INTO kept VALUES ('a record')")?;
     std::os::unix::fs::symlink(&elsewhere, folder.at("store-0.10.sqlite"))?;
+    let moved = folder.root.path().join("moved.sqlite");
+    let other = rusqlite::Connection::open(&moved)?;
+    other.pragma_update(None, "journal_mode", "WAL")?;
+    other.execute_batch("CREATE TABLE kept (text TEXT); INSERT INTO kept VALUES ('of another store')")?;
+    let log = folder.at("store-0.10.sqlite-wal");
+    std::fs::copy(moved.with_extension("sqlite-wal"), &log)?;
+    let log = log.canonicalize()?;
 
     let taken: Value = serde_json::from_str(&printed(&admin(&folder, "json", &["backup"])?))?;
     assert!(taken.get("folder_refused").is_none(), "the daemon hosts it: {taken}");
+    assert_eq!(taken["beside_the_linked_store"], json!([log]), "{taken}");
+    let text = printed(&admin(&folder, "text", &["backup"])?);
+    assert!(text.contains(&format!("which is a link: {}. They stay", log.display())), "{text}");
     let store = taken["files"].as_array().expect("files").iter().find(|file| file["path"] == "store-0.10.sqlite");
     assert_eq!(store.expect("the store is in the backup")["database"], true, "{taken}");
     let copy = PathBuf::from(taken["backup"].as_str().expect("the backup's folder")).join("store-0.10.sqlite");
     assert!(copy.symlink_metadata()?.is_file(), "the database itself, and no link to it");
+    assert!(!copy.with_extension("sqlite-wal").exists(), "the log beside the link is no part of the store");
     let copy = rusqlite::Connection::open(copy)?;
     assert_eq!(copy.query_row("SELECT text FROM kept", [], |row| row.get::<_, String>(0))?, "a record");
     Ok(())

@@ -72,35 +72,52 @@ pub(super) fn prune(to: &Path, new: &Path, manifest: &Manifest, keep: usize) -> 
 
 #[cfg(test)]
 mod tests {
-    use super::super::{FORMAT, MANIFEST};
+    use super::super::{Entry, FORMAT, MANIFEST};
     use super::*;
+    use crate::project::STORE_FILE;
+
+    /// What a backup has at the store's name.
+    #[derive(Clone, Copy)]
+    enum AtTheStoresName {
+        TheStore,
+        AText,
+        Nothing,
+    }
+    use AtTheStoresName::{AText, Nothing, TheStore};
 
     /// Backups of one data folder in `to`, each a folder with its manifest alone, named after when it
-    /// was `taken`.
+    /// was taken.
     struct Backups {
         to: tempfile::TempDir,
     }
 
     impl Backups {
-        fn taken(at: impl IntoIterator<Item = i64>) -> Result<Backups> {
+        fn taken(backups: impl IntoIterator<Item = (i64, AtTheStoresName)>) -> Result<Backups> {
             let to = tempfile::tempdir()?;
-            for taken in at {
+            for (taken, holds) in backups {
                 let backup = to.path().join(taken.to_string());
                 std::fs::create_dir(&backup)?;
-                std::fs::write(backup.join(MANIFEST), serde_json::to_vec(&Backups::manifest(taken))?)?;
+                std::fs::write(backup.join(MANIFEST), serde_json::to_vec(&Backups::manifest(taken, holds))?)?;
             }
             Ok(Backups { to })
         }
 
-        fn manifest(taken: i64) -> Manifest {
+        fn manifest(taken: i64, holds: AtTheStoresName) -> Manifest {
+            let entry = |database| Entry { path: STORE_FILE.into(), bytes: 1, sha256: String::new(), database };
+            let files = match holds {
+                TheStore => vec![entry(true)],
+                AText => vec![entry(false)],
+                Nothing => Vec::new(),
+            };
             let (host, data_dir) = ("a-machine".into(), PathBuf::from("/data"));
-            Manifest { format: FORMAT, taken, host, data_dir, projects: Vec::new(), files: Vec::new() }
+            Manifest { format: FORMAT, taken, host, data_dir, projects: Vec::new(), files }
         }
 
         /// What the backup taken at `new` keeps and removes as it prunes, by when each was taken.
         fn pruned_by(&self, new: i64, keep: usize) -> Result<[Vec<String>; 2]> {
             let to = self.to.path();
-            let Pruned { kept, removed, .. } = prune(to, &to.join(new.to_string()), &Backups::manifest(new), keep)?;
+            let new = to.join(new.to_string());
+            let Pruned { kept, removed, .. } = prune(to, &new, &read_manifest(&new)?, keep)?;
             assert!(kept.iter().all(|path| path.exists()) && !removed.iter().any(|path| path.exists()));
             Ok([kept, removed].map(|paths| {
                 paths.iter().map(|path| path.strip_prefix(to).expect("in it").display().to_string()).collect()
@@ -111,7 +128,7 @@ mod tests {
     /// Two runs at one moment into one folder each find the other's finished backup there.
     #[test]
     fn a_backup_never_removes_one_newer_than_itself() -> Result<()> {
-        let backups = Backups::taken([1, 2])?;
+        let backups = Backups::taken([(1, TheStore), (2, TheStore)])?;
         assert_eq!(backups.pruned_by(1, 1)?, [vec!["2", "1"], vec![]], "the newer run's stays");
         assert_eq!(backups.pruned_by(2, 1)?, [["2"], ["1"]], "and one of the two remains");
         Ok(())
@@ -119,7 +136,25 @@ mod tests {
 
     #[test]
     fn a_newer_backup_takes_one_of_the_places_to_keep() -> Result<()> {
-        assert_eq!(Backups::taken([1, 2, 3])?.pruned_by(2, 2)?, [vec!["3", "2"], vec!["1"]]);
+        let backups = Backups::taken([1, 2, 3].map(|taken| (taken, TheStore)))?;
+        assert_eq!(backups.pruned_by(2, 2)?, [vec!["3", "2"], vec!["1"]]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_backup_with_the_store_removes_older_ones_with_it_and_without() -> Result<()> {
+        let backups = Backups::taken([(1, TheStore), (2, Nothing), (3, TheStore)])?;
+        assert_eq!(backups.pruned_by(3, 1)?, [vec!["3"], vec!["2", "1"]]);
+        Ok(())
+    }
+
+    /// A text at the store's name is what is left where the store is gone, and brings no record back.
+    #[test]
+    fn a_backup_without_the_store_removes_older_ones_without_it_alone() -> Result<()> {
+        for new in [Nothing, AText] {
+            let backups = Backups::taken([(1, TheStore), (2, AText), (3, Nothing), (4, new)])?;
+            assert_eq!(backups.pruned_by(4, 1)?, [["4", "1"], ["3", "2"]]);
+        }
         Ok(())
     }
 }

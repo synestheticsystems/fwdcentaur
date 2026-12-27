@@ -1,9 +1,10 @@
 //! `fwd admin backup` and `fwd admin restore` on the real binary: a backup taken while the daemon
 //! runs and writes restores, into a new folder, every project with its graph as it was at one
 //! moment; `--keep` removes the oldest backups of this data folder in this build's format and nothing
-//! else in the folder; a restored folder holds the store with the signpost to it, and each kind of
-//! record with all it says; and a restore is refused into a folder that is not empty and into the data
-//! folder a daemon serves, which it leaves as it was.
+//! else in the folder, and a backup that does not hold the store removes none that does; a restored
+//! folder holds the store with the signpost to it, and each kind of record with all it says; and a
+//! restore is refused into a folder that is not empty and into the data folder a daemon serves, which
+//! it leaves as it was.
 
 #[path = "common/command.rs"]
 mod command;
@@ -430,7 +431,9 @@ async fn backups_of_a_folder_whose_store_is_gone_remove_each_other_and_none_that
     drop(client);
     assert!(daemon::stop(&paths).await?);
     let take = || printed(&fwd(&paths, &["admin", "backup", "--keep", "1"]).output()?);
+    let an_earlier_one = take()?;
     let with_the_store = take()?;
+    assert_eq!(with_the_store["removed"], json!([an_earlier_one["backup"]]), "both hold the store: {with_the_store}");
     std::fs::remove_file(paths.store_path())?;
 
     let first_without = take()?;
@@ -442,6 +445,12 @@ async fn backups_of_a_folder_whose_store_is_gone_remove_each_other_and_none_that
     let text = fwd_in("text", &paths, &["admin", "backup", "--keep", "1"]).output()?;
     let text = String::from_utf8_lossy(&text.stdout);
     assert!(text.contains("newest first, with --keep 1: "), "two are named, so none says at most one: {text}");
+    let removed = PathBuf::from(second_without["backup"].as_str().expect("the backup's folder"));
+    let removed = removed.file_name().expect("a dated name").to_string_lossy();
+    assert!(
+        text.lines().any(|line| line == format!("Removed, with --keep 1: {removed}")),
+        "an older one stays, so it is not said to be older than those kept: {text}"
+    );
 
     let into = root.path().join("restored");
     let backup = with_the_store["backup"].as_str().expect("the backup's folder");

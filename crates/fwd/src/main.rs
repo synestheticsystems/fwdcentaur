@@ -4961,6 +4961,13 @@ fn backup_text(taken: &backup::Taken) -> String {
         lines
             .push(format!("The daemon does not host this data folder, whose files are copied as they are: {refusal}."));
     }
+    if !taken.beside_the_linked_store.is_empty() {
+        let files: Vec<String> = taken.beside_the_linked_store.iter().map(|path| path.display().to_string()).collect();
+        lines.push(format!(
+            "Not copied, since SQLite would play them into the copy of the store, which is a link: {}. They stay in the data folder, and may hold the last writes of a store that was moved away.",
+            files.join(", ")
+        ));
+    }
     let folder = taken.backup.parent().unwrap_or(&taken.backup);
     lines.push(format!(
         "The backups of this data folder in {}, newest first, with --keep {}: {}",
@@ -4969,7 +4976,7 @@ fn backup_text(taken: &backup::Taken) -> String {
         names(&taken.kept)
     ));
     if !taken.removed.is_empty() {
-        lines.push(format!("Removed as older than those: {}", names(&taken.removed)));
+        lines.push(format!("Removed, with --keep {}: {}", taken.keep, names(&taken.removed)));
     }
     if taken.other_format_left > 0 {
         lines.push(format!(
