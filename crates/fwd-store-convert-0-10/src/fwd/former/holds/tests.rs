@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use super::*;
 use crate::testing::fixture;
-use crate::testing::made_store::{json, string, MadeStore};
+use crate::testing::made_store::{id, json, string, MadeStore};
 
 #[test]
 fn the_fixtures_holds_are_those_that_its_readme_tells_of() {
@@ -79,6 +79,28 @@ fn a_hold_on_a_task_that_names_neither_an_assignee_nor_who_made_it_is_refused() 
     let task = store.task(&[("task.hold", string("Wait for tar.")), ("task.created_by", None)]);
     let refusal = store.refusal();
     assert!(matches!(refusal, Refusal::HoldByNobody { task: of } if of == task), "{refusal}");
+}
+
+/// Who made a task is not taken in the place of an assignee that is no principal: it is not who the task is with.
+#[test]
+fn a_hold_on_a_task_whose_assignee_or_maker_is_no_principal_is_refused() {
+    let nowhere = Id32([7; 32]);
+    let mut store = MadeStore::new();
+    let (project, principal) = (store.project, store.principal);
+    let on_hold = ("task.hold", string("Wait for tar."));
+    store.task(&[on_hold.clone(), ("task.assignee", id(principal)), ("task.created_by", id(project))]);
+    let named = [
+        [("task.assignee", id(project)), ("task.created_by", id(principal))],
+        [("task.assignee", id(nowhere)), ("task.created_by", id(principal))],
+        [("task.assignee", None), ("task.created_by", id(project))],
+    ];
+    let tasks = named.map(|[assignee, maker]| store.task(&[on_hold.clone(), assignee, maker]));
+    let of_nobody = |refusal: &Refusal| match refusal {
+        Refusal::HoldByNobody { task } => Some(*task),
+        _ => None,
+    };
+    let refused: Vec<Id32> = store.refused().iter().filter_map(of_nobody).collect();
+    assert_eq!(refused, tasks);
 }
 
 #[test]

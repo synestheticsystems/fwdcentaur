@@ -86,6 +86,7 @@ impl Holds {
                 _ => None,
             };
             let by = named(assignee).or_else(|| named(maker));
+            let by = by.filter(|by| kinds.kind(by) == Some(Kind::Principal));
             if status.is_none() {
                 refused.push(Refusal::HoldOnNoStatus { task: record.id });
             }

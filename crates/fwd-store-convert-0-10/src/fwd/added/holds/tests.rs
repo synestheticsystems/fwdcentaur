@@ -7,7 +7,7 @@ use crate::carry::translation::Present;
 use crate::fwd::added::tests::form;
 use crate::testing::converted::{Converted, FIXTURE, UNMARKED};
 use crate::testing::fixture::{self, ToldHold};
-use crate::testing::made_store::{id, string, MadeStore};
+use crate::testing::made_store::MadeStore;
 
 /// The two folders whose stores are converted, each with its conversion and what its README tells.
 fn told() -> [(&'static Converted, Vec<ToldHold>); 2] {
@@ -128,20 +128,6 @@ fn a_task_that_was_open_or_in_progress_gets_the_status_on_hold_after_its_last_ev
             assert!(!event.operations().memberships().any(|Membership::Add(_)| true));
         }
     }
-}
-
-#[test]
-fn the_comment_names_an_assignee_who_is_no_record_by_the_id_that_the_task_has() {
-    let mut store = MadeStore::new();
-    let nobody = Id32([3; 32]);
-    let task = store.task(&[("task.hold", string("Wait for tar.")), ("task.assignee", id(nobody))]);
-    let conversion = store.converted();
-    let task = conversion.translation.record_ids[&task];
-    let comments = conversion.added.in_order.iter().map(|comment| Present::of([comment]));
-    let mut of_the_task = comments.filter(|comment| comment.values.values().any(|value| *value == Value::Ref(task)));
-    let by = PropertyId::EntityId(property::<Created>("by"));
-    let expected = Value::Ref(EntityId::from_bytes(nobody.0));
-    assert_eq!(of_the_task.next().unwrap().value(&by), Some(&expected));
 }
 
 /// Such a store need not define what a task is.

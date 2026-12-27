@@ -129,8 +129,8 @@ A store of fwd's:
   its first, or an undone conversation that is in another component too or has an event that writes what was
   not made for a conversation;
 - with a record of no kind that fwd writes, or of two; one that names no project that is carried, or two;
-- with a task on hold whose reason is blank, or that names neither an assignee nor who made it, or a message
-  that says already that it is such a reason;
+- with a task on hold whose reason is blank, or whose assignee, or who made it where it has none, is no principal,
+  or a message that says already that it is such a reason;
 - that lacks one of fwd's own properties under which the conversion writes what it adds, or has it as another
   kind of value: a store that never had a former id is one. Or whose component labelled `migrated` is not fwd's;
 - with a record that no list of fwd's would find once it is carried, or that fwd could not read: a task
