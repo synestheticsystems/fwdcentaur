@@ -162,7 +162,8 @@ impl Made {
         Survey::read(&OldStore::open(&path)?)
     }
 
-    /// A record's state holds its last-writer-wins values and its texts, and nothing of another backend. The tables have no keys, so that a row can be there twice.
+    /// A record's state holds its last-writer-wins values and its texts, and nothing of another backend. The tables
+    /// have no keys, so that a row can be there twice.
     fn write(&self, db: &Connection) {
         db.execute_batch(
             r#"PRAGMA synchronous = OFF; BEGIN; CREATE TABLE "_ankurah_meta" ("key", "value");
