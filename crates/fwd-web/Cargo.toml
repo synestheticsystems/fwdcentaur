@@ -8,7 +8,8 @@ publish = false
 
 # Its own workspace: this crate only ever targets wasm32-unknown-unknown (trunk builds it into
 # dist/, which `fwd` embeds), so the root workspace excludes it and `cargo build --workspace`
-# there stays native. Its Ankurah crates are of the root workspace's version exactly.
+# there stays native. It asks for the root workspace's version of Ankurah. The two lock files hold
+# the same one: update them together.
 [workspace]
 
 [features]
