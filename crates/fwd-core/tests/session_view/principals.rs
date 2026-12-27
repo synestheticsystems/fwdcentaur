@@ -175,9 +175,9 @@ async fn the_person_is_resolved_once_and_strictly_in_each_project() -> Result<()
 }
 
 /// `--as` finds a person by an id they had before their project was renumbered, whole or by its
-/// first eight characters, as it does by their present id, whichever project keeps the former id
-/// and whichever the view is read through. Two people are named tester in beta, so only the id says
-/// which of them the question asked there waits on.
+/// first eight characters, as it does by their present id, whether the view is read through the
+/// project that keeps the former id or through another. Two people are named tester in beta, so only
+/// the id says which of them the question asked there waits on.
 #[tokio::test]
 async fn a_former_id_names_the_person_its_present_id_does() -> Result<()> {
     let t = two().await?;
@@ -187,19 +187,44 @@ async fn a_former_id_names_the_person_its_present_id_does() -> Result<()> {
     let former = EntityId::random().to_base64();
     formerly(&t.beta, former.clone(), t.their_tester).await?;
 
-    let by_present_id = view(&t.alpha, Reader::Named(&t.their_tester.to_base64())).await?;
-    assert_eq!(rows(&by_present_id, 1, "waits_on_you").len(), 1, "{by_present_id}");
-    for typed in [&former[..], &former[..8]] {
-        let by_former_id = view(&t.alpha, Reader::Named(typed)).await?;
-        assert_eq!(by_former_id["lines"], by_present_id["lines"], "{typed}");
-        assert_eq!(by_former_id["principals"], by_present_id["principals"], "{typed}");
+    for (graph, through) in [(&t.beta, "beta"), (&t.alpha, "alpha")] {
+        let by_present_id = view(graph, Reader::Named(&t.their_tester.to_base64())).await?;
+        assert_eq!(rows(&by_present_id, 1, "waits_on_you").len(), 1, "through {through}: {by_present_id}");
+        for typed in [&former[..], &former[..8]] {
+            let by_former_id = view(graph, Reader::Named(typed)).await?;
+            assert_eq!(by_former_id["lines"], by_present_id["lines"], "{typed} through {through}");
+            assert_eq!(by_former_id["principals"], by_present_id["principals"], "{typed} through {through}");
+        }
     }
     Ok(())
 }
 
+/// The start of a person's present id that is also the start of an id another principal had, in
+/// another project, names neither of them: the view asks for more of the id and shows no one's
+/// questions, rather than those of the person whose present id it starts.
+#[tokio::test]
+async fn a_start_that_a_present_id_and_a_former_one_share_names_no_one() -> Result<()> {
+    let t = two().await?;
+    let question = "Should the primer name the page?";
+    ops::post_message(&t.alpha, t.lead, question, MessagePriority::Now, asking(t.tester)).await?;
+    let start = &t.tester.to_base64()[..8];
+    let by_start = view(&t.alpha, Reader::Named(start)).await?;
+    assert_eq!(rows(&by_start, 0, "waits_on_you").len(), 1, "the start alone names the tester: {by_start}");
+
+    formerly(&t.beta, format!("{start}{}", &EntityId::random().to_base64()[8..]), t.their_lead).await?;
+    let shared = view(&t.alpha, Reader::Named(start)).await?;
+    assert_eq!(
+        shared["lines"],
+        json!(["`--as` starts the ids of more than one principal; give more of it, so nothing here waits on you and nothing can be answered."])
+    );
+    assert!(rows(&shared, 0, "waits_on_you").is_empty(), "{shared}");
+    Ok(())
+}
+
 /// A name some principal has, and a principal's whole present id, say whom the view is for by
-/// themselves, so no former id is asked about either: not one that begins with the name, nor one
-/// that reads as the present id, which would each make the lead a second principal it may name.
+/// themselves, so no former id is asked about either: not one that begins with the name, which
+/// would put the lead in the tester's place, nor one that reads as the present id, which would
+/// make the lead a second principal the id may name.
 #[tokio::test]
 async fn no_former_id_is_asked_about_a_name_or_a_whole_present_id() -> Result<()> {
     let t = two().await?;
