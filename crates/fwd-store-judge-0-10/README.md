@@ -119,7 +119,8 @@ worked out from the old store, and is compared whole: its memberships, its value
 
 - **The definitions of the Commons' present mint.** The new catalog must have those of every component that fwd
   writes or that a carried record is in, and each one that a carried definition names.
-- **The definition of the mark**, a component labelled `migrated`, where the old store does not have it.
+- **The definition of the mark**, a component labelled `migrated`, where the old store does not have it. One that has
+  it without its property `migration`, a last-writer-wins string, or without the declaration of that is a fault.
 - **A former id** for every old record that is of a project and is no former id itself, by which fwd finds the
   record under the id it had. An old record that names no project, or two, is a fault. Every former id, those that
   were there among them, leads to one record alone: by the whole of it in the whole store, and by its first eight

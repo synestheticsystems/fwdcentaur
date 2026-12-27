@@ -1,5 +1,5 @@
 //! The mark that tells what fwd's own programs added from what a person wrote: a component with one word in it.
-//! An old store defines it where such a program ran on it before, and then its definition is carried.
+//! An old store defines it where such a program ran on it before, and then its definition is carried and must be whole.
 
 use super::{text, Added, Rules};
 use crate::findings::{Check, Findings, Side};
@@ -16,14 +16,12 @@ pub struct Mark {
     pub migration: Option<Property>,
 }
 
-/// Checks the definition of the mark among the `added` records, where the old store has none, and gives the
+/// Checks the definition of the mark, among the `added` records where the old store has none, and gives the
 /// others back.
 pub fn check<'a>(rules: &Rules<'_>, added: Added<'a>, findings: &mut Findings) -> (Mark, Added<'a>) {
     let catalog = &rules.new.catalog;
     if let Some(old) = rules.old.catalog.labelled(LABEL).next() {
-        let property = rules.old.catalog.property_of(old, PROPERTY).and_then(|id| rules.translation.definition(id));
-        let component = rules.translation.component(Component::Defined(old));
-        return (Mark { component, migration: property.map(Property::Defined) }, added);
+        return (carried(rules, old, findings), added);
     }
     let component = catalog.labelled(LABEL).next();
     let property = component.and_then(|component| catalog.property_of(component, PROPERTY));
@@ -66,6 +64,28 @@ pub fn check<'a>(rules: &Rules<'_>, added: Added<'a>, findings: &mut Findings) -
     let ids: Vec<Id> = made.iter().filter_map(|(id, ..)| *id).collect();
     let others = added.into_iter().filter(|(id, _)| !ids.contains(id)).collect();
     (Mark { component: component.map(Component::Defined), migration: property.map(Property::Defined) }, others)
+}
+
+/// What the mark that the old store has as `component` became. Its definition is carried as it is, so what it lacks
+/// there the new store lacks too.
+fn carried(rules: &Rules<'_>, component: Id, findings: &mut Findings) -> Mark {
+    let catalog = &rules.old.catalog;
+    let property = catalog.property_of(component, PROPERTY);
+    let is_a_word = property.and_then(|id| catalog.properties.get(&id)).is_some_and(|definition| {
+        definition.backend.as_deref() == Some("lww") && definition.value_type.as_deref() == Some("string")
+    });
+    let is_declared = property.is_some()
+        && catalog
+            .declarations
+            .values()
+            .any(|declaration| declaration.component == Some(component) && declaration.property == property);
+    for (is_there, part) in [(is_a_word, "its property"), (is_declared, "its declaration")] {
+        if !is_there {
+            findings.in_store(Check::MarkNotDefined, Side::Old, Some(component), Some(part.to_owned()));
+        }
+    }
+    let migration = property.and_then(|id| rules.translation.definition(id)).map(Property::Defined);
+    Mark { component: rules.translation.component(Component::Defined(component)), migration }
 }
 
 /// Whether the event makes a definition of this kind that says `entries`, and does nothing else. Ankurah passes over
