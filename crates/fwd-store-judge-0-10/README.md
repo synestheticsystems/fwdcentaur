@@ -21,7 +21,7 @@ folders that are judged, since both are only read. Two runs on the same folders 
 | `verdict.json` | `passed`, and the SHA-256 that the two stores had when they were read: `old_store_sha256`, `new_store_sha256`. It is written last, and a judgement that comes to no end leaves none. |
 | `record-map.tsv` | every old record that has a partner, with it |
 | `event-map.tsv` | every old event that has a partner, with it, their generation and their records |
-| `not-carried.tsv` | every old record that is not carried, with the reason, and the id that a definition has in the Commons now. The new store must have a definition of that id only where fwd writes its component, a carried record is in that component or a carried definition names that id, and may have no kind of edge |
+| `not-carried.tsv` | every old record that is not carried, with the reason, and the id that a definition has in the Commons now. The new store must have a definition of that id only where fwd writes its component, a carried record is in that component or a carried definition names that id, and must have no kind of edge |
 | `counts.tsv` | the new records of each kind in each project, and over every project of the kinds that fwd reads so; and the old records and events, those that were carried, those that were not for each reason, and, where there are any, those that should have a partner and have none |
 | `report.txt` | the rest: every count, every check with the number of places where it does not hold, and each place by its old id, its new id and the name of the property, the component, the file or the folder, never by a value |
 
