@@ -1,4 +1,5 @@
-use yrs::Text;
+use yrs::updates::decoder::Decode;
+use yrs::{ReadTxn, Text, Transact, Update};
 
 use super::Edit;
 use crate::store::text::writing::{edits, KEY};
@@ -34,6 +35,27 @@ fn edits_that_differ_in_a_letter_a_writer_a_place_or_a_deletion_are_not_equal() 
     };
     assert_ne!(read(&second(0, 0)[1]), read(&second(5, 0)[1]));
     assert_ne!(read(&second(0, 1)[2]), read(&second(0, 2)[2]));
+}
+
+#[test]
+fn an_edit_that_names_the_writers_of_its_deletions_in_another_order_is_the_same() {
+    let board = edits(3, &[&|t, x| t.push(x, "board")]).remove(0);
+    // Each of two writers adds a letter to the board and takes it away again.
+    let [one, other] = [8, 16].map(|writer| {
+        let document = yrs::Doc::with_client_id(writer);
+        document.transact_mut().apply_update(Update::decode_v2(&board).unwrap()).unwrap();
+        let before = document.transact().state_vector();
+        let text = document.get_or_insert_text(KEY.to_string().as_str());
+        text.push(&mut document.transact_mut(), "s");
+        text.remove_range(&mut document.transact_mut(), 5, 1);
+        let edit = document.transact().encode_diff_v2(&before);
+        edit
+    });
+    // `yrs` writes these two in the order it was given them, which it does not with every two writers.
+    let [first, second] = [[&one, &other], [&other, &one]].map(|pair| yrs::merge_updates_v2(pair).unwrap());
+    assert_ne!(first, second);
+    assert_eq!(read(&first), read(&second));
+    assert_ne!(read(&first), read(&one));
 }
 
 #[test]
