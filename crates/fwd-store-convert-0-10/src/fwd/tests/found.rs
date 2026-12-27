@@ -159,8 +159,10 @@ fn a_selection_of_messages_by_their_thread_and_by_their_author_gives_the_former_
         let values = messages.iter().filter_map(|message| message.value(&property));
         values.map(|value| if let Value::EntityId(id) = value { *id } else { panic!("{value:?}") }).collect()
     };
-    let (threads, authors) = (named("message.thread"), named("message.author"));
+    let (threads, mut authors) = (named("message.thread"), named("message.author"));
     assert!(!threads.is_empty() && authors.len() > 1);
+    let holds = &FIXTURE.conversion.holds.standing;
+    authors.extend(holds.iter().map(|hold| hold.by));
     through_a_node(&FIXTURE.store(), |context| async move {
         for (name, property, values) in [("thread", "message.thread", threads), ("by", "message.author", authors)] {
             for value in values {
@@ -170,7 +172,9 @@ fn a_selection_of_messages_by_their_thread_and_by_their_author_gives_the_former_
                 let mut expected = having(&names, &messages, property, value);
                 let by = PropertyId::EntityId(commons::property::<Created>("by"));
                 if name == "by" {
-                    expected.extend(added("message", &by, FIXTURE.new_id(&value)));
+                    let comments = added("message", &by, FIXTURE.new_id(&value));
+                    assert_eq!(comments.len(), holds.iter().filter(|hold| hold.by == value).count(), "{selection}");
+                    expected.extend(comments);
                 }
                 assert_eq!(found, expected, "{selection}");
             }

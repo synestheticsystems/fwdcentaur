@@ -49,21 +49,30 @@ fn a_store_whose_catalog_has_no_mark_gets_its_three_definitions() {
 }
 
 #[test]
-fn the_messages_of_the_fixture_that_hold_each_property_are_counted_with_the_comments_of_holds() {
-    let messages = MadeStore::new().converted().expected.messages;
+fn the_messages_that_hold_each_property_are_counted_with_the_comments_of_holds() {
+    let mut store = MadeStore::new();
+    // The fixture has none with a scope, and as many that reply as are in a thread. With these, no two of the
+    // properties that only some messages hold are held by as many.
+    let message = id(store.first_in("message"));
+    let reply_in_a_thread = [("message.thread", message.clone()), ("message.reply_to", message)];
+    store.message(&[("message.scope", id(store.first_in("scope")))]);
+    store.message(&reply_in_a_thread[..1]);
+    store.message(&reply_in_a_thread);
+    store.message(&reply_in_a_thread);
+    let messages = store.converted().expected.messages;
     assert_eq!((messages.edited, messages.closed), (2, 1));
     let counts: Vec<_> = messages.selections.counts().collect();
     let expected = [
-        ("project", 27 + 14),
-        ("by", 27 + 14),
-        ("status", 27 + 14),
-        ("context", 27 + 14),
+        ("project", 27 + 4 + 14),
+        ("by", 27 + 4 + 14),
+        ("status", 27 + 4 + 14),
+        ("context", 27 + 4 + 14),
         ("task", 12 + 14),
         ("anchor", 3),
-        ("scope", 0),
+        ("scope", 1),
         ("decision", 4),
-        ("reply_to", 3),
-        ("thread", 3),
+        ("reply_to", 3 + 2),
+        ("thread", 3 + 3),
     ];
     assert_eq!(counts, expected);
 }
