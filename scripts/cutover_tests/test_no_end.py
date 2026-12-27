@@ -148,10 +148,11 @@ class DaemonsThatAreSlowToEnd(CutoverTest):
                     self.end_it_by_hand_and_go_forward(machine, daemon["pid"])
 
     def undone_with_a_daemon_that(self, fault, direction, stop_wait):
-        """A run that starts a daemon which never answers and, once the undo asks it to end, has `fault`."""
+        """A run that starts a daemon which listens, though no answer of it comes, and which has `fault` once the undo
+        asks it to end."""
         machine = self.switchable("ankurah-0.10", direction)
         incoming = machine.new if direction == "forward" else machine.old
-        machine.faults = [f"{incoming}:silent", f"{incoming}:{fault}"]
+        machine.faults = [f"{incoming}:unseen", f"{incoming}:{fault}"]
         ended = machine.cutover(direction, stop_wait=stop_wait, start_wait=1)
         self.assert_undone(machine, ended, undone(direction))
         self.assert_has_a_row_by_hand(direction, "the daemon it started did not answer within", ended.said)
@@ -162,13 +163,16 @@ class DaemonsThatAreSlowToEnd(CutoverTest):
     def test_an_undo_kills_a_daemon_it_started_once_that_has_had_its_time_to_end(self):
         for direction in DIRECTIONS:
             with self.subTest(direction=direction):
-                _, ended = self.undone_with_a_daemon_that("never-ends", direction, stop_wait=2)
+                machine, ended = self.undone_with_a_daemon_that("never-ends", direction, stop_wait=2)
                 self.assertRegex(ended.said, r"killed the daemon it started \(pid \d+\), which had not ended after 2 s")
+                log = machine.path("data.new") / "store-0.10.sqlite-wal" if direction == "forward" else machine.path("data.old") / "store.sqlite-wal"
+                self.assertIn(f"{log} belongs with its database", ended.said)
 
     def test_an_undo_waits_for_a_daemon_that_is_late_to_end_and_leaves_no_log_beside_the_original(self):
         machine, ended = self.undone_with_a_daemon_that("late-to-end", "back", stop_wait=60)
         self.assertNotIn("killed", ended.said.replace("is killed after that", ""))
         self.assertEqual(list(machine.path("data.old").glob("store.sqlite-*")), [])
+        self.assertNotIn("belongs with its database", ended.said)
 
     def end_it_by_hand_and_go_forward(self, machine, pid):
         log = machine.data / "store.sqlite-wal"

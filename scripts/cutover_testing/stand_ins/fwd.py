@@ -2,9 +2,9 @@
 
 Its store is a file that begins as an SQLite database does and names the build that wrote it, and a
 daemon of another build refuses it, as fwd's do. While a daemon serves it, and after one that was
-killed, a write-ahead log stands beside it. `note` and `task create` are a client's writes, and `init`
-registers a project by the id it is given, each with the same records. No call can be made in a folder
-that holds the file `broken-worktree`.
+killed or that a SIGTERM met before it listened, a write-ahead log stands beside it. `note` and
+`task create` are a client's writes, and `init` registers a project by the id it is given, each with the
+same records. No call can be made in a folder that holds the file `broken-worktree`.
 
 STAND_IN_FAULTS makes one build fail in a named way, as `<build>:<fault>`. Of a call that CALLS names,
 `hangs-at-<call>` has it answer and then not end, and `fails-at-<call>` has it do nothing but end with an
@@ -220,7 +220,6 @@ def end(*_):
 
 def serve():
     lifetime = lock("daemon.lock", wait=0)
-    signal.signal(signal.SIGTERM, end)
     if faulty("tries-for-long"):  # to open its store
         time.sleep(3)
     read_store()
@@ -235,10 +234,11 @@ def serve():
         projects = []
     write_ahead_log = os.path.join(data, f"{STORE}-wal")
     open(write_ahead_log, "a").close()
-    if not faulty("silent"):
-        write_port_file({"pid": os.getpid(), "build": BUILD, "projects": projects})
     served, writes_checkouts = os.stat(data).st_ino, faulty("writes-checkouts-once-moved")
     try:
+        if not faulty("silent"):
+            signal.signal(signal.SIGTERM, end)  # which ends it at once until it listens, as it does fwd's daemon
+            write_port_file({"pid": os.getpid(), "build": BUILD, "projects": projects})
         while os.path.exists(runtime):  # a scratch machine that is gone needs no daemon
             if writes_checkouts and os.stat(data).st_ino != served:
                 write_checkouts(projects[0]["id"])

@@ -28,12 +28,13 @@ def undo(machine, lifetime, progress, uninstall, resting_folder, incoming_folder
     if progress.daemon is not None and progress.daemon.poll() is None:
         pid = progress.daemon.pid
         say(f"asked the daemon it started (pid {pid}) to end; its process has {machine.stop_wait} s, and is killed after that")
+        # The daemon stops in order on this only once it listens. Before that the signal ends it at once, as the kill
+        # below does: what it had not folded into the store yet then stays in a write-ahead log beside it.
         progress.daemon.terminate()
         try:
             progress.daemon.wait(machine.stop_wait)
             say(f"ended the daemon it started (pid {pid})")
         except subprocess.TimeoutExpired:
-            # What it had not folded into the store yet stays in a write-ahead log beside it.
             progress.daemon.kill()
             progress.daemon.wait()
             say(f"killed the daemon it started (pid {pid}), which had not ended after {machine.stop_wait} s")
@@ -59,6 +60,8 @@ def undo(machine, lifetime, progress, uninstall, resting_folder, incoming_folder
     say(f"undone: what this run changed at {machine.data} and {machine.installed} is put back; the incoming folder is at {incoming_folder}")
     if progress.daemon is not None:
         say(f"a daemon was started on {incoming_folder}, so a command can have written to it: move it aside if its name is needed, and never remove it")
+        for log in sorted(incoming_folder.rglob("*.sqlite-wal")):
+            say(f"{log} belongs with its database: the last of what the daemon wrote can be in this file alone, so the two stay together")
         say_where_its_log_is(incoming_folder)
     # Another can have begun since that look, on either folder.
     machine.tell_of_other_daemons(

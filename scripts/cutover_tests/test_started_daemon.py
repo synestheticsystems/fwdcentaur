@@ -29,6 +29,21 @@ class RunsWhoseDaemonEnds(CutoverTest):
                 self.assert_undone(machine, ended, undone(direction))
                 self.assert_has_a_row_by_hand(direction, f"exited with status {-signal.SIGKILL}", ended.said)
 
+    def test_the_log_that_a_daemon_leaves_which_ends_before_it_listens_is_told_to_belong_with_its_database(self):
+        for direction, resting, name in (("forward", "data.new", "store-0.10.sqlite-wal"), ("back", "data.old", "store.sqlite-wal")):
+            with self.subTest(direction=direction):
+                machine = self.switchable("ankurah-0.10", direction)
+                machine.faults = [f"{machine.new if direction == 'forward' else machine.old}:silent"]
+                script = machine.start_cutover(direction)
+                wait_until((machine.data / name).exists, "the daemon to open its store")
+                script.send_signal(signal.SIGTERM)
+                said, _ = script.communicate(timeout=60)
+                self.assert_undone(machine, Ended(script.returncode, said), undone(direction))
+                log = machine.path(resting) / name
+                self.assertTrue(log.exists(), said)
+                self.assertIn(f"{log} belongs with its database", said)
+                self.assert_has_a_row_by_hand(direction, "belongs with its database", said)
+
     def test_a_daemon_that_ended_after_it_had_answered_is_not_said_to_serve(self):
         for direction, (_, changes, _, incoming) in DIRECTIONS.items():
             with self.subTest(direction=direction):
