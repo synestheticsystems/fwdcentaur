@@ -190,7 +190,7 @@ fn short(id: &str) -> &str {
 }
 
 /// Waits for the next hour of the clock where this one ends within a minute, so that what a test touches
-/// twice it touches in one.
+/// twice it touches in one, and what it wrote down is of the day that [`today`] gives after it.
 fn early_in_an_hour() {
     let left = 3_600_000 - fwd_core::now_ms().rem_euclid(3_600_000);
     if left < 60_000 {
@@ -225,16 +225,17 @@ fn the_list_holds_the_callers_memories_the_sessions_or_the_projects_as_it_is_ask
 }
 
 #[test]
-fn the_list_of_a_session_says_whose_each_memory_is_with_the_guidance_once() -> Result<()> {
+fn the_list_of_a_session_says_to_whom_each_memory_is_attached_with_the_guidance_once() -> Result<()> {
     let s = Scratch::new()?;
+    early_in_an_hour();
     let (leads, sams) = (s.memory(LEAD, RETRY)?, s.memory(SAM, BACKOFF)?);
     let sams_too = s.memory(SAM, "The cap is read once, at the start")?;
     let day = today();
-    let whose = format!("not attached to you: attached to @impl-sam (implementer, widgets) since {day}");
+    let to_sam = format!("not attached to you: attached to @impl-sam (implementer, widgets) since {day}");
     let expected = [
         GUIDANCE_FOR_LIST.to_string(),
-        format!("{} {whose}: The cap is read once, at the start", short(&sams_too)),
-        format!("{} {whose}: {BACKOFF}", short(&sams)),
+        format!("{} {to_sam}: The cap is read once, at the start", short(&sams_too)),
+        format!("{} {to_sam}: {BACKOFF}", short(&sams)),
         format!("{} {RETRY}\n", short(&leads)),
     ];
     assert_eq!(s.text(LEAD, &["memory", "list", "--session"])?, expected.join("\n"));
@@ -259,7 +260,9 @@ fn a_list_asked_for_by_a_command_that_acts_as_no_one_is_refused() -> Result<()> 
     let unstamped = [("CLAUDE_CODE_SESSION_ID", S1)];
     let list = |flags: &[&str]| s.run_with(&s.widgets, &unstamped, &[&["memory", "list"], flags].concat(), "");
     for flags in [&[][..], &["--session"]] {
-        assert!(!list(flags)?.status.success(), "{flags:?}");
+        let refused = list(flags)?;
+        let why = String::from_utf8_lossy(&refused.stderr);
+        assert!(!refused.status.success() && why.contains("it carries no agent's stamp"), "{flags:?}: {why}");
     }
     let all = list(&["--all", "--format", "text"])?;
     assert!(all.status.success() && String::from_utf8(all.stdout)?.contains(short(&leads)));
@@ -450,6 +453,7 @@ fn a_touch_that_is_not_written_says_which_stands_and_what_for() -> Result<()> {
 #[test]
 fn a_memory_that_is_not_the_readers_says_so_before_anything_else() -> Result<()> {
     let s = Scratch::new()?;
+    early_in_an_hour();
     let env = [("FWD_CLAUDE_SESSION", S1), ("FWD_CLAUDE_AGENT", "a1")];
     let create = ["--format", "json", "memory", "create", RETRY, "--why", WHY, "--description", "-"];
     let made = s.run_with(&s.widgets, &env, &create, "- reads only\n- never a write\n")?;
@@ -502,6 +506,39 @@ async fn a_memory_is_detached_from_neither_of_two_that_share_the_name_given() ->
     let by_id = ["memory", "detach", "--reason", "merged", "--from", short(sam), &sams];
     let detached = s.json(&s.widgets, None, &by_id)?;
     assert_eq!(detached[0]["detached_from"], json!([{"id": sam, "handle": "impl-sam"}]));
+    Ok(())
+}
+
+/// A memory withdrawn by the lead, attached to impl-sam still, says how it ended, when, by whom and why
+/// before where it stands, in `show` and in the project's list, and holds each of those as JSON.
+#[tokio::test]
+async fn a_memory_that_has_ended_says_how_before_where_it_stands() -> Result<()> {
+    let s = Scratch::new()?;
+    early_in_an_hour();
+    let sams = s.memory(SAM, RETRY)?;
+    let shown = s.json(&s.widgets, LEAD, &["whoami"])?;
+    let lead = shown["principal"]["id"].as_str().ok_or_else(|| anyhow!("no principal in {shown}"))?;
+    let (at, why) = (1_796_126_400_000, "version 0.25 retries nothing");
+    let closed = Closed {
+        closed: Some(Timestamp::from_unix_millis(at)),
+        by: Some(Ref::new(entity(lead)?)),
+        outcome: Some("withdrawn".into()),
+        reason: Some(why.into()),
+    };
+    s.end(&sams, closed).await?;
+
+    let ended = format!("{} withdrawn on {} by @lead-ines: \"{why}\"", short(&sams), fwd_core::decision_log::date(at));
+    let to_sam = format!("not attached to you: attached to @impl-sam (implementer, widgets) since {}", today());
+    let shown = s.text(LEAD, &["memory", "show", &sams])?;
+    assert_eq!(shown.lines().next(), Some(format!("{ended}; {to_sam}; {GUIDANCE}").as_str()));
+    let all = s.text(LEAD, &["memory", "list", "--all"])?;
+    assert_eq!(all, format!("{GUIDANCE_FOR_LIST}\n{ended}; {to_sam}: {RETRY}\n"));
+    let to_you = s.text(SAM, &["memory", "show", &sams])?;
+    assert_eq!(to_you.lines().next(), Some(format!("{ended}; attached to you since {}", today()).as_str()));
+
+    let shown = s.json(&s.widgets, LEAD, &["memory", "show", &sams])?;
+    let kept = ["status", "closed", "closed_by", "closed_by_handle", "closed_reason"].map(|key| &shown[key]);
+    assert_eq!(kept, [&json!("withdrawn"), &json!(at), &json!(lead), &json!("lead-ines"), &json!(why)]);
     Ok(())
 }
 
