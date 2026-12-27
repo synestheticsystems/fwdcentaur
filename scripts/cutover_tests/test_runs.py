@@ -51,6 +51,8 @@ class RunsThatEndWell(CutoverTest):
                 for program in programs:
                     self.assertIn(f"SHA-256 {sha256(program)}  {program}\n", before)
                 self.assertIn(f"{PROJECT}: tasks, relations, decisions (4, 2, 1)", before)
+                self.assertIn(f"{machine.data} is now the incoming folder", ended.said)
+                self.assert_said_as_the_steps_by_hand_have_it("is now the incoming folder", ended.said, "1. Name the paths")
 
     def test_the_tool_is_called_with_what_its_hop_gives_it_while_both_locks_are_held(self):
         for hop, its in HOPS.items():

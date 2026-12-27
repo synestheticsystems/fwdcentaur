@@ -1,6 +1,7 @@
 """The commands of cutover-ankurah-0.10-by-hand.md where no run was killed, and the limits that it names."""
 
 import os
+import shutil
 import signal
 import subprocess
 import threading
@@ -55,6 +56,17 @@ class StepsByHandWithoutAKill(CutoverTest):
         machine.start_daemon()
         steps.run("Undo `forward`")
         self.assert_rests(machine, {"data": "original", "fwd": "old", "data.aside": "converted"})
+
+    def test_the_undo_of_a_forward_leaves_the_daemon_of_another_folder_at_work(self):
+        machine = self.machine("ankurah-0.10", NEW_PAIR)
+        another = machine.data.with_name(f"{machine.data.name}.another")
+        shutil.copytree(machine.data, another)
+        machine.start_daemon(FWD_DATA_DIR=str(another))
+        serving = machine.daemon()
+        said = StepsByHand(self, machine).run("Undo `forward`", does="nothing", fails=True)
+        self.assert_said_as_the_steps_by_hand_have_it("does not name --data-dir", said, "Undo `forward`")
+        self.assertEqual(machine.daemon(), serving)
+        self.assert_rests(machine, NEW_PAIR, serving="new")
 
     def test_the_undo_of_a_forward_goes_no_further_while_a_daemon_serves_the_original_by_either_name_that_it_rests_under(self):
         for standing, name, program in ((NEW_PAIR, "data.old", "fwd.old"), (FORWARD_EXCHANGED, "data.new", "fwd")):

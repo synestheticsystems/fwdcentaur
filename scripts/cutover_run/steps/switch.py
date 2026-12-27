@@ -4,7 +4,7 @@ import os
 import signal
 import sys
 
-from cutover_run.machine import NoDaemon, files_beside_stores, is_a_daemon_of
+from cutover_run.machine import NoDaemon, files_beside_stores
 from cutover_run.steps.undo import Progress, paths_now, say_where_its_log_is, undo
 from cutover_run.system import folders, locks, programs, signals
 from cutover_run.words import Failure, in_words, say
@@ -23,9 +23,7 @@ def switch(machine, hop, back_up, make_incoming, install, uninstall, resting_fol
             f"no daemon answers through {machine.runtime} ({error}): run any fwd command to start it, so that this script can "
             "confirm which folders it serves (or pass --runtime-dir)"
         ) from None
-    serving = programs.processes().get(status["pid"], "no process has that id")
-    if not is_a_daemon_of(serving, machine.data):
-        raise SystemExit(f"the daemon (pid {status['pid']}) that answers through {machine.runtime} does not name --data-dir {machine.data}: {serving}")
+    machine.refuse_a_daemon_of_another_folder(status["pid"])
     in_place_by_turns = (machine.data, incoming_folder)
     machine.refuse_other_daemons(in_place_by_turns, own=status["pid"])
     projects = {project["id"] for project in status.get("projects", [])}

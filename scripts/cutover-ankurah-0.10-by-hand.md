@@ -26,9 +26,14 @@ this order.
 ## 1. Name the paths
 
 Each command below is pasted into the shell in which these are set. `new_fwd` and `backups` are what
-the run was given as `--staged` and `--backups`; `scripts` is the folder of `cutover.py`. If the run
-was given `--data-dir` or `--installed`, `data` or `fwd` is that; if it was given `--runtime-dir`, set
-and export `FWD_RUNTIME_DIR` to it as well.
+the run was given as `--staged` and `--backups`; `scripts` is the folder of `cutover.py`, and `fwd` is what
+the run was given as `--installed`, if it was.
+
+`data` is the folder that the run itself names, where it says that it is `converting` that folder `into` another
+or that it `is now the incoming folder`. It need not be the standard one that stands below: the run takes it from
+`--data-dir`, or else from an `FWD_DATA_DIR` that its shell had. The runtime folder is the run's too. It came from
+`--runtime-dir`, or else from an `FWD_RUNTIME_DIR` of that shell: set and export `FWD_RUNTIME_DIR` to it. If the run
+had neither, `unset FWD_RUNTIME_DIR` and paste in a shell that has the run's `TMPDIR`, under which the folder is then.
 
 Give each as a whole path, from `/` on. The first line leaves the folder in which the shell stands, since a
 command of `fwd` looks up the project of that folder and ends with an error where it cannot be told.
@@ -155,6 +160,7 @@ A `forward` that is run again is given another `--report`, and
 | --- | --- | --- |
 | the daemon `was asked to stop, and its process is still there` | either | Both locks are released and nothing is backed up or converted. The script does not signal the daemon. Under load it can need long to end: `ps -p <pid>`, with the id that the script names, shows whether it is still there, and `--stop-wait` gives it more than 300 seconds. If it never ends, `kill <pid>`, and after that `kill -9 <pid>`, which can leave a write-ahead log: the row for `store.sqlite-wal`. |
 | no `fwd daemon stop` `is known to have reached the daemon` | either | The daemon serves as before. It can be sound and only slow to answer, so do not `kill` it for this. Run the same command again when the Mac is less busy. |
+| that the daemon that answers `does not name --data-dir` with the data folder | either | The runtime folder is that of another data folder's daemon, or a command that had an `FWD_DATA_DIR` of its own started one through this one. The script did not stop it. Give the run the `--data-dir` and the `--runtime-dir` that belong together, or end that daemon by `"$fwd" daemon stop`. Any `fwd` command starts the data folder's then. Run the same command again. |
 | the data folder, or the one that is to take its place, `is served through another runtime folder` | either | A second daemon has the folder open. A command that had a `TMPDIR` or an `FWD_RUNTIME_DIR` of its own started it, as one can that looked into the resting folder, and the script's locks do not hold it off. End the process that the line names, and no other: `kill <pid>`, once, and wait until `ps -p <pid>` lists it no more. Then run the same command again. If a second daemon is there again, a session still has that variable: find it first. Where the line begins with `to read`, that daemon can have begun before the undo put the folders back. What was written through it is then in the folder that the line names last, and nowhere else. |
 | `the bootstrap lock at` a path `is held by another process` | either | Another command was starting a daemon, or looking for one, for more than 60 seconds. The daemon was not stopped. Run the same command again. |
 | that another daemon `took the place of the one that was looked at` | either | The daemon ended between the script's first look and its lock, and a command started the next one. That one was not stopped, and serves as before. Run the same command again, which looks at it anew. |
@@ -337,9 +343,13 @@ only in the folder that is set aside. `cutover.py back --hop ankurah-0.10` goes 
 The script's own function undoes it, as the script would have. It takes both locks first, so that no
 other command starts a daemon meanwhile, stops a daemon that answers, and waits for one that still tries
 to open the folder: for each lock 60 seconds at most. It says `nothing changed` and why where it does not
-get one, and then the whole block is pasted again. The two folders are exchanged in one step: were `$data`
-to name nothing for a moment, a command could make an empty folder there. The converted folder is then
-moved aside.
+get one, and then the whole block is pasted again. It says so too where the daemon that answers
+`does not name --data-dir` with `$data`: that one serves another folder, and is not stopped. Then `data` or the
+runtime folder is not the run's, and [step 1](#1-name-the-paths) says which they are; or, where both are, a command
+that had an `FWD_DATA_DIR` of its own started it: end it by `"$fwd" daemon stop`, and paste the block again.
+
+The two folders are exchanged in one step: were `$data` to name nothing for a moment, a command could make an
+empty folder there. The converted folder is then moved aside.
 
 ```sh
 original="$data.c8df01cc"

@@ -101,6 +101,13 @@ class Machine:
         if answering not in (None, pid):
             raise Failure(f"another daemon (pid {answering}) took the place of the one that was looked at (pid {pid}): run this again")
 
+    def refuse_a_daemon_of_another_folder(self, pid):
+        """For the daemon that answers through the runtime folder, before it is asked to stop: the runtime
+        folder alone does not tell which data folder it serves."""
+        command = programs.processes().get(pid, "no process has that id")
+        if not is_a_daemon_of(command, self.data):
+            raise Failure(f"the daemon (pid {pid}) that answers through {self.runtime} does not name --data-dir {self.data}: {command}")
+
     def other_daemons(self, folders, own=None):
         """The process ids of each of these folders' daemons beside `own`, the one of this runtime folder, by
         the folder; one that has none is left out."""

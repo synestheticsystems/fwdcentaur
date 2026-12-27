@@ -79,6 +79,7 @@ def undo_forward_by_hand(hop, data, installed):
         bootstrap.take(locks.LOCK_WAIT)
         answering = machine.answering()
         if answering is not None:
+            machine.refuse_a_daemon_of_another_folder(answering)
             machine.stop_daemon(answering)
         lifetime.take(locks.LOCK_WAIT)
         machine.refuse_other_daemons((machine.data, old_rest, converted))  # the original can rest under either name
