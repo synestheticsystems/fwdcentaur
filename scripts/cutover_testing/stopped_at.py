@@ -31,6 +31,7 @@ CHANGES = {
     "start": (machine.Machine, "start_daemon"),
     "answer": (machine.Machine, "await_answer"),
     "release": (locks.Lock, "release"),
+    "letting go": (locks, "let_go"),
     "holding back of signals": (signals, "hold_signals_back"),
 }
 # The limits that a test can have shorter, by the module that reads each.

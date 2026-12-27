@@ -66,6 +66,26 @@ class RunsStopped(CutoverTest):
                     self.assertNotIn("nothing was changed", ended.said)
                     self.assert_rests(machine, changes[-1][2], serving=incoming)
 
+    def test_a_lock_whose_last_release_fails_leaves_a_run_that_ended_well(self):
+        for direction, (_, changes, _, incoming) in DIRECTIONS.items():
+            with self.subTest(direction=direction):
+                machine = self.switchable("ankurah-0.10", direction)
+                ended = machine.cutover(direction, at("letting go", "after", "failure", call=LAST_RELEASE))
+                self.assertEqual(ended.status, 0, ended.said)
+                self.assertNotIn("nothing was changed", ended.said)
+                self.assertIn("the bootstrap lock was not released as it should be: made to fail after the letting go", ended.said)
+                self.assert_rests(machine, changes[-1][2], serving=incoming)
+
+    def test_a_signal_as_the_lifetime_lock_is_released_is_undone(self):
+        for direction in DIRECTIONS:
+            for side in ("before", "after"):
+                with self.subTest(direction=direction, side=side):
+                    machine = self.switchable("ankurah-0.10", direction)
+                    ended = machine.cutover(direction, at("letting go", side, "SIGTERM"))
+                    self.assertIn("FAILED: received SIGTERM", ended.said)
+                    self.assertEqual(ended.said.count("holding the lifetime lock"), 2, "by the switch and by its undo")
+                    self.assert_undone(machine, ended, undone(direction))
+
     def test_a_kill_between_any_two_changes_leaves_what_the_steps_by_hand_finish(self):
         for hop, direction, change, before, after in self.changes():
             for side, standing in self.kills(change, before, after, last="answer"):

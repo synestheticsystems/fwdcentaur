@@ -66,7 +66,8 @@ def switch(machine, hop, back_up, make_incoming, install, uninstall, resting_fol
         install(progress)
         version = programs.answer_to(lambda: machine.fwd("--version")).strip()
         say(f"installed {machine.installed} ({version})")
-        lifetime.release()
+        with signals.uninterrupted():
+            lifetime.release()
         with signals.uninterrupted():
             progress.daemon = machine.start_daemon()
         status = machine.await_answer(progress)
