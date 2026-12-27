@@ -299,14 +299,16 @@ impl FormerIdLookups {
     /// Which record `id` names now: its own when the page lists a record by it (`standing`), and
     /// else what the daemon was asked and has answered of it says ([`Asked::names_now`]). The reader
     /// running now names `id` until it runs again or leaves the page, and runs again when the daemon
-    /// answers for it. Outside any reader, as in an event handler, the daemon is asked nothing: the
-    /// page can tell the record of an id it lists one by, and of no other.
+    /// answers for it. Outside any reader, as in an event handler, the daemon is asked nothing: of
+    /// an id the page does not list, the page can tell what a reader that names it was answered, as
+    /// the Inbox does when it reads aloud the card whose line has asked (`cards.rs`), and no more.
     pub(super) fn names_now(&self, id: EntityId, standing: Standing) -> NamesNow {
         // Nothing would give the id back where no reader runs, so it is not named.
         if Owner::current().is_none() {
             return match standing {
                 Standing::Listed => NamesNow::Record(id),
-                Standing::Loading | Standing::NotListed => NamesNow::Waiting,
+                Standing::Loading => NamesNow::Waiting,
+                Standing::NotListed => lock(&self.asked).names_now(id),
             };
         }
         let met = lock(&self.asked).take(id, standing);

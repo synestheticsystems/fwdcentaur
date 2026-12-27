@@ -332,11 +332,11 @@ fn a_reader_is_told_that_the_page_cannot_tell_which_record_an_id_names_until_it_
 }
 
 /// A lookup made where no reader runs, as in an event handler, has nothing to give the id back when
-/// it is done, so it names none and starts no read. It is told so, and not that the id is its
-/// record's own, unless the page lists a record by it. A settling is on its way, which would ask
-/// about the id, were it named.
+/// it is done, so it names none and starts no read. Of an id the page does not list it is told what
+/// a reader was answered, and else that the page cannot tell, and not that the id is its record's
+/// own. A settling is on its way, which would ask about the id, were it named.
 #[test]
-fn a_lookup_made_outside_a_reader_names_no_id_and_cannot_tell_of_one_the_page_does_not_list() {
+fn a_lookup_made_outside_a_reader_names_no_id_and_cannot_tell_of_one_no_reader_has_an_answer_for() {
     let lookups = FormerIdLookups::default();
     lock(&lookups.asked).take(id(5), Standing::NotListed);
     assert_eq!(lookups.names_now(id(1), Standing::Loading), NamesNow::Waiting);
@@ -345,6 +345,24 @@ fn a_lookup_made_outside_a_reader_names_no_id_and_cannot_tell_of_one_the_page_do
     assert_eq!(lookups.current(id(1), Standing::NotListed), id(1), "as it is");
     assert!(!lock(&lookups.asked).leases.names(id(1)), "nothing would give it back");
     assert_eq!(lookups.next_reads().1, vec![id(5)]);
+}
+
+/// The Inbox reads a selected card aloud from the window's key listener, where no reader runs: the
+/// card's own line, drawn beside it, has asked about the ids its sentence names.
+#[test]
+fn a_lookup_made_outside_a_reader_is_told_what_a_reader_of_the_id_was_answered() {
+    let lookups = FormerIdLookups::default();
+    lock(&lookups.asked).take(id(1), Standing::NotListed);
+    let (asking, _) = lookups.next_reads();
+    assert_eq!(lookups.names_now(id(1), Standing::NotListed), NamesNow::Waiting, "asked, not answered");
+    lookups.read_ended(id(1), asking, FormerIdAnswer::Renumbered(id(9)));
+    assert_eq!(lookups.names_now(id(1), Standing::NotListed), NamesNow::Record(id(9)));
+    assert_eq!(lookups.current(id(1), Standing::NotListed), id(9));
+    assert_eq!(lookups.names_now(id(1), Standing::Loading), NamesNow::Waiting, "its record may be on its way");
+    // The one reader goes, and with it what was answered: the lookups held nothing of the id.
+    assert!(lock(&lookups.asked).give_back(id(1)), "no one else names it");
+    assert_eq!(lookups.next_reads().1, vec![]);
+    assert_eq!(lookups.names_now(id(1), Standing::NotListed), NamesNow::Waiting, "let go");
 }
 
 #[test]
