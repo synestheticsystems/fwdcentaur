@@ -118,8 +118,9 @@ pub fn content(text: &str) -> AnyView {
 /// anything else, a person whose handle is shared included, by the start of its id in double
 /// brackets (`fwd_core::references::editable`), each looked up in the page's standing queries, so
 /// the box shows names a person can read and the edit resolves them to what they named: a handle
-/// two principals share would be refused when the edit is saved. Read inside a closure: which
-/// record an id names now is told to a reader alone (`store::current`).
+/// two principals share would be refused when the edit is saved. Read inside a closure: an id is
+/// asked about for a reader alone, which gives it back when it runs again or goes
+/// (`store::current`).
 pub fn editable(text: &str) -> String {
     typed_again(text, store::current, |id| match store::kind_of(id)? {
         Model::Principal => store::unique_handle(id).map(Written::Handle),

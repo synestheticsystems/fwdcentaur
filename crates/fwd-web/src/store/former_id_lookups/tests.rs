@@ -331,10 +331,10 @@ fn a_reader_is_told_that_the_page_cannot_tell_which_record_an_id_names_until_it_
     assert_eq!(told(), (NamesNow::Record(id(9)), id(9)));
 }
 
-/// A lookup made where no reader runs, as in an event handler, has nothing to give the id back when
-/// it is done, so it names none and starts no read. Of an id the page does not list it is told what
-/// a reader was answered, and else that the page cannot tell, and not that the id is its record's
-/// own. A settling is on its way, which would ask about the id, were it named.
+/// A lookup made where no reader runs, as in a listener on the window, has nothing to give the id
+/// back when it is done, so it names none and starts no read. Of an id the page does not list it is
+/// told what a reader was answered, and else that the page cannot tell, and not that the id is its
+/// record's own. A settling is on its way, which would ask about the id, were it named.
 #[test]
 fn a_lookup_made_outside_a_reader_names_no_id_and_cannot_tell_of_one_no_reader_has_an_answer_for() {
     let lookups = FormerIdLookups::default();
