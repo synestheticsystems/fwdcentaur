@@ -154,7 +154,6 @@ impl Work {
         run.used(format!("{NEW_STORE}, the new store"), &sha256);
         run.did("the new store is written and read back, and the other files are beside it");
 
-        report.for_the_judge()?;
         let pair =
             Pair { old: folder.path(), old_store: before.of_the_store(), new: staging.path(), new_store: &sha256 };
         judge::require_passed(judge, &pair, report, stop)?;

@@ -8,6 +8,7 @@ use super::*;
 use crate::carry::c8df01cc::shapes::Id32;
 use crate::converted::{tables, Converted, FIXTURE, UNMARKED};
 use crate::folder::STORE_SIGNPOST;
+use crate::fwd::commons::table::TABLE;
 use crate::stand_in::StandIn;
 
 /// A copy of a folder with what a run on it is given.
@@ -118,6 +119,7 @@ fn assert_converted(name: &str, converted: &Converted, file: &str, becomes: impl
         "store-0.10.sqlite.sha256",
     ];
     assert_eq!(names, expected);
+    assert!(report["definitions.tsv"] == TABLE.as_bytes(), "the judge is given another table");
     assert!(report["store-0.10.sqlite"] == store, "the copy is not the store");
     let sum = sha256_of(&new_store).unwrap();
     assert_eq!(report["store-0.10.sqlite.sha256"], format!("{sum}  store-0.10.sqlite\n").as_bytes());

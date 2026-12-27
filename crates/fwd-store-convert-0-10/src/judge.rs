@@ -10,7 +10,7 @@ use std::process::ExitStatus;
 use serde::Deserialize;
 
 use crate::program::{in_words, Program, Running, Waiting};
-use crate::report::{Report, ACCOUNTS_OF_THE_RECORDS, DEFINITIONS};
+use crate::report::{Report, ReportError, ACCOUNTS_OF_THE_RECORDS, DEFINITIONS};
 use crate::stop::Stop;
 
 /// In the folder of the report: that of the judge's own, and what it printed.
@@ -38,6 +38,8 @@ pub enum JudgeError {
     #[error("{path}: {error}")]
     Io { path: PathBuf, error: std::io::Error },
     #[error(transparent)]
+    Report(#[from] ReportError),
+    #[error(transparent)]
     Waiting(#[from] Waiting),
 }
 
@@ -57,8 +59,10 @@ struct Verdict {
 }
 
 /// Has `judge` judge `pair`, and requires that it passes it, that it read those two stores, and that it gives of
-/// every record and event the account that `report` gives. What it writes and prints is left in the report.
+/// every record and event the account that `report` gives. The table that it is given, what it writes and what it
+/// prints are left in the report.
 pub fn require_passed(judge: &Program, pair: &Pair, report: &Report, stop: Stop) -> Result<(), JudgeError> {
+    report.for_the_judge()?;
     let folder = report.path(REPORT);
     let printed = report.path(PRINTED);
     let io = |error| JudgeError::Io { path: printed.clone(), error };

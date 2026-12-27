@@ -85,6 +85,7 @@ impl Report {
         self.write(OLD_BUILD, told)
     }
 
+    /// Leaves the table that the judge is given.
     pub fn for_the_judge(&self) -> Result<(), ReportError> {
         self.write(DEFINITIONS, TABLE)
     }

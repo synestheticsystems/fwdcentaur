@@ -4,6 +4,7 @@ use tempfile::TempDir;
 
 use super::*;
 use crate::folder::sha256_of;
+use crate::fwd::commons::table::TABLE;
 use crate::stand_in::StandIn;
 
 const OLD: &str = "store.sqlite";
@@ -41,6 +42,7 @@ fn a_judge_that_passes_the_pair_with_the_same_maps_is_taken_at_its_word() {
     let at = |name: &str| scratch.path().join(name).display().to_string();
     let [old, new, table, own] = ["old", "new", "report/definitions.tsv", "report/judge"].map(at);
     assert_eq!(judge.calls(), [format!("--old {old} --new {new} --definitions {table} --report {own}")]);
+    assert_eq!(fs::read_to_string(report.path("definitions.tsv")).unwrap(), TABLE);
     assert_eq!(fs::read_to_string(report.path("judge.txt")).unwrap(), "The new folder passes\n");
 }
 
