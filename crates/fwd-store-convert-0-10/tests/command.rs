@@ -194,13 +194,13 @@ fn assert_each_signal_ends_a_run(started: impl Fn(&mut Command) -> &mut Command)
     }
 }
 
-/// macOS alone lets a folder's owner rule that a file made in it can be neither renamed nor removed.
+/// A run in which every file made in the report's folder, from where the stand-in runs `script`, can be neither renamed
+/// nor removed, with what the run said as it failed. macOS alone lets a folder's owner rule that.
 #[cfg(target_os = "macos")]
-#[test]
-fn a_draft_of_the_report_that_cannot_be_removed_is_named() {
+fn run_whose_files_stay_from(script: &str) -> (ScratchRun, String) {
     let conversion = ScratchRun::new();
-    let rule = "chmod +a 'everyone deny delete,file_inherit,only_inherit' \"$here/../report\"";
-    fs::write(conversion.at("old-build/on-stop"), rule).unwrap();
+    let rule = "/bin/chmod +a 'everyone deny delete,file_inherit,only_inherit' \"$here/../report\"";
+    fs::write(conversion.at(script), rule).unwrap();
     let run = conversion.command().output().unwrap();
     // So that the scratch folder can be removed.
     let mut without_rules = Command::new("/bin/chmod");
@@ -208,10 +208,33 @@ fn a_draft_of_the_report_that_cannot_be_removed_is_named() {
 
     let said = String::from_utf8(run.stderr).unwrap();
     assert_eq!(run.status.code(), Some(1), "{said}");
-    for name in ["old-build.txt", "refusals.txt", "run.txt"] {
-        assert!(conversion.at(&format!("report/{name}.draft")).is_file(), "{name}: {said}");
-        let left = format!("report/{name}.draft is left behind, and can be removed: ");
-        assert_eq!(said.lines().filter(|line| line.contains(&left)).count(), 1, "{name}: {said}");
+    (conversion, said)
+}
+
+#[cfg(target_os = "macos")]
+fn assert_left_behind_and_named((conversion, said): &(ScratchRun, String), name: &str) {
+    assert!(conversion.at(&format!("report/{name}")).is_file(), "{name}: {said}");
+    let left = format!("report/{name} is left behind, and can be removed: ");
+    assert_eq!(said.lines().filter(|line| line.contains(&left)).count(), 1, "{name}: {said}");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_draft_of_the_report_that_cannot_be_removed_is_named() {
+    let run = run_whose_files_stay_from("old-build/on-stop");
+    for name in ["old-build.txt.draft", "refusals.txt.draft", "run.txt.draft"] {
+        assert_left_behind_and_named(&run, name);
+    }
+}
+
+/// The copy is made once the judge has passed the new store, and the run then fails at the account of itself, whose
+/// draft cannot get its name.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_copy_of_the_new_store_that_cannot_be_removed_is_named() {
+    let run = run_whose_files_stay_from("judge/on-judge");
+    for name in ["store-0.10.sqlite", "store-0.10.sqlite.sha256"] {
+        assert_left_behind_and_named(&run, name);
     }
 }
 
