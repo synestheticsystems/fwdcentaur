@@ -49,8 +49,8 @@ impl Program {
 /// How often a program that is waited for is looked at.
 const EVERY: Duration = Duration::from_millis(20);
 
-/// A program that was started. It is ended when this is dropped, with every process it has started. Where it ends
-/// before, those are ended once that is seen.
+/// A program that was started. It is ended when this is dropped, with every process of its group. Where it ends
+/// before, those are ended once that is seen. A process that it started in a group of its own is not reached.
 #[derive(Debug)]
 pub struct Running {
     program: Child,
@@ -69,18 +69,29 @@ impl Running {
         self.program.id()
     }
 
-    /// Its status, if it has ended.
+    /// Its status, if it has ended. What it left running in its group is ended then.
     pub fn ended(&mut self) -> io::Result<Option<ExitStatus>> {
-        if self.status.is_none() && self.has_ended(libc::WNOHANG)? {
+        if self.status.is_none() && self.is_over()? {
             self.kill_group();
             self.status = Some(self.program.wait()?);
         }
         Ok(self.status)
     }
 
-    /// Whether it has ended. With `WNOHANG` for `option` this answers at once, and with 0 when it has. It does not
-    /// count as waiting for the program, whose id stays its own.
-    fn has_ended(&self, option: libc::c_int) -> io::Result<bool> {
+    /// Whether it has ended, answered at once.
+    fn is_over(&self) -> io::Result<bool> {
+        // The call succeeds for a program that runs still too, and only the id tells the two apart.
+        Ok(self.ended_id(libc::WNOHANG)? != 0)
+    }
+
+    /// Waits until it has ended.
+    fn wait_until_over(&self) -> io::Result<()> {
+        self.ended_id(0).map(drop)
+    }
+
+    /// Its id once it has ended. Until then this waits, or gives 0 where `option` is `WNOHANG`. The program stays
+    /// to be waited for, so that its id stays its own.
+    fn ended_id(&self, option: libc::c_int) -> io::Result<libc::pid_t> {
         // SAFETY: zeroes are a `siginfo_t`, and `waitid` has no precondition but one to write into.
         let (answer, ended) = unsafe {
             let mut told = std::mem::zeroed();
@@ -89,14 +100,14 @@ impl Running {
             (answer, told.si_pid())
         };
         match answer {
-            // It is 0 for a program that runs still too, and only the id that was written tells the two apart.
-            0 => Ok(ended != 0),
+            0 => Ok(ended),
             _ => Err(io::Error::last_os_error()),
         }
     }
 
     /// Kills what is in its group, which is its own only while it was not waited for.
     fn kill_group(&self) {
+        debug_assert!(self.is_over().is_ok(), "it was waited for, and its id can be another's");
         let id = libc::pid_t::try_from(self.program.id()).expect("the id that the system gave");
         // It fails where nothing but the ended program is left in the group, and then there is nothing to end.
         // SAFETY: the call has no precondition.
@@ -141,7 +152,7 @@ impl Drop for Running {
         }
         self.kill_group();
         // One that it was starting at that moment can have come through. It starts none once it is dead.
-        let _ = self.has_ended(0);
+        let _ = self.wait_until_over();
         self.kill_group();
         // This ends, since nothing keeps a killed process, and what the program had open is closed then.
         let _ = self.program.wait();
@@ -210,7 +221,7 @@ mod tests {
         assert_eq!(program.ended().unwrap(), Some(status), "it is told again");
 
         let program = left_running().unwrap();
-        assert!(program.has_ended(0).unwrap());
+        program.wait_until_over().unwrap();
         drop(program);
         assert_is_gone(&id);
     }
