@@ -114,6 +114,14 @@ class Hop:
     def finishing_by_hand(self):
         return f"{self.by_hand}; in this hop the old folder and binary rest under the name {self.old}, the new ones under {self.new}"
 
+    def looking_first(self, met):
+        """A name that is taken or missing before a run is most often what an earlier run left, and until
+        a person has looked no name tells which folder is the original."""
+        return (
+            f"{met}. A run that was cut off, or that ended after the switch, can have left the names so, and any of these folders "
+            f"can be the original data: move nothing before you have looked into each; {self.finishing_by_hand()}"
+        )
+
 
 # The steps of the two hops of November 2026 are in no later tree. Their first row removes by a glob
 # that also matches the original folder, in the state a kill between two renames leaves.
@@ -435,7 +443,7 @@ def forward(machine, hop, staged, converter, backups, judge, report):
     old_binary = machine.resting(machine.installed, hop.old)
     for path in (converted, old_rest, old_binary):
         if path.exists():
-            raise SystemExit(f"{path} exists already; move it aside first")
+            raise SystemExit(hop.looking_first(f"{path} exists already"))
     if report is not None:
         # The hop's tool refuses such a folder too, and by then the daemon is stopped.
         if os.path.lexists(report):
@@ -491,10 +499,10 @@ def back(machine, hop):
     old_binary, new_binary = machine.resting(machine.installed, hop.old), machine.resting(machine.installed, hop.new)
     for path in (old_rest, old_binary):
         if not path.exists():
-            raise SystemExit(f"{path} is missing, so there is nothing to go back to")
+            raise SystemExit(hop.looking_first(f"{path} is missing, so there is nothing to go back to by that name"))
     for path in (converted, new_binary):
         if path.exists():
-            raise SystemExit(f"{path} exists already; move it aside first")
+            raise SystemExit(hop.looking_first(f"{path} exists already"))
 
     def install(progress):
         try:

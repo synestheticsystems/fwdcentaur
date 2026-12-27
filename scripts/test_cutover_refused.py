@@ -7,7 +7,7 @@ import sys
 
 from cutover_testing.case import CutoverTest
 from cutover_testing.machine import wait_until
-from cutover_testing.states import DIRECTIONS
+from cutover_testing.states import DIRECTIONS, FORWARD_EXCHANGED, FORWARD_RENAMED, NEW_PAIR
 
 
 class RunsRefused(CutoverTest):
@@ -49,6 +49,22 @@ class RunsRefused(CutoverTest):
             with self.subTest(report=report):
                 self.assert_refused_with_the_daemon_at_work(machine, machine.cutover("forward", report=report), 1, reason)
                 self.assertFalse(report.exists())
+
+    def test_a_run_over_what_an_earlier_one_left_has_a_person_look_before_anything_is_moved(self):
+        for direction, standing, reason in (
+            ("forward", FORWARD_EXCHANGED, "exists already"), ("forward", FORWARD_RENAMED, "exists already"), ("forward", NEW_PAIR, "exists already"),
+            ("back", FORWARD_EXCHANGED, "is missing"), ("back", FORWARD_RENAMED, "is missing"),
+            ("back", {**NEW_PAIR, "fwd.new": "new"}, "exists already"),
+        ):
+            with self.subTest(direction=direction, standing=standing):
+                machine = self.machine("ankurah-0.10", standing)
+                self.daemon = None
+                ended = machine.cutover(direction)
+                self.assert_refused_with_the_daemon_at_work(machine, ended, 1, reason)
+                self.assertNotIn("move it aside first", ended.said)
+                self.assertIn("move nothing before you have looked", ended.said)
+                self.assert_names_its_steps(machine, ended.said)
+                self.assertEqual(machine.standing(), standing)
 
     def test_a_run_with_no_daemon_or_with_that_of_another_folder_is_refused(self):
         for direction in DIRECTIONS:
