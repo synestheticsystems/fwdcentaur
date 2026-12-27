@@ -68,7 +68,8 @@ pub fn read<F: Format>(file: &StoreFile, side: Side, findings: &mut Findings) ->
         findings.in_store(Check::Undecodable, side, Id::from_text(id), Some(format!("{what}: {error}")));
     };
     // What a second row would replace unseen: the record it is of, what it is, and the component, where it is of one.
-    let mut twice = Vec::new();
+    // It is kept once however often the row stands there, and so is the name that is made for it.
+    let mut twice = BTreeSet::new();
     let mut events = Vec::new();
     for row in file.events()? {
         match F::event(&row) {
@@ -81,7 +82,7 @@ pub fn read<F: Format>(file: &StoreFile, side: Side, findings: &mut Findings) ->
         match state::<F>(&row) {
             Ok((id, state)) => {
                 if states.insert(id, state).is_some() {
-                    twice.push((Some(id), "a state", None));
+                    twice.insert((Some(id), "a state", None));
                 }
             }
             Err(error) => unreadable(&row.id, "a state", error),
@@ -106,7 +107,7 @@ pub fn read<F: Format>(file: &StoreFile, side: Side, findings: &mut Findings) ->
             }
         }
         if tables.insert(component, ComponentTable { name, ids }).is_some() {
-            twice.push((None, "the table of", Some(component)));
+            twice.insert((None, "the table of", Some(component)));
         }
     }
     let mut memberships: BTreeMap<Component, BTreeSet<Id>> = BTreeMap::new();
@@ -114,7 +115,7 @@ pub fn read<F: Format>(file: &StoreFile, side: Side, findings: &mut Findings) ->
         match (Id::from_text(&id), F::component(&key)) {
             (Some(record), Ok(component)) => {
                 if !memberships.entry(component).or_default().insert(record) {
-                    twice.push((Some(record), "a membership in", Some(component)));
+                    twice.insert((Some(record), "a membership in", Some(component)));
                 }
             }
             (None, _) => unreadable(&id, "a membership", DecodeError::Id),
