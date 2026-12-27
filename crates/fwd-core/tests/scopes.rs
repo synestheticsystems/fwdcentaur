@@ -1,7 +1,7 @@
-//! A scope, one record of fwd's `Scope` and the Commons' `Title`: it is found with its title by each
-//! of the five reads a record of several components has, whatever it leaves out; it prints the keys
-//! it printed while its title was a field of its own; it is made, and its title changed, in its own
-//! project alone; and its lists have an order of their own, since a read promises none. How a scope's
+//! A scope, one record of fwd's `Scope` and the Commons' `Title`: it is found with its title by
+//! each of the five reads a record of several components has, whatever it leaves out; it prints its
+//! title among its own component's fields; it is made, and its title changed, in its own project
+//! alone; and its lists have an order of their own, since a read promises none. How a scope's
 //! fields are made and edited under the rules of the command line is tested in `ops.rs`.
 
 #[path = "common/two.rs"]
@@ -119,8 +119,8 @@ async fn a_reference_to_a_scope_names_it_by_its_title() -> Result<()> {
     Ok(())
 }
 
-/// What the command line prints of a scope has the keys it had while the title was the scope's own
-/// field, `title` among them.
+/// What the command line prints of a scope: its title, which is the Commons' `Title`, among the fields
+/// of its own component.
 #[tokio::test]
 async fn a_scope_prints_its_title_beside_its_other_fields() -> Result<()> {
     let t = two().await?;

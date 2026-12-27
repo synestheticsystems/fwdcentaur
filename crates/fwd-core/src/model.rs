@@ -276,7 +276,8 @@ pub struct Task {
     /// (`rules::not_yet_due`): the instant it comes due, in milliseconds since the epoch, so that
     /// every machine reads one moment. None on a task with no such date, and on one written before
     /// the field existed.
-    // TODO: move a task's date to a component of its own (Daniel, 2026-11-05). Until then it stays here.
+    // TODO: split this into a component of its own (docs/DECISIONS.md, D151, "A task’s not-before date
+    // lives on the Task model for now, with a TODO to split it into its own component").
     #[active_type(LWW)]
     pub not_before: Option<i64>,
     /// Who moved the task, kept so that later moves and routing can act on it, and read in Rust,

@@ -290,13 +290,11 @@ impl Page {
                 match write(held, &missing, status).await {
                     Ok(()) => Ok(()),
                     // The daemon may have taken the write all the same. Ankurah's commit sends the
-                    // transaction to the daemon, then writes it to the page's own store, retrying on
-                    // a conflict; the daemon's echo of the same changes to the page's live queries
-                    // lands there meanwhile, and the retries run out: marking 220 notifications read
-                    // failed with "TOCTOU attempts exhausted" every time while the daemon held all
-                    // 220 read (at Ankurah f8e85d2, task kH7MFKfH; seen again at 0.10.2 with 60).
-                    // So the page asks the daemon once whether it holds them marked, and says the
-                    // write failed only when it does not.
+                    // transaction to the daemon, then writes it to the page's own store, and gives
+                    // up after a fixed number of tries; the daemon's echo of the same changes to the
+                    // page's live queries lands there meanwhile and can use up the tries where many
+                    // records are written at once. So the page asks the daemon once whether it holds
+                    // them marked, and says the write failed only when it does not.
                     Err(e) => {
                         let left = unmarked(self.whose, &ids, status).await;
                         if left == Some(0) {
