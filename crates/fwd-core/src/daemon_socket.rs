@@ -9,8 +9,8 @@
 //! the same Ankurah wire, but none of its reads names a project: joined to the one store, its
 //! `fwd watch` would print every project's notifications, its page would show every project's
 //! records, and its writes would make records that name no project. The daemon answers the path of
-//! every other generation with a refusal (`ClientOfAnotherGeneration` in serve.rs), so such a client
-//! fails to join instead.
+//! every other generation with a refusal (`ClientOfAnotherGeneration` in
+//! crates/fwd/src/serve/other_generation.rs), so such a client fails to join instead.
 
 /// The generation of the daemon's one store that a client of this build is made for, which the
 /// path of its socket names. A change after which a client of an earlier build would read or write
