@@ -136,7 +136,7 @@ async fn a_client_asks_the_daemon_once_for_a_record_it_reads_by_its_id() -> Resu
 
 /// A record that another cites is asked for once, whichever kind it is, since what cites it does not say
 /// the kind; and an id the node holds no record under is asked for once, and once more among the former
-/// ids.
+/// ids where the node keeps one.
 #[tokio::test]
 async fn a_client_asks_the_daemon_once_for_a_cited_record_of_whichever_kind() -> Result<()> {
     let daemon = durable::open(SqliteStorageEngine::open_in_memory().await?).await?;
@@ -179,9 +179,14 @@ async fn a_client_asks_the_daemon_once_for_a_cited_record_of_whichever_kind() ->
         assert!(is(&found), "{found:?}");
         assert_eq!(asked.times(id) - before, 1, "{found:?}");
     }
-    let nobodys = EntityId::random();
+    let [nobodys, nobodys_either] = [(); 2].map(|()| EntityId::random());
     assert!(matches!(alpha.follow_any(nobodys).await?, Followed::NotHeld));
-    assert_eq!(asked.times(nobodys), 2, "an id nothing holds, and then the former ids");
+    assert_eq!(asked.times(nobodys), 1, "an id nothing holds, where no former id is kept");
+    let trx = hosted.begin();
+    trx.create(&FormerId { project: hosted.project(), former: EntityId::random().to_base64(), record: task }).await?;
+    trx.commit().await?;
+    assert!(matches!(alpha.follow_any(nobodys_either).await?, Followed::NotHeld));
+    assert_eq!(asked.times(nobodys_either), 2, "an id nothing holds, and then the former ids");
     Ok(())
 }
 

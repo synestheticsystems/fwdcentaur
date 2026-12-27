@@ -470,12 +470,12 @@ fn may_be_ids<'a>(typed: &[&'a str]) -> BTreeSet<&'a str> {
 
 /// The project's own former ids that the names `typed` may be, each with the record it names now:
 /// one read for each name that may be one ([`may_be_ids`]), side by side, and none where the node
-/// keeps no former id (`fwd_core::project_graph::ProjectGraph::own_former_ids_starting_where_kept`).
+/// keeps no former id (`fwd_core::project_graph::ProjectGraph::own_former_ids_starting`).
 /// For the task an event's callback starts, where the page can wait for the daemon; nothing of the
 /// answer is kept here once the task has it.
 pub async fn own_former_ids_starting(typed: &[&str]) -> Result<FormerIds, RetrievalError> {
     let graph = &graph();
-    let reads = may_be_ids(typed).into_iter().map(|start| graph.own_former_ids_starting_where_kept(start));
+    let reads = may_be_ids(typed).into_iter().map(|start| graph.own_former_ids_starting(start));
     Ok(FormerIds::from_views(&try_join_all(reads).await?.concat()))
 }
 

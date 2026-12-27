@@ -1,9 +1,12 @@
 //! Whose groups the view holds and whom it is for: the groups of the session's own thread before
 //! its subagents', in one order whichever project the view is read through, what the view says of
 //! a session whose agents have all retired, how it hears one of them name itself again and shows
-//! it, and the person resolved once and strictly in each project.
+//! it, and the person resolved once and strictly in each project, by a name, by an id they have or
+//! had, and by the start of either.
 
 use super::*;
+use fwd_core::messages::MessageParts;
+use fwd_core::routing;
 use fwd_core::session_view::Held;
 
 /// The session's own thread's groups come first, by project name, then its subagent's, whichever
@@ -196,6 +199,31 @@ async fn a_former_id_names_the_person_its_present_id_does() -> Result<()> {
             assert_eq!(by_former_id["principals"], by_present_id["principals"], "{typed} through {through}");
         }
     }
+    Ok(())
+}
+
+/// The start of a person's present id names them where no project keeps a former id, also on a store
+/// that holds more records than SQLite takes values in one statement (`common`), where a read of the
+/// former ids that start so would load every record and fail.
+#[tokio::test]
+async fn the_start_of_a_present_id_names_its_person_on_a_store_too_large_to_read_whole() -> Result<()> {
+    let (store, cap) = common::store_to_cap().await?;
+    let t = two_over(store).await?;
+    let question = "Should the primer name the page?";
+    let asked = ops::post_message(&t.alpha, t.lead, question, MessagePriority::Now, asking(t.tester)).await?;
+    // One of each thing more that the view reads whomever it is for: a reply, which is no answer of
+    // the tester's, a task, a notification and an intention.
+    let reply = MessageContext { reply_to: Some(asked), ..Default::default() };
+    ops::post_message(&t.alpha, t.lead, "Or the panel?", MessagePriority::Next, reply).await?;
+    t.assigned("Write the primer", false, false).await?;
+    let plan = routing::plan_for_message(&t.alpha, &t.alpha.get::<(PlacementView, MessageParts)>(asked).await?).await?;
+    routing::apply(&t.alpha, &plan).await?;
+    let intention = intentions::create(&t.alpha, t.lead, "Readers keep their place", String::new(), None).await?;
+    intentions::assign(&t.alpha, t.lead, &intention, t.lead).await?;
+    cap.lower().await?;
+    let by_start = view(&t.alpha, Reader::Named(&t.tester.to_base64()[..8])).await?;
+    assert_eq!(rows(&by_start, 0, "waits_on_you").len(), 1, "{by_start}");
+    assert_eq!(by_start, view(&t.alpha, Reader::Named(&t.tester.to_base64())).await?, "as by the whole id");
     Ok(())
 }
 
