@@ -132,6 +132,30 @@ fn a_backup_of_a_folder_the_daemon_hosts_has_neither_key_of_what_it_found() -> R
     Ok(())
 }
 
+/// The person keeps the store in another folder, and the daemon hosts what the link leads to. The files
+/// SQLite keeps beside a linked database lie beside the database, and not in the data folder.
+#[cfg(unix)]
+#[test]
+fn a_store_that_is_a_link_is_copied_as_the_database_it_leads_to_with_the_writes_still_in_its_log() -> Result<()> {
+    let folder = Folder::new()?;
+    folder.put_signpost()?;
+    let elsewhere = folder.root.path().join("elsewhere.sqlite");
+    let daemon = rusqlite::Connection::open(&elsewhere)?;
+    daemon.pragma_update(None, "journal_mode", "WAL")?;
+    daemon.execute_batch("CREATE TABLE kept (text TEXT); INSERT INTO kept VALUES ('a record')")?;
+    std::os::unix::fs::symlink(&elsewhere, folder.at("store-0.10.sqlite"))?;
+
+    let taken: Value = serde_json::from_str(&printed(&admin(&folder, "json", &["backup"])?))?;
+    assert!(taken.get("folder_refused").is_none(), "the daemon hosts it: {taken}");
+    let store = taken["files"].as_array().expect("files").iter().find(|file| file["path"] == "store-0.10.sqlite");
+    assert_eq!(store.expect("the store is in the backup")["database"], true, "{taken}");
+    let copy = PathBuf::from(taken["backup"].as_str().expect("the backup's folder")).join("store-0.10.sqlite");
+    assert!(copy.symlink_metadata()?.is_file(), "the database itself, and no link to it");
+    let copy = rusqlite::Connection::open(copy)?;
+    assert_eq!(copy.query_row("SELECT text FROM kept", [], |row| row.get::<_, String>(0))?, "a record");
+    Ok(())
+}
+
 #[test]
 fn a_folder_whose_every_project_has_a_store_of_its_own_is_backed_up_and_the_restore_says_it_is_refused() -> Result<()> {
     let folder = Folder::new()?;

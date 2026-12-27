@@ -1,25 +1,32 @@
 //! Which files of a data folder a backup copies.
 
+use crate::project::STORE_FILE;
 use crate::store_signpost::{is_database, SQLITE_FILE_SUFFIXES};
 use anyhow::{Context as _, Result};
 use std::path::{Path, PathBuf};
 
-/// Every file under `root` a backup copies, relative to `root`, in order. Folders are walked;
-/// symbolic links and what `left_out` names are skipped, and so are the files SQLite keeps beside a
-/// database, whose committed content the database's own copy holds. Where the database is not among
-/// the files copied, such a file is copied as it is: it may hold the only writes of a store that is
-/// gone.
+/// Every file under `root` a backup copies, relative to `root`, in order. Folders are walked, and what
+/// `left_out` names is skipped. A symbolic link is followed only where it stands at the store's name and
+/// leads to a file, since the daemon hosts the store it leads to; any other is skipped.
+///
+/// The files SQLite keeps beside a database are skipped too, whose committed content the database's own
+/// copy holds. A linked store has its own beside the file the link leads to: one beside the link is not
+/// its, and SQLite would play it into the copy. Where the database is not among the files copied, such a
+/// file is copied as it is: it may hold the only writes of a store that is gone.
 pub(super) fn files_under(root: &Path) -> Result<Vec<PathBuf>> {
+    let store = root.join(STORE_FILE);
     let mut files = Vec::new();
     let mut folders = vec![root.to_path_buf()];
     while let Some(folder) = folders.pop() {
         for entry in std::fs::read_dir(&folder).with_context(|| format!("listing {}", folder.display()))? {
             let entry = entry?;
             let kind = entry.file_type()?;
+            let path = entry.path();
+            let linked_store = kind.is_symlink() && path == store && path.is_file();
             if kind.is_dir() {
-                folders.push(entry.path());
-            } else if kind.is_file() && !left_out(&entry.file_name().to_string_lossy()) {
-                files.push(entry.path().strip_prefix(root)?.to_path_buf());
+                folders.push(path);
+            } else if (kind.is_file() || linked_store) && !left_out(&entry.file_name().to_string_lossy()) {
+                files.push(path.strip_prefix(root)?.to_path_buf());
             }
         }
     }
@@ -90,6 +97,26 @@ mod tests {
                 "with.sqlite",
             ]
         );
+        Ok(())
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_is_followed_at_the_stores_name_alone_and_only_to_a_file() -> Result<()> {
+        use std::os::unix::fs::symlink;
+        let root = tempfile::tempdir()?;
+        let elsewhere = tempfile::tempdir()?;
+        std::fs::write(elsewhere.path().join("a-file"), "text")?;
+        std::fs::create_dir(root.path().join("projects"))?;
+        let store = root.path().join(STORE_FILE);
+        for name in ["notes", "projects/store-0.10.sqlite"] {
+            symlink(elsewhere.path().join("a-file"), root.path().join(name))?;
+        }
+        for (leads_to, copied) in [("a-file", vec![PathBuf::from(STORE_FILE)]), ("nothing", vec![]), ("", vec![])] {
+            symlink(elsewhere.path().join(leads_to), &store)?;
+            assert_eq!(files_under(root.path())?, copied, "a link to {leads_to:?}");
+            std::fs::remove_file(&store)?;
+        }
         Ok(())
     }
 }
