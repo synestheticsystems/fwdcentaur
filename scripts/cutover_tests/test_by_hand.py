@@ -50,6 +50,18 @@ class StepsByHandWithoutAKill(CutoverTest):
         checkouts.write_bytes(as_it_was)
         self.assertEqual(steps.run("Look after the checkouts", name=backup.name), "")
 
+    def test_the_look_for_what_still_runs_lists_a_backup_that_names_neither_folder_of_the_run(self):
+        machine = self.machine("ankurah-0.10")
+        elsewhere = machine.home / "elsewhere"
+        elsewhere.mkdir()
+        backup = subprocess.Popen(
+            [machine.fwd, "admin", "backup", "--to", elsewhere, "--keep", "7"], env=machine.env(STAND_IN_FAULTS=f"{machine.old}:hangs-at-backup"),
+        )
+        self.addCleanup(backup.wait)
+        self.addCleanup(backup.kill)
+        wait_until((machine.record / "hangs-at-backup").exists, "the backup to begin")
+        self.assertEqual(StepsByHand(self, machine).pids_still_running(), [backup.pid])
+
     def test_the_undo_of_a_forward_puts_the_old_pair_back_from_each_state_of_the_switch(self):
         for standing in (FORWARD_EXCHANGED, FORWARD_RENAMED, FORWARD_COPIED, FORWARD_LINKED, NEW_PAIR):
             with self.subTest(standing=standing):

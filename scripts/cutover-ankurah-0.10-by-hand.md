@@ -54,13 +54,16 @@ unset FWD_PROJECT FWD_AS FWD_SCOPE
 What the script started can outlive it.
 
 ```sh
-ps -axww -o pid=,command= | grep -F -e cutover.py -e "$data" -e "$backups" | grep -v -F grep
+ps -axww -o pid=,command= | grep -F -e cutover.py -e "$data" -e "$backups" -e "admin backup" | grep -v -F grep
 ```
 
 - `cutover.py` with this run's folders: the script is not dead. Everything here waits until it is. Where
   it goes on because the conversion does, see [there](#when-the-conversion-does-not-end). One that names other
   folders, as its test does, is left alone.
-- `fwd admin backup`: let it end, or `kill` it.
+- `fwd admin backup`: let it end, or `kill` it. It opens each file by its path and takes no lock, so one that copies
+  while the folders are exchanged, by the script or by hand, can hold files of both. Its line does not name the
+  folder that it copies, which is why the script itself does not look for one: see that none of `$data` runs, one
+  that a schedule starts among them. One of another folder can be left alone.
 - The converter (`--from "$data"`): let it end, or `kill` it once and wait until it is gone. It then
   removes what it was making, and ends the judge and the daemon it had started. Only if it does not
   end is it killed with `kill -9`. After that, or where it was killed before, these are ended one by one:

@@ -30,6 +30,10 @@ looks among the processes of the machine for another daemon of the data folder, 
 to take its place: before it stops the daemon, once it has the lifetime lock and right before it exchanges
 the folders, and it goes no further where it finds one. After the new daemon answers, and in an undo both
 before the folders are put back and after, it only says what it found.
+See that no `fwd admin backup` of the data folder runs meanwhile but the script's own, one that a schedule
+starts among them: it opens each file by its path and takes no lock, so one that copies while the folders
+are exchanged can hold files of both. Its command line does not name the folder that it copies, so the
+script cannot tell such a one from a backup of another folder, and does not look for it.
 
 forward:
    0. check that neither the runtime folder nor the installed fwd lies in a folder that is exchanged,
