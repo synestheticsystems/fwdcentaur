@@ -46,13 +46,15 @@ impl fmt::Display for Reason {
     }
 }
 
-/// How many of the old store's records and events were carried, and how many were not for each reason. The two
-/// add up to the store.
+/// How many of the old store's records and events were carried, how many were not for each reason, and how many
+/// should have been and were not. The three add up to the store.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Account {
     pub carried: Tally,
     /// Of every reason, those too that no record has.
     pub not_carried: BTreeMap<Reason, Tally>,
+    /// Of what must be carried, what has no partner. Each is a fault.
+    pub without_partner: Tally,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -62,10 +64,22 @@ pub struct Tally {
 }
 
 impl Account {
-    /// What became of the records, each with how many there were.
+    /// What became of the records, each with how many there were. What should have a partner and has none is named
+    /// only where there is any, so that a store that passes has a line for what may be and no other.
     pub fn lines(&self) -> impl Iterator<Item = (String, Tally)> + '_ {
         let not_carried = self.not_carried.iter().map(|(reason, tally)| (reason.to_string(), *tally));
-        std::iter::once(("carried".to_owned(), self.carried)).chain(not_carried)
+        let without_partner = (self.without_partner != Tally::default()).then_some(self.without_partner);
+        let without_partner = without_partner.map(|tally| ("without a partner".to_owned(), tally));
+        std::iter::once(("carried".to_owned(), self.carried)).chain(not_carried).chain(without_partner)
+    }
+
+    /// Where a record or an event is counted.
+    fn tally(&mut self, reason: Option<&Reason>, has_partner: bool) -> &mut Tally {
+        match reason {
+            Some(reason) => self.not_carried.entry(*reason).or_default(),
+            None if has_partner => &mut self.carried,
+            None => &mut self.without_partner,
+        }
     }
 }
 
@@ -166,36 +180,29 @@ pub fn check(old: &Store, pairing: &Pairing, not_carried: &BTreeMap<Id, Reason>,
     let mut account =
         Account { not_carried: Reason::ALL.map(|reason| (reason, Tally::default())).into(), ..Account::default() };
     for (id, record) in &old.records {
+        let reason = not_carried.get(id);
         let partner = pairing.records.get(id).map(|new| Pair { old: *id, new: *new });
-        let tally = match not_carried.get(id) {
-            None => {
-                if partner.is_none() {
-                    findings.in_store(Check::OldRecordWithoutPartner, Side::Old, Some(*id), None);
-                }
-                &mut account.carried
+        match (reason, partner) {
+            (None, None) => findings.in_store(Check::OldRecordWithoutPartner, Side::Old, Some(*id), None),
+            (Some(reason), Some(pair)) => {
+                findings.between_named(Check::RecordNotCarriedHasPartner, pair, reason.to_string());
             }
-            Some(reason) => {
-                if let Some(pair) = partner {
-                    findings.between_named(Check::RecordNotCarriedHasPartner, pair, reason.to_string());
-                }
-                if !holds_no_more(old, record, *reason) {
-                    let name = Some(reason.to_string());
-                    findings.in_store(Check::RecordNotCarriedHoldsMore, Side::Old, Some(*id), name);
-                }
-                account.not_carried.entry(*reason).or_default()
-            }
-        };
-        tally.records += 1;
-        tally.events += record.events.len() as u64;
+            _ => {}
+        }
+        if let Some(reason) = reason.filter(|reason| !holds_no_more(old, record, **reason)) {
+            findings.in_store(Check::RecordNotCarriedHoldsMore, Side::Old, Some(*id), Some(reason.to_string()));
+        }
+        account.tally(reason, partner.is_some()).records += 1;
         for event in old.events_of(record) {
-            match (not_carried.get(id), pairing.events.get(&event.id)) {
+            let partner = pairing.events.get(&event.id).map(|new| Pair { old: event.id, new: *new });
+            match (reason, partner) {
                 (None, None) => findings.in_store(Check::OldEventWithoutPartner, Side::Old, Some(event.id), None),
-                (Some(reason), Some(new)) => {
-                    let pair = Pair { old: event.id, new: *new };
+                (Some(reason), Some(pair)) => {
                     findings.between_named(Check::RecordNotCarriedHasPartner, pair, reason.to_string());
                 }
                 _ => {}
             }
+            account.tally(reason, partner.is_some()).events += 1;
         }
     }
     account

@@ -1,9 +1,10 @@
+use super::Tally;
 use crate::findings::Check;
 use crate::store::{
     BuiltInComponent, BuiltInProperty, Component, Entries, Event, Id, Operation, Origin, Property, Value,
 };
 use crate::test_stores::carried::{
-    carried, creation, entries, faults, own_property, record, text_written, Events, OLD, TABLE,
+    carried, creation, entries, faults, judged, own_property, partner, record, text_written, Events, OLD, TABLE,
 };
 
 /// One more event on `record`, which changes nothing.
@@ -126,4 +127,26 @@ fn a_declaration_of_a_moved_property_by_another_component_must_be_carried() {
     old.events.push(second);
     let found = faults(&old.store(), &carried(&OLD).store());
     assert_eq!(found, [Check::OldRecordWithoutPartner, Check::OldEventWithoutPartner].into());
+}
+
+#[test]
+fn what_should_have_a_partner_and_has_none_is_not_counted_as_carried() {
+    let board = record("Draw and hang the north pier's board");
+    let events: Vec<Id> = OLD.events_of(&OLD.records[&board]).map(|event| event.id).collect();
+    let latest = *events.last().unwrap();
+    let tally = |records, events| Tally { records, events };
+    let missing = [(1, &events[..], "the task"), (0, &[latest][..], "its latest event")];
+    let whole = judged(&OLD, &carried(&OLD).store()).2.account;
+    assert_eq!(whole.lines().count(), 6);
+    for (records, events, what) in missing {
+        let mut new = carried(&OLD);
+        new.events.retain(|event| !events.iter().any(|old| partner(*old) == event.id));
+        let account = judged(&OLD, &new.store()).2.account;
+        let without = tally(records, events.len() as u64);
+        let carried = tally(whole.carried.records - without.records, whole.carried.events - without.events);
+        let lines: Vec<(String, Tally)> = account.lines().collect();
+        assert_eq!(lines[0], ("carried".to_owned(), carried), "{what}");
+        assert!(lines.contains(&("without a partner".to_owned(), without)), "{what}: {lines:?}");
+        assert_eq!(account.not_carried, whole.not_carried, "{what}");
+    }
 }
