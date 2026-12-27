@@ -86,6 +86,26 @@ async fn a_touch_keeps_what_its_reason_names() -> Result<()> {
     Ok(())
 }
 
+/// From the task a touch names, the relation that joins them leads to the touch, and the touch is named by
+/// the memory it is of, which a reader can then show. An attachment is named by its kind, as every other
+/// relation is.
+#[tokio::test]
+async fn a_record_that_names_a_touch_names_it_by_its_memory() -> Result<()> {
+    let w = world().await?;
+    let it = memory(&w.widgets, &w.lead().await?, RETRY).await?;
+    let [attachment] = &w.widgets.relations_from(id(&it), None).await?[..] else { panic!("one relation") };
+    let cap = task(&w, "Cap the backoff").await?;
+    touch(&w, &w.tide().await?, &it, &bracketed(cap), TEN).await?;
+    let [mention] = &w.widgets.relations_to(cap, Some(RelationKind::Mention)).await?[..] else { panic!("one mention") };
+    let touched = mention.from_id()?;
+    let name = format!("a touch of the memory {}", fwd_core::rules::short_id(&id(&it)));
+    let expected = serde_json::json!({"id": touched.to_base64(), "kind": "relation", "name": name});
+    assert_eq!(ops::reference_json(&w.widgets, touched).await?, expected);
+    let other = ops::describe(&w.widgets, attachment.id()).await?;
+    assert_eq!(other, Some((ops::Kind::Relation, "a attached_to relation".into())));
+    Ok(())
+}
+
 /// A start of an id and a whole id that nothing has, a decision's number that no decision has, empty
 /// brackets, a scope, a message that asks nothing, another memory and a file: each refuses the touch
 /// by what was typed, and nothing is written.

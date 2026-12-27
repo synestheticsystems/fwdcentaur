@@ -14,6 +14,7 @@ use crate::model::{PlacementView, RelationKind, RelationView};
 use crate::ops::{self, Kind, MessageContext, NamesNothing, WRITTEN_IN_KEY};
 use crate::project_graph::{Followed, ProjectGraph, ProjectTransaction};
 use crate::references::{self, Found, Named, Written};
+use crate::rules::short_id;
 use ankurah::component::Mutable;
 use ankurah::property::{Json, PropertyAccessError, PropertyError};
 use ankurah::EntityId;
@@ -182,6 +183,12 @@ fn work_kept(touch: &RelationView) -> Result<Vec<EntityId>, PropertyAccessError>
     let ids = kept.as_array().ok_or_else(unread)?;
     let id_of = |id: &Value| id.as_str().and_then(|id| id.parse().ok()).ok_or_else(unread);
     Ok(ids.iter().map(id_of).collect::<Result<_, _>>()?)
+}
+
+/// What a touch of the memory `memory` is called where a record names it, such as the mention that joins
+/// it to the work it bore on: by the start of the memory's id, which `fwd memory show` takes.
+pub(crate) fn touch_named(memory: EntityId) -> String {
+    format!("a touch of the memory {}", short_id(&memory))
 }
 
 /// `words` as a touch keeps them, each thing they name in double brackets by its whole id, as a

@@ -7,6 +7,7 @@
 
 use crate::former_ids::FormerIds;
 pub use crate::hold::{hold, release};
+use crate::memories;
 use crate::messages::{self, MessageParts, NewMessage};
 use crate::model::*;
 use crate::naming;
@@ -3534,10 +3535,11 @@ async fn with_present_ids(graph: &ProjectGraph, content: &str) -> Result<String>
 
 /// What something is and a name to show for it, as a reference or a step reads: a person as
 /// `@handle`, a task and a scope by title, a decision as `D12 (title)`, code as `path:lines` and a
-/// whole file as its path, a message by its first words, a relation by its kind ([`named`]); a
-/// record of another project with that project's name after it ([`in_project`]), since a title, a
-/// handle or a decision's number names something else there. An id the record had before it was
-/// renumbered names the record as its id does. None when `id` names nothing the node holds.
+/// whole file as its path, a message by its first words, a relation by its kind, and one that is a touch
+/// by the memory it is of ([`named`]); a record of another project with that project's name after it
+/// ([`in_project`]), since a title, a handle or a decision's number names something else there. An id the
+/// record had before it was renumbered names the record as its id does. None when `id` names nothing the
+/// node holds.
 pub async fn describe(graph: &ProjectGraph, id: EntityId) -> Result<Option<(Kind, String)>> {
     Ok(match reference(graph, id).await? {
         Reference::Followed { kind, name, project, .. } => Some((kind, in_project(name, &project))),
@@ -3557,6 +3559,7 @@ pub fn named(referent: &Referent) -> Result<(Kind, String), PropertyAccessError>
         }
         Referent::Message { words, .. } => (Kind::Message, format!("“{words}”")),
         Referent::Relation { kind } => (Kind::Relation, kind.relation_named()),
+        Referent::Touch { memory } => (Kind::Relation, memories::touch_named(*memory)),
         Referent::Principal { handle } => (Kind::Principal, format!("@{handle}")),
         Referent::Intention(title) => (Kind::Intention, title.title()?),
         Referent::Memory(title) => (Kind::Memory, title.title()?),

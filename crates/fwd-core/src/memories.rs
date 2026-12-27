@@ -31,6 +31,7 @@ mod unread;
 pub use actor::Actor;
 pub use attachments::{attach, attached_to_any, detach, Attached, Detached};
 pub use standing::{of_project, standing, Standing};
+pub(crate) use touches::touch_named;
 pub use touches::{bears_on, touch, touches, NotWork, Occasion, Touch, BEARS_ON_KEY};
 pub use unread::{RelationNotRead, Unreadable};
 

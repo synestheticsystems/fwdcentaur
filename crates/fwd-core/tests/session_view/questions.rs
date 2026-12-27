@@ -8,7 +8,7 @@ use super::relation_of_a_word::make_relation;
 use super::*;
 use ankurah_commons::property::Timestamp;
 use ankurah_commons::records::{Created, EditedView};
-use fwd_core::memories::{self, Actor, NewMemory};
+use fwd_core::memories::{self, Actor, NewMemory, Occasion, Touch};
 use fwd_core::ops::Amend;
 use fwd_core::project::Paths;
 use fwd_core::project_graph::ProjectRecord;
@@ -336,6 +336,26 @@ async fn a_cited_memory_is_named_by_its_title() -> Result<()> {
     let json = view(&t.alpha, Reader::Identity("tester")).await?;
     let shown = format!("Do you still hold that The backoff has a cap? {why}");
     assert_eq!(rows(&json, "waits_on_you")[0]["lines"], json!([shown]));
+    Ok(())
+}
+
+/// A question that cites a touch names the memory it is of by the start of its id, with no link.
+#[tokio::test]
+async fn a_cited_touch_is_named_by_its_memory() -> Result<()> {
+    let t = two().await?;
+    let lead = Actor::read(&t.alpha, t.lead, Holder::Principal(t.lead)).await?;
+    let new = NewMemory { title: "The backoff has a cap", why: "a retry waited an hour", description: "" };
+    let memory = memories::create(&t.alpha, &lead, new).await?.memory;
+    let occasion = Occasion { words: "the reconnect", scope: None, at: 10 };
+    let touched = memories::touch(&t.alpha, &lead, std::slice::from_ref(&memory), occasion).await?;
+    let [Touch::Written(touched)] = &touched[..] else { panic!("one touch: {touched:?}") };
+    // Longer than a title holds, so that the row's line gives it whole.
+    let why = "Its words name the reconnect alone, and the reconnect was cut from the plan before it was made.";
+    let words = format!("What was [[{}]] for? {why}", touched.id().to_base64());
+    ops::post_message(&t.alpha, t.lead, &words, MessagePriority::Now, asking(t.tester)).await?;
+    let json = view(&t.alpha, Reader::Identity("tester")).await?;
+    let said = format!("What was a touch of the memory {} for? {why}", &memory.0.id().to_base64()[..8]);
+    assert_eq!(rows(&json, "waits_on_you")[0]["lines"], json!([said]));
     Ok(())
 }
 

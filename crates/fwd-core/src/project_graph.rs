@@ -689,7 +689,11 @@ impl ProjectGraph {
             return at(p.project_id(), Referent::Principal { handle: p.handle()? });
         }
         if let Some(r) = self.component_of::<RelationView>(&record).await? {
-            return at(r.project_id(), Referent::Relation { kind: r.stored_kind()? });
+            let referent = match r.stored_kind()? {
+                StoredRelationKind::Known(RelationKind::TouchedBy) => Referent::Touch { memory: r.from_id()? },
+                kind => Referent::Relation { kind },
+            };
+            return at(r.project_id(), referent);
         }
         Ok(None)
     }
@@ -892,9 +896,14 @@ pub enum Referent {
     Principal {
         handle: String,
     },
-    /// A relation, by its kind, which this build may not know.
+    /// A relation that is no touch of a memory, by its kind, which this build may not know.
     Relation {
         kind: StoredRelationKind,
+    },
+    /// A touch of a memory, a `touched_by` relation, by the memory's id, which the relation holds: from
+    /// the work a touch names, it is the way to the memory.
+    Touch {
+        memory: EntityId,
     },
     /// An intention, by the view of its title, which a reader reads where it names it.
     Intention(TitleView),
