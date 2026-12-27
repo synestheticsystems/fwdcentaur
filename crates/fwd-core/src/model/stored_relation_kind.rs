@@ -1,9 +1,11 @@
 //! A relation's kind as a store holds it. Builds of fwd differ in the kinds they know, and a build may
-//! be started on a store in which another wrote, so whatever answers for every relation it meets reads
-//! the kind here ([`RelationView::stored_kind`]), as one this build knows, as the word of one it does
-//! not, or, where it is neither, as the error it is. A relation of a kind this build does not know means something this build cannot say: a
-//! read that lists relations passes over it and says so ([`RelationsOfUnknownKinds`]), whatever names it
-//! names it as what it is ([`StoredRelationKind::relation_named`]), and no write of this build changes it
+//! be started on a store in which another wrote, so whatever must answer for every relation it meets
+//! reads the kind here ([`RelationView::stored_kind`]), as one this build knows, as the word of one it
+//! does not, or, where it is neither, as the error it is. A read that goes by the kinds it names, as the
+//! page's do, may read `kind()` and skip a relation whose kind does not read. A relation of a kind this
+//! build does not know means something this build cannot say: a read that lists relations passes over it
+//! and says so ([`RelationsOfUnknownKinds`]), whatever names it names it as what it is
+//! ([`StoredRelationKind::relation_named`]), and no write of this build changes it
 //! ([`RelationView::kind_for_a_change`]).
 
 use super::{Relation, RelationKind, RelationView};
@@ -89,8 +91,8 @@ impl ChangeRefused {
 
 impl RelationView {
     /// The relation's kind, whether or not this build knows it; an error where what is stored is no
-    /// kind. `kind()` is for a relation that a selection by its kind found, and for a read that looks for
-    /// a single kind and skips what is not of it.
+    /// kind. `kind()` is for a relation that a selection by its kind found; and a read that goes by the
+    /// kinds it names, as the page's do, may read `kind()` and skip a relation whose kind does not read.
     pub fn stored_kind(&self) -> Result<StoredRelationKind, PropertyAccessError> {
         self.track();
         let kind = Relation::descriptor().field_by_name("kind").expect("a relation has a kind");
