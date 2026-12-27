@@ -173,22 +173,22 @@ fi
 
 ### Undo `forward`
 
-The two folders are exchanged by the script's own function, in one step: were `$data` to name nothing
-for a moment, a command could make an empty folder there. The converted folder is then moved aside.
+The script's own function undoes it, as the script would have. It takes both locks first, so that no
+other command starts a daemon meanwhile, stops a daemon that answers, and waits for one that still tries
+to open the folder: for each lock 60 seconds at most. It says `nothing changed` and why where it does not
+get one, and then the whole block is pasted again. The two folders are exchanged in one step: were `$data`
+to name nothing for a moment, a command could make an empty folder there. The converted folder is then
+moved aside.
 
 ```sh
 original="$data.c8df01cc"
 [ -e "$original" ] || original="$data.ankurah-0.10"
 if [ "$(head -c 15 "$data/store.sqlite")" = "fwd store: stor" ] &&
-  [ "$(head -c 15 "$original/store.sqlite")" = "SQLite format 3" ] &&
-  "$fwd" daemon stop; then
-  [ ! -e "$fwd.c8df01cc" ] || { mv "$fwd.c8df01cc" "$fwd" && rm -f "$fwd.c8df01cc"; }
-  rm -f "$fwd.incoming"
-  python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); from cutover import swap; swap(*sys.argv[2:])' "$scripts" "$data" "$original" &&
-    mv "$original" "$data.aside-$(date +%Y-%m-%dT%H%M%S)"
-  "$fwd" daemon stop
+  [ "$(head -c 15 "$original/store.sqlite")" = "SQLite format 3" ]; then
+  python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); from cutover import undo_forward_by_hand; undo_forward_by_hand(*sys.argv[2:])' "$scripts" ankurah-0.10 "$data" "$fwd" &&
+    mv "$data.ankurah-0.10" "$data.aside-$(date +%Y-%m-%dT%H%M%S)"
 else
-  echo "nothing changed: the folders are not as this undo needs them, or the daemon did not stop"
+  echo "nothing changed: the folders are not as this undo needs them"
 fi
 ```
 
@@ -207,10 +207,10 @@ else
 fi
 ```
 
-In each of these three, a `daemon stop` that says no command reaches the daemon names its process and
-the line that ends it. It is most likely the old build's, which a command has started on the converted
-folder and which has not given up yet. End it by that line, or wait until it has given up, and paste the
-whole block again: what it has done it does not do twice.
+In each of the two that finish, a `daemon stop` that says no command reaches the daemon names its
+process and the line that ends it. It is most likely the old build's, which a command has started on the
+converted folder and which has not given up yet. End it by that line, or wait until it has given up, and
+paste the whole block again: what it has done it does not do twice.
 
 ### Check what the daemon hosts
 

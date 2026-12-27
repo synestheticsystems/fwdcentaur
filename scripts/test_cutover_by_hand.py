@@ -1,7 +1,13 @@
 """The commands of cutover-ankurah-0.10-by-hand.md where no run was killed, and the limits that it names."""
 
+import os
+import signal
+import subprocess
+import threading
+
 import cutover
 from cutover_testing.case import CutoverTest
+from cutover_testing.machine import wait_until
 from cutover_testing.states import CONVERTED, FORWARD_COPIED, FORWARD_EXCHANGED, FORWARD_LINKED, FORWARD_RENAMED, NEW_PAIR
 from cutover_testing.steps_by_hand import BY_HAND, StepsByHand
 
@@ -13,6 +19,7 @@ class StepsByHandWithoutAKill(CutoverTest):
             f"gives it more than {cutover.STOP_WAIT} seconds",
             f"gives one that only reads {cutover.READ_LIMIT} seconds and makes it {['once', 'twice', 'three times'][cutover.READ_TRIES - 1]}",
             f"the backup {cutover.BACKUP_LIMIT} seconds",
+            f"for each lock {cutover.LOCK_WAIT} seconds at most",
         ):
             self.assertIn(words, text)
 
@@ -24,6 +31,35 @@ class StepsByHandWithoutAKill(CutoverTest):
                 steps.run("Undo `forward`")
                 self.assert_rests(machine, {"data": "original", "fwd": "old", "data.aside": "converted"})
                 steps.check("old")
+
+    def test_the_undo_of_a_forward_stops_a_daemon_that_answers_and_goes_no_further_under_another(self):
+        machine = self.machine("ankurah-0.10", NEW_PAIR)
+        for runtime in (machine.runtime, machine.another_runtime):
+            machine.start_daemon(FWD_RUNTIME_DIR=str(runtime))
+        steps = StepsByHand(self, machine)
+        self.assertIn("another runtime folder", steps.run("Undo `forward`", does="nothing"))
+        self.assert_rests(machine, NEW_PAIR)
+        os.kill(machine.daemon(machine.another_runtime)["pid"], signal.SIGTERM)
+        wait_until(lambda: not machine.daemon(machine.another_runtime), "the other daemon to end")
+        machine.start_daemon()
+        steps.run("Undo `forward`")
+        self.assert_rests(machine, {"data": "original", "fwd": "old", "data.aside": "converted"})
+
+    def test_the_undo_of_a_forward_gets_through_while_sessions_go_on_starting_the_old_build(self):
+        machine = self.machine("ankurah-0.10", FORWARD_RENAMED)
+        env, undone = machine.env(STAND_IN_FAULTS=f"{machine.old}:tries-for-long"), threading.Event()
+
+        def call_fwd_again_and_again():
+            while not undone.is_set():
+                subprocess.run([machine.fwd, "graph", "--all"], env=env, capture_output=True, timeout=60)
+
+        session = threading.Thread(target=call_fwd_again_and_again)
+        session.start()
+        self.addCleanup(session.join)
+        self.addCleanup(undone.set)
+        wait_until(lambda: machine.lock_is_held("daemon.lock"), "a daemon of the old build to try the converted folder")
+        StepsByHand(self, machine).run("Undo `forward`")
+        self.assertEqual(machine.standing(), {"data": "original", "fwd": "old", "data.aside": "converted"})
 
     def test_no_command_changes_a_folder_that_is_not_the_one_it_is_for(self):
         for heading, standing in (

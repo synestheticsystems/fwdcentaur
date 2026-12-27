@@ -215,6 +215,10 @@ class Machine:
     def resting(self, path, pin):
         return path.with_name(f"{path.name}.{pin}")
 
+    def locks(self):
+        """The one that a launcher holds and the one that a daemon does, neither taken yet."""
+        return Lock(self.runtime / "daemon.bootstrap.lock", "bootstrap"), Lock(self.runtime / "daemon.lock", "lifetime")
+
     def fwd(self, *args, limit=None):
         """What the installed fwd prints. It has READ_LIMIT seconds where `limit` gives no other."""
         done = run([str(self.installed), *args], limit or READ_LIMIT, env=self.env)
@@ -600,8 +604,7 @@ def switch(machine, hop, back_up, make_incoming, install, uninstall, resting_fol
     for project, counts in before.items():
         say(f"  {project}: tasks, relations, decisions {counts}")
 
-    bootstrap = Lock(machine.runtime / "daemon.bootstrap.lock", "bootstrap")
-    lifetime = Lock(machine.runtime / "daemon.lock", "lifetime")
+    bootstrap, lifetime = machine.locks()
     progress = Progress()
     for stopping in STOPPING:
         signal.signal(stopping, stop_by_signal)
@@ -772,6 +775,50 @@ def undo(machine, lifetime, progress, uninstall, resting_folder, incoming_folder
     if progress.daemon is not None:
         say(f"a daemon was started on {incoming_folder}, so a command can have written to it: move it aside if its name is needed, and never remove it")
         say_where_its_log_is(incoming_folder)
+
+
+def undo_forward_by_hand(hop, data, installed):
+    """Undoes a `forward` that was killed, or whose own undo failed, for the steps by hand, which call it
+    where the converted folder is seen at `data`. The commands of other sessions go on starting daemons
+    there meanwhile, and one of the old build tries for some time to open that folder. So this holds both
+    locks as a run does: the first keeps the next daemon from starting, and the second comes free once the
+    one at work has stopped or given up. It goes by the names that stand, so where it is killed or fails
+    it can be run again."""
+    hop = HOPS[hop]
+    machine = Machine(Path(data), default_runtime_dir(), Path(installed), STOP_WAIT)
+    old_rest, converted = machine.resting(machine.data, hop.old), machine.resting(machine.data, hop.new)
+    old_binary = machine.resting(machine.installed, hop.old)
+    progress = Progress()
+    progress.exchanged, progress.rested, progress.installed = True, old_rest.exists(), old_binary.exists()
+
+    def uninstall():
+        os.replace(old_binary, machine.installed)
+        old_binary.unlink(missing_ok=True)  # which is still there where both names were links to one file
+
+    bootstrap, lifetime = machine.locks()
+    try:
+        bootstrap.take(LOCK_WAIT)
+        try:
+            answering = answer_to(machine.status)["pid"]
+        except NoDaemon:
+            answering = None
+        if answering is not None:
+            machine.stop_daemon(answering)
+        lifetime.take(LOCK_WAIT)
+        machine.refuse_other_daemons()
+    except Exception as error:
+        say(f"nothing changed: {in_words(error)}")
+        sys.exit(1)
+    hold_signals_back()
+    try:
+        undo(machine, lifetime, progress, uninstall, old_rest, converted)
+        machine.installed.with_name(f"{machine.installed.name}.incoming").unlink(missing_ok=True)
+    except Exception as error:
+        say(f"THE UNDO FAILED: {in_words(error)}")
+        say(f"{paths_now(machine, hop)}; what it has done it does not do twice, so it can be run again")
+        sys.exit(2)
+    lifetime.release()
+    bootstrap.release()
 
 
 def say_where_its_log_is(folder):

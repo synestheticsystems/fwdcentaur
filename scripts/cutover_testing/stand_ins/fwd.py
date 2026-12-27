@@ -202,6 +202,8 @@ def end(*_):
 def serve():
     lifetime = lock("daemon.lock", wait=0)
     signal.signal(signal.SIGTERM, end)
+    if faulty("tries-for-long"):  # to open a store that it then refuses
+        time.sleep(3)
     read_store()
     projects = registered()
     if faulty("refuses"):
@@ -227,6 +229,7 @@ def serve():
 def stop():
     answer = answering()
     if answer is None:
+        lock("daemon.lock", wait=0).close()  # a daemon that has it and does not answer is not stopped
         return False
     os.kill(answer["pid"], signal.SIGTERM)
     deadline = time.monotonic() + 30
