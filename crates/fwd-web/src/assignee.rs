@@ -149,7 +149,8 @@ fn drawn(showing: Memo<Shows>, moves: Moves, list: String) -> impl Fn() -> AnyVi
     }
 }
 
-/// The changes to each task's assignee box, across the panels the task is shown on.
+/// The changes of each task's assignee that its boxes know of, across the panels the task is shown on:
+/// a name taken in one of them, or a new assignee that closes one.
 static CHANGES: TaskChanges = TaskChanges::new();
 
 /// The assignee of `task`, as the page holds the task.

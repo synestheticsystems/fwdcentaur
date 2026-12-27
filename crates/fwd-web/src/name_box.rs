@@ -14,10 +14,11 @@
 //! move is made all the same, and a refusal that has no box left to show it is logged.
 //!
 //! The person may be back on the task before the answer is, with a new panel and a new box there. Where
-//! a move takes the place of the one before, as an assignment does, the boxes of one task share their
-//! count of changes across its panels ([`TaskChanges`]), so that what is done in the new box leaves
-//! the answer for the old one behind, and an earlier name is never set over a later one. Where moves
-//! add up, as the scopes a task is added to do, each box has a count of its own.
+//! a move takes the place of the one before, as an assignment does, the boxes of one task share a count
+//! of the task's changes across its panels ([`TaskChanges`]), so that a name taken in the new box, or a
+//! new assignee seen there, leaves the answer for the old one behind, and an earlier name is never set
+//! over a later one. A box opened there, typed in or closed takes nothing back that was taken before it.
+//! Where moves add up, as the scopes a task is added to do, the boxes share nothing.
 //!
 //! The pickers of the new-task form go by another rule (`new_task.rs`): an answer there is for the
 //! name the box holds, whoever typed it when, since it writes nothing and only fills in the form.
@@ -40,14 +41,30 @@ pub struct NameBox {
     /// Why the control's last move was refused, which may be one the box had no part in, such as
     /// taking the task out of a scope: how it ended says nothing of the name in the box.
     refused_move: RwSignal<Option<String>>,
-    /// How many times the box was typed in, closed or taken: by it an answer knows whether the box
-    /// is as it was when it was taken. A taking shares the count, which the control's panel would
-    /// otherwise take with it when it is left.
-    changes: StoredValue<Arc<AtomicU64>>,
+    /// By these an answer knows whether it still stands. A taking shares them, which the control's
+    /// panel would otherwise take with it when it is left.
+    changes: StoredValue<Changes>,
 }
 
-/// The counts of changes that one control's boxes share, one for each task, which outlive the task's
-/// panel: a count is kept while a box of the task is on the page or an answer for one is to come.
+/// The counts that tell whether an answer for the box still stands ([`Taken::stands`]).
+#[derive(Clone, Default)]
+struct Changes {
+    /// How many times the box was typed in, closed or taken.
+    of_box: Arc<AtomicU64>,
+    /// How many times a name was taken in the box or the box closed for a move made elsewhere, in this
+    /// box and in those it shares the count with ([`TaskChanges`]).
+    of_task: Arc<AtomicU64>,
+}
+
+impl Changes {
+    /// What the two stand at, the box's first.
+    fn now(&self) -> [u64; 2] {
+        [&self.of_box, &self.of_task].map(|count| count.load(Ordering::Relaxed))
+    }
+}
+
+/// The counts of the tasks' changes that one control's boxes share, one for each task, which outlive the
+/// task's panel: a count is kept while a box of the task is on the page or an answer for one is to come.
 pub struct TaskChanges(Mutex<BTreeMap<EntityId, Weak<AtomicU64>>>);
 
 impl TaskChanges {
@@ -73,9 +90,9 @@ impl TaskChanges {
 pub struct Taken {
     text: String,
     by: EntityId,
-    /// The box's count of changes, and what it stood at when the box was taken.
-    changes: Arc<AtomicU64>,
-    changes_then: u64,
+    /// The box's counts, and what they stood at when the box was taken.
+    changes: Changes,
+    changes_then: [u64; 2],
 }
 
 impl Taken {
@@ -84,9 +101,10 @@ impl Taken {
     }
 
     /// Whether the box was neither typed in, closed nor taken again since, whether or not it is
-    /// still on the page.
+    /// still on the page, and no other box of its task was taken with a name in it or closed for a
+    /// move made elsewhere.
     fn stands(&self) -> bool {
-        self.changes.load(Ordering::Relaxed) == self.changes_then
+        self.changes.now() == self.changes_then
     }
 }
 
@@ -99,24 +117,25 @@ pub struct NamedMove {
 }
 
 impl NameBox {
-    /// Closed, with nothing typed, and with a count of changes of its own.
+    /// Closed, with nothing typed, and sharing no count with another box.
     pub fn new() -> NameBox {
         NameBox::counting(Arc::default())
     }
 
-    /// Closed, with nothing typed, for a control on `task`'s panel whose boxes share a count of changes
-    /// in `changes`. Making it is no change: a name taken in an earlier panel still stands.
+    /// Closed, with nothing typed, for a control on `task`'s panel whose boxes share a count of the
+    /// task's changes in `changes`. Making it is no change: a name taken in an earlier panel still
+    /// stands.
     pub fn of_task(task: EntityId, changes: &TaskChanges) -> NameBox {
         NameBox::counting(changes.of(task))
     }
 
-    fn counting(changes: Arc<AtomicU64>) -> NameBox {
+    fn counting(of_task: Arc<AtomicU64>) -> NameBox {
         NameBox {
             open: RwSignal::new(false),
             typed: RwSignal::new(String::new()),
             refused_name: RwSignal::new(None),
             refused_move: RwSignal::new(None),
-            changes: StoredValue::new(changes),
+            changes: StoredValue::new(Changes { of_task, ..Changes::default() }),
         }
     }
 
@@ -148,38 +167,49 @@ impl NameBox {
     /// The person types: the box holds `text` now.
     pub fn type_in(self, text: String) {
         self.typed.set(text);
-        self.changed();
+        self.box_changed();
         self.refused_name.set(None);
         self.refused_move.set(None);
     }
 
-    /// Closes the box, empty, with why its name was refused, and leaves standing why the last move
-    /// was.
+    /// Closes the box, empty, for a move of the task made elsewhere, such as a new assignee: no name
+    /// taken before, in this box or in another of the task's, is set over that. Why the box's name was
+    /// refused goes with the name, and why the last move was refused stays.
     pub fn close(self) {
+        self.task_changed();
+        self.empty();
+    }
+
+    /// Closes the box, empty, and says no more of any refusal: the person is done with it all. A name
+    /// taken in another of the task's boxes still stands.
+    pub fn dismiss(self) {
+        self.empty();
+        self.refused_move.set(None);
+    }
+
+    fn empty(self) {
         self.open.set(false);
         self.typed.set(String::new());
-        self.changed();
+        self.box_changed();
         self.refused_name.set(None);
-    }
-
-    /// Closes the box, empty, and says no more of any refusal: the person is done with it all.
-    pub fn dismiss(self) {
-        self.close();
-        self.refused_move.set(None);
     }
 
     /// Takes the box as it stands, for `by`, the principal the page acts as now. An earlier taking
-    /// whose answer is still to come no longer stands.
+    /// whose answer is still to come no longer stands, and where the box holds a name, nor does one in
+    /// another of the task's boxes.
     pub fn take(self, by: EntityId) -> Taken {
-        self.changed();
+        self.box_changed();
+        if !self.is_blank() {
+            self.task_changed();
+        }
         let changes = self.changes.get_value();
-        let changes_then = changes.load(Ordering::Relaxed);
+        let changes_then = changes.now();
         Taken { text: self.typed.get_untracked(), by, changes, changes_then }
     }
 
     /// The daemon has answered for the name `taken` from the box, which names `named`: a record,
-    /// none where the box was blank, or no record, and why. Nothing comes of it where the box was
-    /// typed in, closed or taken again since. Else a refusal is said and leaves the name to mend,
+    /// none where the box was blank, or no record, and why. Nothing comes of it where it no longer
+    /// stands ([`Taken::stands`]). Else a refusal is said and leaves the name to mend,
     /// and anything else closes the box, if it is still on the page. Gives the move to make, if any.
     #[must_use = "the move is the caller's to make"]
     pub fn answered(self, taken: Taken, named: Result<Option<EntityId>, String>) -> Option<NamedMove> {
@@ -206,8 +236,12 @@ impl NameBox {
         say_or_log(self.refused_move, moved.err());
     }
 
-    fn changed(self) {
-        self.changes.with_value(|changes| changes.fetch_add(1, Ordering::Relaxed));
+    fn box_changed(self) {
+        self.changes.with_value(|changes| changes.of_box.fetch_add(1, Ordering::Relaxed));
+    }
+
+    fn task_changed(self) {
+        self.changes.with_value(|changes| changes.of_task.fetch_add(1, Ordering::Relaxed));
     }
 }
 
@@ -420,7 +454,7 @@ mod tests {
     }
 
     /// Coming back to the task is no change of its box: a name taken before still moves the task where
-    /// nothing was done there since.
+    /// no name was taken there since.
     #[test]
     fn a_name_taken_in_a_panel_that_is_gone_still_moves_the_task_its_panel_is_opened_on_again() {
         let changes = TaskChanges::new();
@@ -432,6 +466,51 @@ mod tests {
         again.open();
         assert_eq!(left.answered(taken, Ok(Some(id(NAMED)))), Some(NamedMove { by: id(ME), record: id(NAMED) }));
         assert_eq!(shown(again), (true, String::new(), vec![]), "the box there is as the person left it");
+    }
+
+    /// What a person does in the box there and takes back assigns nobody, so the name taken before still
+    /// moves the task: a box opened and closed, one typed in and closed, and one taken blank.
+    #[test]
+    fn a_name_taken_in_a_panel_that_is_gone_still_moves_the_task_where_a_later_box_took_no_name() {
+        type Does = fn(NameBox);
+        let there: [(&str, Does); 4] = [
+            ("opens it and clicks away", NameBox::dismiss),
+            ("types in it", |b| b.type_in("web".into())),
+            ("types in it and presses Escape", |b| {
+                b.type_in("web".into());
+                b.dismiss();
+            }),
+            ("presses Enter in it blank", |b| {
+                let blank = b.take(id(ME));
+                assert_eq!(b.answered(blank, Ok(None)), None);
+            }),
+        ];
+        for (what, does) in there {
+            let changes = TaskChanges::new();
+            let gone = Owner::new();
+            let (left, taken) = gone.with(|| taken_in(NameBox::of_task(id(5), &changes)));
+            gone.cleanup();
+            let back = Owner::new();
+            let again = back.with(|| NameBox::of_task(id(5), &changes));
+            again.open();
+            does(again);
+            let named_move = Some(NamedMove { by: id(ME), record: id(NAMED) });
+            assert_eq!(left.answered(taken, Ok(Some(id(NAMED)))), named_move, "the person {what}");
+        }
+    }
+
+    /// The box there closes for a new assignee, whom an earlier name is not set over, though nobody is
+    /// assigned any more once its answer comes.
+    #[test]
+    fn a_name_taken_in_a_panel_that_is_gone_moves_nothing_once_a_later_panel_sees_a_new_assignee() {
+        let changes = TaskChanges::new();
+        let gone = Owner::new();
+        let (left, taken) = gone.with(|| taken_in(NameBox::of_task(id(5), &changes)));
+        gone.cleanup();
+        let back = Owner::new();
+        let again = back.with(|| NameBox::of_task(id(5), &changes));
+        again.close();
+        assert_eq!(left.answered(taken, Ok(Some(id(NAMED)))), None);
     }
 
     /// Counts the warnings logged on the thread it is the subscriber of.
