@@ -68,7 +68,7 @@ fn to(n: u8) -> Addressee {
     Addressee::Principal(Party { id: id(n), handle: format!("handle-of-{n}") })
 }
 
-fn task(n: u8, status: ShownStatus, what: &str, in_project: u8) -> Record {
+fn task(n: u8, status: TaskStatus, what: &str, in_project: u8) -> Record {
     Record {
         id: id(n),
         kind: RecordKind::Task { status: Some(status), hold_reason: None },
@@ -84,8 +84,8 @@ fn task(n: u8, status: ShownStatus, what: &str, in_project: u8) -> Record {
 
 /// The task `id(n)`, on hold for `reason`, its what `what`.
 fn on_hold(n: u8, reason: &str, what: &str) -> Record {
-    let kind = RecordKind::Task { status: Some(ShownStatus::OnHold), hold_reason: Some(reason.into()) };
-    Record { kind, ..task(n, ShownStatus::OnHold, what, 0) }
+    let kind = RecordKind::Task { status: Some(TaskStatus::OnHold), hold_reason: Some(reason.into()) };
+    Record { kind, ..task(n, TaskStatus::OnHold, what, 0) }
 }
 
 fn section(kind: SectionKind, records: Vec<Record>) -> Section {

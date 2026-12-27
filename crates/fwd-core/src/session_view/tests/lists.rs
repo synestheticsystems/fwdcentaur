@@ -27,8 +27,8 @@ fn each_record_stands_in_the_list_of_whom_it_waits_on() {
         section(
             SectionKind::Assigned,
             vec![
-                task(17, ShownStatus::InProgress, "Retry once the daemon answers.", 0),
-                task(18, ShownStatus::Open, "", 1),
+                task(17, TaskStatus::InProgress, "Retry once the daemon answers.", 0),
+                task(18, TaskStatus::Open, "", 1),
             ],
         ),
     ];
@@ -127,8 +127,8 @@ fn every_row_is_dated_once_by_when_it_was_last_touched() {
         record
     };
     let assigned = vec![
-        changed(task(40, ShownStatus::InProgress, "", 1), 60),
-        changed(task(41, ShownStatus::Open, "", 0), 120),
+        changed(task(40, TaskStatus::InProgress, "", 1), 60),
+        changed(task(41, TaskStatus::Open, "", 0), 120),
         changed(on_hold(42, "waits for the merge", ""), 180),
     ];
     let asked = vec![
@@ -177,7 +177,7 @@ fn every_row_is_dated_once_by_when_it_was_last_touched() {
 fn records_that_could_not_be_read_are_said_in_their_list() {
     let mut asked_of = section(SectionKind::AskedOfYou, Vec::new());
     asked_of.unreadable = vec![id(40), id(41)];
-    let mut assigned = section(SectionKind::Assigned, vec![task(17, ShownStatus::Open, "", 0)]);
+    let mut assigned = section(SectionKind::Assigned, vec![task(17, TaskStatus::Open, "", 0)]);
     assigned.unreadable = vec![id(42)];
     let mut asked = section(SectionKind::YouAsked, Vec::new());
     asked.unreadable = vec![id(43)];

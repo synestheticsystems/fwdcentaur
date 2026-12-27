@@ -22,7 +22,7 @@ use fwd_core::not_before;
 use fwd_core::ops::{self, Amend, CreateDecision, CreateScope, CreateTask, EditScope, Kind, MessageContext};
 use fwd_core::project::{self, Checkout, InitOptions, NamedProject, Paths, Resolved};
 use fwd_core::project_graph::{Followed, InProjectView, ProjectGraph, Whose};
-use fwd_core::rules::{self, DecisionMove, ShownStatus, Verb};
+use fwd_core::rules::{self, DecisionMove, Verb};
 use fwd_core::session_key::{self, Key, Origin};
 use fwd_core::subject::{self, AgentIds};
 use fwd_core::task_move;
@@ -878,11 +878,10 @@ enum TaskCommand {
     /// scope until someone starts it.
     Create(CreateArgs),
     List {
-        /// Only the tasks shown with this status: proposed, open, in_progress, on_hold, in_review,
-        /// done, cancelled or rejected. A task on hold is on_hold alone, neither open nor
-        /// in_progress.
+        /// Only the tasks with this status: proposed, open, in_progress, on_hold, in_review, done,
+        /// cancelled or rejected.
         #[arg(long)]
-        status: Option<ShownStatus>,
+        status: Option<TaskStatus>,
         #[arg(long)]
         ready: bool,
         /// Only the tasks assigned to you.
@@ -937,8 +936,8 @@ enum TaskCommand {
         #[arg(long)]
         reason: String,
     },
-    /// Start the task: you become its assignee, and a task in no scope comes to be in the scope
-    /// you work in. A task in other scopes, any number of them, is refused, naming them, until you
+    /// Start the task, open or on hold: you become its assignee, and a task in no scope comes to be in
+    /// the scope you work in. A task in other scopes, any number of them, is refused, naming them, until you
     /// work in one of them (`--scope <its id>`), so that a start never moves a task out of its
     /// scopes; so is any start in a checkout several scopes name, until you say which.
     Start {
@@ -988,16 +987,17 @@ enum TaskCommand {
         reason: String,
     },
     Amend(AmendArgs),
-    /// Put an open task, or one in progress, on hold for a reason: its status reads on_hold, and it
-    /// is in progress nowhere, until `fwd task release` or its next move ends the hold. A task
-    /// of any other status is refused.
+    /// Put an open task, or one in progress, on hold for a reason, which is kept as a comment on it:
+    /// its status is on_hold until `fwd task start`, `fwd task release` or another move of it. A task on
+    /// hold already may be given another reason. A task of any other status is refused.
     Hold {
         #[arg(allow_hyphen_values = true)]
         id: String,
         #[arg(long)]
         reason: String,
     },
-    /// End the task's hold, so that it is again what it was before it, open or in progress.
+    /// Return a task on hold to open, whatever it was before the hold, with the assignee it has. A
+    /// task that is not on hold stays as it is.
     Release {
         #[arg(allow_hyphen_values = true)]
         id: String,
@@ -2456,7 +2456,7 @@ async fn run_cli() -> Result<()> {
                     "build": BUILD,
                     "features": ["project", "checkouts", "daemon", "tasks", "relations", "scopes", "messages", "inbox", "watch", "hooks", "ui", "decisions", "steps", "assignees", "mentions", "labels", "roles", "principals"],
                     "relation_kinds": ["depends_on","subtask_of","motivated_by","discovered_from","relates_to","supersedes","duplicates","anchored_at","worked_in","concerns","cites","step_of","mention"],
-                    "task_statuses": ShownStatus::all().map(|status| status.to_string()).collect::<Vec<_>>(),
+                    "task_statuses": TaskStatus::all().map(|status| status.to_string()).collect::<Vec<_>>(),
                     "decision_statuses": ["proposed","accepted","rejected","superseded","repealed"],
                 }))?
             );
@@ -4315,7 +4315,7 @@ async fn end_json(graph: &ProjectGraph, relation: &RelationView, other: EntityId
         } else if let Followed::Held { project, found: (t, title), .. } =
             graph.follow::<(TaskView, TitleView)>(other).await?
         {
-            ("task", Some((title.title()?, project)), Some(ops::shown_status(&t)?.to_string()))
+            ("task", Some((title.title()?, project)), Some(t.status()?.to_string()))
         } else if let Followed::Held { project, found: m, .. } = graph.follow::<MessageView>(other).await? {
             let author = ops::handle_of(graph, m.author()?.id()?).await?;
             let author = migrated::author_line(&author, migrated::migration_of(graph, &m).await?.is_some());
@@ -4607,7 +4607,7 @@ async fn step_json(graph: &ProjectGraph, edge: &RelationView, n: usize) -> Resul
             None => Value::Null,
         };
     } else if let Followed::Held { found: t, .. } = graph.follow::<TaskView>(step).await? {
-        v["status"] = json!(ops::shown_status(&t)?.to_string());
+        v["status"] = json!(t.status()?.to_string());
     } else if let Followed::Held { found: d, .. } = graph.follow::<DecisionView>(step).await? {
         v["status"] = json!(d.status()?.to_string());
     }
@@ -5331,12 +5331,11 @@ async fn run(app: &App, command: Command) -> Result<()> {
                     // and for a command that acts as no one only the latter, not the person's.
                     ops::ready_tasks(graph, app.acting).await?
                 } else {
-                    let mut found: Vec<(TaskView, TaskParts)> = match status {
-                        Some(status) => ops::tasks_shown_as(graph, status).await?,
-                        None => {
-                            graph.fetch("status != 'done' AND status != 'cancelled' AND status != 'rejected'").await?
-                        }
+                    let selected = match status {
+                        Some(status) => format!("status = '{status}'"),
+                        None => "status != 'done' AND status != 'cancelled' AND status != 'rejected'".to_string(),
                     };
+                    let mut found: Vec<(TaskView, TaskParts)> = graph.fetch(selected.as_str()).await?;
                     // By the id last, so that of tasks alike in the rest the limit cuts the same ones
                     // each time.
                     found.sort_by_key(|(t, (_, _, _, _, priority, _))| {
@@ -6109,8 +6108,8 @@ async fn run(app: &App, command: Command) -> Result<()> {
                 let r = ops::readiness(graph, t).await?;
                 // Read to be counted, a task's comments give the reason of its hold with no other read.
                 let messages = ops::messages_about(graph, "task", t.id()).await?;
-                let hold_reason = match ops::shown_status(t)? {
-                    ShownStatus::OnHold => hold::reason(&messages).with_context(|| reason_not_read(t.id()))?,
+                let hold_reason = match t.status()? {
+                    TaskStatus::OnHold => hold::reason(&messages).with_context(|| reason_not_read(t.id()))?,
                     _ => None,
                 };
                 let mut v = ops::json_of_task(read, Some(&r), hold_reason.as_deref())?;

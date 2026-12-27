@@ -201,13 +201,24 @@ pub struct Principal {
 // ---------------------------------------------------------------------------------------------
 // Task
 
-/// The status a task stores. Whatever prints, lists or filters a task's status reads the status
-/// the task is shown with instead (`rules::ShownStatus`), which is on hold while a task that is
-/// open or in progress here has a hold ([`Task::hold`]).
+/// Where a task stands, its statuses in the order of a task's life. It moves by the rules' table alone
+/// (`rules::transition`).
 #[cfg_attr(feature = "wasm", ::wasm_bindgen::prelude::wasm_bindgen)]
 #[cfg_attr(feature = "uniffi", derive(::uniffi::Enum))]
 #[derive(
-    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, strum::Display, strum::EnumString,
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Serialize,
+    Deserialize,
+    strum::Display,
+    strum::EnumString,
+    strum::EnumIter,
 )]
 #[strum(serialize_all = "snake_case")]
 pub enum TaskStatus {
@@ -217,6 +228,11 @@ pub enum TaskStatus {
     Open,
     /// Started; starting sets the assignee to whoever started it.
     InProgress,
+    /// Parked for a reason, which a comment on the task gives (`crate::hold`): nobody works on it until
+    /// it is started, released or otherwise moved (D281, "A task on hold has the status on hold: it is
+    /// in progress nowhere"; D293, "Hold is a status of a task and means stop working on it. Task has
+    /// no hold field, and why a task is held is said in a comment").
+    OnHold,
     /// Submitted with evidence; awaiting acceptance.
     InReview,
     Done,
@@ -226,6 +242,13 @@ pub enum TaskStatus {
     Rejected,
 }
 string_enum_property!(TaskStatus);
+
+impl TaskStatus {
+    /// Every status a task may have, in the order of a task's life.
+    pub fn all() -> impl Iterator<Item = TaskStatus> {
+        <TaskStatus as strum::IntoEnumIterator>::iter()
+    }
+}
 
 /// The unit of work: what fwd itself says of a task, beside what the Commons' components on the
 /// same entity say, all of which every task carries ([`TaskParts`]). Its title is a `Title`. Three
@@ -248,14 +271,6 @@ pub struct Task {
     pub assignee: Option<Ref<Principal>>,
     /// If true, Done requires `accept` by someone other than the submitter.
     pub needs_review: bool,
-    /// That the task is on hold, set by `fwd task hold` and cleared by a release or by the task's next
-    /// move. While it is set on an open task or one in progress, the task is shown with the status on
-    /// hold (`rules::shown_status`), which is never stored: `status` keeps what the task was, so that a
-    /// release returns it there (D281, "A task on hold has the status on hold: it is in progress
-    /// nowhere"). It holds the reason as it was typed, which readiness alone gives; every other reader
-    /// takes the reason from the hold's comment (`crate::hold`).
-    #[active_type(LWW)]
-    pub hold: Option<String>,
     /// Keeps a task filed early out of the views it would crowd until it is actionable
     /// (`rules::not_yet_due`): the instant it comes due, in milliseconds since the epoch, so that
     /// every machine reads one moment. None on a task with no such date, and on one written before

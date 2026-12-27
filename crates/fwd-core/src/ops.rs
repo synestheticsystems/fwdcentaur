@@ -13,7 +13,7 @@ pub use crate::project_graph::text;
 use crate::project_graph::{Followed, ProjectGraph, ProjectTransaction, RecordViews, Referent, Whose};
 use crate::query::{with_id, with_ids, with_string};
 use crate::references::Named;
-use crate::rules::{self, DecisionMove, Edge, Readiness, ShownStatus, TaskSnapshot, Verb};
+use crate::rules::{self, DecisionMove, Edge, Readiness, TaskSnapshot, Verb};
 use crate::subject;
 use ankurah::property::{Json, PropertyAccessError, PropertyError, Ref};
 use ankurah::EntityId;
@@ -2143,7 +2143,6 @@ pub async fn create_task(graph: &ProjectGraph, by: EntityId, spec: CreateTask) -
                 project: graph.project(),
                 status: if spec.propose { TaskStatus::Proposed } else { TaskStatus::Open },
                 needs_review: spec.needs_review,
-                hold: None,
                 not_before: spec.not_before,
                 assignee: None,
                 context: Json::new(context),
@@ -2214,34 +2213,8 @@ pub async fn dependencies(graph: &ProjectGraph, task: EntityId) -> Result<Vec<ru
 
 pub async fn readiness(graph: &ProjectGraph, task: &TaskView) -> Result<Readiness> {
     let deps = dependencies(graph, task.id()).await?;
-    let snapshot =
-        TaskSnapshot { id: task.id(), status: task.status()?, hold: task.hold()?, not_before: task.not_before()? };
+    let snapshot = TaskSnapshot { id: task.id(), status: task.status()?, not_before: task.not_before()? };
     Ok(rules::readiness(&snapshot, &deps, now()))
-}
-
-/// The status `task` is shown with (`rules::shown_status`), from the status and the hold it
-/// stores: what a reader that prints, lists or filters a task's status reads, in place of the
-/// stored status, which says of a task on hold only what it was before the hold.
-pub fn shown_status(task: &TaskView) -> Result<ShownStatus> {
-    Ok(rules::shown_status(task.status()?, task.hold()?.as_deref()))
-}
-
-/// The project's tasks shown with `status`, in no order. The store holds no `on_hold`, so they are
-/// read by the stored statuses such a task may have (`ShownStatus::stored`) and kept by the rule
-/// ([`shown_status`]), which leaves a task on hold out of the open ones and of those in progress.
-/// The rule keeps them, rather than a selection that compares `hold`, so that it is written once,
-/// and because the browser's store fails a whole fetch on a row that lacks a property its
-/// selection compares (docs/design/web-ui.md, "Ankurah's IndexedDB gap").
-pub async fn tasks_shown_as(graph: &ProjectGraph, status: ShownStatus) -> Result<Vec<(TaskView, TaskParts)>> {
-    let stored: Vec<String> = status.stored().iter().map(|stored| format!("status = '{stored}'")).collect();
-    let read: Vec<(TaskView, TaskParts)> = graph.fetch(stored.join(" OR ").as_str()).await?;
-    let mut shown = Vec::with_capacity(read.len());
-    for (task, parts) in read {
-        if shown_status(&task)? == status {
-            shown.push((task, parts));
-        }
-    }
-    Ok(shown)
 }
 
 /// The scopes a task is worked in: the targets of its accepted `worked_in` relations, any number of
@@ -2342,27 +2315,24 @@ pub async fn next_task(graph: &ProjectGraph, me: EntityId, scope: Option<EntityI
     Ok(None)
 }
 
-/// Starts a task for `by`, in one transaction after the start pre-checks: Open to InProgress, and
-/// `by` its assignee (docs/DECISIONS.md, "Assignment is an optional field on the task, never an
-/// edge", 2026-09-28: "a task should assign when started, provided the identity of the starting
-/// party is known"). A start never moves a task out of the scopes someone chose for it: with
+/// Starts a task for `by`, in one transaction after the start pre-checks: Open, or OnHold, to
+/// InProgress, and `by` its assignee (docs/DECISIONS.md, "Assignment is an optional field on the task,
+/// never an edge", 2026-09-28: "a task should assign when started, provided the identity of the
+/// starting party is known"). A start never moves a task out of the scopes someone chose for it: with
 /// `scope`, the caller's active scope, a task worked in no scope comes to be worked in it, a task
-/// worked in it (among other scopes or alone) starts as it is, and a task none of whose scopes is
-/// it is refused, naming them and how to switch to one (`rules::can_start_in`). Without one (a
-/// person need not have a scope) the task's scope relations stay as they are. A `scope` that is no
-/// scope the node holds is refused before anything is written, as [`link`] refuses a `worked_in`
-/// to it, since every reader of a task's `worked_in` takes its target for a scope. Until
-/// 2026-10-03 the start also wrote the caller's scope into the task's context (`scope_id`), which
-/// routing read for a task worked in no scope; nothing reads it now, and the `worked_in` a start
-/// makes records where the task was started, by whom and when. A task on hold that is open starts,
-/// and its start ends the hold ([`end_hold`]); one in progress underneath is refused, saying that
-/// a release resumes it (`rules::can_start_on_hold`).
-pub async fn start(graph: &ProjectGraph, by: EntityId, task: EntityId, scope: Option<EntityId>) -> Result<()> {
+/// worked in it (among other scopes or alone) starts as it is, and a task none of whose scopes is it is
+/// refused, naming them and how to switch to one (`rules::can_start_in`). Without one (a person need
+/// not have a scope) the task's scope relations stay as they are. A `scope` that is no scope the node
+/// holds is refused before anything is written, as [`link`] refuses a `worked_in` to it, since every
+/// reader of a task's `worked_in` takes its target for a scope. Until 2026-10-03 the start also wrote
+/// the caller's scope into the task's context (`scope_id`), which routing read for a task worked in no
+/// scope; nothing reads it now, and the `worked_in` a start makes records where the task was started,
+/// by whom and when.
+pub async fn start(graph: &ProjectGraph, by: EntityId, task: EntityId, scope: Option<EntityId>) -> Result<TaskStatus> {
     let view: TaskView = graph.get(task).await?;
     if let Some(scope) = scope {
         check_ends(graph, RelationKind::WorkedIn, task, scope).await?;
     }
-    rules::can_start_on_hold(view.status()?, view.hold()?.as_deref())?;
     match rules::can_start(view.status()?, assignee_of(&view)?, by) {
         Err(rules::RuleError::AssignedToAnother { assignee }) => bail!(
             "task is assigned to {}; only its assignee starts it (`fwd task assign <task> @<you>` first)",
@@ -2377,7 +2347,6 @@ pub async fn start(graph: &ProjectGraph, by: EntityId, task: EntityId, scope: Op
     let trx = graph.begin();
     let m = trx.edit(&view)?;
     m.status()?.set(&next)?;
-    end_hold(&view, &m)?;
     m.updated()?.set(&t)?;
     m.assignee()?.set(&Some(Ref::new(by)))?;
     let mut context: Value = view.context()?.into();
@@ -2406,11 +2375,11 @@ pub async fn start(graph: &ProjectGraph, by: EntityId, task: EntityId, scope: Op
         }
     }
     trx.commit().await?;
-    Ok(())
+    Ok(next)
 }
 
 /// [`start`] in a scope, the form the page and the extension host call with the scope they offer.
-pub async fn claim(graph: &ProjectGraph, by: EntityId, task: EntityId, scope: EntityId) -> Result<()> {
+pub async fn claim(graph: &ProjectGraph, by: EntityId, task: EntityId, scope: EntityId) -> Result<TaskStatus> {
     start(graph, by, task, Some(scope)).await
 }
 
@@ -2436,13 +2405,14 @@ pub async fn assign(graph: &ProjectGraph, by: EntityId, task: EntityId, assignee
     Ok(())
 }
 
-/// Applies a status verb. `note` is the evidence for submit, the reason for reject, return,
-/// cancel, reopen and rejustify, and the acceptance note for accept. A reason is kept as a comment
-/// on the task by `by`, written in the same transaction ([`transition_comment`]), so that whoever
-/// reads the task learns why it moved: until 2026-10-03 the reason for a return, a reopen or a
-/// rejustify was asked for and stored nowhere (task jJp3bcF7). A reject's and a cancel's are also
-/// the task's `closed_reason`, as before. Every move ends the task's hold, when it has one
-/// ([`end_hold`]).
+/// Applies a status verb, and gives the status it leaves the task in. A start, a hold and a release are
+/// handed to the function that owns each, [`start`], in no scope, [`hold`] and [`release`], so that its
+/// checks and what it writes hold by every way in. `note` is the reason for hold, the evidence for
+/// submit, the reason for reject, return, cancel, reopen and rejustify, and the acceptance note for
+/// accept. A reason is kept as a comment on the task by `by`, written in the same transaction
+/// ([`transition_comment`]), so that whoever reads the task learns why it moved: until 2026-10-03 the
+/// reason for a return, a reopen or a rejustify was asked for and stored nowhere (task jJp3bcF7). A
+/// reject's and a cancel's are also the task's `closed_reason`, as before.
 pub async fn transition(
     graph: &ProjectGraph,
     by: EntityId,
@@ -2450,6 +2420,12 @@ pub async fn transition(
     verb: Verb,
     note: Option<&str>,
 ) -> Result<TaskStatus> {
+    match verb {
+        Verb::Start => return start(graph, by, task, None).await,
+        Verb::Hold => return hold(graph, by, task, note.unwrap_or_default()).await,
+        Verb::Release => return release(graph, task).await,
+        _ => {}
+    }
     let view: TaskView = graph.get(task).await?;
     let mut context: Value = view.context()?.into();
     if verb == Verb::Accept {
@@ -2500,7 +2476,6 @@ pub async fn transition(
     let trx = graph.begin();
     let m = trx.edit(&view)?;
     m.status()?.set(&next)?;
-    end_hold(&view, &m)?;
     m.updated()?.set(&t)?;
     m.context()?.set(&Json::new(context))?;
     if matches!(next, TaskStatus::Done | TaskStatus::Cancelled | TaskStatus::Rejected) {
@@ -2576,19 +2551,6 @@ pub(crate) async fn transition_comment(
         .id();
     write_mentions(trx, author, id, named, WrittenBy::Post, t).await?;
     Ok(id)
-}
-
-/// Ends the hold of the task `view` shows, when it has one, in the transaction that changes it as
-/// `task`: every move of a task's status ends its hold, so that a task is on hold only until it is
-/// released or moved, and no hold comes back with a later move (D281, "A task on hold has the
-/// status on hold: it is in progress nowhere"). So a reopen also clears the hold a build from
-/// before D281 left on a closed task, and an approval or a return the one it left on a proposed
-/// task or on one in review.
-fn end_hold(view: &TaskView, task: &TaskMut) -> Result<()> {
-    if view.hold()?.is_some() {
-        task.hold()?.set(&None)?;
-    }
-    Ok(())
 }
 
 #[derive(Debug, Clone, Default)]
@@ -4435,9 +4397,8 @@ pub async fn author_of(graph: &ProjectGraph, id: EntityId) -> Result<Option<Enti
 // ---------------------------------------------------------------------------------------------
 // JSON projections for the CLI
 
-/// A task as the CLI prints it: `status` is the status it is shown with ([`shown_status`]),
-/// `on_hold` for a task on hold, and `hold_reason` the reason of its hold, which `hold::reason_of`
-/// reads, as its comment stores it.
+/// A task as the CLI prints it, with `hold_reason` the reason a task on hold is on hold for, which
+/// `hold::reason_of` reads, as its comment stores it.
 pub fn json_of_task(
     (t, (title, what, why, done_when, priority, labels)): &(TaskView, TaskParts),
     readiness: Option<&Readiness>,
@@ -4446,7 +4407,7 @@ pub fn json_of_task(
     Ok(json!({
         "id": t.id().to_base64(),
         "title": title.title()?,
-        "status": shown_status(t)?.to_string(),
+        "status": t.status()?.to_string(),
         "what": text(what.description())?,
         "why": text(why.reason())?,
         "done_when": text(done_when.criteria())?,

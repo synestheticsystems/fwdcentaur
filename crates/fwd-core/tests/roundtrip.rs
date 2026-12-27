@@ -87,7 +87,6 @@ async fn populate(node: &Node<SqliteStorageEngine, PermissiveAgent>) -> Result<I
                 project: Ref::new(project),
                 status,
                 needs_review: true,
-                hold: None,
                 not_before: None,
                 assignee: None,
                 context: Json::new(serde_json::json!({"scope_id": scope.to_base64()})),

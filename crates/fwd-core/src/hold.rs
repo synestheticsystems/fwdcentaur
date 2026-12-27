@@ -1,7 +1,7 @@
 //! A task on hold: what makes a hold valid, how it is written and ended, and the reason a reader is
 //! given of it. Every way into a hold goes through [`hold`], and every way that only ends one
-//! through [`release`], so that no task is put on hold without its reason and no reason is written
-//! for a task that is not.
+//! through [`release`], the general move of a task's status (`ops::transition`) among them, so that no
+//! task is put on hold without its reason and no reason is written for a task that is not.
 //!
 //! The reason is a comment on the task, by whoever put it on hold, whose `context.move` names the
 //! move ([`HELD`]). So it says whose it is and when it was given, names what it names, reaches whom
@@ -12,7 +12,7 @@
 use crate::model::*;
 use crate::ops::{self, MOVE_KEY};
 use crate::project_graph::{text, ProjectGraph, ProjectGraphError};
-use crate::rules::{self, ShownStatus};
+use crate::rules::{self, Verb};
 use ankurah::property::PropertyAccessError;
 use ankurah::EntityId;
 use anyhow::Result;
@@ -22,45 +22,46 @@ use serde_json::Value;
 /// the reason of the hold.
 pub const HELD: &str = "held";
 
-/// Puts `task` on hold for `reason`, as `by`, or gives the hold it has another reason: the task is on
-/// hold until it is released or moved (D281, "A task on hold has the status on hold: it is in progress
-/// nowhere"). Its stored status stays, so that a release returns it to where it was. The reason is
-/// kept as a comment on the task, written with the hold in one transaction: its text is the reason
-/// and nothing else, trimmed, each reference in it stored as a post stores one, so a reader is given
-/// it whole. Routing tells of it whom a comment on the task tells, those the reason names among them,
-/// and never `by`. Refused, with nothing written, unless the task is open or in progress, saying what
-/// its status is; for a blank reason (`rules::can_hold`); and for one that names something that is
-/// not there, in the words a post is refused in.
-pub async fn hold(graph: &ProjectGraph, by: EntityId, task: EntityId, reason: &str) -> Result<()> {
+/// Puts `task` on hold for `reason`, as `by`, or gives a task on hold another reason: it is on hold until
+/// it is released, started or otherwise moved, and keeps nothing of the status it had (D293, "Hold is a
+/// status of a task and means stop working on it. Task has no hold field, and why a task is held is said
+/// in a comment"). The reason is kept as a comment on the task, written with the status in one
+/// transaction: its text is the reason and nothing else, trimmed, each reference in it stored as a post
+/// stores one, so a reader is given it whole. Routing tells of it whom a comment on the task tells, those
+/// the reason names among them, and never `by`. Refused, with nothing written, for a task that no hold
+/// parks, saying what its status is, and for a blank reason (`rules::can_hold`); and for a reason that
+/// names something that is not there, in the words a post is refused in.
+pub async fn hold(graph: &ProjectGraph, by: EntityId, task: EntityId, reason: &str) -> Result<TaskStatus> {
     let view: TaskView = graph.get(task).await?;
     rules::can_hold(view.status()?, reason)?;
+    let on_hold = rules::transition(view.status()?, Verb::Hold, view.needs_review()?)?;
     let said = ops::read_move_reason(graph, by, reason).await?;
     let trx = graph.begin();
     let m = trx.edit(&view)?;
-    m.hold()?.set(&Some(reason.to_string()))?;
+    m.status()?.set(&on_hold)?;
     m.updated()?.set(&crate::now_ms())?;
     ops::transition_comment(&trx, by, task, HELD, said.text, &said.named).await?;
     trx.commit().await?;
-    Ok(())
+    Ok(on_hold)
 }
 
-/// Ends the hold of `task` and leaves its stored status, so that the task is again what it was
-/// before the hold: one put on hold while in progress is in progress again, with the assignee it
-/// has. It ends a hold whatever the task's status, the hold a build from before D281 left on a
-/// task that is neither open nor in progress too, and changes nothing on a task that has none. It
-/// writes no comment and tells no one; the comments of the task's holds stay, and give no reason
-/// once it is not on hold ([`reason_of`]).
-pub async fn release(graph: &ProjectGraph, task: EntityId) -> Result<()> {
+/// Returns `task` from on hold to open, whatever it was before the hold, with the assignee it has. A task
+/// that is not on hold has nothing to release: it stays as it is, nothing is written, and its status is
+/// given back. A release writes no comment and tells no one; the comments of the task's holds stay, and
+/// give no reason once it is not on hold ([`reason_of`]).
+pub async fn release(graph: &ProjectGraph, task: EntityId) -> Result<TaskStatus> {
     let view: TaskView = graph.get(task).await?;
-    if view.hold()?.is_none() {
-        return Ok(());
+    let status = view.status()?;
+    if status != TaskStatus::OnHold {
+        return Ok(status);
     }
+    let released = rules::transition(status, Verb::Release, view.needs_review()?)?;
     let trx = graph.begin();
     let m = trx.edit(&view)?;
-    m.hold()?.set(&None)?;
+    m.status()?.set(&released)?;
     m.updated()?.set(&crate::now_ms())?;
     trx.commit().await?;
-    Ok(())
+    Ok(released)
 }
 
 /// The reason a task on hold is on hold for, as `comments`, the comments on it in any order, give it:
@@ -89,7 +90,7 @@ pub fn reason<'a>(comments: impl IntoIterator<Item = &'a MessageView>) -> Result
 /// holds left. A comment that does not read is [`ProjectGraphError::Property`], apart from a read that
 /// failed.
 pub async fn reason_of(graph: &ProjectGraph, task: &TaskView) -> Result<Option<String>, ProjectGraphError> {
-    if rules::shown_status(task.status()?, task.hold()?.as_deref()) != ShownStatus::OnHold {
+    if task.status()? != TaskStatus::OnHold {
         return Ok(None);
     }
     Ok(reason(&graph.messages_about("task", task.id()).await?)?)

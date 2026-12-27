@@ -37,8 +37,6 @@ mod sparse {
         pub status: TaskStatus,
         pub assignee: Option<Ref<Principal>>,
         pub needs_review: bool,
-        #[active_type(LWW)]
-        pub hold: Option<String>,
         pub context: Json,
         pub created_by: Ref<Principal>,
         pub created: i64,
@@ -64,7 +62,6 @@ async fn a_task_that_leaves_its_date_out_reads_as_one_with_no_date() -> Result<(
                 status: TaskStatus::Open,
                 assignee: None,
                 needs_review: false,
-                hold: None,
                 context: Json::new(json!({})),
                 created_by: Ref::new(tester),
                 created: now,

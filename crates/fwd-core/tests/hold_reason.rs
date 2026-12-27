@@ -142,8 +142,8 @@ async fn a_hold_writes_one_comment_whose_text_is_the_reason_alone() -> Result<()
 }
 
 /// A reason that is blank, one that names something that is not there, and a hold of a task that is
-/// neither open nor in progress each leave the task and its comments exactly as they were, on a task
-/// that has no hold and on one that has.
+/// finished each leave the task and its comments exactly as they were, the first two on a task that is
+/// not on hold and on one that is.
 #[tokio::test]
 async fn a_hold_that_is_refused_leaves_the_task_and_its_comments_as_they_were() -> Result<()> {
     let p = project().await?;
@@ -151,7 +151,7 @@ async fn a_hold_that_is_refused_leaves_the_task_and_its_comments_as_they_were() 
     let stands = async || {
         let view = p.view(task).await?;
         let comments = p.comments(task).await?.iter().map(said).collect::<Result<Vec<_>>>()?;
-        anyhow::Ok((view.status()?, view.hold()?, view.updated()?, comments))
+        anyhow::Ok((view.status()?, view.updated()?, comments))
     };
     for _ in 0..2 {
         let before = stands().await?;
@@ -298,7 +298,7 @@ async fn a_comment_of_a_hold_that_does_not_read_is_an_error_and_its_task_is_said
     assert!(assigned.unreadable.is_empty() && held.on_hold.is_empty());
     assert_eq!(assigned.total, 2);
     for r in &assigned.records {
-        let on_hold = RecordKind::Task { status: Some(fwd_core::rules::ShownStatus::OnHold), hold_reason: None };
+        let on_hold = RecordKind::Task { status: Some(TaskStatus::OnHold), hold_reason: None };
         assert_eq!(r.kind, on_hold);
     }
     Ok(())
@@ -312,22 +312,21 @@ async fn a_hold_tells_whom_a_comment_tells_and_a_release_tells_no_one() -> Resul
     let p = project().await?;
     let ines = ops::ensure_principal(&p.graph, "ines", "Ines", PrincipalKind::Human, None).await?;
     let task = p.task("Draw the panel").await?;
-    let before = p.view(task).await?.status()?;
-    let told = async |task: EntityId| -> Result<Vec<(EntityId, NotificationType)>> {
+    let told = async |previous: TaskStatus| -> Result<Vec<(EntityId, NotificationType)>> {
         let mut planned = Vec::new();
         for m in p.comments(task).await? {
             planned.extend(routing::plan_for_message(&p.graph, &m).await?);
         }
-        planned.extend(routing::plan_for_task_status(&p.graph, &p.view(task).await?, before, Some(p.person)).await?);
+        planned.extend(routing::plan_for_task_status(&p.graph, &p.view(task).await?, previous, Some(p.person)).await?);
         let mut told: Vec<_> = planned.iter().map(|plan| (plan.recipient, plan.notification_type)).collect();
         told.sort_by_key(|(who, _)| *who != p.agent);
         Ok(told)
     };
     ops::hold(&p.graph, p.person, task, "waits for @ines to rule on the name, says @tester").await?;
     let by_the_hold = [(p.agent, NotificationType::TaskCommented), (ines, NotificationType::Mentioned)];
-    assert_eq!(told(task).await?, by_the_hold);
+    assert_eq!(told(TaskStatus::Open).await?, by_the_hold);
     ops::release(&p.graph, task).await?;
-    assert_eq!(told(task).await?, by_the_hold, "the release adds nothing");
+    assert_eq!(told(TaskStatus::OnHold).await?, by_the_hold, "the release adds nothing");
     Ok(())
 }
 

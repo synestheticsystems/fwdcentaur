@@ -45,7 +45,7 @@ use fwd_core::model::*;
 use fwd_core::ops;
 use fwd_core::query::with_id;
 use fwd_core::routing;
-use fwd_core::rules::{NotReadyReason, Readiness, ShownStatus};
+use fwd_core::rules::{NotReadyReason, Readiness};
 use leptos::prelude::*;
 use serde_json::Value;
 use std::cmp::Reverse;
@@ -267,10 +267,8 @@ pub enum Subject {
     Question { open: bool, answered: bool },
     /// A ruling, in its status.
     Ruling { status: DecisionStatus },
-    /// A task: the status it is shown with, which is on hold for a task on hold (D281, "A task on
-    /// hold has the status on hold: it is in progress nowhere"), its assignee, and whether nothing
-    /// holds it up.
-    Task { status: ShownStatus, assignee: Option<EntityId>, ready: bool },
+    /// A task: its status, its assignee, and whether nothing holds it up.
+    Task { status: TaskStatus, assignee: Option<EntityId>, ready: bool },
     /// Something the page does not hold: not arrived yet, or no such entity.
     Absent,
 }
@@ -288,10 +286,10 @@ impl Subject {
             (_, Subject::Absent) => !loaded,
             (Kind::Question, Subject::Question { open, answered }) => *open && !answered,
             (Kind::Ruling, Subject::Ruling { status }) => *status == DecisionStatus::Proposed,
-            (Kind::Review, Subject::Task { status, .. }) => *status == ShownStatus::InReview,
-            (Kind::Proposal, Subject::Task { status, .. }) => *status == ShownStatus::Proposed,
+            (Kind::Review, Subject::Task { status, .. }) => *status == TaskStatus::InReview,
+            (Kind::Proposal, Subject::Task { status, .. }) => *status == TaskStatus::Proposed,
             (Kind::Assignment, Subject::Task { status, assignee, .. }) => {
-                *status == ShownStatus::Open && *assignee == Some(reader)
+                *status == TaskStatus::Open && *assignee == Some(reader)
             }
             _ => false,
         }
@@ -938,7 +936,7 @@ impl Holds for StoreHolds<'_> {
                 None => Facts::absent(),
             },
             Kind::Review | Kind::Proposal | Kind::Assignment => {
-                match store::task(subject).and_then(|(t, _)| Some((ops::shown_status(&t).ok()?, t))) {
+                match store::task(subject).and_then(|(t, _)| Some((t.status().ok()?, t))) {
                     Some((status, t)) => {
                         let relations = store::relations_of(subject);
                         Facts {
@@ -976,13 +974,14 @@ impl Holds for StoreHolds<'_> {
 }
 
 /// Whether nothing a task depends on, no hold and no date to come keeps it from being started: its
-/// readiness, leaving out the status it stores, so that a move made on the task (a start, a mark
-/// done) does not make it "waiting" and move its row. A task on hold is held up, by its hold,
-/// whatever it stores beneath. What cannot be known holds it up.
+/// readiness, leaving out every status but on hold, so that a move made on the task (a start, a mark
+/// done) does not make it "waiting" and move its row. What cannot be known holds it up.
 pub fn nothing_holds_up(readiness: &Readiness) -> bool {
     match readiness {
         Readiness::Ready => true,
-        Readiness::NotReady(reasons) => reasons.iter().all(|r| matches!(r, NotReadyReason::Status(_))),
+        Readiness::NotReady(reasons) => {
+            reasons.iter().all(|r| matches!(r, NotReadyReason::Status(s) if *s != TaskStatus::OnHold))
+        }
         Readiness::Unknown(_) => false,
     }
 }
@@ -1129,10 +1128,10 @@ mod tests {
     }
 
     fn open_task(assignee: Option<u8>, ready: bool) -> Subject {
-        Subject::Task { status: ShownStatus::Open, assignee: assignee.map(id), ready }
+        Subject::Task { status: TaskStatus::Open, assignee: assignee.map(id), ready }
     }
 
-    fn task(status: ShownStatus) -> Subject {
+    fn task(status: TaskStatus) -> Subject {
         Subject::Task { status, assignee: Some(id(READER)), ready: true }
     }
 
@@ -1268,7 +1267,7 @@ mod tests {
         );
         assert_eq!((n.request, n.task), (Some((Kind::Assignment, ready)), Some(ready)));
         // Started from the command line before the reader looked, it folds under the task itself.
-        let s = sort(&[n], &held(&[(20, task(ShownStatus::InProgress))]), id(READER), true, None);
+        let s = sort(&[n], &held(&[(20, task(TaskStatus::InProgress))]), id(READER), true, None);
         assert_eq!(s.folds.iter().map(|f| f.task).collect::<Vec<_>>(), vec![Some(ready)]);
     }
 
@@ -1283,24 +1282,24 @@ mod tests {
         for status in [DecisionStatus::Accepted, DecisionStatus::Rejected] {
             assert!(!waits(Kind::Ruling, Subject::Ruling { status }), "{status}");
         }
-        assert!(waits(Kind::Review, task(ShownStatus::InReview)));
-        assert!(!waits(Kind::Review, task(ShownStatus::Done)), "accepted");
-        assert!(!waits(Kind::Review, task(ShownStatus::InProgress)), "returned");
-        assert!(waits(Kind::Proposal, task(ShownStatus::Proposed)));
-        assert!(!waits(Kind::Proposal, task(ShownStatus::Open)), "approved");
+        assert!(waits(Kind::Review, task(TaskStatus::InReview)));
+        assert!(!waits(Kind::Review, task(TaskStatus::Done)), "accepted");
+        assert!(!waits(Kind::Review, task(TaskStatus::InProgress)), "returned");
+        assert!(waits(Kind::Proposal, task(TaskStatus::Proposed)));
+        assert!(!waits(Kind::Proposal, task(TaskStatus::Open)), "approved");
         assert!(waits(Kind::Assignment, open_task(Some(READER), true)));
         assert!(waits(Kind::Assignment, open_task(Some(READER), false)), "waiting on another task still waits on you");
-        for status in [ShownStatus::InProgress, ShownStatus::Done, ShownStatus::Cancelled] {
+        for status in [TaskStatus::InProgress, TaskStatus::Done, TaskStatus::Cancelled] {
             assert!(!waits(Kind::Assignment, task(status)), "started, finished or cancelled: {status}");
         }
-        assert!(!waits(Kind::Assignment, task(ShownStatus::OnHold)), "on hold: it waits for what its hold names");
+        assert!(!waits(Kind::Assignment, task(TaskStatus::OnHold)), "on hold: it waits for what its hold names");
         assert!(!waits(Kind::Assignment, open_task(Some(9), true)), "given to someone else");
         assert!(!waits(Kind::Assignment, open_task(None, true)), "given to no one");
         // What the page does not hold waits until the daemon has answered, then there is nothing.
         assert!(Subject::Absent.waits(Kind::Ruling, reader, false));
         assert!(!Subject::Absent.waits(Kind::Ruling, reader, true));
         // A subject of another model than the kind asks about never waits.
-        assert!(!waits(Kind::Ruling, task(ShownStatus::Proposed)));
+        assert!(!waits(Kind::Ruling, task(TaskStatus::Proposed)));
     }
 
     #[test]
@@ -1325,7 +1324,7 @@ mod tests {
     fn an_assignment_of_a_task_on_hold_is_no_row_of_waiting_on_you_until_the_task_is_released() {
         let assigned = [request(2, Kind::Assignment, 20, 10, 5, true), request(3, Kind::Assignment, 21, 11, 5, true)];
         let open = || open_task(Some(READER), true);
-        let on_hold = sorted(&assigned, &[(20, task(ShownStatus::OnHold)), (21, open())], &[], None);
+        let on_hold = sorted(&assigned, &[(20, task(TaskStatus::OnHold)), (21, open())], &[], None);
         assert_eq!(layout(&on_hold), vec![(Kind::Assignment, vec![id(21)])], "the open one alone waits");
         assert_eq!(on_hold.folds.iter().map(|f| f.members.clone()).collect::<Vec<_>>(), vec![ids(&[2])]);
         let released = sorted(&assigned, &[(20, open()), (21, open())], &[], None);
@@ -1361,7 +1360,7 @@ mod tests {
     fn a_subject_takes_the_first_kind_that_waits_and_every_request_about_it_joins() {
         // The reader was assigned the task, which is now in review, submitted for their review.
         let notes = [request(2, Kind::Assignment, 20, 10, 5, false), request(3, Kind::Review, 20, 20, 6, true)];
-        let s = sorted(&notes, &[(20, task(ShownStatus::InReview))], &[], None);
+        let s = sorted(&notes, &[(20, task(TaskStatus::InReview))], &[], None);
         assert_eq!(layout(&s), vec![(Kind::Review, vec![id(20)])]);
         assert_eq!(s.row(id(20)).map(|r| r.members.clone()), Some(ids(&[3, 2])));
     }
@@ -1377,8 +1376,8 @@ mod tests {
         ];
         let subjects = [
             (20, open_task(Some(READER), true)),
-            (21, task(ShownStatus::Proposed)),
-            (22, task(ShownStatus::InReview)),
+            (21, task(TaskStatus::Proposed)),
+            (22, task(TaskStatus::InReview)),
             (23, proposed()),
             (24, Subject::Question { open: true, answered: false }),
         ];
@@ -1480,7 +1479,7 @@ mod tests {
         let started = |holds: &mut Held, n: u8| {
             holds.subjects.insert(
                 id(n),
-                Subject::Task { status: ShownStatus::InProgress, assignee: Some(id(READER)), ready: false },
+                Subject::Task { status: TaskStatus::InProgress, assignee: Some(id(READER)), ready: false },
             );
         };
         let mut after = held(&open);
@@ -1505,13 +1504,9 @@ mod tests {
         assert!(nothing_holds_up(&Readiness::Ready));
         assert!(nothing_holds_up(&Readiness::NotReady(vec![R::Status(TaskStatus::InProgress)])), "started");
         assert!(!nothing_holds_up(&Readiness::NotReady(vec![R::BlockedBy(id(3))])));
-        // On hold, as its readiness says it: the hold, beside the status the task stores beneath
-        // where that is in progress.
-        assert!(!nothing_holds_up(&Readiness::NotReady(vec![R::Held("wait".into())])), "on hold, open beneath");
-        assert!(!nothing_holds_up(&Readiness::NotReady(vec![
-            R::Status(TaskStatus::InProgress),
-            R::Held("wait".into())
-        ])));
+        let on_hold = R::Status(TaskStatus::OnHold);
+        assert!(!nothing_holds_up(&Readiness::NotReady(vec![on_hold.clone()])), "on hold");
+        assert!(!nothing_holds_up(&Readiness::NotReady(vec![on_hold, R::BlockedBy(id(3))])), "and blocked too");
         assert!(!nothing_holds_up(&Readiness::NotReady(vec![R::DependencyClosed(id(3), TaskStatus::Cancelled)])));
         assert!(!nothing_holds_up(&Readiness::NotReady(vec![R::NotYetDue(0)])));
         assert!(!nothing_holds_up(&Readiness::Unknown(Vec::new())));

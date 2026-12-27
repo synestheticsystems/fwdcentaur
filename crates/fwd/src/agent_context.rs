@@ -620,7 +620,7 @@ impl Contents {
     fn upkeep(&self) -> String {
         let mut ways = Vec::new();
         if self.includes(SectionKind::Assigned) {
-            ways.push("`fwd task hold <id> --reason <why>` when you stop working on a task, `fwd task release <id>` when you go on, `fwd task submit <id> --evidence <what shows it>` once it is merged or finished");
+            ways.push("`fwd task hold <id> --reason <why>` when you stop working on a task, `fwd task start <id>` when you go on, `fwd task submit <id> --evidence <what shows it>` once it is merged or finished");
         }
         if self.includes(SectionKind::AskedOfYou) || self.includes(SectionKind::YouAsked) {
             ways.push("`fwd message resolve <id>` when a question you asked is answered, `fwd ask` for a new one");
@@ -874,7 +874,7 @@ impl SetAside {
     /// Takes out of the tasks `h` is assigned those that are not active, and gives how many they
     /// were, so that what an agent reads as its context starts over holds what is current: its
     /// active intentions, its open questions and the tasks it works on now. `fwd context` lists the
-    /// active tasks, as the session view lists them for the person (`ShownStatus::listed_as`), and
+    /// active tasks, as the session view lists them for the person (`TaskStatus::listed_as`), and
     /// says of those that are next up and of the parked ones only how many they are (D287, "Active
     /// Tasks lists only what is being worked on now; what is next up for the session is its
     /// backlog, shown as a count"; D281, "A task on hold has the status on hold: it is in progress
@@ -963,8 +963,7 @@ fn record_json(h: &Holding, kind: SectionKind, r: &Record) -> Value {
 
 /// What a record's line says of it after its id, in the section `kind`: a question asked of the
 /// agent by whom it is from, one it asked by whom it asks, each before its first words; a task
-/// assigned to it with the status it is shown with in brackets, and a ready task by its title
-/// alone; a notification by its sentence. Its whitespace is collapsed once it is composed, so that
+/// assigned to it with its status in brackets, and a ready task by its title alone; a notification by its sentence. Its whitespace is collapsed once it is composed, so that
 /// a name or a text that holds newlines, or no text at all, makes one line with no space left at
 /// its end.
 fn listed_title(kind: SectionKind, r: &Record) -> String {
@@ -1121,9 +1120,9 @@ fn nothing_to_show(answered: &mut bool, json: bool, why: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fwd_core::model::TaskStatus;
     use fwd_core::project_graph::ProjectRecord;
     use fwd_core::route::Route;
-    use fwd_core::rules::ShownStatus;
     use fwd_core::working_set::Section;
 
     fn project(n: u8) -> ProjectRecord {
@@ -1144,7 +1143,7 @@ mod tests {
                 records: (0..records)
                     .map(|i| Record {
                         id: EntityId::from_bytes([i as u8; 32]),
-                        kind: RecordKind::Task { status: Some(ShownStatus::InProgress), hold_reason: None },
+                        kind: RecordKind::Task { status: Some(TaskStatus::InProgress), hold_reason: None },
                         title: format!("{kind} {i}"),
                         text: None,
                         created: None,
@@ -1463,20 +1462,20 @@ mod tests {
     fn the_backlog_and_the_tasks_on_hold_are_counted_after_the_active_tasks_and_not_listed() {
         let mut mixed = holding(0, &[(Assigned, 6, 6)]);
         let statuses = [
-            ShownStatus::InProgress,
-            ShownStatus::OnHold,
-            ShownStatus::InReview,
-            ShownStatus::Open,
-            ShownStatus::Proposed,
-            ShownStatus::OnHold,
+            TaskStatus::InProgress,
+            TaskStatus::OnHold,
+            TaskStatus::InReview,
+            TaskStatus::Open,
+            TaskStatus::Proposed,
+            TaskStatus::OnHold,
         ];
         for (record, status) in mixed.sections[0].records.iter_mut().zip(statuses) {
-            let hold_reason = (status == ShownStatus::OnHold).then(|| "waits for the merge".to_string());
+            let hold_reason = (status == TaskStatus::OnHold).then(|| "waits for the merge".to_string());
             record.kind = RecordKind::Task { status: Some(status), hold_reason };
         }
         let mut parked = holding(1, &[(Assigned, 2, 2)]);
         parked.sections[0].records[1].kind =
-            RecordKind::Task { status: Some(ShownStatus::OnHold), hold_reason: Some("waits for the merge".into()) };
+            RecordKind::Task { status: Some(TaskStatus::OnHold), hold_reason: Some("waits for the merge".into()) };
         let p = contents(vec![mixed, parked, holding(0, &[(Assigned, 1, 1)])]);
         let id = |n: u8| short_id(&EntityId::from_bytes([n; 32]));
         let shown = p.fit(None, |_| 0);
@@ -1525,7 +1524,7 @@ mod tests {
     /// and is told nothing of it.
     #[test]
     fn the_agent_is_told_to_keep_its_lists_true_with_the_commands_for_the_lists_included() {
-        let tasks = "`fwd task hold <id> --reason <why>` when you stop working on a task, `fwd task release <id>` when you go on, `fwd task submit <id> --evidence <what shows it>` once it is merged or finished";
+        let tasks = "`fwd task hold <id> --reason <why>` when you stop working on a task, `fwd task start <id>` when you go on, `fwd task submit <id> --evidence <what shows it>` once it is merged or finished";
         let questions = "`fwd message resolve <id>` when a question you asked is answered, `fwd ask` for a new one";
         let intentions = "`fwd intention unassign <id>` when an intention no longer guides the work";
         let told = |ways: &[&str]| {

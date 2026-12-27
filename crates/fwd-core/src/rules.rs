@@ -1,4 +1,4 @@
-//! The rules: readiness, the status a task is shown with and which tasks are put on hold, cycles,
+//! The rules: readiness, which list a task stands in and which tasks are put on hold, cycles,
 //! the scope a checkout finds, starting a task, steps and the threads of their highlights, who
 //! takes a step off a checklist and what retiring a highlight moves, acceptance, task transitions,
 //! decision moves and who edits a message. Pure functions over small snapshots, so the same code
@@ -17,7 +17,6 @@ use std::collections::{hash_map::Entry, HashMap, HashSet};
 pub struct TaskSnapshot {
     pub id: EntityId,
     pub status: TaskStatus,
-    pub hold: Option<String>,
     pub not_before: Option<i64>,
 }
 
@@ -96,8 +95,6 @@ pub fn holds(kind: RelationKind, status: RelationStatus) -> bool {
 pub enum NotReadyReason {
     /// The task is not `Open`.
     Status(TaskStatus),
-    /// A manual hold, with its reason.
-    Held(String),
     /// Not yet due ([`not_yet_due`]), with its not-before date.
     NotYetDue(i64),
     /// An accepted `depends_on` target that is not `Done`.
@@ -154,11 +151,13 @@ impl Readiness {
 }
 
 /// Whether a task filed early is still not actionable at `now`, so that the views it would crowd
-/// leave it out: it is proposed or open, and `now` is before its not-before date. A task someone
-/// started behaves as normal whatever its date, and nothing refuses an early start, so a date holds
-/// back only work nobody has picked up. Whatever judges a date judges it by this, so that they agree.
+/// leave it out: it is proposed, open or on hold, and `now` is before its not-before date. A task on
+/// hold is worked on by no one, and a release returns it to open, where the date holds it back again.
+/// A task someone started behaves as normal whatever its date, and nothing refuses an early start, so a
+/// date holds back only work nobody is at. Whatever judges a date judges it by this, so that they agree.
 pub fn not_yet_due(status: TaskStatus, not_before: Option<i64>, now: i64) -> bool {
-    matches!(status, TaskStatus::Proposed | TaskStatus::Open) && not_before.is_some_and(|date| now < date)
+    matches!(status, TaskStatus::Proposed | TaskStatus::Open | TaskStatus::OnHold)
+        && not_before.is_some_and(|date| now < date)
 }
 
 /// `deps` holds one entry per accepted `depends_on` edge leaving the task ([`Dependency`]). `now` is
@@ -170,9 +169,6 @@ pub fn readiness(task: &TaskSnapshot, deps: &[Dependency], now: i64) -> Readines
     let mut unknown = Vec::new();
     if task.status != TaskStatus::Open {
         not_ready.push(NotReadyReason::Status(task.status));
-    }
-    if let Some(reason) = &task.hold {
-        not_ready.push(NotReadyReason::Held(reason.clone()));
     }
     if let Some(date) = task.not_before.filter(|_| not_yet_due(task.status, task.not_before, now)) {
         not_ready.push(NotReadyReason::NotYetDue(date));
@@ -209,70 +205,6 @@ pub fn readiness(task: &TaskSnapshot, deps: &[Dependency], now: i64) -> Readines
     }
 }
 
-/// The status a task is shown with, so that a task on hold reads as on hold wherever a task's
-/// status is printed, listed or filtered by, and as in progress nowhere (D281, "A task on hold has
-/// the status on hold: it is in progress nowhere"): on hold, or the status the task stores
-/// ([`shown_status`]). On hold is worked out as a task is read, by the one rule here, and not
-/// stored, because this store's format cannot take a new status word: a build that does not know
-/// the word fails a whole read on it. So the store keeps a hold as a reason beside the status the
-/// task had (`Task::hold`, [`TaskStatus`]). On hold is to be a stored status, with no hold field
-/// and with why a task is held said in a comment (D293, "Hold is a status of a task and means stop
-/// working on it. Task has no hold field, and why a task is held is said in a comment"), which it
-/// becomes with fwd's move to Ankurah 0.10.2; the rule and this type go then, the status a task is
-/// shown with being the one it stores. Its other words are [`TaskStatus`]'s, and its order is the
-/// order of a task's life.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::Display, strum::EnumString, strum::EnumIter)]
-#[strum(serialize_all = "snake_case")]
-pub enum ShownStatus {
-    Proposed,
-    Open,
-    InProgress,
-    /// Parked for a reason while open or in progress, until it is released or moved.
-    OnHold,
-    InReview,
-    Done,
-    Cancelled,
-    Rejected,
-}
-
-impl From<TaskStatus> for ShownStatus {
-    /// The status a task with no hold is shown with: the one it stores.
-    fn from(stored: TaskStatus) -> ShownStatus {
-        match stored {
-            TaskStatus::Proposed => ShownStatus::Proposed,
-            TaskStatus::Open => ShownStatus::Open,
-            TaskStatus::InProgress => ShownStatus::InProgress,
-            TaskStatus::InReview => ShownStatus::InReview,
-            TaskStatus::Done => ShownStatus::Done,
-            TaskStatus::Cancelled => ShownStatus::Cancelled,
-            TaskStatus::Rejected => ShownStatus::Rejected,
-        }
-    }
-}
-
-impl ShownStatus {
-    /// Every status a task is shown with, in the order of a task's life.
-    pub fn all() -> impl Iterator<Item = ShownStatus> {
-        <ShownStatus as strum::IntoEnumIterator>::iter()
-    }
-
-    /// The stored statuses a task shown with this one may have: what a list by shown status reads
-    /// from the store, which holds no `on_hold`, before it keeps the tasks [`shown_status`] shows
-    /// so.
-    pub fn stored(self) -> &'static [TaskStatus] {
-        match self {
-            ShownStatus::Proposed => &[TaskStatus::Proposed],
-            ShownStatus::Open => &[TaskStatus::Open],
-            ShownStatus::InProgress => &[TaskStatus::InProgress],
-            ShownStatus::OnHold => &HOLDABLE,
-            ShownStatus::InReview => &[TaskStatus::InReview],
-            ShownStatus::Done => &[TaskStatus::Done],
-            ShownStatus::Cancelled => &[TaskStatus::Cancelled],
-            ShownStatus::Rejected => &[TaskStatus::Rejected],
-        }
-    }
-}
-
 /// Which of the lists of an agent's tasks a task assigned to it is listed in, so that the lists say
 /// what is current: what the agent works on now stands apart from what is next up for it and from
 /// what it parked (D287, "Active Tasks lists only what is being worked on now; what is next up for
@@ -288,46 +220,33 @@ pub enum ListedAs {
     OnHold,
 }
 
-impl ShownStatus {
-    /// The list a task shown with this status stands in among the tasks assigned to an agent
+impl TaskStatus {
+    /// The list a task with this status stands in among the tasks assigned to an agent
     /// ([`ListedAs`]); none for a finished task, which is in none. Whatever lists an agent's tasks,
     /// `fwd context` for the agent and the session view for the person, goes by this, so that they
     /// list the same tasks as active.
     pub fn listed_as(self) -> Option<ListedAs> {
         match self {
-            ShownStatus::InProgress | ShownStatus::InReview => Some(ListedAs::Active),
-            ShownStatus::Open | ShownStatus::Proposed => Some(ListedAs::Backlog),
-            ShownStatus::OnHold => Some(ListedAs::OnHold),
-            ShownStatus::Done | ShownStatus::Cancelled | ShownStatus::Rejected => None,
+            TaskStatus::InProgress | TaskStatus::InReview => Some(ListedAs::Active),
+            TaskStatus::Open | TaskStatus::Proposed => Some(ListedAs::Backlog),
+            TaskStatus::OnHold => Some(ListedAs::OnHold),
+            TaskStatus::Done | TaskStatus::Cancelled | TaskStatus::Rejected => None,
         }
     }
 }
 
-/// The stored statuses a hold applies to: work that is sanctioned and not handed on, which someone
-/// could start or go on with but for the hold. A proposed task waits for its approval, one in
-/// review for its reviewer and a closed one for nothing, so a hold parks none of them.
-const HOLDABLE: [TaskStatus; 2] = [TaskStatus::Open, TaskStatus::InProgress];
+/// The statuses of the tasks that are put on hold: work that is sanctioned and not handed on, which
+/// someone could start or go on with, and work on hold already, whose hold is given another reason. A
+/// proposed task waits for its approval, one in review for its reviewer and a closed one for nothing,
+/// so none of them is parked. [`transition`] moves a task to on hold from these alone.
+const HOLDABLE: [TaskStatus; 3] = [TaskStatus::Open, TaskStatus::InProgress, TaskStatus::OnHold];
 
-/// The status a task is shown with: on hold while it has a hold and stores a status a hold applies
-/// to ([`HOLDABLE`]), else the status it stores. A hold that a build from before D281 left on a
-/// proposed, in-review or closed task, where nothing checked it, shows nowhere: such a task is
-/// shown with its stored status. Whatever prints, lists or filters a task's status goes by this,
-/// as whatever judges a date goes by [`not_yet_due`], so that they agree.
-pub fn shown_status(status: TaskStatus, hold: Option<&str>) -> ShownStatus {
-    if hold.is_some() && HOLDABLE.contains(&status) {
-        ShownStatus::OnHold
-    } else {
-        status.into()
-    }
-}
-
-/// A hold parks work someone could otherwise start or go on with, so only an open task or one in
-/// progress is put on hold ([`HOLDABLE`]); any other is refused, saying what its status is. And a
-/// task is put on hold for `reason`, which is what a person reads where the tasks on hold are
-/// listed, so a blank one is refused, as a move that wants a note is refused without one.
+/// Whether a task that is `status` is put on hold for `reason`: only one of [`HOLDABLE`] is, and any
+/// other is refused, saying what its status is. The reason is what a person reads where the tasks on
+/// hold are listed, so a blank one is refused, as a move that wants a note is refused without one.
 pub fn can_hold(status: TaskStatus, reason: &str) -> Result<(), RuleError> {
     if !HOLDABLE.contains(&status) {
-        return Err(RuleError::NeitherOpenNorInProgress { status });
+        return Err(RuleError::NotHoldable { status });
     }
     if reason.trim().is_empty() {
         return Err(RuleError::HoldWithoutReason);
@@ -461,12 +380,10 @@ pub fn find_cycles(kind: RelationKind, edges: &[Edge]) -> Vec<Vec<EntityId>> {
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum RuleError {
-    #[error("task is {status}; only an open task can be started")]
-    NotOpen { status: TaskStatus },
-    #[error("task is on hold, and in progress underneath; release it to resume it (`fwd task release <task>`)")]
-    OnHoldInProgress,
-    #[error("task is {status}; only an open task or one in progress is put on hold")]
-    NeitherOpenNorInProgress { status: TaskStatus },
+    #[error("task is {status}; only an open task or one on hold can be started")]
+    NotStartable { status: TaskStatus },
+    #[error("task is {status}; only a task that is open, in progress or on hold already is put on hold")]
+    NotHoldable { status: TaskStatus },
     #[error("hold needs a note saying why")]
     HoldWithoutReason,
     #[error("task is assigned to {assignee}; only its assignee starts it (reassign it first)")]
@@ -592,30 +509,16 @@ pub fn can_settle(notification: EntityId, recipient: EntityId, by: EntityId) -> 
     }
 }
 
-/// Starting a task makes whoever starts it its assignee, so it is refused unless the task is open
-/// and is unassigned or already theirs: two people never hold one task, and a task assigned to
-/// someone is reassigned before anyone else starts it.
+/// Starting a task makes whoever starts it its assignee, so it is refused unless the task is open or
+/// on hold, which its start takes up again, and is unassigned or already theirs: two people never hold
+/// one task, and a task assigned to someone is reassigned before anyone else starts it.
 pub fn can_start(status: TaskStatus, assignee: Option<EntityId>, starter: EntityId) -> Result<(), RuleError> {
-    if status != TaskStatus::Open {
-        return Err(RuleError::NotOpen { status });
+    if !matches!(status, TaskStatus::Open | TaskStatus::OnHold) {
+        return Err(RuleError::NotStartable { status });
     }
     match assignee {
         Some(assignee) if assignee != starter => Err(RuleError::AssignedToAnother { assignee }),
         _ => Ok(()),
-    }
-}
-
-/// A start resumes no task on hold: one in progress underneath was started before it was put on
-/// hold, so a release resumes it, and a start of it is refused, saying so. Judged before
-/// [`can_start`], which would refuse it as it refuses any task that is not open, without saying
-/// what resumes it. A task on hold that is open underneath starts as any open task does, and its
-/// start ends the hold, as every move of a task's status does (D281, "A task on hold has the status
-/// on hold: it is in progress nowhere").
-pub fn can_start_on_hold(status: TaskStatus, hold: Option<&str>) -> Result<(), RuleError> {
-    if status == TaskStatus::InProgress && hold.is_some() {
-        Err(RuleError::OnHoldInProgress)
-    } else {
-        Ok(())
     }
 }
 
@@ -940,6 +843,8 @@ pub enum Verb {
     Approve,
     Reject,
     Start,
+    Hold,
+    Release,
     Submit,
     Accept,
     Return,
@@ -949,14 +854,19 @@ pub enum Verb {
     Rejustify,
 }
 
-/// The transition table from docs/design/data-model.md.
+/// The transition table from docs/design/data-model.md: the status `verb` moves a task from `from` to,
+/// and a refusal for a move it has no row for. A task on hold keeps nothing of the status it had: a
+/// release leads to open whatever that was, and every other move out of it to where that move leads. A
+/// release of a task that is not on hold is no row, since it moves nothing (`hold::release` answers it).
 pub fn transition(from: TaskStatus, verb: Verb, needs_review: bool) -> Result<TaskStatus, RuleError> {
     use TaskStatus::*;
     let to = match (from, verb) {
         (Proposed, Verb::Approve) => Open,
         (Proposed, Verb::Reject) => Rejected,
-        (Open, Verb::Start) => InProgress,
-        (InProgress, Verb::Submit) => {
+        (Open | OnHold, Verb::Start) => InProgress,
+        (Open | InProgress | OnHold, Verb::Hold) => OnHold,
+        (OnHold, Verb::Release) => Open,
+        (InProgress | OnHold, Verb::Submit) => {
             if needs_review {
                 InReview
             } else {
@@ -965,10 +875,10 @@ pub fn transition(from: TaskStatus, verb: Verb, needs_review: bool) -> Result<Ta
         }
         (InReview, Verb::Accept) => Done,
         (InReview, Verb::Return) => InProgress,
-        (Open | InProgress, Verb::Done) if !needs_review => Done,
-        (Open | InProgress | InReview, Verb::Cancel) => Cancelled,
+        (Open | InProgress | OnHold, Verb::Done) if !needs_review => Done,
+        (Open | InProgress | OnHold | InReview, Verb::Cancel) => Cancelled,
         (Done | Cancelled | Rejected, Verb::Reopen) => Open,
-        (Open | InProgress, Verb::Rejustify) => Proposed,
+        (Open | InProgress | OnHold, Verb::Rejustify) => Proposed,
         _ => return Err(RuleError::InvalidTransition { from, verb }),
     };
     Ok(to)
@@ -1077,22 +987,22 @@ mod tests {
         Edge { id: id(), kind, from, to, status }
     }
     fn open(id: EntityId) -> TaskSnapshot {
-        TaskSnapshot { id, status: TaskStatus::Open, hold: None, not_before: None }
+        TaskSnapshot { id, status: TaskStatus::Open, not_before: None }
     }
     /// The present the tests judge by, and a not-before date.
     const NOW: i64 = 1_000;
     const DATE: i64 = 5_000;
 
     #[test]
-    fn ready_when_open_unheld_and_all_dependencies_done() {
+    fn ready_when_open_and_all_dependencies_done() {
         let t = open(id());
         assert_eq!(readiness(&t, &[], NOW), Readiness::Ready);
         assert_eq!(readiness(&t, &[Dependency::Here(id(), Some(TaskStatus::Done))], NOW), Readiness::Ready);
     }
 
     #[test]
-    fn a_task_nobody_has_started_is_not_yet_due_only_before_its_date() {
-        for status in [TaskStatus::Proposed, TaskStatus::Open] {
+    fn a_task_nobody_is_at_is_not_yet_due_only_before_its_date() {
+        for status in [TaskStatus::Proposed, TaskStatus::Open, TaskStatus::OnHold] {
             assert!(not_yet_due(status, Some(DATE), DATE - 1), "{status}, just before the date");
             assert!(!not_yet_due(status, Some(DATE), DATE), "{status}, exactly at the date");
             assert!(!not_yet_due(status, Some(DATE), DATE + 1), "{status}, after the date");
@@ -1132,93 +1042,43 @@ mod tests {
     #[test]
     fn not_ready_reasons_are_listed() {
         let dep = id();
-        let t = TaskSnapshot {
-            id: id(),
-            status: TaskStatus::Proposed,
-            hold: Some("waiting on design".into()),
-            not_before: Some(DATE),
-        };
+        let t = TaskSnapshot { status: TaskStatus::Proposed, not_before: Some(DATE), ..open(id()) };
         let r = readiness(&t, &[Dependency::Here(dep, Some(TaskStatus::InProgress))], NOW);
         assert_eq!(
             r,
             Readiness::NotReady(vec![
                 NotReadyReason::Status(TaskStatus::Proposed),
-                NotReadyReason::Held("waiting on design".into()),
                 NotReadyReason::NotYetDue(DATE),
                 NotReadyReason::BlockedBy(dep),
             ])
         );
     }
 
-    /// The statuses a task stores.
-    const STORED: [TaskStatus; 7] = [
-        TaskStatus::Proposed,
-        TaskStatus::Open,
-        TaskStatus::InProgress,
-        TaskStatus::InReview,
-        TaskStatus::Done,
-        TaskStatus::Cancelled,
-        TaskStatus::Rejected,
-    ];
-
     #[test]
-    fn a_task_is_shown_on_hold_only_while_it_has_a_hold_and_is_open_or_in_progress() {
-        for status in [TaskStatus::Open, TaskStatus::InProgress] {
-            assert_eq!(shown_status(status, Some("waits for the merge")), ShownStatus::OnHold, "{status}, held");
-            assert_eq!(shown_status(status, Some("")), ShownStatus::OnHold, "{status}, held for no reason given");
-        }
-        for status in
-            [TaskStatus::Proposed, TaskStatus::InReview, TaskStatus::Done, TaskStatus::Cancelled, TaskStatus::Rejected]
-        {
-            let stale = shown_status(status, Some("left by a build that checked nothing"));
-            assert_eq!(stale, ShownStatus::from(status), "a hold shows nowhere on a task that is {status}");
-        }
-        for status in STORED {
-            assert_eq!(shown_status(status, None), ShownStatus::from(status), "{status}, with no hold");
-        }
+    fn a_task_on_hold_is_not_ready_for_its_status() {
+        let on_hold = TaskSnapshot { status: TaskStatus::OnHold, ..open(id()) };
+        assert_eq!(
+            readiness(&on_hold, &[], NOW),
+            Readiness::NotReady(vec![NotReadyReason::Status(TaskStatus::OnHold)])
+        );
     }
 
     #[test]
-    fn the_shown_statuses_are_the_stored_ones_by_their_words_and_on_hold() {
-        let words: Vec<String> = ShownStatus::all().map(|shown| shown.to_string()).collect();
+    fn a_tasks_statuses_stand_in_the_order_of_its_life_and_each_is_read_by_its_word() {
+        let words: Vec<String> = TaskStatus::all().map(|status| status.to_string()).collect();
         assert_eq!(words, ["proposed", "open", "in_progress", "on_hold", "in_review", "done", "cancelled", "rejected"]);
-        for shown in ShownStatus::all() {
-            assert_eq!(shown.to_string().parse(), Ok(shown), "its word reads back as it");
-        }
-        for status in STORED {
-            assert_eq!(ShownStatus::from(status).to_string(), status.to_string());
-        }
-    }
-
-    /// A list by shown status reads the store by [`ShownStatus::stored`], so that must name every
-    /// stored status a task shown so may have, or the list would miss tasks; and none it cannot
-    /// have, which the list would read for nothing.
-    #[test]
-    fn a_shown_status_names_exactly_the_stored_statuses_a_task_shown_so_may_have() {
-        let holds = [None, Some("waits for the merge")];
-        for status in STORED {
-            for hold in holds {
-                let shown = shown_status(status, hold);
-                assert!(shown.stored().contains(&status), "{shown} leaves out {status}, held: {}", hold.is_some());
-            }
-        }
-        for shown in ShownStatus::all() {
-            for status in shown.stored() {
-                assert!(
-                    holds.iter().any(|hold| shown_status(*status, *hold) == shown),
-                    "no task that is {status} is shown as {shown}"
-                );
-            }
+        for status in TaskStatus::all() {
+            assert_eq!(status.to_string().parse(), Ok(status), "its word reads back as it");
         }
     }
 
     /// Among an agent's tasks, one it works on now is active, in progress or in review; one that is
-    /// next up is in its backlog, open or proposed; one on hold is on hold, whatever it stores
-    /// underneath; and a finished one is in no list.
+    /// next up is in its backlog, open or proposed; one on hold is on hold; and a finished one is in no
+    /// list.
     #[test]
     fn an_agents_task_is_listed_as_active_in_its_backlog_or_on_hold_and_a_finished_one_nowhere() {
-        use ShownStatus::*;
-        let listed: Vec<(ShownStatus, Option<ListedAs>)> = ShownStatus::all().map(|s| (s, s.listed_as())).collect();
+        use TaskStatus::*;
+        let listed: Vec<(TaskStatus, Option<ListedAs>)> = TaskStatus::all().map(|s| (s, s.listed_as())).collect();
         assert_eq!(
             listed,
             [
@@ -1232,39 +1092,40 @@ mod tests {
                 (Rejected, None),
             ]
         );
-        for status in [TaskStatus::Open, TaskStatus::InProgress] {
-            let on_hold = shown_status(status, Some("waits for the merge")).listed_as();
-            assert_eq!(on_hold, Some(ListedAs::OnHold), "{status} underneath");
-        }
     }
 
+    /// A task on hold is put on hold again for another reason. The table moves to on hold from the very
+    /// statuses the rule admits, whether or not the task needs review.
     #[test]
-    fn only_an_open_task_or_one_in_progress_is_put_on_hold() {
-        let reason = "waits for the merge";
-        for status in STORED {
-            let open_or_started = matches!(status, TaskStatus::Open | TaskStatus::InProgress);
-            let refused = Err(RuleError::NeitherOpenNorInProgress { status });
-            assert_eq!(can_hold(status, reason), if open_or_started { Ok(()) } else { refused }, "{status}");
+    fn a_task_is_put_on_hold_while_open_in_progress_or_on_hold_and_the_table_holds_no_other() {
+        use TaskStatus::*;
+        for status in TaskStatus::all() {
+            let admitted = matches!(status, Open | InProgress | OnHold);
+            let refused = Err(RuleError::NotHoldable { status });
+            assert_eq!(can_hold(status, "waits for the merge"), if admitted { Ok(()) } else { refused }, "{status}");
+            for needs_review in [false, true] {
+                let moved = transition(status, Verb::Hold, needs_review);
+                assert_eq!(moved.ok(), HOLDABLE.contains(&status).then_some(OnHold), "{status}, by the table");
+            }
         }
         assert_eq!(
-            can_hold(TaskStatus::InReview, reason).unwrap_err().to_string(),
-            "task is in_review; only an open task or one in progress is put on hold"
+            can_hold(InReview, "waits for the merge").unwrap_err().to_string(),
+            "task is in_review; only a task that is open, in progress or on hold already is put on hold"
         );
     }
 
     /// A task is put on hold for a reason: a blank one is refused, in the words a move that wants
-    /// a note is refused in. A task that is neither open nor in progress is refused for its
-    /// status, whatever reason is given.
+    /// a note is refused in. A task no hold parks is refused for its status, whatever reason is given.
     #[test]
     fn a_task_is_put_on_hold_for_a_reason_and_a_blank_one_is_refused() {
-        for status in [TaskStatus::Open, TaskStatus::InProgress] {
+        for status in HOLDABLE {
             for blank in ["", "  ", " \n\t"] {
                 assert_eq!(can_hold(status, blank), Err(RuleError::HoldWithoutReason), "{status}, {blank:?}");
             }
         }
         assert_eq!(RuleError::HoldWithoutReason.to_string(), "hold needs a note saying why");
         let done = TaskStatus::Done;
-        assert_eq!(can_hold(done, ""), Err(RuleError::NeitherOpenNorInProgress { status: done }));
+        assert_eq!(can_hold(done, ""), Err(RuleError::NotHoldable { status: done }));
     }
 
     #[test]
@@ -1373,27 +1234,22 @@ mod tests {
     }
 
     #[test]
-    fn a_task_is_started_by_its_assignee_or_by_anyone_when_unassigned() {
+    fn a_task_open_or_on_hold_is_started_by_its_assignee_or_by_anyone_when_unassigned() {
         let (me, you) = (id(), id());
-        assert_eq!(can_start(TaskStatus::Open, None, me), Ok(()));
-        assert_eq!(can_start(TaskStatus::Open, Some(me), me), Ok(()));
-        assert_eq!(can_start(TaskStatus::Open, Some(you), me), Err(RuleError::AssignedToAnother { assignee: you }));
-        assert_eq!(can_start(TaskStatus::Proposed, None, me), Err(RuleError::NotOpen { status: TaskStatus::Proposed }));
-    }
-
-    #[test]
-    fn a_start_is_refused_on_a_task_on_hold_that_is_in_progress_underneath_saying_a_release_resumes_it() {
-        let held = Some("waits for the merge");
-        let refused = can_start_on_hold(TaskStatus::InProgress, held).unwrap_err();
-        assert_eq!(refused, RuleError::OnHoldInProgress);
-        assert_eq!(
-            refused.to_string(),
-            "task is on hold, and in progress underneath; release it to resume it (`fwd task release <task>`)"
-        );
-        assert_eq!(can_start_on_hold(TaskStatus::Open, held), Ok(()), "on hold and open underneath, it starts");
-        for status in STORED {
-            assert_eq!(can_start_on_hold(status, None), Ok(()), "{status}, with no hold, is the start rule's");
+        for status in TaskStatus::all() {
+            if matches!(status, TaskStatus::Open | TaskStatus::OnHold) {
+                assert_eq!(can_start(status, None, me), Ok(()), "{status}");
+                assert_eq!(can_start(status, Some(me), me), Ok(()), "{status}");
+                let theirs = Err(RuleError::AssignedToAnother { assignee: you });
+                assert_eq!(can_start(status, Some(you), me), theirs, "{status}");
+            } else {
+                assert_eq!(can_start(status, None, me), Err(RuleError::NotStartable { status }));
+            }
         }
+        assert_eq!(
+            can_start(TaskStatus::InProgress, None, me).unwrap_err().to_string(),
+            "task is in_progress; only an open task or one on hold can be started"
+        );
     }
 
     #[test]
@@ -1853,6 +1709,35 @@ mod tests {
         );
     }
 
+    /// Out of on hold a task is started, submitted, marked done where it needs no review, cancelled or
+    /// rejustified as one in progress is, and released to open; no other move is let through. A release
+    /// moves a task of no other status.
+    #[test]
+    fn a_task_on_hold_moves_by_these_rows_and_no_other() {
+        use TaskStatus::*;
+        for (verb, plain, needing_review) in [
+            (Verb::Hold, Some(OnHold), Some(OnHold)),
+            (Verb::Release, Some(Open), Some(Open)),
+            (Verb::Start, Some(InProgress), Some(InProgress)),
+            (Verb::Submit, Some(Done), Some(InReview)),
+            (Verb::Done, Some(Done), None),
+            (Verb::Cancel, Some(Cancelled), Some(Cancelled)),
+            (Verb::Rejustify, Some(Proposed), Some(Proposed)),
+            (Verb::Approve, None, None),
+            (Verb::Reject, None, None),
+            (Verb::Accept, None, None),
+            (Verb::Return, None, None),
+            (Verb::Reopen, None, None),
+        ] {
+            assert_eq!(transition(OnHold, verb, false).ok(), plain, "{verb:?}, needing no review");
+            assert_eq!(transition(OnHold, verb, true).ok(), needing_review, "{verb:?}, needing review");
+        }
+        for from in TaskStatus::all().filter(|from| *from != OnHold) {
+            let refused = Err(RuleError::InvalidTransition { from, verb: Verb::Release });
+            assert_eq!(transition(from, Verb::Release, false), refused);
+        }
+    }
+
     #[test]
     fn decisions_move_from_proposed_or_from_accepted_and_nowhere_else() {
         use DecisionStatus::*;
@@ -1967,7 +1852,7 @@ mod tests {
                     .filter(|e| e.counts(RelationKind::DependsOn) && e.from == *t)
                     .map(|e| Dependency::Here(e.to, Some(status_of[&e.to])))
                     .collect();
-                let snapshot = TaskSnapshot { id: *t, status: status_of[t], hold: None, not_before: None };
+                let snapshot = TaskSnapshot { id: *t, status: status_of[t], not_before: None };
                 let r = readiness(&snapshot, &deps, NOW);
                 let all_done = deps.iter().all(|d| matches!(d, Dependency::Here(_, Some(TaskStatus::Done))));
                 assert_eq!(

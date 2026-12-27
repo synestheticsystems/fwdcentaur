@@ -20,7 +20,7 @@ fn the_live_reads_cover_what_the_document_is_made_from() {
     let mut about_a_task = ask(11, by(to(30)), 0);
     about_a_task.about = Some(id(98));
     let asked = vec![ask(10, by(to(1)), 0), about_a_task];
-    let assigned = vec![on_hold(41, "waits for the review", ""), task(42, ShownStatus::InProgress, "", 0)];
+    let assigned = vec![on_hold(41, "waits for the review", ""), task(42, TaskStatus::InProgress, "", 0)];
     let unread = Section { unreadable: vec![id(43)], ..section(SectionKind::Assigned, assigned) };
     let sections = vec![section(SectionKind::YouAsked, asked), unread];
     let lead = Holding { on_hold: vec![id(41), id(43)], ..holding(20, "lead-sam", "main", sections, 0) };

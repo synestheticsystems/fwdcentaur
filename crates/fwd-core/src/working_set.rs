@@ -17,7 +17,6 @@ use crate::ops::{self, MessageContext, ASKS_KEY, ASKS_PROJECT};
 use crate::project_graph::{InProjectView, ProjectGraph, ProjectGraphError, ProjectRecord};
 use crate::query::with_strings;
 use crate::route::Route;
-use crate::rules::ShownStatus;
 use crate::{hold, reason, routing, subject};
 use ankurah::ankql::ast::{Parsed, Selection};
 use ankurah::EntityId;
@@ -112,8 +111,8 @@ impl Holding {
         })
     }
 
-    /// The tasks assigned to the principal, each with the status it is shown with.
-    pub fn assigned(&self) -> impl Iterator<Item = (&Record, ShownStatus)> {
+    /// The tasks assigned to the principal, each with its status.
+    pub fn assigned(&self) -> impl Iterator<Item = (&Record, TaskStatus)> {
         self.records(SectionKind::Assigned).filter_map(|r| match r.kind {
             RecordKind::Task { status: Some(status), .. } => Some((r, status)),
             _ => None,
@@ -244,11 +243,11 @@ impl Record {
 #[strum(serialize_all = "snake_case")]
 pub enum RecordKind {
     Ask(Asking),
-    /// A task, with the status it is shown with (`rules::shown_status`), an assigned task's always
-    /// and a ready task's where it could be read, and, for a task on hold alone, the reason of its
-    /// hold (`hold::reason_of`), where the read takes the reasons of holds and it has one.
+    /// A task, with its status, an assigned task's always and a ready task's where it could be read,
+    /// and, for a task on hold alone, the reason of its hold (`hold::reason_of`), where the read takes
+    /// the reasons of holds and it has one.
     Task {
-        status: Option<ShownStatus>,
+        status: Option<TaskStatus>,
         hold_reason: Option<String>,
     },
     Notification,
@@ -550,7 +549,7 @@ impl Read<'_> {
         }
         for (task, _) in tasks {
             // One whose status cannot be read is among the unreadable for that.
-            if ops::shown_status(task).ok() != Some(ShownStatus::OnHold) {
+            if task.status().ok() != Some(TaskStatus::OnHold) {
                 continue;
             }
             match hold::reason_of(graph, task).await {
@@ -580,7 +579,7 @@ impl Read<'_> {
         for (principal, tasks) in by_assignee {
             let reasons = self.hold_reasons(graph, &tasks).await?;
             let mut listed = self.tasks_as_records(tasks, reasons)?;
-            listed.records.retain(|r| matches!(r.kind, RecordKind::Task { status: Some(ShownStatus::OnHold), .. }));
+            listed.records.retain(|r| matches!(r.kind, RecordKind::Task { status: Some(TaskStatus::OnHold), .. }));
             if !listed.records.is_empty() || !listed.unreadable.is_empty() {
                 left.insert(principal, listed);
             }
@@ -603,14 +602,14 @@ impl Read<'_> {
                 Err(_) => listed.unreadable.push(t.id()),
             }
         }
-        let stage = |status: ShownStatus| match status {
-            ShownStatus::InProgress => 0,
-            ShownStatus::Open => 1,
-            ShownStatus::InReview => 2,
-            ShownStatus::Proposed => 3,
-            ShownStatus::OnHold => 4,
+        let stage = |status: TaskStatus| match status {
+            TaskStatus::InProgress => 0,
+            TaskStatus::Open => 1,
+            TaskStatus::InReview => 2,
+            TaskStatus::Proposed => 3,
+            TaskStatus::OnHold => 4,
             // No task of these is read here.
-            ShownStatus::Done | ShownStatus::Cancelled | ShownStatus::Rejected => 5,
+            TaskStatus::Done | TaskStatus::Cancelled | TaskStatus::Rejected => 5,
         };
         keyed.sort_by_key(|(f, t)| (stage(f.status), f.priority.unwrap_or(i64::MAX), f.created, t.id()));
         for (facts, t) in keyed {
@@ -667,7 +666,7 @@ impl Read<'_> {
             match title.title() {
                 Ok(title) => records.push(self.record(
                     t.id(),
-                    RecordKind::Task { status: ops::shown_status(t).ok(), hold_reason: None },
+                    RecordKind::Task { status: t.status().ok(), hold_reason: None },
                     Written {
                         title: &title,
                         text: ops::text(what.description()).ok(),
@@ -759,8 +758,7 @@ fn question_facts(m: &MessageView) -> Result<QuestionFacts> {
 struct TaskFacts {
     title: String,
     what: Option<String>,
-    /// The status it is shown with.
-    status: ShownStatus,
+    status: TaskStatus,
     /// The reason of its hold, for a task on hold whose reason was read and that has one.
     hold_reason: Option<String>,
     priority: Option<i64>,
@@ -777,7 +775,7 @@ fn task_facts(
     Ok(TaskFacts {
         title: title.title()?,
         what: ops::text(what.description()).ok(),
-        status: ops::shown_status(t)?,
+        status: t.status()?,
         hold_reason: hold_reason?,
         priority: priority.priority()?,
         created: t.created()?,

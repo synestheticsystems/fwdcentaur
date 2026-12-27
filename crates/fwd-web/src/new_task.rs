@@ -231,7 +231,7 @@ fn offered(slot: Slot) -> Vec<(&'static str, Vec<(EntityId, String)>)> {
             .iter()
             .map(|(t, (title, ..))| {
                 let title = title.title().unwrap_or_default();
-                (ops::shown_status(t).is_ok_and(fmt::is_closed), title, t.id())
+                (t.status().is_ok_and(fmt::is_closed), title, t.id())
             })
             .collect();
         tasks.sort_by_cached_key(|(closed, title, id)| (*closed, title.to_lowercase(), *id));

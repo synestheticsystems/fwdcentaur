@@ -1220,7 +1220,6 @@ pub fn readiness(task: &TaskView) -> Readiness {
     let snapshot = TaskSnapshot {
         id: task.id(),
         status: task.status().unwrap_or(TaskStatus::Proposed),
-        hold: task.hold().unwrap_or(None),
         not_before: task.not_before().unwrap_or(None),
     };
     rules::readiness(&snapshot, &dependencies(task.id()), clock::present())
@@ -1311,7 +1310,7 @@ mod tests {
 
     /// The readiness of an open task with these dependencies, as the page weighs each one it found.
     fn ready_with(found: Vec<(EntityId, Option<Followed<Option<TaskStatus>>>)>) -> Readiness {
-        let task = TaskSnapshot { id: id(1), status: TaskStatus::Open, hold: None, not_before: None };
+        let task = TaskSnapshot { id: id(1), status: TaskStatus::Open, not_before: None };
         let deps: Vec<rules::Dependency> = found.into_iter().map(|(to, found)| dependency(to, found)).collect();
         rules::readiness(&task, &deps, 0)
     }

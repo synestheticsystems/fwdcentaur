@@ -174,7 +174,7 @@ const { startFixtureServer, launchChromium, pauseClock, closeServer } = require(
     }
     assert.ok(Math.max(...glowSamples)-Math.min(...glowSamples)>.4,'Edit glow must visibly throb');
     await page.clock.runFor(6500);
-    // Released, and its prerequisite finished: in progress again, with nothing holding it back.
+    // Started again, and its prerequisite finished: in progress, with nothing holding it back.
     const available=waiting.map(node=>node.id==='a'?{...node,status:'in_progress',availability:[]}:node);
     await feed(available,changedEdges);await page.clock.runFor(1300);
     assert.equal(await page.locator('[data-id="a"] .wallboard-availability').count(),0);

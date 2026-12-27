@@ -8,14 +8,15 @@
 //! readiness with its reasons, its steps (`steps.rs`), the lozenges of everything joined to it by a
 //! relation under "Relations" (`lozenges.rs`: the rulings it cites, what it depends on and what
 //! waits for it, its subtasks, where it came from, the messages that mention it, its code), the
-//! actions the transition table allows the acting principal right now (and Start where the start
-//! would be let through, which names a scope only for a task worked in none: `claim.rs`), and then
-//! the task's thread, the same rows a task row shows beneath itself (`task_row.rs`: its comments
-//! and the messages about it), with a comment box beneath it.
+//! actions the transition table allows the acting principal right now (`tasks/verbs.rs`; and Start
+//! where the start would be let through, which names a scope only for a task worked in none:
+//! `claim.rs`), and then the task's thread, the same rows a task row shows beneath itself
+//! (`task_row.rs`: its comments and the messages about it), with a comment box beneath it.
 //! The "New task" button puts the form for a new task in the panel instead (`new_task.rs`).
 //! Actions run the same `fwd_core::ops` the CLI runs.
 
 mod hold;
+mod verbs;
 
 use crate::comment_box::{CommentBox, Subject};
 use crate::empty::{Empty, Nothing};
@@ -36,7 +37,7 @@ use ankurah::EntityId;
 use fwd_core::model::*;
 use fwd_core::not_before;
 use fwd_core::ops;
-use fwd_core::rules::{self, NotReadyReason, Readiness, ShownStatus, UnknownReason, Verb};
+use fwd_core::rules::{NotReadyReason, Readiness, UnknownReason, Verb};
 use leptos::prelude::*;
 use serde_json::Value;
 use std::cmp::Reverse;
@@ -108,8 +109,7 @@ struct Row {
     title: String,
     /// Its labels, as stored, shown after its title.
     labels: Vec<String>,
-    /// The status it is shown with: on hold for a task on hold.
-    status: ShownStatus,
+    status: TaskStatus,
     ready: Readiness,
     priority: Option<i64>,
     /// The scopes it is worked in: their names, in the order it came to be worked in them, commas
@@ -126,7 +126,7 @@ struct Row {
 /// What the list is sorted by: a task's status, the work under way first (`fmt::status_rank`), then its
 /// priority, a task with none last, then when it changed, the latest first, and its id last of all,
 /// since the store hands the tasks out in no order.
-fn place(status: ShownStatus, priority: Option<i64>, updated: i64, id: EntityId) -> (u8, i64, Reverse<i64>, EntityId) {
+fn place(status: TaskStatus, priority: Option<i64>, updated: i64, id: EntityId) -> (u8, i64, Reverse<i64>, EntityId) {
     (fmt::status_rank(status), priority.unwrap_or(9), Reverse(updated), id)
 }
 
@@ -164,7 +164,7 @@ fn TaskList(selected: Memo<Option<EntityId>>, scope: Memo<Option<ScopeChoice>>) 
         let mut rows: Vec<Row> = tasks
             .iter()
             .filter_map(|(t, (title, _, _, _, priority, task_labels))| {
-                let status = ops::shown_status(t).ok()?;
+                let status = t.status().ok()?;
                 if !show_closed.get() && fmt::is_closed(status) {
                     return None;
                 }
@@ -295,52 +295,12 @@ fn readiness_mark(r: &Readiness) -> impl IntoView {
     view! { <span class=format!("ready {class}")>{text}</span> }
 }
 
-/// The status verbs the page offers as plain buttons. `Start` is not one: its button shows only
-/// where the start would be let through, and for a task worked in no scope it names the scope the
-/// task starts in, or a picker after it does while several are active (`claim.rs`).
-const VERBS: [Verb; 9] = [
-    Verb::Approve,
-    Verb::Reject,
-    Verb::Submit,
-    Verb::Accept,
-    Verb::Return,
-    Verb::Done,
-    Verb::Cancel,
-    Verb::Reopen,
-    Verb::Rejustify,
-];
-
-fn verb_label(v: Verb) -> &'static str {
-    match v {
-        Verb::Approve => "Approve",
-        Verb::Reject => "Reject",
-        Verb::Start => "Start",
-        Verb::Submit => "Submit for review",
-        Verb::Accept => "Accept",
-        Verb::Return => "Return",
-        Verb::Done => "Mark done",
-        Verb::Cancel => "Cancel",
-        Verb::Reopen => "Reopen",
-        Verb::Rejustify => "Rejustify",
-    }
-}
-
-/// What the verb's note is called when it asks for one; `None` runs the verb at once.
-fn note_prompt(v: Verb) -> Option<&'static str> {
-    match v {
-        Verb::Submit => Some("evidence (commits, test runs)"),
-        Verb::Return => Some("what should change"),
-        Verb::Reject | Verb::Cancel | Verb::Reopen => Some("why"),
-        Verb::Rejustify => Some("the new reason"),
-        _ => None,
-    }
-}
-
 #[component]
 pub fn TaskDetail(id: EntityId) -> impl IntoView {
     let error = RwSignal::new(None::<String>);
     let note = RwSignal::new(String::new());
-    let pending = RwSignal::new(None::<Verb>);
+    // The move whose note is being written, and what that note is called.
+    let pending = RwSignal::new(None::<(verbs::Button, &'static str)>);
     // The scope chosen in Start's picker, kept while the panel redraws.
     let chosen_scope = RwSignal::new(None::<EntityId>);
     Effect::new(move |_| lozenges::open_in_its_project(lozenges::Target::Task(id)));
@@ -359,13 +319,14 @@ pub fn TaskDetail(id: EntityId) -> impl IntoView {
             }
         });
     };
-    // A verb that needs a note runs once the note is given: from its button, or Enter in the box.
-    let act_with_note = move |v: Verb| {
+    // A move that needs a note, called `wanted`, runs once the note is given: from its button, or Enter
+    // in the box.
+    let act_with_note = move |button: verbs::Button, wanted: &str| {
         let n = note.get_untracked();
         if n.trim().is_empty() {
-            error.set(Some(format!("{} needs {}", verb_label(v), note_prompt(v).unwrap_or("a note"))));
+            error.set(Some(format!("{} needs {wanted}", button.label)));
         } else {
-            act(v, Some(n));
+            act(button.verb, Some(n));
         }
     };
 
@@ -376,7 +337,7 @@ pub fn TaskDetail(id: EntityId) -> impl IntoView {
         let Some((t, (title, _, _, _, priority, _))) = store::task(id) else {
             return view! { <Empty nothing=Nothing::Task(id)/> }.into_any();
         };
-        let status = ops::shown_status(&t).ok();
+        let status = t.status().ok();
         let created_by = t.created_by().ok().and_then(|p| p.id().ok()).map(store::handle_of).unwrap_or_default();
         view! {
             <header class="detail-head">
@@ -404,13 +365,6 @@ pub fn TaskDetail(id: EntityId) -> impl IntoView {
         let needs_review = t.needs_review().unwrap_or(false);
         let context: Value = t.context().map(Into::into).unwrap_or(Value::Null);
         let submitted_by = context["submitted_by"].as_str().and_then(|s| s.parse::<EntityId>().ok());
-        let verbs: Vec<Verb> = VERBS
-            .iter()
-            .copied()
-            .filter(|v| rules::transition(status, *v, needs_review).is_ok())
-            // The submitter never accepts their own work (rules::can_accept).
-            .filter(|v| *v != Verb::Accept || submitted_by.is_none() || submitted_by != me)
-            .collect();
         let readiness = store::readiness(&t);
         let what = ops::text(what.description()).unwrap_or_default();
         let why = ops::text(why.reason()).unwrap_or_default();
@@ -422,29 +376,25 @@ pub fn TaskDetail(id: EntityId) -> impl IntoView {
             (!text.is_empty()).then(|| view! { <section class="prose"><h4>{label}</h4><p>{text}</p></section> })
         };
 
-        let action_buttons = verbs
-            .iter()
-            .copied()
-            .map(|v| {
-                let label = verb_label(v);
-                let onclick = move |_| match note_prompt(v) {
-                    Some(_) => pending.set(Some(v)),
-                    None => act(v, None),
+        let action_buttons = verbs::offered(status, needs_review)
+            // The submitter never accepts their own work (rules::can_accept).
+            .filter(|button| button.verb != Verb::Accept || submitted_by.is_none() || submitted_by != me)
+            .map(|button| {
+                let onclick = move |_| match button.note {
+                    Some(wanted) => pending.set(Some((button, wanted))),
+                    None => act(button.verb, None),
                 };
-                let class = match v {
-                    Verb::Approve | Verb::Accept | Verb::Start | Verb::Submit | Verb::Done => "btn primary",
-                    _ => "btn",
-                };
-                view! { <button class=class on:click=onclick>{label}</button> }
+                let class = if button.is_primary() { "btn primary" } else { "btn" };
+                view! { <button class=class on:click=onclick>{button.label}</button> }
             })
             .collect::<Vec<_>>();
 
         // Start starts the task, as `fwd task start` does, where that start would be let through:
-        // an open task assigned to the acting principal or to nobody (`claim::shows`); in the
-        // task's own scope, or for a task worked in none in an active scope (`claim.rs`). It shows
-        // once the daemon has answered the standing queries: each first answers from this load's
-        // own browser storage, which starts empty, so until then a task worked in a scope looks
-        // worked in none, and Start would offer the active scopes for it.
+        // a task open or on hold that is assigned to the acting principal or to nobody
+        // (`claim::shows`); in the task's own scope, or for a task worked in none in an active scope
+        // (`claim.rs`). It shows once the daemon has answered the standing queries: each first answers
+        // from this load's own browser storage, which starts empty, so until then a task worked in a
+        // scope looks worked in none, and Start would offer the active scopes for it.
         let assignee = ops::assignee_of(&t).ok().flatten();
         let start_view = (store::standing_loaded() && claim::shows(status, assignee, me))
             .then(|| claim::control(id, claim::offer(id), chosen_scope, error));
@@ -454,17 +404,17 @@ pub fn TaskDetail(id: EntityId) -> impl IntoView {
                 {start_view}
                 {action_buttons}
             </div>
-            {move || pending.get().map(|v| view! {
+            {move || pending.get().map(|(button, wanted)| view! {
                 <div class="note-box">
-                    <input type="text" placeholder=note_prompt(v).unwrap_or("") prop:value=move || note.get()
+                    <input type="text" placeholder=wanted prop:value=move || note.get()
                         on:input=move |ev| note.set(event_target_value(&ev))
                         on:keydown=move |ev| {
                             if keys::is_send(&ev) {
                                 ev.prevent_default();
-                                act_with_note(v);
+                                act_with_note(button, wanted);
                             }
                         }/>
-                    <button class="btn primary" on:click=move |_| act_with_note(v)>{verb_label(v)}</button>
+                    <button class="btn primary" on:click=move |_| act_with_note(button, wanted)>{button.label}</button>
                     <button class="btn subtle" on:click=move |_| pending.set(None)>"Cancel"</button>
                 </div>
             })}
@@ -554,17 +504,15 @@ fn readiness_view(r: &Readiness) -> AnyView {
             let items = reasons
                 .iter()
                 .map(|reason| match reason {
-                    // Readiness weighs the status a task stores, and says the hold apart.
                     NotReadyReason::Status(s) => {
-                        view! { <li>"status is " {fmt::status_label(ShownStatus::from(*s))}</li> }.into_any()
+                        view! { <li>"status is " {fmt::status_label(*s)}</li> }.into_any()
                     }
-                    NotReadyReason::Held(why) => view! { <li>"on hold: " {why.clone()}</li> }.into_any(),
                     NotReadyReason::NotYetDue(date) => view! { <li>{not_before::words(*date)}</li> }.into_any(),
                     NotReadyReason::BlockedBy(id) | NotReadyReason::BlockedByTaskIn { task: id, .. } => {
                         view! { <li>"blocked by " {link(*id)}</li> }.into_any()
                     }
                     NotReadyReason::DependencyClosed(id, s) | NotReadyReason::DependencyClosedIn { task: id, status: s, .. } => {
-                        view! { <li>"dependency " {link(*id)} " is " {fmt::status_label(ShownStatus::from(*s))} "; retract the relation or cancel this task"</li> }.into_any()
+                        view! { <li>"dependency " {link(*id)} " is " {fmt::status_label(*s)} "; retract the relation or cancel this task"</li> }.into_any()
                     }
                     NotReadyReason::DependencyNotHeld(id) => {
                         view! { <li>"dependency " {ops::not_followed(&id.to_base64())}</li> }.into_any()
@@ -595,12 +543,12 @@ mod tests {
     fn the_list_goes_by_status_priority_and_the_latest_change_and_by_id_where_tasks_are_alike() {
         let id = |n: u8| EntityId::from_bytes([n; 32]);
         let listed = [
-            (ShownStatus::InProgress, None, 1, id(9)),
-            (ShownStatus::Open, Some(1), 1, id(8)),
-            (ShownStatus::Open, Some(2), 7, id(7)),
-            (ShownStatus::Open, Some(2), 6, id(1)),
-            (ShownStatus::Open, Some(2), 6, id(2)),
-            (ShownStatus::Open, None, 7, id(3)),
+            (TaskStatus::InProgress, None, 1, id(9)),
+            (TaskStatus::Open, Some(1), 1, id(8)),
+            (TaskStatus::Open, Some(2), 7, id(7)),
+            (TaskStatus::Open, Some(2), 6, id(1)),
+            (TaskStatus::Open, Some(2), 6, id(2)),
+            (TaskStatus::Open, None, 7, id(3)),
         ];
         let mut handed_out = listed;
         handed_out.reverse();

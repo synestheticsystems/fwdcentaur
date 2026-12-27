@@ -142,7 +142,7 @@ impl Drop for Scratch {
 
 /// What `fwd context` tells an agent of keeping its lists true, where its tasks and its questions
 /// are both among them.
-const UPKEEP: &str = "Keep these lists true as you work, not at the end: `fwd task hold <id> --reason <why>` when you stop working on a task, `fwd task release <id>` when you go on, `fwd task submit <id> --evidence <what shows it>` once it is merged or finished; `fwd message resolve <id>` when a question you asked is answered, `fwd ask` for a new one; `fwd intention unassign <id>` when an intention no longer guides the work. The person reads them beside your chat as what is current.";
+const UPKEEP: &str = "Keep these lists true as you work, not at the end: `fwd task hold <id> --reason <why>` when you stop working on a task, `fwd task start <id>` when you go on, `fwd task submit <id> --evidence <what shows it>` once it is merged or finished; `fwd message resolve <id>` when a question you asked is answered, `fwd ask` for a new one; `fwd intention unassign <id>` when an intention no longer guides the work. The person reads them beside your chat as what is current.";
 
 /// What alpha holds for the session's own thread, `impl-sam`, once [`one_of_each`] has run.
 struct Held {
@@ -429,8 +429,8 @@ fn what_the_agent_holds_is_listed_most_important_first_one_line_each() -> Result
 /// backlog, shown as a count"; D281, "A task on hold has the status on hold: it is in progress
 /// nowhere"):
 /// the task it started is listed, the one it is to start is counted as its backlog, and one on
-/// hold as on hold, in the text and in the JSON, a count of none left out of the text. Released,
-/// a task is listed again, and one that is started leaves the backlog for the list.
+/// hold as on hold, in the text and in the JSON, a count of none left out of the text. Started, a
+/// task leaves the backlog, or on hold, for the list.
 #[test]
 fn the_backlog_and_the_tasks_on_hold_are_counted_and_not_listed_among_the_active_tasks() -> Result<()> {
     let s = Scratch::new()?;
@@ -461,8 +461,9 @@ fn the_backlog_and_the_tasks_on_hold_are_counted_and_not_listed_among_the_active
     assert_eq!(lines, ["Backlog: 1", "On hold: 1", told.as_str()], "no heading over no active task");
     assert_eq!((listed, counts), (Vec::new(), [json!(0), json!(1), json!(1)]));
 
-    s.json(&s.alpha, Some("main"), &["task", "release", &held.started])?;
-    s.json(&s.alpha, Some("main"), &["task", "start", &held.to_start])?;
+    for task in [&held.started, &held.to_start] {
+        s.json(&s.alpha, Some("main"), &["task", "start", task])?;
+    }
     let (lines, listed, counts) = tasks()?;
     let now_started = format!("{} Log each retry [in_progress]", short(&held.to_start)?);
     assert_eq!(lines, ["Active tasks (2):", started.as_str(), now_started.as_str(), told.as_str()]);
@@ -491,7 +492,6 @@ async fn the_text_is_the_same_byte_for_byte_while_what_it_shows_is_unchanged() -
             project: graph.project(),
             status: TaskStatus::Open,
             needs_review: false,
-            hold: None,
             not_before: None,
             assignee: None,
             context: Json::new(json!({})),
@@ -780,7 +780,6 @@ async fn the_deadline_ends_the_command_while_its_answer_waits_to_be_read() -> Re
             project: graph.project(),
             status: TaskStatus::InProgress,
             needs_review: false,
-            hold: None,
             not_before: None,
             assignee: Some(Ref::new(agent)),
             context: Json::new(json!({})),
@@ -942,8 +941,6 @@ mod sparse {
         pub assignee: Option<Ref<Principal>>,
         pub needs_review: bool,
         #[active_type(LWW)]
-        pub hold: Option<String>,
-        #[active_type(LWW)]
         pub not_before: Option<i64>,
         pub context: Json,
         pub created_by: Ref<Principal>,
@@ -989,7 +986,6 @@ async fn a_record_that_leaves_a_field_out_is_printed() -> Result<()> {
         status: TaskStatus::Open,
         assignee: None,
         needs_review: false,
-        hold: None,
         not_before: None,
         context: Json::new(json!({})),
         created_by: Ref::new(tester),

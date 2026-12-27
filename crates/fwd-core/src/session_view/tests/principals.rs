@@ -13,14 +13,14 @@ fn the_own_threads_group_comes_first_and_a_subagents_says_what_it_is_doing() {
     let doing = section(
         SectionKind::Assigned,
         vec![
-            task(16, ShownStatus::OnHold, "", 0),
-            task(17, ShownStatus::Open, "", 0),
-            task(18, ShownStatus::InProgress, "", 0),
-            task(19, ShownStatus::InProgress, "", 0),
+            task(16, TaskStatus::OnHold, "", 0),
+            task(17, TaskStatus::Open, "", 0),
+            task(18, TaskStatus::InProgress, "", 0),
+            task(19, TaskStatus::InProgress, "", 0),
         ],
     );
     let quiet = holding(21, "impl-quiet", "a1", vec![doing], 3);
-    let reviewed = section(SectionKind::Assigned, vec![task(24, ShownStatus::InReview, "", 0)]);
+    let reviewed = section(SectionKind::Assigned, vec![task(24, TaskStatus::InReview, "", 0)]);
     let asking = section(SectionKind::YouAsked, vec![ask(10, by(to(1)), 0)]);
     let asking = holding(22, "impl-asking", "a2", vec![asking, reviewed], 0);
     let idle = holding(25, "impl-idle", "a3", Vec::new(), 0);
@@ -28,7 +28,7 @@ fn the_own_threads_group_comes_first_and_a_subagents_says_what_it_is_doing() {
         20,
         "lead-sam",
         "main",
-        vec![section(SectionKind::Assigned, vec![task(23, ShownStatus::InProgress, "", 0)])],
+        vec![section(SectionKind::Assigned, vec![task(23, TaskStatus::InProgress, "", 0)])],
         0,
     );
     let json = printed(&held(vec![main, quiet, asking, idle], person(&[])).document(PAGE));

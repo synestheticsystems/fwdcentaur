@@ -160,7 +160,6 @@ async fn a_task_of_another_project_is_neither_made_nor_changed_and_the_transacti
                 status: TaskStatus::Open,
                 assignee: None,
                 needs_review: false,
-                hold: None,
                 not_before: None,
                 context: Json::new(json!({})),
                 created_by: Ref::new(by),

@@ -44,7 +44,7 @@ use ankurah::EntityId;
 use fwd_core::model::*;
 use fwd_core::not_before;
 use fwd_core::ops::{self, MessageContext};
-use fwd_core::rules::{self, DecisionMove, NotReadyReason, Readiness, RuleError, ShownStatus, Verb};
+use fwd_core::rules::{self, DecisionMove, NotReadyReason, Readiness, RuleError, Verb};
 use leptos::prelude::*;
 use serde_json::Value;
 use std::collections::HashSet;
@@ -372,8 +372,8 @@ fn title(kind: Kind, subject: EntityId) -> AnyView {
             let Some((t, (title, ..))) = store::task(subject) else {
                 return view! { <span class="muted">{empty::absent(subject, Some(Model::Task))}</span> }.into_any();
             };
-            let status = ops::shown_status(&t).ok();
-            let ready = kind == Kind::Assignment && status == Some(ShownStatus::Open) && store::readiness(&t).is_ready();
+            let status = t.status().ok();
+            let ready = kind == Kind::Assignment && status == Some(TaskStatus::Open) && store::readiness(&t).is_ready();
             let pill = match (ready, status) {
                 (true, _) => Some(view! { <span class="pill ready-pill">"ready"</span> }.into_any()),
                 (false, Some(s)) => {
@@ -1137,6 +1137,21 @@ mod tests {
         assert!(offered(Kind::Assignment, task(TaskStatus::InProgress, true, Some(ME), None)).is_empty(), "started");
     }
 
+    /// A row kept while its task is on hold offers what the task's panel does: Start, which takes the task
+    /// up again, refused where it is assigned to another, and Mark done where it needs no review.
+    #[test]
+    fn a_task_on_hold_offers_start_and_mark_done_as_an_open_one_does() {
+        let on_hold = |needs_review, assignee| task(TaskStatus::OnHold, needs_review, Some(assignee), None);
+        assert_eq!(offered(Kind::Assignment, on_hold(false, ME)), vec![(Move::Start, None), (Move::Done, None)]);
+        assert_eq!(offered(Kind::Assignment, on_hold(true, ME)), vec![(Move::Start, None)]);
+        assert_eq!(
+            offered(Kind::Assignment, on_hold(true, 7)),
+            vec![(Move::Start, Some("Assigned to lead-fwd: only its assignee starts it".into()))]
+        );
+        let paired = Paired { task: id(20), status: TaskStatus::OnHold, needs_review: false };
+        assert!(paired.may_be_done() && !Paired { needs_review: true, ..paired }.may_be_done());
+    }
+
     #[test]
     fn a_row_offers_nothing_for_what_the_page_does_not_hold_or_of_another_kind() {
         for kind in Kind::ALL {
@@ -1149,17 +1164,8 @@ mod tests {
     fn every_offered_move_is_one_its_operation_lets_through() {
         // The transition table and the decision rules, which `make` runs through ops, allow each
         // move a row offers from the status it offers it in.
-        let statuses = [
-            TaskStatus::Proposed,
-            TaskStatus::Open,
-            TaskStatus::InProgress,
-            TaskStatus::InReview,
-            TaskStatus::Done,
-            TaskStatus::Cancelled,
-            TaskStatus::Rejected,
-        ];
         for kind in [Kind::Review, Kind::Proposal, Kind::Assignment] {
-            for status in statuses {
+            for status in TaskStatus::all() {
                 for needs_review in [false, true] {
                     for (mv, refused) in offered(kind, task(status, needs_review, Some(ME), Some(9))) {
                         let verb = match mv {

@@ -9,9 +9,7 @@ use crate::followed::Answer;
 use crate::{fmt, references, store};
 use ankurah::property::PropertyAccessError;
 use ankurah::EntityId;
-use fwd_core::model::MessageView;
-use fwd_core::ops;
-use fwd_core::rules::ShownStatus;
+use fwd_core::model::{MessageView, TaskStatus};
 use leptos::prelude::*;
 
 /// What the page says where the reason of a hold could not be read.
@@ -49,7 +47,7 @@ impl Reason {
 pub fn reason(id: EntityId) -> Memo<Option<Reason>> {
     Memo::new(move |_| {
         let (task, _) = store::task(id)?;
-        if ops::shown_status(&task).ok() != Some(ShownStatus::OnHold) {
+        if task.status().ok() != Some(TaskStatus::OnHold) {
             return None;
         }
         let messages = store::messages();
@@ -61,7 +59,7 @@ pub fn reason(id: EntityId) -> Memo<Option<Reason>> {
 
 /// The pill of a task's `status`, which gives on hover the `reason` it is on hold for, each thing the
 /// reason names in words.
-pub fn status_pill(status: ShownStatus, reason: Memo<Option<Reason>>) -> impl IntoView {
+pub fn status_pill(status: TaskStatus, reason: Memo<Option<Reason>>) -> impl IntoView {
     let title = move || match reason.get()? {
         Reason::Given(reason) => Some(references::plain(&reason)),
         Reason::NoneGiven => None,

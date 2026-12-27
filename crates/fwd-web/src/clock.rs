@@ -244,6 +244,7 @@ mod tests {
             assert!(changed(&[open(EARLIER + 1)]), "a date between the two, from {judged} to {now}");
             assert!(changed(&[open(LATER)]), "a date exactly at the later, from {judged} to {now}");
             assert!(changed(&[open(LATER + 1), (TaskStatus::Proposed, Some(LATER))]), "one of several");
+            assert!(changed(&[(TaskStatus::OnHold, Some(LATER))]), "a task on hold, held back till its date");
             assert!(!changed(&[open(LATER + 1)]), "a date still to come at both, from {judged} to {now}");
             assert!(!changed(&[open(EARLIER)]), "a date passed at both, from {judged} to {now}");
             assert!(!changed(&[(TaskStatus::Open, None)]), "no date");
