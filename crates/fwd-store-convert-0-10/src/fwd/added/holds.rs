@@ -27,10 +27,11 @@ const FROM_A_HOLD: &str = "ankurah-0.10/hold-reason";
 pub fn statuses(places: &Places, holds: &Holds, time: u64) -> Result<BTreeMap<EntityId, Event>, WriteError> {
     let records = &places.translation.records;
     let records: HashMap<_, _> = records.iter().map(|record| (record.old, record)).collect();
-    let status = places.property(Kind::Task.component(), "status");
-    let on_hold = [(status, Some(Value::String(ON_HOLD.to_owned())))].into();
     let status = |hold: &Hold| {
         let task = records[&hold.task];
+        // Looked for where there is a hold alone: a store in which nobody made a task need not define it.
+        let status = places.property(Kind::Task.component(), "status");
+        let on_hold = [(status, Some(Value::String(ON_HOLD.to_owned())))].into();
         Ok((task.new, update(task, &on_hold, nonce("status of a hold", &hold.task.0), time)?))
     };
     holds.standing.iter().filter(|hold| hold.applies()).map(status).collect()

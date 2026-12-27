@@ -143,3 +143,11 @@ fn the_comment_names_an_assignee_who_is_no_record_by_the_id_that_the_task_has() 
     let expected = Value::Ref(EntityId::from_bytes(nobody.0));
     assert_eq!(of_the_task.next().unwrap().value(&by), Some(&expected));
 }
+
+/// Such a store need not define what a task is.
+#[test]
+fn a_store_in_which_nobody_made_a_task_is_converted_and_no_task_gets_a_status() {
+    let mut store = MadeStore::new();
+    store.take_out_component("task");
+    assert!(store.converted().added.on_carried.is_empty());
+}
