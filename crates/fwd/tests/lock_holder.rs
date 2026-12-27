@@ -3,16 +3,16 @@
 //! daemon of 2026-11-11, or before it listens, `fwd daemon status`, a command that gives up and
 //! `fwd daemon stop` name the daemon by its pid, say why no command reaches it and give the `kill`
 //! line that ends it; stop sends no signal and fails, and once that daemon has ended the next
-//! command starts a fresh one. While a process is starting the daemon, a command that gives up on it, the
-//! one that started it included, and one that asks at once are told to ask again instead. A process that
-//! holds the lock naming no daemon there is reported as such. The daemons a test ends are its own
-//! children, which nobody else reaps.
+//! command starts a fresh one. While a process is starting the daemon, and for as long after it took its
+//! lock as a start may take, a command that gives up on it, the one that started it included, and one that
+//! asks at once are told to ask again instead. A process that holds the lock naming no daemon there is
+//! reported as such. The daemons a test ends are its own children, which nobody else reaps.
 
 mod common;
 
 use anyhow::{anyhow, Result};
 use common::Scratch;
-use fwd_core::daemon::{self, Autostart};
+use fwd_core::daemon::{self, Autostart, LockHolder};
 use fwd_core::project::{self, Paths};
 use std::io::BufRead;
 use std::os::unix::ffi::OsStrExt;
@@ -54,6 +54,9 @@ async fn ended_within_a_minute(mut command: tokio::process::Command) -> Result<O
         Err(_) => Err(anyhow!("{:?} had not ended after a minute", command.as_std())),
     }
 }
+
+/// The commands that ask for the daemon at once, and neither start one nor wait for one.
+const ASKING_AT_ONCE: [&[&str]; 3] = [&["daemon", "status"], &["daemon", "stop"], &["task", "list", "--no-autostart"]];
 
 /// A launcher that spawns this build's daemon.
 fn a_launcher() -> Autostart {
@@ -257,8 +260,16 @@ fn stuck_before_it_listens(paths: &Paths) -> Result<(OwnDaemon, std::fs::File)> 
     Ok((stuck, held_open.recv_timeout(Duration::from_secs(60))??))
 }
 
+/// Writes the record in the daemon lock of `paths` anew, as that of a daemon that took the lock at `taken_at`.
+fn has_held_the_lock_since(paths: &Paths, taken_at: i64) -> Result<()> {
+    let holder = daemon::lock_holder(paths)?.ok_or_else(|| anyhow!("the lock names no daemon"))?;
+    let lock = std::fs::OpenOptions::new().write(true).open(paths.lifetime_lock())?;
+    LockHolder { taken_at: Some(taken_at), ..holder }.write(&lock)
+}
+
 /// A daemon stuck before it listens is named as one that has not begun to listen, since it names
-/// itself in the lock before it reads its settings; ended with SIGTERM, as the printed line does,
+/// itself in the lock before it reads its settings, once it has held the lock for longer than a start
+/// takes; ended with SIGTERM, as the printed line does,
 /// it lets the next command start a fresh daemon that answers.
 #[tokio::test]
 async fn a_daemon_stuck_before_it_listens_is_named_and_once_ended_replaced() -> Result<()> {
@@ -266,6 +277,7 @@ async fn a_daemon_stuck_before_it_listens_is_named_and_once_ended_replaced() -> 
     let paths = dir.paths("run", "data");
     let (mut stuck, held_open) = stuck_before_it_listens(&paths)?;
 
+    has_held_the_lock_since(&paths, 0)?;
     let pid = stuck.pid();
     let status = fwd(dir.path(), &paths, &["daemon", "status"]).output().await?;
     assert_eq!(
@@ -303,8 +315,9 @@ async fn a_command_that_gives_up_on_a_daemon_another_process_is_starting_is_told
 }
 
 /// A command that starts the daemon itself and reaches its deadline before the daemon has begun to listen
-/// says to ask again and where the log is, and prints no line that would end the daemon, which then opens
-/// its projects and answers the next command. The daemon is let go before anything is asserted, so that a
+/// says to ask again and where the log is. The commands run after it, when nobody holds the bootstrap lock
+/// any more, are told to ask again too. None prints a line that would end the daemon, which then opens its
+/// projects and answers the next command. The daemon is let go before anything is asserted, so that a
 /// failure too leaves one that the scratch folder can stop.
 #[tokio::test]
 async fn a_command_whose_own_daemon_is_still_starting_is_told_to_ask_again() -> Result<()> {
@@ -315,6 +328,10 @@ async fn a_command_whose_own_daemon_is_still_starting_is_told_to_ask_again() -> 
     project::init(&paths, &checkout, Default::default())?;
     let held_open = settings_that_hold_the_daemon(&paths)?;
     let listed = ended_within_a_minute(fwd(&checkout, &paths, &["task", "list"])).await;
+    let mut asked_after = Vec::new();
+    for args in ASKING_AT_ONCE {
+        asked_after.push((args, ended_within_a_minute(fwd(&checkout, &paths, args)).await));
+    }
     let started = daemon::lock_holder(&paths)?.map(|holder| (holder.pid, holder.listening_on));
     let held_open = held_open.recv_timeout(Duration::from_secs(60))??;
     std::fs::remove_file(paths.daemon_config_path())?;
@@ -323,47 +340,72 @@ async fn a_command_whose_own_daemon_is_still_starting_is_told_to_ask_again() -> 
 
     let listed = listed?;
     let said = String::from_utf8(listed.stderr)?;
-    assert!(!said.contains("kill"), "{said}");
     assert_eq!(
         (listed.status.code(), said),
-        (Some(1), format!("Error: the daemon this command started is not answering yet: it has not begun to listen: it is still opening its projects, or stuck before it listens; ask again, or see {}\n", paths.log_path().display()))
+        (
+            Some(1),
+            format!(
+                "Error: a daemon is starting and does not answer yet; ask again, or see {}\n",
+                paths.log_path().display()
+            )
+        )
     );
+    for (args, out) in asked_after {
+        let out = out?;
+        let said = String::from_utf8(out.stderr)?;
+        assert!(
+            !out.status.success() && said.ends_with("a daemon is starting and does not answer yet; ask again\n"),
+            "fwd {args:?}: {said}"
+        );
+    }
     assert_eq!(started, Some((answering.pf.pid, None)), "the daemon the command started is the one that answers");
     Ok(())
 }
 
-/// A daemon that has not begun to listen is named, with the line that ends it, to a command that asks at
-/// once only while nobody is starting it. While a process holds the bootstrap lock, as one that starts a
-/// daemon does until the daemon answers, `fwd daemon status`, `fwd daemon stop` and a command run with
-/// `--no-autostart` say to ask again and print no such line. The lock is asked for first where it has never
-/// been held: one this process has let go of can stay held for a moment by a child another test is
-/// spawning.
+/// A daemon that has not begun to listen is named, with the line that ends it, only once it has held the
+/// daemon lock for longer than a start takes and nobody is starting it. Until then a command that asks at
+/// once and one that waits its whole deadline for the daemon, which it did not start, say to ask again and
+/// print no such line. So do `fwd daemon status`, `fwd daemon stop` and a command run with `--no-autostart`,
+/// however long the daemon has held the lock, while a process holds the bootstrap lock, as one that starts a
+/// daemon does until the daemon answers.
 #[tokio::test]
-async fn a_daemon_that_has_not_begun_to_listen_is_named_only_while_nobody_is_starting_it() -> Result<()> {
+async fn a_daemon_that_has_not_begun_to_listen_is_named_only_once_it_is_no_longer_starting() -> Result<()> {
     let dir = Scratch::new()?;
     let paths = dir.paths("run", "data");
     let checkout = dir.path().join("app");
     std::fs::create_dir(&checkout)?;
     project::init(&paths, &checkout, Default::default())?;
     let (stuck, _held_open) = stuck_before_it_listens(&paths)?;
-    let asking = [&["daemon", "status"][..], &["daemon", "stop"], &["task", "list", "--no-autostart"]];
-
-    let ends_it = format!("it has not begun to listen: it is still opening its projects, or stuck before it listens; ending it lets the next command start a fresh daemon:\n  kill {}\n", stuck.pid());
-    for args in asking {
-        let out = fwd(&checkout, &paths, args).output().await?;
+    let waits: &[&str] = &["task", "list"];
+    let says = async |args: &[&str]| {
+        let out = ended_within_a_minute(fwd(&checkout, &paths, args)).await?;
         let said = String::from_utf8(out.stderr)?;
-        assert!(!out.status.success() && said.ends_with(&ends_it), "nobody is starting it, fwd {args:?}: {said}");
+        assert!(!out.status.success(), "fwd {args:?}: {said}");
+        Ok::<_, anyhow::Error>(said)
+    };
+
+    for args in ASKING_AT_ONCE.into_iter().chain([waits]) {
+        let said = says(args).await?;
+        assert!(
+            said.contains("a daemon is starting and does not answer yet; ask again") && !said.contains("kill"),
+            "it has only just taken the lock, fwd {args:?}: {said}"
+        );
+    }
+
+    has_held_the_lock_since(&paths, 0)?;
+    let ends_it = format!("it has not begun to listen: it is still opening its projects, or stuck before it listens; ending it lets the next command start a fresh daemon:\n  kill {}\n", stuck.pid());
+    for args in ASKING_AT_ONCE.into_iter().chain([waits]) {
+        let said = says(args).await?;
+        assert!(said.ends_with(&ends_it), "nobody is starting it, fwd {args:?}: {said}");
     }
 
     let _bootstrap = daemon::try_lock(&paths.bootstrap_lock())?.ok_or_else(|| anyhow!("the bootstrap lock is held"))?;
-    for args in asking {
-        let out = fwd(&checkout, &paths, args).output().await?;
-        let said = String::from_utf8(out.stderr)?;
+    for args in ASKING_AT_ONCE {
+        let said = says(args).await?;
         assert!(
-            !out.status.success() && said.contains("ask again"),
+            said.contains("another fwd command is starting the daemon") && !said.contains("kill"),
             "another process is starting it, fwd {args:?}: {said}"
         );
-        assert!(!said.contains("kill"), "fwd {args:?}: {said}");
     }
     Ok(())
 }

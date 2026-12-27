@@ -1,22 +1,33 @@
-//! What this runtime directory's daemon is, for a command that asks: one that answers; one that
-//! holds the lifetime lock and that no command reaches, named by its record ([`super::holder`]); a
-//! process that holds the lock and names no daemon there; another command busy starting the
-//! daemon or looking for it; or none. `fwd daemon status`, `fwd daemon stop`, a command run with
-//! `--no-autostart` and a launcher at its deadline all classify here, so that none of them says
+//! What this runtime directory's daemon is, for a command that asks: one that answers; one that is
+//! starting; one that holds the lifetime lock and that no command reaches, named by its record
+//! ([`super::holder`]); a process that holds the lock and names no daemon there; another command busy
+//! starting the daemon or looking for it; or none. `fwd daemon status`, `fwd daemon stop`, a command run
+//! with `--no-autostart` and a launcher at its deadline all classify here, so that none of them says
 //! that no daemon runs while a process holds the lock, and a `kill` line is printed only for a
 //! process just verified, behind a probe that has just failed.
 
 use super::holder::{lock_holder, LockHolder};
 use super::{probe, try_lock, Probe, Running, Unanswered};
+use crate::now_ms;
 use crate::project::Paths;
 use anyhow::Result;
 use std::fs::File;
+use std::time::Duration;
+
+/// How long after it took the lifetime lock a daemon that has not begun to listen counts as starting, and
+/// so is not named with the line that ends it; after that it counts as stuck. A first start on a large
+/// store has taken eleven seconds, and one beside builds that share the processors takes several times as
+/// long as one alone: the bound is that of a command's wait for its node ([`super::READY_TIMEOUT`]), which
+/// the same load stretches.
+const STARTING_FOR: Duration = Duration::from_secs(60);
 
 /// This runtime directory's daemon, as [`find`] finds it.
 #[derive(Debug)]
 pub enum Found {
     /// A daemon answers as the port file names it.
     Answering(Running),
+    /// The lifetime lock names a daemon that took it lately and has not begun to listen.
+    Starting,
     /// The lifetime lock names the daemon that holds it, which no command reaches.
     Unreached(NotAnswering),
     /// A process holds the lifetime lock and names no daemon there that runs.
@@ -33,7 +44,9 @@ pub enum Found {
 /// moment, so that is asked only under the bootstrap lock ([`classify`]); while another command
 /// holds that, the answer is [`Found::Busy`]. So it is of a daemon that has not begun to listen, which
 /// whoever holds the bootstrap lock may be starting, on a large store for a while: to name it would hand
-/// the line that ends it to every command that asks meanwhile.
+/// the line that ends it to every command that asks meanwhile. For the same reason one is
+/// [`Found::Starting`], once nobody holds the bootstrap lock, until it has held the lifetime lock for
+/// [`STARTING_FOR`]: the command that started it may have given up waiting for it.
 pub async fn find(paths: &Paths) -> Result<Found> {
     let unanswered = match probe(paths).await? {
         Probe::Answering(running) => return Ok(Found::Answering(running)),
@@ -44,7 +57,7 @@ pub async fn find(paths: &Paths) -> Result<Found> {
         Some(Recorded::Unreached(daemon)) if daemon.why != Unreached::NotListening => {
             return Ok(Found::Unreached(daemon))
         }
-        Some(Recorded::Unreached(_)) | None => {}
+        Some(Recorded::Starting | Recorded::Unreached(_)) | None => {}
     }
     // A lifetime lock that was never created was never held; nothing in fwd removes it.
     if !paths.lifetime_lock().exists() {
@@ -57,6 +70,7 @@ pub async fn find(paths: &Paths) -> Result<Found> {
     };
     Ok(match classify(paths, &bootstrap, &unanswered).await? {
         LockHeld::Named(Recorded::Answering(running)) => Found::Answering(running),
+        LockHeld::Named(Recorded::Starting) => Found::Starting,
         LockHeld::Named(Recorded::Unreached(daemon)) => Found::Unreached(daemon),
         LockHeld::Unnamed => Found::Unnamed,
         LockHeld::Free => Found::Absent,
@@ -94,6 +108,8 @@ pub(super) async fn classify(paths: &Paths, _bootstrap: &File, unanswered: &Unan
 pub(super) enum Recorded {
     /// It answers now, though it did not answer the caller's probe.
     Answering(Running),
+    /// It has not begun to listen, and took the lock less than [`STARTING_FOR`] ago.
+    Starting,
     /// No command reaches it.
     Unreached(NotAnswering),
 }
@@ -103,6 +119,9 @@ pub(super) enum Recorded {
 pub(super) async fn recorded(paths: &Paths, unanswered: &Unanswered) -> Result<Option<Recorded>> {
     let Some(holder) = lock_holder(paths)? else { return Ok(None) };
     let mut why = Unreached::of(&holder, unanswered);
+    if why == Unreached::NotListening && holder.took_the_lock_within(STARTING_FOR, now_ms()) {
+        return Ok(Some(Recorded::Starting));
+    }
     // The caller's probe is older than the record, and any other reason than this one means that it asked
     // some other daemon or none, so this one may have begun to listen in between. It writes its port file
     // before its record: a probe made now finds one that listens, which would otherwise be named with the
@@ -130,7 +149,8 @@ pub struct NotAnswering {
 /// Why no command reaches the daemon that holds the daemon lock, as the probe found it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Unreached {
-    /// It has not begun to listen: it is still opening its projects, or stuck before it listens.
+    /// It has not begun to listen, and is not known to have taken the lock lately ([`Recorded::Starting`]): it
+    /// is still opening its projects, or stuck before it listens.
     NotListening,
     /// It has listened on `port`, and its port file is missing.
     PortFileMissing { port: u16 },
@@ -182,6 +202,11 @@ impl std::fmt::Display for Unreached {
 #[error("a process holds the daemon lock but names no daemon there that runs: a daemon of an earlier build of fwd, one that has only just taken the lock or cannot name itself, or `fwd admin restore`; `pgrep -fl 'fwd daemon serve'` lists the daemons that run")]
 pub struct Unnamed;
 
+/// A daemon holds the daemon lock and has not begun to listen, and a start may still take that long.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("a daemon is starting and does not answer yet; ask again")]
+pub struct Starting;
+
 /// Another command holds the bootstrap lock.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("another fwd command is starting the daemon, or looking for it as this one is; ask again")]
@@ -191,6 +216,9 @@ pub struct Busy;
 /// stops only a daemon that answers and takes the stop, and sends no signal.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum StoppedNothing {
+    /// A daemon that is starting, which takes no stop before it listens.
+    #[error("`fwd daemon stop` stopped nothing: {0}")]
+    Starting(Starting),
     /// The daemon the lock names, which no command reaches.
     #[error("`fwd daemon stop` stopped nothing, as it sends no signal: {0}")]
     Unreached(NotAnswering),
@@ -215,6 +243,7 @@ impl StoppedNothing {
             Found::Answering(running) => {
                 StoppedNothing::DidNotTakeTheStop { pid: running.pf.pid, port: running.pf.port }
             }
+            Found::Starting => StoppedNothing::Starting(Starting),
             Found::Unreached(daemon) => StoppedNothing::Unreached(daemon),
             Found::Unnamed => StoppedNothing::Unnamed(Unnamed),
             Found::Busy => StoppedNothing::Busy(Busy),
@@ -350,9 +379,15 @@ mod tests {
         LockHolder { pid: ended_pid(), ..this }.write(&lock).expect("written");
         assert!(matches!(find(&paths).await.expect("found"), Found::Unnamed), "a held lock naming an ended process");
         this.write(&lock).expect("written");
+        let found = find(&paths).await.expect("found");
+        assert!(matches!(found, Found::Starting), "found {found:?} where the lock names this process, just now");
+        let of_an_earlier_build = LockHolder { taken_at: None, ..this };
+        of_an_earlier_build.write(&lock).expect("written");
         match find(&paths).await.expect("found") {
-            Found::Unreached(daemon) => assert_eq!((daemon.holder, daemon.why), (this, Unreached::NotListening)),
-            other => panic!("found {other:?} where the lock names this process"),
+            Found::Unreached(daemon) => {
+                assert_eq!((daemon.holder, daemon.why), (of_an_earlier_build, Unreached::NotListening))
+            }
+            other => panic!("found {other:?} where the lock names this process and not since when"),
         }
     }
 

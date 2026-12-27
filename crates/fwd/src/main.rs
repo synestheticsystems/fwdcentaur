@@ -2630,6 +2630,7 @@ async fn run_cli() -> Result<()> {
                             println!("{}", serde_json::to_string_pretty(&out)?);
                             return Ok(());
                         }
+                        daemon::Found::Starting => daemon::Starting.to_string(),
                         daemon::Found::Unreached(daemon) => daemon.to_string(),
                         daemon::Found::Unnamed => daemon::Unnamed.to_string(),
                         daemon::Found::Busy => daemon::Busy.to_string(),
