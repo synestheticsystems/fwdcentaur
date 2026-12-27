@@ -24,7 +24,7 @@ use super::Minute;
 use crate::fmt::{self, CopyId};
 use crate::lozenges;
 use ankurah::EntityId;
-use fwd_core::model::TaskStatus;
+use fwd_core::model::{MessagePriority, TaskStatus};
 use fwd_core::session_view::{
     status_words, About, Act, Byline, Document, Freshness, Input, ListKind, Row, RowKind, Tag, Tone, TOUCHED,
 };
@@ -112,10 +112,11 @@ fn QuestionOrTask(
     }
 }
 
-/// A record's line, which opens and closes it: its caret, the mark of its kind, its title, the
-/// lozenge of the task it is about, and its tags, in the section `at`, as `row` says them, the
-/// lozenge leading into the page `doc` names; out of sight while something takes its place, as
-/// `hidden` says. The first words of the reason of a task's hold, where the row carries them
+/// A record's line, which opens and closes it: its caret, the mark of its kind, how soon a question
+/// that waits on the person wants its answer ([`priority_lozenge`]), its title, the lozenge of the
+/// task it is about, and its tags, in the section `at`, as `row` says them, the task's lozenge
+/// leading into the page `doc` names; out of sight while something takes its place, as `hidden`
+/// says. The first words of the reason of a task's hold, where the row carries them
 /// (`Row::hold_reason`), are an element of their own, after the title, which the stylesheet puts
 /// under the title, with the tags at its right, and hides once the record is opened.
 #[component]
@@ -130,6 +131,7 @@ pub(super) fn Head(
         let about = row.with(|r| r.as_ref().and_then(|r| r.about.clone()))?;
         Some((about, doc.with(|d| d.as_ref().and_then(|d| d.page.clone()))))
     });
+    let priority = Memo::new(move |_| row.with(|r| r.as_ref().and_then(|r| r.priority)));
     let title = Memo::new(move |_| row.with(|r| r.as_ref().map(|r| r.title.clone()).unwrap_or_default()));
     let tags = Memo::new(move |_| row.with(|r| r.as_ref().map(|r| shown_tags(at.kind, r)).unwrap_or_default()));
     let reason = Memo::new(move |_| row.with(|r| r.as_ref().and_then(|r| r.hold_reason.clone())));
@@ -144,6 +146,7 @@ pub(super) fn Head(
             <span class="chevron" aria-hidden="true"></span>
             {move || kind.get().map(kind_mark)}
             <span class="record-title">
+                {move || priority.get().map(|priority| view! { {priority_lozenge(priority)} " " })}
                 <span class="closed-title" class:cut=cut>{title}</span>
                 {move || full.get().map(|html| view! { <span class="open-title md" inner_html=html></span> })}
                 {move || about.get().map(|(about, page)| about_lozenge(&about, page.as_deref()))}
@@ -164,6 +167,24 @@ pub(super) fn kind_mark(kind: RowKind) -> impl IntoView {
         RowKind::Intention => ("kind-mark intention", "intention"),
     };
     view! { <span class=class role="img" aria-label=word title=word></span> }
+}
+
+/// How soon a question under Waiting On You wants its answer, as a lozenge at the start of its
+/// title, so that the person sees at a glance which questions hold up an agent's work.
+fn priority_lozenge(priority: MessagePriority) -> impl IntoView {
+    let (class, word) = priority_look(priority);
+    view! { <span class=class>{word}</span> }
+}
+
+/// The lozenge of a question's priority, by the name the page's styles give it, and its word: a
+/// blocker's is filled, as the header's count of what waits on the person is, and the other two
+/// are as quiet as a count.
+fn priority_look(priority: MessagePriority) -> (&'static str, &'static str) {
+    match priority {
+        MessagePriority::Now => ("badge", "Blocker"),
+        MessagePriority::Next => ("pill", "Soon"),
+        MessagePriority::Later => ("pill", "Someday"),
+    }
 }
 
 /// The task a row is about, as that task's lozenge (`lozenges.rs`): its title, cut as a lozenge
@@ -366,6 +387,7 @@ mod tests {
             kind,
             title: "A title".into(),
             title_is_cut: false,
+            priority: None,
             about: None,
             hold_reason: None,
             tags,
@@ -437,6 +459,13 @@ mod tests {
         // The daemon out of reach, the document names no address: the look stays, the link goes.
         assert_eq!(about_look(&about(Some(Tone::Ended), Some(path)), None), ("done", None));
         assert_eq!(about_look(&about(None, Some(path)), None), ("link", None));
+    }
+
+    /// Each of the three priorities has its own word, and the blocker's lozenge alone is filled.
+    #[test]
+    fn a_questions_priority_reads_as_its_word_and_a_blocker_alone_stands_out() {
+        let looks = [MessagePriority::Now, MessagePriority::Next, MessagePriority::Later].map(priority_look);
+        assert_eq!(looks, [("badge", "Blocker"), ("pill", "Soon"), ("pill", "Someday")]);
     }
 
     /// A row's Answer is the document's action to answer it, whatever else on it asks for words:

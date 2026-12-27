@@ -5,6 +5,7 @@ use ankurah::EntityId;
 use ankurah_commons::git::RepositoryView;
 use ankurah_commons::records::{EditedView, TitleView};
 use anyhow::{anyhow, bail, Context as _, Result};
+use clap::builder::{PossibleValuesParser, TypedValueParser};
 use clap::parser::ValueSource;
 use clap::{ArgMatches, Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
 use fwd_core::anchor_name::{self, AnchorName};
@@ -22,6 +23,7 @@ use fwd_core::not_before;
 use fwd_core::ops::{self, Amend, CreateDecision, CreateScope, CreateTask, EditScope, Kind, MessageContext};
 use fwd_core::project::{self, Checkout, InitOptions, NamedProject, Paths, Resolved};
 use fwd_core::project_graph::{Followed, InProjectView, ProjectGraph, Whose};
+use fwd_core::question_priority;
 use fwd_core::rules::{self, DecisionMove, Verb};
 use fwd_core::session_key::{self, Key, Origin};
 use fwd_core::subject::{self, AgentIds};
@@ -313,9 +315,12 @@ enum Command {
         about: Option<String>,
         #[arg(allow_hyphen_values = true)]
         text: String,
-        /// How soon it wants an answer: now, next or later.
-        #[arg(long, default_value = "now", value_parser = priority_arg)]
-        priority: PriorityArg,
+        /// How soon it wants an answer, which a person it asks reads as a word: now, a blocker,
+        /// for what holds up your work and nothing else; next, wanted soon; later, fine to answer
+        /// someday. Without it, next where it asks a person, saying so, and now where it asks an
+        /// agent or no one in particular.
+        #[arg(long, value_parser = priority_arg)]
+        priority: Option<PriorityArg>,
         /// The file the question is about: relative to the checkout's root, or absolute inside the
         /// checkout (stored relative); creates an anchor on --lines of it first, or without
         /// --lines on the whole file, as `fwd comment --path` does.
@@ -1251,6 +1256,12 @@ fn priority_arg(arg: &str) -> Result<PriorityArg, String> {
     }
 }
 
+/// A question's priority as `fwd message priority` takes it: one of the three words, never a number,
+/// which only the commands that once took one still read.
+fn priority_words() -> impl TypedValueParser<Value = MessagePriority> {
+    PossibleValuesParser::new(["now", "next", "later"]).try_map(|word| word.parse::<MessagePriority>())
+}
+
 impl PriorityArg {
     /// The number a task stores: the word's, or the number given, saying on standard error that
     /// the next build refuses a number.
@@ -1436,6 +1447,26 @@ enum MessageCommand {
         /// The message's new text, in place of all it says now.
         #[arg(allow_hyphen_values = true)]
         text: String,
+    },
+    /// Set how soon a question wants its answer, once it is asked: now, next or later, which the
+    /// person it asks reads as a blocker, wanted soon, or fine to answer someday.
+    ///
+    /// On the page of the asker's session (`fwd session view`) their questions stand in that order,
+    /// each with its word before its title, and the blockers stand out, so that they answer first
+    /// what holds up work: say `now` for a question that blocks your work, and lower it once it no
+    /// longer does. Whoever asked the question sets it, or an agent that succeeded its asker (`fwd
+    /// principal add --succeeds`), and so does the person it asks; anyone else is refused, and so is
+    /// a message that asks no one. Once the question has moved to another project with its task, its
+    /// asker cannot yet set it by the question's id; the person it asks can.
+    #[command(after_long_help = "fwd message priority NlBXRW2Z now")]
+    Priority {
+        /// The question's id, or a notification id for the question behind it.
+        #[arg(allow_hyphen_values = true)]
+        id: String,
+        /// How soon it wants its answer: now, a blocker; next, wanted soon; later, fine to answer
+        /// someday.
+        #[arg(value_parser = priority_words())]
+        priority: MessagePriority,
     },
 }
 
@@ -2248,6 +2279,7 @@ const JOINING: &[(&str, Writes)] = &[
     ("message resolve", Writes::Yes),
     ("message unresolve", Writes::Yes),
     ("message edit", Writes::Yes),
+    ("message priority", Writes::Yes),
     ("decision create", Writes::Yes),
     ("decision list", Writes::No),
     ("decision show", Writes::No),
@@ -3715,17 +3747,17 @@ async fn checkout_for(app: &App, upstreams: &[String], basis: Option<&str>, agai
 
 /// `id` may name a message or a notification. Returns the message to act on, wherever in the node
 /// it is, and, when `id` was a notification, that notification, which `reply` and `forward` settle
-/// as they post their message (`ops::post_settling`) and `message edit` leaves as it is. A
-/// notification is its recipient's, in the recipient's project, where the command runs, and the
-/// message behind it may be another project's. A notification
+/// as they post their message (`ops::post_settling`) and the commands that change the message leave
+/// unsettled. A notification is its recipient's, in the recipient's project, where the command runs,
+/// and the message behind it may be another project's. A notification
 /// that names no message behind it is refused, and so is one that lists several messages and names
 /// none of them, as a step added with several threads on its lines does
 /// (`routing::Batch::message_behind`): acting on one of them through it would settle the
 /// notification that told of them all and leave the rest unanswered, so the refusal names each
 /// one's id. A command that `settles` (`reply`, `forward`) and is run by `caller`, the notification's
 /// recipient, is told to dismiss the notification once it has acted on them, since given a
-/// message's id it settles nothing; `message edit` settles nothing either way, and another
-/// principal's dismiss is refused, so neither is told to.
+/// message's id it settles nothing; `message edit` and `message priority` settle nothing either
+/// way, and another principal's dismiss is refused, so neither is told to.
 async fn message_behind(app: &App, id: &str, settles: bool) -> Result<(EntityId, Option<EntityId>)> {
     let (graph, caller) = (app.graph(), app.me);
     let id = app.id(id, &[Kind::Message, Kind::Notification]).await?;
@@ -3758,7 +3790,8 @@ async fn message_behind(app: &App, id: &str, settles: bool) -> Result<(EntityId,
 }
 
 /// The message `id`, wherever in the node it is: a reply or a forward through a notification is
-/// made in the project of the message it answers.
+/// made in the project of the message it answers, and a question whose priority is set through one
+/// stays in its own.
 async fn message_anywhere(graph: &ProjectGraph, id: EntityId) -> Result<(PlacementView, MessageParts)> {
     match graph.follow::<(PlacementView, MessageParts)>(id).await? {
         Followed::Held { found, .. } => Ok(found),
@@ -3982,6 +4015,16 @@ async fn say_waiting(app: &App, message: &(PlacementView, MessageParts)) {
     }
 }
 
+/// What `fwd ask` says once it has asked a person the question `question` with no `--priority`:
+/// that the person reads it as wanted soon, which is how an agent learns that the choice is its
+/// own, the two other choices, and how to make one for this question.
+fn filed_as_soon_notice(question: EntityId) -> String {
+    format!(
+        "fwd: no --priority was given, so this question was filed as wanted soon (next): give --priority now if it blocks your work, or --priority later if it can wait; `fwd message priority {} now` changes this one",
+        rules::short_id(&question)
+    )
+}
+
 /// What `fwd ask` and `fwd forward` say once they have asked no one in particular in `message`,
 /// while no triage agent answers first for the scope it asks: that it waits, listed under that
 /// scope on the Questions page, until an agent serves the scope or the whole project, and reaches
@@ -4103,10 +4146,10 @@ fn given_text(app: &App, typed: String) -> Result<String> {
 /// particular for this build, with a sentence on standard error ([`OLD_ROLE_WORD`]). A question
 /// that waits, since no triage agent answers first for its scope, says so once it is asked
 /// ([`say_waiting`]).
-async fn asked_of(app: &App, to: Option<&str>) -> Result<Option<String>> {
+async fn asked_of(app: &App, to: Option<&str>) -> Result<Option<EntityId>> {
     let to = to.map(|t| t.trim_start_matches('@'));
     if let Some(to) = to.filter(|t| *t != OLD_ROLE_WORD) {
-        return Ok(Some(principal_for(app, Some(to)).await?.to_base64()));
+        return Ok(Some(principal_for(app, Some(to)).await?));
     }
     if to == Some(OLD_ROLE_WORD) {
         app.note(OLD_TO_SENTENCE);
@@ -5816,7 +5859,19 @@ async fn run(app: &App, command: Command) -> Result<()> {
         },
         Command::Ask { to, about, text, priority, path, lines, version } => {
             let to = asked_of(app, to.as_deref()).await?;
-            let mut mc = MessageContext { asks_project: to.is_none(), to, written_in: app.scope, ..Default::default() };
+            let (priority, filed_as_soon) = match priority {
+                Some(given) => (given.of_message(), false),
+                None => {
+                    let default = question_priority::default_for(graph, to).await?;
+                    (default, default == MessagePriority::Next)
+                }
+            };
+            let mut mc = MessageContext {
+                asks_project: to.is_none(),
+                to: to.map(|id| id.to_base64()),
+                written_in: app.scope,
+                ..Default::default()
+            };
             // Asked of no one in particular, it asks the scope `--scope` names, typed on the
             // command, whatever it is about; else `ops::post_message` finds the scope it asks.
             if mc.asks_project && app.scope_typed {
@@ -5833,13 +5888,16 @@ async fn run(app: &App, command: Command) -> Result<()> {
             let mid = match path {
                 Some(path) => {
                     let on = highlight_here(app, graph, &path, lines.as_deref(), &version).await?;
-                    ops::post_on_highlight(graph, app.me, &text, priority.of_message(), mc, on).await?.0
+                    ops::post_on_highlight(graph, app.me, &text, priority, mc, on).await?.0
                 }
-                None => ops::post_message(graph, app.me, &text, priority.of_message(), mc).await?,
+                None => ops::post_message(graph, app.me, &text, priority, mc).await?,
             };
             let m: (PlacementView, MessageParts) = graph.get(mid).await?;
             app.print_made(made_json(message_json(graph, &m).await?), to_text)?;
             say_waiting(app, &m).await;
+            if filed_as_soon {
+                app.note(filed_as_soon_notice(mid));
+            }
             Ok(())
         }
         Command::Reply { id, text } => {
@@ -5872,7 +5930,7 @@ async fn run(app: &App, command: Command) -> Result<()> {
             let mut mc = MessageContext {
                 reply_to: Some(original),
                 asks_project: to.is_none(),
-                to,
+                to: to.map(|id| id.to_base64()),
                 written_in: app.scope,
                 ..Default::default()
             };
@@ -6033,6 +6091,19 @@ async fn run(app: &App, command: Command) -> Result<()> {
                 let (message, _) = message_behind(app, &id, false).await?;
                 ops::edit_message(graph, app.me, message, &text).await?;
                 show_message(app, message).await
+            }
+            MessageCommand::Priority { id, priority } => {
+                let (message, _) = message_behind(app, &id, false).await?;
+                question_priority::set(graph, app.me, message, priority).await?;
+                let question = message_anywhere(graph, message).await?;
+                match app.format {
+                    Format::Text => {
+                        let (placement, (_, _, routing)) = &question;
+                        println!("{} wants its answer {}", placement.id().to_base64(), routing.priority()?);
+                        Ok(())
+                    }
+                    _ => app.print(message_json(graph, &question).await?),
+                }
             }
         },
         Command::Inbox { command, unread, for_handle } => {
@@ -6308,6 +6379,7 @@ mod tests {
                 vec![A, "- done\n- tested", "--format", "json"],
                 vec![("id", id(A)), ("text", id("- done\n- tested")), ("format", "Some(Json)".into())],
             ),
+            ("message priority".into(), vec![A, "later"], vec![("id", id(A)), ("priority", "Later".into())]),
             // `read` and `dismiss` take a list, so their flags go first.
             (
                 "read".into(),
@@ -6337,7 +6409,7 @@ mod tests {
             (
                 "ask".into(),
                 vec!["-1 or 0?", "--priority", "next"],
-                vec![("text", id("-1 or 0?")), ("priority", "Word(Next)".into())],
+                vec![("text", id("-1 or 0?")), ("priority", "Some(Word(Next))".into())],
             ),
             // A question on lines, as the editor asks one: the flags after the text are flags.
             (
@@ -6516,7 +6588,8 @@ mod tests {
         Ok(match cli.command {
             Command::Task { command: TaskCommand::Create(a) } => a.priority,
             Command::Task { command: TaskCommand::Amend(a) } => a.priority,
-            Command::Ask { priority, .. } | Command::Comment { priority, .. } => Some(priority),
+            Command::Ask { priority, .. } => priority,
+            Command::Comment { priority, .. } => Some(priority),
             other => panic!("no --priority on {other:?}"),
         })
     }
@@ -6547,6 +6620,23 @@ mod tests {
         assert_eq!(priority_given(&["fwd", "task", "create", "Retry"]), Ok(None), "a task may have none");
         let amend = priority_given(&["fwd", "task", "amend", A, "--priority", "later"]);
         assert_eq!(amend, Ok(Some(PriorityArg::Word(MessagePriority::Later))));
+    }
+
+    /// `fwd message priority` takes the three words and never a task's number, which is refused
+    /// naming them.
+    #[test]
+    fn message_priority_takes_the_three_words_and_never_a_number() {
+        let given = |p: &str| match Cli::try_parse_from(["fwd", "message", "priority", A, p]).map(|cli| cli.command) {
+            Ok(Command::Message { command: MessageCommand::Priority { priority, .. } }) => Ok(priority),
+            Ok(other) => panic!("not message priority: {other:?}"),
+            Err(refusal) => Err(refusal.to_string()),
+        };
+        let words = [given("now"), given("next"), given("later")];
+        assert_eq!(words, [Ok(MessagePriority::Now), Ok(MessagePriority::Next), Ok(MessagePriority::Later)]);
+        for wrong in ["1", "3", "soon"] {
+            let refusal = given(wrong).unwrap_err();
+            assert!(refusal.contains("possible values: now, next, later"), "{refusal}");
+        }
     }
 
     /// `--not-before` takes a day and an RFC 3339 instant; anything else is refused with the one
@@ -6591,8 +6681,8 @@ mod tests {
 
     /// `fwd ask --priority` takes what `task create` takes: the words, which the question keeps,
     /// and in this build a task's number, which it reads as the word nearest it; anything else is
-    /// refused, naming what is taken. A question asks now unless told otherwise, and a comment,
-    /// whose `--priority` takes the same, wants a look next.
+    /// refused, naming what is taken. A question's is left for whom it asks to settle where none is
+    /// given, and a comment, whose `--priority` takes the same, wants a look next.
     #[test]
     fn ask_takes_the_priority_values_task_create_takes() {
         let ask = |p: &str| priority_given(&["fwd", "ask", "why?", "--priority", p]);
@@ -6613,7 +6703,7 @@ mod tests {
         for wrong in ["soon", "5", "1.5", "Now"] {
             assert_refused(ask(wrong), wrong);
         }
-        assert_eq!(priority_given(&["fwd", "ask", "why?"]), Ok(Some(PriorityArg::Word(MessagePriority::Now))));
+        assert_eq!(priority_given(&["fwd", "ask", "why?"]), Ok(None));
         assert_eq!(priority_given(&["fwd", "comment", A, "hm"]), Ok(Some(PriorityArg::Word(MessagePriority::Next))));
         assert_refused(priority_given(&["fwd", "comment", A, "hm", "--priority", "soon"]), "soon");
     }

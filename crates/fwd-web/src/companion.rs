@@ -242,6 +242,7 @@ mod tests {
             lines: Vec::new(),
             shown: rows.len(),
             of: rows.len(),
+            blockers: None,
             more: None,
             records: rows
                 .iter()
@@ -250,6 +251,7 @@ mod tests {
                     kind: RowKind::Ask,
                     title: String::new(),
                     title_is_cut: false,
+                    priority: None,
                     about: None,
                     hold_reason: None,
                     tags: Vec::new(),

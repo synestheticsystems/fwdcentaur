@@ -226,6 +226,8 @@ pub struct Record {
     pub changed: Option<i64>,
     /// The task it is about, for a question asked about one; none for any other record.
     pub about: Option<EntityId>,
+    /// How soon a question wants its answer; none for any other record.
+    pub priority: Option<MessagePriority>,
     /// The project the record is in, which a moved record has as another than its principal's.
     pub project: ProjectRecord,
     /// Where the page shows it; none where the page has no route of its own for it.
@@ -527,6 +529,7 @@ impl Read<'_> {
             let written = Written {
                 changed: facts.edited,
                 about: facts.about,
+                priority: Some(facts.priority),
                 ..Written::at(&title, Some(facts.content), facts.created)
             };
             listed.records.push(self.record(
@@ -642,8 +645,14 @@ impl Read<'_> {
         let mut records = Vec::new();
         for n in unread.iter().take(self.extent.unread) {
             let sentence = reason::plain(&reason::gather(graph, n, None).await?);
-            let written =
-                Written { title: &sentence, text: None, created: n.created().ok(), changed: None, about: None };
+            let written = Written {
+                title: &sentence,
+                text: None,
+                created: n.created().ok(),
+                changed: None,
+                about: None,
+                priority: None,
+            };
             records.push(self.record(n.id(), RecordKind::Notification, written, project.record, None)?);
         }
         Ok(Section {
@@ -682,6 +691,7 @@ impl Read<'_> {
                         created: t.created().ok(),
                         changed: None,
                         about: None,
+                        priority: None,
                     },
                     project.record,
                     Some(Route::task(t.id())),
@@ -708,9 +718,9 @@ impl Read<'_> {
             .find(|p| p.record == project)
             .ok_or_else(|| anyhow!("{} is a record of a project the node holds no record of", id.to_base64()))?
             .clone();
-        let Written { title, text, created, changed, about } = written;
+        let Written { title, text, created, changed, about, priority } = written;
         let title = title.split_whitespace().collect::<Vec<_>>().join(" ");
-        Ok(Record { id, kind, title, text, created, changed, about, project, route })
+        Ok(Record { id, kind, title, text, created, changed, about, priority, project, route })
     }
 
     /// The handle of `principal` as a reader in `graph`'s project is shown it (`ops::handle_of`),
@@ -801,12 +811,14 @@ struct Written<'a> {
     created: Option<i64>,
     changed: Option<i64>,
     about: Option<EntityId>,
+    priority: Option<MessagePriority>,
 }
 
 impl<'a> Written<'a> {
-    /// What a record made at `created` says of itself, with no change read and about no task.
+    /// What a record made at `created` says of itself, with no change read, about no task and of no
+    /// priority.
     fn at(title: &'a str, text: Option<String>, created: i64) -> Written<'a> {
-        Written { title, text, created: Some(created), changed: None, about: None }
+        Written { title, text, created: Some(created), changed: None, about: None, priority: None }
     }
 }
 

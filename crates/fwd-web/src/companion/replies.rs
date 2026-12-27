@@ -185,6 +185,7 @@ mod tests {
             kind: RowKind::Ask,
             title: String::new(),
             title_is_cut: false,
+            priority: None,
             about: None,
             hold_reason: None,
             tags: Vec::new(),
@@ -200,6 +201,7 @@ mod tests {
             lines: Vec::new(),
             shown: asking.len(),
             of: asking.len(),
+            blockers: None,
             more: None,
             records: asking.iter().map(row).collect(),
         };

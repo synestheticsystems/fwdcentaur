@@ -1280,8 +1280,17 @@ pub async fn handle_of(graph: &ProjectGraph, principal: EntityId) -> Result<Stri
     })
 }
 
+/// Whether `principal`, of whichever project, is a person; one the node does not hold is not said to
+/// be.
+pub(crate) async fn is_a_person(graph: &ProjectGraph, principal: EntityId) -> Result<bool> {
+    Ok(match graph.follow::<PrincipalView>(principal).await? {
+        Followed::Held { found, .. } => found.kind()? == PrincipalKind::Human,
+        Followed::NotHeld => false,
+    })
+}
+
 /// `@` and the handle [`handle_of`] shows: how a refusal names a person.
-async fn at_handle(graph: &ProjectGraph, principal: EntityId) -> Result<String> {
+pub(crate) async fn at_handle(graph: &ProjectGraph, principal: EntityId) -> Result<String> {
     Ok(format!("@{}", handle_of(graph, principal).await?))
 }
 
@@ -2968,6 +2977,12 @@ impl MessageContext {
             first_of_step: id_at(FIRST_OF_STEP_KEY),
             reply_to: message.reply_to()?.map(|r| r.id()).transpose()?,
         })
+    }
+
+    /// Whether the message asks someone, which makes it a question: one principal, or no one in
+    /// particular. A forward is a reply that does.
+    pub fn asks_someone(&self) -> bool {
+        self.to.is_some() || self.asks_project
     }
 }
 

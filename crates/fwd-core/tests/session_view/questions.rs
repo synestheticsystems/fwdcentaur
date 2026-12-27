@@ -1,7 +1,7 @@
-//! A question's row: one the person answered waits on them no more; when it was last touched, its
-//! asking or its last edit; the task it is about, as the row carries it and as a view that stands
-//! follows it through each of its changes; and the records its text cites, named and never shown
-//! by id.
+//! A question's row: one the person answered waits on them no more; how soon it wants its answer,
+//! by which it stands among the others; when it was last touched, its asking or its last edit; the
+//! task it is about, as the row carries it and as a view that stands follows it through each of its
+//! changes; and the records its text cites, named and never shown by id.
 
 use super::*;
 use ankurah_commons::property::Timestamp;
@@ -9,6 +9,7 @@ use ankurah_commons::records::{Created, EditedView};
 use fwd_core::ops::Amend;
 use fwd_core::project::Paths;
 use fwd_core::project_graph::ProjectRecord;
+use fwd_core::question_priority;
 use fwd_core::session_view::Freshness;
 use fwd_core::task_move::{self, Destination, MoveLock};
 
@@ -27,6 +28,51 @@ async fn a_question_the_person_answered_waits_on_them_no_more() -> Result<()> {
     let json = view(&t.alpha, Reader::Identity("tester")).await?;
     let waiting: Vec<&Value> = rows(&json, 0, "waits_on_you").into_iter().map(|r| &r["id"]).collect();
     assert_eq!(waiting, [&json!(theirs.to_base64())], "{json}");
+    Ok(())
+}
+
+/// What waits on the person stands with the blockers first, then what is wanted soon, then what can
+/// be answered someday, the newest first within each, and a question whose priority is set again
+/// moves to where it says: the question itself wakes a view that stands.
+#[tokio::test]
+async fn blockers_stand_first_and_a_question_moves_with_its_priority() -> Result<()> {
+    let t = two().await?;
+    let mut asked = Vec::new();
+    for priority in [
+        MessagePriority::Later,
+        MessagePriority::Now,
+        MessagePriority::Next,
+        MessagePriority::Later,
+        MessagePriority::Now,
+    ] {
+        let text = format!("Question {}?", asked.len());
+        let id = ops::post_message(&t.alpha, t.lead, &text, priority, asking(t.tester)).await?;
+        // Each asked a second after the one before it, as far as the questions say.
+        let trx = t.alpha.begin();
+        let made = 1_794_600_000_000 + 1000 * i64::try_from(asked.len())?;
+        let placement: PlacementView = t.alpha.get(id).await?;
+        trx.edit_part::<Created>(&placement).await?.created()?.set(&Timestamp::from_unix_millis(made))?;
+        trx.commit().await?;
+        asked.push(id);
+    }
+    let waiting = || async {
+        let json = view(&t.alpha, Reader::Identity("tester")).await?;
+        let said =
+            |row: &&Value| (row["title"].as_str().unwrap().to_string(), row["priority"].as_str().unwrap().to_string());
+        anyhow::Ok(rows(&json, 0, "waits_on_you").iter().map(said).collect::<Vec<_>>())
+    };
+    let row = |n: usize, priority: &str| (format!("Question {n}?"), priority.to_string());
+    assert_eq!(waiting().await?, [row(4, "now"), row(1, "now"), row(2, "next"), row(3, "later"), row(0, "later")]);
+
+    let reads = session_view::read(&t.alpha, "s1", Reader::Identity("tester")).await?.live_reads();
+    let asked_by_lead = LiveRead::QuestionsBy(t.lead);
+    let mut following = Following::open(&t.alpha, reads.clone())?;
+    for read in &reads {
+        following.until(read, 1).await;
+    }
+    question_priority::set(&t.alpha, t.tester, asked[4], MessagePriority::Later).await?;
+    following.until(&asked_by_lead, 2).await;
+    assert_eq!(waiting().await?, [row(1, "now"), row(2, "next"), row(4, "later"), row(3, "later"), row(0, "later")]);
     Ok(())
 }
 

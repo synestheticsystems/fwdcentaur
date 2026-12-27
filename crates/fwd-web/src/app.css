@@ -824,10 +824,20 @@ details[open] > summary .chevron { margin-top: 5px; transform: rotate(45deg); }
    narrow page gives a lozenge elsewhere, and keeps to one line, cut with an ellipsis. The row's
    tags then stand at the right of the lozenge's line, the row's last. */
 .record-title > .loz.alone { display: flex; width: fit-content; max-width: 100%; margin: 3px 0 0; }
+/* How soon a question under Waiting On You wants its answer (companion/record.rs,
+   `priority_lozenge`), before its title and in the title's line, and how many are blockers, beside
+   the section's heading (companion/section.rs): a blocker in the header's filled badge, whose
+   margins are for its place after a link, the others in a count's quiet pill. An opened row whose
+   text took its cut title's place reads on from the word all the same: the text's first paragraph
+   runs in that line, and what follows it keeps a paragraph's distance. A list, a quotation or a
+   block of code that begins the text stands under the word. */
+.record-title > .badge, .record-title > .pill { margin: 0 2px 0 0; }
+.companion-section h2 > .badge { margin: 0 0 0 4px; white-space: nowrap; }
 .companion-section.primary details[open] > summary .record-title { font-weight: 500; }
 .open-title { display: none; }
 details[open] > summary .closed-title.cut { display: none; }
-details[open] > summary .open-title { display: block; }
+details[open] > summary .open-title, .open-title > p:first-child { display: inline; }
+.open-title > p:first-child + * { margin-top: 8px; }
 .row-tags { align-self: end; padding: 0 0 2px calc(12px - var(--record-gap)); color: var(--muted); font-size: calc(11rem / 14); text-align: right; }
 .row-tags { max-width: 16em; }
 .row-tags:empty { display: none; }

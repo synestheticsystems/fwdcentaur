@@ -43,7 +43,7 @@ pub use text::one_line;
 
 use crate::live_read::LiveRead;
 use crate::messages::MessageParts;
-use crate::model::{PlacementView, PrincipalKind, TaskStatus};
+use crate::model::{MessagePriority, PlacementView, PrincipalKind, TaskStatus};
 use crate::naming;
 use crate::project_graph::{ProjectGraph, ProjectGraphError, ProjectRecord};
 use crate::reason;
@@ -56,7 +56,7 @@ use ankurah::property::PropertyAccessError;
 use ankurah::EntityId;
 use anyhow::{anyhow, Result};
 use cited::Cited;
-use serde::Serialize;
+use serde::{Serialize, Serializer};
 use std::collections::{BTreeSet, HashMap};
 use text::{block, first_line_and_rest, plain, HOLD_REASON_LIMIT, LINE_LIMIT, TAG_LIMIT, TITLE_LIMIT};
 
@@ -137,6 +137,10 @@ pub struct List {
     /// How many rows it shows, of how many it holds.
     pub shown: usize,
     pub of: usize,
+    /// How many of the questions it holds, shown or not, are blockers ([`Row::priority`]), for
+    /// Waiting On You; absent from any other list.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub blockers: Option<usize>,
     /// The page's own list of what it holds, after the page's address, where there is one and
     /// rows were left out.
     pub more: Option<String>,
@@ -187,6 +191,13 @@ pub struct Row {
     /// a question of one line is where the line is longer than its title. A reader that shows that
     /// text need not show the title above it.
     pub title_is_cut: bool,
+    /// How soon a question under Waiting On You wants its answer: `now` is a blocker, which holds up
+    /// the asker's work, `next` is wanted soon, and `later` is fine to answer someday (D312, "A
+    /// question to a person says whether it is a blocker, wanted soon or fine to answer someday, and
+    /// the Current Session page shows a blocker at a glance"); absent from any other row. The rows
+    /// stand in that order.
+    #[serde(skip_serializing_if = "Option::is_none", serialize_with = "priority_word")]
+    pub priority: Option<MessagePriority>,
     /// The task the row is about: a question's, where it was asked about one; none for any other
     /// row.
     pub about: Option<About>,
@@ -215,6 +226,14 @@ pub struct Row {
     /// Where the page shows it, after the page's address.
     pub path: Option<String>,
     pub actions: Vec<Action>,
+}
+
+/// `priority` as its word, as a message keeps it.
+fn priority_word<S: Serializer>(priority: &Option<MessagePriority>, to: S) -> Result<S::Ok, S::Error> {
+    match priority {
+        Some(priority) => to.collect_str(priority),
+        None => to.serialize_none(),
+    }
 }
 
 /// The task a row is about, as a reader draws its lozenge on the row's own line.
@@ -687,6 +706,7 @@ impl Held {
             _ => (Vec::new(), None),
         };
         let mut row = self.row(h, r, RowKind::Ask, &title, body, vec![tag], page);
+        row.priority = r.priority.filter(|_| matches!(asked, Asked::You));
         // A text that could be read is the row's line unless the title, its first words, holds it
         // whole; why it cannot be answered comes after.
         row.title_is_cut = !titled_by_first_line && r.text.is_some() && !row.lines.is_empty();
@@ -750,6 +770,7 @@ impl Held {
             kind,
             title,
             title_is_cut: false,
+            priority: None,
             about: None,
             hold_reason: None,
             tags,
@@ -815,6 +836,7 @@ impl ListKind {
 
     /// The list of this kind that shows every one of `records`, with `lines` said of it.
     fn list(self, lines: Vec<String>, records: Vec<Row>) -> List {
+        let blockers = || records.iter().filter(|row| row.priority == Some(MessagePriority::Now)).count();
         List {
             section: self,
             prominence: self.prominence(),
@@ -822,6 +844,7 @@ impl ListKind {
             lines,
             shown: records.len(),
             of: records.len(),
+            blockers: (self == ListKind::WaitsOnYou).then(blockers),
             more: None,
             records,
         }

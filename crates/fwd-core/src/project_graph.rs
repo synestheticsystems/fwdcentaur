@@ -13,7 +13,8 @@
 //! - What connects records is read wherever in the node it is. The relations that touch a record
 //!   are read by that record's id ([`ProjectGraph::relations_from`], `relations_to`, `relation`),
 //!   and so are the messages about it ([`ProjectGraph::messages_about`], and
-//!   [`ProjectGraph::messages_about_any`] for several records together), whichever project made
+//!   [`ProjectGraph::messages_about_any`] for several records together) and the notifications of a
+//!   question ([`ProjectGraph::notifications_of_question`]), whichever project made
 //!   them, so a relation made in another project shows on the record it points at, and a command
 //!   that changes a relation runs in the project that made it, as any command that acts on a
 //!   record of another project does. An id a record holds (a relation's
@@ -75,6 +76,8 @@
 
 use crate::messages::MessageParts;
 use crate::model::*;
+use crate::query::with_string;
+use crate::routing::ADDRESSED_GIVES;
 use ankurah::ankql::ast::{Parsed, Predicate, Selection};
 use ankurah::component::Component;
 use ankurah::error::{MutationError, RetrievalError};
@@ -461,6 +464,18 @@ impl ProjectGraph {
             messages.extend(self.ctx.fetch::<R::Select>(selecting(among(field, &part))).await?);
         }
         Ok(messages)
+    }
+
+    /// The notifications that told someone of the question `message`, whatever their status, each in
+    /// its recipient's project, whose inbox lists it: that of whoever it asks now, that of each who
+    /// answered first for it before (`routing::plan_for_waiting_questions`), and that of each it
+    /// mentions.
+    pub async fn notifications_of_question(&self, message: EntityId) -> anyhow::Result<Vec<NotificationView>> {
+        let telling: Vec<_> = ADDRESSED_GIVES.iter().map(|t| format!("notification_type = '{t}'")).collect();
+        // Guarded by IS NOT NULL for Ankurah task g5M3ZVqe, as `selections::open_questions_by` is.
+        let naming =
+            format!("({}) AND originator.message_id IS NOT NULL AND originator.message_id = ?", telling.join(" OR "));
+        Ok(self.ctx.fetch::<Notification>(with_string(&naming, &message.to_base64())?).await?)
     }
 
     /// The relation `id`, whichever project made it, as a record's relations hold it
