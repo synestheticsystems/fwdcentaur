@@ -11,6 +11,9 @@ Nothing is written into the folder.
 
 ## Use
 
+In fwd's source, `cargo build --release -p fwd-store-convert-0-10 -p fwd-store-judge-0-10` builds the tool and the
+judge that it runs.
+
 Stop the daemon that serves the folder first, and keep it stopped: what is looked at when the tool
 starts is no lock.
 
