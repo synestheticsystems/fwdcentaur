@@ -154,8 +154,8 @@ macro_rules! in_project {
         }
     )*
 
-    /// The components whose records each name their project, as a store's catalog describes them, for whoever
-    /// must know every kind of record that a project can have, such as a tool that carries a store over.
+    /// The components whose records each name their project, as a store's catalog describes them. The tool that
+    /// carries a store over (crates/fwd-store-convert-0-10) has a list of its own, which its tests hold to this one.
     pub fn components_in_project() -> Vec<&'static ComponentStructDescriptor> {
         vec![$(<$component>::descriptor()),*]
     }
