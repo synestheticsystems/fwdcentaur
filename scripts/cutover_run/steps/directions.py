@@ -2,13 +2,13 @@
 
 import os
 import shlex
-import shutil
+from contextlib import contextmanager
 
 from cutover_run.hops import SCRIPT
 from cutover_run.steps import tool
 from cutover_run.steps.checks import check_new_daemon, check_previous_daemon
 from cutover_run.steps.switch import switch
-from cutover_run.system import programs, signals
+from cutover_run.system import folders, programs, signals
 from cutover_run.system.folders import sha256
 from cutover_run.words import say
 
@@ -17,10 +17,8 @@ BACKUP_LIMIT = 1800  # seconds `fwd admin backup` has to copy the stores and che
 
 def forward(machine, hop, staged, converter, backups, judge, report):
     converted, old_rest = machine.resting(machine.data, hop.new), machine.resting(machine.data, hop.old)
-    old_binary = machine.resting(machine.installed, hop.old)
-    for path in (converted, old_rest, old_binary):
-        if path.exists():
-            raise SystemExit(hop.looking_first(f"{path} exists already"))
+    old_binary, incoming = machine.resting(machine.installed, hop.old), machine.resting(machine.installed, "incoming")
+    refuse_taken(hop, (converted, old_rest, old_binary, incoming))
     if report is not None:
         # The hop's tool refuses such a folder too, and by then the daemon is stopped.
         if os.path.lexists(report):
@@ -37,18 +35,16 @@ def forward(machine, hop, staged, converter, backups, judge, report):
         say(f"SHA-256 {sha256(binary)}  {binary}")
 
     def install(progress):
-        incoming = machine.installed.with_name(f"{machine.installed.name}.incoming")
-        try:
-            shutil.copy2(staged, incoming)
-            os.link(machine.installed, old_binary)
+        with names_made(progress) as made:
+            with signals.uninterrupted():
+                folders.copy_to_a_free_name(staged, incoming)
+                made.append(incoming)
+            with signals.uninterrupted():
+                os.link(machine.installed, old_binary)
+                made.append(old_binary)
             with signals.uninterrupted():
                 os.replace(incoming, machine.installed)
                 progress.installed = True
-        except BaseException:
-            for leftover in (incoming, old_binary):
-                if leftover.exists() and not progress.installed:
-                    leftover.unlink()
-            raise
 
     switch(
         machine,
@@ -67,8 +63,8 @@ def forward(machine, hop, staged, converter, backups, judge, report):
 
 def the_way_back(machine, hop):
     """The command that goes back over this run's switch, whole, for a person to paste."""
-    folders = ["--data-dir", machine.data, "--runtime-dir", machine.runtime, "--installed", machine.installed]
-    return shlex.join(map(str, ["python3", SCRIPT, "back", "--hop", hop.name, *folders]))
+    its_paths = ["--data-dir", machine.data, "--runtime-dir", machine.runtime, "--installed", machine.installed]
+    return shlex.join(map(str, ["python3", SCRIPT, "back", "--hop", hop.name, *its_paths]))
 
 
 def back(machine, hop):
@@ -77,20 +73,16 @@ def back(machine, hop):
     for path in (old_rest, old_binary):
         if not path.exists():
             raise SystemExit(hop.looking_first(f"{path} is missing, so there is nothing to go back to by that name"))
-    for path in (converted, new_binary):
-        if path.exists():
-            raise SystemExit(hop.looking_first(f"{path} exists already"))
+    refuse_taken(hop, (converted, new_binary))
 
     def install(progress):
-        try:
-            os.link(machine.installed, new_binary)
+        with names_made(progress) as made:
+            with signals.uninterrupted():
+                os.link(machine.installed, new_binary)
+                made.append(new_binary)
             with signals.uninterrupted():
                 os.replace(old_binary, machine.installed)
                 progress.installed = True
-        except BaseException:
-            if not progress.installed:
-                new_binary.unlink(missing_ok=True)
-            raise
 
     def uninstall():
         os.link(machine.installed, old_binary)
@@ -109,6 +101,28 @@ def back(machine, hop):
         in_place="the previous pair",
         what_next=f"to go forward again, {hop.by_hand}",
     )
+
+
+def refuse_taken(hop, names):
+    """For the names that a run gives to what it makes or moves. A link that leads nowhere has its name too."""
+    for path in names:
+        if os.path.lexists(path):
+            raise SystemExit(hop.looking_first(f"{path} exists already"))
+
+
+@contextmanager
+def names_made(progress):
+    """For the installing of a binary: the list to which each name is added as this run makes it. Where the
+    installing breaks off, those names are cleared again and no other: another can have taken a name since the
+    look for it, and what stands there is not this run's to remove."""
+    made = []
+    try:
+        yield made
+    except BaseException:
+        if not progress.installed:
+            for name in made:
+                name.unlink(missing_ok=True)
+        raise
 
 
 def back_up(machine, backups):

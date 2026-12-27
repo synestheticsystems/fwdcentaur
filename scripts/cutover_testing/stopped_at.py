@@ -2,13 +2,12 @@
 <cutover.py's arguments>`. The plan is JSON: `stops`, a list of {change, side, call, by}, where `call`
 counts how often this run has come to that change (an undo comes to it a second time), and `by` is
 `failure`, `surprise` (an error of a sort that no change of state is known to fail with) or a signal's
-name; and `limits`, the seconds that the limits of those names (LIMITS) have in this run. Every
-change is the real one, made between the two sides."""
+name, SIGSTOP to have it stand still; and `limits`, the seconds that the limits of those names (LIMITS)
+have in this run. Every change is the real one, made between the two sides."""
 
 import importlib.util
 import json
 import os
-import shutil
 import signal
 import sys
 
@@ -25,7 +24,7 @@ CHANGES = {
     "conversion": (tool, "convert"),
     "exchange": (folders, "swap"),
     "rename": (os, "rename"),
-    "copy": (shutil, "copy2"),
+    "copy": (folders, "copy_to_a_free_name"),
     "link": (os, "link"),
     "install": (os, "replace"),
     "start": (machine.Machine, "start_daemon"),

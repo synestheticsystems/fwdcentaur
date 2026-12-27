@@ -73,7 +73,7 @@ Go by what a folder's `store.sqlite` begins with, and never by the folder's name
 for folder in "$data" "$data.c8df01cc" "$data.ankurah-0.10"; do
   [ -d "$folder" ] && { printf '%s: ' "$folder"; head -c 15 "$folder/store.sqlite"; echo; }
 done
-for binary in "$fwd" "$fwd.c8df01cc" "$fwd.ankurah-0.10"; do
+for binary in "$fwd" "$fwd.c8df01cc" "$fwd.ankurah-0.10" "$fwd.incoming"; do
   [ -e "$binary" ] && shasum -a 256 "$binary"
 done
 ```
@@ -102,6 +102,7 @@ before the look of [step 3](#3-look-into-each-folder). Then go by the first row 
 | --- | --- | --- |
 | the original at `$data`, the old `$fwd`, and the new binary at `$fwd.ankurah-0.10` | A `back` that is done, or one whose undo was cut off as it began: then a link to the old `$fwd` is at `$fwd.c8df01cc` too. | Nothing, or [go forward again](#going-forward-again-after-back). If it was a `back` that refused, the pair that it goes to is in place already. |
 | the original at `$data`, the old `$fwd`, and a converted folder at `$data.ankurah-0.10` | A `forward` that undid itself, or that was killed before it exchanged the folders. | If it was a `back` that refused, nothing: the pair that it goes to is in place already. If it was a `forward`, [move the converted folder aside](#move-a-converted-folder-aside), and run it again with another `--report`. |
+| the original at `$data` and the old `$fwd`, with neither a folder nor a binary under another name but `$fwd.incoming`, at which the script stopped. The look does not list it where it is a link that leads nowhere. | What `forward` calls its copy of the staged `fwd` until that is installed. This one was left by a run that was cut off, or another program put it there. | Give it another name, as with `mv -i "$fwd.incoming" "$fwd.set-aside"`. If the run was given this very path as `--staged`, give it the new one. Then run `forward` again. |
 | the converted folder at `$data`, and the new `$fwd` | A `forward` that is done. | Do not run `forward` again. Make [the check](#check-what-the-daemon-hosts). If it was a `back` that refused, clear the name that it speaks of as for [going forward again](#going-forward-again-after-back), and run `back` again. |
 | the converted folder at `$data`, and the old `$fwd` | A `forward` that was cut off between the folders and the binary. | [Finish `forward`](#finish-forward) or [undo `forward`](#undo-forward), then [the check](#check-what-the-daemon-hosts). |
 | the original at `$data`, and the new `$fwd` | A `back` that was cut off so. | [Finish `back`](#finish-back), then [the check](#check-what-the-daemon-hosts). |

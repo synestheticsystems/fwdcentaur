@@ -193,6 +193,18 @@ class ScratchMachine:
         output, _ = script.communicate(timeout=300)
         return Ended(script.returncode, output)
 
+    def cutover_while(self, direction, change, meanwhile):
+        """Runs cutover.py to its end, and has `meanwhile` done while it stands still before `change`."""
+        script = self.start_cutover(direction, {"change": change, "side": "before", "call": 1, "by": "SIGSTOP"})
+        _, status = os.waitpid(script.pid, os.WUNTRACED)
+        assert os.WIFSTOPPED(status), f"cutover.py did not come to the {change}: {script.communicate()[0]}"
+        try:
+            meanwhile()
+        finally:
+            script.send_signal(signal.SIGCONT)
+        output, _ = script.communicate(timeout=300)
+        return Ended(script.returncode, output)
+
     def start_cutover(self, direction, *stops, judge=None, report=None, stop_wait=None, start_wait=None, cwd=None):
         """The script at work, started in the folder `cwd` where that is given, and with `-I`, by which it finds
         its own modules only where it looks for them itself. It runs through stopped_at.py only when something

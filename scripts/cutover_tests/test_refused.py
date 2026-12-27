@@ -8,6 +8,7 @@ import sys
 from cutover_testing.case import CutoverTest
 from cutover_testing.machine import wait_until
 from cutover_testing.states import DIRECTIONS, FORWARD_EXCHANGED, FORWARD_RENAMED, NEW_PAIR
+from cutover_testing.steps_by_hand import StepsByHand
 
 
 class RunsRefused(CutoverTest):
@@ -36,7 +37,7 @@ class RunsRefused(CutoverTest):
     def test_forward_refuses_a_name_that_is_taken_before_the_daemon_is_stopped(self):
         machine = self.switchable("ankurah-0.10", "forward")
         self.daemon = machine.daemon()
-        for taken in (machine.report, *map(machine.path, ("data.old", "data.new", "fwd.old"))):
+        for taken in (machine.report, *map(machine.path, ("data.old", "data.new", "fwd.old", "fwd.incoming"))):
             with self.subTest(taken=taken.name):
                 taken.mkdir()
                 self.assert_refused_with_the_daemon_at_work(machine, machine.cutover("forward"), 1, f"{taken} exists already")
@@ -52,6 +53,34 @@ class RunsRefused(CutoverTest):
             with self.subTest(report=report):
                 self.assert_refused_with_the_daemon_at_work(machine, machine.cutover("forward", report=report), 1, reason)
                 self.assertFalse(report.exists())
+
+    def test_a_name_that_a_link_has_is_taken_though_the_link_leads_nowhere(self):
+        for direction, names in (("forward", ("data.old", "data.new", "fwd.old", "fwd.incoming")), ("back", ("data.new", "fwd.new"))):
+            machine = self.switchable("ankurah-0.10", direction)
+            self.daemon = machine.daemon()
+            for taken in map(machine.path, names):
+                with self.subTest(direction=direction, taken=taken.name):
+                    taken.symlink_to(machine.home / "nowhere")
+                    self.assert_refused_with_the_daemon_at_work(machine, machine.cutover(direction), 1, f"{taken} exists already")
+                    taken.unlink()
+
+    def test_forward_neither_writes_over_nor_removes_what_has_the_name_of_its_copy_of_the_staged_fwd(self):
+        for met in ("a file", "a link to a file", "the staged fwd"):
+            with self.subTest(met=met):
+                machine = self.switchable("ankurah-0.10", "forward")
+                self.daemon = machine.daemon()
+                incoming = machine.path("fwd.incoming")
+                if met == "a link to a file":
+                    incoming.symlink_to(machine.home / "another")
+                    incoming.write_text("a file of another's")
+                elif met == "a file":
+                    incoming.write_text("a file of another's")
+                else:
+                    machine.staged = machine.staged.rename(incoming)
+                its_link, its_content = incoming.is_symlink(), incoming.read_bytes()
+                self.assert_refused_with_the_daemon_at_work(machine, machine.cutover("forward"), 1, f"{incoming} exists already")
+                self.assertEqual((incoming.is_symlink(), incoming.read_bytes()), (its_link, its_content))
+                self.assertIn(f"  {incoming}\n", StepsByHand(self, machine).run("3. Look into each folder"))
 
     def test_a_run_over_what_an_earlier_one_left_has_a_person_look_before_anything_is_moved(self):
         for direction, standing, reason in (

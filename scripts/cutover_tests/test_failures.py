@@ -53,6 +53,22 @@ class RunsThatFail(CutoverTest):
                 machine.converter_does = ""
                 StepsByHand(self, machine).run_again("forward")
 
+    def test_a_name_that_another_takes_after_the_look_is_left_to_it(self):
+        for direction, name in (("forward", "fwd.incoming"), ("forward", "fwd.old"), ("back", "fwd.new")):
+            with self.subTest(direction=direction, name=name):
+                machine = self.switchable("ankurah-0.10", direction)
+                taken = machine.path(name)
+                ended = machine.cutover_while(direction, "exchange", lambda: taken.write_text("a file of another's"))
+                self.assertIn("File exists: '", ended.said)
+                self.assert_undone(machine, ended, undone(direction) | {name: "neither build"})
+                self.assertEqual(taken.read_text(), "a file of another's")
+
+    def test_a_copy_of_the_staged_fwd_that_cannot_be_made_leaves_nothing_under_its_name(self):
+        machine = self.switchable("ankurah-0.10", "forward")
+        ended = machine.cutover_while("forward", "exchange", machine.staged.unlink)
+        self.assertIn(f"No such file or directory: '{machine.staged}'", ended.said)
+        self.assert_undone(machine, ended, CONVERTED)
+
     def test_the_log_of_a_daemon_that_does_not_start_is_named_where_the_undo_leaves_it(self):
         for direction, (_, _, _, incoming) in DIRECTIONS.items():
             with self.subTest(direction=direction):
