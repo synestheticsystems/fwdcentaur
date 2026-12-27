@@ -270,7 +270,7 @@ pub fn open_with(tasks: Tasks, reads: &[Collection]) -> Result<(), String> {
         watching.extend(records);
     }
     let former_id_lookups = FormerIdLookups::default();
-    watching.push(former_id_lookups.ask_again_on_return(&connected()));
+    watching.push(former_id_lookups.ask_again_on_return(&connected(), FormerIdLookups::settle));
     let store = Store {
         here: graph.record(),
         tasks,

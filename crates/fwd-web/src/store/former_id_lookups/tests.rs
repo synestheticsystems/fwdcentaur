@@ -14,6 +14,11 @@ fn settled(asked: &mut Asked) -> (Vec<EntityId>, Vec<EntityId>) {
     (ask, let_go)
 }
 
+/// The read of `id` ends as every read does but one that is made again: it wants no settling.
+fn read_ended(lookups: &FormerIdLookups, id: EntityId, asking: u64, answer: FormerIdAnswer) {
+    assert!(!lookups.read_ended(id, asking, answer), "no read is made again");
+}
+
 #[test]
 fn two_readers_of_one_id_start_one_read_whose_answer_stays_while_either_names_the_id() {
     let mut asked = Asked::default();
@@ -27,7 +32,7 @@ fn two_readers_of_one_id_start_one_read_whose_answer_stays_while_either_names_th
     // about that one alone, and not again about the id the daemon has yet to answer for.
     assert_eq!(asked.take(id(2), Standing::NotListed), Met::Named { settle: true });
     assert_eq!(settled(&mut asked), (vec![id(2)], vec![]), "1 is asked about once");
-    assert!(asked.answered(id(1), asking, FormerIdAnswer::Renumbered(id(9))));
+    assert_eq!(asked.answered(id(1), asking, FormerIdAnswer::Renumbered(id(9))), Ended::Kept);
     assert_eq!(asked.names_now(id(1)), NamesNow::Record(id(9)), "what either reader is told");
     assert_eq!(asked.unanswered(id(1)), None, "the daemon has answered");
     // One of the two goes: the other still names the id, so its answer stays and nothing is
@@ -49,7 +54,7 @@ fn a_reader_that_runs_again_while_its_read_is_under_way_starts_no_second_read() 
     assert_eq!(asked.take(id(1), Standing::NotListed), Met::Named { settle: false }, "one is on its way");
     assert_eq!(settled(&mut asked), (vec![], vec![]), "neither let go nor asked about again");
     // The read under way answers for it.
-    assert!(asked.answered(id(1), asking, FormerIdAnswer::Renumbered(id(9))));
+    assert_eq!(asked.answered(id(1), asking, FormerIdAnswer::Renumbered(id(9))), Ended::Kept);
     assert_eq!(asked.names_now(id(1)), NamesNow::Record(id(9)));
 }
 
@@ -60,8 +65,8 @@ fn an_answer_is_let_go_with_its_last_reader_and_kept_for_a_reader_that_runs_agai
     asked.take(id(2), Standing::NotListed);
     let SettledIds { asking, ask, .. } = asked.settle();
     assert_eq!(ask, vec![id(1), id(2)]);
-    assert!(asked.answered(id(1), asking, FormerIdAnswer::Renumbered(id(9))));
-    assert!(asked.answered(id(2), asking, FormerIdAnswer::NotFormer));
+    assert_eq!(asked.answered(id(1), asking, FormerIdAnswer::Renumbered(id(9))), Ended::Kept);
+    assert_eq!(asked.answered(id(2), asking, FormerIdAnswer::NotFormer), Ended::Kept);
     // The reader of 1 runs again, as it does when its answer arrives: it gives its id back and
     // names it again before the ids are settled. The reader of 2 leaves the page.
     assert!(asked.give_back(id(1)), "the ids must be settled");
@@ -102,23 +107,27 @@ fn the_answer_to_a_read_made_before_its_id_was_let_go_is_dropped_whenever_it_arr
         asked.give_back(id(1));
         assert_eq!(settled(&mut asked), (vec![], vec![id(1)]), "{case}: let go while its read is under way");
         if matches!(ends, WhileNoReaderNamesTheId) {
-            assert!(!asked.answered(id(1), before, of_before.clone()), "{case}");
+            assert_eq!(asked.answered(id(1), before, of_before.clone()), Ended::Dropped, "{case}");
             assert!(asked.answers.is_empty(), "{case}: nothing is kept of an id no reader names");
         }
         asked.take(id(1), Standing::NotListed);
         let SettledIds { asking: since, ask, .. } = asked.settle();
         assert_eq!(ask, vec![id(1)], "{case}: named again, it is asked about anew");
         if matches!(ends, BeforeTheReadMadeSince) {
-            assert!(!asked.answered(id(1), before, of_before.clone()), "{case}");
+            assert_eq!(asked.answered(id(1), before, of_before.clone()), Ended::Dropped, "{case}");
             assert_eq!(
                 asked.answers.get(&id(1)),
                 Some(&FormerIdAnswer::Waiting(since)),
                 "{case}: the page still waits"
             );
         }
-        assert!(asked.answered(id(1), since, of_since.clone()), "{case}: the read the page waits for");
+        assert_eq!(asked.answered(id(1), since, of_since.clone()), Ended::Kept, "{case}: the read the page waits for");
         if matches!(ends, AfterTheReadMadeSince) {
-            assert!(!asked.answered(id(1), before, of_before), "{case}: no reader is run again for it");
+            assert_eq!(
+                asked.answered(id(1), before, of_before),
+                Ended::Dropped,
+                "{case}: no reader is run again for it"
+            );
         }
         assert_eq!(asked.answers.get(&id(1)), Some(&of_since), "{case}");
     }
@@ -153,8 +162,8 @@ fn a_failed_read_is_not_the_answer_that_no_project_keeps_such_a_former_id() {
     assert_eq!((asked.unanswered(id(1)), asked.unanswered(id(2))), (waiting.clone(), waiting.clone()), "named");
     let asking = asked.settle().asking;
     assert_eq!((asked.unanswered(id(1)), asked.unanswered(id(2))), (waiting.clone(), waiting), "asked about");
-    assert!(asked.answered(id(1), asking, failed));
-    assert!(asked.answered(id(2), asking, FormerIdAnswer::NotFormer));
+    assert_eq!(asked.answered(id(1), asking, failed), Ended::Kept);
+    assert_eq!(asked.answered(id(2), asking, FormerIdAnswer::NotFormer), Ended::Kept);
     assert_eq!((asked.names_now(id(1)), asked.names_now(id(2))), (NamesNow::Failed, NamesNow::Record(id(2))));
     assert_eq!(asked.unanswered(id(1)), Some(followed::Answer::Failed(away().to_string())));
     assert_eq!(asked.unanswered(id(2)), None);
@@ -174,15 +183,15 @@ fn a_failed_read_is_made_again_once_when_the_connection_comes_back_and_at_no_set
     let asked = || lock(&lookups.asked);
     let failed = || FormerIdAnswer::Failed("the daemon is away".into());
     let connection = Mut::new(true);
-    let _watch = lookups.ask_again_on_return(&connection.read());
+    let _watch = lookups.ask_again_on_return(&connection.read(), |_| ());
     for n in 1..=3 {
         asked().take(id(n), Standing::NotListed);
     }
     let (asking, _) = lookups.next_reads();
     connection.set(false);
-    lookups.read_ended(id(1), asking, failed());
-    lookups.read_ended(id(2), asking, failed());
-    lookups.read_ended(id(3), asking, FormerIdAnswer::NotFormer);
+    read_ended(&lookups, id(1), asking, failed());
+    read_ended(&lookups, id(2), asking, failed());
+    read_ended(&lookups, id(3), asking, FormerIdAnswer::NotFormer);
     // Its reader runs again, as it does when its answer arrives, and another id is named.
     asked().give_back(id(1));
     asked().take(id(1), Standing::NotListed);
@@ -200,7 +209,7 @@ fn a_failed_read_is_made_again_once_when_the_connection_comes_back_and_at_no_set
     let SettledIds { asking, ask, let_go } = asked().settle();
     assert_eq!((ask, let_go), (vec![id(1)], vec![id(2)]), "1 alone: 2 has no reader, 3 and 4 no failed read");
     // It fails again: no settling makes it again until the connection has come back once more.
-    lookups.read_ended(id(1), asking, failed());
+    read_ended(&lookups, id(1), asking, failed());
     assert_eq!(settled(&mut asked()), (vec![], vec![]));
     connection.set(false);
     assert_eq!(settled(&mut asked()), (vec![], vec![]), "a connection that is lost asks nothing");
@@ -217,7 +226,7 @@ fn a_return_of_the_connection_wants_a_settling_for_a_failed_read_unless_one_is_o
         lock(&lookups.asked).take(id(n), Standing::NotListed);
         let (asking, ask) = lookups.next_reads();
         assert_eq!(ask, vec![id(n)]);
-        lookups.read_ended(id(n), asking, FormerIdAnswer::Failed("the daemon is away".into()));
+        read_ended(&lookups, id(n), asking, FormerIdAnswer::Failed("the daemon is away".into()));
     };
     fails(1);
     assert!(lookups.came_back(), "nothing else puts one on its way");
@@ -225,13 +234,66 @@ fn a_return_of_the_connection_wants_a_settling_for_a_failed_read_unless_one_is_o
     assert!(!lookups.came_back(), "a second return before that settling arrives wants no other");
     let (asking, ask) = lookups.next_reads();
     assert_eq!(ask, vec![id(1)], "and it makes the read again");
-    lookups.read_ended(id(1), asking, FormerIdAnswer::Renumbered(id(9)));
+    read_ended(&lookups, id(1), asking, FormerIdAnswer::Renumbered(id(9)));
     assert!(!lookups.came_back(), "the daemon has answered: nothing is left to ask again");
     // The read of 2 fails, and a reader names 3, which puts a settling on its way.
     fails(2);
     assert_eq!(lock(&lookups.asked).take(id(3), Standing::NotListed), Met::Named { settle: true });
     assert!(!lookups.came_back(), "the one on its way serves");
     assert_eq!(lookups.next_reads().1, vec![id(2), id(3)]);
+}
+
+/// A read may be under way still as the daemon goes and comes back, and fail only then. That return
+/// found nothing that had failed, and the next may be long in coming, so the read is made again now,
+/// once: one begun since the return that fails keeps its failure until the next.
+#[test]
+fn a_read_under_way_as_the_connection_comes_back_that_then_fails_is_made_again_once() {
+    let lookups = FormerIdLookups::default();
+    let unanswered = |n: u8| lock(&lookups.asked).unanswered(id(n));
+    let failed = || FormerIdAnswer::Failed("the daemon went away".into());
+    for n in 1..=3 {
+        lock(&lookups.asked).take(id(n), Standing::NotListed);
+    }
+    let (before, _) = lookups.next_reads();
+    assert!(!lookups.came_back(), "no read has failed yet");
+    assert!(lookups.read_ended(id(1), before, failed()), "nothing else puts a settling on its way");
+    assert_eq!(unanswered(1), Some(followed::Answer::Waiting), "its reader waits on");
+    assert!(!lookups.read_ended(id(2), before, failed()), "the settling on its way serves");
+    assert!(!lookups.read_ended(id(3), before, FormerIdAnswer::NotFormer), "the daemon has answered");
+    let (since, ask) = lookups.next_reads();
+    assert_eq!(ask, vec![id(1), id(2)], "each is asked about once more");
+    assert!(!lookups.read_ended(id(1), since, failed()), "a read begun since the return");
+    assert_eq!(unanswered(1), Some(followed::Answer::Failed("the daemon went away".into())));
+    assert_eq!(lookups.next_reads().1, vec![], "no settling makes it again");
+    // The connection comes back while the second read of 2 is under way still.
+    assert!(lookups.came_back(), "1 is asked about again");
+    assert!(!lookups.read_ended(id(2), since, failed()), "the settling on its way serves");
+    assert_eq!(lookups.next_reads().1, vec![id(1), id(2)]);
+}
+
+#[test]
+fn a_return_of_the_connection_puts_the_settling_a_failed_read_wants_on_its_way() {
+    let lookups = FormerIdLookups::default();
+    let connection = Mut::new(true);
+    let settlings = Arc::new(AtomicUsize::new(0));
+    let _watch = lookups.ask_again_on_return(&connection.read(), {
+        let settlings = settlings.clone();
+        move |_| {
+            settlings.fetch_add(1, Ordering::SeqCst);
+        }
+    });
+    let settlings = || settlings.load(Ordering::SeqCst);
+    connection.set(false);
+    connection.set(true);
+    assert_eq!(settlings(), 0, "no read has failed");
+    lock(&lookups.asked).take(id(1), Standing::NotListed);
+    let (asking, _) = lookups.next_reads();
+    connection.set(false);
+    read_ended(&lookups, id(1), asking, FormerIdAnswer::Failed("the daemon is away".into()));
+    assert_eq!(settlings(), 0, "the daemon is away");
+    connection.set(true);
+    assert_eq!(settlings(), 1);
+    assert_eq!(lookups.next_reads().1, vec![id(1)]);
 }
 
 /// As a read ends, what it answered is kept and every reader of its id runs again, and no
@@ -259,9 +321,9 @@ fn the_end_of_a_read_runs_again_each_reader_of_its_id_and_no_other() {
     assert_eq!(ask, vec![id(1), id(2)]);
     assert_eq!((told(), runs()), ([waiting(), waiting(), waiting()], [1, 1, 1]));
     // The end of a read made before the one the page waits for.
-    lookups.read_ended(id(1), asking - 1, FormerIdAnswer::NotFormer);
+    read_ended(&lookups, id(1), asking - 1, FormerIdAnswer::NotFormer);
     assert_eq!((told(), runs()), ([waiting(), waiting(), waiting()], [1, 1, 1]), "dropped");
-    lookups.read_ended(id(1), asking, FormerIdAnswer::Renumbered(id(9)));
+    read_ended(&lookups, id(1), asking, FormerIdAnswer::Renumbered(id(9)));
     assert_eq!((told(), runs()), ([None, None, waiting()], [2, 2, 1]), "both readers of 1, and not that of 2");
     assert_eq!(lock(&lookups.asked).names_now(id(1)), NamesNow::Record(id(9)), "kept");
 }
@@ -288,7 +350,7 @@ fn a_reader_of_the_record_an_id_names_now_hears_the_answer_and_gives_the_id_back
     let (asking, ask) = lookups.next_reads();
     assert_eq!(ask, vec![id(1), id(5)]);
     on_its_way(6);
-    lookups.read_ended(id(1), asking, FormerIdAnswer::Renumbered(id(9)));
+    read_ended(&lookups, id(1), asking, FormerIdAnswer::Renumbered(id(9)));
     assert_eq!(now.get(), id(9), "it runs again, and is told the record");
     assert!(names(1), "and names the id still, having given it back and named it anew");
     drop((now, owner));
@@ -320,14 +382,14 @@ fn a_reader_is_told_that_the_page_cannot_tell_which_record_an_id_names_until_it_
     assert_eq!(told(), (NamesNow::Waiting, id(1)), "the daemon is to be asked");
     let (asking, _) = lookups.next_reads();
     on_its_way(6);
-    lookups.read_ended(id(1), asking, FormerIdAnswer::Failed("the daemon is away".into()));
+    read_ended(&lookups, id(1), asking, FormerIdAnswer::Failed("the daemon is away".into()));
     assert_eq!(told(), (NamesNow::Failed, id(1)));
     assert!(!lookups.came_back(), "the settling on its way serves");
     assert_eq!(told(), (NamesNow::Waiting, id(1)), "asked again");
     let (asking, ask) = lookups.next_reads();
     assert_eq!(ask, vec![id(1), id(6)]);
     on_its_way(7);
-    lookups.read_ended(id(1), asking, FormerIdAnswer::Renumbered(id(9)));
+    read_ended(&lookups, id(1), asking, FormerIdAnswer::Renumbered(id(9)));
     assert_eq!(told(), (NamesNow::Record(id(9)), id(9)));
 }
 

@@ -25,9 +25,10 @@
 //!   nothing holds: what says so of an id asks here first ([`FormerIdLookups::unanswered`]). It is
 //!   made again once each time the connection to the daemon comes back
 //!   ([`FormerIdLookups::ask_again_on_return`]): the return puts its id among those the next
-//!   settling asks about. No settling does so by itself: while the connection is down a read fails
-//!   at once and runs its readers again, and what they then name would have it made again without
-//!   end.
+//!   settling asks about, and so does the end of a read that was under way at the return and fails
+//!   after it ([`Asked::answered`]). No settling does so by itself: while the connection is down a
+//!   read fails at once and runs its readers again, and what they then name would have it made
+//!   again without end.
 //! - A name typed into a picker is read where the page can wait, in the task its event's callback
 //!   starts ([`own_former_ids_starting`]), and only when it may be an id: a whole id, or its first
 //!   six characters or more ([`may_be_ids`]). The project's own former ids are read for it and no
@@ -138,18 +139,31 @@ struct SettledIds {
     let_go: Vec<EntityId>,
 }
 
+/// What becomes of a read that ended ([`Asked::answered`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Ended {
+    /// The page waited for it and keeps its answer, which the readers of its id run again to hear.
+    Kept,
+    /// It failed, and was begun before the connection last came back, so the next settling makes it
+    /// again and the readers of its id go on waiting. `settle` says that a settling must be put on
+    /// its way for it.
+    MadeAgain { settle: bool },
+    /// The page does not wait for it, and keeps nothing of it.
+    Dropped,
+}
+
 /// Which ids the page has asked the daemon about and what it answered of each, apart from the
 /// reads themselves, so that what the page says of an id is worked out as data.
 #[derive(Debug, Default)]
 struct Asked {
     leases: Leases,
     /// What the daemon answered of each id it was asked about, [`FormerIdAnswer::Waiting`] until
-    /// it has: the ids some reader named when the ids were last settled, less those that a return
-    /// of the connection has since put among the ids to ask about again ([`Asked::ask_again`]).
+    /// it has: the ids some reader named when the ids were last settled, less those that have since
+    /// been put among the ids to ask about again ([`Asked::ask_again`], [`Asked::answered`]).
     answers: BTreeMap<EntityId, FormerIdAnswer>,
     /// The ids for the next settling to ask about: those whose first reader came since the ids
-    /// were last settled, and those whose read failed, once the connection has come back since
-    /// ([`Asked::ask_again`]).
+    /// were last settled, and those whose read failed, once the connection has come back since the
+    /// read began ([`Asked::ask_again`], [`Asked::answered`]).
     to_ask: BTreeSet<EntityId>,
     /// The ids whose last reader went since the ids were last settled.
     gone: BTreeSet<EntityId>,
@@ -157,6 +171,9 @@ struct Asked {
     pending: bool,
     /// How many times the ids were settled.
     settlings: u64,
+    /// How many of those there had been when the connection last came back: the reads they made were
+    /// begun before it did.
+    settled_by_return: u64,
 }
 
 impl Asked {
@@ -193,13 +210,13 @@ impl Asked {
     }
 
     /// The settling on its way arrives. It goes by the ids whose readers came or went since the
-    /// last one and those a return of the connection put up to be asked about again
-    /// ([`Asked::ask_again`]), and not by every id readers name. Each id whose last reader went and
-    /// that no reader names now is let go, with what was answered of it, whether or not the daemon
-    /// was asked about it yet; and each id newly named, or put up again, that a reader still names
-    /// and that has neither an answer nor a read under way is to be asked about now, once. A reader
-    /// that ran again meanwhile, giving its id back and naming it anew, finds its answer kept, or
-    /// its read still under way, and starts no second read.
+    /// last one and those put up to be asked about again since the connection came back
+    /// ([`Asked::ask_again`], [`Asked::answered`]), and not by every id readers name. Each id whose
+    /// last reader went and that no reader names now is let go, with what was answered of it,
+    /// whether or not the daemon was asked about it yet; and each id newly named, or put up again,
+    /// that a reader still names and that has neither an answer nor a read under way is to be asked
+    /// about now, once. A reader that ran again meanwhile, giving its id back and naming it anew,
+    /// finds its answer kept, or its read still under way, and starts no second read.
     fn settle(&mut self) -> SettledIds {
         self.pending = false;
         self.settlings += 1;
@@ -217,25 +234,33 @@ impl Asked {
         SettledIds { asking, ask, let_go }
     }
 
-    /// The read that the settling `asking` made for `id` ended, with `answer`: true when that is
-    /// the read the page waits for, whose answer it now keeps. Any other answer is dropped: that
-    /// of a read whose id was let go meanwhile, and, where a reader named the id again and a later
-    /// settling asked about it anew, that of the read made before, which would else stand in
-    /// place of what the later read answers, or be told to readers it was not made for.
-    fn answered(&mut self, id: EntityId, asking: u64, answer: FormerIdAnswer) -> bool {
-        match self.answers.get_mut(&id) {
-            Some(kept) if *kept == FormerIdAnswer::Waiting(asking) => {
-                *kept = answer;
-                true
-            }
-            _ => false,
+    /// The read that the settling `asking` made for `id` ended, with `answer`. Where that is the
+    /// read the page waits for, its answer is kept, but for a failure of a read begun before the
+    /// connection last came back: the daemon can be asked now, and the return, which found the read
+    /// still under way, put nothing up to be asked again ([`Asked::ask_again`]), so its id is put up
+    /// here. A read begun since the return keeps its failure until the next one. Any other answer is
+    /// dropped: that of a read whose id was let go meanwhile, and, where a reader named the id again
+    /// and a later settling asked about it anew, that of the read made before, which would else
+    /// stand in place of what the later read answers, or be told to readers it was not made for.
+    fn answered(&mut self, id: EntityId, asking: u64, answer: FormerIdAnswer) -> Ended {
+        if self.answers.get(&id) != Some(&FormerIdAnswer::Waiting(asking)) {
+            return Ended::Dropped;
         }
+        if matches!(answer, FormerIdAnswer::Failed(_)) && asking <= self.settled_by_return {
+            self.answers.remove(&id);
+            self.to_ask.insert(id);
+            return Ended::MadeAgain { settle: self.wants_settling(true) };
+        }
+        self.answers.insert(id, answer);
+        Ended::Kept
     }
 
     /// The connection to the daemon came back: each id whose read failed is taken as one newly
     /// named, which the next settling asks about, once, and whose answer the page waits for
-    /// meanwhile. Gives those ids, and whether a settling must be put on its way for them.
+    /// meanwhile. A read still under way is left to end ([`Asked::answered`]). Gives those ids, and
+    /// whether a settling must be put on its way for them.
     fn ask_again(&mut self) -> (Vec<EntityId>, bool) {
+        self.settled_by_return = self.settlings;
         let failed = self.answers.iter().filter(|(_, answer)| matches!(answer, FormerIdAnswer::Failed(_)));
         let failed: Vec<EntityId> = failed.map(|(id, _)| *id).collect();
         for id in &failed {
@@ -341,12 +366,17 @@ impl FormerIdLookups {
 
     /// Asks again about the ids whose read failed each time the connection to the daemon comes back
     /// ([`FormerIdLookups::came_back`]), for as long as the guard is kept. `connected` says whether
-    /// the connection is up (`store::connected`).
-    pub(super) fn ask_again_on_return(&self, connected: &impl Subscribe<bool>) -> SubscriptionGuard {
+    /// the connection is up (`store::connected`), and `settle` puts a settling on its way
+    /// ([`FormerIdLookups::settle`]): handed in, since that one starts a task of the browser's.
+    pub(super) fn ask_again_on_return(
+        &self,
+        connected: &impl Subscribe<bool>,
+        settle: impl Fn(&FormerIdLookups) + Send + Sync + 'static,
+    ) -> SubscriptionGuard {
         let this = self.clone();
         connected.subscribe(move |up: bool| {
             if up && this.came_back() {
-                this.settle();
+                settle(&this);
             }
         })
     }
@@ -366,14 +396,18 @@ impl FormerIdLookups {
     /// Settles the ids once the readers running now have named what they name, and makes the reads
     /// that are due ([`FormerIdLookups::next_reads`]), each id in a read of its own. No read waits
     /// for another: one that is slow, or that the daemon never answers, holds back its own id and
-    /// no other.
-    fn settle(&self) {
+    /// no other. A read that failed and is to be made again puts the next settling on its way.
+    pub(super) fn settle(&self) {
         let this = self.clone();
         spawn_local(async move {
             let (asking, ask) = this.next_reads();
             for id in ask {
                 let this = this.clone();
-                spawn_local(async move { this.read_ended(id, asking, answer(id).await) });
+                spawn_local(async move {
+                    if this.read_ended(id, asking, answer(id).await) {
+                        this.settle();
+                    }
+                });
             }
         });
     }
@@ -389,14 +423,16 @@ impl FormerIdLookups {
         (asking, ask)
     }
 
-    /// The read of `id` that the settling `asking` made ended, with `answer`: where the page still
-    /// waits for that read ([`Asked::answered`]), its answer is kept and the readers of the id run
-    /// again.
-    fn read_ended(&self, id: EntityId, asking: u64, answer: FormerIdAnswer) {
-        let kept = lock(&self.asked).answered(id, asking, answer);
-        if kept {
+    /// The read of `id` that the settling `asking` made ended, with `answer` ([`Asked::answered`]):
+    /// where its answer is kept, the readers of the id run again. True when a settling must be put
+    /// on its way to make the read again.
+    #[must_use = "the readers wait for good where no settling makes the read again"]
+    fn read_ended(&self, id: EntityId, asking: u64, answer: FormerIdAnswer) -> bool {
+        let ended = lock(&self.asked).answered(id, asking, answer);
+        if ended == Ended::Kept {
             self.readers.fire(id);
         }
+        ended == Ended::MadeAgain { settle: true }
     }
 }
 
