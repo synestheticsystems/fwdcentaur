@@ -1,5 +1,8 @@
 //! A checkout of a new project, with a daemon of its own, that a suite runs the command in as a person
-//! does: what the suites on a task on hold and on its reason share.
+//! does: what the suites on a task on hold, on its reason and on the exported log of decisions share.
+
+// Not every suite reads what the command prints for people, or what refuses it.
+#![allow(dead_code)]
 
 use anyhow::{anyhow, Result};
 use fwd_core::anchoring::git;

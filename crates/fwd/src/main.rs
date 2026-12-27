@@ -4537,7 +4537,8 @@ async fn task_details(app: &App, id: EntityId) -> Result<Value> {
 /// name, and `project` for a record of another project), as `fwd relations`, `fwd task explain` and
 /// `fwd task show --include relations` give them.
 async fn relations_named(graph: &ProjectGraph, mut relations: Vec<RelationView>, out: bool) -> Result<Vec<Value>> {
-    relations.sort_by_key(|r| r.created().unwrap_or(0));
+    // By the id last, since a task's relations are made with it at one moment.
+    relations.sort_by_key(|r| (r.created().unwrap_or(0), r.id()));
     let mut named = Vec::with_capacity(relations.len());
     for r in &relations {
         let mut v = ops::json_of_relation(r)?;

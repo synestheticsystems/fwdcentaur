@@ -4,6 +4,7 @@
 //! `messages`, each thread under its first message, and `relations`, what the task points at and what
 //! points at it, each as JSON and as text. Each test runs the CLI against a scratch daemon of its own.
 
+use ankurah::EntityId;
 use anyhow::{anyhow, Result};
 use fwd_core::anchoring::git;
 use serde_json::{json, Value};
@@ -247,4 +248,31 @@ fn include_relations_gives_what_the_task_points_at_and_what_points_at_it() -> Re
     let both = s.run(&["task", "show", &task, "--include", "messages,relations", "--format", "text"])?;
     assert!(both.ends_with(&format!("{expected}messages: none\n")), "{both}");
     Ok(())
+}
+
+/// The relations a task is filed with are made at one moment, so they are listed by their ids, in one
+/// order each time.
+#[test]
+fn relations_made_at_one_moment_are_listed_by_their_ids() -> Result<()> {
+    let s = Scratch::new()?;
+    let mut create = vec!["task".to_string(), "create".into(), "Retry on disconnect".into()];
+    for title in ["Bill", "Cap", "Double", "Jitter", "Log", "Name"] {
+        create.extend(["--after".to_string(), s.made(&["task", "create", title])?]);
+    }
+    let create: Vec<&str> = create.iter().map(String::as_str).collect();
+    // Filed again until the relations' ids come in another order than the ids' texts, by which the
+    // daemon's store happens to hand records out: a list that left the tie to the store would show it.
+    loop {
+        let task = s.made(&create)?;
+        let shown = s.json(&["task", "show", &task, "--include", "relations"])?;
+        let out = shown["relations"]["out"].as_array().ok_or_else(|| anyhow!("no relations in {shown}"))?;
+        let listed: Vec<EntityId> =
+            out.iter().map(|r| Ok(r["id"].as_str().unwrap_or_default().parse()?)).collect::<Result<_>>()?;
+        let mut by_id = listed.clone();
+        by_id.sort();
+        assert_eq!((listed.len(), &listed), (6, &by_id));
+        if !by_id.is_sorted_by_key(|id| id.to_base64()) {
+            return Ok(());
+        }
+    }
 }

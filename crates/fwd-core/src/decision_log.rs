@@ -256,7 +256,10 @@ pub async fn entries(graph: &ProjectGraph) -> Result<Vec<Entry>> {
         let named = title.filter(|title| !title.trim().is_empty());
         Ok(ScopeName { id, name: named.unwrap_or_else(|| id.to_base64()[..8].to_string()) })
     };
-    let cites: Vec<RelationView> = graph.fetch("kind = 'cites'").await?;
+    // What a decision was decided in is listed as it was cited, and by the id last, since a decision's
+    // citations are made at one moment and a read promises no order.
+    let mut cites: Vec<RelationView> = graph.fetch("kind = 'cites'").await?;
+    cites.sort_by_key(|r| (r.created().unwrap_or(0), r.id()));
     let supersedes: Vec<RelationView> = graph.fetch("kind = 'supersedes'").await?;
     let standing = |rels: &[RelationView]| -> Vec<(EntityId, EntityId)> {
         rels.iter().filter(|r| ops::standing(r)).filter_map(|r| Some((r.from_id().ok()?, r.to_id().ok()?))).collect()
