@@ -6169,13 +6169,14 @@ async fn run(app: &App, command: Command) -> Result<()> {
             };
             // Oldest first, since the store gives them in no order.
             tasks.sort_by_key(|(t, _)| (t.created().unwrap_or(0), t.id()));
-            let mut messages = hold::messages_and_reasons(graph, tasks.iter().map(|(t, _)| t)).await?;
+            let mut counts_and_reasons =
+                hold::message_counts_and_hold_reasons(graph, tasks.iter().map(|(t, _)| t)).await?;
             let mut nodes = Vec::new();
             for read in &tasks {
                 let (t, _) = read;
                 let r = ops::readiness(graph, t).await?;
-                let (message_count, hold_reason) = match messages.remove(&t.id()) {
-                    Some(about) => (about.count, about.hold_reason.with_context(|| reason_not_read(t.id()))?),
+                let (message_count, hold_reason) = match counts_and_reasons.remove(&t.id()) {
+                    Some(of_it) => (of_it.message_count, of_it.hold_reason.with_context(|| reason_not_read(t.id()))?),
                     None => (0, None),
                 };
                 let mut v = ops::json_of_task(read, Some(&r), hold_reason.as_deref())?;

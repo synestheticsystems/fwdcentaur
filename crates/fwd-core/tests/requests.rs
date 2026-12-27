@@ -176,8 +176,8 @@ async fn a_client_asks_the_daemon_once_for_each_part_of_the_tasks_whose_messages
     Ok(())
 }
 
-/// Where many tasks are given together (`hold::messages_and_reasons`), the messages about one on hold are
-/// asked for once, so that its count holds the comment its reason is taken from whatever is written
+/// Where many tasks are given together (`hold::message_counts_and_hold_reasons`), the messages about one on
+/// hold are asked for once, so that its count holds the comment its reason is taken from whatever is written
 /// meanwhile, and those about the tasks that are not on hold in a request of their own.
 #[tokio::test]
 async fn a_client_asks_the_daemon_once_for_the_messages_it_counts_and_takes_a_holds_reason_from() -> Result<()> {
@@ -208,12 +208,12 @@ async fn a_client_asks_the_daemon_once_for_the_messages_it_counts_and_takes_a_ho
             views.push(alpha.get(*task).await?);
         }
         let before = (asked.in_all(), asked.times(held));
-        let mut about = hold::messages_and_reasons(&alpha, &views).await?;
+        let mut about = hold::message_counts_and_hold_reasons(&alpha, &views).await?;
         requests.push((asked.in_all() - before.0, asked.times(held) - before.1));
         let mut given = Vec::new();
         for task in listed {
             given.push(match about.remove(task) {
-                Some(messages) => Some((messages.count, messages.hold_reason?)),
+                Some(of_it) => Some((of_it.message_count, of_it.hold_reason?)),
                 None => None,
             });
         }
