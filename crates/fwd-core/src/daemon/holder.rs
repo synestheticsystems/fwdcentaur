@@ -223,7 +223,7 @@ pub(super) mod tests {
     }
 
     /// The record of the process with this pid, which runs, as a daemon that does not listen yet.
-    pub(in crate::daemon) fn running(pid: u32) -> LockHolder {
+    pub(in crate::daemon) fn record_of(pid: u32) -> LockHolder {
         let process_started = process_started(pid).expect("asked").expect("it runs");
         LockHolder { pid, process_started, taken_at: None, listening_on: None }
     }

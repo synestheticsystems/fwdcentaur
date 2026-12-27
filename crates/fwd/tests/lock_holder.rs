@@ -267,10 +267,9 @@ fn has_held_the_lock_since(paths: &Paths, taken_at: i64) -> Result<()> {
     LockHolder { taken_at: Some(taken_at), ..holder }.write(&lock)
 }
 
-/// A daemon stuck before it listens is named as one that has not begun to listen, since it names
-/// itself in the lock before it reads its settings, once it has held the lock for longer than a start
-/// takes; ended with SIGTERM, as the printed line does,
-/// it lets the next command start a fresh daemon that answers.
+/// A daemon stuck before it listens is named, once it has held the lock for longer than a start takes, as
+/// one that has not begun to listen: it names itself in the lock before it reads its settings. Ended with
+/// SIGTERM, as the printed line does, it lets the next command start a fresh daemon that answers.
 #[tokio::test]
 async fn a_daemon_stuck_before_it_listens_is_named_and_once_ended_replaced() -> Result<()> {
     let dir = Scratch::new()?;
@@ -297,7 +296,7 @@ async fn a_daemon_stuck_before_it_listens_is_named_and_once_ended_replaced() -> 
 /// While a process that starts a daemon holds the bootstrap lock, and the daemon has not begun to listen,
 /// as one that opens a large store has not for longer than a command waits, a command that gives up on the
 /// lock says to ask again. It does not name the daemon, whose starting is in hand, nor print the line that
-/// would end it.
+/// would end it, though this one has held its own lock for longer than a start takes.
 #[tokio::test]
 async fn a_command_that_gives_up_on_a_daemon_another_process_is_starting_is_told_to_ask_again() -> Result<()> {
     let dir = Scratch::new()?;
@@ -307,6 +306,7 @@ async fn a_command_that_gives_up_on_a_daemon_another_process_is_starting_is_told
     project::init(&paths, &checkout, Default::default())?;
     let _bootstrap = daemon::try_lock(&paths.bootstrap_lock())?.ok_or_else(|| anyhow!("the bootstrap lock is held"))?;
     let (_starting, _held_open) = stuck_before_it_listens(&paths)?;
+    has_held_the_lock_since(&paths, 0)?;
     let listed = ended_within_a_minute(fwd(&checkout, &paths, &["task", "list"])).await?;
     let said = String::from_utf8(listed.stderr)?;
     assert!(!listed.status.success() && said.contains("ask again"), "{said}");

@@ -21,7 +21,8 @@
 //! ([`Client::while_writing`]).
 //!
 //! A daemon that holds the lifetime lock but that no command reaches is named by the record it
-//! writes into the lock, with the line that ends it ([`find`]).
+//! writes into the lock, with the line that ends it; one that has not begun to listen, only once it
+//! has held the lock for longer than a start takes ([`find`]).
 
 mod find;
 mod holder;
@@ -547,9 +548,9 @@ pub async fn ensure_running(paths: &Paths, autostart: &Autostart) -> Result<Runn
     // its process ends), or wedged; spawning another would only make the newcomer exit, so this
     // waits, and spawns once the lock comes free without an answer. It spawns at most once, so a
     // daemon that fails at start is reported rather than retried. At the deadline it reports who
-    // holds the lock ([`classify`]), but does not name a daemon that is still starting, whoever spawned
-    // it: a large store takes longer than the deadline to open, and to name the daemon would hand the
-    // line that ends it to the command that waits for it. Pids are never killed on the
+    // holds the lock ([`classify`]), but does not name a daemon that is still starting, whoever
+    // spawned it: a large store takes longer than the deadline to open, and to name the daemon would
+    // hand the line that ends it to the command that waits for it. Pids are never killed on the
     // strength of a file.
     let mut spawned = false;
     let deadline = Instant::now() + START_DEADLINE;
@@ -590,7 +591,8 @@ pub async fn ensure_running(paths: &Paths, autostart: &Autostart) -> Result<Runn
 /// that has just failed; else that another command has held the bootstrap lock all along, which is said
 /// also of a daemon that has not begun to listen: whoever holds that lock is starting it, on a large
 /// store for longer than a command waits, and to name it would hand the line that ends it to every
-/// command that waits. One stuck there is named by the command that then takes the lock.
+/// command that waits. One stuck there is named by a command that takes the lock once the daemon has
+/// held the lifetime lock for longer than a start takes.
 async fn gave_up_on_bootstrap(paths: &Paths) -> Result<Running> {
     let unanswered = match probe(paths).await? {
         Probe::Answering(running) => return Ok(running),

@@ -253,9 +253,9 @@ impl StoppedNothing {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
-    use crate::daemon::holder::tests::{ended_pid, paths, running};
+    use crate::daemon::holder::tests::{ended_pid, paths, record_of};
     use crate::daemon::{write_port_file, Bind, PortFile};
     use std::time::Instant;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -353,6 +353,54 @@ mod tests {
         }
     }
 
+    /// This process as a daemon that has just taken the lifetime lock and does not listen yet, beside the port
+    /// file an earlier daemon left. It begins to listen during one probe of the port that file names: the
+    /// first for which `begins`, given how many have come with it, gives how long that probe is then held.
+    /// Its port file, as it stands from then on.
+    pub(in crate::daemon) async fn begins_to_listen_during_a_probe(
+        paths: &Paths,
+        mut begins: impl FnMut(usize) -> Option<Duration> + Send + 'static,
+    ) -> PortFile {
+        let lock = try_lock(&paths.lifetime_lock()).expect("the lock").expect("free");
+        let this = LockHolder::this_process().expect("this process").expect("named");
+        this.write(&lock).expect("written");
+        let left_behind = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("a port");
+        let port = left_behind.local_addr().expect("its address").port();
+        write_port_file(&paths.port_file(), &port_file(ended_pid(), port)).expect("written");
+        let pf = answering_daemon(this.pid).await;
+        let (port_path, listening) = (paths.port_file(), pf.clone());
+        tokio::spawn(async move {
+            let mut probes = 0;
+            loop {
+                let _connection = left_behind.accept().await.expect("a probe");
+                probes += 1;
+                if let Some(held_for) = begins(probes) {
+                    tokio::time::sleep(held_for).await;
+                    write_port_file(&port_path, &listening).expect("written");
+                    LockHolder { listening_on: Some(listening.port), ..this }.write(&lock).expect("written");
+                }
+            }
+        });
+        pf
+    }
+
+    /// A daemon that begins to listen while [`find`] looks for it is found answering: during the probe it
+    /// makes first, or during the one it makes under the bootstrap lock.
+    #[tokio::test]
+    async fn a_daemon_that_begins_to_listen_while_it_is_looked_for_is_found_answering() {
+        for during in [1, 2] {
+            let dir = tempfile::tempdir().expect("a temp dir");
+            let paths = paths(dir.path());
+            let pf =
+                begins_to_listen_during_a_probe(&paths, move |probes| (probes == during).then_some(Duration::ZERO))
+                    .await;
+            match found_with_no_start_in_hand(&paths).await {
+                Found::Answering(running) => assert_eq!(running.pf, pf),
+                other => panic!("found {other:?} where it began to listen during probe {during}"),
+            }
+        }
+    }
+
     /// A daemon that ends while it is asked once more is named to no one: its pid may be another process's by
     /// the time the line that ends it is run.
     #[tokio::test]
@@ -361,7 +409,7 @@ mod tests {
         let paths = paths(dir.path());
         let lock = try_lock(&paths.lifetime_lock()).expect("the lock").expect("free");
         let mut ending = std::process::Command::new("sleep").arg("60").spawn().expect("a child");
-        let holder = LockHolder { listening_on: Some(4242), ..running(ending.id()) };
+        let holder = LockHolder { listening_on: Some(4242), ..record_of(ending.id()) };
         holder.write(&lock).expect("written");
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("a port");
         let port = listener.local_addr().expect("its address").port();
@@ -373,7 +421,8 @@ mod tests {
         });
 
         let found = recorded(&paths, &Unanswered::NoPortFile).await.expect("the record");
-        asked.await.expect("the probe asked once more");
+        let asked = tokio::time::timeout(Duration::from_secs(10), asked).await;
+        asked.expect("it is asked once more").expect("and ended");
         assert!(found.is_none(), "found {found:?} where the daemon has ended");
     }
 
