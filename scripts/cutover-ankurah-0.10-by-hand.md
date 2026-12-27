@@ -260,15 +260,20 @@ fi
 
 ```sh
 if [ "$(head -c 15 "$data/store.sqlite")" = "fwd store: stor" ]; then
-  [ -e "$data.c8df01cc" ] || mv "$data.ankurah-0.10" "$data.c8df01cc"
-  [ -e "$fwd.c8df01cc" ] || ln "$fwd" "$fwd.c8df01cc"
-  rm -f "$fwd.incoming"
-  cp "$new_fwd" "$fwd.incoming" && mv "$fwd.incoming" "$fwd"
-  "$fwd" daemon stop
+  { [ -e "$data.c8df01cc" ] || mv "$data.ankurah-0.10" "$data.c8df01cc"; } &&
+    { [ -e "$fwd.c8df01cc" ] || ln "$fwd" "$fwd.c8df01cc"; } &&
+    rm -f "$fwd.incoming" &&
+    cp "$new_fwd" "$fwd.incoming" &&
+    mv "$fwd.incoming" "$fwd" &&
+    "$fwd" daemon stop
 else
   echo "nothing changed: $data is not the converted folder"
 fi
 ```
+
+Each command waits on the one before it: the new binary takes the place of the old one only once that has its
+second name. Where `mv`, `ln`, `rm` or `cp` ends with an error, nothing after it was done. Mend what it names, and
+paste the whole block again.
 
 Where the `daemon stop` says that no command reaches the daemon, it names its process and the line that ends it.
 It is most likely the old build's, which a command has started on the converted folder and which has not given up
@@ -303,16 +308,19 @@ fi
 
 ```sh
 if [ "$(head -c 15 "$data/store.sqlite")" = "SQLite format 3" ]; then
-  [ -e "$data.ankurah-0.10" ] || mv "$data.c8df01cc" "$data.ankurah-0.10"
-  if [ -e "$fwd.c8df01cc" ]; then
-    [ -e "$fwd.ankurah-0.10" ] || ln "$fwd" "$fwd.ankurah-0.10"
-    mv "$fwd.c8df01cc" "$fwd" && rm -f "$fwd.c8df01cc"
-  fi
-  "$fwd" daemon stop
+  { [ -e "$data.ankurah-0.10" ] || mv "$data.c8df01cc" "$data.ankurah-0.10"; } &&
+    if [ -e "$fwd.c8df01cc" ]; then
+      { [ -e "$fwd.ankurah-0.10" ] || ln "$fwd" "$fwd.ankurah-0.10"; } &&
+        mv "$fwd.c8df01cc" "$fwd" && rm -f "$fwd.c8df01cc"
+    fi &&
+    "$fwd" daemon stop
 else
   echo "nothing changed: $data is not the original folder"
 fi
 ```
+
+Where `mv`, `ln` or `rm` ends with an error, nothing after it was done, as in [the block above](#finish-forward):
+mend what it names, and paste the whole block again.
 
 Where the `daemon stop` says that no command reaches the daemon, wait and paste the whole block again: what it has
 done it does not do twice. The daemon can be the old build's, which is opening its own folder. Do not run the

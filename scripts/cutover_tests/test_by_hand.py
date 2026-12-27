@@ -12,7 +12,10 @@ from cutover_run.system.locks import LOCK_WAIT
 from cutover_run.system.programs import READ_LIMIT, READ_TRIES
 from cutover_testing.case import CutoverTest
 from cutover_testing.machine import is_running, wait_until
-from cutover_testing.states import BEFORE_FORWARD, CONVERTED, FORWARD_COPIED, FORWARD_EXCHANGED, FORWARD_LINKED, FORWARD_RENAMED, NEW_PAIR
+from cutover_testing.states import (
+    BACK_EXCHANGED, BACK_RENAMED, BEFORE_FORWARD, CONVERTED, DIRECTIONS, FORWARD_COPIED, FORWARD_EXCHANGED, FORWARD_LINKED,
+    FORWARD_RENAMED, NEW_PAIR,
+)
 from cutover_testing.steps_by_hand import BY_HAND, StepsByHand
 
 
@@ -98,6 +101,23 @@ class StepsByHandWithoutAKill(CutoverTest):
         (aside,) = machine.data.parent.glob("fwd.stray-*")
         self.assertEqual({path.name: path.read_text() for path in aside.iterdir()}, stray)
         self.assertEqual(machine.standing(), {"data": "original", "fwd": "old"})
+
+    def test_a_finish_stops_at_the_first_command_that_fails_and_goes_on_from_there_once_that_is_mended(self):
+        for direction, standing, taken in (
+            ("forward", FORWARD_EXCHANGED, "data.old"),
+            ("forward", FORWARD_RENAMED, "fwd.old"),
+            ("back", BACK_EXCHANGED, "data.new"),
+            ("back", BACK_RENAMED, "fwd.new"),
+        ):
+            with self.subTest(direction=direction, taken=taken):
+                machine = self.machine("ankurah-0.10", standing)
+                steps = StepsByHand(self, machine)
+                # A link that leads nowhere: the block finds nothing under the name, and cannot give the name either.
+                machine.path(taken).symlink_to(machine.home / "nowhere")
+                steps.run(f"Finish `{direction}`", complains=True)
+                self.assertEqual(machine.standing(), standing)
+                machine.path(taken).unlink()
+                steps.finish(direction)
 
     def test_no_command_changes_a_folder_that_is_not_the_one_it_is_for(self):
         for heading, standing in (
