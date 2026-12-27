@@ -1,6 +1,7 @@
 //! What becomes of the fixture's records under fwd's plan.
 
 mod found;
+mod intentions;
 mod messages;
 
 use std::collections::{BTreeMap, BTreeSet};

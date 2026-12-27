@@ -1,13 +1,19 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use ankurah::core::storage::StorageEngine;
+use ankurah::policy::DEFAULT_CONTEXT;
 use ankurah::EntityId;
+use ankurah_storage_sqlite::SqliteStorageEngine;
+use fwd_core::durable;
+use fwd_core::model::FormerId;
+use fwd_core::project_graph::NodeGraph;
 
 use crate::carry::c8df01cc::shapes::{PropertyId, Value as Old};
 use crate::carry::translation::Present;
 use crate::fwd::added::tests::form;
 use crate::fwd::former::own::Own;
 use crate::fwd::plan::not_carried::WhyLeft;
-use crate::testing::converted::{Converted, FIXTURE, UNMARKED};
+use crate::testing::converted::{on_a_copy, Converted, FIXTURE, UNMARKED};
 
 /// What the former ids that were made say: the old id, with the project and the record.
 fn said(converted: &Converted) -> BTreeMap<String, (EntityId, EntityId)> {
@@ -75,6 +81,24 @@ fn one_that_is_made_has_the_form_of_one_that_fwd_made() {
     assert_eq!(carried.len(), 8);
     let made: Vec<_> = FIXTURE.conversion.added.in_any_order.iter().map(form).collect();
     assert!(carried.iter().chain(&made).all(|form| *form == carried[0]), "{:?} and {:?}", carried[0], made[0]);
+}
+
+/// fwd reads those that a run makes beside those that it makes itself.
+#[test]
+fn one_that_is_made_has_the_form_of_one_that_fwd_on_the_new_format_makes() {
+    let made = &FIXTURE.conversion.added.in_any_order[0];
+    let of_fwd = on_a_copy(&FIXTURE.store(), |copy| async move {
+        let node = durable::open(SqliteStorageEngine::open(&copy).await.unwrap()).await.unwrap();
+        let projects = NodeGraph::new(node.context_async(DEFAULT_CONTEXT).await.unwrap()).projects().await.unwrap();
+        let transaction = projects[0].begin();
+        let former = made.entity_id.to_base64();
+        let former_id = FormerId { project: projects[0].project(), former, record: projects[0].record() };
+        let record = transaction.create(&former_id).await.unwrap().id();
+        transaction.commit().await.unwrap();
+        SqliteStorageEngine::open(&copy).await.unwrap().dump_entity_events(record).await.unwrap()
+    });
+    let [of_fwd] = &of_fwd[..] else { panic!("{} events", of_fwd.len()) };
+    assert_eq!(form(made), form(&of_fwd.payload));
 }
 
 #[test]
