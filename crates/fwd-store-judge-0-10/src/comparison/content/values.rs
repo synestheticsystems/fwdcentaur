@@ -7,7 +7,7 @@ use serde_json::Value as Json;
 
 use crate::definitions::{own_property, Translation};
 use crate::findings::{Check, Findings, Pair};
-use crate::json_text;
+use crate::raw_bytes::json_text;
 use crate::store::{Event, Id, Property, Store, Value};
 
 mod anchor_keys;

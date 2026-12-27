@@ -11,8 +11,7 @@ use std::path::{Path, PathBuf};
 
 use crate::comparison::JsonIds;
 use crate::findings::{Check, Findings, Side};
-use crate::json_text;
-use crate::sha256;
+use crate::raw_bytes::{json_text, sha256};
 use crate::store::{FileError, SIDECARS};
 
 mod listing;

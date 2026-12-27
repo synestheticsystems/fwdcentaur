@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use super::faults_with_value;
 use crate::findings::Check;
-use crate::sha256;
+use crate::raw_bytes::sha256;
 use crate::store::{BuiltInProperty, Component, Event, Id, Operation, Property, Store, Value};
 use crate::test_stores::carried::{carried, entries, faults, own_property, partner, record, Events, OLD};
 

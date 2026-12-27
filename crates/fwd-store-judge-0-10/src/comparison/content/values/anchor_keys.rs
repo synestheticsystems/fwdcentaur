@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use crate::definitions::own_property;
-use crate::sha256;
+use crate::raw_bytes::sha256;
 use crate::store::{Event, Id, Property, Store, Value};
 
 /// The key of an anchor and the properties that it is made of. The old catalog may lack one of these: the key is then

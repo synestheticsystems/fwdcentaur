@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use rusqlite::types::Value as Sql;
 
 use crate::findings::{Check, Findings, Side};
-use crate::json_text;
+use crate::raw_bytes::json_text;
 use crate::store::{
     property_of_column, Column, Component, FileError, Format, Id, NewFormat, Property, Record, Store, StoreFile, Value,
 };
