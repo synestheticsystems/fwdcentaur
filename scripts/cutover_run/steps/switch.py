@@ -79,7 +79,13 @@ def switch(machine, hop, back_up, make_incoming, install, uninstall, resting_fol
             # Clients may have written to the new daemon since it answered: undoing now would
             # strand those writes in the resting folder. So the failure is reported, not undone.
             say(f"FAILED AFTER THE SWITCH: {in_words(error)}")
-            say(f"{in_place} is in place and serving: {machine.data} with {machine.installed}; clients may already have written to it")
+            ended = progress.daemon.poll()
+            if ended is None:
+                say(f"{in_place} is in place and serving: {machine.data} with {machine.installed}; clients may already have written to it")
+            else:
+                say(f"{in_place} is in place, but its daemon has ended: {machine.data} with {machine.installed}; clients may already have written to it")
+                say(f"the daemon it started exited with status {ended} after it had answered; any fwd command starts it again")
+                say_where_its_log_is(machine.data)
             say(what_next)
             bootstrap.release()
             sys.exit(1)

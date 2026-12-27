@@ -9,7 +9,7 @@ crash, a power cut) it undoes nothing, and an undo can fail too. What it said la
 | that a path `exists already`, or that one `is missing, so there is nothing to go back to`; or, on a line with no time before it, another reason not to begin, such as `does not run` or `no daemon answers through` | What stood there before the run, which began nothing. | [When a run refuses to begin](#when-a-run-refuses-to-begin) |
 | `nothing was changed, and the daemon was not stopped`, or `nothing is switched over` | The folder and the `fwd` from before the run. | [When a run undid itself](#when-a-run-undid-itself) |
 | `done`, and before it a line that begins `to read` | The pair that the run was to put in place, with its daemon at work. | [Check what the daemon hosts](#check-what-the-daemon-hosts), which says what each such line means |
-| `FAILED AFTER THE SWITCH` | The pair that the run was to put in place, with its daemon at work. | [When it failed after the switch](#when-it-failed-after-the-switch) |
+| `FAILED AFTER THE SWITCH` | The pair that the run was to put in place, with its daemon at work unless the script says that it has ended. | [When it failed after the switch](#when-it-failed-after-the-switch) |
 | `THE UNDO FAILED`, or none of these, since it was killed | The screen does not say. | Steps 1 to 3, which follow, and then [a kill during `forward`](#a-kill-during-forward) or [during `back`](#a-kill-during-back) |
 
 In every case [name the paths](#1-name-the-paths) first. `cutover.py --help` numbers the steps that the tables
@@ -142,15 +142,17 @@ A `forward` that is run again is given another `--report`, and
 ## When it failed after the switch
 
 It says `FAILED AFTER THE SWITCH`, and then which pair `is in place and serving`: the new one after a `forward`,
-the previous one after a `back`. The switch is made. Its daemon has answered, so commands can have written to
-the folder since, and the script undid nothing. Do not run the same command again, do not undo anything by
-hand, and move no folder: after a `forward` the original is at `$data.c8df01cc`.
+the previous one after a `back`. Or it says that the pair `is in place, but its daemon has ended`. Either way the
+switch is made. Its daemon has answered, so commands can have written to the folder since, and the script undid
+nothing. Do not run the same command again, do not undo anything by hand, and move no folder: after a `forward` the
+original is at `$data.c8df01cc`.
 
 | It says | What that means |
 | --- | --- |
 | `counts shrank in` a project | After a `forward` the daemon reads fewer tasks or decisions than the one before it. A session can have moved a task with `fwd task move` in between: look for that task in the project it can have gone to. If it is nowhere, this is a fault. |
 | that projects are `missing` | After a `forward` the daemon does not host a project that the one before it did. This is a fault, unless a session took the project out of `$data/projects.toml` meanwhile. |
 | that the daemon `could not open` so many projects | This is a fault. The line has the error of each. |
+| that the daemon it started exited with a status `after it had answered` | The daemon ended while the script made its check, so the reason for which that failed can be this alone. 0 or -15 is an end that was asked for, by `fwd daemon stop` or a plain `kill`, and -9 is a `kill -9`, by a person or by a Mac that is short of memory. Neither is a fault of the folder. With any other number the daemon broke off by itself: read the end of `$data/daemon.log`, which has its reason. The first command of the check starts the daemon again. |
 | anything else, such as a command that `had not ended after` so many seconds | The script's check did not come to its end. No fault is known. |
 
 Make [the check](#check-what-the-daemon-hosts) by hand, and then:

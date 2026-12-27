@@ -103,6 +103,22 @@ class RunsThatFail(CutoverTest):
                         self.assert_said_as_the_steps_by_hand_have_it("going back is your decision:", ended.said, "When it failed after the switch")
                     self.assert_rests(machine, changes[-1][2], serving=build)
 
+    def test_a_daemon_that_ended_after_it_had_answered_is_not_said_to_serve(self):
+        for direction, (_, changes, _, incoming) in DIRECTIONS.items():
+            with self.subTest(direction=direction):
+                machine = self.switchable("ankurah-0.10", direction)
+                machine.faults = [f"{getattr(machine, incoming)}:ends-the-daemon-at-graph"]
+                ended = machine.cutover(direction)
+                self.assertEqual(ended.status, 1, ended.said)
+                self.assertNotIn("and serving", ended.said)
+                for words in ("FAILED AFTER THE SWITCH", "is in place, but its daemon has ended"):
+                    self.assert_said_as_the_steps_by_hand_have_it(words, ended.said)
+                self.assert_said_as_the_steps_by_hand_have_it("after it had answered", ended.said, "When it failed after the switch")
+                self.assertIn("the daemon it started exited with status 0 after it had answered", ended.said)
+                self.assertIn(f"is at the end of {machine.data / 'daemon.log'}", ended.said)
+                self.assert_rests(machine, changes[-1][2])
+                StepsByHand(self, machine).check(incoming)
+
     def test_a_write_made_before_the_script_saw_the_daemon_answer_is_kept_by_the_undo(self):
         for hop in HOPS:
             for direction, incoming, written in (("forward", "data.new", "new"), ("back", "data.old", "old")):

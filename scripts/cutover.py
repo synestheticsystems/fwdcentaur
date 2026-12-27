@@ -76,8 +76,8 @@ that takes; another signal kills the tool.
 Every call of fwd has a limit, since a command that hangs would else hold the locks for good. One that
 only reads is made again when it gives no answer, three times in all; one that can write is not.
 Once the new daemon has answered, clients may have written to it, so a failure in step 9 is
-reported and the new pair is left in place; going back is the person's decision, and the command for
-it is printed.
+reported and the new pair is left in place, with a word on its daemon where that has ended meanwhile;
+going back is the person's decision, and the command for it is printed.
 Run one hop at a time, and go back across the later hop before the earlier one.
 A SIGKILL runs no undo: what it leaves at the step it cut off is finished or undone by hand. What
 that is at each step of `forward` and of `back`, and the commands that finish or undo it, are read
