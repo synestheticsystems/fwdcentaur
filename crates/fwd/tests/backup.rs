@@ -367,10 +367,17 @@ async fn keep_removes_the_oldest_backups_of_this_data_folder_and_nothing_else() 
 /// The folder of the backup `taken`, whose manifest now says format 1, as a build before this one wrote
 /// it.
 fn written_as_format_1(taken: &Value) -> Result<PathBuf> {
+    with_in_its_manifest(taken, json!({"format": 1}))
+}
+
+/// The folder of the backup `taken`, whose manifest now has each of `values`.
+fn with_in_its_manifest(taken: &Value, values: Value) -> Result<PathBuf> {
     let backup = PathBuf::from(taken["backup"].as_str().expect("the backup's folder"));
     let manifest = backup.join("backup.json");
     let mut written: Value = serde_json::from_slice(&std::fs::read(&manifest)?)?;
-    written["format"] = 1.into();
+    for (key, value) in values.as_object().expect("an object") {
+        written[key] = value.clone();
+    }
     std::fs::write(&manifest, serde_json::to_vec(&written)?)?;
     Ok(backup)
 }
@@ -414,13 +421,15 @@ fn a_backup_in_another_format_takes_no_place_among_those_kept() -> Result<()> {
 /// Two data folders may back up into one folder, and two machines into one that is synced: what is said
 /// of backups in another format is of this data folder's alone.
 #[test]
-fn another_data_folders_backup_in_another_format_is_not_spoken_of() -> Result<()> {
+fn another_data_folders_or_machines_backup_in_another_format_is_not_spoken_of() -> Result<()> {
     let root = Scratch::new()?;
     let (paths, _) = setup(&root, "data", &["widgets"])?;
     let (elsewhere, _) = setup(&root, "elsewhere", &["gadgets"])?;
     let backups = root.path().join("synced");
     let to = ["admin", "backup", "--to", backups.to_str().expect("utf-8")];
     written_as_format_1(&printed(&fwd(&elsewhere, &to).output()?)?)?;
+    let on_another_machine = json!({"format": 1, "host": "another-machine"});
+    with_in_its_manifest(&printed(&fwd(&paths, &to).output()?)?, on_another_machine)?;
     let taken = printed(&fwd(&paths, &to).output()?)?;
     assert!(taken.get("other_format_left").is_none(), "{taken}");
     Ok(())
