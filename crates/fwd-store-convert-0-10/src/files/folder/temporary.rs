@@ -34,7 +34,7 @@ impl TemporaryFolder {
     }
 
     /// Gives the folder the name `destination`, where nothing is yet, and the permissions of `like`, unless the run
-    /// is asked to end before it has that name.
+    /// is asked to end by its last look, right before the rename. What is asked after that look no longer ends it.
     pub fn become_the(self, destination: &Path, like: &Path, stop: Stop) -> Result<(), FolderError> {
         let permissions: Permissions = fs::metadata(like).map_err(FileError::at(like))?.permissions();
         fs::set_permissions(&self.path, permissions).map_err(FileError::at(&self.path))?;
@@ -42,7 +42,7 @@ impl TemporaryFolder {
         if is_there(destination)? {
             return Err(FolderError::Exists(destination.to_owned()));
         }
-        // The last thing before the name: once the folder has that, the run has ended well.
+        // The last thing before the rename: once the folder has its name, the run has ended well.
         stop.look()?;
         fs::rename(&self.path, destination).map_err(FileError::at(destination))?;
         mem::forget(self);

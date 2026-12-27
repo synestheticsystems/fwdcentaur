@@ -48,8 +48,10 @@ makes the new data folder. Nothing gets the name `--to` before all of this is do
    alone. What is written into a file after it was read, with no new name beside it, is not seen, and what is
    written once that last look has begun need not be.
 
-A run that fails, or that SIGINT, SIGTERM or SIGHUP asks to end, leaves nothing but its report: it ends every
-program that it started and removes what it made. One that is killed can leave the copy at
+A run that fails, or that SIGINT, SIGTERM or SIGHUP asks to end, leaves nothing but its report: it kills every
+program that it started, waits without a limit until each is gone, and removes what it made. It looks for such a signal
+for the last time right before the new folder gets its name: one that comes after that look no longer ends the run,
+which then ends well. A run that is killed can leave the copy at
 `<to>.check-<its process's id>`, with a daemon on it, the new folder as far as it came at
 `<to>.partial-<its process's id>`, and a copy of the store in the report.
 

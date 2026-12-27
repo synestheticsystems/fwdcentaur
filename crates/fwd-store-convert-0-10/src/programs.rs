@@ -160,7 +160,8 @@ impl Drop for Running {
         if self.wait_until_over().is_ok() {
             self.kill_group();
         }
-        // This ends, since nothing keeps a killed process, and what the program had open is closed then.
+        // Neither wait has a limit: a killed program that is in a call of the system which does not return is there
+        // until it does. What the program had open is closed only then, and a folder that it works in is to stay so long.
         let _ = self.program.wait();
     }
 }
