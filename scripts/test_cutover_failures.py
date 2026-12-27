@@ -6,6 +6,7 @@ import cutover
 from cutover_testing.case import CutoverTest, undone
 from cutover_testing.machine import Ended, PROJECT, SCRIPT, wait_until
 from cutover_testing.states import BEFORE_FORWARD, CONVERTED, DIRECTIONS
+from cutover_testing.steps_by_hand import StepsByHand
 
 
 def the_way_back(machine):
@@ -20,7 +21,7 @@ class RunsThatFail(CutoverTest):
             for faults, converter_does, reason, standing in (
                 ([("old", "backup-fails")], "", "this backup is made to fail", BEFORE_FORWARD),
                 ([], "fails", "the conversion failed: this conversion is made to fail,\nfor a reason that has a line of its own", BEFORE_FORWARD),
-                ([], "edits-the-index", "these files changed during the conversion, so nothing is switched; run it again: projects.toml", CONVERTED),
+                ([], "edits-the-index-at-its-end", "these files changed during the conversion, so nothing is switched; run it again: projects.toml", CONVERTED),
                 ([("new", "refuses")], "", "the daemon it started exited with status 1", CONVERTED),
                 ([("new", "silent")], "", "the daemon it started did not answer within 1 s", CONVERTED),
             ):
@@ -29,9 +30,21 @@ class RunsThatFail(CutoverTest):
                     machine.faults, machine.converter_does = [f"{getattr(machine, build)}:{fault}" for build, fault in faults], converter_does
                     ended = machine.cutover("forward", start_wait=1 if ("new", "silent") in faults else None)
                     self.assertIn(reason, ended.said)
-                    if converter_does == "edits-the-index":
-                        self.assert_said_as_the_steps_by_hand_have_it("these files changed during the conversion", ended.said)
                     self.assert_undone(machine, ended, standing)
+
+    def test_a_write_beside_the_stores_during_the_conversion_ends_a_run_that_is_only_made_again(self):
+        for converter_does, words, standing in (
+            ("edits-the-index", "is not as it was when the run began", BEFORE_FORWARD),
+            ("edits-the-index-at-its-end", "these files changed during the conversion", CONVERTED),
+        ):
+            with self.subTest(converter_does=converter_does):
+                machine = self.switchable("ankurah-0.10", "forward")
+                machine.converter_does = converter_does
+                ended = machine.cutover("forward")
+                self.assert_said_as_the_steps_by_hand_have_it(words, ended.said)
+                self.assert_undone(machine, ended, standing)
+                machine.converter_does = ""
+                StepsByHand(self, machine).finish("forward")
 
     def test_the_log_of_a_daemon_that_does_not_start_is_named_where_the_undo_leaves_it(self):
         for direction, (_, _, _, incoming) in DIRECTIONS.items():

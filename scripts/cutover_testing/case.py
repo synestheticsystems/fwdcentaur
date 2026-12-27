@@ -66,9 +66,9 @@ class CutoverTest(unittest.TestCase):
         self.assertIn("this daemon is made to refuse its folder", Path(named[0]).read_text())
 
     def assert_said_as_the_steps_by_hand_have_it(self, words, said):
-        """What a person looks up in the table of the runs that undid themselves is what the run said."""
+        """What a person looks up in the file is what the run said."""
         self.assertIn(words, said)
-        self.assertIn(f"`{words}`", BY_HAND.read_text())
+        self.assertTrue(f"`{words}`" in BY_HAND.read_text(), f"the steps by hand do not quote {words!r}")
 
     def assert_names_its_steps(self, machine, said):
         """What a run says sends a person to the steps of its own hop, by that hop's own names."""

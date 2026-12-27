@@ -61,12 +61,27 @@ class StepsByHandWithoutAKill(CutoverTest):
         StepsByHand(self, machine).run("Undo `forward`")
         self.assertEqual(machine.standing(), {"data": "original", "fwd": "old", "data.aside": "converted"})
 
+    def test_a_new_store_in_the_original_folder_is_moved_aside_whole_once_nothing_has_it_open(self):
+        machine = self.machine("ankurah-0.10")
+        stray = {name: f"what is in {name}" for name in ("store-0.10.sqlite", "store-0.10.sqlite-wal", "store-0.10.sqlite-shm")}
+        for name, text in stray.items():
+            (machine.data / name).write_text(text)
+        steps = StepsByHand(self, machine)
+        with open(machine.data / "store-0.10.sqlite-wal"):
+            self.assertIn(f" {os.getpid()} ", steps.run("Move a stray new store aside", does="nothing"))
+        steps.run("Move a stray new store aside")
+        self.assertEqual(sorted(path.name for path in machine.data.iterdir()), ["projects.toml", "store.sqlite"])
+        (aside,) = machine.data.parent.glob("fwd.stray-*")
+        self.assertEqual({path.name: path.read_text() for path in aside.iterdir()}, stray)
+        self.assertEqual(machine.standing(), {"data": "original", "fwd": "old"})
+
     def test_no_command_changes_a_folder_that_is_not_the_one_it_is_for(self):
         for heading, standing in (
             ("Finish `forward`", CONVERTED),
             ("Undo `forward`", CONVERTED),
             ("Finish `back`", NEW_PAIR),
             ("Move a converted folder aside", FORWARD_EXCHANGED),
+            ("Move a stray new store aside", NEW_PAIR),
         ):
             with self.subTest(heading=heading):
                 machine = self.machine("ankurah-0.10", standing)

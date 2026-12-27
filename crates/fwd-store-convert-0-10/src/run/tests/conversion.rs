@@ -1,7 +1,7 @@
 //! A conversion from end to end, with programs that stand in for the old build of fwd and for the judge: what it
 //! leaves where it ends well, and that it leaves nothing where it does not.
 
-use std::os::unix::fs::PermissionsExt;
+use std::os::unix::fs::{symlink, PermissionsExt};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use super::*;
@@ -230,6 +230,17 @@ fn every_file_has_its_checksum_taken_before_the_index_of_projects_is_read() {
 }
 
 #[test]
+fn a_folder_that_is_refused_as_it_is_opened_leaves_no_report() {
+    let [old_fwd, judge] = plain();
+    let asked = Asked::small(old_fwd, judge);
+    let link = fs::canonicalize(&asked.given.from).unwrap().join("projects/link");
+    symlink("daemon.toml", &link).unwrap();
+    let refused = asked.convert().unwrap_err();
+    assert!(matches!(&refused, RunError::Folder(FolderError::Special(met)) if *met == link), "{refused:?}");
+    assert!(!asked.given.report.exists());
+}
+
+#[test]
 fn a_folder_with_something_left_to_migrate_is_refused_with_the_answer_in_the_report() {
     let old_fwd = StandIn::for_the_old_build().on("migrate", "echo '{\"assigned\": [\"a title\"]}'; exit 0");
     let asked = Asked::small(old_fwd, StandIn::for_the_judge());
@@ -249,6 +260,7 @@ fn a_folder_that_the_judge_does_not_pass_is_not_left() {
     let refused = asked.convert().unwrap_err();
     assert!(matches!(refused, RunError::Judge(JudgeError::Status(_))), "{refused:?}");
     asked.assert_nothing_made();
+    assert_eq!(files_of_the_run(&asked.given.report)[REFUSALS], format!("{refused}\n").as_bytes());
 }
 
 #[test]

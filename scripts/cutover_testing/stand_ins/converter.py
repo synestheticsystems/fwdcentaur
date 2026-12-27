@@ -4,7 +4,8 @@ It writes what it was called with, and whether cutover.py held both daemon locks
 folder STAND_IN_RECORD names. The tool of a judged hop also has the folder judged, and leaves its
 report and a signpost at the old store's name. STAND_IN_CONVERTER names what else it does: `fails`;
 `warns`, a line on its error stream though it ends well; `edits-the-index`, a write beside the
-stores while it works; `works`, which goes on until it is told to end or until STAND_IN_RECORD holds
+stores while it works, for which the tool of a judged hop refuses the folder, and
+`edits-the-index-at-its-end`, one after its last look; `works`, which goes on until it is told to end or until STAND_IN_RECORD holds
 `finish`; and `never-ends`, which ignores that it is told to end. While a judged one works it has
 what only it can clear away: a copy of the old folder with a daemon of the old build on it, what it
 is making, and the judge."""
@@ -36,9 +37,10 @@ def main():
         sys.exit("this conversion is made to fail,\nfor a reason that has a line of its own")
     if does == "warns":
         print("a copy of the store is left behind", file=sys.stderr)
+    index = given["--from"] / "projects.toml"
+    index_before = index.read_bytes()
     if does == "edits-the-index":
-        with open(given["--from"] / "projects.toml", "a") as index:
-            index.write("# edited\n")
+        edit(index)
     if judged:
         given["--report"].mkdir(mode=0o700)
     staging = given["--to"].with_name(f"{given['--to'].name}.partial-{os.getpid()}")
@@ -52,8 +54,18 @@ def main():
         if not verdict["passed"]:
             sys.exit("the judge refused the folder")
         shutil.copyfile(staging / NEW_STORE, given["--report"] / NEW_STORE)
+        if index.read_bytes() != index_before:
+            shutil.rmtree(staging)
+            sys.exit(f"error: {given['--from']} is not converted: {index} is not as it was when the run began: something writes into the folder")
     print(f"converted {given['--from']}", flush=True)
     staging.rename(given["--to"])
+    if does == "edits-the-index-at-its-end":
+        edit(index)
+
+
+def edit(index):
+    with open(index, "a") as file:
+        file.write("# edited\n")
 
 
 def is_held(path):

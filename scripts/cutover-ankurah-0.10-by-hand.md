@@ -83,11 +83,12 @@ can meet the first and the fourth.
 | --- | --- |
 | the daemon `was asked to stop, and its process is still there` | Both locks are released and nothing is backed up or converted. The script does not signal the daemon. Under load it can need long to end: `ps -p <pid>`, with the id that the script names, shows whether it is still there, and `--stop-wait` gives it more than 300 seconds. If it never ends, `kill <pid>`, and after that `kill -9 <pid>`, which can leave a write-ahead log: the next row. |
 | `store.sqlite-wal is beside a database`, or `-shm` | The last daemon was killed and did not fold its newest writes into the store, so the converter refuses the folder. [Fold in the write-ahead log](#fold-in-a-write-ahead-log). |
-| of the old build, that it `gave no answer`, `did not answer` or `did not end` in so many seconds, or that it `ended with` a status or a signal | A command of the old build, or its daemon, can hang under load or fail as it starts. This one ran on the converter's copy, which is removed, and nothing was written to the data folder. `old-build.txt` in the report's folder has what it printed. Nothing is to be mended: run `forward` again, with another `--report`. The same end a second time is no accident of load, since the command ends with an error of its own where a record cannot be moved, or where that build does not know `fwd admin migrate`. Then the last row holds. |
+| `store-0.10.sqlite are both there`, or `store-0.10.sqlite-wal is beside a database` | Beside the original store lies a new one, or a file of SQLite's of that name. A daemon of the new build makes it when it is still at work while the folders are exchanged under it. The original store is as it was. Do not remove the new one: a command can have written to it. [Move it aside](#move-a-stray-new-store-aside), and run `forward` again. |
+| of the old build, that it `gave no answer`, that `the old build's daemon did not answer`, that it `did not end` in so many seconds, or that it `ended with` a status or a signal | A command of the old build, or its daemon, can hang under load or fail as it starts. This one ran on the converter's copy, which is removed, and nothing was written to the data folder. `old-build.txt` in the report's folder has what it printed. Nothing is to be mended: run `forward` again, with another `--report`. The same end a second time is no accident of load, since the command ends with an error of its own where a record cannot be moved, or where that build does not know `fwd admin migrate`. Then the last row holds. |
 | a command of `fwd` `had not ended after` so many seconds | A command that the script itself runs hung in the same way. The script gives one that only reads 300 seconds and makes it three times (`READ_LIMIT` and `READ_TRIES` in `cutover.py`), and the backup 1800 seconds, once (`BACKUP_LIMIT`). After a backup, [clear a stopped backup](#clear-a-stopped-backup). |
 | the value of a property `is that of event` one, `which stands over event` another `by its id alone` | Two writes of that property did not know of each other, the ids alone say which stands, and by the new ids it would be the other. The line names the record, the property and both events. One more write of that property on that record, with the installed `fwd` and the value it should have, follows both and settles it. |
-| `these files changed during the conversion` | A command wrote the project index or a cache meanwhile. Nothing is to be mended. |
-| anything else that the converter refuses the folder for | `refusals.txt` in the report's folder says each thing. A store that cannot be converted stays as it is, with the installed build, until that is settled. |
+| that a file `is not as it was when the run began`, or `these files changed during the conversion` | Another command wrote the project index or a cache meanwhile. Nothing is to be mended: run `forward` again. After the first of the two no converted folder is left, after the second there is one to move aside. |
+| `the conversion failed`, and none of the rows above | The converter refuses the folder. What it refuses stands after these words, each thing by itself. If the report's folder is there, its `refusals.txt` says the same; if it was the judge that did not pass the new folder, what the judge met is in `judge.txt` and in the folder `judge` there. A folder that is refused as it is opened, for a link in it or a file that SQLite keeps beside a database, has no report. The store stays as it is, and the installed build serves it, until that is settled: do not run `forward` again before. |
 
 ## A kill during `forward`
 
@@ -145,6 +146,23 @@ should. The last command lists `store.sqlite` alone then.
 "$fwd" daemon start
 "$fwd" daemon stop
 ls "$data" | grep '^store'
+```
+
+### Move a stray new store aside
+
+Only where `store.sqlite` in the same folder is the original, and once no daemon has the new one open:
+the block looks for both, and names the process that still has it open. That one is ended with
+`kill <pid>`, and the block is pasted again.
+
+```sh
+stray="$data.stray-$(date +%Y-%m-%dT%H%M%S)"
+if [ "$(head -c 15 "$data/store.sqlite")" != "SQLite format 3" ]; then
+  echo "nothing changed: $data is not the original folder"
+elif lsof -nP "$data"/store-0.10.sqlite* | grep .; then
+  echo "nothing changed: the process above has the new store open"
+else
+  mkdir "$stray" && mv "$data"/store-0.10.sqlite* "$stray" && ls "$stray"
+fi
 ```
 
 ### Move a converted folder aside
