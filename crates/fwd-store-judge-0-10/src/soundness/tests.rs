@@ -8,7 +8,7 @@ use super::check;
 use crate::findings::{Check, Findings, Side};
 use crate::store::{BuiltInProperty, Id, Operation, Origin, Property, Store, Value};
 use crate::test_stores::carried::{entries, own_property, record, text_written, Events, OLD};
-use crate::test_stores::small_store::{creation, faults, faults_after, member, set, store_of, Things};
+use crate::test_stores::small_store::{creation, faults, faults_after, member, set, store_of, without_its_key, Things};
 
 fn faults_of(store: &Store) -> BTreeSet<Check> {
     let mut findings = Findings::default();
@@ -226,4 +226,12 @@ fn an_entry_in_the_engine_s_ordered_maps_is_a_fault_and_an_empty_table_of_them_i
     assert_eq!(faults_after(&Things::new(), table), [].into());
     let entry = format!(r#"{table} INSERT INTO "_ankurah_map" VALUES ('m', x'00', x'00')"#);
     assert_eq!(faults_after(&Things::new(), &entry), [Check::OrderedMapHoldsEntries].into());
+}
+
+#[test]
+fn a_setting_beside_the_version_is_a_fault_and_so_is_a_second_version() {
+    for setting in ["'compacted', '1'", "'protocol_version', '2'"] {
+        let sql = format!(r#"{} INSERT INTO "_ankurah_meta" VALUES ({setting})"#, without_its_key("_ankurah_meta"));
+        assert_eq!(faults_after(&Things::new(), &sql), [Check::SettingBesideTheVersion].into(), "{setting}");
+    }
 }

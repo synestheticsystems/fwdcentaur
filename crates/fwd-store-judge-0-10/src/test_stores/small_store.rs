@@ -161,6 +161,13 @@ pub fn faults_after(things: &Things, sql: &str) -> BTreeSet<Check> {
     faults(&path)
 }
 
+/// The SQL that makes a table anew without the key that keeps a row from standing in it twice.
+pub fn without_its_key(table: &str) -> String {
+    format!(
+        r#"ALTER TABLE "{table}" RENAME TO "keyed"; CREATE TABLE "{table}" AS SELECT * FROM "keyed"; DROP TABLE "keyed";"#
+    )
+}
+
 /// The creation event that `nonce` alone tells from others that do the same.
 pub fn creation(nonce: u8, operations: Vec<Operation>) -> Event {
     Event::genesis_from_parts([nonce; 32], u64::from(nonce), AuthorId::Unknown, OperationSet(operations))

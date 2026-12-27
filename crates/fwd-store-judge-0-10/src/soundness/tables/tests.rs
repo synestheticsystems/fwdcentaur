@@ -1,5 +1,5 @@
 use crate::findings::Check;
-use crate::test_stores::small_store::{faults_after, Things};
+use crate::test_stores::small_store::{faults_after, without_its_key, Things};
 
 #[test]
 fn a_store_laid_out_as_the_engine_lays_it_out_has_no_fault() {
@@ -52,6 +52,20 @@ fn a_present_value_without_a_column_is_a_fault() {
 }
 
 #[test]
+fn a_property_that_the_map_of_columns_spells_in_a_second_way_is_a_fault() {
+    let sql = r#"ALTER TABLE "thing" ADD COLUMN "other"; UPDATE "thing" SET "other" = "count";
+                 INSERT INTO "_ankurah_sqlite_column_map" SELECT "model_key", ' ' || "property_key", 'other'
+                 FROM "_ankurah_sqlite_column_map" WHERE "column_name" = 'count'"#;
+    assert_eq!(faults_after(&Things::new(), sql), [Check::Undecodable].into());
+}
+
+#[test]
+fn a_record_s_id_that_the_map_of_columns_puts_elsewhere_is_a_fault() {
+    let sql = r#"UPDATE "_ankurah_sqlite_column_map" SET "column_name" = 'key' WHERE "column_name" = 'id'"#;
+    assert_eq!(faults_after(&Things::new(), sql), [Check::IdInAnotherColumn].into());
+}
+
+#[test]
 fn a_membership_that_the_engine_s_list_lacks_or_has_beside_is_a_fault() {
     let things = Things::new();
     let gone = format!(r#"DELETE FROM "_ankurah_entity_model" WHERE "entity_id" = '{}'"#, things.first);
@@ -76,13 +90,6 @@ fn a_component_s_table_without_a_member_or_with_a_stranger_is_a_fault() {
         [Check::TableRowsNotTheMembers].into(),
         "a component whose table is not there"
     );
-}
-
-/// Makes a table anew without the key that keeps a row from standing in it twice.
-fn without_its_key(table: &str) -> String {
-    format!(
-        r#"ALTER TABLE "{table}" RENAME TO "keyed"; CREATE TABLE "{table}" AS SELECT * FROM "keyed"; DROP TABLE "keyed";"#
-    )
 }
 
 #[test]

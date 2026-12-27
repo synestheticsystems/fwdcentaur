@@ -41,6 +41,9 @@ pub fn check_new(store: &Store, file: &StoreFile, findings: &mut Findings) -> Re
     if file.map_entries()? != 0 {
         findings.in_store(Check::OrderedMapHoldsEntries, Side::New, None, None);
     }
+    for setting in file.settings_beside_the_version()? {
+        findings.in_store(Check::SettingBesideTheVersion, Side::New, None, Some(setting));
+    }
     check_catalog(store, findings);
     for (id, record) in &store.records {
         if let Some(state) = &record.state {

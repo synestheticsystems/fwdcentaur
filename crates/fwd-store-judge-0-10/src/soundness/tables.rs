@@ -26,7 +26,7 @@ pub fn check_tables(store: &Store, file: &StoreFile, side: Side, findings: &mut 
 /// and in each component's table every present value of every member.
 pub fn check_rows(store: &Store, file: &StoreFile, findings: &mut Findings) -> Result<(), FileError> {
     check_memberships(store, findings);
-    let columns = columns_by_component(file, findings)?;
+    let columns = columns_by_component(store, file, findings)?;
     let none = BTreeMap::new();
     let mut members: BTreeMap<Component, BTreeSet<Id>> = BTreeMap::new();
     for (id, record) in &store.records {
@@ -63,18 +63,25 @@ fn check_memberships(store: &Store, findings: &mut Findings) {
     }
 }
 
+/// The column of the record's own id in the table of every component.
+const ID_COLUMN: &str = "id";
+
 /// The column of each property in the table of each component. The record's own id has one everywhere,
 /// which the rows are found by.
 type Columns = BTreeMap<Component, BTreeMap<Property, String>>;
 
-fn columns_by_component(file: &StoreFile, findings: &mut Findings) -> Result<Columns, FileError> {
+fn columns_by_component(store: &Store, file: &StoreFile, findings: &mut Findings) -> Result<Columns, FileError> {
     let mut columns = Columns::new();
     for row in file.property_columns()? {
         match (NewFormat::component(&row.component), property_of_column(&row.property)) {
             (Ok(component), Ok(Some(property))) => {
                 columns.entry(component).or_default().insert(property, row.column);
             }
-            (Ok(_), Ok(None)) => {}
+            (Ok(_), Ok(None)) if row.column == ID_COLUMN => {}
+            (Ok(component), Ok(None)) => {
+                let name = format!("{}.{}", store.catalog.name_of_component(component), row.column);
+                findings.in_store(Check::IdInAnotherColumn, Side::New, None, Some(name));
+            }
             _ => findings.in_store(Check::Undecodable, Side::New, None, Some("a key of the map of columns".to_owned())),
         }
     }

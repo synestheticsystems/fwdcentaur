@@ -150,6 +150,13 @@ impl StoreFile {
         Ok(tables)
     }
 
+    /// The key of each of the engine's settings but for the version, which every store has that could be opened.
+    /// A second version is among them.
+    pub fn settings_beside_the_version(&self) -> Result<Vec<String>, FileError> {
+        let query = format!(r#"SELECT "key" FROM "{META}" ORDER BY "key" IS NOT 'protocol_version'"#);
+        Ok(self.rows(&query, |row| row.get(0))?.into_iter().skip(1).collect())
+    }
+
     /// How many entries the new engine's ordered maps hold; none where the table is not there.
     pub fn map_entries(&self) -> Result<u64, FileError> {
         let query = format!(r#"SELECT count(*) FROM "sqlite_master" WHERE "type" = 'table' AND "name" = '{MAPS}'"#);

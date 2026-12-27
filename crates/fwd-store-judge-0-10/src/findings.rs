@@ -47,11 +47,13 @@ checks! {
     LabelOfTwoComponents => "two components have one label",
     FileDamaged => "SQLite's integrity check does not say ok",
     OrderedMapHoldsEntries => "the engine's ordered maps hold entries, which nothing of fwd's writes",
+    SettingBesideTheVersion => "the engine's settings hold more than the version of its protocol",
     RecordedTwice => "a record has two states, or a membership or a component's table is listed twice",
     MembershipRowsNotOfEvents => "the engine's list of memberships is not what the events add",
     TableRowsNotTheMembers => "a component's table does not have one row for each member",
     ColumnNotThePresentValue => "a column of a component's table does not hold the present value",
     PresentValueWithoutColumn => "a present value has no column in a component's table",
+    IdInAnotherColumn => "the engine's map gives the id of a component's records another column than `id`",
     NamedAfterAnId => "a table or a column is named after an id",
 
     // The folder around the store.
