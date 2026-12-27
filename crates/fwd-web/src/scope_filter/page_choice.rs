@@ -187,13 +187,11 @@ pub fn follow(route: ArcRwSignal<Route>) -> PageScope {
                     // the page picks again once a list that failed has loaded.
                     let failed = FailedLists::read();
                     let scope_of = |named| untrack(|| scope_of(named));
-                    match start_on(&here, store::names_now, failed, scope_of, opening) {
-                        Start::Waits => {}
-                        Start::ForNow(choice) => for_now.set(Some(choice)),
-                        Start::On(choice) => {
-                            kept.set(Some(choice));
-                            route::replace(here.with_scope(choice));
-                        }
+                    let start = start_on(&here, store::names_now, failed, scope_of, opening);
+                    for_now.set(start.for_now());
+                    if let Start::On(choice) = start {
+                        kept.set(Some(choice));
+                        route::replace(here.with_scope(choice));
                     }
                 }
             }
@@ -278,6 +276,17 @@ enum Start {
     ForNow(ScopeChoice),
     /// The page opens on this choice, which is its own from then on.
     On(ScopeChoice),
+}
+
+impl Start {
+    /// The choice the page lists by only for now from this step on ([`lists_by`]): none while it waits,
+    /// also where it listed by one before, as when the read that had failed is made again.
+    fn for_now(self) -> Option<ScopeChoice> {
+        match self {
+            Start::ForNow(choice) => Some(choice),
+            Start::Waits | Start::On(_) => None,
+        }
+    }
 }
 
 /// The choice a page opens on when its route, `here`, names none and the page has none yet: that of
@@ -558,6 +567,18 @@ mod tests {
         assert_eq!(starts(&loaded, NamesNow::Failed), Start::ForNow(Scope(id(1))));
         assert_eq!(starts(&loaded, NamesNow::Waiting), Start::Waits, "the read is made again");
         assert_eq!(starts(&Route::task(id(20)), NamesNow::Record(id(20))), Start::On(Scope(id(2))));
+    }
+
+    /// When the connection comes back, the page asks again about the id whose read failed. It lists by no
+    /// choice until the daemon has answered, as it did before the read was first made, and not by the one
+    /// it listed by while the read had failed.
+    #[test]
+    fn a_page_that_waits_for_its_routes_id_again_lists_by_nothing_it_listed_by_for_now() {
+        let here = Route::task(id(40));
+        let failed = starts(&here, NamesNow::Failed).for_now();
+        assert_eq!(lists_by(RouteChoice::Unnamed, None, failed), Some(Scope(id(1))));
+        let waits = starts(&here, NamesNow::Waiting).for_now();
+        assert_eq!(lists_by(RouteChoice::Unnamed, None, waits), None, "the read is made again");
     }
 
     /// Where a list the page opens by did not load, the choice made without it may be the wrong one: with
