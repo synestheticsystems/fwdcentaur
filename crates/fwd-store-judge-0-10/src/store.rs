@@ -178,6 +178,18 @@ impl Store {
         record.events.iter().map(|at| &self.events[*at])
     }
 
+    /// The event and every one before it on the branches that lead to it, in the order of `events_of`.
+    pub fn history<'a>(&'a self, event: &'a Event) -> impl Iterator<Item = &'a Event> + 'a {
+        let mut history = BTreeMap::new();
+        let mut waiting = vec![event];
+        while let Some(event) = waiting.pop() {
+            if history.insert((event.generation(), event.id), event).is_none() {
+                waiting.extend(event.parents.iter().filter_map(|(_, parent)| self.event(*parent)));
+            }
+        }
+        history.into_values()
+    }
+
     pub fn creation_of<'a>(&'a self, record: &'a Record) -> Option<&'a Event> {
         self.events_of(record).find(|event| event.is_creation())
     }

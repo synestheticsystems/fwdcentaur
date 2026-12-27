@@ -24,9 +24,9 @@ pub struct Descriptions {
     new: Id,
     /// By the old event.
     steps: BTreeMap<Id, DescriptionStep>,
-    /// The old events that set it in two entries, or beside an edit of a text. No rule says what
-    /// they become.
-    unruled: Vec<Id>,
+    /// The old events that set it in a way for which no rule says what they become, each with the check
+    /// that it fails.
+    unruled: Vec<(Id, Check)>,
 }
 
 impl Descriptions {
@@ -44,11 +44,20 @@ impl Descriptions {
 
     fn add_steps(&mut self, old: &Store, record: &Record) {
         let mut before = String::new();
+        let mut last_set = None;
         for event in old.events_of(record) {
             let set: Vec<&Option<Value>> =
                 event.entries().filter(|(property, _)| self.is(**property)).map(|(_, value)| value).collect();
+            if set.is_empty() {
+                continue;
+            }
+            // Of two values set on two branches the later one stands, where a text would merge the two edits.
+            let last = last_set.replace(event.id);
+            if last.is_some_and(|last| !old.history(event).any(|before| before.id == last)) {
+                self.unruled.push((event.id, Check::DescriptionSetOnTwoBranches));
+                continue;
+            }
             match set[..] {
-                [] => {}
                 [value] if event.text_changes().next().is_none() => {
                     let text = value.as_ref().and_then(Value::as_text).unwrap_or_default().to_owned();
                     self.steps.insert(
@@ -57,7 +66,7 @@ impl Descriptions {
                     );
                     before = text;
                 }
-                _ => self.unruled.push(event.id),
+                _ => self.unruled.push((event.id, Check::DescriptionSetTwice)),
             }
         }
     }
@@ -77,13 +86,13 @@ impl Descriptions {
     }
 
     pub fn is_unruled(&self, event: Id) -> bool {
-        self.unruled.contains(&event)
+        self.unruled.iter().any(|(unruled, _)| *unruled == event)
     }
 
     /// Makes the new records' edits again and reads each description after each event that set it.
     pub fn check(&self, old: &Store, new: &Store, pairing: &Pairing, findings: &mut Findings) {
-        for event in &self.unruled {
-            findings.in_store(Check::DescriptionSetTwice, Side::Old, Some(*event), None);
+        for (event, check) in &self.unruled {
+            findings.in_store(*check, Side::Old, Some(*event), None);
         }
         for record in old.records.values() {
             if !old.events_of(record).any(|event| self.steps.contains_key(&event.id)) {

@@ -74,13 +74,5 @@ impl Anchor {
 
 /// The last-writer-wins values that `event` and every event before it in its record's history give.
 fn values_after<'a>(old: &'a Store, event: &'a Event) -> BTreeMap<Property, Option<&'a Value>> {
-    let mut history = BTreeMap::new();
-    let mut waiting = vec![event];
-    while let Some(event) = waiting.pop() {
-        if history.insert((event.generation(), event.id), event).is_none() {
-            waiting.extend(event.parents.iter().filter_map(|(_, parent)| old.event(*parent)));
-        }
-    }
-    let entries = history.into_values().flat_map(Event::entries);
-    entries.map(|(property, value)| (*property, value.as_ref())).collect()
+    old.history(event).flat_map(Event::entries).map(|(property, value)| (*property, value.as_ref())).collect()
 }

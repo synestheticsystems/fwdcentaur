@@ -119,6 +119,7 @@ checks! {
     EntryAdded => "the new event has an entry that the old one does not account for",
     TextEditDiffers => "the new event does not make the old one's edit of the texts",
     DescriptionSetTwice => "an old event sets a description twice, or beside an edit of a text",
+    DescriptionSetOnTwoBranches => "two old events set a description and neither follows the other",
     DescriptionDiffers => "a description after an event is not what the old event set",
 
     // A message's edit and its resolving.

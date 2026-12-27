@@ -92,7 +92,8 @@ event adds beside one another are held as a set, since no reader goes by their o
   cleared values there, which say that nothing had happened and are left out: each is counted. A message that was
   resolved has a word for how that came out, which no old value gives.
 - An intention's description was a value and is a text. After each event that set it, the text must be what
-  the event set.
+  the event set. Two old events that set one intention's and of which neither follows the other are a fault: of two
+  values the later one stands, and a text would merge the two edits.
 - Every other value is the same, a task's `hold` among them, and every edit of a text is the same edit.
 
 And at present each record is in the components, at the head, and with the values and the texts that follow,

@@ -1,3 +1,5 @@
+use std::collections::BTreeSet;
+
 use crate::findings::Check;
 use crate::store::{Entries, Id, Operation, Property, TextChange, Value};
 use crate::test_stores::carried::{
@@ -72,6 +74,52 @@ fn a_description_set_beside_an_edit_of_a_text_is_a_fault_whatever_it_became() {
     old.event(set).operations.push(Operation::Edits(vec![TextChange::read(bytes).unwrap()]));
     let found = faults(&old.store(), &carried(&OLD).store());
     assert!(found.contains(&Check::DescriptionSetTwice), "{found:?}");
+}
+
+/// The checks that do not hold for a store carried by the rules, whose intention "A board survives a storm" has
+/// these events after its last: each an id, the ids it follows, where it does not follow that last one, and what
+/// it sets.
+fn faults_with_events(events: &[(u8, &[u8], Property, &str)]) -> BTreeSet<Check> {
+    let last = OLD.events_of(&OLD.records[&record("A board survives a storm")]).last().unwrap().id;
+    let mut old = Events::of(&OLD);
+    for (id, parents, property, text) in events {
+        let id = Id([*id; 32]);
+        let mut event = old.event_after(last, Entries::from([(*property, Some(Value::Text((*text).to_owned())))]));
+        (event.id, event.hash, event.nonce) = (id, id, id.0);
+        if !parents.is_empty() {
+            let parents = parents.iter().map(|parent| Id([*parent; 32]));
+            event.parents = parents.map(|parent| (old.event(parent).generation(), parent)).collect();
+        }
+        old.events.push(event);
+    }
+    let old = old.store();
+    faults(&old, &carried(&old).store())
+}
+
+#[test]
+fn a_description_set_on_two_branches_is_a_fault_at_whatever_generations_and_ids() {
+    let title = Property::Defined(own_property(&OLD, "cognition.intention", "title"));
+    for (events, at) in [
+        (&[(4, &[][..], description(), "It held"), (6, &[], description(), "It broke")][..], "the lower id first"),
+        (&[(6, &[], description(), "It held"), (4, &[], description(), "It broke")], "the higher id first"),
+        (
+            &[(4, &[], description(), "It held"), (5, &[], title, "The board"), (6, &[5], description(), "It broke")],
+            "one a generation later",
+        ),
+    ] {
+        assert_eq!(faults_with_events(events), [Check::DescriptionSetOnTwoBranches].into(), "{at}");
+    }
+}
+
+#[test]
+fn a_description_set_again_after_a_branch_that_set_something_else_is_no_fault() {
+    let title = Property::Defined(own_property(&OLD, "cognition.intention", "title"));
+    let events: &[(u8, &[u8], Property, &str)] = &[
+        (4, &[], description(), "It held"),
+        (5, &[], title, "The board"),
+        (6, &[4, 5], description(), "It held again"),
+    ];
+    assert_eq!(faults_with_events(events), [].into());
 }
 
 #[test]
