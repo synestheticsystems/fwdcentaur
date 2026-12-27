@@ -266,6 +266,11 @@ else
 fi
 ```
 
+Where the `daemon stop` says that no command reaches the daemon, it names its process and the line that ends it.
+It is most likely the old build's, which a command has started on the converted folder and which has not given up
+yet. End it by that line, or wait until it has given up, and paste the whole block again: what it has done it does
+not do twice.
+
 ### Undo `forward`
 
 Not while the new build's daemon answers: this stops that daemon, and what commands have written to it is then
@@ -305,10 +310,9 @@ else
 fi
 ```
 
-In each of the two that finish, a `daemon stop` that says no command reaches the daemon names its
-process and the line that ends it. It is most likely the old build's, which a command has started on the
-converted folder and which has not given up yet. End it by that line, or wait until it has given up, and
-paste the whole block again: what it has done it does not do twice.
+Where the `daemon stop` says that no command reaches the daemon, wait and paste the whole block again: what it has
+done it does not do twice. The daemon can be the old build's, which is opening its own folder. Do not run the
+`kill` line that is printed then. One of the new build gives up on this folder by itself.
 
 ### Check what the daemon hosts
 
