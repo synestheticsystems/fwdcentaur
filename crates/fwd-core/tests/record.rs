@@ -7,9 +7,10 @@
 //! component the read names; a second node of the same SQLite store reads it, and changes a
 //! component it has not read through the view that names the project, and none the record does not
 //! carry; a change aimed at another project's record is refused, and nothing of its transaction is
-//! written; the two live reads a page keeps hold it through each of its views; and one no project
-//! placed is no record of fwd's. That each read finds an intention whatever it leaves out is tested
-//! in `intention_reads.rs`.
+//! written, as is one aimed at a record that leaves the project while the change waits; the two
+//! live reads a page keeps hold it through each of its views; and one no project placed is no
+//! record of fwd's. That each read finds an intention whatever it leaves out is tested in
+//! `intention_reads.rs`.
 
 // What this suite shares with intention_reads.rs: an intention read whole.
 #[path = "common/whole.rs"]
@@ -18,7 +19,7 @@ mod whole;
 use ankurah::changes::ChangeSet;
 use ankurah::error::{MutationError, RetrievalError};
 use ankurah::signals::{Peek, Subscribe};
-use ankurah::{policy::DEFAULT_CONTEXT, property::Ref, Context, EntityId, LiveQuery};
+use ankurah::{policy::DEFAULT_CONTEXT, property::Ref, Context, EntityId, LiveQuery, View};
 use ankurah_commons::cognition::Intention;
 use ankurah_commons::property::Timestamp;
 use ankurah_commons::records::{Closed, Created, Description, Title, TitleView};
@@ -31,7 +32,10 @@ use fwd_core::model::{Placement, PlacementView, PrincipalKind, Project, TaskView
 use fwd_core::ops::{self, CreateTask};
 use fwd_core::project_graph::{Followed, ProjectGraph, ProjectGraphError, Whose};
 use std::collections::BTreeSet;
+use std::future::{poll_fn, Future};
 use std::path::Path;
+use std::pin::pin;
+use std::task::Poll;
 use std::time::Duration;
 use tokio::sync::mpsc;
 use whole::{held, Whole};
@@ -344,6 +348,37 @@ async fn a_node_that_read_a_record_by_its_placement_alone_changes_a_component_it
     trx.commit().await?;
     let (_, (_, title, ..)): Whole = alpha.get(intention).await?;
     assert_eq!(title.title()?, "Readers keep their places");
+    Ok(())
+}
+
+/// The first change of a component the node has never bound waits while it is bound. A record that
+/// another writer moves to beta meanwhile is refused as beta's: whose it is, is looked at after the
+/// wait. The store is a file, since one in memory has a single connection, which the waiting change
+/// holds.
+#[tokio::test]
+async fn a_record_that_leaves_the_project_while_a_change_of_it_waits_is_refused() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let ctx = node_on(&dir.path().join("fwd.sqlite")).await?;
+    let alpha = ProjectGraph::ensure(ctx.clone(), uuid::Uuid::new_v4(), "alpha").await?;
+    let beta = ProjectGraph::ensure(ctx.clone(), uuid::Uuid::new_v4(), "beta").await?;
+    let ines = ops::ensure_principal(&alpha, "ines", "Ines", PrincipalKind::Human, None).await?;
+    let (placement, _) =
+        intentions::create(&alpha, ines, "Readers keep their place", "The list stays.".into(), None).await?;
+
+    let trx = alpha.begin();
+    let mut change = pin!(trx.edit_part::<unheld::Shelved>(&placement));
+    let begun = poll_fn(|cx| Poll::Ready(change.as_mut().poll(cx).is_pending())).await;
+    assert!(begun, "the change did not wait for the component");
+    let moving = ctx.begin();
+    moving.edit::<Placement>(placement.entity())?.project()?.set(&beta.project())?;
+    moving.commit().await?;
+
+    let refused = change.await.map(|_| ()).expect_err("beta's record");
+    assert!(
+        matches!(refused, ProjectGraphError::OfAnotherProject { record, project }
+            if record == placement.id() && project == beta.record()),
+        "{refused:?}"
+    );
     Ok(())
 }
 
