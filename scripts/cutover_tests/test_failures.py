@@ -56,6 +56,15 @@ class RunsThatFail(CutoverTest):
                 self.assert_has_a_row_by_hand(direction, "the daemon it started exited with status", ended.said)
                 self.assert_names_the_log_of_the_daemon_that_failed(machine, ended.said)
 
+    def test_a_daemon_that_a_signal_ends_as_it_opens_is_told_from_one_that_refuses_its_folder(self):
+        for direction, (_, _, _, incoming) in DIRECTIONS.items():
+            with self.subTest(direction=direction):
+                machine = self.switchable("ankurah-0.10", direction)
+                machine.faults = [f"{getattr(machine, incoming)}:is-killed-as-it-opens"]
+                ended = machine.cutover(direction)
+                self.assert_undone(machine, ended, undone(direction))
+                self.assert_has_a_row_by_hand(direction, f"exited with status {-signal.SIGKILL}", ended.said)
+
     def test_a_new_daemon_that_does_not_host_what_the_old_one_did_is_reported_and_stays(self):
         for direction, (_, changes, _, build) in DIRECTIONS.items():
             # What `back` finds missing was written after the cutover, as far as the script can tell.

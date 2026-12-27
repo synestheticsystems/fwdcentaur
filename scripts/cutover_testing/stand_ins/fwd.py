@@ -210,6 +210,8 @@ def serve():
         time.sleep(3)
     read_store()
     projects = registered()
+    if faulty("is-killed-as-it-opens"):
+        os.kill(os.getpid(), signal.SIGKILL)
     if faulty("refuses"):
         sys.exit("this daemon is made to refuse its folder")
     if faulty("project-error"):
