@@ -7,6 +7,11 @@ use std::process::{Command, Output};
 
 use rusqlite::Connection;
 
+#[path = "../src/test_stores/copy_folder.rs"]
+mod copy_folder;
+
+use copy_folder::copy_folder;
+
 const JUDGE: &str = env!("CARGO_BIN_EXE_fwd-store-judge-0-10");
 
 /// One of the fixture's data folders: `migrated`, or `converted`, which was made of it.
@@ -37,22 +42,8 @@ fn listing(folder: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     files
 }
 
-/// A copy in which everything has the permissions that it has in the fixture, since the judge compares them.
 fn copy(folder: &str, to: &Path) {
     copy_folder(&fixture(folder), to);
-}
-
-fn copy_folder(from: &Path, to: &Path) {
-    std::fs::create_dir(to).unwrap();
-    std::fs::set_permissions(to, std::fs::metadata(from).unwrap().permissions()).unwrap();
-    for entry in std::fs::read_dir(from).unwrap().map(Result::unwrap) {
-        let to = to.join(entry.file_name());
-        if entry.file_type().unwrap().is_dir() {
-            copy_folder(&entry.path(), &to);
-        } else {
-            std::fs::copy(entry.path(), to).unwrap();
-        }
-    }
 }
 
 #[test]

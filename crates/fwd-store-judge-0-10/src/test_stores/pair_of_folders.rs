@@ -19,6 +19,7 @@ use crate::store::{
     TextChange, Value, Writing,
 };
 use crate::test_stores::carried::{fixture_folder, Events, OLD, TABLE};
+use crate::test_stores::copy_folder::copy_folder;
 
 /// The store that the fixture's was carried over to.
 pub static NEW: LazyLock<Store> =
@@ -130,19 +131,6 @@ impl PairOfFolders {
 
     pub fn faults(&self) -> BTreeSet<Check> {
         self.judged().failed_checks().into_keys().collect()
-    }
-}
-
-fn copy_folder(from: &Path, to: &Path) {
-    std::fs::create_dir(to).unwrap();
-    std::fs::set_permissions(to, std::fs::metadata(from).unwrap().permissions()).unwrap();
-    for entry in std::fs::read_dir(from).unwrap().map(Result::unwrap) {
-        let to = to.join(entry.file_name());
-        if entry.file_type().unwrap().is_dir() {
-            copy_folder(&entry.path(), &to);
-        } else {
-            std::fs::copy(entry.path(), to).unwrap();
-        }
     }
 }
 
