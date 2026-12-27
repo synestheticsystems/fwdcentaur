@@ -151,6 +151,11 @@ class StepsByHandWithoutAKill(CutoverTest):
                 machine.path(taken).unlink()
                 steps.finish(direction)
 
+    def test_the_names_that_a_next_run_needs_free_are_cleared_and_the_only_old_binary_is_kept(self):
+        machine = self.machine("ankurah-0.10", {**NEW_PAIR, "fwd.new": "new"})
+        StepsByHand(self, machine).run("Going forward again after `back`")
+        self.assertEqual(machine.standing(), NEW_PAIR)
+
     def test_no_command_changes_a_folder_that_is_not_the_one_it_is_for(self):
         for heading, standing in (
             ("Finish `forward`", CONVERTED),

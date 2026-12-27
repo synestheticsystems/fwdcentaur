@@ -98,7 +98,7 @@ before the look of [step 3](#3-look-into-each-folder). Then go by the first row 
 
 | The look shows | What that is | What is done |
 | --- | --- | --- |
-| the original at `$data`, the old `$fwd`, and the new binary at `$fwd.ankurah-0.10` | A `back` that is done. | Nothing, or [go forward again](#going-forward-again-after-back). If it was a `back` that refused, the pair that it goes to is in place already. |
+| the original at `$data`, the old `$fwd`, and the new binary at `$fwd.ankurah-0.10` | A `back` that is done, or one whose undo was cut off as it began: then a link to the old `$fwd` is at `$fwd.c8df01cc` too. | Nothing, or [go forward again](#going-forward-again-after-back). If it was a `back` that refused, the pair that it goes to is in place already. |
 | the original at `$data`, the old `$fwd`, and a converted folder at `$data.ankurah-0.10` | A `forward` that undid itself, or that was killed before it exchanged the folders. | If it was a `back` that refused, nothing: the pair that it goes to is in place already. If it was a `forward`, [move the converted folder aside](#move-a-converted-folder-aside), and run it again with another `--report`. |
 | the converted folder at `$data`, and the new `$fwd` | A `forward` that is done. | Do not run `forward` again. Make [the check](#check-what-the-daemon-hosts). If it was a `back` that refused, clear the name that it speaks of as for [going forward again](#going-forward-again-after-back), and run `back` again. |
 | the converted folder at `$data`, and the old `$fwd` | A `forward` that was cut off between the folders and the binary. | [Finish `forward`](#finish-forward) or [undo `forward`](#undo-forward), then [the check](#check-what-the-daemon-hosts). |
@@ -375,12 +375,15 @@ which the converter had before it gave the folder its name.
 
 ## Going forward again after `back`
 
-Three names are cleared first. The converted folder that rests at `$data.ankurah-0.10` is
-[moved aside](#move-a-converted-folder-aside): what was written between the two switches is only
-there. The link to the new binary goes, since `forward` does not look for it and the next `back` stops
-on it:
+The names that `forward` and the next `back` need free are cleared first. The converted folder that rests at
+`$data.ankurah-0.10` is [moved aside](#move-a-converted-folder-aside): what was written between the two switches is
+only there. The link to the new binary goes, since `forward` does not look for it and the next `back` stops
+on it. So does a second link to the installed old binary, which an undo of `back` that was cut off can have left
+at `$fwd.c8df01cc` and on which `forward` stops. Under that name the old binary can also be the only one there is,
+beside an installed new one: then it stays.
 
 ```sh
+[ "$fwd.c8df01cc" -ef "$fwd" ] && rm -f "$fwd.c8df01cc"
 rm -f "$fwd.ankurah-0.10"
 ```
 

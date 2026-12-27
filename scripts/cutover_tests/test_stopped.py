@@ -6,7 +6,7 @@ import signal
 from cutover_run.hops import HOPS
 from cutover_testing.case import CutoverTest, IN_THE_UNDO, at, undone
 from cutover_testing.machine import wait_until
-from cutover_testing.states import BEFORE_FORWARD, CONVERTED, DIRECTIONS
+from cutover_testing.states import BEFORE_FORWARD, CONVERTED, DIRECTIONS, NEW_PAIR, OLD_PAIR
 from cutover_testing.steps_by_hand import StepsByHand
 
 LAST_RELEASE = 2  # of the bootstrap lock, once all is checked; the lifetime lock's is before the new daemon starts
@@ -123,6 +123,21 @@ class RunsStopped(CutoverTest):
                     self.assert_rests(machine, standing)
                     if hop == "ankurah-0.10":
                         StepsByHand(self, machine).finish(direction)
+
+    def test_forward_runs_again_after_a_back_whose_undo_was_killed_with_two_names_on_the_old_binary(self):
+        machine = self.switchable("ankurah-0.10", "back")
+        self.make_the_next_daemon_refuse(machine, "back")
+        ended = machine.cutover("back", at("install", "before", "SIGKILL", call=IN_THE_UNDO))
+        self.assertEqual(ended.status, -signal.SIGKILL, ended.said)
+        self.assert_rests(machine, {**OLD_PAIR, "fwd.old": "old"})
+        machine.faults = []
+        steps = StepsByHand(self, machine)
+        steps.run("Move a converted folder aside")
+        steps.run("Going forward again after `back`")
+        machine.start_daemon()
+        ended = machine.cutover("forward", report=machine.home / "another-report")
+        self.assertEqual(ended.status, 0, ended.said)
+        self.assert_rests(machine, NEW_PAIR | {"data.aside": "converted"}, serving="new")
 
     def test_a_signal_during_the_undo_does_not_cut_it_short(self):
         for hop, direction, change, _, _ in self.changes_of_the_undo():
