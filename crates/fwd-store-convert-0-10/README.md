@@ -210,15 +210,24 @@ Ankurah's published engine writes it (`carry::new_store`): it is given the event
 anew. The definitions of the Commons' components come first, those that fwd writes whatever records the store
 has, then the store's own definitions, and then every other record, in the order the old store first wrote
 them. The engine names a component's table and its columns once, at their first use, and names them by an id
-where it finds no definition. Then every record's creation event is given to it once more, in the order of
-rows: that changes no record and writes its rows anew. What is added comes last, the comments in the order of
-their holds' times: a list that goes by a table has them after what was there.
+where it finds no definition. Then each record's rows are written anew, in the order of rows, from the state that
+the store holds, which stays as it is to the byte: Ankurah's own tool takes a store only where each state is the
+one that a replay of the record's events gives. That tool replays events by their ids where they did not know of
+each other, and the import gives them in the order the old store wrote them, so a text that two of them changed
+can come out in other bytes. The state of a record whose events the two orders put differently is therefore the
+one that a new node, in memory, gives when it has them in the tool's order (`carry::new_store::replay`), and its
+events stay in the order they were imported in. What is added comes last, the comments in the order of their
+holds' times: a list that goes by a table has them after what was there.
 
 The store is then read back through the engine. It must hold the events that were written and no others, each
 record with the head and the components that its events give, and as many records and events as were counted
 from the old records and the holds; every state must decode, and every value name the event that wrote it; and
-no table or column may have an id for its name. A warning of Ankurah's while it writes or reads fails the run.
-At the end SQLite checks the file, which is then the whole store: no write-ahead log is left beside it.
+no table or column may have an id for its name. The events of each record are also replayed in a new node, in
+memory and in the order in which Ankurah's own tool replays them, and what the record holds must be what that
+gives, byte for byte. So a store is refused here that the tool would refuse, for a text that says the same in
+other bytes too. The refusal names the record and the backend. A warning of Ankurah's while it writes or reads
+fails the run. At the end SQLite checks the file, which is then the whole store: no write-ahead log is left
+beside it.
 
 ## Where things are
 

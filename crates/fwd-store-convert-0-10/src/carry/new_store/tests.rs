@@ -1,5 +1,7 @@
 //! Small stores, written and then altered as a fault of the engine or of the import could have left them.
 
+mod states;
+
 use std::cell::Cell;
 
 use ankurah::core::property::backend::{LWWBackend, PropertyBackend};
@@ -76,6 +78,37 @@ impl Small {
         write(&self.path(), &self.contents(), Stop::NEVER)
     }
 
+    /// Writes the store and does not read it back.
+    fn write_unread(&self) {
+        let (path, contents) = (self.path(), self.contents());
+        let of_each_record = contents.of_each_record(&[]);
+        log::without_a_warning(import::import(&path, &contents, &of_each_record, Stop::NEVER)).unwrap();
+    }
+
+    /// The order of rows in which every record stands where the translation has it.
+    fn as_translated(&self) -> RowOrder {
+        RowOrder { records: (0..self.translation.records.len()).collect(), contradicted: vec![] }
+    }
+
+    /// How often the writing of the store looks whether the run is to end, once it was seen to end at each look.
+    fn stopped_at_every_look(&self) -> usize {
+        let looks = Cell::new(0);
+        let ending_at = |last: usize| {
+            looks.set(0);
+            let is_last = || looks.replace(looks.get() + 1) == last;
+            let written = write(&self.path(), &self.contents(), Stop::when(&is_last));
+            std::fs::remove_file(self.path()).unwrap();
+            written
+        };
+        ending_at(usize::MAX).unwrap();
+        let every = looks.get();
+        for last in 0..every {
+            assert!(matches!(ending_at(last), Err(NewStoreError::Stopped(_))));
+            assert_eq!(looks.get(), last + 1);
+        }
+        every
+    }
+
     /// The ids of the records in the one table, in the order of its rows.
     fn rows(&self) -> Vec<EntityId> {
         let store = Connection::open(self.path()).unwrap();
@@ -131,23 +164,10 @@ fn a_store_that_is_written_is_one_file_in_which_every_record_stands() {
 
 #[test]
 fn a_store_is_not_written_or_read_any_further_once_the_run_is_to_end() {
-    let small = Small::new();
-    let looks = Cell::new(0);
-    let nth = |last: usize| {
-        looks.set(0);
-        let is_last = || looks.replace(looks.get() + 1) == last;
-        let written = write(&small.path(), &small.contents(), Stop::when(&is_last));
-        std::fs::remove_file(small.path()).unwrap();
-        written
-    };
-    // One before each record is written, and one before each is read back.
-    nth(usize::MAX).unwrap();
-    let every = looks.get();
-    assert_eq!(every, 2 * small.translation.records.len());
-    for last in [0, every / 2 - 1, every / 2, every - 1] {
-        assert!(matches!(nth(last), Err(NewStoreError::Stopped(_))));
-        assert_eq!(looks.get(), last + 1);
-    }
+    let mut small = Small::new();
+    small.row_order = small.as_translated();
+    // One before each record is written, one before its rows are written anew, and one before it is read back.
+    assert_eq!(small.stopped_at_every_look(), 3 * small.translation.records.len());
 }
 
 /// Two events of one generation are told apart by their ids, which are others in the new store. Where the later
@@ -248,6 +268,21 @@ fn what_is_added_stands_after_what_is_carried_and_what_has_an_order_stands_in_it
     let of_the_first = r#"SELECT "name" FROM "berth" WHERE "rowid" = (SELECT min("rowid") FROM "berth")"#;
     let name: String = store.query_row(of_the_first, [], |row| row.get(0)).unwrap();
     assert_eq!(name, "due north");
+}
+
+#[test]
+fn the_events_of_definitions_come_before_those_of_all_other_records() {
+    let mut small = Small::new();
+    let name = PropertyId::EntityId(small.new_id(small.property));
+    let entries = [(name, Some(ankurah::Value::String("south".into())))].into();
+    let components = small.translation.records.last().unwrap().present().components.into_iter().collect();
+    small.added.in_order = vec![NewRecord { entries, text: None, components }.creation([1; 32], 9).unwrap()];
+    let contents = small.contents();
+    let of_each_record = contents.of_each_record(&[]);
+    assert_eq!(of_each_record.len(), contents.records);
+    assert!(of_each_record.is_sorted_by_key(|events| !is_definition(events[0])));
+    let definitions = of_each_record.iter().filter(|events| is_definition(events[0])).count();
+    assert_eq!(definitions, contents.records - small.records.len() - 1);
 }
 
 /// Whoever counts what there is to be counts it otherwise than by the events that are written.
@@ -358,7 +393,7 @@ fn a_table_and_a_column_that_are_named_by_an_id_are_told_of() {
         Ok(())
     };
     log::without_a_warning(before_the_definitions).unwrap();
-    log::without_a_warning(import::import(&small.path(), &small.contents(), Stop::NEVER)).unwrap();
+    small.write_unread();
     let differences = small.not_as_written();
     let [Difference::ColumnNamedByAnId { table, column }, Difference::TableNamedByAnId(named)] = &differences[..]
     else {
