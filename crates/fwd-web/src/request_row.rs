@@ -398,17 +398,17 @@ fn meta(kind: Kind, subject: EntityId, sender: Option<EntityId>, at: Memo<i64>, 
     let ago = move || fmt::ago(at.get());
     let said: AnyView = match kind {
         Kind::Question => (move || {
-            let (_, (_, _, m)) = store::message(subject)?;
-            let task = m.task().ok().flatten().and_then(|t| t.id().ok()).map(Target::Task);
-            let decision = m.decision().ok().flatten().and_then(|d| d.id().ok()).map(Target::Decision);
-            let anchor = m.anchor().ok().flatten().and_then(|a| a.id().ok()).map(Target::Anchor);
-            let scope = m.scope().ok().flatten().and_then(|s| s.id().ok()).map(Target::Scope);
+            let (_, (_, _, routing)) = store::message(subject)?;
+            let task = routing.task().ok().flatten().and_then(|t| t.id().ok()).map(Target::Task);
+            let decision = routing.decision().ok().flatten().and_then(|d| d.id().ok()).map(Target::Decision);
+            let anchor = routing.anchor().ok().flatten().and_then(|a| a.id().ok()).map(Target::Anchor);
+            let scope = routing.scope().ok().flatten().and_then(|s| s.id().ok()).map(Target::Scope);
             let about = task
                 .or(decision)
                 .or(anchor)
                 .or(scope)
                 .map(|target| view! { "about " {lozenges::single(target)} " · " });
-            let priority = m.priority().ok().map(|p| format!("{p} · "));
+            let priority = routing.priority().ok().map(|p| format!("{p} · "));
             Some(view! { {about} {priority} })
         })
         .into_any(),

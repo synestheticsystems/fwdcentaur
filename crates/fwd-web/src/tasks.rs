@@ -127,7 +127,12 @@ struct Row {
 /// What the list is sorted by: a task's status, the work under way first (`fmt::status_rank`), then its
 /// priority, a task with none last, then when it changed, the latest first, and its id last of all,
 /// since the store hands the tasks out in no order.
-fn place(status: TaskStatus, priority: Option<i64>, updated: i64, id: EntityId) -> (u8, i64, Reverse<i64>, EntityId) {
+fn list_order(
+    status: TaskStatus,
+    priority: Option<i64>,
+    updated: i64,
+    id: EntityId,
+) -> (u8, i64, Reverse<i64>, EntityId) {
     (fmt::status_rank(status), priority.unwrap_or(9), Reverse(updated), id)
 }
 
@@ -206,7 +211,7 @@ fn TaskList(selected: Memo<Option<EntityId>>, scope: Memo<Option<ScopeChoice>>) 
                 })
             })
             .collect();
-        rows.sort_by_key(|row| place(row.status, row.priority, row.updated, row.id));
+        rows.sort_by_key(|row| list_order(row.status, row.priority, row.updated, row.id));
         Some(rows)
     };
     // The list, or while it lists no task, why: loading, no tasks at all, or none the filters keep.
@@ -553,7 +558,7 @@ mod tests {
         ];
         let mut handed_out = listed;
         handed_out.reverse();
-        handed_out.sort_by_key(|(status, priority, updated, id)| place(*status, *priority, *updated, *id));
+        handed_out.sort_by_key(|(status, priority, updated, id)| list_order(*status, *priority, *updated, *id));
         assert_eq!(handed_out, listed);
     }
 }

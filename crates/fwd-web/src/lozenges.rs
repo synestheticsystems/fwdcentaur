@@ -782,12 +782,12 @@ fn planned(id: EntityId, parent: Option<EntityId>, leave_out: &'static [Facet]) 
         // What a message was written on, when it opens a thread: a reply carries its thread's
         // task or decision too, which the thread's first message already names.
         let opens_thread = |(_, (said, ..)): &(PlacementView, MessageParts)| said.reply_to().ok().flatten().is_none();
-        if let Some((_, (_, _, m))) = store::message(id).filter(opens_thread) {
+        if let Some((_, (_, _, routing))) = store::message(id).filter(opens_thread) {
             let subjects = [
-                m.task().ok().flatten().and_then(|r| r.id().ok()),
-                m.decision().ok().flatten().and_then(|r| r.id().ok()),
-                m.scope().ok().flatten().and_then(|r| r.id().ok()),
-                m.anchor().ok().flatten().and_then(|r| r.id().ok()),
+                routing.task().ok().flatten().and_then(|r| r.id().ok()),
+                routing.decision().ok().flatten().and_then(|r| r.id().ok()),
+                routing.scope().ok().flatten().and_then(|r| r.id().ok()),
+                routing.anchor().ok().flatten().and_then(|r| r.id().ok()),
             ];
             for other in subjects.into_iter().flatten() {
                 let (end, created) = end(other, false);

@@ -226,7 +226,7 @@ const MESSAGES_OFFERED: usize = 200;
 
 /// Where the message `id`, written at `written`, comes among those a picker offers: the newest first, and
 /// those of one millisecond by their ids, since the page's query gives them in no order.
-fn place(written: i64, id: EntityId) -> (Reverse<i64>, EntityId) {
+fn by_newest(written: i64, id: EntityId) -> (Reverse<i64>, EntityId) {
     (Reverse(written), id)
 }
 
@@ -251,7 +251,7 @@ fn offered(slot: Slot) -> Vec<(&'static str, Vec<(EntityId, String)>)> {
     if slot.kinds.contains(&Kind::Message) {
         let mut messages = store::messages();
         messages.sort_by_cached_key(|(placement, (_, written, _))| {
-            place(messages::written_at(written).unwrap_or(0), placement.id())
+            by_newest(messages::written_at(written).unwrap_or(0), placement.id())
         });
         let named = messages
             .iter()
@@ -669,7 +669,7 @@ mod tests {
     #[test]
     fn the_messages_offered_are_the_newest_first_and_by_their_ids_where_two_are_of_one_millisecond() {
         let mut offered = [(1, id(1)), (2, id(3)), (3, id(4)), (2, id(2))];
-        offered.sort_by_key(|(written, id)| place(*written, *id));
+        offered.sort_by_key(|(written, id)| by_newest(*written, *id));
         assert_eq!(offered, [(3, id(4)), (2, id(2)), (2, id(3)), (1, id(1))]);
     }
 

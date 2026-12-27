@@ -984,23 +984,24 @@ pub fn task_scope(task: EntityId) -> Option<EntityId> {
     store::scopes_of_task(task).first().copied()
 }
 
-/// The scope the work of a question, whose routing is `m`, is in: the scope it asks, for one asked
-/// of no one in particular; else the scope it names, the scope its task is worked in, or the scope
+/// The scope the work of a question of this `routing` is in: the scope it asks, for one asked of
+/// no one in particular; else the scope it names, the scope its task is worked in, or the scope
 /// its decision governs, as the Questions page places it (`questions.rs`).
-pub fn question_scope(m: &MessageRoutingView) -> Option<EntityId> {
-    let context: Value = m.context().map(Into::into).unwrap_or(Value::Null);
+pub fn question_scope(routing: &MessageRoutingView) -> Option<EntityId> {
+    let context: Value = routing.context().map(Into::into).unwrap_or(Value::Null);
     if context[ops::ASKS_KEY].as_str() == Some(ops::ASKS_PROJECT) {
         if let Some(asked) = id_at(&context[ops::ASKS_SCOPE_KEY]) {
             return Some(asked);
         }
     }
-    m.scope()
+    routing
+        .scope()
         .ok()
         .flatten()
         .and_then(|r| r.id().ok())
-        .or_else(|| m.task().ok().flatten().and_then(|t| task_scope(t.id().ok()?)))
+        .or_else(|| routing.task().ok().flatten().and_then(|t| task_scope(t.id().ok()?)))
         .or_else(|| {
-            let (decision, _) = store::decision(m.decision().ok().flatten()?.id().ok()?)?;
+            let (decision, _) = store::decision(routing.decision().ok().flatten()?.id().ok()?)?;
             ops::governs(&decision).ok().flatten()
         })
 }
