@@ -68,10 +68,12 @@ impl<'a> Carrying<'a> {
             not_carried
                 .extend(declarations.filter(|(_, declares)| declares.property == Some(property)).map(|(id, _)| *id));
         }
+        let conversations = Component::Defined(old.catalog.labelled("sessionconversation").next().unwrap());
         let undone = Property::Defined(own_property(old, "sessionconversation", "undone"));
         for (id, record) in &old.records {
             let root = record.components.contains(&Component::BuiltIn(BuiltInComponent::System));
-            if root || record.value(undone).is_some() {
+            let conversation = record.components.contains(&conversations);
+            if root || (conversation && record.value(undone).is_some()) {
                 not_carried.insert(*id);
             }
         }

@@ -90,7 +90,7 @@ checks! {
     OldRecordWithoutPartner => "an old record that must be carried has no partner",
     OldEventWithoutPartner => "an event of a carried record has no partner",
     RecordNotCarriedHasPartner => "an old record that must not be carried has a partner",
-    RecordNotCarriedHoldsMore => "an old record that is not carried has a second event or a second component",
+    RecordNotCarriedHoldsMore => "an old record that is not carried holds more than its reason accounts for",
     NewRecordWithoutPartner => "a new record has no partner and is none that may be added",
     NewEventWithoutPartner => "an event of a carried record has no partner and is none that may be added",
 

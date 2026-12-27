@@ -110,6 +110,30 @@ fn is_system_root(old: &Store, record: &Record) -> bool {
         && creation.text_changes().next().is_none()
 }
 
+/// Whether the record holds no more than the reason for leaving it accounts for.
+fn holds_no_more(old: &Store, record: &Record, reason: Reason) -> bool {
+    match reason {
+        Reason::UndoneSessionRecord => is_a_conversation_alone(old, record),
+        _ => record.events.len() == 1 && record.components.len() == 1,
+    }
+}
+
+/// Whether the record is a conversation's and nothing else: in the one component of these, with no event that writes
+/// what was not made for it.
+fn is_a_conversation_alone(old: &Store, record: &Record) -> bool {
+    let Some(conversations) = own_component(old, "sessionconversation") else { return false };
+    let made_for_it = |property: Id| {
+        let definition = old.catalog.properties.get(&property);
+        definition.is_some_and(|definition| definition.component == Some(conversations))
+    };
+    record.components.iter().eq([&Component::Defined(conversations)])
+        && old.events_of(record).all(|event| {
+            let mut values = event.entries().map(|(property, _)| property);
+            values.all(|property| matches!(property, Property::Defined(id) if made_for_it(*id)))
+                && event.text_changes().flat_map(|change| change.edit.keys()).all(made_for_it)
+        })
+}
+
 /// Whether the records without a partner are those that must have none, and hold no more than the reason
 /// for leaving them accounts for.
 pub fn check(old: &Store, pairing: &Pairing, not_carried: &BTreeMap<Id, Reason>, findings: &mut Findings) -> Account {
@@ -128,8 +152,7 @@ pub fn check(old: &Store, pairing: &Pairing, not_carried: &BTreeMap<Id, Reason>,
                 if let Some(pair) = partner {
                     findings.between_named(Check::RecordNotCarriedHasPartner, pair, reason.to_string());
                 }
-                if *reason != Reason::UndoneSessionRecord && (record.events.len() != 1 || record.components.len() != 1)
-                {
+                if !holds_no_more(old, record, *reason) {
                     let name = Some(reason.to_string());
                     findings.in_store(Check::RecordNotCarriedHoldsMore, Side::Old, Some(*id), name);
                 }
