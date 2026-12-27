@@ -240,12 +240,19 @@ impl FailedLists {
     /// As the page's standing queries stand: read inside a closure, which then runs again when one of
     /// these fails or loads.
     fn read() -> FailedLists {
-        let failed = |answer| matches!(answer, Answer::Failed(_));
+        let (tasks, scopes) = (store::tasks_answer(), store::scopes_answer());
+        let (relations, decisions) = (store::relations_answer(), store::decisions_answer());
+        FailedLists::of(&tasks, &scopes, &relations, &decisions)
+    }
+
+    /// Of what the page can say of a record that each of the lists does not hold.
+    fn of(tasks: &Answer, scopes: &Answer, relations: &Answer, decisions: &Answer) -> FailedLists {
+        let failed = |answer: &Answer| matches!(answer, Answer::Failed(_));
         FailedLists {
-            tasks: failed(store::tasks_answer()),
-            scopes: failed(store::scopes_answer()),
-            relations: failed(store::relations_answer()),
-            decisions: failed(store::decisions_answer()),
+            tasks: failed(tasks),
+            scopes: failed(scopes),
+            relations: failed(relations),
+            decisions: failed(decisions),
         }
     }
 
@@ -392,6 +399,7 @@ mod tests {
         links_carry, lists_by, start_on, starting_scope, FailedLists, PageScope, RouteChoice, RouteRecord, ScopeFacts,
         Settle, Start,
     };
+    use crate::followed::Answer;
     use crate::route::{Route, ScopePanel};
     use crate::store::NamesNow;
     use ankurah::EntityId;
@@ -584,6 +592,19 @@ mod tests {
                 assert_eq!(start(&here, failed), start_now, "{} {failed:?}", here.hash());
             }
         }
+    }
+
+    /// Each list has its own say in where a page opens, so a failure told of another list would have the
+    /// page keep a choice made without this one, or hold back one it could keep.
+    #[test]
+    fn a_list_that_failed_to_load_is_told_as_that_list_and_no_other() {
+        let (failed, loaded) = (Answer::Failed("the query failed".into()), Answer::NotHeld);
+        let none = FailedLists::default();
+        assert_eq!(FailedLists::of(&loaded, &loaded, &loaded, &loaded), none);
+        assert_eq!(FailedLists::of(&failed, &loaded, &loaded, &loaded), FailedLists { tasks: true, ..none });
+        assert_eq!(FailedLists::of(&loaded, &failed, &loaded, &loaded), FailedLists { scopes: true, ..none });
+        assert_eq!(FailedLists::of(&loaded, &loaded, &failed, &loaded), FailedLists { relations: true, ..none });
+        assert_eq!(FailedLists::of(&loaded, &loaded, &loaded, &failed), FailedLists { decisions: true, ..none });
     }
 
     /// A person chooses a scope in the header while the daemon has yet to answer for the id the
