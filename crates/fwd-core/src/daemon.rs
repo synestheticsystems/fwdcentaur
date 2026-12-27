@@ -35,6 +35,7 @@ pub use holder::{lock_holder, LockHolder};
 use crate::daemon_socket;
 use crate::project::{Checkout, NamedProject, Paths};
 use crate::project_graph::ProjectGraph;
+use ankurah::error::NodeReadinessError;
 use ankurah::signals::{Subscribe, SubscriptionGuard};
 use ankurah::{policy::DEFAULT_CONTEXT, Node, PermissiveAgent};
 use ankurah_storage_sqlite::{SqliteConnectionManager, SqliteStorageEngine};
@@ -454,15 +455,7 @@ pub async fn connect(paths: &Paths, pf: &PortFile, project: &NamedProject, timeo
         .map_err(|e| anyhow!("daemon connection failed: {e}"))?;
     let port_file = paths.port_file();
     let opened = async {
-        tokio::time::timeout(READY_TIMEOUT, node.wait_ready())
-            .await
-            .map_err(|_| {
-                anyhow!(
-                    "the daemon on port {port} did not answer this command's first queries within {}s",
-                    READY_TIMEOUT.as_secs()
-                )
-            })?
-            .context("this command's node did not become ready")?;
+        ready_within(READY_TIMEOUT, node.wait_ready(), port).await?;
         let ctx = node.context_async(DEFAULT_CONTEXT).await?;
         ProjectGraph::open(ctx, project.id)
             .await
@@ -486,6 +479,19 @@ pub async fn connect(paths: &Paths, pf: &PortFile, project: &NamedProject, timeo
         closed.store(true, Ordering::Release);
     }
     Ok(Client { node, ws, graph, port, pf: pf.clone(), project: project.id, port_file, closed, _closes })
+}
+
+/// Waits for `ready`, the readiness of this command's node, for no longer than `bound`: the daemon
+/// on `port` that keeps the socket open and answers nothing is named as the one that did not answer.
+async fn ready_within(
+    bound: Duration,
+    ready: impl Future<Output = std::result::Result<(), NodeReadinessError>>,
+    port: u16,
+) -> Result<()> {
+    tokio::time::timeout(bound, ready)
+        .await
+        .map_err(|_| anyhow!("the daemon on port {port} did not answer this command's first queries within {bound:?}"))?
+        .context("this command's node did not become ready")
 }
 
 #[derive(Debug, Clone)]
