@@ -2,10 +2,10 @@ use std::collections::BTreeSet;
 
 use serde_json::json;
 
-use crate::findings::Check;
+use crate::findings::{Check, Finding};
 use crate::store::{BuiltInProperty, Id, Property, Store, Value};
 use crate::test_stores::carried::{
-    carried, entries, faults, faults_after, own_property, partner, record, Events, OLD, TABLE,
+    carried, entries, faults, faults_after, judged, own_property, partner, record, Events, OLD, TABLE,
 };
 
 mod anchor_keys;
@@ -55,16 +55,23 @@ fn a_carried_definition_that_names_one_which_the_new_store_does_not_have_is_a_fa
         let definitions: BTreeSet<Id> = lines.filter_map(|line| line.new_id).collect();
         let mut new = carried(old);
         new.events.retain(|event| !definitions.contains(&event.id));
-        faults(old, &new.store())
+        judged(old, &new.store()).0
     };
-    assert_eq!(without_fragments(&OLD), [].into(), "nothing names a fragment");
+    assert_eq!(without_fragments(&OLD), [], "nothing names a fragment");
     let mut old = Events::of(&OLD);
-    let fragment = Value::Reference(TABLE.component("text.fragment").unwrap().old_id);
+    let fragment = TABLE.component("text.fragment").unwrap();
     entries(old.event(own_property(&OLD, "task", "created_by")))
-        .insert(Property::BuiltIn(BuiltInProperty::TargetModel), Some(fragment));
+        .insert(Property::BuiltIn(BuiltInProperty::TargetModel), Some(Value::Reference(fragment.old_id)));
     let old = old.store();
     assert_eq!(faults(&old, &carried(&old).store()), [].into());
-    assert_eq!(without_fragments(&old), [Check::DefinitionMissing].into());
+    // Found by what is missing, and by the property that names it.
+    let missing = Finding {
+        check: Check::DefinitionMissing,
+        old: Some(fragment.old_id),
+        new: fragment.new_id,
+        name: Some(BuiltInProperty::TargetModel.name().to_owned()),
+    };
+    assert_eq!(without_fragments(&old), [missing]);
 }
 
 #[test]

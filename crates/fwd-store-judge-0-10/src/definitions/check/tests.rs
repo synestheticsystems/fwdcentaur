@@ -203,6 +203,15 @@ fn a_second_property_of_one_name_in_a_component_of_fwds_own_is_a_fault_though_no
 }
 
 #[test]
+fn a_second_property_of_one_name_in_a_component_of_the_commons_is_no_fault_of_its_name() {
+    let mut old = Events::of(&OLD);
+    let said = old.event(line(Kind::Property, "text.quotation", "said").old_id).clone();
+    old.events.push(Event { id: Id([9; 32]), hash: Id([9; 32]), record: Id([9; 32]), ..said });
+    let old = old.store();
+    assert_eq!(faults(&TABLE, &old, &carried(&old).store()), [].into());
+}
+
+#[test]
 fn a_value_under_a_property_that_the_commons_dropped_is_a_fault_though_it_is_cleared() {
     let dropped = TABLE.property("work.task", "hold").unwrap().old_id;
     let found = faults_after_in_old(|old| {

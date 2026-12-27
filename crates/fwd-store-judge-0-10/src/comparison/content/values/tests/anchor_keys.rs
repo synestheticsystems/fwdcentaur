@@ -49,13 +49,13 @@ fn the_key_of_an_anchor_that_a_later_event_moved_is_made_of_what_it_was_on_befor
 }
 
 /// Has each anchor of the store be made on a whole file, with the key that it has in its repository then, and changed
-/// by nothing since.
+/// by nothing since. One of the fixture's was made without a basis, which a key is made of, so each is given one.
 fn anchor_whole_files(old: &mut Events) {
     let anchors = Component::Defined(OLD.catalog.labelled("codeanchor").next().unwrap());
     let is_anchor = |event: &Event| OLD.records[&event.record].components.contains(&anchors);
     old.events.retain(|event| event.is_creation() || !is_anchor(event));
     let of = |name| Property::Defined(own_property(&OLD, "codeanchor", name));
-    let basis = "191edd9a481785c24160ecbb91375aa05f610de5";
+    let basis = "b10b";
     for event in old.events.iter_mut().filter(|event| is_anchor(event)) {
         let entries = entries(event);
         let repository = entries[&of("repo")].as_ref().and_then(Value::as_reference).unwrap();

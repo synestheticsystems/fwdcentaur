@@ -151,9 +151,9 @@ impl<'a> ValueRules<'a> {
             return self.differs(Check::NamesARecordNotCarried, pair, property, findings);
         };
         // The table gives a minted definition its id whether or not the new store has it, and what a carried one names
-        // must be there.
+        // must be there. The finding is of the definition that is not, and names the property that leads to it.
         if self.old.records.contains_key(&id) && !self.new.records.contains_key(&expected) {
-            self.differs(Check::DefinitionMissing, pair, property, findings);
+            self.differs(Check::DefinitionMissing, Pair { old: id, new: expected }, property, findings);
         }
         if *new != Value::Reference(expected) {
             self.differs(Check::ReferenceDiffers, pair, property, findings);
