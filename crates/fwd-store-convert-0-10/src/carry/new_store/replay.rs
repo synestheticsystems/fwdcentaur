@@ -1,16 +1,19 @@
-//! The events of a store given to a new node, for the states that they give.
+//! The events of a store given to a new node in the order in which Ankurah's own tool replays them, for the states
+//! that they give.
 
+use std::borrow::Borrow;
 use std::cmp::Reverse;
-use std::collections::{BTreeMap, BinaryHeap};
+use std::collections::{BTreeMap, BTreeSet, BinaryHeap};
 use std::sync::Arc;
 
 use ankurah::core::error::MutationError;
 use ankurah::core::storage::StorageEngine;
-use ankurah::proto::{Attested, Event, EventId, State};
+use ankurah::proto::{Attested, EntityState, Event, EventId};
 use ankurah::{EntityId, Node, PermissiveAgent};
 use ankurah_storage_sqlite::SqliteStorageEngine;
 
-use super::NewStoreError;
+use super::{is_definition, NewStoreError};
+use crate::stop::Stop;
 
 pub(super) struct Replay {
     engine: Arc<SqliteStorageEngine>,
@@ -31,23 +34,57 @@ impl Replay {
     pub async fn state_after(
         &self,
         record: EntityId,
-        events: &BTreeMap<EventId, Event>,
-    ) -> Result<State, Box<MutationError>> {
+        events: &BTreeMap<EventId, impl Borrow<Event>>,
+    ) -> Result<Attested<EntityState>, Box<MutationError>> {
         let events: Vec<_> =
             in_replay_order(events).into_iter().map(|event| Attested::opt(event.clone(), None)).collect();
         self.node.import_events(&events).await?;
-        let state = self.engine.get_state(record).await.map_err(MutationError::from)?;
-        Ok(state.payload.state)
+        Ok(self.engine.get_state(record).await.map_err(MutationError::from)?)
     }
+}
+
+pub(super) fn by_id<'a>(events: &[&'a Event]) -> BTreeMap<EventId, &'a Event> {
+    events.iter().map(|event| (event.id(), *event)).collect()
+}
+
+/// What a replay gives for each record whose events `of_each_record`, which has those of definitions first, has in
+/// another order than the replay.
+pub(super) async fn states_where_the_order_is_another(
+    of_each_record: &[Vec<&Event>],
+    stop: Stop<'_>,
+) -> Result<BTreeMap<EntityId, Attested<EntityState>>, NewStoreError> {
+    let is_in_another = |events: &&Vec<&Event>| in_replay_order(&by_id(events)) != **events;
+    let in_another: BTreeSet<EntityId> =
+        of_each_record.iter().filter(is_in_another).map(|events| events[0].entity_id).collect();
+    let mut states = BTreeMap::new();
+    if in_another.is_empty() {
+        return Ok(states);
+    }
+    let replay = Replay::new().await?;
+    for events in of_each_record {
+        let record = events[0].entity_id;
+        let is_asked_for = in_another.contains(&record);
+        // The engine waits a while for the name of a table or a column whose definition it was not given yet.
+        if is_asked_for || is_definition(events[0]) {
+            stop.look()?;
+            let state = replay.state_after(record, &by_id(events)).await;
+            let state = state.map_err(|error| NewStoreError::NotReplayed { record, error })?;
+            if is_asked_for {
+                states.insert(record, state);
+            }
+        }
+    }
+    Ok(states)
 }
 
 /// Each event after its parents, and of several that can come next the one of the least id. Ankurah's own tool
 /// replays a store in this order. In another one a text can come out in other bytes, where two events that do not
 /// know of each other changed it.
-fn in_replay_order(events: &BTreeMap<EventId, Event>) -> Vec<&Event> {
+fn in_replay_order<E: Borrow<Event>>(events: &BTreeMap<EventId, E>) -> Vec<&Event> {
     let mut children: BTreeMap<&EventId, Vec<&EventId>> = BTreeMap::new();
     let mut waits_for: BTreeMap<&EventId, usize> = BTreeMap::new();
     for (id, event) in events {
+        let event = event.borrow();
         waits_for.insert(id, event.parent.len());
         event.parent.ids().for_each(|parent| children.entry(parent).or_default().push(id));
     }
@@ -55,7 +92,7 @@ fn in_replay_order(events: &BTreeMap<EventId, Event>) -> Vec<&Event> {
         waits_for.iter().filter(|(_, parents)| **parents == 0).map(|(id, _)| Reverse(*id)).collect();
     let mut order = Vec::with_capacity(events.len());
     while let Some(Reverse(next)) = free.pop() {
-        order.push(&events[next]);
+        order.push(events[next].borrow());
         for child in children.remove(next).into_iter().flatten() {
             let parents = waits_for.get_mut(child).expect("each event has its count");
             *parents -= 1;

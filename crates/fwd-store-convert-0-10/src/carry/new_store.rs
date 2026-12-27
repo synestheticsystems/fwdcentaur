@@ -6,6 +6,7 @@ mod import;
 mod log;
 mod minted;
 mod read_back;
+mod replay;
 pub mod row_order;
 
 use std::error::Error;
@@ -47,6 +48,8 @@ pub enum NewStoreError {
     ImportAdded { first: EntityId, records: usize, error: Box<MutationError> },
     #[error("a node to replay the new store's events in: {0}")]
     Replay(Box<dyn Error + Send + Sync>),
+    #[error("the events of record {record} cannot be replayed: {error}")]
+    NotReplayed { record: EntityId, error: Box<MutationError> },
     #[error("Ankurah warned while it had the new store open:\n  {}", .0.join("\n  "))]
     Warned(Vec<String>),
     #[error("the new store does not hold what was written into it:\n{0}")]
@@ -97,9 +100,10 @@ fn is_definition(creation: &Event) -> bool {
 /// Writes `contents` into a new store at `path`, where nothing is yet, and reads all of it back. What an error
 /// leaves there is no store.
 pub fn write(path: &Path, contents: &Contents, stop: Stop) -> Result<(), NewStoreError> {
-    log::without_a_warning(import::import(path, contents, stop))?;
     let definitions: Vec<Event> = contents.components.iter().flat_map(MintedComponent::definitions).collect();
-    log::without_a_warning(read_back::read_back(path, contents, &contents.of_each_record(&definitions), stop))?;
+    let of_each_record = contents.of_each_record(&definitions);
+    log::without_a_warning(import::import(path, contents, &of_each_record, stop))?;
+    log::without_a_warning(read_back::read_back(path, contents, &of_each_record, stop))?;
     close(path)
 }
 

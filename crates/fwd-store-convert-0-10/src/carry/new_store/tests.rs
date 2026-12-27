@@ -78,6 +78,13 @@ impl Small {
         write(&self.path(), &self.contents(), Stop::NEVER)
     }
 
+    /// Writes the store and does not read it back.
+    fn write_unread(&self) {
+        let (path, contents) = (self.path(), self.contents());
+        let of_each_record = contents.of_each_record(&[]);
+        log::without_a_warning(import::import(&path, &contents, &of_each_record, Stop::NEVER)).unwrap();
+    }
+
     /// The order of rows in which every record stands where the translation has it.
     fn as_translated(&self) -> RowOrder {
         RowOrder { records: (0..self.translation.records.len()).collect(), contradicted: vec![] }
@@ -386,7 +393,7 @@ fn a_table_and_a_column_that_are_named_by_an_id_are_told_of() {
         Ok(())
     };
     log::without_a_warning(before_the_definitions).unwrap();
-    log::without_a_warning(import::import(&small.path(), &small.contents(), Stop::NEVER)).unwrap();
+    small.write_unread();
     let differences = small.not_as_written();
     let [Difference::ColumnNamedByAnId { table, column }, Difference::TableNamedByAnId(named)] = &differences[..]
     else {

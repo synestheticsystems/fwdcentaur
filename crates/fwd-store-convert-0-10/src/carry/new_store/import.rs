@@ -6,11 +6,11 @@ use std::sync::Arc;
 use ankurah::core::error::MutationError;
 use ankurah::core::storage::{StorageEngine, StorageTransaction};
 use ankurah::policy::DEFAULT_CONTEXT;
-use ankurah::proto::{Attested, Event};
+use ankurah::proto::{Attested, EntityState, Event};
 use ankurah::{Node, PermissiveAgent};
 use ankurah_storage_sqlite::SqliteStorageEngine;
 
-use super::{is_definition, open, Contents, NewStoreError};
+use super::{is_definition, open, replay, Contents, NewStoreError};
 use crate::carry::translation::CarriedRecord;
 use crate::stop::Stop;
 
@@ -19,8 +19,13 @@ const AT_A_TIME: usize = 500;
 
 /// The definitions come before every other record, those of `components` first of all: the engine names a
 /// component's table and its columns by what the catalog holds at their first use, and by an id for good where
-/// that is nothing.
-pub(super) async fn import(path: &Path, contents: &Contents<'_>, stop: Stop<'_>) -> Result<(), NewStoreError> {
+/// that is nothing. `of_each_record` is the events of `contents` as [`Contents::of_each_record`] gives them.
+pub(super) async fn import(
+    path: &Path,
+    contents: &Contents<'_>,
+    of_each_record: &[Vec<&Event>],
+    stop: Stop<'_>,
+) -> Result<(), NewStoreError> {
     let Contents { components, translation, added, row_order, .. } = contents;
     let engine = Arc::new(open(path).await?);
     let node = Node::new_durable(engine.clone(), PermissiveAgent::new());
@@ -41,8 +46,10 @@ pub(super) async fn import(path: &Path, contents: &Contents<'_>, stop: Stop<'_>)
     for record in others {
         writer.carried(record, added.events_of(record)).await?;
     }
+    let mut replayed = replay::states_where_the_order_is_another(of_each_record, stop).await?;
     for nth in &row_order.records {
-        writer.rows_anew(&translation.records[*nth]).await?;
+        let record = &translation.records[*nth];
+        writer.rows_anew(record, replayed.remove(&record.new)).await?;
     }
     for creation in &added.in_order {
         writer.added(std::slice::from_ref(creation)).await?;
@@ -71,14 +78,21 @@ impl Writer<'_> {
         imported.map_err(|error| NewStoreError::Import { record: record.old, error })
     }
 
-    /// Writes the rows of `record` anew, so that they come to stand after all others, and its state as the
-    /// store holds it. An event that is imported a second time writes them too, but has the node decode the
-    /// state and encode it: that gives the same texts and not always the same bytes, since yrs lists the
-    /// writers of what is deleted in the order in which it met them.
-    async fn rows_anew(&self, record: &CarriedRecord) -> Result<(), NewStoreError> {
+    /// Writes the rows of `record` anew, so that they come to stand after all others, with the state that is
+    /// `replayed`, or else the one that the store holds. An event that is imported a second time writes them too,
+    /// but has the node decode the state and encode it: that gives the same texts and not always the same bytes,
+    /// since yrs lists the writers of what is deleted in the order in which it met them.
+    async fn rows_anew(
+        &self,
+        record: &CarriedRecord,
+        replayed: Option<Attested<EntityState>>,
+    ) -> Result<(), NewStoreError> {
         self.stop.look()?;
         let written = async {
-            let state = self.engine.get_state(record.new).await?;
+            let state = match replayed {
+                Some(state) => state,
+                None => self.engine.get_state(record.new).await?,
+            };
             let mut transaction = self.engine.transaction();
             transaction.set_state(&state.payload.state.head, &state).await?;
             transaction.commit().await?.committed()

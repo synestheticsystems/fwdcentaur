@@ -1,7 +1,5 @@
 //! A new store read back through Ankurah's engine and held to what was written into it.
 
-mod replay;
-
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::mem::discriminant;
@@ -15,7 +13,7 @@ use ankurah::{ComponentId, EntityId, PropertyId};
 use ankurah_storage_common::naming;
 use rusqlite::Connection;
 
-use self::replay::Replay;
+use super::replay::{by_id, Replay};
 use super::{open, Contents, NewStoreError};
 use crate::carry::added::head;
 use crate::carry::by_sort::write_by_sort;
@@ -83,7 +81,7 @@ pub(super) async fn read_back(
                 // Where something is wrong already, the replay would only tell it once more.
                 if differences.len() == found {
                     match replay.state_after(record, &stored).await {
-                        Ok(replayed) => differences.extend(not_as_replayed(record, &state, &replayed)),
+                        Ok(replayed) => differences.extend(not_as_replayed(record, &state, &replayed.payload.state)),
                         Err(error) => differences.push(Difference::NotReplayed { record, error }),
                     }
                 }
@@ -106,7 +104,7 @@ fn of_a_record(
     written: &[&Event],
     differences: &mut Vec<Difference>,
 ) {
-    let written: BTreeMap<EventId, &Event> = written.iter().map(|event| (event.id(), *event)).collect();
+    let written = by_id(written);
     if !stored.iter().eq(written.iter().map(|(id, event)| (id, *event))) {
         differences.push(Difference::Events { record });
     }
