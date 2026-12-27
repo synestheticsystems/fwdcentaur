@@ -10,7 +10,7 @@ use crate::cards::Notifications;
 use crate::route::{self, Route};
 use crate::scope_filter::{self, HeaderScope, ScopeChoice};
 use crate::session::{self, graph};
-use crate::{anchors, companion, decisions, graph, inbox, lozenges, questions, scopes, tasks};
+use crate::{anchors, back, companion, decisions, graph, inbox, lozenges, questions, scopes, tasks};
 use crate::{clock, fmt, speech, store, waiting};
 use ankurah::signals::Get as AnkurahGet;
 use ankurah::EntityId;
@@ -76,6 +76,7 @@ fn Shell() -> impl IntoView {
             if store::standing_loaded() {
                 let now = here.with_ids(store::current);
                 if now != here {
+                    back::renumbered(&here, &now);
                     route::replace(now);
                 }
             }
