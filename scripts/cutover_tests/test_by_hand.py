@@ -3,8 +3,10 @@
 import os
 import shutil
 import signal
+import sqlite3
 import subprocess
 import threading
+from contextlib import closing
 
 from cutover_run.machine import START_WAIT, STOP_WAIT
 from cutover_run.steps.directions import BACKUP_LIMIT
@@ -49,6 +51,29 @@ class StepsByHandWithoutAKill(CutoverTest):
         self.assertIn(f"{PROJECT}/checkouts.json differ", steps.run("Look after the checkouts", fails=True, name=backup.name))
         checkouts.write_bytes(as_it_was)
         self.assertEqual(steps.run("Look after the checkouts", name=backup.name), "")
+
+    def test_the_look_for_what_a_command_wrote_counts_each_event_of_a_record_that_the_store_from_before_lacks(self):
+        machine = self.machine("ankurah-0.10")
+        steps = StepsByHand(self, machine)
+        for store in ("store-0.10.sqlite", "store.sqlite"):
+            for added, wrote in (([], 0), (["a model"], 0), (["a model", "a record"], 1)):
+                with self.subTest(store=store, added=added):
+                    folder, before = (machine.home / f"{len(added)} added to {store}" / name for name in ("looked at", "from before"))
+                    for place in (folder, before):
+                        place.mkdir(parents=True)
+                    with closing(sqlite3.connect(before / store, isolation_level=None)) as made:
+                        made.execute("PRAGMA journal_mode = WAL")
+                        made.execute("CREATE TABLE _ankurah_event (id TEXT PRIMARY KEY, entity_id TEXT NOT NULL)")
+                        made.execute("CREATE TABLE _ankurah_model (id TEXT PRIMARY KEY)")
+                        made.execute("INSERT INTO _ankurah_model VALUES ('a model')")
+                        made.execute("INSERT INTO _ankurah_event VALUES ('1', 'a model'), ('2', 'a record')")
+                    shutil.copy(before / store, folder)
+                    with closing(sqlite3.connect(folder / store, isolation_level=None)) as written:
+                        for number, entity in enumerate(added, start=3):  # which the write-ahead log alone has as long as this is open
+                            written.execute("INSERT INTO _ankurah_event VALUES (?, ?)", (str(number), entity))
+                        said = steps.run("Look for what a command wrote", folder=folder, before=before / store)
+                    self.assertEqual(said, f"{wrote}\n")
+                    self.assertEqual([path.name for path in before.iterdir()], [store])
 
     def test_the_look_for_what_still_runs_lists_a_backup_that_names_neither_folder_of_the_run(self):
         machine = self.machine("ankurah-0.10")

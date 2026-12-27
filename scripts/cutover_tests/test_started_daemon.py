@@ -85,3 +85,4 @@ class RunsWhoseDaemonEnds(CutoverTest):
                     self.assertEqual(machine.store_in(machine.path(incoming), layout)["notes"], ["written by a client"])
                     self.assertIn(f"a daemon was started on {machine.path(incoming)}", said)
                     self.assertIn("never remove it", said)
+                    self.assert_said_as_the_steps_by_hand_have_it("so a command can have written to it", said, "Look for what a command wrote")
