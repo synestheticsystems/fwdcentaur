@@ -2,12 +2,12 @@
 //! project as it first hosts it, and finds that one again at every later start, with the name the
 //! index gives; a client finds it by the project's UUID, and a UUID the store holds no record of is
 //! refused. And the reads a project's graph makes beyond its own records: an id a record holds,
-//! followed into whichever project its record is in; the relations that touch a record, whichever
-//! project made them, which only that project changes; the ids of every project, and the former
-//! ids that start with what someone types, which an id someone types may name; a read of the
-//! project's own, its former ids that start with an id, which answers on a store too large to read
-//! whole, with none of another project's; and last, the record that an id from before a renumbering
-//! names now, the project's own before another's.
+//! followed into whichever project its record is in, a message with no text among them; the
+//! relations that touch a record, whichever project made them, which only that project changes; the
+//! ids of every project, and the former ids that start with what someone types, which an id someone
+//! types may name; a read of the project's own, its former ids that start with an id, which answers
+//! on a store too large to read whole, with none of another project's; and last, the record that an
+//! id from before a renumbering names now, the project's own before another's.
 
 // What this suite shares with others of the crate: a store too large to read whole.
 mod common;
@@ -106,6 +106,27 @@ async fn following_an_id_reads_its_record_in_whichever_project_with_that_project
     trx.commit().await?;
     assert!(matches!(alpha.follow::<TaskView>(former).await?, Followed::Held { record, .. } if record == theirs));
     assert!(matches!(alpha.follow_any(former).await?, Followed::Held { record, .. } if record == theirs));
+    Ok(())
+}
+
+/// A message with no text, as `fwd comment <task> ""` posts one, reads as missing its text: what
+/// names it is given a message of no words, not a read that fails.
+#[tokio::test]
+async fn a_message_with_no_text_is_followed_as_a_message_of_no_words() -> Result<()> {
+    use fwd_core::model::{MessagePriority, MessageStatus, PrincipalKind};
+    use fwd_core::ops::{self, MessageContext};
+    use fwd_core::project_graph::{Followed, Referent};
+    let (alpha, _) = two().await?;
+    let person = ops::ensure_principal(&alpha, "dnorman", "Daniel", PrincipalKind::Human, None).await?;
+    let about =
+        MessageContext { task_id: Some(task(&alpha, person, "Cap the retry delay").await?), ..Default::default() };
+    let message = ops::post_message(&alpha, person, "", MessagePriority::Next, about).await?;
+    match alpha.follow_any(message).await? {
+        Followed::Held { record, found: Referent::Message { words, status }, .. } => {
+            assert_eq!((record, words.as_str(), status), (message, "", MessageStatus::Active));
+        }
+        other => panic!("the message, followed: {other:?}"),
+    }
     Ok(())
 }
 
