@@ -1,3 +1,4 @@
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use ankurah::proto::{AuthorId, EventBody};
@@ -8,7 +9,7 @@ use crate::soundness;
 use crate::store::{EventRow, StoreFile};
 use crate::test_stores::carried::record;
 use crate::test_stores::pair_of_folders::{run_sql, PairOfFolders};
-use crate::test_stores::small_store::{faults_after, without_its_key, Things};
+use crate::test_stores::small_store::{faults_after, findings_after, without_its_key, Things};
 
 /// Both folders of the fixture, with how many records and events its README says each holds.
 const FIXTURE: [(&str, usize, usize); 2] = [("migrated", 729, 928), ("unmigrated", 713, 884)];
@@ -103,6 +104,54 @@ fn whatever_is_stored_and_does_not_decode_is_a_fault() {
     ] {
         let found = faults_after(&things, &sql);
         assert!(found.contains(&Check::Undecodable), "{sql}: {found:?}");
+    }
+}
+
+#[test]
+fn each_row_that_does_not_decode_is_a_finding_of_its_own_by_its_table() {
+    let id = "an id in it is none";
+    let longer = "its bytes are not those that writing it again gives";
+    let [tables, columns] = ["_ankurah_sqlite_model_map", "_ankurah_sqlite_column_map"];
+    let rows_of =
+        |table: &str, rows: usize| (1..=rows).map(|row| format!("row {row} of the table {table}: {id}")).collect();
+    let spoilt = |table: &str, column: &str| format!(r#"UPDATE "{table}" SET "{column}" = '-' || "{column}";"#);
+    let lengthened = |table: &str, rows: &str| {
+        format!(r#"UPDATE "{table}" SET "model_key" = CAST("model_key" || x'00' AS BLOB) WHERE "rowid" IN {rows}"#)
+    };
+    for (sql, expected) in [
+        (
+            spoilt("_ankurah_model", "id") + &spoilt("thing", "id"),
+            [
+                format!("row 1 of the table _ankurah_model: {id}"),
+                format!("row 1 of the table thing: {id}"),
+                format!("row 2 of the table thing: {id}"),
+            ]
+            .into(),
+        ),
+        (spoilt("_ankurah_event", "id"), rows_of("_ankurah_event", 10)),
+        (spoilt("_ankurah_entity", "id"), rows_of("_ankurah_entity", 9)),
+        (spoilt("_ankurah_entity_model", "entity_id"), rows_of("_ankurah_entity_model", 9)),
+        (
+            lengthened(tables, "(1, 3)"),
+            [
+                format!("row 1 of the table {tables}, the key of the table _ankurah_model: {longer}"),
+                format!("row 3 of the table {tables}, the key of the table thing: {longer}"),
+            ]
+            .into(),
+        ),
+        (
+            lengthened(columns, "(1, 3)"),
+            [
+                format!("row 1 of the table {columns}, a key of the column id: {longer}"),
+                format!("row 3 of the table {columns}, a key of the column id: {longer}"),
+            ]
+            .into(),
+        ),
+    ] {
+        let found = findings_after(&Things::new(), &sql).into_iter();
+        let undecodable = found.filter(|finding| finding.check == Check::Undecodable);
+        let named: BTreeSet<_> = undecodable.map(|finding| finding.name.unwrap()).collect();
+        assert_eq!(named, expected, "{sql}");
     }
 }
 

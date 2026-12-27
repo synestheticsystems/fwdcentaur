@@ -8,8 +8,8 @@ use rusqlite::types::Value as Sql;
 use crate::findings::{Check, Findings, Side};
 use crate::raw_bytes::json_text;
 use crate::store::{
-    property_of_column, Column, ColumnKind, Component, FileError, Format, Id, NewFormat, Property, Record, Store,
-    StoreFile, Value,
+    property_of_column, row_in, Column, ColumnKind, Component, FileError, Format, Id, NewFormat, Property, Record,
+    Store, StoreFile, Value, PROPERTY_COLUMNS,
 };
 
 /// Whether every table is the engine's or a component's, in a store of either format.
@@ -74,7 +74,7 @@ type Columns = BTreeMap<Component, BTreeMap<Property, String>>;
 
 fn columns_by_component(store: &Store, file: &StoreFile, findings: &mut Findings) -> Result<Columns, FileError> {
     let mut columns = Columns::new();
-    for row in file.property_columns()? {
+    for (place, row) in (1..).zip(file.property_columns()?) {
         match (NewFormat::component(&row.component), property_of_column(&row.property)) {
             (Ok(component), Ok(Some(property))) => {
                 if columns.entry(component).or_default().insert(property, row.column).is_some() {
@@ -88,7 +88,10 @@ fn columns_by_component(store: &Store, file: &StoreFile, findings: &mut Findings
                 let name = format!("{}: {}", store.catalog.name_of_component(component), row.column);
                 findings.in_store(Check::IdInAnotherColumn, Side::New, None, Some(name));
             }
-            _ => findings.in_store(Check::Undecodable, Side::New, None, Some("a key of the map of columns".to_owned())),
+            (Err(error), _) | (_, Err(error)) => {
+                let name = format!("{}, a key of the column {}: {error}", row_in(PROPERTY_COLUMNS, place), row.column);
+                findings.in_store(Check::Undecodable, Side::New, None, Some(name));
+            }
         }
     }
     Ok(columns)

@@ -13,11 +13,11 @@ use super::id::Id;
 use crate::findings::Side;
 
 const META: &str = "_ankurah_meta";
-const COMPONENT_TABLES: &str = "_ankurah_sqlite_model_map";
-const PROPERTY_COLUMNS: &str = "_ankurah_sqlite_column_map";
-const RECORDS: &str = "_ankurah_entity";
-const EVENTS: &str = "_ankurah_event";
-const MEMBERSHIPS: &str = "_ankurah_entity_model";
+pub const COMPONENT_TABLES: &str = "_ankurah_sqlite_model_map";
+pub const PROPERTY_COLUMNS: &str = "_ankurah_sqlite_column_map";
+pub const RECORDS: &str = "_ankurah_entity";
+pub const EVENTS: &str = "_ankurah_event";
+pub const MEMBERSHIPS: &str = "_ankurah_entity_model";
 /// The ordered maps, which the new engine alone has and nothing of fwd's asks for.
 const MAPS: &str = "_ankurah_map";
 
@@ -132,12 +132,14 @@ impl StoreFile {
 
     /// The key of each component the engine keeps a table for, with the table's name.
     pub fn component_tables(&self) -> Result<Vec<(Vec<u8>, String)>, FileError> {
-        let query = format!(r#"SELECT "model_key", "materialization_table_name" FROM "{COMPONENT_TABLES}""#);
+        let query =
+            format!(r#"SELECT "model_key", "materialization_table_name" FROM "{COMPONENT_TABLES}" ORDER BY "rowid""#);
         self.rows(&query, |row| Ok((row.get(0)?, row.get(1)?)))
     }
 
     pub fn property_columns(&self) -> Result<Vec<ColumnRow>, FileError> {
-        let query = format!(r#"SELECT "model_key", "property_key", "column_name" FROM "{PROPERTY_COLUMNS}""#);
+        let query =
+            format!(r#"SELECT "model_key", "property_key", "column_name" FROM "{PROPERTY_COLUMNS}" ORDER BY "rowid""#);
         self.rows(&query, |row| Ok(ColumnRow { component: row.get(0)?, property: row.get(1)?, column: row.get(2)? }))
     }
 
@@ -214,6 +216,12 @@ impl StoreFile {
             || -> rusqlite::Result<Vec<T>> { self.connection.prepare(query)?.query_map([], read)?.collect() };
         read_all().map_err(|source| FileError::Sqlite { path: self.path.clone(), source })
     }
+}
+
+/// A row that cannot be read, as a finding names it: by its table and its place there from 1 on, since nothing in the
+/// row itself need tell it from another. A [`StoreFile`] lists the rows of each table in their order for this.
+pub fn row_in(table: &str, place: usize) -> String {
+    format!("row {place} of the table {table}")
 }
 
 /// Where what stands in a column comes from.

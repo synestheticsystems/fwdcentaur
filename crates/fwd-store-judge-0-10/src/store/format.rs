@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 
-use super::file::{EventRow, FileError, StateRow, StoreFile};
+use super::file::{row_in, EventRow, FileError, StateRow, StoreFile, COMPONENT_TABLES, EVENTS, MEMBERSHIPS, RECORDS};
 use super::{Clock, Component, ComponentTable, Edit, Event, Id, State, Store, TextError, Values};
 use crate::findings::{Check, Findings, Side};
 
@@ -64,46 +64,48 @@ pub trait Format {
 
 /// Reads the store in `file`. What does not decode is a finding and is left out.
 pub fn read<F: Format>(file: &StoreFile, side: Side, findings: &mut Findings) -> Result<Store, FileError> {
-    let mut unreadable = |id: &str, what: &str, error: DecodeError| {
+    let mut unreadable = |id: &str, what: String, error: DecodeError| {
         findings.in_store(Check::Undecodable, side, Id::from_text(id), Some(format!("{what}: {error}")));
     };
     // What a second row would replace unseen: the record it is of, what it is, and the component, where it is of one.
     // It is kept once however often the row stands there, and so is the name that is made for it.
     let mut twice = BTreeSet::new();
     let mut events = Vec::new();
-    for row in file.events()? {
+    for (place, row) in (1..).zip(file.events()?) {
         match F::event(&row) {
             Ok(event) => events.push(event),
-            Err(error) => unreadable(&row.id, "an event", error),
+            Err(error) => unreadable(&row.id, row_in(EVENTS, place), error),
         }
     }
     let mut states = BTreeMap::new();
-    for row in file.states()? {
+    for (place, row) in (1..).zip(file.states()?) {
         match state::<F>(&row) {
             Ok((id, state)) => {
                 if states.insert(id, state).is_some() {
                     twice.insert((Some(id), "a state", None));
                 }
             }
-            Err(error) => unreadable(&row.id, "a state", error),
+            Err(error) => unreadable(&row.id, row_in(RECORDS, place), error),
         }
     }
     let mut tables = BTreeMap::new();
     let present = file.other_tables(side)?;
-    for (key, name) in file.component_tables()? {
+    for (place, (key, name)) in (1..).zip(file.component_tables()?) {
         let component = match F::component(&key) {
             Ok(component) => component,
             Err(error) => {
-                unreadable("", "a key of the map of tables", error);
+                let row = row_in(COMPONENT_TABLES, place);
+                unreadable("", format!("{row}, the key of the table {name}"), error);
                 continue;
             }
         };
         let mut ids = Vec::new();
         // The engine names a component's table before it makes it, so a table can be missing.
-        for id in if present.contains(&name) { file.ids_in(&name)? } else { Vec::new() } {
+        let listed = if present.contains(&name) { file.ids_in(&name)? } else { Vec::new() };
+        for (place, id) in (1..).zip(listed) {
             match Id::from_text(&id) {
                 Some(id) => ids.push(id),
-                None => unreadable("", "a row of a component's table", DecodeError::Id),
+                None => unreadable("", row_in(&name, place), DecodeError::Id),
             }
         }
         if tables.insert(component, ComponentTable { name, ids }).is_some() {
@@ -111,15 +113,15 @@ pub fn read<F: Format>(file: &StoreFile, side: Side, findings: &mut Findings) ->
         }
     }
     let mut memberships: BTreeMap<Component, BTreeSet<Id>> = BTreeMap::new();
-    for (id, key) in file.memberships()? {
+    for (place, (id, key)) in (1..).zip(file.memberships()?) {
         match (Id::from_text(&id), F::component(&key)) {
             (Some(record), Ok(component)) => {
                 if !memberships.entry(component).or_default().insert(record) {
                     twice.insert((Some(record), "a membership in", Some(component)));
                 }
             }
-            (None, _) => unreadable(&id, "a membership", DecodeError::Id),
-            (_, Err(error)) => unreadable(&id, "a membership", error),
+            (None, _) => unreadable(&id, row_in(MEMBERSHIPS, place), DecodeError::Id),
+            (_, Err(error)) => unreadable(&id, row_in(MEMBERSHIPS, place), error),
         }
     }
     let store = Store::new(events, states, tables, memberships);
