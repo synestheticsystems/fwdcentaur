@@ -1,6 +1,6 @@
 //! What a client's read of a record costs in requests to the daemon, as a command's node and a
 //! page's are clients: one, for a record of its project read by its id (`ProjectGraph::get`),
-//! whether the record has one component or several. Every trip more is paid by each record a
+//! whether the read names one component of it or several. Every trip more is paid by each record a
 //! command or a page reads so. The client's node and the daemon's stand in this process, joined by
 //! what a socket would carry, where the requests can be counted.
 
@@ -99,8 +99,8 @@ async fn a_client_asks_the_daemon_once_for_a_record_it_reads_by_its_id() -> Resu
     let asked = join(&client, &daemon).await?;
     let alpha = ProjectGraph::open(client.context_async(DEFAULT_CONTEXT).await?, uuid).await?;
     assert_eq!((asked.times(task), asked.times(intention)), (0, 0), "before either is read");
-    assert_eq!(alpha.get::<TaskView>(task).await?.title()?, "Cap the retry delay");
-    assert_eq!(asked.times(task), 1, "a task");
+    assert_eq!(alpha.get::<TaskView>(task).await?.created_by()?.id()?, ines);
+    assert_eq!(asked.times(task), 1, "a task, read by fwd's own component alone");
     let (_, (_, title, ..)): (PlacementView, IntentionParts) = alpha.get(intention).await?;
     assert_eq!(title.title()?, "Readers keep their place");
     assert_eq!(asked.times(intention), 1, "an intention, read whole");
