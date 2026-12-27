@@ -137,16 +137,23 @@ fn a_message_that_was_resolved_and_made_active_again_stays_in_closed_with_nothin
 fn a_message_that_was_edited_twice_and_one_that_was_edited_with_nobody_named_are_in_edited() {
     let mut store = MadeStore::new();
     let twice = store.message(&[]);
-    let (principal, another) = (store.principal, store.first_in("principal"));
-    store.update(twice, &[], &[("message.edited", number(8)), ("message.edited_by", id(principal))]);
-    store.update(twice, &[], &[("message.edited", number(9)), ("message.edited_by", id(another))]);
+    let editors = [store.principal, store.another("principal", store.principal)];
+    for (time, editor) in [8, 9].into_iter().zip(editors) {
+        store.update(twice, &[], &[("message.edited", number(time)), ("message.edited_by", id(editor))]);
+    }
     let by_nobody = store.message(&[("message.edited", number(8))]);
     let converted = MadeConversion::of(store);
     let record = converted.record(twice);
     let edited = ComponentId::EntityId(component::<Edited>());
     let adds_it: Vec<bool> = record.events.iter().map(|event| added(&event.new).contains(&edited)).collect();
     assert_eq!(adds_it, [false, true, false]);
+    let editors = editors.map(|editor| Some(Value::Ref(converted.new_id(editor))));
+    let entries = |event: usize| record.events[event].new.operations().backend_operations("lww").flat_map(entries_of);
+    let named =
+        [1, 2].map(|event| entries(event).find(|(of_it, _)| *of_it == of::<Edited>("by")).and_then(|(_, by)| by));
+    assert_eq!(named, editors);
     assert_eq!(record.present().value(&of::<Edited>("edited")), Some(&Value::I64(9)));
+    assert_eq!(record.present().value(&of::<Edited>("by")), editors[1].as_ref());
 
     let present = converted.record(by_nobody).present();
     assert_eq!(present.value(&of::<Edited>("edited")), Some(&Value::I64(8)));

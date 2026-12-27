@@ -43,6 +43,13 @@ impl MadeStore {
         self.fixture.records.iter().find(|record| record.memberships.contains(&component)).unwrap().id
     }
 
+    /// The first record of the fixture that is in the component labelled `label` and is not `than`.
+    pub fn another(&self, label: &str, than: Id32) -> Id32 {
+        let component = self.component(label);
+        let mut members = self.fixture.records.iter().filter(|record| record.memberships.contains(&component));
+        members.find(|record| record.id != than).unwrap().id
+    }
+
     /// The component of the old store labelled `label`: the minted one where there are two.
     pub fn component(&self, label: &str) -> ModelId {
         let minted = self.minted.lines.iter().find(|line| line.of == Sort::Component && line.label == label);

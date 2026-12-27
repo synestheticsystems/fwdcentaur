@@ -4,9 +4,7 @@ use crate::testing::made_store::{id, string, MadeStore};
 
 /// The other project of the store.
 fn another_project(store: &MadeStore) -> Id32 {
-    let project = store.component(PROJECT);
-    let mut projects = store.fixture.records.iter().filter(|record| record.memberships.contains(&project));
-    projects.find(|record| record.id != store.project).unwrap().id
+    store.another(PROJECT, store.project)
 }
 
 #[test]
