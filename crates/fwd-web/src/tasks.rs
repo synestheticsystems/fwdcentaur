@@ -21,7 +21,7 @@ mod verbs;
 use crate::comment_box::{CommentBox, Subject};
 use crate::empty::{Empty, Nothing};
 use crate::fmt::CopyId;
-use crate::lozenges::Facet;
+use crate::lozenges::{Facet, Target};
 use crate::panel::{FullScreenToggle, PanelEdge, PanelSize};
 use crate::referents::Models;
 use crate::route::{self, Route};
@@ -57,6 +57,7 @@ const PANEL_WIDTH: &str = "fwd.web.task-panel-width";
 pub fn TasksPage(selected: Memo<Option<EntityId>>, scope: PageScope, new_task: Memo<bool>) -> impl IntoView {
     let size = PanelSize::new(PANEL_WIDTH);
     let back = session::locked().then(|| back::follow(size, selected, scope));
+    lozenges::open_in_its_project(selected, Target::Task);
     // What was written for a new task, kept while the panel shows a task and back.
     let draft = new_task::Draft::empty();
     let open = move || new_task.get() || selected.with(Option::is_some);
@@ -305,7 +306,6 @@ pub fn TaskDetail(id: EntityId) -> impl IntoView {
     let pending = RwSignal::new(None::<(verbs::Button, &'static str)>);
     // The scope chosen in Start's picker, kept while the panel redraws.
     let chosen_scope = RwSignal::new(None::<EntityId>);
-    Effect::new(move |_| lozenges::open_in_its_project(lozenges::Target::Task(id)));
 
     let act = move |verb: Verb, note_text: Option<String>| {
         let Some(me) = session::me() else { return };
@@ -401,11 +401,19 @@ pub fn TaskDetail(id: EntityId) -> impl IntoView {
         let start_view = (store::standing_loaded() && claim::shows(status, assignee, me))
             .then(|| claim::control(id, claim::offer(id), chosen_scope, error));
 
+        // A task of another project offers no move, since the page's writes go to its own project and
+        // the core refuses them there.
+        let actions = store::elsewhere(&t).is_none().then(|| {
+            view! {
+                <div class="actions">
+                    {start_view}
+                    {action_buttons}
+                </div>
+            }
+        });
+
         view! {
-            <div class="actions">
-                {start_view}
-                {action_buttons}
-            </div>
+            {actions}
             {move || pending.get().map(|(button, wanted)| view! {
                 <div class="note-box">
                     <input type="text" placeholder=wanted prop:value=move || note.get()

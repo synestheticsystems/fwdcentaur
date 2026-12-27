@@ -163,8 +163,12 @@ impl Offer {
 
 /// The moves the row of a decision in `status` offers, in the order its buttons show: Accept (the
 /// primary one) and Reject on a proposal, Supersede and Repeal on a ruling in force, and none on a
-/// decision that has closed or whose status cannot be read.
-pub fn offers(status: Option<DecisionStatus>) -> Vec<Offer> {
+/// decision that has closed or whose status cannot be read, or on another project's (`elsewhere`),
+/// since the page's writes go to its own project and the core refuses them there.
+pub fn offers(status: Option<DecisionStatus>, elsewhere: bool) -> Vec<Offer> {
+    if elsewhere {
+        return Vec::new();
+    }
     [DecisionMove::Accept, DecisionMove::Reject, DecisionMove::Supersede, DecisionMove::Repeal]
         .into_iter()
         .filter(|mv| Some(mv.moves_from()) == status)
@@ -240,7 +244,8 @@ pub fn DecisionRow(state: ThreadState, at: RowAt) -> impl IntoView {
         });
     };
     let moves = move || {
-        let offered = offers(status());
+        let elsewhere = decision.get().is_some_and(|(d, _)| store::elsewhere(&d).is_some());
+        let offered = offers(status(), elsewhere);
         (!offered.is_empty()).then(|| {
             let buttons = offered
                 .into_iter()
@@ -371,13 +376,16 @@ mod tests {
     fn a_proposal_offers_accept_and_reject_as_buttons_and_a_ruling_in_force_supersede_and_repeal() {
         use DecisionMove::*;
         use DecisionStatus::*;
-        let buttons = |status| offers(Some(status)).into_iter().map(|o| (o.mv, o.class())).collect::<Vec<_>>();
+        let buttons = |status| offers(Some(status), false).into_iter().map(|o| (o.mv, o.class())).collect::<Vec<_>>();
         assert_eq!(buttons(Proposed), vec![(Accept, "btn primary"), (Reject, "btn")]);
         assert_eq!(buttons(Accepted), vec![(Supersede, "btn"), (Repeal, "btn")]);
         for closed in [Rejected, Superseded, Repealed] {
             assert!(buttons(closed).is_empty(), "a {closed} decision offers no move");
         }
-        assert!(offers(None).is_empty(), "nor does one whose status cannot be read");
+        assert!(offers(None, false).is_empty(), "nor does one whose status cannot be read");
+        for open in [Proposed, Accepted] {
+            assert!(offers(Some(open), true).is_empty(), "nor does another project's {open} decision");
+        }
     }
 
     /// A comment on a decision written at `created`, whose `context.move` names the move that wrote

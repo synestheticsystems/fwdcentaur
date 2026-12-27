@@ -29,6 +29,7 @@
 use crate::comment_box::{CommentBox, Subject};
 use crate::empty::{Empty, Nothing};
 use crate::fmt::CopyId;
+use crate::lozenges::Target;
 use crate::panel::{FullScreenToggle, PanelEdge, PanelSize};
 use crate::referents::{Mode, Models};
 use crate::route::{self, Route};
@@ -155,6 +156,7 @@ pub fn DecisionsPage(selected: Memo<Option<EntityId>>, scope: PageScope) -> impl
     // "Carry the Graph's scope filter and a page's state through Back in the webview"); one opened
     // from another page fills it too, with Back to that page (task lccNMCh_).
     let back = session::locked().then(|| back::follow_decisions(size, selected, scope));
+    lozenges::open_in_its_project(selected, Target::Decision);
     let with_back = Memo::new(move |_| back.is_some_and(back::Back::on_trail));
     let open = move || selected.with(Option::is_some);
     // With no decision open the list comes back, so the next decision opened opens beside it.
@@ -423,7 +425,6 @@ pub fn full(id: EntityId) -> AnyView {
 /// it, and a box for commenting.
 #[component]
 fn DecisionDetail(id: EntityId) -> impl IntoView {
-    Effect::new(move |_| lozenges::open_in_its_project(lozenges::Target::Decision(id)));
     // The head and the record, each redrawn whenever the decision changes.
     let head = move || {
         let Some((d, title)) = store::decision(id) else {

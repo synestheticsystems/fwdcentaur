@@ -676,14 +676,17 @@ pub fn follow(target: Target) {
     }
 }
 
-/// Shows the record `target` names on its own project's page when it is another project's, as a
-/// link to it would: what a panel does when a route opens it on a record of another project, which
-/// the writes of this page, made in its own project, would not reach. Nothing for one of the page's
-/// own, or on a page pinned to its project.
-pub fn open_in_its_project(target: Target) {
-    if elsewhere(target).is_some() {
-        follow(target);
-    }
+/// Shows the record a page's route opens in its panel, `selected`, which `target` names, on its own
+/// project's page when it is another project's, as a link to it would: the writes of this page, made
+/// in its own project, would not reach it. Nothing for one of the page's own, or on a page pinned to
+/// its project. It is the page's to ask, not the panel's: a panel shows a record of any project
+/// wherever it is mounted.
+pub fn open_in_its_project(selected: Memo<Option<EntityId>>, target: fn(EntityId) -> Target) {
+    Effect::new(move |_| {
+        if let Some(target) = selected.get().map(target).filter(|target| elsewhere(*target).is_some()) {
+            follow(target);
+        }
+    });
 }
 
 /// The project of the record `target` names, when it is another than the page's: a link to it
