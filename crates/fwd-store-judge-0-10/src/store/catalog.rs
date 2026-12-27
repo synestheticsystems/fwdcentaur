@@ -118,4 +118,13 @@ impl Catalog {
             Component::Defined(id) => self.label(id).map_or_else(|| id.to_string(), str::to_owned),
         }
     }
+
+    /// The component's name, and its id too where another component has the same label.
+    pub fn unique_name_of_component(&self, component: Component) -> String {
+        let name = self.name_of_component(component);
+        match component {
+            Component::Defined(id) if self.labelled(&name).nth(1).is_some() => format!("{name} {id}"),
+            _ => name,
+        }
+    }
 }

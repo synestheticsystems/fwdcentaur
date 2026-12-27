@@ -8,7 +8,7 @@ use serde::de::DeserializeOwned;
 use serde::Serialize;
 
 use super::file::{EventRow, FileError, StateRow, StoreFile};
-use super::{Catalog, Clock, Component, ComponentTable, Edit, Event, Id, State, Store, TextError, Values};
+use super::{Clock, Component, ComponentTable, Edit, Event, Id, State, Store, TextError, Values};
 use crate::findings::{Check, Findings, Side};
 
 mod new;
@@ -123,23 +123,14 @@ pub fn read<F: Format>(file: &StoreFile, side: Side, findings: &mut Findings) ->
     }
     let store = Store::new(events, states, tables, memberships);
     for (record, what, component) in twice {
+        // Findings that say the same are one, so each names a component that no other is named as.
         let name = match component {
-            Some(component) => format!("{what} {}", name_apart(&store.catalog, component)),
+            Some(component) => format!("{what} {}", store.catalog.unique_name_of_component(component)),
             None => what.to_owned(),
         };
         findings.in_store(Check::RecordedTwice, side, record, Some(name));
     }
     Ok(store)
-}
-
-/// The component's name, and its id too where another has the same label, as two of the old store's do: findings that
-/// say the same are one.
-fn name_apart(catalog: &Catalog, component: Component) -> String {
-    let name = catalog.name_of_component(component);
-    match component {
-        Component::Defined(id) if catalog.labelled(&name).nth(1).is_some() => format!("{name} {id}"),
-        _ => name,
-    }
 }
 
 fn state<F: Format>(row: &StateRow) -> Result<(Id, State), DecodeError> {
