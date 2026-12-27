@@ -447,3 +447,20 @@ fn a_warning_refuses_the_store_whether_it_comes_while_the_store_is_written_or_wh
         assert!(matches!(&written, Err(NewStoreError::Warned(warnings)) if warnings.len() == 1), "{nth}: {written:?}");
     }
 }
+
+#[test]
+fn every_record_is_written_where_those_in_any_order_are_more_than_one_transaction_takes() {
+    let mut small = Small::new();
+    let name = PropertyId::EntityId(small.new_id(small.property));
+    let berth = small.translation.records.iter().find(|record| record.old == small.records[0]).unwrap();
+    let components: Vec<_> = berth.present().components.into_iter().collect();
+    let made = |nonce: u16| {
+        let entries = [(name, Some(ankurah::Value::String("south".into())))].into();
+        let mut nonces = [0; 32];
+        nonces[..2].copy_from_slice(&nonce.to_le_bytes());
+        NewRecord { entries, text: None, components: components.clone() }.creation(nonces, 9).unwrap()
+    };
+    small.added.in_any_order = (0..501).map(made).collect();
+    small.write().unwrap_or_else(|error| panic!("{error}"));
+    assert_eq!(small.rows().len(), small.records.len() + 501);
+}
