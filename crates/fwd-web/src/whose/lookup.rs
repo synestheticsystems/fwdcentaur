@@ -305,7 +305,10 @@ mod tests {
         assert_eq!(asked_now(), nothing);
         principals.set(4);
         assert_eq!(asked_now(), ["Bb2Bb2Bb"]);
-        // The route gives a name it gave before it gave none.
+        // This time it answers with a principal. The route then gives no name, and gives that one again,
+        // which is asked about as any the route comes to give: no refusal is left to have it asked about.
+        answers(lookup, "Bb2Bb2Bb", PrincipalAnswer::Principal(EntityId::from_bytes([1; 32])));
+        assert_eq!(asked_now(), nothing);
         route.set(None);
         assert_eq!(asked_now(), nothing);
         route.set(Some("Bb2Bb2Bb".into()));
