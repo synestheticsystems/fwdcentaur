@@ -316,15 +316,38 @@ fn a_row_of_a_record_that_is_not_in_the_component_and_one_of_no_record_are_fault
     }
 }
 
+/// The engine's table has the id for its key. This makes the table anew with none, so that two rows can have one id.
+fn take_the_key_away(db: &Connection, table: &str) {
+    db.execute_batch(&format!(
+        r#"CREATE TABLE "copy" AS SELECT * FROM "{table}"; DROP TABLE "{table}"; ALTER TABLE "copy" RENAME TO "{table}";"#
+    ))
+    .unwrap();
+}
+
+/// There are as many rows as members still, here and in the next test.
+#[test]
+fn a_member_whose_row_has_the_id_of_no_record_is_a_fault() {
+    assert_not_the_members(|db, table, member| {
+        let stray = format!(r#"UPDATE "{table}" SET "id" = ? WHERE "id" = ?"#);
+        assert_eq!(db.execute(&stray, [Id32([7; 32]).to_base64(), member.to_base64()]).unwrap(), 1);
+    });
+}
+
+#[test]
+fn a_member_whose_row_has_the_id_of_another_member_is_a_fault() {
+    assert_not_the_members(|db, table, member| {
+        take_the_key_away(db, table);
+        let of_another = format!(
+            r#"UPDATE "{table}" SET "id" = (SELECT min("id") FROM "{table}" WHERE "id" <> ?1) WHERE "id" = ?1"#
+        );
+        assert_eq!(db.execute(&of_another, [member.to_base64()]).unwrap(), 1);
+    });
+}
+
 #[test]
 fn a_member_with_two_rows_in_the_table_is_a_fault() {
     assert_not_the_members(|db, table, member| {
-        // The table that the engine makes has the id for its key, and a copy of it has none.
-        db.execute_batch(&format!(
-            r#"CREATE TABLE "copy" AS SELECT * FROM "{table}"; DROP TABLE "{table}";
-            ALTER TABLE "copy" RENAME TO "{table}";"#
-        ))
-        .unwrap();
+        take_the_key_away(db, table);
         db.execute(&format!(r#"INSERT INTO "{table}" ("id") VALUES (?)"#), [member.to_base64()]).unwrap();
     });
 }
