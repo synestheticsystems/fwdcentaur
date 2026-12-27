@@ -219,7 +219,8 @@ fn the_list_holds_the_callers_memories_the_sessions_or_the_projects_as_it_is_ask
     // A principal bound to no session has none to list the memories of.
     s.json(&s.widgets, None, &["--as", "impl-reef", "principal", "add", "impl-reef", "--role", "implementer"])?;
     let refused = s.refused(None, &["--as", "impl-reef", "memory", "list", "--session"])?;
-    assert!(refused.contains("no session is known for whoever runs this command"), "{refused}");
+    let none = "no session is known for whoever runs this command, so there is none to list the memories of; `fwd memory list` lists those attached to you, and `--all` every one of this project";
+    assert!(refused.contains(none), "{refused}");
     Ok(())
 }
 
@@ -430,11 +431,15 @@ fn a_touch_that_is_not_written_says_which_stands_and_what_for() -> Result<()> {
     assert_eq!(touch(&[&leads])?, format!("{} touched: {RETRY}\n", short(&leads)));
     let said = touch(&[&leads, &sams])?;
     let [stands, touched] = said.lines().collect::<Vec<_>>()[..] else { panic!("two lines: {said}") };
-    let was_for = format!("minutes ago for \"the cap: [{}]\", and one touch is kept", short(task));
-    assert!(
-        stands.starts_with(&format!("{} not touched again", short(&leads))) && stands.contains(&was_for),
-        "{stands}"
+    // Between the two, how long ago that was.
+    let (begins, ends) = (
+        format!("{} not touched again: you touched it ", short(&leads)),
+        format!(
+            " for \"the cap: [{}]\"; one touch is kept for each hour of the clock, and another only for work that none of them names, so this one was not written",
+            short(task)
+        ),
     );
+    assert!(stands.starts_with(&begins) && stands.ends_with(&ends), "{stands}");
     assert_eq!(touched, format!("{} touched: {BACKOFF}", short(&sams)));
     Ok(())
 }

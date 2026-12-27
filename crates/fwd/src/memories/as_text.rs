@@ -18,11 +18,11 @@ use fwd_core::session_view::one_line;
 /// when that was made and what for. It asks the daemon for nothing, since other memories of the command
 /// may have been touched: what the words name is given by the start of its id.
 pub(super) fn not_touched_again(memory: EntityId, standing: &RelationView) -> Result<String> {
-    let minutes = (fwd_core::now_ms() - standing.created()?) / 60_000;
+    let ago = fwd_core::reason::ago(standing.created()?);
     let named = |named: &references::Named| Some(format!("[{}]", short_id(&named.id)));
     let words = references::render_named(&standing.note()?.unwrap_or_default(), named);
     Ok(format!(
-        "{} not touched again: you touched it {minutes} minutes ago for {}, and one touch is kept for each hour of the clock but for work it does not name yet, so this one was not written",
+        "{} not touched again: you touched it {ago} for {}; one touch is kept for each hour of the clock, and another only for work that none of them names, so this one was not written",
         short_id(&memory),
         in_quotes(&words)
     ))

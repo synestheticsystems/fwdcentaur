@@ -26,8 +26,8 @@ pub(crate) enum MemoryCommand {
     /// attached to your session.
     ///
     /// What a person ruled is a decision, what is wanted is an intention, what concerns one task is a
-    /// comment on it, and where work stands is its tasks. A memory is what is left. Where your
-    /// session has one with the same sentence, that one is named and none is made.
+    /// comment on it, and where work stands is its tasks. A memory is what is left. Where one
+    /// with the same sentence is attached to your session already, that one is named and none is made.
     ///
     /// Example:
     ///   fwd memory create 'On version 0.24 of its library the websocket client retries reads alone'
@@ -72,9 +72,9 @@ pub(crate) enum MemoryCommand {
         id: String,
     },
     /// Say that one or more memories bore on your work just now, attached to you or not. Touch what
-    /// was relevant to what you did, and not everything you have: a touch says that a memory was of
-    /// use. One is kept for each memory, agent and hour of the clock, and another where it names work
-    /// that no touch of that hour does. The memories come last, after --for.
+    /// was relevant to what you did, and not everything that is attached to you: a touch says that a
+    /// memory was of use. One is kept for each memory, agent and hour of the clock, and another where it
+    /// names work that no touch of that hour does. The memories come last, after --for.
     #[command(override_usage = TOUCH)]
     Touch {
         /// What they bore on, in a few words. Name the task, the question or the intention in double
@@ -131,7 +131,7 @@ pub(crate) async fn memory(app: &App, command: MemoryCommand) -> Result<()> {
         MemoryCommand::List { all: true, .. } => printer.project(memories::of_project(graph).await?).await,
         MemoryCommand::List { session: true, .. } => {
             let Some(session) = actor.session() else {
-                bail!("refused: no session is known for whoever runs this command, so there is none to list the memories of; `fwd memory list` lists your own and `--all` this project's");
+                bail!("refused: no session is known for whoever runs this command, so there is none to list the memories of; `fwd memory list` lists those attached to you, and `--all` every one of this project");
             };
             printer.attached(memories::attached_to_any(graph, session).await?, "your session").await
         }
