@@ -4,6 +4,9 @@
 //! a recipient that a reference leads to in another project is told; and each notification is made
 //! in its recipient's project, whose inbox lists it, whichever project's record caused it.
 
+#[path = "common/relation_of_a_word.rs"]
+mod relation_of_a_word;
+
 use ankurah::{policy::DEFAULT_CONTEXT, EntityId};
 use ankurah_commons::records::CreatedView;
 use ankurah_storage_sqlite::SqliteStorageEngine;
@@ -16,6 +19,7 @@ use fwd_core::project_graph::ProjectGraph;
 use fwd_core::reason;
 use fwd_core::routing::{self, Planned};
 use fwd_core::rules::{DecisionMove, Verb};
+use relation_of_a_word::make_relation;
 use serde_json::json;
 
 /// One project's people over the shared store: the person, an implementer and a triage agent that
@@ -350,5 +354,54 @@ async fn an_addressed_comment_tells_its_addressee_alone_and_a_link_joins_a_threa
         vec![(a.alice, NotificationType::Replied)],
         "impl-alice in alpha as the writer of the message it answers, and impl-alice in beta not at all"
     );
+    Ok(())
+}
+
+/// A proposed relation of a kind this build does not know tells no one, and is no error; one with no kind
+/// is one.
+#[tokio::test]
+async fn a_proposed_relation_of_an_unknown_kind_tells_no_one() -> Result<()> {
+    let (a, _) = two().await?;
+    let ends = (task(&a.graph, a.daniel, "Name the kinds").await?, task(&a.graph, a.daniel, "Pick the store").await?);
+    let plan = |word: Option<&'static str>| {
+        let graph = a.graph.clone();
+        async move {
+            let relation = make_relation(&graph, a.daniel, word, ends, RelationStatus::Proposed).await?;
+            routing::plan_for_relation(&graph, &graph.relation(relation).await?).await
+        }
+    };
+    assert_eq!(told(&plan(Some("relates_to")).await?), [(a.triage, NotificationType::TaskProposed)]);
+    assert!(plan(Some("seconded_by")).await?.is_empty());
+    assert!(plan(None).await.is_err());
+    Ok(())
+}
+
+/// A relation whose status is missing is broken: routing it is an error, of a kind this build does not know
+/// too.
+#[tokio::test]
+async fn a_relation_without_a_status_is_an_error_whether_or_not_its_kind_is_known() -> Result<()> {
+    let (a, _) = two().await?;
+    let ends = (task(&a.graph, a.daniel, "Name the kinds").await?, task(&a.graph, a.daniel, "Pick the store").await?);
+    for word in ["relates_to", "seconded_by"] {
+        let relation = make_relation(&a.graph, a.daniel, Some(word), ends, None::<RelationStatus>).await?;
+        let planned = routing::plan_for_relation(&a.graph, &a.graph.relation(relation).await?).await;
+        assert!(planned.is_err(), "{word}");
+    }
+    Ok(())
+}
+
+/// A new task that holds a relation of a kind this build does not know tells everyone it would without it:
+/// the triage agent of its proposal, and the author of the message it was discovered from.
+#[tokio::test]
+async fn a_new_task_with_a_relation_of_an_unknown_kind_still_tells_whom_it_concerns() -> Result<()> {
+    let (a, _) = two().await?;
+    let note = post(&a.graph, a.daniel, "The kinds have no names.", MessageContext::default()).await?;
+    let spec = CreateTask { title: "Name the kinds".into(), propose: true, from: Some(note), ..Default::default() };
+    let filed = ops::create_task(&a.graph, a.alice, spec).await?;
+    make_relation(&a.graph, a.alice, Some("seconded_by"), (filed, note), RelationStatus::Proposed).await?;
+    let planned = routing::plan_for_task_created(&a.graph, &a.graph.get(filed).await?).await?;
+    let mut expected = vec![(a.triage, NotificationType::TaskProposed), (a.daniel, NotificationType::TaskCreated)];
+    expected.sort();
+    assert_eq!(told(&planned), expected);
     Ok(())
 }

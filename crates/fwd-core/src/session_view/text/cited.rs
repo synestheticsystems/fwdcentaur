@@ -8,7 +8,7 @@
 
 use super::{markdown, plain, TITLE_LIMIT};
 use crate::anchor_name::AnchorName;
-use crate::model::TaskStatus;
+use crate::model::{StoredRelationKind, TaskStatus};
 use crate::project_graph::{Followed, ProjectGraph, Referent, Whose};
 use crate::references::{self, Named};
 use crate::route::{page_path, Route};
@@ -128,7 +128,10 @@ impl Cited {
                 (None, None) => path.clone(),
             },
             Referent::Principal { handle } => format!("@{handle}"),
-            Referent::Relation { kind } => format!("a {} relation", kind.to_string().replace('_', " ")),
+            Referent::Relation { kind: StoredRelationKind::Known(kind) } => {
+                format!("a {} relation", kind.to_string().replace('_', " "))
+            }
+            Referent::Relation { kind } => kind.relation_named(),
             // Read where the view names it. A label cannot fail the document, so a title that
             // cannot be read is named as such.
             Referent::Intention(title) => title.title().unwrap_or_else(|_| TITLE_NOT_READ.into()),

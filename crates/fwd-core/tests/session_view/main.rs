@@ -43,6 +43,8 @@ use tokio::sync::mpsc;
 mod common;
 #[path = "../common/message.rs"]
 mod message;
+#[path = "../common/relation_of_a_word.rs"]
+mod relation_of_a_word;
 #[path = "../common/unreadable_message.rs"]
 mod unreadable_message;
 

@@ -1096,7 +1096,8 @@ async fn citing_authors(graph: &ProjectGraph, decision: EntityId) -> Result<Vec<
 /// (`ops::worked_in`), each scope's own, else the one that serves the whole project, each agent once
 /// (docs/DECISIONS.md, D136: "A proposal reaches the triage agent of each of its scopes"), and for a
 /// task worked in none to the one that serves the whole project; TaskCreated to the authors of the
-/// messages it was discovered from or motivated by.
+/// messages it was discovered from or motivated by. A relation from it of a kind this build does not
+/// know tells no one, and the log says so.
 pub async fn plan_for_task_created(graph: &ProjectGraph, task: &TaskView) -> Result<Vec<Planned>> {
     let creator = task.created_by()?.id()?;
     let priority = MessagePriority::Next;
@@ -1111,7 +1112,7 @@ pub async fn plan_for_task_created(graph: &ProjectGraph, task: &TaskView) -> Res
         }
     }
     for rel in ops::relations_from(graph, task.id(), None).await? {
-        if !matches!(rel.kind()?, RelationKind::DiscoveredFrom | RelationKind::MotivatedBy) {
+        if !matches!(routed_kind(&rel)?, Some(RelationKind::DiscoveredFrom | RelationKind::MotivatedBy)) {
             continue;
         }
         let source: EntityId = rel.to_id()?;
@@ -1128,6 +1129,20 @@ pub async fn plan_for_task_created(graph: &ProjectGraph, task: &TaskView) -> Res
         }
     }
     deliver(graph, planned, Some(creator)).await
+}
+
+/// The kind of `rel` that the rules go by; none for one this build does not know, which the rules pass
+/// over, saying so in the log: what such a relation means, and so whom it concerns, this build cannot
+/// tell.
+fn routed_kind(rel: &RelationView) -> Result<Option<RelationKind>> {
+    Ok(match rel.stored_kind()? {
+        StoredRelationKind::Known(kind) => Some(kind),
+        StoredRelationKind::Unknown(word) => {
+            let relation = rel.id();
+            tracing::warn!("routing passes over the relation {relation}, of a kind this build does not know, `{word}`");
+            None
+        }
+    })
 }
 
 /// A status change: ReviewRequested on submit to the triage agent of each scope the task is worked
@@ -1343,9 +1358,12 @@ async fn open_thread(
 /// asked before the step with it, and one asked after the step reaches only whom it asks (D111).
 /// The notification is as urgent as the most urgent of the step and the threads it lists, as a
 /// digest is as urgent as its items, and names as its message the one message it lists, when it
-/// lists one ([`Batch::message_behind`]). No one hears of a relation they made.
+/// lists one ([`Batch::message_behind`]). No one hears of a relation they made. One of a kind this
+/// build does not know tells no one, and the log says so.
 pub async fn plan_for_relation(graph: &ProjectGraph, rel: &RelationView) -> Result<Vec<Planned>> {
-    let (kind, status) = (rel.kind()?, rel.status()?);
+    // Read before the kind, so that a relation whose status cannot be read is an error whatever its kind.
+    let status = rel.status()?;
+    let Some(kind) = routed_kind(rel)? else { return Ok(vec![]) };
     if kind == RelationKind::Mention {
         return plan_for_edited_mention(graph, rel).await;
     }

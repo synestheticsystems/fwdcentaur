@@ -28,6 +28,10 @@ use ankurah_commons::records::{
 };
 use serde::{Deserialize, Serialize};
 
+mod stored_relation_kind;
+
+pub use stored_relation_kind::{ChangeRefused, RelationsOfUnknownKinds, StoredRelationKind};
+
 /// Implements `ankurah::Property` for a unit enum by storing its strum `Display` string and
 /// parsing it back with `FromStr`. Used instead of `#[derive(Property)]`, which stores the
 /// serde JSON encoding (`"\"open\""`) and makes predicates awkward.
@@ -312,8 +316,13 @@ pub type TaskParts = (TitleView, DescriptionView, ReasonView, AcceptanceCriteria
 // ---------------------------------------------------------------------------------------------
 // Relation
 
+/// What a relation says of its two ends. A store may hold relations of kinds another build added, so a
+/// read that must answer for every relation it meets reads the kind as a [`StoredRelationKind`]
+/// ([`RelationView::stored_kind`]); a read that goes by the kinds it names, as the page's do, may read
+/// `kind()` and skip a relation whose kind does not read.
 #[cfg_attr(feature = "wasm", ::wasm_bindgen::prelude::wasm_bindgen)]
 #[cfg_attr(feature = "uniffi", derive(::uniffi::Enum))]
+#[cfg_attr(test, derive(strum::EnumIter))]
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, strum::Display, strum::EnumString,
 )]

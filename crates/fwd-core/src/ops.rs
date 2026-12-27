@@ -1748,7 +1748,8 @@ pub async fn change_scopes(
 }
 
 /// Approves or rejects the proposed relation `relation`, in the graph of its project, which a
-/// command that decides it runs in, as [`unlink`] retracts one.
+/// command that decides it runs in, as [`unlink`] retracts one. One of a kind this build does not
+/// know is left as it is ([`ChangeRefused`]).
 pub async fn decide_relation(
     graph: &ProjectGraph,
     by: EntityId,
@@ -1757,12 +1758,13 @@ pub async fn decide_relation(
     reason: Option<&str>,
 ) -> Result<()> {
     let r = graph.relation(relation).await?;
+    let kind = r.kind_for_a_change()?;
     if r.status()? != RelationStatus::Proposed {
         bail!("relation {relation} is {}, not proposed", r.status()?);
     }
-    if approve && rules::must_be_acyclic(r.kind()?) {
-        let edges = edges_reachable(graph, r.kind()?, r.to_id()?).await?;
-        if let Some(cycle) = rules::would_close_cycle(r.kind()?, r.from_id()?, r.to_id()?, &edges) {
+    if approve && rules::must_be_acyclic(kind) {
+        let edges = edges_reachable(graph, kind, r.to_id()?).await?;
+        if let Some(cycle) = rules::would_close_cycle(kind, r.from_id()?, r.to_id()?, &edges) {
             bail!(
                 "refused: approving would close a cycle: {}",
                 cycle.iter().map(|id| id.to_base64()).collect::<Vec<_>>().join(" -> ")
@@ -1849,7 +1851,7 @@ fn step_via(by: EntityId) -> Value {
 pub async fn check_step(graph: &ProjectGraph, by: EntityId, edge: EntityId, check: bool) -> Result<rules::Changes> {
     let r = graph.relation(edge).await.context("that step")?;
     let from = r.from_id()?;
-    let highlight = r.kind()? == RelationKind::StepOf
+    let highlight = r.kind_for_a_change()? == RelationKind::StepOf
         && matches!(graph.follow::<CodeAnchorView>(from).await?, Followed::Held { .. });
     let (messages, mut relations) =
         if highlight { highlight_parts(graph, from).await? } else { (Vec::new(), Vec::new()) };
@@ -1896,7 +1898,7 @@ pub async fn remove_step(
     };
     let title = title.title()?;
     let r = graph.relation(edge).await.context("that step")?;
-    if r.kind()? != RelationKind::StepOf || r.to_id()? != task {
+    if r.kind_for_a_change()? != RelationKind::StepOf || r.to_id()? != task {
         bail!("that is not a step on the checklist of \"{title}\"");
     }
     match r.status()? {
@@ -3522,7 +3524,7 @@ pub fn named(referent: &Referent) -> Result<(Kind, String), PropertyAccessError>
             (Kind::Anchor, crate::anchor_name::place(path, crate::anchor_name::lines(*lines)))
         }
         Referent::Message { words, .. } => (Kind::Message, format!("“{words}”")),
-        Referent::Relation { kind } => (Kind::Relation, format!("a {kind} relation")),
+        Referent::Relation { kind } => (Kind::Relation, kind.relation_named()),
         Referent::Principal { handle } => (Kind::Principal, format!("@{handle}")),
         Referent::Intention(title) => (Kind::Intention, title.title()?),
     })
@@ -4372,7 +4374,7 @@ pub fn json_of_readiness(r: &Readiness) -> Value {
 pub fn json_of_relation(r: &RelationView) -> Result<Value> {
     Ok(json!({
         "id": r.id().to_base64(),
-        "kind": r.kind()?.to_string(),
+        "kind": r.stored_kind()?.to_string(),
         "from": r.from_id()?.to_base64(),
         "to": r.to_id()?.to_base64(),
         "status": r.status()?.to_string(),
