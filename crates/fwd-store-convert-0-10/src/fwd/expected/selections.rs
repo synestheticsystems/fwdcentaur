@@ -12,9 +12,6 @@ use crate::fwd::former::kinds::{Kind, PLACEMENT, PROJECT_OF};
 use crate::fwd::former::own::Own;
 use crate::fwd::refusal::Refusal;
 
-/// The most values that SQLite binds in one statement.
-const MOST_BOUND: usize = 32_766;
-
 /// Those of them that the comment of a hold holds a value for.
 const OF_A_HOLDS_COMMENT: [&str; 5] = ["project", "by", "status", "context", "task"];
 
@@ -74,9 +71,10 @@ impl Selections {
         self.0.iter().map(|holders| (holders.property, holders.messages))
     }
 
-    /// The refusals of a store of `records` records, of every sort together.
-    pub fn without_a_holder(&self, records: usize) -> impl Iterator<Item = Refusal> + '_ {
-        let none = self.0.iter().filter(move |holders| holders.messages == 0 && records > MOST_BOUND);
+    /// The refusals of a store of `records` records, of every sort together, where one statement can load no more
+    /// than `most`.
+    pub fn without_a_holder(&self, records: usize, most: usize) -> impl Iterator<Item = Refusal> + '_ {
+        let none = self.0.iter().filter(move |holders| holders.messages == 0 && records > most);
         none.map(move |holders| Refusal::NoHolder { property: holders.property, records })
     }
 }
@@ -84,13 +82,15 @@ impl Selections {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fwd::expected::bound::LIMITS;
 
     #[test]
     fn a_property_that_no_message_holds_refuses_a_store_of_more_records_than_sqlite_binds() {
         let holders = |property, messages| Holders { property, id: None, messages };
         let selections = Selections(vec![holders("task", 1), holders("scope", 0), holders("thread", 0)]);
-        assert_eq!(selections.without_a_holder(32_766).count(), 0);
-        let refused: Vec<_> = selections.without_a_holder(32_767).collect();
+        let most = LIMITS.in_a_statement;
+        assert_eq!(selections.without_a_holder(32_766, most).count(), 0);
+        let refused: Vec<_> = selections.without_a_holder(32_767, most).collect();
         let [Refusal::NoHolder { property: "scope", records: 32_767 }, Refusal::NoHolder { property: "thread", .. }] =
             refused.as_slice()
         else {

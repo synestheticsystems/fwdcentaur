@@ -1,8 +1,10 @@
+use super::bound::LIMITS;
 use super::*;
 use crate::carry::c8df01cc::shapes::Id32;
+use crate::converted::FIXTURE;
 use crate::fixture;
 use crate::fwd::made_store::{id, json, number, string, MadeStore};
-use crate::fwd::Refusal;
+use crate::fwd::{Conversion, Refusal};
 
 #[test]
 fn the_fixtures_new_store_is_what_is_carried_with_what_is_made() {
@@ -83,6 +85,22 @@ fn the_messages_of_the_fixture_that_hold_each_property_are_counted_with_the_comm
         ("thread", 3),
     ];
     assert_eq!(counts, expected);
+}
+
+/// The fixture's new store has 41 messages, and 709 records in all. No message of it holds a value for `scope`.
+#[test]
+fn a_store_that_passes_what_fwd_or_one_statement_can_read_is_refused() {
+    let refused = |limits| {
+        let Conversion { kinds, holds, translation, .. } = &FIXTURE.conversion;
+        let own = Own::of(&FIXTURE.old.catalog).unwrap();
+        Expected::of(&own, kinds, holds, translation, limits).map(|_| ()).unwrap_err()
+    };
+    let refusals = refused(Limits { of_a_kind: 40, ..LIMITS });
+    let too_many = |refusal: &Refusal| matches!(refusal, Refusal::TooManyInAll { kind: Kind::Message, count: 41 });
+    assert!(refusals.iter().any(too_many), "{refusals:?}");
+
+    let refusals = refused(Limits { in_a_statement: 708, ..LIMITS });
+    let [Refusal::NoHolder { property: "scope", records: 709 }] = refusals[..] else { panic!("{refusals:?}") };
 }
 
 #[test]

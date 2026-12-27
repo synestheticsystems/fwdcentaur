@@ -10,6 +10,7 @@ pub mod plan;
 mod refusal;
 
 use self::commons::Minted;
+use self::expected::bound::LIMITS;
 use self::expected::Expected;
 use self::former::holds::Holds;
 use self::former::kinds::Kinds;
@@ -74,7 +75,7 @@ impl Conversion {
             }
         };
 
-        let expected = Expected::of(&own, &kinds, &holds, &translation).map_err(Refusals)?;
+        let expected = Expected::of(&own, &kinds, &holds, &translation, LIMITS).map_err(Refusals)?;
         let added_at = survey.latest_time().expect("a store with the Commons' definitions has events");
         let added = added::make(&own, &kinds, &holds, &translation, added_at);
         let added = added.map_err(|error| Refusals(vec![Refusal::NotAdded(error)]))?;

@@ -12,6 +12,7 @@ use ankurah::ComponentId;
 
 pub use self::absent::Absent;
 use self::absent::FormerIds;
+use self::bound::Limits;
 use self::inventory::{Beside, Inventory};
 pub use self::messages::Messages;
 use self::whole_reads::WholeReads;
@@ -34,8 +35,14 @@ pub struct Expected {
 }
 
 impl Expected {
-    /// What the new store holds, or everything that fwd would miss in it.
-    pub fn of(own: &Own, kinds: &Kinds, holds: &Holds, translation: &Translation) -> Result<Self, Vec<Refusal>> {
+    /// What the new store holds, or everything that fwd would miss in it where it can read no more than `limits`.
+    pub fn of(
+        own: &Own,
+        kinds: &Kinds,
+        holds: &Holds,
+        translation: &Translation,
+        limits: Limits,
+    ) -> Result<Self, Vec<Refusal>> {
         let mut refused = Vec::new();
         let reads = WholeReads::of(own, translation);
         let mut messages = Messages::of(own, translation);
@@ -66,8 +73,8 @@ impl Expected {
             has_the_mark: own.component(MIGRATED).is_some(),
         };
         let inventory = Inventory::of(kinds, holds, beside);
-        refused.extend(bound::passed(&inventory.by_kind));
-        refused.extend(messages.selections.without_a_holder(inventory.records()));
+        refused.extend(bound::passed(&inventory.by_kind, limits.of_a_kind));
+        refused.extend(messages.selections.without_a_holder(inventory.records(), limits.in_a_statement));
         match refused.is_empty() {
             true => Ok(Self {
                 commons,
