@@ -13,6 +13,7 @@ use serde_json::{json, Value};
 /// A touch: by whom, `handle` being their name, when, what for, the scope its writer worked in, and the
 /// work its words name.
 pub(super) fn touch(r: &RelationView, handle: &str) -> Result<Value> {
+    let bears_on = memories::bears_on(r)?;
     let via: Value = r.via()?.into();
     Ok(json!({
         "by": r.to_id()?.to_base64(),
@@ -20,7 +21,7 @@ pub(super) fn touch(r: &RelationView, handle: &str) -> Result<Value> {
         "at": r.created()?,
         "for": r.note()?,
         "scope": via[ops::WRITTEN_IN_KEY],
-        "bears_on": memories::bears_on(r)?.iter().map(EntityId::to_base64).collect::<Vec<_>>(),
+        "bears_on": bears_on.iter().map(EntityId::to_base64).collect::<Vec<_>>(),
     }))
 }
 

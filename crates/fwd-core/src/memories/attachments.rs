@@ -4,14 +4,17 @@
 //! it was let go. The memory stays too, open.
 
 use super::several::{each_once, in_each_project, Act};
-use super::{outcome_once_read, refuse_ended, relation_to_maker, Actor, MemoriesRead, PlacedMemory};
+use super::unread::count;
+use super::{
+    outcome_once_read, refuse_ended, relation_to_maker, Actor, MemoriesRead, PlacedMemory, RelationNotRead, Unreadable,
+};
 use crate::model::{RelationKind, RelationStatus, RelationView};
 use crate::now_ms;
 use crate::ops;
 use crate::project_graph::{Followed, ProjectGraph, ProjectGraphError, ProjectTransaction, Whose};
 use crate::rules::{self, short_id};
 use ankurah::component::Mutable;
-use ankurah::property::{PropertyAccessError, Ref};
+use ankurah::property::{PropertyAccessError, PropertyError, Ref};
 use ankurah::EntityId;
 use ankurah_commons::records::ClosedView;
 use anyhow::{bail, Result};
@@ -36,27 +39,25 @@ pub struct Attached {
 /// listed, where one of its attachments, its record, or its ending cannot be; a read that failed fails
 /// this one.
 pub async fn attached_to_any(graph: &ProjectGraph, principals: &BTreeSet<EntityId>) -> Result<MemoriesRead<Attached>> {
-    let mut unreadable = BTreeSet::new();
+    let mut unreadable = Unreadable::new();
     let mut standing: HashMap<EntityId, Vec<(i64, RelationView)>> = HashMap::new();
+    let since = |r: &RelationView| -> Result<_, PropertyAccessError> {
+        let memory = r.from_id()?;
+        Ok(if stands(r)? { Some((memory, made_once_read(r)?)) } else { None })
+    };
     for r in graph.relations_to_any(principals, RelationKind::AttachedTo).await? {
-        let Ok(memory) = r.from_id() else {
-            unreadable.insert(r.id());
-            continue;
-        };
-        match stands_since(&r) {
-            Ok(Some(since)) => standing.entry(memory).or_default().push((since, r)),
+        match since(&r) {
+            Ok(Some((memory, since))) => standing.entry(memory).or_default().push((since, r)),
             Ok(None) => {}
-            Err(_) => {
-                unreadable.insert(memory);
-            }
+            Err(unread) => count(&mut unreadable, RelationNotRead::new(&r, unread)),
         }
     }
-    standing.retain(|memory, _| !unreadable.contains(memory));
+    standing.retain(|memory, _| !unreadable.contains_key(memory));
     let mut came = Vec::new();
     for (id, mut to) in standing {
         to.sort_by_key(|(since, r)| (*since, r.id()));
         let Some((memory, project)) = followed(graph, id).await? else {
-            unreadable.insert(id);
+            unreadable.insert(id, None);
             continue;
         };
         let closed = graph.component_of::<ClosedView>(&memory.0).await?;
@@ -68,7 +69,7 @@ pub async fn attached_to_any(graph: &ProjectGraph, principals: &BTreeSet<EntityI
             }
             Ok(Some(_)) => {}
             Err(_) => {
-                unreadable.insert(id);
+                unreadable.insert(id, None);
             }
         }
     }
@@ -86,12 +87,20 @@ async fn followed(graph: &ProjectGraph, id: EntityId) -> Result<Option<(PlacedMe
     }
 }
 
-/// When the attachment `r` was made, where it stands.
-fn stands_since(r: &RelationView) -> Result<Option<i64>, PropertyAccessError> {
-    if !rules::holds(RelationKind::AttachedTo, r.status()?) {
-        return Ok(None);
-    }
-    Ok(Some(r.created()?))
+/// Whether the attachment `r` stands.
+pub(super) fn stands(r: &RelationView) -> Result<bool, PropertyAccessError> {
+    Ok(rules::holds(RelationKind::AttachedTo, r.status()?))
+}
+
+/// When the attachment `r` was made, once each value that a list or `show` gives of it reads, so that
+/// neither fails on one attachment after its memory was counted among those that read.
+pub(super) fn made_once_read(r: &RelationView) -> Result<i64, PropertyAccessError> {
+    r.to_id()?;
+    r.last_used()?;
+    r.closed()?;
+    r.closed_reason()?;
+    r.closed_by()?.map(|by| by.id()).transpose().map_err(PropertyError::from)?;
+    r.created()
 }
 
 /// Attaches the memory to the actor, as the principal it acts as: the attachment that stands to any
@@ -114,15 +123,20 @@ pub async fn attach(graph: &ProjectGraph, actor: &Actor, (placement, _): &Placed
     Ok(made)
 }
 
-/// The attachments of the memory `memory` to any of `principals` that stand, the first made first.
+/// The attachments of the memory `memory` to any of `principals` that stand, the first made first. Whose
+/// each is is read before anything else of it, so that one of another session that does not read keeps no
+/// act of this one from being done.
 pub(super) async fn attachments(
     graph: &ProjectGraph,
     memory: EntityId,
     principals: &BTreeSet<EntityId>,
 ) -> Result<Vec<RelationView>> {
     let mut standing = Vec::new();
+    let since = |r: &RelationView| -> Result<_, PropertyAccessError> {
+        Ok(if principals.contains(&r.to_id()?) && stands(r)? { Some(r.created()?) } else { None })
+    };
     for r in graph.relations_from(memory, Some(RelationKind::AttachedTo)).await? {
-        if let (Some(since), true) = (stands_since(&r)?, principals.contains(&r.to_id()?)) {
+        if let Some(since) = since(&r).map_err(|unread| RelationNotRead::new(&r, unread))? {
             standing.push((since, r));
         }
     }

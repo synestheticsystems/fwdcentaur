@@ -8,7 +8,9 @@ use ankurah::property::PropertyAccessError;
 use ankurah::EntityId;
 use anyhow::{Context, Result};
 use fwd_core::decision_log::date;
-use fwd_core::memories::{self, Actor, Attached, Detached, Made, MemoriesRead, PlacedMemory, Standing, Touch};
+use fwd_core::memories::{
+    self, Actor, Attached, Detached, Made, MemoriesRead, PlacedMemory, RelationNotRead, Standing, Touch, Unreadable,
+};
 use fwd_core::model::RelationView;
 use fwd_core::ops;
 use fwd_core::project_graph::{ProjectGraph, Whose};
@@ -74,9 +76,15 @@ impl Names {
 }
 
 /// How many of the memories `which` names (`attached to you`) could not be read, with the first of their
-/// ids; none where each could.
-fn could_not_be_read(which: &str, unreadable: &BTreeSet<EntityId>) -> Option<String> {
-    let first = short_id(unreadable.first()?);
+/// ids and the relation of it that cannot be, where that is why; none where each could.
+fn could_not_be_read(which: &str, unreadable: &Unreadable) -> Option<String> {
+    let (first, why) = unreadable.first_key_value()?;
+    let first = match why {
+        Some(RelationNotRead::Of { relation, .. }) => {
+            format!("{} (its relation {} cannot be)", short_id(first), short_id(relation))
+        }
+        Some(RelationNotRead::OfNoMemory { .. }) | None => short_id(first),
+    };
     Some(match unreadable.len() {
         1 => format!("fwd: 1 memory {which} could not be read, {first}"),
         n => format!("fwd: {n} memories {which} could not be read, the first {first}"),
@@ -189,7 +197,7 @@ impl Printer<'_> {
     async fn rows(
         &self,
         rows: Vec<(PlacedMemory, Whose, Standing)>,
-        unreadable: &BTreeSet<EntityId>,
+        unreadable: &Unreadable,
         which: &str,
     ) -> Result<()> {
         if let Some(unread) = could_not_be_read(which, unreadable) {
@@ -289,5 +297,31 @@ impl Printer<'_> {
     /// A principal's name, with its project's when that is another ([`ops::handle_of`]).
     pub(super) async fn handle(&self, principal: EntityId) -> Result<String> {
         ops::handle_of(self.app.graph(), principal).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ankurah::property::PropertyError;
+
+    #[test]
+    fn a_memory_that_could_not_be_read_for_one_of_its_relations_is_said_with_that_relation() {
+        let [memory, relation, last] = [1, 2, 3].map(|n| EntityId::from_bytes([n; 32]));
+        let source = Box::new(PropertyError::Missing.into());
+        let mut unreadable = Unreadable::from([(memory, Some(RelationNotRead::Of { memory, relation, source }))]);
+        let [of, its] = [memory, relation].map(|id| short_id(&id));
+        assert_eq!(
+            could_not_be_read("attached to you", &unreadable),
+            Some(format!("fwd: 1 memory attached to you could not be read, {of} (its relation {its} cannot be)"))
+        );
+        unreadable.insert(last, None);
+        assert_eq!(
+            could_not_be_read("attached to you", &unreadable),
+            Some(format!(
+                "fwd: 2 memories attached to you could not be read, the first {of} (its relation {its} cannot be)"
+            ))
+        );
+        assert_eq!(could_not_be_read("attached to you", &Unreadable::new()), None);
     }
 }

@@ -1,7 +1,7 @@
 use super::*;
 use ankurah::View;
 use fwd_core::intentions;
-use fwd_core::memories::{NotWork, Occasion, Touch, BEARS_ON_KEY};
+use fwd_core::memories::{NotWork, Occasion, RelationNotRead, Touch, BEARS_ON_KEY};
 use fwd_core::messages::MessageParts;
 use fwd_core::ops::{CreateScope, CreateTask, NamesNothing};
 use fwd_core::routing;
@@ -208,7 +208,11 @@ async fn a_touch_that_does_not_say_what_it_bore_on_as_ids_is_an_error() -> Resul
         trx.commit().await?;
 
         let [touched] = &memories::touches(&w.widgets, id(&it)).await?[..] else { panic!("one touch") };
-        let unread = memories::bears_on(touched).expect_err("not read").to_string();
+        let unread = memories::bears_on(touched).expect_err("not read");
+        assert!(
+            matches!(&unread, RelationNotRead::Of { memory, relation, .. } if (*memory, *relation) == (id(&it), touched.id()))
+        );
+        let unread = format!("{:#}", anyhow::Error::from(unread));
         assert!(unread.contains("the work a touch bears on"), "{unread}");
         let before = w.written().await?;
         assert!(touch(&w, &sam, &it, &bracketed(cap), TEN + 1).await.is_err());

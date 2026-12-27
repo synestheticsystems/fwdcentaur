@@ -13,7 +13,8 @@
 //! a session has attached is what any of its principals has (`actor`). A memory that is attached to
 //! someone else, or was, says so to whoever finds it (`standing`), so that no one takes it to hold
 //! more broadly than where it was learned. What is done to several memories at once is done to all of
-//! a project's or to none (`several`).
+//! a project's or to none (`several`). An attachment or a touch that does not read keeps the memory from
+//! being read, and stops no act on it by anyone it is not to (`unread`).
 //!
 //! That a memory bore on an agent's work is said by a touch, a `touched_by` relation of its own, which
 //! says when, in which scope and on what (`touches`).
@@ -25,11 +26,13 @@ mod attachments;
 mod several;
 mod standing;
 mod touches;
+mod unread;
 
 pub use actor::Actor;
 pub use attachments::{attach, attached_to_any, detach, Attached, Detached};
 pub use standing::{of_project, standing, Standing};
 pub use touches::{bears_on, touch, touches, NotWork, Occasion, Touch, BEARS_ON_KEY};
+pub use unread::{RelationNotRead, Unreadable};
 
 use crate::lifecycle;
 use crate::model::{Memory, MemoryView, Placement, PlacementView, Relation, RelationKind, RelationStatus};
@@ -46,7 +49,6 @@ use ankurah_commons::records::{
 };
 use anyhow::{bail, Result};
 use serde_json::json;
-use std::collections::BTreeSet;
 
 /// The components every memory carries beside its placement, which a read takes it by: `Memory` tells
 /// it from the other kinds of record a placement is on.
@@ -82,8 +84,8 @@ pub fn outcome(closed: Option<&ClosedView>) -> Result<Option<Outcome>, PropertyA
 }
 
 /// How the memory, whose `Closed` is `closed`, ended ([`outcome`]), once each value that a list gives
-/// of it reads, so that no list fails on one memory after it was counted among those that read. An
-/// empty text reads as missing, so each text reads through [`ops::text`].
+/// of it and of its end reads, so that no list fails on one memory after it was counted among those that
+/// read. An empty text reads as missing, so each text reads through [`ops::text`].
 fn outcome_once_read(
     (_, (_, title, why, description, created)): &PlacedMemory,
     closed: Option<&ClosedView>,
@@ -93,16 +95,20 @@ fn outcome_once_read(
     ops::text(description.description())?;
     created.created()?;
     created.by()?.id().map_err(PropertyError::from)?;
-    outcome(closed)
+    let ended = outcome(closed)?;
+    if let (Some(_), Some(closed)) = (ended, closed) {
+        closed.reason()?;
+        closed.by()?.map(|by| by.id()).transpose().map_err(PropertyError::from)?;
+    }
+    Ok(ended)
 }
 
-/// Memories read together: those that could be read, in the order the read gives them, and by id
-/// those that could not, which a reader is told of rather than shown fewer without a word. Where an
-/// attachment does not say which memory it is of, its own id stands there.
+/// Memories read together: those that could be read, in the order the read gives them, and those that
+/// could not, which a reader is told of rather than shown fewer without a word.
 #[derive(Debug)]
 pub struct MemoriesRead<T> {
     pub listed: Vec<T>,
-    pub unreadable: BTreeSet<EntityId>,
+    pub unreadable: Unreadable,
 }
 
 /// What a memory is made of, as its writer gives it.
@@ -118,9 +124,9 @@ pub struct NewMemory<'a> {
 #[derive(Debug)]
 pub struct Made {
     pub memory: PlacedMemory,
-    /// The memories attached to the writer's session that could not be read, by id, so that whether
-    /// one of them says the same is not known.
-    pub not_compared: BTreeSet<EntityId>,
+    /// The memories attached to the writer's session that could not be read, so that whether one of
+    /// them says the same is not known.
+    pub not_compared: Unreadable,
 }
 
 /// Writes down a memory in the graph's project, attached to the principal `actor` acts as, in one

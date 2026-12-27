@@ -7,7 +7,7 @@
 
 use super::attachments::attachments;
 use super::several::{each_once, in_each_project, Act};
-use super::{refuse_ended, relation_to_maker, Actor, PlacedMemory};
+use super::{refuse_ended, relation_to_maker, Actor, PlacedMemory, RelationNotRead};
 use crate::file_mention;
 use crate::messages::{self, MessageParts};
 use crate::model::{PlacementView, RelationKind, RelationView};
@@ -89,7 +89,10 @@ pub async fn touch(
     let (mut came_of, mut places, mut touching) = (Vec::new(), Vec::new(), Vec::new());
     for (place, memory) in each_once(memories).into_iter().enumerate() {
         refuse_ended(graph, &memory.0, "not touched").await?;
-        if let Some(last) = covering(actor, touches(graph, memory.0.id()).await?, occasion.at, &work)? {
+        // Whose each touch is is read before anything else of it, as of an attachment (`attachments`).
+        let of_the_hour =
+            |r: &RelationView| Ok(actor.principals().contains(&r.to_id()?) && covers(r.created()?, occasion.at));
+        if let Some(last) = covering(touches_that(graph, memory.0.id(), of_the_hour).await?, &work)? {
             came_of.push((place, Touch::Covered(last)));
             continue;
         }
@@ -143,27 +146,29 @@ impl Act for Touching<'_> {
     }
 }
 
-/// The touch among `touches`, which hold the last made first, that covers one the actor would make at
-/// `at` for `work`: its last of that hour, where its touches of that hour name all of `work`.
-fn covering(
-    actor: &Actor,
-    touches: Vec<RelationView>,
-    at: i64,
-    work: &[EntityId],
-) -> Result<Option<RelationView>, PropertyAccessError> {
-    let (mut last, mut named) = (None, BTreeSet::new());
-    for r in touches {
-        if actor.principals().contains(&r.to_id()?) && covers(r.created()?, at) {
-            named.extend(bears_on(&r)?);
-            last.get_or_insert(r);
-        }
+/// The touch that covers one the actor would make for `work`, among `touches`, the actor's of that hour,
+/// the last made first: the last of them, where between them they name all of `work`. What an answer
+/// gives of it is read here, before anything is written.
+fn covering(touches: Vec<RelationView>, work: &[EntityId]) -> Result<Option<RelationView>, RelationNotRead> {
+    let mut named = BTreeSet::new();
+    for r in &touches {
+        named.extend(bears_on(r)?);
     }
-    Ok(last.filter(|_| work.iter().all(|id| named.contains(id))))
+    let Some(last) = touches.into_iter().next().filter(|_| work.iter().all(|id| named.contains(id))) else {
+        return Ok(None);
+    };
+    last.note().map_err(|unread| RelationNotRead::new(&last, unread))?;
+    Ok(Some(last))
 }
 
 /// The ids of the work the touch `touch` bears on, as its `via` keeps them; none where it names none.
 /// Anything else under the key than a list of ids is an error, and never a touch that names less.
-pub fn bears_on(touch: &RelationView) -> Result<Vec<EntityId>, PropertyAccessError> {
+pub fn bears_on(touch: &RelationView) -> Result<Vec<EntityId>, RelationNotRead> {
+    work_kept(touch).map_err(|unread| RelationNotRead::new(touch, unread))
+}
+
+/// What [`bears_on`] reads.
+fn work_kept(touch: &RelationView) -> Result<Vec<EntityId>, PropertyAccessError> {
     let via: Value = touch.via()?.into();
     let Some(kept) = via.get(BEARS_ON_KEY) else { return Ok(Vec::new()) };
     let unread = || PropertyError::InvalidValue { value: kept.to_string(), ty: "the work a touch bears on".into() };
@@ -225,10 +230,28 @@ async fn work_named(graph: &ProjectGraph, written: &Written) -> Result<EntityId>
 }
 
 /// Every touch of the memory `memory`, the last made first, and of two made at once the lesser id first.
+/// One that does not say who made it, when or what for refuses them all ([`RelationNotRead`]).
 pub async fn touches(graph: &ProjectGraph, memory: EntityId) -> Result<Vec<RelationView>> {
+    touches_that(graph, memory, |r| {
+        r.to_id()?;
+        r.note()?;
+        Ok(true)
+    })
+    .await
+}
+
+/// The touches of the memory `memory` that `counts` takes, in the order of [`touches`].
+async fn touches_that(
+    graph: &ProjectGraph,
+    memory: EntityId,
+    counts: impl Fn(&RelationView) -> Result<bool, PropertyAccessError>,
+) -> Result<Vec<RelationView>> {
     let mut made = Vec::new();
+    let at = |r: &RelationView| Ok(if counts(r)? { Some(r.created()?) } else { None });
     for r in graph.relations_from(memory, Some(RelationKind::TouchedBy)).await? {
-        made.push((r.created()?, r));
+        if let Some(at) = at(&r).map_err(|unread| RelationNotRead::new(&r, unread))? {
+            made.push((at, r));
+        }
     }
     made.sort_by_key(|(at, r)| (Reverse(*at), r.id()));
     Ok(made.into_iter().map(|(_, r)| r).collect())

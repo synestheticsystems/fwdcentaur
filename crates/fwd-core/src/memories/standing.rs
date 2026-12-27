@@ -2,16 +2,16 @@
 //! with when, by whom and why. It is what a reader who finds a memory that is not attached to them is
 //! told before the memory itself.
 
-use super::{outcome_once_read, MemoriesRead, Outcome, PlacedMemory};
+use super::attachments::{made_once_read, stands};
+use super::unread::count;
+use super::{outcome_once_read, MemoriesRead, Outcome, PlacedMemory, RelationNotRead, Unreadable};
 use crate::model::{RelationKind, RelationView};
 use crate::project_graph::ProjectGraph;
-use crate::rules;
-use ankurah::property::PropertyAccessError;
 use ankurah::EntityId;
 use ankurah_commons::records::ClosedView;
 use anyhow::Result;
 use std::cmp::Reverse;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 
 /// Where a memory stands, each of its values read once as it was made.
 #[derive(Debug)]
@@ -25,19 +25,14 @@ pub struct Standing {
 }
 
 impl Standing {
-    /// Where `memory` stands, from its `Closed` and every attachment there has been of it.
-    fn of(
-        memory: &PlacedMemory,
-        closed: Option<ClosedView>,
-        attachments: Vec<RelationView>,
-    ) -> Result<Standing, PropertyAccessError> {
-        let ended = outcome_once_read(memory, closed.as_ref())?.zip(closed);
+    /// Where a memory stands that `ended` so, by every attachment there has been of it.
+    fn of(ended: Option<(Outcome, ClosedView)>, attachments: Vec<RelationView>) -> Result<Standing, RelationNotRead> {
         let (mut attached, mut detached) = (Vec::new(), Vec::new());
+        let read = |r: &RelationView| Ok((stands(r)?, r.closed()?, made_once_read(r)?));
         for r in attachments {
-            r.to_id()?;
-            match rules::holds(RelationKind::AttachedTo, r.status()?) {
-                true => attached.push((r.created()?, r)),
-                false => detached.push(((r.closed()?, r.created()?), r)),
+            match read(&r).map_err(|unread| RelationNotRead::new(&r, unread))? {
+                (true, _, made) => attached.push((made, r)),
+                (false, ended, made) => detached.push(((ended, made), r)),
             }
         }
         attached.sort_by_key(|(since, r)| (*since, r.id()));
@@ -50,11 +45,13 @@ impl Standing {
     }
 }
 
-/// Where the memory `memory` stands, whichever project it is in.
+/// Where the memory `memory` stands, whichever project it is in. An attachment that does not read, to
+/// whomever it is, refuses it ([`RelationNotRead`]).
 pub async fn standing(graph: &ProjectGraph, memory: &PlacedMemory) -> Result<Standing> {
     let closed = graph.component_of::<ClosedView>(&memory.0).await?;
+    let ended = outcome_once_read(memory, closed.as_ref())?.zip(closed);
     let attachments = graph.relations_from(memory.0.id(), Some(RelationKind::AttachedTo)).await?;
-    Ok(Standing::of(memory, closed, attachments)?)
+    Ok(Standing::of(ended, attachments)?)
 }
 
 /// Every memory of the graph's project with where it stands, by when it was written down, the newest
@@ -62,31 +59,32 @@ pub async fn standing(graph: &ProjectGraph, memory: &PlacedMemory) -> Result<Sta
 /// with the memories in the project, are read at once. A memory that an attachment names and the read
 /// did not find whole is among those that could not be read.
 pub async fn of_project(graph: &ProjectGraph) -> Result<MemoriesRead<(PlacedMemory, Standing)>> {
-    let mut unreadable = BTreeSet::new();
+    let mut unreadable = Unreadable::new();
     let mut attachments: HashMap<EntityId, Vec<RelationView>> = HashMap::new();
     for r in graph.fetch::<RelationView>("kind = 'attached_to'").await? {
         match r.from_id() {
             Ok(memory) => attachments.entry(memory).or_default().push(r),
-            Err(_) => {
-                unreadable.insert(r.id());
-            }
+            Err(unread) => count(&mut unreadable, RelationNotRead::new(&r, unread)),
         }
     }
     let mut written = Vec::new();
     for memory in graph.all::<PlacedMemory>().await? {
         let id = memory.0.id();
         let closed = graph.component_of::<ClosedView>(&memory.0).await?;
+        let attachments = attachments.remove(&id).unwrap_or_default();
         let (_, (.., created)) = &memory;
-        let read = Standing::of(&memory, closed, attachments.remove(&id).unwrap_or_default())
-            .and_then(|standing| Ok((created.created()?.unix_millis(), standing)));
-        match read {
-            Ok((at, standing)) => written.push(((Reverse(at), id), (memory, standing))),
-            Err(_) => {
-                unreadable.insert(id);
-            }
+        let read = outcome_once_read(&memory, closed.as_ref())
+            .and_then(|outcome| Ok((created.created()?.unix_millis(), outcome.zip(closed))));
+        let Ok((at, ended)) = read else {
+            unreadable.insert(id, None);
+            continue;
+        };
+        match Standing::of(ended, attachments) {
+            Ok(standing) => written.push(((Reverse(at), id), (memory, standing))),
+            Err(unread) => count(&mut unreadable, unread),
         }
     }
     written.sort_by_key(|(key, _)| *key);
-    unreadable.extend(attachments.into_keys());
+    unreadable.extend(attachments.into_keys().map(|memory| (memory, None)));
     Ok(MemoriesRead { listed: written.into_iter().map(|(_, read)| read).collect(), unreadable })
 }
