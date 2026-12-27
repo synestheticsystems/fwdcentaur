@@ -99,6 +99,18 @@ class RunsStopped(CutoverTest):
                 if hop == "ankurah-0.10":
                     StepsByHand(self, machine).finish(direction)
 
+    def test_an_undo_that_fails_by_an_error_of_another_sort_says_what_stands_too(self):
+        for direction, (_, _, changes, _) in DIRECTIONS.items():
+            change, before, _ = changes[0]
+            with self.subTest(direction=direction):
+                machine = self.switchable("ankurah-0.10", direction)
+                self.make_the_next_daemon_refuse(machine, direction)
+                ended = machine.cutover(direction, at(change, "before", "surprise", call=IN_THE_UNDO))
+                self.assertEqual(ended.status, 2, ended.said)
+                self.assertIn(f"THE UNDO FAILED: LookupError: made to fail before the {change}", ended.said)
+                self.assert_names_its_steps(machine, ended.said)
+                self.assert_rests(machine, before)
+
     def test_a_kill_between_any_two_changes_of_the_undo_leaves_what_the_steps_by_hand_finish(self):
         for hop, direction, change, before, after in self.changes_of_the_undo():
             for side, standing in self.kills(change, before, after, last="exchange"):

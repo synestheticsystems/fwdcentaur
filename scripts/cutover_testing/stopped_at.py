@@ -1,8 +1,9 @@
 """Runs cutover.py and stops it at a named change of state, as `stopped_at.py <cutover.py> <plan>
 <cutover.py's arguments>`. The plan is JSON: `stops`, a list of {change, side, call, by}, where `call`
 counts how often this run has come to that change (an undo comes to it a second time), and `by` is
-`failure` or a signal's name; and `limits`, the seconds that cutover.py's constants of those names
-have in this run. Every change is the real one, made between the two sides."""
+`failure`, `surprise` (an error of a sort that no change of state is known to fail with) or a signal's
+name; and `limits`, the seconds that cutover.py's constants of those names have in this run. Every
+change is the real one, made between the two sides."""
 
 import importlib.util
 import json
@@ -38,6 +39,8 @@ def stopping(change, make):
             if (planned["change"], planned["side"], planned["call"]) == (change, side, calls):
                 if planned["by"] == "failure":
                     raise OSError(f"made to fail {side} the {change}")
+                if planned["by"] == "surprise":
+                    raise LookupError(f"made to fail {side} the {change}")
                 os.kill(os.getpid(), signal.Signals[planned["by"]])
 
     def made(*args, **kwargs):
