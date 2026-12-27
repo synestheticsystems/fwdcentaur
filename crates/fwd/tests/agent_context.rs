@@ -5,6 +5,7 @@
 
 use ankurah::property::{Json, Ref};
 use ankurah::EntityId;
+use ankurah_commons::records::{AcceptanceCriteria, Description, Labels, Priority, Reason, Title};
 use anyhow::{anyhow, Result};
 use fwd_core::anchoring::git;
 use fwd_core::daemon::{self, Autostart, Bind, Client, PortFile};
@@ -141,7 +142,7 @@ impl Drop for Scratch {
 
 /// What `fwd context` tells an agent of keeping its lists true, where its tasks and its questions
 /// are both among them.
-const UPKEEP: &str = "Keep these lists true as you work, not at the end: `fwd task hold <id> --reason <why>` when you stop working on a task, `fwd task release <id>` when you go on, `fwd task submit <id> --evidence <what shows it>` once it is merged or finished; `fwd message resolve <id>` when a question you asked is answered, `fwd ask` for a new one; `fwd intention unassign <id>` when an intention no longer guides the work. The person reads them beside your chat as what is current.";
+const UPKEEP: &str = "Keep these lists true as you work, not at the end: `fwd task hold <id> --reason <why>` when you stop working on a task, `fwd task start <id>` when you go on, `fwd task submit <id> --evidence <what shows it>` once it is merged or finished; `fwd message resolve <id>` when a question you asked is answered, `fwd ask` for a new one; `fwd intention unassign <id>` when an intention no longer guides the work. The person reads them beside your chat as what is current.";
 
 /// What alpha holds for the session's own thread, `impl-sam`, once [`one_of_each`] has run.
 struct Held {
@@ -186,6 +187,20 @@ fn records<'a>(p: &'a Value, section: &str) -> Vec<&'a Value> {
 /// The ids of the records of `section` of the principal `p` of a JSON answer.
 fn ids(p: &Value, section: &str) -> Vec<String> {
     records(p, section).iter().filter_map(|r| r["id"].as_str().map(str::to_string)).collect()
+}
+
+/// A task titled `title` of which fwd's own component, or a sparse one of its name, says `task`, with
+/// each other component a task carries, none of them saying anything.
+fn titled<T>(title: String, task: T) -> (T, Title, Description, Reason, AcceptanceCriteria, Priority, Labels) {
+    (
+        task,
+        Title { title },
+        Description { description: String::new() },
+        Reason { reason: String::new() },
+        AcceptanceCriteria { criteria: String::new() },
+        Priority { priority: None },
+        Labels { labels: Json::new(json!([])) },
+    )
 }
 
 /// One read covers the agent in every project: bound to `impl-sam` in alpha and to `lead-sam` in
@@ -292,7 +307,7 @@ fn the_old_name_prints_what_context_prints_and_says_that_the_command_is_context_
     // The last row's stamp gives an agent's id that is none, which refuses the command.
     for (agent, flags, answers) in [
         ("main", &["--format", "text"][..], true),
-        ("main", &["--format", "hook", "--timeout", "10"], true),
+        ("main", &["--format", "hook", "--timeout", "600"], true),
         ("main", &["--format", "json", "--include", "questions,assigned", "--max-chars", "400"], true),
         ("main", &["--format", "text", "--session", SESSION], true),
         ("no/such", &["--format", "text"], false),
@@ -338,6 +353,8 @@ fn the_old_name_prints_what_context_prints_and_says_that_the_command_is_context_
 #[test]
 fn a_refused_command_line_is_never_answered_with_the_old_name() -> Result<()> {
     let none_named = "'fwd' requires a subcommand but one was not provided";
+    // Were one of these command lines taken, it would run on these folders and no one's own.
+    let dir = tempfile::tempdir()?;
     for (typed, acts_as, refusal, offered) in [
         (&["prim"][..], None, "unrecognized subcommand 'prim'", None),
         (&["time"], None, "unrecognized subcommand 'time'", None),
@@ -350,7 +367,13 @@ fn a_refused_command_line_is_never_answered_with_the_old_name() -> Result<()> {
     ] {
         // Nothing of the caller's environment reaches it: no colour, and no option it did not type.
         let mut command = Command::new(env!("CARGO_BIN_EXE_fwd"));
-        command.args(typed).env_clear().envs(acts_as.map(|name| ("FWD_AS", name)));
+        command
+            .args(typed)
+            .env_clear()
+            .env("FWD_RUNTIME_DIR", dir.path().join("run"))
+            .env("FWD_DATA_DIR", dir.path().join("data"))
+            .env("FWD_DEV_RUNNER_DIR", dir.path().join("dev-runner"))
+            .envs(acts_as.map(|name| ("FWD_AS", name)));
         let out = command.output()?;
         let said = String::from_utf8(out.stderr)?;
         assert_eq!((out.status.code(), out.stdout.len()), (Some(2), 0), "{typed:?}: {said}");
@@ -406,6 +429,12 @@ fn what_the_agent_holds_is_listed_most_important_first_one_line_each() -> Result
         ],
         "{printed}"
     );
+
+    let scope = s.made(&s.alpha, None, &["scope", "create", "Replication", "--intention", "Rejoin fast"])?;
+    let named = format!("--scope={scope}");
+    let in_scope = s.text(&s.alpha, Some("main"), &[&named, "context", "--format", "hook"])?;
+    let first = in_scope.lines().next();
+    assert_eq!(first, Some("fwdcentaur context for impl-sam (implementer) in alpha, in the scope Replication."));
     Ok(())
 }
 
@@ -414,8 +443,8 @@ fn what_the_agent_holds_is_listed_most_important_first_one_line_each() -> Result
 /// backlog, shown as a count"; D281, "A task on hold has the status on hold: it is in progress
 /// nowhere"):
 /// the task it started is listed, the one it is to start is counted as its backlog, and one on
-/// hold as on hold, in the text and in the JSON, a count of none left out of the text. Released,
-/// a task is listed again, and one that is started leaves the backlog for the list.
+/// hold as on hold, in the text and in the JSON, a count of none left out of the text. Started, a
+/// task leaves the backlog, or on hold, for the list.
 #[test]
 fn the_backlog_and_the_tasks_on_hold_are_counted_and_not_listed_among_the_active_tasks() -> Result<()> {
     let s = Scratch::new()?;
@@ -446,8 +475,9 @@ fn the_backlog_and_the_tasks_on_hold_are_counted_and_not_listed_among_the_active
     assert_eq!(lines, ["Backlog: 1", "On hold: 1", told.as_str()], "no heading over no active task");
     assert_eq!((listed, counts), (Vec::new(), [json!(0), json!(1), json!(1)]));
 
-    s.json(&s.alpha, Some("main"), &["task", "release", &held.started])?;
-    s.json(&s.alpha, Some("main"), &["task", "start", &held.to_start])?;
+    for task in [&held.started, &held.to_start] {
+        s.json(&s.alpha, Some("main"), &["task", "start", task])?;
+    }
     let (lines, listed, counts) = tasks()?;
     let now_started = format!("{} Log each retry [in_progress]", short(&held.to_start)?);
     assert_eq!(lines, ["Active tasks (2):", started.as_str(), now_started.as_str(), told.as_str()]);
@@ -474,17 +504,10 @@ async fn the_text_is_the_same_byte_for_byte_while_what_it_shows_is_unchanged() -
     for n in 0..6 {
         let task = Task {
             project: graph.project(),
-            title: format!("Tied task {n}"),
-            what: String::new(),
-            why: String::new(),
-            done_when: String::new(),
             status: TaskStatus::Open,
             needs_review: false,
-            hold: None,
             not_before: None,
             assignee: None,
-            priority: None,
-            labels: Json::new(json!([])),
             context: Json::new(json!({})),
             created_by: Ref::new(tester),
             created: at,
@@ -492,7 +515,7 @@ async fn the_text_is_the_same_byte_for_byte_while_what_it_shows_is_unchanged() -
             closed: None,
             closed_reason: None,
         };
-        tied_tasks.push(trx.create(&task).await?.id());
+        tied_tasks.push(trx.create(&titled(format!("Tied task {n}"), task)).await?.0.id());
         let note = Notification {
             project: graph.project(),
             recipient: Ref::new(agent),
@@ -767,27 +790,20 @@ async fn the_deadline_ends_the_command_while_its_answer_waits_to_be_read() -> Re
     let (tester, agent) = (named("tester").await?, named("impl-sam").await?);
     let trx = graph.begin();
     for n in 0..300 {
-        trx.create(&Task {
+        let task = Task {
             project: graph.project(),
-            title: format!("Held task {n} {}", "with a long title ".repeat(16)),
-            what: String::new(),
-            why: String::new(),
-            done_when: String::new(),
             status: TaskStatus::InProgress,
             needs_review: false,
-            hold: None,
             not_before: None,
             assignee: Some(Ref::new(agent)),
-            priority: None,
-            labels: Json::new(json!([])),
             context: Json::new(json!({})),
             created_by: Ref::new(tester),
             created: n,
             updated: n,
             closed: None,
             closed_reason: None,
-        })
-        .await?;
+        };
+        trx.create(&titled(format!("Held task {n} {}", "with a long title ".repeat(16)), task)).await?;
     }
     trx.commit().await?;
     drop(client);
@@ -855,8 +871,9 @@ fn a_question_found_two_ways_is_listed_once() -> Result<()> {
     let s = Scratch::new()?;
     s.json(&s.alpha, Some("main"), &["principal", "add", "impl-sam", "--role", "implementer"])?;
     let id = s.json(&s.alpha, Some("main"), &["whoami"])?["principal"]["id"].as_str().unwrap_or_default().to_string();
-    s.json(&s.alpha, Some("main"), &["principal", "rename", &id])?;
-    let question = s.made(&s.alpha, None, &["ask", "--to", &id, "does the retry hold?"])?;
+    // An id may begin with a hyphen, and is no flag where it is written so.
+    s.json(&s.alpha, Some("main"), &["principal", "rename", "--", &id])?;
+    let question = s.made(&s.alpha, None, &["ask", &format!("--to={id}"), "does the retry hold?"])?;
     let json = s.json(&s.alpha, Some("main"), &["context"])?;
     let principal = &json["principals"][0];
     assert_eq!(ids(principal, "asked_of_you"), [question], "{json}");
@@ -904,11 +921,10 @@ fn the_command_that_prints_the_rest_reads_the_same_working_set() -> Result<()> {
     Ok(())
 }
 
-/// Records stored without fields an older build or another writer left out, as models of the same
-/// names and fewer properties make them.
+/// Records that leave fields out, as components of the same names and fewer properties make them.
 mod sparse {
     use ankurah::property::{Json, Ref};
-    use ankurah::{EntityId, Model};
+    use ankurah::{Component, EntityId};
     use fwd_core::model::{
         MessagePriority, NotificationStatus, NotificationType, Principal, Project, RelationKind, RelationStatus,
         TaskStatus,
@@ -916,8 +932,8 @@ mod sparse {
     use serde::{Deserialize, Serialize};
 
     /// A relation with no creation time.
-    #[derive(Model, Debug, Clone, Serialize, Deserialize)]
-    #[model(no_ffi)]
+    #[derive(Component, Debug, Clone, Serialize, Deserialize)]
+    #[component(no_ffi)]
     pub struct Relation {
         pub project: Ref<Project>,
         #[active_type(LWW)]
@@ -930,31 +946,24 @@ mod sparse {
         pub via: Json,
     }
 
-    /// A task with no creation time.
-    #[derive(Model, Debug, Clone, Serialize, Deserialize)]
-    #[model(no_ffi)]
+    /// What fwd's own component says of a task with no creation time.
+    #[derive(Component, Debug, Clone, Serialize, Deserialize)]
+    #[component(no_ffi)]
     pub struct Task {
         pub project: Ref<Project>,
-        #[active_type(LWW)]
-        pub title: String,
         #[active_type(LWW)]
         pub status: TaskStatus,
         pub assignee: Option<Ref<Principal>>,
         pub needs_review: bool,
         #[active_type(LWW)]
-        pub hold: Option<String>,
-        #[active_type(LWW)]
         pub not_before: Option<i64>,
-        #[active_type(LWW)]
-        pub priority: Option<i64>,
-        pub labels: Json,
         pub context: Json,
         pub created_by: Ref<Principal>,
     }
 
     /// A notification with no creation time.
-    #[derive(Model, Debug, Clone, Serialize, Deserialize)]
-    #[model(no_ffi)]
+    #[derive(Component, Debug, Clone, Serialize, Deserialize)]
+    #[component(no_ffi)]
     pub struct Notification {
         pub project: Ref<Project>,
         pub recipient: Ref<Principal>,
@@ -969,12 +978,12 @@ mod sparse {
     }
 }
 
-/// `fwd context` prints sparse records as it did: a question with no text is one line that ends at
-/// its colon, a ready task with no creation time is listed by its title, and a notification with
-/// no creation time by its sentence, none of them failing the read or left out as unreadable for a
-/// fact only the person's view shows.
+/// `fwd context` prints a record that leaves a field out: a question with no text is one line that
+/// ends at its colon, a ready task with no creation time is listed by its title, and a notification
+/// with no creation time by its sentence, none of them failing the read or left out as unreadable
+/// for a fact only the person's view shows.
 #[tokio::test]
-async fn sparse_records_print_as_they_did() -> Result<()> {
+async fn a_record_that_leaves_a_field_out_is_printed() -> Result<()> {
     let s = Scratch::new()?;
     s.json(&s.alpha, Some("main"), &["principal", "add", "impl-sam", "--role", "implementer"])?;
     let client = s.client(&s.alpha).await?;
@@ -987,22 +996,16 @@ async fn sparse_records_print_as_they_did() -> Result<()> {
     let empty = fwd_core::ops::post_message(graph, tester, "", MessagePriority::Now, to_agent).await?;
     let ctx = client.node.context_async(ankurah::policy::DEFAULT_CONTEXT).await?;
     let trx = ctx.begin();
-    let ready = trx
-        .create(&sparse::Task {
-            project: graph.project(),
-            title: "Cap the backoff".into(),
-            status: TaskStatus::Open,
-            assignee: None,
-            needs_review: false,
-            hold: None,
-            not_before: None,
-            priority: None,
-            labels: Json::new(json!([])),
-            context: Json::new(json!({})),
-            created_by: Ref::new(tester),
-        })
-        .await?
-        .id();
+    let undated = sparse::Task {
+        project: graph.project(),
+        status: TaskStatus::Open,
+        assignee: None,
+        needs_review: false,
+        not_before: None,
+        context: Json::new(json!({})),
+        created_by: Ref::new(tester),
+    };
+    let ready = trx.create(&titled("Cap the backoff".into(), undated)).await?.0.id();
     let told = trx
         .create(&sparse::Notification {
             project: graph.project(),
@@ -1030,9 +1033,10 @@ async fn sparse_records_print_as_they_did() -> Result<()> {
 
 /// What a reset gives back first: the hook prints the agent's active intentions before everything
 /// else, each once though two of its principals hold one, one its principal of beta alone holds
-/// after those of alpha's, each in its speaker's words with the day they were written down, one of
-/// another project named with it, and one since fulfilled in one line with the command that takes
-/// it off; an unassigned one is gone; and the JSON gives them as records of kind `intention`.
+/// after those of alpha's, each in its speaker's words with the day they were written down, one
+/// recorded with no words with the day alone, one of another project named with it, and one since
+/// fulfilled in one line with the command that takes it off; an unassigned one is gone; and the
+/// JSON gives them as records of kind `intention`.
 #[test]
 fn the_hook_prints_the_agents_active_intentions_first_in_their_speakers_words() -> Result<()> {
     let s = Scratch::new()?;
@@ -1044,7 +1048,7 @@ fn the_hook_prints_the_agents_active_intentions_first_in_their_speakers_words() 
     let theirs = create(&s.beta, "Builds stay under a minute", "release builds")?;
     let done = create(&s.alpha, "Name the page", "a short name")?;
     let dropped = create(&s.alpha, "Draw the panel", "")?;
-    let betas = create(&s.beta, "Logs name their run", "each line")?;
+    let betas = create(&s.beta, "Logs name their run", "")?;
     for id in [&ours, &theirs, &done, &dropped] {
         s.json(&s.alpha, Some("main"), &["intention", "assign", id])?;
     }
@@ -1068,8 +1072,7 @@ fn the_hook_prints_the_agents_active_intentions_first_in_their_speakers_words() 
     release builds
 {} Name the page [fulfilled]: still assigned to you; `fwd intention unassign {}` takes it off
 {} Logs name their run
-  @tester, {day}:
-    each line
+  @tester, {day}
 fwdcentaur context for impl-sam (implementer) in alpha",
         short(&ours),
         short(&theirs),

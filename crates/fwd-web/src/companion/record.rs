@@ -24,7 +24,7 @@ use super::Minute;
 use crate::fmt::{self, CopyId};
 use crate::lozenges;
 use ankurah::EntityId;
-use fwd_core::rules::ShownStatus;
+use fwd_core::model::TaskStatus;
 use fwd_core::session_view::{
     status_words, About, Act, Byline, Document, Freshness, Input, ListKind, Row, RowKind, Tag, Tone, TOUCHED,
 };
@@ -335,8 +335,8 @@ struct Shown {
 /// says when a row was last touched, its words.
 fn shown_tags(kind: ListKind, row: &Row) -> Vec<Shown> {
     let usual = match (kind, row.kind) {
-        (ListKind::ActiveTasks, RowKind::Task) => Some(status_words(ShownStatus::InProgress)),
-        (ListKind::Backlog, RowKind::Task) => Some(status_words(ShownStatus::Open)),
+        (ListKind::ActiveTasks, RowKind::Task) => Some(status_words(TaskStatus::InProgress)),
+        (ListKind::Backlog, RowKind::Task) => Some(status_words(TaskStatus::Open)),
         _ => None,
     };
     row.tags

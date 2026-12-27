@@ -124,8 +124,8 @@ pub fn editable(text: &str) -> String {
         Model::Principal => store::unique_handle(id).map(Written::Handle),
         // A decision's number names the project's own decision: one of another project goes by its id.
         Model::Decision => store::decision(id)
-            .filter(|d| store::whose(d) == Some(Whose::This))
-            .and_then(|d| d.number().ok())
+            .filter(|(d, _)| store::whose(d) == Some(Whose::This))
+            .and_then(|(d, _)| d.number().ok())
             .map(|n| Written::Bracketed(format!("D{n}"))),
         _ => None,
     })
@@ -150,7 +150,7 @@ pub fn plain(text: &str) -> String {
                     Target::Task(id) => format!(
                         "[{}]",
                         store::task(id)
-                            .map(|t| store::named(t.title().unwrap_or_default(), &t))
+                            .map(|(t, (title, ..))| store::named(title.title().unwrap_or_default(), &t))
                             .unwrap_or_else(|| thread::name(id, &models))
                     ),
                     _ => format!("[{}]", thread::name(id, &models)),

@@ -18,11 +18,13 @@
 
 use crate::dormancy;
 use crate::former_ids::FormerIds;
+use crate::messages::{self, MessageParts};
 use crate::model::*;
 use crate::ops;
-use crate::project_graph::ProjectGraph;
+use crate::project_graph::{ProjectGraph, RecordViews};
 use crate::query::with_id;
 use ankurah::EntityId;
+use ankurah_commons::records::TitleView;
 use anyhow::Result;
 use std::collections::HashMap;
 
@@ -354,16 +356,17 @@ pub fn option_texts(offered: &[Offered]) -> Vec<String> {
 }
 
 /// The work a principal's scopes are read from, as the page's standing queries or a command's
-/// fetches hold it ([`scopes_of`]).
-#[derive(Clone, Copy)]
-pub struct Work<'a> {
-    pub tasks: &'a [TaskView],
+/// fetches hold it ([`scopes_of`]), its tasks in whichever read they come in: the page holds whole
+/// tasks, and a command fetches only what is read here.
+pub struct Work<'a, T> {
+    pub tasks: &'a [T],
     /// The `worked_in` relations that say where each task is worked; other relations are passed
     /// over.
     pub relations: &'a [RelationView],
-    pub scopes: &'a [ScopeView],
+    /// Each with its title, which is what [`scope_titles`] names it by.
+    pub scopes: &'a [(ScopeView, TitleView)],
     /// The messages whose authors' scopes are asked for; others are passed over.
-    pub messages: &'a [MessageView],
+    pub messages: &'a [(PlacementView, MessageParts)],
 }
 
 /// The scopes `principal`'s work is in, the scope it worked in most recently first
@@ -372,7 +375,7 @@ pub struct Work<'a> {
 /// messages about; a task worked in several scopes counts in each (docs/DECISIONS.md, D136, "A task
 /// may be worked in several scopes"). Never a scope's owner, which says nothing of who works there
 /// (D108); a scope the work names that `work` does not hold is left out.
-pub fn scopes_of(principal: EntityId, work: &Work) -> Vec<EntityId> {
+pub fn scopes_of<T: RecordViews<Own = TaskView>>(principal: EntityId, work: &Work<'_, T>) -> Vec<EntityId> {
     let mut worked_in: HashMap<EntityId, Vec<EntityId>> = HashMap::new();
     for r in work.relations {
         let counts = r.kind().ok() == Some(RelationKind::WorkedIn) && r.status().ok() == Some(RelationStatus::Accepted);
@@ -388,38 +391,42 @@ pub fn scopes_of(principal: EntityId, work: &Work) -> Vec<EntityId> {
             *at = (*at).max(when);
         }
     };
-    for t in work.tasks {
+    for t in work.tasks.iter().map(RecordViews::own) {
         if ops::assignee_of(t).ok().flatten() == Some(principal) {
             saw(scopes_of_task(t.id()), t.updated().unwrap_or(0));
         }
-        if t.created_by().ok().map(EntityId::from) == Some(principal) {
+        if t.created_by().ok().and_then(|r| r.id().ok()) == Some(principal) {
             saw(scopes_of_task(t.id()), t.created().unwrap_or(0));
         }
     }
-    for s in work.scopes {
-        if s.created_by().ok().map(EntityId::from) == Some(principal) {
+    for (s, _) in work.scopes {
+        if s.created_by().ok().and_then(|r| r.id().ok()) == Some(principal) {
             saw(vec![s.id()], s.created().unwrap_or(0));
         }
     }
-    for m in work.messages {
-        if m.author().ok().map(EntityId::from) != Some(principal) {
+    for (_, (_, written, routing)) in work.messages {
+        if written.by().ok().and_then(|r| r.id().ok()) != Some(principal) {
             continue;
         }
-        let when = m.created().unwrap_or(0);
-        saw(m.scope().ok().flatten().map(EntityId::from).into_iter().collect(), when);
-        if let Some(task) = m.task().ok().flatten().map(EntityId::from) {
+        let when = messages::written_at(written).unwrap_or(0);
+        saw(routing.scope().ok().flatten().and_then(|r| r.id().ok()).into_iter().collect(), when);
+        if let Some(task) = routing.task().ok().flatten().and_then(|r| r.id().ok()) {
             saw(scopes_of_task(task), when);
         }
     }
-    let held: std::collections::HashSet<EntityId> = work.scopes.iter().map(|s| s.id()).collect();
+    let held: std::collections::HashSet<EntityId> = work.scopes.iter().map(|(s, _)| s.id()).collect();
     let mut found: Vec<(EntityId, i64)> = latest.into_iter().filter(|(s, _)| held.contains(s)).collect();
     found.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
     found.into_iter().map(|(s, _)| s).collect()
 }
 
 /// The titles of `scopes`, in their order, as `held` holds them.
-pub fn scope_titles(scopes: &[EntityId], held: &[ScopeView]) -> Vec<String> {
-    scopes.iter().filter_map(|id| held.iter().find(|s| s.id() == *id)).map(|s| s.title().unwrap_or_default()).collect()
+pub fn scope_titles(scopes: &[EntityId], held: &[(ScopeView, TitleView)]) -> Vec<String> {
+    scopes
+        .iter()
+        .filter_map(|id| held.iter().find(|(s, _)| s.id() == *id))
+        .map(|(_, title)| title.title().unwrap_or_default())
+        .collect()
 }
 
 /// The work of some principals, fetched for a command: every task, the relations that say where
@@ -427,8 +434,8 @@ pub fn scope_titles(scopes: &[EntityId], held: &[ScopeView]) -> Vec<String> {
 pub struct Loaded {
     tasks: Vec<TaskView>,
     relations: Vec<RelationView>,
-    scopes: Vec<ScopeView>,
-    messages: Vec<MessageView>,
+    scopes: Vec<(ScopeView, TitleView)>,
+    messages: Vec<(PlacementView, MessageParts)>,
 }
 
 impl Loaded {
@@ -437,12 +444,12 @@ impl Loaded {
         let relations: Vec<RelationView> = graph.fetch("kind = 'worked_in' AND status = 'accepted'").await?;
         let mut messages = Vec::new();
         for p in principals {
-            messages.extend(graph.fetch::<MessageView>(with_id("author = ?", *p)?).await?);
+            messages.extend(graph.fetch::<(PlacementView, MessageParts)>(with_id("Created::by = ?", *p)?).await?);
         }
         Ok(Loaded { tasks: graph.all().await?, relations, scopes: graph.all().await?, messages })
     }
 
-    pub fn work(&self) -> Work<'_> {
+    pub fn work(&self) -> Work<'_, TaskView> {
         Work { tasks: &self.tasks, relations: &self.relations, scopes: &self.scopes, messages: &self.messages }
     }
 }

@@ -5,10 +5,13 @@
 //! D107 and D110).
 
 use ankurah::{policy::DEFAULT_CONTEXT, EntityId};
+use ankurah_commons::messaging::MessageView;
+use ankurah_commons::records::CreatedView;
 use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::Result;
 use fwd_core::durable;
 use fwd_core::former_ids::FormerIds;
+use fwd_core::messages::MessageParts;
 use fwd_core::model::*;
 use fwd_core::naming::{self, Named, Refused};
 use fwd_core::ops::{self, CreateScope, CreateTask, MessageContext};
@@ -140,24 +143,35 @@ async fn a_name_two_principals_share_is_refused_listing_each_by_id_role_and_the_
     let one = ops::add_principal(&graph, "implementer", Some(AgentRole::Implementer), None, None, None, None).await?;
     let other = made(&graph, "implementer", PrincipalKind::Agent, Some(AgentRole::Reviewer)).await?;
 
-    // Each one's scopes come from its work: `one` made Replication and works a task there; `other`
-    // made Anchoring and comments on it.
+    // Each one's scopes come from its work, the latest first: `one` made Replication and works a task
+    // there; `other` made no scope and is assigned no task, and only comments, on that task and on the
+    // scope Anchoring, last where the id is the greater, so that the ids alone would give the reverse.
+    let a_moment = || tokio::time::sleep(std::time::Duration::from_millis(5));
     let replication =
         ops::create_scope(&graph, one, CreateScope { title: "Replication".into(), ..Default::default() }).await?;
     let anchoring =
-        ops::create_scope(&graph, other, CreateScope { title: "Anchoring".into(), ..Default::default() }).await?;
+        ops::create_scope(&graph, daniel, CreateScope { title: "Anchoring".into(), ..Default::default() }).await?;
+    a_moment().await;
     let task = ops::create_task(&graph, daniel, CreateTask { title: "Replicate".into(), ..Default::default() }).await?;
     ops::claim(&graph, one, task, replication).await?;
     let on_scope = MessageContext { scope_id: Some(anchoring), ..Default::default() };
-    ops::post_message(&graph, other, "the anchors drift", MessagePriority::Later, on_scope).await?;
+    let on_task = MessageContext { task_id: Some(task), ..Default::default() };
+    let mut commented = [(replication, "Replication", on_task), (anchoring, "Anchoring", on_scope)];
+    commented.sort_by_key(|(scope, ..)| *scope);
+    for (_, _, on) in commented.clone() {
+        ops::post_message(&graph, other, "the anchors drift", MessagePriority::Later, on).await?;
+        a_moment().await;
+    }
+    let [(earlier, earlier_named, _), (later, later_named, _)] = commented;
     let loaded = naming::Loaded::of(&graph, &[one, other]).await?;
     assert_eq!(naming::scopes_of(one, &loaded.work()), vec![replication]);
-    assert_eq!(naming::scopes_of(other, &loaded.work()), vec![anchoring]);
-    assert_eq!(naming::scopes_of(daniel, &loaded.work()), vec![replication], "the task he made is worked there");
+    assert_eq!(naming::scopes_of(other, &loaded.work()), vec![later, earlier]);
+    let daniels = vec![replication, anchoring];
+    assert_eq!(naming::scopes_of(daniel, &loaded.work()), daniels, "the task he made is worked in the first");
 
     let expected = format!(
         "2 principals of this project are named `implementer` ({}); give one's id, or its first eight characters, in place of the name",
-        two((one, "implementer, in Replication"), (other, "reviewer, in Anchoring"))
+        two((one, "implementer, in Replication"), (other, &format!("reviewer, in {later_named} and {earlier_named}")))
     );
     assert_eq!(refused(naming::principal_named(&graph, "@implementer", None).await), expected);
     let principals = ops::principals(&graph).await?;
@@ -188,13 +202,13 @@ async fn a_name_two_principals_share_is_refused_listing_each_by_id_role_and_the_
     assert_eq!(posted.unwrap_err().to_string(), format!("refused: {expected}"));
     let written = format!("ping @{}", short(other));
     let m = ops::post_message(&graph, daniel, &written, MessagePriority::Later, MessageContext::default()).await?;
-    let message: MessageView = graph.get(m).await?;
+    let (_, message): (PlacementView, MessageView) = graph.get(m).await?;
     assert_eq!(message.content()?, format!("ping [[{}]]", other.to_base64()), "stored by id");
 
     // A question whose `to` holds the shared handle, as an older build wrote one, asks neither.
     let to_handle = MessageContext { to: Some("implementer".into()), ..Default::default() };
     let asked = ops::post_message(&graph, daniel, "which of you?", MessagePriority::Later, to_handle).await?;
-    let plan = routing::plan_for_message(&graph, &graph.get::<MessageView>(asked).await?).await?;
+    let plan = routing::plan_for_message(&graph, &graph.get::<(PlacementView, MessageParts)>(asked).await?).await?;
     assert!(
         plan.iter().all(|p| p.notification_type != NotificationType::QuestionAsked),
         "a handle two principals share addresses neither: {:?}",
@@ -329,11 +343,11 @@ async fn an_agent_renames_itself_and_keeps_its_id_and_everything_that_refers_to_
     assert_eq!(renamed.display_name()?, "implementer-replication", "the display name, which was the name, follows");
     assert_eq!(ops::role_of(&renamed), Some(AgentRole::Implementer), "its role stays");
     assert_eq!(renamed.subject()?.as_deref(), Some(subject), "and so does the agent bound to it");
-    assert_eq!(EntityId::from(graph.get::<TaskView>(task).await?.created_by()?), one);
-    assert_eq!(EntityId::from(graph.get::<MessageView>(said).await?.author()?), one);
+    assert_eq!(graph.get::<TaskView>(task).await?.created_by()?.id()?, one);
+    assert_eq!(graph.get::<(PlacementView, CreatedView)>(said).await?.1.by()?.id()?, one);
     let unread: Vec<EntityId> = ops::inbox(&graph, one, true).await?.iter().map(|n| n.id()).collect();
     assert_eq!(unread, vec![waiting], "its inbox is its own still");
-    let content = graph.get::<MessageView>(mention).await?.content()?;
+    let content = graph.get::<(PlacementView, MessageView)>(mention).await?.1.content()?;
     assert_eq!(ops::render_references(&graph, &content).await?, "over to @implementer-replication");
     let principals = ops::principals(&graph).await?;
     assert!(!naming::shows_scopes(&principals, "implementer-replication"), "a picker shows it bare");

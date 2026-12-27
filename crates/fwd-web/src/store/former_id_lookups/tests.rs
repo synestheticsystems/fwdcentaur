@@ -10,7 +10,7 @@ fn id(n: u8) -> EntityId {
 
 /// The ids a settling asks about, and those it lets go.
 fn settled(asked: &mut Asked) -> (Vec<EntityId>, Vec<EntityId>) {
-    let Settled { ask, let_go, .. } = asked.settle();
+    let SettledIds { ask, let_go, .. } = asked.settle();
     (ask, let_go)
 }
 
@@ -19,7 +19,7 @@ fn two_readers_of_one_id_start_one_read_whose_answer_stays_while_either_names_th
     let mut asked = Asked::default();
     assert_eq!(asked.take(id(1), Standing::NotListed), Met::Named { settle: true }, "the first reader");
     assert_eq!(asked.take(id(1), Standing::NotListed), Met::Named { settle: false }, "the second");
-    let Settled { asking, ask, let_go } = asked.settle();
+    let SettledIds { asking, ask, let_go } = asked.settle();
     assert_eq!((ask, let_go), (vec![id(1)], vec![]), "one read");
     assert_eq!(asked.names_now(id(1)), NamesNow::Waiting, "asked, not answered");
     assert_eq!(asked.unanswered(id(1)), Some(followed::Answer::Waiting), "of which the page cannot tell yet");
@@ -41,7 +41,7 @@ fn two_readers_of_one_id_start_one_read_whose_answer_stays_while_either_names_th
 fn a_reader_that_runs_again_while_its_read_is_under_way_starts_no_second_read() {
     let mut asked = Asked::default();
     asked.take(id(1), Standing::NotListed);
-    let Settled { asking, ask, .. } = asked.settle();
+    let SettledIds { asking, ask, .. } = asked.settle();
     assert_eq!(ask, vec![id(1)]);
     // The reader runs again before the daemon has answered, as the router's effect does when
     // the daemon answers for another id of its route: it gives its id back and names it anew.
@@ -58,7 +58,7 @@ fn an_answer_is_let_go_with_its_last_reader_and_kept_for_a_reader_that_runs_agai
     let mut asked = Asked::default();
     asked.take(id(1), Standing::NotListed);
     asked.take(id(2), Standing::NotListed);
-    let Settled { asking, ask, .. } = asked.settle();
+    let SettledIds { asking, ask, .. } = asked.settle();
     assert_eq!(ask, vec![id(1), id(2)]);
     assert!(asked.answered(id(1), asking, FormerIdAnswer::Renumbered(id(9))));
     assert!(asked.answered(id(2), asking, FormerIdAnswer::NotFormer));
@@ -106,7 +106,7 @@ fn the_answer_to_a_read_made_before_its_id_was_let_go_is_dropped_whenever_it_arr
             assert!(asked.answers.is_empty(), "{case}: nothing is kept of an id no reader names");
         }
         asked.take(id(1), Standing::NotListed);
-        let Settled { asking: since, ask, .. } = asked.settle();
+        let SettledIds { asking: since, ask, .. } = asked.settle();
         assert_eq!(ask, vec![id(1)], "{case}: named again, it is asked about anew");
         if matches!(ends, BeforeTheReadMadeSince) {
             assert!(!asked.answered(id(1), before, of_before.clone()), "{case}");
@@ -197,7 +197,7 @@ fn a_failed_read_is_made_again_once_when_the_connection_comes_back_and_at_no_set
     asked().give_back(id(2));
     connection.set(true);
     assert_eq!(told.get(), Some(followed::Answer::Waiting), "its reader runs again, and waits again");
-    let Settled { asking, ask, let_go } = asked().settle();
+    let SettledIds { asking, ask, let_go } = asked().settle();
     assert_eq!((ask, let_go), (vec![id(1)], vec![id(2)]), "1 alone: 2 has no reader, 3 and 4 no failed read");
     // It fails again: no settling makes it again until the connection has come back once more.
     lookups.read_ended(id(1), asking, failed());
@@ -329,6 +329,22 @@ fn a_reader_is_told_that_the_page_cannot_tell_which_record_an_id_names_until_it_
     on_its_way(7);
     lookups.read_ended(id(1), asking, FormerIdAnswer::Renumbered(id(9)));
     assert_eq!(told(), (NamesNow::Record(id(9)), id(9)));
+}
+
+/// A lookup made where no reader runs, as in an event handler, has nothing to give the id back when
+/// it is done, so it names none and starts no read. It is told so, and not that the id is its
+/// record's own, unless the page lists a record by it. A settling is on its way, which would ask
+/// about the id, were it named.
+#[test]
+fn a_lookup_made_outside_a_reader_names_no_id_and_cannot_tell_of_one_the_page_does_not_list() {
+    let lookups = FormerIdLookups::default();
+    lock(&lookups.asked).take(id(5), Standing::NotListed);
+    assert_eq!(lookups.names_now(id(1), Standing::Loading), NamesNow::Waiting);
+    assert_eq!(lookups.names_now(id(1), Standing::NotListed), NamesNow::Waiting, "nothing was asked");
+    assert_eq!(lookups.names_now(id(1), Standing::Listed), NamesNow::Record(id(1)));
+    assert_eq!(lookups.current(id(1), Standing::NotListed), id(1), "as it is");
+    assert!(!lock(&lookups.asked).leases.names(id(1)), "nothing would give it back");
+    assert_eq!(lookups.next_reads().1, vec![id(5)]);
 }
 
 #[test]

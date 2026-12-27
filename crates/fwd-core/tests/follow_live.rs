@@ -13,7 +13,7 @@ use anyhow::Result;
 use fwd_core::durable;
 use fwd_core::model::*;
 use fwd_core::ops::{self, CreateTask};
-use fwd_core::project_graph::{InProjectView, ProjectGraph};
+use fwd_core::project_graph::{ProjectGraph, RecordViews};
 use fwd_core::rules::Verb;
 use serde_json::json;
 use std::collections::BTreeSet;
@@ -55,8 +55,8 @@ fn ids(of: &[EntityId]) -> BTreeSet<EntityId> {
 }
 
 /// The ids of what `query` holds now.
-fn held<V: InProjectView + Clone + 'static>(query: &LiveQuery<V>) -> BTreeSet<EntityId> {
-    query.peek().iter().map(View::id).collect()
+fn held<R: RecordViews>(query: &LiveQuery<R>) -> BTreeSet<EntityId> {
+    query.peek().iter().map(|read| read.own().id()).collect()
 }
 
 #[tokio::test]

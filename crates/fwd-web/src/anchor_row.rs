@@ -18,7 +18,8 @@ use crate::{empty, fmt, store};
 use ankurah::EntityId;
 use fwd_core::anchor_name::{self, AnchorName, Part};
 use fwd_core::file_mention::Version;
-use fwd_core::model::{CodeAnchorView, MessagePriority, MessageView, RelationKind};
+use fwd_core::messages::{self, MessageParts};
+use fwd_core::model::{CodeAnchorView, MessagePriority, PlacementView, RelationKind};
 use fwd_core::ops::{self, MessageContext};
 use fwd_core::rules;
 use leptos::prelude::*;
@@ -38,15 +39,15 @@ pub fn open(parent: EntityId, link: Link) -> Option<Query> {
 /// other message (a reply belongs under what it answers).
 pub fn listing(parent: EntityId, link: Link, query: Option<&Query>) -> Listing<EntityId, Model, Link> {
     match link {
-        Link::AnchorComments => thread::from_messages(query, |m| {
-            let on_anchor = m.anchor().ok().flatten().map(EntityId::from) == Some(parent);
-            let answers_another = m.reply_to().ok().flatten().is_some();
+        Link::AnchorComments => thread::from_messages(query, |(placement, (message, written, routing))| {
+            let on_anchor = routing.anchor().ok().flatten().and_then(|r| r.id().ok()) == Some(parent);
+            let answers_another = message.reply_to().ok().flatten().is_some();
             (on_anchor && !answers_another).then(|| Child {
-                id: m.id(),
+                id: placement.id(),
                 models: Models::one(Model::Message),
                 link,
                 label: String::new(),
-                created: m.created().unwrap_or(0),
+                created: messages::written_at(written).unwrap_or(0),
             })
         }),
         other => Listing::Failed(format!("a highlight does not follow {other:?}")),
@@ -111,19 +112,22 @@ pub fn file_name(id: EntityId, version: &Version) -> Option<String> {
 }
 
 /// The page's messages on the highlight `id`.
-fn messages_on(id: EntityId) -> Vec<MessageView> {
-    store::messages().into_iter().filter(|m| m.anchor().ok().flatten().map(EntityId::from) == Some(id)).collect()
+fn messages_on(id: EntityId) -> Vec<(PlacementView, MessageParts)> {
+    let on_it = |(_, (_, _, routing)): &(PlacementView, MessageParts)| {
+        routing.anchor().ok().flatten().and_then(|r| r.id().ok()) == Some(id)
+    };
+    store::messages().into_iter().filter(on_it).collect()
 }
 
 /// The first message of the first thread on the highlight `id` (`rules::first_thread`), from the
 /// page's messages: the thread that moves with the highlight's steps (docs/DECISIONS.md, D99,
 /// "Checking a step resolves its highlight's first thread, and resolving that thread checks the
 /// step; each control says it does both"). None while no one has started a thread on it.
-pub fn first_thread(id: EntityId) -> Option<MessageView> {
+pub fn first_thread(id: EntityId) -> Option<(PlacementView, MessageParts)> {
     let on = messages_on(id);
     let read: Vec<rules::ThreadMessage> = on.iter().filter_map(|m| ops::thread_message(m).ok()).collect();
     let first = rules::first_thread(&read)?;
-    on.into_iter().find(|m| m.id() == first)
+    on.into_iter().find(|(placement, _)| placement.id() == first)
 }
 
 /// What retiring the highlight `id` moves as its step `leaving` comes off a checklist

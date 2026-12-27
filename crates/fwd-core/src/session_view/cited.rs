@@ -125,7 +125,7 @@ impl Cited {
             Referent::Relation { kind } => format!("a {} relation", kind.to_string().replace('_', " ")),
             // Read where the view names it. A label cannot fail the document, so a title that
             // cannot be read is named as such.
-            Referent::Intention(intention) => intention.title().unwrap_or_else(|_| TITLE_NOT_READ.into()),
+            Referent::Intention(title) => title.title().unwrap_or_else(|_| TITLE_NOT_READ.into()),
         }
     }
 

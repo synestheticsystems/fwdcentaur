@@ -39,12 +39,12 @@ use crate::referents::Models;
 use crate::session::{self, graph};
 use crate::thread::{self, Hooks, Model};
 use crate::waiting::{Kind, Row, Sorted};
-use crate::{claim, empty, fmt, keys, notification_card, references, store, whose};
+use crate::{claim, empty, fmt, keys, message_row, notification_card, references, store, whose};
 use ankurah::EntityId;
 use fwd_core::model::*;
 use fwd_core::not_before;
 use fwd_core::ops::{self, MessageContext};
-use fwd_core::rules::{self, DecisionMove, NotReadyReason, Readiness, RuleError, ShownStatus, Verb};
+use fwd_core::rules::{self, DecisionMove, NotReadyReason, Readiness, RuleError, Verb};
 use leptos::prelude::*;
 use serde_json::Value;
 use std::collections::HashSet;
@@ -273,14 +273,14 @@ pub fn comment_words(comments: usize, new: usize) -> Option<String> {
 /// What the row's moves are worked out from, read from the page's standing queries by id.
 fn move_facts(kind: Kind, subject: EntityId) -> MoveFacts {
     match kind {
-        Kind::Question => store::message(subject).map_or(MoveFacts::Absent, |m| MoveFacts::Question {
-            open: m.status().ok() == Some(MessageStatus::Active),
+        Kind::Question => store::message(subject).map_or(MoveFacts::Absent, |(_, (_, _, routing))| {
+            MoveFacts::Question { open: routing.status().ok() == Some(MessageStatus::Active) }
         }),
         Kind::Ruling => store::decision(subject)
-            .and_then(|d| d.status().ok())
+            .and_then(|(d, _)| d.status().ok())
             .map_or(MoveFacts::Absent, |status| MoveFacts::Ruling { status }),
         Kind::Review | Kind::Proposal | Kind::Assignment => store::task(subject)
-            .and_then(|t| {
+            .and_then(|(t, _)| {
                 let context: Value = t.context().map(Into::into).unwrap_or(Value::Null);
                 Some(MoveFacts::Task {
                     status: t.status().ok()?,
@@ -349,31 +349,32 @@ fn title(kind: Kind, subject: EntityId) -> AnyView {
             let Some(m) = store::message(subject) else {
                 return view! { <span class="muted">{empty::absent(subject, Some(Model::Message))}</span> }.into_any();
             };
-            let asker = m.author().ok().map(|a| store::handle_of(EntityId::from(a))).unwrap_or_default();
-            let text = references::plain(&ops::text(m.content()).unwrap_or_default());
+            let asker = message_row::author(&m);
+            let (_, (said, ..)) = &m;
+            let text = references::plain(&ops::text(said.content()).unwrap_or_default());
             view! { <span class="who">{asker}</span> " " {first_line(&text, 200)} }.into_any()
         })
         .into_any(),
         Kind::Ruling => (move || {
-            let Some(d) = store::decision(subject) else {
+            let Some((d, title)) = store::decision(subject) else {
                 return view! { <span class="muted">{empty::absent(subject, Some(Model::Decision))}</span> }.into_any();
             };
             let status = d.status().ok().filter(|s| *s != DecisionStatus::Proposed);
             view! {
                 <span class="decision-number">{format!("D{}", d.number().unwrap_or(0))}</span>
                 " "
-                <a href=move || lozenges::href(Target::Decision(subject))>{store::named(d.title().unwrap_or_default(), &d)}</a>
+                <a href=move || lozenges::href(Target::Decision(subject))>{store::named(title.title().unwrap_or_default(), &d)}</a>
                 {status.map(|s| view! { " " <span class=format!("pill decision-{s}")>{s.to_string()}</span> })}
             }
             .into_any()
         })
         .into_any(),
         Kind::Review | Kind::Proposal | Kind::Assignment => (move || {
-            let Some(t) = store::task(subject) else {
+            let Some((t, (title, ..))) = store::task(subject) else {
                 return view! { <span class="muted">{empty::absent(subject, Some(Model::Task))}</span> }.into_any();
             };
-            let status = ops::shown_status(&t).ok();
-            let ready = kind == Kind::Assignment && status == Some(ShownStatus::Open) && store::readiness(&t).is_ready();
+            let status = t.status().ok();
+            let ready = kind == Kind::Assignment && status == Some(TaskStatus::Open) && store::readiness(&t).is_ready();
             let pill = match (ready, status) {
                 (true, _) => Some(view! { <span class="pill ready-pill">"ready"</span> }.into_any()),
                 (false, Some(s)) => {
@@ -381,7 +382,7 @@ fn title(kind: Kind, subject: EntityId) -> AnyView {
                 }
                 (false, None) => None,
             };
-            let title = store::named(t.title().unwrap_or_default(), &t);
+            let title = store::named(title.title().unwrap_or_default(), &t);
             view! { <a href=move || lozenges::href(Target::Task(subject))>{title}</a> " " {pill} }.into_any()
         })
         .into_any(),
@@ -397,23 +398,23 @@ fn meta(kind: Kind, subject: EntityId, sender: Option<EntityId>, at: Memo<i64>, 
     let ago = move || fmt::ago(at.get());
     let said: AnyView = match kind {
         Kind::Question => (move || {
-            let m = store::message(subject)?;
-            let task = m.task().ok().flatten().map(|t| Target::Task(EntityId::from(t)));
-            let decision = m.decision().ok().flatten().map(|d| Target::Decision(EntityId::from(d)));
-            let anchor = m.anchor().ok().flatten().map(|a| Target::Anchor(EntityId::from(a)));
-            let scope = m.scope().ok().flatten().map(|s| Target::Scope(EntityId::from(s)));
+            let (_, (_, _, routing)) = store::message(subject)?;
+            let task = routing.task().ok().flatten().and_then(|t| t.id().ok()).map(Target::Task);
+            let decision = routing.decision().ok().flatten().and_then(|d| d.id().ok()).map(Target::Decision);
+            let anchor = routing.anchor().ok().flatten().and_then(|a| a.id().ok()).map(Target::Anchor);
+            let scope = routing.scope().ok().flatten().and_then(|s| s.id().ok()).map(Target::Scope);
             let about = task
                 .or(decision)
                 .or(anchor)
                 .or(scope)
                 .map(|target| view! { "about " {lozenges::single(target)} " · " });
-            let priority = m.priority().ok().map(|p| format!("{p} · "));
+            let priority = routing.priority().ok().map(|p| format!("{p} · "));
             Some(view! { {about} {priority} })
         })
         .into_any(),
         Kind::Ruling => (move || {
-            let d = store::decision(subject)?;
-            let proposer = d.author().ok().map(|a| store::handle_of(EntityId::from(a))).unwrap_or_default();
+            let (d, _) = store::decision(subject)?;
+            let proposer = d.author().ok().and_then(|a| a.id().ok()).map(store::handle_of).unwrap_or_default();
             let area = d.area().ok().flatten().map(|a| format!("{a} · "));
             let governs = match ops::governs(&d).ok().flatten() {
                 Some(scope) => lozenges::single(Target::Scope(scope)),
@@ -423,7 +424,7 @@ fn meta(kind: Kind, subject: EntityId, sender: Option<EntityId>, at: Memo<i64>, 
         })
         .into_any(),
         Kind::Review => (move || {
-            let t = store::task(subject)?;
+            let (t, _) = store::task(subject)?;
             let context: Value = t.context().map(Into::into).unwrap_or(Value::Null);
             let by = id_at(&context["submitted_by"]).or(sender).map(store::handle_of).unwrap_or_default();
             let evidence = first_line(context["evidence"].as_str().unwrap_or(""), 120);
@@ -433,15 +434,15 @@ fn meta(kind: Kind, subject: EntityId, sender: Option<EntityId>, at: Memo<i64>, 
         })
         .into_any(),
         Kind::Proposal => (move || {
-            let t = store::task(subject)?;
-            let by = t.created_by().ok().map(|p| store::handle_of(EntityId::from(p))).unwrap_or_default();
-            let why = first_line(&ops::text(t.why()).unwrap_or_default(), 120);
+            let (t, (_, _, why, ..)) = store::task(subject)?;
+            let by = t.created_by().ok().and_then(|p| p.id().ok()).map(store::handle_of).unwrap_or_default();
+            let why = first_line(&ops::text(why.reason()).unwrap_or_default(), 120);
             let why = (!why.is_empty()).then(|| view! { <span class="request-quote">{why}</span> " · " });
             Some(view! { "proposed by " {by} " · " {why} })
         })
         .into_any(),
         Kind::Assignment => (move || {
-            let t = store::task(subject)?;
+            let (t, _) = store::task(subject)?;
             let context: Value = t.context().map(Into::into).unwrap_or(Value::Null);
             let by = id_at(&context[ops::ASSIGNED_BY_KEY])
                 .or(sender)
@@ -490,7 +491,7 @@ fn readiness(t: &TaskView) -> Option<AnyView> {
 /// The record a ruling's row opens onto: why it came up, the ruling, its consequences.
 fn ruling_record(subject: EntityId) -> AnyView {
     (move || {
-        let d = store::decision(subject)?;
+        let (d, _) = store::decision(subject)?;
         let parts = [
             ("Why it came up", ops::text(d.context()).unwrap_or_default()),
             ("The ruling", ops::text(d.decision()).unwrap_or_default()),
@@ -505,12 +506,12 @@ fn ruling_record(subject: EntityId) -> AnyView {
 /// evidence it was submitted with.
 fn task_record(kind: Kind, subject: EntityId) -> AnyView {
     (move || {
-        let t = store::task(subject)?;
+        let (t, (_, what, why, done_when, ..)) = store::task(subject)?;
         let context: Value = t.context().map(Into::into).unwrap_or(Value::Null);
         let mut parts = vec![
-            ("What", ops::text(t.what()).unwrap_or_default()),
-            ("Why", ops::text(t.why()).unwrap_or_default()),
-            ("Done when", ops::text(t.done_when()).unwrap_or_default()),
+            ("What", ops::text(what.description()).unwrap_or_default()),
+            ("Why", ops::text(why.reason()).unwrap_or_default()),
+            ("Done when", ops::text(done_when.criteria()).unwrap_or_default()),
         ];
         if kind == Kind::Review {
             parts.push(("Evidence", context["evidence"].as_str().unwrap_or("").to_string()));
@@ -601,7 +602,7 @@ pub fn RequestRow(
     // ruling is checked: it starts checked.
     let paired = Memo::new(move |_| {
         let task = row.with(|r| r.as_ref().and_then(|r| r.task))?;
-        let t = store::task(task)?;
+        let (t, _) = store::task(task)?;
         Some(Paired { task, status: t.status().ok()?, needs_review: t.needs_review().unwrap_or(false) })
     });
     let done_too = RwSignal::new(true);
@@ -673,7 +674,9 @@ pub fn RequestRow(
         hold();
         spawn_local(async move {
             // At the priority of what it answers, as `fwd reply` and a reply box send it.
-            let priority = store::message(subject).and_then(|m| m.priority().ok()).unwrap_or(MessagePriority::Next);
+            let priority = store::message(subject)
+                .and_then(|(_, (_, _, routing))| routing.priority().ok())
+                .unwrap_or(MessagePriority::Next);
             let mc = MessageContext { reply_to: Some(subject), ..Default::default() };
             match ops::post_message(&graph(), me, &text, priority, mc).await {
                 Ok(_) => {
@@ -814,7 +817,7 @@ pub fn RequestRow(
     // move it waits for changes, so the box keeps the keyboard while the subject changes.
     let named = Memo::new(move |_| {
         (kind == Kind::Ruling)
-            .then(|| store::decision(subject).and_then(|d| d.number().ok()).map(|n| format!("D{n}")))
+            .then(|| store::decision(subject).and_then(|(d, _)| d.number().ok()).map(|n| format!("D{n}")))
             .flatten()
             .unwrap_or_default()
     });
@@ -860,7 +863,12 @@ pub fn RequestRow(
     // drawn again only when it opens or closes, so it keeps the keyboard while the question changes.
     let asker = Memo::new(move |_| {
         (kind == Kind::Question)
-            .then(|| store::message(subject).and_then(|m| m.author().ok()).map(|a| store::handle_of(EntityId::from(a))))
+            .then(|| {
+                store::message(subject)
+                    .and_then(|(_, (_, written, _))| written.by().ok())
+                    .and_then(|a| a.id().ok())
+                    .map(store::handle_of)
+            })
             .flatten()
             .unwrap_or_default()
     });
@@ -950,7 +958,8 @@ pub fn RequestRow(
         let held = match kind {
             Kind::Question => {
                 let text = move || {
-                    store::message(subject).map(|m| references::content(&ops::text(m.content()).unwrap_or_default()))
+                    store::message(subject)
+                        .map(|(_, (said, ..))| references::content(&ops::text(said.content()).unwrap_or_default()))
                 };
                 view! {
                     <p class="content">{text}</p>
@@ -1003,8 +1012,9 @@ pub fn RequestRow(
         let originator: Value = n.originator().ok()?.into();
         let line = match id_at(&originator["message_id"]).and_then(store::message) {
             Some(m) => {
-                let author = m.author().ok().map(|a| store::handle_of(EntityId::from(a))).unwrap_or_default();
-                let text = first_line(&references::plain(&ops::text(m.content()).unwrap_or_default()), 200);
+                let author = message_row::author(&m);
+                let (_, (said, ..)) = &m;
+                let text = first_line(&references::plain(&ops::text(said.content()).unwrap_or_default()), 200);
                 view! { <span class="who">{author}</span> " " {text} }.into_any()
             }
             None => notification_card::sentence(page.whose, &n).into_any(),
@@ -1135,6 +1145,21 @@ mod tests {
         assert!(offered(Kind::Assignment, task(TaskStatus::InProgress, true, Some(ME), None)).is_empty(), "started");
     }
 
+    /// A row kept while its task is on hold offers what the task's panel does: Start, which takes the task
+    /// up again, refused where it is assigned to another, and Mark done where it needs no review.
+    #[test]
+    fn a_task_on_hold_offers_start_and_mark_done_as_an_open_one_does() {
+        let on_hold = |needs_review, assignee| task(TaskStatus::OnHold, needs_review, Some(assignee), None);
+        assert_eq!(offered(Kind::Assignment, on_hold(false, ME)), vec![(Move::Start, None), (Move::Done, None)]);
+        assert_eq!(offered(Kind::Assignment, on_hold(true, ME)), vec![(Move::Start, None)]);
+        assert_eq!(
+            offered(Kind::Assignment, on_hold(true, 7)),
+            vec![(Move::Start, Some("Assigned to lead-fwd: only its assignee starts it".into()))]
+        );
+        let paired = Paired { task: id(20), status: TaskStatus::OnHold, needs_review: false };
+        assert!(paired.may_be_done() && !Paired { needs_review: true, ..paired }.may_be_done());
+    }
+
     #[test]
     fn a_row_offers_nothing_for_what_the_page_does_not_hold_or_of_another_kind() {
         for kind in Kind::ALL {
@@ -1147,17 +1172,8 @@ mod tests {
     fn every_offered_move_is_one_its_operation_lets_through() {
         // The transition table and the decision rules, which `make` runs through ops, allow each
         // move a row offers from the status it offers it in.
-        let statuses = [
-            TaskStatus::Proposed,
-            TaskStatus::Open,
-            TaskStatus::InProgress,
-            TaskStatus::InReview,
-            TaskStatus::Done,
-            TaskStatus::Cancelled,
-            TaskStatus::Rejected,
-        ];
         for kind in [Kind::Review, Kind::Proposal, Kind::Assignment] {
-            for status in statuses {
+            for status in TaskStatus::all() {
                 for needs_review in [false, true] {
                     for (mv, refused) in offered(kind, task(status, needs_review, Some(ME), Some(9))) {
                         let verb = match mv {

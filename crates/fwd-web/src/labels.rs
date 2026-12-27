@@ -12,15 +12,15 @@
 use crate::session::{self, graph};
 use crate::{fmt, keys, store};
 use ankurah::EntityId;
+use ankurah_commons::records::LabelsView;
 use fwd_core::labels::{self as rule, CONVENTIONAL};
-use fwd_core::model::TaskView;
 use fwd_core::ops;
 use leptos::prelude::*;
 use wasm_bindgen_futures::spawn_local;
 
 /// A task's labels, as stored; none while they cannot be read.
-pub fn of(task: &TaskView) -> Vec<String> {
-    ops::labels_of(task).unwrap_or_default()
+pub fn of(labels: &LabelsView) -> Vec<String> {
+    ops::labels_of(labels).unwrap_or_default()
 }
 
 /// The labels typed in one box, commas between them: each in its stored form and once, in the
@@ -56,7 +56,7 @@ pub fn in_order(labels: impl IntoIterator<Item = String>) -> Vec<String> {
 
 /// Every label a task of the project carries, in the order the page offers them.
 pub fn in_use() -> Vec<String> {
-    in_order(store::tasks().iter().flat_map(of))
+    in_order(store::tasks().iter().flat_map(|(_, (_, _, _, _, _, labels))| of(labels)))
 }
 
 /// What a box that takes labels suggests while it holds `text`: `bug` and `feature`, then the other
@@ -149,7 +149,8 @@ pub fn TaskLabels(task: EntityId) -> impl IntoView {
     let error = RwSignal::new(None::<String>);
     // Nothing to say about a task that has not arrived yet.
     let loaded = Memo::new(move |_| store::task(task).is_some());
-    let labels = Memo::new(move |_| store::task(task).map(|t| of(&t)).unwrap_or_default());
+    let labels =
+        Memo::new(move |_| store::task(task).map(|(_, (_, _, _, _, _, labels))| of(&labels)).unwrap_or_default());
     let add = move || {
         let wanted = typed(&text.get_untracked());
         text.set(String::new());

@@ -1,0 +1,147 @@
+import { expect, test } from 'claude-code/testing'
+
+import { HAND_OVER, OPTIONS, session } from './testing/session'
+import type { EngineBehavior } from './testing/engine'
+
+test('below the threshold the mod does nothing, and at it the review is asked for', OPTIONS, async ($, on) => {
+  const engine: EngineBehavior = { tokens: 499_999 }
+  const { seen, end } = await session($, on, engine)
+  await end('ok')
+  expect(seen).toEqual({ reviews: [], compactions: [], prompts: [] })
+  engine.tokens = 500_000
+  await end('ok')
+  expect(seen.reviews.length).toBe(1)
+})
+
+test('past the threshold it runs /fwd:auto-context once, not again on the next turn, and says so in one notice', OPTIONS, async ($, on) => {
+  const { seen, toasts, end } = await session($, on, { tokens: 512_000 })
+  await end('ok')
+  await end('a background agent reported')
+  expect(seen.reviews.length).toBe(1)
+  expect(seen.reviews[0]).toEqual(expect.stringContaining('fwd:auto-context auto-context: this session'))
+  expect(seen.reviews[0]).toEqual(expect.stringContaining('write no restart prompt'))
+  expect(toasts).toEqual([expect.stringContaining('the context is at 512k tokens; running /fwd:auto-context to review the record, then /compact')])
+})
+
+test('a session whose window is no larger than the threshold is left alone, even at the threshold', { options: { autoContext: true, autoContextThreshold: 200_000 } }, async ($, on) => {
+  const engine: EngineBehavior = { tokens: 200_000, window: 200_000 }
+  const { seen, end } = await session($, on, engine)
+  await end('ok')
+  expect(seen.reviews).toEqual([])
+  engine.window = 1_000_000
+  await end('ok')
+  expect(seen.reviews.length).toBe(1)
+})
+
+test("a subagent's turn does not count as the session's", OPTIONS, async ($, on) => {
+  const { seen, end } = await session($, on, { tokens: 600_000 })
+  await end('ok', 'answer', 'a1')
+  expect(seen.reviews).toEqual([])
+  await end('ok')
+  expect(seen.reviews.length).toBe(1)
+})
+
+test('after the compaction the threshold applies again', OPTIONS, async ($, on) => {
+  const engine: EngineBehavior = { tokens: 512_000 }
+  const { seen, end } = await session($, on, engine)
+  await end('ok')
+  await end(HAND_OVER)
+  engine.tokens = 40_000
+  await end('carried on')
+  engine.tokens = 505_000
+  await end('ok')
+  expect(seen.reviews.length).toBe(2)
+  expect(seen.compactions.length).toBe(1)
+})
+
+test('a hand-over that no review is known to have written is left alone as one typed by hand is', OPTIONS, async ($, on) => {
+  const engine: EngineBehavior = { tokens: 520_000 }
+  const { seen, end } = await session($, on, engine)
+  await end(HAND_OVER)
+  engine.tokens = 560_000
+  await end('ok')
+  expect(seen).toEqual({ reviews: [], compactions: [], prompts: [] })
+  engine.tokens = 625_000
+  await end('ok')
+  expect(seen.reviews.length).toBe(1)
+})
+
+test('a review that is cut off leaves no notice of a dropped reset, and is asked for again once the context has grown', OPTIONS, async ($, on) => {
+  const engine: EngineBehavior = { tokens: 512_000 }
+  const { seen, toasts, end, beginReview } = await session($, on, engine)
+  await end('ok')
+  await beginReview()
+  await end('', 'aborted')
+  expect(toasts.some(t => t.includes('dropped'))).toBe(false)
+  expect(seen.reviews.length).toBe(1)
+  engine.tokens = 530_000
+  await end('ok')
+  expect(seen.reviews.length).toBe(1)
+  engine.tokens = 615_000
+  await end('ok')
+  expect(seen.reviews.length).toBe(2)
+})
+
+test('a review the agent starts in the batch that gives the first size after a compaction is kept with what that size says', OPTIONS, async ($, on) => {
+  const { end, agentBeginsReview, stored } = await session($, on, { tokens: 512_000 })
+  await end('ok')
+  await end(HAND_OVER)
+  expect(await agentBeginsReview(45_000)).toEqual({})
+  expect(stored()).toEqual({ phase: 'watching', review: 'agent', reviewAfter: 'the-newest-row' })
+})
+
+test('a review the agent starts before any response has given the size a compaction left is kept as the size settles the reset, and is over with its turn where none is read in it', OPTIONS, async ($, on) => {
+  const { end, batch, agentBeginsReview, stored } = await session($, on, { tokens: 512_000 })
+  await end('ok')
+  await end(HAND_OVER)
+  await agentBeginsReview(undefined)
+  await end('', 'error')
+  expect(stored()).toEqual({ phase: 'measuring', reviewed: true, attempt: 1 })
+  await agentBeginsReview(undefined)
+  await batch(45_000)
+  expect(stored()).toEqual({ phase: 'watching', review: 'agent', reviewAfter: 'the-newest-row' })
+})
+
+test('a turn that was told to end and ran the review itself is followed by the reset, with no second review', OPTIONS, async ($, on) => {
+  const { seen, end, batch, agentBeginsReview } = await session($, on, { tokens: 400_000 })
+  await batch(503_000)
+  expect(await agentBeginsReview(520_000)).toEqual({})
+  expect(await batch(552_000)).toEqual({})
+  await end(HAND_OVER)
+  expect(seen.reviews).toEqual([])
+  expect(seen.compactions.length).toBe(1)
+  expect(seen.prompts.length).toBe(1)
+})
+
+test('a hand-over printed in a turn that was told to end, with no review that the agent is known to have started, is left alone as one typed by hand is', OPTIONS, async ($, on) => {
+  const { seen, end, batch, stored } = await session($, on, { tokens: 400_000 })
+  await batch(503_000)
+  await end(HAND_OVER)
+  expect(seen).toEqual({ reviews: [], compactions: [], prompts: [] })
+  expect(stored()).toEqual({ phase: 'watching', steppedBackAt: 503_000 })
+})
+
+test('a turn that is cut off after it was told to end, ran the review itself and printed its hand-over is followed by no compaction and no new start', OPTIONS, async ($, on) => {
+  const engine: EngineBehavior = { tokens: 400_000 }
+  const { seen, end, batch, agentBeginsReview } = await session($, on, engine)
+  await batch(503_000)
+  await agentBeginsReview(520_000)
+  await end(HAND_OVER, 'aborted')
+  engine.tokens = 560_000
+  await end('ok')
+  expect(seen).toEqual({ reviews: [], compactions: [], prompts: [] })
+  engine.tokens = 625_000
+  await end('ok')
+  expect(seen.reviews.length).toBe(1)
+})
+
+test('a turn cut off before the size a compaction left is known changes nothing where the context is then found small', OPTIONS, async ($, on) => {
+  const engine: EngineBehavior = { tokens: 512_000 }
+  const { end, stored } = await session($, on, engine)
+  await end('ok')
+  await end(HAND_OVER)
+  await end('', 'aborted')
+  engine.tokens = 30_000
+  await end('ok')
+  expect(stored()).toEqual({ phase: 'watching' })
+})

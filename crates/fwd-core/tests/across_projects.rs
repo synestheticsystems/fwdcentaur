@@ -4,7 +4,12 @@
 //! weighs a dependency wherever it leads, a cycle through two projects is refused, and a relation is
 //! changed in the project that made it, whichever projects its ends are in.
 
+#[path = "common/highlight.rs"]
+mod highlight;
+
 use ankurah::{policy::DEFAULT_CONTEXT, Context, EntityId};
+use ankurah_commons::messaging::MessageView;
+use ankurah_commons::records::CreatedView;
 use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::Result;
 use fwd_core::durable;
@@ -13,6 +18,7 @@ use fwd_core::model::*;
 use fwd_core::ops::{self, CreateScope, CreateTask, Kind, MessageContext};
 use fwd_core::project_graph::{ProjectGraph, ProjectGraphError, Whose};
 use fwd_core::rules::{NotReadyReason, Readiness, Verb};
+use highlight::whole_file;
 use serde_json::json;
 
 /// alpha and beta, each with the person and an implementer of the same handles, over one store,
@@ -63,12 +69,12 @@ async fn a_dependency_on_another_projects_task_gates_readiness_in_each_state_and
     // Unfinished: it blocks, and the reason names the task and beta.
     let blocked = Readiness::NotReady(vec![NotReadyReason::BlockedByTaskIn { task: blocker, project: "beta".into() }]);
     assert_eq!(readiness().await?, blocked);
-    assert!(ops::ready_tasks(&t.alpha, None).await?.iter().all(|r| r.id() != waiting));
+    assert!(ops::ready_tasks(&t.alpha, None).await?.iter().all(|(task, _)| task.id() != waiting));
 
     // Finished there: it counts as finished, and the task is ready.
     ops::transition(&t.beta, t.their_daniel, blocker, Verb::Done, None).await?;
     assert_eq!(readiness().await?, Readiness::Ready);
-    assert!(ops::ready_tasks(&t.alpha, None).await?.iter().any(|r| r.id() == waiting));
+    assert!(ops::ready_tasks(&t.alpha, None).await?.iter().any(|(task, _)| task.id() == waiting));
 
     // Closed without being done: a dependency issue, named with beta.
     let cancelled = task(&t.beta, t.their_daniel, "Ship the other connector").await?;
@@ -138,7 +144,7 @@ async fn a_far_author_assignee_and_scope_are_named_with_their_project() -> Resul
     // implementer, as a task moved from beta keeps them.
     let mc = MessageContext::default();
     let said = ops::post_message(&t.alpha, t.their_daniel, "from beta", MessagePriority::Next, mc).await?;
-    let author: EntityId = t.alpha.get::<MessageView>(said).await?.author()?.into();
+    let author = t.alpha.get::<(PlacementView, CreatedView)>(said).await?.1.by()?.id()?;
     assert_eq!(ops::handle_of(&t.alpha, author).await?, "dnorman in beta");
     assert_eq!(ops::handle_of(&t.alpha, t.daniel).await?, "dnorman", "alpha's own principal by its handle alone");
     assert_eq!(
@@ -229,7 +235,7 @@ async fn a_step_another_project_made_is_on_the_tasks_checklist_and_is_checked_in
     ops::check_step(&t.alpha, t.alice, step, true).await?;
     let checked = t.beta.relation(step).await?;
     assert_eq!(checked.status()?, RelationStatus::Resolved);
-    assert_eq!(checked.closed_by()?.map(EntityId::from), Some(t.alice), "checked by alpha's implementer");
+    assert_eq!(checked.closed_by()?.map(|r| r.id()).transpose()?, Some(t.alice), "checked by alpha's implementer");
     ops::check_step(&t.alpha, t.daniel, step, false).await?;
     assert_eq!(t.beta.relation(step).await?.status()?, RelationStatus::Accepted);
     Ok(())
@@ -355,7 +361,7 @@ async fn an_intention_named_in_a_text_by_the_start_of_its_id_is_named_in_any_pro
     let start = |id: EntityId| id.to_base64()[..8].to_string();
     let text = format!("serves [[{}]] and [[{}]]", start(ours), start(theirs));
     let posted = ops::post_message(&t.alpha, t.daniel, &text, MessagePriority::Next, MessageContext::default()).await?;
-    let stored = ops::text(t.alpha.get::<MessageView>(posted).await?.content())?;
+    let stored = ops::text(t.alpha.get::<(PlacementView, MessageView)>(posted).await?.1.content())?;
     assert_eq!(stored, format!("serves [[{}]] and [[{}]]", ours.to_base64(), theirs.to_base64()));
     assert_eq!(
         ops::render_references(&t.alpha, &stored).await?,
@@ -415,50 +421,6 @@ async fn a_scope_of_another_project_is_named_by_its_id_and_a_title_names_this_pr
     Ok(())
 }
 
-/// A highlight on the whole of a file of `graph`'s project, made by `by`, in a repository of its
-/// own.
-async fn whole_file(graph: &ProjectGraph, by: EntityId) -> Result<EntityId> {
-    let trx = graph.begin();
-    let repo = trx
-        .create_placed(&ankurah_commons::git::Repository {
-            name: "simulator".into(),
-            remote_urls: ankurah::property::Json::new(json!(["git@example.com:acme/simulator.git"])),
-            default_branch: "main".into(),
-        })
-        .await?
-        .id();
-    let anchor = trx
-        .create(&CodeAnchor {
-            project: graph.project(),
-            repo,
-            path: "src/net/ws.rs".into(),
-            anchor_key: Some("fwd-anchor:1:00".into()),
-            span_key: None,
-            basis_blob: None,
-            head_blob: None,
-            index_blob: None,
-            nearest_blob: None,
-            basis_patch: None,
-            blob_sha: None,
-            commit_sha: None,
-            side: DiffSide::Worktree,
-            start_line: 0,
-            end_line: 0,
-            whole_file: Some(true),
-            anchored_text: String::new(),
-            context_before: String::new(),
-            context_after: String::new(),
-            pieces: ankurah::property::Json::new(json!([])),
-            symbol_path: None,
-            created_by: ankurah::property::Ref::new(by),
-            created: fwd_core::now_ms(),
-        })
-        .await?
-        .id();
-    trx.commit().await?;
-    Ok(anchor)
-}
-
 /// A whole-file highlight of beta's, named at a version in a text written in alpha by the start of
 /// its id, is the highlight the text mentions, as any id written in a text names a record of any
 /// project, and a reader names it with beta.
@@ -469,7 +431,7 @@ async fn a_highlight_of_another_project_named_at_a_version_in_a_text_is_mentione
     let highlight = whole_file(&t.beta, t.their_daniel).await?;
     let text = format!("see [[{}@worktree]]", &highlight.to_base64()[..8]);
     let posted = ops::post_message(&t.alpha, t.daniel, &text, MessagePriority::Next, MessageContext::default()).await?;
-    let stored = ops::text(t.alpha.get::<MessageView>(posted).await?.content())?;
+    let stored = ops::text(t.alpha.get::<(PlacementView, MessageView)>(posted).await?.1.content())?;
     assert_eq!(stored, format!("see [[{}@worktree]]", highlight.to_base64()));
     assert_eq!(ops::render_references(&t.alpha, &stored).await?, "see [src/net/ws.rs on disk in beta]");
     let mentioned = ops::relations_from(&t.alpha, posted, Some(RelationKind::Mention)).await?;

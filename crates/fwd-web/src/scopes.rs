@@ -43,9 +43,9 @@ pub fn Scopes(panel: Memo<Option<ScopePanel>>) -> impl IntoView {
     let lines = move || {
         let mut scopes: Vec<(bool, String, Line)> = store::scopes()
             .iter()
-            .map(|s| {
+            .map(|(s, title)| {
                 let status = s.status().ok();
-                let name = s.title().unwrap_or_default();
+                let name = title.title().unwrap_or_default();
                 let line = Line {
                     id: s.id(),
                     status,

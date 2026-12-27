@@ -2,6 +2,7 @@
 //! keys and what no string of it holds, and the caps that keep it within the budget.
 
 use super::*;
+use ankurah::property::PropertyError;
 
 /// The document gives the address of the session's companion view, the page's own route for the
 /// session after the page's address, which the page reads back as that session's.
@@ -46,13 +47,25 @@ fn the_documents_other_states_say_what_they_are_and_keep_the_last_principals() {
         }])
     );
 
-    let error = anyhow::Error::new(PropertyError::Missing).context(format!("reading {}", id(9).to_base64()));
+    let missing = PropertyAccessError::Property(PropertyError::Missing);
+    let error = anyhow::Error::new(missing).context(format!("reading {}", id(9).to_base64()));
     let failed = shown.unreadable(&error);
     assert_eq!((failed.page.as_deref(), &failed.principals), (Some(PAGE), &shown.principals));
     assert_eq!(failed.companion, shown.companion);
     assert_eq!(
         failed.lines,
         ["fwd could not read what this session holds: a field of a record it reads could not be read. This is what it last read; it tries again."]
+    );
+    let claimed = session_key::SessionsDisagree {
+        conversation: id(9).to_base64(),
+        sessions: BTreeSet::from([
+            "local_x, for which fwd records it".into(),
+            "local_y, for which fwd records it".into(),
+        ]),
+    };
+    assert_eq!(
+        shown.unreadable(&claimed.into()).lines,
+        ["fwd could not read what this session holds: its conversation is recorded for more than one session, and fwd does not guess which it belongs to. This is what it last read; it tries again."]
     );
     let other = shown.unreadable(&anyhow!("no such table {}", id(9).to_base64()));
     assert_eq!(
@@ -85,7 +98,7 @@ fn the_document_has_the_contracts_keys_and_no_control_characters() {
     let mut tricky = ask(10, by(to(1)), 0);
     tricky.text = Some("First\r\nsecond\tline\u{0} and more words than a title\u{202E}".into());
     tricky.about = Some(id(98));
-    let mut unread = task(17, ShownStatus::Open, "", 0);
+    let mut unread = task(17, TaskStatus::Open, "", 0);
     unread.text = None;
     let sections = vec![
         section(SectionKind::YouAsked, vec![tricky]),
@@ -157,7 +170,7 @@ fn the_document_has_the_contracts_keys_and_no_control_characters() {
 #[test]
 fn every_string_is_capped_and_the_whole_document_stays_within_the_budget() {
     let enormous = "x".repeat(100_001);
-    let mut long = task(17, ShownStatus::InProgress, "", 0);
+    let mut long = task(17, TaskStatus::InProgress, "", 0);
     long.title = "word ".repeat(1000);
     let subagent = holding(21, &enormous, "a1", vec![section(SectionKind::Assigned, vec![long])], 0);
     let document = held(vec![subagent], person(&[])).document(PAGE);

@@ -2,8 +2,6 @@
 //! the Graph page's test helpers.
 use super::*;
 use crate::graph::tests::{id, part_of, waits};
-use fwd_core::model::TaskStatus;
-use fwd_core::rules::shown_status;
 
 #[test]
 fn wallboard_priority_has_its_own_lozenge_without_replacing_actual_metadata() {
@@ -59,19 +57,8 @@ fn wallboard_scope_chips_wrap_onto_rows_and_are_escaped() {
 #[test]
 fn wallboard_draws_only_the_selected_statuses_and_nothing_of_a_task_it_leaves_out() {
     let selection = crate::wallboard::Settings::default().selection;
-    let statuses = [
-        ShownStatus::Proposed,
-        ShownStatus::Open,
-        ShownStatus::InProgress,
-        ShownStatus::InReview,
-        ShownStatus::Done,
-        ShownStatus::Cancelled,
-        ShownStatus::Rejected,
-        ShownStatus::OnHold,
-    ];
     assert!(!wallboard_draws(&selection, None, None), "nor a task whose status cannot be read");
-    let drawn: Vec<_> = statuses
-        .into_iter()
+    let drawn: Vec<_> = TaskStatus::all()
         .enumerate()
         .filter(|&(_, status)| wallboard_draws(&selection, Some(status), None))
         .map(|(n, status)| DrawnTask {
@@ -87,7 +74,7 @@ fn wallboard_draws_only_the_selected_statuses_and_nothing_of_a_task_it_leaves_ou
         })
         .collect();
     // The task in progress is part of the open one and waits for the done one.
-    let cards = wallboard_cards(drawn, &[part_of(2, 1), waits(2, 4)], &Presentation::default());
+    let cards = wallboard_cards(drawn, &[part_of(2, 1), waits(2, 5)], &Presentation::default());
     assert_eq!(cards.cards.iter().map(|card| card.id).collect::<Vec<_>>(), [id(2)], "the task in progress alone");
     assert_eq!(cards.cards[0].parent, "", "no line names the parent left out");
     assert!(cards.arrows.is_empty(), "no arrow comes from the prerequisite left out");
@@ -98,7 +85,7 @@ fn wallboard_draws_only_the_selected_statuses_and_nothing_of_a_task_it_leaves_ou
     assert_eq!(frame.matches("wallboard-node").count(), 1);
     assert!(!frame.contains(r#"class="edge"#), "the frame draws no arrow");
     assert!(!frame.contains("wallboard-parent"), "nor a parent line");
-    for left_out in [id(1), id(4)] {
+    for left_out in [id(1), id(5)] {
         assert!(!frame.contains(&left_out.to_base64()), "nothing on the frame names a task left out");
     }
 }
@@ -161,98 +148,83 @@ fn wallboard_relation_facts_tell_the_changes_that_are_real_from_those_that_are_n
 fn wallboard_draws_a_selected_task_only_once_it_is_due() {
     const NOW: i64 = 1_000;
     let selection = TaskSelection {
-        statuses: vec![ShownStatus::Proposed, ShownStatus::Open, ShownStatus::InProgress, ShownStatus::InReview],
+        statuses: vec![
+            TaskStatus::Proposed,
+            TaskStatus::Open,
+            TaskStatus::InProgress,
+            TaskStatus::OnHold,
+            TaskStatus::InReview,
+        ],
     };
     // `comes_due` here is what `clock::comes_due` answers at `NOW`, from the status and date it reads.
     let draws = |status: TaskStatus, date: Option<i64>| {
         let comes_due = date.filter(|_| fwd_core::rules::not_yet_due(status, date, NOW));
-        wallboard_draws(&selection, Some(status.into()), comes_due)
+        wallboard_draws(&selection, Some(status), comes_due)
     };
     assert!(!draws(TaskStatus::Open, Some(NOW + 1)), "open, its date still to come");
     assert!(!draws(TaskStatus::Proposed, Some(NOW + 1)), "proposed, its date still to come");
     assert!(draws(TaskStatus::Open, Some(NOW)), "exactly at its date");
     assert!(draws(TaskStatus::Open, Some(NOW - 1)), "its date gone by");
     assert!(draws(TaskStatus::Open, None), "no date at all");
-    // A date holds back only work nobody has picked up.
+    // On hold nobody is at it, whether or not someone was: it stays out, and comes back on its date.
+    assert!(!draws(TaskStatus::OnHold, Some(NOW + 1)), "on hold, its date still to come");
+    assert!(draws(TaskStatus::OnHold, Some(NOW)), "on hold, exactly at its date");
+    // A date holds back only work nobody is at.
     assert!(draws(TaskStatus::InProgress, Some(NOW + 1)));
     assert!(draws(TaskStatus::InReview, Some(NOW + 1)));
     // Being due does not bring back a status the selection leaves out.
-    assert!(!wallboard_draws(&selection, Some(ShownStatus::Done), None));
+    assert!(!wallboard_draws(&selection, Some(TaskStatus::Done), None));
     assert!(!wallboard_draws(&selection, None, None));
 }
 
-/// A task on hold is drawn where on hold is among the chosen statuses and under no other, whether
-/// it stores open or in progress beneath (D281, "A task on hold has the status on hold: it is in
-/// progress nowhere"): the default selection, in progress alone, leaves it out, and so does one of
-/// the status it stores; one that names on hold draws it. Its card says on hold where a status
-/// stands, in its footer beside its assignee and in the class the runtime reads its status back
-/// from, and is placed where on hold comes in working order.
+/// A task on hold is drawn where on hold is among the chosen statuses and under no other (D281, "A task
+/// on hold has the status on hold: it is in progress nowhere"): the default selection, in progress
+/// alone, leaves it out. Its card says on hold where a status stands, in its footer beside its assignee
+/// and in the class the runtime reads its status back from, and is placed where on hold comes in working
+/// order.
 #[test]
-fn a_task_on_hold_is_drawn_as_on_hold_where_on_hold_is_chosen_whatever_it_stores_beneath() {
-    let selecting = |statuses: &[ShownStatus]| TaskSelection { statuses: statuses.to_vec() };
-    let reason = "waits for the merge of pull request 12";
-    for (n, stored) in [(1, TaskStatus::Open), (2, TaskStatus::InProgress)] {
-        let status = shown_status(stored, Some(reason));
-        assert!(!wallboard_draws(&crate::wallboard::Settings::default().selection, Some(status), None), "{stored}");
-        assert!(!wallboard_draws(&selecting(&[stored.into()]), Some(status), None), "{stored} beneath");
-        assert!(wallboard_draws(&selecting(&[ShownStatus::OnHold]), Some(status), None), "{stored} beneath");
+fn a_task_on_hold_is_drawn_as_on_hold_and_only_where_on_hold_is_chosen() {
+    let draws = |statuses: &[TaskStatus]| {
+        wallboard_draws(&TaskSelection { statuses: statuses.to_vec() }, Some(TaskStatus::OnHold), None)
+    };
+    assert!(draws(&[TaskStatus::OnHold]) && !draws(&[TaskStatus::Open, TaskStatus::InProgress]));
+    assert!(!draws(&crate::wallboard::Settings::default().selection.statuses));
 
-        let metadata = wallboard_metadata(status, Some("teammate"));
-        assert_eq!(metadata, "on hold · teammate", "{stored} beneath");
-        let availability = Availability::of(id(n), Some(reason.into()), &[]);
-        let chips = wallboard_availability_chips(status, &availability);
-        let (footer, footer_rows) = wallboard_footer(&[], &metadata, None, 360.0, &chips);
-        let drawn = DrawnTask {
-            id: id(n),
-            title: "Draw the panel".into(),
-            what: String::new(),
-            status,
-            priority: None,
-            footer,
-            footer_rows,
-            waiting: availability.quiet(),
-            revision: 0,
-        };
-        let cards = wallboard_cards(vec![drawn], &[], &Presentation::default());
-        let placing = super::super::Placing::of(&cards);
-        assert_eq!(placing.tasks[0].status, fmt::status_rank(ShownStatus::OnHold));
-        let frame = super::super::markup::frame(&cards, &placing.pack(), &HashMap::new());
-        assert!(frame.contains("wallboard-node status-on_hold"), "{frame}");
-        assert!(frame.contains("on hold · teammate"), "{frame}");
-        assert!(!frame.contains(&fmt::status_label(stored.into())), "it says nowhere that it is {stored}: {frame}");
-    }
+    let cards = card_of(TaskStatus::OnHold, &Availability::of(id(1), true, &[]));
+    let placing = super::super::Placing::of(&cards);
+    assert_eq!(placing.tasks[0].status, fmt::status_rank(TaskStatus::OnHold));
+    let frame = super::super::markup::frame(&cards, &placing.pack(), &HashMap::new());
+    assert!(frame.contains("wallboard-node status-on_hold"), "{frame}");
+    assert!(frame.contains("on hold · teammate"), "{frame}");
 }
 
-/// A card on hold says on hold once, as its status, and carries no chip that says it again,
-/// whether its task stores open or in progress beneath; it fades all the same, as every card that
-/// is held or blocked does. What else holds its task back keeps its chip: one on hold that waits
-/// for a prerequisite too says Blocked beside its status. A hold that shows as no status, one a
-/// build from before D281 left on a task proposed or in review, keeps its chip, the only thing on
-/// its card that says it.
+/// The one card of a task of `status`, assigned to a teammate, that `availability` holds back.
+fn card_of(status: TaskStatus, availability: &Availability) -> Cards {
+    let metadata = wallboard_metadata(status, Some("teammate"));
+    let (footer, footer_rows) = wallboard_footer(&[], &metadata, None, 360.0, &availability.labels());
+    let task = DrawnTask {
+        id: id(1),
+        title: "Draw the panel".into(),
+        what: String::new(),
+        status,
+        priority: None,
+        footer,
+        footer_rows,
+        waiting: availability.quiet(),
+        revision: 0,
+    };
+    wallboard_cards(vec![task], &[], &Presentation::default())
+}
+
+/// A card on hold says on hold once, as its status, and carries no chip that says it again; it fades all
+/// the same, as every card that is held or blocked does. What else holds its task back has its chip: one
+/// on hold that waits for a prerequisite too says Blocked beside its status.
 #[test]
 fn a_card_on_hold_says_on_hold_once_as_its_status_and_fades_all_the_same() {
     use fwd_core::rules::Dependency::Here;
-    let reason = "waits for the merge of pull request 12";
-    let held = Availability::of(id(1), Some(reason.into()), &[]);
-    let blocked_too = Availability::of(id(1), Some(reason.into()), &[Here(id(2), Some(TaskStatus::Open))]);
-    // What the frame draws of the one card of a task shown with `status` that `availability` holds
-    // back: the frame less its hover texts, which say again what is drawn beside them.
-    let drawn = |status: ShownStatus, availability: &Availability| {
-        let chips = wallboard_availability_chips(status, availability);
-        let metadata = wallboard_metadata(status, Some("teammate"));
-        let (footer, footer_rows) = wallboard_footer(&[], &metadata, None, 360.0, &chips);
-        let task = DrawnTask {
-            id: id(1),
-            title: "Draw the panel".into(),
-            what: String::new(),
-            status,
-            priority: None,
-            footer,
-            footer_rows,
-            waiting: availability.quiet(),
-            revision: 0,
-        };
-        let cards = wallboard_cards(vec![task], &[], &Presentation::default());
+    // What the frame draws of the card, less its hover texts, which say again what is drawn beside them.
+    let drawn = |availability: &Availability| {
+        let cards = card_of(TaskStatus::OnHold, availability);
         let frame = super::super::markup::frame(&cards, &super::super::Placing::of(&cards).pack(), &HashMap::new());
         let (mut shown, mut rest) = (String::new(), frame.as_str());
         while let Some((before, after)) = rest.split_once("<title>") {
@@ -262,22 +234,13 @@ fn a_card_on_hold_says_on_hold_once_as_its_status_and_fades_all_the_same() {
         shown + rest
     };
     let says_on_hold = |drawn: &str| drawn.to_lowercase().matches("on hold").count();
-    let chip = |label: &str| format!(r#"<text x="9" y="15">{label}</text>"#);
-    for stored in [TaskStatus::Open, TaskStatus::InProgress] {
-        let status = shown_status(stored, Some(reason));
-        let card = drawn(status, &held);
-        assert_eq!(says_on_hold(&card), 1, "{stored} beneath: {card}");
-        assert!(card.contains(">on hold · teammate<") && !card.contains("wallboard-availability"), "{card}");
-        assert!(card.contains("status-on_hold availability-waiting"), "it fades as a held card does: {card}");
-        let card = drawn(status, &blocked_too);
-        assert_eq!(says_on_hold(&card), 1, "{stored} beneath, and blocked: {card}");
-        assert!(card.contains(&chip("Blocked")) && card.contains("availability-waiting"), "{card}");
-    }
-    for stored in [TaskStatus::Proposed, TaskStatus::InReview] {
-        let card = drawn(shown_status(stored, Some(reason)), &held);
-        assert_eq!(says_on_hold(&card), 1, "{stored}, with a hold that is no status of it: {card}");
-        assert!(card.contains(&chip("On hold")) && card.contains("availability-waiting"), "{card}");
-    }
+    let card = drawn(&Availability::of(id(1), true, &[]));
+    assert_eq!(says_on_hold(&card), 1, "{card}");
+    assert!(card.contains(">on hold · teammate<") && !card.contains("wallboard-availability"), "{card}");
+    assert!(card.contains("status-on_hold availability-waiting"), "it fades as a held card does: {card}");
+    let card = drawn(&Availability::of(id(1), true, &[Here(id(2), Some(TaskStatus::Open))]));
+    assert_eq!(says_on_hold(&card), 1, "blocked too: {card}");
+    assert!(card.contains(r#"<text x="9" y="15">Blocked</text>"#) && card.contains("availability-waiting"), "{card}");
 }
 
 /// A task waiting for one the drawing leaves out still says it waits, through the dependency the
@@ -290,7 +253,7 @@ fn wallboard_task_waiting_for_one_not_yet_due_reads_as_blocked_with_no_arrow() {
     assert!(wallboard_relation(&HashSet::from([waiting, not_yet_due]), &waits(1, 2)), "drawn once both its tasks are");
     for status in [TaskStatus::Open, TaskStatus::Proposed] {
         let availability =
-            Availability::of(waiting, None, &[fwd_core::rules::Dependency::Here(not_yet_due, Some(status))]);
+            Availability::of(waiting, false, &[fwd_core::rules::Dependency::Here(not_yet_due, Some(status))]);
         assert_eq!(availability.labels(), ["Blocked"]);
         assert!(availability.quiet(), "faded with every other blocked card");
     }

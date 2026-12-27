@@ -37,11 +37,14 @@ mod former_id_lookups;
 pub use former_id_lookups::{own_former_ids_starting, NamesNow};
 
 use ankurah::changes::{ChangeSet, ItemChange};
-use ankurah::model::ComponentViews;
+use ankurah::component::Views;
 use ankurah::signals::{Get as AnkurahGet, Subscribe, SubscriptionGuard};
 use ankurah::{EntityId, LiveQuery, View};
+use ankurah_commons::records::TitleView;
 use fwd_core::dormancy;
 use fwd_core::former_ids::FormerIds;
+use fwd_core::messages::migrated::MigratedMessage;
+use fwd_core::messages::MessageParts;
 use fwd_core::model::*;
 use fwd_core::naming::{self, Named, Settled, Work};
 use fwd_core::ops;
@@ -77,7 +80,7 @@ impl<R: RecordViews> Records<R> {
 struct Store {
     /// The record of the project the page shows, which every record of its lists names.
     here: EntityId,
-    tasks: Records<TaskView>,
+    tasks: Records<(TaskView, TaskParts)>,
     /// The project's relations, and those the page names by their ids wherever they were made (a
     /// notification's relation).
     relations: Records<RelationView>,
@@ -87,11 +90,14 @@ struct Store {
     projects: LiveQuery<ProjectView>,
     /// The collections the page reads beside its tasks and their relations, each opened only when
     /// the page names it.
-    scopes: Option<Records<ScopeView>>,
+    scopes: Option<Records<(ScopeView, TitleView)>>,
     principals: Option<Records<PrincipalView>>,
-    messages: Option<Records<MessageView>>,
+    messages: Option<Records<(PlacementView, MessageParts)>>,
     anchors: Option<Records<CodeAnchorView>>,
-    decisions: Option<Records<DecisionView>>,
+    decisions: Option<Records<(DecisionView, TitleView)>>,
+    /// The messages a migration made, of every project, each with its mark: which of the messages
+    /// the page shows, from wherever it reads them, are such ([`is_migrated`]). They are few.
+    migrated_messages: Option<LiveQuery<MigratedMessage>>,
     /// Whether the daemon has answered every standing query above (`standing_loaded`).
     answered: ArcRwSignal<bool>,
     /// The ids readers meet that the queries above list no record by, and what the daemon answers
@@ -163,12 +169,20 @@ pub enum Collection {
     Messages,
     Anchors,
     Decisions,
+    /// The messages a migration made, which every page that names a message's author reads.
+    MigratedMessages,
 }
 
 impl Collection {
     /// Every collection: the app's pages read them all between them.
-    pub const ALL: [Collection; 5] =
-        [Collection::Scopes, Collection::Principals, Collection::Messages, Collection::Anchors, Collection::Decisions];
+    pub const ALL: [Collection; 6] = [
+        Collection::Scopes,
+        Collection::Principals,
+        Collection::Messages,
+        Collection::Anchors,
+        Collection::Decisions,
+        Collection::MigratedMessages,
+    ];
 }
 
 static STORE: OnceLock<SendWrapper<Store>> = OnceLock::new();
@@ -202,9 +216,9 @@ pub fn open_with(tasks: Tasks, reads: &[Collection]) -> Result<(), String> {
     let tasks = records(
         &graph,
         match &asked.tasks {
-            Tasks::Every => graph.query_all::<TaskView>(),
+            Tasks::Every => graph.query_all::<(TaskView, TaskParts)>(),
             #[cfg(feature = "wallboard")]
-            Tasks::Selected(predicate) => graph.query::<TaskView>(predicate.as_str()),
+            Tasks::Selected(predicate) => graph.query::<(TaskView, TaskParts)>(predicate.as_str()),
         },
     )
     .map_err(refused("tasks"))?;
@@ -215,19 +229,22 @@ pub fn open_with(tasks: Tasks, reads: &[Collection]) -> Result<(), String> {
         .map_err(refused("relations made elsewhere"))?;
     let projects = graph.query_projects().map_err(refused("projects"))?;
     let scopes = named(Collection::Scopes)
-        .then(|| records(&graph, graph.query_all::<ScopeView>()).map_err(refused("scopes")))
+        .then(|| records(&graph, graph.query_all::<(ScopeView, TitleView)>()).map_err(refused("scopes")))
         .transpose()?;
     let principals = named(Collection::Principals)
         .then(|| records(&graph, graph.query_all::<PrincipalView>()).map_err(refused("principals")))
         .transpose()?;
     let messages = named(Collection::Messages)
-        .then(|| records(&graph, graph.query_all::<MessageView>()).map_err(refused("messages")))
+        .then(|| records(&graph, graph.query_all::<(PlacementView, MessageParts)>()).map_err(refused("messages")))
         .transpose()?;
     let anchors = named(Collection::Anchors)
         .then(|| records(&graph, graph.query_all::<CodeAnchorView>()).map_err(refused("anchors")))
         .transpose()?;
     let decisions = named(Collection::Decisions)
-        .then(|| records(&graph, graph.query_all::<DecisionView>()).map_err(refused("decisions")))
+        .then(|| records(&graph, graph.query_all::<(DecisionView, TitleView)>()).map_err(refused("decisions")))
+        .transpose()?;
+    let migrated_messages = named(Collection::MigratedMessages)
+        .then(|| graph.query_migrated_messages().map_err(refused("migrated messages")))
         .transpose()?;
     // Watched from before any of them answers, so that every arrival is heard.
     let (arrivals, ends) = (Arrivals::default(), Ends::default());
@@ -237,6 +254,7 @@ pub fn open_with(tasks: Tasks, reads: &[Collection]) -> Result<(), String> {
         ends.watch(relations_elsewhere.live().live(), RelationRead::MadeElsewhere),
         arrivals.watch(&projects),
     ];
+    watching.extend(migrated_messages.as_ref().map(|query| arrivals.hear(query, |(placement, _)| placement.id())));
     for records in [
         Some(arrivals.watch_records(&tasks)),
         Some(arrivals.watch_records(&relations)),
@@ -264,6 +282,7 @@ pub fn open_with(tasks: Tasks, reads: &[Collection]) -> Result<(), String> {
         messages,
         anchors,
         decisions,
+        migrated_messages,
         answered: ArcRwSignal::new(false),
         former_id_lookups,
         arrivals,
@@ -295,48 +314,82 @@ fn opened<T>(query: &Option<T>, collection: Collection) -> &T {
 
 // Each kind's records, by the store they are read from: what a lookup that names an id of that
 // kind reads, and what gives the id back once its reader has gone.
-fn task_records(store: &Store) -> &Records<TaskView> {
+fn task_records(store: &Store) -> &Records<(TaskView, TaskParts)> {
     &store.tasks
 }
 fn relation_records(store: &Store) -> &Records<RelationView> {
     &store.relations
 }
-fn scope_records(store: &Store) -> &Records<ScopeView> {
+fn scope_records(store: &Store) -> &Records<(ScopeView, TitleView)> {
     opened(&store.scopes, Collection::Scopes)
 }
 fn principal_records(store: &Store) -> &Records<PrincipalView> {
     opened(&store.principals, Collection::Principals)
 }
-fn message_records(store: &Store) -> &Records<MessageView> {
+fn message_records(store: &Store) -> &Records<(PlacementView, MessageParts)> {
     opened(&store.messages, Collection::Messages)
 }
 fn anchor_records(store: &Store) -> &Records<CodeAnchorView> {
     opened(&store.anchors, Collection::Anchors)
 }
-fn decision_records(store: &Store) -> &Records<DecisionView> {
+fn decision_records(store: &Store) -> &Records<(DecisionView, TitleView)> {
     opened(&store.decisions, Collection::Decisions)
 }
+/// The messages a migration made, which the page lists nowhere.
+fn migrated_messages(store: &Store) -> &LiveQuery<MigratedMessage> {
+    opened(&store.migrated_messages, Collection::MigratedMessages)
+}
 
-pub fn tasks() -> Vec<TaskView> {
+pub fn tasks() -> Vec<(TaskView, TaskParts)> {
     store().tasks.listed.get()
 }
 pub fn relations() -> Vec<RelationView> {
     store().relations.listed.get()
 }
-pub fn scopes() -> Vec<ScopeView> {
+/// Every scope of the project, each with its title.
+pub fn scopes() -> Vec<(ScopeView, TitleView)> {
     scope_records(store()).listed.get()
 }
 pub fn principals() -> Vec<PrincipalView> {
     principal_records(store()).listed.get()
 }
-pub fn messages() -> Vec<MessageView> {
+pub fn messages() -> Vec<(PlacementView, MessageParts)> {
     message_records(store()).listed.get()
 }
-/// Every decision, by number (then by creation, should two share a number).
-pub fn decisions() -> Vec<DecisionView> {
-    let mut found = decision_records(store()).listed.get();
-    found.sort_by_key(|d| (d.number().unwrap_or(0), d.created().unwrap_or(0)));
-    found
+
+/// What the page can say of what [`messages`] does not hold: that the project has no such message
+/// once the daemon has answered the query, that it is still loading, or that the query did not load,
+/// so that nobody takes a comment the page could not read for one that was never written. Read inside
+/// a closure, which then runs again when that changes.
+pub fn messages_answer() -> Answer {
+    standing_answer(&message_records(store()).listed)
+}
+
+/// Whether a migration made the message `message`, of whichever project, as far as the page has read
+/// ([`migrated_answer`]): read inside a closure, which then runs again when it learns of the mark.
+pub fn is_migrated(message: EntityId) -> bool {
+    member(migrated_messages(store()), message).is_some()
+}
+
+/// What the page can say of a message that [`is_migrated`] does not find, as [`messages_answer`] says
+/// it: that no migration made it only once the daemon has answered the query.
+pub fn migrated_answer() -> Answer {
+    standing_answer(migrated_messages(store()))
+}
+
+/// What the page can say of a record that `query`, a standing query, does not hold: the query keeps
+/// its own failure, which [`standing_loaded`] counts as an answer.
+fn standing_answer<R: Views + Clone + 'static>(query: &LiveQuery<R>) -> Answer {
+    match query.error().get() {
+        Some(error) => Answer::Failed(error.to_string()),
+        None if standing_loaded() => Answer::NotHeld,
+        None => Answer::Waiting,
+    }
+}
+
+/// Every decision of the project, each with its title, by number (`ops::decisions_by_number`).
+pub fn decisions() -> Vec<(DecisionView, TitleView)> {
+    ops::decisions_by_number(decision_records(store()).listed.get())
 }
 
 /// The record `id` names now: the one it was renumbered to when it is an id a record had before,
@@ -408,6 +461,9 @@ async fn record_the_daemons_answer() {
     if let Some(decisions) = &store.decisions {
         answers.push(("decisions", decisions.listed.wait_durable_answered().await));
     }
+    if let Some(migrated) = &store.migrated_messages {
+        answers.push(("migrated messages", migrated.wait_durable_answered().await));
+    }
     for (what, answer) in answers {
         if let Err(e) = answer {
             tracing::warn!("the {what} query did not load: {e}");
@@ -459,7 +515,7 @@ pub struct Arrivals(Arc<Mutex<HashMap<EntityId, ArcTrigger>>>);
 
 impl Arrivals {
     /// Hears what `query`, a query of one view, gains and loses, for as long as the guard is kept.
-    pub fn watch<V: View + Clone + Send + Sync + 'static>(&self, query: &LiveQuery<V>) -> SubscriptionGuard {
+    pub fn watch<V: View + Views + Clone + Send + Sync + 'static>(&self, query: &LiveQuery<V>) -> SubscriptionGuard {
         self.hear(query, V::id)
     }
 
@@ -473,7 +529,7 @@ impl Arrivals {
     /// Hears what `query` gains and loses, `id` giving the id of the record a change's item reads.
     fn hear<R>(&self, query: &LiveQuery<R>, id: fn(&R) -> EntityId) -> SubscriptionGuard
     where
-        R: ComponentViews + Clone + Send + Sync + 'static,
+        R: Views + Clone + Send + Sync + 'static,
     {
         let arrivals = self.clone();
         query.subscribe(move |changes: ChangeSet<R>| arrivals.run_readers_of(&changes.changes, id))
@@ -494,7 +550,7 @@ impl Arrivals {
     /// The member `id` of `query`, a query this watches, found by its id without copying the others:
     /// read inside a closure, which then runs again when it arrives or leaves, and, through the
     /// fields the closure reads, when it changes, but not when another member does.
-    pub fn member<R: ComponentViews + Clone + 'static>(&self, query: &LiveQuery<R>, id: EntityId) -> Option<R> {
+    pub fn member<R: Views + Clone + 'static>(&self, query: &LiveQuery<R>, id: EntityId) -> Option<R> {
         self.track(id);
         untrack(|| query.resultset().by_id(&id))
     }
@@ -601,7 +657,7 @@ impl Ends {
 }
 
 /// The member `id` of `query`, one of the standing queries ([`Arrivals::member`]).
-fn member<R: ComponentViews + Clone + 'static>(query: &LiveQuery<R>, id: EntityId) -> Option<R> {
+fn member<R: Views + Clone + 'static>(query: &LiveQuery<R>, id: EntityId) -> Option<R> {
     store().arrivals.member(query, id)
 }
 
@@ -651,19 +707,19 @@ fn answer_for<R: RecordViews>(records: fn(&Store) -> &Records<R>, id: EntityId) 
 
 // A lookup by id answers for the project's records and for those the page names in other projects;
 // [`whose`] tells them apart.
-pub fn task(id: EntityId) -> Option<TaskView> {
+pub fn task(id: EntityId) -> Option<(TaskView, TaskParts)> {
     look_up(task_records, id)
 }
-pub fn scope(id: EntityId) -> Option<ScopeView> {
+pub fn scope(id: EntityId) -> Option<(ScopeView, TitleView)> {
     look_up(scope_records, id)
 }
-pub fn message(id: EntityId) -> Option<MessageView> {
+pub fn message(id: EntityId) -> Option<(PlacementView, MessageParts)> {
     look_up(message_records, id)
 }
 pub fn anchor(id: EntityId) -> Option<CodeAnchorView> {
     look_up(anchor_records, id)
 }
-pub fn decision(id: EntityId) -> Option<DecisionView> {
+pub fn decision(id: EntityId) -> Option<(DecisionView, TitleView)> {
     look_up(decision_records, id)
 }
 pub fn principal(id: EntityId) -> Option<PrincipalView> {
@@ -731,7 +787,7 @@ pub fn relation(id: EntityId) -> Option<RelationView> {
 /// node; none while the page cannot tell yet.
 pub fn followed_task(id: EntityId) -> Option<Followed<TaskView>> {
     match task(id) {
-        Some(found) => Some(Followed::Held { record: found.id(), project: whose(&found)?, found }),
+        Some((found, _)) => Some(Followed::Held { record: found.id(), project: whose(&found)?, found }),
         None => (answer_for(task_records, id) == Answer::NotHeld).then_some(Followed::NotHeld),
     }
 }
@@ -923,10 +979,10 @@ pub fn scope_titles_of(id: EntityId) -> Vec<String> {
 /// The standing queries a principal's scopes are read from, taken once for as many principals as
 /// a list asks about.
 struct Held {
-    tasks: Vec<TaskView>,
+    tasks: Vec<(TaskView, TaskParts)>,
     relations: Vec<RelationView>,
-    scopes: Vec<ScopeView>,
-    messages: Vec<MessageView>,
+    scopes: Vec<(ScopeView, TitleView)>,
+    messages: Vec<(PlacementView, MessageParts)>,
 }
 
 impl Held {
@@ -1126,7 +1182,7 @@ pub fn handle_beside<V: InProjectView>(author: EntityId, record: &V) -> String {
 /// has no owner: scopes are not assigned to principals").
 pub fn scope_label(scope: EntityId) -> String {
     match self::scope(scope) {
-        Some(s) => named(s.title().unwrap_or_default(), &s),
+        Some((s, title)) => named(title.title().unwrap_or_default(), &s),
         None => unheld(scope, Some(Model::Scope)),
     }
 }
@@ -1136,7 +1192,7 @@ pub fn scope_label(scope: EntityId) -> String {
 /// the words that it cannot be followed here.
 pub fn task_title(id: EntityId) -> String {
     match task(id) {
-        Some(t) => named(t.title().unwrap_or_default(), &t),
+        Some((t, (title, ..))) => named(title.title().unwrap_or_default(), &t),
         None => unheld(id, Some(Model::Task)),
     }
 }
@@ -1166,7 +1222,6 @@ pub fn readiness(task: &TaskView) -> Readiness {
     let snapshot = TaskSnapshot {
         id: task.id(),
         status: task.status().unwrap_or(TaskStatus::Proposed),
-        hold: task.hold().unwrap_or(None),
         not_before: task.not_before().unwrap_or(None),
     };
     rules::readiness(&snapshot, &dependencies(task.id()), clock::present())
@@ -1207,8 +1262,11 @@ fn dependency(to: EntityId, found: Option<Followed<Option<TaskStatus>>>) -> rule
     }
 }
 
-pub fn message_count(task: EntityId, messages: &[MessageView]) -> usize {
-    messages.iter().filter(|m| m.task().ok().flatten().map(EntityId::from) == Some(task)).count()
+pub fn message_count(task: EntityId, messages: &[(PlacementView, MessageParts)]) -> usize {
+    let on_it = |(_, (_, _, routing)): &&(PlacementView, MessageParts)| {
+        routing.task().ok().flatten().and_then(|r| r.id().ok()) == Some(task)
+    };
+    messages.iter().filter(on_it).count()
 }
 
 #[cfg(test)]
@@ -1257,7 +1315,7 @@ mod tests {
 
     /// The readiness of an open task with these dependencies, as the page weighs each one it found.
     fn ready_with(found: Vec<(EntityId, Option<Followed<Option<TaskStatus>>>)>) -> Readiness {
-        let task = TaskSnapshot { id: id(1), status: TaskStatus::Open, hold: None, not_before: None };
+        let task = TaskSnapshot { id: id(1), status: TaskStatus::Open, not_before: None };
         let deps: Vec<rules::Dependency> = found.into_iter().map(|(to, found)| dependency(to, found)).collect();
         rules::readiness(&task, &deps, 0)
     }

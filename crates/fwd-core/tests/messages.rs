@@ -1,0 +1,401 @@
+//! A message as one entity of four components (`fwd_core::messages`): fwd's `Placement`, which names
+//! its project, the Commons' `Message` and `Created`, and fwd's `MessageRouting`. A read of the whole
+//! message finds only one that carries them all, and says nothing of any other, so one that is about
+//! nothing, answers nothing and was never edited or resolved carries each of them all the same, and
+//! each of the five reads finds it: a list of its project's, a read by its id, one followed from
+//! another project, a live query, and the live read of the records a page names. A message of another
+//! project is neither made nor changed. The Commons' `Edited` and `Closed` come to a message at its
+//! first edit and its first resolving, each once. What a sentence about a message is made from is read
+//! from whichever of the four holds it. A list of messages ends on the id, since a store hands them out
+//! in no order, the reads by what a message answers hold on a store too large to read whole, and a read of
+//! the messages about many records finds each message, though it asks in parts. That each maker makes a
+//! message by one event is tested with the makers of the other records (record.rs).
+
+mod common;
+#[path = "common/highlight.rs"]
+mod highlight;
+#[path = "common/message.rs"]
+mod message;
+#[path = "common/nobodys.rs"]
+mod nobodys;
+#[path = "common/two.rs"]
+mod two;
+
+use ankurah::changes::ChangeSet;
+use ankurah::signals::{Peek, Subscribe};
+use ankurah::types::BaseComponent;
+use ankurah::{Context, EntityId, LiveQuery, View};
+use ankurah_commons::messaging::Message;
+use ankurah_commons::property::Timestamp;
+use ankurah_commons::records::{ClosedView, Edited, EditedView};
+use anyhow::Result;
+use fwd_core::messages::{self, MessageParts};
+use fwd_core::model::{
+    MessagePriority, MessageRouting, MessageRoutingView, MessageStatus, PlacementView, PrincipalKind,
+};
+use fwd_core::ops::{self, CreateDecision, CreateScope, CreateTask, MessageContext};
+use fwd_core::project_graph::{Followed, NodeGraph, ProjectGraph, ProjectGraphError, RecordViews, IDS_PER_READ};
+use fwd_core::reason::MessageFacts;
+use nobodys::nobodys;
+use serde_json::{json, Value};
+use std::collections::BTreeSet;
+use std::time::Duration;
+use tokio::sync::mpsc;
+use two::{two, two_over};
+
+/// A message as a read takes it whole: its placement beside the views every message carries.
+type Whole = (PlacementView, MessageParts);
+
+/// `text` posted by `by` in `graph`'s project, on nothing, answering `reply_to` when one is given.
+async fn posted(graph: &ProjectGraph, by: EntityId, text: &str, reply_to: Option<EntityId>) -> Result<EntityId> {
+    let mc = MessageContext { reply_to, ..Default::default() };
+    ops::post_message(graph, by, text, MessagePriority::Next, mc).await
+}
+
+/// The ids of what was `read`.
+fn ids<R: RecordViews>(read: &[R]) -> BTreeSet<EntityId> {
+    read.iter().map(|read| read.own().id()).collect()
+}
+
+/// The ids of the messages `query` holds now.
+fn held(query: &LiveQuery<Whole>) -> BTreeSet<EntityId> {
+    ids(&query.peek())
+}
+
+/// The text of the message `id`, read as the one component that holds it.
+async fn said(node: &Context, id: EntityId) -> Result<String> {
+    Ok(ops::text(node.get::<Message>(id).await?.content())?)
+}
+
+/// A store knows fwd's own component on a message by its label, by which every message it holds carries
+/// it, and no read by another label finds one of them.
+#[test]
+fn fwds_component_on_a_message_is_known_to_a_store_as_message() {
+    assert_eq!(MessageRouting::descriptor().label, "message");
+}
+
+/// A message that is about nothing, answers nothing and was never edited or resolved is found by the five
+/// reads, and so are a reply, one that was edited, one resolved, and one made active again; and as many
+/// messages are found whole as by fwd's own component, which every message carries by being one.
+#[tokio::test]
+async fn a_message_is_found_by_the_five_reads_whatever_it_leaves_out() -> Result<()> {
+    let t = two().await?;
+    let bare = posted(&t.alpha, t.ines, "Is the retry capped?", None).await?;
+    let reply = posted(&t.alpha, t.ines, "At two seconds.", Some(bare)).await?;
+    let edited = posted(&t.alpha, t.ines, "Is the backof doubled?", None).await?;
+    ops::edit_message(&t.alpha, t.ines, edited, "Is the backoff doubled?").await?;
+    let resolved = posted(&t.alpha, t.ines, "Name the page.", None).await?;
+    ops::resolve_message(&t.alpha, t.ines, resolved).await?;
+    let active_again = posted(&t.alpha, t.ines, "Draw the panel.", None).await?;
+    ops::resolve_message(&t.alpha, t.ines, active_again).await?;
+    ops::unresolve_message(&t.alpha, t.ines, active_again).await?;
+    let theirs = posted(&t.beta, t.omar, "Is the retry capped?", None).await?;
+
+    let texts = [
+        (bare, "Is the retry capped?"),
+        (reply, "At two seconds."),
+        (edited, "Is the backoff doubled?"),
+        (resolved, "Name the page."),
+        (active_again, "Draw the panel."),
+    ];
+    let ours = BTreeSet::from(texts.map(|(id, _)| id));
+    assert_eq!(ids(&t.alpha.all::<Whole>().await?), ours, "listed, and not beta's");
+    let open: Vec<Whole> = t.alpha.fetch(format!("status = '{}'", MessageStatus::Active).as_str()).await?;
+    assert_eq!(ids(&open), BTreeSet::from([bare, reply, edited, active_again]), "selected");
+    for (id, text) in &texts {
+        let (placement, (message, ..)): Whole = t.alpha.get(*id).await?;
+        assert_eq!((placement.id(), message.content()?.as_str()), (*id, *text), "read by its id");
+        let followed = t.beta.follow::<Whole>(*id).await?;
+        assert!(matches!(followed, Followed::Held { record, .. } if record == *id), "followed from beta");
+    }
+    let project = t.alpha.query_all::<Whole>()?;
+    project.wait_initialized().await?;
+    assert_eq!(held(&project), ours, "held by the project's live query");
+    let named = t.alpha.follow_live::<Whole>(&BTreeSet::from([bare, theirs]))?;
+    named.live().wait_initialized().await?;
+    assert_eq!(held(named.live()), BTreeSet::from([bare, theirs]), "held by the live read of those a page names");
+
+    let marked = t.node.fetch::<MessageRouting>("true").await?;
+    let whole = NodeGraph::new(t.node.clone()).all::<Whole>().await?;
+    assert_eq!((marked.len(), whole.len()), (ours.len() + 1, ours.len() + 1), "as many by what marks a message");
+    Ok(())
+}
+
+/// The live read of the records a page names holds a message of another project whole: it hears an edit
+/// of its text, which is in a component that names no project, and gives the message up once the page no
+/// longer names it.
+#[tokio::test]
+async fn a_page_that_names_another_projects_message_hears_it_edited_and_gives_it_up() -> Result<()> {
+    let t = two().await?;
+    let theirs = posted(&t.beta, t.omar, "Is the retry capped?", None).await?;
+    let ours = posted(&t.alpha, t.ines, "Name the page.", None).await?;
+    let named = t.alpha.follow_live::<Whole>(&BTreeSet::from([theirs]))?;
+    named.live().wait_initialized().await?;
+    let (tx, mut heard) = mpsc::unbounded_channel();
+    let _hearing = named.live().subscribe(move |changes: ChangeSet<Whole>| {
+        for (placement, (message, ..)) in changes.updated() {
+            let _ = tx.send((placement.id(), message.content().unwrap_or_default()));
+        }
+    });
+    ops::edit_message(&t.beta, t.omar, theirs, "Is the retry capped at 30s?").await?;
+    // The minute only detects a change that never comes.
+    let change = tokio::time::timeout(Duration::from_secs(60), heard.recv()).await?;
+    assert_eq!(change, Some((theirs, "Is the retry capped at 30s?".to_string())));
+
+    named.follow_ids(&BTreeSet::from([ours]))?;
+    named.live().wait_initialized().await?;
+    assert_eq!(held(named.live()), BTreeSet::from([ours]), "given up with its id");
+    Ok(())
+}
+
+/// One project's transaction neither makes a message that names another project nor changes a component of
+/// that project's message, and one dropped after such a refusal, as a command's is, leaves nothing it had
+/// staged: not the message it made, nor its changes to two components of its own project's.
+#[tokio::test]
+async fn a_message_of_another_project_is_neither_made_nor_changed_and_the_transaction_leaves_nothing() -> Result<()> {
+    let t = two().await?;
+    let ours = posted(&t.alpha, t.ines, "Name the page.", None).await?;
+    let theirs = posted(&t.beta, t.omar, "Draw the panel.", None).await?;
+    let (our_placement, _): Whole = t.alpha.get(ours).await?;
+    let (their_placement, _): Whole = t.beta.get(theirs).await?;
+
+    let trx = t.alpha.begin();
+    let refused = trx.create(&message::by_hand(t.beta.project(), t.omar, 1, "Never made")).await;
+    let refused = refused.map(|_| ()).expect_err("it names beta");
+    assert!(
+        matches!(refused, ProjectGraphError::OtherProject { named, .. } if named == t.beta.record()),
+        "{refused:?}"
+    );
+    trx.create(&message::by_hand(t.alpha.project(), t.ines, 1, "Never made")).await?;
+    trx.edit_part::<Message>(&our_placement).await?.content()?.replace("Reworded")?;
+    trx.edit_part::<MessageRouting>(&our_placement).await?.status()?.set(&MessageStatus::Resolved)?;
+    let refused = trx.edit_part::<Message>(&their_placement).await.map(|_| ()).expect_err("beta's message");
+    assert!(matches!(refused, ProjectGraphError::OfAnotherProject { record, .. } if record == theirs), "{refused:?}");
+    drop(trx);
+
+    let listed = (ids(&t.alpha.all::<Whole>().await?), ids(&t.beta.all::<Whole>().await?));
+    assert_eq!(listed, (BTreeSet::from([ours]), BTreeSet::from([theirs])), "no message was made");
+    let (_, (_, _, routing)): Whole = t.alpha.get(ours).await?;
+    assert_eq!((said(&t.node, ours).await?.as_str(), routing.status()?), ("Name the page.", MessageStatus::Active));
+    assert_eq!(said(&t.node, theirs).await?, "Draw the panel.");
+    Ok(())
+}
+
+/// The first edit of a message gives it an `Edited`, which says when it was made and by whom, and each
+/// later one sets that and adds nothing. One that says when and names no one, as an edit from before a
+/// message kept its editor does once it is carried over, is printed so.
+#[tokio::test]
+async fn the_first_edit_of_a_message_says_when_and_by_whom_and_a_later_one_says_it_anew() -> Result<()> {
+    let t = two().await?;
+    let id = posted(&t.alpha, t.ines, "Is the backof doubled?", None).await?;
+    let (placement, _): Whole = t.alpha.get(id).await?;
+    let carried = async || -> Result<Option<(i64, Option<EntityId>)>> {
+        let edited = t.alpha.component_of::<EditedView>(&placement).await?;
+        Ok(edited.map(|edited| messages::last_edit(&edited)).transpose()?)
+    };
+    assert_eq!((carried().await?, placement.memberships().len()), (None, 4), "never edited");
+    ops::edit_message(&t.alpha, t.ines, id, "Is the backoff doubled?").await?;
+    let (first, by) = carried().await?.expect("edited");
+    assert_eq!((by, placement.memberships().len()), (Some(t.ines), 5));
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    ops::edit_message(&t.alpha, t.ines, id, "Is the backoff doubled each time?").await?;
+    let (second, by) = carried().await?.expect("edited");
+    assert_eq!((by, placement.memberships().len(), second > first), (Some(t.ines), 5, true), "edited again");
+
+    let old = posted(&t.alpha, t.ines, "Name the page.", None).await?;
+    let read: Whole = t.alpha.get(old).await?;
+    let trx = t.alpha.begin();
+    let edited = Edited { edited: Timestamp::from_unix_millis(7), by: None };
+    trx.edit(&read.0)?.add_components(edited).await?;
+    trx.commit().await?;
+    let edited = t.alpha.component_of::<EditedView>(&read.0).await?;
+    let printed = ops::json_of_message(&read, edited.as_ref())?;
+    assert_eq!((&printed["edited"], &printed["edited_by"]), (&json!(7), &Value::Null));
+    Ok(())
+}
+
+/// The status of a message and what its `Closed` says, when, by whom and how, as the test below compares
+/// them; no `Closed` for one that carries none.
+async fn standing(graph: &ProjectGraph, id: EntityId) -> Result<(MessageStatus, Option<Ended>)> {
+    let (placement, routing): (PlacementView, MessageRoutingView) = graph.get(id).await?;
+    let Some(closed) = graph.component_of::<ClosedView>(&placement).await? else {
+        return Ok((routing.status()?, None));
+    };
+    assert_eq!(closed.reason()?, None, "fwd keeps no reason of it");
+    let by = closed.by()?.map(|by| by.id()).transpose()?;
+    Ok((routing.status()?, Some(Ended { at: closed.closed()?.is_some(), by, outcome: closed.outcome()? })))
+}
+
+/// Whether a message's `Closed` says when it ended, who ended it, and how.
+#[derive(Debug, PartialEq)]
+struct Ended {
+    at: bool,
+    by: Option<EntityId>,
+    outcome: Option<String>,
+}
+
+/// The first resolving of a message gives it a `Closed`, which says when, by whom and how it ended; made
+/// active again it keeps that, with nothing in it; and resolved once more it has it filled in. After each,
+/// it and the message's status say the same. A message whose status alone says that it is resolved, as one
+/// carried over with no time of its resolving does, is made active by its status alone.
+#[tokio::test]
+async fn a_message_resolved_made_active_and_resolved_again_has_one_closed_which_says_what_its_status_does() -> Result<()>
+{
+    let t = two().await?;
+    let id = posted(&t.alpha, t.ines, "Name the page.", None).await?;
+    let resolved = |by| Some(Ended { at: true, by: Some(by), outcome: Some("resolved".into()) });
+    let open_again = || Some(Ended { at: false, by: None, outcome: None });
+    assert_eq!(standing(&t.alpha, id).await?, (MessageStatus::Active, None), "never resolved");
+    ops::resolve_message(&t.alpha, t.ines, id).await?;
+    assert_eq!(standing(&t.alpha, id).await?, (MessageStatus::Resolved, resolved(t.ines)));
+    ops::unresolve_message(&t.alpha, t.ines, id).await?;
+    assert_eq!(standing(&t.alpha, id).await?, (MessageStatus::Active, open_again()));
+    ops::resolve_message(&t.alpha, t.omar, id).await?;
+    assert_eq!(standing(&t.alpha, id).await?, (MessageStatus::Resolved, resolved(t.omar)), "by another");
+    assert_eq!(t.alpha.get::<PlacementView>(id).await?.memberships().len(), 5, "its four and one `Closed`");
+
+    let (placement, said, created, routing) = message::by_hand(t.alpha.project(), t.ines, 1, "Draw the panel.");
+    let routing = MessageRouting { status: MessageStatus::Resolved, ..routing };
+    let trx = t.alpha.begin();
+    let carried_over = trx.create(&(placement, said, created, routing)).await?.0.id();
+    trx.commit().await?;
+    ops::unresolve_message(&t.alpha, t.ines, carried_over).await?;
+    assert_eq!(standing(&t.alpha, carried_over).await?, (MessageStatus::Active, None), "and is given no `Closed`");
+    Ok(())
+}
+
+/// The messages about a record come oldest first, and those written in one millisecond by their ids,
+/// whichever was made first.
+#[tokio::test]
+async fn messages_written_in_one_millisecond_are_listed_by_their_ids() -> Result<()> {
+    let t = two().await?;
+    let root = posted(&t.alpha, t.ines, "Is the retry capped?", None).await?;
+    let written = async |at: i64| -> Result<EntityId> {
+        let (placement, mut said, created, routing) = message::by_hand(t.alpha.project(), t.ines, at, "Yes.");
+        said.thread = Some(ankurah::Ref::new(root));
+        let trx = t.alpha.begin();
+        let id = trx.create(&(placement, said, created, routing)).await?.0.id();
+        trx.commit().await?;
+        Ok(id)
+    };
+    let last = written(9).await?;
+    // As many as it takes for their ids to come in another order than the ids' texts, by which SQLite's
+    // engine happens to hand records out: a list that left the tie to the store would then show it.
+    let mut alike: Vec<EntityId> = Vec::new();
+    while alike.len() < 6 || alike.is_sorted_by_key(|id| id.to_base64()) {
+        alike.push(written(1).await?);
+        alike.sort();
+    }
+    let listed = ops::messages_about(&t.alpha, "thread", root).await?;
+    let listed: Vec<EntityId> = listed.iter().map(|(placement, _)| placement.id()).collect();
+    assert_eq!(listed, [alike, vec![last]].concat());
+    Ok(())
+}
+
+/// The messages about several records are found whichever part of the read asks for each: here the first of
+/// two tasks is the last id of the first part, and the second the first id of the next. Each message comes
+/// once, whichever project wrote it, and none about a record that was not named.
+#[tokio::test]
+async fn the_messages_about_records_that_two_parts_of_a_read_ask_for_are_all_found() -> Result<()> {
+    let t = two().await?;
+    let mut tasks = Vec::new();
+    for title in ["Cap the retry delay", "Log each retry", "Name the page"] {
+        let task = CreateTask { title: title.into(), ..Default::default() };
+        tasks.push(ops::create_task(&t.alpha, t.ines, task).await?);
+    }
+    let not_named = tasks.pop().expect("the third");
+    let mut about = BTreeSet::new();
+    for (graph, by) in [(&t.alpha, t.ines), (&t.beta, t.omar)] {
+        for task in &tasks {
+            let on_it = MessageContext { task_id: Some(*task), ..Default::default() };
+            about.insert(ops::post_message(graph, by, "Is it capped?", MessagePriority::Next, on_it).await?);
+        }
+    }
+    let on_another = MessageContext { task_id: Some(not_named), ..Default::default() };
+    ops::post_message(&t.alpha, t.ines, "Which page?", MessagePriority::Next, on_another).await?;
+
+    let named: BTreeSet<EntityId> = nobodys(IDS_PER_READ - 1).chain(tasks).collect();
+    let read: Vec<Whole> = t.alpha.messages_about_any("task", &named).await?;
+    assert_eq!((ids(&read), read.len()), (about, 4));
+    Ok(())
+}
+
+/// The messages of a thread, and the answers to a question, read once and live, are found on a store that
+/// holds more records than one statement takes values (`common`), where a read of every message fails.
+#[tokio::test]
+async fn a_thread_and_the_answers_to_a_question_are_read_on_a_store_too_large_to_read_whole() -> Result<()> {
+    let (store, cap) = common::store_to_cap().await?;
+    let t = two_over(store).await?;
+    let question = posted(&t.alpha, t.ines, "Is the retry capped?", None).await?;
+    let first = posted(&t.beta, t.omar, "At two seconds.", Some(question)).await?;
+    let second = posted(&t.beta, t.omar, "And doubled.", Some(first)).await?;
+    let trx = t.alpha.begin();
+    for n in 0..common::VALUES_PER_STATEMENT {
+        trx.create(&message::by_hand(t.alpha.project(), t.ines, i64::from(n), "a remark")).await?;
+    }
+    trx.commit().await?;
+    cap.lower().await?;
+    let refused = t.alpha.all::<Whole>().await.map(|all| all.len()).expect_err("more than one read takes");
+    assert!(refused.to_string().contains("too many SQL variables"), "{refused}");
+
+    let answers = BTreeSet::from([first, second]);
+    assert_eq!(ids(&ops::messages_about(&t.alpha, "thread", question).await?), answers, "the thread");
+    assert_eq!(ids(&ops::messages_about(&t.alpha, "reply_to", question).await?), BTreeSet::from([first]));
+    assert_eq!(ids(&t.alpha.answers_to(question).await?), answers, "the answers");
+    let thread = t.alpha.query_messages_about("thread", question)?;
+    thread.wait_initialized().await?;
+    assert_eq!((held(&thread), thread.error().value().is_none()), (answers.clone(), true), "the thread, live");
+    let live = t.alpha.query_answers_to(question)?;
+    live.wait_initialized().await?;
+    assert_eq!((ids(&live.peek()), live.error().value().is_none()), (answers, true), "the answers, live");
+    Ok(())
+}
+
+/// What a sentence about a message is made from is what it was posted with, whichever component holds
+/// it: whom it asks, what it is about (a task, a ruling, a scope or a highlight), the message it
+/// answers and the first of its thread. A field that read as empty would be missing from the sentence
+/// with nothing said.
+#[tokio::test]
+async fn what_a_sentence_about_a_message_is_made_from_is_what_the_message_was_posted_with() -> Result<()> {
+    let t = two().await?;
+    let task = CreateTask { title: "Cap the retry delay".into(), ..Default::default() };
+    let task = ops::create_task(&t.alpha, t.ines, task).await?;
+    let ruling = CreateDecision { title: "Two seconds at most".into(), ..Default::default() };
+    let ruling = ops::create_decision(&t.alpha, t.ines, ruling).await?;
+    let scope = CreateScope { title: "Replication".into(), ..Default::default() };
+    let scope = ops::create_scope(&t.alpha, t.ines, scope).await?;
+    let lines = highlight::whole_file(&t.alpha, t.ines).await?;
+    let lea = ops::ensure_principal(&t.alpha, "lea", "Lea", PrincipalKind::Human, None).await?;
+
+    let post = async |text: &str, mc: MessageContext| {
+        ops::post_message(&t.alpha, t.ines, text, MessagePriority::Next, mc).await
+    };
+    let facts = async |id: EntityId| -> Result<MessageFacts> { Ok(MessageFacts::of(&t.alpha.get(id).await?)) };
+    let said = |text: &str| MessageFacts { author: Some(t.ines), content: text.into(), ..Default::default() };
+    let on = MessageContext::default;
+
+    let id = post("on the task", MessageContext { task_id: Some(task), ..on() }).await?;
+    assert_eq!(facts(id).await?, MessageFacts { task: Some(task), ..said("on the task") });
+    let id = post("on the ruling", MessageContext { decision_id: Some(ruling), ..on() }).await?;
+    assert_eq!(facts(id).await?, MessageFacts { decision: Some(ruling), ..said("on the ruling") });
+    let id = post("on the scope", MessageContext { scope_id: Some(scope), ..on() }).await?;
+    assert_eq!(facts(id).await?, MessageFacts { scope: Some(scope), ..said("on the scope") });
+    let first = post("on the lines", MessageContext { anchor_id: Some(lines), ..on() }).await?;
+    assert_eq!(facts(first).await?, MessageFacts { anchor: Some(lines), ..said("on the lines") });
+    let id = post("Lea?", MessageContext { to: Some(lea.to_base64()), ..on() }).await?;
+    assert_eq!(facts(id).await?, MessageFacts { to: Some(lea.to_base64()), ..said("Lea?") });
+    let id = post("Anyone?", MessageContext { asks_project: true, asks_scope: Some(scope), ..on() }).await?;
+    assert_eq!(facts(id).await?, MessageFacts { asks_project: true, asks_scope: Some(scope), ..said("Anyone?") });
+
+    let second = post("an answer", MessageContext { reply_to: Some(first), ..on() }).await?;
+    let third = post("an answer to it", MessageContext { reply_to: Some(second), ..on() }).await?;
+    let answers = |text, reply_to| MessageFacts {
+        reply_to: Some(reply_to),
+        thread: Some(first),
+        anchor: Some(lines),
+        ..said(text)
+    };
+    assert_eq!(facts(second).await?, answers("an answer", first));
+    assert_eq!(facts(third).await?, answers("an answer to it", second));
+    Ok(())
+}

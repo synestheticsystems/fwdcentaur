@@ -85,14 +85,15 @@ const statusWithHeaders = (url, headers) => new Promise((resolve, reject) => {
       socket.on('framesent', frame => {
         session.sent++;
         const bytes = Buffer.from(frame.payload);
-        // The pinned bincode wire format: Message::Presence (u32), raw 32-byte
-        // EntityId, durable (bool). Check the actual advertised role and identity.
+        // The bincode wire format of Ankurah 0.10.2: Message::Presence (u32), raw 32-byte
+        // EntityId, durable (bool), and then the protocol version, which this does not read.
+        // Check the actual advertised role and identity.
         if (bytes.length >= 37 && bytes.readUInt32LE(0) === 0) {
           session.node = bytes.subarray(4, 36).toString('hex');
           session.durable = bytes[36] !== 0;
         }
         if (bytes.length >= 8 && bytes.readUInt32LE(0) === 1 && bytes.readUInt32LE(4) === 0
-            && bytes.includes(Buffer.from('in_progress'))) session.taskSubscriptions++;
+            && statuses.every(status => bytes.includes(Buffer.from(status)))) session.taskSubscriptions++;
       });
       socket.on('framereceived', () => session.received++);
     });
@@ -150,10 +151,10 @@ const statusWithHeaders = (url, headers) => new Promise((resolve, reject) => {
     console.log(`PASS live graph: ${count} matching cards, ${columns.size} columns, rows ${[...columns.values()]}, text within widened cards, no controls`);
 
     // The proxy itself enforces the narrow HTTP/WS surface and rejects other web origins.
-    for (const route of ['/health', '/projects', '/mcp', '/stop', '/webview/register', '/p/other/one-store/3/ws']) {
+    for (const route of ['/health', '/projects', '/mcp', '/stop', '/webview/register', '/p/other/one-store/5/ws']) {
       assert.equal((await fetch(url + route)).status, 404, route);
     }
-    const socketPath = `/p/${config.project_id}/one-store/3/ws`;
+    const socketPath = `/p/${config.project_id}/one-store/5/ws`;
     assert.equal((await fetch(url + socketPath, { method: 'POST' })).status, 404);
     assert.equal(await statusWithHeaders(url + socketPath, { Origin: 'http://other.example', Upgrade: 'websocket' }), 404);
     assert.equal(await statusWithHeaders(url + '/wallboard-config.json', { Host: 'other.example' }), 404);
@@ -200,7 +201,7 @@ const statusWithHeaders = (url, headers) => new Promise((resolve, reject) => {
     assert.ok(admitted.every(session => session.durable === false), 'wire presence must advertise ephemeral role');
     assert.equal(admitted.at(-1).node, admitted[0].node, 'same node survives transport loss');
     assert.ok(admitted[0].taskSubscriptions > 0 && admitted.at(-1).taskSubscriptions > 0,
-      'the in_progress task subscription must be sent again after reconnect');
+      'the task subscription, which names each selected status, must be sent again after reconnect');
     assert.equal(await page.locator('.dag .node.status-done, .dag .node.status-cancelled, .dag .node.status-rejected').count(), 0);
     assert.deepEqual(errors, []);
     await page.setViewportSize({ width: 1080, height: 1920 });
@@ -241,8 +242,8 @@ const statusWithHeaders = (url, headers) => new Promise((resolve, reject) => {
     if (process.env.SCREENSHOT) await page.screenshot({ path: process.env.SCREENSHOT });
     const availability = await page.locator('.wallboard-node').evaluateAll(nodes => ({
       blocked:nodes.filter(n=>[...n.querySelectorAll('.wallboard-availability text')].some(t=>t.textContent==='Blocked')).length,
-      // A card on hold says so as its status; a chip says it only for a hold that shows as no status.
-      held:nodes.filter(n=>n.classList.contains('status-on_hold')||[...n.querySelectorAll('.wallboard-availability text')].some(t=>t.textContent==='On hold')).length,
+      // A card on hold says so as its status, and no chip says it again.
+      held:nodes.filter(n=>n.classList.contains('status-on_hold')).length,
       unknown:nodes.filter(n=>[...n.querySelectorAll('.wallboard-availability text')].some(t=>t.textContent==='Dependency unknown')).length,
     }));
     console.log('AVAILABILITY '+JSON.stringify(availability));
@@ -251,9 +252,8 @@ const statusWithHeaders = (url, headers) => new Promise((resolve, reject) => {
       const shown=await page.locator('.wallboard-node').evaluateAll(nodes=>nodes.map(n=>({id:n.dataset.id,onHold:n.classList.contains('status-on_hold'),labels:[...n.querySelectorAll('.wallboard-availability text')].map(t=>t.textContent)})));
       for(const card of shown){
         const item=expected.find(x=>x.id===card.id);if(!item)continue;
-        // The status of a card on hold says that it is held, and no chip says it again.
-        assert.ok(item.held||!card.onHold,'a card on hold is held');
-        assert.deepEqual(card.labels,[[item.held&&!card.onHold,'On hold'],[item.blocked,'Blocked'],[item.issue,'Check dependency'],[item.unknown,'Dependency unknown']].filter(([show])=>show).map(([,label])=>label));
+        assert.equal(card.onHold,Boolean(item.held),'a card says on hold as its status where its task is held');
+        assert.deepEqual(card.labels,[[item.blocked,'Blocked'],[item.issue,'Check dependency'],[item.unknown,'Dependency unknown']].filter(([show])=>show).map(([,label])=>label));
       }
       console.log('PASS availability labels agree with independently read fwd readiness');
     }

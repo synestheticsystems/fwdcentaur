@@ -3,7 +3,11 @@
 //! two records is refused with both listed; and a text written before the renumbering, which
 //! stores the former id, reads as naming the record.
 
+#[path = "common/message.rs"]
+mod message;
+
 use ankurah::{policy::DEFAULT_CONTEXT, EntityId};
+use ankurah_commons::messaging::MessageView;
 use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::Result;
 use fwd_core::durable;
@@ -92,36 +96,17 @@ async fn a_text_names_a_record_by_a_former_id_whether_written_before_the_renumbe
     let on_task = MessageContext { task_id: Some(retry), ..Default::default() };
     let typed = format!("see [[{}]] and [[{}]]", cited.to_base64(), &cited.to_base64()[..8]);
     let posted = ops::post_message(&graph, daniel, &typed, MessagePriority::Next, on_task.clone()).await?;
-    let stored = ops::text(graph.get::<MessageView>(posted).await?.content())?;
+    let stored = ops::text(graph.get::<(PlacementView, MessageView)>(posted).await?.1.content())?;
     assert_eq!(stored, format!("see [[{retry}]] and [[{retry}]]"));
 
     // Written before: the text stores the former id as it was, and reads as naming the record.
     let before = format!("as [[{cited}]] says");
     let trx = graph.begin();
-    let old = trx
-        .create(&Message {
-            project: graph.project(),
-            author: ankurah::Ref::new(daniel),
-            created: 1,
-            content: before.clone(),
-            priority: MessagePriority::Next,
-            status: MessageStatus::Active,
-            task: Some(ankurah::Ref::new(retry)),
-            anchor: None,
-            scope: None,
-            decision: None,
-            reply_to: None,
-            thread: None,
-            context: ankurah::property::Json::new(serde_json::json!({})),
-            resolved_by: None,
-            resolved: None,
-            edited: None,
-            edited_by: None,
-        })
-        .await?
-        .id();
+    let (placement, said, created, routing) = message::by_hand(graph.project(), daniel, 1, &before);
+    let routing = MessageRouting { task: Some(ankurah::Ref::new(retry)), ..routing };
+    let old = trx.create(&(placement, said, created, routing)).await?.0.id();
     trx.commit().await?;
-    let text = ops::text(graph.get::<MessageView>(old).await?.content())?;
+    let text = ops::text(graph.get::<(PlacementView, MessageView)>(old).await?.1.content())?;
     assert_eq!(text, before, "the words stay as they were written");
     assert_eq!(ops::render_references(&graph, &text).await?, "as [Retry on disconnect] says");
     let references = ops::references_json(&graph, &text).await?;

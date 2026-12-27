@@ -24,8 +24,8 @@ pub const FOLLOWS: &[Link] = &[];
 
 /// The scope's name, to name it where it shows again.
 pub fn name(id: EntityId) -> Option<String> {
-    let s = store::scope(id)?;
-    Some(format!("scope {}", store::named(s.title().unwrap_or_default(), &s)))
+    let (s, title) = store::scope(id)?;
+    Some(format!("scope {}", store::named(title.title().unwrap_or_default(), &s)))
 }
 
 /// The lozenge mode: the scope's name in its green outline.
@@ -36,13 +36,13 @@ pub fn lozenge(id: EntityId) -> AnyView {
 /// The list item mode: its name (leading to the tasks worked in it) and its status.
 pub fn list_item(id: EntityId) -> AnyView {
     (move || {
-        let Some(s) = store::scope(id) else {
+        let Some((s, title)) = store::scope(id) else {
             let absent = format!("{}: {}", fmt::short(id), empty::absent(id, Some(Model::Scope)));
             return view! { <span class="list-item muted">{absent}</span> }.into_any();
         };
         view! {
             <span class="list-item scope-item" title=ops::text(s.intention()).unwrap_or_default()>
-                <a class="scope-name" href=Route::scope_tasks(id).hash()>{s.title().unwrap_or_default()}</a>
+                <a class="scope-name" href=Route::scope_tasks(id).hash()>{title.title().unwrap_or_default()}</a>
                 " "
                 {s.status().ok().map(|st| view! { <span class=format!("pill scope-{st}")>{st.to_string()}</span> })}
             </span>
@@ -60,7 +60,8 @@ pub fn embedded(state: ThreadState, at: RowAt) -> AnyView {
 /// What heads the Tasks page filtered to the scope: its line, its intention, what it is joined to
 /// (the tasks worked in it, counted, and the messages naming it), and a link to its panel.
 pub fn heading(id: EntityId) -> AnyView {
-    let intention = move || store::scope(id).map(|s| ops::text(s.intention()).unwrap_or_default()).unwrap_or_default();
+    let intention =
+        move || store::scope(id).map(|(s, _)| ops::text(s.intention()).unwrap_or_default()).unwrap_or_default();
     view! {
         <div class="scope-full">
             {list_item(id)}
@@ -84,13 +85,14 @@ pub fn ScopeRow(state: ThreadState, at: RowAt) -> impl IntoView {
     let id = at.id;
     // Changes only when the scope arrives or goes; the fields below redraw on their own.
     let scope = Memo::new(move |_| store::scope(id));
-    let title =
-        move || scope.get().and_then(|s| s.title().ok()).unwrap_or_else(|| empty::absent(id, Some(Model::Scope)));
-    let status = move || scope.get().and_then(|s| s.status().ok());
-    let branches = move || {
-        scope.get().map(|s| ops::scope_branches(&s.context().map(Value::from).unwrap_or(Value::Null)).join(", "))
+    let title = move || {
+        scope.get().and_then(|(_, title)| title.title().ok()).unwrap_or_else(|| empty::absent(id, Some(Model::Scope)))
     };
-    let intention = move || scope.get().map(|s| ops::text(s.intention()).unwrap_or_default()).unwrap_or_default();
+    let status = move || scope.get().and_then(|(s, _)| s.status().ok());
+    let branches = move || {
+        scope.get().map(|(s, _)| ops::scope_branches(&s.context().map(Value::from).unwrap_or(Value::Null)).join(", "))
+    };
+    let intention = move || scope.get().map(|(s, _)| ops::text(s.intention()).unwrap_or_default()).unwrap_or_default();
     let strip = at.strip();
     let line = view! {
         <div class="scope-ref" title=intention>

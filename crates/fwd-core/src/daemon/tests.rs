@@ -1,5 +1,5 @@
 //! The launcher's reports when no daemon answers, `stop` on a daemon that stops answering after it
-//! was found, and the probe's one deadline.
+//! was found, the probe's one deadline, and the bound on a command's wait for its node.
 
 use super::holder::tests::paths;
 use super::*;
@@ -106,4 +106,17 @@ async fn the_probe_ends_at_its_deadline_on_a_listener_that_accepts_nothing() {
     let answer = tokio::time::timeout(Duration::from_secs(10), probe).await.expect("the probe kept to its deadline");
     let error = answer.expect_err("nothing answers");
     assert!(error.is::<NoAnswer>(), "{error:#}");
+}
+
+/// A daemon that keeps the socket open and never answers a command's first queries leaves the
+/// command's node waiting for good: the wait ends at its bound, and says which daemon did not
+/// answer.
+#[tokio::test]
+async fn a_command_whose_daemon_never_answers_its_first_queries_says_so_once_the_bound_has_passed() {
+    let wait = ready_within(Duration::from_millis(300), std::future::pending(), 4242);
+    let ended = tokio::time::timeout(Duration::from_secs(10), wait).await.expect("the wait kept to its bound");
+    assert_eq!(
+        ended.expect_err("the node was never ready").to_string(),
+        "the daemon on port 4242 did not answer this command's first queries within 300ms"
+    );
 }

@@ -14,7 +14,8 @@ use crate::referents::{Child, Listing, Models};
 use crate::thread::{self, Actions, Link, Model, Query, RowAt, ThreadState};
 use crate::{empty, fmt, labels, steps, store};
 use ankurah::EntityId;
-use fwd_core::model::{NotificationType, RelationKind, RelationStatus, TaskView};
+use fwd_core::messages;
+use fwd_core::model::{NotificationType, RelationKind, RelationStatus, TaskParts, TaskView};
 use fwd_core::ops;
 use leptos::prelude::*;
 use serde_json::Value;
@@ -41,11 +42,11 @@ impl Field {
         }
     }
 
-    fn of(self, t: &TaskView) -> String {
+    fn of(self, (t, (_, what, why, done_when, ..)): &(TaskView, TaskParts)) -> String {
         match self {
-            Field::Why => ops::text(t.why()).unwrap_or_default(),
-            Field::What => ops::text(t.what()).unwrap_or_default(),
-            Field::DoneWhen => ops::text(t.done_when()).unwrap_or_default(),
+            Field::Why => ops::text(why.reason()).unwrap_or_default(),
+            Field::What => ops::text(what.description()).unwrap_or_default(),
+            Field::DoneWhen => ops::text(done_when.criteria()).unwrap_or_default(),
             Field::Evidence => {
                 let context: Value = t.context().map(Into::into).unwrap_or(Value::Null);
                 context["evidence"].as_str().unwrap_or("").to_string()
@@ -82,15 +83,15 @@ pub fn open(parent: EntityId, link: Link) -> Option<Query> {
 /// The messages beneath the task `parent` through `link`.
 pub fn listing(parent: EntityId, link: Link, query: Option<&Query>) -> Listing<EntityId, Model, Link> {
     match link {
-        Link::Comments => thread::from_messages(query, |m| {
-            let on_task = m.task().ok().flatten().map(EntityId::from) == Some(parent);
-            let answers_another = m.reply_to().ok().flatten().is_some();
+        Link::Comments => thread::from_messages(query, |(placement, (message, written, routing))| {
+            let on_task = routing.task().ok().flatten().and_then(|r| r.id().ok()) == Some(parent);
+            let answers_another = message.reply_to().ok().flatten().is_some();
             (on_task && !answers_another).then(|| Child {
-                id: m.id(),
+                id: placement.id(),
                 models: Models::one(Model::Message),
                 link,
                 label: String::new(),
-                created: m.created().unwrap_or(0),
+                created: messages::written_at(written).unwrap_or(0),
             })
         }),
         Link::Concerns => concerning(parent, link),
@@ -130,7 +131,9 @@ fn concerning(parent: EntityId, link: Link) -> Listing<EntityId, Model, Link> {
             models: Models::one(Model::Message),
             link,
             label: if proposed { "about it (proposed)".into() } else { "about it".into() },
-            created: store::message(id).and_then(|m| m.created().ok()).unwrap_or(made),
+            created: store::message(id)
+                .and_then(|(_, (_, written, _))| messages::written_at(&written).ok())
+                .unwrap_or(made),
         })
         .collect();
     Listing::Ready(children)
@@ -138,8 +141,8 @@ fn concerning(parent: EntityId, link: Link) -> Listing<EntityId, Model, Link> {
 
 /// The task's short id and title, to name it where it shows again.
 pub fn name(id: EntityId) -> Option<String> {
-    let task = store::task(id)?;
-    Some(format!("{} {}", fmt::short(id), store::named(task.title().unwrap_or_default(), &task)))
+    let (task, (title, ..)) = store::task(id)?;
+    Some(format!("{} {}", fmt::short(id), store::named(title.title().unwrap_or_default(), &task)))
 }
 
 /// The lozenge mode: its title, struck through once it is closed.
@@ -151,18 +154,18 @@ pub fn lozenge(id: EntityId) -> AnyView {
 /// how many of its steps are checked when it has any.
 pub fn list_item(id: EntityId) -> AnyView {
     (move || {
-        let Some(t) = store::task(id) else {
+        let Some((t, (title, _, _, _, _, labels))) = store::task(id) else {
             let absent = format!("{}: {}", fmt::short(id), empty::absent(id, Some(Model::Task)));
             return view! { <span class="list-item muted">{absent}</span> }.into_any();
         };
-        let status = ops::shown_status(&t).ok();
+        let status = t.status().ok();
         let progress = steps::progress_of(id);
         view! {
             <span class="list-item task-item">
                 <span class="mono">{fmt::short(id)}</span>
                 " "
-                {lozenges::link_to_task(id, store::named(t.title().unwrap_or_default(), &t))}
-                {labels::pills(labels::of(&t))}
+                {lozenges::link_to_task(id, store::named(title.title().unwrap_or_default(), &t))}
+                {labels::pills(labels::of(&labels))}
                 " "
                 {status.map(|s| view! { <span class=format!("pill status-{s}")>{fmt::status_label(s)}</span> })}
                 {progress.map(|p| view! { " " <span class="step-progress" title="steps checked">{p}</span> })}
@@ -184,10 +187,10 @@ pub fn TaskRow(state: ThreadState, at: RowAt) -> impl IntoView {
     // Changes only when the task arrives or goes; the fields below redraw on their own.
     let task = Memo::new(move |_| store::task(id));
     let title = move || match task.get() {
-        Some(t) => store::named(t.title().unwrap_or_default(), &t),
+        Some((t, (title, ..))) => store::named(title.title().unwrap_or_default(), &t),
         None => empty::absent(id, Some(Model::Task)),
     };
-    let status = move || task.get().and_then(|t| ops::shown_status(&t).ok());
+    let status = move || task.get().and_then(|(t, _)| t.status().ok());
     // The prose the card asks for, labelled; a field with nothing in it says nothing.
     let asked = at.card_task_fields();
     let fields = move || {
@@ -206,7 +209,7 @@ pub fn TaskRow(state: ThreadState, at: RowAt) -> impl IntoView {
             <span class="mono">{fmt::short(id)}</span>
             " "
             <a href=move || lozenges::href(Target::Task(id))>{title}</a>
-            {move || task.get().map(|t| labels::pills(labels::of(&t)))}
+            {move || task.get().map(|(_, (_, _, _, _, _, labels))| labels::pills(labels::of(&labels)))}
             " "
             {move || status().map(|s| view! { <span class=format!("pill status-{s}")>{fmt::status_label(s)}</span> })}
             " "

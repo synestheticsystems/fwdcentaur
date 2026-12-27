@@ -86,7 +86,9 @@ pub fn place(n: &NotificationView) -> Place {
     match about(n) {
         Some((message, Model::Message)) => {
             let first = store::message(message)
-                .and_then(|m| m.thread().ok().flatten().or(m.reply_to().ok().flatten()).map(EntityId::from))
+                .and_then(|(_, (said, ..))| {
+                    said.thread().ok().flatten().or(said.reply_to().ok().flatten()).and_then(|r| r.id().ok())
+                })
                 .unwrap_or(message);
             Place { key: first, root: Some((first, Model::Message)) }
         }
@@ -163,17 +165,17 @@ impl Names for StoreNames {
         store::principal(principal).map(|p| store::named(p.handle().unwrap_or_default(), &p))
     }
     fn task_title(&self, id: EntityId) -> Option<String> {
-        store::task(id).map(|t| store::named(t.title().unwrap_or_default(), &t))
+        store::task(id).map(|(t, (title, ..))| store::named(title.title().unwrap_or_default(), &t))
     }
     fn decision(&self, id: EntityId) -> Option<DecisionFacts> {
-        store::decision(id).map(|d| DecisionFacts {
+        store::decision(id).map(|(d, title)| DecisionFacts {
             number: d.number().unwrap_or(0),
-            title: d.title().unwrap_or_default(),
+            title: title.title().unwrap_or_default(),
             elsewhere: store::elsewhere(&d).map(|project| project.name),
         })
     }
     fn scope_name(&self, id: EntityId) -> Option<String> {
-        store::scope(id).map(|s| store::named(s.title().unwrap_or_default(), &s))
+        store::scope(id).map(|(s, title)| store::named(title.title().unwrap_or_default(), &s))
     }
     fn anchor(&self, id: EntityId) -> Option<(String, Option<(i64, i64)>)> {
         let a = store::anchor(id)?;
@@ -222,7 +224,10 @@ fn parts_view(parts: Vec<Part>) -> Vec<AnyView> {
 /// lozenge of the highlight it is on.
 fn batch_view(batch: Batch) -> AnyView {
     let held: Vec<Held<EntityId>> = batch.items.iter().map(Held::from).collect();
-    let on = |message: EntityId| store::message(message).and_then(|m| m.anchor().ok().flatten()).map(EntityId::from);
+    let on = |message: EntityId| {
+        let (_, (_, _, routing)) = store::message(message)?;
+        routing.anchor().ok().flatten()?.id().ok()
+    };
     let entries = Memo::new(move |_| reason::batch_entries(&held, on));
     let comment =
         |message: EntityId| modes::draw(Mode::Embedded, Mode::ListItem, message, &Models::one(Model::Message));
@@ -257,7 +262,7 @@ fn batch_view(batch: Batch) -> AnyView {
 /// that recipient (`reason::reply_id`), then when and how urgent; and beneath it, for a batch, the
 /// items it holds.
 fn reason_line(me: EntityId, reader: EntityId, n: &NotificationView) -> AnyView {
-    let reply = n.recipient().ok().and_then(|recipient| reason::reply_id(n.id(), recipient.into(), Some(reader)));
+    let reply = n.recipient().ok().and_then(|recipient| reason::reply_id(n.id(), recipient.id().ok()?, Some(reader)));
     let t = n.notification_type().ok();
     let target: Value = n.target().map(Into::into).unwrap_or(Value::Null);
     let originator: Value = n.originator().map(Into::into).unwrap_or(Value::Null);

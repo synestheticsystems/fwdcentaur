@@ -62,7 +62,8 @@ fn Shell() -> impl IntoView {
         }
     });
     // The scope the Questions, Tasks, Decisions and Graph pages list by, one choice for the four,
-    // which each of their routes carries: none until the page has picked the one it opens on.
+    // which each of their routes carries: none until the page has picked the one it opens on, or
+    // while it cannot tell which one its address names.
     let scope = scope_filter::follow(route.clone());
     // A route naming an id a record had before it was renumbered, from a bookmark or a note, is
     // put in place of by the route naming the record now, as the daemon answers for each id of the

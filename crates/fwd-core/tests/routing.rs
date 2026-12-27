@@ -5,6 +5,7 @@
 //! in its recipient's project, whose inbox lists it, whichever project's record caused it.
 
 use ankurah::{policy::DEFAULT_CONTEXT, EntityId};
+use ankurah_commons::records::CreatedView;
 use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::Result;
 use fwd_core::durable;
@@ -172,7 +173,7 @@ async fn a_message_that_names_another_projects_principal_tells_it_in_its_inbox()
         let ruling = CreateDecision { title: "Cap retries at 30s".into(), decided_by: Some(by), ..Default::default() };
         ops::create_decision(graph, by, ruling).await?;
     }
-    let ours = ops::decisions(&a.graph).await?[0].id();
+    let ours = ops::decisions(&a.graph).await?[0].0.id();
     let text = format!("does [[{ours}]] hold, [[{}]]?", b.alice);
     let posted = ops::post_message(&a.graph, a.daniel, &text, MessagePriority::Next, MessageContext::default()).await?;
     let planned = routing::plan_for_message(&a.graph, &a.graph.get(posted).await?).await?;
@@ -289,10 +290,10 @@ async fn a_comment_is_joined_to_its_intention_by_a_relation_that_tells_no_one_an
     let [joined] = &ops::relations_from(&a.graph, comment, Some(RelationKind::Concerns)).await?[..] else {
         panic!("one relation joins the comment to its intention")
     };
-    let written: MessageView = a.graph.get(comment).await?;
+    let (_, written): (PlacementView, CreatedView) = a.graph.get(comment).await?;
     assert_eq!(
-        (joined.to_id()?, joined.status()?, EntityId::from(joined.created_by()?), joined.created()?),
-        (it.0.id(), RelationStatus::Accepted, a.daniel, written.created()?),
+        (joined.to_id()?, joined.status()?, joined.created_by()?.id()?, joined.created()?),
+        (it.0.id(), RelationStatus::Accepted, a.daniel, written.created()?.unix_millis()),
         "written with the comment, by its author"
     );
     assert!(routing::plan_for_relation(&a.graph, joined).await?.is_empty(), "the relation tells no one");

@@ -10,6 +10,7 @@ use ankurah::{policy::DEFAULT_CONTEXT, Context, EntityId};
 use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::Result;
 use fwd_core::durable;
+use fwd_core::messages::MessageParts;
 use fwd_core::model::*;
 use fwd_core::naming;
 use fwd_core::ops::{self, CreateScope, CreateTask, MessageContext};
@@ -18,8 +19,8 @@ use fwd_core::routing;
 use fwd_core::rules::Verb;
 
 /// A project alone in a store in memory: the node's context, through which a test writes a record
-/// as an older build wrote it, and the project's graph.
-async fn older_project() -> Result<(Context, ProjectGraph)> {
+/// that leaves a property out, and the project's graph.
+async fn context_and_project() -> Result<(Context, ProjectGraph)> {
     let node = durable::open(SqliteStorageEngine::open_in_memory().await?).await?;
     let ctx = node.context_async(DEFAULT_CONTEXT).await?;
     let graph = ProjectGraph::ensure(ctx.clone(), uuid::Uuid::new_v4(), "test").await?;
@@ -28,7 +29,7 @@ async fn older_project() -> Result<(Context, ProjectGraph)> {
 
 /// The graph of a project alone in a store in memory.
 async fn project() -> Result<ProjectGraph> {
-    Ok(older_project().await?.1)
+    Ok(context_and_project().await?.1)
 }
 
 async fn principal(graph: &ProjectGraph, id: EntityId) -> Result<PrincipalView> {
@@ -59,16 +60,15 @@ fn told(planned: &[routing::Planned]) -> Vec<(EntityId, NotificationType, String
     out
 }
 
-/// An agent as a build before 2026-09-29 wrote it: its role one of the words that build stored,
-/// `supervisor` among them, which this build's `AgentRole` does not read, and nothing said about
-/// belonging; and the project it names. It is the same collection as
-/// `fwd_core::model::Principal`, so what it writes is what an older graph holds.
-mod before {
-    use ankurah::{Context, Model, Ref};
+/// An agent whose record leaves out whether it belongs, and whose role is stored as a word that
+/// `AgentRole` may not read: a component of the name of `fwd_core::model::Principal`, so that it is
+/// read as one, with fewer properties.
+mod sparse {
+    use ankurah::{Component, Context, Ref};
     use fwd_core::model::Project;
     use serde::{Deserialize, Serialize};
 
-    #[derive(Model, Debug, Clone, Serialize, Deserialize)]
+    #[derive(Component, Debug, Clone, Serialize, Deserialize)]
     pub struct Principal {
         pub project: Ref<Project>,
         #[active_type(LWW)]
@@ -84,8 +84,7 @@ mod before {
         pub active: bool,
     }
 
-    /// An agent as a build before 2026-09-29 made it, its role the word `role` as that build
-    /// stored it.
+    /// An agent named `handle`, its role the word `role`.
     pub async fn made(
         ctx: &Context,
         project: Ref<Project>,
@@ -359,7 +358,8 @@ async fn a_rule_that_reached_the_supervisors_reaches_one_triage_agent() -> Resul
     .await?;
     let asked = MessageContext { asks_project: true, task_id: Some(task), ..Default::default() };
     let question = ops::post_message(&graph, daniel, "who takes it?", MessagePriority::Now, asked).await?;
-    let planned = routing::plan_for_message(&graph, &graph.get::<MessageView>(question).await?).await?;
+    let planned =
+        routing::plan_for_message(&graph, &graph.get::<(PlacementView, MessageParts)>(question).await?).await?;
     assert_eq!(told(&planned), vec![(first, NotificationType::QuestionAsked, "triage".into())]);
     let comment = ops::post_message(
         &graph,
@@ -369,7 +369,8 @@ async fn a_rule_that_reached_the_supervisors_reaches_one_triage_agent() -> Resul
         MessageContext { task_id: Some(task), ..Default::default() },
     )
     .await?;
-    let planned = routing::plan_for_message(&graph, &graph.get::<MessageView>(comment).await?).await?;
+    let planned =
+        routing::plan_for_message(&graph, &graph.get::<(PlacementView, MessageParts)>(comment).await?).await?;
     assert_eq!(told(&planned), vec![(first, NotificationType::TaskCommented, "triage".into())]);
     let proposed =
         ops::create_task(&graph, alice, CreateTask { title: "Jitter".into(), propose: true, ..Default::default() })
@@ -407,7 +408,7 @@ async fn a_principal_belongs_from_its_first_write_or_its_addition_until_it_is_re
     let retired = principal(&graph, agent).await?;
     assert_eq!((retired.active()?, ops::belongs(&retired)), (false, false), "retired, it belongs no more");
     let made: TaskView = graph.get(task).await?;
-    assert_eq!(EntityId::from(made.created_by()?), agent, "and what it did is still attributed to it");
+    assert_eq!(made.created_by()?.id()?, agent, "and what it did is still attributed to it");
     assert_eq!(
         naming::principal_named(&graph, "impl-alice", None).await?.map(|p| p.id()),
         Some(agent),
@@ -424,21 +425,20 @@ async fn a_principal_belongs_from_its_first_write_or_its_addition_until_it_is_re
     Ok(())
 }
 
-/// A principal as a build before 2026-09-29 wrote it is read still. Its stored role, `supervisor`,
-/// is a word outside the set, and reads as none: the principal is printed with no role, and its
-/// writes are refused until it selects one of the set, as any agent selects one. It says nothing
-/// about belonging, and belongs while it is active.
+/// A principal whose stored role, `supervisor`, is a word outside the set reads as holding none: it
+/// is printed with no role, and its writes are refused until it selects one of the set, as any agent
+/// selects one. One that says nothing about belonging belongs while it is active.
 #[tokio::test]
 async fn a_stored_role_outside_the_set_reads_as_none_and_a_principal_that_says_nothing_belongs() -> Result<()> {
-    let (ctx, graph) = older_project().await?;
-    let supervisor = before::made(&ctx, graph.project(), "supervisor", "supervisor").await?;
-    let old = principal(&graph, supervisor).await?;
-    assert!(old.agent_role().is_err(), "this build does not read the role `supervisor`");
-    assert_eq!(ops::role_of(&old), None);
-    assert_eq!(ops::json_of_principal(&old)?["agent_role"], serde_json::Value::Null, "and prints it as none");
-    assert!(ops::lacks_role(&old)?, "so its writes are refused until it selects a role");
-    assert_eq!(old.member()?, None);
-    assert!(ops::belongs(&old), "it says nothing about belonging, and belongs while it is active");
+    let (ctx, graph) = context_and_project().await?;
+    let supervisor = sparse::made(&ctx, graph.project(), "supervisor", "supervisor").await?;
+    let stored = principal(&graph, supervisor).await?;
+    assert!(stored.agent_role().is_err(), "the role `supervisor` is not of the set");
+    assert_eq!(ops::role_of(&stored), None);
+    assert_eq!(ops::json_of_principal(&stored)?["agent_role"], serde_json::Value::Null, "and prints it as none");
+    assert!(ops::lacks_role(&stored)?, "so its writes are refused until it selects a role");
+    assert_eq!(stored.member()?, None);
+    assert!(ops::belongs(&stored), "it says nothing about belonging, and belongs while it is active");
     assert_eq!(front(&graph, None).await?, None, "and it answers first for nothing");
 
     ops::set_role(&graph, "supervisor", AgentRole::Reviewer, None).await?;
@@ -614,5 +614,27 @@ async fn the_scope_a_checkout_finds_is_taken_only_by_a_triage_agent_that_would_s
     let docs = scope(&graph, lead, "Docs").await?;
     ops::add_principal(&graph, "triage-old", None, Some(ops::Serves::Found(docs)), None, Some(old), None).await?;
     assert_eq!(front(&graph, Some(docs)).await?, Some(old));
+    Ok(())
+}
+
+/// A triage agent may serve a scope of another project, whose title names something else in this one: the
+/// refusal of a second agent that asks for it, and of an agent that would give up a scope it does not
+/// serve, name it by its title and its project.
+#[tokio::test]
+async fn a_scope_of_another_project_is_named_with_its_project_where_a_triage_agent_is_refused() -> Result<()> {
+    let (ctx, alpha) = context_and_project().await?;
+    let beta = ProjectGraph::ensure(ctx, uuid::Uuid::new_v4(), "beta").await?;
+    let omar = ops::ensure_principal(&beta, "omar", "Omar", PrincipalKind::Human, None).await?;
+    let (billing, seats) = (scope(&beta, omar, "Billing").await?, scope(&beta, omar, "Seats").await?);
+    for (handle, serves) in [("triage-a", ops::Serves::Scope(billing)), ("triage-b", ops::Serves::ProjectWide)] {
+        ops::add_principal(&alpha, handle, Some(AgentRole::Triage), Some(serves), None, None, None).await?;
+    }
+    let billing_named = format!("the scope \"Billing in beta\" ({})", &billing.to_base64()[..8]);
+
+    let second = ops::serve(&alpha, "triage-b", ops::Serves::Scope(billing)).await.unwrap_err().to_string();
+    assert!(second.starts_with(&format!("{billing_named} has a triage agent already, @triage-a,")), "{second}");
+    let not_served = ops::stop_serving(&alpha, "triage-a", ops::Serves::Scope(seats)).await.unwrap_err().to_string();
+    let seats_named = format!("the scope \"Seats in beta\" ({})", &seats.to_base64()[..8]);
+    assert_eq!(not_served, format!("`@triage-a` does not serve {seats_named}: it serves {billing_named}"));
     Ok(())
 }

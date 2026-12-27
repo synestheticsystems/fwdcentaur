@@ -1,28 +1,27 @@
-//! An agent's tasks in the document: the list each stands in by the status it is shown with, what
+//! An agent's tasks in the document: the list each stands in by its status, what
 //! the row of a task on hold carries, and what a retired principal left on hold.
 
 use super::*;
 
-/// A task assigned to the principal stands in one of three sections by the status it is shown
-/// with, as `fwd context` lists it: among its active tasks while in progress or in review; in its
-/// backlog while open or proposed; and on hold. Each is tagged by its status, but one on hold,
-/// whose heading says so: its row carries the first words of the reason of its hold, as many as
-/// that field takes, which are none of its tags, and its first line gives the reason whole, before
-/// its own text. It is tagged as any task is, less the word of its status: by its project's name,
-/// where that is not its agent's, and then by when it was last touched. A hold an earlier build
-/// stored with a blank reason gives its row no reason and no such line, and its task is tagged the
-/// same. The backlog and the tasks on hold are collapsed, each saying how many it holds, and a
-/// section with no task is not in the document.
+/// A task assigned to the principal stands in one of three sections by its status, as `fwd context`
+/// lists it: among its active tasks while in progress or in review; in its backlog while open or
+/// proposed; and on hold. Each is tagged by its status, but one on hold, whose heading says so: its row
+/// carries the first words of the reason of its hold, as many as that field takes, which are none of
+/// its tags, and its first line gives the reason whole, before its own text. It is tagged as any task
+/// is, less the word of its status: by its project's name, where that is not its agent's, and then by
+/// when it was last touched. A hold whose comment is blank gives its row no reason and no such line,
+/// and its task is tagged the same. The backlog and the tasks on hold are collapsed, each saying how
+/// many it holds, and a section with no task is not in the document.
 #[test]
-fn a_task_stands_among_the_active_tasks_in_the_backlog_or_on_hold_by_its_shown_status() {
+fn a_task_stands_among_the_active_tasks_in_the_backlog_or_on_hold_by_its_status() {
     let long = format!("waits for the merge of pull request 12, {}", "which waits for its review ".repeat(4));
     // `held` as a task of beta, which is not its agent's project, that last changed at 20:01.
     let in_beta = |held: Record| Record { project: project(1), changed: Some(1_794_600_060_000), ..held };
     let assigned = vec![
-        task(40, ShownStatus::InProgress, "", 0),
-        task(41, ShownStatus::Open, "", 0),
-        task(42, ShownStatus::InReview, "", 0),
-        task(43, ShownStatus::Proposed, "", 0),
+        task(40, TaskStatus::InProgress, "", 0),
+        task(41, TaskStatus::Open, "", 0),
+        task(42, TaskStatus::InReview, "", 0),
+        task(43, TaskStatus::Proposed, "", 0),
         on_hold(44, "waits for the merge of pull request 12", "Retry once the daemon answers."),
         on_hold(45, &long, ""),
         on_hold(46, " ", ""),
@@ -95,7 +94,7 @@ fn what_a_retired_principal_left_on_hold_stands_in_a_group_of_its_own_after_the_
     let waits = "waits for the merge of pull request 12";
     let left = vec![section(SectionKind::Assigned, vec![on_hold(50, waits, "")])];
     let retired = Holding { sections: left, ..holding(22, "impl-done", "a2", Vec::new(), 0) };
-    let working = vec![section(SectionKind::Assigned, vec![task(17, ShownStatus::InProgress, "", 0)])];
+    let working = vec![section(SectionKind::Assigned, vec![task(17, TaskStatus::InProgress, "", 0)])];
     let active = vec![holding(20, "lead-sam", "main", working, 0), holding(21, "impl-sam", "a1", Vec::new(), 0)];
     let mut view = held(active, person(&[]));
     view.left_on_hold = vec![retired];

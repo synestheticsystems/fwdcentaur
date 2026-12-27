@@ -6,15 +6,14 @@
 //! move to the Commons' edges. Each wording given makes a quotation, so an intention reworded keeps
 //! the quotations of its words before, and its latest says whose words it holds now.
 
-use super::{at, principal_ref};
-use crate::model::{PlacementView, RelationKind, RelationStatus};
+use crate::lifecycle::{at, created, principal_ref};
+use crate::model::{Placement, PlacementView, RelationKind, RelationStatus};
 use crate::ops;
 use crate::project_graph::{Followed, ProjectGraph, ProjectTransaction};
 use crate::rules;
-use ankurah::model::Mutable;
-use ankurah::property::PropertyError;
+use ankurah::property::{PropertyAccessError, PropertyError};
 use ankurah::EntityId;
-use ankurah_commons::records::{Attribution, AttributionView, Created, CreatedView};
+use ankurah_commons::records::{Attribution, AttributionView, CreatedView};
 use ankurah_commons::text::{Quotation, QuotationView};
 use anyhow::Result;
 use serde_json::json;
@@ -36,13 +35,14 @@ pub(super) async fn quote_given(
     now: i64,
 ) -> Result<()> {
     let said = (speaker == by).then(|| at(now));
-    let made = trx.create_placed(&Quotation { text: words, said, source: None }).await?;
-    let record = Mutable::entity(&*made);
-    trx.add(record, &Created { created: at(now), by: principal_ref(by) }).await?;
+    let quotation = Quotation { text: words, said, source: None };
+    let (made, _, _) = trx.create(&(Placement { project: trx.project() }, quotation, created(by, now))).await?;
+    // Added before the quotation's id is first asked for, which settles the event that makes it, so
+    // that one event carries the quotation whole.
     if speaker != by {
-        trx.add(record, &Attribution { speaker: Some(principal_ref(speaker)) }).await?;
+        made.add_components(Attribution { speaker: Some(principal_ref(speaker)) }).await?;
     }
-    let quoted = record.id();
+    let quoted = made.id();
     let via = json!({"actor_id": by.to_base64()});
     let ends = (quoted, intention);
     let relation =
@@ -57,10 +57,10 @@ pub(super) async fn quote_given(
 pub fn speaker(
     created: &CreatedView,
     attribution: Option<&AttributionView>,
-) -> Result<Option<EntityId>, PropertyError> {
+) -> Result<Option<EntityId>, PropertyAccessError> {
     Ok(match attribution {
-        Some(a) => a.speaker()?.map(|speaker| *speaker),
-        None => Some(*created.by()?),
+        Some(a) => a.speaker()?.map(|r| r.id().map_err(PropertyError::from)).transpose()?,
+        None => Some(created.by()?.id().map_err(PropertyError::from)?),
     })
 }
 

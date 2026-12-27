@@ -68,7 +68,7 @@ async fn two_over(store: SqliteStorageEngine) -> Result<Two> {
 /// once, as the daemon's store does: a command or a reading gets one while a write that a test has
 /// paused holds another, where a store in memory has the one.
 async fn two_in(folder: &tempfile::TempDir) -> Result<Two> {
-    two_over(SqliteStorageEngine::open(folder.path().join("store.sqlite")).await?).await
+    two_over(SqliteStorageEngine::open(folder.path().join("store-0.10.sqlite")).await?).await
 }
 
 /// What the app's record lists, the latest first.

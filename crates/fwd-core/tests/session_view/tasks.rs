@@ -1,14 +1,14 @@
-//! An agent's tasks in the view: the section each stands in by the status it is shown with, what a
+//! An agent's tasks in the view: the section each stands in by its status, what a
 //! subagent is doing while a task of its is on hold, and what an agent that retired left on hold.
 
 use super::*;
 
-/// The tasks assigned to an agent stand in three sections of its group, by the status each is shown
-/// with (D287, "Active Tasks lists only what is being worked on now; what is next up for the
+/// The tasks assigned to an agent stand in three sections of its group, by the status of each
+/// (D287, "Active Tasks lists only what is being worked on now; what is next up for the
 /// session is its backlog, shown as a count"; D281, "A task on hold has the status on hold: it is
 /// in progress nowhere"): one it started, and one it submitted for review, among its active tasks;
 /// one it has yet to start, and one only proposed, in its backlog; and one it put on hold on hold,
-/// with the reason, until a release puts it back among the active tasks.
+/// with the reason, until a release puts it in the backlog, and a start among the active tasks.
 #[tokio::test]
 async fn an_agents_tasks_stand_among_its_active_tasks_in_its_backlog_or_on_hold() -> Result<()> {
     let t = two().await?;
@@ -24,7 +24,7 @@ async fn an_agents_tasks_stand_among_its_active_tasks_in_its_backlog_or_on_hold(
     }
     ops::transition(&t.alpha, t.lead, submitted, Verb::Submit, Some("commit 61d5e13, its tests")).await?;
     let reason = "waits for the merge of pull request 12";
-    ops::hold(&t.alpha, parked, reason).await?;
+    ops::hold(&t.alpha, t.lead, parked, reason).await?;
 
     // Each section of the tasks of the lead's group in alpha, the first: its rows' titles, each
     // with its first tag, which says its status, or under On Hold with the reason of its hold.
@@ -47,16 +47,19 @@ async fn an_agents_tasks_stand_among_its_active_tasks_in_its_backlog_or_on_hold(
     assert_eq!(on_hold, [pair("Draw the panel", reason)]);
 
     ops::release(&t.alpha, parked).await?;
-    let (active, _, on_hold) = sections().await?;
-    assert_eq!(active.len(), 3, "released, it is worked on again: {active:?}");
-    assert!(active.contains(&pair("Draw the panel", "in progress")) && on_hold.is_empty(), "{active:?}");
+    let (active, backlog, on_hold) = sections().await?;
+    assert_eq!((active.len(), on_hold.len()), (2, 0), "released, it is next up: {active:?}");
+    assert!(backlog.contains(&pair("Draw the panel", "open")), "{backlog:?}");
+    ops::start(&t.alpha, t.lead, parked, None).await?;
+    let (active, ..) = sections().await?;
+    assert!(active.contains(&pair("Draw the panel", "in progress")), "started, it is worked on again: {active:?}");
     Ok(())
 }
 
 /// A subagent's group says what it is doing, the first task it has in progress, and how many
 /// active tasks it has; and a task on hold is in progress nowhere (D281, "A task on hold has the
 /// status on hold: it is in progress nowhere"): put on hold, the task the subagent started is not
-/// what it is doing and is no active task of its, and released, it is again.
+/// what it is doing and is no active task of its, and started again, it is.
 #[tokio::test]
 async fn a_subagent_is_not_doing_a_task_on_hold() -> Result<()> {
     let t = two().await?;
@@ -71,9 +74,9 @@ async fn a_subagent_is_not_doing_a_task_on_hold() -> Result<()> {
         anyhow::Ok(tags.iter().filter_map(|tag| tag["text"].as_str().map(str::to_string)).collect::<Vec<_>>())
     };
     assert_eq!(tags().await?, ["implementer", "alpha", "Retry on disconnect", "1 active task"]);
-    ops::hold(&t.alpha, task, "waits for the merge of pull request 12").await?;
+    ops::hold(&t.alpha, t.subagent, task, "waits for the merge of pull request 12").await?;
     assert_eq!(tags().await?, ["implementer", "alpha", "no active tasks"]);
-    ops::release(&t.alpha, task).await?;
+    ops::start(&t.alpha, t.subagent, task, None).await?;
     assert_eq!(tags().await?, ["implementer", "alpha", "Retry on disconnect", "1 active task"]);
     Ok(())
 }
@@ -103,7 +106,7 @@ async fn a_task_a_retired_agent_left_on_hold_stays_in_the_view_until_it_is_finis
         ops::start(&t.alpha, t.subagent, started, None).await?;
     }
     let waits = "waits for the merge of pull request 12";
-    ops::hold(&t.alpha, parked, waits).await?;
+    ops::hold(&t.alpha, t.subagent, parked, waits).await?;
     ops::post_message(&t.alpha, t.subagent, "Is the backoff doubled?", MessagePriority::Next, asking(t.tester)).await?;
     ops::retire_principal(&t.alpha, "impl-sam").await?;
 
@@ -145,7 +148,7 @@ async fn a_task_a_retired_agent_left_on_hold_stays_in_the_view_until_it_is_finis
     assert_eq!(following.next().await, Some(left_tasks.clone()), "the task alone changed");
     assert_eq!(shown().await?.0, ["lead-sam", "lead-sam"], "finished, it is gone, and its agent's group with it");
 
-    ops::hold(&t.alpha, under_way, "waits for an agent to take it up").await?;
+    ops::hold(&t.alpha, t.lead, under_way, "waits for an agent to take it up").await?;
     assert_eq!(following.next().await, Some(left_tasks), "the task alone changed");
     let (groups, _, sections, rows) = shown().await?;
     assert_eq!((groups.len(), sections), (3, vec!["on_hold".to_string()]));

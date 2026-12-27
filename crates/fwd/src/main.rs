@@ -3,6 +3,7 @@
 
 use ankurah::EntityId;
 use ankurah_commons::git::RepositoryView;
+use ankurah_commons::records::{EditedView, TitleView};
 use anyhow::{anyhow, bail, Context as _, Result};
 use clap::parser::ValueSource;
 use clap::{ArgMatches, Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
@@ -13,19 +14,22 @@ use fwd_core::daemon::{self, Autostart, Bind, CheckoutRecord, Client};
 use fwd_core::decision_log;
 use fwd_core::dormancy;
 use fwd_core::former_ids::FormerIds;
+use fwd_core::hold;
+use fwd_core::messages::{self, migrated, MessageParts};
 use fwd_core::model::*;
 use fwd_core::naming;
 use fwd_core::not_before;
 use fwd_core::ops::{self, Amend, CreateDecision, CreateScope, CreateTask, EditScope, Kind, MessageContext};
 use fwd_core::project::{self, Checkout, InitOptions, NamedProject, Paths, Resolved};
 use fwd_core::project_graph::{Followed, InProjectView, ProjectGraph, Whose};
-use fwd_core::rules::{self, DecisionMove, ShownStatus, Verb};
+use fwd_core::rules::{self, DecisionMove, Verb};
 use fwd_core::session_key::{self, Key, Origin};
 use fwd_core::subject::{self, AgentIds};
 use fwd_core::task_move;
 use fwd_core::working_set::Holder;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::collections::{BTreeSet, HashMap};
 use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -520,14 +524,16 @@ enum AdminCommand {
     /// Each SQLite database is copied through SQLite, never as a file, so the copy holds what was
     /// committed at one moment, and each copy must pass SQLite's integrity check. backup.json,
     /// written last, lists every file with its size and SHA-256. Logs, lock files and files still
-    /// being written are left out. `fwd admin restore <folder>` puts a backup back.
+    /// being written are left out. A data folder whose store is of the format before Ankurah 0.10 is
+    /// refused. `fwd admin restore <folder>` puts a backup back.
     Backup {
         /// The folder the dated backups go in: any folder, a synced one included (default: one
         /// beside the data folder, named after it, such as ~/Library/Application Support/fwd-backups).
         #[arg(long, value_name = "FOLDER")]
         to: Option<PathBuf>,
         /// How many backups of this data folder, taken on this machine, the folder keeps, the new
-        /// one included; older ones are removed, and nothing else in the folder is.
+        /// one included; older ones are removed. Nothing else in the folder is removed, and neither
+        /// is a backup in another build's format, which is not counted.
         #[arg(long, default_value_t = 7, value_parser = clap::value_parser!(u64).range(1..))]
         keep: u64,
     },
@@ -875,11 +881,10 @@ enum TaskCommand {
     /// scope until someone starts it.
     Create(CreateArgs),
     List {
-        /// Only the tasks shown with this status: proposed, open, in_progress, on_hold, in_review,
-        /// done, cancelled or rejected. A task on hold is on_hold alone, neither open nor
-        /// in_progress.
+        /// Only the tasks with this status: proposed, open, in_progress, on_hold, in_review, done,
+        /// cancelled or rejected.
         #[arg(long)]
-        status: Option<ShownStatus>,
+        status: Option<TaskStatus>,
         #[arg(long)]
         ready: bool,
         /// Only the tasks assigned to you.
@@ -934,8 +939,8 @@ enum TaskCommand {
         #[arg(long)]
         reason: String,
     },
-    /// Start the task: you become its assignee, and a task in no scope comes to be in the scope
-    /// you work in. A task in other scopes, any number of them, is refused, naming them, until you
+    /// Start the task, open or on hold: you become its assignee, and a task in no scope comes to be in
+    /// the scope you work in. A task in other scopes, any number of them, is refused, naming them, until you
     /// work in one of them (`--scope <its id>`), so that a start never moves a task out of its
     /// scopes; so is any start in a checkout several scopes name, until you say which.
     Start {
@@ -985,16 +990,17 @@ enum TaskCommand {
         reason: String,
     },
     Amend(AmendArgs),
-    /// Put an open task, or one in progress, on hold for a reason: its status reads on_hold, and it
-    /// is in progress nowhere, until `fwd task release` or its next move ends the hold. A task
-    /// of any other status is refused.
+    /// Put an open task, or one in progress, on hold for a reason, which is kept as a comment on it:
+    /// its status is on_hold until `fwd task start`, `fwd task release` or another move of it. A task on
+    /// hold already may be given another reason. A task of any other status is refused.
     Hold {
         #[arg(allow_hyphen_values = true)]
         id: String,
         #[arg(long)]
         reason: String,
     },
-    /// End the task's hold, so that it is again what it was before it, open or in progress.
+    /// Return a task on hold to open, whatever it was before the hold, with the assignee it has. A
+    /// task that is not on hold stays as it is.
     Release {
         #[arg(allow_hyphen_values = true)]
         id: String,
@@ -1757,8 +1763,8 @@ impl App {
         let Some((branch, scopes)) = &self.several else { return Ok(self.scope) };
         let mut named = Vec::with_capacity(scopes.len());
         for &id in scopes {
-            let title = self.graph().get::<ScopeView>(id).await.ok().and_then(|s| s.title().ok()).unwrap_or_default();
-            named.push((id, title));
+            let (_, title) = self.graph().get::<(ScopeView, TitleView)>(id).await?;
+            named.push((id, title.title()?));
         }
         Err(rules::RuleError::SeveralScopesHere { branch: branch.clone(), scopes: named }.into())
     }
@@ -1834,10 +1840,16 @@ impl App {
         Ok(())
     }
 
-    /// A task as JSON, or for people its fields and checklist (`task_text`).
-    fn print_task(&self, value: Value) -> Result<()> {
+    /// A task as JSON, or for people its fields and checklist (`task_text`), each thing the reason of
+    /// its hold names given by its name.
+    async fn print_task(&self, mut value: Value) -> Result<()> {
         match self.format {
             Format::Text => {
+                if let Some(reason) = value["hold_reason"].as_str() {
+                    let references = ops::references_json(self.graph(), reason).await?;
+                    value["hold_reason"] =
+                        json!(readable(&json!({"content": reason, "references": references}), false));
+                }
                 println!("{}", task_text(&value));
                 Ok(())
             }
@@ -1902,8 +1914,8 @@ fn to_text(v: &Value) -> String {
 }
 
 fn summary_line(map: &serde_json::Map<String, Value>) -> Option<String> {
-    // Only graph entities summarize to a line: their ids read as entity ids (base64, of whatever
-    // length the pinned Ankurah uses). A project (a UUID) or any other record prints its fields.
+    // Only graph entities summarize to a line: their ids read as entity ids, base64 of the length
+    // Ankurah gives them. A project (a UUID) or any other record prints its fields.
     let id = map.get("id").and_then(Value::as_str).filter(|id| id.parse::<EntityId>().is_ok())?;
     let head = ["title", "type", "content", "kind", "handle", "name"]
         .iter()
@@ -2447,7 +2459,7 @@ async fn run_cli() -> Result<()> {
                     "build": BUILD,
                     "features": ["project", "checkouts", "daemon", "tasks", "relations", "scopes", "messages", "inbox", "watch", "hooks", "ui", "decisions", "steps", "assignees", "mentions", "labels", "roles", "principals"],
                     "relation_kinds": ["depends_on","subtask_of","motivated_by","discovered_from","relates_to","supersedes","duplicates","anchored_at","worked_in","concerns","cites","step_of","mention"],
-                    "task_statuses": ShownStatus::all().map(|status| status.to_string()).collect::<Vec<_>>(),
+                    "task_statuses": TaskStatus::all().map(|status| status.to_string()).collect::<Vec<_>>(),
                     "decision_statuses": ["proposed","accepted","rejected","superseded","repealed"],
                 }))?
             );
@@ -3731,7 +3743,7 @@ async fn message_behind(app: &App, id: &str, settles: bool) -> Result<(EntityId,
                     listed.len(),
                     ids.join(", ")
                 );
-                if settles && EntityId::from(n.recipient()?) == caller {
+                if settles && n.recipient()?.id()? == caller {
                     refused.push_str(&format!(
                         ", then fwd dismiss {}, since given a message's id the command settles nothing",
                         short_id(&id.to_base64())
@@ -3747,8 +3759,8 @@ async fn message_behind(app: &App, id: &str, settles: bool) -> Result<(EntityId,
 
 /// The message `id`, wherever in the node it is: a reply or a forward through a notification is
 /// made in the project of the message it answers.
-async fn message_anywhere(graph: &ProjectGraph, id: EntityId) -> Result<MessageView> {
-    match graph.follow::<MessageView>(id).await? {
+async fn message_anywhere(graph: &ProjectGraph, id: EntityId) -> Result<(PlacementView, MessageParts)> {
+    match graph.follow::<(PlacementView, MessageParts)>(id).await? {
         Followed::Held { found, .. } => Ok(found),
         Followed::NotHeld => bail!("the node holds no message {}", id.to_base64()),
     }
@@ -3907,7 +3919,7 @@ async fn refuse_retired(graph: &ProjectGraph, principal: EntityId, typed_as: boo
             format!(" --role {}", ops::role_of(&p).map_or_else(|| ops::ROLE_WORDS.to_string(), |r| r.to_string()))
         }
     };
-    let succeeded = match p.succeeded_by()?.map(EntityId::from) {
+    let succeeded = match p.succeeded_by()?.map(|r| r.id()).transpose()? {
         Some(successor) => {
             format!(", succeeded by @{}, which carries on its job", ops::handle_of(graph, successor).await?)
         }
@@ -3960,7 +3972,7 @@ async fn scope_words(graph: &ProjectGraph, scope: EntityId) -> Result<String> {
 /// Says on standard error, once `fwd ask` or `fwd forward` has made `message`, whether it waits for
 /// a triage agent ([`waiting_notice`]). Failing to tell is said in its place and is not the
 /// command's failure: the message stands, and running the command again would make it twice.
-async fn say_waiting(app: &App, message: &MessageView) {
+async fn say_waiting(app: &App, message: &(PlacementView, MessageParts)) {
     match waiting_notice(app.graph(), &app.project.name, message).await {
         Ok(Some(notice)) => app.note(notice),
         Ok(None) => {}
@@ -3982,12 +3994,17 @@ async fn say_waiting(app: &App, message: &MessageView) {
 /// the scope's own project; asking none, or a scope the node does not hold, by the one that serves
 /// the message's project whole. The guidance's commands are run in that project, and it and the
 /// message's project are each named when they are not the command's.
-async fn waiting_notice(graph: &ProjectGraph, here: &str, message: &MessageView) -> Result<Option<String>> {
+async fn waiting_notice(
+    graph: &ProjectGraph,
+    here: &str,
+    message: &(PlacementView, MessageParts),
+) -> Result<Option<String>> {
     let mc = MessageContext::from_view(message)?;
     if !mc.asks_project {
         return Ok(None);
     }
-    let made_in = graph.graph_of(message)?;
+    let (placement, _) = message;
+    let made_in = graph.graph_of(placement)?;
     let scope = fwd_core::routing::asked_scope(&made_in, &mc).await?;
     if ops::triage_for(&made_in, scope).await?.is_some() {
         return Ok(None);
@@ -3997,10 +4014,10 @@ async fn waiting_notice(graph: &ProjectGraph, here: &str, message: &MessageView)
         Some(scope) => format!("of the scope {}", scope_words(graph, scope).await?),
         None => "of the project".to_string(),
     };
-    let message_in = if graph.owns(message) {
+    let message_in = if graph.owns(placement) {
         Whose::This
     } else {
-        project_of::<MessageView>(graph, message.id()).await?.unwrap_or(Whose::This)
+        project_of::<PlacementView>(graph, placement.id()).await?.unwrap_or(Whose::This)
     };
     let answered_in = match scope {
         Some(scope) => project_of::<ScopeView>(graph, scope).await?.unwrap_or_else(|| message_in.clone()),
@@ -4097,39 +4114,63 @@ async fn asked_of(app: &App, to: Option<&str>) -> Result<Option<String>> {
     Ok(None)
 }
 
-/// A message as every command prints it: its JSON, with the `references` its text makes (each
-/// thing it names inline: id, kind and name), so a reader need not look them up.
-async fn message_json(graph: &ProjectGraph, m: &MessageView) -> Result<Value> {
-    let mut v = ops::json_of_message(m)?;
+/// What every command prints of the message `m` itself: its JSON, with what only some messages
+/// carry, read here: when it was last edited and by whom, and for one a migration made, the
+/// migration's name as `migrated`, so that its words are not taken for its author's
+/// ([`author_line_of`]). Every message a command prints is made here, before anything is added to
+/// it.
+async fn message_alone_json(graph: &ProjectGraph, m: &(PlacementView, MessageParts)) -> Result<Value> {
+    let (placement, _) = m;
+    let edited = graph.component_of::<EditedView>(placement).await?;
+    let mut v = ops::json_of_message(m, edited.as_ref())?;
+    if let Some(migration) = migrated::migration_of(graph, placement).await? {
+        v["migrated"] = json!(migration);
+    }
+    Ok(v)
+}
+
+/// `author`, the handle of the author of the message `m`, as a line for people names them: for a
+/// message a migration made (`migrated`, [`message_alone_json`]), with the words that say so.
+fn author_line_of(author: &str, m: &Value) -> String {
+    migrated::author_line(author, m["migrated"].is_string())
+}
+
+/// A message as every command prints it: its JSON ([`message_alone_json`]), with the `references` its
+/// text makes (each thing it names inline: id, kind and name), so a reader need not look them up.
+async fn message_json(graph: &ProjectGraph, m: &(PlacementView, MessageParts)) -> Result<Value> {
+    let mut v = message_alone_json(graph, m).await?;
     v["references"] = Value::Array(ops::references_json(graph, v["content"].as_str().unwrap_or("")).await?);
     // A message of another project, as the messages about a record are wherever they were written
     // and a reply through a notification is where its thread is, is named with that project.
-    if !graph.owns(m) {
-        if let Followed::Held { project: Whose::Other(p), .. } = graph.follow::<MessageView>(m.id()).await? {
+    let (placement, _) = m;
+    if !graph.owns(placement) {
+        if let Some(Whose::Other(p)) = project_of::<PlacementView>(graph, placement.id()).await? {
             v["project"] = json!(p.name);
         }
     }
     Ok(v)
 }
 
-/// Prints the message `id` as `fwd message show` does: its JSON ([`message_json`]), or as text its
-/// id, its author, its status and how long ago it was edited when it was, by whom when an agent
-/// that succeeded its author edited it, then its text with each reference named.
+/// Prints the message `id` as `fwd message show` does: its JSON ([`message_json`]), or as text
+/// its id, its author ([`author_line_of`]), its status and how long ago it was edited when it
+/// was, by whom when an agent that succeeded its author edited it, then its text with each
+/// reference named.
 async fn show_message(app: &App, id: EntityId) -> Result<()> {
     let graph = app.graph();
-    let m: MessageView = graph.get(id).await?;
-    let v = message_json(graph, &m).await?;
+    let v = message_json(graph, &graph.get(id).await?).await?;
     match app.format {
         Format::Text => {
-            let author_id: EntityId = m.author()?.into();
-            let author = ops::handle_of(graph, author_id).await?;
+            let author_id = v["author"].as_str().unwrap_or("");
+            let author = ops::handle_of(graph, ops::parse_id(author_id)?).await?;
             let status = v["status"].as_str().unwrap_or("");
-            let by = match m.edited_by()?.map(EntityId::from).filter(|by| *by != author_id) {
-                Some(by) => format!(" by @{}", ops::handle_of(graph, by).await?),
+            let by = match v["edited_by"].as_str().filter(|by| *by != author_id) {
+                Some(by) => format!(" by @{}", ops::handle_of(graph, ops::parse_id(by)?).await?),
                 None => String::new(),
             };
-            let edited = m.edited()?.map(|t| format!(", edited {}{by}", fwd_core::reason::ago(t))).unwrap_or_default();
-            println!("{} @{author} [{status}{edited}]\n{}", v["id"].as_str().unwrap_or(""), readable(&v, false));
+            let edited =
+                v["edited"].as_i64().map(|t| format!(", edited {}{by}", fwd_core::reason::ago(t))).unwrap_or_default();
+            let (id, author) = (v["id"].as_str().unwrap_or(""), author_line_of(&author, &v));
+            println!("{id} @{author} [{status}{edited}]\n{}", readable(&v, false));
             Ok(())
         }
         _ => app.print(v),
@@ -4196,6 +4237,17 @@ async fn with_authors(graph: &ProjectGraph, messages: Vec<Value>) -> Result<Vec<
     Ok(out)
 }
 
+/// The messages whose `field` holds the record `id` (`ops::messages_about`), oldest first, as a
+/// command lists them beneath the record: each as [`message_alone_json`] gives it, with its author's
+/// handle and its references ([`with_authors`]).
+async fn messages_about_json(graph: &ProjectGraph, field: &str, id: EntityId) -> Result<Vec<Value>> {
+    let mut messages = Vec::new();
+    for m in ops::messages_about(graph, field, id).await? {
+        messages.push(message_alone_json(graph, &m).await?);
+    }
+    with_authors(graph, messages).await
+}
+
 /// A few words of prose on one line, for naming a message where it is listed.
 fn snippet(text: &str, n: usize) -> String {
     let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -4211,15 +4263,16 @@ fn snippet(text: &str, n: usize) -> String {
 /// name as the exported log gives it ([`decision_log::why_closed`]), beside `closed_reason`, the
 /// note as typed. `--format text` prints `closing_note`.
 async fn decision_json(app: &App, id: EntityId) -> Result<Value> {
-    let d: DecisionView = app.graph().get(id).await.context("that decision")?;
-    let mut v = ops::json_of_decision(&d)?;
+    let read: (DecisionView, TitleView) = app.graph().get(id).await.context("that decision")?;
+    let mut v = ops::json_of_decision(&read)?;
+    let (d, _) = &read;
     for key in ["author", "decided_by", "closed_by"] {
         if let Some(principal) = v[key].as_str().and_then(|s| s.parse::<EntityId>().ok()) {
             v[format!("{key}_handle")] = json!(ops::handle_of(app.graph(), principal).await?);
         }
     }
-    v["scope_title"] = json!(scope_title(app.graph(), ops::governs(&d)?).await?);
-    v["closing_note"] = json!(decision_log::why_closed(app.graph(), &d).await?);
+    v["scope_title"] = json!(scope_title(app.graph(), ops::governs(d)?).await?);
+    v["closing_note"] = json!(decision_log::why_closed(app.graph(), d).await?);
     Ok(v)
 }
 
@@ -4227,8 +4280,8 @@ async fn decision_json(app: &App, id: EntityId) -> Result<Value> {
 /// is, with its project's name after it when that is another (`Replication in beta`).
 async fn scope_title(graph: &ProjectGraph, scope: Option<EntityId>) -> Result<Option<String>> {
     let Some(scope) = scope else { return Ok(None) };
-    Ok(match graph.follow::<ScopeView>(scope).await? {
-        Followed::Held { project, found, .. } => Some(ops::in_project(found.title()?, &project)),
+    Ok(match graph.follow::<(ScopeView, TitleView)>(scope).await? {
+        Followed::Held { project, found: (_, title), .. } => Some(ops::in_project(title.title()?, &project)),
         Followed::NotHeld => None,
     })
 }
@@ -4246,11 +4299,12 @@ async fn with_scopes(graph: &ProjectGraph, v: &mut Value, task: EntityId, named:
     for scope in &scopes {
         listed.push(if named {
             let mut v = json!({"id": scope.to_base64(), "title": null});
-            if let Followed::Held { project, found, .. } = graph.follow::<ScopeView>(*scope).await? {
+            if let Followed::Held { project, found, .. } = graph.follow::<(ScopeView, TitleView)>(*scope).await? {
+                let (_, title) = found;
                 if let Whose::Other(p) = &project {
                     v["project"] = json!(p.name);
                 }
-                v["title"] = json!(ops::in_project(found.title()?, &project));
+                v["title"] = json!(ops::in_project(title.title()?, &project));
             }
             v
         } else {
@@ -4271,18 +4325,24 @@ async fn with_scopes(graph: &ProjectGraph, v: &mut Value, task: EntityId, named:
 /// another, after its name too, since a decision's number names another decision there; an end the
 /// node does not hold is named as one that cannot be followed here.
 async fn end_json(graph: &ProjectGraph, relation: &RelationView, other: EntityId) -> Result<Value> {
-    let (kind, named, status) =
-        if let Followed::Held { project, found: d, .. } = graph.follow::<DecisionView>(other).await? {
-            ("decision", Some((format!("D{} {}", d.number()?, d.title()?), project)), Some(d.status()?.to_string()))
-        } else if let Followed::Held { project, found: t, .. } = graph.follow::<TaskView>(other).await? {
-            ("task", Some((t.title()?, project)), Some(ops::shown_status(&t)?.to_string()))
-        } else if let Followed::Held { project, found: m, .. } = graph.follow::<MessageView>(other).await? {
-            let author = ops::handle_of(graph, m.author()?.into()).await?;
-            let words = format!("{author}: {}", snippet(&ops::text(m.content())?, 80));
-            ("message", Some((words, project)), Some(m.status()?.to_string()))
-        } else {
-            ("unknown", None, None)
-        };
+    let (kind, named, status) = if let Followed::Held { project, found: (d, title), .. } =
+        graph.follow::<(DecisionView, TitleView)>(other).await?
+    {
+        ("decision", Some((format!("D{} {}", d.number()?, title.title()?), project)), Some(d.status()?.to_string()))
+    } else if let Followed::Held { project, found: (t, title), .. } =
+        graph.follow::<(TaskView, TitleView)>(other).await?
+    {
+        ("task", Some((title.title()?, project)), Some(t.status()?.to_string()))
+    } else if let Followed::Held { project, found: (placement, (message, written, routing)), .. } =
+        graph.follow::<(PlacementView, MessageParts)>(other).await?
+    {
+        let author = ops::handle_of(graph, written.by()?.id()?).await?;
+        let author = migrated::author_line(&author, migrated::migration_of(graph, &placement).await?.is_some());
+        let words = format!("{author}: {}", snippet(&ops::text(message.content())?, 80));
+        ("message", Some((words, project)), Some(routing.status()?.to_string()))
+    } else {
+        ("unknown", None, None)
+    };
     let mut v = json!({"relation": relation.id().to_base64(), "id": other.to_base64(), "kind": kind, "status": status});
     match named {
         Some((name, project)) => {
@@ -4323,9 +4383,7 @@ async fn decision_details(app: &App, id: EntityId) -> Result<Value> {
         superseded_by.push(end_json(graph, r, r.from_id()?).await?);
     }
     ends("superseded_by", superseded_by);
-    let comments: Vec<Value> =
-        ops::messages_about(graph, "decision", id).await?.iter().map(ops::json_of_message).collect::<Result<_>>()?;
-    v["comments"] = Value::Array(with_authors(graph, comments).await?);
+    v["comments"] = Value::Array(messages_about_json(graph, "decision", id).await?);
     Ok(v)
 }
 
@@ -4420,7 +4478,7 @@ fn decision_text(d: &Value) -> String {
             // what a comment names.
             lines.push(format!(
                 "  {} ({when}): {}",
-                c["author_handle"].as_str().unwrap_or(""),
+                author_line_of(c["author_handle"].as_str().unwrap_or(""), c),
                 snippet(&readable(c, false), 400)
             ));
         }
@@ -4442,9 +4500,22 @@ async fn move_decision(app: &App, id: &str, mv: DecisionMove, note: &str, decide
 }
 
 async fn task_json(app: &App, id: EntityId) -> Result<Value> {
-    let t: TaskView = app.graph().get(id).await?;
-    let r = ops::readiness(app.graph(), &t).await?;
-    ops::json_of_task(&t, Some(&r))
+    task_json_of(app.graph(), &app.graph().get(id).await?).await
+}
+
+/// What every command prints of the task `read`: its JSON, with its readiness and, where it is on
+/// hold, the reason of its hold, each read here. `fwd graph` alone, which reads the comments on all its
+/// tasks on hold together, takes each reason from those.
+async fn task_json_of(graph: &ProjectGraph, read: &(TaskView, TaskParts)) -> Result<Value> {
+    let readiness = ops::readiness(graph, &read.0).await?;
+    let hold_reason = hold::reason_of(graph, &read.0).await.with_context(|| reason_not_read(read.0.id()))?;
+    ops::json_of_task(read, Some(&readiness), hold_reason.as_deref())
+}
+
+/// What a command says where the comments on the task `task` that give the reason of its hold could not
+/// be read, rather than print the task as on hold for no reason.
+fn reason_not_read(task: EntityId) -> String {
+    format!("why the task {} is on hold could not be read", task.to_base64())
 }
 
 /// Everything `fwd task show` prints: the task's fields, its assignee's handle and the scopes it is
@@ -4469,7 +4540,8 @@ async fn task_details(app: &App, id: EntityId) -> Result<Value> {
 /// name, and `project` for a record of another project), as `fwd relations`, `fwd task explain` and
 /// `fwd task show --include relations` give them.
 async fn relations_named(graph: &ProjectGraph, mut relations: Vec<RelationView>, out: bool) -> Result<Vec<Value>> {
-    relations.sort_by_key(|r| r.created().unwrap_or(0));
+    // By the id last, since a task's relations are made with it at one moment.
+    relations.sort_by_key(|r| (r.created().unwrap_or(0), r.id()));
     let mut named = Vec::with_capacity(relations.len());
     for r in &relations {
         let mut v = ops::json_of_relation(r)?;
@@ -4480,13 +4552,10 @@ async fn relations_named(graph: &ProjectGraph, mut relations: Vec<RelationView>,
 }
 
 /// A task's comments and questions and their replies, oldest first, as `fwd task show --include
-/// messages` gives them: each as `fwd task next` does, with its author's handle
-/// ([`with_authors`]), and, for a question asked of one principal, that principal's handle as
-/// `to_handle`.
+/// messages` gives them: each as `fwd task next` does ([`messages_about_json`]), and, for a question
+/// asked of one principal, that principal's handle as `to_handle`.
 async fn task_messages(graph: &ProjectGraph, task: EntityId) -> Result<Vec<Value>> {
-    let messages: Vec<Value> =
-        ops::messages_about(graph, "task", task).await?.iter().map(ops::json_of_message).collect::<Result<_>>()?;
-    let mut messages = with_authors(graph, messages).await?;
+    let mut messages = messages_about_json(graph, "task", task).await?;
     for m in &mut messages {
         // `to` holds the id of the principal it asks, or a handle, which routing reads too
         // (`ops::MessageContext`).
@@ -4520,7 +4589,7 @@ async fn step_json(graph: &ProjectGraph, edge: &RelationView, n: usize) -> Resul
     let step: EntityId = edge.from_id()?;
     let checked = edge.status()? == RelationStatus::Resolved;
     let what = ops::reference_json(graph, step).await?;
-    let checked_by = edge.closed_by()?.map(EntityId::from).filter(|_| checked);
+    let checked_by = edge.closed_by()?.map(|r| r.id()).transpose()?.filter(|_| checked);
     let mut v = json!({
         "n": n,
         "edge": edge.id().to_base64(),
@@ -4531,7 +4600,7 @@ async fn step_json(graph: &ProjectGraph, edge: &RelationView, n: usize) -> Resul
         "checked_by": checked_by.map(|p| p.to_base64()),
         "checked_at": edge.closed()?.filter(|_| checked),
         "position": edge.position()?,
-        "created_by": EntityId::from(edge.created_by()?).to_base64(),
+        "created_by": edge.created_by()?.id()?.to_base64(),
         "created": edge.created()?,
     });
     if let Some(project) = what.get("project") {
@@ -4554,11 +4623,13 @@ async fn step_json(graph: &ProjectGraph, edge: &RelationView, n: usize) -> Resul
         v["excerpt"] = json!(snippet(&ops::text(a.anchored_text())?, 50));
         v["first_line"] = json!(AnchorName::of(&a).code);
         v["thread"] = match ops::first_thread(graph, step).await? {
-            Some(m) => json!({"id": m.id().to_base64(), "status": m.status()?.to_string()}),
+            Some((placement, (_, _, routing))) => {
+                json!({"id": placement.id().to_base64(), "status": routing.status()?.to_string()})
+            }
             None => Value::Null,
         };
     } else if let Followed::Held { found: t, .. } = graph.follow::<TaskView>(step).await? {
-        v["status"] = json!(ops::shown_status(&t)?.to_string());
+        v["status"] = json!(t.status()?.to_string());
     } else if let Followed::Held { found: d, .. } = graph.follow::<DecisionView>(step).await? {
         v["status"] = json!(d.status()?.to_string());
     }
@@ -4638,10 +4709,8 @@ fn task_text(t: &Value) -> String {
     if t["needs_review"] == json!(true) {
         about.push("needs review".into());
     }
-    // The hold the task carries, whatever its status: one that a build from before D281 left on a
-    // task that is neither open nor in progress shows nowhere else, and a release ends it.
-    if let Some(hold) = t["hold"].as_str() {
-        about.push(format!("hold: {hold}"));
+    if let Some(reason) = t["hold_reason"].as_str() {
+        about.push(format!("hold: {reason}"));
     }
     if let Some(date) = t["not_before"].as_i64() {
         about.push(not_before::words(date));
@@ -4724,7 +4793,7 @@ fn message_lines(m: &Value, indent: usize) -> Vec<String> {
     let age = m["created"].as_i64().map(fwd_core::reason::ago).unwrap_or_default();
     let mut lines = vec![format!(
         "{pad}@{}{asks} (id {}, {}, {age})",
-        field("author_handle"),
+        author_line_of(&field("author_handle"), m),
         short_id(&field("id")),
         field("status")
     )];
@@ -4777,7 +4846,7 @@ async fn remove_step(app: &App, task: &str, step: &str, reason: &str, retire: bo
     removed["reason"] = json!(reason.trim());
     let mut resolved = Vec::with_capacity(retired.messages.len());
     for id in &retired.messages {
-        resolved.push(message_json(graph, &graph.get::<MessageView>(*id).await?).await?);
+        resolved.push(message_json(graph, &graph.get::<(PlacementView, MessageParts)>(*id).await?).await?);
     }
     let checked = moved_steps_json(graph, &retired.steps).await?;
     let steps = steps_json(graph, task).await?;
@@ -4818,8 +4887,8 @@ async fn moved_steps_json(graph: &ProjectGraph, moved: &[(EntityId, RelationStat
         let n = ops::steps(graph, task).await?.iter().position(|s| s.id() == *edge).map_or(0, |i| i + 1);
         let mut v = step_json(graph, &r, n).await?;
         v["task"] = json!(task.to_base64());
-        v["task_title"] = match graph.follow::<TaskView>(task).await? {
-            Followed::Held { project, found, .. } => json!(ops::in_project(found.title()?, &project)),
+        v["task_title"] = match graph.follow::<(TaskView, TitleView)>(task).await? {
+            Followed::Held { project, found: (_, title), .. } => json!(ops::in_project(title.title()?, &project)),
             Followed::NotHeld => Value::Null,
         };
         out.push(v);
@@ -4839,7 +4908,7 @@ fn moved_step_line(s: &Value, checked: bool) -> String {
 /// people, the message's line, then a line for each step.
 async fn print_message_moved(app: &App, message: EntityId, moved: &rules::Changes, resolved: bool) -> Result<()> {
     let graph = app.graph();
-    let m: MessageView = graph.get(message).await?;
+    let m: (PlacementView, MessageParts) = graph.get(message).await?;
     let mut v = message_json(graph, &m).await?;
     let steps = moved_steps_json(graph, &moved.steps).await?;
     match app.format {
@@ -4868,6 +4937,10 @@ fn backup_text(taken: &backup::Taken) -> String {
     if taken.manifest.files.iter().any(|file| file.database) {
         lines.push("Each database copied opens and passes SQLite's integrity check.".into());
     }
+    if let Some(refusal) = &taken.folder_refused {
+        lines
+            .push(format!("The daemon does not host this data folder, whose files are copied as they are: {refusal}."));
+    }
     let folder = taken.backup.parent().unwrap_or(&taken.backup);
     lines.push(format!(
         "The backups of this data folder in {}, newest first, at most {}: {}",
@@ -4878,10 +4951,17 @@ fn backup_text(taken: &backup::Taken) -> String {
     if !taken.removed.is_empty() {
         lines.push(format!("Removed as older than those: {}", names(&taken.removed)));
     }
+    if taken.other_format_left > 0 {
+        lines.push(format!(
+            "Left as they are, in the format of another build of fwd, which this one neither counts nor removes: {}",
+            taken.other_format_left
+        ));
+    }
     lines.join("\n")
 }
 
-/// What `fwd admin restore` did, for people, and how to open what it restored.
+/// What `fwd admin restore` did, for people, and how to open what it restored, or why the daemon will
+/// not.
 fn restore_text(restored: &backup::Restored, paths: &Paths) -> String {
     let manifest = &restored.manifest;
     let mut lines = vec![format!(
@@ -4897,7 +4977,9 @@ fn restore_text(restored: &backup::Restored, paths: &Paths) -> String {
         lines.push("Each database restored opens and passes SQLite's integrity check.".into());
     }
     let into = restored.into.display();
-    if paths.data_dir.canonicalize().is_ok_and(|data_dir| data_dir == restored.into) {
+    if let Some(refusal) = &restored.folder_refused {
+        lines.push(format!("The daemon does not host it: {refusal}."));
+    } else if paths.data_dir.canonicalize().is_ok_and(|data_dir| data_dir == restored.into) {
         lines.push("The next fwd command starts the daemon on it.".into());
     } else {
         // With the runtime folder of the data folder in use, fwd would reach its daemon, which
@@ -4965,7 +5047,7 @@ fn listed_text(entry: &Value, actor: Option<&str>, agent: bool) -> String {
             let mut lines: Vec<String> = readable(m, agent).lines().map(str::to_string).collect();
             let another = m["author"].as_str().is_some_and(|author| Some(author) != actor);
             if let (true, Some(first), Some(handle)) = (another, lines.first_mut(), m["author_handle"].as_str()) {
-                *first = format!("@{handle}: {first}");
+                *first = format!("@{}: {first}", author_line_of(handle, m));
             }
             lines
         })
@@ -4995,12 +5077,13 @@ async fn listed_json(graph: &ProjectGraph, batch: &fwd_core::routing::Batch) -> 
     use fwd_core::reason::{self, BatchEntry, Held};
     let mut said = std::collections::HashMap::new();
     for message in batch.messages() {
-        if let Followed::Held { found, .. } = graph.follow::<MessageView>(message).await? {
+        if let Followed::Held { found, .. } = graph.follow::<(PlacementView, MessageParts)>(message).await? {
             said.insert(message, found);
         }
     }
     let on = |message: EntityId| {
-        said.get(&message).and_then(|m: &MessageView| m.anchor().ok().flatten()).map(EntityId::from)
+        let (_, (_, _, routing)): &(PlacementView, MessageParts) = said.get(&message)?;
+        routing.anchor().ok().flatten()?.id().ok()
     };
     let held: Vec<Held<EntityId>> = batch.items.iter().map(Held::from).collect();
     let mut out = Vec::new();
@@ -5046,7 +5129,7 @@ async fn notification_with_message(
     }
     // The message behind it, followed wherever in the node it is.
     let message = match nj["originator"]["message_id"].as_str().and_then(|s| s.parse::<EntityId>().ok()) {
-        Some(mid) => match graph.follow::<MessageView>(mid).await? {
+        Some(mid) => match graph.follow::<(PlacementView, MessageParts)>(mid).await? {
             Followed::Held { found, .. } => Some(message_json(graph, &found).await?),
             Followed::NotHeld => None,
         },
@@ -5091,7 +5174,7 @@ async fn run(app: &App, command: Command) -> Result<()> {
                 for p in &found {
                     let mut v = principal_json(graph, p).await?;
                     v["dormant"] = json!(dormancy::is_dormant(p, now));
-                    if let Some(successor) = p.succeeded_by().ok().flatten().map(EntityId::from) {
+                    if let Some(successor) = p.succeeded_by().ok().flatten().and_then(|successor| successor.id().ok()) {
                         v["succeeded_by_handle"] =
                             json!(every.iter().find(|q| q.id() == successor).and_then(|q| q.handle().ok()));
                     }
@@ -5281,30 +5364,36 @@ async fn run(app: &App, command: Command) -> Result<()> {
                 // The label in the form labels are compared in; a blank one is refused before
                 // anything is read.
                 let label = label.as_deref().map(fwd_core::labels::label).transpose()?;
-                let mut tasks: Vec<TaskView> = if ready {
+                let mut tasks: Vec<(TaskView, TaskParts)> = if ready {
                     // The frontier as the caller sees it: its own ready tasks and those no one holds,
                     // and for a command that acts as no one only the latter, not the person's.
                     ops::ready_tasks(graph, app.acting).await?
                 } else {
-                    let mut t: Vec<TaskView> = match status {
-                        Some(status) => ops::tasks_shown_as(graph, status).await?,
-                        None => {
-                            graph.fetch("status != 'done' AND status != 'cancelled' AND status != 'rejected'").await?
-                        }
+                    let selected = match status {
+                        Some(status) => format!("status = '{status}'"),
+                        None => "status != 'done' AND status != 'cancelled' AND status != 'rejected'".to_string(),
                     };
-                    t.sort_by_key(|t| (t.priority().ok().flatten().unwrap_or(9), t.created().unwrap_or(0)));
-                    t
+                    let mut found: Vec<(TaskView, TaskParts)> = graph.fetch(selected.as_str()).await?;
+                    let mut ranks = std::collections::HashMap::with_capacity(found.len());
+                    for (t, (_, _, _, _, priority, _)) in &found {
+                        ranks.insert(t.id(), priority.priority()?.unwrap_or(9));
+                    }
+                    // By the id last, so that of tasks alike in the rest the limit cuts the same ones
+                    // each time.
+                    found.sort_by_key(|(t, _)| (ranks[&t.id()], t.created().unwrap_or(0), t.id()));
+                    found
                 };
                 if mine {
-                    tasks.retain(|t| ops::assignee_of(t).ok().flatten() == Some(app.me));
+                    tasks.retain(|(t, _)| ops::assignee_of(t).ok().flatten() == Some(app.me));
                 }
                 if let Some(label) = &label {
-                    tasks.retain(|t| ops::labels_of(t).is_ok_and(|labels| fwd_core::labels::has(&labels, label)));
+                    tasks.retain(|(_, (_, _, _, _, _, labels))| {
+                        ops::labels_of(labels).is_ok_and(|labels| fwd_core::labels::has(&labels, label))
+                    });
                 }
                 let mut out = Vec::new();
-                for t in tasks.iter().take(limit) {
-                    let r = ops::readiness(graph, t).await?;
-                    out.push(ops::json_of_task(t, Some(&r))?);
+                for read in tasks.iter().take(limit) {
+                    out.push(task_json_of(graph, read).await?);
                 }
                 app.print(Value::Array(out))?;
                 // A list the limit cut looks like a whole one, so it says so beside the answer,
@@ -5331,7 +5420,7 @@ async fn run(app: &App, command: Command) -> Result<()> {
                 if include.contains(&Include::Messages) {
                     v["messages"] = Value::Array(task_messages(graph, id).await?);
                 }
-                app.print_task(v)
+                app.print_task(v).await
             }
             TaskCommand::Next { claim } => {
                 // A claim starts the task where the command works, so it needs a scope, and is
@@ -5351,12 +5440,7 @@ async fn run(app: &App, command: Command) -> Result<()> {
                     ops::start(graph, app.me, id, scope).await?;
                 }
                 let mut v = task_details(app, id).await?;
-                let messages: Vec<Value> = ops::messages_about(graph, "task", id)
-                    .await?
-                    .iter()
-                    .map(ops::json_of_message)
-                    .collect::<Result<_>>()?;
-                v["messages"] = Value::Array(with_authors(graph, messages).await?);
+                v["messages"] = Value::Array(messages_about_json(graph, "task", id).await?);
                 v["claimed"] = json!(claim);
                 app.print(v)
             }
@@ -5364,19 +5448,19 @@ async fn run(app: &App, command: Command) -> Result<()> {
                 let id = app.id(&id, &[Kind::Task]).await?;
                 let who = principal_for(app, Some(handle.trim_start_matches('@'))).await?;
                 ops::assign(graph, app.me, id, Some(who)).await?;
-                app.print_task(task_details(app, id).await?)
+                app.print_task(task_details(app, id).await?).await
             }
             TaskCommand::Unassign { id } => {
                 let id = app.id(&id, &[Kind::Task]).await?;
                 ops::assign(graph, app.me, id, None).await?;
-                app.print_task(task_details(app, id).await?)
+                app.print_task(task_details(app, id).await?).await
             }
             TaskCommand::Approve { id, note } => transition(app, &id, Verb::Approve, note.as_deref()).await,
             TaskCommand::Reject { id, reason } => transition(app, &id, Verb::Reject, Some(&reason)).await,
             TaskCommand::Start { id } => {
                 let id = app.id(&id, &[Kind::Task]).await?;
                 ops::start(graph, app.me, id, app.needed_scope().await?).await?;
-                app.print_task(task_details(app, id).await?)
+                app.print_task(task_details(app, id).await?).await
             }
             TaskCommand::Submit { id, evidence } => transition(app, &id, Verb::Submit, Some(&evidence)).await,
             TaskCommand::Accept { id, note } => transition(app, &id, Verb::Accept, note.as_deref()).await,
@@ -5408,7 +5492,7 @@ async fn run(app: &App, command: Command) -> Result<()> {
             }
             TaskCommand::Hold { id, reason } => {
                 let id = app.id(&id, &[Kind::Task]).await?;
-                ops::hold(graph, id, &reason).await?;
+                ops::hold(graph, app.me, id, &reason).await?;
                 app.print(task_json(app, id).await?)
             }
             TaskCommand::Release { id } => {
@@ -5421,14 +5505,9 @@ async fn run(app: &App, command: Command) -> Result<()> {
                 let mut v = task_json(app, id).await?;
                 let out = relations_named(graph, ops::relations_from(graph, id, None).await?, true).await?;
                 let inc = relations_named(graph, ops::relations_to(graph, id, None).await?, false).await?;
-                let messages: Vec<Value> = ops::messages_about(graph, "task", id)
-                    .await?
-                    .iter()
-                    .map(ops::json_of_message)
-                    .collect::<Result<_>>()?;
                 v["relations_out"] = Value::Array(out);
                 v["relations_in"] = Value::Array(inc);
-                v["messages"] = Value::Array(with_authors(graph, messages).await?);
+                v["messages"] = Value::Array(messages_about_json(graph, "task", id).await?);
                 with_scopes(graph, &mut v, id, false).await?;
                 app.print(v)
             }
@@ -5462,7 +5541,8 @@ async fn run(app: &App, command: Command) -> Result<()> {
                 // The step is the record made, and its first comment stands beside it.
                 let mut printed = made_json(step_json(graph, &graph.get::<RelationView>(edge).await?, n).await?);
                 if let Some(mid) = message {
-                    printed["message"] = message_json(graph, &graph.get::<MessageView>(mid).await?).await?;
+                    printed["message"] =
+                        message_json(graph, &graph.get::<(PlacementView, MessageParts)>(mid).await?).await?;
                 }
                 app.print_made(printed, step_line)
             }
@@ -5545,7 +5625,7 @@ async fn run(app: &App, command: Command) -> Result<()> {
                 }
                 let spec = CreateScope { title, intention, repo, branches, status: ScopeStatus::Active };
                 let id = ops::create_scope(graph, app.me, spec).await?;
-                let s: ScopeView = graph.get(id).await?;
+                let s: (ScopeView, TitleView) = graph.get(id).await?;
                 app.print_made(made_json(ops::json_of_scope(&s)?), to_text)
             }
             ScopeCommand::Branches { id, add, remove } => {
@@ -5564,7 +5644,7 @@ async fn run(app: &App, command: Command) -> Result<()> {
                     }
                 })
                 .await?;
-                let s: ScopeView = graph.get(id).await?;
+                let s: (ScopeView, TitleView) = graph.get(id).await?;
                 app.print(ops::json_of_scope(&s)?)
             }
             ScopeCommand::AttachDir { id, path, clear } => {
@@ -5585,25 +5665,25 @@ async fn run(app: &App, command: Command) -> Result<()> {
                 app.print(json!({"scope": scope.to_base64(), "checkout": checkout, "bound": !clear}))
             }
             ScopeCommand::List => {
-                let scopes: Vec<ScopeView> = graph
-                    .fetch("status = 'active' OR status = 'planned' OR status = 'paused' OR status = 'blocked'")
-                    .await?;
+                let open = "status = 'active' OR status = 'planned' OR status = 'paused' OR status = 'blocked'";
+                let scopes = ops::scopes_oldest_first(graph.fetch(open).await?);
                 app.print(Value::Array(scopes.iter().map(ops::json_of_scope).collect::<Result<_>>()?))
             }
             ScopeCommand::Show { id } => {
                 let id = app.id(&id, &[Kind::Scope]).await?;
-                let s: ScopeView = graph.get(id).await?;
+                let s: (ScopeView, TitleView) = graph.get(id).await?;
                 let mut v = ops::json_of_scope(&s)?;
-                // The tasks worked in it, whichever project each is in: a task of another project with
-                // that project's name as `project`.
+                // The tasks worked in it, whichever project each is in, in the order they came to be
+                // worked in it: a task of another project with that project's name as `project`.
                 let assigned: Vec<Value> = {
-                    let rels = ops::relations_to(graph, id, Some(RelationKind::WorkedIn)).await?;
+                    let mut rels = ops::relations_to(graph, id, Some(RelationKind::WorkedIn)).await?;
+                    rels.sort_by_key(|r| (r.created().unwrap_or(0), r.id()));
                     let mut out = Vec::new();
                     for r in rels.iter().filter(|r| r.status().ok() == Some(RelationStatus::Accepted)) {
                         let task = r.from_id()?;
-                        out.push(match graph.follow::<TaskView>(task).await? {
+                        out.push(match graph.follow::<(TaskView, TaskParts)>(task).await? {
                             Followed::Held { project, found, .. } => {
-                                let mut v = ops::json_of_task(&found, Some(&ops::readiness(graph, &found).await?))?;
+                                let mut v = task_json_of(graph, &found).await?;
                                 if let Whose::Other(p) = project {
                                     v["project"] = json!(p.name);
                                 }
@@ -5620,20 +5700,20 @@ async fn run(app: &App, command: Command) -> Result<()> {
             ScopeCommand::Rename { id, name } => {
                 let id = app.id(&id, &[Kind::Scope]).await?;
                 ops::rename_scope(graph, id, &name).await?;
-                let s: ScopeView = graph.get(id).await?;
+                let s: (ScopeView, TitleView) = graph.get(id).await?;
                 app.print(ops::json_of_scope(&s)?)
             }
             ScopeCommand::Intention { id, set, append } => {
                 let id = app.id(&id, &[Kind::Scope]).await?;
                 let edit = EditScope { intention: set, intention_append: append, ..EditScope::default() };
                 ops::edit_scope(graph, id, edit).await?;
-                let s: ScopeView = graph.get(id).await?;
+                let s: (ScopeView, TitleView) = graph.get(id).await?;
                 app.print(ops::json_of_scope(&s)?)
             }
             ScopeCommand::Status { id, status } => {
                 let id = app.id(&id, &[Kind::Scope]).await?;
                 ops::set_scope_status(graph, id, status).await?;
-                let s: ScopeView = graph.get(id).await?;
+                let s: (ScopeView, TitleView) = graph.get(id).await?;
                 app.print(ops::json_of_scope(&s)?)
             }
         },
@@ -5669,7 +5749,7 @@ async fn run(app: &App, command: Command) -> Result<()> {
                 }
                 ops::post_message(graph, app.me, &text, priority.of_message(), mc).await?
             };
-            let m: MessageView = graph.get(mid).await?;
+            let m: (PlacementView, MessageParts) = graph.get(mid).await?;
             app.print_made(made_json(message_json(graph, &m).await?), to_text)
         }
         Command::Anchor { command } => match command {
@@ -5696,12 +5776,7 @@ async fn run(app: &App, command: Command) -> Result<()> {
                     }
                     v["also"] = Value::Object(more);
                 }
-                let messages: Vec<Value> = ops::messages_about(graph, "anchor", id)
-                    .await?
-                    .iter()
-                    .map(ops::json_of_message)
-                    .collect::<Result<_>>()?;
-                v["messages"] = Value::Array(with_authors(graph, messages).await?);
+                v["messages"] = Value::Array(messages_about_json(graph, "anchor", id).await?);
                 app.print(v)
             }
             AnchorCommand::List { path, against } => {
@@ -5724,12 +5799,7 @@ async fn run(app: &App, command: Command) -> Result<()> {
                     };
                     let mut v = ops::json_of_anchor(&a)?;
                     v["resolved"] = serde_json::to_value(&resolution)?;
-                    let messages: Vec<Value> = ops::messages_about(graph, "anchor", a.id())
-                        .await?
-                        .iter()
-                        .map(ops::json_of_message)
-                        .collect::<Result<_>>()?;
-                    v["messages"] = Value::Array(with_authors(graph, messages).await?);
+                    v["messages"] = Value::Array(messages_about_json(graph, "anchor", a.id()).await?);
                     out.push(v);
                 }
                 app.print(Value::Array(out))
@@ -5764,7 +5834,7 @@ async fn run(app: &App, command: Command) -> Result<()> {
                 }
                 None => ops::post_message(graph, app.me, &text, priority.of_message(), mc).await?,
             };
-            let m: MessageView = graph.get(mid).await?;
+            let m: (PlacementView, MessageParts) = graph.get(mid).await?;
             app.print_made(made_json(message_json(graph, &m).await?), to_text)?;
             say_waiting(app, &m).await;
             Ok(())
@@ -5793,8 +5863,8 @@ async fn run(app: &App, command: Command) -> Result<()> {
             }
             let to = asked_of(app, to.as_deref()).await?;
             let original_view = message_anywhere(graph, original).await?;
-            let quoted =
-                ops::text(original_view.content())?.lines().map(|l| format!("> {l}")).collect::<Vec<_>>().join("\n");
+            let (_, (said, _, routing)) = &original_view;
+            let quoted = ops::text(said.content())?.lines().map(|l| format!("> {l}")).collect::<Vec<_>>().join("\n");
             let body = format!("{note}\n\n{quoted}");
             let mut mc = MessageContext {
                 reply_to: Some(original),
@@ -5808,7 +5878,7 @@ async fn run(app: &App, command: Command) -> Result<()> {
             if mc.asks_project && app.scope_typed {
                 mc.asks_scope = app.scope;
             }
-            let posted = ops::post_settling(graph, app.me, &body, original_view.priority()?, mc, notification).await?;
+            let posted = ops::post_settling(graph, app.me, &body, routing.priority()?, mc, notification).await?;
             print_reply(app, "forward", posted).await
         }
         Command::Intention { command } => intentions::intention(app, command).await,
@@ -5857,7 +5927,8 @@ async fn run(app: &App, command: Command) -> Result<()> {
                     (None, false) => true,
                 };
                 let mut out = Vec::new();
-                for d in ops::decisions(graph).await? {
+                for read in ops::decisions(graph).await? {
+                    let (d, _) = &read;
                     if status.is_some_and(|s| d.status().ok() != Some(s)) {
                         continue;
                     }
@@ -5867,11 +5938,11 @@ async fn run(app: &App, command: Command) -> Result<()> {
                     if area.as_ref().is_some_and(|wanted| !in_area(wanted)) {
                         continue;
                     }
-                    let governs = ops::governs(&d)?;
+                    let governs = ops::governs(d)?;
                     if !kept(governs) {
                         continue;
                     }
-                    let mut v = ops::json_of_decision(&d)?;
+                    let mut v = ops::json_of_decision(&read)?;
                     v["scope_title"] = json!(scope_title(graph, governs).await?);
                     out.push(v);
                 }
@@ -5924,7 +5995,7 @@ async fn run(app: &App, command: Command) -> Result<()> {
         },
         Command::Message { command } => match command {
             MessageCommand::List { on, open } => {
-                let mut msgs: Vec<MessageView> = match on {
+                let mut msgs: Vec<(PlacementView, MessageParts)> = match on {
                     Some(id) => {
                         let id = app.id(&id, &[Kind::Task, Kind::Anchor, Kind::Scope, Kind::Decision]).await?;
                         let mut all = ops::messages_about(graph, "task", id).await?;
@@ -5936,11 +6007,10 @@ async fn run(app: &App, command: Command) -> Result<()> {
                     None => graph.all().await?,
                 };
                 if open {
-                    msgs.retain(|m| m.status().ok() == Some(MessageStatus::Active));
+                    msgs.retain(|(_, (_, _, routing))| routing.status().ok() == Some(MessageStatus::Active));
                 }
-                msgs.sort_by_key(|m| m.created().unwrap_or(0));
                 let mut out = Vec::with_capacity(msgs.len());
-                for m in &msgs {
+                for m in &messages::oldest_first(msgs) {
                     out.push(message_json(graph, m).await?);
                 }
                 app.print(Value::Array(out))
@@ -6065,17 +6135,48 @@ async fn run(app: &App, command: Command) -> Result<()> {
         }
         Command::Watch { .. } => unreachable!("handled in main, which hands the watch its connection"),
         Command::Graph { all } => {
-            let tasks: Vec<TaskView> = if all {
+            let mut tasks: Vec<(TaskView, TaskParts)> = if all {
                 graph.all().await?
             } else {
                 graph.fetch("status != 'done' AND status != 'cancelled' AND status != 'rejected'").await?
             };
+            // Oldest first, since the store gives them in no order.
+            tasks.sort_by_key(|(t, _)| (t.created().unwrap_or(0), t.id()));
+            let mut listed = BTreeSet::new();
+            let mut on_hold = BTreeSet::new();
+            for (t, _) in &tasks {
+                listed.insert(t.id());
+                if t.status()? == TaskStatus::OnHold {
+                    on_hold.insert(t.id());
+                }
+            }
+            // To be counted, messages are read by what they are about alone, and whole only where they
+            // give the reason of a hold.
+            let mut message_counts: HashMap<EntityId, usize> = HashMap::new();
+            for (_, routing) in graph.messages_about_any::<(PlacementView, MessageRoutingView)>("task", &listed).await?
+            {
+                if let Some(task) = routing.task()? {
+                    *message_counts.entry(task.id()?).or_default() += 1;
+                }
+            }
+            let mut comments_on_hold: HashMap<EntityId, Vec<(PlacementView, MessageParts)>> = HashMap::new();
+            for comment in graph.messages_about_any::<(PlacementView, MessageParts)>("task", &on_hold).await? {
+                let (_, (_, _, routing)) = &comment;
+                if let Some(task) = routing.task()? {
+                    comments_on_hold.entry(task.id()?).or_default().push(comment);
+                }
+            }
             let mut nodes = Vec::new();
-            for t in &tasks {
+            for read in &tasks {
+                let (t, _) = read;
                 let r = ops::readiness(graph, t).await?;
-                let mut v = ops::json_of_task(t, Some(&r))?;
+                let hold_reason = match comments_on_hold.get(&t.id()) {
+                    Some(comments) => hold::reason(comments).with_context(|| reason_not_read(t.id()))?,
+                    None => None,
+                };
+                let mut v = ops::json_of_task(read, Some(&r), hold_reason.as_deref())?;
                 with_scopes(graph, &mut v, t.id(), false).await?;
-                v["message_count"] = json!(ops::messages_about(graph, "task", t.id()).await?.len());
+                v["message_count"] = json!(message_counts.get(&t.id()).copied().unwrap_or(0));
                 nodes.push(v);
             }
             let relations: Vec<RelationView> = graph.fetch("status = 'accepted' OR status = 'proposed'").await?;
@@ -6098,7 +6199,7 @@ async fn run(app: &App, command: Command) -> Result<()> {
                 }
                 edges.push(e);
             }
-            let scopes: Vec<ScopeView> = graph.fetch("status = 'active'").await?;
+            let scopes = ops::scopes_oldest_first(graph.fetch("status = 'active'").await?);
             app.print(json!({
                 "tasks": nodes,
                 "relations": edges,
@@ -6864,21 +6965,31 @@ mod tests {
         assert!(refusal.contains(expected), "{refusal}");
     }
 
-    /// For people `fwd task show` names the hold a task carries as `hold: <reason>`, whatever its
-    /// status: on a task on hold, and on a finished one that keeps a hold a build from before D281
-    /// wrote, which no status shows. A task with no hold has no such line.
+    /// For people `fwd task show` gives the reason a task is on hold for as `hold: <reason>`. A task
+    /// that is not on hold, and one on hold for no reason that is known, has no such words.
     #[test]
-    fn a_tasks_text_names_the_hold_it_carries_whatever_its_status() {
-        let task = |status: &str, hold: Value| {
+    fn a_tasks_text_gives_the_reason_of_its_hold_where_it_has_one() {
+        let about = |status: &str, hold_reason: Value| {
             let id = EntityId::from_bytes([7; 32]).to_base64();
-            task_text(&json!({"id": id, "title": "Retry on disconnect", "status": status, "hold": hold}))
+            let task = json!({"id": id, "title": "Retry on disconnect", "status": status, "hold_reason": hold_reason});
+            task_text(&task).lines().nth(1).unwrap_or_default().to_string()
         };
-        for status in ["on_hold", "done"] {
-            let text = task(status, json!("waits for the merge of pull request 12"));
-            let about = text.lines().nth(1).unwrap_or_default();
-            assert_eq!(about, "unassigned · hold: waits for the merge of pull request 12", "{status}: {text}");
-        }
-        assert_eq!(task("open", Value::Null).lines().nth(1), Some("unassigned"));
+        let waits = json!("waits for the merge of pull request 12");
+        assert_eq!(about("on_hold", waits), "unassigned · hold: waits for the merge of pull request 12");
+        assert_eq!(about("on_hold", Value::Null), "unassigned");
+        assert_eq!(about("open", Value::Null), "unassigned");
+    }
+
+    /// A comment a batch lists that another than the batch's actor wrote begins with its author's
+    /// handle, followed for one a migration made by the words that say so.
+    #[test]
+    fn a_batchs_comment_a_migration_made_says_so_after_its_authors_handle() {
+        let comment = json!({"author": "a", "author_handle": "impl-bob", "content": "waits for the merge"});
+        let mut carried = comment.clone();
+        carried["migrated"] = json!("ankurah-0.10/hold-reason");
+        let listed = |comment: Value| listed_text(&json!({"comment": comment}), Some("b"), false);
+        assert_eq!(listed(comment), "\n    @impl-bob: waits for the merge");
+        assert_eq!(listed(carried), "\n    @impl-bob, carried over at the migration: waits for the merge");
     }
 
     /// The words of every command that runs (`task create`, `inbox` and `inbox pop`), for the

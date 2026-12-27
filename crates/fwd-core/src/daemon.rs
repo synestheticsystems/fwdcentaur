@@ -35,6 +35,7 @@ pub use holder::{lock_holder, LockHolder};
 use crate::daemon_socket;
 use crate::project::{Checkout, NamedProject, Paths};
 use crate::project_graph::ProjectGraph;
+use ankurah::error::NodeReadinessError;
 use ankurah::signals::{Subscribe, SubscriptionGuard};
 use ankurah::{policy::DEFAULT_CONTEXT, Node, PermissiveAgent};
 use ankurah_storage_sqlite::{SqliteConnectionManager, SqliteStorageEngine};
@@ -430,15 +431,16 @@ async fn ephemeral_store() -> Result<SqliteStorageEngine> {
     SqliteStorageEngine::new(pool).await
 }
 
-/// Joins a new ephemeral node to the daemon `pf` names through `project`'s socket, waits until it
-/// is ready, and opens the project's graph. The node is ready once the daemon has answered its
-/// first queries (Ankurah's catalog of the models), for as long as that takes while the socket is
-/// open; a daemon that stops
-/// before answering them ends the wait with [`Lost`], within [`LOST_AFTER`]. Until 2026-09-30 that
-/// wait had no end: the socket client retried the old port and the queries waited for a daemon
-/// that had moved elsewhere, and a command caught there never ended (task tXSgMMXC). From the
-/// moment the node is ready, the client records every close of its socket, for a command that
-/// writes ([`Client::while_writing`]).
+/// Joins a new ephemeral node to the daemon `pf` names through `project`'s socket, within `timeout`,
+/// waits until it is ready, and opens the project's graph. The node is ready once the daemon has
+/// answered its first queries (Ankurah's catalog of the components) and it holds every definition
+/// they gave, which takes the command well under a second of a processor's time and so, where
+/// builds share the processors, several seconds by the clock: that wait has a bound of its own,
+/// [`READY_TIMEOUT`], and not the connection's. A daemon that stops before answering them ends it
+/// with [`Lost`], within [`LOST_AFTER`]. Until 2026-09-30 it had no end: the socket client retried
+/// the old port and the queries waited for a daemon that had moved elsewhere, and a command caught
+/// there never ended (task tXSgMMXC). From the moment the node is ready, the client records every
+/// close of its socket, for a command that writes ([`Client::while_writing`]).
 pub async fn connect(paths: &Paths, pf: &PortFile, project: &NamedProject, timeout: Duration) -> Result<Client> {
     let port = pf.port;
     let storage = ephemeral_store().await?;
@@ -451,12 +453,9 @@ pub async fn connect(paths: &Paths, pf: &PortFile, project: &NamedProject, timeo
         .await
         .map_err(|_| anyhow!("timed out connecting to the daemon on port {port}"))?
         .map_err(|e| anyhow!("daemon connection failed: {e}"))?;
-    tokio::time::timeout(timeout, node.system.wait_system_ready())
-        .await
-        .map_err(|_| anyhow!("timed out waiting for the daemon's system on port {port}"))?
-        .map_err(|e| anyhow!("the daemon's system is not ready: {e}"))?;
     let port_file = paths.port_file();
     let opened = async {
+        ready_within(READY_TIMEOUT, node.wait_ready(), port).await?;
         let ctx = node.context_async(DEFAULT_CONTEXT).await?;
         ProjectGraph::open(ctx, project.id)
             .await
@@ -482,6 +481,19 @@ pub async fn connect(paths: &Paths, pf: &PortFile, project: &NamedProject, timeo
     Ok(Client { node, ws, graph, port, pf: pf.clone(), project: project.id, port_file, closed, _closes })
 }
 
+/// Waits for `ready`, the readiness of this command's node, for no longer than `bound`: the daemon
+/// on `port` that keeps the socket open and answers nothing is named as the one that did not answer.
+async fn ready_within(
+    bound: Duration,
+    ready: impl Future<Output = std::result::Result<(), NodeReadinessError>>,
+    port: u16,
+) -> Result<()> {
+    tokio::time::timeout(bound, ready)
+        .await
+        .map_err(|_| anyhow!("the daemon on port {port} did not answer this command's first queries within {bound:?}"))?
+        .context("this command's node did not become ready")
+}
+
 #[derive(Debug, Clone)]
 pub enum Autostart {
     Never,
@@ -489,6 +501,10 @@ pub enum Autostart {
 }
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
+/// How long a command waits for its node to be ready once it has joined the daemon ([`connect`]):
+/// longer than [`LOST_AFTER`], so that a daemon that went away is said to have, and this bound ends
+/// the wait for one alone that keeps the socket open and answers nothing.
+const READY_TIMEOUT: Duration = Duration::from_secs(60);
 const START_DEADLINE: Duration = Duration::from_secs(10);
 const POLL: Duration = Duration::from_millis(100);
 
@@ -530,7 +546,10 @@ pub async fn ensure_running(paths: &Paths, autostart: &Autostart) -> Result<Runn
     // its process ends), or wedged; spawning another would only make the newcomer exit, so this
     // waits, and spawns once the lock comes free without an answer. It spawns at most once, so a
     // daemon that fails at start is reported rather than retried. At the deadline it reports who
-    // holds the lock ([`classify`]). Pids are never killed on the strength of a file.
+    // holds the lock ([`classify`]), but does not name the daemon it spawned itself while that one has
+    // not begun to listen: a large store takes longer than the deadline to open, and to name the daemon
+    // would hand the line that ends it to the command that asked for it. Pids are never killed on the
+    // strength of a file.
     let mut spawned = false;
     let deadline = Instant::now() + START_DEADLINE;
     loop {
@@ -549,6 +568,9 @@ pub async fn ensure_running(paths: &Paths, autostart: &Autostart) -> Result<Runn
         if Instant::now() >= deadline {
             let log = paths.log_path();
             return Err(match classify(paths, &bootstrap, &unanswered)? {
+                LockHeld::Named(daemon) if spawned && daemon.why == Unreached::NotListening => {
+                    NotStarted::StillStarting { log }.into()
+                }
                 LockHeld::Named(daemon) => daemon.into(),
                 LockHeld::Unnamed => NotStarted::Unnamed { log }.into(),
                 LockHeld::Free if spawned => NotStarted::Ended { log }.into(),
@@ -565,15 +587,19 @@ pub async fn ensure_running(paths: &Paths, autostart: &Autostart) -> Result<Runn
 
 /// What a launcher that waited the whole start deadline for the bootstrap lock reports: the
 /// daemon, should one answer now; else the daemon the lifetime lock's record names, behind a probe
-/// that has just failed; else that another command has held the bootstrap lock all along.
+/// that has just failed; else that another command has held the bootstrap lock all along, which is said
+/// also of a daemon that has not begun to listen: whoever holds that lock is starting it, on a large
+/// store for longer than a command waits, and to name it would hand the line that ends it to every
+/// command that waits. One stuck there with nobody starting it is named by the command that then takes
+/// the lock.
 async fn gave_up_on_bootstrap(paths: &Paths) -> Result<Running> {
     let unanswered = match probe(paths).await? {
         Probe::Answering(running) => return Ok(running),
         Probe::Unanswered(unanswered) => unanswered,
     };
     Err(match not_answering(paths, &unanswered)? {
-        Some(daemon) => daemon.into(),
-        None => NotStarted::BootstrapHeld { path: paths.bootstrap_lock() }.into(),
+        Some(daemon) if daemon.why != Unreached::NotListening => daemon.into(),
+        _ => NotStarted::BootstrapHeld { path: paths.bootstrap_lock() }.into(),
     })
 }
 
@@ -589,6 +615,9 @@ pub enum NotStarted {
     /// At the start deadline, a process that names no daemon holds the lifetime lock.
     #[error("{}; see {}", Unnamed, .log.display())]
     Unnamed { log: PathBuf },
+    /// At the start deadline, the daemon this command started has not begun to listen.
+    #[error("the daemon this command started is not answering yet: {}; ask again, or see {}", Unreached::NotListening, .log.display())]
+    StillStarting { log: PathBuf },
     /// The daemon this command started ended before it answered.
     #[error("the daemon this command started ended before it answered; see {}", .log.display())]
     Ended { log: PathBuf },

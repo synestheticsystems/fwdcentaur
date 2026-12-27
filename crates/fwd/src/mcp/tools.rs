@@ -471,7 +471,7 @@ mod tests {
         assert_eq!(create.schema["required"], json!(["project", "title"]));
         let list = tool("task list");
         let props = list.schema["properties"].as_object().unwrap();
-        // The model's enums parse from their words, as the CLI takes them, which name no list.
+        // The components' enums parse from their words, as the CLI takes them, which name no list.
         assert_eq!(props["status"]["type"], "string");
         assert_eq!(props["limit"]["type"], "integer");
         assert_eq!(props["limit"]["default"], 50);

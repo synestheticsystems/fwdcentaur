@@ -2,9 +2,8 @@
 //! (docs/design/cli.md, "Global flags"): it reads as any principal does, a command that writes
 //! work into the project is refused with the command that selects a role and writes nothing, and
 //! once it has selected one what it writes is in the graph under its handle. An agent names itself
-//! with a role, so no command makes one without: a graph holds one from before the fixed roles,
-//! its role never selected or stored as a word outside the set, and each test writes one through
-//! a client.
+//! with a role, so no command makes one without: each test writes one through a client, its role
+//! never selected or stored as a word outside the set.
 
 use ankurah::policy::DEFAULT_CONTEXT;
 use anyhow::{anyhow, Result};
@@ -98,18 +97,17 @@ impl Drop for Scratch {
     }
 }
 
-/// The principal as a build before the fixed roles (2026-09-29) stored it: its role one of the
-/// words that build stored, `supervisor` among them, which this build's `AgentRole` does not read,
-/// and of what a principal has gained since only the project it names. It is the same collection
-/// as `fwd_core::model::Principal`, so what it writes is what a graph from then holds.
-mod before {
+/// A principal whose role is stored as a word that `AgentRole` may not read, and which leaves out
+/// what a principal need not say: a component of the name of `fwd_core::model::Principal`, so that it
+/// is read as one, with fewer properties.
+mod sparse {
     use ankurah::property::Ref;
-    use ankurah::Model;
+    use ankurah::Component;
     use fwd_core::model::{PrincipalKind, Project};
     use serde::{Deserialize, Serialize};
 
-    #[derive(Model, Debug, Clone, Serialize, Deserialize)]
-    #[model(no_ffi)]
+    #[derive(Component, Debug, Clone, Serialize, Deserialize)]
+    #[component(no_ffi)]
     pub struct Principal {
         pub project: Ref<Project>,
         #[active_type(LWW)]
@@ -139,9 +137,8 @@ async fn an_agent_that_never_selected_a_role_reads_but_writes_nothing_until_it_s
     reads_but_writes_nothing_until_it_selects_a_role(&s, "impl-bare")
 }
 
-/// An agent whose stored role is a word outside the set, as a build before the fixed roles stored
-/// `supervisor`, holds none this build reads: it reads, and writes nothing until it selects one of
-/// the set, as an agent that never selected one does
+/// An agent whose stored role, `supervisor`, is a word outside the set holds none that is read: it
+/// reads, and writes nothing until it selects one of the set, as an agent that never selected one does
 /// ([`reads_but_writes_nothing_until_it_selects_a_role`]).
 #[tokio::test(flavor = "multi_thread")]
 async fn an_agent_whose_stored_role_is_outside_the_set_reads_but_writes_nothing_until_it_selects_one() -> Result<()> {
@@ -151,11 +148,11 @@ async fn an_agent_whose_stored_role_is_outside_the_set_reads_but_writes_nothing_
         .while_writing(async {
             let trx = client.node.context_async(DEFAULT_CONTEXT).await?.begin();
             let made = trx
-                .create(&before::Principal {
+                .create(&sparse::Principal {
                     project: client.graph.project(),
                     kind: PrincipalKind::Agent,
-                    handle: "supervisor-old".into(),
-                    display_name: "supervisor-old".into(),
+                    handle: "impl-odd".into(),
+                    display_name: "impl-odd".into(),
                     auth_subject: None,
                     agent_role: Some("supervisor".into()),
                     active: true,
@@ -174,7 +171,7 @@ async fn an_agent_whose_stored_role_is_outside_the_set_reads_but_writes_nothing_
     let unread = stored.agent_role().expect_err("this build reads the stored role").to_string();
     assert!(unread.contains("supervisor"), "the word it does not read: {unread}");
     drop(client);
-    reads_but_writes_nothing_until_it_selects_a_role(&s, "supervisor-old")
+    reads_but_writes_nothing_until_it_selects_a_role(&s, "impl-odd")
 }
 
 /// What holds of `agent`, an agent of the scratch project that holds no role: its comment on a task
