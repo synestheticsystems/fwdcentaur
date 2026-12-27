@@ -5,8 +5,9 @@ use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 
 use super::OldBuildError;
-use crate::folder::{io, DataFolder, FolderError, TemporaryFolder};
-use crate::program::{Program, Running};
+use crate::files::folder::{DataFolder, FolderError, TemporaryFolder};
+use crate::files::FileError;
+use crate::program::{Program, ProgramError, Running};
 
 type Places = [(&'static str, &'static str); 5];
 /// The variables by which fwd finds every folder that it works in, each with the name of that folder in the copy.
@@ -37,7 +38,7 @@ impl ServedCopy {
         folder.copy_to_be_served(&copy.path().join(DATA))?;
         for (_, name) in PLACES.into_iter().filter(|(_, name)| *name != DATA) {
             let path = copy.path().join(name);
-            fs::create_dir(&path).map_err(io(&path))?;
+            fs::create_dir(&path).map_err(FileError::at(&path))?;
         }
         Ok(Self { environment: environment(copy.path(), PLACES)?, folder: copy })
     }
@@ -52,12 +53,12 @@ impl ServedCopy {
     ) -> Result<Running, OldBuildError> {
         let file = |kind| {
             let path = self.printed_at(name, kind);
-            File::create(&path).map_err(io(&path))
+            File::create(&path).map_err(FileError::at(&path))
         };
         let mut command = program.command();
         command.args(arguments).env_clear().env("PATH", "/usr/bin:/bin").envs(self.environment.iter().cloned());
         command.current_dir(self.folder.path()).stdout(file("out")?).stderr(file("err")?);
-        Ok(Running::start(command).map_err(io(&program.path))?)
+        Ok(Running::start(command).map_err(FileError::at(&program.path)).map_err(ProgramError::from)?)
     }
 
     pub fn serve(&self, program: &Program) -> Result<Running, OldBuildError> {
@@ -77,10 +78,10 @@ impl ServedCopy {
     }
 
     /// What the program that was started under `name` printed, and what it said on the error stream.
-    pub fn printed(&self, name: &str) -> Result<[Vec<u8>; 2], FolderError> {
+    pub fn printed(&self, name: &str) -> Result<[Vec<u8>; 2], FileError> {
         let [out, err] = ["out", "err"].map(|kind| {
             let path = self.printed_at(name, kind);
-            fs::read(&path).map_err(io(&path))
+            fs::read(&path).map_err(FileError::at(&path))
         });
         Ok([out?, err?])
     }
@@ -99,8 +100,8 @@ impl ServedCopy {
 fn environment(copy: &Path, places: Places) -> Result<Vec<(&'static str, PathBuf)>, OldBuildError> {
     let place = |(variable, name)| {
         let path = copy.join(name);
-        let stands = fs::canonicalize(&path).map_err(io(&path))?;
-        match stands.parent() == Some(&fs::canonicalize(copy).map_err(io(copy))?) {
+        let stands = fs::canonicalize(&path).map_err(FileError::at(&path))?;
+        match stands.parent() == Some(&fs::canonicalize(copy).map_err(FileError::at(copy))?) {
             true => Ok((variable, stands)),
             false => Err(OldBuildError::Elsewhere { variable, path: stands }),
         }

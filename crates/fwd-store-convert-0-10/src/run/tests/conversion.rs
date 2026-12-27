@@ -7,7 +7,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use super::*;
 use crate::carry::c8df01cc::shapes::Id32;
 use crate::converted::{tables, Converted, FIXTURE, UNMARKED};
-use crate::folder::STORE_SIGNPOST;
+use crate::files::folder::STORE_SIGNPOST;
 use crate::fwd::commons::table::TABLE;
 use crate::stand_in::StandIn;
 
@@ -321,7 +321,9 @@ fn a_folder_to_make_that_is_there_or_overlaps_another_is_refused_before_anything
     }
     assert!(matches!(refused(to, to), FolderError::Overlap { .. }));
     let given = Given { judge: asked.scratch.path().join("no judge"), ..asked.given.clone() };
-    assert!(matches!(convert(&given, Stop::NEVER), Err(RunError::Folder(FolderError::Io { .. }))));
+    assert!(
+        matches!(convert(&given, Stop::NEVER), Err(RunError::Program(ProgramError::File(file))) if file.path == given.judge)
+    );
     assert!(everything_in(asked.scratch.path()) == before);
     assert!(asked.old_fwd.calls().is_empty());
 }

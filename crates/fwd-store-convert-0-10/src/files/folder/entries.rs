@@ -1,7 +1,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use super::{io, FolderError};
+use super::FolderError;
+use crate::files::FileError;
 
 /// What is in a folder at any depth, by the paths from it, each folder before what is in it.
 #[derive(Debug, Default)]
@@ -21,10 +22,10 @@ impl Entries {
     fn add(&mut self, folder: &Path, inside: &Path) -> Result<(), FolderError> {
         let path = folder.join(inside);
         let found = fs::read_dir(&path).and_then(|found| found.collect::<Result<Vec<_>, _>>());
-        let mut found = found.map_err(io(&path))?;
+        let mut found = found.map_err(FileError::at(&path))?;
         found.sort_by_key(|entry| entry.file_name());
         for entry in found {
-            let kind = entry.file_type().map_err(io(&entry.path()))?;
+            let kind = entry.file_type().map_err(FileError::at(&entry.path()))?;
             let inside = inside.join(entry.file_name());
             if kind.is_dir() {
                 self.folders.push(inside.clone());

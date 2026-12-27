@@ -10,7 +10,7 @@ use tempfile::TempDir;
 use crate::carry::c8df01cc::shapes::Id32;
 use crate::carry::c8df01cc::store::OldStore;
 use crate::carry::c8df01cc::survey::{Survey, SurveyError};
-use crate::folder::sha256_of;
+use crate::files::sha256_of;
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../fixtures/store-c8df01cc")

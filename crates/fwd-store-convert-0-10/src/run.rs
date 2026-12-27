@@ -8,14 +8,15 @@ use std::time::Duration;
 use crate::carry::c8df01cc::store::OldStore;
 use crate::carry::c8df01cc::survey::{Survey, SurveyError};
 use crate::carry::new_store::{self, NewStoreError};
-use crate::folder::{sha256_of, DataFolder, FolderError, TemporaryFolder, NEW_STORE, OLD_STORE};
+use crate::files::folder::{DataFolder, FolderError, TemporaryFolder, NEW_STORE, OLD_STORE};
+use crate::files::{sha256_of, FileError};
 use crate::fwd::checkouts::{Checkouts, CheckoutsError};
 use crate::fwd::commons::{Minted, OfTwoCommits};
 use crate::fwd::former::known::known;
 use crate::fwd::{Conversion, Refusals};
 use crate::judge::{self, JudgeError, Pair};
 use crate::old_build::{OldBuild, OldBuildError};
-use crate::program::Program;
+use crate::program::{Program, ProgramError};
 use crate::report::{Report, ReportError, Run, StoreCopyError};
 use crate::stop::{Stop, Stopped};
 
@@ -25,6 +26,10 @@ pub enum RunError {
     Table(#[from] OfTwoCommits),
     #[error(transparent)]
     Folder(#[from] FolderError),
+    #[error(transparent)]
+    Program(#[from] ProgramError),
+    #[error(transparent)]
+    File(#[from] FileError),
     #[error(transparent)]
     Report(#[from] ReportError),
     #[error(transparent)]
@@ -102,8 +107,7 @@ pub fn convert(given: &Given, stop: Stop) -> Result<String, RunError> {
     let to = folder.new_beside(&given.to, &[])?;
     let report = folder.new_beside(&given.report, &[&to])?;
     let [old_fwd, judge] = [Program::at(&given.old_fwd)?, Program::at(&given.judge)?];
-    let this = std::env::current_exe().map_err(|error| FolderError::Io { path: "this program".into(), error })?;
-    run.used(concat!(env!("CARGO_PKG_NAME"), " ", env!("CARGO_PKG_VERSION")), &sha256_of(&this)?);
+    run.used(concat!(env!("CARGO_PKG_NAME"), " ", env!("CARGO_PKG_VERSION")), &Program::this()?.sha256);
     let limit = given.old_fwd_limit;
     run.used(format!("the old build of fwd, each call of which has {} seconds", limit.as_secs()), &old_fwd.sha256);
     run.used("the judge", &judge.sha256);

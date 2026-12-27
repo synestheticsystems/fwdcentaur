@@ -16,8 +16,9 @@ use std::time::{Duration, Instant};
 
 pub use self::answer::Unlike;
 use self::copy::ServedCopy;
-use crate::folder::{DataFolder, FolderError};
-use crate::program::{in_words, Program, Running, Waiting};
+use crate::files::folder::{DataFolder, FolderError};
+use crate::files::FileError;
+use crate::program::{in_words, Program, ProgramError, Running, Waiting};
 use crate::stop::Stop;
 
 #[derive(Debug, thiserror::Error)]
@@ -44,6 +45,10 @@ pub enum OldBuildError {
     DaemonStays(Duration),
     #[error(transparent)]
     Folder(#[from] FolderError),
+    #[error(transparent)]
+    File(#[from] FileError),
+    #[error(transparent)]
+    Program(#[from] ProgramError),
     #[error(transparent)]
     Waiting(#[from] Waiting),
 }

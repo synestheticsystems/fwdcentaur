@@ -3,7 +3,7 @@
 use tempfile::TempDir;
 
 use super::*;
-use crate::folder::sha256_of;
+use crate::files::sha256_of;
 use crate::fwd::commons::table::TABLE;
 use crate::stand_in::StandIn;
 

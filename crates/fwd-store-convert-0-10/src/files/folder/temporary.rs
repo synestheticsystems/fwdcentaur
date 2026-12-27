@@ -4,7 +4,8 @@ use std::mem;
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
-use super::{io, is_there, FolderError};
+use super::{is_there, FolderError};
+use crate::files::FileError;
 
 /// A folder that a run makes for its own work, beside the destination and under a name that no fwd reads. Its
 /// owner alone can read it. However the run ends, it is removed with all that is in it, unless it became the
@@ -23,7 +24,7 @@ impl TemporaryFolder {
         let mut path = destination.as_os_str().to_owned();
         path.push(format!(".{work}-{}", std::process::id()));
         let path = PathBuf::from(path);
-        DirBuilder::new().mode(0o700).create(&path).map_err(io(&path))?;
+        DirBuilder::new().mode(0o700).create(&path).map_err(FileError::at(&path))?;
         Ok(Self { path })
     }
 
@@ -33,13 +34,13 @@ impl TemporaryFolder {
 
     /// Gives the folder the name `destination`, where nothing is yet, and the permissions of `like`.
     pub fn become_the(self, destination: &Path, like: &Path) -> Result<(), FolderError> {
-        let permissions: Permissions = fs::metadata(like).map_err(io(like))?.permissions();
-        fs::set_permissions(&self.path, permissions).map_err(io(&self.path))?;
+        let permissions: Permissions = fs::metadata(like).map_err(FileError::at(like))?.permissions();
+        fs::set_permissions(&self.path, permissions).map_err(FileError::at(&self.path))?;
         // A rename would take the place of an empty folder.
         if is_there(destination)? {
             return Err(FolderError::Exists(destination.to_owned()));
         }
-        fs::rename(&self.path, destination).map_err(io(destination))?;
+        fs::rename(&self.path, destination).map_err(FileError::at(destination))?;
         mem::forget(self);
         Ok(())
     }

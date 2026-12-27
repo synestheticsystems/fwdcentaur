@@ -153,10 +153,7 @@ fn a_destination_or_a_report_inside_or_around_another_folder_of_the_run_is_refus
     assert_eq!(overlap(&data, &[]), ("the same folder as", data));
     assert_eq!(overlap(&destination, &[&destination]), ("the same folder as", destination.clone()));
     let inside = destination.join("report");
-    assert!(
-        matches!(folder.new_beside(&inside, &[&destination]), Err(FolderError::Io { .. })),
-        "no folder to be in yet"
-    );
+    assert!(matches!(folder.new_beside(&inside, &[&destination]), Err(FolderError::File(_))), "no folder to be in yet");
 }
 
 // ---- What is read of a folder, and whether it stays as it was ----

@@ -6,7 +6,8 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use super::entries::Entries;
-use super::{io, is_of_a_project, DataFolder, FolderError, ANCHORS, DAEMON_SETTINGS, OLD_STORE};
+use super::{is_of_a_project, DataFolder, FolderError, ANCHORS, DAEMON_SETTINGS, OLD_STORE};
+use crate::files::FileError;
 
 /// What a converted folder has at `store.sqlite`. Its first line tells a build of fwd that the store is in the
 /// file that it names, and is the same in every such folder. What follows is for a person who opens the file.
@@ -29,7 +30,7 @@ impl DataFolder {
     /// left out: by them it would listen on the port of the one that served the folder, and maybe to the
     /// network, and a page or a command that waits for that one would write into the copy.
     pub fn copy_to_be_served(&self, to: &Path) -> Result<(), FolderError> {
-        fs::create_dir(to).map_err(io(to))?;
+        fs::create_dir(to).map_err(FileError::at(to))?;
         self.carry(to, |file| match file == Path::new(DAEMON_SETTINGS) {
             true => Becomes::Nothing,
             false => Becomes::Same,
@@ -57,14 +58,14 @@ impl DataFolder {
         let Entries { folders, files } = Entries::of(&self.path)?;
         for folder in &folders {
             let to = to.join(folder);
-            fs::create_dir(&to).map_err(io(&to))?;
+            fs::create_dir(&to).map_err(FileError::at(&to))?;
         }
         for file in &files {
             let (from, to) = (self.path.join(file), to.join(file));
             match becomes(file) {
-                Becomes::Same => _ = fs::copy(&from, &to).map_err(io(&to))?,
+                Becomes::Same => _ = fs::copy(&from, &to).map_err(FileError::at(&to))?,
                 Becomes::Text(text) => {
-                    fs::write(&to, text).map_err(io(&to))?;
+                    fs::write(&to, text).map_err(FileError::at(&to))?;
                     give_permissions(&from, &to)?;
                 }
                 Becomes::Nothing => {}
@@ -79,11 +80,11 @@ impl DataFolder {
 
     /// Gives `store` the permissions of this folder's own.
     pub fn give_store_permissions(&self, store: &Path) -> Result<(), FolderError> {
-        give_permissions(&self.store(), store)
+        Ok(give_permissions(&self.store(), store)?)
     }
 }
 
-fn give_permissions(from: &Path, to: &Path) -> Result<(), FolderError> {
-    let permissions = fs::metadata(from).map_err(io(from))?.permissions();
-    fs::set_permissions(to, permissions).map_err(io(to))
+fn give_permissions(from: &Path, to: &Path) -> Result<(), FileError> {
+    let permissions = fs::metadata(from).map_err(FileError::at(from))?.permissions();
+    fs::set_permissions(to, permissions).map_err(FileError::at(to))
 }

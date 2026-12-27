@@ -2,14 +2,13 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use crate::folder::{sha256_of, FolderError, NEW_STORE};
+use crate::files::folder::NEW_STORE;
+use crate::files::{sha256_of, FileError};
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreCopyError {
-    #[error("copying the new store into the report, {path}: {error}")]
-    Io { path: PathBuf, error: io::Error },
-    #[error(transparent)]
-    Folder(#[from] FolderError),
+    #[error("copying the new store into the report, {0}")]
+    File(#[from] FileError),
     #[error("the copy of the new store in the report has the SHA-256 {copy}, and the store has {store}")]
     Unlike { copy: String, store: String },
 }
@@ -30,13 +29,13 @@ impl StoreCopy {
             is_kept: false,
         };
         let [copy, sum] = &made.files;
-        fs::copy(store, copy).map_err(|error| StoreCopyError::Io { path: copy.clone(), error })?;
+        fs::copy(store, copy).map_err(FileError::at(copy))?;
         let copied = sha256_of(copy)?;
         if copied != sha256 {
             return Err(StoreCopyError::Unlike { copy: copied, store: sha256.to_owned() });
         }
         let line = format!("{copied}  {NEW_STORE}\n");
-        fs::write(sum, line).map_err(|error| StoreCopyError::Io { path: sum.clone(), error })?;
+        fs::write(sum, line).map_err(FileError::at(sum))?;
         Ok(made)
     }
 

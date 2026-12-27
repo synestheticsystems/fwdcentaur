@@ -11,12 +11,12 @@ use std::io::{self, Read};
 use std::path::{Component, Path, PathBuf};
 
 use serde::Deserialize;
-use sha2::{Digest, Sha256};
 
 pub use self::carried::STORE_SIGNPOST;
 use self::entries::Entries;
 pub use self::temporary::TemporaryFolder;
 use crate::carry::c8df01cc::store::{open_immutable, SIDECARS};
+use crate::files::{sha256_of, FileError};
 
 /// The store of a folder fwd wrote before Ankurah 0.10. A folder that was carried over holds a text
 /// file of this name, which tells an older build that the store is elsewhere.
@@ -62,8 +62,8 @@ pub enum FolderError {
     Exists(PathBuf),
     #[error("{made} is {relation} {other}")]
     Overlap { made: PathBuf, relation: &'static str, other: PathBuf },
-    #[error("{path}: {error}")]
-    Io { path: PathBuf, error: io::Error },
+    #[error(transparent)]
+    File(#[from] FileError),
     #[error("reading {path}: {error}")]
     Sqlite { path: PathBuf, error: rusqlite::Error },
 }
@@ -90,7 +90,7 @@ impl DataFolder {
         if !path.join(INDEX).is_file() {
             return Err(FolderError::NotDataFolder(path.to_owned()));
         }
-        let folder = Self { path: fs::canonicalize(path).map_err(io(path))? };
+        let folder = Self { path: fs::canonicalize(path).map_err(FileError::at(path))? };
         let (old, new) = (folder.store(), folder.path.join(NEW_STORE));
         if !old.is_file() {
             return Err(FolderError::NoStore(old));
@@ -125,7 +125,7 @@ impl DataFolder {
             id: String,
         }
         let path = self.path.join(INDEX);
-        let index = fs::read_to_string(&path).map_err(io(&path))?;
+        let index = fs::read_to_string(&path).map_err(FileError::at(&path))?;
         let index: Index = toml::from_str(&index).map_err(|error| FolderError::Index { path, error: error.into() })?;
         Ok(index.project.into_iter().map(|project| project.id).collect())
     }
@@ -135,7 +135,7 @@ impl DataFolder {
         let files = Entries::of(&self.path)?.files.into_iter().filter(|file| is_of_a_project(file, CHECKOUTS));
         let read = |file: PathBuf| {
             let path = self.path.join(&file);
-            Ok((file, fs::read_to_string(&path).map_err(io(&path))?))
+            Ok((file, fs::read_to_string(&path).map_err(FileError::at(&path))?))
         };
         files.map(read).collect()
     }
@@ -184,7 +184,7 @@ impl DataFolder {
             return Err(FolderError::Exists(made.to_owned()));
         };
         let parent = if parent.as_os_str().is_empty() { Path::new(".") } else { parent };
-        let made = fs::canonicalize(parent).map_err(io(parent))?.join(name);
+        let made = fs::canonicalize(parent).map_err(FileError::at(parent))?.join(name);
         for other in std::iter::once(self.path.as_path()).chain(others.iter().copied()) {
             let relation = match (made.starts_with(other), other.starts_with(&made)) {
                 (true, true) => "the same folder as",
@@ -208,27 +208,19 @@ fn is_of_a_project(file: &Path, name: &str) -> bool {
         if *projects == OsStr::new("projects") && *last == OsStr::new(name))
 }
 
-/// In lower-case hex.
-pub fn sha256_of(path: &Path) -> Result<String, FolderError> {
-    let mut sum = Sha256::new();
-    let mut file = fs::File::open(path).map_err(io(path))?;
-    io::copy(&mut file, &mut sum).map_err(io(path))?;
-    Ok(format!("{:x}", sum.finalize()))
-}
-
 /// Whether anything has this name, a link that leads nowhere included.
 fn is_there(path: &Path) -> Result<bool, FolderError> {
     match fs::symlink_metadata(path) {
         Ok(_) => Ok(true),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(io(path)(error)),
+        Err(error) => Err(FileError::at(path)(error).into()),
     }
 }
 
 fn is_database(path: &Path) -> Result<bool, FolderError> {
     let mut header = Vec::new();
-    let file = fs::File::open(path).map_err(io(path))?;
-    file.take(SQLITE_HEADER.len() as u64).read_to_end(&mut header).map_err(io(path))?;
+    let file = fs::File::open(path).map_err(FileError::at(path))?;
+    file.take(SQLITE_HEADER.len() as u64).read_to_end(&mut header).map_err(FileError::at(path))?;
     Ok(header == SQLITE_HEADER)
 }
 
@@ -239,10 +231,6 @@ fn is_ankurah_store(path: &Path) -> Result<bool, FolderError> {
     }
     const EVENTS: &str = "SELECT count(*) > 0 FROM sqlite_master WHERE type = 'table' AND name = '_ankurah_event'";
     open_immutable(path).map_err(sqlite)?.query_row(EVENTS, [], |row| row.get(0)).map_err(sqlite)
-}
-
-pub(crate) fn io(path: &Path) -> impl Fn(io::Error) -> FolderError + '_ {
-    move |error| FolderError::Io { path: path.to_owned(), error }
 }
 
 #[cfg(test)]

@@ -2,7 +2,7 @@
 //! See README.md.
 
 pub mod carry;
-pub mod folder;
+pub mod files;
 pub mod fwd;
 pub mod judge;
 pub mod old_build;

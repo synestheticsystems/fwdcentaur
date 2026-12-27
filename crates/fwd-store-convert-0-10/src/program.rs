@@ -1,5 +1,6 @@
 //! The programs that a run is given and starts.
 
+use std::env;
 use std::io;
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::path::{self, Path, PathBuf};
@@ -7,7 +8,7 @@ use std::process::{Child, Command, ExitStatus, Stdio};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::folder::{sha256_of, FolderError};
+use crate::files::{sha256_of, FileError};
 use crate::stop::{Stop, Stopped};
 
 /// A program, with the SHA-256 of its file by which a report names it.
@@ -17,11 +18,24 @@ pub struct Program {
     pub sha256: String,
 }
 
+#[derive(Debug, thiserror::Error)]
+pub enum ProgramError {
+    #[error(transparent)]
+    File(#[from] FileError),
+    #[error("this program: {0}")]
+    This(io::Error),
+}
+
 impl Program {
     /// The one at `path`, which is made absolute: a program can be started in another folder than this one.
-    pub fn at(path: &Path) -> Result<Self, FolderError> {
-        let path = path::absolute(path).map_err(|error| FolderError::Io { path: path.to_owned(), error })?;
+    pub fn at(path: &Path) -> Result<Self, ProgramError> {
+        let path = path::absolute(path).map_err(FileError::at(path))?;
         Ok(Self { sha256: sha256_of(&path)?, path })
+    }
+
+    /// The one that runs this.
+    pub fn this() -> Result<Self, ProgramError> {
+        Self::at(&env::current_exe().map_err(ProgramError::This)?)
     }
 
     pub fn command(&self) -> Command {
