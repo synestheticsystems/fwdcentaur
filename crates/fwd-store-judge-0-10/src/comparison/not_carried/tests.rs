@@ -4,7 +4,8 @@ use crate::store::{
     BuiltInComponent, BuiltInProperty, Component, Entries, Event, Id, Operation, Origin, Property, Value,
 };
 use crate::test_stores::carried::{
-    carried, creation, entries, faults, judged, own_property, partner, record, text_written, Events, OLD, TABLE,
+    carried, creation, entries, faults, general, judged, own_property, partner, record, text_written, Events, OLD,
+    TABLE,
 };
 
 /// One more event on `record`, which changes nothing.
@@ -125,16 +126,21 @@ fn a_moved_definition_whose_one_event_holds_more_than_the_definition_is_a_fault(
 }
 
 #[test]
-fn a_declaration_of_a_moved_property_by_another_component_must_be_carried() {
+fn a_declaration_of_a_moved_property_by_another_component_must_be_carried_and_name_what_that_is_now() {
     let title = own_property(&OLD, "task", "title");
     let scope = OLD.catalog.labelled("scope").next().unwrap();
     let mut old = Events::of(&OLD);
     let mut second = Event { operations: old.event(declaration_of(title)).operations.clone(), ..creation(Id([9; 32])) };
     entries(&mut second).insert(Property::BuiltIn(BuiltInProperty::Model), Some(Value::Reference(scope)));
+    let id = second.id;
     old.events.push(second);
     let old = old.store();
     // It names the property by what that is now, which no partner of the definition says.
     assert_eq!(faults(&old, &carried(&old).store()), [].into());
+    let mut names_another = carried(&old);
+    entries(names_another.event(partner(id)))
+        .insert(Property::BuiltIn(BuiltInProperty::Property), Some(Value::Reference(general("reason").1)));
+    assert_eq!(faults(&old, &names_another.store()), [Check::ReferenceDiffers].into());
     let found = faults(&old, &carried(&OLD).store());
     assert_eq!(found, [Check::OldRecordWithoutPartner, Check::OldEventWithoutPartner].into());
 }
