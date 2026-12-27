@@ -734,10 +734,11 @@ mod tests {
         assert!(trail.arrive(was, None, false));
         trail.fill(was, false);
         trail.renumber(&at(was), &at(now));
-        assert!(!trail.arrive(now, Some(at(was)), false), "it stays as the person made it");
+        assert!(!trail.arrive(now, Some(at(was)), true), "it stays as the person made it, whatever the page's size");
         assert_eq!(trail.opened.len(), 1, "one task, one panel");
         assert_eq!(trail.back(now, list()), list(), "and Back leads to the list, not to the task again");
-        // Where the page can tell at once, the route is put in place before the panel arrives.
+        // Where the page can tell at once, the trail is told before the panel has arrived by the
+        // former id.
         let mut trail = Trail::default();
         trail.renumber(&at(was), &at(now));
         trail.arrive(was, None, false);
@@ -759,10 +760,45 @@ mod tests {
             assert!(trail.arrive(a, Some(at(now)), true), "back at A");
             assert_eq!(trail.back(a, list()), list(), "whose way back is kept");
         }
-        // A decision the Decisions page's own list opened has no Back by either id.
+    }
+
+    #[test]
+    fn a_panel_stays_one_where_its_route_is_replaced_again_for_the_scope_before_it_arrives() {
+        // The address named task 1 and scope 7 by the ids they had before, 11 and 17, and the
+        // daemon answered for the scope once the route already named the task by its present id.
+        let (was, now) = (task(11), task(1));
+        let in_scope = |panel, scope| at(panel).with_scope(ScopeChoice::Scope(id(scope)));
+        let mut trail = Trail::default();
+        trail.arrive(was, None, false);
+        trail.renumber(&in_scope(was, 17), &in_scope(now, 17));
+        trail.renumber(&in_scope(now, 17), &in_scope(now, 7));
+        trail.arrive(now, Some(in_scope(was, 17)), true);
+        assert_eq!(trail.opened.len(), 1, "one task, one panel");
+        assert_eq!(trail.back(now, list()), list());
+    }
+
+    #[test]
+    fn a_panel_opened_from_another_page_after_its_former_id_was_left_unanswered_goes_back_to_that_page() {
+        // Task 1 came by the id 11 it had before, and the page put its present id in the route.
+        let (was, now) = (task(11), task(1));
+        let mut trail = Trail::default();
+        trail.arrive(was, None, false);
+        trail.renumber(&at(was), &at(now));
+        trail.arrive(now, Some(at(was)), true);
+        // It comes by that id again, and the person goes to the Inbox before the daemon answers,
+        // and opens the task from a card there.
+        trail.arrive(was, Some(list()), true);
+        assert!(trail.arrive(now, Some(Route::inbox()), true));
+        assert_eq!(trail.back(now, list()), Route::inbox());
+    }
+
+    #[test]
+    fn a_decision_without_back_has_none_under_its_former_id_or_its_present_one() {
+        // The Decisions page's own list opened it.
         let (was, now) = (decision(14), decision(4));
         let mut trail = Trail::default();
         trail.arrive(was, Some(decisions()), false);
+        assert!(!trail.holds(was));
         trail.renumber(&at(was), &at(now));
         assert!(!trail.arrive(now, Some(at(was)), false));
         assert!(!trail.holds(now));
