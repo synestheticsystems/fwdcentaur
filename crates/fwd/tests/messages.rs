@@ -320,9 +320,9 @@ async fn a_message_that_names_a_record_by_a_former_id_prints_its_name_and_its_pr
 }
 
 /// An edit that gives a message the text it has writes nothing, also where that text was written before
-/// its records were renumbered: typed with the ids they had then or with those they have now, it leaves
-/// the text as it is stored and no mark of an edit. One that changes a word is written, each record by
-/// the id it has now, and says by whom.
+/// its records were renumbered: typed with the ids they had then, whole or by their start, or with those
+/// they have now, it leaves the text as it is stored and no mark of an edit. One that changes a word is
+/// written, each record by the id it has now, and says by whom.
 #[tokio::test]
 async fn an_edit_that_changes_nothing_writes_nothing_where_the_text_names_a_record_by_a_former_id() -> Result<()> {
     let s = Simulator::new().await?;
@@ -334,9 +334,11 @@ async fn an_edit_that_changes_nothing_writes_nothing_where_the_text_names_a_reco
     let before = s.json(&["message", "show", &asked])?;
     assert_eq!((&before["content"], &before["edited"]), (&json!(text), &Value::Null));
 
-    let as_the_page_offers_it =
-        format!("Is [[{}]] in [[{}@worktree]]?", &task.to_base64()[..8], &file.to_base64()[..8]);
-    for typed in [&text, &as_the_page_offers_it] {
+    let by_starts = |task: EntityId, file: EntityId| {
+        format!("Is [[{}]] in [[{}@worktree]]?", &task.to_base64()[..8], &file.to_base64()[..8])
+    };
+    let (by_former_starts, by_present_starts) = (by_starts(was_task, was_file), by_starts(task, file));
+    for typed in [&text, &by_former_starts, &by_present_starts] {
         s.json(&["message", "edit", &asked, typed])?;
         assert_eq!(s.json(&["message", "show", &asked])?, before, "typed as {typed}");
     }
