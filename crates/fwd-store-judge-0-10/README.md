@@ -34,8 +34,8 @@ both are only read. Two runs on the same folders write the same report.
   database is refused, since what the log holds would be missed. Beside a project's `anchors.sqlite` in the old
   folder they are passed over, since nothing of it is carried.
 - What it says is of the stores it read. It takes the SHA-256 of both before it opens them, and looks at both
-  folders once more when everything is read. Where a store was written meanwhile, or a file came, went or stands
-  beside a database, it ends with status 2, names the file and leaves no verdict.
+  folders once more when everything is read. Where a store was written meanwhile, a file came or went, or one that
+  is refused stands beside a database, it ends with status 2, names the file and leaves no verdict.
 - The old format is read by shapes written out here (`src/store/format/old.rs`), since no published
   Ankurah reads it. The new one is read by the types that 0.10.2 publishes.
 - `--definitions` is the table that gives each definition the Commons minted, by its id in the old store,

@@ -54,7 +54,7 @@ impl DataFolder {
         let listing = Listing::of(path)?;
         for file in &listing.files {
             let name = file.to_string_lossy();
-            let not_closed = database_beside(&name).is_some_and(|name| listing.files.contains(Path::new(name)));
+            let not_closed = database_beside(&name).is_some_and(|database| listing.files.contains(Path::new(database)));
             let would_be_missed = side == Side::New || !matches!(becomes(file), Becomes::Nothing);
             if not_closed && would_be_missed {
                 return Err(FileError::NotClosed(path.join(file)).into());
