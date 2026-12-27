@@ -1,6 +1,7 @@
 //! The definitions a store holds of its components and properties, as its own records state them.
 
 use std::collections::BTreeMap;
+use std::fmt;
 
 use super::{Fault, Faults, Record};
 use crate::carry::c8df01cc::shapes::{EventBody, Id32, ModelId, PropertyId, SystemModel, SystemProperty, Value};
@@ -16,6 +17,16 @@ pub enum ComponentName {
     Minted(Id32),
     /// By the label of its definition, which a node made.
     NodeMade(String),
+}
+
+impl fmt::Display for ComponentName {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::BuiltIn(system) => write!(f, "system:{system:?}"),
+            Self::Minted(id) => fmt::Display::fmt(id, f),
+            Self::NodeMade(label) => f.write_str(label),
+        }
+    }
 }
 
 /// A component's definition, as its catalog record's present values state it.

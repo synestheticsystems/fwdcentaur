@@ -147,7 +147,8 @@ fn a_word_that_earlier_events_alone_hold_is_listed_and_refuses_nothing() {
 fn the_store_that_was_not_migrated_is_refused_for_a_role_and_for_intentions_of_an_older_shape() {
     let survey = fixture::survey("unmigrated");
     let unknown = unknown_of(&survey, &known(&survey));
-    let [Unknown::Word { word, records: 2, .. }, Unknown::PlacedOfNoKind { records: 3, first }] = unknown.as_slice()
+    let [Unknown::Word { word, records: 2, .. }, Unknown::PlacedOfNoKind { records: 3, first, .. }] =
+        unknown.as_slice()
     else {
         panic!("{unknown:?}")
     };
@@ -199,7 +200,9 @@ fn placed_records_with_no_mark_are_refused_with_their_count() {
     let mut placing = Placing::new();
     let first = placing.made.record(&[placing.place], &[]);
     placing.made.record(&[placing.place], &[]);
-    assert_eq!(placing.unknown(), Err(vec![Unknown::PlacedOfNoKind { records: 2, first }]));
+    let unknown = Unknown::PlacedOfNoKind { by: node_made("place"), records: 2, first };
+    assert!(unknown.to_string().starts_with("2 record(s) that the component place places carry no component "));
+    assert_eq!(placing.unknown(), Err(vec![unknown]));
 }
 
 #[test]
@@ -208,7 +211,9 @@ fn a_placed_record_with_two_marks_is_refused() {
     let (place, [one, other]) = (placing.place, placing.marks);
     placing.made.record(&[place, one], &[]);
     let first = placing.made.record(&[place, one, other], &[]);
-    assert_eq!(placing.unknown(), Err(vec![Unknown::PlacedOfSeveralKinds { records: 1, first }]));
+    let unknown = Unknown::PlacedOfSeveralKinds { by: node_made("place"), records: 1, first };
+    assert!(unknown.to_string().starts_with("1 record(s) that the component place places carry the components "));
+    assert_eq!(placing.unknown(), Err(vec![unknown]));
 }
 
 #[test]

@@ -44,12 +44,10 @@ pub enum Unknown {
     Component { component: String, records: usize, first: Id32 },
     #[error("{records} record(s) hold {word:?} under {property}, which is not one of its words; the first is {first}")]
     Word { property: String, word: String, records: usize, first: Id32 },
-    #[error("{records} record(s) that a placement places carry no component that says of which kind they are; the first is {first}")]
-    PlacedOfNoKind { records: usize, first: Id32 },
-    #[error(
-        "{records} record(s) that a placement places carry the components of two kinds or more; the first is {first}"
-    )]
-    PlacedOfSeveralKinds { records: usize, first: Id32 },
+    #[error("{records} record(s) that the component {by} places carry no component that says of which kind they are; the first is {first}")]
+    PlacedOfNoKind { by: ComponentName, records: usize, first: Id32 },
+    #[error("{records} record(s) that the component {by} places carry the components of two kinds or more; the first is {first}")]
+    PlacedOfSeveralKinds { by: ComponentName, records: usize, first: Id32 },
 }
 
 /// Everything in a store that [`Known`] does not cover.
@@ -140,6 +138,7 @@ impl Survey {
     }
 
     fn placed_of_no_one_kind(&self, placed: &PlacedKinds) -> impl Iterator<Item = Unknown> {
+        let by = placed.by.clone();
         let mut by_marks: BTreeMap<bool, Holders> = BTreeMap::new();
         for record in &self.records {
             let names = || record.memberships.iter().map(|component| self.catalog.component_name(component));
@@ -151,9 +150,9 @@ impl Survey {
                 marks => count(&mut by_marks, marks > 1, record.id),
             }
         }
-        by_marks.into_iter().map(|(several, Holders { records, first })| match several {
-            false => Unknown::PlacedOfNoKind { records, first },
-            true => Unknown::PlacedOfSeveralKinds { records, first },
+        by_marks.into_iter().map(move |(several, Holders { records, first })| match several {
+            false => Unknown::PlacedOfNoKind { by: by.clone(), records, first },
+            true => Unknown::PlacedOfSeveralKinds { by: by.clone(), records, first },
         })
     }
 }
