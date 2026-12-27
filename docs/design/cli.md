@@ -175,7 +175,7 @@ messages:
     is 30s the cap?
 ```
 
-Relations of kinds this build does not know are left out, by `task explain` too, which says so as `fwd relations` does ("Relations", below).
+Relations of kinds this build does not know are left out, by `task explain` too, and each says how many and of which words ("Relations", below).
 
 `anchors` and `history`, designed beside them in this document's first draft, are refused as not built yet, and any other value is refused naming the two that are.
 

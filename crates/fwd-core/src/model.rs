@@ -316,8 +316,10 @@ pub type TaskParts = (TitleView, DescriptionView, ReasonView, AcceptanceCriteria
 // ---------------------------------------------------------------------------------------------
 // Relation
 
-/// What a relation says of its two ends. A store may hold relations of kinds another build added, so
-/// whatever reads a relation that no selection by its kind found reads its [`StoredRelationKind`].
+/// What a relation says of its two ends. A store may hold relations of kinds another build added, so a
+/// read that answers for every relation it meets reads the kind as a [`StoredRelationKind`]
+/// ([`RelationView::stored_kind`]); one that looks for a single kind may compare `kind()` with it and skip
+/// a relation whose kind does not read.
 #[cfg_attr(feature = "wasm", ::wasm_bindgen::prelude::wasm_bindgen)]
 #[cfg_attr(feature = "uniffi", derive(::uniffi::Enum))]
 #[cfg_attr(test, derive(strum::EnumIter))]

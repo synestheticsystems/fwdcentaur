@@ -1,7 +1,7 @@
 //! A relation's kind as a store holds it. Builds of fwd differ in the kinds they know, and a build may
-//! be started on a store in which another wrote, so a relation's kind is read here, before anything
-//! goes by it, as one this build knows, as the word of one it does not, or, where it is neither, as the
-//! error it is. A relation of a kind this build does not know means something this build cannot say: a
+//! be started on a store in which another wrote, so whatever answers for every relation it meets reads
+//! the kind here ([`RelationView::stored_kind`]), as one this build knows, as the word of one it does
+//! not, or, where it is neither, as the error it is. A relation of a kind this build does not know means something this build cannot say: a
 //! read that lists relations passes over it and says so ([`RelationsOfUnknownKinds`]), whatever names it
 //! names it as what it is ([`StoredRelationKind::relation_named`]), and no write of this build changes it
 //! ([`RelationView::kind_for_a_change`]).
@@ -88,8 +88,9 @@ impl ChangeRefused {
 }
 
 impl RelationView {
-    /// The relation's kind, of a kind this build knows or not; an error where what is stored is no
-    /// kind. `kind()` is for a relation that a selection by its kind found.
+    /// The relation's kind, whether or not this build knows it; an error where what is stored is no
+    /// kind. `kind()` is for a relation that a selection by its kind found, and for a read that looks for
+    /// a single kind and skips what is not of it.
     pub fn stored_kind(&self) -> Result<StoredRelationKind, PropertyAccessError> {
         self.track();
         let kind = Relation::descriptor().field_by_name("kind").expect("a relation has a kind");

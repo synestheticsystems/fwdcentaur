@@ -2,7 +2,8 @@
 //! does: what the suites on a task on hold, on its reason, on the exported log of decisions, on a
 //! question's priority and on the relations a command prints share.
 
-// Not every suite reads what the command prints for people, or what refuses it.
+// Not every suite reads what the command prints for people, or what refuses it, or writes what no command
+// makes.
 #![allow(dead_code)]
 
 use ankurah::EntityId;
