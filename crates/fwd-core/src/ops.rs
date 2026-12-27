@@ -3522,7 +3522,7 @@ pub fn named(referent: &Referent) -> Result<(Kind, String), PropertyAccessError>
             (Kind::Anchor, crate::anchor_name::place(path, crate::anchor_name::lines(*lines)))
         }
         Referent::Message { words, .. } => (Kind::Message, format!("“{words}”")),
-        Referent::Relation { kind } => (Kind::Relation, format!("a {kind} relation")),
+        Referent::Relation { kind } => (Kind::Relation, kind.relation_named()),
         Referent::Principal { handle } => (Kind::Principal, format!("@{handle}")),
         Referent::Intention(title) => (Kind::Intention, title.title()?),
     })

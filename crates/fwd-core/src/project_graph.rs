@@ -639,7 +639,7 @@ impl ProjectGraph {
             return at(p.project_id(), Referent::Principal { handle: p.handle()? });
         }
         if let Some(r) = self.component_of::<RelationView>(&record).await? {
-            return at(r.project_id(), Referent::Relation { kind: r.kind()? });
+            return at(r.project_id(), Referent::Relation { kind: r.stored_kind()? });
         }
         Ok(None)
     }
@@ -833,8 +833,9 @@ pub enum Referent {
     Principal {
         handle: String,
     },
+    /// A relation, by its kind, which this build may not know.
     Relation {
-        kind: RelationKind,
+        kind: StoredRelationKind,
     },
     /// An intention, by the view of its title, which a reader reads where it names it.
     Intention(TitleView),

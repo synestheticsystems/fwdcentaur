@@ -110,9 +110,9 @@ impl MessageFacts {
 }
 
 /// What a sentence needs to know about a relation (a proposed one is named in its notification).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RelationFacts {
-    pub kind: RelationKind,
+    pub kind: StoredRelationKind,
     pub from: EntityId,
     pub to: EntityId,
 }
@@ -301,11 +301,17 @@ pub fn sentence(
             (Some("Relation"), Some(rel)) => {
                 s.actor(actor);
                 match names.relation(rel) {
-                    Some(r) => {
+                    Some(RelationFacts { kind: StoredRelationKind::Known(kind), from, to }) => {
                         s.text(" proposed that ");
-                        s.anything(r.from);
-                        s.text(&format!(" {} ", r.kind.to_string().replace('_', " ")));
-                        s.anything(r.to);
+                        s.anything(from);
+                        s.text(&format!(" {} ", kind.to_string().replace('_', " ")));
+                        s.anything(to);
+                    }
+                    Some(RelationFacts { kind, from, to }) => {
+                        s.text(&format!(" proposed {}, from ", kind.relation_named()));
+                        s.anything(from);
+                        s.text(" to ");
+                        s.anything(to);
                     }
                     None => s.text(" proposed a relation"),
                 }
@@ -1019,7 +1025,7 @@ async fn fetch(graph: &ProjectGraph, f: &mut Fetched, want: Want, id: EntityId) 
         }
         Want::Relation => match graph.relation(id).await {
             Ok(r) => {
-                f.relations.insert(id, RelationFacts { kind: r.kind()?, from: r.from_id()?, to: r.to_id()? });
+                f.relations.insert(id, RelationFacts { kind: r.stored_kind()?, from: r.from_id()?, to: r.to_id()? });
             }
             Err(
                 ankurah::error::RetrievalError::EntityNotFound(_)

@@ -28,6 +28,10 @@ use ankurah_commons::records::{
 };
 use serde::{Deserialize, Serialize};
 
+mod stored_kind;
+
+pub use stored_kind::StoredRelationKind;
+
 /// Implements `ankurah::Property` for a unit enum by storing its strum `Display` string and
 /// parsing it back with `FromStr`. Used instead of `#[derive(Property)]`, which stores the
 /// serde JSON encoding (`"\"open\""`) and makes predicates awkward.
@@ -312,6 +316,8 @@ pub type TaskParts = (TitleView, DescriptionView, ReasonView, AcceptanceCriteria
 // ---------------------------------------------------------------------------------------------
 // Relation
 
+/// What a relation says of its two ends. A store may hold relations of kinds another build added, so
+/// whatever reads a relation that no selection by its kind found reads its [`StoredRelationKind`].
 #[cfg_attr(feature = "wasm", ::wasm_bindgen::prelude::wasm_bindgen)]
 #[cfg_attr(feature = "uniffi", derive(::uniffi::Enum))]
 #[derive(

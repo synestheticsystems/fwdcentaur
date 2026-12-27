@@ -3,6 +3,7 @@
 //! task it is about, as the row carries it and as a view that stands follows it through each of its
 //! changes; and the records its text cites, named and never shown by id.
 
+use super::relation_of_a_word::relation_of;
 use super::*;
 use ankurah_commons::property::Timestamp;
 use ankurah_commons::records::{Created, EditedView};
@@ -259,5 +260,29 @@ async fn a_cited_record_is_named_and_linked_and_no_id_shows() -> Result<()> {
         let ids = [task, gone, intention].map(|id| id.to_base64()[..8].to_string());
         assert!(ids.iter().all(|id| !without_links.contains(id)), "{shown}");
     }
+    Ok(())
+}
+
+/// A question that cites relations names each by its kind: one of a kind this build knows, and one of a
+/// kind it does not, which it names as such with the kind's word.
+#[tokio::test]
+async fn a_cited_relation_is_named_by_its_kind_also_where_this_build_does_not_know_it() -> Result<()> {
+    let t = two().await?;
+    let task = |title: &str| CreateTask { title: title.into(), ..Default::default() };
+    let first = ops::create_task(&t.alpha, t.tester, task("Retry on disconnect")).await?;
+    let then = ops::create_task(&t.alpha, t.tester, task("Log each retry")).await?;
+    let trx = t.alpha.begin();
+    let mut cited = Vec::new();
+    for word in ["depends_on", "seconded_by"] {
+        let relation = relation_of(t.alpha.project(), t.tester, Some(word), (then, first));
+        cited.push(trx.create(&relation).await?.id().to_base64());
+    }
+    trx.commit().await?;
+    let words = format!("Do you still want [[{}]] beside [[{}]]?", cited[0], cited[1]);
+    ops::post_message(&t.alpha, t.lead, &words, MessagePriority::Now, asking(t.tester)).await?;
+    let json = view(&t.alpha, Reader::Identity("tester")).await?;
+    // Markdown, whose characters a name holds are escaped.
+    let words = r"Do you still want a depends on relation beside a relation of a kind this build does not know, \`seconded\_by\`?";
+    assert_eq!(rows(&json, 0, "waits_on_you")[0]["lines"], json!([words]));
     Ok(())
 }
