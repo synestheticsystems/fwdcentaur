@@ -1054,15 +1054,28 @@ enum TaskCommand {
     },
 }
 
-/// A task `fwd task move` takes, which comes after its flags: a flag of the command given after the
-/// first task, read as a task since an id may start with `-`, is refused with a sentence that says
-/// so, where the parser would say that `--to` was not given. An id has six characters at least,
-/// so only one that starts with `--note` could read as a flag here, and it is named by more of it.
+/// A task `fwd task move` takes, which comes after its flags ([`after_the_flags`]).
 fn task_after_the_flags(typed: &str) -> std::result::Result<String, String> {
+    const USAGE: &str = "fwd task move --to <project> [--to-scope <scope>] [--note <text>] <id>...";
+    after_the_flags(typed, ("task", "tasks"), &["--to", "--to-scope", "--note"], USAGE)
+}
+
+/// One of the ids a command takes last, after its `flags`, each naming a record of the kind `one`
+/// (`several` its plural): a flag of the command given after the first of them, read as an id since
+/// an id may start with `-`, is refused with a sentence that says so and gives the command's
+/// `usage`, where the parser would say that a flag it wants was not given. An id has six characters
+/// at least, so only one that starts with a flag's own could read as that flag here, and it is
+/// named by more of it.
+fn after_the_flags(
+    typed: &str,
+    (one, several): (&str, &str),
+    flags: &[&str],
+    usage: &str,
+) -> std::result::Result<String, String> {
     let flag = typed.split('=').next().unwrap_or(typed);
-    if ["--to", "--to-scope", "--note"].contains(&flag) {
+    if flags.contains(&flag) {
         return Err(format!(
-            "`{flag}` comes before the tasks, which come last: an id may start with `-`, so every word after the first task is read as another task; give `fwd task move --to <project> [--to-scope <scope>] [--note <text>] <id>...`"
+            "`{flag}` comes before the {several}, which come last: an id may start with `-`, so every word after the first {one} is read as another {one}; give `{usage}`"
         ));
     }
     Ok(typed.to_string())
@@ -4136,6 +4149,17 @@ async fn principal_for(app: &App, handle: Option<&str>) -> Result<EntityId> {
     }
 }
 
+/// The principal `named` names, for an argument that takes one of any project: by name, one of this
+/// project's principals; by id, whole or its start, one of any project's.
+async fn principal_anywhere(app: &App, named: &str) -> Result<EntityId> {
+    let named = named.trim_start_matches('@');
+    match principal_for(app, Some(named)).await {
+        Ok(here) => Ok(here),
+        Err(_) if ops::may_start_an_id(named) => app.id(named, &[Kind::Principal]).await,
+        Err(none) => Err(none),
+    }
+}
+
 /// A text as typed on the command line, or, where it is `-`, standard input whole, so that any text
 /// reaches the command as it is: several lines, a leading hyphen, or nothing. A command the daemon
 /// runs for an MCP caller has no standard input, and its caller gives the text itself.
@@ -4147,6 +4171,20 @@ fn given_text(app: &App, typed: String) -> Result<String> {
     std::io::Read::read_to_string(&mut std::io::stdin().lock(), &mut text)
         .context("reading the text from standard input")?;
     Ok(text)
+}
+
+/// Reads standard input whole into the one of the texts a command was given as `-` ([`given_text`]),
+/// leaving each other as typed. Standard input is read once, so two given as `-` are refused rather
+/// than the second read as nothing.
+fn given_texts<const N: usize>(app: &App, texts: [Option<&mut String>; N]) -> Result<()> {
+    let mut texts: Vec<&mut String> = texts.into_iter().flatten().collect();
+    if texts.iter().filter(|t| t.as_str() == "-").count() > 1 {
+        bail!("standard input is read once, so give `-` to one of the texts alone");
+    }
+    for text in &mut texts {
+        **text = given_text(app, std::mem::take(*text))?;
+    }
+    Ok(())
 }
 
 /// Whom `fwd ask` or `fwd forward` asks, from `--to`: the id of the principal it names, or none for
