@@ -1,6 +1,8 @@
 use super::*;
+use ankurah::View;
 use fwd_core::intentions;
 use fwd_core::memories::{NotWork, Occasion, Touch, BEARS_ON_KEY};
+use fwd_core::messages::MessageParts;
 use fwd_core::ops::{CreateScope, CreateTask, NamesNothing};
 use fwd_core::routing;
 
@@ -53,8 +55,8 @@ async fn a_touch_says_who_when_in_which_scope_and_what_for() -> Result<()> {
     Ok(())
 }
 
-/// The task, the question and the intention its words name are kept whole in the order named, each
-/// once, in the words and beside them, and each is joined to the touch as to a message that names
+/// The task, the intention and the questions its words name, one asked of no one in particular and one
+/// of the person, are kept whole in the order named, each once, in the words and beside them, and each is joined to the touch as to a message that names
 /// it, so that the memory is found from it. What stands in backticks is text.
 #[tokio::test]
 async fn a_touch_keeps_what_its_reason_names() -> Result<()> {
@@ -63,17 +65,19 @@ async fn a_touch_keeps_what_its_reason_names() -> Result<()> {
     let task = task(&w, "Cap the backoff").await?;
     let asked = MessageContext { asks_project: true, ..Default::default() };
     let question = ops::post_message(&w.widgets, w.tide, "Which cap?", MessagePriority::Next, asked).await?;
+    let asked = MessageContext { to: Some(w.omar.to_base64()), ..Default::default() };
+    let of_omar = ops::post_message(&w.widgets, w.tide, "Who set it?", MessagePriority::Next, asked).await?;
     let intention = intentions::create(&w.widgets, w.omar, "Readers keep their place", String::new(), None).await?;
     let intention = intention.0.id();
 
-    let words = [question, task, intention, task].map(bracketed).join(" ");
+    let words = [question, task, intention, of_omar, task].map(bracketed).join(" ");
     let (touch, _) = touch(&w, &w.tide().await?, &it, &format!("the cap: {words} `[[as it is]]`"), TEN).await?;
-    let whole = [question, task, intention, task].map(|id| format!("[[{}]]", id.to_base64())).join(" ");
+    let whole = [question, task, intention, of_omar, task].map(|id| format!("[[{}]]", id.to_base64())).join(" ");
     assert_eq!(touch.note()?, Some(format!("the cap: {whole} `[[as it is]]`")));
     let via: Value = touch.via()?.into();
-    assert_eq!(via[BEARS_ON_KEY], serde_json::json!([question, task, intention].map(|id| id.to_base64())));
-    assert_eq!(memories::bears_on(&touch)?, [question, task, intention]);
-    for work in [question, task, intention] {
+    assert_eq!(via[BEARS_ON_KEY], serde_json::json!([question, task, intention, of_omar].map(|id| id.to_base64())));
+    assert_eq!(memories::bears_on(&touch)?, [question, task, intention, of_omar]);
+    for work in [question, task, intention, of_omar] {
         let [mention] = &w.widgets.relations_to(work, Some(RelationKind::Mention)).await?[..] else {
             panic!("one mention of {work}")
         };
@@ -128,6 +132,32 @@ async fn a_touch_whose_reason_names_nothing_that_exists_is_refused() -> Result<(
             _ => panic!("{typed}: {refused:?}"),
         }
     }
+    assert_eq!(w.written().await?, before);
+    Ok(())
+}
+
+/// A message that does not say who wrote it and when, as another writer may leave one, is found by its id
+/// and cannot be read whole: it is refused as that, and not as one that asks nothing.
+#[tokio::test]
+async fn a_touch_whose_reason_names_a_message_that_cannot_be_read_says_so() -> Result<()> {
+    let w = world().await?;
+    let sam = w.sam().await?;
+    let it = memory(&w.widgets, &sam, RETRY).await?;
+    let asked = MessageContext { asks_project: true, ..Default::default() };
+    let whole = ops::post_message(&w.widgets, w.tide, "Which cap?", MessagePriority::Next, asked).await?;
+    let (_, (message, _, routing)): (PlacementView, MessageParts) = w.widgets.get(whole).await?;
+    let trx = w.widgets.begin();
+    let placement = Placement { project: w.widgets.project() };
+    let partly = trx.create(&(placement, message.to_model()?, routing.to_model()?)).await?.0.id();
+    trx.commit().await?;
+
+    let before = w.written().await?;
+    let refused = touch(&w, &sam, &it, &bracketed(partly), TEN).await.map(|_| ()).expect_err("refused");
+    match refused.downcast_ref::<NotWork>() {
+        Some(NotWork::MessageNotRead { typed }) => assert_eq!(*typed, bracketed(partly)),
+        _ => panic!("{refused:?}"),
+    }
+    assert!(refused.to_string().contains("a message that cannot be read whole"), "{refused}");
     assert_eq!(w.written().await?, before);
     Ok(())
 }

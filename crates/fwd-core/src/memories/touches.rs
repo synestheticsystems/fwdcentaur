@@ -64,6 +64,8 @@ pub enum NotWork {
     NamesNothing { typed: String, why: NamesNothing },
     #[error("refused: `{typed}` names {what}, and a touch names in double brackets the task, the question or the intention that the memory bore on; put it in backticks to keep it as text")]
     NamesAnother { typed: String, what: String },
+    #[error("refused: `{typed}` names a message that cannot be read whole, so whether it asks anything is not known; put it in backticks to keep it as text")]
+    MessageNotRead { typed: String },
 }
 
 /// Records that each of `memories`, attached to the actor or not, bore on the actor's work, on
@@ -167,7 +169,7 @@ pub fn bears_on(touch: &RelationView) -> Result<Vec<EntityId>, PropertyAccessErr
 
 /// `words` as a touch keeps them, each thing they name in double brackets by its whole id, as a
 /// message's text does, and the ids of what they name, each once and in order. Refused where one
-/// names nothing, or what is no task, question or intention ([`NotWork`]).
+/// names nothing, what is no task, question or intention, or a message that cannot be read ([`NotWork`]).
 async fn read_words(graph: &ProjectGraph, words: &str) -> Result<(String, Vec<EntityId>)> {
     let found: Vec<Found> =
         references::find(words).into_iter().filter(|f| matches!(f.written, Written::Bracketed(_))).collect();
@@ -202,11 +204,12 @@ async fn work_named(graph: &ProjectGraph, written: &Written) -> Result<EntityId>
     let what = match ops::kind_of(graph, id).await? {
         Some(Kind::Task | Kind::Intention) => return Ok(id),
         Some(Kind::Message) => {
-            if let Followed::Held { found, .. } = graph.follow::<(PlacementView, MessageParts)>(id).await? {
-                let context = MessageContext::from_view(&found)?;
-                if context.to.is_some() || context.asks_project {
-                    return Ok(id);
-                }
+            // Found by the parts that name it, and not whole: whether it asks was never read.
+            let Followed::Held { found, .. } = graph.follow::<(PlacementView, MessageParts)>(id).await? else {
+                return Err(NotWork::MessageNotRead { typed }.into());
+            };
+            if MessageContext::from_view(&found)?.asks_someone() {
+                return Ok(id);
             }
             "a message that asks nothing".to_string()
         }
