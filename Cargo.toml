@@ -7,7 +7,7 @@ members = ["crates/fwd-core", "crates/fwd"]
 # carries a store to the format of Ankurah 0.10 is a workspace of its own too, since it belongs to
 # the published Ankurah 0.10.2 and this one is pinned to an earlier revision
 # (crates/fwd-store-convert-0-10/Cargo.toml).
-exclude = ["crates/fwd-web", "crates/fwd-host", "crates/fwd-store-convert-0-10"]
+exclude = ["crates/fwd-web", "crates/fwd-host", "crates/fwd-store-convert-0-10", "crates/fwd-store-judge-0-10"]
 
 [workspace.package]
 version = "0.0.1"

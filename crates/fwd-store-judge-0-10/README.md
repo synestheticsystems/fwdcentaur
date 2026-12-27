@@ -1,0 +1,128 @@
+# fwd-store-judge-0-10
+
+Decides whether a data folder of fwd's whose store was carried over from the format of Ankurah `c8df01cc` to
+that of Ankurah 0.10.2 may be used: whether it holds what the old one held, and nothing that the old one does
+not account for.
+
+```
+fwd-store-judge-0-10 --old <old data folder> --new <new data folder> --definitions <the table> --report <folder>
+```
+
+It ends with status 0 only if every check holds, with 1 if one does not, and with 2 if it could not judge.
+It prints each check that does not hold with the number of places where it does not, and writes the whole
+into the report's folder, which it makes. That folder cannot stand in one of the two that are judged, since
+both are only read. Two runs on the same folders write the same report.
+
+| File of the report | What it holds |
+| --- | --- |
+| `verdict.json` | `passed`, and the SHA-256 that the two stores had when they were read: `old_store_sha256`, `new_store_sha256`. It is written last, and a judgement that comes to no end leaves none. |
+| `record-map.tsv` | every old record that has a partner, with it |
+| `event-map.tsv` | every old event that has a partner, with it, their generation and their records |
+| `not-carried.tsv` | every old record that is not carried, with the reason, and the id that a definition has in the Commons now |
+| `counts.tsv` | the new records of each kind in each project, and over every project of the kinds that fwd reads so; and the old records and events, those that were carried and those that were not for each reason |
+| `report.txt` | the rest: every count, every check with the number of places where it does not hold, and each place by its old id, its new id and the name of the property, the component or the file, never by a value |
+
+`--version` alone prints the version.
+
+## What it rests on
+
+- It shares nothing with the program that carries a store over: no code, no map of ids, and no word of what
+  that program did. It works out from the old store what the new one must hold, and pairs the two by the
+  nonces of their events, which are carried as they are.
+- It reads both files with plain SQLite, as files that nobody writes, and opens no engine: an engine writes
+  beside the file it opens. A folder with a write-ahead log, a shared-memory file or a journal beside a
+  database is refused, since what the log holds would be missed. Beside a project's `anchors.sqlite` in the old
+  folder they are passed over, since nothing of it is carried.
+- What it says is of the stores it read. It takes the SHA-256 of both before it opens them, and looks at both
+  folders once more when everything is read. Where a store was written meanwhile, a file came or went, or one that
+  is refused stands beside a database, it ends with status 2, names the file and leaves no verdict.
+- The old format is read by shapes written out here (`src/store/format/old.rs`), since no published
+  Ankurah reads it. The new one is read by the types that 0.10.2 publishes.
+- `--definitions` is the table that gives each definition the Commons minted, by its id in the old store,
+  the id it has in the Commons now. The judge knows the table by its SHA-256 and refuses another, and it
+  holds every line against what both catalogs say. The table it knows is kept beside its tests, at
+  `src/definitions/definitions.tsv`.
+- Its tests judge a folder that the program which carries stores over made of the fixture's folder `migrated`.
+  It stands beside that one as the program wrote it, at `crates/fixtures/store-c8df01cc/converted`.
+
+## What it checks
+
+**That the old store is read rightly.** Every blob decodes and encodes back to its bytes; every event's id is
+the hash of the event; every record has one creation event, and every other event names parents of the same
+record at the generations it says; every head is the events that no other names; every value is of the
+kind its property declares, and is what the record's events give. Nothing is attested and no event names an
+author. Where one of these does not hold nothing is compared.
+
+**That the new store holds together by itself.** The same, and: the catalog defines every component and every
+property in use, each component under a label of its own; every text is what the record's edits give when
+they are made again; SQLite finds the file whole; and the tables that fwd's lists are read from say what the
+states say, row by row and column by column, with no table and no column named after an id.
+
+**That the two correspond.** Each old event has one partner, with the same nonce, the same time, the partners
+of its parents and the same operations in the same order, each with its ids replaced. The memberships that an
+event adds beside one another are held as a set, since no reader goes by their order.
+
+- A record's id becomes its partner's: in a reference, in a string of a JSON value that is an id whole, and in
+  the scopes a principal serves. A reference to a record that the old store does not hold stays as it is and
+  is listed. The key of a code anchor is worked out anew from the anchor.
+- A definition of fwd's own is a record like any other. One of the Commons' becomes what the table says.
+- The title of a task, a scope and a decision, and a task's `what`, `why`, `done_when`, priority and labels
+  stand under the Commons' general components, which the record is a member of besides its own. So do an
+  intention's title and description.
+- What a message says, what it answers and its thread, who wrote it and when stand under the Commons' components,
+  and its project under the component that places a record. When it was edited and by whom stands in a component
+  that it is in from its first edit on, and when it was resolved in another. Until then the old store holds
+  cleared values there, which say that nothing had happened and are left out: each is counted. A message that was
+  resolved has a word for how that came out, which no old value gives.
+- An intention's description was a value and is a text. After each event that set it, the text must be what
+  the event set.
+- Every other value is the same, a task's `hold` among them, and every edit of a text is the same edit.
+
+And at present each record is in the components, at the head, and with the values and the texts that follow,
+each value written by the partner of the event that wrote it.
+
+**That the files are as they must be.** In the place of the old store stands a file that begins with the line
+`fwd store: store-0.10.sqlite`, by which a build of fwd tells that the store has moved; what follows the line is
+for a person. A project's `checkouts.json` is the same but for the ids in it, and its `anchors.sqlite` is not
+there, nor is a file that SQLite kept beside it, since fwd makes it anew. Every other file is the same byte for
+byte, and there is no other.
+
+## What was added
+
+Every record of the new store that no old one became is one of these, and has its creation event alone. Each is
+worked out from the old store, and is compared whole: its memberships, its values, its text and its time.
+
+- **The definitions of the Commons' present mint.** The new catalog must have those of every component that fwd
+  writes or that a carried record is in.
+- **The definition of the mark**, a component labelled `migrated`, where the old store does not have it.
+- **A former id** for every old record that is of a project and is no former id itself, by which fwd finds the
+  record under the id it had. An old record that names no project, or two, is a fault. Every former id, those that
+  were there among them, leads to one record alone: by the whole of it in the whole store, and by its first eight
+  characters in its project.
+- **The comment of a hold** for every task whose `hold` has a reason: a message on the task with that reason, by
+  whoever has the task or else made it, at the time it was held. An old task on hold that names neither, or nobody
+  who is carried, is a fault.
+
+And a held task that was open or in progress has one event more, after all others, which sets its status to
+`on_hold`. No other event is without a partner. What was added bears the time of the old store's latest event, but
+for the comments of holds.
+
+## What fwd can read
+
+- fwd lists a kind of record by a read over several components, which passes over a record that is not in all of
+  them. So each kind is counted by the components that mark it and by those of its whole read, and the two are the
+  same records. Every record that is placed in a project is an intention, a quotation, a repository or a message.
+- No kind has more than 30,000 records in a project, and none that the daemon reads whole at its start has more
+  over all of them.
+- The messages that say they were edited, or resolved, are those that some old event edited or resolved.
+- In a store of more than 32,766 records, each of the ten properties that fwd selects messages by has a value in
+  some message. Without one the engine answers the selection by loading the whole store, and fails.
+
+## What may differ
+
+- **Old records without a partner**: the old system's root; the definitions and the kinds of edge that the
+  Commons minted; the definitions and declarations of the eighteen properties of fwd's that moved; and the
+  record of a conversation that was undone. Each is listed with its reason, and one that holds more than its
+  reason accounts for is a fault.
+- **The order of the rows** in a component's table is counted and listed, and fails nothing. So are the former
+  ids and the comments of holds that stand before what was there.
