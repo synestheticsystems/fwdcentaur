@@ -32,4 +32,6 @@ tracing = { workspace = true }
 yrs = { workspace = true }
 
 [dev-dependencies]
+# What a run writes is held to the code of the fwd that reads it. The tool itself links nothing of fwd's.
+fwd-core = { path = "../fwd-core" }
 tempfile = { workspace = true }
