@@ -244,7 +244,9 @@ fn rewrite<F: Writing>(path: &Path, before: &Store, after: &Store, renamed: &BTr
 
 fn holds_the_same(was: &Record, is: &Record) -> bool {
     match (&was.state, &is.state) {
-        (Some(was), Some(is)) => (&was.head, &was.values, &was.edit) == (&is.head, &is.values, &is.edit),
+        (Some(was), Some(is)) => {
+            (&was.head, &was.values, &was.edit, &was.text_bytes) == (&is.head, &is.values, &is.edit, &is.text_bytes)
+        }
         (was, is) => was.is_none() && is.is_none(),
     }
 }

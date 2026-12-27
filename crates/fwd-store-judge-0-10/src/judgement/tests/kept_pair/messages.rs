@@ -9,7 +9,7 @@ use crate::test_stores::carried::{commons, commons_component, entries, own_prope
 use crate::test_stores::pair_of_folders::{became, faults_after, PairOfFolders};
 
 /// The fixture's message that begins with these words.
-fn message(words: &str) -> Id {
+pub(super) fn message(words: &str) -> Id {
     let content = own_property(&OLD, "message", "content");
     let says = |id: &&Id| {
         let state = OLD.records[id].state.as_ref().unwrap();
@@ -19,7 +19,7 @@ fn message(words: &str) -> Id {
 }
 
 /// One that was never edited and never resolved.
-const PLAIN: &str = "Does anyone have the old log?";
+pub(super) const PLAIN: &str = "Does anyone have the old log?";
 /// One that answers another than the first of its thread.
 const ANSWER: &str = "And back along the rail.";
 const EDITED: &str = "The gauge reads low at dawn";

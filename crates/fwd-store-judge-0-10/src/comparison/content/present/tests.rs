@@ -4,9 +4,7 @@ use yrs::{ReadTxn, StateVector, Text, Transact};
 
 use crate::findings::Check;
 use crate::store::{Edit, Entries, Id, Operation, Property, Record, State, TextChange, Value, Written};
-use crate::test_stores::carried::{
-    carried, commons, faults, general, judged, own_property, partner, record, Events, OLD,
-};
+use crate::test_stores::carried::{carried, commons, faults, general, own_property, partner, record, Events, OLD};
 
 /// The checks that do not hold once the present state of the record called `name` is changed while its
 /// events stay as they are.
@@ -116,17 +114,4 @@ fn how_a_resolving_came_out_written_by_another_event_is_a_fault() {
     let state = new.records.get_mut(&partner(message)).unwrap().state.as_mut().unwrap();
     state.values.get_mut(&outcome).unwrap().generation += 1;
     assert_eq!(faults(&OLD, &new), [Check::PresentValueByAnotherEvent].into());
-}
-
-#[test]
-fn a_log_in_other_bytes_is_counted_and_is_no_fault() {
-    let count = |new| {
-        let (found, counts, _) = judged(&OLD, &new);
-        assert_eq!(found, []);
-        counts.get("logs of edits that are equal and stand in other bytes").copied().unwrap_or(0)
-    };
-    let before = count(carried(&OLD).store());
-    let mut new = carried(&OLD).store();
-    new.records.get_mut(&partner(record(TASK))).unwrap().state.as_mut().unwrap().text_bytes.push(0);
-    assert_eq!(count(new), before + 1);
 }
