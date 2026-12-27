@@ -5,7 +5,11 @@
 //! renders the strings as they are and those would draw a text as something other than it is. Each
 //! kind has a cap, so that the document's size is bounded whatever the records hold.
 
-use super::markdown;
+mod cited;
+mod markdown;
+
+pub(super) use cited::Cited;
+
 use crate::references::code_ranges;
 
 /// How many characters of a record's own text the view shows: past it the text is cut, saying so,

@@ -4,7 +4,7 @@
 //! that they can answer an intention, correct it or cross it out where they read it.
 
 use super::text::{plain, unpaged_block, LINE_LIMIT, TITLE_LIMIT};
-use super::{pane_action, Act, Action, Byline, Input, Person, Row, RowKind, Tag, Tone, NOT_FOUND};
+use super::{action::pane_action, Act, Action, Byline, Input, Person, Row, RowKind, Tag, Tone, NOT_FOUND};
 use crate::decision_log::date;
 use crate::intentions::{self, Assigned, IntentionParts};
 use crate::model::{PlacementView, PrincipalKind, PrincipalView};

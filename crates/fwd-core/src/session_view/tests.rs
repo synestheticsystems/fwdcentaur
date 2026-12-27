@@ -12,9 +12,10 @@ mod principals;
 mod questions;
 mod tasks;
 
+use super::text::{HOLD_REASON_LIMIT, TAG_LIMIT};
 use super::*;
 use crate::model::{AgentRole, MessagePriority, PrincipalKind};
-use crate::working_set::{Asking, RecordKind, Section};
+use crate::working_set::{Addressee, Asking, Party, Record, RecordKind, Section};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use uuid::Uuid;
