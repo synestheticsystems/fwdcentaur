@@ -192,19 +192,27 @@ fn a_panel_opened_from_another_page_after_its_former_id_was_left_unanswered_goes
 
 #[test]
 fn a_task_opened_from_another_has_its_own_panel_though_one_of_them_came_by_a_former_id_before() {
+    // The panel beneath the one Back leaves, as the trail holds it: opened from the Inbox, not from
+    // the list that Back falls back to, with the list given its place back since.
+    let beneath = |panel| [Opened { panel, from: Some(Route::inbox()), full: false, chosen: true }];
     Visit::in_either_order(at(task(11)), |mut visit| {
         visit.answer(11, 1);
         // Task 1 opened from task 2 later, by its present id.
-        visit.go(list());
+        visit.go(Route::inbox());
         visit.go(at(task(2)));
+        visit.trail.fill(task(2), false);
         visit.go(at(task(1)));
         assert_eq!(visit.back(), at(task(2)));
+        assert_eq!(visit.trail.opened, beneath(task(2)));
+        assert_eq!(visit.back(), Route::inbox());
         // Task 2 opened from task 1, which came by its former id again.
-        visit.go(list());
         visit.forget_answers();
         visit.go(at(task(11)));
+        visit.trail.fill(task(11), false);
         visit.go(at(task(2)));
         assert_eq!(visit.back(), at(task(11)));
+        assert_eq!(visit.trail.opened, beneath(task(11)));
+        assert_eq!(visit.back(), Route::inbox());
     });
 }
 
