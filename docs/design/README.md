@@ -24,7 +24,7 @@ flowchart LR
 
 Five components, three of which ship in the first slice (the CLI and the daemon are one binary):
 
-1. **`fwd-core`** (Rust library): the Ankurah models, the rules (readiness, cycles, claims, rights) as client-side pre-checks and daemon-side validation (later a `PolicyAgent` referee), inbox routing, anchor resolution. Everything with semantics lives here so clients, the daemon, the server and tests share one implementation.
+1. **`fwd-core`** (Rust library): the Ankurah components, the rules (readiness, cycles, claims, rights) as client-side pre-checks and daemon-side validation (later a `PolicyAgent` referee), inbox routing, anchor resolution. Everything with semantics lives here so clients, the daemon, the server and tests share one implementation.
 2. **The daemon**, `fwd daemon serve`: the same `fwd` binary re-executed by the first client (a hidden subcommand), keeping every project in one durable Ankurah node and running the routing, validation, git-observer and session-registry services, serving every client over Ankurah's WebSocket connector; see `daemon.md`.
 3. **`fwd`** (Rust CLI): an ephemeral Ankurah node with in-memory storage; the interface agents use, whose commands the daemon's MCP endpoint also serves as tools (`mcp.md`); JSON on non-TTY; stable exit codes; see `cli.md`.
 4. **VS Code extension** (TypeScript): comment threads in editor and diff views, gutter decorations for anchors, the graph panel, the scope view; see `vscode-extension.md`.
