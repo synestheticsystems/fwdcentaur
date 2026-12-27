@@ -289,9 +289,10 @@ async fn a_comment_of_a_hold_that_does_not_read_is_an_error_and_its_task_is_said
     Ok(())
 }
 
-/// A hold tells whom a comment on its task tells, by its comment: the task's assignee and whomever the
-/// reason names, and never whoever ran it. The change of the task tells no one, nor does a release,
-/// which writes no comment.
+/// What routing plans of a hold and of its release, whose delivery the daemon's service tests
+/// (crates/fwd/src/services.rs). A hold tells whom a comment on its task tells, by its comment: the task's
+/// assignee and whomever the reason names, and never whoever ran it. The change of the task tells no one,
+/// nor does a release, which writes no comment.
 #[tokio::test]
 async fn a_hold_tells_whom_a_comment_tells_and_a_release_tells_no_one() -> Result<()> {
     let p = project().await?;

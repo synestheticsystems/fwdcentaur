@@ -1062,6 +1062,53 @@ mod tests {
         Ok(())
     }
 
+    /// A hold's comment is delivered as it is written, to the task's assignee and to whomever the reason
+    /// names. A release delivers nothing: what the hold told stays as it was, and no one is told of it again.
+    #[tokio::test]
+    async fn a_hold_is_told_as_it_is_made_and_its_release_tells_no_one() -> Result<()> {
+        let (node, graph) = project().await?;
+        let daniel = ops::ensure_principal(&graph, "dnorman", "Daniel", PrincipalKind::Human, None).await?;
+        let ines = ops::ensure_principal(&graph, "ines", "Ines", PrincipalKind::Human, None).await?;
+        let bob = ops::add_principal(&graph, "impl-bob", Some(AgentRole::Implementer), None, None, None, None).await?;
+        let spec = CreateTask { title: "Name the page".into(), ..Default::default() };
+        let task = ops::create_task(&graph, daniel, spec).await?;
+        ops::assign(&graph, daniel, task, Some(bob)).await?;
+        let _routing = start(node.clone()).await?;
+        let (mut bobs, bobs_query, _bobs_guard) = arrivals(&graph, bob)?;
+        let (mut iness, iness_query, _iness_guard) = arrivals(&graph, ines)?;
+        // What comes before a query has its first results is among them, and not heard as an arrival.
+        bobs_query.wait_initialized().await?;
+        iness_query.wait_initialized().await?;
+        // The minute only detects a notification that never comes.
+        let next = async |arrived: &mut mpsc::UnboundedReceiver<NotificationView>| {
+            let told = tokio::time::timeout(std::time::Duration::from_secs(60), arrived.recv()).await?;
+            told.ok_or_else(|| anyhow!("the inbox's query ended"))
+        };
+        // What a second delivery of a notification would change of it.
+        let stands = |n: &NotificationView| -> Result<(NotificationStatus, Option<i64>, Value)> {
+            Ok((n.status()?, n.updated()?, n.originator()?.into()))
+        };
+        let made = async || -> Result<HashMap<EntityId, _>> {
+            node.all::<NotificationView>().await?.iter().map(|n| Ok((n.id(), stands(n)?))).collect()
+        };
+
+        ops::hold(&graph, daniel, task, "waits for @ines to rule on the name").await?;
+        assert_eq!(next(&mut bobs).await?.notification_type()?, NotificationType::TaskCommented);
+        assert_eq!(next(&mut iness).await?.notification_type()?, NotificationType::Mentioned);
+        let mut expected = made().await?;
+        assert_eq!(expected.len(), 2, "one for each of them: {expected:?}");
+
+        ops::release(&graph, task).await?;
+        // The service handles one change after another, so once this message has arrived, whatever the
+        // release told has too.
+        let on_nothing = MessageContext::default();
+        ops::post_message(&graph, daniel, "@ines, the page is free", MessagePriority::Next, on_nothing).await?;
+        let last = next(&mut iness).await?;
+        expected.insert(last.id(), stands(&last)?);
+        assert_eq!(made().await?, expected);
+        Ok(())
+    }
+
     /// A task whose own entity an update gives a `Placement` and the Commons' `Created`, which no task
     /// carries, comes to match a standing query over the two, and the change set adds it as it adds a
     /// record made with them; routing takes only the record made.
