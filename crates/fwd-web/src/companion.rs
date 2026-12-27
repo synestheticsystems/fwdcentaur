@@ -42,6 +42,11 @@ use section::{show_waiting_on_you, Expanded, Lines, Section};
 use send_wrapper::SendWrapper;
 use std::time::Duration;
 
+/// What the page says while its connection is lost and the bar over it offers the page of the
+/// daemon's newer build: the daemon answers, and may never take this page's connection again, so
+/// nothing promises that the page will show the session again by itself, as [`OUT_OF_REACH`] does.
+const CONNECTION_LOST: &str = "This page has lost its connection to fwd's daemon; this is what the daemon last said.";
+
 /// Whether the page's connection to the daemon is up, for the parts that write.
 #[derive(Clone, Copy)]
 pub struct Connected(pub Signal<bool>);
@@ -94,6 +99,7 @@ pub fn Companion(session: String) -> impl IntoView {
         _ => doc.with(|d| d.as_ref().map(first_waiting)),
     });
     let first = Signal::derive(move || first.get().flatten());
+    let newer_build = session::newer_build();
     view! {
         <div class="companion">
             <NewerBuild/>
@@ -105,7 +111,10 @@ pub fn Companion(session: String) -> impl IntoView {
                     </button>
                 })}
             </header>
-            {move || (!connected.get()).then(|| view! { <p class="connection-note" role="status">{OUT_OF_REACH}</p> })}
+            {move || (!connected.get()).then(|| {
+                let says = if newer_build.with(Option::is_some) { CONNECTION_LOST } else { OUT_OF_REACH };
+                view! { <p class="connection-note" role="status">{says}</p> }
+            })}
             <RepliesApart doc=doc/>
             <main class="companion-content">
                 {move || doc.with(Option::is_none).then(|| view! { <p class="muted">{empty::LOADING}</p> })}

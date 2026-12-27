@@ -13,8 +13,8 @@
 //! selection lives in the query string because the page's router owns the fragment (`#/inbox`
 //! and the rest). Every failure becomes a sentence that names the cause and the command that
 //! fixes it, and the page tells whoever embeds it how it is doing (`announce`). A page keeps
-//! running when the daemon restarts, so each time its connection comes back it asks `/health`
-//! again, and offers to load the new page when the daemon now runs another build
+//! running when the daemon restarts, so while its connection is lost, and each time it comes back,
+//! it asks `/health` again, and offers to load the new page when the daemon now runs another build
 //! (`follow_restarts`).
 
 mod writing;
@@ -61,6 +61,12 @@ static NEWER_BUILD: OnceLock<ArcRwSignal<Option<String>>> = OnceLock::new();
 /// sentence instead of a blank screen.
 const JOIN_TIMEOUT_MS: i32 = 8_000;
 const POLL_STEP_MS: i32 = 50;
+
+/// How often a page whose connection is lost asks which build the daemon runs now.
+const ASK_WHILE_LOST_EVERY_MS: i64 = 5_000;
+/// How often such a page looks whether it is time to ask, so that one the person comes back to asks
+/// almost at once.
+const LOOK_WHILE_LOST_EVERY_MS: i32 = 1_000;
 
 /// The project this tab last opened, so a page opened without `?p=` returns to it. Written only
 /// once the project has opened: a project the daemon cannot open is never remembered, so a
@@ -631,32 +637,61 @@ pub fn booted_on() -> String {
     BOOTED_ON.get().cloned().flatten().unwrap_or_else(|| UNNAMED.to_string())
 }
 
-/// The build the daemon runs now, once the page has seen it come back on a build other than the
-/// one the page booted against; none while it runs the page's own. The bar at the top of the page
+/// The build the daemon runs now, once the page has seen it run a build other than the one the page
+/// booted against; none while it runs the page's own. The bar at the top of the page
 /// shows while it holds one (`app.rs`, `NewerBuild`).
 pub fn newer_build() -> ArcRwSignal<Option<String>> {
     NEWER_BUILD.get_or_init(|| ArcRwSignal::new(None)).clone()
 }
 
 /// So that a page left open while the daemon restarts on a new build, which keeps showing what
-/// the old build drew, says so: each time the page's connection comes back, which it does by
-/// itself when the daemon restarts on the same port (`DECISIONS.md`, D80, "A daemon restart is
-/// silent and never ends a watch; only a long outage surfaces"), this asks `/health` which build
-/// the daemon runs now (`check_build`). The shell calls it once.
+/// the old build drew, says so: this asks `/health` which build the daemon runs now
+/// (`check_build`). It asks each time the page's connection comes back, which it does by itself
+/// when the daemon restarts on the same port (`DECISIONS.md`, D80, "A daemon restart is silent and
+/// never ends a watch; only a long outage surfaces"), and every few seconds while the connection is
+/// lost (`ask_while_lost`), since a daemon whose build speaks another protocol refuses the page's
+/// socket for good and still answers `/health`. The app calls it once.
 pub fn follow_restarts() {
+    let connected = Memo::new(|_| client().connection_state().get().to_string() == "Connected");
     Effect::new(move |was: Option<bool>| {
-        let connected = client().connection_state().get().to_string() == "Connected";
+        let connected = connected.get();
         if came_back(was, connected) {
             spawn_local(check_build());
         }
+        if !connected {
+            // Owned by this run of the effect, so gone once the connection changes again.
+            spawn_local(ask_while_lost(StoredValue::new(())));
+        }
         connected
     });
+}
+
+/// Asks which build the daemon runs now, one question at a time, for as long as `lost` lives.
+async fn ask_while_lost(lost: StoredValue<()>) {
+    let mut since = fwd_core::now_ms();
+    loop {
+        sleep_ms(LOOK_WHILE_LOST_EVERY_MS).await;
+        if lost.is_disposed() {
+            return;
+        }
+        let in_view = window().and_then(|w| w.document()).is_some_and(|d| !d.hidden());
+        if asks_while_lost(fwd_core::now_ms() - since, in_view) {
+            check_build().await;
+            since = fwd_core::now_ms();
+        }
+    }
 }
 
 /// Whether the connection has come back: connected now, and not when last seen. The first sight
 /// of it, connected since the page booted, is no return.
 fn came_back(was: Option<bool>, connected: bool) -> bool {
     connected && was == Some(false)
+}
+
+/// Whether a page whose connection is lost asks now which build the daemon runs, `waited` milliseconds
+/// after it lost the connection or last asked. A page out of view asks nothing: nobody sees its bar.
+fn asks_while_lost(waited: i64, in_view: bool) -> bool {
+    in_view && waited >= ASK_WHILE_LOST_EVERY_MS
 }
 
 /// Asks `/health` which build the daemon runs now, and offers it (`newer_build`) when it is not
@@ -675,8 +710,8 @@ async fn check_build() {
     }
 }
 
-/// What the bar offers once the daemon is back: the build it runs now, when that is not the build
-/// the page booted against; nothing when it came back on the page's own.
+/// What the bar offers once the daemon answers again: the build it runs now, when that is not the
+/// build the page booted against; nothing when it runs the page's own.
 fn offer(booted: Option<&str>, now: Option<&str>) -> Option<String> {
     (booted != now).then(|| now.unwrap_or(UNNAMED).to_string())
 }
@@ -742,7 +777,7 @@ async fn choose_principal() -> Result<PrincipalView, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{came_back, daemon_address, daemon_param, offer, UNNAMED};
+    use super::{asks_while_lost, came_back, daemon_address, daemon_param, offer, ASK_WHILE_LOST_EVERY_MS, UNNAMED};
 
     #[test]
     fn the_page_asks_for_the_daemons_build_each_time_its_connection_comes_back() {
@@ -761,6 +796,18 @@ mod tests {
         // A page whose connection dropped before the shell first looked asks once it is back.
         assert!(came_back(Some(false), true));
         assert!(!came_back(None, false));
+    }
+
+    #[test]
+    fn a_page_whose_connection_stays_lost_asks_for_the_daemons_build_every_few_seconds_while_in_view() {
+        // In view: at the wait's end and not before it.
+        assert!(!asks_while_lost(0, true));
+        assert!(!asks_while_lost(ASK_WHILE_LOST_EVERY_MS - 1, true));
+        assert!(asks_while_lost(ASK_WHILE_LOST_EVERY_MS, true));
+        // Out of view for an hour: nothing asked meanwhile, and at once when the person is back.
+        let an_hour = 3_600_000;
+        assert!(!asks_while_lost(an_hour, false));
+        assert!(asks_while_lost(an_hour, true));
     }
 
     #[test]
