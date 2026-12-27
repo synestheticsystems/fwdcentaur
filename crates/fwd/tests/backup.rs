@@ -364,6 +364,17 @@ async fn keep_removes_the_oldest_backups_of_this_data_folder_and_nothing_else() 
     Ok(())
 }
 
+/// The folder of the backup `taken`, whose manifest now says format 1, as a build before this one wrote
+/// it.
+fn written_as_format_1(taken: &Value) -> Result<PathBuf> {
+    let backup = PathBuf::from(taken["backup"].as_str().expect("the backup's folder"));
+    let manifest = backup.join("backup.json");
+    let mut written: Value = serde_json::from_slice(&std::fs::read(&manifest)?)?;
+    written["format"] = 1.into();
+    std::fs::write(&manifest, serde_json::to_vec(&written)?)?;
+    Ok(backup)
+}
+
 /// A backup in another format, as a build before this one wrote it, is one this build could not take
 /// again, so `--keep` neither counts nor removes it, and the command says how many it left.
 #[test]
@@ -374,11 +385,7 @@ fn keep_leaves_a_backup_of_this_data_folder_in_another_format_and_says_so() -> R
     let first = take()?;
     assert!(first.get("other_format_left").is_none(), "there is none to speak of: {first}");
     assert_eq!(first["format"], 2);
-    let earlier = PathBuf::from(first["backup"].as_str().expect("the backup's folder"));
-    let manifest = earlier.join("backup.json");
-    let mut written: Value = serde_json::from_slice(&std::fs::read(&manifest)?)?;
-    written["format"] = 1.into();
-    std::fs::write(&manifest, serde_json::to_vec(&written)?)?;
+    let earlier = written_as_format_1(&first)?;
 
     let second = take()?;
     assert_eq!(second["other_format_left"], 1, "{second}");
@@ -389,6 +396,33 @@ fn keep_leaves_a_backup_of_this_data_folder_in_another_format_and_says_so() -> R
     assert!(earlier.join("projects.toml").exists(), "the backup in the other format is as it was");
     let text = fwd_in("text", &paths, &["admin", "backup", "--keep", "1"]).output()?;
     assert!(String::from_utf8_lossy(&text.stdout).contains("in the format of another build of fwd"), "{text:?}");
+    Ok(())
+}
+
+#[test]
+fn a_backup_in_another_format_takes_no_place_among_those_kept() -> Result<()> {
+    let root = Scratch::new()?;
+    let (paths, _) = setup(&root, "data", &["widgets"])?;
+    let take = || printed(&fwd(&paths, &["admin", "backup", "--keep", "2"]).output()?);
+    written_as_format_1(&take()?)?;
+    let second = take()?;
+    let third = take()?;
+    assert_eq!(third["kept"], json!([third["backup"], second["backup"]]), "{third}");
+    Ok(())
+}
+
+/// Two data folders may back up into one folder, and two machines into one that is synced: what is said
+/// of backups in another format is of this data folder's alone.
+#[test]
+fn another_data_folders_backup_in_another_format_is_not_spoken_of() -> Result<()> {
+    let root = Scratch::new()?;
+    let (paths, _) = setup(&root, "data", &["widgets"])?;
+    let (elsewhere, _) = setup(&root, "elsewhere", &["gadgets"])?;
+    let backups = root.path().join("synced");
+    let to = ["admin", "backup", "--to", backups.to_str().expect("utf-8")];
+    written_as_format_1(&printed(&fwd(&elsewhere, &to).output()?)?)?;
+    let taken = printed(&fwd(&paths, &to).output()?)?;
+    assert!(taken.get("other_format_left").is_none(), "{taken}");
     Ok(())
 }
 
