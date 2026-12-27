@@ -106,7 +106,9 @@ impl Trail {
     /// still, though it comes back from another page. The panel on top of the trail coming again by
     /// its present id, once the page has put that id in its route
     /// ([`Trail::remember_renumbered`]), is the same panel: it stays as it is, with what Back on it
-    /// returns to.
+    /// returns to. When the panel beneath it is that same panel, which an address named by its
+    /// former id while it showed, the page never left it, and the one beneath alone stays, as it
+    /// was: Back from one to the other would leave the page where it is.
     fn arrive(&mut self, panel: Panel, from: Option<Route>, full: bool) -> bool {
         let returning = self.returning.take();
         let top = self.opened.last().map(|o| o.panel);
@@ -116,9 +118,14 @@ impl Trail {
         }
         let from_top = top.is_some() && from.as_ref().and_then(Panel::of) == top;
         let same = from_top && top.zip(Some(panel)) == self.renumbered;
-        if let Some(shown) = self.opened.last_mut().filter(|_| same) {
-            shown.panel = panel;
-            return shown.full;
+        if same {
+            if matches!(self.opened.as_slice(), [.., beneath, _] if beneath.panel == panel) {
+                self.opened.pop();
+            }
+            if let Some(shown) = self.opened.last_mut() {
+                shown.panel = panel;
+                return shown.full;
+            }
         }
         let from_another_page = !came_back && from.as_ref().is_some_and(|from| from.section() != "decisions");
         let fills = match (panel, top) {

@@ -137,6 +137,28 @@ fn a_panel_opened_by_a_former_id_from_another_leads_back_there_and_that_one_wher
 }
 
 #[test]
+fn a_panel_an_address_names_again_by_a_former_id_stays_one_with_its_own_way_back() {
+    // Task 1 from the list, and decision 4 from task 1; an address then names the one shown by an
+    // id it had before, with the daemon's answer to come, and with it there already.
+    for answered_before in [false, true] {
+        Visit::in_either_order(list(), |mut visit| {
+            for (now, was, former, present) in [(task(1), task(11), 11, 1), (decision(4), decision(14), 14, 4)] {
+                visit.go(at(now));
+                if answered_before {
+                    visit.answer(former, present);
+                }
+                visit.go(at(was));
+                visit.answer(former, present);
+                assert_eq!(visit.route, at(now));
+            }
+            assert_eq!(visit.back(), at(task(1)), "Back on the decision leaves it");
+            assert_eq!(visit.back(), list(), "and Back on the task leaves the task");
+            assert!(visit.trail.opened.is_empty());
+        });
+    }
+}
+
+#[test]
 fn a_panel_stays_one_whichever_of_its_own_id_and_its_scopes_is_answered_for_first() {
     // The address names task 1 and scope 7 by the ids they had before, 11 and 17.
     let in_scope = |panel, scope| at(panel).with_scope(ScopeChoice::Scope(id(scope)));
@@ -207,6 +229,10 @@ fn a_panel_fills_the_page_under_its_present_id_as_the_person_left_it_under_the_f
     trail.fill(was, false);
     trail.remember_renumbered(&at(was), &at(now));
     assert!(!trail.arrive(now, Some(at(was)), true), "whatever the page's size");
+    // An address names the task by its former id again, which opens it filling the page until the
+    // daemon answers: it is the panel that was there, which the list was beside.
+    assert!(trail.arrive(was, Some(at(now)), false));
+    assert!(!trail.arrive(now, Some(at(was)), true), "the panel that was there comes back as it was");
 }
 
 #[test]
