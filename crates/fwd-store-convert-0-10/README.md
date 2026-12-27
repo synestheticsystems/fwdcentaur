@@ -45,8 +45,8 @@ makes the new data folder. Nothing gets the name `--to` before all of this is do
    into the one that it serves.
 6. The former folder is as it was: every file has the SHA-256 it had, and nothing has a database of it open. The
    folder is looked through for that before its files are read again, and once more after, then by their names
-   alone. What is written into a file after it was read, with no new name beside it, is not seen, nor is anything
-   that is written after that last look.
+   alone. What is written into a file after it was read, with no new name beside it, is not seen, and what is
+   written once that last look has begun need not be.
 
 A run that fails, or that SIGINT, SIGTERM or SIGHUP asks to end, leaves nothing but its report: it ends every
 program that it started and removes what it made. One that is killed can leave the copy at
