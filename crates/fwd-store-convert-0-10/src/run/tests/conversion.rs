@@ -267,26 +267,31 @@ fn a_former_folder_that_changes_while_the_run_works_refuses_it_after_the_judge_h
     asked.assert_nothing_made();
 }
 
-/// How far a run is, by what it has made.
-type Point = (&'static str, fn(&Asked) -> bool);
+/// How far a run is, by what it has made, with how many of its steps are done then.
+type Point = (&'static str, usize, fn(&Asked) -> bool);
 
 const POINTS: [Point; 5] = [
-    ("the store is read", |asked| asked.is_there("report")),
-    ("the old build is asked", |asked| !asked.old_fwd.calls().is_empty()),
-    ("the store is written", |asked| asked.is_there("new.partial-")),
-    ("the judge judges", |asked| asked.given.report.join("judge").exists()),
-    ("the store is copied", |asked| asked.given.report.join("store-0.10.sqlite").exists()),
+    ("the store is read", 0, |asked| asked.is_there("report")),
+    ("the old build is asked", 1, |asked| !asked.old_fwd.calls().is_empty()),
+    ("the store is written", 2, |asked| asked.is_there("new.partial-")),
+    ("the judge judges", 3, |asked| asked.given.report.join("judge").exists()),
+    ("the store is copied", 5, |asked| asked.given.report.join("store-0.10.sqlite").exists()),
 ];
 
 #[test]
-fn a_run_that_is_asked_to_end_at_any_step_leaves_nothing() {
-    for (point, is_reached) in POINTS {
-        let [old_fwd, judge] = plain();
-        let asked = Asked::small(old_fwd, judge);
+fn a_run_that_is_asked_to_end_at_any_step_does_not_go_on_to_the_next_and_leaves_nothing() {
+    for (point, done, is_reached) in POINTS {
+        // It judges for longer than a run that is asked to end waits for it.
+        let judge = StandIn::for_the_judge().on("judge", "sleep 5");
+        let asked = Asked::small(StandIn::for_the_old_build(), judge);
         let stopped = convert(&asked.given, Stop::when(&|| is_reached(&asked))).unwrap_err().to_string();
         assert_eq!(stopped, "the run was asked to end before it was done", "{point}");
         asked.assert_nothing_made();
-        assert_eq!(files_of_the_run(&asked.given.report)[REFUSALS], format!("{stopped}\n").as_bytes(), "{point}");
+        let report = files_of_the_run(&asked.given.report);
+        assert_eq!(report[REFUSALS], format!("{stopped}\n").as_bytes(), "{point}");
+        let run = std::str::from_utf8(&report["run.txt"]).unwrap();
+        let (_, steps) = run.split_once("\nhow long each step took, in seconds:\n").unwrap();
+        assert_eq!(steps.lines().count(), done, "{point}: {steps}");
     }
 }
 
@@ -331,7 +336,7 @@ fn a_run_that_is_asked_to_end_right_before_the_folder_gets_its_name_does_not_end
 
 #[test]
 fn a_panic_leaves_nothing() {
-    for (point, is_reached) in [POINTS[1], POINTS[2], POINTS[4]] {
+    for (point, _, is_reached) in [POINTS[1], POINTS[2], POINTS[4]] {
         let [old_fwd, judge] = plain();
         let asked = Asked::small(old_fwd, judge);
         let panics = || match is_reached(&asked) {

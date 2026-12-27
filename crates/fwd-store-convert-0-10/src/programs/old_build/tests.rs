@@ -172,12 +172,24 @@ fn whether_the_daemon_ended_is_told_by_its_process_and_not_by_what_the_stop_answ
 }
 
 #[test]
-fn a_run_that_is_to_end_and_a_panic_leave_neither_the_copy_nor_its_daemon() {
-    let stand_in = StandIn::for_the_old_build().on("migrate", "touch \"$here/asked\"; sleep 600");
-    let is_asked = stand_in.path().with_file_name("asked");
-    let Checked { done, .. } = checked(stand_in, PATIENT, Stop::when(&|| is_asked.exists()));
-    assert!(matches!(done, Err(OldBuildError::Waiting(Waiting::Stopped(_)))), "{done:?}");
+fn a_run_that_is_to_end_does_not_wait_for_a_call_that_hangs() {
+    let hangs = "touch \"$here/asked\"; sleep 600";
+    for call in ["serve", "migrate", "stop"] {
+        let stand_in = StandIn::for_the_old_build().on(call, hangs);
+        let is_asked = stand_in.path().with_file_name("asked");
+        let Checked { done, .. } = checked(stand_in, PATIENT, Stop::when(&|| is_asked.exists()));
+        assert!(matches!(done, Err(OldBuildError::Waiting(Waiting::Stopped(_)))), "{call}: {done:?}");
+    }
 
+    // The daemon has ended, and what asked it to does not.
+    let stand_in = StandIn::for_the_old_build().on("stop", ": > \"$FWD_RUNTIME_DIR/stop\"; sleep 600");
+    let daemon = stand_in.path().with_file_name("daemon.pid");
+    let Checked { done, .. } = checked(stand_in, PATIENT, Stop::when(&|| was_waited_for(&daemon)));
+    assert!(matches!(done, Err(OldBuildError::Waiting(Waiting::Stopped(_)))), "{done:?}");
+}
+
+#[test]
+fn a_panic_leaves_neither_the_copy_nor_its_daemon() {
     let stand_in = StandIn::for_the_old_build().on("migrate", "touch \"$here/asked\"; sleep 600");
     let is_asked = stand_in.path().with_file_name("asked");
     let panics = || match is_asked.exists() {
