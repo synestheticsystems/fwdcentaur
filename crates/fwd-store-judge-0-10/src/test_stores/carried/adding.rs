@@ -47,8 +47,12 @@ impl Carrying<'_> {
         ]);
         of_property.insert(BuiltInProperty::MintedFor, reference(component));
         let of_component = words(&[(BuiltInProperty::Label, "migrated"), (BuiltInProperty::Name, "Migrated")]);
-        let of_declaration =
-            [(BuiltInProperty::Model, reference(component)), (BuiltInProperty::Property, reference(property))].into();
+        let of_declaration = [
+            (BuiltInProperty::Model, reference(component)),
+            (BuiltInProperty::Property, reference(property)),
+            (BuiltInProperty::Optional, Some(Value::Bool(false))),
+        ]
+        .into();
         for (id, kind, entries) in [
             (component, BuiltInComponent::Component, of_component),
             (property, BuiltInComponent::Property, of_property),
