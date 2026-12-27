@@ -1,5 +1,5 @@
 //! Which backups of a data folder stay once a new one is written: the newest of this build's format, up
-//! to the number to keep.
+//! to the number to keep, and every one that holds the store where the new one does not.
 
 use super::{read_manifest, Manifest};
 use anyhow::{Context as _, Result};
@@ -18,8 +18,13 @@ pub(super) struct Pruned {
 /// machine, data folder and format: nothing else in `to`, whether another machine's backups, another
 /// data folder's, one in another format, a partial backup or a folder of the person's, is counted or
 /// removed.
+///
+/// Where `new` does not hold the store, each older one that does stays too, beyond `keep`: what `new`
+/// has in its place brings no record back, and the daemon makes no store where one is gone, so the
+/// backups after it hold none either.
 pub(super) fn prune(to: &Path, new: &Path, manifest: &Manifest, keep: usize) -> Result<Pruned> {
     let mut older = Vec::new();
+    let mut with_the_store = Vec::new();
     let mut other_format_left = 0;
     for entry in std::fs::read_dir(to).with_context(|| format!("listing {}", to.display()))? {
         let entry = entry?;
@@ -32,10 +37,12 @@ pub(super) fn prune(to: &Path, new: &Path, manifest: &Manifest, keep: usize) -> 
         if other.host != manifest.host || other.data_dir != manifest.data_dir {
             continue;
         }
-        if other.format == manifest.format {
-            older.push((other.taken, path));
-        } else {
+        if other.format != manifest.format {
             other_format_left += 1;
+        } else if other.holds_the_store() && !manifest.holds_the_store() {
+            with_the_store.push((other.taken, path));
+        } else {
+            older.push((other.taken, path));
         }
     }
     older.sort_by(|a, b| b.cmp(a));
@@ -49,6 +56,8 @@ pub(super) fn prune(to: &Path, new: &Path, manifest: &Manifest, keep: usize) -> 
             Err(e) => return Err(e).with_context(|| format!("removing the old backup {}", path.display())),
         }
     }
+    older.append(&mut with_the_store);
+    older.sort_by(|a, b| b.cmp(a));
     let kept = std::iter::once(new.to_path_buf()).chain(older.into_iter().map(|(_, path)| path)).collect();
     Ok(Pruned { kept, removed, other_format_left })
 }

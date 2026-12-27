@@ -532,8 +532,9 @@ enum AdminCommand {
         #[arg(long, value_name = "FOLDER")]
         to: Option<PathBuf>,
         /// How many backups of this data folder, taken on this machine, the folder keeps, the new
-        /// one included; older ones are removed. Nothing else in the folder is removed, and neither
-        /// is a backup in another build's format, which is not counted.
+        /// one included; older ones are removed, but none that holds the store by a backup that
+        /// does not. Nothing else in the folder is removed, and neither is a backup in another
+        /// build's format, which is not counted.
         #[arg(long, default_value_t = 7, value_parser = clap::value_parser!(u64).range(1..))]
         keep: u64,
     },
@@ -4946,7 +4947,7 @@ fn backup_text(taken: &backup::Taken) -> String {
     }
     let folder = taken.backup.parent().unwrap_or(&taken.backup);
     lines.push(format!(
-        "The backups of this data folder in {}, newest first, at most {}: {}",
+        "The backups of this data folder in {}, newest first, with --keep {}: {}",
         folder.display(),
         taken.keep,
         names(&taken.kept)

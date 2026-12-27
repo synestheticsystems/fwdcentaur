@@ -417,6 +417,42 @@ async fn keep_removes_the_oldest_backups_of_this_data_folder_and_nothing_else() 
     Ok(())
 }
 
+/// The daemon refuses a folder whose store is gone and makes none, so every backup from then on is one
+/// without the store: a scheduled run would soon have none left that brings the records back.
+#[tokio::test]
+async fn backups_of_a_folder_whose_store_is_gone_remove_each_other_and_none_that_holds_the_store() -> Result<()> {
+    let root = Scratch::new()?;
+    let (paths, projects) = setup(&root, "data", &["widgets"])?;
+    let client = daemon::ensure_daemon(&paths, &projects[0], spawn()).await?;
+    let me = ops::ensure_principal(&client.graph, "dnorman", "Daniel", PrincipalKind::Human, None).await?;
+    create(&client, me, "stays").await?;
+    drop(client);
+    assert!(daemon::stop(&paths).await?);
+    let take = || printed(&fwd(&paths, &["admin", "backup", "--keep", "1"]).output()?);
+    let with_the_store = take()?;
+    std::fs::remove_file(paths.store_path())?;
+
+    let first_without = take()?;
+    assert!(first_without["folder_refused"].is_string(), "{first_without}");
+    assert_eq!(first_without["removed"], json!([]), "{first_without}");
+    assert_eq!(first_without["kept"], json!([first_without["backup"], with_the_store["backup"]]), "newest first");
+    let second_without = take()?;
+    assert_eq!(second_without["removed"], json!([first_without["backup"]]), "{second_without}");
+    let text = fwd_in("text", &paths, &["admin", "backup", "--keep", "1"]).output()?;
+    let text = String::from_utf8_lossy(&text.stdout);
+    assert!(text.contains("newest first, with --keep 1: "), "two are named, so none says at most one: {text}");
+
+    let into = root.path().join("restored");
+    let backup = with_the_store["backup"].as_str().expect("the backup's folder");
+    printed(&fwd(&paths, &["admin", "restore", backup, "--into", into.to_str().expect("utf-8")]).output()?)?;
+    let there = root.paths("restored-run", "restored");
+    let client = daemon::ensure_daemon(&there, &projects[0], spawn()).await?;
+    assert_eq!(titles(&client).await?, ["stays"]);
+    drop(client);
+    assert!(daemon::stop(&there).await?);
+    Ok(())
+}
+
 /// The folder of the backup `taken`, whose manifest now says format 1, as a build before this one wrote
 /// it.
 fn written_as_format_1(taken: &Value) -> Result<PathBuf> {

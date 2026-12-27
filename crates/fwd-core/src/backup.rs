@@ -6,7 +6,7 @@
 //! out logs, locks and files still being written. It checks each copied database with SQLite's
 //! integrity check, writes a manifest naming every file with its size and SHA-256 last, and then
 //! removes the oldest backups of the same data folder, in this build's format, beyond the number to
-//! keep. `restore` checks a backup against its manifest and copies it into a data folder that is
+//! keep (`prune` says which it never removes). `restore` checks a backup against its manifest and copies it into a data folder that is
 //! empty or does not exist yet, so it never overwrites a graph, and never into the data folder while
 //! this environment's daemon serves it. Both say when the daemon would refuse the folder they read or
 //! wrote (`store_signpost`). See docs/design/daemon.md, "Backups".
@@ -15,7 +15,7 @@ mod files;
 mod prune;
 
 use crate::daemon::{read_port_file, try_lock};
-use crate::project::{fsync_dir, Index, NamedProject, Paths};
+use crate::project::{fsync_dir, Index, NamedProject, Paths, STORE_FILE};
 use crate::store_signpost::{is_database, FolderState, RefusedFolder};
 use anyhow::{anyhow, bail, Context as _, Result};
 use files::files_under;
@@ -79,12 +79,13 @@ pub struct Taken {
     pub backup: PathBuf,
     #[serde(flatten)]
     pub manifest: Manifest,
-    /// How many backups of this data folder the backups folder keeps.
+    /// How many backups of this data folder the backups folder is to keep.
     pub keep: usize,
     /// The backups of this data folder taken on this machine that remain, newest first: the new
-    /// one, then the older ones kept.
+    /// one, then the older ones kept. They are more than `keep` where the new one does not hold the
+    /// store, since it removes none that does.
     pub kept: Vec<PathBuf>,
-    /// The older ones removed so that no more than `keep` remain.
+    /// The older ones removed as more than `keep`.
     pub removed: Vec<PathBuf>,
     /// How many backups of this data folder taken on this machine are in another format than this
     /// build's: they are neither counted nor removed, since this build could not take one again.
@@ -123,10 +124,11 @@ pub fn default_dir(paths: &Paths) -> PathBuf {
 }
 
 /// Backs up the data folder into a new dated folder in `to`, then removes the oldest backups of
-/// this data folder taken on this machine there, so that `keep` remain, the new one among them.
-/// The backup is built in a partial folder and named only once every database in it has passed
-/// the integrity check and its manifest is written; on any failure the partial folder goes and no
-/// older backup is removed, so a run that fails never costs a good backup.
+/// this data folder taken on this machine there, so that `keep` remain, the new one among them; a
+/// backup that does not hold the store removes none that does. The backup is built in a partial
+/// folder and named only once every database in it has passed the integrity check and its manifest
+/// is written; on any failure the partial folder goes and no older backup is removed, so a run that
+/// fails never costs a good backup.
 ///
 /// A folder whose store is of the format before Ankurah 0.10 is refused, since this build opens no
 /// such store and a backup copies a database through SQLite. So is one that got such a store while it
@@ -561,6 +563,11 @@ fn host_name() -> String {
 }
 
 impl Manifest {
+    /// Whether the daemon's store is among the files, and not only something else at its name.
+    fn holds_the_store(&self) -> bool {
+        self.files.iter().any(|file| file.database && file.path == STORE_FILE)
+    }
+
     /// What the backup holds, for people: a line per project naming its local files with their
     /// sizes, then a line for the files beside the projects, the store that holds every project's
     /// records among them.
