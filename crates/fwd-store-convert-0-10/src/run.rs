@@ -145,6 +145,7 @@ impl Work {
         run.used(format!("{OLD_STORE}, the former store"), before.of_the_store());
         let WorkedOut { conversion, checkouts } = WorkedOut::of(folder, minted, report, stop)?;
         run.did("the former folder is read, and what it becomes is worked out");
+        stop.look()?;
 
         let mut told = String::new();
         let nothing_left = old_build.require_nothing_to_migrate(folder, &projects, to, &mut told, stop);

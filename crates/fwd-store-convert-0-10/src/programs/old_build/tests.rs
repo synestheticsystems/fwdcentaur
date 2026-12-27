@@ -182,6 +182,25 @@ fn a_run_that_is_to_end_and_a_panic_leave_neither_the_copy_nor_its_daemon() {
     assert_eq!(panic.downcast_ref::<&str>(), Some(&"the run fails"));
 }
 
+/// A daemon that is ended at once may not have said yet that it was started. So the program is gone by then, and to
+/// start it would fail.
+#[test]
+fn a_run_that_is_to_end_by_the_time_the_folder_is_copied_starts_no_daemon() {
+    let (scratch, folder) = folder();
+    let before = everything_in(scratch.path());
+    let stand_in = StandIn::for_the_old_build();
+    let old_build = OldBuild { program: stand_in.program(), limit: PATIENT };
+    fs::remove_file(stand_in.path()).unwrap();
+    let projects = folder.projects().unwrap();
+    let copy = scratch.path().join(format!("new.check-{}", std::process::id()));
+    let is_copied = || copy.exists();
+    let (destination, mut told) = (scratch.path().join("new"), String::new());
+    let done =
+        old_build.require_nothing_to_migrate(&folder, &projects, &destination, &mut told, Stop::when(&is_copied));
+    assert!(matches!(done, Err(OldBuildError::Waiting(Waiting::Stopped(_)))), "{done:?}");
+    assert!(everything_in(scratch.path()) == before, "something changed, or is left");
+}
+
 /// The copy has the permissions of the folder, and holds all that its store does.
 #[test]
 fn nothing_of_the_copy_is_left_where_the_folder_holds_one_that_nobody_may_write_into() {

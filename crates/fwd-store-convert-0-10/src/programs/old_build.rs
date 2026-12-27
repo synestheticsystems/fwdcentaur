@@ -80,6 +80,8 @@ impl OldBuild {
         stop: Stop,
     ) -> Result<(), OldBuildError> {
         let copy = ServedCopy::of(folder, destination)?;
+        // To copy a large folder takes a while.
+        stop.look().map_err(Waiting::from)?;
         let done = self.ask_for_each(projects, &copy, told, stop);
         if done.is_err() {
             tell(told, "the daemon", &copy.printed("daemon")?);

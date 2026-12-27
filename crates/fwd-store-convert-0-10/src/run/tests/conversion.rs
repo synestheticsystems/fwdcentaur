@@ -272,7 +272,7 @@ type Point = (&'static str, fn(&Asked) -> bool);
 
 const POINTS: [Point; 5] = [
     ("the store is read", |asked| asked.is_there("report")),
-    ("the old build is asked", |asked| asked.is_there("new.check-")),
+    ("the old build is asked", |asked| !asked.old_fwd.calls().is_empty()),
     ("the store is written", |asked| asked.is_there("new.partial-")),
     ("the judge judges", |asked| asked.given.report.join("judge").exists()),
     ("the store is copied", |asked| asked.given.report.join("store-0.10.sqlite").exists()),
@@ -300,6 +300,18 @@ fn a_run_that_is_asked_to_end_while_the_store_is_read_does_not_go_on_to_work_out
     asked.assert_nothing_made();
     let report = files_of(&asked.given.report);
     assert_eq!(report.keys().collect::<Vec<_>>(), [REFUSALS, TEXT, "run.txt"]);
+}
+
+#[test]
+fn a_run_that_is_asked_to_end_while_it_works_out_what_the_store_becomes_does_not_go_on_to_the_old_build() {
+    let [old_fwd, judge] = plain();
+    let asked = Asked::small(old_fwd, judge);
+    let is_worked_out = || asked.given.report.join("record-map.tsv").exists();
+    let stopped = convert(&asked.given, Stop::when(&is_worked_out)).unwrap_err().to_string();
+    assert_eq!(stopped, "the run was asked to end before it was done");
+    asked.assert_nothing_made();
+    let report = files_of(&asked.given.report);
+    assert!(!report.contains_key("old-build.txt"), "{:?}", report.keys());
 }
 
 /// The folder gets its permissions right before its name, after everything else is done.
