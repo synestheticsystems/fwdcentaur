@@ -1,5 +1,6 @@
 mod conversion;
 mod new_store;
+mod steps_by_hand;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
