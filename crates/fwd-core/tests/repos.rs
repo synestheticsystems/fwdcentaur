@@ -85,37 +85,29 @@ async fn a_repository_with_no_default_branch_is_found_by_its_upstream() -> Resul
     Ok(())
 }
 
-/// Two commands at once can each record one upstream, and no read promises an order: of the
-/// repositories that share one, a checkout of it gets the one with the least id, whichever was
-/// recorded first. The key of each anchor made in it holds that id, so that it is one for every
-/// caller.
+/// Two commands at once can each record one upstream: of the repositories that share one, a checkout
+/// of it gets the one with the least id, and no third is recorded. The key of each anchor made in it
+/// holds that id, so that it is one for every caller. Which of the two the store gives first is not
+/// the test's to say; that the order does not matter is tested beside `ops::ensure_repo`.
 #[tokio::test]
 async fn of_two_repositories_of_one_upstream_a_checkout_gets_the_one_with_the_least_id() -> Result<()> {
     let graph = project().await?;
-    let dir = tempfile::tempdir()?;
-    for (upstream, least_is_first) in [("simulator", true), ("compiler", false)] {
-        let recorded = async || {
-            let trx = graph.begin();
-            let repository = Repository {
-                name: upstream.into(),
-                remote_urls: Json::new(json!([format!("git@example.com:acme/{upstream}.git")])),
-                default_branch: "main".into(),
-            };
-            let id = trx.create(&(Placement { project: trx.project() }, repository)).await?.0.id();
-            // Left out of the store until its id is known, so that the two come in the order asked.
-            anyhow::Ok((id, trx))
+    let mut recorded = Vec::new();
+    for _ in 0..2 {
+        let trx = graph.begin();
+        let repository = Repository {
+            name: "simulator".into(),
+            remote_urls: Json::new(json!(["git@example.com:acme/simulator.git"])),
+            default_branch: "main".into(),
         };
-        let (a, b) = (recorded().await?, recorded().await?);
-        let (least, other) = if a.0 < b.0 { (a, b) } else { (b, a) };
-        let expected = least.0;
-        let in_order = if least_is_first { [least.1, other.1] } else { [other.1, least.1] };
-        for trx in in_order {
-            trx.commit().await?;
-        }
-        let root = dir.path().join(upstream);
-        init_repo(&root, Some(&format!("https://example.com/acme/{upstream}")))?;
-        assert_eq!(ops::ensure_repo(&graph, &root).await?, expected, "the least recorded first: {least_is_first}");
+        recorded.push(trx.create(&(Placement { project: trx.project() }, repository)).await?.0.id());
+        trx.commit().await?;
     }
+    let dir = tempfile::tempdir()?;
+    let root = dir.path().join("simulator");
+    init_repo(&root, Some("https://example.com/acme/simulator"))?;
+    assert_eq!(Some(ops::ensure_repo(&graph, &root).await?), recorded.into_iter().min());
+    assert_eq!(graph.all::<(PlacementView, RepositoryView)>().await?.len(), 2);
     Ok(())
 }
 
