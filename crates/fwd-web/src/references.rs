@@ -10,6 +10,8 @@
 //! short id. Text written before references were stored as ids kept `@handle` as typed: a bare
 //! `@handle` draws as the person's lozenge when a principal has that handle, and stays text
 //! otherwise; so does anything in double brackets that is not an id.
+//! The texts of a task and of a ruling, which are stored as typed, are drawn by the same rules on
+//! their panels (`tasks.rs`, `decisions.rs`).
 //!
 //! A file a message names at a version (`fwd_core::file_mention`) is stored as its whole-file
 //! highlight's id with the version after an at-sign (`[[<id>@<version>]]`), and draws as a lozenge

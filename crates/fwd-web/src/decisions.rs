@@ -36,7 +36,7 @@ use crate::route::{self, Route};
 use crate::scope_filter::{self, PageScope, ScopeChoice};
 use crate::session::graph;
 use crate::thread::{self, Hooks, Model, OpenQueries, ThreadState};
-use crate::{back, decision_row, fmt, keys, lozenges, modes, page_state, session, store};
+use crate::{back, decision_row, fmt, keys, lozenges, modes, page_state, references, session, store};
 use ankurah::EntityId;
 use ankurah_commons::records::TitleView;
 use fwd_core::decision_log;
@@ -445,8 +445,15 @@ fn DecisionDetail(id: EntityId) -> impl IntoView {
     };
     let record = move || {
         let (d, _) = store::decision(id)?;
+        // A text of the ruling's, each whole id or handle in it drawn as the lozenge of what it names,
+        // as in a message's text, in a closure of its own: a handle is looked up among the principals,
+        // one of which changes at every write, and the rest of the record is not drawn again with it.
         let prose = |label: &'static str, text: String| {
-            (!text.trim().is_empty()).then(|| view! { <section class="prose"><h4>{label}</h4><p>{text}</p></section> })
+            (!text.trim().is_empty()).then(|| {
+                view! {
+                    <section class="prose"><h4>{label}</h4><p>{move || references::content(&text)}</p></section>
+                }
+            })
         };
         Some(view! {
             {prose("Context", ops::text(d.context()).unwrap_or_default())}
