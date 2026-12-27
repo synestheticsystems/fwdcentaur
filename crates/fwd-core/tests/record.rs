@@ -11,6 +11,10 @@
 //! placed is no record of fwd's. That each read finds an intention whatever it leaves out is tested
 //! in `intention_reads.rs`.
 
+// What this suite shares with intention_reads.rs: an intention read whole.
+#[path = "common/whole.rs"]
+mod whole;
+
 use ankurah::changes::ChangeSet;
 use ankurah::error::{MutationError, RetrievalError};
 use ankurah::signals::{Peek, Subscribe};
@@ -22,7 +26,7 @@ use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::Result;
 use fwd_core::anchoring::git;
 use fwd_core::durable;
-use fwd_core::intentions::{self, IntentionParts};
+use fwd_core::intentions;
 use fwd_core::model::{Placement, PlacementView, PrincipalKind, Project, TaskView};
 use fwd_core::ops::{self, CreateTask};
 use fwd_core::project_graph::{Followed, ProjectGraph, ProjectGraphError, Whose};
@@ -30,9 +34,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 use std::time::Duration;
 use tokio::sync::mpsc;
-
-/// An intention as a read takes it whole: its placement beside the views every intention carries.
-type Whole = (PlacementView, IntentionParts);
+use whole::{held, Whole};
 
 /// A context on a durable node over the SQLite file at `path`, made new when it does not exist.
 async fn node_on(path: &Path) -> Result<Context> {
@@ -343,11 +345,6 @@ async fn a_node_that_read_a_record_by_its_placement_alone_changes_a_component_it
     let (_, (_, title, ..)): Whole = alpha.get(intention).await?;
     assert_eq!(title.title()?, "Readers keep their places");
     Ok(())
-}
-
-/// The ids of the records `query` holds now.
-fn held(query: &LiveQuery<Whole>) -> BTreeSet<EntityId> {
-    query.peek().iter().map(|(placement, _)| placement.id()).collect()
 }
 
 /// The titles of the intentions `query` holds now.
