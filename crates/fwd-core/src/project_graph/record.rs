@@ -101,7 +101,7 @@ macro_rules! parts_of_tuples {
 }
 parts_of_tuples!(A, B, C, D, E, F, G, H, I, J, K);
 
-/// What one creation makes: a component that names its project (`Message`), or a flat tuple of a
+/// What one creation makes: a component that names its project (`Relation`), or a flat tuple of a
 /// record's components whose first does
 /// ([`ProjectTransaction::create`](super::ProjectTransaction::create)). Ankurah makes one entity of
 /// it, by one event that carries every component.

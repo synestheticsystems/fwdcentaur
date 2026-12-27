@@ -699,7 +699,7 @@ fn render(
     tasks: &[(TaskView, TaskParts)],
     relations: &[RelationView],
     scopes: &[ScopeView],
-    messages: &[MessageView],
+    messages: &[MessageRoutingView],
     choice: ScopeChoice,
     selected: Option<EntityId>,
 ) -> String {

@@ -188,13 +188,13 @@ async fn a_name_two_principals_share_is_refused_listing_each_by_id_role_and_the_
     assert_eq!(posted.unwrap_err().to_string(), format!("refused: {expected}"));
     let written = format!("ping @{}", short(other));
     let m = ops::post_message(&graph, daniel, &written, MessagePriority::Later, MessageContext::default()).await?;
-    let message: MessageView = graph.get(m).await?;
+    let message: MessageRoutingView = graph.get(m).await?;
     assert_eq!(message.content()?, format!("ping [[{}]]", other.to_base64()), "stored by id");
 
     // A question whose `to` holds the shared handle, as an older build wrote one, asks neither.
     let to_handle = MessageContext { to: Some("implementer".into()), ..Default::default() };
     let asked = ops::post_message(&graph, daniel, "which of you?", MessagePriority::Later, to_handle).await?;
-    let plan = routing::plan_for_message(&graph, &graph.get::<MessageView>(asked).await?).await?;
+    let plan = routing::plan_for_message(&graph, &graph.get::<MessageRoutingView>(asked).await?).await?;
     assert!(
         plan.iter().all(|p| p.notification_type != NotificationType::QuestionAsked),
         "a handle two principals share addresses neither: {:?}",
@@ -330,10 +330,10 @@ async fn an_agent_renames_itself_and_keeps_its_id_and_everything_that_refers_to_
     assert_eq!(ops::role_of(&renamed), Some(AgentRole::Implementer), "its role stays");
     assert_eq!(renamed.subject()?.as_deref(), Some(subject), "and so does the agent bound to it");
     assert_eq!(graph.get::<TaskView>(task).await?.created_by()?.id()?, one);
-    assert_eq!(graph.get::<MessageView>(said).await?.author()?.id()?, one);
+    assert_eq!(graph.get::<MessageRoutingView>(said).await?.author()?.id()?, one);
     let unread: Vec<EntityId> = ops::inbox(&graph, one, true).await?.iter().map(|n| n.id()).collect();
     assert_eq!(unread, vec![waiting], "its inbox is its own still");
-    let content = graph.get::<MessageView>(mention).await?.content()?;
+    let content = graph.get::<MessageRoutingView>(mention).await?.content()?;
     assert_eq!(ops::render_references(&graph, &content).await?, "over to @implementer-replication");
     let principals = ops::principals(&graph).await?;
     assert!(!naming::shows_scopes(&principals, "implementer-replication"), "a picker shows it bare");

@@ -138,7 +138,7 @@ async fn a_far_author_assignee_and_scope_are_named_with_their_project() -> Resul
     // implementer, as a task moved from beta keeps them.
     let mc = MessageContext::default();
     let said = ops::post_message(&t.alpha, t.their_daniel, "from beta", MessagePriority::Next, mc).await?;
-    let author = t.alpha.get::<MessageView>(said).await?.author()?.id()?;
+    let author = t.alpha.get::<MessageRoutingView>(said).await?.author()?.id()?;
     assert_eq!(ops::handle_of(&t.alpha, author).await?, "dnorman in beta");
     assert_eq!(ops::handle_of(&t.alpha, t.daniel).await?, "dnorman", "alpha's own principal by its handle alone");
     assert_eq!(
@@ -355,7 +355,7 @@ async fn an_intention_named_in_a_text_by_the_start_of_its_id_is_named_in_any_pro
     let start = |id: EntityId| id.to_base64()[..8].to_string();
     let text = format!("serves [[{}]] and [[{}]]", start(ours), start(theirs));
     let posted = ops::post_message(&t.alpha, t.daniel, &text, MessagePriority::Next, MessageContext::default()).await?;
-    let stored = ops::text(t.alpha.get::<MessageView>(posted).await?.content())?;
+    let stored = ops::text(t.alpha.get::<MessageRoutingView>(posted).await?.content())?;
     assert_eq!(stored, format!("serves [[{}]] and [[{}]]", ours.to_base64(), theirs.to_base64()));
     assert_eq!(
         ops::render_references(&t.alpha, &stored).await?,
@@ -467,7 +467,7 @@ async fn a_highlight_of_another_project_named_at_a_version_in_a_text_is_mentione
     let highlight = whole_file(&t.beta, t.their_daniel).await?;
     let text = format!("see [[{}@worktree]]", &highlight.to_base64()[..8]);
     let posted = ops::post_message(&t.alpha, t.daniel, &text, MessagePriority::Next, MessageContext::default()).await?;
-    let stored = ops::text(t.alpha.get::<MessageView>(posted).await?.content())?;
+    let stored = ops::text(t.alpha.get::<MessageRoutingView>(posted).await?.content())?;
     assert_eq!(stored, format!("see [[{}@worktree]]", highlight.to_base64()));
     assert_eq!(ops::render_references(&t.alpha, &stored).await?, "see [src/net/ws.rs on disk in beta]");
     let mentioned = ops::relations_from(&t.alpha, posted, Some(RelationKind::Mention)).await?;

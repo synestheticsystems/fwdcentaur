@@ -21,7 +21,7 @@ use crate::session::{self, graph};
 use crate::thread::{self, Actions, Editor, Hooks, Link, Model, Query, RowAt, Sending, ThreadState};
 use crate::{empty, fmt, references, steps, store};
 use ankurah::EntityId;
-use fwd_core::model::{MessagePriority, MessageStatus, MessageView};
+use fwd_core::model::{MessagePriority, MessageRoutingView, MessageStatus};
 use fwd_core::ops::{self, MessageContext};
 use fwd_core::{routing, rules};
 use leptos::prelude::*;
@@ -60,7 +60,7 @@ pub fn listing(parent: EntityId, link: Link, query: Option<&Query>) -> Listing<E
 /// agent answers it (`asks_scope`), or "the project" for one that asks no scope, which the triage
 /// agent that serves the whole project answers (docs/DECISIONS.md, D122). A `to` that is no
 /// principal's id is shown as the word it holds.
-pub fn addressee(m: &MessageView) -> Option<String> {
+pub fn addressee(m: &MessageRoutingView) -> Option<String> {
     let context: Value = m.context().map(Into::into).unwrap_or(Value::Null);
     if context[ops::ASKS_KEY].as_str() == Some(ops::ASKS_PROJECT) {
         return Some(match context[ops::ASKS_SCOPE_KEY].as_str().and_then(|s| s.parse::<EntityId>().ok()) {

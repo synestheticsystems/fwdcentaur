@@ -8,22 +8,22 @@ use crate::followed::Answer;
 use crate::store;
 use ankurah::EntityId;
 use fwd_core::migrated;
-use fwd_core::model::MessageView;
+use fwd_core::model::MessageRoutingView;
 
 /// The author of `m` as `store::handle_of` names a principal, with what the page knows of the mark
 /// after the name; nothing where the author cannot be read. Read inside a closure, which then runs
 /// again when either changes.
-pub fn author(m: &MessageView) -> String {
+pub fn author(m: &MessageRoutingView) -> String {
     named(m, store::handle_of)
 }
 
 /// The author of `m` where the message is named with its project (`store::handle_beside`), as
 /// [`author`] says it.
-pub fn author_beside(m: &MessageView) -> String {
+pub fn author_beside(m: &MessageRoutingView) -> String {
     named(m, |author| store::handle_beside(author, m))
 }
 
-fn named(m: &MessageView, name: impl FnOnce(EntityId) -> String) -> String {
+fn named(m: &MessageRoutingView, name: impl FnOnce(EntityId) -> String) -> String {
     let author = m.author().ok().and_then(|author| author.id().ok()).map(name);
     author.map(|author| line(&author, store::is_migrated(m.id()), store::migrated_answer)).unwrap_or_default()
 }

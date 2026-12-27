@@ -39,6 +39,7 @@
 //! last of its successors instead, and says whom it was for ([`reached`]).
 
 use crate::intentions;
+use crate::messages;
 use crate::model::*;
 use crate::naming;
 use crate::ops;
@@ -526,7 +527,7 @@ async fn mentioned(graph: &ProjectGraph, message: EntityId) -> Result<Vec<Entity
 /// afterwards to the intention the same way; one made on a reply concerns that reply alone, and no
 /// later reply is joined to the intention by it, even one that answers it, since the relations of
 /// the replies between a message and its thread's first message are not read.
-async fn intentions_concerned(graph: &ProjectGraph, msg: &MessageView) -> Result<Vec<EntityId>> {
+async fn intentions_concerned(graph: &ProjectGraph, msg: &MessageRoutingView) -> Result<Vec<EntityId>> {
     let mut on = Vec::new();
     let root = msg.thread()?.map(|r| r.id()).transpose()?;
     for message in std::iter::once(msg.id()).chain(root) {
@@ -548,7 +549,7 @@ async fn intentions_concerned(graph: &ProjectGraph, msg: &MessageView) -> Result
 
 /// What a notification caused by a message records of it: the message, its author as the actor,
 /// and what it is about.
-fn message_originator(msg: &MessageView, mc: &ops::MessageContext) -> Result<Value> {
+fn message_originator(msg: &MessageRoutingView, mc: &ops::MessageContext) -> Result<Value> {
     let author = msg.author()?.id()?;
     let mut originator = json!({"message_id": msg.id().to_base64(), "actor_id": author.to_base64()});
     if let Some(t) = mc.task_id {
@@ -721,7 +722,7 @@ fn for_front_line(p: Planned, f: ops::FrontLine) -> Planned {
 
 /// Rules 1 to 6, the rule for a comment on a highlight that is a step, and the rule for a comment
 /// on an intention, for a new message.
-pub async fn plan_for_message(graph: &ProjectGraph, msg: &MessageView) -> Result<Vec<Planned>> {
+pub async fn plan_for_message(graph: &ProjectGraph, msg: &MessageRoutingView) -> Result<Vec<Planned>> {
     let author = msg.author()?.id()?;
     let priority = msg.priority()?;
     let mc = ops::MessageContext::from_view(msg)?;
@@ -762,11 +763,11 @@ pub async fn plan_for_message(graph: &ProjectGraph, msg: &MessageView) -> Result
         let root_id = msg.thread()?.map(|r| r.id()).transpose()?.unwrap_or(reply_to);
         let mut participants = Vec::new();
         for (id, why) in [(reply_to, Why::ParentAuthor), (root_id, Why::ThreadAuthor)] {
-            if let Followed::Held { found, .. } = graph.follow::<MessageView>(id).await? {
+            if let Followed::Held { found, .. } = graph.follow::<MessageRoutingView>(id).await? {
                 participants.push((found.author()?.id()?, why));
             }
         }
-        let thread: Vec<MessageView> = ops::messages_about(graph, "thread", root_id).await?;
+        let thread: Vec<MessageRoutingView> = ops::messages_about(graph, "thread", root_id).await?;
         for m in thread {
             participants.push((m.author()?.id()?, Why::Participant));
         }
@@ -949,7 +950,7 @@ pub async fn plan_for_waiting_questions(graph: &ProjectGraph) -> Result<Vec<Plan
     // The projects whose triage agents a question may have reached: its own, and the project of
     // each scope one of them asks.
     let mut projects = vec![graph.clone()];
-    for msg in graph.fetch::<MessageView>(active.as_str()).await? {
+    for msg in graph.fetch::<MessageRoutingView>(active.as_str()).await? {
         // A message whose fields cannot be read is left to the Questions page, rather than keep
         // the questions after it from their agents.
         let Ok(mc) = ops::MessageContext::from_view(&msg) else { continue };
@@ -1031,7 +1032,7 @@ async fn asked_already(graph: &ProjectGraph, recipient: EntityId, message: Entit
 
 /// Whether a message is the reason a decision was repealed or superseded: the comment the move
 /// writes, which names the move in `context.move`.
-fn gives_reason_for_fall(msg: &MessageView) -> bool {
+fn gives_reason_for_fall(msg: &MessageRoutingView) -> bool {
     let context: Value = msg.context().map(Into::into).unwrap_or(Value::Null);
     let fallen = [DecisionStatus::Repealed.to_string(), DecisionStatus::Superseded.to_string()];
     context.get(ops::MOVE_KEY).and_then(Value::as_str).is_some_and(|m| fallen.iter().any(|f| f == m))
@@ -1075,7 +1076,7 @@ pub async fn plan_for_task_created(graph: &ProjectGraph, task: &TaskView) -> Res
             continue;
         }
         let source: EntityId = rel.to_id()?;
-        if let Followed::Held { found: m, .. } = graph.follow::<MessageView>(source).await? {
+        if let Followed::Held { found: m, .. } = graph.follow::<MessageRoutingView>(source).await? {
             let created = Planned::new(
                 m.author()?.id()?,
                 NotificationType::TaskCreated,
@@ -1271,7 +1272,7 @@ async fn open_threads(graph: &ProjectGraph, highlight: EntityId, step: EntityId)
 async fn open_thread(
     graph: &ProjectGraph,
     principals: &[PrincipalView],
-    m: &MessageView,
+    m: &MessageRoutingView,
     step: EntityId,
 ) -> Result<Option<OpenThread>> {
     let mc = ops::MessageContext::from_view(m)?;
@@ -1384,7 +1385,7 @@ async fn relation_scopes(graph: &ProjectGraph, rel: &RelationView) -> Result<Vec
 }
 
 /// Rule 13 for an edit: a `mention` relation that an edit of its message wrote (`via` carries
-/// `ops::EDITED_KEY`), naming a person or an agent, gives them `Mentioned`, as the relations a
+/// `messages::EDITED_KEY`), naming a person or an agent, gives them `Mentioned`, as the relations a
 /// post writes do through [`plan_for_message`], which leaves these alone. Only the newly named
 /// hear of it, once: not someone the message named before (a standing mention of them from the
 /// message that was made earlier, or that comes earlier in the same edit), not whoever made the
@@ -1398,11 +1399,11 @@ async fn plan_for_edited_mention(graph: &ProjectGraph, rel: &RelationView) -> Re
         return Ok(vec![]);
     }
     let message = rel.from_id()?;
-    let Ok(msg) = graph.get::<MessageView>(message).await else { return Ok(vec![]) };
+    let Ok(msg) = graph.get::<MessageRoutingView>(message).await else { return Ok(vec![]) };
     let Followed::Held { record: named, .. } = graph.follow::<PrincipalView>(rel.to_id()?).await? else {
         return Ok(vec![]);
     };
-    let place = |r: &RelationView| (r.created().unwrap_or(0), ops::mention_ordinal(r));
+    let place = |r: &RelationView| (r.created().unwrap_or(0), messages::mention_ordinal(r));
     let named_before = ops::relations_from(graph, message, Some(RelationKind::Mention)).await?.iter().any(|r| {
         r.id() != rel.id()
             && r.to_id().ok() == Some(named)
@@ -1431,7 +1432,7 @@ async fn plan_for_edited_mention(graph: &ProjectGraph, rel: &RelationView) -> Re
 /// Whether an edit of its message wrote this `mention` relation, rather than the post.
 fn written_by_edit(rel: &RelationView) -> bool {
     let via: Value = rel.via().map(Into::into).unwrap_or(Value::Null);
-    via.get(ops::EDITED_KEY).and_then(Value::as_bool) == Some(true)
+    via.get(messages::EDITED_KEY).and_then(Value::as_bool) == Some(true)
 }
 
 /// Whether `recipient` has a notification that `message` caused, whatever its status

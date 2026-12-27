@@ -273,7 +273,7 @@ async fn a_message_refused_on_new_lines_leaves_no_highlight_and_no_step() -> Res
         ops::post_on_highlight(&graph, me, "why a loop?", MessagePriority::Now, asked(), on).await?;
     let anchors: Vec<EntityId> = ops::anchors_in_path(&graph, "ws.rs").await?.iter().map(|a| a.id()).collect();
     assert_eq!(anchors, vec![lines], "the question's highlight");
-    let m: MessageView = graph.get(question).await?;
+    let m: MessageRoutingView = graph.get(question).await?;
     assert_eq!(m.anchor()?.map(|r| r.id()).transpose()?, Some(lines), "the question is on it");
 
     let on = highlight_in(&graph, me, &root, Some((3, 8))).await?;
@@ -283,7 +283,7 @@ async fn a_message_refused_on_new_lines_leaves_no_highlight_and_no_step() -> Res
     let on = highlight_in(&graph, me, &root, Some((3, 8))).await?;
     let (step, edge, comment) = ops::add_highlight_step(&graph, me, task, on, Some("start here")).await?;
     assert_eq!(step, lines);
-    let c: MessageView = graph.get(comment.expect("a comment")).await?;
+    let c: MessageRoutingView = graph.get(comment.expect("a comment")).await?;
     assert_eq!(c.anchor()?.map(|r| r.id()).transpose()?, Some(lines), "the comment beside the step");
 
     // A new highlight, its step and its comment.
@@ -292,7 +292,7 @@ async fn a_message_refused_on_new_lines_leaves_no_highlight_and_no_step() -> Res
     assert_ne!(whole, lines);
     let steps: Vec<EntityId> = ops::steps(&graph, task).await?.iter().map(|r| r.id()).collect();
     assert_eq!(steps, vec![edge, second], "the new highlight is the next step");
-    let c: MessageView = graph.get(comment.expect("a comment")).await?;
+    let c: MessageRoutingView = graph.get(comment.expect("a comment")).await?;
     assert_eq!(c.anchor()?.map(|r| r.id()).transpose()?, Some(whole));
     Ok(())
 }

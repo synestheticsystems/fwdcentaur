@@ -89,12 +89,12 @@ struct Store {
     /// the page names it.
     scopes: Option<Records<ScopeView>>,
     principals: Option<Records<PrincipalView>>,
-    messages: Option<Records<MessageView>>,
+    messages: Option<Records<MessageRoutingView>>,
     anchors: Option<Records<CodeAnchorView>>,
     decisions: Option<Records<DecisionView>>,
     /// The messages a migration made, of every project, each with its mark: which of the messages
     /// the page shows, from wherever it reads them, are such ([`is_migrated`]). They are few.
-    migrated_messages: Option<LiveQuery<(MessageView, MigratedView)>>,
+    migrated_messages: Option<LiveQuery<(MessageRoutingView, MigratedView)>>,
     /// Whether the daemon has answered every standing query above (`standing_loaded`).
     answered: ArcRwSignal<bool>,
     /// The ids readers meet that the queries above list no record by, and what the daemon answers
@@ -232,7 +232,7 @@ pub fn open_with(tasks: Tasks, reads: &[Collection]) -> Result<(), String> {
         .then(|| records(&graph, graph.query_all::<PrincipalView>()).map_err(refused("principals")))
         .transpose()?;
     let messages = named(Collection::Messages)
-        .then(|| records(&graph, graph.query_all::<MessageView>()).map_err(refused("messages")))
+        .then(|| records(&graph, graph.query_all::<MessageRoutingView>()).map_err(refused("messages")))
         .transpose()?;
     let anchors = named(Collection::Anchors)
         .then(|| records(&graph, graph.query_all::<CodeAnchorView>()).map_err(refused("anchors")))
@@ -323,7 +323,7 @@ fn scope_records(store: &Store) -> &Records<ScopeView> {
 fn principal_records(store: &Store) -> &Records<PrincipalView> {
     opened(&store.principals, Collection::Principals)
 }
-fn message_records(store: &Store) -> &Records<MessageView> {
+fn message_records(store: &Store) -> &Records<MessageRoutingView> {
     opened(&store.messages, Collection::Messages)
 }
 fn anchor_records(store: &Store) -> &Records<CodeAnchorView> {
@@ -333,7 +333,7 @@ fn decision_records(store: &Store) -> &Records<DecisionView> {
     opened(&store.decisions, Collection::Decisions)
 }
 /// The messages a migration made, which the page lists nowhere.
-fn migrated_messages(store: &Store) -> &LiveQuery<(MessageView, MigratedView)> {
+fn migrated_messages(store: &Store) -> &LiveQuery<(MessageRoutingView, MigratedView)> {
     opened(&store.migrated_messages, Collection::MigratedMessages)
 }
 
@@ -349,7 +349,7 @@ pub fn scopes() -> Vec<ScopeView> {
 pub fn principals() -> Vec<PrincipalView> {
     principal_records(store()).listed.get()
 }
-pub fn messages() -> Vec<MessageView> {
+pub fn messages() -> Vec<MessageRoutingView> {
     message_records(store()).listed.get()
 }
 
@@ -711,7 +711,7 @@ pub fn task(id: EntityId) -> Option<(TaskView, TaskParts)> {
 pub fn scope(id: EntityId) -> Option<ScopeView> {
     look_up(scope_records, id)
 }
-pub fn message(id: EntityId) -> Option<MessageView> {
+pub fn message(id: EntityId) -> Option<MessageRoutingView> {
     look_up(message_records, id)
 }
 pub fn anchor(id: EntityId) -> Option<CodeAnchorView> {
@@ -980,7 +980,7 @@ struct Held {
     tasks: Vec<(TaskView, TaskParts)>,
     relations: Vec<RelationView>,
     scopes: Vec<ScopeView>,
-    messages: Vec<MessageView>,
+    messages: Vec<MessageRoutingView>,
 }
 
 impl Held {
@@ -1260,7 +1260,7 @@ fn dependency(to: EntityId, found: Option<Followed<Option<TaskStatus>>>) -> rule
     }
 }
 
-pub fn message_count(task: EntityId, messages: &[MessageView]) -> usize {
+pub fn message_count(task: EntityId, messages: &[MessageRoutingView]) -> usize {
     messages.iter().filter(|m| m.task().ok().flatten().and_then(|r| r.id().ok()) == Some(task)).count()
 }
 

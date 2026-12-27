@@ -69,8 +69,10 @@ pub async fn release(graph: &ProjectGraph, task: EntityId) -> Result<TaskStatus>
 /// whole, each reference in it as it is stored. None where no comment records a hold, and where the
 /// latest is blank, which is no reason and in whose place no earlier hold's is given. An error where
 /// one of them does not read, so that no reader takes a reason it could not read for none.
-pub fn reason<'a>(comments: impl IntoIterator<Item = &'a MessageView>) -> Result<Option<String>, PropertyAccessError> {
-    let mut latest: Option<((i64, EntityId), &MessageView)> = None;
+pub fn reason<'a>(
+    comments: impl IntoIterator<Item = &'a MessageRoutingView>,
+) -> Result<Option<String>, PropertyAccessError> {
+    let mut latest: Option<((i64, EntityId), &MessageRoutingView)> = None;
     for comment in comments {
         let context: Value = comment.context()?.into();
         if context.get(MOVE_KEY).and_then(Value::as_str) != Some(HELD) {

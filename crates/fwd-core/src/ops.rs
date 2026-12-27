@@ -7,6 +7,7 @@
 
 use crate::former_ids::FormerIds;
 pub use crate::hold::{hold, release};
+use crate::messages::{self, NewMessage};
 use crate::model::*;
 use crate::naming;
 pub use crate::project_graph::text;
@@ -1949,7 +1950,7 @@ pub async fn remove_step(
 // A step and its highlight's first thread
 
 /// A message as `rules::move_step_and_thread` reads it.
-pub fn thread_message(m: &MessageView) -> Result<rules::ThreadMessage> {
+pub fn thread_message(m: &MessageRoutingView) -> Result<rules::ThreadMessage> {
     Ok(rules::ThreadMessage {
         id: m.id(),
         answers: m.thread()?.is_some() || m.reply_to()?.is_some(),
@@ -1965,7 +1966,7 @@ pub fn step_edge(r: &RelationView) -> Result<rules::StepEdge> {
 
 /// The first message of the first thread on the highlight `anchor` (`rules::first_thread`), which
 /// moves with the highlight's steps; none while no one has started a thread on it.
-pub async fn first_thread(graph: &ProjectGraph, anchor: EntityId) -> Result<Option<MessageView>> {
+pub async fn first_thread(graph: &ProjectGraph, anchor: EntityId) -> Result<Option<MessageRoutingView>> {
     let messages = messages_about(graph, "anchor", anchor).await?;
     let on_highlight = messages.iter().map(thread_message).collect::<Result<Vec<_>>>()?;
     let first = rules::first_thread(&on_highlight);
@@ -1976,7 +1977,10 @@ pub async fn first_thread(graph: &ProjectGraph, anchor: EntityId) -> Result<Opti
 /// of them moves. A step another project made, of the highlight on one of that project's tasks,
 /// and a message another project wrote on the highlight, are left out: only the project that made
 /// a record changes it, so they stay as they are.
-async fn highlight_parts(graph: &ProjectGraph, anchor: EntityId) -> Result<(Vec<MessageView>, Vec<RelationView>)> {
+async fn highlight_parts(
+    graph: &ProjectGraph,
+    anchor: EntityId,
+) -> Result<(Vec<MessageRoutingView>, Vec<RelationView>)> {
     let steps = graph.relations_from(anchor, Some(RelationKind::StepOf)).await?;
     let messages = messages_about(graph, "anchor", anchor).await?;
     Ok((
@@ -1992,7 +1996,7 @@ async fn write_changes(
     graph: &ProjectGraph,
     by: EntityId,
     changes: &rules::Changes,
-    messages: &[MessageView],
+    messages: &[MessageRoutingView],
     relations: &[RelationView],
 ) -> Result<()> {
     if changes.is_empty() {
@@ -2014,19 +2018,14 @@ async fn write_changes(
 /// time `t` as who resolved it and when, or back to active, forgetting both.
 fn set_message_status(
     trx: &ProjectTransaction,
-    messages: &[MessageView],
+    messages: &[MessageRoutingView],
     id: EntityId,
     status: MessageStatus,
     by: EntityId,
     t: i64,
 ) -> Result<()> {
     let view = messages.iter().find(|m| m.id() == id).ok_or_else(|| anyhow!("message {id} is not loaded"))?;
-    let m = trx.edit(view)?;
-    let resolved = status == MessageStatus::Resolved;
-    m.status()?.set(&status)?;
-    m.resolved_by()?.set(&resolved.then(|| Ref::new(by)))?;
-    m.resolved()?.set(&resolved.then_some(t))?;
-    Ok(())
+    messages::set_status(trx, view, status, by, t)
 }
 
 /// Moves the step `id`, one of `relations`, to `status` in `trx`: checked, with `by` and the time
@@ -2526,31 +2525,12 @@ pub(crate) async fn transition_comment(
     content: String,
     named: &[EntityId],
 ) -> Result<EntityId> {
-    let t = now();
-    let id = trx
-        .create(&Message {
-            project: trx.project(),
-            author: Ref::new(author),
-            created: t,
-            content,
-            priority: MessagePriority::Next,
-            status: MessageStatus::Active,
-            task: Some(Ref::new(task)),
-            anchor: None,
-            scope: None,
-            decision: None,
-            reply_to: None,
-            thread: None,
-            context: Json::new(json!({ MOVE_KEY: mv })),
-            resolved_by: None,
-            resolved: None,
-            edited: None,
-            edited_by: None,
-        })
-        .await?
-        .id();
-    write_mentions(trx, author, id, named, WrittenBy::Post, t).await?;
-    Ok(id)
+    let comment = NewMessage {
+        task: Some(task),
+        context: json!({ MOVE_KEY: mv }),
+        ..NewMessage::comment(author, content, named)
+    };
+    messages::create(trx, comment, now()).await
 }
 
 #[derive(Debug, Clone, Default)]
@@ -2953,7 +2933,7 @@ pub struct MessageContext {
 }
 
 impl MessageContext {
-    pub fn from_view(m: &MessageView) -> Result<Self> {
+    pub fn from_view(m: &MessageRoutingView) -> Result<Self> {
         let context: Value = m.context()?.into();
         let id_at = |key: &str| context.get(key).and_then(Value::as_str).and_then(|s| s.parse::<EntityId>().ok());
         Ok(Self {
@@ -2990,7 +2970,7 @@ fn principals_listed(message: EntityId, listed: &Value) -> Result<Vec<EntityId>>
 /// sentence naming it, so a typo is caught before anyone reads it. The message is stored with
 /// every reference as `[[<full id>]]` (a file as its whole-file highlight's, with the version it
 /// names: `[[<full id>@<version>]]`), in one transaction with a `mention` relation from the
-/// message to each thing it names ([`write_mentions`]). A reply is a message of its thread, so it
+/// message to each thing it names (`messages::create`). A reply is a message of its thread, so it
 /// is made in the project the message it answers is in, whichever project `graph` is, by `author`,
 /// `graph`'s principal, as a reference to a principal of another project is held.
 pub async fn post_message(
@@ -3145,7 +3125,7 @@ impl Post {
         // A reply inherits its thread root and its subject so participants and topics are one query
         // away, and is made where its thread is, whichever project that is.
         if let Some(reply_to) = mc.reply_to {
-            let Followed::Held { found: parent, .. } = graph.follow::<MessageView>(reply_to).await? else {
+            let Followed::Held { found: parent, .. } = graph.follow::<MessageRoutingView>(reply_to).await? else {
                 bail!("the message being replied to, {reply_to}, is no message the node holds");
             };
             made_in = graph.graph_of(&parent)?;
@@ -3228,29 +3208,20 @@ impl Post {
             bail!("a message names the principals an intention was taken off only as a comment on that intention");
         }
         let t = now();
-        let id = trx
-            .create(&Message {
-                project: trx.project(),
-                author: Ref::new(author),
-                created: t,
-                content: stored,
-                priority,
-                status: MessageStatus::Active,
-                task: mc.task_id.map(Ref::new),
-                anchor: mc.anchor_id.map(Ref::new),
-                scope: mc.scope_id.map(Ref::new),
-                decision: mc.decision_id.map(Ref::new),
-                reply_to: mc.reply_to.map(Ref::new),
-                thread: thread.map(Ref::new),
-                context: Json::new(context),
-                resolved_by: None,
-                resolved: None,
-                edited: None,
-                edited_by: None,
-            })
-            .await?
-            .id();
-        write_mentions(trx, author, id, &named, WrittenBy::Post, t).await?;
+        let message = NewMessage {
+            author,
+            text: stored,
+            named: &named,
+            priority,
+            task: mc.task_id,
+            anchor: mc.anchor_id,
+            scope: mc.scope_id,
+            decision: mc.decision_id,
+            reply_to: mc.reply_to,
+            thread,
+            context,
+        };
+        let id = messages::create(trx, message, t).await?;
         if let Some(about) = concerns {
             trx.create(&Relation {
                 project: trx.project(),
@@ -3273,15 +3244,6 @@ impl Post {
     }
 }
 
-/// The key in a `mention` relation's `via` that says an edit of the message wrote it, rather than
-/// the post: routing tells the person or agent such a relation names that the message names them
-/// now (`routing::plan_for_relation`), while those a post names are told with the post.
-pub const EDITED_KEY: &str = "edited";
-
-/// Why an edit retracts a `mention` relation, kept on the relation, whose `closed_by` says who
-/// made the edit: the author, or an agent that succeeded the author.
-const NO_LONGER_NAMED: &str = "the message's text no longer names it: an edit of the text removed the reference";
-
 /// Replaces the text of `message` with `content`, as `by`, so that a message sent with a mistake
 /// in it is corrected where it stands instead of answered by a second message, which would split
 /// its discussion across two threads. `by` is its author or an agent that succeeded its author
@@ -3295,14 +3257,14 @@ const NO_LONGER_NAMED: &str = "the message's text no longer names it: an edit of
 /// read as a post's is ([`post_message`]): each inline reference is resolved and stored as
 /// `[[<full id>]]`, and one that names nothing refuses the edit with the same sentence, writing
 /// nothing. In the same transaction the message's `mention` relations are brought to what the new
-/// text names ([`write_mentions`]): a reference to what the text named before keeps its relation,
+/// text names (`messages::edit`): a reference to what the text named before keeps its relation,
 /// which takes the reference's new place among the references; a reference to anything else gets
-/// a relation that `via` marks as written by the edit ([`EDITED_KEY`]), which routing turns into
-/// `Mentioned` for a person or an agent the message did not name before; and a relation to what
-/// the text no longer names is retracted with the reason, which tells no one. A blank text is
+/// a relation that `via` marks as written by the edit (`messages::EDITED_KEY`), which routing turns
+/// into `Mentioned` for a person or an agent the message did not name before; and a relation to
+/// what the text no longer names is retracted with the reason, which tells no one. A blank text is
 /// refused, and a text that stores as the message's own changes nothing, not even `edited`.
 pub async fn edit_message(graph: &ProjectGraph, by: EntityId, message: EntityId, content: &str) -> Result<()> {
-    let view: MessageView = graph.get(message).await.context("the message to edit")?;
+    let view: MessageRoutingView = graph.get(message).await.context("the message to edit")?;
     let author = view.author()?.id()?;
     let successors = crate::routing::Successors::load(graph).await?.chain(author);
     match rules::can_edit_message(author, &successors, by) {
@@ -3331,120 +3293,10 @@ pub async fn edit_message(graph: &ProjectGraph, by: EntityId, message: EntityId,
     if stored == text(view.content())? {
         return Ok(());
     }
-    let before = relations_from(graph, message, Some(RelationKind::Mention)).await?;
-    let t = now();
-    let trx = graph.begin();
-    let m = trx.edit(&view)?;
-    m.content()?.replace(&stored)?;
-    m.edited()?.set(&Some(t))?;
-    m.edited_by()?.set(&Some(Ref::new(by)))?;
-    write_mentions(&trx, by, message, &named, WrittenBy::Edit { before }, t).await?;
-    trx.commit().await?;
-    Ok(())
+    messages::edit(graph, &view, by, &stored, &named).await
 }
 
-/// What wrote a message's text, which [`write_mentions`] marks on each `mention` relation it adds,
-/// since routing tells whom a post names with the post, and whom an edit names anew from the
-/// relation the edit wrote ([`EDITED_KEY`]).
-pub(crate) enum WrittenBy {
-    /// The text a message is created with, by a post or by a decision's or a task's move, which
-    /// writes its reason as a comment: the message has no relations yet.
-    Post,
-    /// An edit of the message's text; `before` is the message's `mention` relations as the edit
-    /// found them, retracted ones among them.
-    Edit { before: Vec<RelationView> },
-}
-
-/// So that routing, which reads a message's `mention` relations and never its text
-/// (docs/design/agents-and-inbox.md, rule 13), tells each person or agent the text names, and the
-/// page lists the message as "mentioned in" on each thing it names: brings the relations from
-/// `message` to what its text names, in the transaction `trx` that writes the text. Every
-/// `mention` relation is written here, for a post, an edit, and the comment a decision's move
-/// writes. `named` is what the text's references name, in the order the text places them; `by`
-/// writes the relations at `t`. A reference keeps a standing relation to what it names, which
-/// moves to the reference's place among the references (the first is 1) and keeps the rest of its
-/// `via`; a reference that keeps none gets a new relation, whose `via` records that it was written
-/// inline, its place and, for an edit, that the edit wrote it; and a relation that no reference
-/// keeps is retracted with the reason, which tells no one. A message being created has no
-/// relations to keep.
-pub(crate) async fn write_mentions(
-    trx: &ProjectTransaction,
-    by: EntityId,
-    message: EntityId,
-    named: &[EntityId],
-    written_by: WrittenBy,
-    t: i64,
-) -> Result<()> {
-    let (before, edited) = match written_by {
-        WrittenBy::Post => (Vec::new(), false),
-        WrittenBy::Edit { before } => (before, true),
-    };
-    // Each reference keeps the first standing relation to what it names, in the order the text
-    // placed them; the relations no reference keeps are what the text no longer names.
-    let mut unkept: Vec<RelationView> =
-        before.into_iter().filter(|r| r.status().ok() == Some(RelationStatus::Accepted)).collect();
-    unkept.sort_by_key(|r| {
-        let ordinal = mention_ordinal(r);
-        (ordinal.is_none(), ordinal, r.created().unwrap_or(0))
-    });
-    for (n, to) in named.iter().enumerate() {
-        let ordinal = n as u64 + 1;
-        match unkept.iter().position(|r| r.to_id().ok() == Some(*to)) {
-            Some(i) => {
-                let kept = unkept.remove(i);
-                if mention_ordinal(&kept) != Some(ordinal) {
-                    let mut via: Value = kept.via()?.into();
-                    if !via.is_object() {
-                        via = json!({"inline": true});
-                    }
-                    via["ordinal"] = json!(ordinal);
-                    trx.edit(&kept)?.via()?.set(&Json::new(via))?;
-                }
-            }
-            None => {
-                let via = if edited {
-                    json!({"inline": true, "ordinal": ordinal, EDITED_KEY: true})
-                } else {
-                    json!({"inline": true, "ordinal": ordinal})
-                };
-                trx.create(&Relation {
-                    project: trx.project(),
-                    kind: RelationKind::Mention,
-                    from_id: message,
-                    to_id: *to,
-                    status: RelationStatus::Accepted,
-                    created_by: Ref::new(by),
-                    created: t,
-                    via: Json::new(via),
-                    note: None,
-                    position: None,
-                    closed_by: None,
-                    closed: None,
-                    closed_reason: None,
-                })
-                .await?;
-            }
-        }
-    }
-    for gone in &unkept {
-        let r = trx.edit(gone)?;
-        r.status()?.set(&RelationStatus::Retracted)?;
-        r.closed_by()?.set(&Some(Ref::new(by)))?;
-        r.closed()?.set(&Some(t))?;
-        r.closed_reason()?.set(&Some(NO_LONGER_NAMED.to_string()))?;
-    }
-    Ok(())
-}
-
-/// A `mention` relation's place among its message's references (the first is 1), as its `via`
-/// records it.
-pub fn mention_ordinal(r: &RelationView) -> Option<u64> {
-    let via: Value = r.via().ok()?.into();
-    via.get("ordinal").and_then(Value::as_u64)
-}
-
-/// The ids of what `named` names, in order, as the `mention` relations beside a text point at them
-/// ([`write_mentions`]).
+/// The ids of what `named` names, in order, as the `mention` relations beside a text point at them.
 fn ids_of(named: &[Named]) -> Vec<EntityId> {
     named.iter().map(|n| n.id).collect()
 }
@@ -3751,7 +3603,7 @@ pub async fn unresolve_message(graph: &ProjectGraph, by: EntityId, message: Enti
 /// Resolves `message` (`resolve`) or sets it back to active, with the steps of its highlight when
 /// it is the first message of the highlight's first thread.
 async fn move_message(graph: &ProjectGraph, by: EntityId, message: EntityId, resolve: bool) -> Result<rules::Changes> {
-    let view: MessageView = graph.get(message).await.context("that message")?;
+    let view: MessageRoutingView = graph.get(message).await.context("that message")?;
     let (mut messages, relations) = match view.anchor()? {
         Some(anchor) => highlight_parts(graph, anchor.id()?).await?,
         None => (Vec::new(), Vec::new()),
@@ -3770,7 +3622,7 @@ async fn move_message(graph: &ProjectGraph, by: EntityId, message: EntityId, res
 /// Messages whose `field` (`task`, `anchor`, `scope`, `decision`, `thread` or `reply_to`) points
 /// at `id`, oldest first, whichever project wrote them (`ProjectGraph::messages_about`): a message
 /// about a record is a connection to it. A list of a project's messages is that project's alone.
-pub async fn messages_about(graph: &ProjectGraph, field: &str, id: EntityId) -> Result<Vec<MessageView>> {
+pub async fn messages_about(graph: &ProjectGraph, field: &str, id: EntityId) -> Result<Vec<MessageRoutingView>> {
     if !matches!(field, "task" | "anchor" | "scope" | "decision" | "thread" | "reply_to") {
         bail!("messages are looked up by task, anchor, scope, decision, thread or reply_to, not `{field}`");
     }
@@ -4105,9 +3957,8 @@ pub(crate) async fn read_move_reason(graph: &ProjectGraph, by: EntityId, note: &
 
 /// Records why a decision moved, in the move's own transaction `trx`: the comment on `decision` by
 /// `author` naming the move `mv`, its text `content` (which holds the reason's), and, as a post
-/// writes a message's ([`write_mentions`]), a `mention` relation from the comment to each thing
-/// the reason names (`named`), so that the reason's references draw as lozenges and a person it
-/// names hears of it.
+/// writes a message's, a `mention` relation from the comment to each thing the reason names
+/// (`named`), so that the reason's references draw as lozenges and a person it names hears of it.
 async fn decision_comment(
     trx: &ProjectTransaction,
     author: EntityId,
@@ -4116,31 +3967,12 @@ async fn decision_comment(
     content: String,
     named: &[EntityId],
 ) -> Result<EntityId> {
-    let t = now();
-    let id = trx
-        .create(&Message {
-            project: trx.project(),
-            author: Ref::new(author),
-            created: t,
-            content,
-            priority: MessagePriority::Next,
-            status: MessageStatus::Active,
-            task: None,
-            anchor: None,
-            scope: None,
-            decision: Some(Ref::new(decision)),
-            reply_to: None,
-            thread: None,
-            context: Json::new(json!({ MOVE_KEY: mv.participle() })),
-            resolved_by: None,
-            resolved: None,
-            edited: None,
-            edited_by: None,
-        })
-        .await?
-        .id();
-    write_mentions(trx, author, id, named, WrittenBy::Post, t).await?;
-    Ok(id)
+    let comment = NewMessage {
+        decision: Some(decision),
+        context: json!({ MOVE_KEY: mv.participle() }),
+        ..NewMessage::comment(author, content, named)
+    };
+    messages::create(trx, comment, now()).await
 }
 
 fn wants_note(mv: DecisionMove, note: &str) -> Result<()> {
@@ -4202,7 +4034,7 @@ pub struct DecisionComment {
 
 impl DecisionComment {
     /// The message `m`, a comment on a decision, as [`closing_note`] reads it.
-    pub fn of(m: &MessageView) -> Result<Self> {
+    pub fn of(m: &MessageRoutingView) -> Result<Self> {
         Ok(Self { created: m.created()?, context: m.context()?.into(), text: text(m.content())? })
     }
 }
@@ -4385,7 +4217,7 @@ pub async fn author_of(graph: &ProjectGraph, id: EntityId) -> Result<Option<Enti
     if let Followed::Held { found, .. } = graph.follow::<TaskView>(id).await? {
         return Ok(Some(found.created_by()?.id()?));
     }
-    if let Followed::Held { found, .. } = graph.follow::<MessageView>(id).await? {
+    if let Followed::Held { found, .. } = graph.follow::<MessageRoutingView>(id).await? {
         return Ok(Some(found.author()?.id()?));
     }
     if let Followed::Held { found, .. } = graph.follow::<DecisionView>(id).await? {
@@ -4471,7 +4303,7 @@ pub fn json_of_scope(s: &ScopeView) -> Result<Value> {
     }))
 }
 
-pub fn json_of_message(m: &MessageView) -> Result<Value> {
+pub fn json_of_message(m: &MessageRoutingView) -> Result<Value> {
     Ok(json!({
         "id": m.id().to_base64(),
         "author": m.author()?.id()?.to_base64(),
@@ -4603,7 +4435,7 @@ impl Kind {
     async fn ids(self, graph: &ProjectGraph, prefix: &str, formerly: &[EntityId]) -> Result<Vec<EntityId>> {
         Ok(match self {
             Kind::Task => graph.ids_starting::<TaskView>(prefix, formerly).await?,
-            Kind::Message => graph.ids_starting::<MessageView>(prefix, formerly).await?,
+            Kind::Message => graph.ids_starting::<MessageRoutingView>(prefix, formerly).await?,
             Kind::Decision => graph.ids_starting::<DecisionView>(prefix, formerly).await?,
             Kind::Scope => graph.ids_starting::<ScopeView>(prefix, formerly).await?,
             Kind::Anchor => graph.ids_starting::<CodeAnchorView>(prefix, formerly).await?,
@@ -4625,7 +4457,7 @@ impl Kind {
     ) -> Result<Vec<(EntityId, EntityId)>> {
         Ok(match self {
             Kind::Task => graph.ids_in_every_project::<TaskView>(prefix, formerly).await?,
-            Kind::Message => graph.ids_in_every_project::<MessageView>(prefix, formerly).await?,
+            Kind::Message => graph.ids_in_every_project::<MessageRoutingView>(prefix, formerly).await?,
             Kind::Decision => graph.ids_in_every_project::<DecisionView>(prefix, formerly).await?,
             Kind::Scope => graph.ids_in_every_project::<ScopeView>(prefix, formerly).await?,
             Kind::Anchor => graph.ids_in_every_project::<CodeAnchorView>(prefix, formerly).await?,
@@ -4648,7 +4480,7 @@ impl Kind {
         }
         match self {
             Kind::Task => held::<TaskView>(graph, id).await,
-            Kind::Message => held::<MessageView>(graph, id).await,
+            Kind::Message => held::<MessageRoutingView>(graph, id).await,
             Kind::Decision => held::<DecisionView>(graph, id).await,
             Kind::Scope => held::<ScopeView>(graph, id).await,
             Kind::Anchor => held::<CodeAnchorView>(graph, id).await,

@@ -618,8 +618,12 @@ string_enum_property!(MessageStatus);
 /// `concerns` relation, not by a field (docs/DECISIONS.md, D274).
 /// Its author, or an agent that succeeded its author, may edit its text later
 /// (`ops::edit_message`), which changes nothing else about it but saying when and by whom.
+///
+/// A store knows the component by its label, `message`, which every message in it carries: by another
+/// label it would be another component, and those messages would be in no read of it.
 #[derive(Component, Debug, Clone, Serialize, Deserialize)]
-pub struct Message {
+#[component(label = "message")]
+pub struct MessageRouting {
     /// The project the record belongs to, set when it is made; only a move to another project
     /// changes it.
     pub project: Ref<Project>,
@@ -640,9 +644,9 @@ pub struct Message {
     pub scope: Option<Ref<Scope>>,
     /// A comment on a decision, such as the reason recorded when the decision moved.
     pub decision: Option<Ref<Decision>>,
-    pub reply_to: Option<Ref<Message>>,
+    pub reply_to: Option<Ref<MessageRouting>>,
     /// The root message of the thread, for replies.
-    pub thread: Option<Ref<Message>>,
+    pub thread: Option<Ref<MessageRouting>>,
     pub context: Json,
     pub resolved_by: Option<Ref<Principal>>,
     #[active_type(LWW)]
@@ -901,7 +905,7 @@ pub struct Decision {
     /// The comment that gave the reason for its repeal or supersession, written in the same
     /// transaction, so the notifications the move causes carry that comment and no later one.
     /// Absent on a decision closed before this field existed.
-    pub closed_reason_message: Option<Ref<Message>>,
+    pub closed_reason_message: Option<Ref<MessageRouting>>,
 }
 
 // ---------------------------------------------------------------------------------------------

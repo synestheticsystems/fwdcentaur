@@ -86,7 +86,7 @@ async fn recipients(
     graph: &ProjectGraph,
     message: ankurah::EntityId,
 ) -> Result<Vec<(ankurah::EntityId, NotificationType)>> {
-    let view: MessageView = graph.get(message).await?;
+    let view: MessageRoutingView = graph.get(message).await?;
     Ok(routing::plan_for_message(graph, &view).await?.iter().map(|p| (p.recipient, p.notification_type)).collect())
 }
 
@@ -249,7 +249,7 @@ async fn messages_route_to_the_people_who_need_to_know() -> Result<()> {
         MessageContext { task_id: Some(a), ..Default::default() },
     )
     .await?;
-    let m1v: MessageView = graph.get(m1).await?;
+    let m1v: MessageRoutingView = graph.get(m1).await?;
     let planned = routing::plan_for_message(&graph, &m1v).await?;
     let mut recipients: Vec<_> = planned.iter().map(|p| (p.recipient, p.notification_type)).collect();
     recipients.sort();
@@ -273,7 +273,7 @@ async fn messages_route_to_the_people_who_need_to_know() -> Result<()> {
         MessageContext { asks_project: true, task_id: Some(a), ..Default::default() },
     )
     .await?;
-    let qv: MessageView = graph.get(q).await?;
+    let qv: MessageRoutingView = graph.get(q).await?;
     let planned = routing::plan_for_message(&graph, &qv).await?;
     assert_eq!(planned.len(), 1);
     assert_eq!((planned[0].recipient, planned[0].notification_type), (c.triage, NotificationType::QuestionAsked));
@@ -287,7 +287,7 @@ async fn messages_route_to_the_people_who_need_to_know() -> Result<()> {
         MessageContext { reply_to: Some(m1), ..Default::default() },
     )
     .await?;
-    let rv: MessageView = graph.get(r).await?;
+    let rv: MessageRoutingView = graph.get(r).await?;
     assert_eq!(rv.thread()?.map(|r| r.id()).transpose()?, Some(m1));
     assert_eq!(rv.task()?.map(|r| r.id()).transpose()?, Some(a), "the subject is carried into the reply");
     let planned = routing::plan_for_message(&graph, &rv).await?;
@@ -456,7 +456,7 @@ async fn a_comment_on_a_whole_file_reaches_whoever_works_any_part_of_it() -> Res
     let near = |graph: ProjectGraph, anchor: EntityId| async move {
         let on = MessageContext { anchor_id: Some(anchor), ..Default::default() };
         let m = ops::post_message(&graph, c.daniel, "this file is getting long", MessagePriority::Next, on).await?;
-        let view: MessageView = graph.get(m).await?;
+        let view: MessageRoutingView = graph.get(m).await?;
         let mut heard: Vec<(EntityId, String)> = routing::plan_for_message(&graph, &view)
             .await?
             .into_iter()
@@ -506,7 +506,7 @@ async fn a_comment_near_a_task_reaches_its_assignee_and_one_on_a_scope_the_triag
         let near = anchor(&graph, c.daniel, repo, "src/retry.rs", Some((12, 14))).await?;
         let on = MessageContext { anchor_id: Some(near), ..Default::default() };
         let m = ops::post_message(&graph, c.daniel, "this loop never sleeps", MessagePriority::Next, on).await?;
-        let view: MessageView = graph.get(m).await?;
+        let view: MessageRoutingView = graph.get(m).await?;
         let mut heard: Vec<(EntityId, String, String)> = routing::plan_for_message(&graph, &view)
             .await?
             .into_iter()
@@ -675,7 +675,7 @@ async fn a_message_reaches_only_whom_it_is_addressed_to() -> Result<()> {
         ops::post_message(&graph, bob, "who should take the Windows part?", MessagePriority::Now, of_project.clone())
             .await?;
     assert_eq!(reasons(&graph, triaged).await?, vec![(c.triage, NotificationType::QuestionAsked, "triage".into())]);
-    let stored: MessageView = graph.get(triaged).await?;
+    let stored: MessageRoutingView = graph.get(triaged).await?;
     assert_eq!(
         serde_json::Value::from(stored.context()?),
         serde_json::json!({"asks": "project", "asks_scope": c.scope.to_base64()}),
@@ -894,7 +894,7 @@ async fn what_is_asked_of_no_one_reaches_the_triage_agent_of_the_scope_it_concer
                 MessageContext { asks_project: true, ..mc },
             )
             .await?;
-            let scope = ops::MessageContext::from_view(&graph.get::<MessageView>(q).await?)?.asks_scope;
+            let scope = ops::MessageContext::from_view(&graph.get::<MessageRoutingView>(q).await?)?.asks_scope;
             anyhow::Ok((q, scope))
         }
     };
@@ -921,7 +921,7 @@ async fn what_is_asked_of_no_one_reaches_the_triage_agent_of_the_scope_it_concer
         async move { ops::post_message(&graph, bob, "retries back off", MessagePriority::Next, mc).await }
     };
     let on_a = comment(MessageContext { task_id: Some(in_a), ..Default::default() }).await?;
-    let planned = routing::plan_for_message(&graph, &graph.get::<MessageView>(on_a).await?).await?;
+    let planned = routing::plan_for_message(&graph, &graph.get::<MessageRoutingView>(on_a).await?).await?;
     assert_eq!(
         planned.iter().map(|p| (p.recipient, p.originator["triage_scope_id"].clone())).collect::<Vec<_>>(),
         vec![(of_a, serde_json::json!(a.to_base64()))]
@@ -1028,7 +1028,7 @@ async fn what_concerns_a_task_in_two_scopes_reaches_the_triage_agent_of_each() -
     // A comment on it reaches both scopes' agents too, each naming the scope it triages.
     let comment = MessageContext { task_id: Some(proposed), ..Default::default() };
     let on_both = ops::post_message(&graph, bob, "jitter of a tenth", MessagePriority::Next, comment).await?;
-    let planned = routing::plan_for_message(&graph, &graph.get::<MessageView>(on_both).await?).await?;
+    let planned = routing::plan_for_message(&graph, &graph.get::<MessageRoutingView>(on_both).await?).await?;
     assert_eq!(told(planned), each(NotificationType::TaskCommented));
 
     // Its review reaches both, and one submitted by one scope's agent reaches the other alone.
@@ -1101,7 +1101,7 @@ async fn what_concerns_a_task_in_two_scopes_reaches_the_triage_agent_of_each() -
         async move {
             let mc = MessageContext { asks_project: true, task_id: Some(proposed), written_in, ..Default::default() };
             let q = ops::post_message(&graph, bob, "who takes it?", MessagePriority::Now, mc).await?;
-            anyhow::Ok(ops::MessageContext::from_view(&graph.get::<MessageView>(q).await?)?.asks_scope)
+            anyhow::Ok(ops::MessageContext::from_view(&graph.get::<MessageRoutingView>(q).await?)?.asks_scope)
         }
     };
     let first = ops::worked_in(&graph, proposed).await?[0];
@@ -1115,7 +1115,7 @@ async fn what_concerns_a_task_in_two_scopes_reaches_the_triage_agent_of_each() -
 
 /// Who a message notifies, how, and why routing chose them, in recipient order.
 async fn reasons(graph: &ProjectGraph, message: EntityId) -> Result<Vec<(EntityId, NotificationType, String)>> {
-    let view: MessageView = graph.get(message).await?;
+    let view: MessageRoutingView = graph.get(message).await?;
     Ok(routing::plan_for_message(graph, &view)
         .await?
         .iter()
@@ -1437,7 +1437,7 @@ async fn an_assignee_and_the_people_of_a_step_hear_what_is_theirs() -> Result<()
             (c.triage, NotificationType::CodeCommented, "triage".into()),
         ])
     );
-    let view: MessageView = graph.get(comment).await?;
+    let view: MessageRoutingView = graph.get(comment).await?;
     let planned = routing::plan_for_message(&graph, &view).await?;
     assert!(planned
         .iter()
@@ -1540,7 +1540,7 @@ async fn an_inline_reference_is_stored_as_an_id_and_shadowed_by_a_mention() -> R
         MessageContext::default(),
     )
     .await?;
-    let stored = graph.get::<MessageView>(m).await?.content()?;
+    let stored = graph.get::<MessageRoutingView>(m).await?.content()?;
     assert_eq!(
         stored,
         format!(
@@ -1586,7 +1586,7 @@ async fn an_inline_reference_is_stored_as_an_id_and_shadowed_by_a_mention() -> R
     assert_eq!(recipients(&graph, m).await?, vec![(c.implementer, NotificationType::Mentioned)]);
 
     // A typo is caught when posted, naming the reference; nothing is written.
-    let before = graph.all::<MessageView>().await?.len();
+    let before = graph.all::<MessageRoutingView>().await?.len();
     let err = ops::post_message(
         &graph,
         c.daniel,
@@ -1605,7 +1605,7 @@ async fn an_inline_reference_is_stored_as_an_id_and_shadowed_by_a_mention() -> R
         .unwrap_err()
         .to_string();
     assert!(err.contains("`[[zzzzzzzz]]` (no task, message, decision"), "{err}");
-    assert_eq!(graph.all::<MessageView>().await?.len(), before, "a refused post writes nothing");
+    assert_eq!(graph.all::<MessageRoutingView>().await?.len(), before, "a refused post writes nothing");
 
     // Text that only looks like a mention (in a word, or in code) is posted as written.
     let plain = ops::post_message(
@@ -1667,7 +1667,7 @@ async fn a_mention_reaches_its_person_through_its_relation_only() -> Result<()> 
     let c = cast(&graph).await?;
     let trx = graph.begin();
     let old = trx
-        .create(&Message {
+        .create(&MessageRouting {
             project: graph.project(),
             author: ankurah::property::Ref::new(c.daniel),
             created: fwd_core::now_ms(),
@@ -1732,7 +1732,7 @@ async fn an_author_edits_a_message_in_place_and_its_mentions_follow_the_text() -
         async move {
             let mc = MessageContext { reply_to, ..Default::default() };
             let id = ops::post_message(&graph, by, &text, MessagePriority::Next, mc).await?;
-            let view: MessageView = graph.get(id).await?;
+            let view: MessageRoutingView = graph.get(id).await?;
             routing::apply(&graph, &routing::plan_for_message(&graph, &view).await?).await?;
             Ok::<_, anyhow::Error>(id)
         }
@@ -1749,8 +1749,8 @@ async fn an_author_edits_a_message_in_place_and_its_mentions_follow_the_text() -
         }
     };
     assert_eq!(thread_order().await?, vec![question, answer]);
-    let before: MessageView = graph.get(question).await?;
-    let place = |m: &MessageView| -> Result<(i64, Option<EntityId>, Option<EntityId>)> {
+    let before: MessageRoutingView = graph.get(question).await?;
+    let place = |m: &MessageRoutingView| -> Result<(i64, Option<EntityId>, Option<EntityId>)> {
         Ok((m.created()?, m.reply_to()?.map(|r| r.id()).transpose()?, m.thread()?.map(|r| r.id()).transpose()?))
     };
     let (created, reply_to, thread) = place(&before)?;
@@ -1774,13 +1774,13 @@ async fn an_author_edits_a_message_in_place_and_its_mentions_follow_the_text() -
     );
     let blank = ops::edit_message(&graph, c.triage, question, "  \n").await.unwrap_err().to_string();
     assert_eq!(blank, "a message's text cannot be blank; write what it should say instead");
-    let untouched: MessageView = graph.get(question).await?;
+    let untouched: MessageRoutingView = graph.get(question).await?;
     assert_eq!((ops::text(untouched.content())?, untouched.edited()?), (posted_text.clone(), None), "nothing written");
     assert_eq!(ops::relations_from(&graph, question, Some(RelationKind::Mention)).await?.len(), 2);
 
     // The triage agent asks Bob instead of Alice, the task named second as before.
     ops::edit_message(&graph, c.triage, question, &format!("@impl-bob, see [[{short}]]: can you take it?")).await?;
-    let after: MessageView = graph.get(question).await?;
+    let after: MessageRoutingView = graph.get(question).await?;
     assert_eq!(
         ops::text(after.content())?,
         format!("[[{}]], see [[{}]]: can you take it?", bob.to_base64(), t.to_base64()),
@@ -1830,10 +1830,10 @@ async fn an_author_edits_a_message_in_place_and_its_mentions_follow_the_text() -
     }
 
     // A text that stores as the message's own changes nothing, not even when it was edited.
-    let stamped = graph.get::<MessageView>(question).await?.edited()?;
-    let same = ops::text(graph.get::<MessageView>(question).await?.content())?;
+    let stamped = graph.get::<MessageRoutingView>(question).await?.edited()?;
+    let same = ops::text(graph.get::<MessageRoutingView>(question).await?.content())?;
     ops::edit_message(&graph, c.triage, question, &same).await?;
-    assert_eq!(graph.get::<MessageView>(question).await?.edited()?, stamped);
+    assert_eq!(graph.get::<MessageRoutingView>(question).await?.edited()?, stamped);
 
     // Daniel's inbox names the thread by its first words, as its first message reads now.
     let replied = ops::inbox(&graph, c.daniel, false).await?;
@@ -1985,7 +1985,7 @@ async fn steps_are_added_listed_checked_and_unchecked() -> Result<()> {
 /// A message's status and who resolved it, and a step's status and who checked it, as the tests
 /// below compare them: the time each was moved is there exactly when the person is.
 async fn thread_state(graph: &ProjectGraph, message: EntityId) -> Result<(MessageStatus, Option<EntityId>)> {
-    let m: MessageView = graph.get(message).await?;
+    let m: MessageRoutingView = graph.get(message).await?;
     assert_eq!(m.resolved()?.is_some(), m.resolved_by()?.is_some(), "who resolved it and when go together");
     Ok((m.status()?, m.resolved_by()?.map(|r| r.id()).transpose()?))
 }
@@ -2000,7 +2000,7 @@ async fn step_state(graph: &ProjectGraph, edge: EntityId) -> Result<(RelationSta
 /// adds none, so routing, which reacts to what is added, tells no one, as a check never did.
 async fn entities(graph: &ProjectGraph) -> Result<(usize, usize, usize)> {
     Ok((
-        graph.all::<MessageView>().await?.len(),
+        graph.all::<MessageRoutingView>().await?.len(),
         graph.all::<RelationView>().await?.len(),
         graph.all::<NotificationView>().await?.len(),
     ))
@@ -2341,7 +2341,7 @@ async fn routed_step(graph: &ProjectGraph, by: EntityId, task: EntityId, step: E
 /// Posts `text` as `by` about `mc` and routes it, as the daemon would.
 async fn routed_message(graph: &ProjectGraph, by: EntityId, text: &str, mc: MessageContext) -> Result<EntityId> {
     let message = ops::post_message(graph, by, text, MessagePriority::Next, mc).await?;
-    let view: MessageView = graph.get(message).await?;
+    let view: MessageRoutingView = graph.get(message).await?;
     routing::apply(graph, &routing::plan_for_message(graph, &view).await?).await?;
     Ok(message)
 }
@@ -2403,7 +2403,7 @@ async fn a_burst_from_one_author_on_one_task_is_one_notification_per_person() ->
     assert!(ops::inbox(&graph, alice, true).await?.is_empty(), "a person's own items never notify them");
 
     // An item routed twice (the event delivered again) is held once.
-    let view: MessageView = graph.get(comments[0]).await?;
+    let view: MessageRoutingView = graph.get(comments[0]).await?;
     routing::apply(&graph, &routing::plan_for_message(&graph, &view).await?).await?;
     assert_eq!(unread_batches(&graph, c.daniel).await?, heard);
 
@@ -2575,7 +2575,7 @@ async fn naming(graph: &ProjectGraph, who: EntityId, message: EntityId) -> Resul
 
 /// Stamps `message` as written at `at`, as a device whose clock is off stamps what it writes.
 async fn stamp_message(graph: &ProjectGraph, message: EntityId, at: i64) -> Result<()> {
-    let view: MessageView = graph.get(message).await?;
+    let view: MessageRoutingView = graph.get(message).await?;
     let trx = graph.begin();
     trx.edit(&view)?.created()?.set(&at)?;
     trx.commit().await?;
@@ -2594,7 +2594,7 @@ async fn stamp_step(graph: &ProjectGraph, edge: EntityId, at: i64) -> Result<()>
 /// Routes the posting of `message` and the adding of the step `edge`, the message's first or the
 /// step's, as the daemon's routing service does whichever of their events it reaches first.
 async fn route_both(graph: &ProjectGraph, message: EntityId, edge: EntityId, message_first: bool) -> Result<()> {
-    let (said, step): (MessageView, RelationView) = (graph.get(message).await?, graph.get(edge).await?);
+    let (said, step): (MessageRoutingView, RelationView) = (graph.get(message).await?, graph.get(edge).await?);
     for message_now in [message_first, !message_first] {
         let planned = match message_now {
             true => routing::plan_for_message(graph, &said).await?,
@@ -2658,7 +2658,7 @@ async fn a_thread_written_on_lines_before_they_become_a_step_reaches_the_tasks_p
     let other = anchor(&graph, daniel, repo, "core/src/policy.rs", Some((55, 57))).await?;
     let asked = MessageContext { asks_project: true, ..on(other) };
     let question = ops::post_message(&graph, daniel, "why is this not cached?", MessagePriority::Now, asked).await?;
-    let view: MessageView = graph.get(question).await?;
+    let view: MessageRoutingView = graph.get(question).await?;
     assert!(routing::plan_for_message(&graph, &view).await?.is_empty(), "the question waits");
     moment().await;
     routed_step(&graph, daniel, review, other).await?;
@@ -2794,7 +2794,7 @@ async fn each_party_hears_of_a_comment_on_a_steps_lines_once_whichever_routing_r
     let comment = ops::post_message(&graph, daniel, "stamped early", MessagePriority::Next, on(lines)).await?;
     let step_made = graph.get::<RelationView>(edge).await?.created()?;
     stamp_message(&graph, comment, step_made - 120_000).await?;
-    let view: MessageView = graph.get(comment).await?;
+    let view: MessageRoutingView = graph.get(comment).await?;
     routing::apply(&graph, &routing::plan_for_message(&graph, &view).await?).await?;
     let told = heard(&graph, lead).await?;
     assert_eq!(told.len(), 1, "{told:?}");
@@ -2811,7 +2811,7 @@ async fn each_party_hears_of_a_comment_on_a_steps_lines_once_whichever_routing_r
     let lines = anchor(&graph, daniel, repo, "core/src/lock.rs", Some((20, 22))).await?;
     let comment = routed_message(&graph, daniel, "written before, stamped after", on(lines)).await?;
     let edge = ops::add_step(&graph, daniel, review, lines).await?;
-    let written = graph.get::<MessageView>(comment).await?.created()?;
+    let written = graph.get::<MessageRoutingView>(comment).await?.created()?;
     stamp_step(&graph, edge, written - 120_000).await?;
     let step: RelationView = graph.get(edge).await?;
     routing::apply(&graph, &routing::plan_for_relation(&graph, &step).await?).await?;
@@ -2859,7 +2859,7 @@ async fn a_step_lists_for_each_of_its_people_the_threads_they_did_not_write_and_
     let of_no_one = MessageContext { asks_project: true, ..on.clone() };
     let question = ops::post_message(&graph, c.daniel, "why no backoff?", MessagePriority::Next, of_no_one).await?;
     assert_eq!(reasons(&graph, question).await?, vec![(triage, NotificationType::QuestionAsked, "triage".into())]);
-    let view: MessageView = graph.get(question).await?;
+    let view: MessageRoutingView = graph.get(question).await?;
     routing::apply(&graph, &routing::plan_for_message(&graph, &view).await?).await?;
     moment().await;
     routed_message(&graph, alice, "it is on purpose", on.clone()).await?;
@@ -2898,7 +2898,7 @@ async fn a_step_lists_for_each_of_its_people_the_threads_they_did_not_write_and_
         format!("dnorman added a step with a question to your task Review: the retry loop{}", reply_with(told[0].id))
     );
     // Routing reaches the question to Bob after the step: it asks Bob, and tells no one else.
-    let view: MessageView = graph.get(to_bob).await?;
+    let view: MessageRoutingView = graph.get(to_bob).await?;
     routing::apply(&graph, &routing::plan_for_message(&graph, &view).await?).await?;
     assert_eq!((naming(&graph, bob, to_bob).await?, naming(&graph, alice, to_bob).await?), (1, 1));
     // The triage agent, neither the review's creator nor its assignee, and Daniel, who added the
@@ -2919,7 +2919,7 @@ async fn a_step_lists_for_each_of_its_people_the_threads_they_did_not_write_and_
     let told = heard(&graph, triage).await?;
     assert_eq!(told.len(), 1, "{told:?}");
     assert_eq!(told[0].items, vec![("step", budget)]);
-    let view: MessageView = graph.get(asked).await?;
+    let view: MessageRoutingView = graph.get(asked).await?;
     routing::apply(&graph, &routing::plan_for_message(&graph, &view).await?).await?;
     assert_eq!(naming(&graph, triage, asked).await?, 1);
     assert!(heard(&graph, triage).await?.iter().any(|h| h.kind == NotificationType::QuestionAsked));
@@ -2952,7 +2952,7 @@ async fn a_steps_first_comment_written_with_it_is_the_steps_own_whichever_routin
             let (highlight, edge, comment) =
                 ops::add_highlight_step(&graph, daniel, review, on, Some("the first thing to see")).await?;
             let comment = comment.expect("the step's first comment");
-            let context = serde_json::Value::from(graph.get::<MessageView>(comment).await?.context()?);
+            let context = serde_json::Value::from(graph.get::<MessageRoutingView>(comment).await?.context()?);
             assert_eq!(context[ops::FIRST_OF_STEP_KEY], edge.to_base64(), "it names its step");
             route_both(&graph, comment, edge, message_first).await?;
             let told = heard(&graph, lead).await?;
@@ -3505,7 +3505,7 @@ async fn a_moves_note_names_what_a_comment_names(mv: DecisionMove) -> Result<()>
     let waiting = ops::create_task(&graph, c.daniel, task("Retry on disconnect")).await?;
 
     // A name that fits nothing refuses the move, and nothing of it is made.
-    let messages = graph.all::<MessageView>().await?.len();
+    let messages = graph.all::<MessageRoutingView>().await?.len();
     let err = make_move(&graph, c.daniel, mv, d, successor, "as @impl-alicee said").await.unwrap_err().to_string();
     assert!(
         err.contains("`@impl-alicee` (no one has the handle `impl-alicee`, and no id starts with it) names nothing"),
@@ -3513,7 +3513,7 @@ async fn a_moves_note_names_what_a_comment_names(mv: DecisionMove) -> Result<()>
     );
     let v: DecisionView = graph.get(d).await?;
     assert_eq!((v.status()?, v.closed_reason()?), (mv.moves_from(), None), "{mv:?}: the decision is as it was");
-    assert_eq!(graph.all::<MessageView>().await?.len(), messages, "{mv:?}: no comment is written");
+    assert_eq!(graph.all::<MessageRoutingView>().await?.len(), messages, "{mv:?}: no comment is written");
     assert!(ops::relations_to(&graph, d, Some(RelationKind::Supersedes)).await?.is_empty(), "{mv:?}");
 
     // The note names a message and a task by the start of their ids, and a person by handle.
@@ -3840,7 +3840,7 @@ async fn decisions_route_to_their_filers_their_deciders_and_what_rests_on_them()
         MessageContext { reply_to: Some(remark), ..Default::default() },
     )
     .await?;
-    let av: MessageView = graph.get(answer).await?;
+    let av: MessageRoutingView = graph.get(answer).await?;
     assert_eq!(av.decision()?.map(|r| r.id()).transpose()?, Some(d), "a reply inherits the decision it is about");
 
     // What rests on the ruling: Alice's task, the triage agent's question and Daniel's own decision.
@@ -3869,7 +3869,7 @@ async fn decisions_route_to_their_filers_their_deciders_and_what_rests_on_them()
         ])
     );
     let reason = planned[0].originator["message_id"].as_str().unwrap().parse::<EntityId>()?;
-    let rv: MessageView = graph.get(reason).await?;
+    let rv: MessageRoutingView = graph.get(reason).await?;
     assert_eq!(rv.content()?, "Repealed: the transport retries now");
     assert_eq!(dv.closed_reason_message()?.map(|r| r.id()).transpose()?, Some(reason), "the decision names its reason");
     assert_eq!(serde_json::Value::from(rv.context()?)["move"], "repealed");
@@ -4203,7 +4203,7 @@ async fn an_at_sign_before_an_id_names_that_thing_too() -> Result<()> {
     let task = ops::create_task(&graph, c.daniel, task("Create the scopes")).await?;
     let text = format!("if @{} isn't done yet, ask @{}.", task.to_base64(), &c.implementer.to_base64()[..8]);
     let m = ops::post_message(&graph, c.daniel, &text, MessagePriority::Next, MessageContext::default()).await?;
-    let stored = graph.get::<MessageView>(m).await?.content()?;
+    let stored = graph.get::<MessageRoutingView>(m).await?.content()?;
     assert_eq!(stored, format!("if [[{}]] isn't done yet, ask [[{}]].", task.to_base64(), c.implementer.to_base64()));
     let named: Vec<ankurah::EntityId> =
         ops::relations_from(&graph, m, Some(RelationKind::Mention)).await?.iter().map(|r| r.to_id().unwrap()).collect();

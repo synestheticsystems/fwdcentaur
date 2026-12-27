@@ -152,8 +152,8 @@ fn a_holds_reason_is_kept_as_a_comment_and_named_for_people() -> Result<()> {
     Ok(())
 }
 
-/// A message that leaves out when it was written: a component of the name of
-/// `fwd_core::model::Message`, so that it is read as one, with fewer properties.
+/// A message that leaves out when it was written: a component of the label of
+/// `fwd_core::model::MessageRouting`, so that it is read as one, with fewer properties.
 mod sparse {
     use ankurah::property::{Json, Ref};
     use ankurah::Component;
@@ -161,8 +161,8 @@ mod sparse {
     use serde::{Deserialize, Serialize};
 
     #[derive(Component, Debug, Clone, Serialize, Deserialize)]
-    #[component(no_ffi)]
-    pub struct Message {
+    #[component(label = "message", no_ffi)]
+    pub struct MessageRouting {
         pub project: Ref<Project>,
         pub author: Ref<Principal>,
         #[active_type(YrsString)]
@@ -187,7 +187,7 @@ async fn a_comment_of_a_hold_that_does_not_read_fails_the_command_that_would_giv
     s.json(&["task", "hold", &task, "--reason", "waits for the review"])?;
     let client = s.client().await?;
     let trx = client.node.context_async(DEFAULT_CONTEXT).await?.begin();
-    trx.create(&sparse::Message {
+    trx.create(&sparse::MessageRouting {
         project: client.graph.project(),
         author: Ref::new(s.tester()?),
         content: "waits for a name".into(),
@@ -224,7 +224,7 @@ async fn a_comment_a_migration_made_says_so_beside_its_author_and_no_other_does(
     let trx = graph.begin();
     let carried = trx
         .create(&(
-            fwd_core::model::Message {
+            fwd_core::model::MessageRouting {
                 project: graph.project(),
                 author: Ref::new(s.tester()?),
                 created: i64::MAX,

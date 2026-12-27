@@ -85,7 +85,7 @@ pub struct MessageFacts {
 }
 
 impl MessageFacts {
-    pub fn of(m: &MessageView) -> MessageFacts {
+    pub fn of(m: &MessageRoutingView) -> MessageFacts {
         let context: Value = m.context().map(Into::into).unwrap_or(Value::Null);
         MessageFacts {
             author: m.author().ok().and_then(|r| r.id().ok()),
@@ -1010,7 +1010,7 @@ async fn fetch(graph: &ProjectGraph, f: &mut Fetched, want: Want, id: EntityId) 
             }
         }
         Want::Message => {
-            if let Held { found, .. } = graph.follow::<MessageView>(id).await? {
+            if let Held { found, .. } = graph.follow::<MessageRoutingView>(id).await? {
                 f.messages.insert(id, MessageFacts::of(&found));
             }
         }

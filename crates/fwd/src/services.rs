@@ -34,7 +34,7 @@ use tracing::{info, warn};
 /// event its view may already show a later change. Read then, a creation and a move made right
 /// after it would show the same status twice, and no one would be told of the move.
 enum Event {
-    Message(MessageView),
+    Message(MessageRoutingView),
     TaskAdded(TaskView, Option<TaskStatus>, Assigned),
     TaskUpdated(TaskView, Option<TaskStatus>, Assigned),
     Relation(RelationView),
@@ -78,7 +78,7 @@ impl Assigned {
 
 /// Keeps the subscriptions and the worker alive; drop to stop routing.
 pub struct Routing {
-    _messages: LiveQuery<MessageView>,
+    _messages: LiveQuery<MessageRoutingView>,
     _tasks: LiveQuery<TaskView>,
     _relations: LiveQuery<RelationView>,
     _decisions: LiveQuery<DecisionView>,
@@ -94,7 +94,7 @@ pub async fn start(node: NodeGraph) -> Result<Routing> {
 
     let statuses = Statuses::seed(&node).await?;
 
-    let messages = node.query_all::<MessageView>()?;
+    let messages = node.query_all::<MessageRoutingView>()?;
     let tasks = node.query_all::<TaskView>()?;
     let relations = node.query_all::<RelationView>()?;
     let decisions = node.query_all::<DecisionView>()?;
@@ -108,7 +108,7 @@ pub async fn start(node: NodeGraph) -> Result<Routing> {
     let mut guards = Vec::new();
     {
         let tx = tx.clone();
-        guards.push(messages.subscribe(move |cs: ChangeSet<MessageView>| {
+        guards.push(messages.subscribe(move |cs: ChangeSet<MessageRoutingView>| {
             tracing::debug!(
                 initial = cs.initial().len(),
                 added = cs.added().len(),
@@ -616,7 +616,7 @@ mod tests {
         let edge = ops::add_step(&graph, alice, review, highlight).await?;
         let on = MessageContext { anchor_id: Some(highlight), ..Default::default() };
         let comment = ops::post_message(&graph, alice, "look here", MessagePriority::Next, on).await?;
-        let (step, said): (RelationView, MessageView) = (graph.get(edge).await?, graph.get(comment).await?);
+        let (step, said): (RelationView, MessageRoutingView) = (graph.get(edge).await?, graph.get(comment).await?);
         route(
             &node,
             vec![
@@ -648,7 +648,7 @@ mod tests {
         let it = intentions::create(&graph, alice, "Readers keep their place", words, Some(daniel)).await?;
         intentions::assign(&graph, alice, &it, alice).await?;
         intentions::withdraw(&graph, daniel, &it, "not my intention", None, None).await?;
-        let comment = graph.all::<MessageView>().await?.pop().expect("the withdrawal's comment");
+        let comment = graph.all::<MessageRoutingView>().await?.pop().expect("the withdrawal's comment");
         route(&node, vec![Event::Message(comment)]).await?;
         let unread = ops::inbox(&graph, alice, true).await?;
         assert_eq!(unread.len(), 1);

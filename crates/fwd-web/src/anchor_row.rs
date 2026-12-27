@@ -18,7 +18,7 @@ use crate::{empty, fmt, store};
 use ankurah::EntityId;
 use fwd_core::anchor_name::{self, AnchorName, Part};
 use fwd_core::file_mention::Version;
-use fwd_core::model::{CodeAnchorView, MessagePriority, MessageView, RelationKind};
+use fwd_core::model::{CodeAnchorView, MessagePriority, MessageRoutingView, RelationKind};
 use fwd_core::ops::{self, MessageContext};
 use fwd_core::rules;
 use leptos::prelude::*;
@@ -111,7 +111,7 @@ pub fn file_name(id: EntityId, version: &Version) -> Option<String> {
 }
 
 /// The page's messages on the highlight `id`.
-fn messages_on(id: EntityId) -> Vec<MessageView> {
+fn messages_on(id: EntityId) -> Vec<MessageRoutingView> {
     store::messages().into_iter().filter(|m| m.anchor().ok().flatten().and_then(|r| r.id().ok()) == Some(id)).collect()
 }
 
@@ -119,7 +119,7 @@ fn messages_on(id: EntityId) -> Vec<MessageView> {
 /// page's messages: the thread that moves with the highlight's steps (docs/DECISIONS.md, D99,
 /// "Checking a step resolves its highlight's first thread, and resolving that thread checks the
 /// step; each control says it does both"). None while no one has started a thread on it.
-pub fn first_thread(id: EntityId) -> Option<MessageView> {
+pub fn first_thread(id: EntityId) -> Option<MessageRoutingView> {
     let on = messages_on(id);
     let read: Vec<rules::ThreadMessage> = on.iter().filter_map(|m| ops::thread_message(m).ok()).collect();
     let first = rules::first_thread(&read)?;

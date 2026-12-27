@@ -158,7 +158,7 @@ async fn populate(node: &Node<SqliteStorageEngine, PermissiveAgent>) -> Result<I
         .id();
 
     let message = trx
-        .create(&Message {
+        .create(&MessageRouting {
             project: Ref::new(project),
             author: Ref::new(daniel),
             created: now,
@@ -277,7 +277,7 @@ async fn components_round_trip_through_sqlite() -> Result<()> {
     assert_eq!(originator["message_id"], ids.message.to_base64());
 
     // Typed reverse query from the anchor to the messages on it.
-    let on_anchor = ctx.fetch::<Message>(with_id("anchor = ?", ids.anchor)?).await?;
+    let on_anchor = ctx.fetch::<MessageRouting>(with_id("anchor = ?", ids.anchor)?).await?;
     assert_eq!(on_anchor.len(), 1);
     assert_eq!(on_anchor[0].id(), ids.message);
     assert_eq!(on_anchor[0].content()?, "Back off, don't hammer the server on reconnect.");
@@ -303,7 +303,7 @@ async fn components_round_trip_through_sqlite() -> Result<()> {
         ctx.fetch::<Scope>(in_project("created > 0")?).await?.len(),
         ctx.fetch::<Relation>(in_project("created > 0")?).await?.len(),
         ctx.fetch::<CodeAnchor>(in_project("created > 0")?).await?.len(),
-        ctx.fetch::<Message>(in_project("created > 0")?).await?.len(),
+        ctx.fetch::<MessageRouting>(in_project("created > 0")?).await?.len(),
         ctx.fetch::<Notification>(in_project("created > 0")?).await?.len(),
         ctx.fetch::<Decision>(in_project("number = 1")?).await?.len(),
     ] {

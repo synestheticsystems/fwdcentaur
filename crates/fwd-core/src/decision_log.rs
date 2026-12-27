@@ -274,7 +274,7 @@ pub async fn entries(graph: &ProjectGraph) -> Result<Vec<Entry>> {
                 graph.follow::<(TaskView, TitleView)>(*to).await?
             {
                 decided_in.push(ops::in_project(format!("task “{}”", title.title().unwrap_or_default()), &project));
-            } else if let Followed::Held { project, found: m, .. } = graph.follow::<MessageView>(*to).await? {
+            } else if let Followed::Held { project, found: m, .. } = graph.follow::<MessageRoutingView>(*to).await? {
                 let content = ops::text(m.content()).unwrap_or_default();
                 let words: String = content.split_whitespace().collect::<Vec<_>>().join(" ");
                 let short: String = words.chars().take(80).collect();

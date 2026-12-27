@@ -171,7 +171,7 @@ async fn the_comments_on_a_task_are_followed_and_an_edit_of_one_is_told() -> Res
 
     let changed = t.alpha.get::<TaskView>(task).await?.updated()?;
     let (told, mut edits) = tokio::sync::mpsc::unbounded_channel();
-    let _telling = comments.subscribe(move |changes: ChangeSet<MessageView>| {
+    let _telling = comments.subscribe(move |changes: ChangeSet<MessageRoutingView>| {
         for change in &changes.changes {
             if let ItemChange::Update { item, .. } = change {
                 let _ = told.send(ops::text(item.content()).ok());

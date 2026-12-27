@@ -85,7 +85,7 @@ async fn populate(graph: &ProjectGraph) -> Result<Held> {
     let decision = ops::create_decision(graph, daniel, ruling).await?;
     let to_alice = MessageContext { to: Some(alice.to_base64()), ..Default::default() };
     let question = ops::post_message(graph, daniel, "who takes the TLS part?", MessagePriority::Now, to_alice).await?;
-    let asked: MessageView = graph.get(question).await?;
+    let asked: MessageRoutingView = graph.get(question).await?;
     routing::apply(graph, &routing::plan_for_message(graph, &asked).await?).await?;
     let on_task = MessageContext { task_id: Some(retry), ..Default::default() };
     ops::post_message(graph, alice, "look at the backoff", MessagePriority::Next, on_task).await?;
@@ -151,7 +151,7 @@ async fn every_id(graph: &ProjectGraph) -> Result<BTreeSet<EntityId>> {
     all.extend(ids(graph.all::<TaskView>().await?));
     all.extend(ids(graph.all::<RelationView>().await?));
     all.extend(ids(graph.all::<CodeAnchorView>().await?));
-    all.extend(ids(graph.all::<MessageView>().await?));
+    all.extend(ids(graph.all::<MessageRoutingView>().await?));
     all.extend(ids(graph.all::<NotificationView>().await?));
     all.extend(ids(graph.all::<ScopeView>().await?));
     all.extend(ids(graph.all::<DecisionView>().await?));
@@ -267,10 +267,10 @@ async fn a_typed_id_a_held_id_and_a_records_relations_reach_the_other_project_an
         Default::default(),
     )
     .await?;
-    assert_eq!(ops::text(alpha.get::<MessageView>(posted).await?.content())?, format!("see [[{}]]", b.retry));
+    assert_eq!(ops::text(alpha.get::<MessageRoutingView>(posted).await?.content())?, format!("see [[{}]]", b.retry));
     let posted =
         ops::post_message(&alpha, a.daniel, "ask @impl-alice", MessagePriority::Next, Default::default()).await?;
-    let stored = ops::text(alpha.get::<MessageView>(posted).await?.content())?;
+    let stored = ops::text(alpha.get::<MessageRoutingView>(posted).await?.content())?;
     assert_eq!(stored, format!("ask [[{}]]", a.alice), "a handle both projects have names alpha's");
 
     // A relation made in alpha joins alpha's task to beta's, and shows on beta's task wherever
@@ -415,11 +415,11 @@ impl Standing {
             Opened::on("relations", graph.query_all::<RelationView>()?),
             Opened::on("scopes", graph.query_all::<ScopeView>()?),
             Opened::on("principals", graph.query_all::<PrincipalView>()?),
-            Opened::on("messages", graph.query_all::<MessageView>()?),
+            Opened::on("messages", graph.query_all::<MessageRoutingView>()?),
             Opened::on("anchors", graph.query_all::<CodeAnchorView>()?),
             Opened::on("decisions", graph.query_all::<DecisionView>()?),
             Opened::on("the inbox", graph.query::<NotificationView>(inbox)?),
-            Opened::on("a reader's messages", graph.query::<MessageView>(with_id("author = ?", reader)?)?),
+            Opened::on("a reader's messages", graph.query::<MessageRoutingView>(with_id("author = ?", reader)?)?),
             Opened::on("the wallboard's tasks", graph.query::<(TaskView, TaskParts)>(wallboard)?),
             Opened::on("a prerequisite by id", graph.query::<(TaskView, TaskParts)>(by_id.as_str())?),
             Opened::on("fwd watch", graph.query::<NotificationView>(unread)?),
@@ -456,7 +456,7 @@ async fn a_live_query_of_one_project_never_hears_of_the_others_records_before_or
     let to_alice = MessageContext { to: Some(b.alice.to_base64()), ..Default::default() };
     let question =
         ops::post_message(&beta, b.daniel, "who takes the TLS part?", MessagePriority::Now, to_alice).await?;
-    let asked: MessageView = beta.get(question).await?;
+    let asked: MessageRoutingView = beta.get(question).await?;
     let told = routing::apply(&beta, &routing::plan_for_message(&beta, &asked).await?).await?;
     let ruling =
         CreateDecision { title: "Cap retries at 30s".into(), decided_by: Some(b.daniel), ..Default::default() };
@@ -612,7 +612,7 @@ async fn a_record_moved_to_the_other_project_leaves_the_first_and_appears_in_the
     let trx = ctx.begin();
     let moving = ctx.get::<Task>(task).await?;
     moving.edit(&trx)?.project()?.set(&beta.project())?;
-    let moving = ctx.get::<Message>(comment).await?;
+    let moving = ctx.get::<MessageRouting>(comment).await?;
     moving.edit(&trx)?.project()?.set(&beta.project())?;
     trx.commit().await?;
     theirs.named("tasks").heard.until(task).await;
@@ -626,7 +626,7 @@ async fn a_record_moved_to_the_other_project_leaves_the_first_and_appears_in_the
         let held = (opened.holds)();
         assert!(!held.contains(&task) && !held.contains(&comment), "alpha's {} still holds what moved", opened.name);
     }
-    assert!(alpha.get::<TaskView>(task).await.is_err() && alpha.get::<MessageView>(comment).await.is_err());
+    assert!(alpha.get::<TaskView>(task).await.is_err() && alpha.get::<MessageRoutingView>(comment).await.is_err());
     assert_eq!(
         ids_of(&ops::messages_about(&alpha, "task", task).await?),
         vec![comment],

@@ -75,8 +75,8 @@ async fn what_a_reason_names_is_shown_by_name() -> Result<()> {
     Ok(())
 }
 
-/// A message that leaves out when it was written: a component of the name of
-/// `fwd_core::model::Message`, so that it is read as one, with fewer properties.
+/// A message that leaves out when it was written: a component of the label of
+/// `fwd_core::model::MessageRouting`, so that it is read as one, with fewer properties.
 mod sparse {
     use ankurah::property::{Json, Ref};
     use ankurah::Component;
@@ -84,8 +84,8 @@ mod sparse {
     use serde::{Deserialize, Serialize};
 
     #[derive(Component, Debug, Clone, Serialize, Deserialize)]
-    #[component(no_ffi)]
-    pub struct Message {
+    #[component(label = "message", no_ffi)]
+    pub struct MessageRouting {
         pub project: Ref<Project>,
         pub author: Ref<Principal>,
         #[active_type(YrsString)]
@@ -111,7 +111,7 @@ async fn a_task_whose_reason_does_not_read_is_drawn_once_it_does() -> Result<()>
         ops::hold(&t.alpha, t.lead, task, "waits for the merge of pull request 12").await?;
         let trx = t.node.begin();
         let comment = trx
-            .create(&sparse::Message {
+            .create(&sparse::MessageRouting {
                 project: t.alpha.project(),
                 author: Ref::new(t.lead),
                 content: "waits for the review".into(),
@@ -138,7 +138,7 @@ async fn a_task_whose_reason_does_not_read_is_drawn_once_it_does() -> Result<()>
             following.until(read, 1).await;
         }
         let trx = t.alpha.begin();
-        trx.edit(&t.alpha.get::<MessageView>(comment).await?)?.created()?.set(&i64::MAX)?;
+        trx.edit(&t.alpha.get::<MessageRoutingView>(comment).await?)?.created()?.set(&i64::MAX)?;
         trx.commit().await?;
         assert_eq!(following.next().await, Some(LiveRead::CommentsOnTask(task)), "retired: {retired}");
         let row = (json!("Draw the panel"), json!("waits for the review"));

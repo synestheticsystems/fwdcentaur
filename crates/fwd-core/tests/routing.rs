@@ -289,7 +289,7 @@ async fn a_comment_is_joined_to_its_intention_by_a_relation_that_tells_no_one_an
     let [joined] = &ops::relations_from(&a.graph, comment, Some(RelationKind::Concerns)).await?[..] else {
         panic!("one relation joins the comment to its intention")
     };
-    let written: MessageView = a.graph.get(comment).await?;
+    let written: MessageRoutingView = a.graph.get(comment).await?;
     assert_eq!(
         (joined.to_id()?, joined.status()?, joined.created_by()?.id()?, joined.created()?),
         (it.0.id(), RelationStatus::Accepted, a.daniel, written.created()?),

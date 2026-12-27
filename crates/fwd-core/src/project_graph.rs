@@ -145,7 +145,7 @@ in_project!(
     Task => TaskView,
     Relation => RelationView,
     CodeAnchor => CodeAnchorView,
-    Message => MessageView,
+    MessageRouting => MessageRoutingView,
     Notification => NotificationView,
     Scope => ScopeView,
     Decision => DecisionView,
@@ -542,8 +542,12 @@ impl ProjectGraph {
     /// `anchor`, `scope`, `decision`) or which thread it is in (`thread`, `reply_to`), holds the
     /// record `about`, whichever project wrote them: a message about a record is a connection to it,
     /// as a relation is, so it shows on the record wherever it was written (D176).
-    pub async fn messages_about(&self, field: &str, about: EntityId) -> Result<Vec<MessageView>, RetrievalError> {
-        self.ctx.fetch::<Message>(selecting(equals(field, Value::Ref(about)))).await
+    pub async fn messages_about(
+        &self,
+        field: &str,
+        about: EntityId,
+    ) -> Result<Vec<MessageRoutingView>, RetrievalError> {
+        self.ctx.fetch::<MessageRouting>(selecting(equals(field, Value::Ref(about)))).await
     }
 
     /// The relation `id`, whichever project made it, as a record's relations hold it
@@ -668,7 +672,7 @@ impl ProjectGraph {
         if let Some(s) = absent(self.ctx.get::<Scope>(id).await)? {
             return at(s.project_id(), Referent::Scope { title: s.title()?, status: s.status()? });
         }
-        if let Some(m) = absent(self.ctx.get::<Message>(id).await)? {
+        if let Some(m) = absent(self.ctx.get::<MessageRouting>(id).await)? {
             let words = crate::reason::first_words(&text(m.content())?, crate::reason::NAME_WORDS);
             return at(m.project_id(), Referent::Message { words, status: m.status()? });
         }
@@ -773,21 +777,21 @@ impl ProjectGraph {
 
     /// The open messages `principal` wrote that ask someone, or no one in particular, of every
     /// project: a message moved with its task keeps its author.
-    pub async fn open_questions_by(&self, principal: EntityId) -> anyhow::Result<Vec<MessageView>> {
-        Ok(self.ctx.fetch::<Message>(open_questions_by(principal)?).await?)
+    pub async fn open_questions_by(&self, principal: EntityId) -> anyhow::Result<Vec<MessageRoutingView>> {
+        Ok(self.ctx.fetch::<MessageRouting>(open_questions_by(principal)?).await?)
     }
 
     /// The open messages that ask `principal` by its id, of every project: a message moved with its
     /// task keeps its addressee.
-    pub async fn open_questions_to(&self, principal: EntityId) -> anyhow::Result<Vec<MessageView>> {
-        Ok(self.ctx.fetch::<Message>(open_questions_to(principal)?).await?)
+    pub async fn open_questions_to(&self, principal: EntityId) -> anyhow::Result<Vec<MessageRoutingView>> {
+        Ok(self.ctx.fetch::<MessageRouting>(open_questions_to(principal)?).await?)
     }
 
     /// The messages that answer `message` in its thread, whichever project wrote them: those that
     /// reply to it, and those of the thread it opens. A question asked of the person has been
     /// answered once one of these is theirs (`session_view`), as the page's Waiting on you counts it.
-    pub async fn answers_to(&self, message: EntityId) -> anyhow::Result<Vec<MessageView>> {
-        Ok(self.ctx.fetch::<Message>(answers_to(message)?).await?)
+    pub async fn answers_to(&self, message: EntityId) -> anyhow::Result<Vec<MessageRoutingView>> {
+        Ok(self.ctx.fetch::<MessageRouting>(answers_to(message)?).await?)
     }
 
     /// The project of each of `projects`, project records as [`ProjectGraph::ids_in_every_project`]

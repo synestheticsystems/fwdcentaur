@@ -51,9 +51,9 @@ async fn world() -> Result<World> {
 
 /// The comments on the intention `intention`, in alpha, where it is placed: the messages its
 /// `concerns` relations join to it.
-async fn comments_on(w: &World, intention: EntityId) -> Result<Vec<MessageView>> {
+async fn comments_on(w: &World, intention: EntityId) -> Result<Vec<MessageRoutingView>> {
     let mut on = Vec::new();
-    for m in w.alpha.all::<MessageView>().await? {
+    for m in w.alpha.all::<MessageRoutingView>().await? {
         let joined = w.alpha.relations_from(m.id(), Some(RelationKind::Concerns)).await?;
         if joined.iter().any(|r| r.to_id().ok() == Some(intention)) {
             on.push(m);
@@ -63,16 +63,16 @@ async fn comments_on(w: &World, intention: EntityId) -> Result<Vec<MessageView>>
 }
 
 /// The comments on the intention `it`.
-async fn comments(w: &World) -> Result<Vec<MessageView>> {
+async fn comments(w: &World) -> Result<Vec<MessageRoutingView>> {
     comments_on(w, w.it.0.id()).await
 }
 
 /// The one comment on `it` written since the test last read one: each act writes one, and two
 /// written in the same millisecond are told apart by which was read before.
-async fn latest(w: &World) -> Result<MessageView> {
+async fn latest(w: &World) -> Result<MessageRoutingView> {
     let on = comments(w).await?;
     let mut seen = w.seen.borrow_mut();
-    let mut new: Vec<MessageView> = on.into_iter().filter(|m| !seen.contains(&m.id())).collect();
+    let mut new: Vec<MessageRoutingView> = on.into_iter().filter(|m| !seen.contains(&m.id())).collect();
     assert_eq!(new.len(), 1, "one comment since the last read");
     let comment = new.remove(0);
     seen.push(comment.id());
@@ -80,12 +80,12 @@ async fn latest(w: &World) -> Result<MessageView> {
 }
 
 /// What `comment` says, and who wrote it.
-fn said(comment: &MessageView) -> Result<(String, EntityId)> {
+fn said(comment: &MessageRoutingView) -> Result<(String, EntityId)> {
     Ok((ops::text(comment.content())?, comment.author()?.id()?))
 }
 
 /// Whom routing tells of `comment`, and why, sorted.
-async fn told(w: &World, comment: &MessageView) -> Result<Vec<(EntityId, String)>> {
+async fn told(w: &World, comment: &MessageRoutingView) -> Result<Vec<(EntityId, String)>> {
     let planned = routing::plan_for_message(&w.alpha, comment).await?;
     let mut told: Vec<(EntityId, String)> = planned
         .iter()
@@ -300,7 +300,7 @@ async fn only_the_comment_that_takes_an_intention_off_principals_names_them() ->
     assert_eq!(MessageContext::from_view(&comment)?.taken_off, [w.tide]);
     let answering = MessageContext { reply_to: Some(comment.id()), ..Default::default() };
     let reply = ops::post_message(&w.alpha, w.tide, "Understood; I stop.", MessagePriority::Next, answering).await?;
-    let reply: MessageView = w.alpha.get(reply).await?;
+    let reply: MessageRoutingView = w.alpha.get(reply).await?;
     let context: Value = reply.context()?.into();
     assert!(context.get(ops::TAKEN_OFF_KEY).is_none(), "{context}");
     let planned = routing::plan_for_message(&w.alpha, &reply).await?;
@@ -318,7 +318,7 @@ async fn only_the_comment_that_takes_an_intention_off_principals_names_them() ->
     let garbled = json!({ops::TAKEN_OFF_KEY: ["impl-reef"]});
     let trx = w.alpha.begin();
     let written = trx
-        .create(&Message {
+        .create(&MessageRouting {
             project: w.alpha.project(),
             author: Ref::new(w.ines),
             created: 1,
@@ -340,7 +340,7 @@ async fn only_the_comment_that_takes_an_intention_off_principals_names_them() ->
         .await?
         .id();
     trx.commit().await?;
-    let written: MessageView = w.alpha.get(written).await?;
+    let written: MessageRoutingView = w.alpha.get(written).await?;
     let unread = MessageContext::from_view(&written).map(|_| ());
     assert!(refusal(unread).contains(&written.id().to_string()), "it names the message");
     Ok(())

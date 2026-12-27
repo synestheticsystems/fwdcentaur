@@ -463,8 +463,8 @@ impl Read<'_> {
         principals: &[PrincipalView],
     ) -> Result<(Listed, Listed)> {
         let me = p.id();
-        let mut asked: Vec<MessageView> = graph.open_questions_to(me).await?;
-        let mut candidates: Vec<MessageView> =
+        let mut asked: Vec<MessageRoutingView> = graph.open_questions_to(me).await?;
+        let mut candidates: Vec<MessageRoutingView> =
             graph.fetch(questions_by_name(&p.handle()?, ops::holds(p, AgentRole::Triage))?).await?;
         candidates.retain(|m| asked.iter().all(|a| a.id() != m.id()));
         let mut asked_of_you = Listed::default();
@@ -491,7 +491,7 @@ impl Read<'_> {
     async fn questions_as_records(
         &mut self,
         graph: &ProjectGraph,
-        messages: Vec<MessageView>,
+        messages: Vec<MessageRoutingView>,
         asked_of: bool,
         listed: &mut Listed,
     ) -> Result<()> {
@@ -741,7 +741,7 @@ struct QuestionFacts {
     about: Option<EntityId>,
 }
 
-fn question_facts(m: &MessageView) -> Result<QuestionFacts> {
+fn question_facts(m: &MessageRoutingView) -> Result<QuestionFacts> {
     let context = MessageContext::from_view(m)?;
     Ok(QuestionFacts {
         author: m.author()?.id()?,

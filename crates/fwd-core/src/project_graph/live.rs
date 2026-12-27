@@ -71,8 +71,12 @@ impl ProjectGraph {
     /// them: the conversation a page shows beneath a record, read live as
     /// [`ProjectGraph::messages_about`] reads it, so that a record of another project shows with its
     /// own conversation.
-    pub fn query_messages_about(&self, field: &str, about: EntityId) -> Result<LiveQuery<MessageView>, RetrievalError> {
-        self.ctx.query::<Message>(selecting(equals(field, Value::Ref(about))))
+    pub fn query_messages_about(
+        &self,
+        field: &str,
+        about: EntityId,
+    ) -> Result<LiveQuery<MessageRoutingView>, RetrievalError> {
+        self.ctx.query::<MessageRouting>(selecting(equals(field, Value::Ref(about))))
     }
 
     /// A live query on every message a migration made, of every project, each with its mark: by which a
@@ -80,7 +84,7 @@ impl ProjectGraph {
     /// notification (`crate::migrated`). It names no property of the mark: where no record of the store
     /// carries it, the store's engine would answer a selection that does by loading every record it
     /// holds.
-    pub fn query_migrated_messages(&self) -> Result<LiveQuery<(MessageView, MigratedView)>, RetrievalError> {
+    pub fn query_migrated_messages(&self) -> Result<LiveQuery<(MessageRoutingView, MigratedView)>, RetrievalError> {
         NodeGraph::new(self.ctx.clone()).query_all()
     }
 
@@ -111,18 +115,18 @@ impl ProjectGraph {
     }
 
     /// A live query on what [`ProjectGraph::open_questions_by`] reads.
-    pub fn query_open_questions_by(&self, principal: EntityId) -> anyhow::Result<LiveQuery<MessageView>> {
-        Ok(self.ctx.query::<Message>(open_questions_by(principal)?)?)
+    pub fn query_open_questions_by(&self, principal: EntityId) -> anyhow::Result<LiveQuery<MessageRoutingView>> {
+        Ok(self.ctx.query::<MessageRouting>(open_questions_by(principal)?)?)
     }
 
     /// A live query on what [`ProjectGraph::open_questions_to`] reads.
-    pub fn query_open_questions_to(&self, principal: EntityId) -> anyhow::Result<LiveQuery<MessageView>> {
-        Ok(self.ctx.query::<Message>(open_questions_to(principal)?)?)
+    pub fn query_open_questions_to(&self, principal: EntityId) -> anyhow::Result<LiveQuery<MessageRoutingView>> {
+        Ok(self.ctx.query::<MessageRouting>(open_questions_to(principal)?)?)
     }
 
     /// A live query on what [`ProjectGraph::answers_to`] reads.
-    pub fn query_answers_to(&self, message: EntityId) -> anyhow::Result<LiveQuery<MessageView>> {
-        Ok(self.ctx.query::<Message>(answers_to(message)?)?)
+    pub fn query_answers_to(&self, message: EntityId) -> anyhow::Result<LiveQuery<MessageRoutingView>> {
+        Ok(self.ctx.query::<MessageRouting>(answers_to(message)?)?)
     }
 
     /// A live query on the record `id` read as `R`, wherever it is: the live form of following

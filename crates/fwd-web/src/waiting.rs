@@ -859,7 +859,8 @@ pub fn answered_by(
 /// as answered.
 pub fn answers(reader: EntityId) -> (Memo<HashSet<EntityId>>, RwSignal<bool>) {
     let answered = RwSignal::new(false);
-    let query = with_id("author = ?", reader).ok().and_then(|selection| graph().query::<MessageView>(selection).ok());
+    let query =
+        with_id("author = ?", reader).ok().and_then(|selection| graph().query::<MessageRoutingView>(selection).ok());
     if let Some(query) = query.clone() {
         spawn_local(async move {
             if let Err(e) = query.wait_durable_answered().await {
@@ -995,7 +996,7 @@ pub fn task_scope(task: EntityId) -> Option<EntityId> {
 /// The scope a question's work is in: the scope it asks, for one asked of no one in particular;
 /// else the scope it names, the scope its task is worked in, or the scope its decision governs,
 /// as the Questions page places it (`questions.rs`).
-pub fn question_scope(m: &MessageView) -> Option<EntityId> {
+pub fn question_scope(m: &MessageRoutingView) -> Option<EntityId> {
     let context: Value = m.context().map(Into::into).unwrap_or(Value::Null);
     if context[ops::ASKS_KEY].as_str() == Some(ops::ASKS_PROJECT) {
         if let Some(asked) = id_at(&context[ops::ASKS_SCOPE_KEY]) {

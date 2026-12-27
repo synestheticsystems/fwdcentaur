@@ -202,7 +202,7 @@ async fn records(graph: &ProjectGraph) -> Result<BTreeMap<EntityId, Value>> {
     for a in graph.all::<CodeAnchorView>().await? {
         all.insert(a.id(), ops::json_of_anchor(&a)?);
     }
-    for m in graph.all::<MessageView>().await? {
+    for m in graph.all::<MessageRoutingView>().await? {
         all.insert(m.id(), ops::json_of_message(&m)?);
     }
     for n in graph.all::<NotificationView>().await? {
@@ -578,7 +578,7 @@ async fn a_write_through_another_projects_id_is_made_there_by_the_caller_there_a
     assert!(said.contains(&format!("NOTE: `{named}` is from project `beta`, so this command ran there")), "{said}");
     assert_eq!(made["from_project"], "beta", "{made}");
     let comment: EntityId = made["record"]["id"].as_str().ok_or_else(|| anyhow!("no id in {made}"))?.parse()?;
-    let written: MessageView = beta.graph.get(comment).await?;
+    let written: MessageRoutingView = beta.graph.get(comment).await?;
     let carol = ops::person_by_handle(&beta.graph, "carol").await?;
     assert_eq!(written.author()?.id()?, carol, "written by carol's principal in beta");
     assert_eq!(written.task()?.map(|r| r.id()).transpose()?, Some(b.retry.parse()?));
@@ -645,7 +645,7 @@ async fn a_recipient_of_another_project_replies_and_forwards_through_her_notific
     let (replied, _) = daemon.json_and_said(&daemon.beta, &["--as", "impl-alice", "reply", &told, "on it"])?;
     let reply: EntityId = replied["record"]["id"].as_str().ok_or_else(|| anyhow!("{replied}"))?.parse()?;
     assert_eq!(replied["settled"], told, "{replied}");
-    let made: MessageView = alpha.graph.get(reply).await?;
+    let made: MessageRoutingView = alpha.graph.get(reply).await?;
     assert_eq!(
         made.reply_to()?.map(|r| r.id()).transpose()?,
         Some(comment.parse()?),
@@ -659,7 +659,7 @@ async fn a_recipient_of_another_project_replies_and_forwards_through_her_notific
     let args = ["--as", "impl-alice", "forward", &told, "--to", "dnorman", "--note", "yours, I think"];
     let (forwarded, _) = daemon.json_and_said(&daemon.beta, &args)?;
     let forward = forwarded["record"]["id"].as_str().ok_or_else(|| anyhow!("{forwarded}"))?.to_string();
-    let made: MessageView = alpha.graph.get(forward.parse()?).await?;
+    let made: MessageRoutingView = alpha.graph.get(forward.parse()?).await?;
     assert_eq!(made.reply_to()?.map(|r| r.id()).transpose()?, Some(comment.parse()?));
     assert_eq!(Value::from(made.context()?)["to"], daniel.to_base64(), "it asks beta's person");
     assert_eq!(beta.graph.get::<NotificationView>(told.parse()?).await?.status()?, NotificationStatus::Read);
@@ -1072,7 +1072,7 @@ async fn an_mcp_call_on_the_others_record_or_in_its_scope_runs_there_as_the_thre
     assert!(given["notes"].to_string().contains(&note), "{given}");
     assert_eq!(given["result"]["from_project"], "beta", "{given}");
     let id: EntityId = given["result"]["record"]["id"].as_str().ok_or_else(|| anyhow!("no id in {given}"))?.parse()?;
-    let author = beta.graph.get::<MessageView>(id).await?.author()?.id()?;
+    let author = beta.graph.get::<MessageRoutingView>(id).await?.author()?.id()?;
     let bound = beta.graph.get::<PrincipalView>(author).await?.subject()?.unwrap_or_default();
     assert!(bound.starts_with("codex:") && bound.ends_with("0000000b2fb0"), "the thread's principal in beta: {bound}");
     assert_eq!(records(&alpha.graph).await?, before, "nothing of alpha's changed, and no principal was made there");

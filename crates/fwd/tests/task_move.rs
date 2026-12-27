@@ -396,7 +396,7 @@ async fn a_reply_through_a_notification_kept_after_its_task_moved_is_made_where_
     assert_eq!(replied["settled"], told, "{replied}");
     let reply: EntityId = replied["record"]["id"].as_str().ok_or_else(|| anyhow!("{replied}"))?.parse()?;
     let beta = daemon.client(b).await?;
-    let made: MessageView = beta.graph.get(reply).await?;
+    let made: MessageRoutingView = beta.graph.get(reply).await?;
     assert_eq!(
         made.reply_to()?.map(|r| r.id()).transpose()?,
         Some(comment.parse()?),
@@ -447,7 +447,7 @@ impl Running {
 }
 
 /// The messages about `task` and its relations of `kind`, wherever each is, through `graph`.
-async fn about(graph: &ProjectGraph, task: EntityId) -> Result<(Vec<MessageView>, Vec<RelationView>)> {
+async fn about(graph: &ProjectGraph, task: EntityId) -> Result<(Vec<MessageRoutingView>, Vec<RelationView>)> {
     let messages = ops::messages_about(graph, "task", task).await?;
     let worked_in = ops::relations_from(graph, task, Some(RelationKind::WorkedIn)).await?;
     Ok((messages, worked_in))
@@ -622,7 +622,7 @@ async fn the_mcp_tool_moves_a_task_as_the_calling_threads_principal_where_the_ta
     assert!(beta.graph.get::<TaskView>(task.parse()?).await.is_ok(), "the task is beta's");
     let comment: EntityId =
         given["result"]["tasks"][0]["comment"].as_str().ok_or_else(|| anyhow!("{given}"))?.parse()?;
-    let mover = beta.graph.get::<MessageView>(comment).await?.author()?.id()?;
+    let mover = beta.graph.get::<MessageRoutingView>(comment).await?.author()?.id()?;
     let bound = alpha.graph.get::<PrincipalView>(mover).await?.subject()?.unwrap_or_default();
     assert!(bound.ends_with(thread), "the comment is by the thread's principal in alpha: {bound}");
     Ok(())

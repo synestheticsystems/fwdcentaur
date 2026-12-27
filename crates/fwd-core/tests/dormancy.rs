@@ -121,7 +121,7 @@ async fn an_agent_quiet_for_thirteen_hours_is_dormant_and_its_next_write_brings_
     assert_eq!(naming::principal_named(&graph, "impl-quiet", None).await?.map(|p| p.id()), Some(quiet));
     let to = MessageContext { to: Some(quiet.to_base64()), ..Default::default() };
     let asked = ops::post_message(&graph, daniel, "still there?", MessagePriority::Next, to).await?;
-    let plan = routing::plan_for_message(&graph, &graph.get::<MessageView>(asked).await?).await?;
+    let plan = routing::plan_for_message(&graph, &graph.get::<MessageRoutingView>(asked).await?).await?;
     assert!(
         plan.iter().any(|p| p.recipient == quiet && p.notification_type == NotificationType::QuestionAsked),
         "a question addressed to a dormant agent reaches it"

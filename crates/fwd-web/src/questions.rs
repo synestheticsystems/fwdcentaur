@@ -224,7 +224,7 @@ impl Question {
     /// (`scope_about`). A question asked of no one asks the scope it recorded as it was posted
     /// (`ops::ASKS_SCOPE_KEY`), else, from before it recorded one (2026-09-30), the first scope of
     /// its work, and is about the scope it asks alone.
-    fn of(m: &MessageView, about: Vec<EntityId>) -> Option<Question> {
+    fn of(m: &MessageRoutingView, about: Vec<EntityId>) -> Option<Question> {
         let context: Value = m.context().map(Into::into).unwrap_or(Value::Null);
         let (asks, about) = if context[ops::ASKS_KEY].as_str() == Some(ops::ASKS_PROJECT) {
             let recorded = context[ops::ASKS_SCOPE_KEY].as_str().and_then(|s| s.parse::<EntityId>().ok());
@@ -252,7 +252,7 @@ impl Question {
 /// nothing, about a highlight alone, about a task worked in no scope or a ruling for the whole
 /// project. A reply, a forward among them, carries what the message it answers is about
 /// (`ops::post_message`), so a question forwarded stays where it was.
-fn scope_about(m: &MessageView, governs: &HashMap<EntityId, EntityId>) -> Vec<EntityId> {
+fn scope_about(m: &MessageRoutingView, governs: &HashMap<EntityId, EntityId>) -> Vec<EntityId> {
     let named = m.scope().ok().flatten().and_then(|r| r.id().ok());
     let task = m.task().ok().flatten().and_then(|r| r.id().ok());
     let decision = m.decision().ok().flatten().and_then(|r| r.id().ok());

@@ -363,7 +363,7 @@ pub struct Work<'a, T> {
     pub relations: &'a [RelationView],
     pub scopes: &'a [ScopeView],
     /// The messages whose authors' scopes are asked for; others are passed over.
-    pub messages: &'a [MessageView],
+    pub messages: &'a [MessageRoutingView],
 }
 
 /// The scopes `principal`'s work is in, the scope it worked in most recently first
@@ -428,7 +428,7 @@ pub struct Loaded {
     tasks: Vec<TaskView>,
     relations: Vec<RelationView>,
     scopes: Vec<ScopeView>,
-    messages: Vec<MessageView>,
+    messages: Vec<MessageRoutingView>,
 }
 
 impl Loaded {
@@ -437,7 +437,7 @@ impl Loaded {
         let relations: Vec<RelationView> = graph.fetch("kind = 'worked_in' AND status = 'accepted'").await?;
         let mut messages = Vec::new();
         for p in principals {
-            messages.extend(graph.fetch::<MessageView>(with_id("author = ?", *p)?).await?);
+            messages.extend(graph.fetch::<MessageRoutingView>(with_id("author = ?", *p)?).await?);
         }
         Ok(Loaded { tasks: graph.all().await?, relations, scopes: graph.all().await?, messages })
     }

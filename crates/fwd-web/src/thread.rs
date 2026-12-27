@@ -32,7 +32,7 @@ use crate::{anchor_row, decision_row, fmt, keys, lozenges, message_row, modes, p
 use ankurah::signals::Get as AnkurahGet;
 use ankurah::{EntityId, LiveQuery};
 use futures::future::{FutureExt, RemoteHandle};
-use fwd_core::model::MessageView;
+use fwd_core::model::MessageRoutingView;
 use leptos::prelude::*;
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
@@ -107,7 +107,7 @@ pub enum Query {
 /// arrives an empty result means not yet rather than none, and a row says it is loading rather
 /// than that nothing hangs beneath it (task tcUrcN1T).
 pub struct Live {
-    query: LiveQuery<MessageView>,
+    query: LiveQuery<MessageRoutingView>,
     /// Set once the daemon has answered the query, or the query has failed.
     answered: ArcRwSignal<bool>,
     /// The wait for the daemon's answer, which ends when this is dropped: once the last row
@@ -118,7 +118,7 @@ pub struct Live {
 impl Live {
     /// `query`, with a wait beside it for the daemon's answer. A failure ends the wait too; the
     /// query's own error says what failed.
-    fn new(query: LiveQuery<MessageView>) -> Live {
+    fn new(query: LiveQuery<MessageRoutingView>) -> Live {
         let answered = ArcRwSignal::new(false);
         let (wait, waiting) = {
             let (query, answered) = (query.clone(), answered.clone());
@@ -199,7 +199,7 @@ pub fn messages_about(field: &'static str, id: EntityId) -> Query {
 /// daemon's answer arrives.
 pub fn from_messages(
     query: Option<&Query>,
-    child: impl Fn(&MessageView) -> Option<Child<EntityId, Model, Link>>,
+    child: impl Fn(&MessageRoutingView) -> Option<Child<EntityId, Model, Link>>,
 ) -> Listing<EntityId, Model, Link> {
     let live = match query {
         Some(Query::Live(live)) => live,

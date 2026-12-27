@@ -92,14 +92,14 @@ async fn a_text_names_a_record_by_a_former_id_whether_written_before_the_renumbe
     let on_task = MessageContext { task_id: Some(retry), ..Default::default() };
     let typed = format!("see [[{}]] and [[{}]]", cited.to_base64(), &cited.to_base64()[..8]);
     let posted = ops::post_message(&graph, daniel, &typed, MessagePriority::Next, on_task.clone()).await?;
-    let stored = ops::text(graph.get::<MessageView>(posted).await?.content())?;
+    let stored = ops::text(graph.get::<MessageRoutingView>(posted).await?.content())?;
     assert_eq!(stored, format!("see [[{retry}]] and [[{retry}]]"));
 
     // Written before: the text stores the former id as it was, and reads as naming the record.
     let before = format!("as [[{cited}]] says");
     let trx = graph.begin();
     let old = trx
-        .create(&Message {
+        .create(&MessageRouting {
             project: graph.project(),
             author: ankurah::Ref::new(daniel),
             created: 1,
@@ -121,7 +121,7 @@ async fn a_text_names_a_record_by_a_former_id_whether_written_before_the_renumbe
         .await?
         .id();
     trx.commit().await?;
-    let text = ops::text(graph.get::<MessageView>(old).await?.content())?;
+    let text = ops::text(graph.get::<MessageRoutingView>(old).await?.content())?;
     assert_eq!(text, before, "the words stay as they were written");
     assert_eq!(ops::render_references(&graph, &text).await?, "as [Retry on disconnect] says");
     let references = ops::references_json(&graph, &text).await?;
