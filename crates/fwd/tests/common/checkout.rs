@@ -1,5 +1,6 @@
 //! A checkout of a new project, with a daemon of its own, that a suite runs the command in as a person
-//! does: what the suites on a task on hold, on its reason and on the exported log of decisions share.
+//! does: what the suites on a task on hold, on its reason, on the exported log of decisions and on a
+//! question's priority share.
 
 // Not every suite reads what the command prints for people, or what refuses it.
 #![allow(dead_code)]
@@ -32,7 +33,7 @@ impl Checkout {
 
     /// `fwd --format <format> <args>` in the checkout, reaching this scratch daemon only, with none
     /// of the caller's settings that would choose another project, principal or scope.
-    pub fn output(&self, format: &str, args: &[&str]) -> Result<Output> {
+    pub fn command(&self, format: &str, args: &[&str]) -> Command {
         let mut command = Command::new(env!("CARGO_BIN_EXE_fwd"));
         command
             .current_dir(&self.root)
@@ -53,7 +54,13 @@ impl Checkout {
         ] {
             command.env_remove(name);
         }
-        Ok(command.args(["--format", format]).args(args).output()?)
+        command.args(["--format", format]).args(args);
+        command
+    }
+
+    /// What `fwd --format <format> <args>` printed and said, and how it ended ([`Checkout::command`]).
+    pub fn output(&self, format: &str, args: &[&str]) -> Result<Output> {
+        Ok(self.command(format, args).output()?)
     }
 
     /// The standard output of `fwd --format <format> <args>`, which must succeed.

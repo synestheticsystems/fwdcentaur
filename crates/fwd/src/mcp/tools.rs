@@ -76,6 +76,7 @@ pub const OFFERED: &[&str] = &[
     "message resolve",
     "message unresolve",
     "message edit",
+    "message priority",
     "decision create",
     "decision list",
     "decision show",
@@ -253,8 +254,7 @@ fn spec(root: &clap::Command, words: &'static str) -> Spec {
         let index = if long.is_some() { 0 } else { properties.iter().filter(|p: &&Property| p.long.is_none()).count() };
         properties.push(Property { name, long, index, shape, after });
     }
-    // Said once, in `project_list`'s description, rather than in each of the 72 tools that take
-    // them.
+    // Said once, in `project_list`'s description, rather than in each of the tools that take them.
     schema_properties.insert(PROJECT.into(), json!({"type": "string"}));
     schema_properties.insert(SCOPE.into(), json!({"type": "string"}));
     required.insert(0, Value::String(PROJECT.into()));
@@ -519,6 +519,9 @@ mod tests {
         assert_eq!(&comment[3..], ["comment", "--", "8z_sQwsR", "-x"]);
         let read = tool("read").argv(&args(json!({"project": "p", "ids": ["-a1", "b2"]}))).unwrap();
         assert_eq!(&read[3..], ["read", "--", "-a1", "b2"]);
+        let sooner = json!({"project": "p", "id": "-a1", "priority": "now"});
+        let sooner = tool("message priority").argv(&args(sooner)).unwrap();
+        assert_eq!(&sooner[3..], ["message", "priority", "--", "-a1", "now"]);
     }
 
     #[test]

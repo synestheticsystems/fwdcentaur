@@ -114,7 +114,9 @@ fn placed_by(command: &Command) -> Option<PlacedBy<'_>> {
             MessageCommand::Show { id } | MessageCommand::Resolve { id } | MessageCommand::Unresolve { id } => {
                 record(id, MESSAGE)
             }
-            MessageCommand::Edit { id, .. } => record(id, MESSAGE_OR_NOTIFICATION),
+            MessageCommand::Edit { id, .. } | MessageCommand::Priority { id, .. } => {
+                record(id, MESSAGE_OR_NOTIFICATION)
+            }
             MessageCommand::List { on: None, .. } => None,
         },
         Command::Decision { command } => match command {
