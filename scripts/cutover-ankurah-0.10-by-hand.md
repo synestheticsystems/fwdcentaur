@@ -29,7 +29,11 @@ the run was given as `--staged` and `--backups`; `scripts` is the folder of `cut
 was given `--data-dir` or `--installed`, `data` or `fwd` is that; if it was given `--runtime-dir`, set
 and export `FWD_RUNTIME_DIR` to it as well.
 
+Give each as a whole path, from `/` on. The first line leaves the folder in which the shell stands, since a
+command of `fwd` looks up the project of that folder and ends with an error where it cannot be told.
+
 ```sh
+cd /
 data="$HOME/Library/Application Support/fwd"
 fwd="$HOME/.cargo/bin/fwd"
 new_fwd="<new fwd>"

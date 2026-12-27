@@ -30,15 +30,18 @@ class StepsByHand:
         self.text = BY_HAND.read_text()
 
     def run(self, heading, does="something", complains=False, **names):
-        """Runs the first commands below `heading`, after those that name the paths, on a machine with its faults;
-        what they print. On the error stream they say something where one of them `complains`, and only there."""
+        """Runs the first commands below `heading`, after those that name the paths, on a machine with its faults,
+        in a shell that stands where no call of fwd can be made; what they print. On the error stream they say
+        something where one of them `complains`, and only there."""
         shell = self.commands("1. Name the paths") + self.commands(heading)
         names |= {"new fwd": self.machine.staged, "backups": self.machine.backups, "scripts": SCRIPT.parent}
         for name, value in names.items():
             shell = shell.replace(f"<{name}>", str(value))
         self.case.assertNotRegex(shell, "<[a-z ]+>")
         env = self.machine.env(STAND_IN_FAULTS=",".join(self.machine.faults))
-        done = subprocess.run(["zsh", "-f", "-c", shell], env=env, capture_output=True, text=True, timeout=120)
+        done = subprocess.run(
+            ["zsh", "-f", "-c", shell], cwd=self.machine.broken_worktree(), env=env, capture_output=True, text=True, timeout=120,
+        )
         self.case.assertEqual(done.stderr != "", complains, f"{heading}: {done.stderr}")
         self.case.assertEqual("nothing changed" in done.stdout, does == "nothing", done.stdout)
         return done.stdout

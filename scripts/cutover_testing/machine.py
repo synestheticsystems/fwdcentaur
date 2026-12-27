@@ -142,6 +142,13 @@ class ScratchMachine:
             "STAND_IN_ANOTHER_RUNTIME": str(self.another_runtime), **more,
         }
 
+    def broken_worktree(self):
+        """A folder in which every call of fwd fails, to start in what is to leave it before it calls one."""
+        folder = self.home / "worktree"
+        folder.mkdir(exist_ok=True)
+        (folder / "broken-worktree").touch()
+        return folder
+
     def run_fwd(self, *args):
         """The installed fwd as a client runs it; its output."""
         done = subprocess.run([self.fwd, *args], env=self.env(), capture_output=True, text=True, timeout=60)

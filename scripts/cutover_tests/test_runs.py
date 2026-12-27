@@ -61,10 +61,7 @@ class RunsThatEndWell(CutoverTest):
         for direction, (_, changes, _, incoming) in DIRECTIONS.items():
             with self.subTest(direction=direction):
                 machine = self.switchable("ankurah-0.10", direction)
-                worktree = machine.home / "worktree"
-                worktree.mkdir()
-                (worktree / "broken-worktree").touch()
-                ended = machine.cutover(direction, cwd=worktree)
+                ended = machine.cutover(direction, cwd=machine.broken_worktree())
                 self.assertEqual(ended.status, 0, ended.said)
                 self.assert_rests(machine, changes[-1][2], serving=incoming)
 
