@@ -83,6 +83,16 @@ fn short(id: &str) -> &str {
     &id[..8]
 }
 
+/// `text` with one word for how long ago each message was written, `just now` or `<n>m ago`, which goes by
+/// how long the test takes.
+fn ages_put_out(text: &str) -> String {
+    let aged = |line: &str| {
+        let (head, age) = line.rsplit_once(", ")?;
+        (age == "just now)" || age.ends_with(" ago)")).then(|| format!("{head}, AGE)"))
+    };
+    text.split('\n').map(|line| aged(line).unwrap_or_else(|| line.to_string())).collect::<Vec<_>>().join("\n")
+}
+
 /// The keys of a task as every command prints one, in their alphabetical order.
 const KEYS: [&str; 19] = [
     "assignee",
@@ -179,15 +189,15 @@ fn include_messages_gives_each_thread_under_its_first_message() -> Result<()> {
     );
     assert_eq!(s.json(&["task", "show", &task])?.get("messages"), None, "only when asked for");
 
-    let text = s.run(&["task", "show", &task, "--include", "messages", "--format", "text"])?;
+    let text = ages_put_out(&s.run(&["task", "show", &task, "--include", "messages", "--format", "text"])?);
     let expected = format!(
         "messages:
-  @tester (id {}, active, just now)
+  @tester (id {}, active, AGE)
     what if we retried?
-    @tester (id {}, active, just now)
+    @tester (id {}, active, AGE)
       - with a backoff
       - capped
-  @impl-a asks @tester (id {}, resolved, just now)
+  @impl-a asks @tester (id {}, resolved, AGE)
     is 30s the cap?
 ",
         short(&comment),
