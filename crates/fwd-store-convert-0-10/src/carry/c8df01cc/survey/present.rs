@@ -16,10 +16,9 @@ pub struct Write {
 }
 
 impl Write {
-    /// Ankurah ranks the writes of a property by generation and then by event id
-    /// (`core/src/property/backend/lww.rs`), and the highest stands; of two in one event, the later one.
-    pub fn rank(&self) -> (u32, Id32) {
-        (self.generation, self.event)
+    /// Of the writes of a property the one of the highest rank stands, and of two in one event the later one.
+    pub fn rank(&self) -> WriteRank {
+        WriteRank { generation: self.generation, event_id: self.event }
     }
 }
 
@@ -85,7 +84,7 @@ pub(super) fn check(
             faults.add(Fault::PresentValueNeverWritten { record, property });
             continue;
         };
-        if *rank != (WriteRank { generation: write.generation, event_id: write.event }) {
+        if *rank != write.rank() {
             faults.add(Fault::PresentWriterDiffers {
                 record,
                 property,

@@ -75,8 +75,7 @@ fn a_present_value_that_names_an_earlier_event_as_its_writer_is_a_fault() {
     let survey = fixture::survey("migrated");
     let (record, written) = written_twice(&survey);
     let earlier = record.writes.iter().find(|write| write.property == written).unwrap();
-    let rank = WriteRank { generation: earlier.generation, event_id: earlier.event };
-    let faults = faults_after(|db| change_state(db, record, |present| entry(present, written).rank = rank));
+    let faults = faults_after(|db| change_state(db, record, |present| entry(present, written).rank = earlier.rank()));
     let writer_now = record.present[&written].rank.event_id;
     assert!(
         matches!(faults.as_slice(), [Fault::PresentWriterDiffers { record: id, named, writer, .. }]
