@@ -993,9 +993,9 @@ fn refusal(name: &str, several: &[&PrincipalView], started: bool) -> String {
 
 /// The project's former ids that a name typed for a principal may be, by which
 /// [`principal_named`] then reads the name: those that start with it, asked of the daemon when no
-/// principal the page holds has the name and it may be an id, by the condition a command reads
-/// them on (`fwd_core::naming::former_id_start`), and none otherwise. For the task an event's
-/// callback starts, where the page can wait for the daemon.
+/// principal the page holds has it as its name or its whole id and it may be an id, by the
+/// condition a command reads them on (`fwd_core::naming::former_id_start`), and none otherwise. For
+/// the task an event's callback starts, where the page can wait for the daemon.
 pub async fn former_ids_for_principal_named(name: &str) -> Result<FormerIds, ankurah::error::RetrievalError> {
     let principals = principals();
     own_former_ids_starting(naming::former_id_start(&principals, name, None).as_slice()).await
@@ -1023,16 +1023,28 @@ struct Held {
     relations: Vec<RelationView>,
     scopes: Vec<(ScopeView, TitleView)>,
     messages: Vec<(PlacementView, MessageParts)>,
+    migrated: Vec<MigratedMessage>,
 }
 
 impl Held {
     fn now() -> Held {
-        Held { tasks: tasks(), relations: relations(), scopes: scopes(), messages: messages() }
+        Held {
+            tasks: tasks(),
+            relations: relations(),
+            scopes: scopes(),
+            messages: messages(),
+            migrated: migrated_messages(store()).get(),
+        }
     }
 
     fn scope_titles_of(&self, id: EntityId) -> Vec<String> {
-        let work =
-            Work { tasks: &self.tasks, relations: &self.relations, scopes: &self.scopes, messages: &self.messages };
+        let work = Work {
+            tasks: &self.tasks,
+            relations: &self.relations,
+            scopes: &self.scopes,
+            messages: &self.messages,
+            migrated: &self.migrated,
+        };
         naming::scope_titles(&naming::scopes_of(id, &work), &self.scopes)
     }
 }
@@ -1259,12 +1271,21 @@ pub fn scopes_of_task(task: EntityId) -> Vec<EntityId> {
 /// blocks as one that cannot be followed here. Read inside a closure, which runs again when a
 /// dependency or its status changes.
 pub fn readiness(task: &TaskView) -> Readiness {
-    let snapshot = TaskSnapshot {
+    rules::readiness(&snapshot(task), &dependencies(task.id()), clock::present())
+}
+
+/// Whether nothing holds `task` up, as far as the page can tell (`fwd_core::rules::nothing_holds_up`).
+pub fn nothing_holds_up(task: &TaskView) -> bool {
+    rules::nothing_holds_up(&snapshot(task), &dependencies(task.id()), clock::present())
+}
+
+/// What the rules read of `task` itself.
+fn snapshot(task: &TaskView) -> TaskSnapshot {
+    TaskSnapshot {
         id: task.id(),
         status: task.status().unwrap_or(TaskStatus::Proposed),
         not_before: task.not_before().unwrap_or(None),
-    };
-    rules::readiness(&snapshot, &dependencies(task.id()), clock::present())
+    }
 }
 
 /// The accepted `depends_on` targets of the task `id`, each as readiness weighs it.

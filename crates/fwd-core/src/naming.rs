@@ -18,6 +18,7 @@
 
 use crate::dormancy;
 use crate::former_ids::FormerIds;
+use crate::messages::migrated::MigratedMessage;
 use crate::messages::{self, MessageParts};
 use crate::model::*;
 use crate::ops;
@@ -26,7 +27,7 @@ use crate::query::with_id;
 use ankurah::EntityId;
 use ankurah_commons::records::TitleView;
 use anyhow::Result;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// What a typed name names among a project's principals ([`resolve`]).
 #[derive(Debug)]
@@ -144,18 +145,18 @@ pub fn resolve<'a>(
 }
 
 /// The text by which the project's former ids are read for `name`, typed for a principal among
-/// `principals`, of `kind` when one is given: the name without its at-sign, when no principal has
-/// it as its name and it may be an id, whole or by its first six characters or more
-/// (`ops::may_start_an_id`). None for any other name, for which no former id is read. A command
-/// reads so ([`principal_named`]), and so does the page's box for a task's assignee, before either
-/// hands [`resolve`] what was read.
+/// `principals`, of `kind` when one is given: the name without its at-sign, when the principals
+/// alone do not settle it ([`settled`]) and it may be an id, whole or by its first six characters or
+/// more (`ops::may_start_an_id`). None for any other name, for which no former id is read. A command
+/// reads so ([`principal_named`]), and so do the page's box for a task's assignee and a session's
+/// view for the person `--as` names, before each reads the name by what was read.
 pub fn former_id_start<'a>(
     principals: &[PrincipalView],
     name: &'a str,
     kind: Option<PrincipalKind>,
 ) -> Option<&'a str> {
     let name = bare(name);
-    (by_name(principals, name, kind).is_empty() && ops::may_start_an_id(name)).then_some(name)
+    (settled(principals, name, kind).is_none() && ops::may_start_an_id(name)).then_some(name)
 }
 
 /// The principal `name` names in the project's graph, by [`resolve`]'s rule, of `kind` when one is
@@ -377,14 +378,18 @@ pub struct Work<'a, T> {
     pub scopes: &'a [(ScopeView, TitleView)],
     /// The messages whose authors' scopes are asked for; others are passed over.
     pub messages: &'a [(PlacementView, MessageParts)],
+    /// The messages a migration made, among `messages` or not: whom one names as its author may never
+    /// have written it (`crate::messages::migrated`), so it is no work of theirs.
+    pub migrated: &'a [MigratedMessage],
 }
 
 /// The scopes `principal`'s work is in, the scope it worked in most recently first
 /// (docs/design/agents-and-inbox.md, "A principal's name"): the scopes of the tasks assigned to it
 /// and of the tasks it made, the scopes it made, and the scopes of the tasks and scopes it wrote
-/// messages about; a task worked in several scopes counts in each (docs/DECISIONS.md, D136, "A task
-/// may be worked in several scopes"). Never a scope's owner, which says nothing of who works there
-/// (D108); a scope the work names that `work` does not hold is left out.
+/// messages about, leaving out a message a migration made, which it may never have written; a task
+/// worked in several scopes counts in each (docs/DECISIONS.md, D136, "A task may be worked in several
+/// scopes"). Never a scope's owner, which says nothing of who works there (D108); a scope the work
+/// names that `work` does not hold is left out.
 pub fn scopes_of<T: RecordViews<Own = TaskView>>(principal: EntityId, work: &Work<'_, T>) -> Vec<EntityId> {
     let mut worked_in: HashMap<EntityId, Vec<EntityId>> = HashMap::new();
     for r in work.relations {
@@ -414,8 +419,10 @@ pub fn scopes_of<T: RecordViews<Own = TaskView>>(principal: EntityId, work: &Wor
             saw(vec![s.id()], s.created().unwrap_or(0));
         }
     }
-    for (_, (_, written, routing)) in work.messages {
-        if written.by().ok().and_then(|r| r.id().ok()) != Some(principal) {
+    let migrated: HashSet<EntityId> = work.migrated.iter().map(|(placement, _)| placement.id()).collect();
+    for (placement, (_, written, routing)) in work.messages {
+        let by_them = written.by().ok().and_then(|r| r.id().ok()) == Some(principal);
+        if !by_them || migrated.contains(&placement.id()) {
             continue;
         }
         let when = messages::written_at(written).unwrap_or(0);
@@ -424,7 +431,7 @@ pub fn scopes_of<T: RecordViews<Own = TaskView>>(principal: EntityId, work: &Wor
             saw(scopes_of_task(task), when);
         }
     }
-    let held: std::collections::HashSet<EntityId> = work.scopes.iter().map(|(s, _)| s.id()).collect();
+    let held: HashSet<EntityId> = work.scopes.iter().map(|(s, _)| s.id()).collect();
     let mut found: Vec<(EntityId, i64)> = latest.into_iter().filter(|(s, _)| held.contains(s)).collect();
     found.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
     found.into_iter().map(|(s, _)| s).collect()
@@ -440,12 +447,14 @@ pub fn scope_titles(scopes: &[EntityId], held: &[(ScopeView, TitleView)]) -> Vec
 }
 
 /// The work of some principals, fetched for a command: every task, the relations that say where
-/// tasks are worked, every scope, and the messages those principals wrote.
+/// tasks are worked, every scope, the messages that name one of those principals as their author,
+/// and the messages a migration made.
 pub struct Loaded {
     tasks: Vec<TaskView>,
     relations: Vec<RelationView>,
     scopes: Vec<(ScopeView, TitleView)>,
     messages: Vec<(PlacementView, MessageParts)>,
+    migrated: Vec<MigratedMessage>,
 }
 
 impl Loaded {
@@ -456,11 +465,18 @@ impl Loaded {
         for p in principals {
             messages.extend(graph.fetch::<(PlacementView, MessageParts)>(with_id("Created::by = ?", *p)?).await?);
         }
-        Ok(Loaded { tasks: graph.all().await?, relations, scopes: graph.all().await?, messages })
+        let (tasks, scopes, migrated) = (graph.all().await?, graph.all().await?, graph.all().await?);
+        Ok(Loaded { tasks, relations, scopes, messages, migrated })
     }
 
     pub fn work(&self) -> Work<'_, TaskView> {
-        Work { tasks: &self.tasks, relations: &self.relations, scopes: &self.scopes, messages: &self.messages }
+        Work {
+            tasks: &self.tasks,
+            relations: &self.relations,
+            scopes: &self.scopes,
+            messages: &self.messages,
+            migrated: &self.migrated,
+        }
     }
 }
 

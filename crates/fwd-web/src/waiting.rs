@@ -47,7 +47,6 @@ use fwd_core::model::*;
 use fwd_core::ops;
 use fwd_core::query::with_id;
 use fwd_core::routing;
-use fwd_core::rules::nothing_holds_up;
 use leptos::prelude::*;
 use serde_json::Value;
 use std::cmp::Reverse;
@@ -947,7 +946,7 @@ impl Holds for StoreHolds<'_> {
                             subject: Subject::Task {
                                 status,
                                 assignee: ops::assignee_of(&t).ok().flatten(),
-                                ready: nothing_holds_up(&store::readiness(&t)),
+                                ready: store::nothing_holds_up(&t),
                             },
                             // A task worked in several scopes (D136) batches under the first.
                             scope: store::task_scopes(subject, &relations).first().copied(),

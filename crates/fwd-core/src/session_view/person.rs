@@ -5,6 +5,7 @@
 //! than taking either.
 
 use super::text::{plain, LINE_LIMIT};
+use crate::former_ids::FormerIds;
 use crate::model::{PrincipalKind, PrincipalView};
 use crate::naming;
 use crate::ops;
@@ -18,9 +19,22 @@ use std::collections::{BTreeMap, HashSet};
 pub enum Reader<'a> {
     /// The person this machine's identity names, by their name.
     Identity(&'a str),
-    /// What `--as` names: a name, or a principal's id or the start of one, which names that one
-    /// principal and, by its name, the same person in the other projects.
+    /// What `--as` names: a name, or a principal's id, present or former, or the start of one,
+    /// which names that one principal and, by its name, the same person in the other projects.
     Named(&'a str),
+}
+
+impl<'a> Reader<'a> {
+    /// The text by which the former ids of the projects `known` holds are read before
+    /// [`Person::resolve`] is handed them: what `--as` names, when in each of those projects the
+    /// former ids are read for it ([`naming::former_id_start`]), so that a name or a whole present
+    /// id that one project settles has none read. None otherwise: the page names its reader by a
+    /// whole present id each time it reads the view, and pays for no read of former ids.
+    pub(super) fn former_id_start(self, known: &Known) -> Option<&'a str> {
+        let Reader::Named(typed) = self else { return None };
+        let read_in_each = known.projects.iter().all(|(_, all)| naming::former_id_start(all, typed, None).is_some());
+        read_in_each.then(|| naming::bare(typed))
+    }
 }
 
 /// The person the view is for.
@@ -40,8 +54,9 @@ pub struct Person {
 }
 
 impl Person {
-    /// The person `reader` names, among the principals `known` holds.
-    pub fn resolve(known: &Known, reader: Reader<'_>) -> Person {
+    /// The person `reader` names, among the principals `known` holds, `former` being the former ids
+    /// read for [`Reader::former_id_start`].
+    pub fn resolve(known: &Known, reader: Reader<'_>, former: &FormerIds) -> Person {
         let mut person = Person {
             handle: None,
             principals: BTreeMap::new(),
@@ -53,12 +68,13 @@ impl Person {
             Reader::Identity(name) => (naming::bare(name).to_string(), None),
             Reader::Named(typed) => {
                 let typed = naming::bare(typed);
+                let formerly: HashSet<EntityId> = former.starting(typed).map(|(_, record)| record).collect();
                 let by_id: Vec<(&ProjectRecord, &PrincipalView)> = if ops::may_start_an_id(typed) {
                     known
                         .projects
                         .iter()
                         .flat_map(|(project, all)| all.iter().map(move |p| (project, p)))
-                        .filter(|(_, p)| p.id().to_base64().starts_with(typed))
+                        .filter(|(_, p)| p.id().to_base64().starts_with(typed) || formerly.contains(&p.id()))
                         .collect()
                 } else {
                     Vec::new()
@@ -169,5 +185,22 @@ impl Person {
             }));
         }
         lines.iter().map(|line| plain(line, LINE_LIMIT)).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use uuid::Uuid;
+
+    /// What `--as` names has the former ids that start with it read once it is long enough to
+    /// start an id, without its at-sign, and a shorter text has none read, though no principal has
+    /// it as a name.
+    #[test]
+    fn former_ids_are_read_for_a_text_long_enough_to_start_an_id_alone() {
+        let project = ProjectRecord { record: EntityId::random(), uuid: Uuid::nil(), name: "alpha".into() };
+        let known = Known { projects: vec![(project, Vec::new())] };
+        assert_eq!(Reader::Named("AbCde").former_id_start(&known), None);
+        assert_eq!(Reader::Named("@AbCdeF").former_id_start(&known), Some("AbCdeF"));
     }
 }

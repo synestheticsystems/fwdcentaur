@@ -3,11 +3,13 @@
 //! lozenge render component for the (first) member model of that entity"). The posting path
 //! stores every reference as the entity's whole id in double brackets (`[[<id>]]`), whatever the
 //! writer typed (`@handle`, an id's first characters, `D12`), and writes a `mention` edge beside
-//! it, which lets the thing named list the message under "mentioned in" (`lozenges.rs`). So the
-//! page looks each id up in its standing queries and draws the lozenge of the first model it
-//! finds; an id it does not hold draws as a lozenge with its short id. Text written before that
-//! kept `@handle` as typed: a bare `@handle` draws as the person's lozenge when a principal has
-//! that handle, and stays text otherwise; so does anything in double brackets that is not an id.
+//! it, which lets the thing named list the message under "mentioned in" (`lozenges.rs`). The text
+//! keeps an id its entity had before it was renumbered, so the page asks which record each id names
+//! now (`store::current`), looks that record up among those it holds, the project's own first, and
+//! draws the lozenge of the first model it finds; one it does not hold draws as a lozenge with its
+//! short id. Text written before references were stored as ids kept `@handle` as typed: a bare
+//! `@handle` draws as the person's lozenge when a principal has that handle, and stays text
+//! otherwise; so does anything in double brackets that is not an id.
 //!
 //! A file a message names at a version (`fwd_core::file_mention`) is stored as its whole-file
 //! highlight's id with the version after an at-sign (`[[<id>@<version>]]`), and draws as a lozenge
