@@ -178,6 +178,17 @@ fn a_store_that_is_refused_starts_no_program_and_leaves_a_report() {
 }
 
 #[test]
+fn a_folder_whose_index_of_projects_does_not_read_is_refused_and_its_report_says_so() {
+    let [old_fwd, judge] = plain();
+    let asked = Asked::small(old_fwd, judge);
+    fs::write(asked.given.from.join("projects.toml"), "[[project").unwrap();
+    let refused = asked.convert().unwrap_err();
+    assert!(matches!(refused, RunError::Folder(FolderError::Index { .. })), "{refused:?}");
+    asked.assert_nothing_made();
+    assert_eq!(files_of(&asked.given.report)[REFUSALS], format!("{refused}\n"));
+}
+
+#[test]
 fn a_folder_with_something_left_to_migrate_is_refused_with_the_answer_in_the_report() {
     let old_fwd = StandIn::for_the_old_build().on("migrate", "echo '{\"assigned\": [\"a title\"]}'; exit 0");
     let asked = Asked::small(old_fwd, StandIn::for_the_judge());

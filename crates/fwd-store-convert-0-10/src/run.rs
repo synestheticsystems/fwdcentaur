@@ -101,7 +101,6 @@ pub fn convert(given: &Given, stop: Stop) -> Result<String, RunError> {
     let folder = DataFolder::open(&given.from)?;
     let to = folder.new_beside(&given.to, &[])?;
     let report = folder.new_beside(&given.report, &[&to])?;
-    let projects = folder.projects()?;
     let [old_fwd, judge] = [Program::at(&given.old_fwd)?, Program::at(&given.judge)?];
     let this = std::env::current_exe().map_err(|error| FolderError::Io { path: "this program".into(), error })?;
     run.used(concat!(env!("CARGO_PKG_NAME"), " ", env!("CARGO_PKG_VERSION")), &sha256_of(&this)?);
@@ -110,7 +109,7 @@ pub fn convert(given: &Given, stop: Stop) -> Result<String, RunError> {
     run.used("the judge", &judge.sha256);
 
     let mut report = Report::begin(report)?;
-    let work = Work { folder, projects, to, old_build: OldBuild { program: old_fwd, limit }, judge };
+    let work = Work { folder, to, old_build: OldBuild { program: old_fwd, limit }, judge };
     if let Err(error) = work.carry_out(&minted, &mut run, &mut report, stop) {
         let error = error.told_in(&report);
         return Err(match report.of_the_run(&run) {
@@ -124,7 +123,6 @@ pub fn convert(given: &Given, stop: Stop) -> Result<String, RunError> {
 /// A conversion of which it is settled that it can begin.
 struct Work {
     folder: DataFolder,
-    projects: Vec<String>,
     to: PathBuf,
     old_build: OldBuild,
     judge: Program,
@@ -132,14 +130,17 @@ struct Work {
 
 impl Work {
     fn carry_out(&self, minted: &Minted, run: &mut Run, report: &mut Report, stop: Stop) -> Result<(), RunError> {
-        let Self { folder, projects, to, old_build, judge } = self;
+        let Self { folder, to, old_build, judge } = self;
+        // First of all that is read here, so that whatever is written into the folder from now on is met at the end:
+        // a command can register a project without a daemon, and the old build would not be asked for it.
         let before = folder.checksums()?;
+        let projects = folder.projects()?;
         run.used(format!("{OLD_STORE}, the former store"), before.of_the_store());
         let WorkedOut { conversion, checkouts } = WorkedOut::of(folder, minted, report)?;
         run.did("the former folder is read, and what it becomes is worked out");
 
         let mut told = String::new();
-        let nothing_left = old_build.require_nothing_to_migrate(folder, projects, to, &mut told, stop);
+        let nothing_left = old_build.require_nothing_to_migrate(folder, &projects, to, &mut told, stop);
         report.of_the_old_build(&told)?;
         nothing_left?;
         run.did("the old build of fwd has nothing left to carry over in a copy of it");
