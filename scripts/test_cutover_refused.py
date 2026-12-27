@@ -59,7 +59,7 @@ class RunsRefused(CutoverTest):
                 self.assert_refused_with_the_daemon_at_work(machine, ended, 1, f"no daemon answers through {machine.runtime}")
             with self.subTest(direction=direction, answers="the daemon of another folder"):
                 machine = self.machine("ankurah-0.10", DIRECTIONS[direction][0])
-                another = machine.home / "another-folder"
+                another = machine.data.with_name(f"{machine.data.name}.another")
                 shutil.copytree(machine.data, another)
                 machine.start_daemon(FWD_DATA_DIR=str(another))
                 self.daemon = machine.daemon()

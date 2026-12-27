@@ -36,12 +36,14 @@ class ScratchMachine:
         self.home = Path(directory.name).resolve()
         self.data = self.home / "Library/Application Support/fwd"
         self.fwd = self.home / ".cargo/bin/fwd"
-        self.runtime, self.record = self.home / "run", self.home / "record"
+        self.runtime, self.another_runtime, self.record = (self.home / name for name in ("run", "another-run", "record"))
         self.staged, self.converter, self.judge = (self.home / "staged" / name for name in ("fwd", "converter", "judge"))
         self.backups, self.report = self.home / "backups", self.home / "report"
         self.limits = {}
         self.faults, self.converter_does = (), ""
-        for folder in (self.data, self.fwd.parent, self.runtime, self.record, self.staged.parent, self.backups, self.home / "tmp"):
+        for folder in (
+            self.data, self.fwd.parent, self.runtime, self.another_runtime, self.record, self.staged.parent, self.backups, self.home / "tmp",
+        ):
             folder.mkdir(parents=True)
         self.write_program("fwd", self.fwd, BUILD=old, STORE=STORES[old])
         self.write_program("fwd", self.staged, BUILD=new, STORE=STORES[new])
@@ -50,7 +52,7 @@ class ScratchMachine:
         self.builds = {sha256(self.fwd): "old", sha256(self.staged): "new"}
         (self.data / "projects.toml").write_text(f'[[project]]\nid = "{PROJECT}"\nname = "made up"\n')
         self.write_store(self.data, old)
-        case.addCleanup(self.end_daemon)
+        case.addCleanup(self.end_daemons)
 
     def write_program(self, stand_in, path, **constants):
         """A copy of a stand-in with its constants written in, so that two builds differ by their bytes."""
@@ -134,7 +136,8 @@ class ScratchMachine:
         return {
             "PATH": "/usr/bin:/bin:/usr/sbin:/sbin", "HOME": str(self.home), "TMPDIR": str(self.home / "tmp"),
             "FWD_DATA_DIR": str(self.data), "FWD_RUNTIME_DIR": str(self.runtime), "PYTHONDONTWRITEBYTECODE": "1",
-            "STAND_IN_RECORD": str(self.record), "STAND_IN_RUNTIME": str(self.runtime), **more,
+            "STAND_IN_RECORD": str(self.record), "STAND_IN_RUNTIME": str(self.runtime),
+            "STAND_IN_ANOTHER_RUNTIME": str(self.another_runtime), **more,
         }
 
     def run_fwd(self, *args):
@@ -149,10 +152,10 @@ class ScratchMachine:
         env = self.env(STAND_IN_FAULTS=",".join(self.faults), **more)
         subprocess.run([self.fwd, "daemon", "start"], env=env, check=True, timeout=60)
 
-    def daemon(self):
-        """The answering daemon's pid and build, or None."""
+    def daemon(self, runtime=None):
+        """The pid and build of the daemon that answers through the runtime folder, or None."""
         try:
-            answer = json.loads((self.runtime / "daemon.ws").read_text())
+            answer = json.loads(((runtime or self.runtime) / "daemon.ws").read_text())
         except FileNotFoundError:
             return None
         return answer if is_running(answer["pid"]) else None
@@ -161,10 +164,11 @@ class ScratchMachine:
         daemon = self.daemon()
         return daemon and {self.old: "old", self.new: "new"}[daemon["build"]]
 
-    def end_daemon(self):
-        daemon = self.daemon()
-        if daemon:
-            os.kill(daemon["pid"], signal.SIGTERM)
+    def end_daemons(self):
+        for runtime in (self.runtime, self.another_runtime):
+            daemon = self.daemon(runtime)
+            if daemon:
+                os.kill(daemon["pid"], signal.SIGTERM)
 
     def lock_is_held(self, name):
         with open(self.runtime / name, "a") as file:

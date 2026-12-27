@@ -4,8 +4,9 @@ Its store is a file that begins as an SQLite database does and names the build t
 daemon of another build refuses it, as fwd's do. While a daemon serves it, and after one that was
 killed, a write-ahead log stands beside it. `note` is a client's write. STAND_IN_FAULTS makes one
 build fail in a named way, as `<build>:<fault>`; of a call that CALLS names, `hangs-at-<call>` has it
-answer and then not end, `hangs-once-at-<call>` the first time alone, and `fails-once-at-<call>` has
-it end with an error the first time."""
+answer and then not end, `hangs-once-at-<call>` the first time alone, `fails-once-at-<call>` has it end
+with an error the first time, and `starts-another-at-<call>` has a second daemon at work on the data folder
+from the first time on, through the runtime folder STAND_IN_ANOTHER_RUNTIME names."""
 
 import fcntl
 import json
@@ -33,6 +34,9 @@ def main(args):
         call = "version-of-the-staged"
     if faulty(f"fails-once-at-{call}") and is_first(call):
         sys.exit("this call is made to fail")
+    if faulty(f"starts-another-at-{call}") and is_first(call):
+        its_runtime = {"FWD_RUNTIME_DIR": os.environ["STAND_IN_ANOTHER_RUNTIME"]}
+        subprocess.run([sys.argv[0], "daemon", "start"], env=os.environ | its_runtime, check=True)
     carry_out(args)
     if faulty(f"hangs-at-{call}") or faulty(f"hangs-once-at-{call}") and is_first(call):
         sys.stdout.flush()

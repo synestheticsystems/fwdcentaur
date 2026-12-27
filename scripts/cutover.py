@@ -22,26 +22,34 @@ daemon serves only while it holds the lifetime lock there (both are flock locks 
 there). So this script takes the bootstrap lock before it stops the daemon and keeps it until the
 next daemon answers: meanwhile every command waits 10 s for that lock and fails, starting nothing.
 It takes the lifetime lock as soon as the old daemon has exited and keeps it until it starts the
-next daemon itself: meanwhile no daemon of either build, however started, can serve the folder.
-The folders are exchanged and the binary installed by renames, while both locks are held.
+next daemon itself: meanwhile no daemon of either build that uses this runtime folder can serve the
+data folder. The folders are exchanged and the binary installed by renames, while both locks are held.
+The locks hold off nothing that uses another runtime folder, as a command with a TMPDIR or an
+FWD_RUNTIME_DIR of its own does, and neither build takes a lock in the data folder. So the script also
+looks among the processes of the machine for another daemon of the data folder: before it stops the
+daemon, once it has the lifetime lock and right before it exchanges the folders, and it goes no further
+where it finds one. After the new daemon answers it only says that it found one.
 
 forward:
    0. check that every program runs and that every name this run needs is free, and print each
       binary's SHA-256, which tells the two builds apart whatever they are named afterwards; then
       confirm that the daemon answering through the runtime folder serves the data folder (its
-      command line names it), and print the projects it hosts and each one's counts. Keep what is
-      printed here: a switch that has to be finished or undone by hand goes by it
+      command line names it) and that no other daemon does, and print the projects it hosts and each
+      one's counts. Keep what is printed here: a switch that has to be finished or undone by hand goes
+      by it
    1. take the bootstrap lock (no command can start a daemon from here on)
    2. ask the daemon to stop, and wait until its process is gone, whatever `fwd daemon stop` says of
       it: for --stop-wait seconds at most, after which nothing is switched. This script never
       signals a daemon that it did not start
-   3. take the lifetime lock (no daemon can serve the folder from here on)
+   3. take the lifetime lock (no daemon of this runtime folder can serve the data folder from here
+      on), and look again for one of another
    4. back up the data folder with the installed fwd (`fwd admin backup`), the safety copy
    5. make the incoming folder <data>.<new> from the folder as it is on disk now, with the hop's
       tool, then check that no file other than the stores changed meanwhile (a command can write
       the project index or the anchors' cache without a daemon); if one did, stop with nothing
       switched
-   6. exchange the folders in one rename; the old one then rests as <data>.<old>
+   6. look once more for a daemon of another runtime folder, and exchange the folders in one rename;
+      the old one then rests as <data>.<old>
    7. install the staged fwd by a rename; the old binary rests as <installed>.<old>
    8. release the lifetime lock and start the new daemon; commands reach it once it answers
    9. check that it hosts exactly the projects the old one did, none with an error, and that it
@@ -76,6 +84,7 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -200,6 +209,28 @@ class Machine:
         """The answering daemon's status (pid and hosted projects), or None; starts nothing."""
         done = run([str(self.installed), "daemon", "status"], limit or READ_LIMIT, env=self.env)
         return json.loads(done.stdout) if done.returncode == 0 and done.stdout.startswith("{") else None
+
+    def is_served_by(self, command):
+        """Whether a process with this command line is a daemon of the data folder, whatever its runtime
+        folder. Its line ends with the folder: that of another folder can begin with the same path, such
+        as the copy on which a hop's tool runs a daemon."""
+        return " daemon serve " in command and command.endswith(f" --data-dir {self.data}")
+
+    def other_daemons(self, own=None):
+        """What there is to say of the daemons of the data folder beside `own`, the one of this runtime
+        folder; None where there is no other."""
+        others = sorted(pid for pid, command in processes().items() if pid != own and self.is_served_by(command))
+        if not others:
+            return None
+        return (
+            f"{self.data} is served through another runtime folder than {self.runtime} (pid {', '.join(map(str, others))}), "
+            "by a daemon that the locks of this one do not hold off"
+        )
+
+    def refuse_other_daemons(self, own=None):
+        others = self.other_daemons(own)
+        if others:
+            raise Failure(f"{others}: end it, wait until `ps` lists it no more, and run this again")
 
     def counts(self, projects):
         """Per project: tasks, closed ones among them, relations and decisions, as the answering
@@ -493,9 +524,10 @@ def switch(machine, hop, back_up, make_incoming, install, uninstall, resting_fol
             f"no daemon answers through {machine.runtime}: run any fwd command to start it, so that this script can "
             "confirm which folders it serves (or pass --runtime-dir)"
         )
-    serving = run(["ps", "-o", "command=", "-p", str(status["pid"])], READ_LIMIT).stdout
-    if f"--data-dir {machine.data}" not in serving:
-        raise SystemExit(f"the daemon (pid {status['pid']}) that answers through {machine.runtime} does not name --data-dir {machine.data}: {serving.strip()}")
+    serving = processes().get(status["pid"], "no process has that id")
+    if not machine.is_served_by(serving):
+        raise SystemExit(f"the daemon (pid {status['pid']}) that answers through {machine.runtime} does not name --data-dir {machine.data}: {serving}")
+    machine.refuse_other_daemons(own=status["pid"])
     projects = {project["id"] for project in status.get("projects", [])}
     before = machine.counts(projects)
     for project, counts in before.items():
@@ -510,6 +542,7 @@ def switch(machine, hop, back_up, make_incoming, install, uninstall, resting_fol
         bootstrap.take(LOCK_WAIT)
         machine.stop_daemon(status["pid"])
         lifetime.take(0)
+        machine.refuse_other_daemons()
         back_up()
         snapshot = files_beside_stores(machine.data)
         make_incoming()
@@ -517,6 +550,7 @@ def switch(machine, hop, back_up, make_incoming, install, uninstall, resting_fol
         changed = sorted(str(path) for path in set(snapshot) | set(now) if snapshot.get(path) != now.get(path))
         if changed:
             raise Failure(f"these files changed during the conversion, so nothing is switched; run it again: {', '.join(changed)}")
+        machine.refuse_other_daemons()
         with uninterrupted():
             swap(machine.data, incoming_folder)
             progress.exchanged = True
@@ -532,6 +566,9 @@ def switch(machine, hop, back_up, make_incoming, install, uninstall, resting_fol
             progress.daemon = machine.start_daemon()
         status = machine.await_answer(progress)
         say(f"the daemon it started (pid {status['pid']}) answers")
+        others = machine.other_daemons(own=status["pid"])
+        if others:
+            say(f"to read: {others}; end it, so that every command reaches one daemon")
         check_projects(machine, status, projects, before)
     except Exception as error:  # an answer of the new build that this script cannot read among them
         # A signal must not cut short what follows, whatever this error came of.
@@ -683,6 +720,16 @@ def run(args, limit, **kwargs):
         return subprocess.run(args, capture_output=True, text=True, timeout=limit, preexec_fn=unblock_stopping_signals, **kwargs)
     except subprocess.TimeoutExpired:
         raise NoAnswer(f"`{' '.join(args)}` had not ended after {limit:g} s, and was killed") from None
+
+
+def processes():
+    """The command line of every process on this machine, by its process id. `ps` writes a line break
+    inside one as an escape, so each has one line."""
+    listing = ["ps", "-axww", "-o", "pid=,command="]
+    listed = answer_to(lambda: run(listing, READ_LIMIT, errors="replace"))
+    if listed.returncode != 0:
+        raise Failure(f"`{' '.join(listing)}` failed: {first_line(listed.stderr)}")
+    return {int(pid): command for pid, command in re.findall(r"^ *(\d+) (.*)$", listed.stdout, re.MULTILINE)}
 
 
 def came_true(holds, seconds):
