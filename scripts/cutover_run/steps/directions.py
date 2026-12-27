@@ -10,7 +10,7 @@ from cutover_run.steps.checks import check_new_daemon, check_previous_daemon
 from cutover_run.steps.switch import switch
 from cutover_run.system import folders, programs, signals
 from cutover_run.system.folders import sha256
-from cutover_run.words import say
+from cutover_run.words import Failure, say
 
 BACKUP_LIMIT = 1800  # seconds `fwd admin backup` has to copy the stores and check the copies
 
@@ -31,16 +31,18 @@ def forward(machine, hop, staged, converter, backups, judge, report):
     for binary in given:
         if not programs.runs(binary):
             raise SystemExit(f"{binary} does not run")
-    say_checksums((machine.installed, *given))
+    printed = say_checksums((machine.installed, *given))
 
     def install(progress):
         with names_made(progress) as made:
             with signals.uninterrupted():
                 folders.copy_to_a_free_name(staged, incoming)
                 made.append(incoming)
+            refuse_another_program(staged, incoming, printed)
             with signals.uninterrupted():
                 os.link(machine.installed, old_binary)
                 made.append(old_binary)
+            refuse_another_program(machine.installed, old_binary, printed)
             with signals.uninterrupted():
                 os.replace(incoming, machine.installed)
                 progress.installed = True
@@ -111,9 +113,19 @@ def refuse_taken(hop, names):
 
 
 def say_checksums(binaries):
-    """What tells the builds apart, whatever they are named afterwards."""
-    for binary in binaries:
-        say(f"SHA-256 {sha256(binary)}  {binary}")
+    """What tells the builds apart, whatever they are named afterwards, for a person and for the run itself."""
+    checksums = {binary: sha256(binary) for binary in binaries}
+    for binary, checksum in checksums.items():
+        say(f"SHA-256 {checksum}  {binary}")
+    return checksums
+
+
+def refuse_another_program(binary, taken_from_it, printed):
+    """For a copy of `binary` or a link to it, `taken_from_it`. The conversion stands between the look at
+    `binary` and its use, and a `cargo install` can replace it meanwhile, which no lock of this script holds off."""
+    checksum = sha256(taken_from_it)
+    if checksum != printed[binary]:
+        raise Failure(f"{binary} is not the program whose SHA-256 this run printed: another took its place meanwhile, with the SHA-256 {checksum}")
 
 
 @contextmanager

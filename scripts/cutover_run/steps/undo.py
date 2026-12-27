@@ -48,7 +48,7 @@ def undo(machine, lifetime, progress, uninstall, resting_folder, incoming_folder
         progress.rested = False
     folders.swap(machine.data, incoming_folder)
     progress.exchanged = False
-    say(f"undone: {machine.data} and {machine.installed} are as they were; the folder that was to replace it is at {incoming_folder}")
+    say(f"undone: what this run changed at {machine.data} and {machine.installed} is put back; the incoming folder is at {incoming_folder}")
     if progress.daemon is not None:
         say(f"a daemon was started on {incoming_folder}, so a command can have written to it: move it aside if its name is needed, and never remove it")
         say_where_its_log_is(incoming_folder)

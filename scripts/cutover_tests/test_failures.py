@@ -1,10 +1,12 @@
 """What cutover.py leaves when a program that it calls fails, or the new daemon is not as the old one was."""
 
+import os
+import shutil
 import signal
 
 from cutover_run.hops import HOPS
 from cutover_testing.case import CutoverTest, undone
-from cutover_testing.machine import Ended, PROJECT, SCRIPT, wait_until
+from cutover_testing.machine import Ended, PROJECT, SCRIPT, sha256, wait_until
 from cutover_testing.states import BEFORE_FORWARD, CONVERTED, DIRECTIONS
 from cutover_testing.steps_by_hand import StepsByHand
 
@@ -62,6 +64,25 @@ class RunsThatFail(CutoverTest):
                 self.assertIn("File exists: '", ended.said)
                 self.assert_undone(machine, ended, undone(direction) | {name: "neither build"})
                 self.assertEqual(taken.read_text(), "a file of another's")
+
+    def test_a_fwd_that_another_replaces_during_the_conversion_is_neither_installed_nor_kept_as_the_old_one(self):
+        for replaced, standing in (("installed", CONVERTED | {"fwd": "neither build"}), ("staged", CONVERTED)):
+            with self.subTest(replaced=replaced):
+                machine = self.switchable("ankurah-0.10", "forward")
+                binary = machine.fwd if replaced == "installed" else machine.staged
+                another = binary.with_name("another")
+
+                def install_another():
+                    shutil.copy2(binary, another)
+                    with open(another, "a") as file:
+                        file.write("# another build\n")
+                    os.replace(another, binary)
+
+                ended = machine.cutover_while("forward", "exchange", install_another)
+                self.assertIn(f"{binary} is not the program whose SHA-256 this run printed", ended.said)
+                self.assertIn(sha256(binary), ended.said)
+                self.assert_has_a_row_by_hand("forward", "is not the program whose SHA-256 this run printed", ended.said)
+                self.assert_undone(machine, ended, standing)
 
     def test_a_copy_of_the_staged_fwd_that_cannot_be_made_leaves_nothing_under_its_name(self):
         machine = self.switchable("ankurah-0.10", "forward")
