@@ -19,7 +19,7 @@ use tempfile::TempDir;
 use super::*;
 
 /// How many of an id's first characters people cite it by.
-const START: usize = 8;
+const CITED_LENGTH: usize = 8;
 
 /// The kinds of record whose ids the command line takes.
 const TYPED: [Kind; 9] = [
@@ -72,6 +72,12 @@ impl Listed {
         }
         listed
     }
+
+    /// Whether anyone or anything names `record` by its id.
+    fn is_named(&self, record: &EntityId) -> bool {
+        let by_an_id = [&self.typed, &self.quotations, &self.repositories, &self.conversations];
+        by_an_id.iter().any(|records| records.contains(record))
+    }
 }
 
 async fn followed<R: RecordViews>(project: &ProjectGraph, id: &str) -> Option<EntityId> {
@@ -82,16 +88,19 @@ async fn followed<R: RecordViews>(project: &ProjectGraph, id: &str) -> Option<En
 }
 
 /// Asks fwd, in each of `projects`, for the record that had the id `cited` and is `record` now, by the whole id and
-/// by its start. Gives whether anything names a record of its kind by an id.
-async fn is_found(projects: &[ProjectGraph], listed: &Listed, cited: &str, record: EntityId) -> bool {
+/// by its start.
+///
+/// # Panics
+/// Where fwd finds none or another, or nothing names the record by its id.
+async fn assert_found(projects: &[ProjectGraph], listed: &Listed, cited: &str, record: EntityId) {
     if listed.typed.contains(&record) {
         for project in projects {
-            for asked in [cited, &cited[..START]] {
+            for asked in [cited, &cited[..CITED_LENGTH]] {
                 let found = ops::resolve_id(project, asked, &TYPED).await;
                 assert_eq!(found.unwrap_or_else(|error| panic!("{asked}: {error}")), record, "{asked}");
             }
         }
-        return true;
+        return;
     }
     let mut by_the_start = BTreeSet::new();
     for project in projects {
@@ -102,15 +111,14 @@ async fn is_found(projects: &[ProjectGraph], listed: &Listed, cited: &str, recor
         } else if listed.conversations.contains(&record) {
             followed::<SessionConversationView>(project, cited).await
         } else {
-            return false;
+            panic!("{cited}: nothing names {record} by its id");
         };
         assert_eq!(found, Some(record), "{cited}");
         // No command takes an id of these, so the start is asked of the former ids that each project keeps.
-        let kept = project.own_former_ids_starting(&cited[..START]).await.unwrap();
-        by_the_start.extend(FormerIds::from_views(&kept).starting(&cited[..START]).map(|(_, record)| record));
+        let kept = project.own_former_ids_starting(&cited[..CITED_LENGTH]).await.unwrap();
+        by_the_start.extend(FormerIds::from_views(&kept).starting(&cited[..CITED_LENGTH]).map(|(_, record)| record));
     }
     assert_eq!(by_the_start, BTreeSet::from([record]), "{cited}");
-    true
 }
 
 /// The new id of every record that was carried over from the fixture's folder `migrated` to `converted`, by its old
@@ -138,7 +146,8 @@ async fn fwd_finds_every_record_by_each_id_it_was_cited_by_whole_and_by_its_firs
 
     let (mut found, mut never_named, mut others) = (0, BTreeSet::new(), 0);
     for (old, new) in &now {
-        if is_found(&projects, &listed, old, *new).await {
+        if listed.is_named(new) {
+            assert_found(&projects, &listed, old, *new).await;
             found += 1;
         } else if listed.never_named.contains(new) {
             never_named.insert(*new);
@@ -156,6 +165,7 @@ async fn fwd_finds_every_record_by_each_id_it_was_cited_by_whole_and_by_its_firs
     let former: Vec<(String, String)> = former.collect();
     assert_eq!(former.len(), 8);
     for (cited, record) in former {
-        assert!(!now.contains_key(&cited) && is_found(&projects, &listed, &cited, now[&record]).await, "{cited}");
+        assert!(!now.contains_key(&cited), "{cited}");
+        assert_found(&projects, &listed, &cited, now[&record]).await;
     }
 }

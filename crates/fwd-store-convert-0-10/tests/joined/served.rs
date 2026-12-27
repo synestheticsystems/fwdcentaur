@@ -12,7 +12,7 @@ use tempfile::TempDir;
 use super::*;
 
 /// How long a daemon can take until it answers, on a machine with much else to do.
-const START: Duration = Duration::from_secs(120);
+const ANSWER_LIMIT: Duration = Duration::from_secs(120);
 
 /// The daemon on a copy of the fixture's folder `converted`. It ends with this, whatever became of the test.
 struct Served {
@@ -46,7 +46,7 @@ impl Served {
 
     /// The daemon once it answers.
     async fn running(&mut self) -> Running {
-        let until = Instant::now() + START;
+        let until = Instant::now() + ANSWER_LIMIT;
         while self.daemon.try_wait().unwrap().is_none() && Instant::now() < until {
             if let Some(running) = daemon::status(&self.paths).await.unwrap() {
                 return running;
@@ -72,7 +72,7 @@ async fn the_daemon_hosts_each_project_of_a_converted_folder_with_its_records() 
     for project in running.projects {
         assert_eq!(project.error, None, "{}", project.name);
         let named = NamedProject { id: project.id, name: project.name.clone() };
-        let client = daemon::connect(&served.paths, &running.pf, &named, START).await.unwrap();
+        let client = daemon::connect(&served.paths, &running.pf, &named, ANSWER_LIMIT).await.unwrap();
         let tasks = client.graph.all::<TaskView>().await.unwrap().len();
         let messages = client.graph.all::<(PlacementView, MessageRoutingView)>().await.unwrap().len();
         hosted.insert(project.name, (tasks, messages));

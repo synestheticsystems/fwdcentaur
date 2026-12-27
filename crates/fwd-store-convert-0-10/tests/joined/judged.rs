@@ -1,5 +1,7 @@
 //! What the converter makes, passed by the judge.
 
+use std::os::unix::fs::symlink;
+
 use fwd_store_convert_0_10::files::sqlite::open_immutable;
 use rusqlite::types::Value;
 use rusqlite::Connection;
@@ -12,8 +14,8 @@ use super::*;
 fn converted(name: &str) -> TempDir {
     let scratch = TempDir::new().unwrap();
     let at = |name: &str| scratch.path().join(name);
-    // It writes beside itself what it was asked.
-    fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/stand-ins/old-build.sh"), at("old-build")).unwrap();
+    // In a folder of its own, since it writes beside itself what it was asked.
+    symlink(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/stand-ins/old-build.sh"), at("old-build")).unwrap();
     let before = listing(&fixture(name));
     let mut converter = Command::new(env!("CARGO_BIN_EXE_fwd-store-convert-0-10"));
     converter.arg("--from").arg(fixture(name)).arg("--to").arg(at("new")).arg("--report").arg(at("report"));
