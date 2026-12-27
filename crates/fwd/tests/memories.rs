@@ -500,6 +500,26 @@ async fn a_memory_is_detached_from_neither_of_two_that_share_the_name_given() ->
     Ok(())
 }
 
+/// Taken off its writer first and then off another session: the one it was taken off last comes first, for
+/// people and as JSON.
+#[test]
+fn the_attachment_that_ended_last_comes_first_in_text_and_in_json() -> Result<()> {
+    let s = Scratch::new()?;
+    let sams = s.memory(SAM, RETRY)?;
+    s.json(&s.widgets, TIDE, &["memory", "attach", &sams])?;
+    for agent in [SAM, TIDE] {
+        s.json(&s.widgets, agent, &["memory", "detach", "--reason", "merged", &sams])?;
+    }
+    let shown = s.text(LEAD, &["memory", "show", &sams])?;
+    let by: Vec<&str> =
+        shown.lines().filter_map(|line| line.strip_prefix("  detached by @")?.split(' ').next()).collect();
+    assert_eq!(by, ["impl-tide", "impl-sam"], "{shown}");
+    let shown = s.json(&s.widgets, LEAD, &["memory", "show", &sams])?;
+    let from: Vec<&Value> = shown["detached_from"].as_array().into_iter().flatten().map(|a| &a["handle"]).collect();
+    assert_eq!(from, ["impl-tide", "impl-sam"], "{shown}");
+    Ok(())
+}
+
 /// From relay, the first characters of a memory of widgets show it there, and attach it and detach it
 /// for the agent of relay.
 #[test]

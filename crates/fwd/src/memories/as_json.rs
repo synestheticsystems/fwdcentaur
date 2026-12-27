@@ -27,8 +27,8 @@ pub(super) fn touch(r: &RelationView, handle: &str) -> Result<Value> {
 
 impl Printer<'_> {
     /// A memory: its texts, who wrote it down and when, how it ended where it did, whether it is attached
-    /// to the actor, to whom it is attached and from whom it was detached as far as `standing` was read,
-    /// and its project when that is another.
+    /// to the actor, to whom it is attached and from whom it was detached, the last first, as far as
+    /// `standing` was read, and its project when that is another.
     pub(super) async fn memory_json(
         &self,
         (placement, (_, title, why, description, created)): &PlacedMemory,
@@ -59,7 +59,7 @@ impl Printer<'_> {
         }
         // Left out where there is none, since a list of what is attached reads none.
         if !standing.detached.is_empty() {
-            v["detached_from"] = self.attachments_json(&standing.detached).await?;
+            v["detached_from"] = self.attachments_json(standing.detached.iter().rev()).await?;
         }
         if let Whose::Other(p) = project {
             v["project"] = json!(p.name);
@@ -67,8 +67,8 @@ impl Printer<'_> {
         Ok(v)
     }
 
-    async fn attachments_json(&self, attachments: &[RelationView]) -> Result<Value> {
-        let mut listed = Vec::with_capacity(attachments.len());
+    async fn attachments_json<'r>(&self, attachments: impl IntoIterator<Item = &'r RelationView>) -> Result<Value> {
+        let mut listed = Vec::new();
         for r in attachments {
             listed.push(self.attachment_json(r).await?);
         }
