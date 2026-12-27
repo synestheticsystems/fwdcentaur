@@ -33,7 +33,7 @@ The first command that carries a conversation with the app's id, the record list
 
 The app writes a new conversation's id into its record a moment after the conversation starts: at one real `/clear`, 14 ms after that conversation's transcript was created. A hook that runs in that moment, or an agent whose conversation the record does not list for any other reason, is told that the conversation runs inside a desktop session whose agents fwd knows and that the record does not list it yet: the session's own agents run the command again shortly and name nothing, and an engine started from inside the session names itself. Its writes are refused with the same words, and the hook of the session's own thread acts for no one rather than for the principal `FWD_AS` names.
 
-The command line, the daemon and the page are installed together, from one build: a build of the command line from before the key finds a keyed session's agents unbound, and the daemon refuses it at the path where it asks for its socket.
+The command line, the daemon and the page are installed together, from one build: the daemon refuses a command line or a page built for an earlier store at the path where it asks for its socket.
 
 ## Installing
 
