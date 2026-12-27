@@ -3,6 +3,9 @@
 //! holds and says of a memory that is not the reader's, what a list says of those it cannot read, in
 //! which order a command takes its ids, and that reading a memory touches nothing.
 
+#[path = "../../fwd-core/tests/common/relation_of_a_word.rs"]
+mod relation_of_a_word;
+
 use ankurah::EntityId;
 use ankurah_commons::property::Timestamp;
 use ankurah_commons::records::Closed;
@@ -12,6 +15,7 @@ use fwd_core::memories::PlacedMemory;
 use fwd_core::model::PrincipalKind;
 use fwd_core::ops;
 use fwd_core::project::{NamedProject, Paths};
+use relation_of_a_word::make_relation;
 use serde_json::{json, Value};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -140,6 +144,16 @@ impl Scratch {
         Ok(list.as_array().into_iter().flatten().filter_map(|m| m["id"].as_str()).map(String::from).collect())
     }
 
+    /// Ends the memory `id` as `closed` says, which no command does.
+    async fn end(&self, id: &str, closed: Closed) -> Result<()> {
+        let client = self.client().await?;
+        let (placement, _): PlacedMemory = client.graph.get(entity(id)?).await?;
+        let trx = client.graph.begin();
+        trx.edit(&placement)?.add_components(closed).await?;
+        trx.commit().await?;
+        Ok(())
+    }
+
     /// A client of widgets, for what the CLI cannot write: a value a later build may store.
     async fn client(&self) -> Result<Client> {
         let shown = self.json(&self.widgets, None, &["project", "show"])?;
@@ -156,6 +170,16 @@ impl Drop for Scratch {
     fn drop(&mut self) {
         let _ = self.run(self.dir.path(), None, &["daemon", "stop"]);
     }
+}
+
+/// The id a command printed as `id`.
+fn entity(id: &str) -> Result<EntityId> {
+    id.parse().map_err(|e| anyhow!("{id} is no id: {e:?}"))
+}
+
+/// The end of a memory by a word that this build does not know, as a later one may store it.
+fn ended_unknown() -> Closed {
+    Closed { closed: Some(Timestamp::from_unix_millis(1)), by: None, outcome: Some("paused".into()), reason: None }
 }
 
 /// The first characters of `id`, as fwd prints one.
@@ -245,15 +269,7 @@ fn a_list_asked_for_by_a_command_that_acts_as_no_one_is_refused() -> Result<()> 
 async fn memories_that_could_not_be_read_are_said_where_none_is_listed() -> Result<()> {
     let s = Scratch::new()?;
     let leads = s.memory(LEAD, RETRY)?;
-    let client = s.client().await?;
-    let id: EntityId = leads.parse().map_err(|e| anyhow!("{e:?}"))?;
-    let (placement, _): PlacedMemory = client.graph.get(id).await?;
-    let trx = client.graph.begin();
-    let closed =
-        Closed { closed: Some(Timestamp::from_unix_millis(1)), by: None, outcome: Some("paused".into()), reason: None };
-    trx.edit(&placement)?.add_components(closed).await?;
-    trx.commit().await?;
-    drop(client);
+    s.end(&leads, ended_unknown()).await?;
 
     for (flag, which) in
         [(None, "attached to you"), (Some("--session"), "attached to your session"), (Some("--all"), "of this project")]
@@ -275,6 +291,33 @@ async fn memories_that_could_not_be_read_are_said_where_none_is_listed() -> Resu
     );
     assert!(out.status.success() && said.contains(&not_compared), "{said}");
     assert_eq!(serde_json::from_slice::<Value>(&out.stdout)?["record"]["title"], RETRY);
+    Ok(())
+}
+
+/// Two memories of the lead's: one ended with a word this build does not know, which every list of the
+/// session says could not be read, and one with an attachment to another session that lacks its status.
+/// Both are let go together, and the session is told of neither again.
+#[tokio::test]
+async fn a_memory_that_cannot_be_read_for_its_end_or_for_another_sessions_attachment_is_let_go() -> Result<()> {
+    let s = Scratch::new()?;
+    let (ended, attached) = (s.memory(LEAD, RETRY)?, s.memory(LEAD, BACKOFF)?);
+    s.end(&ended, ended_unknown()).await?;
+    let ids = s.json(&s.widgets, None, &["principal", "list"])?;
+    let id_of = |name: &str| ids.as_array().into_iter().flatten().find(|p| p["handle"] == name).map(|p| &p["id"]);
+    let tide = id_of("impl-tide").and_then(Value::as_str).ok_or_else(|| anyhow!("no impl-tide in {ids}"))?;
+    let (it, tide) = (entity(&attached)?, entity(tide)?);
+    make_relation(&s.client().await?.graph, tide, Some("attached_to"), (it, tide), None).await?;
+
+    let detached = s.json(&s.widgets, LEAD, &["memory", "detach", "--reason", "merged", &ended, &attached])?;
+    for (place, id) in [&ended, &attached].into_iter().enumerate() {
+        assert_eq!(detached[place]["id"], json!(id));
+        assert_eq!(detached[place]["detached_from"][0]["handle"], "lead-ines");
+    }
+    for list in [&["--format", "text", "memory", "list"][..], &["--format", "text", "memory", "list", "--session"]] {
+        let out = s.run(&s.widgets, LEAD, list)?;
+        let said = (String::from_utf8(out.stdout)?, String::from_utf8(out.stderr)?);
+        assert!(said.0.starts_with("no memory attached to you") && !said.1.contains("could not be read"), "{said:?}");
+    }
     Ok(())
 }
 

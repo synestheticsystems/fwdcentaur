@@ -11,7 +11,7 @@ use fwd_core::decision_log::date;
 use fwd_core::memories::{
     self, Actor, Attached, Detached, Made, MemoriesRead, PlacedMemory, RelationNotRead, Standing, Touch, Unreadable,
 };
-use fwd_core::model::RelationView;
+use fwd_core::model::{RelationKind, RelationView};
 use fwd_core::ops;
 use fwd_core::project_graph::{ProjectGraph, Whose};
 use fwd_core::rules::short_id;
@@ -49,12 +49,16 @@ impl Names {
         Names::read(graph, actor.principals().iter().copied()).await
     }
 
-    /// Those of everyone each of `memories` is attached to.
+    /// Those of everyone an attachment of one of `memories` names. No more of a memory is read, so that
+    /// one whose ending, or whose attachment to someone else, cannot be read can still be let go.
     pub(super) async fn of_attached(graph: &ProjectGraph, memories: &[PlacedMemory]) -> Result<Names> {
         let mut attached = BTreeSet::new();
-        for memory in memories {
-            for r in memories::standing(graph, memory).await?.attached {
-                attached.insert(r.to_id()?);
+        for (placement, _) in memories {
+            for r in graph.relations_from(placement.id(), Some(RelationKind::AttachedTo)).await? {
+                // One that does not say to whom it is gives no name here, and `detach` judges it.
+                if let Ok(principal) = r.to_id() {
+                    attached.insert(principal);
+                }
             }
         }
         Names::read(graph, attached).await
