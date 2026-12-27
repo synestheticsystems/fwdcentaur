@@ -56,7 +56,7 @@ class RunsRefused(CutoverTest):
                 machine = self.machine("ankurah-0.10", DIRECTIONS[direction][0])
                 self.daemon = None
                 ended = machine.cutover(direction)
-                self.assert_refused_with_the_daemon_at_work(machine, ended, 1, f"no daemon answers through {machine.runtime}")
+                self.assert_refused_with_the_daemon_at_work(machine, ended, 1, f"no daemon answers through {machine.runtime} (no daemon is answering)")
             with self.subTest(direction=direction, answers="the daemon of another folder"):
                 machine = self.machine("ankurah-0.10", DIRECTIONS[direction][0])
                 another = machine.data.with_name(f"{machine.data.name}.another")

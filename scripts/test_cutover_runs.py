@@ -8,7 +8,7 @@ from pathlib import Path
 import cutover
 from cutover_testing.case import CutoverTest
 from cutover_testing.machine import PROJECT, sha256
-from cutover_testing.states import NEW_PAIR, OLD_PAIR
+from cutover_testing.states import DIRECTIONS, NEW_PAIR, OLD_PAIR
 
 
 class RunsThatEndWell(CutoverTest):
@@ -55,6 +55,17 @@ class RunsThatEndWell(CutoverTest):
                 if hop == "ankurah-0.10":
                     expected += ["--old-fwd", machine.fwd, "--judge", machine.judge, "--report", machine.report]
                 self.assertEqual(machine.called(), {"arguments": [str(part) for part in expected], "locks held": True})
+
+    def test_the_folder_the_script_is_started_in_does_not_matter_to_any_call_of_fwd(self):
+        for direction, (_, changes, _, incoming) in DIRECTIONS.items():
+            with self.subTest(direction=direction):
+                machine = self.switchable("ankurah-0.10", direction)
+                worktree = machine.home / "worktree"
+                worktree.mkdir()
+                (worktree / "broken-worktree").touch()
+                ended = machine.cutover(direction, cwd=worktree)
+                self.assertEqual(ended.status, 0, ended.said)
+                self.assert_rests(machine, changes[-1][2], serving=incoming)
 
     def test_the_backup_takes_no_earlier_one_away(self):
         machine = self.switchable("ankurah-0.10", "forward")

@@ -2,7 +2,8 @@
 
 Its store is a file that begins as an SQLite database does and names the build that wrote it, and a
 daemon of another build refuses it, as fwd's do. While a daemon serves it, and after one that was
-killed, a write-ahead log stands beside it. `note` is a client's write. STAND_IN_FAULTS makes one
+killed, a write-ahead log stands beside it. `note` is a client's write. A folder that holds the file
+`broken-worktree` is one that no call can be made in. STAND_IN_FAULTS makes one
 build fail in a named way, as `<build>:<fault>`; of a call that CALLS names, `hangs-at-<call>` has it
 answer and then not end, `hangs-once-at-<call>` the first time alone, `fails-at-<call>` has it do
 nothing but end with an error, `fails-once-at-<call>` the first time alone, and `starts-another-at-<call>`
@@ -28,6 +29,8 @@ CALLS = {
 
 
 def main(args):
+    if os.path.exists("broken-worktree"):
+        sys.exit("the project of this folder cannot be told")
     if args[0] == "--project":
         args = args[2:]
     call = CALLS.get(tuple(args[:2]))

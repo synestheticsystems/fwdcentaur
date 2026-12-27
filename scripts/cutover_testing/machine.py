@@ -184,8 +184,8 @@ class ScratchMachine:
         output, _ = script.communicate(timeout=300)
         return Ended(script.returncode, output)
 
-    def start_cutover(self, direction, *stops, judge=None, report=None, stop_wait=None):
-        """The script at work. It runs through stopped_at.py only when something is to stop it or one
+    def start_cutover(self, direction, *stops, judge=None, report=None, stop_wait=None, cwd=None):
+        """The script at work, started in the folder `cwd` where that is given. It runs through stopped_at.py only when something is to stop it or one
         of its limits is another."""
         command = [sys.executable, "-B", SCRIPT]
         if stops or self.limits:
@@ -198,7 +198,7 @@ class ScratchMachine:
             if self.judged:
                 command += ["--judge", judge or self.judge, "--report", report or self.report]
         env = self.env(STAND_IN_FAULTS=",".join(self.faults), STAND_IN_CONVERTER=self.converter_does)
-        return subprocess.Popen(command, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        return subprocess.Popen(command, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 
 
 class Ended:

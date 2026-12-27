@@ -132,6 +132,7 @@ START_WAIT = 120  # seconds the daemon it starts has to open every project and a
 READ_LIMIT = 300  # seconds a call that only reads has to answer, which `fwd graph --all` can need on a large project
 READ_TRIES = 3
 BACKUP_LIMIT = 1800  # seconds `fwd admin backup` has to copy the stores and check the copies
+ROOT = "/"  # where every call of fwd runs, which looks up the project of its folder and fails where it cannot
 STOPPING = {signal.SIGINT, signal.SIGTERM, signal.SIGHUP}
 
 
@@ -188,6 +189,11 @@ class NoAnswer(Failure):
     fwd can hang as it ends, after it printed, with its work half done."""
 
 
+class NoDaemon(Failure):
+    """`fwd daemon status` gave no daemon's status. The words are its own: that none answers, or what else
+    it met."""
+
+
 class Machine:
     """The data folder, the runtime folder and the installed binary this run switches over."""
 
@@ -207,9 +213,11 @@ class Machine:
         return done.stdout
 
     def status(self, limit=None):
-        """The answering daemon's status (pid and hosted projects), or None; starts nothing."""
+        """The answering daemon's status (pid and hosted projects); starts nothing."""
         done = run([str(self.installed), "daemon", "status"], limit or READ_LIMIT, env=self.env)
-        return json.loads(done.stdout) if done.returncode == 0 and done.stdout.startswith("{") else None
+        if done.returncode != 0 or not done.stdout.startswith("{"):
+            raise NoDaemon(first_line(done.stderr) or first_line(done.stdout) or f"`fwd daemon status` ended with status {done.returncode}")
+        return json.loads(done.stdout)
 
     def is_served_by(self, command):
         """Whether a process with this command line is a daemon of the data folder, whatever its runtime
@@ -280,7 +288,7 @@ class Machine:
         has to be killed, its status is None."""
         with tempfile.TemporaryFile() as printed:
             asking = subprocess.Popen(
-                [str(self.installed), "daemon", "stop"], env=self.env, stdin=subprocess.DEVNULL, stdout=printed,
+                [str(self.installed), "daemon", "stop"], cwd=ROOT, env=self.env, stdin=subprocess.DEVNULL, stdout=printed,
                 stderr=subprocess.STDOUT, preexec_fn=unblock_stopping_signals,
             )
             try:
@@ -300,7 +308,7 @@ class Machine:
         with open(self.data / "daemon.log", "ab") as log:
             return subprocess.Popen(
                 [str(self.installed), "daemon", "serve", "--runtime-dir", str(self.runtime), "--data-dir", str(self.data)],
-                env=self.env, stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True, close_fds=True,
+                cwd=ROOT, env=self.env, stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True, close_fds=True,
                 preexec_fn=unblock_stopping_signals,
             )
 
@@ -317,9 +325,11 @@ class Machine:
             try:
                 with uninterrupted():
                     status = self.status(limit)
-                    if status is not None and status.get("pid") == daemon.pid:
+                    if status.get("pid") == daemon.pid:
                         progress.answered = True
                         return status
+            except NoDaemon:
+                pass  # it is still opening its projects
             except NoAnswer as error:
                 say(str(error))
             time.sleep(0.2)
@@ -544,12 +554,13 @@ def switch(machine, hop, back_up, make_incoming, install, uninstall, resting_fol
     """Steps 0 to 10 for either direction: `make_incoming` makes `incoming_folder` from the data
     folder, which then rests as `resting_folder` while `incoming_folder` takes its place, and
     `install` puts the binary for it in place."""
-    status = answer_to(machine.status)
-    if status is None:
+    try:
+        status = answer_to(machine.status)
+    except NoDaemon as error:
         raise SystemExit(
-            f"no daemon answers through {machine.runtime}: run any fwd command to start it, so that this script can "
+            f"no daemon answers through {machine.runtime} ({error}): run any fwd command to start it, so that this script can "
             "confirm which folders it serves (or pass --runtime-dir)"
-        )
+        ) from None
     serving = processes().get(status["pid"], "no process has that id")
     if not machine.is_served_by(serving):
         raise SystemExit(f"the daemon (pid {status['pid']}) that answers through {machine.runtime} does not name --data-dir {machine.data}: {serving}")
@@ -743,7 +754,7 @@ def answer_to(read):
 def run(args, limit, **kwargs):
     """Runs a program to its end, which it has `limit` seconds to come to."""
     try:
-        return subprocess.run(args, capture_output=True, text=True, timeout=limit, preexec_fn=unblock_stopping_signals, **kwargs)
+        return subprocess.run(args, cwd=ROOT, capture_output=True, text=True, timeout=limit, preexec_fn=unblock_stopping_signals, **kwargs)
     except subprocess.TimeoutExpired:
         raise NoAnswer(f"`{' '.join(args)}` had not ended after {limit:g} s, and was killed") from None
 
