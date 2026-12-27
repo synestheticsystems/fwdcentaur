@@ -4996,12 +4996,11 @@ pub enum Highlight {
 }
 
 /// The highlight `spec` describes in `repo`: an anchor with the same key (the same lines of the
-/// same content at the same path, or the same whole file) is the one made already, the earliest
-/// when two machines racing each made one, with the side it was made on; with none, the anchor to
-/// make in `repo`, by `by`, now. A key holds the id of its repository's record, so where the
-/// project records the repository twice it is looked for under each record: the lines have one
-/// highlight whichever of them it was made under. Relating such twins is section 3.7 of the
-/// robust-anchoring proposal, later.
+/// same content at the same path, or the same whole file) is the one made already, with the side it
+/// was made on; with none, the anchor to make in `repo`, by `by`, now. A key holds the id of its
+/// repository's record, so where the project records the repository twice it is looked for under
+/// each record. Of several found (two machines racing each made one, or each record has one) it is
+/// the earliest; relating such twins is section 3.7 of the robust-anchoring proposal, later.
 #[cfg(feature = "native")]
 pub async fn highlight(
     graph: &ProjectGraph,
