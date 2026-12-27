@@ -151,7 +151,8 @@ impl Survey {
         let catalog = Catalog::of(&records, &mut faults);
         let names = store.table_names()?.into_iter();
         let tables = names.map(|(component, name)| Ok(Table { component, rows: store.rows_of(&name)? }));
-        let tables = tables.collect::<Result<_, StoreError>>()?;
+        let tables = tables.collect::<Result<Vec<_>, StoreError>>()?;
+        check_rows(&records, &tables, &mut faults);
         faults.into_result().map_err(SurveyError::Unsound)?;
         Ok(Self { records, index, catalog, tables })
     }
@@ -279,6 +280,27 @@ fn check_stored_memberships(records: &[Record], stored: Vec<(Id32, ModelId)>, fa
     }
     for record in by_record.into_keys() {
         faults.add(Fault::MembershipOfNoRecord { record });
+    }
+}
+
+/// The engine writes a record's row with each write of its state, in the table of every component the record is
+/// in. So a component with a member has a table, whose rows are its members, each once.
+fn check_rows(records: &[Record], tables: &[Table], faults: &mut Faults) {
+    let mut members: BTreeMap<ModelId, BTreeSet<Id32>> = BTreeMap::new();
+    for record in records {
+        for component in &record.memberships {
+            members.entry(*component).or_default().insert(record.id);
+        }
+    }
+    for Table { component, rows } in tables {
+        let members = members.remove(component).unwrap_or_default();
+        let of_records: BTreeSet<Id32> = rows.iter().copied().collect();
+        if of_records.len() != rows.len() || of_records != members {
+            faults.add(Fault::RowsAreNotTheMembers { component: *component });
+        }
+    }
+    for component in members.into_keys() {
+        faults.add(Fault::RowsAreNotTheMembers { component });
     }
 }
 

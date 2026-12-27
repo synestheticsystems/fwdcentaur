@@ -1,6 +1,6 @@
 //! Stores written row by row through the shapes, for tests of what no build of fwd writes.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use ankurah::core::property::backend::{PropertyBackend, YrsBackend};
 use rusqlite::{params, Connection};
@@ -224,8 +224,19 @@ impl Made {
             )
             .unwrap();
         }
-        members.sort();
+        // The rows of a table stand in the order of their records' last writes.
+        let nth_events = self.events.iter().enumerate();
+        let last_writes: HashMap<Id32, usize> = nth_events.map(|(nth, (_, record, ..))| (*record, nth)).collect();
+        members.sort_by_key(|(record, component)| (*component, last_writes[record]));
         members.dedup();
+        for (nth, members) in members.chunk_by(|(_, first), (_, second)| first == second).enumerate() {
+            let table = format!("component {nth}");
+            db.execute(&format!(r#"CREATE TABLE "{table}" ("id")"#), []).unwrap();
+            let registered = params![bytes(&members[0].1), table];
+            db.execute(r#"INSERT INTO "_ankurah_sqlite_model_map" VALUES (?, ?)"#, registered).unwrap();
+            let mut row = db.prepare(&format!(r#"INSERT INTO "{table}" VALUES (?)"#)).unwrap();
+            members.iter().for_each(|(record, _)| _ = row.execute([record.to_base64()]).unwrap());
+        }
         for (record, component) in members {
             db.execute(
                 r#"INSERT INTO "_ankurah_entity_model" VALUES (?, ?)"#,

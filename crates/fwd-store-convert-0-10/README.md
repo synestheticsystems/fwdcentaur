@@ -113,9 +113,10 @@ A store:
   another id than the hash of what was decoded. This is what shows, on every run, that the shapes
   written by hand are the store's;
 - whose parts disagree: an event without its record or its parent, a head that is not the record's
-  last events, a membership that no event adds, a definition that lacks a value, a present value that
-  is not what the last write of it gave or that names another event as that write. The refusal says
-  each sort of fault once, with the first one met and how many more there are.
+  last events, a membership that no event adds, a component whose table lacks the row of a record that is in
+  it or has another, a definition that lacks a value, a present value that is not what the last write of it
+  gave or that names another event as that write. The refusal says each sort of fault once, with the first
+  one met and how many more there are.
 
 A store of fwd's:
 
