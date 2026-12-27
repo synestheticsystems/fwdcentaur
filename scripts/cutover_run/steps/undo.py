@@ -52,6 +52,8 @@ def undo(machine, lifetime, progress, uninstall, resting_folder, incoming_folder
     if progress.daemon is not None:
         say(f"a daemon was started on {incoming_folder}, so a command can have written to it: move it aside if its name is needed, and never remove it")
         say_where_its_log_is(incoming_folder)
+    # One can have begun on the folder that was in place meanwhile, which it goes on serving by the other name.
+    machine.tell_of_other_daemons(f"where it began before the folders were put back it serves {incoming_folder}: end it before anything is run again")
 
 
 def undo_forward_by_hand(hop, data, installed):
