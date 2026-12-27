@@ -135,18 +135,18 @@ pub fn resolve<'a>(
 }
 
 /// The text by which the project's former ids are read for `name`, typed for a principal among
-/// `principals`, of `kind` when one is given: the name without its at-sign, when no principal has
-/// it as its name and it may be an id, whole or by its first six characters or more
-/// (`ops::may_start_an_id`). None for any other name, for which no former id is read. A command
-/// reads so ([`principal_named`]), and so does the page's box for a task's assignee, before either
-/// hands [`resolve`] what was read.
+/// `principals`, of `kind` when one is given: the name without its at-sign, when the principals
+/// alone do not settle it ([`settled`]) and it may be an id, whole or by its first six characters or
+/// more (`ops::may_start_an_id`). None for any other name, for which no former id is read. A command
+/// reads so ([`principal_named`]), and so do the page's box for a task's assignee and a session's
+/// view for the person `--as` names, before each reads the name by what was read.
 pub fn former_id_start<'a>(
     principals: &[PrincipalView],
     name: &'a str,
     kind: Option<PrincipalKind>,
 ) -> Option<&'a str> {
     let name = bare(name);
-    (by_name(principals, name, kind).is_empty() && ops::may_start_an_id(name)).then_some(name)
+    (settled(principals, name, kind).is_none() && ops::may_start_an_id(name)).then_some(name)
 }
 
 /// The principal `name` names in the project's graph, by [`resolve`]'s rule, of `kind` when one is
