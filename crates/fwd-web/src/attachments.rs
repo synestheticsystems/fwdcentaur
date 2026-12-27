@@ -55,15 +55,25 @@ const SHOWN_BENEATH: &[Model] = &[Model::Anchor];
 /// What shows beneath a message whose stored text is `text`: each entity the text names
 /// (`[[<id>]]` outside code) that carries a model in [`SHOWN_BENEATH`] (`models` answers the
 /// models the page holds it with, none while it holds nothing with that id), once, in the order
-/// the text first names it, and none of `above`, which already show above the message. A whole
+/// the text first names it, and none of `above`, which already show above the message. The text
+/// may name an entity by an id it had before it was renumbered, so `current` says of each id which
+/// entity it names now, and that one's id is what is looked up, compared and given. A whole
 /// file the text names at a version (`[[<id>@<version>]]`, `fwd_core::file_mention`) shows as its
 /// lozenge in the text alone: a whole-file highlight has no lines to open in place, and the
 /// lozenge names the file and its version already.
-pub fn attached(text: &str, models: impl Fn(EntityId) -> Models<Model>, above: &[EntityId]) -> Vec<EntityId> {
+pub fn attached(
+    text: &str,
+    current: impl Fn(EntityId) -> EntityId,
+    models: impl Fn(EntityId) -> Models<Model>,
+    above: &[EntityId],
+) -> Vec<EntityId> {
     let mut shown: Vec<EntityId> = Vec::new();
     for (_, named) in stored_named(text) {
-        let id = named.id;
-        if named.version.is_some() || shown.contains(&id) || above.contains(&id) {
+        if named.version.is_some() {
+            continue;
+        }
+        let id = current(named.id);
+        if shown.contains(&id) || above.contains(&id) {
             continue;
         }
         let carried = models(id);
@@ -86,7 +96,7 @@ pub fn beneath(state: ThreadState, at: &RowAt) -> AnyView {
     // Changes only when the message's text or what its references name does.
     let shown = Memo::new(move |_| {
         let text = store::message(message).map(|(_, (said, ..))| ops::text(said.content()).unwrap_or_default());
-        attached(&text.unwrap_or_default(), modes::models_of, &above)
+        attached(&text.unwrap_or_default(), store::current, modes::models_of, &above)
     });
     view! { <Attachments message=message me=me shown=shown/> }.into_any()
 }
@@ -246,6 +256,16 @@ mod tests {
         format!("[[{}]]", id(n).to_base64())
     }
 
+    /// The records renumbered, in miniature: 11 is the id highlight 1 had before, and 13 the one
+    /// task 3 had; every other id is its record's own.
+    fn current(named: EntityId) -> EntityId {
+        match named.to_bytes()[0] {
+            11 => id(1),
+            13 => id(3),
+            _ => named,
+        }
+    }
+
     /// The page's standing queries in miniature: 1 and 2 are highlights, 3 a task, 4 a decision, 5
     /// a person, 6 a message and 7 a scope; the page holds nothing with any other id.
     fn models(id: EntityId) -> Models<Model> {
@@ -274,37 +294,63 @@ mod tests {
             named(2),
             named(1)
         );
-        assert_eq!(attached(&text, models, &[]), vec![id(1), id(2)], "each highlight once, in the order first named");
+        assert_eq!(
+            attached(&text, current, models, &[]),
+            vec![id(1), id(2)],
+            "each highlight once, in the order first named"
+        );
         let task_only = format!("tracked in {}, as {} ruled", named(3), named(4));
-        assert!(attached(&task_only, models, &[]).is_empty(), "a task and a decision stay lozenges in the text");
-        assert!(attached("no references at all", models, &[]).is_empty());
+        assert!(
+            attached(&task_only, current, models, &[]).is_empty(),
+            "a task and a decision stay lozenges in the text"
+        );
+        assert!(attached("no references at all", current, models, &[]).is_empty());
     }
 
     #[test]
     fn a_highlight_the_page_does_not_hold_yet_is_its_lozenge_in_the_text_only() {
         let text = format!("{} and {}", named(9), named(2));
-        assert_eq!(attached(&text, models, &[]), vec![id(2)]);
+        assert_eq!(attached(&text, current, models, &[]), vec![id(2)]);
     }
 
     #[test]
     fn a_highlight_already_shown_above_the_message_does_not_show_again_beneath_it() {
         // A reply in a thread on highlight 1, on that highlight's page, naming it and highlight 2.
         let text = format!("as {} shows, and {} too", named(1), named(2));
-        assert_eq!(attached(&text, models, &[id(1)]), vec![id(2)]);
+        assert_eq!(attached(&text, current, models, &[id(1)]), vec![id(2)]);
+    }
+
+    #[test]
+    fn a_highlight_named_by_an_id_it_had_before_shows_beneath_the_message_once() {
+        // Highlight 1 by the id it had before, by its present one and by the former one again: one
+        // highlight all the same.
+        let text =
+            format!("{} waits on {}, on {}, on {} and on {}", named(13), named(11), named(2), named(1), named(11));
+        assert_eq!(attached(&text, current, models, &[]), vec![id(1), id(2)], "where the text first names each");
+    }
+
+    #[test]
+    fn a_highlight_shown_above_a_message_that_names_it_by_an_id_it_had_before_does_not_show_again() {
+        let text = format!("as {} shows, and {} too", named(11), named(2));
+        assert_eq!(attached(&text, current, models, &[id(1)]), vec![id(2)]);
     }
 
     #[test]
     fn a_highlight_named_in_code_is_text_as_the_posting_path_reads_it() {
         let text = format!("run `{}` then look at\n```\n{}\n```\nand {}", named(1), named(2), named(2));
-        assert_eq!(attached(&text, models, &[]), vec![id(2)], "only the reference outside code");
+        assert_eq!(attached(&text, current, models, &[]), vec![id(2)], "only the reference outside code");
     }
 
     #[test]
     fn a_file_a_message_names_at_a_version_is_its_lozenge_in_the_text_only() {
         let file = format!("[[{}@worktree]]", id(1).to_base64());
         let text = format!("the primer is {file}, and see {}", named(2));
-        assert_eq!(attached(&text, models, &[]), vec![id(2)], "the file stays in the text");
+        assert_eq!(attached(&text, current, models, &[]), vec![id(2)], "the file stays in the text");
         let both = format!("{file} is {}", named(1));
-        assert_eq!(attached(&both, models, &[]), vec![id(1)], "the highlight named by its id alone shows beneath");
+        assert_eq!(
+            attached(&both, current, models, &[]),
+            vec![id(1)],
+            "the highlight named by its id alone shows beneath"
+        );
     }
 }

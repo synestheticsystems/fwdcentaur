@@ -3280,7 +3280,8 @@ impl Post {
 /// that `via` marks as written by the edit (`messages::EDITED_KEY`), which routing turns into
 /// `Mentioned` for a person or an agent the message did not name before; and a relation to what the
 /// text no longer names is retracted with the reason, which tells no one. A blank text is refused,
-/// and a text that stores as the message's own changes nothing, not even its `Edited`.
+/// and a text that stores as the message's own changes nothing, not even its `Edited`, also where the
+/// message's own was written before the records it names were renumbered ([`with_present_ids`]).
 pub async fn edit_message(graph: &ProjectGraph, by: EntityId, message: EntityId, content: &str) -> Result<()> {
     let (placement, (said, written, _)): (PlacementView, MessageParts) =
         graph.get(message).await.context("the message to edit")?;
@@ -3309,7 +3310,7 @@ pub async fn edit_message(graph: &ProjectGraph, by: EntityId, message: EntityId,
     let named = resolve_references(graph, by, &found).await?;
     let stored = crate::references::rewrite(content, &found, &named);
     let named = ids_of(&named);
-    if stored == text(said.content())? {
+    if stored == with_present_ids(graph, &text(said.content())?).await? {
         return Ok(());
     }
     messages::edit(graph, &placement, by, &stored, &named).await
@@ -3465,6 +3466,21 @@ pub async fn current_record(graph: &ProjectGraph, id: EntityId) -> Result<Option
         Reference::Followed { record, kind, .. } => Some((record, kind)),
         Reference::NotFollowed => None,
     })
+}
+
+/// `content`, a stored text, as it would be stored now: each reference that names a record by an id
+/// it had before it was renumbered names it by the id it has now ([`current_record`]). A reference to
+/// what the node does not hold stays as it is.
+async fn with_present_ids(graph: &ProjectGraph, content: &str) -> Result<String> {
+    let mut present = std::collections::HashMap::new();
+    for (_, id) in crate::references::stored(content) {
+        if let Some((record, _)) = current_record(graph, id).await? {
+            present.insert(id, record);
+        }
+    }
+    Ok(crate::references::render_named(content, |named| {
+        Some(Named { id: *present.get(&named.id)?, version: named.version.clone() }.stored())
+    }))
 }
 
 /// What something is and a name to show for it, as a reference or a step reads: a person as
@@ -4898,13 +4914,7 @@ pub async fn ensure_repo(graph: &ProjectGraph, root: &std::path::Path) -> Result
         );
     };
     let key = repo_key(&remote);
-    // Every repository of the project: a handful of entities, matched in Rust because the
-    // remote URLs live in a Json list.
-    let mut recorded = Vec::new();
-    for (placement, r) in graph.all::<(PlacementView, RepositoryView)>().await? {
-        recorded.push((placement.id(), repo_upstreams(&r)?));
-    }
-    if let Some(repo) = repo_of_upstream(recorded, &key) {
+    if let Some(repo) = repo_of_upstream(recorded_upstreams(graph).await?, &key) {
         return Ok(repo);
     }
     let default_branch = crate::anchoring::git(root, &["symbolic-ref", "--short", "HEAD"])
@@ -4919,12 +4929,31 @@ pub async fn ensure_repo(graph: &ProjectGraph, root: &std::path::Path) -> Result
     Ok(id)
 }
 
+/// Every repository of the project with the upstream keys it answers to: a handful of entities,
+/// matched in Rust because the remote URLs live in a Json list.
+#[cfg(feature = "native")]
+async fn recorded_upstreams(graph: &ProjectGraph) -> Result<Vec<(EntityId, Vec<String>)>> {
+    let recorded = graph.all::<(PlacementView, RepositoryView)>().await?;
+    recorded.iter().map(|(placement, repo)| Ok((placement.id(), repo_upstreams(repo)?))).collect()
+}
+
 /// The repository that answers to the upstream `key`, of `recorded`, each given with the keys it
 /// answers to. Two commands at once can each record one upstream, and no read promises an order, so
 /// of several it is the one with the least id, for every caller.
 #[cfg(feature = "native")]
 fn repo_of_upstream(recorded: impl IntoIterator<Item = (EntityId, Vec<String>)>, key: &str) -> Option<EntityId> {
     recorded.into_iter().filter(|(_, upstreams)| upstreams.iter().any(|u| u == key)).map(|(id, _)| id).min()
+}
+
+/// Every record the project has of the repository `repo`: itself, and each other that answers to an
+/// upstream it answers to, since two commands at once can each record one upstream.
+#[cfg(feature = "native")]
+async fn records_of_repository(graph: &ProjectGraph, repo: EntityId) -> Result<Vec<EntityId>> {
+    let (itself, others): (Vec<_>, Vec<_>) =
+        recorded_upstreams(graph).await?.into_iter().partition(|(id, _)| *id == repo);
+    let its_own: Vec<String> = itself.into_iter().flat_map(|(_, upstreams)| upstreams).collect();
+    let twins = others.into_iter().filter(|(_, upstreams)| upstreams.iter().any(|u| its_own.contains(u)));
+    Ok(std::iter::once(repo).chain(twins.map(|(id, _)| id)).collect())
 }
 
 /// The upstream keys a repository answers to (its remote URLs, normalized).
@@ -4967,9 +4996,11 @@ pub enum Highlight {
 }
 
 /// The highlight `spec` describes in `repo`: an anchor with the same key (the same lines of the
-/// same content at the same path, or the same whole file) is the one made already, the earliest
-/// when two machines racing each made one, with the side it was made on; with none, the anchor to
-/// make, by `by`, now. Relating such twins is section 3.7 of the robust-anchoring proposal, later.
+/// same content at the same path, or the same whole file) is the one made already, with the side it
+/// was made on; with none, the anchor to make in `repo`, by `by`, now. A key holds the id of its
+/// repository's record, so where the project records the repository twice it is looked for under
+/// each record. Of several found (two machines racing each made one, or each record has one) it is
+/// the earliest; relating such twins is section 3.7 of the robust-anchoring proposal, later.
 #[cfg(feature = "native")]
 pub async fn highlight(
     graph: &ProjectGraph,
@@ -4981,8 +5012,11 @@ pub async fn highlight(
         .basis_blob
         .as_deref()
         .ok_or_else(|| anyhow!("{} has no basis: anchors are made from what `anchoring::form` records", spec.path))?;
-    let key = crate::anchoring::anchor_key(&repo.to_base64(), &spec.path, basis, spec.lines);
-    let same: Vec<CodeAnchorView> = graph.fetch(with_string("anchor_key = ?", &key)?).await?;
+    let key_under = |repo: EntityId| crate::anchoring::anchor_key(&repo.to_base64(), &spec.path, basis, spec.lines);
+    let mut same: Vec<CodeAnchorView> = Vec::new();
+    for record in records_of_repository(graph, repo).await? {
+        same.extend(graph.fetch(with_string("anchor_key = ?", &key_under(record))?).await?);
+    }
     if let Some(first) = same.iter().min_by_key(|a| (a.created().unwrap_or(i64::MAX), a.id())) {
         return Ok(Highlight::Made(first.id()));
     }
@@ -4991,7 +5025,7 @@ pub async fn highlight(
         project: graph.project(),
         repo,
         path: spec.path.clone(),
-        anchor_key: Some(key),
+        anchor_key: Some(key_under(repo)),
         span_key: spec.lines.map(|_| crate::anchoring::span_key(&spec.anchored_text)),
         basis_blob: spec.basis_blob.clone(),
         head_blob: spec.head_blob.clone(),

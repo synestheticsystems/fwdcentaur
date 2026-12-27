@@ -118,9 +118,11 @@ pub fn content(text: &str) -> AnyView {
 /// anything else, a person whose handle is shared included, by the start of its id in double
 /// brackets (`fwd_core::references::editable`), each looked up in the page's standing queries, so
 /// the box shows names a person can read and the edit resolves them to what they named: a handle
-/// two principals share would be refused when the edit is saved.
+/// two principals share would be refused when the edit is saved. Read inside a closure: an id is
+/// asked about for a reader alone, which gives it back when it runs again or goes
+/// (`store::current`).
 pub fn editable(text: &str) -> String {
-    fwd_core::references::editable(text, |id| match store::kind_of(id)? {
+    typed_again(text, store::current, |id| match store::kind_of(id)? {
         Model::Principal => store::unique_handle(id).map(Written::Handle),
         // A decision's number names the project's own decision: one of another project goes by its id.
         Model::Decision => store::decision(id)
@@ -129,6 +131,18 @@ pub fn editable(text: &str) -> String {
             .map(|n| Written::Bracketed(format!("D{n}"))),
         _ => None,
     })
+}
+
+/// The stored text `text` with each reference as `as_typed` gives the record it names: `current`
+/// says which one that is, since the text may name it by an id it had before it was renumbered.
+/// A reference `as_typed` gives nothing for is the start of the id the text holds, which the edit
+/// resolves whether the id is the record's present one or a former one.
+fn typed_again(
+    text: &str,
+    current: impl Fn(EntityId) -> EntityId,
+    as_typed: impl Fn(EntityId) -> Option<Written>,
+) -> String {
+    fwd_core::references::editable(text, |id| as_typed(current(id)))
 }
 
 /// `text` with each reference named in words, where a lozenge cannot go (a lozenge's own name, a
@@ -239,5 +253,26 @@ mod tests {
     fn code_stays_text_as_the_posting_path_reads_it() {
         let text = format!("run `@alice [[{}]]` then\n```\n@alice\n```\n", id(1).to_base64());
         assert_eq!(draw(&text), vec![Drawn::Text(text.clone())]);
+    }
+
+    #[test]
+    fn an_edit_box_names_a_record_the_text_names_by_an_id_it_had_before() {
+        // Person 1 had the id 11 before, decision 2 the id 12 and task 3 the id 13.
+        let current = |named: EntityId| match named.to_bytes()[0] {
+            n @ 11..=13 => id(n - 10),
+            _ => named,
+        };
+        let as_typed = |record: EntityId| match record.to_bytes()[0] {
+            1 => Some(Written::Handle("lead-sam".into())),
+            2 => Some(Written::Bracketed("D12".into())),
+            _ => None,
+        };
+        let stored = |person: u8, decision: u8, task: u8| {
+            let [person, decision, task] = [person, decision, task].map(|n| id(n).to_base64());
+            format!("should [[{person}]] read [[{decision}]] before [[{task}]]?")
+        };
+        let boxed = |task: u8| format!("should @lead-sam read [[D12]] before [[{}]]?", &id(task).to_base64()[..8]);
+        assert_eq!(typed_again(&stored(1, 2, 3), current, as_typed), boxed(3), "by their present ids");
+        assert_eq!(typed_again(&stored(11, 12, 13), current, as_typed), boxed(13), "by those they had before");
     }
 }
