@@ -198,15 +198,18 @@ reload.
 - **"Waiting for graph…" stays.** The page has its configuration but no answer from the daemon.
   Check that the daemon runs (`fwd daemon status` on its machine), that `upstream` and
   `daemon_origin` name its current port, and that the tunnel is up when there is one. The page
-  joins on its own once the daemon answers.
+  joins on its own once the daemon answers. A wallboard built for another generation of the daemon's
+  store never joins, since the daemon refuses its path: when all of this is right, build it again from
+  the build the daemon runs and deploy it ("To update", above).
 - **The page does not load.** The launcher is not running, or refused its configuration:
   `python3 wallboard.py --check` says why, and `journalctl --user -u wallboard-launcher.service`
   shows the service's log.
 - **OFFLINE, Last view.** The connection dropped after the wallboard had joined. It keeps the same
   page, node and last view and retries, at intervals growing from half a second to ten seconds; no
-  reload is needed. A browser restarted while the daemon is out of reach waits for it: the page
-  keeps no copy of the graph that outlives it. A daemon whose project was set up again, rather than
-  out of reach for a while, can need the page reloaded.
+  reload is needed, unless the daemon came back on a build whose store is of another generation: then
+  build and deploy the wallboard again. A browser restarted while the daemon is out of reach waits for
+  it: the page keeps no copy of the graph that outlives it. A daemon whose project was set up again,
+  rather than out of reach for a while, can need the page reloaded.
 - **STALE, Last view.** A frame of the graph could not be drawn, or a settings change was refused;
   the last good view stays until a frame can be. `diagnosticsFor` names the failure with no task
   content ([docs/design/wallboard.md](../../docs/design/wallboard.md), Diagnostics).
