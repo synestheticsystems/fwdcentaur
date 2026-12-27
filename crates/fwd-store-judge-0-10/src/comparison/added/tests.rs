@@ -1,7 +1,7 @@
-use crate::carried::{carried, carried_alone, creation, faults, faults_after, judged, new_component, OLD};
 use crate::findings::Check;
-use crate::kept_pair::NEW;
 use crate::store::{Id, Operation};
+use crate::test_stores::carried::{carried, carried_alone, creation, faults, faults_after, judged, new_component, OLD};
+use crate::test_stores::pair_of_folders::NEW;
 
 #[test]
 fn what_the_fixture_gets_besides_has_its_known_counts() {

@@ -1,6 +1,8 @@
-use crate::carried::{carried, faults, faults_after, general, own_property, partner, record, rewrite, Events, OLD};
 use crate::findings::Check;
 use crate::store::{Entries, Id, Operation, Property, TextChange, Value};
+use crate::test_stores::carried::{
+    carried, faults, faults_after, general, own_property, partner, record, rewrite, Events, OLD,
+};
 
 fn description() -> Property {
     Property::Defined(own_property(&OLD, "cognition.intention", "description"))

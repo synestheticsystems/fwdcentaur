@@ -10,7 +10,6 @@ use std::sync::LazyLock;
 use rusqlite::Connection;
 use tempfile::TempDir;
 
-use crate::carried::{fixture_folder, Events, OLD, TABLE};
 use crate::comparison::{compare, Pairing};
 use crate::findings::{Check, Findings, Side};
 use crate::folder::{DataFolder, NEW_STORE, OLD_STORE};
@@ -19,6 +18,7 @@ use crate::store::{
     read, Component, Event, Former, Id, Operation, Places, Published, Record, Store, StoreFile, StoreWriter,
     TextChange, Value, Writing,
 };
+use crate::test_stores::carried::{fixture_folder, Events, OLD, TABLE};
 
 /// The store that the fixture's was carried over to.
 pub static NEW: LazyLock<Store> =

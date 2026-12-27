@@ -44,7 +44,7 @@ fn fixture(folder: &str) -> Store {
 }
 
 pub static TABLE: LazyLock<Table> =
-    LazyLock::new(|| Table::read(include_bytes!("definitions/definitions.tsv")).unwrap());
+    LazyLock::new(|| Table::read(include_bytes!("../definitions/definitions.tsv")).unwrap());
 
 /// Compares `new` with `old` and gives what was found.
 pub fn judged(old: &Store, new: &Store) -> (Vec<Finding>, BTreeMap<String, u64>, Comparison) {

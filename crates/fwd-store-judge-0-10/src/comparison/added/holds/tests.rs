@@ -1,9 +1,9 @@
-use crate::carried::{
+use crate::findings::Check;
+use crate::store::{Component, Entries, Event, Id, Operation, Origin, Property, Value};
+use crate::test_stores::carried::{
     added, carried, commons, commons_component, creation, entries, faults, faults_after, new_component, new_property,
     own_property, partner, record, text_written, Events, OLD,
 };
-use crate::findings::Check;
-use crate::store::{Component, Entries, Event, Id, Operation, Origin, Property, Value};
 
 /// Adds an event that sets `changes` on the new record `of`, after its creation.
 fn second_event(new: &mut Events, of: Id, changes: Entries) {

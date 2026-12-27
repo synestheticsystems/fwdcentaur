@@ -1,6 +1,6 @@
-use crate::carried::{carried, creation, faults, faults_after, partner, record, Events, OLD, TABLE};
 use crate::findings::Check;
 use crate::store::{BuiltInComponent, Component, Entries, Event, Id, Operation, Origin};
+use crate::test_stores::carried::{carried, creation, faults, faults_after, partner, record, Events, OLD, TABLE};
 
 /// One more event on `record`, which changes nothing.
 fn second_event(record: Id) -> Event {

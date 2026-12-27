@@ -1,11 +1,11 @@
 use std::collections::BTreeSet;
 
-use crate::carried::{
+use crate::findings::Check;
+use crate::store::{Component, Event, Id, Operation, Property, Value};
+use crate::test_stores::carried::{
     added, carried, entries, faults, faults_after, new_property, own_property, partner, record, text_written, Events,
     OLD,
 };
-use crate::findings::Check;
-use crate::store::{Component, Event, Id, Operation, Property, Value};
 
 const TASK: &str = "Nail up the south board";
 

@@ -1,6 +1,6 @@
-use crate::carried::{carried, faults, faults_after, partner, record, Events, OLD};
 use crate::findings::Check;
 use crate::store::{Id, Origin};
+use crate::test_stores::carried::{carried, faults, faults_after, partner, record, Events, OLD};
 
 /// Two later events of the task that was edited most, one after the other.
 fn two_updates() -> (Id, Id) {

@@ -1,10 +1,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::{is_unanswerable, take, Census, MOST_OF_A_KIND, MOST_SELECTED};
-use crate::carried::{carried, commons_component, creation, general, judged, partner, record, Events, OLD};
 use crate::findings::{Check, Findings};
-use crate::kept_pair::NEW;
 use crate::store::{Component, Id, Operation, Store};
+use crate::test_stores::carried::{
+    carried, commons_component, creation, general, judged, partner, record, Events, OLD,
+};
+use crate::test_stores::pair_of_folders::NEW;
 
 const HARBOR: &str = "6f1c2a90-3b5d-4c7e-8a21-0d9e4b7c5f13";
 const ORCHARD: &str = "b24e7d08-95a1-4f36-9c60-7e18d3a2f54b";

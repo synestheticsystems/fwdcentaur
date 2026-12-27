@@ -1,6 +1,6 @@
 use super::longest_rising_run;
-use crate::carried::{added, carried, judged, partner, record, OLD};
 use crate::store::Component;
+use crate::test_stores::carried::{added, carried, judged, partner, record, OLD};
 
 #[test]
 fn two_rows_exchanged_are_listed_under_their_table_and_fail_nothing() {

@@ -3,11 +3,11 @@ use std::fs;
 use std::path::Path;
 
 use super::{check_checkouts, DataFolder, FolderError, NEW_STORE, OLD_STORE, SIGNPOST};
-use crate::carried::{fixture_folder, partner, OLD};
 use crate::comparison::JsonIds;
 use crate::findings::{Check, Findings};
-use crate::kept_pair::PairOfFolders;
 use crate::store::{FileError, Id};
+use crate::test_stores::carried::{fixture_folder, partner, OLD};
+use crate::test_stores::pair_of_folders::PairOfFolders;
 
 const CHECKOUTS: &str = "projects/6f1c2a90-3b5d-4c7e-8a21-0d9e4b7c5f13/checkouts.json";
 const ANCHORS: &str = "projects/6f1c2a90-3b5d-4c7e-8a21-0d9e4b7c5f13/anchors.sqlite";

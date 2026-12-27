@@ -2,10 +2,10 @@
 //! tables alike.
 
 use super::new_component;
-use crate::carried::{commons_component, creation, general, record, OLD};
 use crate::findings::Check;
-use crate::kept_pair::{became, faults_after};
 use crate::store::{Component, Id, Operation};
+use crate::test_stores::carried::{commons_component, creation, general, record, OLD};
+use crate::test_stores::pair_of_folders::{became, faults_after};
 
 /// The first old record, by its id, that is in the component with this old label.
 fn one_in(label: &str) -> Id {

@@ -1,10 +1,10 @@
 use std::collections::BTreeSet;
 
-use crate::carried::{
-    carried, entries, faults, faults_after, general, own_property, partner, record, rewrite, Events, OLD,
-};
 use crate::findings::Check;
 use crate::store::{Component, Entries, Event, Id, Operation, Property, TextChange, Value};
+use crate::test_stores::carried::{
+    carried, entries, faults, faults_after, general, own_property, partner, record, rewrite, Events, OLD,
+};
 
 /// The new event that made the record called `name`.
 fn creation_of<'a>(new: &'a mut Events, name: &str) -> &'a mut Event {

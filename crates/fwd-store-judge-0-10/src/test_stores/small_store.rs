@@ -12,10 +12,10 @@ use ankurah::{ComponentId, EntityId, PropertyId, Value};
 use rusqlite::{params, Connection};
 use yrs::{ReadTxn, Text, Transact};
 
-use crate::carried::Events;
 use crate::findings::{Check, Findings, Side};
 use crate::soundness;
 use crate::store::{read, EventRow, Format, Places, Published, Store, StoreFile, StoreWriter};
+use crate::test_stores::carried::Events;
 
 /// A component `thing` with a property of every kind that fwd's records have, and two things in it: one as
 /// it was made, and one with a later event that changes a value, clears another and edits the text.

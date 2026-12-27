@@ -4,10 +4,10 @@
 use std::collections::BTreeSet;
 
 use super::event_after;
-use crate::carried::{commons, commons_component, entries, own_property, Events, OLD};
 use crate::findings::Check;
-use crate::kept_pair::{became, faults_after, PairOfFolders};
 use crate::store::{Component, Event, Id, Operation, Property, Value};
+use crate::test_stores::carried::{commons, commons_component, entries, own_property, Events, OLD};
+use crate::test_stores::pair_of_folders::{became, faults_after, PairOfFolders};
 
 /// The fixture's message that begins with these words.
 fn message(words: &str) -> Id {

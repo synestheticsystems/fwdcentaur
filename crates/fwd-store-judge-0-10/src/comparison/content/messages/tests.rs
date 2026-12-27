@@ -1,8 +1,10 @@
 use std::collections::BTreeSet;
 
-use crate::carried::{carried, commons, entries, faults, faults_after, judged, own_property, partner, Events, OLD};
 use crate::findings::Check;
 use crate::store::{Component, Entries, Event, Id, Operation, Origin, Property, Value};
+use crate::test_stores::carried::{
+    carried, commons, entries, faults, faults_after, judged, own_property, partner, Events, OLD,
+};
 
 fn of_a_message(name: &str) -> Property {
     Property::Defined(own_property(&OLD, "message", name))
@@ -161,7 +163,8 @@ fn what_a_message_answers_and_its_thread_exchanged_are_a_fault() {
 #[test]
 fn a_message_out_of_what_says_it_was_edited_or_resolved_is_a_fault_and_so_is_one_in_it_for_nothing() {
     for (time, label) in [("edited", "records.edited"), ("resolved", "records.closed")] {
-        let component = Component::Defined(crate::carried::TABLE.component(label).unwrap().new_id.unwrap());
+        let component =
+            Component::Defined(crate::test_stores::carried::TABLE.component(label).unwrap().new_id.unwrap());
         let event = last_event(messages_with(time)[0]);
         let out = faults_after(|new| {
             let is_it = |operation: &Operation| matches!(operation, Operation::Membership(id) if *id == component);

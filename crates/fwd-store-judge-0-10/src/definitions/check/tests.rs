@@ -1,11 +1,11 @@
 use std::collections::BTreeSet;
 
 use super::{check_lines, check_required};
-use crate::carried::{carried, commons_component, creation, general, Events, OLD, TABLE};
 use crate::definitions::{Table, TableError};
 use crate::findings::{Check, Findings};
-use crate::kept_pair::NEW;
 use crate::store::{BuiltInProperty, Component, Entries, Event, Id, Operation, Property, Store, Value};
+use crate::test_stores::carried::{carried, commons_component, creation, general, Events, OLD, TABLE};
+use crate::test_stores::pair_of_folders::NEW;
 
 fn faults(table: &Table, old: &Store, new: &Store) -> BTreeSet<Check> {
     let mut findings = Findings::default();

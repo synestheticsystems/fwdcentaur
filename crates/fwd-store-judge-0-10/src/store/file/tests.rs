@@ -3,7 +3,7 @@ use std::path::Path;
 use rusqlite::Connection;
 
 use super::{FileError, StoreFile};
-use crate::published_file::Things;
+use crate::test_stores::small_store::Things;
 
 fn beside(path: &Path, ending: &str) -> std::path::PathBuf {
     let mut name = path.as_os_str().to_owned();

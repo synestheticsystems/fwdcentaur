@@ -5,19 +5,15 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
-#[cfg(test)]
-mod carried;
 mod comparison;
 mod definitions;
 mod findings;
 mod folder;
 mod judgement;
-#[cfg(test)]
-mod kept_pair;
-#[cfg(test)]
-mod published_file;
 mod soundness;
 mod store;
+#[cfg(test)]
+mod test_stores;
 
 use definitions::{Table, TableError};
 use folder::{DataFolder, FolderError};

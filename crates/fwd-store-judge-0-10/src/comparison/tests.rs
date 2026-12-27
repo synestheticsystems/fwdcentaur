@@ -1,7 +1,7 @@
 use super::left::{Account, Reason, Tally};
-use crate::carried::{carried, creation, faults_after, general, judged, OLD};
 use crate::findings::{Check, Finding};
 use crate::store::{Entries, Id, Operation, Origin};
+use crate::test_stores::carried::{carried, creation, faults_after, general, judged, OLD};
 
 #[test]
 fn the_fixture_carried_over_by_the_rules_has_no_fault_and_its_known_counts() {

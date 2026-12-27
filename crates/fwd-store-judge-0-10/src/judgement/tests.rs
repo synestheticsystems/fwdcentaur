@@ -1,12 +1,12 @@
 use rusqlite::Connection;
 
 use super::{judge, Judgement};
-use crate::carried::{carried, fixture_folder, judged as judged_in_memory, OLD, TABLE};
 use crate::findings::Check;
 use crate::folder::{DataFolder, NEW_STORE};
-use crate::kept_pair::{run_sql, PairOfFolders};
-use crate::published_file::Things;
 use crate::store::{Component, Operation, Property, Value};
+use crate::test_stores::carried::{carried, fixture_folder, judged as judged_in_memory, OLD, TABLE};
+use crate::test_stores::pair_of_folders::{run_sql, PairOfFolders};
+use crate::test_stores::small_store::Things;
 
 mod kept_pair;
 

@@ -3,12 +3,12 @@
 use serde_json::json;
 
 use super::{event_after, new_component, new_property};
-use crate::carried::{
+use crate::findings::Check;
+use crate::store::{Component, Entries, Event, Id, Operation, Property, TextChange, Value};
+use crate::test_stores::carried::{
     commons_component, creation, entries, general, own_property, record, rewrite, Events, OLD, TABLE,
 };
-use crate::findings::Check;
-use crate::kept_pair::{became, faults_after, replaced};
-use crate::store::{Component, Entries, Event, Id, Operation, Property, TextChange, Value};
+use crate::test_stores::pair_of_folders::{became, faults_after, replaced};
 
 /// A task that has many events, and one that has its creation event alone.
 const EDITED: &str = "Draw and hang the north pier's board";

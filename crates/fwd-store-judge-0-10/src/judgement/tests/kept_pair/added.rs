@@ -6,10 +6,10 @@ use std::collections::BTreeSet;
 use serde_json::json;
 
 use super::{event_after, new_component, new_property};
-use crate::carried::{commons, commons_component, entries, own_property, record, text_written, OLD};
 use crate::findings::Check;
-use crate::kept_pair::{became, faults_after, PairOfFolders, NEW};
 use crate::store::{Component, Entries, Event, Id, Operation, Property, Value};
+use crate::test_stores::carried::{commons, commons_component, entries, own_property, record, text_written, OLD};
+use crate::test_stores::pair_of_folders::{became, faults_after, PairOfFolders, NEW};
 
 const TASK: &str = "Sweep the pier";
 /// A task of the other project.

@@ -1,8 +1,8 @@
 use std::collections::BTreeSet;
 
-use crate::carried::{carried, faults, general, judged, own_property, partner, record, OLD};
 use crate::findings::Check;
 use crate::store::{Edit, Id, Property, State, Value, Written};
+use crate::test_stores::carried::{carried, faults, general, judged, own_property, partner, record, OLD};
 
 /// The checks that do not hold once the present state of the record called `name` is changed while its
 /// events stay as they are.

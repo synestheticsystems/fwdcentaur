@@ -2,10 +2,10 @@
 
 use yrs::{ReadTxn, StateVector, Text, Transact};
 
-use crate::carried::{general, own_property, record, OLD};
 use crate::findings::Check;
-use crate::kept_pair::{became, faults_after_sql, PairOfFolders, NEW};
 use crate::store::{Edit, Id, Property, State, Value};
+use crate::test_stores::carried::{general, own_property, record, OLD};
+use crate::test_stores::pair_of_folders::{became, faults_after_sql, PairOfFolders, NEW};
 
 const TASK: &str = "Draw and hang the north pier's board";
 

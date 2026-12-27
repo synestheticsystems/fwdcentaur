@@ -1,6 +1,6 @@
-use crate::carried::{added, carried, faults, faults_after, judged, UNMIGRATED};
 use crate::findings::Check;
 use crate::store::Id;
+use crate::test_stores::carried::{added, carried, faults, faults_after, judged, UNMIGRATED};
 
 #[test]
 fn a_store_that_does_not_define_the_mark_gets_its_three_definitions_and_no_other() {

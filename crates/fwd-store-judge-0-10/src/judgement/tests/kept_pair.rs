@@ -3,10 +3,10 @@
 
 use std::collections::BTreeMap;
 
-use crate::carried::{creation, entries, general, own_property, record, Events, OLD};
 use crate::findings::Check;
-use crate::kept_pair::{became, faults_after, run_sql, PairOfFolders, NEW};
 use crate::store::{Component, Entries, Event, Id, Operation, Origin, Property, Value};
+use crate::test_stores::carried::{creation, entries, general, own_property, record, Events, OLD};
+use crate::test_stores::pair_of_folders::{became, faults_after, run_sql, PairOfFolders, NEW};
 
 mod added;
 mod events;

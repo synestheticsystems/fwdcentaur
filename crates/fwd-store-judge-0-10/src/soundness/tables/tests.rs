@@ -1,5 +1,5 @@
 use crate::findings::Check;
-use crate::published_file::{faults_after, Things};
+use crate::test_stores::small_store::{faults_after, Things};
 
 #[test]
 fn a_store_laid_out_as_the_engine_lays_it_out_has_no_fault() {

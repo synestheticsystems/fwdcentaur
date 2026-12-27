@@ -5,10 +5,10 @@ use ankurah::{ComponentId, EntityId, PropertyId, Value as PublishedValue};
 use rusqlite::{params, Connection};
 
 use super::check;
-use crate::carried::{own_property, record, Events, OLD};
 use crate::findings::{Check, Findings, Side};
-use crate::published_file::{creation, faults, faults_after, member, set, store_of, Things};
 use crate::store::{Id, Origin, Property, Store, Value};
+use crate::test_stores::carried::{own_property, record, Events, OLD};
+use crate::test_stores::small_store::{creation, faults, faults_after, member, set, store_of, Things};
 
 fn faults_of(store: &Store) -> BTreeSet<Check> {
     let mut findings = Findings::default();

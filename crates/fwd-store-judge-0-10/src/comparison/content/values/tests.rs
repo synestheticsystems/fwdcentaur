@@ -2,9 +2,9 @@ use std::collections::BTreeSet;
 
 use serde_json::json;
 
-use crate::carried::{carried, faults, faults_after, own_property, partner, record, Events, OLD};
 use crate::findings::Check;
 use crate::store::{Id, Property, Value};
+use crate::test_stores::carried::{carried, faults, faults_after, own_property, partner, record, Events, OLD};
 
 /// The checks that do not hold once the value under fwd's `property` in the record's creation event, or in
 /// the first event of any record that sets one where no record is named, is changed in the new store.

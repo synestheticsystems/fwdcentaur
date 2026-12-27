@@ -3,10 +3,10 @@
 use serde_json::json;
 
 use super::event_after;
-use crate::carried::{entries, own_property, record, OLD, TABLE};
 use crate::findings::Check;
-use crate::kept_pair::{became, PairOfFolders};
 use crate::store::{Entries, Id, Property, Value};
+use crate::test_stores::carried::{entries, own_property, record, OLD, TABLE};
+use crate::test_stores::pair_of_folders::{became, PairOfFolders};
 
 #[test]
 fn a_second_event_on_a_definition_that_is_not_carried_is_a_fault() {

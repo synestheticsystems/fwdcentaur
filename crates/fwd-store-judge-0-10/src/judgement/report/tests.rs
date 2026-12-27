@@ -3,10 +3,10 @@ use std::fs;
 use std::path::Path;
 
 use super::{ReportError, ReportFolder, VERDICT};
-use crate::carried::{carried, fixture_folder, judged, partner, record, OLD, TABLE};
 use crate::findings::Findings;
 use crate::folder::{DataFolder, NEW_STORE};
 use crate::judgement::{census, Judgement};
+use crate::test_stores::carried::{carried, fixture_folder, judged, partner, record, OLD, TABLE};
 
 /// The judgement on the fixture's store and the one it was carried over to in memory.
 fn good() -> Judgement {
@@ -80,7 +80,7 @@ fn the_maps_name_every_pair_and_the_records_left_have_their_reason() {
     let quotation = TABLE.component("text.quotation").unwrap();
     let line = format!("{}\tminted definition\t{}", quotation.old_id, quotation.new_id.unwrap());
     assert!(left.contains(&line), "{line}");
-    let title = crate::carried::own_property(&OLD, "task", "title");
+    let title = crate::test_stores::carried::own_property(&OLD, "task", "title");
     assert!(left.contains(&format!("{title}\tmoved definition\t")));
 }
 

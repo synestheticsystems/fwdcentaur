@@ -2,9 +2,9 @@ use std::path::Path;
 
 use super::{encode, read, DecodeError, Format, Former, Published};
 use crate::findings::{Check, Findings, Side};
-use crate::published_file::{faults_after, Things};
 use crate::soundness;
 use crate::store::{EventRow, StoreFile};
+use crate::test_stores::small_store::{faults_after, Things};
 
 /// Both folders of the fixture, with how many records and events its README says each holds.
 const FIXTURE: [(&str, usize, usize); 2] = [("migrated", 729, 928), ("unmigrated", 713, 884)];
