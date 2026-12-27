@@ -42,6 +42,7 @@ mod dev_runner;
 mod intentions;
 mod mcp;
 mod mcp_stdio;
+mod memories;
 mod moved;
 mod relations;
 mod runs_in;
@@ -407,6 +408,12 @@ enum Command {
         #[command(subcommand)]
         command: intentions::IntentionCommand,
     },
+    /// What an agent learned that a later reader should know or act on, attached to its session:
+    /// create, list, show, attach, touch, detach.
+    Memory {
+        #[command(subcommand)]
+        command: memories::MemoryCommand,
+    },
     /// Your notifications.
     Inbox {
         #[command(subcommand)]
@@ -659,7 +666,7 @@ fn relation_kinds_help() -> String {
         help.push_str(&format!("  {kind}: {}\n", ops::joins_words(*kind)));
     }
     help.push_str(
-        "`fwd link <x> step_of <task>` is `fwd step add <task> <x>`; a decision supersedes another with `fwd decision supersede`; a mention is made by posting a message whose text names something, and `assigned_to` by `fwd intention assign`.",
+        "`fwd link <x> step_of <task>` is `fwd step add <task> <x>`; a decision supersedes another with `fwd decision supersede`; a mention is made by posting a message whose text names something, `assigned_to` by `fwd intention assign`, `attached_to` by `fwd memory attach`, and `touched_by` by `fwd memory touch`.",
     );
     help
 }
@@ -1774,7 +1781,8 @@ impl App {
         self.session_key.as_ref().filter(|_| self.subject.is_none()).map(|key| key.id.as_str())
     }
 
-    /// Whose working set the command reads (`fwd context`, `fwd intention list --active`): every
+    /// Whose working set the command reads (`fwd context`, `fwd intention list --active`), and who
+    /// acts on a memory or reads its own (`fwd memory`): every
     /// principal bound to the agent its subject names, in every project, else the principal it acts
     /// as.
     fn holder(&self) -> Holder<'_> {
@@ -2322,6 +2330,12 @@ const JOINING: &[(&str, Writes)] = &[
     ("intention withdraw", Writes::Yes),
     ("intention assign", Writes::Yes),
     ("intention unassign", Writes::Yes),
+    ("memory create", Writes::Yes),
+    ("memory list", Writes::No),
+    ("memory show", Writes::No),
+    ("memory attach", Writes::Yes),
+    ("memory touch", Writes::Yes),
+    ("memory detach", Writes::Yes),
     ("inbox", Writes::No),
     ("inbox pop", Writes::No),
     ("read", Writes::No),
@@ -2511,8 +2525,8 @@ async fn run_cli() -> Result<()> {
                 serde_json::to_string_pretty(&json!({
                     "protocol": 0,
                     "build": BUILD,
-                    "features": ["project", "checkouts", "daemon", "tasks", "relations", "scopes", "messages", "inbox", "watch", "hooks", "ui", "decisions", "steps", "assignees", "mentions", "labels", "roles", "principals"],
-                    "relation_kinds": ["depends_on","subtask_of","motivated_by","discovered_from","relates_to","supersedes","duplicates","anchored_at","worked_in","concerns","cites","step_of","mention"],
+                    "features": ["project", "checkouts", "daemon", "tasks", "relations", "scopes", "messages", "inbox", "watch", "hooks", "ui", "decisions", "steps", "assignees", "mentions", "labels", "roles", "principals", "memories"],
+                    "relation_kinds": ["depends_on","subtask_of","motivated_by","discovered_from","relates_to","supersedes","duplicates","anchored_at","worked_in","concerns","cites","step_of","mention","attached_to","touched_by"],
                     "task_statuses": TaskStatus::all().map(|status| status.to_string()).collect::<Vec<_>>(),
                     "decision_statuses": ["proposed","accepted","rejected","superseded","repealed"],
                 }))?
@@ -3407,8 +3421,8 @@ fn stamps(joining: bool, words: &str) -> bool {
 
 /// Whether `command` reads about the principal it acts as, which a command that acts as no one is
 /// refused rather than run for the person (task JFASz_E2): `inbox` and `watch` for no one else
-/// (`--for` naming no one, or `me`), `context`, `session stop-check`, `task list --mine`, and `task
-/// next`, which offers the caller's own tasks first. `--for` naming someone says whose inbox it
+/// (`--for` naming no one, or `me`), `context`, `session stop-check`, `task list --mine`, `task
+/// next`, which offers the caller's own tasks first, and `memory list` but for `--all`. `--for` naming someone says whose inbox it
 /// reads, so that read runs.
 fn reads_about_caller(command: &Command) -> bool {
     let own = |whose: &Option<String>| whose.as_deref().is_none_or(|w| w == "me");
@@ -3417,6 +3431,7 @@ fn reads_about_caller(command: &Command) -> bool {
         Command::Context { .. } | Command::Session { command: SessionCommand::StopCheck } => true,
         Command::Task { command: TaskCommand::List { mine, .. } } => *mine,
         Command::Task { command: TaskCommand::Next { .. } } => true,
+        Command::Memory { command: memories::MemoryCommand::List { all, .. } } => !all,
         _ => false,
     }
 }
@@ -5976,6 +5991,7 @@ async fn run(app: &App, command: Command) -> Result<()> {
             print_reply(app, "forward", posted).await
         }
         Command::Intention { command } => intentions::intention(app, command).await,
+        Command::Memory { command } => memories::memory(app, command).await,
         Command::Cite { entity, decision, note } => {
             let from = app.id(&entity, &[Kind::Task, Kind::Message, Kind::Decision]).await?;
             let decision = app.id(&decision, &[Kind::Decision]).await?;
@@ -6546,6 +6562,23 @@ mod tests {
                 "intention unassign".into(),
                 vec![A, "--to", B, "--to", A, "--note", "- as asked"],
                 vec![("id", id(A)), ("to", format!("{:?}", [B, A])), ("note", some("- as asked"))],
+            ),
+            (
+                "memory create".into(),
+                vec!["- in short", "--why", "- seen twice", "--description", "- the rest"],
+                vec![("title", id("- in short")), ("why", id("- seen twice")), ("description", id("- the rest"))],
+            ),
+            ("memory show".into(), vec![A], vec![("id", id(A))]),
+            ("memory attach".into(), vec![A], vec![("id", id(A))]),
+            (
+                "memory touch".into(),
+                vec!["--for", "- the reconnect", A, B],
+                vec![("occasion", id("- the reconnect")), ("ids", format!("{:?}", [A, B]))],
+            ),
+            (
+                "memory detach".into(),
+                vec!["--reason", "- merged", "--from", B, "--from", A, A, B],
+                vec![("reason", id("- merged")), ("from", format!("{:?}", [B, A])), ("ids", format!("{:?}", [A, B]))],
             ),
         ]);
         for verb in ["accept", "reject", "repeal"] {
