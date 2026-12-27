@@ -9,6 +9,7 @@ use super::{
 };
 use crate::comparison::JsonIds;
 use crate::findings::{Check, Findings, Side};
+use crate::raw_bytes::sha256;
 use crate::store::{FileError, Id};
 use crate::test_stores::carried::{fixture_folder, partner, OLD};
 use crate::test_stores::pair_of_folders::{run_sql, PairOfFolders};
@@ -108,7 +109,7 @@ fn what_is_left_of_anchors_that_are_gone_passes_in_the_old_folder_and_is_a_fault
 }
 
 #[test]
-fn a_file_named_as_anchors_in_a_folder_that_is_no_projects_is_carried_like_any_other() {
+fn a_file_named_as_a_projects_in_a_folder_that_is_no_projects_is_carried_like_any_other() {
     for name in OF_NO_PROJECT {
         let pair = PairOfFolders::copied();
         let of = |folder: &Path| folder.join("projects").join(name);
@@ -119,11 +120,29 @@ fn a_file_named_as_anchors_in_a_folder_that_is_no_projects_is_carried_like_any_o
         assert_eq!(pair.faults(), [Check::FileMissing].into(), "{name}");
         fs::copy(of(&pair.old).join("anchors.sqlite"), of(&pair.new).join("anchors.sqlite")).unwrap();
         assert_eq!(pair.faults(), [].into(), "{name}");
+        // Taken for a project's list, it would be a fault that this is no JSON.
+        for folder in [&pair.old, &pair.new] {
+            fs::write(of(folder).join("checkouts.json"), "a list that somebody kept").unwrap();
+        }
+        assert_eq!(pair.faults(), [].into(), "{name}");
+        change_a_byte(&of(&pair.new).join("checkouts.json"));
+        assert_eq!(pair.faults(), [Check::FileDiffers].into(), "{name}");
         let log = of(&pair.old).join("anchors.sqlite-wal");
         fs::write(&log, "").unwrap();
         let refused = DataFolder::read(&pair.old, Side::Old);
         assert!(matches!(refused, Err(FolderError::Store(FileError::NotClosed(found))) if found == log), "{name}");
     }
+}
+
+#[test]
+fn a_projects_folder_is_known_by_its_name_in_capital_digits_too() {
+    let pair = PairOfFolders::copied();
+    let project = "projects/A3D5C0E2-71B4-4F6A-9C8E-5B2F10D7E943";
+    for folder in [&pair.old, &pair.new] {
+        fs::create_dir(folder.join(project)).unwrap();
+    }
+    fs::write(pair.old.join(project).join("anchors.sqlite"), "what fwd makes anew").unwrap();
+    assert_eq!(pair.faults(), [].into());
 }
 
 #[test]
@@ -317,5 +336,9 @@ fn a_store_that_is_a_link_is_judged_and_the_link_is_a_fault() {
         fs::rename(of(&pair), &elsewhere).unwrap();
         std::os::unix::fs::symlink(&elsewhere, of(&pair)).unwrap();
         assert_eq!(pair.faults(), [Check::NeitherFileNorFolder].into());
+        // The report says what the store's SHA-256 was, and the last look asks whether it still is.
+        let (old, new) = pair.read();
+        let expected = [pair.old_store(), pair.new_store()].map(|store| sha256::of_file(&store).unwrap());
+        assert_eq!([old.store_sha256(), new.store_sha256()], expected);
     }
 }

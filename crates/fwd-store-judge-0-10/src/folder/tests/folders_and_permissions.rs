@@ -15,8 +15,12 @@ const A_PROJECT: &str = "projects/6f1c2a90-3b5d-4c7e-8a21-0d9e4b7c5f13";
 /// Gives the group leave to read what it could not, or takes it away. Which of the two depends on how the fixture was
 /// checked out, so the tests say of no mode what it is.
 fn change_permissions(path: &Path) {
+    change_bits(path, 0o040);
+}
+
+fn change_bits(path: &Path, bits: u32) {
     let mode = fs::metadata(path).unwrap().permissions().mode();
-    fs::set_permissions(path, fs::Permissions::from_mode(mode ^ 0o040)).unwrap();
+    fs::set_permissions(path, fs::Permissions::from_mode(mode ^ bits)).unwrap();
 }
 
 #[test]
@@ -57,14 +61,24 @@ fn what_does_not_have_the_permissions_of_what_it_comes_of_is_a_fault() {
 }
 
 #[test]
-fn the_signpost_and_the_new_store_both_have_the_permissions_of_the_old_store() {
+fn a_folder_from_which_everybody_may_delete_only_what_is_theirs_is_a_fault_where_the_old_one_is_none() {
     let pair = PairOfFolders::copied();
-    change_permissions(&pair.old_store());
+    // The sticky bit, which stands above those of the user, the group and the others.
+    change_bits(&pair.new.join(A_PROJECT), 0o1000);
     assert_eq!(pair.faults(), [Check::PermissionsDiffer].into());
-    change_permissions(&pair.new_store());
-    assert_eq!(pair.faults(), [Check::PermissionsDiffer].into());
-    change_permissions(&pair.new.join(OLD_STORE));
-    assert_eq!(pair.faults(), [].into());
+}
+
+#[test]
+fn the_signpost_and_the_new_store_both_have_the_permissions_of_the_old_store() {
+    // Each of the two is once the only one that still has what the old store had.
+    for (first, second) in [(OLD_STORE, NEW_STORE), (NEW_STORE, OLD_STORE)] {
+        let pair = PairOfFolders::copied();
+        change_permissions(&pair.old_store());
+        change_permissions(&pair.new.join(first));
+        assert_eq!(pair.faults(), [Check::PermissionsDiffer].into(), "{second}");
+        change_permissions(&pair.new.join(second));
+        assert_eq!(pair.faults(), [].into());
+    }
 }
 
 #[test]
@@ -75,9 +89,12 @@ fn the_new_folder_itself_may_have_other_permissions_while_it_is_judged() {
 }
 
 #[test]
-fn a_folder_that_came_or_permissions_that_were_changed_since_the_folder_was_read_are_refused_by_name() {
+fn what_came_or_went_or_was_given_other_permissions_since_the_folder_was_read_is_refused_by_its_name() {
     let refused = refused_after(|pair| fs::create_dir(pair.new.join("empty")).unwrap());
     assert!(matches!(&refused, Some(FolderError::CameOrWent(found)) if found.ends_with("empty")), "{refused:?}");
+    // No SHA-256 is taken of this file, so the listing alone can tell that it went.
+    let refused = refused_after(|pair| fs::remove_file(pair.old.join(ANCHORS)).unwrap());
+    assert!(matches!(&refused, Some(FolderError::CameOrWent(found)) if found.ends_with(ANCHORS)), "{refused:?}");
     for path in ["daemon.toml", A_PROJECT] {
         let refused = refused_after(|pair| change_permissions(&pair.new.join(path)));
         assert!(

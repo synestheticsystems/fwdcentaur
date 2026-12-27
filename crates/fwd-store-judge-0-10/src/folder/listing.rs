@@ -18,7 +18,7 @@ pub enum Kind {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Entry {
     pub kind: Kind,
-    /// The permission bits, those for the user, the group and the sticky bit among them.
+    /// The permission bits, with the three that stand above those of the user, the group and the others.
     pub mode: u32,
 }
 
