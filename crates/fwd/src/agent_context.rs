@@ -1164,7 +1164,7 @@ mod tests {
             role: Some(AgentRole::Implementer),
             subject: None,
             sections,
-            on_hold: Vec::new(),
+            hold_reasons_read_of: Vec::new(),
         }
     }
 

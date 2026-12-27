@@ -23,13 +23,16 @@ fn the_live_reads_cover_what_the_document_is_made_from() {
     let assigned = vec![on_hold(41, "waits for the review", ""), task(42, TaskStatus::InProgress, "", 0)];
     let unread = Section { unreadable: vec![id(43)], ..section(SectionKind::Assigned, assigned) };
     let sections = vec![section(SectionKind::YouAsked, asked), unread];
-    let lead = Holding { on_hold: vec![id(41), id(43)], ..holding(20, "lead-sam", "main", sections, 0) };
+    let lead = Holding { hold_reasons_read_of: vec![id(41), id(43)], ..holding(20, "lead-sam", "main", sections, 0) };
     let mut view = held(vec![lead], person(&[id(10)]));
     view.assigned = vec![id(50), id(51)];
     view.quoted = vec![id(60)];
     let left = vec![section(SectionKind::Assigned, vec![on_hold(40, "waits for the merge", "")])];
-    view.left_on_hold =
-        vec![Holding { sections: left, on_hold: vec![id(40)], ..holding(70, "impl-done", "a2", Vec::new(), 0) }];
+    view.left_on_hold = vec![Holding {
+        sections: left,
+        hold_reasons_read_of: vec![id(40)],
+        ..holding(70, "impl-done", "a2", Vec::new(), 0)
+    }];
     view.retired = BTreeSet::from([id(70), id(71)]);
     let session = |n| LiveRead::SessionPrincipals { project: project(n), session: "s1".into() };
     let expected = BTreeSet::from([

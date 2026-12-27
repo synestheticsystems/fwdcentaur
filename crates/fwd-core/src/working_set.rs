@@ -73,16 +73,17 @@ pub struct Holding {
     pub sections: Vec<Section>,
     /// The tasks assigned to it that are on hold and whose reasons were read ([`Extent::hold_reasons`]),
     /// each listed with its reason, or among the unreadable where a comment of its hold did not read.
-    pub on_hold: Vec<EntityId>,
+    pub hold_reasons_read_of: Vec<EntityId>,
 }
 
 impl Holding {
-    /// What `p`, a principal of `project`, holds in `sections`, the tasks `on_hold` among them.
+    /// What `p`, a principal of `project`, holds in `sections`, where the tasks `hold_reasons_read_of` were
+    /// read with the reasons of their holds.
     fn of(
         project: &ProjectRecord,
         p: &PrincipalView,
         sections: Vec<Section>,
-        on_hold: Vec<EntityId>,
+        hold_reasons_read_of: Vec<EntityId>,
     ) -> Result<Holding> {
         Ok(Holding {
             project: project.clone(),
@@ -93,7 +94,7 @@ impl Holding {
             // Only the view tells a session's own thread from its subagents by it.
             subject: p.subject().ok().flatten(),
             sections,
-            on_hold,
+            hold_reasons_read_of,
         })
     }
 
@@ -154,7 +155,7 @@ impl Holding {
     /// The live queries whose changes can change the reasons of the tasks it has on hold: the comments
     /// on each, since a reason arrives and is edited with no change to its task.
     pub fn live_hold_reasons(&self) -> impl Iterator<Item = LiveRead> + '_ {
-        self.on_hold.iter().map(|task| LiveRead::CommentsOnTask(*task))
+        self.hold_reasons_read_of.iter().map(|task| LiveRead::CommentsOnTask(*task))
     }
 }
 
@@ -382,8 +383,13 @@ pub async fn read_session(
             if !retired.contains(&p.id()) {
                 active.push(read.holding(&there, project, p, principals).await?);
             } else if let Some(mut tasks) = left.remove(&p.id()) {
-                let on_hold = std::mem::take(&mut tasks.on_hold);
-                left_on_hold.push(Holding::of(project, p, vec![whole(SectionKind::Assigned, tasks)], on_hold)?);
+                let hold_reasons_read_of = std::mem::take(&mut tasks.hold_reasons_read_of);
+                left_on_hold.push(Holding::of(
+                    project,
+                    p,
+                    vec![whole(SectionKind::Assigned, tasks)],
+                    hold_reasons_read_of,
+                )?);
             }
         }
     }
@@ -409,7 +415,7 @@ struct Listed {
     records: Vec<Record>,
     unreadable: Vec<EntityId>,
     /// Of tasks, those on hold whose reasons were read, among the records or the unreadable.
-    on_hold: Vec<EntityId>,
+    hold_reasons_read_of: Vec<EntityId>,
 }
 
 /// The reason of each task on hold whose reason was read, or why a comment on it did not read.
@@ -433,7 +439,7 @@ impl Read<'_> {
             };
         let mut assigned =
             if wanted.contains(&SectionKind::Assigned) { self.assigned(graph, me).await? } else { Listed::default() };
-        let on_hold = std::mem::take(&mut assigned.on_hold);
+        let hold_reasons_read_of = std::mem::take(&mut assigned.hold_reasons_read_of);
         let listed_as_assigned: HashSet<EntityId> = assigned.records.iter().map(|r| r.id).collect();
         let mut sections = Vec::new();
         for kind in SectionKind::ALL.into_iter().filter(|kind| wanted.contains(kind)) {
@@ -448,7 +454,7 @@ impl Read<'_> {
                 SectionKind::Ready => continue,
             });
         }
-        Holding::of(project, p, sections, on_hold)
+        Holding::of(project, p, sections, hold_reasons_read_of)
     }
 
     /// The open questions asked of `p` and those it asked, each list by the priority it wants its
@@ -599,7 +605,7 @@ impl Read<'_> {
         let mut keyed = Vec::new();
         for (t, parts) in tasks {
             let reason = reasons.remove(&t.id());
-            listed.on_hold.extend(reason.is_some().then(|| t.id()));
+            listed.hold_reasons_read_of.extend(reason.is_some().then(|| t.id()));
             match task_facts(&t, &parts, reason.unwrap_or(Ok(None))) {
                 Ok(facts) => keyed.push((facts, t)),
                 Err(_) => listed.unreadable.push(t.id()),

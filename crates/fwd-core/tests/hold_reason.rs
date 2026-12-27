@@ -222,13 +222,13 @@ async fn a_comment_of_a_hold_that_does_not_read_is_an_error_and_its_task_is_said
     let assigned = &held.sections[0];
     assert_eq!((assigned.unreadable.clone(), assigned.total), (vec![task], 1));
     assert_eq!((assigned.records[0].id, assigned.records[0].hold_reason()), (other, Some(REASON)));
-    let mut on_hold = held.on_hold.clone();
-    on_hold.sort_by_key(|id| *id != task);
-    assert_eq!(on_hold, [task, other], "both are on hold, read or not");
+    let mut read_of = held.hold_reasons_read_of.clone();
+    read_of.sort_by_key(|id| *id != task);
+    assert_eq!(read_of, [task, other], "each reason was asked for, whether it read or not");
 
     let held = p.assigned(false).await?;
     let assigned = &held.sections[0];
-    assert!(assigned.unreadable.is_empty() && held.on_hold.is_empty());
+    assert!(assigned.unreadable.is_empty() && held.hold_reasons_read_of.is_empty());
     assert_eq!(assigned.total, 2);
     for r in &assigned.records {
         let on_hold = RecordKind::Task { status: Some(TaskStatus::OnHold), hold_reason: None };
