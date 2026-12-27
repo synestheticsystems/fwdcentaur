@@ -162,7 +162,12 @@ impl PresentCheck<'_, '_> {
         if let Some(text) =
             described.filter(|text| !text.is_empty() || new.texts.contains_key(&self.descriptions.text_key()))
         {
-            expected.insert(self.descriptions.text_key(), text);
+            let key = self.descriptions.text_key();
+            // A text that has this key already, as a task's `what` does, is without a place too.
+            if expected.insert(key, text).is_some() {
+                let name = self.new.catalog.name_of(Property::Defined(key));
+                self.findings.between_named(Check::PresentTextDiffers, pair, name);
+            }
         }
         let keys: BTreeSet<&Id> = expected.keys().chain(new.texts.keys()).collect();
         for key in keys {

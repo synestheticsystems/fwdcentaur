@@ -1,10 +1,13 @@
 use std::collections::BTreeSet;
 
-use yrs::{ReadTxn, StateVector, Text, Transact};
+use yrs::updates::decoder::Decode;
+use yrs::{ReadTxn, StateVector, Text, Transact, Update};
 
 use crate::findings::Check;
-use crate::store::{Edit, Entries, Id, Operation, Property, Record, State, TextChange, Value, Written};
-use crate::test_stores::carried::{carried, commons, faults, general, own_property, partner, record, Events, OLD};
+use crate::store::{Component, Edit, Entries, Id, Operation, Property, Record, State, TextChange, Value, Written};
+use crate::test_stores::carried::{
+    carried, commons, faults, general, own_property, partner, record, text_written, Events, OLD,
+};
 
 /// The checks that do not hold once the present state of the record called `name` is changed while its
 /// events stay as they are.
@@ -102,6 +105,39 @@ fn the_log_of_another_text_that_is_gone_from_beside_a_description_is_a_fault() {
     let of_the_old = &old.records[&intention].state.as_ref().unwrap().edit;
     state.edit = std::mem::take(&mut state.edit).split_by_writers_of(of_the_old).1;
     assert_eq!(faults(&old, &new), [Check::PresentTextDiffers].into());
+}
+
+#[test]
+fn a_task_s_text_that_became_a_part_of_an_intention_s_description_is_a_fault() {
+    let (what, description) =
+        (own_property(&OLD, "task", "what"), own_property(&OLD, "cognition.intention", "description"));
+    let last = OLD.events_of(&OLD.records[&record("The rail is painted")]).last().unwrap().id;
+    let mut old = Events::of(&OLD);
+    let [wrote, described] = [Id([7; 32]), Id([8; 32])];
+    // The intention becomes a task too, and both then have a text that becomes the one of a general component.
+    let mut event = old.event_after(last, Entries::new());
+    (event.id, event.hash, event.nonce) = (wrote, wrote, wrote.0);
+    event.operations = vec![
+        Operation::Membership(Component::Defined(OLD.catalog.labelled("task").next().unwrap())),
+        Operation::Edits(vec![text_written(what, "Paint the rail")]),
+    ];
+    old.events.push(event);
+    let whole = Value::Text("Paint the rail green".to_owned());
+    let mut event = old.event_after(wrote, [(Property::Defined(description), Some(whole))].into());
+    (event.id, event.hash, event.nonce) = (described, described, described.0);
+    old.events.push(event);
+    let old = old.store();
+    let mut new = carried(&old);
+    let written = new.event(partner(wrote)).text_changes().next().unwrap().bytes.clone();
+    // By another writer than the task's text, as a description's edits are.
+    let document = yrs::Doc::with_client_id(2);
+    document.transact_mut().apply_update(Update::decode_v2(&written).unwrap()).unwrap();
+    let before = document.transact().state_vector();
+    let text = document.get_or_insert_text(general("description").1.to_string().as_str());
+    text.push(&mut document.transact_mut(), " green");
+    let added = TextChange::read(document.transact().encode_diff_v2(&before)).unwrap();
+    new.event(partner(described)).operations = vec![Operation::Edits(vec![added])];
+    assert_eq!(faults(&old, &new.store()), [Check::PresentTextDiffers].into());
 }
 
 #[test]
