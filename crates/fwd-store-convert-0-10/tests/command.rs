@@ -160,23 +160,6 @@ fn assert_each_signal_ends_a_run(started: impl Fn(&mut Command) -> &mut Command)
     }
 }
 
-/// A process can be started with that signal ignored, and Linux then keeps none of its children until it is waited for.
-/// macOS keeps them even then, so only a run on Linux shows that the converter sets the signal back.
-#[test]
-fn a_folder_is_converted_though_the_caller_ignores_the_signal_that_tells_of_a_childs_end() {
-    let conversion = ScratchRun::new();
-    let mut command = conversion.command();
-    // SAFETY: `signal` may be called between a fork and what follows it.
-    unsafe {
-        command.pre_exec(|| {
-            libc::signal(libc::SIGCHLD, libc::SIG_IGN);
-            Ok(())
-        })
-    };
-    let run = command.output().unwrap();
-    assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
-}
-
 /// It can hang for good, and a daemon of it can need a minute on a busy machine.
 #[test]
 fn a_call_of_the_old_build_can_take_300_seconds_or_as_long_as_the_command_is_told() {

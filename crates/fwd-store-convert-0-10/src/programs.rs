@@ -46,13 +46,6 @@ impl Program {
     }
 }
 
-/// Has the system keep every program that has ended until it was waited for, from now on. Where a process was started
-/// with SIGCHLD ignored, Linux keeps none: how a program ended is lost then, and its id can be another's at once.
-pub fn keep_each_until_waited_for() {
-    // SAFETY: the call has no precondition.
-    unsafe { libc::signal(libc::SIGCHLD, libc::SIG_DFL) };
-}
-
 /// How often a program that is waited for is looked at.
 const EVERY: Duration = Duration::from_millis(20);
 
@@ -69,6 +62,10 @@ impl Running {
     /// Starts `command` with nothing to read. It gets a group of its own, by which its processes are ended with
     /// it, and which a Ctrl-C at the terminal does not reach: whether it ends is for the run to say.
     pub fn start(mut command: Command) -> io::Result<Self> {
+        // This process can have been started with SIGCHLD ignored, and then the system need not keep a program that
+        // has ended until it was waited for: how it ended is lost, and its id can be another's at once.
+        // SAFETY: the call has no precondition.
+        unsafe { libc::signal(libc::SIGCHLD, libc::SIG_DFL) };
         command.stdin(Stdio::null()).process_group(0).spawn().map(|program| Self { program, status: None })
     }
 
@@ -264,12 +261,12 @@ mod tests {
             return;
         }
         ignore_the_signal_that_tells_of_a_childs_end();
-        keep_each_until_waited_for();
         let status = Running::start(shell("exit 3")).unwrap().wait(Stop::NEVER).unwrap();
         assert_eq!(in_words(status), "status 3");
     }
 
     /// The second signal would go to an id that is no longer known to be the program's, which `kill_group` asserts.
+    #[cfg(debug_assertions)]
     #[test]
     fn a_program_that_the_system_does_not_keep_at_its_end_gets_no_second_signal() {
         if !is_alone_in_its_process("a_program_that_the_system_does_not_keep_at_its_end_gets_no_second_signal") {
