@@ -189,19 +189,42 @@ async fn an_empty_file_at_the_stores_name_with_nothing_else_is_a_fresh_folder() 
     folder.is_hosted_and_signposted().await
 }
 
+/// What SQLite 3.46.0 writes first into the rollback journal of a statement on a database of
+/// `former_pages` pages: no magic number and no count of the pages in it until it is synced, a nonce,
+/// the database's size before the statement, and the size of a sector and of a page.
+fn journal_header(former_pages: u32) -> [u8; 512] {
+    let mut header = [0; 512];
+    header[12..16].copy_from_slice(&[0xe5, 0x25, 0xfb, 0xfa]);
+    header[16..20].copy_from_slice(&former_pages.to_be_bytes());
+    header[20..24].copy_from_slice(&512u32.to_be_bytes());
+    header[24..28].copy_from_slice(&4096u32.to_be_bytes());
+    header
+}
+
 /// The first statement on a new store makes its first page under a rollback journal. A daemon killed
-/// there leaves the store's file empty and the journal's header beside it, whose bytes these are, as
-/// SQLite 3.46.0 wrote them: no magic number and no page, a nonce, the size of a sector and of a page.
+/// there leaves the store's file empty and the journal's header beside it.
 #[tokio::test]
 async fn a_folder_left_by_a_start_killed_while_sqlite_made_the_store_is_a_fresh_folder() -> Result<()> {
-    let mut journal = [0; 512];
-    journal[12..16].copy_from_slice(&[0xe5, 0x25, 0xfb, 0xfa]);
-    journal[20..24].copy_from_slice(&512u32.to_be_bytes());
-    journal[24..28].copy_from_slice(&4096u32.to_be_bytes());
     let folder = Folder::new()?;
     folder.put(STORE, "")?;
-    std::fs::write(folder.at(&format!("{STORE}-journal")), journal)?;
+    std::fs::write(folder.at(&format!("{STORE}-journal")), journal_header(0))?;
     folder.is_hosted_and_signposted().await
+}
+
+/// A journal over a database that had pages holds them as they were before its last statement, and is
+/// no first start's: the store it belongs to was emptied since.
+#[test]
+fn a_rollback_journal_of_a_store_with_pages_beside_an_empty_file_is_refused() -> Result<()> {
+    let folder = Folder::new()?;
+    let journal = format!("{STORE}-journal");
+    let way_on = format!("move {} out of the folder, and delete nothing", folder.named(&journal));
+    folder.put(STORE, "")?;
+    let page = [1u32.to_be_bytes().as_slice(), &[b'r'; 4096], &[0; 4]].concat();
+    std::fs::write(folder.at(&journal), [&journal_header(2)[..], &page].concat())?;
+    folder.is_refused(&["is a file SQLite keeps beside a database", &way_on])?;
+    std::fs::remove_file(folder.at(&journal))?;
+    std::fs::create_dir(folder.at(&journal))?;
+    folder.is_refused(&["is a file SQLite keeps beside a database", &way_on])
 }
 
 #[test]
@@ -224,12 +247,9 @@ async fn a_file_of_a_database_beside_no_store_is_refused_when_it_holds_something
         let way_on = format!("move {} out of the folder, and delete nothing", folder.named(&file));
         folder.put(&file, "the writes of a store that is gone")?;
         folder.is_refused(&["is a file SQLite keeps beside a database", &way_on])?;
-        // Beside an empty file, a journal is what a start cut short leaves.
-        if suffix != "-journal" {
-            folder.put(STORE, "")?;
-            folder.is_refused(&["is a file SQLite keeps beside a database", &way_on])?;
-            std::fs::remove_file(folder.at(STORE))?;
-        }
+        folder.put(STORE, "")?;
+        folder.is_refused(&["is a file SQLite keeps beside a database", &way_on])?;
+        std::fs::remove_file(folder.at(STORE))?;
 
         folder.put(&file, "")?;
         folder.is_hosted_and_signposted().await?;

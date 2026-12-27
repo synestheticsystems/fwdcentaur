@@ -25,8 +25,8 @@ use std::path::{Path, PathBuf};
 #[derive(Debug, PartialEq, Eq)]
 pub enum FolderState {
     /// No store and nothing in the way of one: the daemon makes its store, and then the signpost. An
-    /// empty file at the store's name counts as none, with a rollback journal beside it or without,
-    /// since a start cut short may have left them.
+    /// empty file at the store's name counts as none, with the rollback journal of an empty database
+    /// beside it or without, since a start cut short may have left them.
     Fresh,
     /// The store, with nothing at the former name: the daemon writes the signpost and hosts. A daemon
     /// that ended between making its store and writing the signpost leaves this.
@@ -73,12 +73,12 @@ impl FolderState {
             return Ok(FolderState::Refused(missing));
         }
         // SQLite deletes a write-ahead log it finds beside an empty database, so one that holds
-        // something is refused beside an empty file as beside none, and so is a log's index. A
-        // rollback journal beside an empty file is passed over: a start that ends while SQLite writes
-        // the first page of a new store leaves one, which says no more than that the file was empty,
-        // and SQLite deletes it. With no file there no start left it, and it is refused.
-        if at_store == Found::Empty {
-            beside.retain(|path| *path != file_beside(&store, JOURNAL_SUFFIX));
+        // something is refused beside an empty file as beside none, and so is a log's index. It deletes
+        // a rollback journal there too, and one is passed over: the journal a start leaves that ends
+        // while SQLite writes the first page of a new store. With no file there no start left it.
+        let journal = file_beside(&store, JOURNAL_SUFFIX);
+        if at_store == Found::Empty && is_journal_of_an_empty_database(&journal)? {
+            beside.retain(|path| *path != journal);
         }
         strays.extend(beside.into_iter().map(|path| Stray::BesideNoDatabase { path, database: store.clone() }));
         if !matches!(at_store, Found::Nothing | Found::Empty) {
@@ -283,6 +283,16 @@ fn written_beside(database: &Path) -> Result<Vec<PathBuf>> {
         }
     }
     Ok(written)
+}
+
+/// Whether the file at `path` is a rollback journal that keeps no page: one whose header gives the
+/// database's size before the statement, in pages, as 0, or that ends before it says so.
+fn is_journal_of_an_empty_database(path: &Path) -> Result<bool> {
+    if !matches!(Found::at(path)?, Found::Other { .. }) {
+        return Ok(false);
+    }
+    let header = start_of(path, 20)?;
+    Ok(header.get(16..20).is_none_or(|pages_before| pages_before == [0; 4]))
 }
 
 fn file_beside(database: &Path, suffix: &str) -> PathBuf {
