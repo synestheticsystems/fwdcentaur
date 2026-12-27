@@ -55,7 +55,7 @@ async fn the_active_intentions_are_those_assigned_to_the_sessions_own_thread() -
         shown,
         json!({
             "id": ours.0.id().to_base64(), "kind": "intention", "title": "Readers keep their place",
-            "title_is_cut": false, "about": null, "hold_reason": null, "tags": [],
+            "title_is_cut": false, "about": null, "agent": null, "hold_reason": null, "tags": [],
             "lines": ["The list stays where I left it.", "In the words of Ines Moreau (design), who alone can retitle or withdraw it."],
             "attribution": {"by": "Ines Moreau (design)", "at": day}, "holders": ["lead-sam"], "path": null,
             "actions": [],
@@ -178,8 +178,8 @@ async fn a_change_to_an_active_intentions_quotation_or_its_relation_alone_wakes_
 
 /// An active intention is listened to where it is recorded, by a read of its own: its title set and
 /// its closing given to it, each in a transaction that writes nothing else, as another of the
-/// Commons' writers may, call that read. fwd's own acts write a comment as well, whose notification
-/// wakes the view whether this read hears the intention or not.
+/// Commons' writers may, call that read. fwd's own acts write a comment as well, which no read of
+/// the view hears.
 #[tokio::test]
 async fn a_change_to_an_active_intention_alone_calls_the_views_read_of_it() -> Result<()> {
     let t = two().await?;
@@ -206,6 +206,43 @@ async fn a_change_to_an_active_intention_alone_calls_the_views_read_of_it() -> R
     trx.edit(&it.0)?.add_components(closed).await?;
     trx.commit().await?;
     following.until(&assigned, 3).await;
+    Ok(())
+}
+
+/// An intention assigned by an id it had before it was renumbered is listened to by the id it has
+/// now, which its record has and the relations of its quotations name: its title set anew and its
+/// quotation's relation retracted, each alone, call the view's reads of it.
+#[tokio::test]
+async fn an_intention_assigned_by_a_former_id_is_listened_to_by_the_id_it_has_now() -> Result<()> {
+    let t = two().await?;
+    let words = "The list stays where I left it.".to_string();
+    let it = intentions::create(&t.alpha, t.lead, "Readers keep their place", words, Some(t.tester)).await?;
+    let former = EntityId::from_bytes([7; 32]);
+    let trx = t.alpha.begin();
+    trx.create(&FormerId { project: t.alpha.project(), former: former.to_base64(), record: it.0.id() }).await?;
+    trx.commit().await?;
+    assigned_at(&t, former, t.lead, 1_000).await?;
+    assert_eq!(byline(&t.alpha).await?["by"], "tester", "the view shows it, with whose words it holds");
+
+    let (assigned, joined) = (LiveRead::AssignedIntention(it.0.id()), LiveRead::QuotationsOf(it.0.id()));
+    let reads = session_view::read(&t.alpha, "s1", Reader::Identity("tester")).await?.live_reads();
+    assert!(reads.contains(&assigned) && reads.contains(&joined), "{reads:?}");
+    let mut following = Following::open(&t.alpha, BTreeSet::from([assigned.clone(), joined.clone()]))?;
+    following.until(&assigned, 1).await;
+    following.until(&joined, 1).await;
+
+    let trx = t.alpha.begin();
+    trx.edit_part::<Title>(&it.0).await?.title()?.set(&"Readers keep their places".to_string())?;
+    trx.commit().await?;
+    following.until(&assigned, 2).await;
+
+    let [joining] = &t.alpha.relations_to(it.0.id(), Some(RelationKind::RelatesTo)).await?[..] else {
+        panic!("one quotation")
+    };
+    let trx = t.alpha.begin();
+    trx.edit(joining)?.status()?.set(&RelationStatus::Retracted)?;
+    trx.commit().await?;
+    following.until(&joined, 2).await;
     Ok(())
 }
 

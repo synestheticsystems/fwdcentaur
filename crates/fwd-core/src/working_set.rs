@@ -142,9 +142,12 @@ impl Holding {
         self.sections.iter().filter(move |s| s.kind == kind).flat_map(|s| &s.records)
     }
 
-    /// The live queries whose changes can change what this holding's sections hold: the live form
-    /// of each read the sections came from, given the principal's id, or in its project its name.
-    /// The ready tasks have none, since the frontier is read across the project's whole graph.
+    /// The live queries whose changes can change the questions and the assigned tasks this
+    /// holding's sections hold, the reasons of those on hold among them: the live form of each read
+    /// they came from, given the principal's id, or in its project its name. The ready tasks have
+    /// none, since the frontier is read across the project's whole graph, nor have the unread
+    /// notifications, which the one reader that follows a holding, the person's view of a session
+    /// (`session_view`), does not show.
     pub fn live_reads(&self) -> Vec<LiveRead> {
         let has = |kind| self.sections.iter().any(|s| s.kind == kind);
         let mut reads = Vec::new();
@@ -161,9 +164,6 @@ impl Holding {
             reads.push(LiveRead::TasksAssignedTo(self.principal));
         }
         reads.extend(self.live_hold_reasons());
-        if has(SectionKind::Unread) {
-            reads.push(LiveRead::Unread { project: self.project.clone(), principal: self.principal });
-        }
         reads
     }
 

@@ -12,12 +12,12 @@ async fn comments_listened_to(t: &Two) -> Result<BTreeSet<LiveRead>> {
     Ok(reads.into_iter().filter(|read| matches!(read, LiveRead::CommentsOnTask(_))).collect())
 }
 
-/// The tasks among those the group `g` holds on hold, by title, each with its reason; then what the
-/// group's first list says beside its rows, where a task that could not be read is counted.
-async fn on_hold(t: &Two, g: usize) -> Result<(Vec<(Value, Value)>, Value)> {
+/// The tasks on hold, by title, each with its reason; then what the active tasks say beside their
+/// rows, where a task that could not be read is counted, null where the view has no such section.
+async fn on_hold(t: &Two) -> Result<(Vec<(Value, Value)>, Value)> {
     let json = view(&t.alpha, Reader::Identity("tester")).await?;
-    let rows = rows(&json, g, "on_hold").iter().map(|r| (r["title"].clone(), r["hold_reason"].clone())).collect();
-    Ok((rows, json["principals"][g]["sections"][0]["lines"].clone()))
+    let rows = rows(&json, "on_hold").iter().map(|r| (r["title"].clone(), r["hold_reason"].clone())).collect();
+    Ok((rows, section(&json, "active_tasks")["lines"].clone()))
 }
 
 /// The view listens to the comments on each task on hold it shows, one a retired principal left among
@@ -56,7 +56,7 @@ async fn an_edit_of_a_holds_comment_wakes_the_view_with_no_change_to_the_task() 
     let comment = ops::messages_about(&t.alpha, "task", task).await?.remove(0).0.id();
     ops::edit_message(&t.alpha, t.lead, comment, "waits for the review").await?;
     assert_eq!(following.next().await, Some(LiveRead::CommentsOnTask(task)));
-    assert_eq!(on_hold(&t, 0).await?.0, [(json!("Draw the panel"), json!("waits for the review"))]);
+    assert_eq!(on_hold(&t).await?.0, [(json!("Draw the panel"), json!("waits for the review"))]);
     Ok(())
 }
 
@@ -69,7 +69,7 @@ async fn what_a_reason_names_is_shown_by_name() -> Result<()> {
     let reason = format!("waits for @tester to rule on [[{}]]", named.to_base64());
     ops::hold(&t.alpha, t.lead, task, &reason).await?;
     let json = view(&t.alpha, Reader::Identity("tester")).await?;
-    let row = rows(&json, 0, "on_hold")[0];
+    let row = rows(&json, "on_hold")[0];
     assert_eq!(row["hold_reason"], json!("waits for @tester to rule on Name the page"), "{row}");
     let line = row["lines"][0].as_str().unwrap_or_default();
     assert!(line.starts_with("On hold: waits for ") && line.contains("Name the page"), "{line}");
@@ -90,14 +90,13 @@ async fn a_task_whose_reason_does_not_read_is_drawn_once_it_does() -> Result<()>
         let unread = unreadable_message::on_task(t.alpha.project(), task, t.lead, i64::MAX, "waits for the review");
         let comment = trx.create(&unread).await?.0.id();
         trx.commit().await?;
-        // The lead's group is the first; once it retires, its group stands after the active ones.
-        let group = if retired {
+        if retired {
             ops::retire_principal(&t.alpha, "lead-sam").await?;
-            2
-        } else {
-            0
-        };
-        assert_eq!(on_hold(&t, group).await?, (vec![], json!(["fwd could not read 1 of the tasks assigned to it."])));
+        }
+        assert_eq!(
+            on_hold(&t).await?,
+            (vec![], json!(["fwd could not read 1 of the tasks assigned to this session's agents."]))
+        );
 
         let reads = session_view::read(&t.alpha, "s1", Reader::Identity("tester")).await?.live_reads();
         let mut following = Following::open(&t.alpha, reads.clone())?;
@@ -111,7 +110,7 @@ async fn a_task_whose_reason_does_not_read_is_drawn_once_it_does() -> Result<()>
         trx.commit().await?;
         assert_eq!(following.next().await, Some(LiveRead::CommentsOnTask(task)), "retired: {retired}");
         let row = (json!("Draw the panel"), json!("waits for the review"));
-        assert_eq!(on_hold(&t, group).await?, (vec![row], json!([])), "retired: {retired}");
+        assert_eq!(on_hold(&t).await?, (vec![row], Value::Null), "retired: {retired}");
     }
     Ok(())
 }
@@ -129,7 +128,7 @@ async fn the_reason_a_migration_carried_over_is_shown_as_it_was_typed() -> Resul
         trx.edit_part::<Message>(&comment).await?.content()?.replace(typed)?;
         trx.edit(&comment)?.add_components(Migrated { migration: "ankurah-0.10/hold-reason".into() }).await?;
         trx.commit().await?;
-        assert!(on_hold(&t, 0).await?.0.contains(&(json!("Draw the panel"), json!(typed))), "{typed}");
+        assert!(on_hold(&t).await?.0.contains(&(json!("Draw the panel"), json!(typed))), "{typed}");
     }
     Ok(())
 }

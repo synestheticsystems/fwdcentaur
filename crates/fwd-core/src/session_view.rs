@@ -4,33 +4,27 @@
 //! really clean and readable list. I shouldn't even see any of the entity ids, but rather click
 //! them to get more detail"). fwd owns what the view says, its order and what can be done from it,
 //! so that whatever draws it knows no fwd verb and draws every section and every record the same
-//! way: a principal is a [`Group`], a section a headed [`List`], a record a [`Row`], its title and
-//! tags, that opens into its lines and its actions (docs/design/cli.md, "The person's view of a
-//! session").
+//! way: a section is a headed [`List`], a record a [`Row`], its title and tags, that opens into its
+//! lines and its actions (docs/design/cli.md, "The person's view of a session").
 //!
-//! First, at its root, the session's active intentions: those assigned to the principals bound to
-//! its own thread, of any project, read as `fwd context` reads them (`intentions::assigned_to`),
-//! each with what the person can do with it, so that they can answer an intention, correct it or
-//! cross it out where they read it, and the agents that hold it hear at once. Then
-//! the principals bound to the session's own thread, in every project, then those bound to its
-//! subagents, each by project name, then by name, read by the one working-set read `fwd context`
-//! makes (`working_set`), so that the two cannot disagree about what a session holds. The view is
-//! the agent's status panel (D284, "The session view is the agent's status panel: Active Tasks, On
-//! Hold, and under Waiting On You what its agents actually wait on the person for"), so for each
-//! principal, in this order: what waits on the person, the open questions it asked them that they
-//! have not answered in the question's thread, as the page's Waiting on you counts a question; its
-//! active tasks, the questions asked of it and then the tasks assigned to it that it works on now;
-//! its backlog, the tasks assigned to it that are next up; its tasks on hold; and what waits on
-//! others, the open questions it asked of anyone else or of no one in particular. Which of the
-//! three a task stands in is `fwd context`'s rule too (`TaskStatus::listed_as`). Its unread
-//! notifications are counted on its group, and the ready tasks are not in the view. A retired
-//! principal is left out, but for the tasks it left on hold, which stand in a group of its own
-//! after the others, so that work an agent parked before its job ended stays in view until someone
-//! finishes it. No string of the document holds an id: a text's references are named (`text`),
-//! and a principal is named by its name.
+//! First stand the session's active intentions: those assigned to the principals bound to its own
+//! thread, of any project, read as `fwd context` reads them (`intentions::assigned_to`), each with
+//! what the person can do with it, so that they can answer an intention, correct it or cross it out
+//! where they read it, and the agents that hold it hear at once. Then comes what the principals
+//! bound to the session hold, those of its own thread and those of its subagents, in every project,
+//! read by the one working-set read `fwd context` makes (`working_set`), so that the two cannot
+//! disagree about what a session holds, and arranged in sections that stand once each for the whole
+//! session (`sections`; D309, "On the Current Session page Waiting On You and Working On are
+//! top-level sections: questions are listed by priority with a muted lozenge for who asks, and only
+//! Working On may be divided by agent"). The view is the agent's status panel (D284, "The session
+//! view is the agent's status panel: Active Tasks, On Hold, and under Waiting On You what its agents
+//! actually wait on the person for"). The ready tasks and the unread notifications are not in it. A
+//! retired principal holds nothing the view shows but the tasks it left on hold, so that work an
+//! agent parked before its job ended stays in view until someone finishes it. No string of the
+//! document holds an id: a text's references are named (`text`), and a principal is named by its
+//! name.
 
 mod action;
-mod fit;
 mod freshness;
 mod intention;
 mod person;
@@ -40,24 +34,24 @@ mod text;
 pub use action::{Act, Action, Input};
 pub use freshness::Freshness;
 pub use person::{Person, Reader};
-pub use sections::{status_words, About, Byline, List, ListKind, Prominence, Row, RowKind, Tag, Tone, TOUCHED};
+pub use sections::{
+    status_words, About, AgentWork, Byline, List, ListKind, Prominence, Row, RowAgent, RowKind, Tag, Tone, TOUCHED,
+};
 pub use text::one_line;
 
 use crate::live_read::LiveRead;
 use crate::messages::MessageParts;
-use crate::model::{PlacementView, TaskStatus};
+use crate::model::PlacementView;
 use crate::project_graph::{ProjectGraph, ProjectGraphError, ProjectRecord};
-use crate::route::{page_path, Route};
-use crate::rules::ListedAs;
+use crate::route::Route;
 use crate::session_key;
 use crate::working_set::{self, Extent, Holding, Known, SectionKind, SessionHoldings};
 use ankurah::property::PropertyAccessError;
 use ankurah::EntityId;
 use anyhow::{anyhow, Result};
-use sections::Asked;
 use serde::Serialize;
 use std::collections::{BTreeSet, HashMap};
-use text::{plain, Cited, LINE_LIMIT, TITLE_LIMIT};
+use text::{plain, Cited, LINE_LIMIT};
 
 /// The document's title, the same in every state.
 pub const TITLE: &str = "fwd Current Session";
@@ -93,29 +87,11 @@ pub struct Document {
     /// while the daemon is out of reach.
     pub companion: Option<String>,
     /// What is said of the whole view: that no principal is bound to the session yet, or that
-    /// those bound to it have all retired, that the daemon is out of reach or a read failed, what
-    /// keeps the reader from answering, and groups left out.
+    /// those bound to it have all retired, that the daemon is out of reach or a read failed, and
+    /// what keeps the reader from answering.
     pub lines: Vec<String>,
-    /// The session's own sections, before its principals: its active intentions.
-    pub sections: Vec<List>,
-    pub principals: Vec<Group>,
-}
-
-/// A principal bound to the session, with the lists of what it holds.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct Group {
-    /// The principal's id, the same from one document to the next, written as its base64.
-    pub id: EntityId,
-    /// Its name.
-    pub title: String,
-    /// Whether the principal is bound to the session's own thread. A subagent's group, where it is
-    /// not, stands under the session's own agent.
-    pub own_thread: bool,
-    /// Its role, its project, for a subagent the task it has in progress and how many active tasks
-    /// it has, and how many unread notifications it has, when it has any.
-    pub tags: Vec<Tag>,
-    pub lines: Vec<String>,
-    /// Those with records or lines, in [`ListKind`]'s order.
+    /// The active intentions, which stand in every document, then the other sections that have rows
+    /// or lines, in [`ListKind`]'s order, each kind once.
     pub sections: Vec<List>,
 }
 
@@ -154,19 +130,20 @@ pub struct Held {
     /// them; then how many assigned intentions could not be read.
     intentions: Vec<Row>,
     unreadable_intentions: usize,
-    /// The ids `intentions::assigned_to` gives for the principals of the session's own thread,
-    /// read or not, whose changes the view listens to.
+    /// The intentions assigned to the principals of the session's own thread, read or not, whose
+    /// changes the view listens to, each by the id of its record (`HeldIntention::record`).
     assigned: Vec<EntityId>,
     /// The records joined to those intentions, their quotations, which say whose words each holds,
     /// whose changes the view listens to (`intentions::joined_to`).
     quoted: Vec<EntityId>,
 }
 
-/// What a working set is read for the view: no ready tasks, the unread notifications counted rather
-/// than listed, and the tasks on hold with their reasons.
+/// What a working set is read for the view: the questions and the tasks assigned, those on hold with
+/// their reasons, with neither the ready tasks nor the unread notifications, which are the agent's to
+/// read and not the person's.
 fn extent() -> Extent {
     Extent {
-        sections: vec![SectionKind::AskedOfYou, SectionKind::YouAsked, SectionKind::Assigned, SectionKind::Unread],
+        sections: vec![SectionKind::AskedOfYou, SectionKind::YouAsked, SectionKind::Assigned],
         ready_in: None,
         ready: 0,
         unread: 0,
@@ -226,7 +203,7 @@ pub async fn read(graph: &ProjectGraph, named: &str, reader: Reader<'_>) -> Resu
     let (mut intentions, mut unreadable_intentions) = (Vec::new(), 0);
     let (mut assigned, mut quoted) = (Vec::new(), Vec::new());
     for held in intention::held_by_own_thread(graph, &holdings).await? {
-        assigned.push(held.id);
+        assigned.push(held.record());
         match held.row(&person, &names, &mut quoted).await {
             Some(row) => intentions.push(row),
             // Said by count in the section, as a list says what of it could not be read.
@@ -290,25 +267,22 @@ impl Held {
         reads
     }
 
-    /// The document, its rows' paths following `page`, the page's address: a group for each active
-    /// principal, then one for each retired principal that left tasks on hold, which holds those.
-    /// With no active principal, its first line says which the session is: one no principal was
-    /// ever bound to, which is told how its agent names itself, or one whose principals have all
-    /// retired, which has had agents and is told nothing of naming one.
+    /// The document, its rows' paths following `page`, the page's address: the session's active
+    /// intentions, then what its principals hold ([`Held::sections`]), all of it, however much that
+    /// is; the pane's is cut to a size ([`Held::document_for_pane`]). With no active principal,
+    /// its first line says which the session is: one no principal was ever bound to, which is told
+    /// how its agent names itself, or one whose principals have all retired, which has had agents
+    /// and is told nothing of naming one.
     pub fn document(&self, page: &str) -> Document {
         let mut lines = self.person.lines();
         if self.holdings.is_empty() {
             let which = if self.retired.is_empty() { NEVER_BOUND } else { ALL_RETIRED };
             lines.insert(0, which.into());
         }
-        let sections = vec![self.active_intentions()];
+        let mut sections = vec![self.active_intentions()];
+        sections.extend(self.sections(page));
         let companion = Some(format!("{page}{}", Route::Session(self.session.clone()).hash()));
-        let grouped = || self.holdings.iter().chain(&self.left_on_hold);
-        let principals = grouped().map(|h| self.group(h, page)).collect();
-        let mut document =
-            Document { title: TITLE.into(), page: Some(page.into()), companion, lines, sections, principals };
-        fit::within_budget(&mut document, |g, kind| grouped().nth(g).and_then(|h| self.more(h, kind)));
-        document
+        Document { title: TITLE.into(), page: Some(page.into()), companion, lines, sections }
     }
 
     /// The section of the session's active intentions, shown whether or not it holds any: its rows,
@@ -327,117 +301,14 @@ impl Held {
         }
         ListKind::ActiveIntentions.list(lines, self.intentions.clone())
     }
-
-    /// The page's own list of what the list `kind` of `h` holds, where the page has one that lists
-    /// all of it: the questions asked of the person, on their Questions page in `h`'s project, when
-    /// every one of them is in that project, which is all that page lists. No page lists what one
-    /// principal holds or what it asked others.
-    fn more(&self, h: &Holding, kind: ListKind) -> Option<String> {
-        let me = self.person.principal_in(h.project.record).filter(|_| kind == ListKind::WaitsOnYou)?;
-        let mut waiting =
-            h.asked_by().filter(|(r, to)| self.person.asked(r, to) && !self.person.answered.contains(&r.id));
-        if waiting.any(|(r, _)| r.project.record != h.project.record) {
-            return None;
-        }
-        let theirs = Route::Questions { question: None, whose: Some(me.to_base64()), scope: None };
-        Some(page_path(h.project.uuid, &theirs))
-    }
-
-    fn group(&self, h: &Holding, page: &str) -> Group {
-        let section = |kind| h.sections.iter().find(|s| s.kind == kind);
-        let mut waits_on_you = Vec::new();
-        let mut waits_on_others = Vec::new();
-        for (r, to) in h.asked_by().filter(|(r, _)| !self.person.answered.contains(&r.id)) {
-            if self.person.asked(r, to) {
-                waits_on_you.push(self.ask_row(h, r, Asked::You, page));
-            } else {
-                waits_on_others.push(self.ask_row(h, r, Asked::To(to), page));
-            }
-        }
-        let mut active: Vec<Row> = h.asked_of().map(|(r, from)| self.ask_row(h, r, Asked::From(from), page)).collect();
-        let (mut backlog, mut on_hold) = (Vec::new(), Vec::new());
-        for (r, status) in h.assigned() {
-            let list = match status.listed_as() {
-                Some(ListedAs::Active) => &mut active,
-                Some(ListedAs::Backlog) => &mut backlog,
-                Some(ListedAs::OnHold) => &mut on_hold,
-                // No finished task is among those assigned.
-                None => continue,
-            };
-            list.push(self.task_row(h, r, status, page));
-        }
-        let unreadable = |kind, noun| {
-            section(kind)
-                .map(|s| s.unreadable.len())
-                .filter(|n| *n > 0)
-                .map(|n| plain(&format!("fwd could not read {n} {noun}."), LINE_LIMIT))
-        };
-        let lists = [
-            (ListKind::WaitsOnYou, waits_on_you, Vec::new()),
-            // A task that could not be read is in none of the three lists of tasks, and is said
-            // under the first of them.
-            (
-                ListKind::ActiveTasks,
-                active,
-                [
-                    unreadable(SectionKind::AskedOfYou, "of the questions asked of it"),
-                    unreadable(SectionKind::Assigned, "of the tasks assigned to it"),
-                ]
-                .into_iter()
-                .flatten()
-                .collect(),
-            ),
-            (ListKind::Backlog, backlog, Vec::new()),
-            (ListKind::OnHold, on_hold, Vec::new()),
-            (
-                ListKind::WaitsOnOthers,
-                waits_on_others,
-                unreadable(SectionKind::YouAsked, "of the questions it asked, so whom they ask is not known")
-                    .into_iter()
-                    .collect(),
-            ),
-        ];
-        let sections: Vec<List> = lists
-            .into_iter()
-            .filter(|(_, rows, lines)| !rows.is_empty() || !lines.is_empty())
-            .map(|(kind, records, lines)| kind.list(lines, records))
-            .collect();
-        let own_thread = h.is_own_thread();
-        Group {
-            id: h.principal,
-            title: plain(&h.handle, TITLE_LIMIT),
-            own_thread,
-            tags: self.group_tags(h, own_thread),
-            lines: Vec::new(),
-            sections,
-        }
-    }
-
-    /// A group's tags: what the principal is, its project, for a subagent what it is doing (the
-    /// first task it has in progress, which a task on hold is not) and how many active tasks it
-    /// has, so that its group says what it works on before any section does, and its unread
-    /// notifications.
-    fn group_tags(&self, h: &Holding, own_thread: bool) -> Vec<Tag> {
-        let mut tags = vec![Tag::plain(&h.role_word()), Tag::plain(&h.project.name)];
-        if !own_thread {
-            let doing = h.assigned().find(|(_, status)| *status == TaskStatus::InProgress);
-            tags.extend(doing.map(|(r, _)| Tag::plain(&self.cited.plain(&r.title))));
-            let active = h.assigned().filter(|(_, status)| status.listed_as() == Some(ListedAs::Active)).count();
-            tags.push(Tag::plain(&match active {
-                0 => "no active tasks".to_string(),
-                1 => "1 active task".to_string(),
-                several => format!("{several} active tasks"),
-            }));
-        }
-        let unread = h.sections.iter().find(|s| s.kind == SectionKind::Unread).map_or(0, |s| s.total);
-        if unread > 0 {
-            tags.push(Tag::plain(&format!("{unread} unread")));
-        }
-        tags
-    }
 }
 
 impl Document {
+    /// The section `kind`, where the document has it.
+    pub fn section(&self, kind: ListKind) -> Option<&List> {
+        self.sections.iter().find(|s| s.section == kind)
+    }
+
     /// The document while the daemon is out of reach: what was last shown, saying so, and no page
     /// to open.
     pub fn out_of_reach(&self) -> Document {
@@ -447,7 +318,6 @@ impl Document {
             companion: None,
             lines: vec![OUT_OF_REACH.into()],
             sections: self.sections.clone(),
-            principals: self.principals.clone(),
         }
     }
 
@@ -473,7 +343,6 @@ impl Document {
             companion: self.companion.clone(),
             lines: vec![said],
             sections: self.sections.clone(),
-            principals: self.principals.clone(),
         }
     }
 
@@ -482,15 +351,8 @@ impl Document {
     /// cannot read them yet.
     pub fn never_read() -> Document {
         let intentions = ListKind::ActiveIntentions.list(vec![INTENTIONS_NOT_READ.into()], Vec::new());
-        Document {
-            title: TITLE.into(),
-            page: None,
-            companion: None,
-            lines: Vec::new(),
-            sections: vec![intentions],
-            principals: Vec::new(),
-        }
-        .out_of_reach()
+        Document { title: TITLE.into(), page: None, companion: None, lines: Vec::new(), sections: vec![intentions] }
+            .out_of_reach()
     }
 }
 

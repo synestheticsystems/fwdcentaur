@@ -3,6 +3,7 @@
 
 use crate::model::{MessagePriority, TaskStatus};
 use crate::naming;
+use crate::project_graph::ProjectRecord;
 use crate::reason;
 use crate::route::page_path;
 use crate::session_view::action::{pane_action, Act, Action, Input};
@@ -10,7 +11,7 @@ use crate::session_view::text::{
     block, first_line_and_rest, one_line, plain, HOLD_REASON_LIMIT, TAG_LIMIT, TITLE_LIMIT,
 };
 use crate::session_view::{Held, NOT_FOUND};
-use crate::working_set::{Addressee, Holding, Party, Record};
+use crate::working_set::{Addressee, Party, Record};
 use ankurah::EntityId;
 use serde::{Serialize, Serializer};
 
@@ -43,6 +44,10 @@ pub struct Row {
     /// The task the row is about: a question's, where it was asked about one; none for any other
     /// row.
     pub about: Option<About>,
+    /// The agent of the session whose row it is. None where that tells nothing: in a list that holds
+    /// the rows of the session's own thread alone, and under the agent's own name
+    /// ([`AgentWork`](super::AgentWork)); and none on an intention's row.
+    pub agent: Option<RowAgent>,
     /// The first words of the reason of its hold, plain text on one line, for a task on hold;
     /// none for any other row, and none for a hold with no reason or a blank one. The first of `lines`
     /// gives the reason whole.
@@ -91,6 +96,18 @@ pub struct About {
     pub tone: Option<Tone>,
     /// Where the page shows the task, after the page's address; none for one fwd cannot find.
     pub path: Option<String>,
+}
+
+/// The agent of the session whose row a row is, as a reader draws it in a small muted lozenge.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RowAgent {
+    /// The agent's name, plain text on one line.
+    pub name: String,
+    /// How the row is the agent's, in words, for a reader to give with the name: `asked by
+    /// impl-sam` on a question it asked, which waits on someone, `asked of impl-sam` on one it was
+    /// asked or, as a triage agent, answers first for, which stands among the active tasks, and
+    /// `assigned to impl-sam` on a task.
+    pub whose: String,
 }
 
 /// Whose words a row holds, and the day they were last written down.
@@ -156,30 +173,31 @@ pub fn status_words(status: TaskStatus) -> String {
 
 /// The other party of a question, as the list it stands in names it.
 #[derive(Clone, Copy)]
-pub(in crate::session_view) enum Asked<'a> {
+pub(super) enum Asked<'a> {
     /// It asks the person.
     You,
-    /// It was asked of the principal by this party.
+    /// It was asked of an agent of the session by this party.
     From(&'a Party),
-    /// The principal asked it of this addressee.
+    /// An agent of the session asked it of this addressee.
     To(&'a Addressee),
 }
 
 impl Held {
-    /// `r`, a question of `h`'s, as a row. Where its text goes on after its first line, that line
-    /// is its title, whole, and the rest its line, so that a question written as a line and what
-    /// explains it reads as a title over a description; one whose first line is longer than a
-    /// title takes, and one of a single line, is titled by its first words, its references named,
-    /// a cut of its text where that is longer. It carries the task it was asked about, where it was
-    /// asked about one, and it is answerable where it asks the person and they have a principal of
-    /// their own where it is. It is dated by when it was last touched, the later of its asking and
-    /// the last edit of its text: an edit of a question's text amends the same record, so it is a
-    /// touch of it (D289, "A record is amended when its detail, nuance or framing changes, and
-    /// superseded only when its identity changes; supersession is never a way to keep history").
+    /// `r`, a question, as a row of a list whose agents' project is `home`. Where its text goes on
+    /// after its first line, that line is its title, whole, and the rest its line, so that a
+    /// question written as a line and what explains it reads as a title over a description; one
+    /// whose first line is longer than a title takes, and one of a single line, is titled by its
+    /// first words, its references named, a cut of its text where that is longer. It carries the
+    /// task it was asked about, where it was asked about one, and it is answerable where it asks the
+    /// person and they have a principal of their own where it is. It is dated by when it was last
+    /// touched, the later of its asking and the last edit of its text: an edit of a question's text
+    /// amends the same record, so it is a touch of it (D289, "A record is amended when its detail,
+    /// nuance or framing changes, and superseded only when its identity changes; supersession is
+    /// never a way to keep history").
     /// While it stands as it was asked, the tag that says whom it asks gives that time; once its
     /// text was edited, that tag gives none, so that no asking is dated by an edit, and the row's
     /// last tag says when it was edited ([`TOUCHED`]).
-    pub(in crate::session_view) fn ask_row(&self, h: &Holding, r: &Record, asked: Asked<'_>, page: &str) -> Row {
+    pub(super) fn ask_row(&self, home: Option<&ProjectRecord>, r: &Record, asked: Asked<'_>, page: &str) -> Row {
         let first_line = r
             .text
             .as_deref()
@@ -208,7 +226,7 @@ impl Held {
             (Asked::You, None) => (Vec::new(), self.person.cannot_answer(r)),
             _ => (Vec::new(), None),
         };
-        let mut row = self.row(h, r, RowKind::Ask, &title, body, vec![tag], page);
+        let mut row = self.row(home, r, RowKind::Ask, &title, body, vec![tag], page);
         row.priority = r.priority.filter(|_| matches!(asked, Asked::You));
         // A text that could be read is the row's line unless the title, its first words, holds it
         // whole; why it cannot be answered comes after.
@@ -220,13 +238,13 @@ impl Held {
         row
     }
 
-    /// `r`, a task assigned to `h`'s principal, as a row tagged by its status. One on hold stands
-    /// under a heading that says so, and no tag of its says it again: the row carries the first words of
-    /// the reason of its hold ([`Row::hold_reason`]), its references named, and a line before its own
-    /// text gives the reason whole; a hold with no reason, or a blank one, has neither. Its last tag says
-    /// when it was last touched: when it last changed, which is no earlier than its assignment to the
-    /// principal.
-    pub(in crate::session_view) fn task_row(&self, h: &Holding, r: &Record, status: TaskStatus, page: &str) -> Row {
+    /// `r`, an assigned task, as a row of a list whose agents' project is `home`, tagged by its
+    /// status. One on hold stands under a heading that says so, and no tag of its says it again: the
+    /// row carries the first words of the reason of its hold ([`Row::hold_reason`]), its references
+    /// named, and a line before its own text gives the reason whole; a hold with no reason, or a
+    /// blank one, has neither. Its last tag says when it was last touched: when it last changed, which
+    /// is no earlier than its assignment to the principal.
+    pub(super) fn task_row(&self, home: Option<&ProjectRecord>, r: &Record, status: TaskStatus, page: &str) -> Row {
         let reason = match status {
             TaskStatus::OnHold => r.hold_reason().map(str::trim).filter(|reason| !reason.is_empty()),
             _ => None,
@@ -235,7 +253,7 @@ impl Held {
             TaskStatus::OnHold => Vec::new(),
             status => vec![Tag::plain(&status_words(status))],
         };
-        let mut row = self.row(h, r, RowKind::Task, &self.cited.plain(&r.title), r.text.as_deref(), tags, page);
+        let mut row = self.row(home, r, RowKind::Task, &self.cited.plain(&r.title), r.text.as_deref(), tags, page);
         row.hold_reason = reason.map(|reason| plain(&self.cited.plain(reason), HOLD_REASON_LIMIT));
         let why = reason.and_then(|reason| block(&self.cited.markdown(&format!("On hold: {reason}"), page)));
         if let Some(why) = why {
@@ -245,13 +263,14 @@ impl Held {
         row
     }
 
-    /// A row of `r`, of `h`'s, with `title` and `tags`: the record's project named when it is not
-    /// `h`'s, and `text`, the record's own, as its line, unless the title holds it whole; where its
-    /// text could not be read, and `text` is none, a line says so.
+    /// A row of `r` with `title` and `tags`: the record's project named when it is not `home`,
+    /// which is none where the list's agents have no one project, and `text`, the record's own, as
+    /// its line, unless the title holds it whole; where its text could not be read, and `text` is
+    /// none, a line says so.
     #[allow(clippy::too_many_arguments)]
     fn row(
         &self,
-        h: &Holding,
+        home: Option<&ProjectRecord>,
         r: &Record,
         kind: RowKind,
         title: &str,
@@ -259,7 +278,7 @@ impl Held {
         mut tags: Vec<Tag>,
         page: &str,
     ) -> Row {
-        if r.project.record != h.project.record {
+        if home.is_none_or(|home| home.record != r.project.record) {
             tags.push(Tag::plain(&format!("in {}", r.project.name)));
         }
         let title = plain(title, TITLE_LIMIT);
@@ -275,6 +294,7 @@ impl Held {
             title_is_cut: false,
             priority: None,
             about: None,
+            agent: None,
             hold_reason: None,
             tags,
             lines,

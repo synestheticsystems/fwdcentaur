@@ -25,7 +25,6 @@ mod retitle;
 pub use removals::{RemovalReceipt, Removals};
 
 use super::record::{Head, Words};
-use super::section::SectionAt;
 use crate::fmt::CopyId;
 use crate::session::{self, graph};
 use ankurah::EntityId;
@@ -35,7 +34,7 @@ use fwd_core::intentions::IntentionParts;
 use fwd_core::model::PlacementView;
 use fwd_core::ops::and_list;
 use fwd_core::project_graph::{Followed, ProjectGraph};
-use fwd_core::session_view::{Act, Action, Document, Row, Tone};
+use fwd_core::session_view::{Act, Action, Document, ListKind, Row, Tone};
 use leptos::prelude::*;
 use respond::Respond;
 use retitle::Retitle;
@@ -115,12 +114,12 @@ enum Doing {
     CrossingOut,
 }
 
-/// The intention `id` of the section `at` of the document `doc`, as `row`, which the record looked
-/// up there, says it, open from the start when `opened`.
+/// The intention `id` of the section `section` of the document `doc`, as `row`, which the record
+/// looked up there, says it, open from the start when `opened`.
 #[component]
 pub fn Intention(
     doc: Signal<Option<Document>>,
-    at: SectionAt,
+    section: ListKind,
     id: EntityId,
     row: Memo<Option<Row>>,
     opened: bool,
@@ -163,7 +162,7 @@ pub fn Intention(
                 }
             })}
             <details open=opened>
-                <Head doc=doc row=row at=at hidden=Signal::derive(move || doing.get() == Doing::Retitling)/>
+                <Head doc=doc row=row section=section hidden=Signal::derive(move || doing.get() == Doing::Retitling)/>
                 <div class="record-body">
                     <Words row=row/>
                     // Hidden rather than taken away while the person does something else, so that
@@ -177,7 +176,7 @@ pub fn Intention(
                         let withdraw = Signal::derive(move || offers.with(|o| o.withdraw.clone()));
                         let unassign = Signal::derive(move || offers.with(|o| o.unassign.clone()));
                         view! {
-                            <CrossOut doc=doc at=at intention=id title=title.into() withdraw=withdraw unassign=unassign
+                            <CrossOut doc=doc section=section intention=id title=title.into() withdraw=withdraw unassign=unassign
                                 ended=ended.into() close=Callback::new(move |()| back_from(cross))/>
                         }
                     })}
@@ -360,6 +359,7 @@ mod tests {
             title_is_cut: false,
             priority: None,
             about: None,
+            agent: None,
             hold_reason: None,
             tags: Vec::new(),
             lines: Vec::new(),

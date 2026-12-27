@@ -27,7 +27,7 @@ pub(crate) async fn print(cli: &Cli, paths: Paths, session: &str, follow: bool) 
     }
     let (client, _) = join(&paths, &autostart).await?;
     let held = client.while_connected(viewing.read(&client)).await?;
-    let line = line_of(&held.document(&page(&client)));
+    let line = line_of(&held.document_for_pane(&page(&client)));
     let mut out = std::io::stdout().lock();
     writeln!(out, "{line}").and_then(|()| out.flush()).context("writing the view on standard output")
 }

@@ -1,14 +1,14 @@
-//! An agent's tasks in the view: the section each stands in by its status, what a
-//! subagent is doing while a task of its is on hold, and what an agent that retired left on hold.
+//! An agent's tasks in the view: the section each stands in by its status, whose work the
+//! active tasks show while a subagent's task is on hold, and what an agent that retired left on hold.
 
 use super::*;
 
-/// The tasks assigned to an agent stand in three sections of its group, by the status of each
-/// (D287, "Active Tasks lists only what is being worked on now; what is next up for the
-/// session is its backlog, shown as a count"; D281, "A task on hold has the status on hold: it is
-/// in progress nowhere"): one it started, and one it submitted for review, among its active tasks;
-/// one it has yet to start, and one only proposed, in its backlog; and one it put on hold on hold,
-/// with the reason, until a release puts it in the backlog, and a start among the active tasks.
+/// The tasks assigned to an agent stand in three sections, by the status of each (D287, "Active
+/// Tasks lists only what is being worked on now; what is next up for the session is its backlog,
+/// shown as a count"; D281, "A task on hold has the status on hold: it is in progress nowhere"): one
+/// it started, and one it submitted for review, among its active tasks; one it has yet to start, and
+/// one only proposed, in its backlog; and one it put on hold on hold, with the reason, until a
+/// release puts it in the backlog, and a start among the active tasks.
 #[tokio::test]
 async fn an_agents_tasks_stand_among_its_active_tasks_in_its_backlog_or_on_hold() -> Result<()> {
     let t = two().await?;
@@ -26,8 +26,8 @@ async fn an_agents_tasks_stand_among_its_active_tasks_in_its_backlog_or_on_hold(
     let reason = "waits for the merge of pull request 12";
     ops::hold(&t.alpha, t.lead, parked, reason).await?;
 
-    // Each section of the tasks of the lead's group in alpha, the first: its rows' titles, each
-    // with its first tag, which says its status, or under On Hold with the reason of its hold.
+    // Each section of tasks: its rows' titles, each with its first tag, which says its status, or
+    // under On Hold with the reason of its hold.
     let sections = || async {
         let json = view(&t.alpha, Reader::Identity("tester")).await?;
         let listed = |section: &str| -> Vec<(String, String)> {
@@ -36,7 +36,7 @@ async fn an_agents_tasks_stand_among_its_active_tasks_in_its_backlog_or_on_hold(
                 let beside = if section == "on_hold" { &row["hold_reason"] } else { &row["tags"][0]["text"] };
                 (text(&row["title"]), text(beside))
             };
-            rows(&json, 0, section).iter().map(said).collect()
+            rows(&json, section).iter().map(said).collect()
         };
         anyhow::Ok((listed("active_tasks"), listed("backlog"), listed("on_hold")))
     };
@@ -56,40 +56,51 @@ async fn an_agents_tasks_stand_among_its_active_tasks_in_its_backlog_or_on_hold(
     Ok(())
 }
 
-/// A subagent's group says what it is doing, the first task it has in progress, and how many
-/// active tasks it has; and a task on hold is in progress nowhere (D281, "A task on hold has the
-/// status on hold: it is in progress nowhere"): put on hold, the task the subagent started is not
-/// what it is doing and is no active task of its, and started again, it is.
+/// The active tasks are divided by agent while the session's own agent and its subagent both work
+/// on one, and only then; and a task on hold is in progress nowhere (D281, "A task on hold has the
+/// status on hold: it is in progress nowhere"): the subagent's one task put on hold, the section is
+/// one list of the own agent's, whose rows name no one, and the task stands on hold under the
+/// subagent's name; started again, the two agents have each their own again.
 #[tokio::test]
-async fn a_subagent_is_not_doing_a_task_on_hold() -> Result<()> {
+async fn a_subagents_task_on_hold_is_no_work_the_active_tasks_are_divided_by() -> Result<()> {
     let t = two().await?;
-    let spec = CreateTask { title: "Retry on disconnect".into(), ..Default::default() };
-    let task = ops::create_task(&t.alpha, t.tester, spec).await?;
-    ops::start(&t.alpha, t.subagent, task, None).await?;
-    // The tags of the subagent's group, the third: its role, its project, then what it is doing
-    // and how many active tasks it has.
-    let tags = || async {
+    let own = t.assigned("Retry on disconnect", false, false).await?;
+    ops::start(&t.alpha, t.lead, own, None).await?;
+    let theirs = CreateTask { title: "Draw the panel".into(), ..Default::default() };
+    let theirs = ops::create_task(&t.alpha, t.tester, theirs).await?;
+    ops::start(&t.alpha, t.subagent, theirs, None).await?;
+    // The active tasks: the agents they are divided by, each with its rows' titles, and the rows of
+    // the section itself, each with the agent it names; then the rows on hold, the same.
+    let shown = || async {
         let json = view(&t.alpha, Reader::Identity("tester")).await?;
-        let tags = json["principals"][2]["tags"].as_array().cloned().unwrap_or_default();
-        anyhow::Ok(tags.iter().filter_map(|tag| tag["text"].as_str().map(str::to_string)).collect::<Vec<_>>())
+        let named = |rows: &Value| -> Vec<Value> {
+            rows.as_array().into_iter().flatten().map(|r| json!([r["title"], r["agent"]["name"]])).collect()
+        };
+        let active = section(&json, "active_tasks");
+        let agents: Vec<Value> = (active["agents"].as_array().into_iter().flatten())
+            .map(|agent| json!([agent["title"], named(&agent["records"])]))
+            .collect();
+        anyhow::Ok(json!([agents, named(&active["records"]), named(&section(&json, "on_hold")["records"])]))
     };
-    assert_eq!(tags().await?, ["implementer", "alpha", "Retry on disconnect", "1 active task"]);
-    ops::hold(&t.alpha, t.subagent, task, "waits for the merge of pull request 12").await?;
-    assert_eq!(tags().await?, ["implementer", "alpha", "no active tasks"]);
-    ops::start(&t.alpha, t.subagent, task, None).await?;
-    assert_eq!(tags().await?, ["implementer", "alpha", "Retry on disconnect", "1 active task"]);
+    let both =
+        json!([[["lead-sam", [["Retry on disconnect", null]]], ["impl-sam", [["Draw the panel", null]]]], [], []]);
+    assert_eq!(shown().await?, both);
+    ops::hold(&t.alpha, t.subagent, theirs, "waits for the merge of pull request 12").await?;
+    assert_eq!(shown().await?, json!([[], [["Retry on disconnect", null]], [["Draw the panel", "impl-sam"]]]));
+    ops::start(&t.alpha, t.subagent, theirs, None).await?;
+    assert_eq!(shown().await?, both);
     Ok(())
 }
 
 /// A task an agent left on hold when its job ended stays in the session's view until someone
 /// finishes it (D284, "The session view is the agent's status panel: Active Tasks, On Hold, and
 /// under Waiting On You what its agents actually wait on the person for"). An implementer puts its
-/// task on hold for a merge and retires: the view keeps a group for it, after the others, with the
-/// task under On Hold and its reason, and nothing else of it, not the task it left in progress, the
-/// one it had yet to start or the question it asked. The view listens to the tasks of the session's
-/// retired principals as one read, and to no working set of theirs: the lead marking the task done
-/// wakes it, and the group is gone; and a hold put on the task left in progress brings the group
-/// back with that task.
+/// task on hold for a merge and retires: the view keeps the task under On Hold, with its reason and
+/// the implementer's name, and nothing else of the implementer's, not the task it left in progress,
+/// the one it had yet to start or the question it asked. The view listens to the tasks of the
+/// session's retired principals as one read, and to no working set of theirs: the lead marking the
+/// task done wakes it, and the section is gone; and a hold put on the task left in progress brings
+/// that task into it.
 #[tokio::test]
 async fn a_task_a_retired_agent_left_on_hold_stays_in_the_view_until_it_is_finished() -> Result<()> {
     let t = two().await?;
@@ -110,29 +121,18 @@ async fn a_task_a_retired_agent_left_on_hold_stays_in_the_view_until_it_is_finis
     ops::post_message(&t.alpha, t.subagent, "Is the backoff doubled?", MessagePriority::Next, asking(t.tester)).await?;
     ops::retire_principal(&t.alpha, "impl-sam").await?;
 
-    // The groups of the view by name, and of the retired implementer's, the third where it has
-    // one, its tags, its sections and its rows' titles.
+    // The kinds of the view's sections, less the active intentions, and the rows on hold.
     let shown = || async {
         let json = view(&t.alpha, Reader::Identity("tester")).await?;
-        let texts = |values: &Value, key: &str| -> Vec<String> {
-            values.as_array().into_iter().flatten().filter_map(|v| v[key].as_str().map(str::to_string)).collect()
-        };
-        let left = &json["principals"][2];
-        let rows = rows(&json, 2, "on_hold").into_iter().cloned().collect::<Vec<_>>();
-        anyhow::Ok((
-            texts(&json["principals"], "title"),
-            texts(&left["tags"], "text"),
-            texts(&left["sections"], "section"),
-            rows,
-        ))
+        let kinds: Vec<Value> =
+            json["sections"].as_array().into_iter().flatten().skip(1).map(|s| s["section"].clone()).collect();
+        anyhow::Ok((kinds, rows(&json, "on_hold").into_iter().cloned().collect::<Vec<_>>()))
     };
-    let (groups, tags, sections, rows) = shown().await?;
-    assert_eq!(groups, ["lead-sam", "lead-sam", "impl-sam"]);
-    assert_eq!(tags, ["implementer", "alpha", "no active tasks"]);
-    assert_eq!(sections, ["on_hold"], "nothing else of a retired principal's is shown");
-    let [row] = &rows[..] else { panic!("the one task it left on hold: {rows:?}") };
+    let (kinds, on_hold) = shown().await?;
+    assert_eq!(kinds, ["on_hold"], "nothing else of a retired principal's is shown");
+    let [row] = &on_hold[..] else { panic!("the one task it left on hold: {on_hold:?}") };
     assert_eq!((&row["title"], &row["hold_reason"]), (&json!("Draw the panel"), &json!(waits)));
-    assert_eq!(row["lines"], json!([format!("On hold: {waits}")]));
+    assert_eq!((&row["agent"]["name"], &row["lines"]), (&json!("impl-sam"), &json!([format!("On hold: {waits}")])));
 
     let reads = session_view::read(&t.alpha, "s1", Reader::Identity("tester")).await?.live_reads();
     let left_tasks = LiveRead::TasksAssignedToAny(BTreeSet::from([t.subagent]));
@@ -146,12 +146,11 @@ async fn a_task_a_retired_agent_left_on_hold_stays_in_the_view_until_it_is_finis
     }
     ops::transition(&t.alpha, t.lead, parked, Verb::Done, None).await?;
     assert_eq!(following.next().await, Some(left_tasks.clone()), "the task alone changed");
-    assert_eq!(shown().await?.0, ["lead-sam", "lead-sam"], "finished, it is gone, and its agent's group with it");
+    assert_eq!(shown().await?.0, [] as [&str; 0], "finished, it is gone, and the section with it");
 
     ops::hold(&t.alpha, t.lead, under_way, "waits for an agent to take it up").await?;
     assert_eq!(following.next().await, Some(left_tasks), "the task alone changed");
-    let (groups, _, sections, rows) = shown().await?;
-    assert_eq!((groups.len(), sections), (3, vec!["on_hold".to_string()]));
-    assert_eq!(rows.iter().map(|row| &row["title"]).collect::<Vec<_>>(), [&json!("Retry on disconnect")]);
+    let on_hold = shown().await?.1;
+    assert_eq!(on_hold.iter().map(|row| &row["title"]).collect::<Vec<_>>(), [&json!("Retry on disconnect")]);
     Ok(())
 }

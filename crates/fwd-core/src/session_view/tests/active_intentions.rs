@@ -3,19 +3,19 @@
 
 use super::*;
 
-/// The session's active intentions stand at the document's root, before its principals, above
-/// everything else; with none assigned the section is there all the same, saying so, and what could
-/// not be read is said by count.
+/// The session's active intentions stand first in the document, above everything else; with none
+/// assigned the section is there all the same, saying so, and what could not be read is said by
+/// count.
 #[test]
 fn the_sessions_active_intentions_stand_first_and_say_so_when_there_are_none() {
-    let mut view = held(vec![holding(20, "lead-sam", "main", Vec::new(), 0)], person(&[]));
+    let mut view = held(vec![holding(20, "lead-sam", "main", Vec::new())], person(&[]));
     let none = printed(&view.document(PAGE));
     assert_eq!(
         none["sections"],
         json!([{
             "section": "active_intentions", "prominence": "primary", "title": "Active Intentions",
             "lines": ["No active intentions recorded for this session yet."], "shown": 0, "of": 0, "more": null,
-            "records": [],
+            "records": [], "agents": [],
         }])
     );
     view.unreadable_intentions = 1;

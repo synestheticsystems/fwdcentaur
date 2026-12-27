@@ -14,8 +14,8 @@ fn a_question_where_the_person_has_no_principal_of_their_own_has_no_answer_and_s
     let mut shared = person(&[]);
     shared.principals.remove(&project(1).record);
     shared.shared.push(project(1));
-    let json = printed(&held(vec![holding(20, "lead-sam", "main", sections, 0)], shared).document(PAGE));
-    let rows = &json["principals"][0]["sections"][0]["records"];
+    let json = printed(&held(vec![holding(20, "lead-sam", "main", sections)], shared).document(PAGE));
+    let rows = &list(&json, "waits_on_you")["records"];
     assert_eq!(rows[0]["actions"], json!([]));
     assert_eq!(
         rows[0]["lines"],
@@ -33,7 +33,7 @@ fn a_question_where_the_person_has_no_principal_of_their_own_has_no_answer_and_s
         json!(["More than one person is named tester in beta: what they are asked there is not counted as waiting on you, and none of it can be answered here."])
     );
     // By their name, in a project where the name is no principal of theirs, it asks someone else.
-    assert_eq!(json["principals"][0]["sections"][1]["records"][0]["tags"][0]["text"], "to tester");
+    assert_eq!(list(&json, "waits_on_others")["records"][0]["tags"][0]["text"], "to tester");
 }
 
 /// A row's lines never repeat its title: a short question, whose title is its whole text, opens
@@ -46,8 +46,8 @@ fn a_title_that_holds_the_whole_text_is_not_said_again_beneath_it() {
     let mut long = ask(11, by(to(1)), 0);
     long.text = Some("Should the primer name the page? It costs every session about forty characters.".into());
     let sections = vec![section(SectionKind::YouAsked, vec![short, long])];
-    let json = printed(&held(vec![holding(20, "lead-sam", "main", sections, 0)], person(&[])).document(PAGE));
-    let rows = &json["principals"][0]["sections"][0]["records"];
+    let json = printed(&held(vec![holding(20, "lead-sam", "main", sections)], person(&[])).document(PAGE));
+    let rows = &list(&json, "waits_on_you")["records"];
     assert_eq!(rows[0]["title"], "May I cap the backoff at two seconds?");
     assert_eq!(rows[0]["lines"], json!([]));
     assert_eq!(rows[0]["actions"][0]["label"], "Answer");
@@ -81,8 +81,8 @@ fn a_question_that_goes_on_after_its_first_line_is_titled_by_that_line_whole() {
         question(13, code_first),
     ];
     let sections = vec![section(SectionKind::YouAsked, questions)];
-    let json = printed(&held(vec![holding(20, "lead-sam", "main", sections, 0)], person(&[])).document(PAGE));
-    let rows = &json["principals"][0]["sections"][0]["records"];
+    let json = printed(&held(vec![holding(20, "lead-sam", "main", sections)], person(&[])).document(PAGE));
+    let rows = &list(&json, "waits_on_you")["records"];
     assert_eq!(
         (&rows[0]["title"], &rows[0]["lines"], &rows[0]["title_is_cut"]),
         (&json!(first), &json!([rest]), &json!(false))
@@ -114,8 +114,8 @@ fn only_a_title_cut_from_the_text_its_first_line_holds_says_it_is_cut() {
     retry.title = "Retry on disconnect".into();
     let sections =
         vec![section(SectionKind::YouAsked, vec![long, short, unread]), section(SectionKind::Assigned, vec![retry])];
-    let json = printed(&held(vec![holding(20, "lead-sam", "main", sections, 0)], person(&[])).document(PAGE));
-    let rows: Vec<(&str, &str, bool)> = json["principals"][0]["sections"]
+    let json = printed(&held(vec![holding(20, "lead-sam", "main", sections)], person(&[])).document(PAGE));
+    let rows: Vec<(&str, &str, bool)> = json["sections"]
         .as_array()
         .unwrap()
         .iter()
@@ -153,12 +153,9 @@ fn only_a_question_asked_about_a_task_carries_the_task_it_is_about() {
         section(SectionKind::YouAsked, vec![about_a_task, ask(11, by(to(1)), 0)]),
         section(SectionKind::Assigned, vec![task(40, TaskStatus::InProgress, "", 0)]),
     ];
-    let json = printed(&held(vec![holding(20, "lead-sam", "main", sections, 0)], person(&[])).document(PAGE));
-    let rows = &json["principals"][0]["sections"];
-    assert_eq!(
-        rows[0]["records"][0]["about"],
-        json!({"title": "something fwd cannot find", "tone": null, "path": null})
-    );
-    assert_eq!(rows[0]["records"][1]["about"], Value::Null);
-    assert_eq!(rows[1]["records"][0]["about"], Value::Null);
+    let json = printed(&held(vec![holding(20, "lead-sam", "main", sections)], person(&[])).document(PAGE));
+    let asked = &list(&json, "waits_on_you")["records"];
+    assert_eq!(asked[0]["about"], json!({"title": "something fwd cannot find", "tone": null, "path": null}));
+    assert_eq!(asked[1]["about"], Value::Null);
+    assert_eq!(list(&json, "active_tasks")["records"][0]["about"], Value::Null);
 }

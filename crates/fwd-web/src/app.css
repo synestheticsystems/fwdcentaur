@@ -751,21 +751,20 @@ table.list.decisions td.title { width: 34%; }
 @media (min-width: 761px) {
   .companion { border-inline: 1px solid var(--line); }
 }
-/* The document's words, each a Markdown block, and what is said of the whole view, a section or a
-   principal, quieter than what they hold. */
+/* The document's words, each a Markdown block, and what is said of the whole view or of a section,
+   quieter than what they hold. */
 .companion .md > :last-child { margin-bottom: 0; }
 .companion .md + .md { margin-top: 8px; }
 .companion .md code, .companion .md pre { font-family: var(--mono); font-size: var(--code-size); }
 .companion .md pre { margin: 0 0 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .companion .md ul, .companion .md ol { margin: 0 0 8px; padding-left: 20px; }
-.document-lines, .principal-lines { margin-bottom: 14px; color: var(--muted); }
-.section-lines { display: block; padding: 2px var(--record-pad) 4px var(--record-inset); color: var(--muted); font-size: calc(13rem / 14); }
-a.section-lines { color: var(--accent); }
-/* The session's Active Intentions, one plain list; after a bit of vertical whitespace, each
-   principal's sections, whose records stand apart. A principal's name, role and project head its
-   sections, small and quiet, only when the session has more than one. */
+.document-lines { margin-bottom: 14px; color: var(--muted); }
+.section-lines { padding: 2px var(--record-pad) 4px var(--record-inset); color: var(--muted); font-size: calc(13rem / 14); }
+/* The session's Active Intentions, one plain list; after a bit of vertical whitespace and a rule,
+   the sections of what its agents hold, whose records stand apart. */
 .companion-section h2 { margin-bottom: 7px; font-size: 1rem; }
 .companion-section + .companion-section { margin-top: 20px; }
+.companion-section.primary + .companion-section { margin-top: 26px; padding-top: 12px; border-top: 1px solid var(--line); }
 /* A section the document marks collapsed (companion/section.rs), the backlog and the tasks on
    hold, is collapsible: its heading with the count of what it holds, which expands and collapses
    it, behind the caret a record has. Collapsed, it is that one line, and a collapsible section
@@ -785,16 +784,16 @@ a.section-lines { color: var(--accent); }
 .section-toggle .pill { font-weight: 400; }
 .companion-section.collapsed h2 { margin-bottom: 0; }
 .companion-section.collapsed + .companion-section.collapsible { margin-top: 8px; }
-.principal { margin-top: 26px; padding-top: 12px; border-top: 1px solid var(--line); }
-/* The groups of the session's subagents, under those of its own thread: indented behind a rule,
-   as what hangs beneath a row is elsewhere on the page. */
-.subagents { margin: 26px 0 0 2px; padding-left: 12px; border-left: 2px solid var(--line); }
-.subagents > .principal:first-child { margin-top: 0; padding-top: 0; border-top: 0; }
-.principal-header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; margin-bottom: 17px; color: var(--muted); }
-.principal-header h2 { font-size: calc(12rem / 14); font-weight: 400; overflow-wrap: anywhere; }
-.principal-tags { margin-left: auto; text-align: right; font-size: calc(11rem / 14); }
 .companion .records { list-style: none; margin: 0; padding: 0; }
 .companion-section:not(.primary) .records > li + li { border-top: 1px solid var(--line); }
+/* Where a section is divided by agent (companion/section.rs), the agent's name over its records,
+   smaller than the section's heading, in the ink colour and heavier than the titles under it, with
+   more room above each agent after the first, so that the eye finds where an agent begins. What
+   the agent is stands at the right, small and muted. */
+.agent-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; padding: 4px var(--record-pad) 5px; color: var(--muted); }
+.companion-section:not(.primary) .records > li + .agent-heading { margin-top: 16px; border-top: 0; }
+.agent-heading h3 { color: var(--ink); font-size: calc(12rem / 14); font-weight: 600; overflow-wrap: anywhere; }
+.agent-tags { margin-left: auto; text-align: right; font-size: calc(11rem / 14); }
 /* A record's line: the caret, the mark of its kind, the title, which opens it, and its tags at the
    right of the title's last line, 12 px from it at the least, so that an age does not read as the
    end of a title; an age is never broken across two lines. Its title's words can be selected
@@ -842,6 +841,10 @@ details[open] > summary .open-title, .open-title > p:first-child { display: inli
 .row-tags { max-width: 16em; }
 .row-tags:empty { display: none; }
 .row-tags time { white-space: nowrap; }
+/* Whose row it is, where the document says so (companion/record.rs, `Tags`): the agent's name in a
+   lozenge smaller and quieter than any other, first among the row's tags, cut with an ellipsis
+   where it is long. */
+.row-agent { display: inline-block; max-width: 11em; margin-right: 6px; padding: 0 6px; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; color: var(--muted); font-size: calc(10rem / 14); line-height: calc(14em / 10); text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
 /* A row of On Hold reads in one direction (companion/record.rs, `Head`): its title takes
    the line's width after the caret and the mark, and under it, where the title's text starts,
    stand the first words of the reason of its hold, smaller and muted, on two lines at the most in

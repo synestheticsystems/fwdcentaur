@@ -13,9 +13,8 @@
 //! stands in its place meanwhile.
 
 use crate::companion::record::kind_mark;
-use crate::companion::section::SectionAt;
 use ankurah::EntityId;
-use fwd_core::session_view::RowKind;
+use fwd_core::session_view::{ListKind, RowKind};
 use leptos::prelude::*;
 use std::collections::BTreeMap;
 
@@ -43,7 +42,7 @@ pub struct Removal {
 /// Where a row stands: in which section, and at which place in the rows that section draws.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Place {
-    at: SectionAt,
+    section: ListKind,
     index: usize,
 }
 
@@ -117,11 +116,11 @@ impl Removals {
         done
     }
 
-    /// The rows the section `at` draws, `listed` being those the document lists: each removal from
-    /// it whose row the document no longer lists put back at its place.
-    pub fn in_place(&self, at: SectionAt, mut listed: Vec<EntityId>) -> Vec<EntityId> {
+    /// The rows the section `section` draws, `listed` being those the document lists: each removal
+    /// from it whose row the document no longer lists put back at its place.
+    pub fn in_place(&self, section: ListKind, mut listed: Vec<EntityId>) -> Vec<EntityId> {
         let mut gone: Vec<(usize, EntityId)> = (self.0.iter())
-            .filter(|(id, r)| r.place.at == at && !listed.contains(id))
+            .filter(|(id, r)| r.place.section == section && !listed.contains(id))
             .map(|(id, r)| (r.place.index, *id))
             .collect();
         // Put back in the order they stood, each at a place counted among those before it.
@@ -132,11 +131,11 @@ impl Removals {
         listed
     }
 
-    /// Where the row of `intention` stands in the section `at`, `listed` being the rows the
+    /// Where the row of `intention` stands in the section `section`, `listed` being the rows the
     /// document lists there.
-    pub fn place_of(&self, at: SectionAt, listed: Vec<EntityId>, intention: EntityId) -> Place {
-        let drawn = self.in_place(at, listed);
-        Place { at, index: drawn.iter().position(|id| *id == intention).unwrap_or(drawn.len()) }
+    pub fn place_of(&self, section: ListKind, listed: Vec<EntityId>, intention: EntityId) -> Place {
+        let drawn = self.in_place(section, listed);
+        Place { section, index: drawn.iter().position(|id| *id == intention).unwrap_or(drawn.len()) }
     }
 }
 
@@ -196,15 +195,12 @@ pub fn RemovalReceipt(intention: EntityId) -> impl IntoView {
 mod tests {
     use super::*;
     use anyhow::anyhow;
-    use fwd_core::session_view::ListKind;
 
     fn id(n: u8) -> EntityId {
         EntityId::from_bytes([n; 32])
     }
 
-    fn intentions() -> SectionAt {
-        SectionAt::root(ListKind::ActiveIntentions)
-    }
+    const INTENTIONS: ListKind = ListKind::ActiveIntentions;
 
     const TITLE: &str = "Readers keep their place";
 
@@ -215,22 +211,18 @@ mod tests {
     fn a_removal_the_daemon_has_stands_where_its_row_stood_until_the_person_dismisses_it() {
         let (first, removed, last) = (id(1), id(2), id(3));
         let mut removals = Removals::default();
-        let place = removals.place_of(intentions(), vec![first, removed, last], removed);
+        let place = removals.place_of(INTENTIONS, vec![first, removed, last], removed);
         assert!(removals.start(removed, place, TITLE.into(), Some("Only the list page.".into())));
         assert!(!removals.start(removed, place, TITLE.into(), None), "sent twice");
         assert!(!removals.stands_for(removed, true, 1), "the row shows it being sent");
         removals.end(removed, Ok(()), 1);
         assert!(removals.stands_for(removed, true, 1), "made, before the view is read again");
-        assert_eq!(removals.in_place(intentions(), vec![first, last]), [first, removed, last], "where its row stood");
-        assert_eq!(
-            removals.in_place(SectionAt::root(ListKind::ActiveTasks), vec![first]),
-            [first],
-            "in its own section alone"
-        );
+        assert_eq!(removals.in_place(INTENTIONS, vec![first, last]), [first, removed, last], "where its row stood");
+        assert_eq!(removals.in_place(ListKind::ActiveTasks, vec![first]), [first], "in its own section alone");
         let kept = removals.get(removed).expect("the removal is kept");
         assert_eq!((kept.title.as_str(), kept.reason.as_deref()), (TITLE, Some("Only the list page.")));
         removals.dismiss(removed);
-        assert_eq!(removals.in_place(intentions(), vec![first, last]), [first, last], "kept once dismissed");
+        assert_eq!(removals.in_place(INTENTIONS, vec![first, last]), [first, last], "kept once dismissed");
     }
 
     /// A removal that failed leaves the row as it is while the document lists it, the row saying
@@ -240,12 +232,12 @@ mod tests {
     fn a_removal_that_failed_keeps_the_persons_reason_and_why_once_its_row_is_gone() {
         let (removed, other) = (id(1), id(2));
         let mut removals = Removals::default();
-        let place = removals.place_of(intentions(), vec![removed, other], removed);
+        let place = removals.place_of(INTENTIONS, vec![removed, other], removed);
         removals.start(removed, place, TITLE.into(), Some("Only the list page.".into()));
         removals.end(removed, Err(anyhow!("it may or may not have reached the daemon")), 1);
         assert!(!removals.stands_for(removed, true, 2), "the row shows why while it is listed");
         assert!(removals.stands_for(removed, false, 2));
-        assert_eq!(removals.in_place(intentions(), vec![other]), [removed, other]);
+        assert_eq!(removals.in_place(INTENTIONS, vec![other]), [removed, other]);
         let kept = removals.get(removed).expect("the removal is kept");
         assert_eq!(kept.reason.as_deref(), Some("Only the list page."));
         assert!(
@@ -262,7 +254,7 @@ mod tests {
     fn a_removal_is_done_with_once_a_read_begun_since_lists_its_row() {
         let (removed, other) = (id(1), id(2));
         let mut removals = Removals::default();
-        let place = removals.place_of(intentions(), vec![removed, other], removed);
+        let place = removals.place_of(INTENTIONS, vec![removed, other], removed);
         removals.start(removed, place, TITLE.into(), None);
         assert!(!removals.saw(removed, true, 3), "being sent, it ends nothing");
         removals.end(removed, Ok(()), 4);
@@ -272,7 +264,7 @@ mod tests {
         assert!(!removals.stands_for(removed, true, 5), "the row back shows, not the removal");
         assert!(removals.saw(removed, true, 5), "and the removal is done with");
         assert!(removals.get(removed).is_none());
-        assert_eq!(removals.in_place(intentions(), vec![removed, other]), [removed, other]);
+        assert_eq!(removals.in_place(INTENTIONS, vec![removed, other]), [removed, other]);
     }
 
     /// A removal the daemon has stands where its row was while reads begun since find the row gone,
@@ -281,12 +273,12 @@ mod tests {
     fn a_removal_stands_where_its_row_was_until_a_later_read_lists_it() {
         let (removed, other) = (id(1), id(2));
         let mut removals = Removals::default();
-        let place = removals.place_of(intentions(), vec![removed, other], removed);
+        let place = removals.place_of(INTENTIONS, vec![removed, other], removed);
         removals.start(removed, place, TITLE.into(), None);
         removals.end(removed, Ok(()), 1);
         assert!(!removals.saw(removed, false, 2));
         assert!(removals.stands_for(removed, false, 2));
-        assert_eq!(removals.in_place(intentions(), vec![other]), [removed, other]);
+        assert_eq!(removals.in_place(INTENTIONS, vec![other]), [removed, other]);
         assert!(removals.saw(removed, true, 3));
         assert!(removals.get(removed).is_none());
     }
@@ -297,13 +289,13 @@ mod tests {
     fn rows_removed_one_after_another_each_go_back_where_they_stood() {
         let [a, b, c, d, e] = [1, 2, 3, 4, 5].map(id);
         let mut removals = Removals::default();
-        let place = removals.place_of(intentions(), vec![a, b, c, d, e], b);
+        let place = removals.place_of(INTENTIONS, vec![a, b, c, d, e], b);
         removals.start(b, place, TITLE.into(), None);
         removals.end(b, Ok(()), 1);
-        let place = removals.place_of(intentions(), vec![a, c, d, e], d);
+        let place = removals.place_of(INTENTIONS, vec![a, c, d, e], d);
         removals.start(d, place, TITLE.into(), None);
         removals.end(d, Ok(()), 2);
-        assert_eq!(removals.in_place(intentions(), vec![a, c, e]), [a, b, c, d, e]);
-        assert_eq!(removals.in_place(intentions(), vec![e]), [e, b, d], "at the end, where fewer rows are left");
+        assert_eq!(removals.in_place(INTENTIONS, vec![a, c, e]), [a, b, c, d, e]);
+        assert_eq!(removals.in_place(INTENTIONS, vec![e]), [e, b, d], "at the end, where fewer rows are left");
     }
 }

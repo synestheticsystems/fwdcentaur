@@ -1,9 +1,10 @@
 //! The two kinds of string the view's document holds, so that whatever draws it can trust them: a
-//! title, a tag's text, the first words of the reason of a hold or a byline is plain text on one
-//! line, and each of `lines` one Markdown block. Neither holds a control character but the newline
-//! between a block's own lines, nor a bidirectional embedding, override or isolate, since a pane
-//! renders the strings as they are and those would draw a text as something other than it is. Each
-//! kind has a cap, so that the document's size is bounded whatever the records hold.
+//! title, a principal's name, a tag's text, the first words of the reason of a hold or a byline is
+//! plain text on one line, and each of `lines` one Markdown block. Neither holds a control
+//! character but the newline between a block's own lines, nor a bidirectional embedding, override
+//! or isolate, since a pane renders the strings as they are and those would draw a text as
+//! something other than it is. Each kind has a cap, so that the document's size is bounded whatever
+//! the records hold.
 
 mod cited;
 mod markdown;
@@ -15,7 +16,7 @@ use crate::references::code_ranges;
 /// How many characters of a record's own text the view shows: past it the text is cut, saying so,
 /// so that one long task or question cannot crowd out the rest of the document.
 pub(super) const TEXT_LIMIT: usize = 1_500;
-/// How many characters of a principal's or a record's title the view shows.
+/// How many characters of a principal's name or a record's title the view shows.
 pub(super) const TITLE_LIMIT: usize = 200;
 /// How many characters of a tag's text the view shows.
 pub(super) const TAG_LIMIT: usize = 80;

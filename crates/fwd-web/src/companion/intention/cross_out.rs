@@ -16,12 +16,11 @@
 use super::removals::{Removals, Standing};
 use super::{placed, stamp, Offer, Unassign, Withdraw};
 use crate::companion::follow::ReadCount;
-use crate::companion::section::SectionAt;
 use crate::companion::Connected;
 use crate::session;
 use ankurah::EntityId;
 use fwd_core::intentions;
-use fwd_core::session_view::Document;
+use fwd_core::session_view::{Document, ListKind};
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::spawn_local;
@@ -154,14 +153,14 @@ impl Form {
     }
 }
 
-/// The form that crosses out the intention `intention`, titled `title`, of the section `at` of the
-/// document `doc`, offering to withdraw it as `withdraw` says and to remove it from this session as
-/// `unassign` says, where the row offers each, `ended` saying whether it has ended. `close` puts the
-/// row back at rest.
+/// The form that crosses out the intention `intention`, titled `title`, of the section `section` of
+/// the document `doc`, offering to withdraw it as `withdraw` says and to remove it from this
+/// session as `unassign` says, where the row offers each, `ended` saying whether it has ended.
+/// `close` puts the row back at rest.
 #[component]
 pub fn CrossOut(
     doc: Signal<Option<Document>>,
-    at: SectionAt,
+    section: ListKind,
     intention: EntityId,
     title: Signal<String>,
     withdraw: Signal<Option<Withdraw>>,
@@ -220,12 +219,12 @@ pub fn CrossOut(
                 let Some(Unassign { offer, from }) = unassign.get_untracked() else { return };
                 let note = reason.get_untracked();
                 let listed: Vec<EntityId> = doc.with_untracked(|d| {
-                    let section = d.as_ref().and_then(|d| at.find(d));
-                    section.map(|s| s.records.iter().map(|r| r.id).collect()).unwrap_or_default()
+                    let listing = d.as_ref().and_then(|d| d.section(section));
+                    listing.map(|s| s.records.iter().map(|r| r.id).collect()).unwrap_or_default()
                 });
                 let given = Some(note.trim()).filter(|n| !n.is_empty()).map(str::to_string);
                 let started = removals.try_update(|r| {
-                    let place = r.place_of(at, listed, intention);
+                    let place = r.place_of(section, listed, intention);
                     r.start(intention, place, title.get_untracked(), given)
                 });
                 if started != Some(true) {

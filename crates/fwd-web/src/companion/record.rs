@@ -1,6 +1,7 @@
 //! One record of the companion view: a small quiet mark for the kind of thing it is, its title,
 //! which opens it, under the title the lozenge of the task it is about, where it is about one, and
-//! its tags, smaller, at the right of the title's last line, or of the lozenge's; opened, its
+//! its tags, smaller, at the right of the title's last line, or of the lozenge's, the first of them,
+//! where the document says whose row it is, the agent's name in a small muted lozenge; opened, its
 //! lines, an intention's attribution at the right, smaller and quieter (Daniel, D227: "the Name and
 //! the date of any citations should be to the right side, smaller, subtler. Attribution is
 //! secondary to the context, not primary"), then what the person can do with it: with an intention,
@@ -19,14 +20,13 @@ use super::answer::Answer;
 use super::follow::ReadCount;
 use super::intention::{Intention, RemovalReceipt, Removals};
 use super::markdown;
-use super::section::SectionAt;
 use super::Minute;
 use crate::fmt::{self, CopyId};
 use crate::lozenges;
 use ankurah::EntityId;
 use fwd_core::model::{MessagePriority, TaskStatus};
 use fwd_core::session_view::{
-    status_words, About, Act, Byline, Document, Freshness, Input, ListKind, Row, RowKind, Tag, Tone, TOUCHED,
+    status_words, About, Act, Byline, Document, Freshness, Input, ListKind, Row, RowAgent, RowKind, Tag, Tone, TOUCHED,
 };
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
@@ -35,15 +35,15 @@ use wasm_bindgen::JsCast;
 /// arrow after it says the page opens in a new tab.
 const OPEN: &str = "open";
 
-/// The record `id` of the section `at` of the document `doc` shows, open from the start when
+/// The record `id` of the section `section` of the document `doc` shows, open from the start when
 /// `opened`: an intention with what the person can do with it (`intention.rs`), a question or a
 /// task with its Answer or the link to its page, or, where the person removed an intention from
 /// this session, the removal, in the row's place (`intention/removals.rs`).
 #[component]
-pub fn Record(doc: Signal<Option<Document>>, at: SectionAt, id: EntityId, opened: bool) -> impl IntoView {
+pub fn Record(doc: Signal<Option<Document>>, section: ListKind, id: EntityId, opened: bool) -> impl IntoView {
     let removals = expect_context::<RwSignal<Removals>>();
     let count = expect_context::<Signal<ReadCount>>();
-    let row = Memo::new(move |_| doc.with(|d| d.as_ref().and_then(|d| at.row(d, id)).cloned()));
+    let row = Memo::new(move |_| doc.with(|d| row_in(d.as_ref()?, section, id).cloned()));
     let kind = Memo::new(move |_| row.with(|r| r.as_ref().map(|r| r.kind)));
     // The read that gave the document the row is looked up in.
     let read = Memo::new(move |_| count.with(|c| c.shown));
@@ -59,14 +59,20 @@ pub fn Record(doc: Signal<Option<Document>>, at: SectionAt, id: EntityId, opened
     move || match (removed.get(), kind.get()) {
         (true, _) => view! { <RemovalReceipt intention=id/> }.into_any(),
         (false, Some(RowKind::Intention)) => {
-            view! { <Intention doc=doc at=at id=id row=row opened=opened/> }.into_any()
+            view! { <Intention doc=doc section=section id=id row=row opened=opened/> }.into_any()
         }
         (false, Some(RowKind::Ask | RowKind::Task)) => {
-            view! { <QuestionOrTask doc=doc at=at id=id row=row opened=opened/> }.into_any()
+            view! { <QuestionOrTask doc=doc section=section id=id row=row opened=opened/> }.into_any()
         }
         // Gone from the document, and no removal keeps its place.
         (false, None) => ().into_any(),
     }
+}
+
+/// The row of the record `id` in the section `section` of `document`, under whichever agent it
+/// stands there.
+fn row_in(document: &Document, section: ListKind, id: EntityId) -> Option<&Row> {
+    document.section(section)?.rows().find(|r| r.id == id)
 }
 
 /// The record `id`, a question or a task, as `row` says it: opened, its words, then a question's
@@ -74,7 +80,7 @@ pub fn Record(doc: Signal<Option<Document>>, at: SectionAt, id: EntityId, opened
 #[component]
 fn QuestionOrTask(
     doc: Signal<Option<Document>>,
-    at: SectionAt,
+    section: ListKind,
     id: EntityId,
     row: Memo<Option<Row>>,
     opened: bool,
@@ -91,7 +97,7 @@ fn QuestionOrTask(
     view! {
         <li class="record">
             <details open=opened>
-                <Head doc=doc row=row at=at hidden=false/>
+                <Head doc=doc row=row section=section hidden=false/>
                 <div class="record-body">
                     <Words row=row/>
                     {move || match answer.get() {
@@ -114,7 +120,7 @@ fn QuestionOrTask(
 
 /// A record's line, which opens and closes it: its caret, the mark of its kind, how soon a question
 /// that waits on the person wants its answer ([`priority_lozenge`]), its title, the lozenge of the
-/// task it is about, and its tags, in the section `at`, as `row` says them, the task's lozenge
+/// task it is about, and its tags, in the section `section`, as `row` says them, the task's lozenge
 /// leading into the page `doc` names; out of sight while something takes its place, as `hidden`
 /// says. The first words of the reason of a task's hold, where the row carries them
 /// (`Row::hold_reason`), are an element of their own, after the title, which the stylesheet puts
@@ -123,7 +129,7 @@ fn QuestionOrTask(
 pub(super) fn Head(
     doc: Signal<Option<Document>>,
     row: Memo<Option<Row>>,
-    at: SectionAt,
+    section: ListKind,
     #[prop(into)] hidden: Signal<bool>,
 ) -> impl IntoView {
     let kind = Memo::new(move |_| row.with(|r| r.as_ref().map(|r| r.kind)));
@@ -133,7 +139,8 @@ pub(super) fn Head(
     });
     let priority = Memo::new(move |_| row.with(|r| r.as_ref().and_then(|r| r.priority)));
     let title = Memo::new(move |_| row.with(|r| r.as_ref().map(|r| r.title.clone()).unwrap_or_default()));
-    let tags = Memo::new(move |_| row.with(|r| r.as_ref().map(|r| shown_tags(at.kind, r)).unwrap_or_default()));
+    let tags = Memo::new(move |_| row.with(|r| r.as_ref().map(|r| shown_tags(section, r)).unwrap_or_default()));
+    let agent = Memo::new(move |_| row.with(|r| r.as_ref().and_then(|r| r.agent.clone())));
     let reason = Memo::new(move |_| row.with(|r| r.as_ref().and_then(|r| r.hold_reason.clone())));
     let cut = Memo::new(move |_| row.with(|r| r.as_ref().is_some_and(|r| r.title_is_cut)));
     // The first line takes the title's place once the record opens, where the title is cut from it.
@@ -152,7 +159,7 @@ pub(super) fn Head(
                 {move || about.get().map(|(about, page)| about_lozenge(&about, page.as_deref()))}
             </span>
             {move || reason.get().map(|reason| view! { <span class="hold-reason">{reason}</span> })}
-            <Tags tags=tags.into()/>
+            <Tags agent=agent.into() tags=tags.into()/>
         </summary>
     }
 }
@@ -241,10 +248,16 @@ pub(super) fn Words(row: Memo<Option<Row>>) -> impl IntoView {
 /// A row's tags, smaller, at the right of its title's last line, or of what stands under the title,
 /// the lozenge of the task it is about or, under On Hold, the reason of its hold: each one's words
 /// and, for one that dates something, how long ago, by this page's clock, the time itself on hover.
+/// Before them, where the document says whose row it is, `agent`, the agent's name in a small muted
+/// lozenge, and on hover how the row is its, in the document's words: beside what the list is read
+/// by, never before it (D309, "On the Current Session page Waiting On You and Working On are
+/// top-level sections: questions are listed by priority with a muted lozenge for who asks, and only
+/// Working On may be divided by agent").
 #[component]
-fn Tags(tags: Signal<Vec<Shown>>) -> impl IntoView {
+fn Tags(agent: Signal<Option<RowAgent>>, tags: Signal<Vec<Shown>>) -> impl IntoView {
     view! {
         <span class="row-tags">
+            {move || agent.get().map(|agent| view! { <span class="row-agent" title=agent.whose>{agent.name}</span> })}
             {move || {
                 tags.get()
                     .into_iter()
@@ -349,13 +362,13 @@ struct Shown {
     at: Option<String>,
 }
 
-/// The tags `row` shows in the section `kind`, less what the section's heading says already and
+/// The tags `row` shows in the section `section`, less what the section's heading says already and
 /// what an age says by itself: under Waiting On You, that a question waits on the person, whose
 /// time stays where it gives one, as it does until the question's text is edited; under Active
 /// Tasks and under Backlog, a task's usual state there, in progress and open; and of the tag that
 /// says when a row was last touched, its words.
-fn shown_tags(kind: ListKind, row: &Row) -> Vec<Shown> {
-    let usual = match (kind, row.kind) {
+fn shown_tags(section: ListKind, row: &Row) -> Vec<Shown> {
+    let usual = match (section, row.kind) {
         (ListKind::ActiveTasks, RowKind::Task) => Some(status_words(TaskStatus::InProgress)),
         (ListKind::Backlog, RowKind::Task) => Some(status_words(TaskStatus::Open)),
         _ => None,
@@ -364,7 +377,7 @@ fn shown_tags(kind: ListKind, row: &Row) -> Vec<Shown> {
         .iter()
         .filter(|tag| usual.as_ref() != Some(&tag.text) || tag.at.is_some())
         .map(|tag: &Tag| {
-            let waits_on_you = kind == ListKind::WaitsOnYou && tag.tone == Some(Tone::Attention);
+            let waits_on_you = section == ListKind::WaitsOnYou && tag.tone == Some(Tone::Attention);
             let age_alone = waits_on_you || (tag.at.is_some() && tag.text == TOUCHED);
             Shown { text: (!age_alone).then(|| tag.text.clone()), at: tag.at.clone() }
         })
@@ -375,7 +388,7 @@ fn shown_tags(kind: ListKind, row: &Row) -> Vec<Shown> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fwd_core::session_view::Action;
+    use fwd_core::session_view::{Action, AgentWork, List, Prominence};
 
     fn tag(text: &str, tone: Option<Tone>, at: Option<&str>) -> Tag {
         Tag { text: text.into(), tone, at: at.map(str::to_string) }
@@ -389,6 +402,7 @@ mod tests {
             title_is_cut: false,
             priority: None,
             about: None,
+            agent: None,
             hold_reason: None,
             tags,
             lines: Vec::new(),
@@ -444,6 +458,47 @@ mod tests {
         assert_eq!(shown_tags(ListKind::ActiveTasks, &from), [shown(Some("from lead-sam"), Some(AT))]);
         let to = row(RowKind::Ask, vec![tag("to no one in particular", None, Some(AT))]);
         assert_eq!(shown_tags(ListKind::WaitsOnOthers, &to), [shown(Some("to no one in particular"), Some(AT))]);
+    }
+
+    /// A record is found in its section by its id whether the section is one list or is divided by
+    /// agent, whichever agent's it is and wherever it stands among that agent's, so that its row
+    /// stays drawn when the section becomes the other; and in no other section.
+    #[test]
+    fn a_record_is_found_in_its_section_whichever_agents_it_is_divided_by() {
+        let task = |n: u8| Row { id: EntityId::from_bytes([n; 32]), ..row(RowKind::Task, Vec::new()) };
+        let listing = |records: Vec<Row>, agents: Vec<AgentWork>| Document {
+            title: String::new(),
+            page: None,
+            companion: None,
+            lines: Vec::new(),
+            sections: vec![List {
+                section: ListKind::ActiveTasks,
+                prominence: Prominence::Secondary,
+                title: String::new(),
+                lines: Vec::new(),
+                shown: 4,
+                of: 4,
+                blockers: None,
+                more: None,
+                records,
+                agents,
+            }],
+        };
+        let work = |agent: u8, tasks: [u8; 2]| AgentWork {
+            id: EntityId::from_bytes([agent; 32]),
+            title: String::new(),
+            tags: Vec::new(),
+            records: tasks.map(task).into(),
+        };
+        let whole = listing([1, 2, 3, 4].map(task).into(), Vec::new());
+        let divided = listing(Vec::new(), vec![work(20, [1, 2]), work(21, [3, 4])]);
+        for document in [whole, divided] {
+            for n in [1, 2, 3, 4] {
+                let id = EntityId::from_bytes([n; 32]);
+                assert_eq!(row_in(&document, ListKind::ActiveTasks, id), Some(&task(n)), "task {n}");
+                assert_eq!(row_in(&document, ListKind::Backlog, id), None);
+            }
+        }
     }
 
     /// The lozenge of the task a row is about looks as what the task is, whether or not the page has

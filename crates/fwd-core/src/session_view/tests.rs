@@ -6,15 +6,12 @@
 
 mod active_intentions;
 mod document;
-mod lists;
 mod live_reads;
-mod principals;
-mod questions;
-mod tasks;
+mod sections;
 
-use super::text::{HOLD_REASON_LIMIT, TAG_LIMIT};
+use super::text::{HOLD_REASON_LIMIT, TAG_LIMIT, TITLE_LIMIT};
 use super::*;
-use crate::model::{AgentRole, MessagePriority, PrincipalKind};
+use crate::model::{AgentRole, MessagePriority, PrincipalKind, TaskStatus};
 use crate::working_set::{Addressee, Asking, Party, Record, RecordKind, Section};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -101,10 +98,8 @@ fn section(kind: SectionKind, records: Vec<Record>) -> Section {
 }
 
 /// A holding of the principal `id(n)`, named `handle`, in alpha, bound to the session's agent
-/// `agent`, with `unread` unread notifications.
-fn holding(n: u8, handle: &str, agent: &str, sections: Vec<Section>, unread: usize) -> Holding {
-    let mut sections = sections;
-    sections.push(Section { total: unread, ..section(SectionKind::Unread, Vec::new()) });
+/// `agent`.
+fn holding(n: u8, handle: &str, agent: &str, sections: Vec<Section>) -> Holding {
     Holding {
         project: project(0),
         principal: id(n),
@@ -146,4 +141,26 @@ fn held(holdings: Vec<Holding>, person: Person) -> Held {
 /// The JSON of `document`, as the command prints it.
 fn printed(document: &Document) -> Value {
     serde_json::to_value(document).expect("a document serializes")
+}
+
+/// The section `kind` of the printed document `json`, which has it.
+fn list<'a>(json: &'a Value, kind: &str) -> &'a Value {
+    let mut of_kind = json["sections"].as_array().expect("sections").iter().filter(|s| s["section"] == kind);
+    let found = of_kind.next().unwrap_or_else(|| panic!("no section {kind}: {json}"));
+    assert!(of_kind.next().is_none(), "more than one section {kind}: {json}");
+    found
+}
+
+/// The kinds of the sections of `json`, in order, less the active intentions, which stand first in
+/// every document.
+fn kinds(json: &Value) -> Vec<&str> {
+    let all: Vec<&str> =
+        json["sections"].as_array().expect("sections").iter().filter_map(|s| s["section"].as_str()).collect();
+    assert_eq!(all[0], "active_intentions", "{json}");
+    all[1..].to_vec()
+}
+
+/// The titles of `records`, rows of the printed document.
+fn titles(records: &Value) -> Vec<&str> {
+    records.as_array().expect("rows").iter().filter_map(|r| r["title"].as_str()).collect()
 }

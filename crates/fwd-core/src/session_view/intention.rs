@@ -20,7 +20,8 @@ use std::collections::HashMap;
 /// holds it, whom its row's "Not for this session" takes it off: read, as the first of them to hold
 /// it reads it, in `there`, the graph of that one's project, `read_in`.
 pub(super) struct HeldIntention {
-    pub(super) id: EntityId,
+    /// The id `intentions::assigned_to` gives for it, which its assignment holds.
+    id: EntityId,
     there: ProjectGraph,
     read_in: ProjectRecord,
     followed: Followed<(PlacementView, IntentionParts)>,
@@ -58,6 +59,16 @@ pub(super) async fn held_by_own_thread(graph: &ProjectGraph, holdings: &[Holding
 }
 
 impl HeldIntention {
+    /// The id of the record it followed, by which the view listens to it: another than the one its
+    /// assignment holds where that is an id the intention had before it was renumbered. For one that
+    /// cannot be followed, the only id there is of it, [`HeldIntention::id`].
+    pub(super) fn record(&self) -> EntityId {
+        match &self.followed {
+            Followed::Held { record, .. } => *record,
+            Followed::NotHeld => self.id,
+        }
+    }
+
     /// The intention's row, for `person`: titled by its title; its description its line, attributed
     /// to the speaker its latest quotation names, by name, and the day those words were written down
     /// (`intentions::whose_words_among`); for one since fulfilled or withdrawn, a line after them
@@ -149,6 +160,7 @@ impl HeldIntention {
             title_is_cut: false,
             priority: None,
             about: None,
+            agent: None,
             hold_reason: None,
             tags,
             lines,
