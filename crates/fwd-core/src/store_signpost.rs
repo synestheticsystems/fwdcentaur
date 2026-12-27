@@ -342,8 +342,8 @@ impl StoreSignpost {
 
     /// Writes the signpost, whole or not at all, and never over a file: its text goes into a draft
     /// beside it, which is then given the signpost's name by a call that fails when something has
-    /// that name. Runs under the daemon's lifetime lock, so that a draft found there is a killed
-    /// start's and no other writer's.
+    /// that name. Runs under the daemon's lifetime lock, so that no draft found there is still being
+    /// written.
     pub fn write(paths: &Paths) -> std::result::Result<(), SignpostNotWritten> {
         let path = paths.former_store_path();
         let draft = Self::draft_path(paths);
@@ -361,15 +361,30 @@ impl StoreSignpost {
         paths.former_store_path().with_extension("sqlite.tmp")
     }
 
-    /// Writes the signpost's text into a new file at `draft`, in place of what a killed start left.
+    /// Writes the signpost's text into a new file at `draft`, in place of what a killed start left,
+    /// which is as much of the text as it had written. Anything else there is someone's, and stays.
     fn write_draft(draft: &Path) -> io::Result<()> {
-        match std::fs::remove_file(draft) {
-            Err(e) if e.kind() != ErrorKind::NotFound => return Err(e),
-            _ => {}
+        match std::fs::symlink_metadata(draft) {
+            Err(e) if e.kind() == ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+            Ok(there) if there.is_file() && Self::is_begun(draft)? => std::fs::remove_file(draft)?,
+            Ok(_) => {
+                return Err(io::Error::new(
+                    ErrorKind::AlreadyExists,
+                    format!("{} has the name of the signpost's draft and is none; move it out of the folder, and delete nothing, since it may hold records", draft.display()),
+                ))
+            }
         }
         let mut file = File::create_new(draft)?;
         file.write_all(Self::text().as_bytes())?;
         file.sync_all()
+    }
+
+    /// Whether the file at `draft` holds the signpost's first line, or as much of it as was written.
+    fn is_begun(draft: &Path) -> io::Result<bool> {
+        let line = Self::first_line();
+        let start = start_of(draft, line.len() as u64).map_err(io::Error::other)?;
+        Ok(line.as_bytes().starts_with(&start))
     }
 }
 
@@ -458,6 +473,33 @@ mod tests {
         StoreSignpost::write(&paths).expect("the next start writes it");
         assert_eq!(names(&paths), ["store.sqlite"]);
         assert_eq!(Found::at(&paths.former_store_path()).expect("read"), Found::Signpost);
+    }
+
+    #[test]
+    fn a_draft_cut_short_at_any_length_is_written_anew() {
+        let text = StoreSignpost::text();
+        let line = StoreSignpost::first_line().len();
+        for length in [0, 1, line - 1, line, line + 1, text.len()] {
+            let (_root, paths) = folder();
+            std::fs::write(StoreSignpost::draft_path(&paths), &text[..length]).expect("a draft");
+            StoreSignpost::write(&paths).expect("the signpost is written");
+            assert_eq!(std::fs::read_to_string(paths.former_store_path()).expect("the signpost"), text);
+            assert_eq!(names(&paths), ["store.sqlite"]);
+        }
+    }
+
+    #[test]
+    fn a_file_at_the_drafts_name_that_no_start_wrote_stays_as_it_was_and_the_writing_fails_naming_it() {
+        let database = [DATABASE_HEADER, b"and pages".as_slice()].concat();
+        for there in [database.as_slice(), b"a text of someone's", b"fwd store: elsewhere\n"] {
+            let (_root, paths) = folder();
+            let draft = StoreSignpost::draft_path(&paths);
+            std::fs::write(&draft, there).expect("a file");
+            let failed = StoreSignpost::write(&paths).expect_err("the draft's name is taken");
+            assert!(failed.source.to_string().contains(&draft.display().to_string()), "{}", failed.source);
+            assert_eq!(std::fs::read(&draft).expect("the file"), there);
+            assert_eq!(names(&paths), ["store.sqlite.tmp"], "no signpost is written");
+        }
     }
 
     #[cfg(unix)]

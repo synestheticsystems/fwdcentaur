@@ -310,6 +310,24 @@ async fn a_start_that_cannot_write_the_signpost_ends_naming_it_once_the_store_is
     folder.is_hosted_and_signposted().await
 }
 
+/// The name of the signpost's draft is one a person may have given a copy of a store, and no backup
+/// keeps a file of that ending.
+#[tokio::test]
+async fn a_database_at_the_name_of_the_signposts_draft_stays_and_the_start_ends_naming_it() -> Result<()> {
+    let folder = Folder::new()?;
+    let draft = "store.sqlite.tmp";
+    folder.put_database(draft)?;
+    let kept = std::fs::read(folder.at(draft))?;
+    let error = refusal_of_the_daemon(&folder.paths)?;
+    assert!(error.contains(&format!("could not be written at {}", folder.named(SIGNPOST))), "{error}");
+    assert!(error.contains(&format!("{} has the name of the signpost's draft", folder.named(draft))), "{error}");
+    assert!(error.contains("move it out of the folder, and delete nothing"), "{error}");
+    assert_eq!(std::fs::read(folder.at(draft))?, kept);
+    assert!(!folder.at(SIGNPOST).exists());
+    std::fs::remove_file(folder.at(draft))?;
+    folder.is_hosted_and_signposted().await
+}
+
 /// What the folder holds is read under the lifetime lock: beside a daemon that holds it, another one
 /// ends quietly and reads nothing. The folder here is one it would refuse.
 #[test]
