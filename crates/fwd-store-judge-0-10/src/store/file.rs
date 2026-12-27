@@ -34,7 +34,9 @@ pub const SIDECARS: [&str; 3] = ["-wal", "-shm", "-journal"];
 pub enum FileError {
     #[error("{0} is not there")]
     Absent(PathBuf),
-    #[error("{0} stands beside a database: what it holds would be missed")]
+    #[error(
+        "{0} has the name of what SQLite keeps beside a database that was not closed: what that holds would be missed"
+    )]
     NotClosed(PathBuf),
     #[error("{path}: {source}")]
     Unread { path: PathBuf, source: io::Error },

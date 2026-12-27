@@ -34,8 +34,10 @@ folders write the same report.
   nonces of their events, which are carried as they are.
 - It reads both files with plain SQLite, as files that nobody writes, and opens no engine: an engine writes
   beside the file it opens. A folder with a write-ahead log, a shared-memory file or a journal beside a
-  database is refused, since what the log holds would be missed. Beside a project's `anchors.sqlite` in the old
-  folder they are passed over, since nothing of it is carried.
+  database is refused, since what the log holds would be missed. The names decide: a file whose name ends as
+  SQLite's do (`-wal`, `-shm`, `-journal`), beside a file of the name without that ending, is taken for one of
+  these, whatever the two hold. Beside a project's `anchors.sqlite` in the old folder they are passed over, since
+  nothing of it is carried.
 - What it says is of the folders it read. It takes the SHA-256 of every file before it opens the stores, and looks
   at both folders once more when everything is read: at each file's SHA-256, and after that at the names. Where a
   file was written meanwhile, came or went, or one that is refused stands beside a database, it ends with status 2,
