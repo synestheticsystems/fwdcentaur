@@ -19,7 +19,7 @@ two folders that are judged, since both are only read. Two runs on the same fold
 
 | File of the report | What it holds |
 | --- | --- |
-| `verdict.json` | `passed`, and the SHA-256 that the two stores had when they were read: `old_store_sha256`, `new_store_sha256`. It is written last, and a judgement that comes to no end leaves none. |
+| `verdict.json` | `passed`, and the SHA-256 that the two stores had when they were read: `old_store_sha256`, `new_store_sha256`. It is written last: a judgement that comes to no end leaves none, but a run that is cut off in the middle of writing it can leave a part of the object, which is no JSON. |
 | `record-map.tsv` | every old record that has a partner, with it |
 | `event-map.tsv` | every old event that has a partner, with it, their generation and their records |
 | `not-carried.tsv` | every old record that is not carried, with the reason, and the id that a definition has in the Commons now. The new store must have a definition of that id only where fwd writes its component, a carried record is in that component or a carried definition names that id, and must have no kind of edge |
