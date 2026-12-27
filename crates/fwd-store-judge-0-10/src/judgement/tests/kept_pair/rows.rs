@@ -4,8 +4,7 @@
 use yrs::updates::decoder::Decode;
 use yrs::{ReadTxn, StateVector, Text, Transact, Update};
 
-use super::counts_of_the_fixture;
-use super::messages::{message, PLAIN};
+use super::{counts_of_the_fixture, message, PLAIN};
 use crate::findings::Check;
 use crate::store::{Edit, Id, Property, State, Value};
 use crate::test_stores::carried::{general, own_property, record, OLD};
