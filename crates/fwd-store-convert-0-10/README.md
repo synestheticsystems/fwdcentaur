@@ -241,6 +241,11 @@ differently is therefore the one that a new node, in memory, gives when it has t
 (`carry::new_store::replay`), and its events stay in the order they were imported in. What is added comes last, the
 comments in the order of their holds' times: a list that goes by a table has them after what was there.
 
+In the catalog a component of fwd's own has the name that the old store gives it, and one of the Commons' the name
+that the Commons gives it. The first start of a build sets the names that its own models have, as it would after any
+renaming of a model. The component labelled `message` is the one case: the conversion leaves it the name `Message`, and
+the first start makes that `MessageRouting`.
+
 The store is then read back through the engine. It must hold the events that were written and no others, each
 record with the head and the components that its events give, and as many records and events as were counted
 from the old records and the holds; every state must decode, and every value name the event that wrote it; and
