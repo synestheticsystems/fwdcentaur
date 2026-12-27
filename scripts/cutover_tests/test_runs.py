@@ -36,15 +36,21 @@ class RunsThatEndWell(CutoverTest):
                     machine.path("fwd.new").unlink()
 
     def test_what_tells_the_builds_and_the_projects_apart_is_said_before_the_daemon_is_stopped(self):
-        machine = self.switchable("ankurah-0.10", "forward")
-        ended = machine.cutover("forward")
-        before = ended.said[:ended.said.index("holding the bootstrap lock")]
-        for binary, build in ((machine.fwd, "old"), (machine.staged, "new")):
-            checksum = next(checksum for checksum, its in machine.builds.items() if its == build)
-            self.assertIn(f"SHA-256 {checksum}  {binary}", before)
-        for program in (machine.converter, machine.judge):
-            self.assertIn(f"SHA-256 {sha256(program)}  {program}", before)
-        self.assertIn(f"{PROJECT}: tasks, relations, decisions (4, 2, 1)", before)
+        for direction in DIRECTIONS:
+            with self.subTest(direction=direction):
+                machine = self.switchable("ankurah-0.10", direction)
+                binaries, programs = {
+                    "forward": (((machine.fwd, "old"), (machine.staged, "new")), (machine.converter, machine.judge)),
+                    "back": (((machine.fwd, "new"), (machine.path("fwd.old"), "old")), ()),
+                }[direction]
+                ended = machine.cutover(direction)
+                before = ended.said[:ended.said.index("holding the bootstrap lock")]
+                for binary, build in binaries:
+                    checksum = next(checksum for checksum, its in machine.builds.items() if its == build)
+                    self.assertIn(f"SHA-256 {checksum}  {binary}\n", before)
+                for program in programs:
+                    self.assertIn(f"SHA-256 {sha256(program)}  {program}\n", before)
+                self.assertIn(f"{PROJECT}: tasks, relations, decisions (4, 2, 1)", before)
 
     def test_the_tool_is_called_with_what_its_hop_gives_it_while_both_locks_are_held(self):
         for hop, its in HOPS.items():

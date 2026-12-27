@@ -31,8 +31,7 @@ def forward(machine, hop, staged, converter, backups, judge, report):
     for binary in given:
         if not programs.runs(binary):
             raise SystemExit(f"{binary} does not run")
-    for binary in (machine.installed, *given):
-        say(f"SHA-256 {sha256(binary)}  {binary}")
+    say_checksums((machine.installed, *given))
 
     def install(progress):
         with names_made(progress) as made:
@@ -74,6 +73,7 @@ def back(machine, hop):
         if not path.exists():
             raise SystemExit(hop.looking_first(f"{path} is missing, so there is nothing to go back to by that name"))
     refuse_taken(hop, (converted, new_binary))
+    say_checksums((machine.installed, old_binary))
 
     def install(progress):
         with names_made(progress) as made:
@@ -108,6 +108,12 @@ def refuse_taken(hop, names):
     for path in names:
         if os.path.lexists(path):
             raise SystemExit(hop.looking_first(f"{path} exists already"))
+
+
+def say_checksums(binaries):
+    """What tells the builds apart, whatever they are named afterwards."""
+    for binary in binaries:
+        say(f"SHA-256 {sha256(binary)}  {binary}")
 
 
 @contextmanager

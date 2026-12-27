@@ -84,7 +84,7 @@ done
 - Anything else is a state this file does not know. Change nothing, and ask.
 
 Which build a binary is, its SHA-256 says: `forward` printed those of the installed and the staged
-`fwd` before it changed anything.
+`fwd` before it changed anything, and `back` those of the installed and the resting one.
 
 ## When a run refuses to begin
 
@@ -190,8 +190,11 @@ Make [the check](#check-what-the-daemon-hosts) by hand, and then:
 - It finds a fault after a `forward`: whether to go back is your decision. The command for it, with the folders of
   this run, stands in the script's last lines after `going back is your decision:`, from `python3` to the end of the
   line. What was written since the switch is then only in `$data.ankurah-0.10`, so stop the sessions from writing
-  while you decide. `back` needs a daemon that answers. Where the new one does not even start any more,
-  [undo `forward`](#undo-forward) by hand.
+  while you decide. Before you go back, look at the two that rest as [step 3](#3-look-into-each-folder) does:
+  `$data.c8df01cc` is to be the original, and `$fwd.c8df01cc` to have the SHA-256 that `forward` printed of the
+  installed `fwd`. `back` puts in place what has these names. Where either is something else, do not go back, and
+  ask. `back` needs a daemon that answers. Where the new one does not even start any more, [undo `forward`](#undo-forward)
+  by hand.
 - It finds a fault after a `back`: leave everything as it is, and ask.
 
 ## A kill during `forward`
@@ -392,6 +395,9 @@ Some differences are no fault. The script tells them in lines that say `to read,
   and the stop, and they end relations and register projects as they work.
 - After a `back`, a lower number of any kind, or a project that is not there. That is
   `what was written since the cutover is only in` the converted folder, at `$data.ankurah-0.10`, where it is kept.
+  The original has all that it had when `forward` converted it, though. So a project that `forward` listed before it
+  stopped the daemon, and that is not there after the `back` or has fewer tasks or decisions than `forward` printed
+  for it, is a fault, unless a session moved a task or took the project out between that count and the stop.
 
 Two more lines that begin `to read` are of another daemon, one that a command started through a runtime folder of its
 own. After `done` the switch is made for all that, and is not run again:
