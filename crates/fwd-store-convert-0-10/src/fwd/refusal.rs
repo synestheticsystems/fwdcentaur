@@ -103,7 +103,7 @@ pub enum Refusal {
         MOST
     )]
     TooManyInAll { kind: Kind, count: usize },
-    #[error("no message would hold a value for {property}, by which fwd selects messages, and the store of {records} records is too large for such a selection")]
+    #[error("no message would hold a value for {property}, by which fwd selects messages, and in a store of {records} records one must")]
     NoHolder { property: &'static str, records: usize },
 }
 

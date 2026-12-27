@@ -104,9 +104,10 @@ A folder:
 - without a database at `store.sqlite`: with nothing there, or a file that is no database, such as
   the text file a converted folder has there;
 - with something at `store-0.10.sqlite` too;
-- with a write-ahead log, a shared-memory file or a journal in it: a daemon serves it, or the last
-  process to open that database did not close it, and the newest writes would be missed. Those beside
-  the cache of a project's anchors are passed over, since that is not carried;
+- with a file named as SQLite names a write-ahead log, a shared-memory file or a journal (`-wal`, `-shm`,
+  `-journal`): a daemon serves it, or the last process to open that database did not close it, and the newest
+  writes would be missed. Those beside the cache of a project's anchors are passed over, since that is not
+  carried;
 - with a project's own store, `projects/<project>/project.sqlite`, or any other Ankurah store;
 - with anything that is neither a file nor a folder, a link among them;
 - with an index of projects that does not read, or a file of checkouts that is no JSON, or that names a record that
@@ -147,8 +148,8 @@ A store of fwd's:
 - with more than 30,000 records of a kind in a project, or, of the kinds that the daemon reads over all
   projects at once, in all of them together, what the conversion makes among them: no read selects more than
   32,766;
-- of more than 32,766 records in which no message holds a value for one of the properties by which fwd
-  selects messages: Ankurah puts such a selection aside and loads the whole store.
+- of more than 32,766 records in which no message holds a value now for one of the properties by which fwd
+  selects messages: where none ever held one, Ankurah puts such a selection aside and loads the whole store.
 
 What a translation refuses, since no rule says what it becomes:
 

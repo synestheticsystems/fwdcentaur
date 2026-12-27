@@ -44,7 +44,7 @@ pub enum FolderError {
     NoDatabase(PathBuf),
     #[error("{old} and {new} are both there, and which of the two holds the folder's records is not for a conversion to choose")]
     BothStores { old: PathBuf, new: PathBuf },
-    #[error("{0} is beside a database: a daemon is serving the folder, or the last process to open that database did not close it; stop the daemon (`fwd daemon stop`) and run again")]
+    #[error("{0} is beside a database, by its name: a daemon is serving the folder, or the last process to open that database did not close it; stop the daemon (`fwd daemon stop`) and run again")]
     Busy(PathBuf),
     #[error("{0} is a project's own store, from before fwd kept one store for every project: fwd's source holds the tool that moves such a store, with its README, at commit bf9443ec")]
     ProjectStore(PathBuf),
