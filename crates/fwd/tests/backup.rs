@@ -135,6 +135,7 @@ async fn a_backup_taken_while_the_daemon_writes_restores_every_project_as_it_was
             .output()?,
     )?;
     assert_eq!(restored["into"], into.canonicalize()?.display().to_string());
+    assert!(restored.get("folder_refused").is_none(), "the daemon hosts what it wrote: {restored}");
 
     // A daemon of its own opens the restored folder; the one serving the original runs on.
     let there = root.paths("restored-run", "restored");

@@ -111,7 +111,7 @@ pub struct Restored {
     #[serde(flatten)]
     pub manifest: Manifest,
     /// Why the daemon would refuse the folder written, when it would.
-    #[serde(skip)]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub folder_refused: Option<RefusedFolder>,
 }
 

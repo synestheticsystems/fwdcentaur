@@ -46,9 +46,8 @@ fn backed_up_and_restored(folder: &Folder, found: &str, way_on: &str) -> Result<
 
     std::fs::remove_dir_all(&into)?;
     let restored: Value = serde_json::from_str(&printed(&admin(folder, "json", &args)?))?;
-    let keys: Vec<&String> = restored.as_object().expect("an object").keys().collect();
-    let as_ever = ["backup", "data_dir", "files", "format", "host", "into", "projects", "taken"];
-    assert_eq!(keys, as_ever, "a restore's JSON has the keys it had");
+    let refused = restored["folder_refused"].as_str().expect("the restore says that the daemon refuses the folder");
+    assert!(refused.contains(found) && refused.contains(way_on), "{refused}");
     std::fs::remove_dir_all(&into)?;
     Ok(backup)
 }

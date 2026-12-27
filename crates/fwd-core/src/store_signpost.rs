@@ -181,7 +181,7 @@ impl RefusedFolder {
 }
 
 impl Serialize for RefusedFolder {
-    /// As its sentence, which a backup prints in its JSON.
+    /// As its sentence, which a backup and a restore print in their JSON.
     fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
         serializer.collect_str(self)
     }
