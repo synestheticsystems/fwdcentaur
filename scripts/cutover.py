@@ -51,7 +51,8 @@ forward:
    6. look once more for a daemon of another runtime folder, and exchange the folders in one rename;
       the old one then rests as <data>.<old>
    7. install the staged fwd by a rename; the old binary rests as <installed>.<old>
-   8. release the lifetime lock and start the new daemon; commands reach it once it answers
+   8. release the lifetime lock and start the new daemon; commands reach it once it answers, for which
+      it has --start-wait seconds
    9. check that it hosts every project the old one did, none with an error, and that it reads no
       fewer tasks and decisions in any of them. Sessions could still write between the first count and
       the stop, and they end relations and register projects as they work: fewer relations and a
@@ -146,7 +147,7 @@ LOCK_WAIT = 60  # seconds to wait for a launcher to let go of the bootstrap lock
 STOP_WAIT = 300  # seconds the daemon it stops has until its process is gone, unless --stop-wait says otherwise
 ASK_AGAIN = 5  # seconds between two of its `fwd daemon stop`, where the first ended with an error
 LAST_WORDS = 5  # seconds `fwd daemon stop` has to end after the daemon, before it is killed
-START_WAIT = 120  # seconds the daemon it starts has to open every project and answer
+START_WAIT = 120  # seconds the daemon it starts has to open every project and answer, unless --start-wait says otherwise
 READ_LIMIT = 300  # seconds a call that only reads has to answer, which `fwd graph --all` can need on a large project
 READ_TRIES = 3
 BACKUP_LIMIT = 1800  # seconds `fwd admin backup` has to copy the stores and check the copies
@@ -165,6 +166,10 @@ def main():
         "--stop-wait", type=int, default=STOP_WAIT, metavar="SECONDS",
         help="how long a daemon has to end once it is asked to stop (default: %(default)s)",
     )
+    parser.add_argument(
+        "--start-wait", type=int, default=START_WAIT, metavar="SECONDS",
+        help="how long the daemon it starts has to open every project and answer (default: %(default)s)",
+    )
     parser.add_argument("--staged", type=Path, help="forward: the fwd built for the new layout, to install")
     parser.add_argument("--converter", type=Path, help="forward: the hop's tool, run as `<tool> --from <data folder> --to <incoming folder>`")
     parser.add_argument("--judge", type=Path, help="forward: the program by which the hop's tool has the folder it made judged")
@@ -172,7 +177,7 @@ def main():
     parser.add_argument("--backups", type=Path, help="forward: the folder `fwd admin backup` writes into")
     args = parser.parse_args()
     hop = HOPS[args.hop]
-    machine = Machine(args.data_dir.absolute(), args.runtime_dir.absolute(), args.installed.absolute(), args.stop_wait)
+    machine = Machine(args.data_dir.absolute(), args.runtime_dir.absolute(), args.installed.absolute(), args.stop_wait, args.start_wait)
     if args.direction == "forward":
         if not (args.staged and args.converter and args.backups):
             parser.error("forward needs --staged, --converter and --backups")
@@ -215,8 +220,9 @@ class NoDaemon(Failure):
 class Machine:
     """The data folder, the runtime folder and the installed binary this run switches over."""
 
-    def __init__(self, data, runtime, installed, stop_wait):
-        self.data, self.runtime, self.installed, self.stop_wait = data, runtime, installed, stop_wait
+    def __init__(self, data, runtime, installed, stop_wait, start_wait):
+        self.data, self.runtime, self.installed = data, runtime, installed
+        self.stop_wait, self.start_wait = stop_wait, start_wait
         self.env = {k: v for k, v in os.environ.items() if k not in ("FWD_PROJECT", "FWD_AS", "FWD_SCOPE")}
         self.env.update(FWD_DATA_DIR=str(data), FWD_RUNTIME_DIR=str(runtime))
 
@@ -339,8 +345,8 @@ class Machine:
         same uninterrupted step that recognises the answer; a failure when it exits or does not
         answer in time."""
         daemon = progress.daemon
-        limit = START_WAIT / READ_TRIES  # so that a call that hangs does not take all the time there is
-        deadline = time.monotonic() + START_WAIT
+        limit = self.start_wait / READ_TRIES  # so that a call that hangs does not take all the time there is
+        deadline = time.monotonic() + self.start_wait
         while time.monotonic() < deadline:
             if daemon.poll() is not None:
                 raise Failure(f"the daemon it started exited with status {daemon.returncode}")
@@ -355,7 +361,7 @@ class Machine:
             except NoAnswer as error:
                 say(str(error))
             time.sleep(0.2)
-        raise Failure(f"the daemon it started did not answer within {START_WAIT} s")
+        raise Failure(f"the daemon it started did not answer within {self.start_wait} s")
 
 
 class Lock:
@@ -793,7 +799,7 @@ def undo_forward_by_hand(hop, data, installed):
     one at work has stopped or given up. It goes by the names that stand, so where it is killed or fails
     it can be run again."""
     hop = HOPS[hop]
-    machine = Machine(Path(data), default_runtime_dir(), Path(installed), STOP_WAIT)
+    machine = Machine(Path(data), default_runtime_dir(), Path(installed), STOP_WAIT, START_WAIT)
     old_rest, converted = machine.resting(machine.data, hop.old), machine.resting(machine.data, hop.new)
     old_binary = machine.resting(machine.installed, hop.old)
     progress = Progress()

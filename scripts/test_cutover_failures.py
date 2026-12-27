@@ -27,8 +27,7 @@ class RunsThatFail(CutoverTest):
                 with self.subTest(hop=hop, reason=reason):
                     machine = self.switchable(hop, "forward")
                     machine.faults, machine.converter_does = [f"{getattr(machine, build)}:{fault}" for build, fault in faults], converter_does
-                    machine.limits = {"START_WAIT": 1} if ("new", "silent") in faults else {}
-                    ended = machine.cutover("forward")
+                    ended = machine.cutover("forward", start_wait=1 if ("new", "silent") in faults else None)
                     self.assertIn(reason, ended.said)
                     if converter_does == "edits-the-index":
                         self.assert_said_as_the_steps_by_hand_have_it("these files changed during the conversion", ended.said)

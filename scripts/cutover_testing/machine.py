@@ -184,15 +184,16 @@ class ScratchMachine:
         output, _ = script.communicate(timeout=300)
         return Ended(script.returncode, output)
 
-    def start_cutover(self, direction, *stops, judge=None, report=None, stop_wait=None, cwd=None):
+    def start_cutover(self, direction, *stops, judge=None, report=None, stop_wait=None, start_wait=None, cwd=None):
         """The script at work, started in the folder `cwd` where that is given. It runs through stopped_at.py only when something is to stop it or one
         of its limits is another."""
         command = [sys.executable, "-B", SCRIPT]
         if stops or self.limits:
             command = [sys.executable, "-B", HERE / "stopped_at.py", SCRIPT, json.dumps({"stops": stops, "limits": self.limits})]
         command += [direction, "--hop", self.hop, "--data-dir", self.data, "--runtime-dir", self.runtime, "--installed", self.fwd]
-        if stop_wait is not None:
-            command += ["--stop-wait", str(stop_wait)]
+        for wait, seconds in (("--stop-wait", stop_wait), ("--start-wait", start_wait)):
+            if seconds is not None:
+                command += [wait, str(seconds)]
         if direction == "forward":
             command += ["--staged", self.staged, "--converter", self.converter, "--backups", self.backups]
             if self.judged:

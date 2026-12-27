@@ -23,12 +23,12 @@ class CallsWithoutAnAnswer(CutoverTest):
         for hop, fault in [(hop, "fails") for hop in cutover.HOPS] + [("ankurah-0.10", "hangs")]:
             with self.subTest(hop=hop, fault=fault):
                 machine = self.switchable(hop, "forward")
-                machine.limits = {"READ_LIMIT": 3, "START_WAIT": 9}
+                machine.limits = {"READ_LIMIT": 3}
                 machine.faults = [
                     f"{getattr(machine, build)}:{fault}-once-at-{call}"
                     for build, calls in reads.items() for call in calls if fault == "hangs" or call not in no_second_call
                 ]
-                ended = machine.cutover("forward")
+                ended = machine.cutover("forward", start_wait=9)
                 self.assertEqual(ended.status, 0, ended.said)
                 self.assert_rests(machine, NEW_PAIR, serving="new")
                 self.assertGreaterEqual(ended.said.count("(try 1 of 3)"), {"fails": 5, "hangs": 7}[fault])
@@ -44,9 +44,9 @@ class CallsWithoutAnAnswer(CutoverTest):
                 with self.subTest(direction=direction, build=build, call=call):
                     machine = self.switchable("ankurah-0.10", direction)
                     daemon = machine.daemon()
-                    machine.limits = {"READ_LIMIT": 2, "BACKUP_LIMIT": 2, "START_WAIT": 6}
+                    machine.limits = {"READ_LIMIT": 2, "BACKUP_LIMIT": 2}
                     machine.faults = [f"{getattr(machine, build)}:hangs-at-{call}"]
-                    ended = machine.cutover(direction)
+                    ended = machine.cutover(direction, start_wait=6)
                     self.assertEqual(ended.status, 1, ended.said)
                     self.assert_said_as_the_steps_by_hand_have_it("had not ended after", ended.said)
                     if (build, call) != (incoming, "status"):  # which is asked for as long as the daemon has to answer
@@ -63,9 +63,8 @@ class CallsWithoutAnAnswer(CutoverTest):
 
     def test_a_status_that_hangs_leaves_the_new_daemon_time_to_be_asked_again(self):
         machine = self.switchable("ankurah-0.10", "forward")
-        machine.limits = {"START_WAIT": 15}
         machine.faults = [f"{machine.new}:hangs-once-at-status"]
-        ended = machine.cutover("forward")
+        ended = machine.cutover("forward", start_wait=15)
         self.assertEqual(ended.status, 0, ended.said)
         self.assertIn("had not ended after 5 s", ended.said)
 
@@ -151,9 +150,8 @@ class DaemonsThatAreSlowToEnd(CutoverTest):
         """A run that starts a daemon which never answers and, once the undo asks it to end, has `fault`."""
         machine = self.switchable("ankurah-0.10", direction)
         incoming = machine.new if direction == "forward" else machine.old
-        machine.limits = {"START_WAIT": 1}
         machine.faults = [f"{incoming}:silent", f"{incoming}:{fault}"]
-        ended = machine.cutover(direction, stop_wait=stop_wait)
+        ended = machine.cutover(direction, stop_wait=stop_wait, start_wait=1)
         self.assert_undone(machine, ended, undone(direction))
         self.assertIn(f"its process has {stop_wait} s, and is killed after that", ended.said)
         self.assertNotIn(True, [is_running(int(pid)) for pid in re.findall(r"it started \(pid (\d+)\)", ended.said)])
