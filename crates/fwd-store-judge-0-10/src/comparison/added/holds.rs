@@ -101,11 +101,16 @@ pub fn check<'a>(
         if comments.len() != 1 {
             findings.between(Check::NotOneCommentOfAHold, Pair { old: *task, new: partner });
         }
-        let making = comment(rules, mark, partner, hold);
-        for (id, record) in comments {
-            match &making {
-                Some(making) => rules.check_making(id, record, making, findings),
-                None => findings.in_store(Check::AddedRecordNotOfItsShape, Side::New, Some(id), None),
+        match hold.author.and_then(|author| rules.translation.record(author)) {
+            None => findings.in_store(Check::HoldOfNobody, Side::Old, Some(*task), None),
+            Some(author) => {
+                let making = comment(rules, mark, partner, hold, author);
+                for (id, record) in comments {
+                    match &making {
+                        Some(making) => rules.check_making(id, record, making, findings),
+                        None => findings.in_store(Check::AddedRecordNotOfItsShape, Side::New, Some(id), None),
+                    }
+                }
             }
         }
         if hold.puts_on_hold {
@@ -118,17 +123,17 @@ pub fn check<'a>(
     others
 }
 
-/// The comment that says why a task was held; `None` where the new store has no place for a part of it.
-fn comment(rules: &Rules<'_>, mark: &Mark, task: Id, hold: &Hold<'_>) -> Option<Making> {
+/// The comment by `author` that says why a task was held; `None` where the new store has no place for a part of it.
+fn comment(rules: &Rules<'_>, mark: &Mark, task: Id, hold: &Hold<'_>, author: Id) -> Option<Making> {
     let message = own_component(rules.old, "message").map(Component::Defined)?;
     let mut components: BTreeSet<Component> = rules.translation.brought_by(message).collect::<Option<_>>()?;
     components.extend([rules.translation.component(message)?, mark.component?]);
     let time = hold.since.timestamp;
-    let partner = |id: Option<Id>| Some(Value::Reference(rules.translation.record(id?)?));
+    let project = rules.translation.record(hold.project?)?;
     let values = [
-        ("project", Some(partner(hold.project)?)),
+        ("project", Some(Value::Reference(project))),
         ("created", Some(Value::I64(time.try_into().ok()?))),
-        ("author", Some(partner(hold.author)?)),
+        ("author", Some(Value::Reference(author))),
         ("task", Some(Value::Reference(task))),
         ("priority", text("next")),
         ("status", text("active")),

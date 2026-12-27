@@ -118,9 +118,13 @@ impl Rules<'_> {
             .copied()
             .collect();
         let (key, text) = &making.text;
-        let mut written = Texts::of_state(&edit.bytes).and_then(|texts| texts.read()).unwrap_or_default();
-        // A text that nothing was written to is not there, and says what an empty one says.
-        if written.remove(key).unwrap_or_default() != *text || !written.is_empty() {
+        let says_it = match Texts::of_state(&edit.bytes).and_then(|texts| texts.read()) {
+            // A text that nothing was written to is not there, and says what an empty one says.
+            Ok(mut written) => written.remove(key).unwrap_or_default() == *text && written.is_empty(),
+            // An edit that cannot be made by itself writes nothing, which is not to write an empty text.
+            Err(_) => false,
+        };
+        if !says_it {
             differ.push(Property::Defined(*key));
         }
         for property in differ {

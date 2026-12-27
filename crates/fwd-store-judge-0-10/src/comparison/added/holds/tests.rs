@@ -1,8 +1,10 @@
+use yrs::{ReadTxn, Text, Transact};
+
 use crate::findings::Check;
-use crate::store::{Component, Entries, Event, Id, Operation, Origin, Property, Value};
+use crate::store::{Component, Entries, Event, Id, Operation, Origin, Property, Store, TextChange, Value};
 use crate::test_stores::carried::{
-    added, carried, commons, commons_component, creation, entries, faults, faults_after, new_component, new_property,
-    own_property, partner, record, text_written, Events, OLD,
+    added, carried, commons, commons_component, creation, entries, faults, faults_after, judged, new_component,
+    new_property, own_property, partner, record, text_written, Events, OLD,
 };
 
 /// Adds an event that sets `changes` on the new record `of`, after its creation.
@@ -65,14 +67,60 @@ fn a_comment_of_a_hold_that_gives_another_reason_is_a_fault() {
     assert_eq!(found, [Check::AddedValueDiffers].into());
 }
 
-#[test]
-fn a_hold_for_no_reason_gets_a_comment_that_says_nothing() {
+/// The old store with an empty reason for the hold.
+fn held_for_no_reason() -> Store {
     let hold = own_property(&OLD, "task", "hold");
     let mut old = Events::of(&OLD);
     let held = OLD.records[&record(HELD)].state.as_ref().unwrap().values[&Property::Defined(hold)].event;
     *old.values(hold).find(|(event, _)| *event == held).unwrap().1 = text("");
-    let old = old.store();
+    old.store()
+}
+
+#[test]
+fn a_hold_for_no_reason_gets_a_comment_that_says_nothing() {
+    let old = held_for_no_reason();
     assert_eq!(faults(&old, &carried(&old).store()), [].into());
+}
+
+#[test]
+fn a_comment_of_a_hold_for_no_reason_whose_edit_cannot_be_made_is_a_fault() {
+    let old = held_for_no_reason();
+    let content = commons("messaging.message", "content").to_string();
+    // The second edit of a text whose first is nowhere.
+    let document = yrs::Doc::with_client_id(9);
+    let place = document.get_or_insert_text(content.as_str());
+    place.push(&mut document.transact_mut(), "said by nobody");
+    let before = document.transact().state_vector();
+    place.push(&mut document.transact_mut(), " at all");
+    let edit = TextChange::read(document.transact().encode_diff_v2(&before)).unwrap();
+    let mut new = carried(&old).store();
+    let event = new.events.iter_mut().find(|event| event.id == comment()).unwrap();
+    *event.operations.iter_mut().find(|does| matches!(does, Operation::Edits(_))).unwrap() =
+        Operation::Edits(vec![edit]);
+    assert_eq!(faults(&old, &new), [Check::AddedValueDiffers].into());
+}
+
+#[test]
+fn a_hold_with_nobody_to_say_why_is_a_fault_of_the_old_task() {
+    let task = record(HELD);
+    let events: Vec<Id> = OLD.events_of(&OLD.records[&task]).map(|event| event.id).collect();
+    // By nobody at all, and by one that the store does not hold.
+    for maker in [None, Some(Value::Reference(Id([3; 32])))] {
+        let (mut old, mut new) = (Events::of(&OLD), carried(&OLD));
+        for (name, value) in [("assignee", None), ("created_by", maker)] {
+            let key = own_property(&OLD, "task", name);
+            for (_, was) in old.values(key).filter(|(event, _)| events.contains(event)) {
+                *was = value.clone();
+            }
+            for (_, was) in new.values(partner(key)).filter(|(id, _)| events.iter().any(|event| partner(*event) == *id))
+            {
+                *was = value.clone();
+            }
+        }
+        let found = judged(&old.store(), &new.store()).0;
+        let found: Vec<_> = found.iter().map(|finding| (finding.check, finding.old, finding.new)).collect();
+        assert_eq!(found, [(Check::HoldOfNobody, Some(task), None)]);
+    }
 }
 
 #[test]
