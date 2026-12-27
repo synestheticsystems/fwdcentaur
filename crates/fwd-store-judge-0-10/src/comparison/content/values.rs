@@ -143,7 +143,7 @@ impl<'a> ValueRules<'a> {
 
     fn check_reference(&self, pair: Pair, property: Property, id: Id, new: &Value, findings: &mut Findings) {
         let expected = match property {
-            // The catalog's own references are to definitions, which the table carries too.
+            // The catalog's own references are to definitions, which can stand elsewhere now and have no partner.
             Property::BuiltIn(_) if self.old.records.contains_key(&id) => self.translation.definition(id),
             _ => self.record_now(id),
         };

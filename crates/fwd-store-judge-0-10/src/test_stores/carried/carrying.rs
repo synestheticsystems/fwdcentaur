@@ -64,9 +64,13 @@ impl<'a> Carrying<'a> {
             let property = own_property(old, label, name);
             definitions.insert(property, now);
             not_carried.insert(property);
-            let declarations = old.catalog.declarations.iter();
-            not_carried
-                .extend(declarations.filter(|(_, declares)| declares.property == Some(property)).map(|(id, _)| *id));
+            let component = old.catalog.properties[&property].component;
+            let declarations = old
+                .catalog
+                .declarations
+                .iter()
+                .filter(|(_, declares)| declares.property == Some(property) && declares.component == component);
+            not_carried.extend(declarations.map(|(id, _)| *id));
         }
         let conversations = Component::Defined(old.catalog.labelled("sessionconversation").next().unwrap());
         let undone = Property::Defined(own_property(old, "sessionconversation", "undone"));
