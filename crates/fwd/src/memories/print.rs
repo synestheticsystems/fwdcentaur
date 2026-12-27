@@ -220,7 +220,10 @@ impl Printer<'_> {
                 lines.push(self.row_text(memory, project, standing).await?);
             }
             if rows.is_empty() {
-                lines.push(format!("no memory {which}"));
+                lines.push(match unreadable.is_empty() {
+                    true => format!("no memory {which}"),
+                    false => format!("no memory {which} can be read"),
+                });
             }
             println!("{}", lines.join("\n"));
             return Ok(());

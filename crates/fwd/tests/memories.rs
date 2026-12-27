@@ -276,12 +276,14 @@ async fn memories_that_could_not_be_read_are_said_where_none_is_listed() -> Resu
     for (flag, which) in
         [(None, "attached to you"), (Some("--session"), "attached to your session"), (Some("--all"), "of this project")]
     {
-        let args: Vec<&str> = ["--format", "json", "memory", "list"].into_iter().chain(flag).collect();
-        let out = s.run(&s.widgets, LEAD, &args)?;
-        assert_eq!(serde_json::from_slice::<Value>(&out.stdout)?, json!([]));
-        let said = String::from_utf8_lossy(&out.stderr);
-        let counted = format!("fwd: 1 memory {which} could not be read, {}\n", short(&leads));
-        assert!(said.contains(&counted), "{said}");
+        for (format, answer) in [("json", "[]\n".to_string()), ("text", format!("no memory {which} can be read\n"))] {
+            let args: Vec<&str> = ["--format", format, "memory", "list"].into_iter().chain(flag).collect();
+            let out = s.run(&s.widgets, LEAD, &args)?;
+            assert_eq!(String::from_utf8_lossy(&out.stdout), answer);
+            let said = String::from_utf8_lossy(&out.stderr);
+            let counted = format!("fwd: 1 memory {which} could not be read, {}\n", short(&leads));
+            assert!(said.contains(&counted), "{said}");
+        }
     }
 
     let create = ["--format", "json", "memory", "create", RETRY, "--why", WHY];
