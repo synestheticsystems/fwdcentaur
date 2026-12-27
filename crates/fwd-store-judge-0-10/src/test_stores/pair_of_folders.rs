@@ -120,8 +120,12 @@ impl PairOfFolders {
     }
 
     pub fn judged(&self) -> Judgement {
-        let [old, new] = [&self.old, &self.new].map(|path| DataFolder::read(path).unwrap());
+        let (old, new) = self.read();
         judge(&old, &new, &TABLE).unwrap()
+    }
+
+    pub fn read(&self) -> (DataFolder, DataFolder) {
+        (DataFolder::read(&self.old, Side::Old).unwrap(), DataFolder::read(&self.new, Side::New).unwrap())
     }
 
     pub fn faults(&self) -> BTreeSet<Check> {

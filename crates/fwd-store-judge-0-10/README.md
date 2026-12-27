@@ -15,7 +15,7 @@ both are only read. Two runs on the same folders write the same report.
 
 | File of the report | What it holds |
 | --- | --- |
-| `verdict.json` | `passed`, and the SHA-256 of the two stores: `old_store_sha256`, `new_store_sha256`. It is written last, and a judgement that comes to no end leaves none. |
+| `verdict.json` | `passed`, and the SHA-256 that the two stores had when they were read: `old_store_sha256`, `new_store_sha256`. It is written last, and a judgement that comes to no end leaves none. |
 | `record-map.tsv` | every old record that has a partner, with it |
 | `event-map.tsv` | every old event that has a partner, with it, their generation and their records |
 | `not-carried.tsv` | every old record that is not carried, with the reason, and the id that a definition has in the Commons now |
@@ -32,6 +32,9 @@ both are only read. Two runs on the same folders write the same report.
 - It reads both files with plain SQLite, as files that nobody writes, and opens no engine: an engine writes
   beside the file it opens. A folder with a write-ahead log, a shared-memory file or a journal beside a
   database is refused, since what the log holds would be missed.
+- What it says is of the stores it read. It takes the SHA-256 of both before it opens them, and looks at both
+  folders once more when everything is read. Where a store was written meanwhile, or a file came, went or stands
+  beside a database, it ends with status 2, names the file and leaves no verdict.
 - The old format is read by shapes written out here (`src/store/format/old.rs`), since no published
   Ankurah reads it. The new one is read by the types that 0.10.2 publishes.
 - `--definitions` is the table that gives each definition the Commons minted, by its id in the old store,

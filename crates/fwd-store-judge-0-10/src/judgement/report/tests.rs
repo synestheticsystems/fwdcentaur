@@ -3,7 +3,7 @@ use std::fs;
 use std::path::Path;
 
 use super::{ReportError, ReportFolder, VERDICT};
-use crate::findings::Findings;
+use crate::findings::{Findings, Side};
 use crate::folder::{DataFolder, NEW_STORE};
 use crate::judgement::{census, Judgement};
 use crate::test_stores::carried::{carried, fixture_folder, judged, partner, record, OLD, TABLE};
@@ -23,7 +23,13 @@ fn write(judgement: &Judgement, scratch: &Path) -> std::path::PathBuf {
     fs::write(new.join(NEW_STORE), "abc").unwrap();
     let (old, report) = (fixture_folder("migrated"), scratch.join("made/for/the/report"));
     let folder = ReportFolder::make(&report, [&old, &new]).unwrap();
-    folder.write(judgement, (&DataFolder::read(&old).unwrap(), &DataFolder::read(&new).unwrap()), &TABLE).unwrap();
+    folder
+        .write(
+            judgement,
+            (&DataFolder::read(&old, Side::Old).unwrap(), &DataFolder::read(&new, Side::New).unwrap()),
+            &TABLE,
+        )
+        .unwrap();
     report
 }
 

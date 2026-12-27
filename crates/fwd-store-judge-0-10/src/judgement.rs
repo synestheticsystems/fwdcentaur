@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use crate::comparison::{compare, Comparison, JsonIds};
 use crate::definitions::DefinitionTable;
 use crate::findings::{Check, Finding, Findings, Side};
-use crate::folder::{self, DataFolder, FolderError, NEW_STORE, OLD_STORE};
+use crate::folder::{self, DataFolder, FolderError};
 use crate::soundness;
 use crate::store::{read, FileError, NewFormat, OldFormat, Store, StoreFile};
 
@@ -24,16 +24,19 @@ pub struct Judgement {
     census: Option<Census>,
 }
 
-/// Judges the data folder `new` as the one that `old` was carried over to.
+/// Judges the data folder `new` as the one that `old` was carried over to. There is no judgement on folders that did
+/// not stay as they were until everything was read.
 pub fn judge(old: &DataFolder, new: &DataFolder, table: &DefinitionTable) -> Result<Judgement, FolderError> {
     let mut findings = Findings::default();
-    let (old_store, new_store) = (StoreFile::open(&old.path_of(OLD_STORE))?, StoreFile::open(&new.path_of(NEW_STORE))?);
+    let (old_store, new_store) = (StoreFile::open(&old.store())?, StoreFile::open(&new.store())?);
     let compared = compare_stores(&old_store, &new_store, table, &mut findings)?;
     let ids = compared.as_ref().map(|compared| JsonIds::new(&compared.old, &compared.comparison.pairing.records));
     folder::check(old, new, ids.as_ref(), &mut findings)?;
     let census = compared
         .as_ref()
         .map(|compared| census::take(&compared.old, &compared.new, &compared.comparison.pairing, &mut findings));
+    old.check_unchanged()?;
+    new.check_unchanged()?;
     let (findings, counts) = findings.into_parts();
     Ok(Judgement { findings, counts, comparison: compared.map(|compared| compared.comparison), census })
 }

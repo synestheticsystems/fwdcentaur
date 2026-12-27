@@ -17,6 +17,7 @@ mod store;
 mod test_stores;
 
 use definitions::{DefinitionTable, DefinitionTableError};
+use findings::Side;
 use folder::{DataFolder, FolderError};
 use judgement::report::{ReportError, ReportFolder};
 
@@ -89,7 +90,7 @@ fn run(given: Vec<OsString>) -> Result<bool, JudgeError> {
     let definitions = std::fs::read(&arguments.definitions)
         .map_err(|source| JudgeError::Definitions { path: arguments.definitions.clone(), source })?;
     let table = DefinitionTable::read(&definitions)?;
-    let (old, new) = (DataFolder::read(&arguments.old)?, DataFolder::read(&arguments.new)?);
+    let (old, new) = (DataFolder::read(&arguments.old, Side::Old)?, DataFolder::read(&arguments.new, Side::New)?);
     let judgement = judgement::judge(&old, &new, &table)?;
     report.write(&judgement, (&old, &new), &table)?;
     for (check, places) in judgement.failed_checks() {

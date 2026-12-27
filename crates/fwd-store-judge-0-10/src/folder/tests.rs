@@ -4,10 +4,10 @@ use std::path::Path;
 
 use super::{check_checkouts, DataFolder, FolderError, NEW_STORE, OLD_STORE, SIGNPOST};
 use crate::comparison::JsonIds;
-use crate::findings::{Check, Findings};
+use crate::findings::{Check, Findings, Side};
 use crate::store::{FileError, Id};
 use crate::test_stores::carried::{fixture_folder, partner, OLD};
-use crate::test_stores::pair_of_folders::PairOfFolders;
+use crate::test_stores::pair_of_folders::{run_sql, PairOfFolders};
 
 const CHECKOUTS: &str = "projects/6f1c2a90-3b5d-4c7e-8a21-0d9e4b7c5f13/checkouts.json";
 const ANCHORS: &str = "projects/6f1c2a90-3b5d-4c7e-8a21-0d9e4b7c5f13/anchors.sqlite";
@@ -34,24 +34,70 @@ fn a_signpost_that_is_empty_or_wrong_or_not_there_is_a_fault() {
 #[test]
 fn a_folder_with_a_database_that_was_not_closed_is_refused() {
     let pair = PairOfFolders::copied();
-    for (folder, database) in
-        [(&pair.old, OLD_STORE), (&pair.old, ANCHORS), (&pair.new, OLD_STORE), (&pair.new, NEW_STORE)]
-    {
+    for (folder, side, database) in [
+        (&pair.old, Side::Old, OLD_STORE),
+        (&pair.old, Side::Old, ANCHORS),
+        (&pair.new, Side::New, OLD_STORE),
+        (&pair.new, Side::New, NEW_STORE),
+    ] {
         for ending in ["-wal", "-shm", "-journal"] {
             let sidecar = folder.join(format!("{database}{ending}"));
             fs::write(&sidecar, "").unwrap();
-            let refused = DataFolder::read(folder);
+            let refused = DataFolder::read(folder, side);
             assert!(matches!(refused, Err(FolderError::Store(FileError::NotClosed(found))) if found == sidecar));
             fs::remove_file(&sidecar).unwrap();
         }
-        assert!(DataFolder::read(folder).is_ok());
+        assert!(DataFolder::read(folder, side).is_ok());
     }
 }
 
 #[test]
-fn a_folder_that_is_not_there_is_refused() {
+fn a_folder_that_is_not_there_or_has_no_store_is_refused() {
     let pair = PairOfFolders::copied();
-    assert!(matches!(DataFolder::read(&pair.old.join("absent")), Err(FolderError::Absent(_))));
+    assert!(matches!(DataFolder::read(&pair.old.join("absent"), Side::Old), Err(FolderError::Absent(_))));
+    let refused = DataFolder::read(&pair.old, Side::New);
+    let absent = pair.old.join(NEW_STORE);
+    assert!(matches!(refused, Err(FolderError::Store(FileError::Absent(found))) if found == absent));
+}
+
+/// What the folders of a pair are refused with once `change` is made to them between the two reads.
+fn refused_after(change: impl FnOnce(&PairOfFolders)) -> Option<FolderError> {
+    let pair = PairOfFolders::copied();
+    let (old, new) = pair.read();
+    change(&pair);
+    old.check_unchanged().and_then(|()| new.check_unchanged()).err()
+}
+
+#[test]
+fn a_folder_that_stayed_as_it_was_is_not_refused() {
+    assert!(refused_after(|_| {}).is_none());
+}
+
+#[test]
+fn a_store_that_was_written_since_it_was_read_is_refused() {
+    let add = r#"INSERT INTO "_ankurah_meta" VALUES ('more', 'x')"#;
+    for of in [PairOfFolders::old_store, PairOfFolders::new_store] {
+        let refused = refused_after(|pair| run_sql(&of(pair), add));
+        let Some(FolderError::StoreWritten(found)) = refused else { panic!("{refused:?}") };
+        assert_eq!(found.file_name(), of(&PairOfFolders::copied()).file_name());
+    }
+}
+
+#[test]
+fn a_file_that_came_or_went_since_the_folder_was_read_is_refused_by_its_name() {
+    let refused = refused_after(|pair| fs::write(pair.old.join("daemon.lock"), "").unwrap());
+    assert!(matches!(refused, Some(FolderError::CameOrWent(found)) if found.ends_with("daemon.lock")));
+    let refused = refused_after(|pair| fs::remove_file(pair.new.join("daemon.toml")).unwrap());
+    assert!(matches!(refused, Some(FolderError::CameOrWent(found)) if found.ends_with("daemon.toml")));
+    let refused = refused_after(|pair| std::os::unix::fs::symlink("daemon.toml", pair.new.join("link")).unwrap());
+    assert!(matches!(refused, Some(FolderError::CameOrWent(found)) if found.ends_with("link")));
+}
+
+#[test]
+fn a_log_beside_a_store_that_was_not_there_when_the_folder_was_read_is_refused() {
+    let refused = refused_after(|pair| fs::write(pair.old.join("store.sqlite-wal"), "").unwrap());
+    let Some(FolderError::Store(FileError::NotClosed(found))) = refused else { panic!("{refused:?}") };
+    assert!(found.ends_with("store.sqlite-wal"));
 }
 
 #[test]
@@ -95,8 +141,7 @@ fn a_list_of_checkouts_with_an_old_id_or_another_value_or_that_is_no_json_is_a_f
 
 #[test]
 fn a_list_of_checkouts_that_names_a_record_which_is_not_carried_is_a_fault_though_its_id_is_as_it_was() {
-    let folder = DataFolder::read(&fixture_folder("migrated")).unwrap();
-    let list = fs::read_to_string(folder.path_of(CHECKOUTS)).unwrap();
+    let list = fs::read_to_string(fixture_folder("migrated").join(CHECKOUTS)).unwrap();
     let carried = OLD.records.keys().filter(|id| !list.contains(&id.to_string()));
     let partners: BTreeMap<Id, Id> = carried.map(|id| (*id, partner(*id))).collect();
     let mut findings = Findings::default();

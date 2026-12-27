@@ -1,9 +1,11 @@
+use std::path::Path;
+
 use rusqlite::Connection;
 
 use super::{judge, Judgement};
-use crate::findings::Check;
-use crate::folder::{DataFolder, NEW_STORE};
-use crate::store::{Component, Operation, Property, Value};
+use crate::findings::{Check, Side};
+use crate::folder::{DataFolder, FolderError, NEW_STORE};
+use crate::store::{Component, FileError, Operation, Property, Value};
 use crate::test_stores::carried::{carried, fixture_folder, judged as judged_in_memory, OLD, TABLE};
 use crate::test_stores::pair_of_folders::{run_sql, PairOfFolders};
 use crate::test_stores::small_store::Things;
@@ -17,8 +19,8 @@ fn every_check_of_the_store_and_of_the_files_that_does_not_hold_is_named_and_not
     let store = Things::new().write(scratch.path());
     Connection::open(&store).unwrap().execute(r#"CREATE TABLE "stray" ("id")"#, []).unwrap();
     std::fs::rename(store, scratch.path().join(NEW_STORE)).unwrap();
-    let old = DataFolder::read(&fixture_folder("migrated")).unwrap();
-    let new = DataFolder::read(scratch.path()).unwrap();
+    let old = DataFolder::read(&fixture_folder("migrated"), Side::Old).unwrap();
+    let new = DataFolder::read(scratch.path(), Side::New).unwrap();
     let judgement = judge(&old, &new, &TABLE).unwrap();
     assert!(!judgement.passes());
     let report = judgement.to_string();
@@ -78,4 +80,28 @@ fn nothing_is_compared_with_an_old_store_that_does_not_hold_together() {
     let checks: Vec<Check> = judgement.findings.iter().map(|finding| finding.check).collect();
     assert_eq!(checks, [Check::Attested]);
     assert!(judgement.to_string().ends_with("so nothing was compared\n"));
+}
+
+#[test]
+fn there_is_no_judgement_on_a_folder_that_did_not_stay_as_it_was() {
+    let write = |store: &Path| run_sql(store, r#"INSERT INTO "_ankurah_meta" VALUES ('more', 'x')"#);
+    let old_written = refused_after(|pair| write(&pair.old_store()));
+    assert!(matches!(old_written, FolderError::StoreWritten(store) if store.ends_with("old/store.sqlite")));
+    let new_written = refused_after(|pair| write(&pair.new_store()));
+    assert!(matches!(new_written, FolderError::StoreWritten(store) if store.ends_with("new/store-0.10.sqlite")));
+    // Beside a database that the judge does not open, where nothing but the second look at the folder finds it.
+    let log = "projects/6f1c2a90-3b5d-4c7e-8a21-0d9e4b7c5f13/anchors.sqlite-wal";
+    let not_closed = refused_after(|pair| std::fs::write(pair.old.join(log), "").unwrap());
+    assert!(matches!(not_closed, FolderError::Store(FileError::NotClosed(found)) if found.ends_with(log)));
+}
+
+/// Why the two folders are not judged where `change` is made to them after they were read.
+fn refused_after(change: impl FnOnce(&PairOfFolders)) -> FolderError {
+    let pair = PairOfFolders::copied();
+    let (old, new) = pair.read();
+    change(&pair);
+    match judge(&old, &new, &TABLE) {
+        Err(error) => error,
+        Ok(judgement) => panic!("{}", judgement.verdict()),
+    }
 }

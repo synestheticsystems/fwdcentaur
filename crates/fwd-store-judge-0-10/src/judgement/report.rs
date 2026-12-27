@@ -11,8 +11,7 @@ use serde_json::json;
 use super::Judgement;
 use crate::comparison::EventPair;
 use crate::definitions::DefinitionTable;
-use crate::folder::{DataFolder, NEW_STORE, OLD_STORE};
-use crate::sha256;
+use crate::folder::DataFolder;
 
 mod text;
 
@@ -61,9 +60,7 @@ impl ReportFolder {
         (old, new): (&DataFolder, &DataFolder),
         table: &DefinitionTable,
     ) -> Result<(), ReportError> {
-        let sha256_of = |path: &Path| sha256::of_file(path).map_err(of(path));
-        let old_sha256 = sha256_of(&old.path_of(OLD_STORE))?;
-        let new_sha256 = sha256_of(&new.path_of(NEW_STORE))?;
+        let (old_sha256, new_sha256) = (old.store_sha256(), new.store_sha256());
         let stores = format!("The old store's SHA-256: {old_sha256}\nThe new store's SHA-256: {new_sha256}");
         self.file("report.txt", &format!("{}\n{stores}\n{judgement}", judgement.verdict()))?;
         self.file("record-map.tsv", &record_map(judgement))?;
