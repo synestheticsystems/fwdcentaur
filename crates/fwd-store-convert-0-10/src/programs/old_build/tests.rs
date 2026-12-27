@@ -177,7 +177,9 @@ fn a_run_that_is_to_end_and_a_panic_leave_neither_the_copy_nor_its_daemon() {
         true => panic!("the run fails"),
         false => false,
     };
-    assert!(catch_unwind(AssertUnwindSafe(|| checked(stand_in, PATIENT, Stop::when(&panics)))).is_err());
+    // That something is left is a panic too, with other words.
+    let panic = catch_unwind(AssertUnwindSafe(|| checked(stand_in, PATIENT, Stop::when(&panics)))).err().unwrap();
+    assert_eq!(panic.downcast_ref::<&str>(), Some(&"the run fails"));
 }
 
 /// The copy has the permissions of the folder, and holds all that its store does.
