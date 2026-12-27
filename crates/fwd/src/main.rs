@@ -5442,11 +5442,11 @@ async fn run(app: &App, command: Command) -> Result<()> {
             TaskCommand::Show { id, include } => {
                 let id = app.id(&id, &[Kind::Task]).await?;
                 let mut v = task_details(app, id).await?;
-                let mut passed_over = UnknownKinds::default();
+                let mut passed_over = RelationsOfUnknownKinds::default();
                 if include.contains(&Include::Relations) {
-                    let named = relations::at(graph, id, None).await?;
-                    v["relations"] = json!({"out": named.out, "in": named.into});
-                    passed_over = named.passed_over;
+                    let relations = relations::of_record(graph, id, None).await?;
+                    v["relations"] = json!({"out": relations.out, "in": relations.into});
+                    passed_over = relations.passed_over;
                 }
                 if include.contains(&Include::Messages) {
                     v["messages"] = Value::Array(task_messages(graph, id).await?);
@@ -5537,12 +5537,12 @@ async fn run(app: &App, command: Command) -> Result<()> {
             TaskCommand::Explain { id } => {
                 let id = app.id(&id, &[Kind::Task]).await?;
                 let mut v = task_json(app, id).await?;
-                let named = relations::at(graph, id, None).await?;
-                v["relations_out"] = Value::Array(named.out);
-                v["relations_in"] = Value::Array(named.into);
+                let relations = relations::of_record(graph, id, None).await?;
+                v["relations_out"] = Value::Array(relations.out);
+                v["relations_in"] = Value::Array(relations.into);
                 v["messages"] = Value::Array(messages_about_json(graph, "task", id).await?);
                 with_scopes(graph, &mut v, id, false).await?;
-                relations::print(app, v, &named.passed_over)
+                relations::print(app, v, &relations.passed_over)
             }
             TaskCommand::Move { note, .. } => {
                 let placed =
@@ -5628,8 +5628,8 @@ async fn run(app: &App, command: Command) -> Result<()> {
         }
         Command::Relations { id, kind } => {
             let id = app.id(&id, ops::ANY).await?;
-            let named = relations::at(graph, id, kind).await?;
-            relations::print(app, Value::Array([named.out, named.into].concat()), &named.passed_over)
+            let relations = relations::of_record(graph, id, kind).await?;
+            relations::print(app, Value::Array([relations.out, relations.into].concat()), &relations.passed_over)
         }
         Command::Relation { command } => {
             let (id, approve, reason) = match command {

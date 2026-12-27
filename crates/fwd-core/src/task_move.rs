@@ -84,7 +84,7 @@ pub enum Refused {
         "nothing was moved, since a task takes its relations with it and this build changes none whose kind it does not know: {}",
         .0.iter().map(|(task, unknown)| format!("`{task}` has {unknown}")).collect::<Vec<_>>().join("; ")
     )]
-    UnknownKinds(Vec<(String, UnknownKinds)>),
+    UnknownKinds(Vec<(String, RelationsOfUnknownKinds)>),
 }
 
 /// The first eight characters of an id, as a refusal names a record.
@@ -322,12 +322,12 @@ pub struct Brought {
 /// cannot be read, which is named with its task ([`ChangeRefused::KindNotRead`]). One that is there
 /// already is changed by no move.
 fn refuse_unknown_kinds(there: &ProjectGraph, held: &[Belongings]) -> Result<()> {
-    let mut kept: Vec<(String, UnknownKinds)> = Vec::new();
+    let mut kept: Vec<(String, RelationsOfUnknownKinds)> = Vec::new();
     for belongings in held {
         let task = short(belongings.task);
-        let mut unknown = UnknownKinds::default();
+        let mut unknown = RelationsOfUnknownKinds::default();
         for r in belongings.relations.iter().filter(|r| !there.owns(*r)) {
-            let counted = unknown.known_kind(r).map_err(|e| ChangeRefused::kind_not_read(r, e));
+            let counted = unknown.count_if_unknown(r).map_err(|e| ChangeRefused::kind_not_read(r, e));
             counted
                 .with_context(|| format!("nothing was moved, since the task `{task}` takes its relations with it"))?;
         }

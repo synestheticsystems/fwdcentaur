@@ -28,9 +28,9 @@ use ankurah_commons::records::{
 };
 use serde::{Deserialize, Serialize};
 
-mod stored_kind;
+mod stored_relation_kind;
 
-pub use stored_kind::{ChangeRefused, StoredRelationKind, UnknownKinds};
+pub use stored_relation_kind::{ChangeRefused, RelationsOfUnknownKinds, StoredRelationKind};
 
 /// Implements `ankurah::Property` for a unit enum by storing its strum `Display` string and
 /// parsing it back with `FromStr`. Used instead of `#[derive(Property)]`, which stores the

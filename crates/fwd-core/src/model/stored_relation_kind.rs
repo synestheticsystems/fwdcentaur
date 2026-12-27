@@ -2,9 +2,9 @@
 //! be started on a store in which another wrote, so a relation's kind is read here, before anything
 //! goes by it, as one this build knows, as the word of one it does not, or, where it is neither, as the
 //! error it is. A relation of a kind this build does not know means something this build cannot say: a
-//! read that lists relations passes over it and says so ([`UnknownKinds`]), whatever names it names it as
-//! what it is ([`StoredRelationKind::relation_named`]), and no write of this build changes it
-//! ([`RelationView::kind_to_change`]).
+//! read that lists relations passes over it and says so ([`RelationsOfUnknownKinds`]), whatever names it
+//! names it as what it is ([`StoredRelationKind::relation_named`]), and no write of this build changes it
+//! ([`RelationView::kind_for_a_change`]).
 
 use super::{Relation, RelationKind, RelationView};
 use ankurah::core::schema::StructPropertyExt;
@@ -99,7 +99,7 @@ impl RelationView {
     /// The relation's kind, for a write that changes the relation: refused where this build does not
     /// know the kind, since what the change would mean for such a relation, it cannot tell, and where
     /// what is stored is no kind.
-    pub fn kind_to_change(&self) -> Result<RelationKind, ChangeRefused> {
+    pub fn kind_for_a_change(&self) -> Result<RelationKind, ChangeRefused> {
         match self.stored_kind().map_err(|e| ChangeRefused::kind_not_read(self, e))? {
             StoredRelationKind::Known(kind) => Ok(kind),
             StoredRelationKind::Unknown(word) => Err(ChangeRefused::UnknownKind { relation: self.id(), word }),
@@ -110,17 +110,16 @@ impl RelationView {
 /// The relations of kinds this build does not know that a read passed over, or that keep a write from
 /// being made: each once, by the word of its kind.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct UnknownKinds(BTreeMap<String, BTreeSet<EntityId>>);
+pub struct RelationsOfUnknownKinds(BTreeMap<String, BTreeSet<EntityId>>);
 
-impl UnknownKinds {
-    /// The kind of `relation` where this build knows it; where it does not, none, and the relation is
-    /// counted here.
-    pub fn known_kind(&mut self, relation: &RelationView) -> Result<Option<RelationKind>, PropertyAccessError> {
+impl RelationsOfUnknownKinds {
+    /// Counts `relation` here where this build does not know its kind, and answers whether it did.
+    pub fn count_if_unknown(&mut self, relation: &RelationView) -> Result<bool, PropertyAccessError> {
         match relation.stored_kind()? {
-            StoredRelationKind::Known(kind) => Ok(Some(kind)),
+            StoredRelationKind::Known(_) => Ok(false),
             StoredRelationKind::Unknown(word) => {
                 self.0.entry(word).or_default().insert(relation.id());
-                Ok(None)
+                Ok(true)
             }
         }
     }
@@ -141,7 +140,7 @@ impl UnknownKinds {
 }
 
 /// `3 relations of kinds this build does not know: borrowed_from 1, seconded_by 2`.
-impl fmt::Display for UnknownKinds {
+impl fmt::Display for RelationsOfUnknownKinds {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let relations = if self.count() == 1 { "relation" } else { "relations" };
         let kinds = if self.0.len() == 1 { "a kind" } else { "kinds" };
@@ -195,7 +194,8 @@ mod tests {
     fn unknown_kinds_are_said_with_their_numbers_in_alphabetical_order() {
         let relations = |n: usize| (0..n).map(|_| EntityId::random()).collect::<BTreeSet<_>>();
         let counted = |words: &[(&str, usize)]| {
-            UnknownKinds(words.iter().map(|(word, n)| (word.to_string(), relations(*n))).collect()).to_string()
+            RelationsOfUnknownKinds(words.iter().map(|(word, n)| (word.to_string(), relations(*n))).collect())
+                .to_string()
         };
         assert_eq!(
             counted(&[("seconded_by", 2), ("borrowed_from", 1)]),

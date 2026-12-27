@@ -6,29 +6,33 @@
 use crate::{App, Format};
 use ankurah::EntityId;
 use anyhow::Result;
-use fwd_core::model::{RelationKind, RelationView, UnknownKinds};
+use fwd_core::model::{RelationKind, RelationView, RelationsOfUnknownKinds};
 use fwd_core::ops;
 use fwd_core::project_graph::ProjectGraph;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeSet;
 
-/// The relations of one record as a command prints them ([`at`]).
-pub(crate) struct Named {
+/// The relations of one record as a command prints them ([`of_record`]).
+pub(crate) struct RecordRelations {
     /// Those from the record.
     pub(crate) out: Vec<Value>,
     /// Those to the record.
     pub(crate) into: Vec<Value>,
     /// Those of kinds this build does not know, which are in neither list.
-    pub(crate) passed_over: UnknownKinds,
+    pub(crate) passed_over: RelationsOfUnknownKinds,
 }
 
 /// The relations from the record `id` and those to it, of `kind` when one is given, whichever project
 /// made them.
-pub(crate) async fn at(graph: &ProjectGraph, id: EntityId, kind: Option<RelationKind>) -> Result<Named> {
-    let mut passed_over = UnknownKinds::default();
-    let out = named(graph, ops::relations_from(graph, id, kind).await?, true, &mut passed_over).await?;
-    let into = named(graph, ops::relations_to(graph, id, kind).await?, false, &mut passed_over).await?;
-    Ok(Named { out, into, passed_over })
+pub(crate) async fn of_record(
+    graph: &ProjectGraph,
+    id: EntityId,
+    kind: Option<RelationKind>,
+) -> Result<RecordRelations> {
+    let mut passed_over = RelationsOfUnknownKinds::default();
+    let out = with_other_ends(graph, ops::relations_from(graph, id, kind).await?, true, &mut passed_over).await?;
+    let into = with_other_ends(graph, ops::relations_to(graph, id, kind).await?, false, &mut passed_over).await?;
+    Ok(RecordRelations { out, into, passed_over })
 }
 
 /// Each of `relations`, oldest first, with `other`, the thing at the end that is not the record
@@ -36,38 +40,41 @@ pub(crate) async fn at(graph: &ProjectGraph, id: EntityId, kind: Option<Relation
 /// it is and named as a message's references name things (`ops::reference_json`: its id, kind and
 /// name, and `project` for a record of another project). One of a kind this build does not know is
 /// counted in `passed_over` instead.
-async fn named(
+async fn with_other_ends(
     graph: &ProjectGraph,
     mut relations: Vec<RelationView>,
     out: bool,
-    passed_over: &mut UnknownKinds,
+    passed_over: &mut RelationsOfUnknownKinds,
 ) -> Result<Vec<Value>> {
     // By the id last, since a task's relations are made with it at one moment.
     relations.sort_by_key(|r| (r.created().unwrap_or(0), r.id()));
-    let mut named = Vec::with_capacity(relations.len());
+    let mut listed = Vec::with_capacity(relations.len());
     for r in &relations {
         // Read whole first, so that one with a part that cannot be read fails the command whatever its
         // kind.
         let mut v = ops::json_of_relation(r)?;
-        if passed_over.known_kind(r)?.is_none() {
+        if passed_over.count_if_unknown(r)? {
             continue;
         }
         v["other"] = ops::reference_json(graph, if out { r.to_id()? } else { r.from_id()? }).await?;
-        named.push(v);
+        listed.push(v);
     }
-    Ok(named)
+    Ok(listed)
 }
 
 /// The accepted and proposed relations of the project that touch one of `tasks`, the tasks `fwd graph`
 /// lists, each end that is not one of them named as `other`, followed wherever in the node it is
 /// (`ops::reference_json`); and those of them of kinds this build does not know, which the list leaves
 /// out.
-pub(crate) async fn touching(graph: &ProjectGraph, tasks: &BTreeSet<EntityId>) -> Result<(Vec<Value>, UnknownKinds)> {
+pub(crate) async fn touching(
+    graph: &ProjectGraph,
+    tasks: &BTreeSet<EntityId>,
+) -> Result<(Vec<Value>, RelationsOfUnknownKinds)> {
     let relations: Vec<RelationView> = graph.fetch("status = 'accepted' OR status = 'proposed'").await?;
     let mut edges = Vec::new();
-    let mut passed_over = UnknownKinds::default();
+    let mut passed_over = RelationsOfUnknownKinds::default();
     for r in &relations {
-        // Read whole first, as in `named`.
+        // Read whole first, as in `with_other_ends`.
         let mut e = ops::json_of_relation(r)?;
         let (from, to) = (r.from_id()?, r.to_id()?);
         let other = match (tasks.contains(&from), tasks.contains(&to)) {
@@ -76,7 +83,7 @@ pub(crate) async fn touching(graph: &ProjectGraph, tasks: &BTreeSet<EntityId>) -
             (true, false) => Some(to),
             (false, true) => Some(from),
         };
-        if passed_over.known_kind(r)?.is_none() {
+        if passed_over.count_if_unknown(r)? {
             continue;
         }
         if let Some(other) = other {
@@ -88,7 +95,7 @@ pub(crate) async fn touching(graph: &ProjectGraph, tasks: &BTreeSet<EntityId>) -
 }
 
 /// Prints `answer`, a command's, and says what its read passed over.
-pub(crate) fn print(app: &App, mut answer: Value, passed_over: &UnknownKinds) -> Result<()> {
+pub(crate) fn print(app: &App, mut answer: Value, passed_over: &RelationsOfUnknownKinds) -> Result<()> {
     let after = say_in(app, &mut answer, passed_over);
     app.print(answer)?;
     say_after(app, after);
@@ -99,7 +106,7 @@ pub(crate) fn print(app: &App, mut answer: Value, passed_over: &UnknownKinds) ->
 /// `relations_passed_over`, how many (`count`) and how many of each word (`kinds`). An answer printed for
 /// people, and a list, which has no fields, have no place for it, and the line that says it is given back
 /// for [`say_after`]; none where nothing was passed over.
-pub(crate) fn say_in(app: &App, answer: &mut Value, passed_over: &UnknownKinds) -> Option<String> {
+pub(crate) fn say_in(app: &App, answer: &mut Value, passed_over: &RelationsOfUnknownKinds) -> Option<String> {
     if passed_over.is_empty() {
         return None;
     }

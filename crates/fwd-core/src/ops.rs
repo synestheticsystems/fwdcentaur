@@ -1758,7 +1758,7 @@ pub async fn decide_relation(
     reason: Option<&str>,
 ) -> Result<()> {
     let r = graph.relation(relation).await?;
-    let kind = r.kind_to_change()?;
+    let kind = r.kind_for_a_change()?;
     if r.status()? != RelationStatus::Proposed {
         bail!("relation {relation} is {}, not proposed", r.status()?);
     }
@@ -1851,7 +1851,7 @@ fn step_via(by: EntityId) -> Value {
 pub async fn check_step(graph: &ProjectGraph, by: EntityId, edge: EntityId, check: bool) -> Result<rules::Changes> {
     let r = graph.relation(edge).await.context("that step")?;
     let from = r.from_id()?;
-    let highlight = r.kind_to_change()? == RelationKind::StepOf
+    let highlight = r.kind_for_a_change()? == RelationKind::StepOf
         && matches!(graph.follow::<CodeAnchorView>(from).await?, Followed::Held { .. });
     let (messages, mut relations) =
         if highlight { highlight_parts(graph, from).await? } else { (Vec::new(), Vec::new()) };
@@ -1898,7 +1898,7 @@ pub async fn remove_step(
     };
     let title = title.title()?;
     let r = graph.relation(edge).await.context("that step")?;
-    if r.kind_to_change()? != RelationKind::StepOf || r.to_id()? != task {
+    if r.kind_for_a_change()? != RelationKind::StepOf || r.to_id()? != task {
         bail!("that is not a step on the checklist of \"{title}\"");
     }
     match r.status()? {
