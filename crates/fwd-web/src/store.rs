@@ -43,7 +43,7 @@ use ankurah::{EntityId, LiveQuery, View};
 use ankurah_commons::records::TitleView;
 use fwd_core::dormancy;
 use fwd_core::former_ids::FormerIds;
-use fwd_core::messages::migrated::MarkedMessage;
+use fwd_core::messages::migrated::MigratedMessage;
 use fwd_core::messages::MessageParts;
 use fwd_core::model::*;
 use fwd_core::naming::{self, Named, Settled, Work};
@@ -97,7 +97,7 @@ struct Store {
     decisions: Option<Records<(DecisionView, TitleView)>>,
     /// The messages a migration made, of every project, each with its mark: which of the messages
     /// the page shows, from wherever it reads them, are such ([`is_migrated`]). They are few.
-    migrated_messages: Option<LiveQuery<MarkedMessage>>,
+    migrated_messages: Option<LiveQuery<MigratedMessage>>,
     /// Whether the daemon has answered every standing query above (`standing_loaded`).
     answered: ArcRwSignal<bool>,
     /// The ids readers meet that the queries above list no record by, and what the daemon answers
@@ -336,7 +336,7 @@ fn decision_records(store: &Store) -> &Records<(DecisionView, TitleView)> {
     opened(&store.decisions, Collection::Decisions)
 }
 /// The messages a migration made, which the page lists nowhere.
-fn migrated_messages(store: &Store) -> &LiveQuery<MarkedMessage> {
+fn migrated_messages(store: &Store) -> &LiveQuery<MigratedMessage> {
     opened(&store.migrated_messages, Collection::MigratedMessages)
 }
 

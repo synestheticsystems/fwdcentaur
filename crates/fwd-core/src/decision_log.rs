@@ -283,8 +283,8 @@ pub async fn entries(graph: &ProjectGraph) -> Result<Vec<Entry>> {
                 let words: String = content.split_whitespace().collect::<Vec<_>>().join(" ");
                 let short: String = words.chars().take(80).collect();
                 let more = if words.chars().count() > 80 { "…" } else { "" };
-                let carried_over = migrated::migration_of(graph, &placement).await?.is_some();
-                let by = migrated::author_line(&ops::handle_of(graph, written.by()?.id()?).await?, carried_over);
+                let migrated = migrated::migration_of(graph, &placement).await?.is_some();
+                let by = migrated::author_line(&ops::handle_of(graph, written.by()?.id()?).await?, migrated);
                 decided_in.push(ops::in_project(format!("the message “{short}{more}” by {by}"), &project));
             }
         }

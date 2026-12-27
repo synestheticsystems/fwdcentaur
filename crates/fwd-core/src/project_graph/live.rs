@@ -7,7 +7,7 @@ use super::selections::{
     unfinished_tasks_assigned_to, unfinished_tasks_assigned_to_any,
 };
 use super::{NodeGraph, ProjectGraph, RecordViews};
-use crate::messages::migrated::MarkedMessage;
+use crate::messages::migrated::MigratedMessage;
 use crate::messages::MessageParts;
 use crate::model::*;
 use ankurah::ankql::ast::{ComparisonOperator, Parsed, Predicate};
@@ -90,7 +90,7 @@ impl ProjectGraph {
     /// notification (`crate::messages::migrated`). It names no property of the mark: where no record of
     /// the store carries it, the store's engine would answer a selection that does by loading every
     /// record it holds.
-    pub fn query_migrated_messages(&self) -> Result<LiveQuery<MarkedMessage>, RetrievalError> {
+    pub fn query_migrated_messages(&self) -> Result<LiveQuery<MigratedMessage>, RetrievalError> {
         NodeGraph::new(self.ctx.clone()).query_all()
     }
 

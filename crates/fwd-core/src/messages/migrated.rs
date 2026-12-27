@@ -9,7 +9,7 @@ use ankurah::View;
 
 /// A message that carries the mark, as a read of such messages alone takes it, with the routing that says
 /// it is a message.
-pub type MarkedMessage = (PlacementView, (MessageRoutingView, MigratedView));
+pub type MigratedMessage = (PlacementView, (MessageRoutingView, MigratedView));
 
 /// What follows the author's name of a message that carries the mark.
 pub const CARRIED_OVER: &str = "carried over at the migration";
@@ -22,9 +22,9 @@ pub async fn migration_of(graph: &ProjectGraph, record: &impl View) -> Result<Op
 }
 
 /// `author`, the name of whoever a message says wrote it, as a line that shows the message names them:
-/// alone, and for one a migration made (`carried_over`) with the words that say so.
-pub fn author_line(author: &str, carried_over: bool) -> String {
-    if carried_over {
+/// alone, and for one a migration made (`migrated`) with the words that say so.
+pub fn author_line(author: &str, migrated: bool) -> String {
+    if migrated {
         format!("{author}, {CARRIED_OVER}")
     } else {
         author.to_string()

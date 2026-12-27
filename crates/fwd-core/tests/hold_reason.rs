@@ -11,7 +11,7 @@ use ankurah::{EntityId, LiveQuery};
 use ankurah_commons::messaging::MessageView;
 use anyhow::Result;
 use fwd_core::hold::{self, HELD};
-use fwd_core::messages::migrated::{self, MarkedMessage};
+use fwd_core::messages::migrated::{self, MigratedMessage};
 use fwd_core::messages::MessageParts;
 use fwd_core::model::*;
 use fwd_core::ops::{self, CreateTask, MOVE_KEY};
@@ -290,7 +290,7 @@ async fn a_comment_a_migration_made_gives_the_reason_as_it_was_typed_and_names_t
 }
 
 /// The ids of the messages `query` holds, once it has its first results.
-async fn held(query: &LiveQuery<MarkedMessage>) -> Result<Vec<EntityId>> {
+async fn held(query: &LiveQuery<MigratedMessage>) -> Result<Vec<EntityId>> {
     query.wait_initialized().await?;
     Ok(query.peek().iter().map(|(placement, _)| placement.id()).collect())
 }
@@ -318,7 +318,7 @@ async fn the_messages_a_migration_made_are_followed_on_a_store_too_large_to_read
     let none_yet = p.graph.query_migrated_messages()?;
     assert_eq!(held(&none_yet).await?, []);
     let (heard, mut arrivals) = tokio::sync::mpsc::unbounded_channel();
-    let _hearing = none_yet.subscribe(move |_: ChangeSet<MarkedMessage>| {
+    let _hearing = none_yet.subscribe(move |_: ChangeSet<MigratedMessage>| {
         let _ = heard.send(());
     });
     let trx = elsewhere.begin();
