@@ -13,13 +13,20 @@
 //! that click may be on another task, which removes the panel before the daemon has answered. The
 //! move is made all the same, and a refusal that has no box left to show it is logged.
 //!
+//! The person may be back on the task before the answer is, with a new panel and a new box there. Where
+//! a move takes the place of the one before, as an assignment does, the boxes of one task share their
+//! count of changes across its panels ([`TaskChanges`]), so that what is done in the new box leaves
+//! the answer for the old one behind, and an earlier name is never set over a later one. Where moves
+//! add up, as the scopes a task is added to do, each box has a count of its own.
+//!
 //! The pickers of the new-task form go by another rule (`new_task.rs`): an answer there is for the
 //! name the box holds, whoever typed it when, since it writes nothing and only fills in the form.
 
 use ankurah::EntityId;
 use leptos::prelude::*;
+use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 /// The box of one control: `Copy` handles, which the control's elements and callbacks share.
 #[derive(Clone, Copy)]
@@ -37,6 +44,28 @@ pub struct NameBox {
     /// is as it was when it was taken. A taking shares the count, which the control's panel would
     /// otherwise take with it when it is left.
     changes: StoredValue<Arc<AtomicU64>>,
+}
+
+/// The counts of changes that one control's boxes share, one for each task, which outlive the task's
+/// panel: a count is kept while a box of the task is on the page or an answer for one is to come.
+pub struct TaskChanges(Mutex<BTreeMap<EntityId, Weak<AtomicU64>>>);
+
+impl TaskChanges {
+    pub const fn new() -> TaskChanges {
+        TaskChanges(Mutex::new(BTreeMap::new()))
+    }
+
+    /// The count for `task`: the one its boxes and their answers hold, else a new one.
+    fn of(&self, task: EntityId) -> Arc<AtomicU64> {
+        let mut counts = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        counts.retain(|_, count| count.strong_count() > 0);
+        if let Some(count) = counts.get(&task).and_then(Weak::upgrade) {
+            return count;
+        }
+        let count = Arc::default();
+        counts.insert(task, Arc::downgrade(&count));
+        count
+    }
 }
 
 /// The box as it stood when it was taken: what was typed in it, and who takes it. Whose move it is
@@ -70,14 +99,24 @@ pub struct NamedMove {
 }
 
 impl NameBox {
-    /// Closed, with nothing typed.
+    /// Closed, with nothing typed, and with a count of changes of its own.
     pub fn new() -> NameBox {
+        NameBox::counting(Arc::default())
+    }
+
+    /// Closed, with nothing typed, for a control on `task`'s panel whose boxes share a count of changes
+    /// in `changes`. Making it is no change: a name taken in an earlier panel still stands.
+    pub fn of_task(task: EntityId, changes: &TaskChanges) -> NameBox {
+        NameBox::counting(changes.of(task))
+    }
+
+    fn counting(changes: Arc<AtomicU64>) -> NameBox {
         NameBox {
             open: RwSignal::new(false),
             typed: RwSignal::new(String::new()),
             refused_name: RwSignal::new(None),
             refused_move: RwSignal::new(None),
-            changes: StoredValue::new(Arc::default()),
+            changes: StoredValue::new(changes),
         }
     }
 
@@ -201,7 +240,10 @@ mod tests {
 
     /// An open box that holds `docs`, taken by [`ME`].
     fn taken() -> (NameBox, Taken) {
-        let name_box = NameBox::new();
+        taken_in(NameBox::new())
+    }
+
+    fn taken_in(name_box: NameBox) -> (NameBox, Taken) {
         name_box.open();
         name_box.type_in("docs".into());
         let taken = name_box.take(id(ME));
@@ -351,6 +393,52 @@ mod tests {
         assert_eq!(name_box.answered(closed, named()), None, "closed by the person");
         assert_eq!(twice.answered(first, named()), None, "taken again since");
         assert_eq!(twice.answered(second, named()), Some(NamedMove { by: id(2), record: id(NAMED) }));
+    }
+
+    /// A person types the start of an id, leaves the task's panel before the daemon has answered, comes
+    /// back and takes the box there for another name. Whichever answer arrives first, and though the
+    /// new panel is left too, the later name alone moves the task; a box of another task has no part in
+    /// it.
+    #[test]
+    fn a_name_taken_in_a_panel_that_is_gone_moves_nothing_once_a_later_panels_box_is_taken() {
+        let changes = TaskChanges::new();
+        let named = || Ok(Some(id(NAMED)));
+        for first_arrives_first in [true, false] {
+            let gone = Owner::new();
+            let (left, first) = gone.with(|| taken_in(NameBox::of_task(id(5), &changes)));
+            let (other, others) = gone.with(|| taken_in(NameBox::of_task(id(6), &changes)));
+            gone.cleanup();
+            let back = Owner::new();
+            let (again, _) = back.with(|| taken_in(NameBox::of_task(id(5), &changes)));
+            let second = again.take(id(2));
+            back.cleanup();
+            let by_the_second = Some(NamedMove { by: id(2), record: id(NAMED) });
+            if first_arrives_first {
+                assert_eq!(left.answered(first, named()), None, "an earlier name over a later one");
+                assert_eq!(again.answered(second, named()), by_the_second);
+            } else {
+                assert_eq!(again.answered(second, named()), by_the_second);
+                assert_eq!(left.answered(first, named()), None, "an earlier name over a later one");
+            }
+            assert!(other.answered(others, named()).is_some(), "another task's box");
+        }
+        changes.of(id(7));
+        assert_eq!(changes.0.lock().unwrap().len(), 1, "a count goes with the last that holds it");
+    }
+
+    /// Coming back to the task is no change of its box: a name taken before still moves the task where
+    /// nothing was done there since.
+    #[test]
+    fn a_name_taken_in_a_panel_that_is_gone_still_moves_the_task_its_panel_is_opened_on_again() {
+        let changes = TaskChanges::new();
+        let gone = Owner::new();
+        let (left, taken) = gone.with(|| taken_in(NameBox::of_task(id(5), &changes)));
+        gone.cleanup();
+        let back = Owner::new();
+        let again = back.with(|| NameBox::of_task(id(5), &changes));
+        again.open();
+        assert_eq!(left.answered(taken, Ok(Some(id(NAMED)))), Some(NamedMove { by: id(ME), record: id(NAMED) }));
+        assert_eq!(shown(again), (true, String::new(), vec![]), "the box there is as the person left it");
     }
 
     /// Once the panel is gone nothing on the page says why the name or the move was refused, so the

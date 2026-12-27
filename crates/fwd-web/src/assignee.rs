@@ -18,12 +18,13 @@
 //! of those, so before the box reads a name that no principal has and that may be an id, it asks
 //! the daemon for the project's former ids that start with it
 //! (`store::former_ids_for_principal_named`). What becomes of the answer when the box, or whom the
-//! page acts as, has changed meanwhile is `name_box.rs`'s.
+//! page acts as, has changed meanwhile is `name_box.rs`'s, and what becomes of it when someone is
+//! assigned meanwhile is [`assignment`]'s.
 //!
 //! What the control shows and whom the box assigns are worked out as data and tested natively, and
 //! so is that a write which leaves the assignee as it is draws nothing again ([`drawn`]).
 
-use crate::name_box::{NameBox, NamedMove};
+use crate::name_box::{NameBox, NamedMove, Taken, TaskChanges};
 use crate::referents::{Mode, Models};
 use crate::session::{self, graph};
 use crate::thread::Model;
@@ -148,17 +149,41 @@ fn drawn(showing: Memo<Shows>, moves: Moves, list: String) -> impl Fn() -> AnyVi
     }
 }
 
+/// The changes to each task's assignee box, across the panels the task is shown on.
+static CHANGES: TaskChanges = TaskChanges::new();
+
+/// The assignee of `task`, as the page holds the task.
+fn assignee_of(task: EntityId) -> Option<EntityId> {
+    store::task(task).and_then(|(t, _)| ops::assignee_of(&t).ok().flatten())
+}
+
+/// The assignment that the daemon's answer for the name `taken` from the box comes to
+/// ([`NameBox::answered`]): none where the task has an `assignee` by now. The box assigns a task that
+/// nobody is assigned, so whoever is there was assigned since, by a person or an agent anywhere, and
+/// the panel whose box a new assignee closes may be gone.
+#[must_use = "the move is the caller's to make"]
+fn assignment(
+    name_box: NameBox,
+    taken: Taken,
+    named: Result<Option<EntityId>, String>,
+    assignee: Option<EntityId>,
+) -> Option<NamedMove> {
+    match assignee {
+        Some(_) => None,
+        None => name_box.answered(taken, named),
+    }
+}
+
 /// The assignee control on `task`'s panel, beside the words "assignee", and after it why a name or
 /// a move was refused.
 #[component]
 pub fn TaskAssignee(task: EntityId) -> impl IntoView {
-    let name_box = NameBox::new();
-    let assignee = Memo::new(move |_| store::task(task).and_then(|(t, _)| ops::assignee_of(&t).ok().flatten()));
-    // A new assignee, set here or anywhere else, closes the box.
-    Effect::new(move |_| {
-        assignee.track();
-        name_box.close();
-    });
+    let name_box = NameBox::of_task(task, &CHANGES);
+    let assignee = Memo::new(move |_| assignee_of(task));
+    // A new assignee, set here or anywhere else, closes the box. The one the panel opens on is not
+    // new: closing the box for it would leave behind the answer for a name taken before the panel was
+    // left and opened again.
+    Effect::watch(move || assignee.track(), move |_, _, _| name_box.close(), false);
     // Assigns the task to the principal given, or to no one, as `me`.
     let assign_as = move |me: EntityId, chosen: Option<EntityId>| {
         spawn_local(async move {
@@ -192,7 +217,7 @@ pub fn TaskAssignee(task: EntityId) -> impl IntoView {
                 }
                 Err(e) => Err(format!("`{}` could not be looked up: {e}", naming::bare(taken.text()))),
             };
-            if let Some(NamedMove { by, record }) = name_box.answered(taken, named) {
+            if let Some(NamedMove { by, record }) = assignment(name_box, taken, named, untrack(|| assignee_of(task))) {
                 assign_as(by, Some(record));
             }
         });
@@ -232,6 +257,23 @@ mod tests {
         // Nobody assigned: "+ assign", which opens the box.
         assert_eq!(shows(None, false), Shows::Assign);
         assert_eq!(shows(None, true), Shows::Box);
+    }
+
+    /// A person types the start of an id and leaves the panel, and before the daemon has answered
+    /// someone else assigns the task: nothing on the page saw it, and their choice, the later one,
+    /// stands.
+    #[test]
+    fn a_name_answered_once_someone_is_assigned_is_not_set_over_them() {
+        for (assignee, moves) in [(Some(id(2)), None), (None, Some(NamedMove { by: id(1), record: id(3) }))] {
+            let panel = Owner::new();
+            let (name_box, taken) = panel.with(|| {
+                let name_box = NameBox::new();
+                name_box.type_in("docs".into());
+                (name_box, name_box.take(id(1)))
+            });
+            panel.cleanup();
+            assert_eq!(assignment(name_box, taken, Ok(Some(id(3))), assignee), moves, "assigned by now: {assignee:?}");
+        }
     }
 
     #[test]
