@@ -211,14 +211,17 @@ impl ReadByTheGraph {
         Ok(ReadByTheGraph { principal, relation, highlight, notification, conversation })
     }
 
-    /// Every property of each record, in the order of the fields.
+    /// Every property of each record, in the order of the fields. Each is found among all of its kind,
+    /// which the store answers from the table it keeps for the kind; a read by an id asks another.
     async fn properties(&self, client: &daemon::Client) -> Result<[Value; 5]> {
         async fn of<V>(client: &daemon::Client, id: EntityId) -> Result<Value>
         where
             V: RecordViews + View,
             V::Model: Serialize,
         {
-            Ok(serde_json::to_value(client.graph.get::<V>(id).await?.to_model()?)?)
+            let all = client.graph.all::<V>().await?;
+            let record = all.iter().find(|record| record.id() == id).expect("the record is among those of its kind");
+            Ok(serde_json::to_value(record.to_model()?)?)
         }
         Ok([
             of::<PrincipalView>(client, self.principal).await?,
