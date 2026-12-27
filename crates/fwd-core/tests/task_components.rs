@@ -55,8 +55,8 @@ fn held(query: &LiveQuery<Whole>) -> BTreeSet<EntityId> {
 }
 
 /// A task given nothing but its title, and one given everything, are each found by the five reads, the
-/// live query under the two selections a page opens it with, every task of the project and the
-/// wallboard's by their statuses; and as many tasks are found whole as by fwd's own component, which
+/// live query under the selections a page opens it with, every task of the project and the wallboard's by
+/// their statuses, on hold among them; and as many tasks are found whole as by fwd's own component, which
 /// every task carries by being one.
 #[tokio::test]
 async fn a_task_is_found_by_the_five_reads_whatever_it_leaves_out() -> Result<()> {
@@ -71,6 +71,7 @@ async fn a_task_is_found_by_the_five_reads_whatever_it_leaves_out() -> Result<()
         ..titled("Retry on disconnect")
     };
     let given = ops::create_task(&t.alpha, t.ines, given).await?;
+    ops::hold(&t.alpha, t.ines, given, "waits for the review").await?;
     let theirs = ops::create_task(&t.beta, t.omar, titled("Cap the backoff")).await?;
     let nothing_said = [json!("Cap the backoff"), json!(""), json!(""), json!(""), Value::Null, json!([])];
     assert_eq!(said(&t.node, bare).await?, nothing_said);
@@ -86,10 +87,14 @@ async fn a_task_is_found_by_the_five_reads_whatever_it_leaves_out() -> Result<()
     let followed = t.beta.follow::<Whole>(bare).await?;
     assert!(matches!(followed, Followed::Held { record, .. } if record == bare), "followed from beta");
 
-    let wallboard = "created > 0 AND (status = 'open' OR status = 'in_progress')";
-    for query in [t.alpha.query_all::<Whole>()?, t.alpha.query::<Whole>(wallboard)?] {
+    let wallboard = |statuses: &str| t.alpha.query::<Whole>(format!("created > 0 AND ({statuses})").as_str());
+    for (query, tasks) in [
+        (t.alpha.query_all::<Whole>()?, both),
+        (wallboard("status = 'open' OR status = 'in_progress'")?, BTreeSet::from([bare])),
+        (wallboard("status = 'on_hold'")?, BTreeSet::from([given])),
+    ] {
         query.wait_initialized().await?;
-        assert_eq!(held(&query), both, "held by the project's live query, and not beta's");
+        assert_eq!(held(&query), tasks, "held by the project's live query, and not beta's");
     }
     let named = t.alpha.follow_live::<Whole>(&BTreeSet::from([theirs]))?;
     named.live().wait_initialized().await?;
