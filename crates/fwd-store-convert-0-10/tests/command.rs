@@ -140,6 +140,7 @@ fn each_signal_that_ends_a_program_ends_a_run_with_nothing_left() {
 }
 
 /// A process can be started with that signal ignored, and Linux then keeps none of its children until it is waited for.
+/// macOS keeps them even then, so only a run on Linux shows that the converter sets the signal back.
 #[test]
 fn a_folder_is_converted_though_the_caller_ignores_the_signal_that_tells_of_a_childs_end() {
     let conversion = ScratchRun::new();

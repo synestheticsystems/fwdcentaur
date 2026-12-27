@@ -236,25 +236,47 @@ mod tests {
         assert_is_gone(&id);
     }
 
+    /// Whether this is a process that runs the test `name` of this module and no other. Where it is not, one runs it
+    /// here. What a process does with a signal holds for all its threads, so a test that changes that needs its own.
+    fn is_alone_in_its_process(name: &str) -> bool {
+        const ALONE: &str = "FWD_TEST_ALONE_IN_ITS_PROCESS";
+        if env::var_os(ALONE).is_some() {
+            return true;
+        }
+        let alone = Command::new(env::current_exe().unwrap())
+            .args(["--exact", &format!("programs::tests::{name}"), "--nocapture"])
+            .env(ALONE, "")
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&alone.stdout) + String::from_utf8_lossy(&alone.stderr);
+        assert!(alone.status.success() && said.contains("1 passed"), "{said}");
+        false
+    }
+
+    fn ignore_the_signal_that_tells_of_a_childs_end() {
+        // SAFETY: the call has no precondition.
+        unsafe { libc::signal(libc::SIGCHLD, libc::SIG_IGN) };
+    }
+
+    #[test]
+    fn how_a_program_ended_is_known_though_the_signal_that_tells_of_it_was_ignored() {
+        if !is_alone_in_its_process("how_a_program_ended_is_known_though_the_signal_that_tells_of_it_was_ignored") {
+            return;
+        }
+        ignore_the_signal_that_tells_of_a_childs_end();
+        keep_each_until_waited_for();
+        let status = Running::start(shell("exit 3")).unwrap().wait(Stop::NEVER).unwrap();
+        assert_eq!(in_words(status), "status 3");
+    }
+
     /// The second signal would go to an id that is no longer known to be the program's, which `kill_group` asserts.
     #[test]
     fn a_program_that_the_system_does_not_keep_at_its_end_gets_no_second_signal() {
-        const ALONE: &str = "FWD_TEST_ALONE_IN_ITS_PROCESS";
-        if env::var_os(ALONE).is_none() {
-            // What a process does with a signal holds for all its threads, so this test runs in one of its own.
-            let name = "programs::tests::a_program_that_the_system_does_not_keep_at_its_end_gets_no_second_signal";
-            let alone = Command::new(env::current_exe().unwrap())
-                .args(["--exact", name, "--nocapture"])
-                .env(ALONE, "")
-                .output()
-                .unwrap();
-            let said = String::from_utf8_lossy(&alone.stdout) + String::from_utf8_lossy(&alone.stderr);
-            assert!(alone.status.success() && said.contains("1 passed"), "{said}");
+        if !is_alone_in_its_process("a_program_that_the_system_does_not_keep_at_its_end_gets_no_second_signal") {
             return;
         }
         let program = Running::start(shell("sleep 600")).unwrap();
-        // SAFETY: the call has no precondition.
-        unsafe { libc::signal(libc::SIGCHLD, libc::SIG_IGN) };
+        ignore_the_signal_that_tells_of_a_childs_end();
         drop(program);
     }
 
