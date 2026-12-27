@@ -85,20 +85,20 @@ class Machine:
         return " daemon serve " in command and command.endswith(f" --data-dir {self.data}")
 
     def other_daemons(self, own=None):
-        """What there is to say of the daemons of the data folder beside `own`, the one of this runtime
-        folder; None where there is no other."""
-        others = sorted(pid for pid, command in programs.processes().items() if pid != own and self.is_served_by(command))
-        if not others:
-            return None
-        return (
-            f"{self.data} is served through another runtime folder than {self.runtime} (pid {', '.join(map(str, others))}), "
-            "by a daemon that the locks of this one do not hold off"
-        )
+        """The process ids of the data folder's daemons beside `own`, the one of this runtime folder."""
+        return sorted(pid for pid, command in programs.processes().items() if pid != own and self.is_served_by(command))
 
     def refuse_other_daemons(self, own=None):
         others = self.other_daemons(own)
         if others:
-            raise Failure(f"{others}: end it, wait until `ps` lists it no more, and run this again")
+            raise Failure(f"{self.served_by_others(others)}: end it, wait until `ps` lists it no more, and run this again")
+
+    def served_by_others(self, others):
+        """What a person is told of the `others` that serve the data folder too."""
+        return (
+            f"{self.data} is served through another runtime folder than {self.runtime} (pid {', '.join(map(str, others))}), "
+            "by a daemon that the locks of this one do not hold off"
+        )
 
     def counts(self, projects):
         """Per project: tasks, closed ones among them, relations and decisions, as the answering
