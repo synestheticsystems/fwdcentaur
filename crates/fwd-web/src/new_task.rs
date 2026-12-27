@@ -106,14 +106,20 @@ struct MadeUnder {
     carried: Option<ScopeChoice>,
 }
 
-/// What a task made now takes of the page's scope choice, or why none can be made yet. The task is made
-/// under the choice the page lists by, which the header's selector shows, and the route to it carries
-/// what the page's links do, since the page would keep a choice it lists by only for now. The page lists
-/// by none until it can tell which scope its address names, and a task made meanwhile would be in no
-/// scope, without a word.
+/// What a task made now takes of the page's scope choice, or why none can be made. The task is made under
+/// the choice the page lists by, which the header's selector shows, and the route to it carries what the
+/// page's links do, since the page would keep a choice it lists by only for now. The page lists by none
+/// until it can tell which scope its address names, and a task made meanwhile would be in no scope,
+/// without a word. Where that scope could not be read, the page lists by another for now, and the task
+/// would be in that one, though the address says where the person means it to be: so none is made until
+/// the scope is read or another is chosen in the header, which puts it in the address.
 fn made_under(scope: PageScope) -> Result<MadeUnder, String> {
+    let carried = scope.linked.get_untracked();
     match scope.listed.get_untracked() {
-        Some(worked_in) => Ok(MadeUnder { worked_in, carried: scope.linked.get_untracked() }),
+        Some(worked_in) if carried.is_none_or(|named| named == worked_in) => Ok(MadeUnder { worked_in, carried }),
+        Some(_) => Err("the scope the address names could not be read, and the task would be in another: choose its \
+                        scope in the header, or try again once the daemon answers"
+            .into()),
         None => Err("the page cannot tell yet which scope the task would be in: try again in a moment".into()),
     }
 }
@@ -321,8 +327,8 @@ impl Draft {
 
 /// The panel's form. `scope` is the scope the Tasks page's list keeps, the header's selector's
 /// choice, which the task made is worked in when it is one scope ([`spec`]) and which the page keeps
-/// once the task is made, unless it lists by it only for now; until the page has it, no task is made
-/// ([`made_under`]).
+/// once the task is made, unless it lists by it only for now; until the page has it, and while it is
+/// another than the address names, no task is made ([`made_under`]).
 #[component]
 pub fn NewTask(draft: Draft, scope: PageScope) -> impl IntoView {
     let error = RwSignal::new(None::<String>);
@@ -666,18 +672,28 @@ mod tests {
         }
     }
 
-    /// While the page lists by a choice only for now, since a read failed, the task is made under that
-    /// one, which the header shows, and the route to it carries what the page's links do: the scope the
-    /// address names, or none.
+    /// Where the read of the scope the address names failed, the page lists by another choice for now, and
+    /// a task made under that one would be in a scope the person did not ask for.
     #[test]
-    fn a_task_is_made_under_the_choice_the_page_lists_by_and_its_route_carries_what_the_links_do() {
+    fn no_task_is_made_in_another_scope_than_the_address_names_where_that_one_could_not_be_read() {
+        let owner = Owner::new();
+        owner.set();
+        let named = Some(ScopeChoice::Scope(id(7)));
+        for for_now in [ScopeChoice::All, ScopeChoice::NoScope, ScopeChoice::Scope(id(6))] {
+            let refused = made_under(page_scope(Some(for_now), named)).expect_err("another scope");
+            assert!(refused.starts_with("the scope the address names could not be read"), "{for_now:?}: {refused}");
+        }
+    }
+
+    /// Where the address names no scope and the page lists by a choice only for now, since a read failed,
+    /// the task is made under that one, which the header shows, and the route to it carries none.
+    #[test]
+    fn a_task_made_under_a_choice_the_page_lists_by_only_for_now_is_shown_by_a_route_that_names_none() {
         let owner = Owner::new();
         owner.set();
         let for_now = ScopeChoice::Scope(id(6));
-        for linked in [None, Some(ScopeChoice::Scope(id(7)))] {
-            let made = MadeUnder { worked_in: for_now, carried: linked };
-            assert_eq!(made_under(page_scope(Some(for_now), linked)), Ok(made), "{linked:?}");
-        }
+        let made = MadeUnder { worked_in: for_now, carried: None };
+        assert_eq!(made_under(page_scope(Some(for_now), None)), Ok(made));
     }
 
     #[test]
