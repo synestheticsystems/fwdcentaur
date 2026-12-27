@@ -114,14 +114,12 @@ refused. `theme_schedule: null` means a palette chosen by hand, and an enabled s
 coordinates.
 
 Rust holds the settings in two parts. The task selection, the statuses, chooses which tasks the
-display draws, by the status each is shown with (`fwd_core::rules::ShownStatus`), so that a task on
-hold is drawn where `on_hold` is chosen and under no other status (D281, "A task on hold has the
-status on hold: it is in progress nowhere"). The store's task query reads the tasks that store a
-status one of the chosen ones is shown for, open and in progress for `on_hold`, since the store
-keeps a hold beside the status the task had and the page's store cannot select by it (`web-ui.md`,
-"Ankurah's IndexedDB gap"); the renderer keeps of them those shown with a chosen status. The store
-binds the query when it opens, for the page's life, and refuses a second, different predicate
-rather than ignore it. Only the presentation part changes while the page runs.
+display draws, by the status each stores, `on_hold` like any other (`TaskSelection`,
+`crates/fwd-web/src/wallboard/settings.rs`), so that a task on hold is drawn where `on_hold` is chosen
+and under no other status (D281, "A task on hold has the status on hold: it is in progress nowhere").
+The store's task query reads the tasks of the chosen statuses. The store binds the query when it
+opens, for the page's life, and refuses a second, different predicate rather than ignore it. Only the
+presentation part changes while the page runs.
 The launcher stays the boundary for the project, the addresses and anything about transport; the
 wallboard keeps no records of its own and takes no settings from the network.
 
@@ -141,8 +139,8 @@ next readable frame brings it again.
 
 ## What it shows
 
-Cards show a task's title, about the first 100 characters of its WHAT, its scopes, the status it is
-shown with, which is on hold for a task on hold, and its assignee, its priority as a lozenge, the
+Cards show a task's title, about the first 100 characters of its WHAT, its scopes, its
+status, and its assignee, its priority as a lozenge, the
 number of its messages, and its parent, if any, on a line of its own.
 Within each dependency column, higher-priority cards sit above lower; a change of
 priority moves the card, its arrows attached, and among cards of one priority the layout keeps
@@ -168,9 +166,7 @@ capitals can, never shows outside it.
 
 A card faded to half its opacity is blocked by an unfinished accepted prerequisite or on hold, with
 its priority unchanged. One that is blocked says so in a chip, Blocked. One on hold says so once, as
-its status, whatever its task stores beneath, and carries no chip that says it again; a hold that
-shows as no status, which a build from before D281 could leave on a task proposed or in review,
-keeps the chip On hold, the only thing on its card that says it. A cancelled or rejected
+its status, and carries no chip that says it again. A cancelled or rejected
 prerequisite reads Check dependency, as does one the node does not hold, and one the daemon has not
 answered for yet Dependency unknown. A prerequisite of another project counts as finished once it is
 done there and blocks until then, as the command line judges it. Availability comes from the store's
@@ -285,9 +281,10 @@ the drawing's memo, so that a date arriving draws again. Judge a date only throu
 and cannot find when it stops holding. A started task shows whatever its date.
 
 Keep the task query as it is. The clock finds the dates to come among `store::tasks`, so those tasks
-must stay in the query, and a date passing changes nothing a live query could hear. At fwd's Ankurah
-pin a live query with `IS NULL` panics the reactor on both the client and the daemon serving it and
-poisons its lock, so add no such predicate, no date comparison in a predicate and no
+must stay in the query, and a date passing changes nothing a live query could hear. In the
+Ankurah that fwd built on before 0.10.2 a live query with `IS NULL` panicked the reactor on both the
+client and the daemon serving it and poisoned its lock, which has not been tried since, so add no such
+predicate, no date comparison in a predicate and no
 `update_selection`.
 
 `WallboardGraph` starts the clock's checks with `clock::keep_time`, because they read the store, and
@@ -338,7 +335,7 @@ clock.
 | `boot.mounted` | The Rust display mounted: assets loaded and the WASM compiled. |
 | `boot.configuration` | The configuration was fetched and validated. |
 | `boot.node` | The ephemeral node, its browser cache and its connector existed. |
-| `boot.context` | The node's system was ready, its context open and the standing queries registered. |
+| `boot.context` | The node was ready, its context open and the standing queries registered. |
 | `milestones.firstLoaded` | The runtime first saw the daemon's answer to every standing query. |
 | `milestones.armed` | The quiet wait at the start ended and live changes began to be presented. |
 | `latest.connected`, `latest.disconnected` | The latest changes of connection the runtime saw. |
