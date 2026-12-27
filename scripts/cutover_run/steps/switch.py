@@ -64,9 +64,7 @@ def switch(machine, hop, back_up, make_incoming, install, uninstall, resting_fol
             progress.daemon = machine.start_daemon()
         status = machine.await_answer(progress)
         say(f"the daemon it started (pid {status['pid']}) answers")
-        others = machine.other_daemons(own=status["pid"])
-        if others:
-            say(f"to read: {machine.served_by_others(others)}; end it, so that every command reaches one daemon")
+        machine.tell_of_other_daemons("end it, so that every command reaches one daemon", own=status["pid"])
         check(status, projects, before)
         signals.hold_signals_back()
     except Exception as error:  # an answer of the new build that this script cannot read among them

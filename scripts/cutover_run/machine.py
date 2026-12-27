@@ -93,6 +93,17 @@ class Machine:
         if others:
             raise Failure(f"{self.served_by_others(others)}: end it, wait until `ps` lists it no more, and run this again")
 
+    def tell_of_other_daemons(self, what_next, own=None):
+        """Says which other daemons there are and what a person does about them, `what_next`, where a run
+        goes on whatever the look finds, and where it cannot be made."""
+        try:
+            others = self.other_daemons(own)
+        except (NoAnswer, OSError) as error:
+            say(f"to read: whether another daemon serves {self.data} is not known, since the look for one gave no answer: {error}")
+            return
+        if others:
+            say(f"to read: {self.served_by_others(others)}; {what_next}")
+
     def served_by_others(self, others):
         """What a person is told of the `others` that serve the data folder too."""
         return (

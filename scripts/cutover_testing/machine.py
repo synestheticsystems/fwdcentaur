@@ -38,17 +38,19 @@ class ScratchMachine:
         self.fwd = self.home / ".cargo/bin/fwd"
         self.runtime, self.another_runtime, self.record = (self.home / name for name in ("run", "another-run", "record"))
         self.staged, self.converter, self.judge = (self.home / "staged" / name for name in ("fwd", "converter", "judge"))
-        self.backups, self.report = self.home / "backups", self.home / "report"
+        self.backups, self.report, self.first_on_the_path = (self.home / name for name in ("backups", "report", "programs"))
         self.limits = {}
-        self.faults, self.converter_does = (), ""
+        self.faults, self.converter_does, self.ps_fails_at = (), "", ()
         for folder in (
-            self.data, self.fwd.parent, self.runtime, self.another_runtime, self.record, self.staged.parent, self.backups, self.home / "tmp",
+            self.data, self.fwd.parent, self.runtime, self.another_runtime, self.record, self.staged.parent, self.backups,
+            self.first_on_the_path, self.home / "tmp",
         ):
             folder.mkdir(parents=True)
         self.write_program("fwd", self.fwd, BUILD=old, STORE=STORES[old])
         self.write_program("fwd", self.staged, BUILD=new, STORE=STORES[new])
         self.write_program("converter", self.converter, OLD_STORE=STORES[old], NEW_BUILD=new, NEW_STORE=STORES[new])
         self.write_program("judge", self.judge)
+        self.write_program("ps", self.first_on_the_path / "ps")
         self.builds = {sha256(self.fwd): "old", sha256(self.staged): "new"}
         (self.data / "projects.toml").write_text(f'[[project]]\nid = "{PROJECT}"\nname = "made up"\n')
         self.write_store(self.data, old)
@@ -200,6 +202,8 @@ class ScratchMachine:
             if self.judged:
                 command += ["--judge", judge or self.judge, "--report", report or self.report]
         env = self.env(STAND_IN_FAULTS=",".join(self.faults), STAND_IN_CONVERTER=self.converter_does)
+        if self.ps_fails_at:
+            env |= {"PATH": f"{self.first_on_the_path}:{env['PATH']}", "STAND_IN_PS_FAILS_AT": ",".join(map(str, self.ps_fails_at))}
         return subprocess.Popen(command, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
 
 

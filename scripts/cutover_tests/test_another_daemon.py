@@ -48,6 +48,28 @@ class DaemonsThroughAnotherRuntimeFolder(CutoverTest):
                 self.assertLess(ended.said.index("another runtime folder"), ended.said.index("done"))
                 self.assert_rests(machine, changes[-1][2], serving=incoming)
 
+    def test_a_look_among_the_processes_that_fails_once_is_made_again_wherever_a_run_makes_it(self):
+        for direction, (_, changes, _, incoming) in DIRECTIONS.items():
+            with self.subTest(direction=direction):
+                machine = self.switchable("ankurah-0.10", direction)
+                machine.ps_fails_at = (1, 3, 5, 7, 9)  # the first call of each of the five looks
+                ended = machine.cutover(direction)
+                self.assertEqual(ended.status, 0, ended.said)
+                self.assertEqual(ended.said.count("failed: this look is made to fail (try 1 of 3)"), 5, ended.said)
+                self.assertNotIn("to read", ended.said)
+                self.assert_rests(machine, changes[-1][2], serving=incoming)
+
+    def test_a_look_that_fails_after_the_new_daemon_answered_is_told_of_and_stops_nothing(self):
+        for direction, (_, changes, _, incoming) in DIRECTIONS.items():
+            with self.subTest(direction=direction):
+                machine = self.switchable("ankurah-0.10", direction)
+                machine.ps_fails_at = (5, 6, 7)
+                ended = machine.cutover(direction)
+                self.assertEqual(ended.status, 0, ended.said)
+                self.assertRegex(ended.said, rf"\] to read: whether another daemon serves {machine.data} is not known, .* this look is made to fail\n")
+                self.assertIn("it hosts", ended.said)
+                self.assert_rests(machine, changes[-1][2], serving=incoming)
+
     def test_a_daemon_on_a_folder_whose_name_begins_with_the_data_folders_is_no_other(self):
         for direction, (_, changes, _, incoming) in DIRECTIONS.items():
             with self.subTest(direction=direction):

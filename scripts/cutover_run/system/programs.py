@@ -49,10 +49,14 @@ def processes():
     """The command line of every process on this machine, by its process id. `ps` writes a line break
     inside one as an escape, so each has one line."""
     listing = ["ps", "-axww", "-o", "pid=,command="]
-    listed = answer_to(lambda: run(listing, READ_LIMIT, errors="replace"))
-    if listed.returncode != 0:
-        raise Failure(f"`{' '.join(listing)}` failed: {first_line(listed.stderr)}")
-    return {int(pid): command for pid, command in re.findall(r"^ *(\d+) (.*)$", listed.stdout, re.MULTILINE)}
+
+    def listed():
+        done = run(listing, READ_LIMIT, errors="replace")
+        if done.returncode != 0:
+            raise NoAnswer(f"`{' '.join(listing)}` failed: {first_line(done.stderr)}")
+        return done.stdout
+
+    return {int(pid): command for pid, command in re.findall(r"^ *(\d+) (.*)$", answer_to(listed), re.MULTILINE)}
 
 
 def came_true(holds, seconds):
