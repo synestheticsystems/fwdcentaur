@@ -122,8 +122,7 @@ pub fn content(text: &str) -> AnyView {
 /// before it was renumbered; the start written is of the id the text holds, which the edit resolves
 /// whether it is the record's present one or a former one. The text is worked out once, in the click
 /// that opens the box, and not read again: what is looked up for it is named by a reader of its own,
-/// gone when it is done, where the click's, the message's row, would name it for as long as the row
-/// stands.
+/// gone when it is done, so that nothing of it stays named by whatever reader the caller runs in.
 pub fn editable(
     text: &str,
     current: impl Fn(EntityId) -> EntityId,
