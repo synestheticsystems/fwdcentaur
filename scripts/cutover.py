@@ -39,8 +39,8 @@ forward:
       by it
    1. take the bootstrap lock (no command can start a daemon from here on)
    2. ask the daemon to stop, and wait until its process is gone, whatever `fwd daemon stop` says of
-      it: for --stop-wait seconds at most, after which nothing is switched. This script never
-      signals a daemon that it did not start
+      it, and asking again where that ended with an error: for --stop-wait seconds at most, after
+      which nothing is switched. This script never signals a daemon that it did not start
    3. take the lifetime lock (no daemon of this runtime folder can serve the data folder from here
       on), and look again for one of another
    4. back up the data folder with the installed fwd (`fwd admin backup`), the safety copy
@@ -126,6 +126,7 @@ HOPS = {
 RENAME_SWAP = 0x2  # renamex_np(2): exchange the two paths in one step
 LOCK_WAIT = 60  # seconds to wait for a launcher to let go of the bootstrap lock
 STOP_WAIT = 300  # seconds the daemon it stops has until its process is gone, unless --stop-wait says otherwise
+ASK_AGAIN = 5  # seconds between two of its `fwd daemon stop`, where the first ended with an error
 LAST_WORDS = 5  # seconds `fwd daemon stop` has to end after the daemon, before it is killed
 START_WAIT = 120  # seconds the daemon it starts has to open every project and answer
 READ_LIMIT = 300  # seconds a call that only reads has to answer, which `fwd graph --all` can need on a large project
@@ -244,29 +245,54 @@ class Machine:
 
     def stop_daemon(self, pid):
         """Has the daemon stop, and goes by its process alone: `fwd daemon stop` ends with an error on
-        a daemon that needs longer than the command waits, though it ends a moment later, and it can
-        hang itself once the daemon is gone."""
+        a daemon that needs longer than the command waits, though it ends a moment later. It ends with
+        one too where the daemon was slow to say who it is, and then it has asked it for nothing. So it
+        is run again for as long as it ends with an error and the process is there."""
         say(f"stopping the daemon (pid {pid}); its process has {self.stop_wait} s to end")
+        deadline = time.monotonic() + self.stop_wait
+        was_asked = False
+        while True:
+            status, words = self.ask_to_stop(pid, deadline)
+            was_asked = was_asked or "acknowledged the stop" in words  # what fwd says of a daemon that took it
+            if not status:  # it ended well, or not at all
+                break
+            if came_true(lambda: not exists(pid), min(ASK_AGAIN, deadline - time.monotonic())) or time.monotonic() >= deadline:
+                break
+            say(f"asking the daemon to stop again, since the last `fwd daemon stop` ended with status {status}: {words}")
+        ended = came_true(lambda: not exists(pid), deadline - time.monotonic())
+        how = "did not end, and was killed" if status is None else f"ended with status {status}"
+        say(f"`fwd daemon stop` {how}: {words}")
+        if ended:
+            return
+        if was_asked:
+            raise Failure(
+                f"the daemon (pid {pid}) was asked to stop, and its process is still there after {self.stop_wait} s; this script "
+                f"does not end it: wait until `ps -p {pid}` lists it no more, or end it yourself, and run this again"
+            )
+        raise Failure(
+            f"no `fwd daemon stop` of the last {self.stop_wait} s is known to have reached the daemon (pid {pid}), which is still "
+            f"there; the last one {how}: {words}. The daemon can be sound and slow to answer, so it is not to be killed for this: run this again"
+        )
+
+    def ask_to_stop(self, pid, deadline):
+        """One `fwd daemon stop`: its exit status and what it said. It is let run until the deadline,
+        and once the daemon is gone for LAST_WORDS seconds more, since it can hang as it ends; where it
+        has to be killed, its status is None."""
         with tempfile.TemporaryFile() as printed:
             asking = subprocess.Popen(
                 [str(self.installed), "daemon", "stop"], env=self.env, stdin=subprocess.DEVNULL, stdout=printed,
                 stderr=subprocess.STDOUT, preexec_fn=unblock_stopping_signals,
             )
             try:
-                ended = came_true(lambda: not exists(pid), self.stop_wait)
-                answered = came_true(lambda: asking.poll() is not None, LAST_WORDS)
+                came_true(lambda: asking.poll() is not None or not exists(pid), deadline - time.monotonic())
+                came_true(lambda: asking.poll() is not None, LAST_WORDS)
+                status = asking.poll()
             finally:
                 if asking.poll() is None:
                     asking.kill()
                     asking.wait()
             printed.seek(0)
-            how = f"ended with status {asking.returncode}" if answered else "did not end, and was killed"
-            say(f"`fwd daemon stop` {how}: {first_line(printed.read().decode(errors='replace')) or 'it said nothing'}")
-        if not ended:
-            raise Failure(
-                f"the daemon (pid {pid}) was asked to stop, and its process is still there after {self.stop_wait} s; this script "
-                f"does not end it: wait until `ps -p {pid}` lists it no more, or end it yourself, and run this again"
-            )
+            return status, first_line(printed.read().decode(errors="replace")) or "it said nothing"
 
     def start_daemon(self):
         """Starts `fwd daemon serve` as a launcher does (crates/fwd-core/src/daemon.rs,

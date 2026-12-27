@@ -4,9 +4,10 @@ Its store is a file that begins as an SQLite database does and names the build t
 daemon of another build refuses it, as fwd's do. While a daemon serves it, and after one that was
 killed, a write-ahead log stands beside it. `note` is a client's write. STAND_IN_FAULTS makes one
 build fail in a named way, as `<build>:<fault>`; of a call that CALLS names, `hangs-at-<call>` has it
-answer and then not end, `hangs-once-at-<call>` the first time alone, `fails-once-at-<call>` has it end
-with an error the first time, and `starts-another-at-<call>` has a second daemon at work on the data folder
-from the first time on, through the runtime folder STAND_IN_ANOTHER_RUNTIME names."""
+answer and then not end, `hangs-once-at-<call>` the first time alone, `fails-at-<call>` has it do
+nothing but end with an error, `fails-once-at-<call>` the first time alone, and `starts-another-at-<call>`
+has a second daemon at work on the data folder from the first time on, through the runtime folder
+STAND_IN_ANOTHER_RUNTIME names."""
 
 import fcntl
 import json
@@ -32,7 +33,7 @@ def main(args):
     call = CALLS.get(tuple(args[:2]))
     if call == "version" and os.path.basename(os.path.dirname(sys.argv[0])) == "staged":
         call = "version-of-the-staged"
-    if faulty(f"fails-once-at-{call}") and is_first(call):
+    if faulty(f"fails-at-{call}") or faulty(f"fails-once-at-{call}") and is_first(call):
         sys.exit("this call is made to fail")
     if faulty(f"starts-another-at-{call}") and is_first(call):
         its_runtime = {"FWD_RUNTIME_DIR": os.environ["STAND_IN_ANOTHER_RUNTIME"]}
@@ -67,6 +68,8 @@ def carry_out(args):
             start_if_none_answers()
         case ["daemon", "stop"]:
             if faulty("slow-to-end") or faulty("never-ends"):
+                if not is_first("stop"):  # once it has taken a stop it listens no more
+                    sys.exit("`fwd daemon stop` stopped nothing, as it sends no signal")
                 os.kill(answering()["pid"], signal.SIGTERM)
                 sys.exit("the daemon acknowledged the stop but has not exited")
             print("stopped" if stop() else "no daemon was running")

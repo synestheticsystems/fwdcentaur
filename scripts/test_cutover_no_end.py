@@ -108,15 +108,38 @@ class DaemonsThatAreSlowToEnd(CutoverTest):
                     self.assertIn(said, ended.said)
                     self.assert_rests(machine, changes[-1][2], serving=incoming)
 
+    def test_a_stop_that_asked_the_daemon_nothing_is_asked_for_again(self):
+        for direction, (_, changes, _, incoming) in DIRECTIONS.items():
+            with self.subTest(direction=direction):
+                machine = self.daemon_with("fails-once-at-stop", direction)
+                ended = machine.cutover(direction, stop_wait=20)
+                self.assertEqual(ended.status, 0, ended.said)
+                self.assertEqual(re.findall(r"\] `fwd daemon stop` (.*)", ended.said), ["ended with status 0: stopped"])
+                self.assert_rests(machine, changes[-1][2], serving=incoming)
+
+    def test_a_daemon_that_no_stop_reached_is_not_said_to_have_been_asked(self):
+        for direction, (before, _, _, incoming) in DIRECTIONS.items():
+            with self.subTest(direction=direction):
+                machine = self.daemon_with("fails-at-stop", direction)
+                daemon = machine.daemon()
+                ended = machine.cutover(direction, stop_wait=2)
+                self.assertEqual(ended.status, 1, ended.said)
+                self.assertNotIn("was asked to stop", ended.said)
+                self.assertRegex(ended.said, r"FAILED: no `fwd daemon stop` .* this call is made to fail")
+                self.assert_rests(machine, before, serving="old" if incoming == "new" else "new")
+                self.assertEqual(machine.daemon(), daemon)
+
     def test_a_daemon_that_never_ends_is_left_alone_and_nothing_is_switched(self):
         for direction, (before, _, _, incoming) in DIRECTIONS.items():
             with self.subTest(direction=direction):
                 machine = self.daemon_with("never-ends", direction)
                 daemon = machine.daemon()
-                ended = machine.cutover(direction, stop_wait=2)
+                machine.limits = {"ASK_AGAIN": 1}  # so that the last of its stops says that it reached no daemon
+                ended = machine.cutover(direction, stop_wait=4)
                 self.assertEqual(ended.status, 1, ended.said)
+                self.assertIn("`fwd daemon stop` stopped nothing", ended.said)
                 self.assert_said_as_the_steps_by_hand_have_it("was asked to stop, and its process is still there", ended.said)
-                self.assertIn("is still there after 2 s", ended.said)
+                self.assertIn("is still there after 4 s", ended.said)
                 self.assertIn("nothing is switched over", ended.said)
                 self.assert_rests(machine, before, serving="old" if incoming == "new" else "new")
                 self.assertEqual(machine.daemon(), daemon)
