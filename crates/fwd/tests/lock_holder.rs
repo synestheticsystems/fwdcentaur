@@ -3,10 +3,10 @@
 //! daemon of 2026-11-11, or before it listens, `fwd daemon status`, a command that gives up and
 //! `fwd daemon stop` name the daemon by its pid, say why no command reaches it and give the `kill`
 //! line that ends it; stop sends no signal and fails, and once that daemon has ended the next
-//! command starts a fresh one. While another process is starting the daemon, a command that gives up on
-//! it and one that asks at once are told to ask again instead. A process that holds the lock naming no
-//! daemon there is reported as such. The daemons a test ends are its own children, which nobody else
-//! reaps.
+//! command starts a fresh one. While a process is starting the daemon, a command that gives up on it, the
+//! one that started it included, and one that asks at once are told to ask again instead. A process that
+//! holds the lock naming no daemon there is reported as such. The daemons a test ends are its own
+//! children, which nobody else reaps.
 
 mod common;
 
@@ -18,6 +18,7 @@ use std::io::BufRead;
 use std::os::unix::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::mpsc::Receiver;
 use std::time::Duration;
 
 /// `fwd <args>` against the daemon of `paths`, in the checkout `repo`, with its output piped.
@@ -221,10 +222,12 @@ async fn another_command_holding_the_bootstrap_lock_is_reported_as_such() -> Res
     Ok(())
 }
 
-/// A daemon on `paths` that waits before it listens, holding the daemon lock, for as long as the file
-/// beside it is open: its settings file is a pipe that the test holds open for writing and never writes.
-/// Opening the pipe returns only once the daemon has opened it to read.
-fn stuck_before_it_listens(paths: &Paths) -> Result<(OwnDaemon, std::fs::File)> {
+/// Makes the settings file of `paths` a pipe, which holds the next daemon there before it listens, with the
+/// daemon lock in its hands, for as long as the file received here is open: the test holds the pipe open for
+/// writing and never writes. The file comes only once the daemon has opened the pipe to read, and is waited
+/// for on a thread of its own, so that a daemon that fails before it reads its settings fails the test
+/// rather than leave it waiting on the pipe.
+fn settings_that_hold_the_daemon(paths: &Paths) -> Result<Receiver<std::io::Result<std::fs::File>>> {
     paths.ensure()?;
     let settings = paths.daemon_config_path();
     let pipe = std::ffi::CString::new(settings.as_os_str().as_bytes())?;
@@ -232,12 +235,17 @@ fn stuck_before_it_listens(paths: &Paths) -> Result<(OwnDaemon, std::fs::File)> 
     if unsafe { libc::mkfifo(pipe.as_ptr(), 0o600) } != 0 {
         return Err(std::io::Error::last_os_error().into());
     }
-    let stuck = OwnDaemon::start(paths)?;
-    // On a thread of its own, so that a daemon that fails before it reads its settings fails the
-    // test rather than leave it waiting on the pipe.
-    let (opened, settings_opened) = std::sync::mpsc::channel();
+    let (opened, held_open) = std::sync::mpsc::channel();
     std::thread::spawn(move || opened.send(std::fs::OpenOptions::new().write(true).open(settings)));
-    Ok((stuck, settings_opened.recv_timeout(Duration::from_secs(60))??))
+    Ok(held_open)
+}
+
+/// A daemon of the test's own on `paths` that waits before it listens, holding the daemon lock, for as long
+/// as the file beside it is open.
+fn stuck_before_it_listens(paths: &Paths) -> Result<(OwnDaemon, std::fs::File)> {
+    let held_open = settings_that_hold_the_daemon(paths)?;
+    let stuck = OwnDaemon::start(paths)?;
+    Ok((stuck, held_open.recv_timeout(Duration::from_secs(60))??))
 }
 
 /// A daemon stuck before it listens is named as one that has not begun to listen, since it names
@@ -282,6 +290,35 @@ async fn a_command_that_gives_up_on_a_daemon_another_process_is_starting_is_told
     let said = String::from_utf8(listed.stderr)?;
     assert!(!listed.status.success() && said.contains("ask again"), "{said}");
     assert!(!said.contains("kill"), "{said}");
+    Ok(())
+}
+
+/// A command that starts the daemon itself and reaches its deadline before the daemon has begun to listen
+/// says to ask again and where the log is, and prints no line that would end the daemon, which then opens
+/// its projects and answers the next command. The daemon is let go before anything is asserted, so that a
+/// failure too leaves one that the scratch folder can stop.
+#[tokio::test]
+async fn a_command_whose_own_daemon_is_still_starting_is_told_to_ask_again() -> Result<()> {
+    let dir = Scratch::new()?;
+    let paths = dir.paths("run", "data");
+    let checkout = dir.path().join("app");
+    std::fs::create_dir(&checkout)?;
+    project::init(&paths, &checkout, Default::default())?;
+    let held_open = settings_that_hold_the_daemon(&paths)?;
+    let listed = fwd(&checkout, &paths, &["task", "list"]).output().await?;
+    let started = daemon::lock_holder(&paths)?.map(|holder| (holder.pid, holder.listening_on));
+    let held_open = held_open.recv_timeout(Duration::from_secs(60))??;
+    std::fs::remove_file(paths.daemon_config_path())?;
+    drop(held_open);
+    let answering = daemon::ensure_running(&paths, &a_launcher()).await?;
+
+    let said = String::from_utf8(listed.stderr)?;
+    assert!(!said.contains("kill"), "{said}");
+    assert_eq!(
+        (listed.status.code(), said),
+        (Some(1), format!("Error: the daemon this command started is not answering yet: it has not begun to listen: it is still opening its projects, or stuck before it listens; ask again, or see {}\n", paths.log_path().display()))
+    );
+    assert_eq!(started, Some((answering.pf.pid, None)), "the daemon the command started is the one that answers");
     Ok(())
 }
 

@@ -546,7 +546,10 @@ pub async fn ensure_running(paths: &Paths, autostart: &Autostart) -> Result<Runn
     // its process ends), or wedged; spawning another would only make the newcomer exit, so this
     // waits, and spawns once the lock comes free without an answer. It spawns at most once, so a
     // daemon that fails at start is reported rather than retried. At the deadline it reports who
-    // holds the lock ([`classify`]). Pids are never killed on the strength of a file.
+    // holds the lock ([`classify`]), but does not name the daemon it spawned itself while that one has
+    // not begun to listen: a large store takes longer than the deadline to open, and to name the daemon
+    // would hand the line that ends it to the command that asked for it. Pids are never killed on the
+    // strength of a file.
     let mut spawned = false;
     let deadline = Instant::now() + START_DEADLINE;
     loop {
@@ -565,6 +568,9 @@ pub async fn ensure_running(paths: &Paths, autostart: &Autostart) -> Result<Runn
         if Instant::now() >= deadline {
             let log = paths.log_path();
             return Err(match classify(paths, &bootstrap, &unanswered)? {
+                LockHeld::Named(daemon) if spawned && daemon.why == Unreached::NotListening => {
+                    NotStarted::StillStarting { log }.into()
+                }
                 LockHeld::Named(daemon) => daemon.into(),
                 LockHeld::Unnamed => NotStarted::Unnamed { log }.into(),
                 LockHeld::Free if spawned => NotStarted::Ended { log }.into(),
@@ -609,6 +615,9 @@ pub enum NotStarted {
     /// At the start deadline, a process that names no daemon holds the lifetime lock.
     #[error("{}; see {}", Unnamed, .log.display())]
     Unnamed { log: PathBuf },
+    /// At the start deadline, the daemon this command started has not begun to listen.
+    #[error("the daemon this command started is not answering yet: {}; ask again, or see {}", Unreached::NotListening, .log.display())]
+    StillStarting { log: PathBuf },
     /// The daemon this command started ended before it answered.
     #[error("the daemon this command started ended before it answered; see {}", .log.display())]
     Ended { log: PathBuf },
