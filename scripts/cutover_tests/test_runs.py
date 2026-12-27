@@ -6,7 +6,7 @@ import time
 from pathlib import Path
 
 from cutover_run.hops import HOPS
-from cutover_run.system.folders import files_beside_stores
+from cutover_run.machine import START_WAIT, STOP_WAIT, Machine
 from cutover_testing.case import CutoverTest
 from cutover_testing.machine import PROJECT, sha256
 from cutover_testing.states import DIRECTIONS, NEW_PAIR, OLD_PAIR
@@ -90,4 +90,5 @@ class RunsThatEndWell(CutoverTest):
     def test_the_one_store_is_no_file_beside_the_stores_by_either_name(self):
         machine = self.machine("ankurah-0.10", NEW_PAIR)
         for folder in (machine.data, machine.path("data.old")):
-            self.assertEqual(set(files_beside_stores(folder)), {Path("projects.toml")})
+            its = Machine(folder, machine.runtime, machine.fwd, STOP_WAIT, START_WAIT)
+            self.assertEqual(set(its.files_beside_stores()), {Path("projects.toml")})

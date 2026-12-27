@@ -42,9 +42,9 @@ def switch(machine, hop, back_up, make_incoming, install, uninstall, resting_fol
         lifetime.take(0)
         machine.refuse_other_daemons()
         back_up()
-        snapshot = folders.files_beside_stores(machine.data)
+        snapshot = machine.files_beside_stores()
         make_incoming()
-        now = folders.files_beside_stores(machine.data)
+        now = machine.files_beside_stores()
         changed = sorted(str(path) for path in set(snapshot) | set(now) if snapshot.get(path) != now.get(path))
         if changed:
             raise Failure(f"these files changed during the conversion, so nothing is switched; run it again: {', '.join(changed)}")

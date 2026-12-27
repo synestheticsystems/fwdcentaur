@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 
 from cutover_run.system import programs, signals
+from cutover_run.system.folders import sha256
 from cutover_run.system.locks import Lock
 from cutover_run.system.programs import NoAnswer
 from cutover_run.words import Failure, say
@@ -42,6 +43,22 @@ class Machine:
 
     def resting(self, path, pin):
         return path.with_name(f"{path.name}.{pin}")
+
+    def files_beside_stores(self):
+        """Every file in the data folder but the stores, which only a daemon writes, by its SHA-256:
+        each project's own store in the per-project layout, else the one store, by the name each format
+        gives it."""
+
+        def store(path):
+            relative = path.relative_to(self.data)
+            one_store = relative in (Path("store.sqlite"), Path("store-0.10.sqlite"))
+            return one_store or (path.name == "project.sqlite" and path.parent.parent == self.data / "projects")
+
+        return {
+            path.relative_to(self.data): sha256(path)
+            for path in sorted(self.data.rglob("*"))
+            if path.is_file() and not store(path)
+        }
 
     def locks(self):
         """The one that a launcher holds and the one that a daemon does, neither taken yet."""
