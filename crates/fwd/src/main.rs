@@ -5629,7 +5629,8 @@ async fn run(app: &App, command: Command) -> Result<()> {
         Command::Relations { id, kind } => {
             let id = app.id(&id, ops::ANY).await?;
             let relations = relations::of_record(graph, id, kind).await?;
-            relations::print(app, Value::Array([relations.out, relations.into].concat()), &relations.passed_over)
+            let both = relations.out.into_iter().chain(relations.into).collect();
+            relations::print(app, Value::Array(both), &relations.passed_over)
         }
         Command::Relation { command } => {
             let (id, approve, reason) = match command {
