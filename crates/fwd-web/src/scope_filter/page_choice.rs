@@ -245,7 +245,7 @@ impl FailedLists {
         FailedLists::of(&tasks, &scopes, &relations, &decisions)
     }
 
-    /// Of what the page can say of a record that each of the lists does not hold.
+    /// Which of the lists failed, by what each one's query has answered (`store::tasks_answer` and its like).
     fn of(tasks: &Answer, scopes: &Answer, relations: &Answer, decisions: &Answer) -> FailedLists {
         let failed = |answer: &Answer| matches!(answer, Answer::Failed(_));
         FailedLists {
