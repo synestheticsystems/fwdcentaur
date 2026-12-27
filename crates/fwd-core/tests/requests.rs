@@ -1,7 +1,8 @@
 //! What a client's read of a record costs in requests to the daemon, as a command's node and a
 //! page's are clients: one, for a record of its project read by its id (`ProjectGraph::get`),
 //! whether the read names one component of it or several, one for a record that another cites,
-//! whichever kind it proves to be (`ProjectGraph::follow_any`), and one for each part of the records
+//! whichever kind it proves to be (`ProjectGraph::follow_any`), one for an id a page looks for among
+//! the former ids (`ProjectGraph::renumbered_own_first`), and one for each part of the records
 //! whose messages it reads together (`ProjectGraph::messages_about_any`), as a task's move reads the
 //! replies in its threads. Every trip more is paid by each record a command or a page reads so. The
 //! client's node and the daemon's stand in this process, joined by what a socket would carry, where the
@@ -19,7 +20,9 @@ use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::Result;
 use fwd_core::durable;
 use fwd_core::intentions::{self, IntentionParts};
-use fwd_core::model::{MessagePriority, MessageRoutingView, PlacementView, PrincipalKind, RelationKind, TaskView};
+use fwd_core::model::{
+    FormerId, FormerIdView, MessagePriority, MessageRoutingView, PlacementView, PrincipalKind, RelationKind, TaskView,
+};
 use fwd_core::ops::{self, CreateDecision, CreateScope, CreateTask, MessageContext};
 use fwd_core::project::Paths;
 use fwd_core::project_graph::{Followed, ProjectGraph, Referent, IDS_PER_READ};
@@ -179,6 +182,38 @@ async fn a_client_asks_the_daemon_once_for_a_cited_record_of_whichever_kind() ->
     let nobodys = EntityId::random();
     assert!(matches!(alpha.follow_any(nobodys).await?, Followed::NotHeld));
     assert_eq!(asked.times(nobodys), 2, "an id nothing holds, and then the former ids");
+    Ok(())
+}
+
+/// An id a page lists no record by is asked for among the former ids only where the node keeps one.
+/// While it keeps none, a lookup asks whether it does, in one request that names no id; once it keeps
+/// one, the first lookup asks that a last time, and each later one, of any project's graph made from
+/// this one, asks for its id alone.
+#[tokio::test]
+async fn a_page_asks_the_daemon_for_an_id_among_the_former_ids_only_where_the_node_keeps_one() -> Result<()> {
+    let daemon = durable::open(SqliteStorageEngine::open_in_memory().await?).await?;
+    let uuid = uuid::Uuid::new_v4();
+    let hosted = ProjectGraph::ensure(daemon.context_async(DEFAULT_CONTEXT).await?, uuid, "alpha").await?;
+    let client = Node::new(Arc::new(SqliteStorageEngine::open_in_memory().await?), PermissiveAgent::new());
+    let asked = join(&client, &daemon).await?;
+    let alpha = ProjectGraph::open(client.context_async(DEFAULT_CONTEXT).await?, uuid).await?;
+    // The component's own registration is asked for with the first read of it, so that comes before.
+    alpha.all::<FormerIdView>().await?;
+    let looked_up = async |graph: &ProjectGraph, id: EntityId| {
+        let before = asked.in_all();
+        let names = graph.renumbered_own_first(id).await?;
+        anyhow::Ok((names, asked.in_all() - before, asked.times(id)))
+    };
+
+    let [former, record] = [(); 2].map(|()| EntityId::random());
+    assert_eq!(looked_up(&alpha, former).await?, (None, 1, 0), "the node keeps none");
+    let trx = hosted.begin();
+    trx.create(&FormerId { project: hosted.project(), former: former.to_base64(), record }).await?;
+    trx.commit().await?;
+    assert_eq!(looked_up(&alpha, former).await?, (Some(record), 2, 1), "it keeps one, as the page now learns");
+    let project = alpha.projects().await?.remove(0);
+    let made_from_it = alpha.graph_of_project(&project);
+    assert_eq!(looked_up(&made_from_it, EntityId::random()).await?, (None, 1, 1), "which it knows from then on");
     Ok(())
 }
 

@@ -455,15 +455,21 @@ fn a_record_a_standing_query_lists_is_listed_and_no_other_is_judged_before_the_d
     assert_eq!(Standing::of(false, || true), Standing::NotListed);
 }
 
-/// The names a read is made for, in turn, of those `typed`.
-fn read_for<'a>(typed: &[&'a str]) -> Vec<&'a str> {
+/// The names a read is made for, in turn, of those `typed`, on a node that keeps a former id or
+/// none, as `kept` says once it is asked.
+fn read_where<'a>(kept: impl Future<Output = bool>, typed: &[&'a str]) -> Vec<&'a str> {
     let mut read = Vec::new();
-    let found = block_on(read_each(typed, |start| {
+    let found = block_on(read_each(typed, async { Ok(kept.await) }, |start| {
         read.push(start);
         async move { Ok(start) }
     }));
     assert_eq!(found.ok().as_ref(), Some(&read), "and each read's answer is given");
     read
+}
+
+/// [`read_where`], on a node that keeps former ids.
+fn read_for<'a>(typed: &[&'a str]) -> Vec<&'a str> {
+    read_where(async { true }, typed)
 }
 
 #[test]
@@ -478,4 +484,23 @@ fn a_name_typed_more_than_once_starts_one_read() {
     let whole = id(1).to_base64();
     // As one id typed into two pickers of a form, and its start into a third.
     assert_eq!(read_for(&[&whole, &whole[..6], &whole]), vec![&whole[..6], whole.as_str()]);
+}
+
+/// On a store that never held a former id a read by one loads every record, and past what one
+/// statement takes it fails, so that the picker would say of each name typed that it could not be
+/// looked up.
+#[test]
+fn a_name_typed_into_a_picker_starts_no_read_where_the_node_keeps_no_former_id() {
+    let whole = id(1).to_base64();
+    assert!(read_where(async { false }, &[&whole[..6], &whole]).is_empty());
+    let not_asked = async { panic!("asked for a name that starts no id") };
+    assert!(read_where(not_asked, &["", "abcde"]).is_empty());
+}
+
+#[test]
+fn a_picker_that_cannot_ask_whether_a_former_id_is_kept_says_so() {
+    let whole = id(1).to_base64();
+    let away = async { Err(RetrievalError::Other("the daemon is away".into())) };
+    let found = block_on(read_each(&[&whole], away, |start| async move { Ok(start) }));
+    assert!(found.is_err_and(|e| e.to_string().contains("the daemon is away")));
 }

@@ -6,7 +6,10 @@
 //! about an id when it meets one, by a read that selects what is kept of that id alone. A route or
 //! a text names a record of any project by a former id as by its present one, so an id of theirs is
 //! looked for among every project's former ids, by one read, and the project's own decide where it
-//! keeps such a one (`fwd_core::project_graph::ProjectGraph::renumbered_own_first`).
+//! keeps such a one (`fwd_core::project_graph::ProjectGraph::renumbered_own_first`). While no project
+//! keeps a former id, as on a store whose records were never renumbered, no such read is made, for an
+//! id or for a typed name: the daemon would load its whole store for each, and is asked instead
+//! whether it keeps any (`fwd_core::project_graph::ProjectGraph::holds_former_ids`).
 //!
 //! Which ids are asked about, what was answered and when an answer is let go is decided here:
 //!
@@ -454,11 +457,6 @@ fn told(id: EntityId, record: Result<Option<EntityId>, ProjectGraphError>) -> Fo
     }
 }
 
-/// The project's own former ids that start with `start`, which may be an id: one read of a range.
-async fn read(start: &str) -> Result<Vec<FormerIdView>, RetrievalError> {
-    graph().own_former_ids_starting(start).await
-}
-
 /// The names among `typed` that the daemon is asked about, each once however many times it was
 /// typed: only what may be an id, a whole id or its first six characters or more in an id's
 /// alphabet (`fwd_core::ops::may_start_an_id`). A name of fewer characters is no start of an id
@@ -472,19 +470,29 @@ fn may_be_ids<'a>(typed: &[&'a str]) -> BTreeSet<&'a str> {
 /// what [`read_each`] answers for them. For the task an event's callback starts, where the page
 /// can wait for the daemon; nothing of the answer is kept here once the task has it.
 pub async fn own_former_ids_starting(typed: &[&str]) -> Result<FormerIds, RetrievalError> {
-    Ok(FormerIds::from_views(&read_each(typed, read).await?.concat()))
+    let graph = &graph();
+    // One read of a range for each name.
+    let read = |start| graph.own_former_ids_starting(start);
+    let found: Vec<Vec<FormerIdView>> = read_each(typed, graph.holds_former_ids(), read).await?;
+    Ok(FormerIds::from_views(&found.concat()))
 }
 
 /// What `read` answers for each of the names `typed` that may be an id, one read for each, once
-/// ([`may_be_ids`]), the reads side by side.
+/// ([`may_be_ids`]), the reads side by side; and nothing, with no read made, where the node keeps
+/// no former id, which `any_kept` says and is asked only for a name that may be an id.
 async fn read_each<'a, Read, Found>(
     typed: &[&'a str],
+    any_kept: impl Future<Output = Result<bool, RetrievalError>>,
     read: impl FnMut(&'a str) -> Read,
 ) -> Result<Vec<Found>, RetrievalError>
 where
     Read: Future<Output = Result<Found, RetrievalError>>,
 {
-    try_join_all(may_be_ids(typed).into_iter().map(read)).await
+    let names = may_be_ids(typed);
+    if names.is_empty() || !any_kept.await? {
+        return Ok(Vec::new());
+    }
+    try_join_all(names.into_iter().map(read)).await
 }
 
 #[cfg(test)]
