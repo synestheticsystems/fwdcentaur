@@ -187,12 +187,25 @@ fn becomes(file: &Path) -> Becomes {
     let parts: Vec<&OsStr> = file.iter().collect();
     match parts[..] {
         [store] if store == OLD_STORE => Becomes::Store,
-        [projects, _, name] if projects == "projects" && name == "checkouts.json" => Becomes::Checkouts,
-        [projects, _, name] if projects == "projects" && database_beside(name).unwrap_or(name) == "anchors.sqlite" => {
-            Becomes::Nothing
+        [projects, project, name] if projects == "projects" && is_name_of_a_project(project) => {
+            if name == "checkouts.json" {
+                Becomes::Checkouts
+            } else if database_beside(name).unwrap_or(name) == "anchors.sqlite" {
+                Becomes::Nothing
+            } else {
+                Becomes::TheSame
+            }
         }
         _ => Becomes::TheSame,
     }
+}
+
+/// Whether a folder below `projects/` is named as fwd names a project's, by its UUID. fwd makes nothing in any other,
+/// so what stands there is somebody's own. The list of projects is not asked: one that was taken out of it leaves its
+/// folder behind, with anchors by their old ids.
+fn is_name_of_a_project(folder: &OsStr) -> bool {
+    let groups = folder.as_bytes().split(|byte| *byte == b'-');
+    groups.clone().map(<[u8]>::len).eq([8, 4, 4, 4, 12]) && groups.flatten().all(u8::is_ascii_hexdigit)
 }
 
 /// Whether what a file of the folder `side` holds has no part in the judgement.
@@ -218,10 +231,16 @@ pub fn check(
         unexpected.remove(&PathBuf::from(name));
     }
     check_signpost(new, findings)?;
+    let mut not_carried = 0;
     for file in &old.names.files {
         let becomes = becomes(file);
-        if matches!(becomes, Becomes::Store | Becomes::Nothing) {
-            continue;
+        match becomes {
+            Becomes::Store => continue,
+            Becomes::Nothing => {
+                not_carried += 1;
+                continue;
+            }
+            Becomes::Checkouts | Becomes::TheSame => {}
         }
         if !unexpected.remove(file) {
             findings.in_folder(Check::FileMissing, Side::Old, file);
@@ -234,6 +253,7 @@ pub fn check(
             _ => {}
         }
     }
+    findings.count("old files of anchors, which are not carried", not_carried);
     for file in unexpected {
         findings.in_folder(Check::FileAdded, Side::New, file);
     }

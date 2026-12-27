@@ -92,8 +92,10 @@ each value written by the partner of the event that wrote it.
 **That the files are as they must be.** In the place of the old store stands a file that begins with the line
 `fwd store: store-0.10.sqlite`, by which a build of fwd tells that the store has moved; what follows the line is
 for a person. A project's `checkouts.json` is the same but for the ids in it, and its `anchors.sqlite` is not
-there, nor is a file that SQLite kept beside it, since fwd makes it anew. Every other file is the same byte for
-byte, and there is no other.
+there, nor is a file that SQLite kept beside it, since fwd makes it anew; how many such files the old folder holds
+is counted. A project's files are those in a folder below `projects/` whose name has the form of a UUID, as fwd
+names it, whether or not `projects.toml` has the project. Every other file is the same byte for byte, and there is
+no other.
 
 ## What was added
 

@@ -54,6 +54,7 @@ fn counts_of_the_fixture() -> BTreeMap<String, u64> {
         ("messages of the old store that were resolved", 1),
         ("messages of the new store in org.ankurah.commons.records.closed", 1),
         ("records of the new store that are placed in a project", 64),
+        ("old files of anchors, which are not carried", 1),
     ] {
         count(what, number);
     }

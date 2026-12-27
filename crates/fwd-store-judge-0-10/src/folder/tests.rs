@@ -15,6 +15,14 @@ const CHECKOUTS: &str = "projects/6f1c2a90-3b5d-4c7e-8a21-0d9e4b7c5f13/checkouts
 const ANCHORS: &str = "projects/6f1c2a90-3b5d-4c7e-8a21-0d9e4b7c5f13/anchors.sqlite";
 /// A database beside the anchors that no build of fwd makes.
 const BESIDE_ANCHORS: &str = "projects/6f1c2a90-3b5d-4c7e-8a21-0d9e4b7c5f13/more.sqlite";
+/// Names that a folder below `projects/` may have and no project's has: some other word, and a UUID with a character
+/// too few, with one that is no hexadecimal digit, and with a hyphen out of its place.
+const OF_NO_PROJECT: [&str; 4] = [
+    "archive",
+    "6f1c2a90-3b5d-4c7e-8a21-0d9e4b7c5f1",
+    "6f1c2a90-3b5d-4c7e-8a21-0d9e4b7c5f1g",
+    "6f1c2a903-b5d-4c7e-8a21-0d9e4b7c5f13",
+];
 
 #[test]
 fn a_folder_passes_whatever_the_signpost_says_after_its_line() {
@@ -93,6 +101,42 @@ fn what_is_left_of_anchors_that_are_gone_passes_in_the_old_folder_and_is_a_fault
         fs::copy(pair.old.join(&left), pair.new.join(&left)).unwrap();
         assert_eq!(pair.faults(), [Check::FileAdded].into(), "{left}");
     }
+}
+
+#[test]
+fn a_file_named_as_anchors_in_a_folder_that_is_no_projects_is_carried_like_any_other() {
+    for name in OF_NO_PROJECT {
+        let pair = PairOfFolders::copied();
+        let of = |folder: &Path| folder.join("projects").join(name);
+        for folder in [&pair.old, &pair.new] {
+            fs::create_dir(of(folder)).unwrap();
+        }
+        fs::write(of(&pair.old).join("anchors.sqlite"), "what somebody kept").unwrap();
+        assert_eq!(pair.faults(), [Check::FileMissing].into(), "{name}");
+        fs::copy(of(&pair.old).join("anchors.sqlite"), of(&pair.new).join("anchors.sqlite")).unwrap();
+        assert_eq!(pair.faults(), [].into(), "{name}");
+        let log = of(&pair.old).join("anchors.sqlite-wal");
+        fs::write(&log, "").unwrap();
+        let refused = DataFolder::read(&pair.old, Side::Old);
+        assert!(matches!(refused, Err(FolderError::Store(FileError::NotClosed(found))) if found == log), "{name}");
+    }
+}
+
+#[test]
+fn the_files_of_anchors_that_are_not_carried_are_counted() {
+    let counted = |pair: &PairOfFolders| {
+        let counts = pair.judged().to_string();
+        let line = counts.lines().find(|line| line.ends_with("\told files of anchors, which are not carried"));
+        line.map(|line| line.trim().split('\t').next().unwrap().to_owned())
+    };
+    let pair = PairOfFolders::copied();
+    assert_eq!(counted(&pair).as_deref(), Some("1"));
+    fs::write(pair.old.join(format!("{ANCHORS}-wal")), "what a killed command left").unwrap();
+    assert_eq!(counted(&pair).as_deref(), Some("2"));
+    for file in [ANCHORS.to_owned(), format!("{ANCHORS}-wal")] {
+        fs::remove_file(pair.old.join(file)).unwrap();
+    }
+    assert_eq!(counted(&pair).as_deref(), Some("0"));
 }
 
 #[test]
