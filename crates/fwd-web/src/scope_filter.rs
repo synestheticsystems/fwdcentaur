@@ -25,6 +25,7 @@
 //! project's records were renumbered names it by the id it had then. The scope such an address names
 //! is one of those ids too, so the page takes and lists by the scope it names now ([`RouteChoice`]).
 
+use crate::followed::Answer;
 use crate::route::{self, Route};
 use crate::store::NamesNow;
 use crate::{fmt, session, store};
@@ -237,7 +238,7 @@ fn settle(here: &Route, named: RouteChoice, kept: Option<ScopeChoice>) -> Settle
 /// route's; for a route that names none the page's own, `kept`, until the page has put it in the
 /// route, so that a page reached by such a route lists by it at once; and `for_now` where the read
 /// of an id the route names failed, of its scope, or of its task or decision while the page has no
-/// choice yet.
+/// choice yet, and where the page has none because the project's relations did not load.
 fn lists_by(named: RouteChoice, kept: Option<ScopeChoice>, for_now: Option<ScopeChoice>) -> Option<ScopeChoice> {
     match named {
         RouteChoice::Named(named) => Some(named),
@@ -257,10 +258,11 @@ fn lists_by(named: RouteChoice, kept: Option<ScopeChoice>, for_now: Option<Scope
 /// queries (their first answer, from the browser's own storage, which starts empty, would say the
 /// project had no scopes) and for the id the route names. Where the read of an id the page waits
 /// for failed, it lists by [`opening_scope`], and keeps that nowhere, until the read is made again
-/// as the connection comes back. Called once, by the shell.
+/// as the connection comes back; and so where it would pick from the project's relations and they did
+/// not load, until they have. Called once, by the shell.
 pub fn follow(route: ArcRwSignal<Route>) -> Memo<Option<ScopeChoice>> {
     let kept = RwSignal::from(kept());
-    // What the page lists by where the read of an id its route names failed ([`lists_by`]).
+    // What the page lists by where a read its choice waits for failed ([`lists_by`]).
     let for_now = RwSignal::new(None::<ScopeChoice>);
     let named = Memo::new({
         let route = route.clone();
@@ -279,7 +281,11 @@ pub fn follow(route: ArcRwSignal<Route>) -> Memo<Option<ScopeChoice>> {
             Settle::FillIn(choice) => route::replace(here.with_scope(choice)),
             Settle::Pick => {
                 if store::standing_loaded() {
-                    match start_on(&here, store::names_now, |named| untrack(|| scope_of(named)), opening) {
+                    // Read here and not within `scope_of`, whose reads are untracked, so that the page
+                    // picks again once the relations have loaded.
+                    let relations = store::relations_answer();
+                    let scope_of = |named| untrack(|| scope_of(named));
+                    match start_on(&here, store::names_now, &relations, scope_of, opening) {
                         Start::Waits => {}
                         Start::ForNow(choice) => for_now.set(Some(choice)),
                         Start::On(choice) => {
@@ -338,17 +344,30 @@ enum Start {
 /// record has now (`names_now`, `store::names_now`). It waits while the daemon has yet to answer
 /// for the id, and where the id is one a record had before it was renumbered: the shell is putting
 /// the route that names the record in place of this one. Where the read of the id failed, the list
-/// shows by `opening` meanwhile, since that read says nothing of the list. A scope that a person
-/// chooses before then is in the route, and the page takes it from there ([`settle`]).
+/// shows by `opening` meanwhile, since that read says nothing of the list. So it does where the
+/// query of the project's relations failed (`relations`, `store::relations_answer`), unless the route
+/// names a decision that says its scope itself: a task is worked in a scope by a relation, so without
+/// them every task seems to be worked in none, and `opening` misses the acting principal's own work.
+/// A scope that a person chooses before then is in the route, and the page takes it from there
+/// ([`settle`]).
 fn start_on(
     here: &Route,
     names_now: impl FnOnce(EntityId) -> NamesNow,
+    relations: &Answer,
     scope_of: impl FnOnce(RouteRecord) -> Option<ScopeChoice>,
     opening: impl FnOnce() -> ScopeChoice,
 ) -> Start {
-    let Some(named) = RouteRecord::named_by(here) else { return Start::On(opening()) };
+    let relations_failed = matches!(relations, Answer::Failed(_));
+    let on_opening = if relations_failed { Start::ForNow } else { Start::On };
+    let Some(named) = RouteRecord::named_by(here) else { return on_opening(opening()) };
     match names_now(named.id()) {
-        NamesNow::Record(now) if now == named.id() => Start::On(scope_of(named).unwrap_or_else(opening)),
+        NamesNow::Record(now) if now == named.id() => {
+            let scope = match named {
+                RouteRecord::Task(_) if relations_failed => None,
+                _ => scope_of(named),
+            };
+            scope.map_or_else(|| on_opening(opening()), Start::On)
+        }
         NamesNow::Record(_) | NamesNow::Waiting => Start::Waits,
         NamesNow::Failed => Start::ForNow(opening()),
     }
@@ -436,6 +455,7 @@ fn starting_scope(scopes: &[ScopeFacts], working: &[(i64, EntityId)]) -> ScopeCh
 mod tests {
     use super::ScopeChoice::{self, *};
     use super::{lists_by, name, start_on, starting_scope, Keeps, RouteChoice, RouteRecord, ScopeFacts, Settle, Start};
+    use crate::followed::Answer;
     use crate::route::{Route, ScopePanel};
     use crate::store::NamesNow;
     use ankurah::EntityId;
@@ -555,7 +575,7 @@ mod tests {
     /// told `names_now` of the id the route names: else on scope 1.
     fn starts(here: &Route, names_now: NamesNow) -> Start {
         assert_eq!(settle(here, None), Settle::Pick, "{}", here.hash());
-        start_on(here, |_| names_now, scope_of, || Scope(id(1)))
+        start_on(here, |_| names_now, &Answer::NotHeld, scope_of, || Scope(id(1)))
     }
 
     /// A page loaded on an address written before the renumbering, which names a task or a decision
@@ -591,7 +611,7 @@ mod tests {
             assert_eq!(starts(&here, NamesNow::Record(nothing)), Start::On(Scope(id(1))), "{}", here.hash());
         }
         for here in [Route::tasks(None, None), Route::NewTask { scope: None }, Route::question(id(20))] {
-            let start = start_on(&here, |_| panic!("asked about an id"), scope_of, || Scope(id(1)));
+            let start = start_on(&here, |_| panic!("asked about an id"), &Answer::NotHeld, scope_of, || Scope(id(1)));
             assert_eq!(start, Start::On(Scope(id(1))), "{}", here.hash());
         }
     }
@@ -605,6 +625,30 @@ mod tests {
         assert_eq!(starts(&loaded, NamesNow::Failed), Start::ForNow(Scope(id(1))));
         assert_eq!(starts(&loaded, NamesNow::Waiting), Start::Waits, "the read is made again");
         assert_eq!(starts(&Route::task(id(20)), NamesNow::Record(id(20))), Start::On(Scope(id(2))));
+    }
+
+    /// Where the project's relations did not load, every task seems to be worked in no scope, and no
+    /// scope to have anybody's work under way in it. The list shows all the same, by a choice the page
+    /// does not keep, and the page opens where it would have once they have loaded. The scope a
+    /// decision is attached to is in the decision, and is no relation.
+    #[test]
+    fn relations_that_did_not_load_hold_back_no_list_and_settle_no_choice_made_from_them() {
+        let start =
+            |here: &Route, relations: &Answer| start_on(here, NamesNow::Record, relations, scope_of, || Scope(id(1)));
+        let failed = Answer::Failed("the daemon could not answer".into());
+        let on_the_graph = Route::Graph { task: Some(id(20)), scope: None };
+        for (here, once_loaded) in [
+            (Route::task(id(20)), Scope(id(2))),
+            (Route::task(id(21)), NoScope),
+            (on_the_graph, Scope(id(2))),
+            (Route::decision(id(31)), Scope(id(1))),
+            (Route::tasks(None, None), Scope(id(1))),
+            (Route::question(id(20)), Scope(id(1))),
+        ] {
+            assert_eq!(start(&here, &failed), Start::ForNow(Scope(id(1))), "{}", here.hash());
+            assert_eq!(start(&here, &Answer::NotHeld), Start::On(once_loaded), "{}", here.hash());
+        }
+        assert_eq!(start(&Route::decision(id(30)), &failed), Start::On(Scope(id(3))));
     }
 
     /// A person chooses a scope in the header while the daemon has yet to answer for the id the

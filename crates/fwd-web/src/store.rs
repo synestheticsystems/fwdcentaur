@@ -375,6 +375,12 @@ pub fn decisions_answer() -> Answer {
     standing_answer(&decision_records(store()).listed)
 }
 
+/// What the page can say of a relation that [`relations`] does not hold, as [`messages_answer`] says
+/// it: that a task is worked in no scope only once the daemon has answered the query.
+pub fn relations_answer() -> Answer {
+    standing_answer(&store().relations.listed)
+}
+
 /// Whether a migration made the message `message`, of whichever project, as far as the page has read
 /// ([`migrated_answer`]): read inside a closure, which then runs again when it learns of the mark.
 pub fn is_migrated(message: EntityId) -> bool {
