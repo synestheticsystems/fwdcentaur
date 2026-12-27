@@ -14,6 +14,8 @@ use crate::comparison::EventPair;
 use crate::definitions::DefinitionTable;
 use crate::folder::{DataFolder, NEW_STORE, OLD_STORE};
 
+mod text;
+
 const VERDICT: &str = "verdict.json";
 
 #[derive(Debug, thiserror::Error)]
