@@ -115,6 +115,20 @@ class RunsRefused(CutoverTest):
                 machine.judged = not machine.judged
                 self.assert_refused_with_the_daemon_at_work(machine, machine.cutover("forward"), 2, reason)
 
+    def test_a_run_stops_no_daemon_that_took_the_place_of_the_one_it_looked_at(self):
+        for direction, (before, _, _, incoming) in DIRECTIONS.items():
+            with self.subTest(direction=direction):
+                machine, outgoing = self.switchable("ankurah-0.10", direction), "old" if incoming == "new" else "new"
+                looked_at = machine.daemon()
+                machine.faults = [f"{getattr(machine, outgoing)}:ends-the-daemon-at-decisions"]
+                ended = machine.cutover(direction)
+                self.assertEqual(ended.status, 1, ended.said)
+                self.assert_has_a_row_by_hand(direction, "took the place of the one that was looked at", ended.said)
+                self.assertIn("nothing is switched over", ended.said)
+                self.assertNotIn("stopping the daemon", ended.said)
+                self.assert_rests(machine, before, serving=outgoing)
+                self.assertNotEqual(machine.daemon()["pid"], looked_at["pid"])
+
 
 class LocksThatAnotherHolds(CutoverTest):
     """A command that starts a daemon holds the one lock, and a daemon that serves the other. Whoever has

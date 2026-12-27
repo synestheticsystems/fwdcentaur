@@ -8,7 +8,8 @@ that holds the file `broken-worktree`.
 
 STAND_IN_FAULTS makes one build fail in a named way, as `<build>:<fault>`. Of a call that CALLS names,
 `hangs-at-<call>` has it answer and then not end, and `fails-at-<call>` has it do nothing but end with an
-error; `hangs-once-at-<call>` and `fails-once-at-<call>` do so the first time alone. With
+error; `hangs-once-at-<call>` and `fails-once-at-<call>` do so the first time alone. `ends-the-daemon-at-<call>`
+has the daemon end as the first such call begins, which then starts another as any call does where none answers. With
 `starts-another-at-<call>` a second daemon, which has none of these faults, is at work on the data folder
 from the first such call on, through the runtime folder that STAND_IN_ANOTHER_RUNTIME names."""
 
@@ -41,6 +42,9 @@ def main(args):
         call = "version-of-the-staged"
     if faulty(f"fails-at-{call}") or faulty(f"fails-once-at-{call}") and is_first(call):
         sys.exit("this call is made to fail")
+    if faulty(f"ends-the-daemon-at-{call}") and is_first(call):
+        os.kill(answering()["pid"], signal.SIGTERM)
+        lock("daemon.lock", wait=30).close()  # which it has until it has done its last
     if faulty(f"starts-another-at-{call}") and is_first(call):
         its_own = {"FWD_RUNTIME_DIR": os.environ["STAND_IN_ANOTHER_RUNTIME"], "STAND_IN_FAULTS": ""}
         subprocess.run([sys.argv[0], "daemon", "start"], env=os.environ | its_own, check=True)

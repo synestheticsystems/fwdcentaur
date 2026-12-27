@@ -78,6 +78,21 @@ class Machine:
             raise NoDaemon(programs.on_one_line(done.stderr) or programs.on_one_line(done.stdout) or f"`fwd daemon status` ended with status {done.returncode}")
         return json.loads(done.stdout)
 
+    def answering(self):
+        """The process id of the daemon that answers, or None where none does."""
+        try:
+            return programs.answer_to(self.status)["pid"]
+        except NoDaemon:
+            return None
+
+    def refuse_another_than(self, pid):
+        """For a run that no command can start a daemon under any more. Until then the daemon `pid`, which it
+        looked at, could end and a command start the next one: `fwd daemon stop` would stop that one, whatever
+        folder it serves. Where none answers there is none to refuse, and the lifetime lock tells the rest."""
+        answering = self.answering()
+        if answering not in (None, pid):
+            raise Failure(f"another daemon (pid {answering}) took the place of the one that was looked at (pid {pid}): run this again")
+
     def is_served_by(self, command):
         """Whether a process with this command line is a daemon of the data folder, whatever its runtime
         folder. Its line ends with the folder: that of another folder can begin with the same path, such

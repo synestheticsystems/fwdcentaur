@@ -6,8 +6,8 @@ import sys
 from pathlib import Path
 
 from cutover_run.hops import HOPS
-from cutover_run.machine import START_WAIT, STOP_WAIT, Machine, NoDaemon, default_runtime_dir
-from cutover_run.system import folders, locks, programs, signals
+from cutover_run.machine import START_WAIT, STOP_WAIT, Machine, default_runtime_dir
+from cutover_run.system import folders, locks, signals
 from cutover_run.words import Failure, in_words, say
 
 
@@ -77,10 +77,7 @@ def undo_forward_by_hand(hop, data, installed):
     bootstrap, lifetime = machine.locks()
     try:
         bootstrap.take(locks.LOCK_WAIT)
-        try:
-            answering = programs.answer_to(machine.status)["pid"]
-        except NoDaemon:
-            answering = None
+        answering = machine.answering()
         if answering is not None:
             machine.stop_daemon(answering)
         lifetime.take(locks.LOCK_WAIT)

@@ -38,7 +38,8 @@ forward:
       command line names it) and that no other daemon does, and print the projects it hosts and each
       one's counts. Keep what is printed here: a switch that has to be finished or undone by hand goes
       by it
-   1. take the bootstrap lock (no command can start a daemon from here on)
+   1. take the bootstrap lock (no command can start a daemon from here on), and stop there where another
+      daemon than the one that was looked at answers by now
    2. ask the daemon to stop, and wait until its process is gone, whatever `fwd daemon stop` says of
       it, and asking again where that ended with an error: for --stop-wait seconds at most, after
       which nothing is switched. This script never signals a daemon that it did not start

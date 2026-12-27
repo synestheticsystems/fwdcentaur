@@ -38,6 +38,7 @@ def switch(machine, hop, back_up, make_incoming, install, uninstall, resting_fol
         signal.signal(stopping, signals.stop_by_signal)
     try:
         bootstrap.take(locks.LOCK_WAIT)
+        machine.refuse_another_than(status["pid"])
         machine.stop_daemon(status["pid"])
         lifetime.take(0)
         machine.refuse_other_daemons()
