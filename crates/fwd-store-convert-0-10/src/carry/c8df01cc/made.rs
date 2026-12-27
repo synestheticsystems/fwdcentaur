@@ -199,8 +199,8 @@ impl Made {
                     Operation::Backend { operations, .. } => {
                         for (property, value) in operations.iter().flat_map(|op| decode_lww_diff(&op.diff).unwrap()) {
                             let rank = WriteRank { generation: parent.child_generation(), event_id: *id };
-                            let before = state.get(&property).map(|entry| (entry.rank.generation, entry.rank.event_id));
-                            if before <= Some((rank.generation, rank.event_id)) {
+                            let before = state.get(&property).map(|entry| entry.rank);
+                            if before <= Some(rank) {
                                 state.insert(property, CommittedEntry { value, rank });
                             }
                         }
