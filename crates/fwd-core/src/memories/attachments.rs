@@ -177,21 +177,21 @@ pub async fn detach(
             "refused: an agent detaches a memory from its own session alone, since whether another keeps it is for that one or a person to decide; leave out --from"
         ),
     };
-    let (mut ending, mut held_by_none) = (Vec::new(), Vec::new());
+    let (mut ending, mut attached_to_none) = (Vec::new(), Vec::new());
     for memory in each_once(memories) {
         let standing = attachments(graph, memory.0.id(), off).await?;
         if standing.is_empty() {
-            held_by_none.push(short_id(&memory.0.id()));
+            attached_to_none.push(short_id(&memory.0.id()));
         }
         ending.push((memory, standing));
     }
-    if !held_by_none.is_empty() {
+    if !attached_to_none.is_empty() {
         let whom = match (actor.is_person(), off == actor.principals()) {
             (true, _) => "anyone --from names",
             (false, true) => "you",
             (false, false) => "your session",
         };
-        bail!("refused, and nothing was detached: not attached to {whom}: {}", ops::and_list(&held_by_none));
+        bail!("refused, and nothing was detached: not attached to {whom}: {}", ops::and_list(&attached_to_none));
     }
     let at = now_ms();
     let ending =

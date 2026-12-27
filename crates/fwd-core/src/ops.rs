@@ -1440,7 +1440,7 @@ pub fn joins(kind: RelationKind) -> &'static [Join] {
 
 /// The relation kinds [`link`] makes, in the order the table of relations in
 /// docs/design/data-model.md gives them: every kind but `mention`, which posting a message's text
-/// makes, and those the acts on an intention or a memory make ([`made_by_its_acts`]).
+/// makes, and those the acts on an intention or a memory make ([`why_not_by_hand`]).
 pub const LINKED: &[RelationKind] = &[
     RelationKind::DependsOn,
     RelationKind::SubtaskOf,
@@ -1529,7 +1529,7 @@ async fn end_kind(graph: &ProjectGraph, id: EntityId) -> Result<Option<Kind>> {
 /// its task's checklist ([`add_step`]); a task is worked in each of its scopes once, by one
 /// `worked_in`, and in any number of scopes (docs/DECISIONS.md, D136, "A task may be worked in
 /// several scopes"; until 2026-10-03 a second scope was refused); a mention is made only by posting
-/// the text that holds it, and a kind [`made_by_its_acts`] names only by those acts.
+/// the text that holds it, and a kind that [`why_not_by_hand`] refuses only by its own acts.
 #[allow(clippy::too_many_arguments)]
 pub async fn link(
     graph: &ProjectGraph,
@@ -1541,7 +1541,7 @@ pub async fn link(
     propose: bool,
     via: Value,
 ) -> Result<EntityId> {
-    if let Some(refusal) = made_by_its_acts(kind) {
+    if let Some(refusal) = why_not_by_hand(kind) {
         bail!(refusal);
     }
     match kind {
@@ -1611,7 +1611,7 @@ pub async fn link(
 /// Why [`link`] and [`unlink`] refuse a relation of `kind`, for a kind that the acts on an intention
 /// or a memory alone make and take off (`intentions::assign`, `memories::attach`, `memories::touch`), by
 /// their rules of who may do it to whom: the sentence that names those acts. None for every other kind.
-fn made_by_its_acts(kind: RelationKind) -> Option<&'static str> {
+fn why_not_by_hand(kind: RelationKind) -> Option<&'static str> {
     match kind {
         RelationKind::AssignedTo => Some("an intention is assigned with `fwd intention assign <intention>` and taken off with `fwd intention unassign <intention>`, not linked or unlinked; who does a task is its assignee (`fwd task assign <task> @handle`)"),
         RelationKind::AttachedTo => Some("a memory is attached with `fwd memory attach <memory>` and detached with `fwd memory detach --reason <why> <memory>`, not linked or unlinked"),
@@ -1655,7 +1655,7 @@ pub(crate) fn new_relation(
 /// reason. Returns how many. A supersession of one decision by another is refused: retracting it
 /// would leave the old decision Superseded with no successor, and nothing moves a superseded
 /// decision back, so a supersession is never undone; a new decision supersedes the successor
-/// instead. A kind whose own acts make it is refused as [`link`] refuses it ([`made_by_its_acts`]), and
+/// instead. A kind whose own acts make it is refused as [`link`] refuses it ([`why_not_by_hand`]), and
 /// so is a mention that starts at a touch of a memory, whose words stand and name what it is to.
 /// The relations are changed in the graph's project, which a command that retracts them runs in,
 /// whichever project their ends are in (docs/DECISIONS.md, D181); one of another project is refused
@@ -1668,7 +1668,7 @@ pub async fn unlink(
     to: EntityId,
     reason: &str,
 ) -> Result<usize> {
-    if let Some(refusal) = made_by_its_acts(kind) {
+    if let Some(refusal) = why_not_by_hand(kind) {
         bail!(refusal);
     }
     if kind == RelationKind::Mention {
