@@ -8,43 +8,26 @@
 //! same of quotations, repositories and messages.
 
 // What this suite shares with record.rs: an intention read whole.
+#[path = "common/two.rs"]
+mod two;
 #[path = "common/whole.rs"]
 mod whole;
 
-use ankurah::{policy::DEFAULT_CONTEXT, Context, EntityId};
+use ankurah::EntityId;
 use ankurah_commons::cognition::IntentionView;
 use ankurah_commons::git::RepositoryView;
 use ankurah_commons::records::{ClosedView, EditedView};
 use ankurah_commons::text::QuotationView;
-use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::Result;
 use fwd_core::anchoring::git;
-use fwd_core::durable;
 use fwd_core::intentions::{self, Quoted};
 use fwd_core::messages::MessageParts;
-use fwd_core::model::{MessageRouting, PlacementView, PrincipalKind};
+use fwd_core::model::{MessageRouting, PlacementView};
 use fwd_core::ops;
 use fwd_core::project_graph::{Followed, ProjectGraph, RecordViews};
 use std::collections::BTreeSet;
+use two::{two, Two};
 use whole::{held, Whole};
-
-/// alpha, whose person Ines records its intentions, and beta, over one store in memory, and the node's
-/// context, through which a test reads one component alone.
-struct Two {
-    node: Context,
-    alpha: ProjectGraph,
-    beta: ProjectGraph,
-    ines: EntityId,
-}
-
-async fn two() -> Result<Two> {
-    let node = durable::open(SqliteStorageEngine::open_in_memory().await?).await?;
-    let ctx = node.context_async(DEFAULT_CONTEXT).await?;
-    let alpha = ProjectGraph::ensure(ctx.clone(), uuid::Uuid::new_v4(), "alpha").await?;
-    let beta = ProjectGraph::ensure(ctx.clone(), uuid::Uuid::new_v4(), "beta").await?;
-    let ines = ops::ensure_principal(&alpha, "ines", "Ines", PrincipalKind::Human, None).await?;
-    Ok(Two { node: ctx, alpha, beta, ines })
-}
 
 /// Three intentions of alpha's, each leaving out what the others have: one with no description,
 /// reworded and ended; one never reworded, described and ended; and one still open, described and

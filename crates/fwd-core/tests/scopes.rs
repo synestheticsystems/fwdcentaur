@@ -4,43 +4,27 @@
 //! project alone; and its lists have an order of their own, since a read promises none. How a scope's
 //! fields are made and edited under the rules of the command line is tested in `ops.rs`.
 
+#[path = "common/two.rs"]
+mod two;
+
 use ankurah::changes::ChangeSet;
 use ankurah::error::RetrievalError;
 use ankurah::property::Json;
 use ankurah::signals::{Peek, Subscribe};
-use ankurah::{policy::DEFAULT_CONTEXT, EntityId, LiveQuery, Ref};
+use ankurah::{EntityId, LiveQuery, Ref};
 use ankurah_commons::records::{Title, TitleView};
-use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::Result;
-use fwd_core::durable;
-use fwd_core::model::{PrincipalKind, Project, Scope, ScopeStatus, ScopeView};
+use fwd_core::model::{Project, Scope, ScopeStatus, ScopeView};
 use fwd_core::ops::{self, CreateScope};
 use fwd_core::project_graph::{Followed, ProjectGraph, ProjectGraphError, Whose};
 use serde_json::json;
 use std::collections::BTreeSet;
 use std::time::Duration;
 use tokio::sync::mpsc;
+use two::two;
 
 /// A scope as a read takes it whole.
 type Whole = (ScopeView, TitleView);
-
-/// alpha and beta over one store in memory, each with its person.
-struct Two {
-    alpha: ProjectGraph,
-    beta: ProjectGraph,
-    ines: EntityId,
-    omar: EntityId,
-}
-
-async fn two() -> Result<Two> {
-    let node = durable::open(SqliteStorageEngine::open_in_memory().await?).await?;
-    let ctx = node.context_async(DEFAULT_CONTEXT).await?;
-    let alpha = ProjectGraph::ensure(ctx.clone(), uuid::Uuid::new_v4(), "alpha").await?;
-    let beta = ProjectGraph::ensure(ctx, uuid::Uuid::new_v4(), "beta").await?;
-    let ines = ops::ensure_principal(&alpha, "ines", "Ines", PrincipalKind::Human, None).await?;
-    let omar = ops::ensure_principal(&beta, "omar", "Omar", PrincipalKind::Human, None).await?;
-    Ok(Two { alpha, beta, ines, omar })
-}
 
 /// A scope planned under `title`, with no intention and no repository, and so with no start and no
 /// end: every value it may leave out left out.

@@ -7,14 +7,15 @@
 //! it, and says when the task changed. A task of another project is neither made nor changed. The
 //! lists of tasks end on the id, since a store hands them out in no order.
 
+#[path = "common/two.rs"]
+mod two;
+
 use ankurah::changes::ChangeSet;
 use ankurah::property::{Json, Ref};
 use ankurah::signals::{Peek, Subscribe};
-use ankurah::{policy::DEFAULT_CONTEXT, Context, EntityId, LiveQuery};
+use ankurah::{Context, EntityId, LiveQuery};
 use ankurah_commons::records::{AcceptanceCriteria, Description, Labels, Priority, Reason, Title};
-use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::Result;
-use fwd_core::durable;
 use fwd_core::model::{AgentRole, PrincipalKind, Task, TaskParts, TaskStatus, TaskView};
 use fwd_core::ops::{self, Amend, CreateTask};
 use fwd_core::project_graph::{Followed, ProjectGraph, ProjectGraphError};
@@ -23,29 +24,10 @@ use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::time::Duration;
 use tokio::sync::mpsc;
+use two::two;
 
 /// A task as a read takes it whole: fwd's own view beside the views every task carries.
 type Whole = (TaskView, TaskParts);
-
-/// alpha, whose person Ines files its tasks, and beta, whose person is Omar, over one store in memory,
-/// and the node's context, through which a test reads one component at a time.
-struct Two {
-    node: Context,
-    alpha: ProjectGraph,
-    beta: ProjectGraph,
-    ines: EntityId,
-    omar: EntityId,
-}
-
-async fn two() -> Result<Two> {
-    let node = durable::open(SqliteStorageEngine::open_in_memory().await?).await?;
-    let node = node.context_async(DEFAULT_CONTEXT).await?;
-    let alpha = ProjectGraph::ensure(node.clone(), uuid::Uuid::new_v4(), "alpha").await?;
-    let beta = ProjectGraph::ensure(node.clone(), uuid::Uuid::new_v4(), "beta").await?;
-    let ines = ops::ensure_principal(&alpha, "ines", "Ines", PrincipalKind::Human, None).await?;
-    let omar = ops::ensure_principal(&beta, "omar", "Omar", PrincipalKind::Human, None).await?;
-    Ok(Two { node, alpha, beta, ines, omar })
-}
 
 /// A task given a title and nothing else.
 fn titled(title: &str) -> CreateTask {

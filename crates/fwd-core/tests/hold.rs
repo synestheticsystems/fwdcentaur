@@ -4,39 +4,18 @@
 //! listed. The comment that gives the reason of a hold is tested in hold_reason.rs, the rules beside
 //! them (src/rules.rs), and the commands in crates/fwd/tests/task_hold.rs.
 
-use ankurah::policy::DEFAULT_CONTEXT;
+#[path = "common/project.rs"]
+mod project;
+
 use ankurah::EntityId;
-use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::Result;
-use fwd_core::durable;
 use fwd_core::hold;
 use fwd_core::model::*;
 use fwd_core::ops::{self, CreateTask};
-use fwd_core::project_graph::ProjectGraph;
 use fwd_core::rules::{NotReadyReason, Readiness, RuleError, Verb};
 use fwd_core::working_set::{self, Extent, Holder, RecordKind, SectionKind};
+use project::{project, Project, REASON};
 use std::time::Duration;
-
-/// Why the tasks here are put on hold.
-const REASON: &str = "waits for the merge of pull request 12";
-
-/// A project alone in a store in memory, with the person who files its tasks and moves them, and
-/// the agent that starts them.
-struct Project {
-    graph: ProjectGraph,
-    person: EntityId,
-    agent: EntityId,
-}
-
-async fn project() -> Result<Project> {
-    let node = durable::open(SqliteStorageEngine::open_in_memory().await?).await?;
-    let ctx = node.context_async(DEFAULT_CONTEXT).await?;
-    let graph = ProjectGraph::ensure(ctx, uuid::Uuid::new_v4(), "test").await?;
-    let person = ops::ensure_principal(&graph, "tester", "Tester", PrincipalKind::Human, None).await?;
-    let agent =
-        ops::ensure_principal(&graph, "impl-sam", "Sam", PrincipalKind::Agent, Some(AgentRole::Implementer)).await?;
-    Ok(Project { graph, person, agent })
-}
 
 impl Project {
     /// A task the person filed, brought to `status` by the moves that lead there: the agent starts
@@ -74,10 +53,6 @@ impl Project {
     /// the status the move leads to.
     async fn moved(&self, task: EntityId, by: EntityId, verb: Verb) -> Result<TaskStatus> {
         ops::transition(&self.graph, by, task, verb, Some("as the test moves it")).await
-    }
-
-    async fn view(&self, task: EntityId) -> Result<TaskView> {
-        Ok(self.graph.get(task).await?)
     }
 
     /// `task` as a command prints it, with the reason of its hold and no readiness worked out.

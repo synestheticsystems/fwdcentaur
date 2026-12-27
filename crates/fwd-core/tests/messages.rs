@@ -12,53 +12,29 @@
 mod common;
 #[path = "common/message.rs"]
 mod message;
+#[path = "common/two.rs"]
+mod two;
 
 use ankurah::changes::ChangeSet;
 use ankurah::signals::{Peek, Subscribe};
 use ankurah::types::BaseComponent;
-use ankurah::{policy::DEFAULT_CONTEXT, Context, EntityId, LiveQuery, View};
+use ankurah::{Context, EntityId, LiveQuery, View};
 use ankurah_commons::messaging::Message;
 use ankurah_commons::property::Timestamp;
 use ankurah_commons::records::{ClosedView, Edited, EditedView};
-use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::Result;
-use fwd_core::durable;
 use fwd_core::messages::{self, MessageParts};
-use fwd_core::model::{
-    MessagePriority, MessageRouting, MessageRoutingView, MessageStatus, PlacementView, PrincipalKind,
-};
+use fwd_core::model::{MessagePriority, MessageRouting, MessageRoutingView, MessageStatus, PlacementView};
 use fwd_core::ops::{self, MessageContext};
 use fwd_core::project_graph::{Followed, NodeGraph, ProjectGraph, ProjectGraphError, RecordViews};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::time::Duration;
 use tokio::sync::mpsc;
+use two::{two, two_over};
 
 /// A message as a read takes it whole: its placement beside the views every message carries.
 type Whole = (PlacementView, MessageParts);
-
-/// alpha, whose person is Ines, and beta, whose person is Omar, over one store, and the node's context,
-/// through which a test reads one component alone.
-struct Two {
-    node: Context,
-    alpha: ProjectGraph,
-    beta: ProjectGraph,
-    ines: EntityId,
-    omar: EntityId,
-}
-
-async fn two_over(store: SqliteStorageEngine) -> Result<Two> {
-    let node = durable::open(store).await?.context_async(DEFAULT_CONTEXT).await?;
-    let alpha = ProjectGraph::ensure(node.clone(), uuid::Uuid::new_v4(), "alpha").await?;
-    let beta = ProjectGraph::ensure(node.clone(), uuid::Uuid::new_v4(), "beta").await?;
-    let ines = ops::ensure_principal(&alpha, "ines", "Ines", PrincipalKind::Human, None).await?;
-    let omar = ops::ensure_principal(&beta, "omar", "Omar", PrincipalKind::Human, None).await?;
-    Ok(Two { node, alpha, beta, ines, omar })
-}
-
-async fn two() -> Result<Two> {
-    two_over(SqliteStorageEngine::open_in_memory().await?).await
-}
 
 /// `text` posted by `by` in `graph`'s project, on nothing, answering `reply_to` when one is given.
 async fn posted(graph: &ProjectGraph, by: EntityId, text: &str, reply_to: Option<EntityId>) -> Result<EntityId> {

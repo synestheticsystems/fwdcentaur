@@ -4,6 +4,8 @@
 //! of such a reason, whose author may never have written it: every command that prints it with its
 //! author says that it was carried over. Each test runs the CLI against a scratch daemon of its own.
 
+#[path = "common/checkout.rs"]
+mod checkout;
 #[path = "../../fwd-core/tests/common/message.rs"]
 mod message;
 #[path = "../../fwd-core/tests/common/unreadable_message.rs"]
@@ -13,95 +15,15 @@ use ankurah::policy::DEFAULT_CONTEXT;
 use ankurah::property::{Json, Ref};
 use ankurah::EntityId;
 use anyhow::{anyhow, Result};
-use fwd_core::anchoring::git;
+use checkout::Checkout;
 use fwd_core::daemon::{self, Autostart, Client};
 use fwd_core::hold::HELD;
 use fwd_core::model::{MessageRouting, Migrated};
 use fwd_core::ops::MOVE_KEY;
 use fwd_core::project::{NamedProject, Paths};
 use serde_json::{json, Value};
-use std::path::PathBuf;
-use std::process::{Command, Output};
 
-/// A scratch directory holding the daemon's runtime and data directories and a checkout of a new
-/// project, which the person `tester` joined. The daemon is stopped when the test ends.
-struct Scratch {
-    dir: tempfile::TempDir,
-    root: PathBuf,
-}
-
-impl Scratch {
-    fn new() -> Result<Scratch> {
-        let dir = tempfile::tempdir()?;
-        let root = dir.path().join("app");
-        std::fs::create_dir_all(&root)?;
-        git(&root, &["init", "-q", "-b", "main"])?;
-        git(&root, &["remote", "add", "origin", "git@example.com:t/reason.git"])?;
-        let scratch = Scratch { dir, root };
-        scratch.json(&["init", "--name", "reason", "--handle", "tester"])?;
-        Ok(scratch)
-    }
-
-    /// `fwd --format <format> <args>` in the checkout, reaching this scratch daemon only, with none
-    /// of the caller's settings that would choose another project, principal or scope.
-    fn output(&self, format: &str, args: &[&str]) -> Result<Output> {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_fwd"));
-        command
-            .current_dir(&self.root)
-            .env("FWD_RUNTIME_DIR", self.dir.path().join("run"))
-            .env("FWD_DATA_DIR", self.dir.path().join("data"))
-            .env("FWD_DEV_RUNNER_DIR", self.dir.path().join("dev-runner"));
-        for name in [
-            "FWD_PROJECT",
-            "FWD_AS",
-            "FWD_SCOPE",
-            "FWD_DAEMON_BIN",
-            "FWD_HANDLE",
-            "FWD_CLAUDE_SESSION",
-            "FWD_CLAUDE_AGENT",
-            "FWD_CLAUDE_APP_SESSION",
-            "CLAUDE_CODE_SESSION_ID",
-            "CLAUDE_CODE_HOST_SESSION_ID",
-        ] {
-            command.env_remove(name);
-        }
-        Ok(command.args(["--format", format]).args(args).output()?)
-    }
-
-    /// The standard output of `fwd --format <format> <args>`, which must succeed.
-    fn printed(&self, format: &str, args: &[&str]) -> Result<String> {
-        let out = self.output(format, args)?;
-        if !out.status.success() {
-            return Err(anyhow!("fwd {} failed: {}", args.join(" "), String::from_utf8_lossy(&out.stderr)));
-        }
-        Ok(String::from_utf8(out.stdout)?)
-    }
-
-    /// The JSON `fwd <args>` prints.
-    fn json(&self, args: &[&str]) -> Result<Value> {
-        Ok(serde_json::from_str(&self.printed("json", args)?)?)
-    }
-
-    /// What `fwd <args>` prints for people.
-    fn text(&self, args: &[&str]) -> Result<String> {
-        self.printed("text", args)
-    }
-
-    /// What refuses `fwd <args>`, which must fail.
-    fn refusal(&self, args: &[&str]) -> Result<String> {
-        let out = self.output("json", args)?;
-        if out.status.success() {
-            return Err(anyhow!("fwd {} was let through", args.join(" ")));
-        }
-        Ok(String::from_utf8(out.stderr)?)
-    }
-
-    /// The id of what `fwd <args>`, a command that makes something, made.
-    fn made(&self, args: &[&str]) -> Result<String> {
-        let made = self.json(args)?;
-        Ok(made["record"]["id"].as_str().ok_or_else(|| anyhow!("no id under record in {made}"))?.to_string())
-    }
-
+impl Checkout {
     /// A client of the project, for what no command makes.
     async fn client(&self) -> Result<Client> {
         let shown = self.json(&["project", "show"])?;
@@ -120,12 +42,6 @@ impl Scratch {
     }
 }
 
-impl Drop for Scratch {
-    fn drop(&mut self) {
-        let _ = self.output("json", &["daemon", "stop"]);
-    }
-}
-
 /// The first eight characters of an id, as the text gives them.
 fn short(id: &str) -> &str {
     &id[..8]
@@ -137,7 +53,7 @@ fn short(id: &str) -> &str {
 /// given no reason is refused and leaves the task and its comments as they were.
 #[test]
 fn a_holds_reason_is_kept_as_a_comment_and_named_for_people() -> Result<()> {
-    let s = Scratch::new()?;
+    let s = Checkout::new("reason")?;
     let (task, other) = (s.made(&["task", "create", "Draw the panel"])?, s.made(&["task", "create", "Name the page"])?);
     s.refusal(&["task", "hold", &task])?;
     let shown = s.json(&["task", "show", &task, "--include", "messages"])?;
@@ -162,7 +78,7 @@ fn a_holds_reason_is_kept_as_a_comment_and_named_for_people() -> Result<()> {
 /// gives no reason, still answers.
 #[tokio::test]
 async fn a_comment_of_a_hold_that_does_not_read_fails_the_command_that_would_give_the_reason() -> Result<()> {
-    let s = Scratch::new()?;
+    let s = Checkout::new("reason")?;
     let task = s.made(&["task", "create", "Draw the panel"])?;
     s.json(&["task", "assign", &task, "tester"])?;
     s.json(&["task", "hold", &task, "--reason", "waits for the review"])?;
@@ -189,7 +105,7 @@ async fn a_comment_of_a_hold_that_does_not_read_fails_the_command_that_would_giv
 async fn a_comment_a_migration_made_says_so_beside_its_author_and_no_other_does() -> Result<()> {
     const MIGRATION: &str = "ankurah-0.10/hold-reason";
     const TYPED: &str = "waits for @tester to rule, see [[the merge of 12]]";
-    let s = Scratch::new()?;
+    let s = Checkout::new("reason")?;
     let task = s.made(&["task", "create", "Draw the panel"])?;
     let remark = s.made(&["comment", &task, "Draw it twice."])?;
     let client = s.client().await?;

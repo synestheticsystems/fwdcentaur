@@ -7,9 +7,8 @@
 use ankurah::changes::ChangeSet;
 use ankurah::property::{Json, Ref};
 use ankurah::signals::{Peek, Subscribe};
-use ankurah::{policy::DEFAULT_CONTEXT, Context, EntityId, LiveQuery};
+use ankurah::{EntityId, LiveQuery};
 use ankurah_commons::messaging::MessageView;
-use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::Result;
 use fwd_core::hold::{self, HELD};
 use fwd_core::messages::migrated::{self, MarkedMessage};
@@ -17,46 +16,24 @@ use fwd_core::messages::MessageParts;
 use fwd_core::model::*;
 use fwd_core::ops::{self, CreateTask, MOVE_KEY};
 use fwd_core::project_graph::{NodeGraph, ProjectGraph, ProjectGraphError};
+use fwd_core::routing;
 use fwd_core::rules::{RuleError, Verb};
 use fwd_core::working_set::{self, Extent, Holder, Holding, RecordKind, SectionKind};
-use fwd_core::{durable, routing};
 use message::ByHand;
+use project::{project, project_over, Project, REASON};
 use serde_json::{json, Value};
 use std::time::Duration;
 
 mod common;
 #[path = "common/message.rs"]
 mod message;
+#[path = "common/project.rs"]
+mod project;
 #[path = "common/unreadable_message.rs"]
 mod unreadable_message;
 
-/// Why the tasks here are put on hold.
-const REASON: &str = "waits for the merge of pull request 12";
-
 /// The migration that makes a comment of the reason a task once held.
 const MIGRATION: &str = "ankurah-0.10/hold-reason";
-
-/// A project alone in a store in memory: the node's context, through which a test writes what no
-/// command does, the person who files its tasks, and the agent that does them.
-struct Project {
-    node: Context,
-    graph: ProjectGraph,
-    person: EntityId,
-    agent: EntityId,
-}
-
-async fn project() -> Result<Project> {
-    project_over(SqliteStorageEngine::open_in_memory().await?).await
-}
-
-async fn project_over(store: SqliteStorageEngine) -> Result<Project> {
-    let node = durable::open(store).await?.context_async(DEFAULT_CONTEXT).await?;
-    let graph = ProjectGraph::ensure(node.clone(), uuid::Uuid::new_v4(), "test").await?;
-    let person = ops::ensure_principal(&graph, "tester", "Tester", PrincipalKind::Human, None).await?;
-    let agent =
-        ops::ensure_principal(&graph, "impl-sam", "Sam", PrincipalKind::Agent, Some(AgentRole::Implementer)).await?;
-    Ok(Project { node, graph, person, agent })
-}
 
 impl Project {
     /// A task the person files, titled `title`, and assigns to the agent.
@@ -65,10 +42,6 @@ impl Project {
         let task = ops::create_task(&self.graph, self.person, spec).await?;
         ops::assign(&self.graph, self.person, task, Some(self.agent)).await?;
         Ok(task)
-    }
-
-    async fn view(&self, task: EntityId) -> Result<TaskView> {
-        Ok(self.graph.get(task).await?)
     }
 
     /// The reason `task` is on hold for, as a reader is given it.
