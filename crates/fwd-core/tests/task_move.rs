@@ -471,10 +471,9 @@ async fn each_refusal_is_typed_and_writes_nothing_and_a_move_naming_no_scope_tak
     assert!(matches!(&e, Refused::NoProject { named, held } if named == "nowhere" && held.len() == 3), "{e}");
     let elsewhere = t.inbox.to_base64();
     let e = refused(Destination::named(&t.alpha, "beta", Some(&elsewhere)).await.expect_err("alpha's scope"));
-    assert!(
-        matches!(&e, Refused::ScopeElsewhere { project, destination, .. } if project == "alpha" && destination == "beta"),
-        "{e}"
-    );
+    let (scope, title) = (elsewhere[..8].to_string(), "Inbox".to_string());
+    let of_alpha = Refused::ScopeElsewhere { scope, title, project: "alpha".into(), destination: "beta".into() };
+    assert_eq!(e, of_alpha);
     let lock = MoveLock::take(&t.paths, || panic!("no other move holds the lock")).await?;
     let placed = task_move::place(&t.alpha, &[ours], to.clone(), lock).await?;
     let e = refused(placed.make(&t.beta, t.their_daniel, None).await.unwrap_err());

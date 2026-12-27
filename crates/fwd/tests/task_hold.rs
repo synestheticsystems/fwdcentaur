@@ -155,7 +155,8 @@ fn a_task_on_hold_reads_on_hold_wherever_a_command_prints_its_status() -> Result
     assert!(s.text(&["step", "list", &review])?.contains("Retry on disconnect (task, on_hold)"));
     s.json(&["decision", "create", "Retry three times", "--decision", "Three times, then give up."])?;
     s.json(&["cite", &task, "D1"])?;
-    assert_eq!(s.json(&["decision", "show", "D1"])?["cited_by"][0]["status"], "on_hold");
+    let citing = &s.json(&["decision", "show", "D1"])?["cited_by"][0];
+    assert_eq!((&citing["name"], &citing["status"]), (&json!("Retry on disconnect"), &json!("on_hold")));
 
     let statuses = s.json(&["capabilities"])?["task_statuses"].clone();
     assert_eq!(

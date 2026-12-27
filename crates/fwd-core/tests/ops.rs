@@ -548,6 +548,11 @@ async fn a_comment_near_a_task_reaches_its_assignee_and_one_on_a_scope_the_triag
         vec![(c.triage, NotificationType::TaskCommented, "triage".to_string())],
         "a comment on a scope reaches the triage agent, not whoever made the scope"
     );
+    let planned = routing::plan_for_message(&graph, &graph.get::<(PlacementView, MessageParts)>(m).await?).await?;
+    routing::apply(&graph, &planned).await?;
+    let heard = heard(&graph, c.triage).await?;
+    let [comment] = &heard[..] else { panic!("one notification: {} were made", heard.len()) };
+    assert_eq!(comment.said, format!("dnorman commented on the scope Inbox delivery{}", reply_with(comment.id)));
     Ok(())
 }
 
@@ -753,11 +758,15 @@ async fn the_questions_that_waited_reach_the_agent_that_comes_to_answer_for_thei
     let retry = ops::create_task(&graph, daniel, task("Retry on disconnect")).await?;
     let of_project = MessageContext { asks_project: true, ..Default::default() };
     let about = MessageContext { task_id: Some(retry), ..of_project.clone() };
-    let first = ops::post_message(&graph, daniel, "who takes the TLS part?", MessagePriority::Now, about).await?;
-    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-    let second =
+    let tls = ops::post_message(&graph, daniel, "who takes the TLS part?", MessagePriority::Now, about).await?;
+    let windows =
         ops::post_message(&graph, bob, "is Windows in scope?", MessagePriority::Later, of_project.clone()).await?;
-    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    // The one of the greater id is the older, so that their ids alone would list them the other way round.
+    let mut oldest_first = [(tls, MessagePriority::Now), (windows, MessagePriority::Later)];
+    oldest_first.sort_by_key(|(question, _)| std::cmp::Reverse(*question));
+    for ((question, _), at) in oldest_first.iter().zip([1_790_000_000_000, 1_790_000_000_001]) {
+        stamp_message(&graph, *question, at).await?;
+    }
     let of_replication = MessageContext { asks_scope: Some(replication), ..of_project.clone() };
     let scoped =
         ops::post_message(&graph, bob, "does the relay replicate?", MessagePriority::Next, of_replication).await?;
@@ -818,16 +827,14 @@ async fn the_questions_that_waited_reach_the_agent_that_comes_to_answer_for_thei
     let planned = routing::plan_for_waiting_questions(&graph).await?;
     assert_eq!(
         planned.iter().map(|p| (p.recipient, p.notification_type, p.priority, p.target.clone())).collect::<Vec<_>>(),
-        vec![
-            (triage, NotificationType::QuestionAsked, MessagePriority::Now, question(first)),
-            (triage, NotificationType::QuestionAsked, MessagePriority::Later, question(second)),
-        ],
+        oldest_first.map(|(asked, priority)| (triage, NotificationType::QuestionAsked, priority, question(asked))),
         "oldest first, each at the priority it was asked at"
     );
+    let of_tls = planned.iter().find(|p| p.target == question(tls)).expect("it is among them");
     assert_eq!(
-        planned[0].originator,
+        of_tls.originator,
         serde_json::json!({
-            "message_id": first.to_base64(),
+            "message_id": tls.to_base64(),
             "actor_id": daniel.to_base64(),
             "task_id": retry.to_base64(),
             "why": "triage",
@@ -838,13 +845,13 @@ async fn the_questions_that_waited_reach_the_agent_that_comes_to_answer_for_thei
     // Told of them, the triage agents have heard them: nothing is planned again.
     routing::apply(&graph, &planned).await?;
     assert!(routing::plan_for_waiting_questions(&graph).await?.is_empty());
-    // triage-bot reads the first, and is retired with no successor: the second, unread in an inbox
+    // triage-bot reads the one of TLS, and is retired with no successor: that of Windows, unread in an inbox
     // no agent reads now, waits, since no agent answers for what concerns no scope, and reaches the
-    // agent endorsed for the whole project next; the first does not.
+    // agent endorsed for the whole project next; that of TLS does not.
     let told = ops::inbox(&graph, triage, true).await?;
     let read: Vec<EntityId> = told
         .iter()
-        .filter(|n| serde_json::Value::from(n.originator().unwrap())["message_id"] == first.to_base64())
+        .filter(|n| serde_json::Value::from(n.originator().unwrap())["message_id"] == tls.to_base64())
         .map(|n| n.id())
         .collect();
     ops::set_notification_status(&graph, &read, NotificationStatus::Read).await?;
@@ -854,7 +861,7 @@ async fn the_questions_that_waited_reach_the_agent_that_comes_to_answer_for_thei
     let planned = routing::plan_for_waiting_questions(&graph).await?;
     assert_eq!(
         planned.iter().map(|p| (p.recipient, p.target.clone())).collect::<Vec<_>>(),
-        vec![(alice, question(second))]
+        vec![(alice, question(windows))]
     );
     Ok(())
 }

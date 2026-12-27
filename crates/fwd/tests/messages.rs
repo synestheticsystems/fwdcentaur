@@ -180,6 +180,20 @@ async fn the_open_messages_are_listed_and_a_forward_is_as_urgent_as_what_it_forw
     Ok(())
 }
 
+/// Resolving the first thread on lines that are a step of a task checks the step, and says of which task.
+#[tokio::test]
+async fn resolving_the_thread_of_a_step_names_the_task_whose_step_it_checks() -> Result<()> {
+    let s = Simulator::new().await?;
+    let (task, _) = told_apart(&s.made(&["task", "create", "Cap the backoff"])?);
+    let lines = highlight::whole_file(&s.client.graph, s.ines).await?.to_base64();
+    s.json(&["step", "add", &task, &lines])?;
+    let (thread, _) = told_apart(&s.made(&["comment", &lines, "Double it here."])?);
+    let checked = &s.json(&["message", "resolve", &thread])?["checked_steps"][0];
+    let named = (&checked["checked"], &checked["task"], &checked["task_title"]);
+    assert_eq!(named, (&json!(true), &json!(task), &json!("Cap the backoff")));
+    Ok(())
+}
+
 /// A client that holds a message hears the edit that first gives it `Edited`, made by someone else, and
 /// finds then, with no wait and though its node never used the component, that the message carries it and
 /// who edited it. So a page draws a message again that it drew before anyone edited it

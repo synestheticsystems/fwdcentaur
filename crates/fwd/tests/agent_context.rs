@@ -429,6 +429,12 @@ fn what_the_agent_holds_is_listed_most_important_first_one_line_each() -> Result
         ],
         "{printed}"
     );
+
+    let scope = s.made(&s.alpha, None, &["scope", "create", "Replication", "--intention", "Rejoin fast"])?;
+    let named = format!("--scope={scope}");
+    let in_scope = s.text(&s.alpha, Some("main"), &[&named, "context", "--format", "hook"])?;
+    let first = in_scope.lines().next();
+    assert_eq!(first, Some("fwdcentaur context for impl-sam (implementer) in alpha, in the scope Replication."));
     Ok(())
 }
 
