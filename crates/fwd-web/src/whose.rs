@@ -51,12 +51,7 @@ pub enum Found {
 /// connection comes back, and so is one under way then that fails after.
 pub fn found(named: Memo<Option<String>>) -> Memo<Found> {
     let lookup = Lookup::of(named, Memo::new(|_| store::principals().len()));
-    Effect::new(move |before: Option<Option<String>>| {
-        if let Some(handle) = lookup.due(before.flatten().as_deref()) {
-            lookup.ask(handle);
-        }
-        named.get()
-    });
+    Effect::new(move |before| lookup.ask_when_due(before, |handle| lookup.ask(handle)));
     let again = lookup.ask_again_on_return(&store::connected());
     on_cleanup(move || drop(again));
     Memo::new(move |_| {

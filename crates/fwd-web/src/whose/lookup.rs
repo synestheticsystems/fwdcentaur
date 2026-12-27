@@ -98,6 +98,16 @@ impl Lookup {
         None
     }
 
+    /// Hands `ask` the name to ask the daemon about now, where there is one ([`Lookup::due`]), and
+    /// gives the name the route gives: what an effect does at each run, `before` being what its last
+    /// run gave, and none at its first.
+    pub(super) fn ask_when_due(self, before: Option<Option<String>>, ask: impl FnOnce(String)) -> Option<String> {
+        if let Some(handle) = self.due(before.flatten().as_deref()) {
+            ask(handle);
+        }
+        self.named.get()
+    }
+
     /// The name to ask the daemon about now, the route having given `before` when this was last read:
     /// the one the route gives, where it is another than that; or where the daemon refused it when the
     /// page's list held another number of principals than it does now, since the page's list settles a
@@ -106,7 +116,7 @@ impl Lookup {
     /// that one ends in a refusal, the list is compared with what it held as that asking was made, so a
     /// list that changes many times as it loads has the daemon asked one thing at a time. Read inside a
     /// closure, which then runs again as the route's name and the list change and as the daemon answers.
-    pub(super) fn due(self, before: Option<&str>) -> Option<String> {
+    fn due(self, before: Option<&str>) -> Option<String> {
         let (handle, principals) = (self.named.get()?, self.principals.get());
         let refused = |(asked, answer): &Answered| *asked == handle && matches!(answer, PrincipalAnswer::Refused(_));
         let refused = self.answered.with(|answered| answered.as_ref().is_some_and(refused));
@@ -262,6 +272,44 @@ mod tests {
             principals.update(|principals| *principals += 1);
             assert_eq!(lookup.due(Some("Bb2Bb2Bb")), None, "{answer:?}");
         }
+    }
+
+    /// What the page does with the name the route gives, as it does it: each run is told what the last
+    /// one gave, and one runs where the route's name or the list of principals changes, or the daemon
+    /// answers.
+    #[test]
+    fn the_daemon_is_asked_about_each_name_the_route_comes_to_give_and_not_at_every_run() {
+        let owner = Owner::new();
+        owner.set();
+        let (route, principals) = (RwSignal::new(None::<String>), RwSignal::new(2));
+        let lookup = Lookup::of(Memo::new(move |_| route.get()), Memo::new(move |_| principals.get()));
+        let asked = StoredValue::new(Vec::<String>::new());
+        // A memo stands in for the page's effect, which only a browser runs.
+        let runs = Memo::new(move |before: Option<&Option<String>>| {
+            lookup.ask_when_due(before.cloned(), |handle| asked.update_value(|asked| asked.push(handle)))
+        });
+        let asked_now = || {
+            runs.get();
+            asked.try_update_value(std::mem::take).unwrap()
+        };
+        let nothing = Vec::<String>::new();
+        assert_eq!(asked_now(), nothing, "the route gives no name");
+        route.set(Some("Aa1Aa1Aa".into()));
+        assert_eq!(asked_now(), ["Aa1Aa1Aa"]);
+        principals.set(3);
+        assert_eq!(asked_now(), nothing, "it runs again, and the route gives the name it gave");
+        route.set(Some("Bb2Bb2Bb".into()));
+        assert_eq!(asked_now(), ["Bb2Bb2Bb"]);
+        // The daemon refuses the name, and is asked about it again once the principals have changed.
+        answers(lookup, "Bb2Bb2Bb", PrincipalAnswer::Refused("No principal has it.".into()));
+        assert_eq!(asked_now(), nothing);
+        principals.set(4);
+        assert_eq!(asked_now(), ["Bb2Bb2Bb"]);
+        // The route gives a name it gave before it gave none.
+        route.set(None);
+        assert_eq!(asked_now(), nothing);
+        route.set(Some("Bb2Bb2Bb".into()));
+        assert_eq!(asked_now(), ["Bb2Bb2Bb"]);
     }
 
     #[test]
