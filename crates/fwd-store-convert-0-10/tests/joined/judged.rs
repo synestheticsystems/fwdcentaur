@@ -27,18 +27,30 @@ fn converted(name: &str) -> TempDir {
     scratch
 }
 
-/// The tables of `store` by their names, each with the statement that made it and its rows in the order that they
-/// stand in.
-fn tables(store: &Connection) -> BTreeMap<String, (String, Vec<Vec<Value>>)> {
-    let mut made = store.prepare("SELECT name, sql FROM sqlite_master WHERE type = 'table'").unwrap();
-    let made = made.query_map([], |row| Ok((row.get(0)?, row.get(1)?))).unwrap();
-    let rows = |table: &str| {
-        let mut every = store.prepare(&format!(r#"SELECT "rowid", * FROM "{table}" ORDER BY "rowid""#)).unwrap();
-        let columns = every.column_count();
-        let rows = every.query_map([], |row| (0..columns).map(|column| row.get(column)).collect()).unwrap();
-        rows.map(Result::unwrap).collect()
-    };
-    made.map(Result::unwrap).map(|(name, sql): (String, String)| (name.clone(), (sql, rows(&name)))).collect()
+/// A table or an index of a store, as SQLite lists it.
+#[derive(Debug, PartialEq)]
+struct SchemaEntry {
+    kind: String,
+    name: String,
+    of_table: String,
+    /// The statement that made it, and none for an index that SQLite makes by itself.
+    made_by: Option<String>,
+}
+
+fn schema(store: &Connection) -> Vec<SchemaEntry> {
+    let mut listed = store.prepare("SELECT type, name, tbl_name, sql FROM sqlite_master ORDER BY type, name").unwrap();
+    let listed = listed.query_map([], |row| {
+        Ok(SchemaEntry { kind: row.get(0)?, name: row.get(1)?, of_table: row.get(2)?, made_by: row.get(3)? })
+    });
+    listed.unwrap().map(Result::unwrap).collect()
+}
+
+/// The rows of `table` in the order that they stand in, each with its place.
+fn rows(store: &Connection, table: &str) -> Vec<Vec<Value>> {
+    let mut rows = store.prepare(&format!(r#"SELECT "rowid", * FROM "{table}" ORDER BY "rowid""#)).unwrap();
+    let columns = rows.column_count();
+    let rows = rows.query_map([], |row| (0..columns).map(|column| row.get(column)).collect()).unwrap();
+    rows.map(Result::unwrap).collect()
 }
 
 /// The judge's own tests are on the folder that is kept, and so is what else reads a converted folder.
@@ -51,13 +63,13 @@ fn a_run_passed_by_the_judge_makes_the_folder_that_is_kept_beside_the_one_it_was
     let store = Path::new("store-0.10.sqlite");
     assert!(made.remove(store).is_some() && kept.remove(store).is_some());
     assert!(made == kept, "{:?} and {:?}", made.keys(), kept.keys());
-    let [made, kept] =
-        [&new, &fixture("converted")].map(|folder| tables(&open_immutable(&folder.join(store)).unwrap()));
-    assert_eq!(made.keys().collect::<Vec<_>>(), kept.keys().collect::<Vec<_>>());
-    assert_eq!((made["_ankurah_entity"].1.len(), made["_ankurah_event"].1.len()), (709, 915));
-    for (table, rows) in &made {
-        assert!(*rows == kept[table], "the table {table}");
+    let [made, kept] = [&new, &fixture("converted")].map(|folder| open_immutable(&folder.join(store)).unwrap());
+    let listed = schema(&made);
+    assert_eq!(listed, schema(&kept));
+    for table in listed.iter().filter(|listed| listed.kind == "table") {
+        assert!(rows(&made, &table.name) == rows(&kept, &table.name), "the table {}", table.name);
     }
+    assert_eq!(["_ankurah_entity", "_ankurah_event"].map(|table| rows(&made, table).len()), [709, 915]);
 }
 
 /// No build marked anything in this folder, so that the conversion makes the definition of the mark itself.
