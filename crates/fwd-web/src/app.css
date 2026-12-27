@@ -935,7 +935,8 @@ summary.record-head[hidden] { display: none; }
 .title-editor textarea { display: block; width: 100%; min-height: 64px; padding: 7px 9px; font: inherit; font-weight: 500; color: var(--ink); background: var(--panel); border: 1px solid var(--accent); border-radius: 6px; resize: vertical; }
 .title-editor .record-footer { justify-content: space-between; }
 /* Cross out…: the two things it can mean, each a choice saying what it does, an optional reason,
-   and one button named for the choice made, quietly red once there is one. */
+   and one button named for the choice made, its border red once there is one. Its word stays in
+   ink, since the red is too dark to read on the dark panel. */
 .crossout-form { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
 .crossout-form fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
 .crossout-form legend { padding: 0 0 8px; font-size: calc(13rem / 14); font-weight: 500; }
@@ -946,7 +947,7 @@ summary.record-head[hidden] { display: none; }
 .crossout-form .answer-form { margin-top: 8px; }
 .crossout-form textarea { min-height: 62px; }
 .crossout-form .record-footer { justify-content: flex-start; }
-.crossout-submit:not(:disabled) { color: var(--danger); border-color: var(--danger); }
+.crossout-submit:not(:disabled) { border-color: var(--danger); }
 /* An intention the person removed from this session (companion/intention/removals.rs), where its
    row stood: its title on a line that keeps the caret's room, what became of the removal, and the
    reason they gave. */
