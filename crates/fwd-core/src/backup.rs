@@ -81,9 +81,9 @@ pub struct Taken {
     pub manifest: Manifest,
     /// How many backups of this data folder the backups folder is to keep.
     pub keep: usize,
-    /// The backups of this data folder taken on this machine that remain, newest first: the new
-    /// one, then the older ones kept. They are more than `keep` where the new one does not hold the
-    /// store, since it removes none that does.
+    /// The backups of this data folder taken on this machine that remain, newest first, the new one
+    /// among them. They are more than `keep` where the new one does not hold the store, since it
+    /// removes none that does, and where other runs have taken as many since.
     pub kept: Vec<PathBuf>,
     /// The older ones removed as more than `keep`.
     pub removed: Vec<PathBuf>,

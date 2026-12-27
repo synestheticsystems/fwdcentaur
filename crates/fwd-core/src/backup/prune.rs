@@ -22,32 +22,40 @@ pub(super) struct Pruned {
 /// Where `new` does not hold the store, each older one that does stays too, beyond `keep`: what `new`
 /// has in its place brings no record back, and the daemon makes no store where one is gone, so the
 /// backups after it hold none either.
+///
+/// A backup newer than `new` counts and stays. Another run into `to` at the same moment took it, and
+/// removes `new` where it is one too many: were each to remove the other's, none would remain.
 pub(super) fn prune(to: &Path, new: &Path, manifest: &Manifest, keep: usize) -> Result<Pruned> {
+    let new = (manifest.taken, new.to_path_buf());
     let mut older = Vec::new();
+    let mut newer = Vec::new();
     let mut with_the_store = Vec::new();
     let mut other_format_left = 0;
     for entry in std::fs::read_dir(to).with_context(|| format!("listing {}", to.display()))? {
         let entry = entry?;
         let path = entry.path();
         let partial = path.extension().is_some_and(|e| e == "partial");
-        if path == new || partial || !entry.file_type()?.is_dir() {
+        if path == new.1 || partial || !entry.file_type()?.is_dir() {
             continue;
         }
         let Ok(other) = read_manifest(&path) else { continue };
         if other.host != manifest.host || other.data_dir != manifest.data_dir {
             continue;
         }
+        let backup = (other.taken, path);
         if other.format != manifest.format {
             other_format_left += 1;
         } else if other.holds_the_store() && !manifest.holds_the_store() {
-            with_the_store.push((other.taken, path));
+            with_the_store.push(backup);
+        } else if backup > new {
+            newer.push(backup);
         } else {
-            older.push((other.taken, path));
+            older.push(backup);
         }
     }
     older.sort_by(|a, b| b.cmp(a));
-    let removed: Vec<PathBuf> =
-        older.split_off(keep.saturating_sub(1).min(older.len())).into_iter().map(|(_, path)| path).collect();
+    let places = keep.saturating_sub(1 + newer.len()).min(older.len());
+    let removed: Vec<PathBuf> = older.split_off(places).into_iter().map(|(_, path)| path).collect();
     for path in &removed {
         match std::fs::remove_dir_all(path) {
             Ok(()) => {}
@@ -56,8 +64,62 @@ pub(super) fn prune(to: &Path, new: &Path, manifest: &Manifest, keep: usize) -> 
             Err(e) => return Err(e).with_context(|| format!("removing the old backup {}", path.display())),
         }
     }
-    older.append(&mut with_the_store);
-    older.sort_by(|a, b| b.cmp(a));
-    let kept = std::iter::once(new.to_path_buf()).chain(older.into_iter().map(|(_, path)| path)).collect();
+    let mut kept = [vec![new], newer, with_the_store, older].concat();
+    kept.sort_by(|a, b| b.cmp(a));
+    let kept = kept.into_iter().map(|(_, path)| path).collect();
     Ok(Pruned { kept, removed, other_format_left })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::{FORMAT, MANIFEST};
+    use super::*;
+
+    /// Backups of one data folder in `to`, each a folder with its manifest alone, named after when it
+    /// was `taken`.
+    struct Backups {
+        to: tempfile::TempDir,
+    }
+
+    impl Backups {
+        fn taken(at: impl IntoIterator<Item = i64>) -> Result<Backups> {
+            let to = tempfile::tempdir()?;
+            for taken in at {
+                let backup = to.path().join(taken.to_string());
+                std::fs::create_dir(&backup)?;
+                std::fs::write(backup.join(MANIFEST), serde_json::to_vec(&Backups::manifest(taken))?)?;
+            }
+            Ok(Backups { to })
+        }
+
+        fn manifest(taken: i64) -> Manifest {
+            let (host, data_dir) = ("a-machine".into(), PathBuf::from("/data"));
+            Manifest { format: FORMAT, taken, host, data_dir, projects: Vec::new(), files: Vec::new() }
+        }
+
+        /// What the backup taken at `new` keeps and removes as it prunes, by when each was taken.
+        fn pruned_by(&self, new: i64, keep: usize) -> Result<[Vec<String>; 2]> {
+            let to = self.to.path();
+            let Pruned { kept, removed, .. } = prune(to, &to.join(new.to_string()), &Backups::manifest(new), keep)?;
+            assert!(kept.iter().all(|path| path.exists()) && !removed.iter().any(|path| path.exists()));
+            Ok([kept, removed].map(|paths| {
+                paths.iter().map(|path| path.strip_prefix(to).expect("in it").display().to_string()).collect()
+            }))
+        }
+    }
+
+    /// Two runs at one moment into one folder each find the other's finished backup there.
+    #[test]
+    fn a_backup_never_removes_one_newer_than_itself() -> Result<()> {
+        let backups = Backups::taken([1, 2])?;
+        assert_eq!(backups.pruned_by(1, 1)?, [vec!["2", "1"], vec![]], "the newer run's stays");
+        assert_eq!(backups.pruned_by(2, 1)?, [["2"], ["1"]], "and one of the two remains");
+        Ok(())
+    }
+
+    #[test]
+    fn a_newer_backup_takes_one_of_the_places_to_keep() -> Result<()> {
+        assert_eq!(Backups::taken([1, 2, 3])?.pruned_by(2, 2)?, [vec!["3", "2"], vec!["1"]]);
+        Ok(())
+    }
 }
