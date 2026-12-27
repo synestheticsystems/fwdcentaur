@@ -43,7 +43,8 @@ pub enum Found {
 /// daemon is asked about the name too (`fwd_core::naming::principal_named`), and answers for one
 /// the page's own principals do not settle ([`found_for`]): with the principal it names by an id
 /// that principal had before it was renumbered, or by the start of an id, for both of which the
-/// daemon reads the project's former ids, or that no principal has it, so a route naming no one
+/// daemon reads the project's former ids; with whom it names, or that several share it, while the
+/// page's list of principals has not loaded; or that no principal has it, so a route naming no one
 /// who exists says so instead of waiting for ever. A lookup that failed, as one made while the
 /// daemon is away does, is made again once each time the connection comes back.
 pub fn found(named: Memo<Option<String>>) -> Memo<Found> {
@@ -156,11 +157,12 @@ fn told(handle: &str, named: anyhow::Result<Option<EntityId>>) -> PrincipalAnswe
 
 /// Whose page a route naming `handle` shows. What the page's own principals settle of the name
 /// comes first, at once and as they change (`held`, `store::principal_settled`: the principal
-/// that has the name or the whole id, or why a name several of them share is refused). Any other
-/// name is the daemon's to read, with the ids principals had before, which the page does not
-/// hold: an id from before the renumbering, and the start of an id, which an id another principal
-/// had before may start too. For such a name it is what the daemon answered for that name
-/// (`answered`), and not known until the daemon has.
+/// that has the name or the whole id, once their list has loaded, or why a name several of them
+/// share is refused). Any other name is the daemon's to read, with the principals that have yet to
+/// arrive and the ids principals had before, which the page does not hold: an id from before the
+/// renumbering, and the start of an id, which an id another principal had before may start too. For
+/// such a name it is what the daemon answered for that name (`answered`), and not known until the
+/// daemon has.
 fn found_for(handle: &str, held: Option<Result<EntityId, String>>, answered: Option<&Answered>) -> Found {
     match held {
         Some(Ok(principal)) => Found::Principal(principal),
@@ -309,7 +311,11 @@ mod tests {
         assert_eq!(found_for("impl", Some(Err(shared())), None), Found::Refused(format!("{}.", shared())));
         let theirs = ("impl".to_string(), PrincipalAnswer::Principal(bob));
         assert_eq!(found_for("impl", Some(Err(shared())), Some(&theirs)), Found::Refused(format!("{}.", shared())));
-        // A name they do not settle, since the ids principals had before have a say in it
+        // While their list has not loaded they settle no name one of them has, since another that
+        // shares it may be missing: the daemon's refusal is what shows.
+        let refused = ("impl".to_string(), PrincipalAnswer::Refused(format!("{}.", shared())));
+        assert_eq!(found_for("impl", None, Some(&refused)), Found::Refused(format!("{}.", shared())));
+        // Nor do they ever settle a name that the ids principals had before have a say in
         // (`fwd_core::naming::settled`): an id from before the renumbering, and the start of an
         // id, of one of the page's own principals too. Whose page it is is not known until the
         // daemon has answered for that name, and then it is the principal the daemon found.
