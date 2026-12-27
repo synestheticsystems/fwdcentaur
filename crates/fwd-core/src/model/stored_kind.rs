@@ -2,12 +2,14 @@
 //! be started on a store in which another wrote, so a relation's kind is read here, before anything
 //! goes by it, as one this build knows, as the word of one it does not, or, where it is neither, as the
 //! error it is. A relation of a kind this build does not know means something this
-//! build cannot say: whatever names it names it as what it is ([`StoredRelationKind::relation_named`]).
+//! build cannot say: a read that lists relations passes over it and says so ([`UnknownKinds`]),
+//! whatever names it names it as what it is ([`StoredRelationKind::relation_named`]).
 
 use super::{Relation, RelationKind, RelationView};
 use ankurah::core::schema::StructPropertyExt;
 use ankurah::property::{PropertyAccessError, PropertyError};
-use ankurah::{BaseComponent, Property, Value, View};
+use ankurah::{BaseComponent, EntityId, Property, Value, View};
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 /// The kind of a stored relation.
@@ -79,6 +81,49 @@ impl RelationView {
     }
 }
 
+/// The relations of kinds this build does not know that a read passed over, or that keep a write from
+/// being made: each once, by the word of its kind.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct UnknownKinds(BTreeMap<String, BTreeSet<EntityId>>);
+
+impl UnknownKinds {
+    /// The kind of `relation` where this build knows it; where it does not, none, and the relation is
+    /// counted here.
+    pub fn known_kind(&mut self, relation: &RelationView) -> Result<Option<RelationKind>, PropertyAccessError> {
+        match relation.stored_kind()? {
+            StoredRelationKind::Known(kind) => Ok(Some(kind)),
+            StoredRelationKind::Unknown(word) => {
+                self.0.entry(word).or_default().insert(relation.id());
+                Ok(None)
+            }
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// How many relations there are, of every word.
+    pub fn count(&self) -> usize {
+        self.0.values().map(BTreeSet::len).sum()
+    }
+
+    /// Each word and how many relations have it, the words in alphabetical order.
+    pub fn by_word(&self) -> impl Iterator<Item = (&str, usize)> {
+        self.0.iter().map(|(word, relations)| (word.as_str(), relations.len()))
+    }
+}
+
+/// `3 relations of kinds this build does not know: borrowed_from 1, seconded_by 2`.
+impl fmt::Display for UnknownKinds {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let relations = if self.count() == 1 { "relation" } else { "relations" };
+        let kinds = if self.0.len() == 1 { "a kind" } else { "kinds" };
+        let words: Vec<String> = self.by_word().map(|(word, n)| format!("{word} {n}")).collect();
+        write!(f, "{} {relations} of {kinds} this build does not know: {}", self.count(), words.join(", "))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -118,5 +163,19 @@ mod tests {
             assert_eq!(refused.map(|_| ()), as_a_known_kind, "{value:?}");
             assert!(as_a_known_kind.is_err(), "{value:?}");
         }
+    }
+
+    #[test]
+    fn unknown_kinds_are_said_with_their_numbers_in_alphabetical_order() {
+        let relations = |n: usize| (0..n).map(|_| EntityId::random()).collect::<BTreeSet<_>>();
+        let counted = |words: &[(&str, usize)]| {
+            UnknownKinds(words.iter().map(|(word, n)| (word.to_string(), relations(*n))).collect()).to_string()
+        };
+        assert_eq!(
+            counted(&[("seconded_by", 2), ("borrowed_from", 1)]),
+            "3 relations of kinds this build does not know: borrowed_from 1, seconded_by 2"
+        );
+        assert_eq!(counted(&[("seconded_by", 2)]), "2 relations of a kind this build does not know: seconded_by 2");
+        assert_eq!(counted(&[("seconded_by", 1)]), "1 relation of a kind this build does not know: seconded_by 1");
     }
 }

@@ -1,12 +1,15 @@
 //! A checkout of a new project, with a daemon of its own, that a suite runs the command in as a person
-//! does: what the suites on a task on hold, on its reason, on the exported log of decisions and on a
-//! question's priority share.
+//! does: what the suites on a task on hold, on its reason, on the exported log of decisions, on a
+//! question's priority and on the relations a command prints share.
 
 // Not every suite reads what the command prints for people, or what refuses it.
 #![allow(dead_code)]
 
+use ankurah::EntityId;
 use anyhow::{anyhow, Result};
 use fwd_core::anchoring::git;
+use fwd_core::daemon::{self, Autostart, Client};
+use fwd_core::project::{NamedProject, Paths};
 use serde_json::Value;
 use std::path::PathBuf;
 use std::process::{Command, Output};
@@ -95,6 +98,27 @@ impl Checkout {
     pub fn made(&self, args: &[&str]) -> Result<String> {
         let made = self.json(args)?;
         Ok(made["record"]["id"].as_str().ok_or_else(|| anyhow!("no id under record in {made}"))?.to_string())
+    }
+
+    /// The folders of the checkout's daemon.
+    pub fn paths(&self) -> Paths {
+        Paths { runtime_dir: self.dir.path().join("run"), data_dir: self.dir.path().join("data") }
+    }
+
+    /// A client of the project, for what no command makes.
+    pub async fn client(&self) -> Result<Client> {
+        let shown = self.json(&["project", "show"])?;
+        let project = NamedProject {
+            id: shown["id"].as_str().ok_or_else(|| anyhow!("no id in {shown}"))?.parse()?,
+            name: shown["name"].as_str().unwrap_or_default().to_string(),
+        };
+        daemon::ensure_daemon(&self.paths(), &project, Autostart::Never).await
+    }
+
+    /// The id of the person `tester`'s principal.
+    pub fn tester(&self) -> Result<EntityId> {
+        let me = self.json(&["whoami"])?;
+        Ok(me["principal"]["id"].as_str().ok_or_else(|| anyhow!("no principal in {me}"))?.parse()?)
     }
 }
 

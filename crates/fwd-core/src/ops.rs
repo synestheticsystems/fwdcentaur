@@ -4372,7 +4372,7 @@ pub fn json_of_readiness(r: &Readiness) -> Value {
 pub fn json_of_relation(r: &RelationView) -> Result<Value> {
     Ok(json!({
         "id": r.id().to_base64(),
-        "kind": r.kind()?.to_string(),
+        "kind": r.stored_kind()?.to_string(),
         "from": r.from_id()?.to_base64(),
         "to": r.to_id()?.to_base64(),
         "status": r.status()?.to_string(),

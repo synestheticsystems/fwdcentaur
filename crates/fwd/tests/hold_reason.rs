@@ -13,34 +13,12 @@ mod unreadable_message;
 
 use ankurah::policy::DEFAULT_CONTEXT;
 use ankurah::property::{Json, Ref};
-use ankurah::EntityId;
 use anyhow::{anyhow, Result};
 use checkout::Checkout;
-use fwd_core::daemon::{self, Autostart, Client};
 use fwd_core::hold::HELD;
 use fwd_core::model::{MessageRouting, Migrated};
 use fwd_core::ops::MOVE_KEY;
-use fwd_core::project::{NamedProject, Paths};
 use serde_json::{json, Value};
-
-impl Checkout {
-    /// A client of the project, for what no command makes.
-    async fn client(&self) -> Result<Client> {
-        let shown = self.json(&["project", "show"])?;
-        let project = NamedProject {
-            id: shown["id"].as_str().ok_or_else(|| anyhow!("no id in {shown}"))?.parse()?,
-            name: shown["name"].as_str().unwrap_or_default().to_string(),
-        };
-        let paths = Paths { runtime_dir: self.dir.path().join("run"), data_dir: self.dir.path().join("data") };
-        daemon::ensure_daemon(&paths, &project, Autostart::Never).await
-    }
-
-    /// The id of the person `tester`'s principal.
-    fn tester(&self) -> Result<EntityId> {
-        let me = self.json(&["whoami"])?;
-        Ok(me["principal"]["id"].as_str().ok_or_else(|| anyhow!("no principal in {me}"))?.parse()?)
-    }
-}
 
 /// The first eight characters of an id, as the text gives them.
 fn short(id: &str) -> &str {

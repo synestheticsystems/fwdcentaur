@@ -43,6 +43,7 @@ mod intentions;
 mod mcp;
 mod mcp_stdio;
 mod moved;
+mod relations;
 mod runs_in;
 mod serve;
 mod services;
@@ -4580,23 +4581,6 @@ async fn task_details(app: &App, id: EntityId) -> Result<Value> {
     Ok(v)
 }
 
-/// Each of `relations`, oldest first, with `other`, the thing at the end that is not the record
-/// they touch (its `to` for a relation `out` of it, else its `from`), followed wherever in the node
-/// it is and named as a message's references name things (`ops::reference_json`: its id, kind and
-/// name, and `project` for a record of another project), as `fwd relations`, `fwd task explain` and
-/// `fwd task show --include relations` give them.
-async fn relations_named(graph: &ProjectGraph, mut relations: Vec<RelationView>, out: bool) -> Result<Vec<Value>> {
-    // By the id last, since a task's relations are made with it at one moment.
-    relations.sort_by_key(|r| (r.created().unwrap_or(0), r.id()));
-    let mut named = Vec::with_capacity(relations.len());
-    for r in &relations {
-        let mut v = ops::json_of_relation(r)?;
-        v["other"] = ops::reference_json(graph, if out { r.to_id()? } else { r.from_id()? }).await?;
-        named.push(v);
-    }
-    Ok(named)
-}
-
 /// A task's comments and questions and their replies, oldest first, as `fwd task show --include
 /// messages` gives them: each as `fwd task next` does ([`messages_about_json`]), and, for a question
 /// asked of one principal, that principal's handle as `to_handle`.
@@ -5458,15 +5442,19 @@ async fn run(app: &App, command: Command) -> Result<()> {
             TaskCommand::Show { id, include } => {
                 let id = app.id(&id, &[Kind::Task]).await?;
                 let mut v = task_details(app, id).await?;
+                let mut passed_over = UnknownKinds::default();
                 if include.contains(&Include::Relations) {
-                    let out = relations_named(graph, ops::relations_from(graph, id, None).await?, true).await?;
-                    let inc = relations_named(graph, ops::relations_to(graph, id, None).await?, false).await?;
-                    v["relations"] = json!({"out": out, "in": inc});
+                    let named = relations::at(graph, id, None).await?;
+                    v["relations"] = json!({"out": named.out, "in": named.into});
+                    passed_over = named.passed_over;
                 }
                 if include.contains(&Include::Messages) {
                     v["messages"] = Value::Array(task_messages(graph, id).await?);
                 }
-                app.print_task(v).await
+                let after = relations::say_in(app, &mut v, &passed_over);
+                app.print_task(v).await?;
+                relations::say_after(app, after);
+                Ok(())
             }
             TaskCommand::Next { claim } => {
                 // A claim starts the task where the command works, so it needs a scope, and is
@@ -5549,13 +5537,12 @@ async fn run(app: &App, command: Command) -> Result<()> {
             TaskCommand::Explain { id } => {
                 let id = app.id(&id, &[Kind::Task]).await?;
                 let mut v = task_json(app, id).await?;
-                let out = relations_named(graph, ops::relations_from(graph, id, None).await?, true).await?;
-                let inc = relations_named(graph, ops::relations_to(graph, id, None).await?, false).await?;
-                v["relations_out"] = Value::Array(out);
-                v["relations_in"] = Value::Array(inc);
+                let named = relations::at(graph, id, None).await?;
+                v["relations_out"] = Value::Array(named.out);
+                v["relations_in"] = Value::Array(named.into);
                 v["messages"] = Value::Array(messages_about_json(graph, "task", id).await?);
                 with_scopes(graph, &mut v, id, false).await?;
-                app.print(v)
+                relations::print(app, v, &named.passed_over)
             }
             TaskCommand::Move { note, .. } => {
                 let placed =
@@ -5641,9 +5628,8 @@ async fn run(app: &App, command: Command) -> Result<()> {
         }
         Command::Relations { id, kind } => {
             let id = app.id(&id, ops::ANY).await?;
-            let mut all = relations_named(graph, ops::relations_from(graph, id, kind).await?, true).await?;
-            all.extend(relations_named(graph, ops::relations_to(graph, id, kind).await?, false).await?);
-            app.print(Value::Array(all))
+            let named = relations::at(graph, id, kind).await?;
+            relations::print(app, Value::Array([named.out, named.into].concat()), &named.passed_over)
         }
         Command::Relation { command } => {
             let (id, approve, reason) = match command {
@@ -6253,34 +6239,16 @@ async fn run(app: &App, command: Command) -> Result<()> {
                 v["message_count"] = json!(message_counts.get(&t.id()).copied().unwrap_or(0));
                 nodes.push(v);
             }
-            let relations: Vec<RelationView> = graph.fetch("status = 'accepted' OR status = 'proposed'").await?;
-            let ids: std::collections::HashSet<String> =
-                nodes.iter().filter_map(|n| n["id"].as_str().map(str::to_string)).collect();
-            // The project's relations that touch a task listed, each end that is not one of them
-            // named as `other`, followed wherever in the node it is (`ops::reference_json`).
-            let mut edges: Vec<Value> = Vec::new();
-            for r in &relations {
-                let mut e = ops::json_of_relation(r)?;
-                let listed = |end: &str| ids.contains(e[end].as_str().unwrap_or(""));
-                let other = match (listed("from"), listed("to")) {
-                    (false, false) => continue,
-                    (true, true) => None,
-                    (true, false) => Some(r.to_id()?),
-                    (false, true) => Some(r.from_id()?),
-                };
-                if let Some(other) = other {
-                    e["other"] = ops::reference_json(graph, other).await?;
-                }
-                edges.push(e);
-            }
+            let (edges, passed_over) = relations::touching(graph, &listed).await?;
             let scopes = ops::scopes_oldest_first(graph.fetch("status = 'active'").await?);
-            app.print(json!({
+            let answer = json!({
                 "tasks": nodes,
                 "relations": edges,
                 "scopes": scopes.iter().map(ops::json_of_scope).collect::<Result<Vec<_>>>()?,
                 // Null for a command that acts as no one, which is not the person's.
                 "me": app.acting.map(|me| me.to_base64()),
-            }))
+            });
+            relations::print(app, answer, &passed_over)
         }
         Command::Context { max_chars, include, .. } => agent_context::for_app(app, max_chars, &include).await,
         Command::Session { command } => match command {
