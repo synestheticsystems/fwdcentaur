@@ -17,6 +17,7 @@ use self::entries::Entries;
 pub use self::temporary::TemporaryFolder;
 use crate::files::sqlite::{database_beside, open_immutable};
 use crate::files::{is_there, sha256_of, FileError};
+use crate::stop::Stopped;
 
 /// The store of a folder fwd wrote before Ankurah 0.10. A folder that was carried over holds a text
 /// file of this name, which tells an older build that the store is elsewhere.
@@ -36,6 +37,8 @@ const SQLITE_HEADER: &[u8; 16] = b"SQLite format 3\0";
 
 #[derive(Debug, thiserror::Error)]
 pub enum FolderError {
+    #[error(transparent)]
+    Stopped(#[from] Stopped),
     #[error("{0} has no projects.toml, so it is not a fwd data folder")]
     NotDataFolder(PathBuf),
     #[error("{0} is not there, so the folder holds no store to convert")]

@@ -302,6 +302,20 @@ fn a_run_that_is_asked_to_end_while_the_store_is_read_does_not_go_on_to_work_out
     assert_eq!(report.keys().collect::<Vec<_>>(), [REFUSALS, TEXT, "run.txt"]);
 }
 
+/// The folder gets its permissions right before its name, after everything else is done.
+#[test]
+fn a_run_that_is_asked_to_end_right_before_the_folder_gets_its_name_does_not_end_well() {
+    let [old_fwd, judge] = plain();
+    let asked = Asked::small(old_fwd, judge);
+    fs::set_permissions(&asked.given.from, fs::Permissions::from_mode(0o750)).unwrap();
+    let unnamed = asked.scratch.path().join(format!("new.partial-{}", std::process::id()));
+    let has_its_permissions = || unnamed.exists() && mode(&unnamed) == 0o750;
+    let stopped = convert(&asked.given, Stop::when(&has_its_permissions)).unwrap_err().to_string();
+    assert_eq!(stopped, "the run was asked to end before it was done");
+    asked.assert_nothing_made();
+    assert_eq!(files_of_the_run(&asked.given.report)[REFUSALS], format!("{stopped}\n").as_bytes());
+}
+
 #[test]
 fn a_panic_leaves_nothing() {
     for (point, is_reached) in [POINTS[1], POINTS[2], POINTS[4]] {

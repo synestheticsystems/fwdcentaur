@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 
 use super::FolderError;
 use crate::files::{is_there, FileError};
+use crate::stop::Stop;
 
 /// A folder that a run makes for its own work, beside the destination and under a name that no fwd reads. Its
 /// owner alone can read it. However the run ends, it is removed with all that is in it, unless it became the
@@ -32,14 +33,17 @@ impl TemporaryFolder {
         &self.path
     }
 
-    /// Gives the folder the name `destination`, where nothing is yet, and the permissions of `like`.
-    pub fn become_the(self, destination: &Path, like: &Path) -> Result<(), FolderError> {
+    /// Gives the folder the name `destination`, where nothing is yet, and the permissions of `like`, unless the run
+    /// is asked to end before it has that name.
+    pub fn become_the(self, destination: &Path, like: &Path, stop: Stop) -> Result<(), FolderError> {
         let permissions: Permissions = fs::metadata(like).map_err(FileError::at(like))?.permissions();
         fs::set_permissions(&self.path, permissions).map_err(FileError::at(&self.path))?;
         // A rename would take the place of an empty folder.
         if is_there(destination)? {
             return Err(FolderError::Exists(destination.to_owned()));
         }
+        // The last thing before the name: once the folder has that, the run has ended well.
+        stop.look()?;
         fs::rename(&self.path, destination).map_err(FileError::at(destination))?;
         mem::forget(self);
         Ok(())
@@ -140,7 +144,7 @@ mod tests {
         fs::set_permissions(&like, Permissions::from_mode(0o750)).unwrap();
         let folder = TemporaryFolder::beside(&destination, "partial").unwrap();
         fs::write(folder.path().join("a store"), "").unwrap();
-        folder.become_the(&destination, &like).unwrap();
+        folder.become_the(&destination, &like, Stop::NEVER).unwrap();
         assert!(destination.join("a store").exists());
         assert_eq!(mode(&destination), 0o750);
         assert_eq!(fs::read_dir(scratch.path()).unwrap().count(), 2);
@@ -152,7 +156,7 @@ mod tests {
         let destination = scratch.path().join("new");
         let folder = TemporaryFolder::beside(&destination, "partial").unwrap();
         fs::create_dir(&destination).unwrap();
-        let refused = folder.become_the(&destination, scratch.path());
+        let refused = folder.become_the(&destination, scratch.path(), Stop::NEVER);
         assert!(matches!(refused, Err(FolderError::Exists(there)) if there == destination));
         let refused = TemporaryFolder::beside(&destination, "partial");
         assert!(matches!(refused, Err(FolderError::Exists(there)) if there == destination));

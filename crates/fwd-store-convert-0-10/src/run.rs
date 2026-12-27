@@ -170,8 +170,7 @@ impl Work {
         folder.require_unchanged(&before)?;
         run.did("the new store is copied into the report, and the former folder is as it was");
         report.of_the_run(run)?;
-        stop.look()?;
-        staging.become_the(to, folder.path())?;
+        staging.become_the(to, folder.path(), stop)?;
         copy.keep();
         Ok(())
     }
