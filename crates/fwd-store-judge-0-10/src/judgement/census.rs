@@ -74,9 +74,9 @@ impl Census {
     }
 }
 
-/// Each project of the new store with its UUID, which is kept as a collaborative text. A project without one,
-/// or with one that another has too, is a finding: fwd opens none by it, and what is of the project could not
-/// be told from what is of another.
+/// Each project of the new store with its UUID, which is kept as a collaborative text. A project without one, or with
+/// one that another has too, is a finding: fwd finds a project by its UUID and opens none where two have it, and the
+/// counts are given by it.
 fn uuids_of_projects(new: &Store, findings: &mut Findings) -> BTreeMap<Id, String> {
     let uuid = component(new, Own("project")).and_then(|project| new.catalog.property_of(project, "uuid"));
     let uuid_of = |id: &Id| {
@@ -185,8 +185,10 @@ fn check_selected_by(new: &Store, messages: &BTreeSet<Id>, findings: &mut Findin
     }
 }
 
-/// Whether a selection by a property that `holders` records have a value of now may load more records of the store
-/// than a statement can name. It does where no record ever had one; one whose value was cleared is not told apart.
+/// Whether the engine may be unable to select messages by a property, in a store of so many records, where `holders`
+/// of the messages have a value of it now. Where no message ever had a value it loads the whole store, by a statement
+/// that can name no more than `MOST_SELECTED`. Where one had a value that was cleared since it would answer, and this
+/// is true all the same.
 fn is_unanswerable(records: u64, holders: u64) -> bool {
     holders == 0 && records > MOST_SELECTED
 }

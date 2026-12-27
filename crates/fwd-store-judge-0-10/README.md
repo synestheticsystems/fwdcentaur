@@ -11,10 +11,10 @@ fwd-store-judge-0-10 --old <old data folder> --new <new data folder> --definitio
 
 It ends with status 0 only if every check holds, with 1 if one does not, and with 2 if it could not judge.
 It prints each check that does not hold with the number of places where it does not, and writes the whole
-into the report's folder, which it makes, in a folder that is there. Each run is given a new one: one that is there
-already is refused and left as it was, since a link in it could lead the report over one of the stores. The
-report's folder cannot stand in one of the two that are judged, since both are only read. Two runs on the same
-folders write the same report.
+into the report's folder, which it makes; the folder above it must be there. Each run is given a new one, also after
+a run that ended with 2, which may leave its folder empty: a report's folder that is there already is refused and
+left as it was, since a link in it could lead the report over one of the stores. It cannot stand in one of the two
+folders that are judged, since both are only read. Two runs on the same folders write the same report.
 
 | File of the report | What it holds |
 | --- | --- |
@@ -40,8 +40,9 @@ folders write the same report.
   nothing of it is carried.
 - What it says is of the folders it read. It takes the SHA-256 of every file before it opens the stores, and
   looks at both folders once more when everything is read: first at the SHA-256 of every file of both, and after
-  that at the names and the permissions in both. Where something was written meanwhile, came or went or was given other permissions, or a
-  file that is refused stands beside a database, it ends with status 2, names the place and leaves no verdict.
+  that at the names and the permissions in both. Where something was written meanwhile, came or went or was given
+  other permissions, or a file that is refused stands beside a database, it ends with status 2, names the place and
+  leaves no verdict.
   Of a project's `anchors.sqlite` in the old folder, and of the files that SQLite keeps beside it, only the names
   and the permissions are looked at. The judge takes no lock and cannot see what is written after that last look:
   whoever runs it sees to it that nothing else writes to the two folders.
@@ -145,8 +146,8 @@ for the comments of holds.
 - No kind has more than 30,000 records in a project, and none that the daemon reads whole at its start has more
   over all of them.
 - The messages that say they were edited, or resolved, are those that some old event edited or resolved.
-- In a store of more than 32,766 records, some message has a value now for each of the ten properties that fwd
-  selects messages by. Where none ever had one, the engine answers the selection by loading the whole store, and
+- In a store of more than 32,766 records, each of the ten properties that fwd selects messages by has a value now in
+  some message. Where none ever had one, the engine answers the selection by loading the whole store, and
   fails. A value that was cleared since would do for the engine, and is a fault here all the same.
 
 ## What may differ

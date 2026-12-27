@@ -122,7 +122,8 @@ fn not_carried(judgement: &Judgement, table: &DefinitionTable) -> String {
     )
 }
 
-/// The counts that both programs make. One that is 0 has its line too.
+/// The counts that both programs make, of which one that is 0 has its line too. And where there are any, the old
+/// records and events that should have a partner and have none, which the judge alone counts.
 fn counts(judgement: &Judgement) -> String {
     let row = |count: &str, kind: &str, project: &str, number: u64| format!("{count}\t{kind}\t{project}\t{number}");
     let census = judgement.census.iter();
