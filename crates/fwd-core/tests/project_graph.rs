@@ -294,9 +294,9 @@ fn statements_naming(id: ankurah::EntityId) -> usize {
 /// alpha's own former ids name, whatever another project keeps under the same id; where alpha keeps
 /// none, the one another project does; and none for an id that no project keeps, by which other
 /// projects name different records, or by which alpha's own do, whatever another project keeps
-/// under it. Each costs one read, whichever project keeps the id and where
-/// none does. It is found by the id's start, so also where the other projects keep more former ids
-/// than one statement takes values (`common`) and a read of them all fails.
+/// under it. Each costs one read, whichever project keeps the id and where none does. The read
+/// selects what is kept of that id alone, so it answers also where the other projects keep more
+/// former ids than one statement takes values (`common`) and a read of them all fails.
 #[tokio::test]
 async fn one_read_finds_the_record_a_former_id_names_the_projects_own_before_any_other_projects() -> Result<()> {
     use ankurah::EntityId;
@@ -338,10 +338,10 @@ async fn one_read_finds_the_record_a_former_id_names_the_projects_own_before_any
         (ours_apart, None, "alpha's own name different ones, whatever beta's names"),
         (nobodys, None, "an id no project keeps"),
     ] {
-        assert_eq!(alpha.record_formerly(former).await?, names, "{case}");
+        assert_eq!(alpha.renumbered_own_first(former).await?, names, "{case}");
         assert_eq!(statements_naming(former), 1, "{case}: one read");
     }
-    assert_eq!(beta.record_formerly(in_both).await?, Some(a), "and in beta, beta's own");
+    assert_eq!(beta.renumbered_own_first(in_both).await?, Some(a), "and in beta, beta's own");
     Ok(())
 }
 
@@ -380,7 +380,7 @@ async fn a_former_id_whose_project_cannot_be_read_fails_the_lookup_of_the_record
     trx.create(&betas).await?;
     trx.commit().await?;
     for former in [alone, beside_betas] {
-        let answered = alpha.record_formerly(former).await;
+        let answered = alpha.renumbered_own_first(former).await;
         assert!(matches!(answered, Err(ProjectGraphError::Property(_))), "{answered:?}");
     }
     Ok(())

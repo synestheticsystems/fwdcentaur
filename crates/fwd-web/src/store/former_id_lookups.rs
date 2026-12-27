@@ -3,11 +3,10 @@
 //! reference's, in a text written before then; a name's, typed into a picker. A project keeps a
 //! former id for every id each of its records has had, which can come to more than one read
 //! selects, so the page holds no collection of them and keeps no query on them: it asks the daemon
-//! about an id when it meets one, by a read of one range of their text, which selects only what
-//! starts with it. A route or a text names a record of any project by a former id as by its present
-//! one, so an id of theirs is looked for among every project's former ids, by one read, and the
-//! project's own decide where it keeps such a one
-//! (`fwd_core::project_graph::ProjectGraph::record_formerly`).
+//! about an id when it meets one, by a read that selects what is kept of that id alone. A route or
+//! a text names a record of any project by a former id as by its present one, so an id of theirs is
+//! looked for among every project's former ids, by one read, and the project's own decide where it
+//! keeps such a one (`fwd_core::project_graph::ProjectGraph::renumbered_own_first`).
 //!
 //! Which ids are asked about, what was answered and when an answer is let go is decided here:
 //!
@@ -403,7 +402,7 @@ impl FormerIdLookups {
 
 /// What the daemon answers of `id`.
 async fn answer(id: EntityId) -> FormerIdAnswer {
-    told(id, graph().record_formerly(id).await)
+    told(id, graph().renumbered_own_first(id).await)
 }
 
 /// What the lookup of the record that `id` was an id of before says of it: that record, of whichever

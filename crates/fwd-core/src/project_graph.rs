@@ -52,7 +52,7 @@
 //!   project is shown with its project and its conversation, and no list reads through them. An id
 //!   that its records or its address hold from before a renumbering is looked for among the former
 //!   ids of every project, of which the project's own decide
-//!   ([`ProjectGraph::record_formerly`]).
+//!   ([`ProjectGraph::renumbered_own_first`]).
 //!
 //! - A record is read through the view of the component that names its project, alone or beside
 //!   the views of its other components, by the same reads and under the same rule (`record`). Where
@@ -486,12 +486,17 @@ impl ProjectGraph {
         self.project
     }
 
+    /// What every project keeps of the former id `id` (`former_ids`), of which whoever asks says whose
+    /// decides ([`ProjectGraph::renumbered_in_any_project`], [`ProjectGraph::renumbered_own_first`]).
+    async fn kept_of(&self, id: EntityId) -> Result<Vec<FormerIdView>, RetrievalError> {
+        self.ctx.fetch::<FormerId>(selecting(equals("former", Value::String(id.to_base64())))).await
+    }
+
     /// The record that `id`, an id a record had before it was renumbered, names now, in whichever
-    /// project keeps that former id (`former_ids`); none when no project keeps it, or when the
-    /// projects that keep it name different records, which would be a guess.
-    async fn renumbered(&self, id: EntityId) -> Result<Option<EntityId>, ProjectGraphError> {
-        let kept = self.ctx.fetch::<FormerId>(selecting(equals("former", Value::String(id.to_base64())))).await?;
-        Ok(one_record(&kept)?)
+    /// project keeps that former id: every project's weigh alike. None when no project keeps it, or
+    /// when the projects that keep it name different records, which would be a guess.
+    async fn renumbered_in_any_project(&self, id: EntityId) -> Result<Option<EntityId>, ProjectGraphError> {
+        Ok(one_record(&self.kept_of(id).await?)?)
     }
 
     /// The record that `id`, which may be an id a record had before it was renumbered, names now, for
@@ -499,12 +504,11 @@ impl ProjectGraph {
     /// project's own former ids name, and, where the project keeps no such former id, the one those
     /// of the other projects do, since an id names a record of any project (D181). None when no
     /// project keeps it, or when those that decide name different records, which would be a guess.
-    /// One read answers for every project ([`ProjectGraph::former_ids_starting`]), so that an id the
-    /// project keeps no former id for, as the present id of another project's record is, costs no
-    /// second one. It selects one range of the ids' text, in which a whole id stands alone.
-    pub async fn record_formerly(&self, id: EntityId) -> Result<Option<EntityId>, ProjectGraphError> {
+    /// One read answers for every project, so that an id the project keeps no former id for, as the
+    /// present id of another project's record is, costs no second one.
+    pub async fn renumbered_own_first(&self, id: EntityId) -> Result<Option<EntityId>, ProjectGraphError> {
         let (mut own, mut others) = (Vec::new(), Vec::new());
-        for kept in self.former_ids_starting(&id.to_base64()).await? {
+        for kept in self.kept_of(id).await? {
             // One whose project cannot be read may be the project's own, so it fails the lookup
             // rather than leave the answer to the others.
             if kept.project_id()? == self.project {
@@ -526,7 +530,7 @@ impl ProjectGraph {
     pub async fn follow<R: RecordViews>(&self, id: EntityId) -> Result<Followed<R>, ProjectGraphError> {
         let found: Option<R> = match absent(self.ctx.get::<R::Select>(id).await)? {
             Some(read) => Some(read),
-            None => match self.renumbered(id).await? {
+            None => match self.renumbered_in_any_project(id).await? {
                 Some(record) => absent(self.ctx.get::<R::Select>(record).await)?,
                 None => None,
             },
@@ -543,7 +547,7 @@ impl ProjectGraph {
     pub async fn follow_any(&self, id: EntityId) -> Result<Followed<Referent>, ProjectGraphError> {
         let found = match self.referent(id).await? {
             Some(found) => Some(found),
-            None => match self.renumbered(id).await? {
+            None => match self.renumbered_in_any_project(id).await? {
                 Some(record) => self.referent(record).await?,
                 None => None,
             },
