@@ -28,7 +28,7 @@ mod holder;
 #[cfg(test)]
 mod tests;
 
-use find::{classify, not_answering, LockHeld};
+use find::{classify, recorded, LockHeld, Recorded};
 pub use find::{find, Busy, Found, NotAnswering, StoppedNothing, Unnamed, Unreached};
 pub use holder::{lock_holder, LockHolder};
 
@@ -567,11 +567,14 @@ pub async fn ensure_running(paths: &Paths, autostart: &Autostart) -> Result<Runn
         }
         if Instant::now() >= deadline {
             let log = paths.log_path();
-            return Err(match classify(paths, &bootstrap, &unanswered)? {
-                LockHeld::Named(daemon) if spawned && daemon.why == Unreached::NotListening => {
+            return Err(match classify(paths, &bootstrap, &unanswered).await? {
+                LockHeld::Named(Recorded::Answering(running)) => return Ok(running),
+                LockHeld::Named(Recorded::Unreached(daemon))
+                    if spawned && daemon.why == Unreached::NotListening =>
+                {
                     NotStarted::StillStarting { log }.into()
                 }
-                LockHeld::Named(daemon) => daemon.into(),
+                LockHeld::Named(Recorded::Unreached(daemon)) => daemon.into(),
                 LockHeld::Unnamed => NotStarted::Unnamed { log }.into(),
                 LockHeld::Free if spawned => NotStarted::Ended { log }.into(),
                 LockHeld::Free => anyhow!(
@@ -597,8 +600,9 @@ async fn gave_up_on_bootstrap(paths: &Paths) -> Result<Running> {
         Probe::Answering(running) => return Ok(running),
         Probe::Unanswered(unanswered) => unanswered,
     };
-    Err(match not_answering(paths, &unanswered)? {
-        Some(daemon) if daemon.why != Unreached::NotListening => daemon.into(),
+    Err(match recorded(paths, &unanswered).await? {
+        Some(Recorded::Answering(running)) => return Ok(running),
+        Some(Recorded::Unreached(daemon)) if daemon.why != Unreached::NotListening => daemon.into(),
         _ => NotStarted::BootstrapHeld { path: paths.bootstrap_lock() }.into(),
     })
 }

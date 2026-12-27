@@ -61,7 +61,7 @@ impl LockHolder {
     }
 
     /// Whether the recorded process still runs, as that process and not another given its pid.
-    fn runs(&self) -> Result<bool> {
+    pub(super) fn runs(&self) -> Result<bool> {
         Ok(process_started(self.pid)? == Some(self.process_started))
     }
 }
@@ -204,6 +204,12 @@ pub(super) mod tests {
         let mut child = std::process::Command::new("true").spawn().expect("a child");
         child.wait().expect("the child exits");
         child.id()
+    }
+
+    /// The record of the process with this pid, which runs, as a daemon that does not listen yet.
+    pub(in crate::daemon) fn running(pid: u32) -> LockHolder {
+        let process_started = process_started(pid).expect("asked").expect("it runs");
+        LockHolder { pid, process_started, listening_on: None }
     }
 
     #[test]

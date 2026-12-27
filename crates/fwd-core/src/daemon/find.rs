@@ -39,8 +39,12 @@ pub async fn find(paths: &Paths) -> Result<Found> {
         Probe::Answering(running) => return Ok(Found::Answering(running)),
         Probe::Unanswered(unanswered) => unanswered,
     };
-    if let Some(daemon) = not_answering(paths, &unanswered)?.filter(|daemon| daemon.why != Unreached::NotListening) {
-        return Ok(Found::Unreached(daemon));
+    match recorded(paths, &unanswered).await? {
+        Some(Recorded::Answering(running)) => return Ok(Found::Answering(running)),
+        Some(Recorded::Unreached(daemon)) if daemon.why != Unreached::NotListening => {
+            return Ok(Found::Unreached(daemon))
+        }
+        Some(Recorded::Unreached(_)) | None => {}
     }
     // A lifetime lock that was never created was never held; nothing in fwd removes it.
     if !paths.lifetime_lock().exists() {
@@ -51,8 +55,9 @@ pub async fn find(paths: &Paths) -> Result<Found> {
         Probe::Answering(running) => return Ok(Found::Answering(running)),
         Probe::Unanswered(unanswered) => unanswered,
     };
-    Ok(match classify(paths, &bootstrap, &unanswered)? {
-        LockHeld::Named(daemon) => Found::Unreached(daemon),
+    Ok(match classify(paths, &bootstrap, &unanswered).await? {
+        LockHeld::Named(Recorded::Answering(running)) => Found::Answering(running),
+        LockHeld::Named(Recorded::Unreached(daemon)) => Found::Unreached(daemon),
         LockHeld::Unnamed => Found::Unnamed,
         LockHeld::Free => Found::Absent,
     })
@@ -62,7 +67,7 @@ pub async fn find(paths: &Paths) -> Result<Found> {
 #[derive(Debug)]
 pub(super) enum LockHeld {
     /// The daemon its record names, verified.
-    Named(NotAnswering),
+    Named(Recorded),
     /// A process that names no daemon there.
     Unnamed,
     /// No process.
@@ -74,8 +79,8 @@ pub(super) enum LockHeld {
 /// record names, verified, or else whoever the lock itself says, tried once. Trying it takes it for
 /// a moment, and a daemon starting in that moment would find it held and exit; launchers spawn only
 /// under the bootstrap lock, so under it none is starting.
-pub(super) fn classify(paths: &Paths, _bootstrap: &File, unanswered: &Unanswered) -> Result<LockHeld> {
-    if let Some(daemon) = not_answering(paths, unanswered)? {
+pub(super) async fn classify(paths: &Paths, _bootstrap: &File, unanswered: &Unanswered) -> Result<LockHeld> {
+    if let Some(daemon) = recorded(paths, unanswered).await? {
         return Ok(LockHeld::Named(daemon));
     }
     Ok(match try_lock(&paths.lifetime_lock())? {
@@ -84,25 +89,34 @@ pub(super) fn classify(paths: &Paths, _bootstrap: &File, unanswered: &Unanswered
     })
 }
 
-/// The daemon the lifetime lock's record names, verified, and why no command reaches it, given what
-/// the probe that has just failed found; `None` when the record names no daemon that runs
-/// ([`lock_holder`]). The port file counts as the holder's when it names the holder's pid and, once
-/// the holder has recorded its port, that port.
-pub(super) fn not_answering(paths: &Paths, unanswered: &Unanswered) -> Result<Option<NotAnswering>> {
+/// The daemon the lifetime lock's record names, verified ([`recorded`]).
+#[derive(Debug)]
+pub(super) enum Recorded {
+    /// It answers now, though it did not answer the caller's probe.
+    Answering(Running),
+    /// No command reaches it.
+    Unreached(NotAnswering),
+}
+
+/// The daemon the lifetime lock's record names, verified, for a caller whose probe has just found no
+/// daemon answering (`unanswered`); `None` when the record names no daemon that runs ([`lock_holder`]).
+pub(super) async fn recorded(paths: &Paths, unanswered: &Unanswered) -> Result<Option<Recorded>> {
     let Some(holder) = lock_holder(paths)? else { return Ok(None) };
-    let why = match (unanswered, holder.listening_on) {
-        (Unanswered::Failed { pf, why }, recorded)
-            if pf.pid == holder.pid && recorded.is_none_or(|port| port == pf.port) =>
-        {
-            Unreached::NoValidAnswer { port: pf.port, why: why.clone() }
+    let mut why = Unreached::of(&holder, unanswered);
+    // The caller's probe is older than the record, and any other reason than this one means that it asked
+    // some other daemon or none, so this one may have begun to listen in between. It writes its port file
+    // before its record: a probe made now finds one that listens, which would otherwise be named with the
+    // line that ends it.
+    if !matches!(why, Unreached::NoValidAnswer { .. }) {
+        why = match probe(paths).await? {
+            Probe::Answering(running) => return Ok(Some(Recorded::Answering(running))),
+            Probe::Unanswered(unanswered) => Unreached::of(&holder, &unanswered),
+        };
+        if !holder.runs()? {
+            return Ok(None);
         }
-        (_, None) => Unreached::NotListening,
-        (Unanswered::NoPortFile, Some(port)) => Unreached::PortFileMissing { port },
-        (Unanswered::Failed { pf, .. }, Some(port)) => {
-            Unreached::PortFileNamesAnother { port, other_pid: pf.pid, other_port: pf.port }
-        }
-    };
-    Ok(Some(NotAnswering { holder, why }))
+    }
+    Ok(Some(Recorded::Unreached(NotAnswering { holder, why })))
 }
 
 /// A daemon that holds the daemon lock, by its record, and that no command reaches.
@@ -124,6 +138,25 @@ pub enum Unreached {
     PortFileNamesAnother { port: u16, other_pid: u32, other_port: u16 },
     /// Its port file names it, on `port`, and the probe there failed for `why`.
     NoValidAnswer { port: u16, why: String },
+}
+
+impl Unreached {
+    /// Why no command reaches `holder`, by what a probe that failed found. The port file counts as the
+    /// holder's when it names the holder's pid and, once the holder has recorded its port, that port.
+    fn of(holder: &LockHolder, unanswered: &Unanswered) -> Unreached {
+        match (unanswered, holder.listening_on) {
+            (Unanswered::Failed { pf, why }, recorded)
+                if pf.pid == holder.pid && recorded.is_none_or(|port| port == pf.port) =>
+            {
+                Unreached::NoValidAnswer { port: pf.port, why: why.clone() }
+            }
+            (_, None) => Unreached::NotListening,
+            (Unanswered::NoPortFile, Some(port)) => Unreached::PortFileMissing { port },
+            (Unanswered::Failed { pf, .. }, Some(port)) => {
+                Unreached::PortFileNamesAnother { port, other_pid: pf.pid, other_port: pf.port }
+            }
+        }
+    }
 }
 
 impl std::fmt::Display for Unreached {
@@ -193,8 +226,9 @@ impl StoppedNothing {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::daemon::holder::tests::{ended_pid, paths};
-    use crate::daemon::{Bind, PortFile};
+    use crate::daemon::holder::tests::{ended_pid, paths, running};
+    use crate::daemon::{write_port_file, Bind, PortFile};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     fn port_file(pid: u32, port: u16) -> PortFile {
         PortFile { port, pid, instance_id: "a-daemon".into(), started: 0, bind: Bind::Loopback }
@@ -204,39 +238,96 @@ mod tests {
     /// observed.
     #[test]
     fn the_reason_says_what_the_probe_found() {
-        let dir = tempfile::tempdir().expect("a temp dir");
-        let paths = paths(dir.path());
-        let lock = try_lock(&paths.lifetime_lock()).expect("the lock").expect("free");
         let this = LockHolder::this_process().expect("this process").expect("named");
-        this.write(&lock).expect("written");
         let failed = |pf: PortFile| Unanswered::Failed { pf, why: "nothing is listening on port 4242".into() };
-        let why = |unanswered: &Unanswered| not_answering(&paths, unanswered).expect("the holder").map(|d| d.why);
-        assert_eq!(why(&Unanswered::NoPortFile), Some(Unreached::NotListening));
+        assert_eq!(Unreached::of(&this, &Unanswered::NoPortFile), Unreached::NotListening);
 
         let listening = LockHolder { listening_on: Some(4242), ..this };
-        listening.write(&lock).expect("written");
-        assert_eq!(why(&Unanswered::NoPortFile), Some(Unreached::PortFileMissing { port: 4242 }));
+        assert_eq!(Unreached::of(&listening, &Unanswered::NoPortFile), Unreached::PortFileMissing { port: 4242 });
         let other = ended_pid();
         assert_eq!(
-            why(&failed(port_file(other, 4343))),
-            Some(Unreached::PortFileNamesAnother { port: 4242, other_pid: other, other_port: 4343 })
+            Unreached::of(&listening, &failed(port_file(other, 4343))),
+            Unreached::PortFileNamesAnother { port: 4242, other_pid: other, other_port: 4343 }
         );
         assert_eq!(
-            why(&failed(port_file(this.pid, 4343))),
-            Some(Unreached::PortFileNamesAnother { port: 4242, other_pid: this.pid, other_port: 4343 }),
+            Unreached::of(&listening, &failed(port_file(this.pid, 4343))),
+            Unreached::PortFileNamesAnother { port: 4242, other_pid: this.pid, other_port: 4343 },
             "a port file with this pid but another port than the record's is not this daemon's"
         );
-        let named = not_answering(&paths, &failed(port_file(this.pid, 4242))).expect("the holder").expect("named");
+        let why = Unreached::of(&listening, &failed(port_file(this.pid, 4242)));
         assert_eq!(
-            named.to_string(),
+            NotAnswering { holder: listening, why }.to_string(),
             format!(
                 "no command reaches the daemon (pid {pid}), which holds the daemon lock: it gives no valid answer on port 4242, which its port file names: nothing is listening on port 4242; ending it lets the next command start a fresh daemon:\n  kill {pid}",
                 pid = this.pid
             )
         );
+    }
 
-        LockHolder { pid: ended_pid(), ..listening }.write(&lock).expect("written");
-        assert_eq!(why(&Unanswered::NoPortFile), None, "the record of a daemon that has ended names no one");
+    /// A daemon on a port of its own that answers the probe as `pid`, for as long as the test's runtime runs,
+    /// and the port file that names it.
+    async fn answering_daemon(pid: u32) -> PortFile {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("a port");
+        let pf = port_file(pid, listener.local_addr().expect("its address").port());
+        let health = serde_json::json!({ "pid": pid, "instance_id": pf.instance_id }).to_string();
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let mut request = [0; 1024];
+                let read = stream.read(&mut request).await.expect("a request");
+                let body = if request[..read].starts_with(b"GET /health ") { &health } else { "[]" };
+                let answer = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}", body.len());
+                stream.write_all(answer.as_bytes()).await.expect("answered");
+            }
+        });
+        pf
+    }
+
+    /// A daemon that began to listen after the caller's probe, and before its record was read, is found
+    /// answering, whether that probe found no port file or one that an earlier daemon left: it is not
+    /// named with the line that ends it.
+    #[tokio::test]
+    async fn a_daemon_that_began_to_listen_after_the_probe_is_found_answering() {
+        let dir = tempfile::tempdir().expect("a temp dir");
+        let paths = paths(dir.path());
+        let bootstrap = try_lock(&paths.bootstrap_lock()).expect("the bootstrap lock").expect("free");
+        let lock = try_lock(&paths.lifetime_lock()).expect("the lock").expect("free");
+        let this = LockHolder::this_process().expect("this process").expect("named");
+        let pf = answering_daemon(this.pid).await;
+        write_port_file(&paths.port_file(), &pf).expect("written");
+        LockHolder { listening_on: Some(pf.port), ..this }.write(&lock).expect("written");
+
+        let left_behind =
+            Unanswered::Failed { pf: port_file(ended_pid(), 4343), why: "nothing is listening on port 4343".into() };
+        for earlier in [Unanswered::NoPortFile, left_behind] {
+            match classify(&paths, &bootstrap, &earlier).await.expect("classified") {
+                LockHeld::Named(Recorded::Answering(running)) => assert_eq!(running.pf, pf),
+                other => panic!("found {other:?} where the probe had found {earlier:?}"),
+            }
+        }
+    }
+
+    /// A daemon that ends while it is asked once more is named to no one: its pid may be another process's by
+    /// the time the line that ends it is run.
+    #[tokio::test]
+    async fn a_daemon_that_ends_while_it_is_asked_once_more_is_not_named() {
+        let dir = tempfile::tempdir().expect("a temp dir");
+        let paths = paths(dir.path());
+        let lock = try_lock(&paths.lifetime_lock()).expect("the lock").expect("free");
+        let mut ending = std::process::Command::new("sleep").arg("60").spawn().expect("a child");
+        let holder = LockHolder { listening_on: Some(4242), ..running(ending.id()) };
+        holder.write(&lock).expect("written");
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.expect("a port");
+        let port = listener.local_addr().expect("its address").port();
+        write_port_file(&paths.port_file(), &port_file(ended_pid(), port)).expect("written");
+        let asked = tokio::spawn(async move {
+            let _connection = listener.accept().await.expect("the probe asks");
+            ending.kill().expect("ended");
+            ending.wait().expect("the child exits");
+        });
+
+        let found = recorded(&paths, &Unanswered::NoPortFile).await.expect("the record");
+        asked.await.expect("the probe asked once more");
+        assert!(found.is_none(), "found {found:?} where the daemon has ended");
     }
 
     /// Only the lock says whether a process holds it: one whose record names no daemon that runs,
@@ -277,7 +368,8 @@ mod tests {
     }
 
     /// While another command holds the bootstrap lock, a daemon that has not begun to listen is not named,
-    /// since that command may be starting it; one that has listened is, since no start is in hand there.
+    /// since that command may be starting it; one that has listened is, once a probe made after its record was
+    /// read finds no answer either.
     #[tokio::test]
     async fn of_the_daemons_no_command_reaches_one_that_may_be_starting_is_busy() {
         let dir = tempfile::tempdir().expect("a temp dir");
