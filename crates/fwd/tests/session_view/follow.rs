@@ -294,6 +294,46 @@ fn the_active_intentions_are_followed_as_they_are_assigned_reworded_and_taken_of
     Ok(())
 }
 
+/// The reason of a hold is followed where it stands, a comment on its task: the person's edit of it
+/// (`fwd message edit`), which changes nothing of the task and tells no principal of the session,
+/// prints the document again with the new reason. Once the task is released the comment gives no
+/// reason, and an edit of it prints nothing: the next document is that of the next change the view
+/// shows. The person holds the task and edits, so that no principal of the session is stamped, and the
+/// stream starts after routing has told the agent of the hold.
+#[test]
+fn a_holds_reason_is_followed_as_its_comment_is_edited_until_the_task_is_released() -> Result<()> {
+    let s = Scratch::new()?;
+    s.json(&s.alpha, Some("main"), &["principal", "add", "lead-sam", "--role", "lead"])?;
+    let task = s.made(&s.alpha, None, &["task", "create", "Draw the panel"])?;
+    s.json(&s.alpha, None, &["task", "assign", &task, "lead-sam"])?;
+    s.json(&s.alpha, None, &["task", "hold", &task, "--reason", "waits for the merge of pull request 12"])?;
+    let shown = s.json(&s.alpha, None, &["task", "show", &task, "--include", "messages"])?;
+    let comment = shown["messages"][0]["id"].as_str().ok_or_else(|| anyhow!("no comment of the hold in {shown}"))?;
+    s.told(&s.alpha, "main", 2)?;
+    let stream = Stream::start(&s)?;
+    let row = |document: &Value| -> Result<Value> {
+        let held = list(&document["principals"][0], "on_hold").ok_or_else(|| anyhow!("no list on hold: {document}"))?;
+        Ok(held["records"][0].clone())
+    };
+    assert_eq!(row(&stream.document(SOON)?)?["hold_reason"], "waits for the merge of pull request 12");
+
+    s.json(&s.alpha, None, &["message", "edit", comment, "waits for the review"])?;
+    let edited = row(&stream.document(SOON)?)?;
+    assert_eq!(
+        json!([edited["hold_reason"], edited["lines"]]),
+        json!(["waits for the review", ["On hold: waits for the review"]])
+    );
+
+    s.json(&s.alpha, None, &["task", "release", &task])?;
+    let released = stream.document(SOON)?;
+    assert_eq!(titles(&released["principals"][0], "backlog"), ["Draw the panel"], "{released}");
+    s.json(&s.alpha, None, &["message", "edit", comment, "waits for no one now"])?;
+    s.json(&s.alpha, None, &["task", "amend", &task, "--title", "Draw the panel twice"])?;
+    let next = stream.document(SOON)?;
+    assert_eq!(titles(&next["principals"][0], "backlog"), ["Draw the panel twice"], "nothing in between: {next}");
+    Ok(())
+}
+
 /// While the stream is healthy and nothing changes, an empty line comes every 30 seconds. With
 /// the daemon stopped, the last document comes again saying the daemon is out of reach, with no
 /// page and the principals it showed; with the daemon started again, the fresh document follows.

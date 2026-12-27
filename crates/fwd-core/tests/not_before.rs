@@ -87,7 +87,7 @@ async fn a_task_that_leaves_its_date_out_reads_as_one_with_no_date() -> Result<(
     let read: (TaskView, TaskParts) = graph.get(undated).await?;
     let (task, _) = &read;
     assert_eq!(task.not_before()?, None);
-    assert_eq!(ops::json_of_task(&read, None)?.get("not_before"), Some(&Value::Null));
+    assert_eq!(ops::json_of_task(&read, None, None)?.get("not_before"), Some(&Value::Null));
     assert!(ops::readiness(&graph, task).await?.is_ready());
     let ready = ops::ready_tasks(&graph, None).await?;
     assert_eq!(ready.iter().map(|(t, _)| t.id()).collect::<Vec<_>>(), vec![undated], "it is on the frontier");

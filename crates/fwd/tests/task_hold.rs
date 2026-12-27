@@ -127,10 +127,10 @@ fn sorted<const N: usize>(ids: [&str; N]) -> Vec<String> {
 fn hold_takes_an_open_task_or_one_in_progress_and_refuses_any_other_saying_its_status() -> Result<()> {
     let s = Scratch::new()?;
     let open = s.file("Cap the backoff", &[])?;
-    assert_eq!(s.hold(&open)?["hold"], json!(REASON));
+    assert_eq!(s.hold(&open)?["hold_reason"], json!(REASON));
     let started = s.file("Retry on disconnect", &[])?;
     s.run(&["task", "start", &started])?;
-    assert_eq!(s.hold(&started)?["hold"], json!(REASON));
+    assert_eq!(s.hold(&started)?["hold_reason"], json!(REASON));
 
     let proposed = s.file("Log each retry", &["--propose"])?;
     let done = s.file("Name the page", &[])?;
@@ -139,7 +139,7 @@ fn hold_takes_an_open_task_or_one_in_progress_and_refuses_any_other_saying_its_s
         let refusal = s.refusal(&["task", "hold", task, "--reason", REASON])?;
         let says = format!("task is {status}; only an open task or one in progress is put on hold");
         assert!(refusal.contains(&says), "{refusal}");
-        assert_eq!(s.run(&["task", "show", task])?["hold"], Value::Null, "nothing was written");
+        assert_eq!(s.run(&["task", "show", task])?["hold_reason"], Value::Null, "nothing was written");
     }
     Ok(())
 }
@@ -155,7 +155,7 @@ fn hold_refuses_a_blank_reason_and_writes_nothing() -> Result<()> {
         let refusal = s.refusal(&["task", "hold", &task, "--reason", blank])?;
         assert!(refusal.contains("hold needs a note saying why"), "{refusal}");
         let shown = s.run(&["task", "show", &task])?;
-        assert_eq!((&shown["status"], &shown["hold"]), (&json!("open"), &Value::Null), "{shown}");
+        assert_eq!((&shown["status"], &shown["hold_reason"]), (&json!("open"), &Value::Null), "{shown}");
     }
     Ok(())
 }
@@ -170,7 +170,7 @@ fn a_hold_ends_with_a_release_or_the_tasks_next_move_and_a_start_resumes_nothing
     let task = s.file("Retry on disconnect", &[])?;
     let stands = |status: &str, hold: Value| -> Result<()> {
         let shown = s.run(&["task", "show", &task])?;
-        assert_eq!((&shown["status"], &shown["hold"]), (&json!(status), &hold), "{shown}");
+        assert_eq!((&shown["status"], &shown["hold_reason"]), (&json!(status), &hold), "{shown}");
         Ok(())
     };
     s.hold(&task)?;
@@ -181,7 +181,7 @@ fn a_hold_ends_with_a_release_or_the_tasks_next_move_and_a_start_resumes_nothing
     let refusal = s.refusal(&["task", "start", &task])?;
     let says = "task is on hold, and in progress underneath; release it to resume it (`fwd task release <task>`)";
     assert!(refusal.contains(says), "{refusal}");
-    assert_eq!(s.run(&["task", "show", &task])?["hold"], json!(REASON), "it stays on hold");
+    assert_eq!(s.run(&["task", "show", &task])?["hold_reason"], json!(REASON), "it stays on hold");
     s.run(&["task", "release", &task])?;
     stands("in_progress", Value::Null)?;
 
@@ -192,24 +192,30 @@ fn a_hold_ends_with_a_release_or_the_tasks_next_move_and_a_start_resumes_nothing
 }
 
 /// A task on hold reads `on_hold`, and `in_progress` nowhere, in every command that prints a
-/// task's status: the answer of `fwd task hold` itself, `task show`, `task explain`, `task list`
-/// and `graph`, as JSON and in the line for people; where another record's lines name the task, a
-/// checklist it is a step of and a decision it cites; and `fwd capabilities` lists the word. The
-/// JSON keeps the reason under `hold`, which `task show` prints for people as the hold the task
-/// carries, `hold: <reason>`, and a release puts back what the task stores.
+/// task's status: the answer of `fwd task hold` itself, `task show`, `task explain`, `task list`,
+/// `graph` and `scope show`, as JSON and in the line for people; where another record's lines name the
+/// task, a checklist it is a step of and a decision it cites; and `fwd capabilities` lists the word.
+/// Each that prints the task gives the reason of its hold as `hold_reason`, which `task show` prints for
+/// people as `hold: <reason>`, and a release puts back what the task stores, with no reason.
 #[test]
 fn a_task_on_hold_reads_on_hold_wherever_a_command_prints_its_status() -> Result<()> {
     let s = Scratch::new()?;
-    let task = s.file("Retry on disconnect", &[])?;
-    s.run(&["task", "start", &task])?;
+    let scope = s.run(&["scope", "create", "Replication", "--intention", "Rejoin fast"])?["record"]["id"].clone();
+    let scope = scope.as_str().unwrap_or_default();
+    let task = s.file("Retry on disconnect", &["--scope", scope])?;
+    s.run(&["--scope", scope, "task", "start", &task])?;
     let held = s.hold(&task)?;
-    assert_eq!((&held["status"], &held["hold"]), (&json!("on_hold"), &json!(REASON)), "{held}");
+    assert_eq!((&held["status"], &held["hold_reason"]), (&json!("on_hold"), &json!(REASON)), "{held}");
 
-    let status_of = |printed: Value| printed["status"].clone();
-    assert_eq!(status_of(s.run(&["task", "show", &task])?), "on_hold");
-    assert_eq!(status_of(s.run(&["task", "explain", &task])?), "on_hold");
-    assert_eq!(s.run(&["task", "list"])?[0]["status"], "on_hold");
-    assert_eq!(s.run(&["graph"])?["tasks"][0]["status"], "on_hold");
+    for printed in [
+        &s.run(&["task", "show", &task])?,
+        &s.run(&["task", "explain", &task])?,
+        &s.run(&["task", "list"])?[0],
+        &s.run(&["graph"])?["tasks"][0],
+        &s.run(&["scope", "show", scope])?["tasks"][0],
+    ] {
+        assert_eq!((&printed["status"], &printed["hold_reason"]), (&json!("on_hold"), &json!(REASON)), "{printed}");
+    }
     let line = format!("{task} Retry on disconnect [on_hold] (not_ready)\n");
     assert_eq!(s.text(&["task", "list"])?, line);
     let shown = s.text(&["task", "show", &task])?;
@@ -230,7 +236,7 @@ fn a_task_on_hold_reads_on_hold_wherever_a_command_prints_its_status() -> Result
     );
 
     let released = s.run(&["task", "release", &task])?;
-    assert_eq!((&released["status"], &released["hold"]), (&json!("in_progress"), &Value::Null), "{released}");
+    assert_eq!((&released["status"], &released["hold_reason"]), (&json!("in_progress"), &Value::Null), "{released}");
     Ok(())
 }
 

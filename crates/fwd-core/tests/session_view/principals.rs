@@ -35,7 +35,7 @@ async fn a_session_whose_agents_have_all_retired_is_not_told_how_an_agent_names_
     let spec = CreateTask { title: "Draw the panel".into(), ..Default::default() };
     let parked = ops::create_task(&t.alpha, t.tester, spec).await?;
     ops::start(&t.alpha, t.subagent, parked, None).await?;
-    ops::hold(&t.alpha, parked, "waits for the merge of pull request 12").await?;
+    ops::hold(&t.alpha, t.subagent, parked, "waits for the merge of pull request 12").await?;
     for (graph, name) in [(&t.alpha, "impl-sam"), (&t.alpha, "lead-sam"), (&t.beta, "lead-sam")] {
         ops::retire_principal(graph, name).await?;
     }

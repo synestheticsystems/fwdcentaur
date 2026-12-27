@@ -332,6 +332,25 @@ pub fn principals() -> Vec<PrincipalView> {
 pub fn messages() -> Vec<MessageView> {
     message_records(store()).listed.get()
 }
+
+/// What the page can say of what [`messages`] does not hold: that the project has no such message
+/// once the daemon has answered the query, that it is still loading, or that the query did not load,
+/// so that nobody takes a comment the page could not read for one that was never written. Read inside
+/// a closure, which then runs again when that changes.
+pub fn messages_answer() -> Answer {
+    standing_answer(&message_records(store()).listed)
+}
+
+/// What the page can say of a record that `query`, a standing query, does not hold: the query keeps
+/// its own failure, which [`standing_loaded`] counts as an answer.
+fn standing_answer<R: Views + Clone + 'static>(query: &LiveQuery<R>) -> Answer {
+    match query.error().get() {
+        Some(error) => Answer::Failed(error.to_string()),
+        None if standing_loaded() => Answer::NotHeld,
+        None => Answer::Waiting,
+    }
+}
+
 /// Every decision, by number (then by creation, should two share a number).
 pub fn decisions() -> Vec<DecisionView> {
     let mut found = decision_records(store()).listed.get();

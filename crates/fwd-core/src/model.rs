@@ -248,11 +248,12 @@ pub struct Task {
     pub assignee: Option<Ref<Principal>>,
     /// If true, Done requires `accept` by someone other than the submitter.
     pub needs_review: bool,
-    /// The reason the task is on hold, set by `fwd task hold` and cleared by a release or by the
-    /// task's next move. While it is set on an open task or one in progress, the task is shown
-    /// with the status on hold (`rules::shown_status`), which is never stored: `status` keeps what
-    /// the task was, so that a release returns it there (D281, "A task on hold has the status on
-    /// hold: it is in progress nowhere").
+    /// That the task is on hold, set by `fwd task hold` and cleared by a release or by the task's next
+    /// move. While it is set on an open task or one in progress, the task is shown with the status on
+    /// hold (`rules::shown_status`), which is never stored: `status` keeps what the task was, so that a
+    /// release returns it there (D281, "A task on hold has the status on hold: it is in progress
+    /// nowhere"). It holds the reason as it was typed, which readiness alone gives; every other reader
+    /// takes the reason from the hold's comment (`crate::hold`).
     #[active_type(LWW)]
     pub hold: Option<String>,
     /// Keeps a task filed early out of the views it would crowd until it is actionable
@@ -593,12 +594,13 @@ string_enum_property!(MessageStatus);
 /// answers (`ops::ASKS_SCOPE_KEY`), else the one that serves the whole project; the scope its
 /// author wrote it in, `written_in` (`ops::WRITTEN_IN_KEY`); and `move` (`ops::MOVE_KEY`)
 /// on the comment that records why a decision moved, or a task (a return, a reject, a cancel, a
-/// reopen or a rejustify: `ops::transition`), which every such move writes and routing reads so that
-/// no one hears of a repeal or a supersession twice (docs/design/agents-and-inbox.md, rules 11 and 12; docs/DECISIONS.md,
-/// D34, "Decision records live in the graph, with statuses, an area, links to what they govern,
-/// and a page listing them all"); and on the comment that records an intention taken off
-/// principals, those principals (`ops::TAKEN_OFF_KEY`), which routing alone reads. A comment on an
-/// intention is joined to it by a `concerns` relation, not by a field (docs/DECISIONS.md, D274).
+/// reopen or a rejustify: `ops::transition`; a hold, whose reason is read from it: `crate::hold`), which
+/// every such move writes and routing reads so that no one hears of a repeal or a supersession twice
+/// (docs/design/agents-and-inbox.md, rules 11 and 12; docs/DECISIONS.md, D34, "Decision records live
+/// in the graph, with statuses, an area, links to what they govern, and a page listing them all"); and
+/// on the comment that records an intention taken off principals, those principals
+/// (`ops::TAKEN_OFF_KEY`), which routing alone reads. A comment on an intention is joined to it by a
+/// `concerns` relation, not by a field (docs/DECISIONS.md, D274).
 /// Its author, or an agent that succeeded its author, may edit its text later
 /// (`ops::edit_message`), which changes nothing else about it but saying when and by whom.
 #[derive(Component, Debug, Clone, Serialize, Deserialize)]

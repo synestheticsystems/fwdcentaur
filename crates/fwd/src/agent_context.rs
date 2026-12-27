@@ -237,6 +237,9 @@ fn extent(include: &[Section], here: Option<EntityId>) -> Extent {
         ready_in: here,
         ready: LISTED_READY,
         unread: LISTED_UNREAD,
+        // The tasks on hold are counted ([`SetAside`]), so no reason is read, nor one that does not
+        // read met.
+        hold_reasons: false,
     }
 }
 
@@ -1161,6 +1164,7 @@ mod tests {
             role: Some(AgentRole::Implementer),
             subject: None,
             sections,
+            on_hold: Vec::new(),
         }
     }
 

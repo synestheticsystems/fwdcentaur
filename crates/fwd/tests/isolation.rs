@@ -194,7 +194,7 @@ async fn records(graph: &ProjectGraph) -> Result<BTreeMap<EntityId, Value>> {
         );
     }
     for read in graph.all::<(TaskView, TaskParts)>().await? {
-        all.insert(read.0.id(), ops::json_of_task(&read, None)?);
+        all.insert(read.0.id(), ops::json_of_task(&read, None, None)?);
     }
     for r in graph.all::<RelationView>().await? {
         all.insert(r.id(), ops::json_of_relation(&r)?);

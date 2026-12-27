@@ -14,6 +14,7 @@ use fwd_core::daemon::{self, Autostart, Bind, CheckoutRecord, Client};
 use fwd_core::decision_log;
 use fwd_core::dormancy;
 use fwd_core::former_ids::FormerIds;
+use fwd_core::hold;
 use fwd_core::model::*;
 use fwd_core::naming;
 use fwd_core::not_before;
@@ -1835,10 +1836,16 @@ impl App {
         Ok(())
     }
 
-    /// A task as JSON, or for people its fields and checklist (`task_text`).
-    fn print_task(&self, value: Value) -> Result<()> {
+    /// A task as JSON, or for people its fields and checklist (`task_text`), each thing the reason of
+    /// its hold names given by its name.
+    async fn print_task(&self, mut value: Value) -> Result<()> {
         match self.format {
             Format::Text => {
+                if let Some(reason) = value["hold_reason"].as_str() {
+                    let references = ops::references_json(self.graph(), reason).await?;
+                    value["hold_reason"] =
+                        json!(readable(&json!({"content": reason, "references": references}), false));
+                }
                 println!("{}", task_text(&value));
                 Ok(())
             }
@@ -4197,6 +4204,15 @@ async fn with_authors(graph: &ProjectGraph, messages: Vec<Value>) -> Result<Vec<
     Ok(out)
 }
 
+/// The messages whose `field` holds the record `id` (`ops::messages_about`), oldest first, as a
+/// command lists them beneath the record: each with its author's handle and its references
+/// ([`with_authors`]).
+async fn messages_about_json(graph: &ProjectGraph, field: &str, id: EntityId) -> Result<Vec<Value>> {
+    let messages =
+        ops::messages_about(graph, field, id).await?.iter().map(ops::json_of_message).collect::<Result<_>>()?;
+    with_authors(graph, messages).await
+}
+
 /// A few words of prose on one line, for naming a message where it is listed.
 fn snippet(text: &str, n: usize) -> String {
     let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -4326,9 +4342,7 @@ async fn decision_details(app: &App, id: EntityId) -> Result<Value> {
         superseded_by.push(end_json(graph, r, r.from_id()?).await?);
     }
     ends("superseded_by", superseded_by);
-    let comments: Vec<Value> =
-        ops::messages_about(graph, "decision", id).await?.iter().map(ops::json_of_message).collect::<Result<_>>()?;
-    v["comments"] = Value::Array(with_authors(graph, comments).await?);
+    v["comments"] = Value::Array(messages_about_json(graph, "decision", id).await?);
     Ok(v)
 }
 
@@ -4445,9 +4459,22 @@ async fn move_decision(app: &App, id: &str, mv: DecisionMove, note: &str, decide
 }
 
 async fn task_json(app: &App, id: EntityId) -> Result<Value> {
-    let read: (TaskView, TaskParts) = app.graph().get(id).await?;
-    let r = ops::readiness(app.graph(), &read.0).await?;
-    ops::json_of_task(&read, Some(&r))
+    json_of_task(app.graph(), &app.graph().get(id).await?).await
+}
+
+/// What every command prints of the task `read`: its JSON, with its readiness and, where it is on
+/// hold, the reason of its hold, each read here. `fwd graph` alone, which has read each task's comments
+/// already, takes the reason from those.
+async fn json_of_task(graph: &ProjectGraph, read: &(TaskView, TaskParts)) -> Result<Value> {
+    let readiness = ops::readiness(graph, &read.0).await?;
+    let hold_reason = hold::reason_of(graph, &read.0).await.with_context(|| reason_not_read(read.0.id()))?;
+    ops::json_of_task(read, Some(&readiness), hold_reason.as_deref())
+}
+
+/// What a command says where the comments on the task `task` that give the reason of its hold could not
+/// be read, rather than print the task as on hold for no reason.
+fn reason_not_read(task: EntityId) -> String {
+    format!("why the task {} is on hold could not be read", task.to_base64())
 }
 
 /// Everything `fwd task show` prints: the task's fields, its assignee's handle and the scopes it is
@@ -4483,13 +4510,10 @@ async fn relations_named(graph: &ProjectGraph, mut relations: Vec<RelationView>,
 }
 
 /// A task's comments and questions and their replies, oldest first, as `fwd task show --include
-/// messages` gives them: each as `fwd task next` does, with its author's handle
-/// ([`with_authors`]), and, for a question asked of one principal, that principal's handle as
-/// `to_handle`.
+/// messages` gives them: each as `fwd task next` does ([`messages_about_json`]), and, for a question
+/// asked of one principal, that principal's handle as `to_handle`.
 async fn task_messages(graph: &ProjectGraph, task: EntityId) -> Result<Vec<Value>> {
-    let messages: Vec<Value> =
-        ops::messages_about(graph, "task", task).await?.iter().map(ops::json_of_message).collect::<Result<_>>()?;
-    let mut messages = with_authors(graph, messages).await?;
+    let mut messages = messages_about_json(graph, "task", task).await?;
     for m in &mut messages {
         // `to` holds the id of the principal it asks, or a handle, which routing reads too
         // (`ops::MessageContext`).
@@ -4641,10 +4665,8 @@ fn task_text(t: &Value) -> String {
     if t["needs_review"] == json!(true) {
         about.push("needs review".into());
     }
-    // The hold the task carries, whatever its status: one that a build from before D281 left on a
-    // task that is neither open nor in progress shows nowhere else, and a release ends it.
-    if let Some(hold) = t["hold"].as_str() {
-        about.push(format!("hold: {hold}"));
+    if let Some(reason) = t["hold_reason"].as_str() {
+        about.push(format!("hold: {reason}"));
     }
     if let Some(date) = t["not_before"].as_i64() {
         about.push(not_before::words(date));
@@ -5310,8 +5332,7 @@ async fn run(app: &App, command: Command) -> Result<()> {
                 }
                 let mut out = Vec::new();
                 for read in tasks.iter().take(limit) {
-                    let r = ops::readiness(graph, &read.0).await?;
-                    out.push(ops::json_of_task(read, Some(&r))?);
+                    out.push(json_of_task(graph, read).await?);
                 }
                 app.print(Value::Array(out))?;
                 // A list the limit cut looks like a whole one, so it says so beside the answer,
@@ -5338,7 +5359,7 @@ async fn run(app: &App, command: Command) -> Result<()> {
                 if include.contains(&Include::Messages) {
                     v["messages"] = Value::Array(task_messages(graph, id).await?);
                 }
-                app.print_task(v)
+                app.print_task(v).await
             }
             TaskCommand::Next { claim } => {
                 // A claim starts the task where the command works, so it needs a scope, and is
@@ -5358,12 +5379,7 @@ async fn run(app: &App, command: Command) -> Result<()> {
                     ops::start(graph, app.me, id, scope).await?;
                 }
                 let mut v = task_details(app, id).await?;
-                let messages: Vec<Value> = ops::messages_about(graph, "task", id)
-                    .await?
-                    .iter()
-                    .map(ops::json_of_message)
-                    .collect::<Result<_>>()?;
-                v["messages"] = Value::Array(with_authors(graph, messages).await?);
+                v["messages"] = Value::Array(messages_about_json(graph, "task", id).await?);
                 v["claimed"] = json!(claim);
                 app.print(v)
             }
@@ -5371,19 +5387,19 @@ async fn run(app: &App, command: Command) -> Result<()> {
                 let id = app.id(&id, &[Kind::Task]).await?;
                 let who = principal_for(app, Some(handle.trim_start_matches('@'))).await?;
                 ops::assign(graph, app.me, id, Some(who)).await?;
-                app.print_task(task_details(app, id).await?)
+                app.print_task(task_details(app, id).await?).await
             }
             TaskCommand::Unassign { id } => {
                 let id = app.id(&id, &[Kind::Task]).await?;
                 ops::assign(graph, app.me, id, None).await?;
-                app.print_task(task_details(app, id).await?)
+                app.print_task(task_details(app, id).await?).await
             }
             TaskCommand::Approve { id, note } => transition(app, &id, Verb::Approve, note.as_deref()).await,
             TaskCommand::Reject { id, reason } => transition(app, &id, Verb::Reject, Some(&reason)).await,
             TaskCommand::Start { id } => {
                 let id = app.id(&id, &[Kind::Task]).await?;
                 ops::start(graph, app.me, id, app.needed_scope().await?).await?;
-                app.print_task(task_details(app, id).await?)
+                app.print_task(task_details(app, id).await?).await
             }
             TaskCommand::Submit { id, evidence } => transition(app, &id, Verb::Submit, Some(&evidence)).await,
             TaskCommand::Accept { id, note } => transition(app, &id, Verb::Accept, note.as_deref()).await,
@@ -5415,7 +5431,7 @@ async fn run(app: &App, command: Command) -> Result<()> {
             }
             TaskCommand::Hold { id, reason } => {
                 let id = app.id(&id, &[Kind::Task]).await?;
-                ops::hold(graph, id, &reason).await?;
+                ops::hold(graph, app.me, id, &reason).await?;
                 app.print(task_json(app, id).await?)
             }
             TaskCommand::Release { id } => {
@@ -5428,14 +5444,9 @@ async fn run(app: &App, command: Command) -> Result<()> {
                 let mut v = task_json(app, id).await?;
                 let out = relations_named(graph, ops::relations_from(graph, id, None).await?, true).await?;
                 let inc = relations_named(graph, ops::relations_to(graph, id, None).await?, false).await?;
-                let messages: Vec<Value> = ops::messages_about(graph, "task", id)
-                    .await?
-                    .iter()
-                    .map(ops::json_of_message)
-                    .collect::<Result<_>>()?;
                 v["relations_out"] = Value::Array(out);
                 v["relations_in"] = Value::Array(inc);
-                v["messages"] = Value::Array(with_authors(graph, messages).await?);
+                v["messages"] = Value::Array(messages_about_json(graph, "task", id).await?);
                 with_scopes(graph, &mut v, id, false).await?;
                 app.print(v)
             }
@@ -5611,7 +5622,7 @@ async fn run(app: &App, command: Command) -> Result<()> {
                         let task = r.from_id()?;
                         out.push(match graph.follow::<(TaskView, TaskParts)>(task).await? {
                             Followed::Held { project, found, .. } => {
-                                let mut v = ops::json_of_task(&found, Some(&ops::readiness(graph, &found.0).await?))?;
+                                let mut v = json_of_task(graph, &found).await?;
                                 if let Whose::Other(p) = project {
                                     v["project"] = json!(p.name);
                                 }
@@ -5704,12 +5715,7 @@ async fn run(app: &App, command: Command) -> Result<()> {
                     }
                     v["also"] = Value::Object(more);
                 }
-                let messages: Vec<Value> = ops::messages_about(graph, "anchor", id)
-                    .await?
-                    .iter()
-                    .map(ops::json_of_message)
-                    .collect::<Result<_>>()?;
-                v["messages"] = Value::Array(with_authors(graph, messages).await?);
+                v["messages"] = Value::Array(messages_about_json(graph, "anchor", id).await?);
                 app.print(v)
             }
             AnchorCommand::List { path, against } => {
@@ -5732,12 +5738,7 @@ async fn run(app: &App, command: Command) -> Result<()> {
                     };
                     let mut v = ops::json_of_anchor(&a)?;
                     v["resolved"] = serde_json::to_value(&resolution)?;
-                    let messages: Vec<Value> = ops::messages_about(graph, "anchor", a.id())
-                        .await?
-                        .iter()
-                        .map(ops::json_of_message)
-                        .collect::<Result<_>>()?;
-                    v["messages"] = Value::Array(with_authors(graph, messages).await?);
+                    v["messages"] = Value::Array(messages_about_json(graph, "anchor", a.id()).await?);
                     out.push(v);
                 }
                 app.print(Value::Array(out))
@@ -6084,9 +6085,15 @@ async fn run(app: &App, command: Command) -> Result<()> {
             for read in &tasks {
                 let (t, _) = read;
                 let r = ops::readiness(graph, t).await?;
-                let mut v = ops::json_of_task(read, Some(&r))?;
+                // Read to be counted, a task's comments give the reason of its hold with no other read.
+                let messages = ops::messages_about(graph, "task", t.id()).await?;
+                let hold_reason = match ops::shown_status(t)? {
+                    ShownStatus::OnHold => hold::reason(&messages).with_context(|| reason_not_read(t.id()))?,
+                    _ => None,
+                };
+                let mut v = ops::json_of_task(read, Some(&r), hold_reason.as_deref())?;
                 with_scopes(graph, &mut v, t.id(), false).await?;
-                v["message_count"] = json!(ops::messages_about(graph, "task", t.id()).await?.len());
+                v["message_count"] = json!(messages.len());
                 nodes.push(v);
             }
             let relations: Vec<RelationView> = graph.fetch("status = 'accepted' OR status = 'proposed'").await?;
@@ -6875,21 +6882,19 @@ mod tests {
         assert!(refusal.contains(expected), "{refusal}");
     }
 
-    /// For people `fwd task show` names the hold a task carries as `hold: <reason>`, whatever its
-    /// status: on a task on hold, and on a finished one that keeps a hold a build from before D281
-    /// wrote, which no status shows. A task with no hold has no such line.
+    /// For people `fwd task show` gives the reason a task is on hold for as `hold: <reason>`. A task
+    /// that is not on hold, and one on hold for no reason that is known, has no such words.
     #[test]
-    fn a_tasks_text_names_the_hold_it_carries_whatever_its_status() {
-        let task = |status: &str, hold: Value| {
+    fn a_tasks_text_gives_the_reason_of_its_hold_where_it_has_one() {
+        let about = |status: &str, hold_reason: Value| {
             let id = EntityId::from_bytes([7; 32]).to_base64();
-            task_text(&json!({"id": id, "title": "Retry on disconnect", "status": status, "hold": hold}))
+            let task = json!({"id": id, "title": "Retry on disconnect", "status": status, "hold_reason": hold_reason});
+            task_text(&task).lines().nth(1).unwrap_or_default().to_string()
         };
-        for status in ["on_hold", "done"] {
-            let text = task(status, json!("waits for the merge of pull request 12"));
-            let about = text.lines().nth(1).unwrap_or_default();
-            assert_eq!(about, "unassigned · hold: waits for the merge of pull request 12", "{status}: {text}");
-        }
-        assert_eq!(task("open", Value::Null).lines().nth(1), Some("unassigned"));
+        let waits = json!("waits for the merge of pull request 12");
+        assert_eq!(about("on_hold", waits), "unassigned · hold: waits for the merge of pull request 12");
+        assert_eq!(about("on_hold", Value::Null), "unassigned");
+        assert_eq!(about("open", Value::Null), "unassigned");
     }
 
     /// The words of every command that runs (`task create`, `inbox` and `inbox pop`), for the

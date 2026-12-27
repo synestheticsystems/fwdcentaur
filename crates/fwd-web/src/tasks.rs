@@ -4,16 +4,18 @@
 //! task with its labels after its title, its scopes, its assignee and, when it has steps, how many
 //! are checked; and the task's panel, its full mode: its short id (a click copies the whole id),
 //! where it is worked and who is assigned (one control: `assignee.rs`), its labels (a box adds them
-//! and each pill's button takes one off: `labels.rs`), fields, readiness with its reasons, its
-//! steps (`steps.rs`), the lozenges of everything joined to it by a relation under "Relations"
-//! (`lozenges.rs`: the rulings it cites, what it depends on and what waits for it, its subtasks,
-//! where it came from, the messages that mention it, its code), the actions the transition table
-//! allows the acting principal right now (and Start where the start would be let through, which
-//! names a scope only for a task worked in none: `claim.rs`), and then the task's thread, the same
-//! rows a task row shows beneath itself (`task_row.rs`: its comments and the messages about it),
-//! with a comment box beneath it.
+//! and each pill's button takes one off: `labels.rs`), why it is on hold (`tasks/hold.rs`), fields,
+//! readiness with its reasons, its steps (`steps.rs`), the lozenges of everything joined to it by a
+//! relation under "Relations" (`lozenges.rs`: the rulings it cites, what it depends on and what
+//! waits for it, its subtasks, where it came from, the messages that mention it, its code), the
+//! actions the transition table allows the acting principal right now (and Start where the start
+//! would be let through, which names a scope only for a task worked in none: `claim.rs`), and then
+//! the task's thread, the same rows a task row shows beneath itself (`task_row.rs`: its comments
+//! and the messages about it), with a comment box beneath it.
 //! The "New task" button puts the form for a new task in the panel instead (`new_task.rs`).
 //! Actions run the same `fwd_core::ops` the CLI runs.
+
+mod hold;
 
 use crate::comment_box::{CommentBox, Subject};
 use crate::empty::{Empty, Nothing};
@@ -367,24 +369,21 @@ pub fn TaskDetail(id: EntityId) -> impl IntoView {
         }
     };
 
-    // The task's title, id, status and who made it, redrawn whenever the task changes. A task on
-    // hold says so by the pill of its hold, which gives the reason on hover, and has no other
-    // status to show; a hold an earlier build left on a task it does not park shows beside the
-    // status that task has.
+    let on_hold_for = hold::reason(id);
+
+    // The task's title, id, status and who made it, redrawn whenever the task changes.
     let head = move || {
         let Some((t, (title, _, _, _, priority, _))) = store::task(id) else {
             return view! { <Empty nothing=Nothing::Task(id)/> }.into_any();
         };
-        let status = ops::shown_status(&t).ok().filter(|status| *status != ShownStatus::OnHold);
-        let hold = t.hold().unwrap_or(None);
+        let status = ops::shown_status(&t).ok();
         let created_by = t.created_by().ok().and_then(|p| p.id().ok()).map(store::handle_of).unwrap_or_default();
         view! {
             <header class="detail-head">
                 <h3>{title.title().unwrap_or_default()}</h3>
                 <div class="pills">
                     <CopyId id=id/>
-                    {status.map(|s| view! { <span class=format!("pill status-{s}")>{fmt::status_label(s)}</span> })}
-                    {hold.map(|h| view! { <span class="pill hold" title=h>"on hold"</span> })}
+                    {status.map(|status| hold::status_pill(status, on_hold_for))}
                     {priority.priority().ok().flatten().map(|p| view! { <span class="pill">{format!("P{p}")}</span> })}
                     {t.needs_review().unwrap_or(false).then(|| view! { <span class="pill">"review required"</span> })}
                     {t.not_before().ok().flatten().map(|date| view! { <span class="pill">{not_before::words(date)}</span> })}
@@ -417,7 +416,6 @@ pub fn TaskDetail(id: EntityId) -> impl IntoView {
         let why = ops::text(why.reason()).unwrap_or_default();
         let done_when = ops::text(done_when.criteria()).unwrap_or_default();
         let evidence = context["evidence"].as_str().unwrap_or("").to_string();
-        let hold = t.hold().unwrap_or(None);
         let closed_reason = t.closed_reason().unwrap_or(None).filter(|note| !note.trim().is_empty());
 
         let prose = |label: &'static str, text: String| {
@@ -479,7 +477,7 @@ pub fn TaskDetail(id: EntityId) -> impl IntoView {
             {prose("Why", why)}
             {prose("Done when", done_when)}
             {prose("Evidence", evidence)}
-            {hold.map(|h| prose("On hold", h))}
+            {hold::section(on_hold_for)}
             // So that a closing note reads as the names of what it names: the note the task was
             // closed with, each whole id or handle in it drawn as the lozenge of what it names, as
             // the decision panel draws why a ruling closed (`decision_row::closing_section`; task

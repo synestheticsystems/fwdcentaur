@@ -24,7 +24,7 @@ async fn an_agents_tasks_stand_among_its_active_tasks_in_its_backlog_or_on_hold(
     }
     ops::transition(&t.alpha, t.lead, submitted, Verb::Submit, Some("commit 61d5e13, its tests")).await?;
     let reason = "waits for the merge of pull request 12";
-    ops::hold(&t.alpha, parked, reason).await?;
+    ops::hold(&t.alpha, t.lead, parked, reason).await?;
 
     // Each section of the tasks of the lead's group in alpha, the first: its rows' titles, each
     // with its first tag, which says its status, or under On Hold with the reason of its hold.
@@ -71,7 +71,7 @@ async fn a_subagent_is_not_doing_a_task_on_hold() -> Result<()> {
         anyhow::Ok(tags.iter().filter_map(|tag| tag["text"].as_str().map(str::to_string)).collect::<Vec<_>>())
     };
     assert_eq!(tags().await?, ["implementer", "alpha", "Retry on disconnect", "1 active task"]);
-    ops::hold(&t.alpha, task, "waits for the merge of pull request 12").await?;
+    ops::hold(&t.alpha, t.subagent, task, "waits for the merge of pull request 12").await?;
     assert_eq!(tags().await?, ["implementer", "alpha", "no active tasks"]);
     ops::release(&t.alpha, task).await?;
     assert_eq!(tags().await?, ["implementer", "alpha", "Retry on disconnect", "1 active task"]);
@@ -103,7 +103,7 @@ async fn a_task_a_retired_agent_left_on_hold_stays_in_the_view_until_it_is_finis
         ops::start(&t.alpha, t.subagent, started, None).await?;
     }
     let waits = "waits for the merge of pull request 12";
-    ops::hold(&t.alpha, parked, waits).await?;
+    ops::hold(&t.alpha, t.subagent, parked, waits).await?;
     ops::post_message(&t.alpha, t.subagent, "Is the backoff doubled?", MessagePriority::Next, asking(t.tester)).await?;
     ops::retire_principal(&t.alpha, "impl-sam").await?;
 
@@ -145,7 +145,7 @@ async fn a_task_a_retired_agent_left_on_hold_stays_in_the_view_until_it_is_finis
     assert_eq!(following.next().await, Some(left_tasks.clone()), "the task alone changed");
     assert_eq!(shown().await?.0, ["lead-sam", "lead-sam"], "finished, it is gone, and its agent's group with it");
 
-    ops::hold(&t.alpha, under_way, "waits for an agent to take it up").await?;
+    ops::hold(&t.alpha, t.lead, under_way, "waits for an agent to take it up").await?;
     assert_eq!(following.next().await, Some(left_tasks), "the task alone changed");
     let (groups, _, sections, rows) = shown().await?;
     assert_eq!((groups.len(), sections), (3, vec!["on_hold".to_string()]));

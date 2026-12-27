@@ -281,7 +281,8 @@ async fn the_ready_tasks_and_an_agents_assigned_ones_alike_in_the_rest_come_by_t
 
     let ready = ops::ready_tasks(&t.alpha, Some(agent)).await?;
     assert_eq!(ready.iter().map(|(task, _)| task.id()).collect::<Vec<_>>(), expected, "ready");
-    let extent = Extent { sections: vec![SectionKind::Assigned], ready_in: None, ready: 0, unread: 0 };
+    let extent =
+        Extent { sections: vec![SectionKind::Assigned], ready_in: None, ready: 0, unread: 0, hold_reasons: false };
     let held = working_set::read(&t.alpha, Holder::Principal(agent), &extent).await?;
     let assigned: Vec<EntityId> = held[0].sections[0].records.iter().map(|r| r.id).collect();
     assert_eq!(assigned, expected, "assigned");

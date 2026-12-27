@@ -91,7 +91,7 @@ const KEYS: [&str; 19] = [
     "created",
     "created_by",
     "done_when",
-    "hold",
+    "hold_reason",
     "id",
     "labels",
     "needs_review",

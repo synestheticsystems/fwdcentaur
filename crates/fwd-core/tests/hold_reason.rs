@@ -1,0 +1,322 @@
+//! The reason a task is on hold for, through the operations on an in-process durable node: the
+//! comment a hold writes, by whom and naming what, and what leaves none; which comment gives the
+//! reason where a task has several, one that is blank or one that does not read; and whom a hold and a
+//! release tell. What a hold does to its task is tested in hold.rs, and the commands in
+//! crates/fwd/tests/hold_reason.rs and task_hold.rs.
+
+use ankurah::property::{Json, Ref};
+use ankurah::{policy::DEFAULT_CONTEXT, Context, EntityId};
+use ankurah_storage_sqlite::SqliteStorageEngine;
+use anyhow::Result;
+use fwd_core::hold::{self, HELD};
+use fwd_core::model::*;
+use fwd_core::ops::{self, CreateTask, MOVE_KEY};
+use fwd_core::project_graph::{ProjectGraph, ProjectGraphError};
+use fwd_core::rules::{RuleError, Verb};
+use fwd_core::working_set::{self, Extent, Holder, Holding, RecordKind, SectionKind};
+use fwd_core::{durable, routing};
+use serde_json::{json, Value};
+
+/// Why the tasks here are put on hold.
+const REASON: &str = "waits for the merge of pull request 12";
+
+/// A project alone in a store in memory: the node's context, through which a test writes what no
+/// command does, the person who files its tasks, and the agent that does them.
+struct Project {
+    node: Context,
+    graph: ProjectGraph,
+    person: EntityId,
+    agent: EntityId,
+}
+
+async fn project() -> Result<Project> {
+    let store = SqliteStorageEngine::open_in_memory().await?;
+    let node = durable::open(store).await?.context_async(DEFAULT_CONTEXT).await?;
+    let graph = ProjectGraph::ensure(node.clone(), uuid::Uuid::new_v4(), "test").await?;
+    let person = ops::ensure_principal(&graph, "tester", "Tester", PrincipalKind::Human, None).await?;
+    let agent =
+        ops::ensure_principal(&graph, "impl-sam", "Sam", PrincipalKind::Agent, Some(AgentRole::Implementer)).await?;
+    Ok(Project { node, graph, person, agent })
+}
+
+impl Project {
+    /// A task the person files, titled `title`, and assigns to the agent.
+    async fn task(&self, title: &str) -> Result<EntityId> {
+        let spec = CreateTask { title: title.into(), ..Default::default() };
+        let task = ops::create_task(&self.graph, self.person, spec).await?;
+        ops::assign(&self.graph, self.person, task, Some(self.agent)).await?;
+        Ok(task)
+    }
+
+    async fn view(&self, task: EntityId) -> Result<TaskView> {
+        Ok(self.graph.get(task).await?)
+    }
+
+    /// The reason `task` is on hold for, as a reader is given it.
+    async fn reason(&self, task: EntityId) -> Result<Option<String>> {
+        Ok(hold::reason_of(&self.graph, &self.view(task).await?).await?)
+    }
+
+    /// The comments on `task`, oldest first.
+    async fn comments(&self, task: EntityId) -> Result<Vec<MessageView>> {
+        ops::messages_about(&self.graph, "task", task).await
+    }
+
+    /// A comment on `task` by the person that records a hold, its text `reason`, written at `created`,
+    /// as no command writes one: the unit that puts a task on hold gives each the time it is written,
+    /// and refuses a blank one.
+    async fn records_a_hold(&self, task: EntityId, reason: &str, created: i64) -> Result<EntityId> {
+        let trx = self.graph.begin();
+        let id = trx.create(&self.comment(task, reason, created)).await?.id();
+        trx.commit().await?;
+        Ok(id)
+    }
+
+    fn comment(&self, task: EntityId, reason: &str, created: i64) -> Message {
+        Message {
+            project: self.graph.project(),
+            author: Ref::new(self.person),
+            created,
+            content: reason.into(),
+            priority: MessagePriority::Next,
+            status: MessageStatus::Active,
+            task: Some(Ref::new(task)),
+            anchor: None,
+            scope: None,
+            decision: None,
+            reply_to: None,
+            thread: None,
+            context: Json::new(json!({ MOVE_KEY: HELD })),
+            resolved_by: None,
+            resolved: None,
+            edited: None,
+            edited_by: None,
+        }
+    }
+
+    /// What the agent is assigned, with the reasons of its holds or without.
+    async fn assigned(&self, hold_reasons: bool) -> Result<Holding> {
+        let extent =
+            Extent { sections: vec![SectionKind::Assigned], ready_in: None, ready: 0, unread: 0, hold_reasons };
+        let mut held = working_set::read(&self.graph, Holder::Principal(self.agent), &extent).await?;
+        Ok(held.remove(0))
+    }
+}
+
+/// `m`'s author, the move it names, and its text.
+fn said(m: &MessageView) -> Result<(EntityId, Value, String)> {
+    let context: Value = m.context()?.into();
+    Ok((m.author()?.id()?, context, ops::text(m.content())?))
+}
+
+/// A hold writes one comment on its task, by whoever ran it, naming the move `held`, its text the reason
+/// alone, trimmed and with nothing before it, each reference in it stored as a post stores one and
+/// joined to what it names; a reason that begins as another move's comment does keeps its words. It is
+/// what a reader is given, whole.
+#[tokio::test]
+async fn a_hold_writes_one_comment_whose_text_is_the_reason_alone() -> Result<()> {
+    let p = project().await?;
+    let (task, other) = (p.task("Draw the panel").await?, p.task("Name the page").await?);
+    let typed = format!("  Held: waits for [[{}]], says @tester\n", &other.to_base64()[..8]);
+    ops::hold(&p.graph, p.agent, task, &typed).await?;
+    let stored = format!("Held: waits for [[{}]], says [[{}]]", other.to_base64(), p.person.to_base64());
+    let comments = p.comments(task).await?;
+    let [comment] = &comments[..] else { panic!("one comment, not {}", comments.len()) };
+    assert_eq!(said(comment)?, (p.agent, json!({"move": "held"}), stored.clone()));
+    let mentions = ops::relations_from(&p.graph, comment.id(), Some(RelationKind::Mention)).await?;
+    let mut named = mentions.iter().map(|r| Ok(r.to_id()?)).collect::<Result<Vec<_>>>()?;
+    named.sort_by_key(|id| *id != other);
+    assert_eq!(named, [other, p.person]);
+    assert_eq!(p.reason(task).await?, Some(stored));
+    Ok(())
+}
+
+/// A reason that is blank, one that names something that is not there, and a hold of a task that is
+/// neither open nor in progress each leave the task and its comments exactly as they were, on a task
+/// that has no hold and on one that has.
+#[tokio::test]
+async fn a_hold_that_is_refused_leaves_the_task_and_its_comments_as_they_were() -> Result<()> {
+    let p = project().await?;
+    let task = p.task("Draw the panel").await?;
+    let stands = async || {
+        let view = p.view(task).await?;
+        let comments = p.comments(task).await?.iter().map(said).collect::<Result<Vec<_>>>()?;
+        anyhow::Ok((view.status()?, view.hold()?, view.updated()?, comments))
+    };
+    for _ in 0..2 {
+        let before = stands().await?;
+        for blank in ["", " \n "] {
+            let refused = ops::hold(&p.graph, p.agent, task, blank).await.unwrap_err();
+            assert_eq!(refused.downcast_ref(), Some(&RuleError::HoldWithoutReason), "{refused:#}");
+        }
+        let refused = ops::hold(&p.graph, p.agent, task, "waits for [[zzzzzzzz]]").await.unwrap_err();
+        assert!(refused.to_string().contains("zzzzzzzz"), "{refused:#}");
+        assert_eq!(stands().await?, before);
+        ops::hold(&p.graph, p.agent, task, REASON).await?;
+    }
+    ops::transition(&p.graph, p.person, task, Verb::Done, None).await?;
+    let before = stands().await?;
+    assert!(ops::hold(&p.graph, p.agent, task, REASON).await.is_err());
+    assert_eq!(stands().await?, before);
+    Ok(())
+}
+
+/// Of the comments that record a task's holds, the latest gives the reason, by when it was written, and
+/// of two written in one millisecond the one with the later id, whatever order they are handed in; a
+/// comment that records no hold gives none, however late.
+#[tokio::test]
+async fn the_latest_comment_of_a_hold_gives_the_reason_whatever_order_they_come_in() -> Result<()> {
+    let p = project().await?;
+    let task = p.task("Draw the panel").await?;
+    p.records_a_hold(task, "the first", 10).await?;
+    let mut alike = [p.records_a_hold(task, "one", 20).await?, p.records_a_hold(task, "another", 20).await?];
+    alike.sort();
+    let returned =
+        Message { context: Json::new(json!({ MOVE_KEY: "returned" })), ..p.comment(task, "Returned: no", 30) };
+    let trx = p.graph.begin();
+    trx.create(&returned).await?;
+    trx.create(&Message { context: Json::new(json!({})), ..p.comment(task, "a remark", 40) }).await?;
+    trx.commit().await?;
+
+    let mut comments = p.comments(task).await?;
+    let later = ops::text(p.graph.get::<MessageView>(alike[1]).await?.content())?;
+    for _ in 0..comments.len() {
+        comments.rotate_left(1);
+        assert_eq!(hold::reason(&comments)?, Some(later.clone()));
+        comments.reverse();
+        assert_eq!(hold::reason(&comments)?, Some(later.clone()));
+        comments.reverse();
+    }
+    assert_eq!(hold::reason(&comments[..0])?, None, "no comment, no reason");
+    Ok(())
+}
+
+/// Where the latest comment of a task's holds is blank the task is on hold for no reason, and an earlier
+/// hold's is not given in its place: for an empty text, which its getter reads as missing, as for one of
+/// spaces.
+#[tokio::test]
+async fn a_blank_latest_comment_gives_no_reason_and_not_an_earlier_ones() -> Result<()> {
+    let p = project().await?;
+    for blank in ["", " \n "] {
+        let task = p.task("Draw the panel").await?;
+        ops::hold(&p.graph, p.agent, task, REASON).await?;
+        p.records_a_hold(task, blank, i64::MAX).await?;
+        assert_eq!(p.reason(task).await?, None, "{blank:?}");
+    }
+    Ok(())
+}
+
+/// A task that is not on hold has no reason, whatever comments its holds left: one released, and one
+/// moved on.
+#[tokio::test]
+async fn a_task_released_or_moved_on_has_no_reason_of_a_hold() -> Result<()> {
+    let p = project().await?;
+    let (released, done) = (p.task("Draw the panel").await?, p.task("Name the page").await?);
+    for task in [released, done] {
+        ops::hold(&p.graph, p.agent, task, REASON).await?;
+        assert_eq!(p.reason(task).await?.as_deref(), Some(REASON));
+    }
+    ops::release(&p.graph, released).await?;
+    ops::transition(&p.graph, p.person, done, Verb::Done, None).await?;
+    for task in [released, done] {
+        assert_eq!(p.reason(task).await?, None);
+        assert_eq!(p.comments(task).await?.len(), 1, "its comment stays");
+    }
+    Ok(())
+}
+
+/// A message that leaves out when it was written: a component of the name of
+/// `fwd_core::model::Message`, so that it is read as one, with fewer properties.
+mod sparse {
+    use ankurah::property::{Json, Ref};
+    use ankurah::Component;
+    use fwd_core::model::{MessagePriority, MessageStatus, Principal, Project, Task};
+    use serde::{Deserialize, Serialize};
+
+    #[derive(Component, Debug, Clone, Serialize, Deserialize)]
+    #[component(no_ffi)]
+    pub struct Message {
+        pub project: Ref<Project>,
+        pub author: Ref<Principal>,
+        #[active_type(YrsString)]
+        pub content: String,
+        #[active_type(LWW)]
+        pub priority: MessagePriority,
+        #[active_type(LWW)]
+        pub status: MessageStatus,
+        pub task: Option<Ref<Task>>,
+        pub context: Json,
+    }
+}
+
+/// A comment of a hold that does not read is an error and never no reason. What the agent is assigned,
+/// read with the reasons of its holds, says that the task could not be read, and lists the others; read
+/// without them, as `fwd context` reads it, it meets no comment and lists the task as on hold.
+#[tokio::test]
+async fn a_comment_of_a_hold_that_does_not_read_is_an_error_and_its_task_is_said_to_be_unreadable() -> Result<()> {
+    let p = project().await?;
+    let (task, other) = (p.task("Draw the panel").await?, p.task("Name the page").await?);
+    for task in [task, other] {
+        ops::hold(&p.graph, p.agent, task, REASON).await?;
+    }
+    let trx = p.node.begin();
+    trx.create(&sparse::Message {
+        project: p.graph.project(),
+        author: Ref::new(p.agent),
+        content: "waits for a name".into(),
+        priority: MessagePriority::Next,
+        status: MessageStatus::Active,
+        task: Some(Ref::new(task)),
+        context: Json::new(json!({ MOVE_KEY: HELD })),
+    })
+    .await?;
+    trx.commit().await?;
+
+    let refused = hold::reason_of(&p.graph, &p.view(task).await?).await.expect_err("it does not read");
+    assert!(matches!(refused, ProjectGraphError::Property(_)), "{refused:?}");
+
+    let held = p.assigned(true).await?;
+    let assigned = &held.sections[0];
+    assert_eq!((assigned.unreadable.clone(), assigned.total), (vec![task], 1));
+    assert_eq!((assigned.records[0].id, assigned.records[0].hold_reason()), (other, Some(REASON)));
+    let mut on_hold = held.on_hold.clone();
+    on_hold.sort_by_key(|id| *id != task);
+    assert_eq!(on_hold, [task, other], "both are on hold, read or not");
+
+    let held = p.assigned(false).await?;
+    let assigned = &held.sections[0];
+    assert!(assigned.unreadable.is_empty() && held.on_hold.is_empty());
+    assert_eq!(assigned.total, 2);
+    for r in &assigned.records {
+        let on_hold = RecordKind::Task { status: Some(fwd_core::rules::ShownStatus::OnHold), hold_reason: None };
+        assert_eq!(r.kind, on_hold);
+    }
+    Ok(())
+}
+
+/// A hold tells whom a comment on its task tells, by its comment: the task's assignee and whomever the
+/// reason names, and never whoever ran it. The change of the task tells no one, nor does a release,
+/// which writes no comment.
+#[tokio::test]
+async fn a_hold_tells_whom_a_comment_tells_and_a_release_tells_no_one() -> Result<()> {
+    let p = project().await?;
+    let ines = ops::ensure_principal(&p.graph, "ines", "Ines", PrincipalKind::Human, None).await?;
+    let task = p.task("Draw the panel").await?;
+    let before = p.view(task).await?.status()?;
+    let told = async |task: EntityId| -> Result<Vec<(EntityId, NotificationType)>> {
+        let mut planned = Vec::new();
+        for m in p.comments(task).await? {
+            planned.extend(routing::plan_for_message(&p.graph, &m).await?);
+        }
+        planned.extend(routing::plan_for_task_status(&p.graph, &p.view(task).await?, before, Some(p.person)).await?);
+        let mut told: Vec<_> = planned.iter().map(|plan| (plan.recipient, plan.notification_type)).collect();
+        told.sort_by_key(|(who, _)| *who != p.agent);
+        Ok(told)
+    };
+    ops::hold(&p.graph, p.person, task, "waits for @ines to rule on the name, says @tester").await?;
+    let by_the_hold = [(p.agent, NotificationType::TaskCommented), (ines, NotificationType::Mentioned)];
+    assert_eq!(told(task).await?, by_the_hold);
+    ops::release(&p.graph, task).await?;
+    assert_eq!(told(task).await?, by_the_hold, "the release adds nothing");
+    Ok(())
+}

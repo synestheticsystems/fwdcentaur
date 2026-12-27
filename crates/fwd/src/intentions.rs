@@ -142,7 +142,7 @@ pub(crate) async fn intention(app: &App, command: IntentionCommand) -> Result<()
         IntentionCommand::List { active: true } => {
             // The principals `fwd context` reads for the caller, in every project, without their
             // sections.
-            let principals = Extent { sections: Vec::new(), ready_in: None, ready: 0, unread: 0 };
+            let principals = Extent { sections: Vec::new(), ready_in: None, ready: 0, unread: 0, hold_reasons: false };
             let (mut listed, mut active, mut unreadable) = (HashSet::new(), Vec::new(), Vec::new());
             for h in working_set::read(graph, app.holder(), &principals).await? {
                 for Assigned { id, intention: assigned, .. } in intentions::assigned_to(graph, h.principal).await? {

@@ -105,6 +105,7 @@ fn holding(n: u8, handle: &str, agent: &str, sections: Vec<Section>, unread: usi
         role: Some(AgentRole::Lead),
         subject: Some(format!("claude-code:s1/{agent}")),
         sections,
+        on_hold: Vec::new(),
     }
 }
 

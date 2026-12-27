@@ -389,14 +389,14 @@ async fn a_lead_and_its_implementer_work_through_the_endpoint_as_themselves() ->
     let why = refused(&client, Some(worker.meta()), "task_hold", json!({"id": first_id, "reason": " "})).await?;
     assert!(why.contains("hold needs a note saying why"), "a hold for no reason is refused: {why}");
     let held = ok(&client, &worker, "task_hold", json!({"id": first_id, "reason": waits})).await?;
-    assert_eq!((&held["status"], &held["hold"]), (&json!("on_hold"), &json!(waits)), "{held}");
+    assert_eq!((&held["status"], &held["hold_reason"]), (&json!("on_hold"), &json!(waits)), "{held}");
     for (status, lists_it) in [("on_hold", true), ("in_progress", false)] {
         let listed = ok(&client, &worker, "task_list", json!({"status": status})).await?;
         let ids: Vec<&str> = listed.as_array().into_iter().flatten().filter_map(|t| t["id"].as_str()).collect();
         assert_eq!(ids.contains(&first_id.as_str()), lists_it, "the tasks that are {status}: {listed}");
     }
     let released = ok(&client, &worker, "task_release", json!({"id": first_id})).await?;
-    assert_eq!((&released["status"], &released["hold"]), (&json!("in_progress"), &Value::Null), "{released}");
+    assert_eq!((&released["status"], &released["hold_reason"]), (&json!("in_progress"), &Value::Null), "{released}");
     // The daemon's routing service tells the lead a moment after the question is written.
     let listed = until(
         || ok(&client, &lead, "inbox", json!({"unread": true})),

@@ -1,12 +1,13 @@
 //! The live forms of the reads of what an agent holds (`ProjectGraph::query_unfinished_tasks_assigned_to`,
 //! `query_unfinished_tasks_assigned_to_any`, `query_open_questions_by`, `query_open_questions_to`,
-//! `query_answers_to`), over two projects of one node: each holds what its read reads, by the
-//! principal's id, several principals' or the question's, wherever the records are, and lets a
-//! record go once it no longer matches, so that a view following a session hears of what was
-//! added, changed or closed in any project; and the live form of following an id one of those
-//! records holds (`query_followed`), which holds the record that id names.
+//! `query_answers_to`, `query_messages_about`), over two projects of one node: each holds what its
+//! read reads, by the principal's id, several principals', the question's or the task's, wherever the
+//! records are, and lets a record go once it no longer matches, so that a view following a session
+//! hears of what was added, changed or closed in any project; and the live form of following an id
+//! one of those records holds (`query_followed`), which holds the record that id names.
 
-use ankurah::signals::Peek;
+use ankurah::changes::{ChangeSet, ItemChange};
+use ankurah::signals::{Peek, Subscribe};
 use ankurah::{policy::DEFAULT_CONTEXT, EntityId, LiveQuery, View};
 use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::Result;
@@ -149,6 +150,38 @@ async fn the_answers_in_a_questions_thread_are_followed_wherever_they_are_writte
         ops::post_message(&t.beta, t.person, "No: the pane links there.", MessagePriority::Next, again).await?;
     ops::post_message(&t.beta, t.person, "Another thread.", MessagePriority::Next, MessageContext::default()).await?;
     assert_eq!(held(&answers).await?, ids(&[first, second]));
+    Ok(())
+}
+
+/// The comments on a task are followed wherever they are written: a hold's, which the task's own live
+/// read hears of only as its status changes, is among them, and an edit of it, which changes nothing of
+/// the task, is told; a comment on another task is not among them.
+#[tokio::test]
+async fn the_comments_on_a_task_are_followed_and_an_edit_of_one_is_told() -> Result<()> {
+    let t = two().await?;
+    let create = |title: &str| CreateTask { title: title.into(), ..Default::default() };
+    let task = ops::create_task(&t.alpha, t.agent, create("Cap the backoff")).await?;
+    let other = ops::create_task(&t.alpha, t.agent, create("Another")).await?;
+    let comments = t.beta.query_messages_about("task", task)?;
+    assert_eq!(held(&comments).await?, ids(&[]));
+    ops::hold(&t.alpha, t.agent, other, "waits for nothing here").await?;
+    ops::hold(&t.alpha, t.agent, task, "waits for the merge").await?;
+    let comment = ops::messages_about(&t.alpha, "task", task).await?.remove(0).id();
+    assert_eq!(held(&comments).await?, ids(&[comment]));
+
+    let changed = t.alpha.get::<TaskView>(task).await?.updated()?;
+    let (told, mut edits) = tokio::sync::mpsc::unbounded_channel();
+    let _telling = comments.subscribe(move |changes: ChangeSet<MessageView>| {
+        for change in &changes.changes {
+            if let ItemChange::Update { item, .. } = change {
+                let _ = told.send(ops::text(item.content()).ok());
+            }
+        }
+    });
+    ops::edit_message(&t.alpha, t.agent, comment, "waits for the review").await?;
+    let edit = tokio::time::timeout(std::time::Duration::from_secs(60), edits.recv()).await?;
+    assert_eq!(edit.flatten().as_deref(), Some("waits for the review"));
+    assert_eq!(t.alpha.get::<TaskView>(task).await?.updated()?, changed, "the task is as it was");
     Ok(())
 }
 

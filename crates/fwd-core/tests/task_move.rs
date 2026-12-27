@@ -213,7 +213,7 @@ async fn filed(t: &Two) -> Result<Filed> {
 async fn a_moved_task_takes_what_belongs_to_it_and_leaves_what_does_not() -> Result<()> {
     let t = two().await?;
     let f = filed(&t).await?;
-    let before = ops::json_of_task(&t.alpha.get::<(TaskView, TaskParts)>(f.task).await?, None)?;
+    let before = ops::json_of_task(&t.alpha.get::<(TaskView, TaskParts)>(f.task).await?, None, None)?;
 
     let moved =
         moving(&t, &t.alpha, t.daniel, &[f.task], to_beta(&t).await?, Some("it is beta's work")).await?.remove(0);
@@ -225,7 +225,7 @@ async fn a_moved_task_takes_what_belongs_to_it_and_leaves_what_does_not() -> Res
         "the comment, its reply and the note; worked_in, depends_on, cites, the mention and the note's step_of"
     );
     assert_eq!((moved.taken_off.as_slice(), moved.worked_in.as_slice()), (&[t.inbox][..], &[t.commons][..]));
-    let after = ops::json_of_task(&t.beta.get::<(TaskView, TaskParts)>(f.task).await?, None)?;
+    let after = ops::json_of_task(&t.beta.get::<(TaskView, TaskParts)>(f.task).await?, None, None)?;
     assert_eq!(after, before, "every field unchanged");
     for message in [f.comment, f.reply, f.step_note] {
         assert_eq!(project_of::<MessageView>(&t, message).await?, "beta");

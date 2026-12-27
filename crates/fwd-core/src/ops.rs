@@ -6,6 +6,7 @@
 //! checklist (`rules::can_remove_step`).
 
 use crate::former_ids::FormerIds;
+pub use crate::hold::{hold, release};
 use crate::model::*;
 use crate::naming;
 pub use crate::project_graph::text;
@@ -2509,8 +2510,9 @@ pub async fn transition(
         m.closed()?.set(&None)?;
         m.closed_reason()?.set(&None)?;
     }
-    if let Some((opening, reason)) = &reason {
-        transition_comment(&trx, by, task, opening, reason).await?;
+    if let Some((opening, reason)) = reason {
+        let content = format!("{opening}: {}", reason.text);
+        transition_comment(&trx, by, task, &opening.to_lowercase(), content, &reason.named).await?;
     }
     trx.commit().await?;
     Ok(next)
@@ -2534,17 +2536,20 @@ fn transition_opening(verb: Verb) -> Option<&'static str> {
     }
 }
 
-/// Records why a task's status moved, in the move's own transaction `trx`: the comment on `task` by
-/// `author`, "Returned: <what should change>", naming the move in `context.move`, with a `mention`
-/// relation to each thing the reason names, as a decision's move records its reason
-/// ([`decision_comment`]). It is a comment on the task like any other, so routing tells the task's
-/// assignee and its scope's triage agent of it (`agents-and-inbox.md`, rule 2), never its author.
-async fn transition_comment(
+/// Records why a task moved, in the move's own transaction `trx`: the comment on `task` by `author`
+/// naming the move `mv` in its `context.move`, its text `content` (which holds the reason's: after the
+/// word the move opens it with, "Returned: <what should change>", and for a hold alone), with a
+/// `mention` relation to each thing the reason names (`named`), as a decision's move records its
+/// reason ([`decision_comment`]). It is a comment on the task like any other, so routing tells the
+/// task's assignee and its scope's triage agent of it (`agents-and-inbox.md`, rule 2), never its
+/// author.
+pub(crate) async fn transition_comment(
     trx: &ProjectTransaction,
     author: EntityId,
     task: EntityId,
-    opening: &str,
-    reason: &MoveReason,
+    mv: &str,
+    content: String,
+    named: &[EntityId],
 ) -> Result<EntityId> {
     let t = now();
     let id = trx
@@ -2552,7 +2557,7 @@ async fn transition_comment(
             project: trx.project(),
             author: Ref::new(author),
             created: t,
-            content: format!("{opening}: {}", reason.text),
+            content,
             priority: MessagePriority::Next,
             status: MessageStatus::Active,
             task: Some(Ref::new(task)),
@@ -2561,7 +2566,7 @@ async fn transition_comment(
             decision: None,
             reply_to: None,
             thread: None,
-            context: Json::new(json!({ MOVE_KEY: opening.to_lowercase() })),
+            context: Json::new(json!({ MOVE_KEY: mv })),
             resolved_by: None,
             resolved: None,
             edited: None,
@@ -2569,7 +2574,7 @@ async fn transition_comment(
         })
         .await?
         .id();
-    write_mentions(trx, author, id, &reason.named, WrittenBy::Post, t).await?;
+    write_mentions(trx, author, id, named, WrittenBy::Post, t).await?;
     Ok(id)
 }
 
@@ -2583,40 +2588,6 @@ fn end_hold(view: &TaskView, task: &TaskMut) -> Result<()> {
     if view.hold()?.is_some() {
         task.hold()?.set(&None)?;
     }
-    Ok(())
-}
-
-/// Puts `task` on hold for `reason`, or gives the hold it has another reason: the task is on hold
-/// until it is released or moved (D281, "A task on hold has the status on hold: it is in progress
-/// nowhere"). Its stored status stays, so that a release returns it to where it was. Refused,
-/// saying what its status is, unless the task is open or in progress, and for a blank reason
-/// (`rules::can_hold`). It records no one and tells no one.
-pub async fn hold(graph: &ProjectGraph, task: EntityId, reason: &str) -> Result<()> {
-    let view: TaskView = graph.get(task).await?;
-    rules::can_hold(view.status()?, reason)?;
-    let trx = graph.begin();
-    let m = trx.edit(&view)?;
-    m.hold()?.set(&Some(reason.to_string()))?;
-    m.updated()?.set(&now())?;
-    trx.commit().await?;
-    Ok(())
-}
-
-/// Ends the hold of `task` and leaves its stored status, so that the task is again what it was
-/// before the hold: one put on hold while in progress is in progress again, with the assignee it
-/// has. It ends a hold whatever the task's status, the hold a build from before D281 left on a
-/// task that is neither open nor in progress too, and changes nothing on a task that has none. It
-/// records no one and tells no one.
-pub async fn release(graph: &ProjectGraph, task: EntityId) -> Result<()> {
-    let view: TaskView = graph.get(task).await?;
-    if view.hold()?.is_none() {
-        return Ok(());
-    }
-    let trx = graph.begin();
-    let m = trx.edit(&view)?;
-    m.hold()?.set(&None)?;
-    m.updated()?.set(&now())?;
-    trx.commit().await?;
     Ok(())
 }
 
@@ -4147,7 +4118,8 @@ pub fn governs(decision: &DecisionView) -> Result<Option<EntityId>> {
 /// The key in a message's `context` naming the move whose reason the message gives: on a decision
 /// (`accepted`, `rejected`, `superseded` or `repealed`), so routing tells a move's reason from any
 /// other comment on the decision; on a task (`returned`, `rejected`, `cancelled`, `reopened` or
-/// `rejustified`: [`transition`]), so a reader tells why it moved from a comment about the work.
+/// `rejustified`: [`transition`]; `held`, by which the reason of a hold is found: `hold::reason`), so a
+/// reader tells why it moved from a comment about the work.
 pub const MOVE_KEY: &str = "move";
 
 /// A move's reason as the comment that records it stores it: the note, trimmed, with each inline
@@ -4464,10 +4436,12 @@ pub async fn author_of(graph: &ProjectGraph, id: EntityId) -> Result<Option<Enti
 // JSON projections for the CLI
 
 /// A task as the CLI prints it: `status` is the status it is shown with ([`shown_status`]),
-/// `on_hold` for a task on hold, and `hold` the reason its record holds, of whatever status.
+/// `on_hold` for a task on hold, and `hold_reason` the reason of its hold, which `hold::reason_of`
+/// reads, as its comment stores it.
 pub fn json_of_task(
     (t, (title, what, why, done_when, priority, labels)): &(TaskView, TaskParts),
     readiness: Option<&Readiness>,
+    hold_reason: Option<&str>,
 ) -> Result<Value> {
     Ok(json!({
         "id": t.id().to_base64(),
@@ -4478,7 +4452,7 @@ pub fn json_of_task(
         "done_when": text(done_when.criteria())?,
         "needs_review": t.needs_review()?,
         "assignee": assignee_of(t)?.map(|a| a.to_base64()),
-        "hold": t.hold()?,
+        "hold_reason": hold_reason,
         "not_before": t.not_before()?,
         "priority": priority.priority()?,
         "labels": Value::from(labels.labels()?),

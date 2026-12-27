@@ -190,8 +190,8 @@ pub struct Row {
     /// row.
     pub about: Option<About>,
     /// The first words of the reason of its hold, plain text on one line, for a task shown on hold;
-    /// none for any other row, and none for a hold an earlier build stored with a blank reason. The
-    /// first of `lines` gives the reason whole.
+    /// none for any other row, and none for a hold with no reason or a blank one. The first of `lines`
+    /// gives the reason whole.
     pub hold_reason: Option<String>,
     /// What the row is tagged with, one of them, the only one with an `at`, saying when it was last
     /// touched: a question's is the tag that says when it was asked, while it stands as it was
@@ -353,14 +353,15 @@ pub struct Held {
     quoted: Vec<EntityId>,
 }
 
-/// What a working set is read for the view: no ready tasks, and the unread notifications counted
-/// rather than listed.
+/// What a working set is read for the view: no ready tasks, the unread notifications counted rather
+/// than listed, and the tasks on hold with their reasons.
 fn extent() -> Extent {
     Extent {
         sections: vec![SectionKind::AskedOfYou, SectionKind::YouAsked, SectionKind::Assigned, SectionKind::Unread],
         ready_in: None,
         ready: 0,
         unread: 0,
+        hold_reasons: true,
     }
 }
 
@@ -452,10 +453,11 @@ impl Held {
     /// The live queries whose changes can change the view: the projects, the records of the
     /// conversation the view was asked for by, where it was asked for by one, which say the
     /// session it belongs to ([`Held::conversation_records`]), each project's principals bound to the
-    /// session, each principal's working set, the tasks of the session's retired principals, read
-    /// at once, the threads of the questions asked of the person, the task each question is about,
-    /// the intentions assigned to the principals of the session's own thread, each of those
-    /// intentions with the relations that join its quotations to it, and each record they join.
+    /// session, each principal's working set, with the comments on its tasks on hold, the tasks of the
+    /// session's retired principals, read at once, with the comments on those they left on hold, the
+    /// threads of the questions asked of the person, the task each question is about, the intentions
+    /// assigned to the principals of the session's own thread, each of those intentions with the
+    /// relations that join its quotations to it, and each record they join.
     pub fn live_reads(&self) -> BTreeSet<LiveRead> {
         let mut reads = BTreeSet::from([LiveRead::Projects]);
         reads.extend(self.conversation_records.clone());
@@ -479,6 +481,7 @@ impl Held {
         if !self.retired.is_empty() {
             reads.insert(LiveRead::TasksAssignedToAny(self.retired.clone()));
         }
+        reads.extend(self.left_on_hold.iter().flat_map(Holding::live_hold_reasons));
         reads.extend(
             self.assigned.iter().flat_map(|id| [LiveRead::AssignedIntention(*id), LiveRead::QuotationsOf(*id)]),
         );
@@ -693,9 +696,9 @@ impl Held {
     /// `r`, a task assigned to `h`'s principal, as a row tagged by the status it is shown with. One
     /// on hold stands under a heading that says so, and no tag of its says it again: the row
     /// carries the first words of the reason of its hold ([`Row::hold_reason`]), its references
-    /// named, and a line before its own text gives the reason whole; a hold an earlier build stored
-    /// with a blank reason has neither. Its last tag says when it was last touched: when it last
-    /// changed, which is no earlier than its assignment to the principal.
+    /// named, and a line before its own text gives the reason whole; a hold with no reason, or a blank
+    /// one, has neither. Its last tag says when it was last touched: when it last changed, which is no
+    /// earlier than its assignment to the principal.
     fn task_row(&self, h: &Holding, r: &Record, status: ShownStatus, page: &str) -> Row {
         let reason = match status {
             ShownStatus::OnHold => r.hold_reason().map(str::trim).filter(|reason| !reason.is_empty()),

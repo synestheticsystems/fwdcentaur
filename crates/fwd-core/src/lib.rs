@@ -28,6 +28,7 @@ pub mod durable;
 pub mod file_mention;
 pub mod former_ids;
 pub mod guidance;
+pub mod hold;
 pub mod intentions;
 pub mod labels;
 pub mod live_read;
