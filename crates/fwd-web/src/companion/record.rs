@@ -78,7 +78,8 @@ fn row_in(document: &Document, section: ListKind, id: EntityId) -> Option<&Row> 
 }
 
 /// The record `id`, a question or a task, as `row` says it: opened, its words, then a question's
-/// Answer where the document offers one, its short id, and the link to its page where it has one.
+/// Answer where the document offers one, and, on the line of the Answer's button where it has one,
+/// its short id and the link to its page.
 #[component]
 fn QuestionOrTask(
     doc: Signal<Option<Document>>,
@@ -103,10 +104,10 @@ fn QuestionOrTask(
                 <div class="record-body">
                     <Words row=row/>
                     {move || match answer.get() {
-                        // The Answer's own footer holds the link to the question's page.
+                        // The Answer's own footer holds the question's short id and the link to its
+                        // page.
                         Some((label, input)) => view! {
                             <Answer question=id title=title.into() label=label input=input writing=opened link=link.into()/>
-                            <div class="record-footer"><CopyId id=id/></div>
                         }
                         .into_any(),
                         None => view! {
@@ -227,7 +228,7 @@ fn about_look(about: &About, page: Option<&str>) -> (&'static str, Option<String
 }
 
 /// A record's words, as `row` says them: its lines, less one its title gave way to, and an
-/// intention's attribution at the right.
+/// intention's attribution, which the stylesheet sets at the right of their last line.
 #[component]
 pub(super) fn Words(row: Memo<Option<Row>>) -> impl IntoView {
     let lines = Memo::new(move |_| {
@@ -306,7 +307,7 @@ fn Age(ms: i64) -> impl IntoView {
     }
 }
 
-/// Whose words an intention holds and when they were last written down, at the right, smaller.
+/// Whose words an intention holds and when they were last written down, smaller.
 #[component]
 fn Attribution(byline: Byline) -> impl IntoView {
     view! {

@@ -106,8 +106,12 @@ pub fn Respond(intention: EntityId, offer: Offer, holders: Signal<Vec<String>>) 
                     <button type="submit" class="btn primary" disabled=move || sending.get() || !connected.get()>
                         {move || if sending.get() { "Sending…" } else { "Send" }}
                     </button>
+                    // Away while a response is sent, when Enter sends no other and a narrow pane has
+                    // no room for it beside Sending….
+                    <span class="keyboard-hint" id=keys_hint hidden=move || sending.get()>
+                        "Enter sends · Shift+Enter for a new line"
+                    </span>
                 </div>
-                <p class="keyboard-hint" id=keys_hint>"Enter sends · Shift+Enter for a new line"</p>
                 {move || why.get().map(|why| view! { <p class="action-status error" role="status">{why}</p> })}
             </form>
         </div>

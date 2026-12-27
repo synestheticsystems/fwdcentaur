@@ -758,6 +758,9 @@ table.list.decisions td.title { width: 34%; }
 .companion .md code, .companion .md pre { font-family: var(--mono); font-size: var(--code-size); }
 .companion .md pre { margin: 0 0 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .companion .md ul, .companion .md ol { margin: 0 0 8px; padding-left: 20px; }
+/* What an empty box asks for, in the muted colour, which holds 4.5 to 1 on the box in either theme,
+   where a browser's own grey does not in the dark; some browsers fade it too, unless told not to. */
+.companion ::placeholder { color: var(--muted); opacity: 1; }
 .document-lines { margin-bottom: 14px; color: var(--muted); }
 .section-lines { padding: 2px var(--record-pad) 4px var(--record-inset); color: var(--muted); font-size: calc(13rem / 14); }
 /* The session's Active Intentions, one plain list; after a bit of vertical whitespace and a rule,
@@ -877,19 +880,31 @@ details[open] > summary > .hold-reason { display: none; }
 .row-tags time.recent { color: var(--age-recent); }
 .row-tags time.old { color: var(--age-old); }
 /* An opened record: its lines, which start under its title's text, an intention's behind a rule
-   that stands there; an intention's attribution at the right, smaller and quieter, beneath its
-   words in a narrow pane and beside them from 600 px; then its short id and the link to its page
-   at the right of its footer. */
+   that stands there; then its short id and the link to its page at the right of its footer. */
 .record-body { margin: 1px var(--record-pad) 9px var(--record-inset); overflow-wrap: anywhere; }
 .companion-section.primary .record-body { margin-top: 2px; margin-bottom: 10px; padding-left: 10px; border-left: 2px solid var(--line); }
-.attribution { margin: 7px 0 0; color: var(--muted); font-size: calc(11rem / 14); text-align: right; }
+/* Whose words an intention holds and since when, smaller and quieter, stand at the right of the
+   words' last line where it fits there, and else on the next line, as a row's tags follow its
+   title: the last paragraph runs as a title does, and the attribution is a float after it. Words
+   that end in a list or in code have it under them. */
+.record-words.attributed { display: flow-root; }
+.record-words.attributed .md:not(:last-child) { margin-bottom: 8px; }
+.record-words.attributed > .record-lines, .record-words.attributed .md:last-child, .record-words.attributed .md:last-child > p:last-child { display: inline; }
+.attribution { float: right; margin: 3px 0 0; padding-left: 12px; color: var(--muted); font-size: calc(11rem / 14); text-align: right; }
 .attribution-at::before { content: " · "; }
 .record-footer { display: flex; justify-content: flex-end; align-items: center; gap: 12px; margin-top: 9px; }
 .page-link { font-size: calc(12rem / 14); white-space: nowrap; }
-/* A question's Answer (companion/answer.rs): its button, which opens the box, or the box under the
-   document's prompt, with its button and the question's page beside it, and why a reply failed. */
+/* A question's Answer (companion/answer.rs): its button, which opens the box, or the box, which
+   says the document's prompt while it is empty, with its button, and on the button's line, at the
+   right, the question's short id and the link to its page; and why a reply failed. The box stands
+   close under the question's words, which it answers. An intention's Respond
+   (companion/intention/respond.rs) is the same box with more room, among the other things the
+   person can do there. */
 .answer .record-footer { justify-content: space-between; }
+.to-question .copy-id { margin-left: auto; }
 .answer-form { margin-top: 12px; }
+.to-question .answer-form { margin-top: 8px; }
+.to-question .answer-form .record-footer { margin-top: 8px; }
 .answer-form label { display: block; margin-bottom: 5px; color: var(--muted); font-size: calc(12rem / 14); }
 .answer-form textarea, .answer-form input { display: block; width: 100%; min-height: 76px; padding: 7px 9px; font: inherit; color: var(--ink); background: var(--panel); border: 1px solid var(--line); border-radius: 6px; resize: vertical; }
 .answer-form input { min-height: 34px; }
@@ -902,7 +917,8 @@ details[open] > summary > .hold-reason { display: none; }
    edited, the box takes the title's place, and the title's line is out of sight. */
 .intention-row.ended .closed-title, .intention-row.removed .closed-title { color: var(--muted); text-decoration: line-through; }
 summary.record-head[hidden] { display: none; }
-.keyboard-hint { margin: 5px 0 0; color: var(--muted); font-size: calc(11rem / 14); }
+/* What the keys do in a box, at the right of its buttons' line. */
+.keyboard-hint { color: var(--muted); font-size: calc(11rem / 14); text-align: right; }
 .intention-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin-top: 12px; }
 .intention-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; }
 .intention-tools > .copy-id { margin-left: auto; }
@@ -914,7 +930,6 @@ summary.record-head[hidden] { display: none; }
 .title-editor label { display: block; margin-bottom: 5px; color: var(--muted); font-size: calc(12rem / 14); }
 .title-editor textarea { display: block; width: 100%; min-height: 64px; padding: 7px 9px; font: inherit; font-weight: 500; color: var(--ink); background: var(--panel); border: 1px solid var(--accent); border-radius: 6px; resize: vertical; }
 .title-editor .record-footer { justify-content: space-between; }
-.title-editor .keyboard-hint { margin: 0; }
 /* Cross out…: the two things it can mean, each a choice saying what it does, an optional reason,
    and one button named for the choice made, quietly red once there is one. */
 .crossout-form { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); }
@@ -950,10 +965,6 @@ summary.record-head[hidden] { display: none; }
 .reply-apart-actions { display: flex; gap: 8px; }
 @media (min-width: 600px) {
   .replies-apart { padding-inline: 20px; }
-  .record-words.attributed { display: grid; grid-template-columns: minmax(0, 1fr) 104px; gap: 16px; }
-  .attribution { margin-top: 1px; }
-  .attribution-at { display: block; }
-  .attribution-at::before { content: none; }
 }
 @media (forced-colors: active) {
   .chevron, .kind-mark.task::before, .kind-mark.intention::before { border-color: ButtonText; }

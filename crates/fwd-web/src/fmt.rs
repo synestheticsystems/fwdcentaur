@@ -87,7 +87,8 @@ pub fn CopyId(id: EntityId) -> impl IntoView {
         })
     };
     view! {
-        <button class="copy-id mono" title=format!("{full}: click to copy") on:click=on_click>
+        // In a form, as a question's Answer has it, a click copies the id and sends nothing.
+        <button type="button" class="copy-id mono" title=format!("{full}: click to copy") on:click=on_click>
             {short(id)}
             {said}
         </button>

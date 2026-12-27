@@ -1,9 +1,10 @@
 //! Answering a question that waits on the person, from its opened record: the document's Answer
-//! action, which asks for the person's words with its own prompt, made as a reply in the question's
-//! thread through the app's own write path, as the Inbox's reply box makes one (`ops::post_message`,
-//! at the priority of what it answers, as the person the page acts as), never by running the
-//! command the action names for the pane. Enter sends and Shift+Enter starts a new line, as in every
-//! box on the page that sends something. The box empties only once the daemon has the reply
+//! action, which asks for the person's words with its own prompt, in the box while it is empty and
+//! as the box's name for a screen reader, made as a reply in the question's thread through the
+//! app's own write path, as the Inbox's reply box makes one (`ops::post_message`, at the priority
+//! of what it answers, as the person the page acts as), never by running the command the action
+//! names for the pane. Enter sends and Shift+Enter starts a new line, as in every box on the page
+//! that sends something. The box empties only once the daemon has the reply
 //! (`session::while_writing`), and the question then leaves Waiting On You as the view reads it
 //! again; until then the box keeps its words, and a reply that fails, or that a drop of the
 //! connection left unconfirmed, says so beside them. The page, not the box, keeps a reply from the
@@ -13,6 +14,7 @@
 use super::record::PageLink;
 use super::replies::{Replies, Reply};
 use super::Connected;
+use crate::fmt::CopyId;
 use crate::keys;
 use crate::session::{self, graph};
 use ankurah::EntityId;
@@ -26,8 +28,8 @@ use wasm_bindgen::JsCast;
 use wasm_bindgen_futures::spawn_local;
 
 /// The box that answers the question `question`, titled `title`, with the document's action, its
-/// `label` and what it asks for, `input`, open from the start when `writing`, with the link to the
-/// question's page, `link`, beside its button.
+/// `label` and what it asks for, `input`, open from the start when `writing`, with the question's
+/// short id and the link to its page, `link`, at the right of its button's line.
 #[component]
 pub fn Answer(
     question: EntityId,
@@ -76,26 +78,30 @@ pub fn Answer(
         }
     };
     view! {
-        <div class="answer">
+        <div class="answer to-question">
             {move || {
                 if !writing.get() {
                     return view! {
                         <div class="record-footer">
                             <button type="button" class="btn" on:click=start.clone()>{label.clone()}</button>
+                            <CopyId id=question/>
                             <PageLink link=link/>
                         </div>
                     }
                     .into_any();
                 }
+                let prompt = input.prompt.clone();
                 let field = if input.multiline {
                     view! {
-                        <textarea id=field_id.clone() rows=3 prop:value=move || words.get()
+                        <textarea id=field_id.clone() rows=3 placeholder=prompt.clone() aria-label=prompt
+                            prop:value=move || words.get()
                             on:input=move |ev| words.set(event_target_value(&ev)) on:keydown=on_key></textarea>
                     }
                     .into_any()
                 } else {
                     view! {
-                        <input id=field_id.clone() type="text" prop:value=move || words.get()
+                        <input id=field_id.clone() type="text" placeholder=prompt.clone() aria-label=prompt
+                            prop:value=move || words.get()
                             on:input=move |ev| words.set(event_target_value(&ev))/>
                     }
                     .into_any()
@@ -105,12 +111,12 @@ pub fn Answer(
                         ev.prevent_default();
                         submit();
                     }>
-                        <label for=field_id.clone()>{input.prompt.clone()}</label>
                         {field}
                         <div class="record-footer">
                             <button type="submit" class="btn primary" disabled=move || sending.get() || !connected.get()>
                                 {label.clone()}
                             </button>
+                            <CopyId id=question/>
                             <PageLink link=link/>
                         </div>
                         {move || why.get().map(|why| view! { <p class="error" role="status">{why}</p> })}
