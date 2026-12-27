@@ -124,8 +124,14 @@ fn everything_of_a_cache_in(folder: &Path) -> Vec<PathBuf> {
 
 #[test]
 fn a_folder_that_holds_a_projects_own_store_is_refused() {
-    let own = "projects/6f1c2a90-3b5d-4c7e-8a21-0d9e4b7c5f13/project.sqlite";
-    assert_refused!(|data: &Path| copy_store(data, &data.join(own)), ProjectStore at own);
+    for project in ["6f1c2a90-3b5d-4c7e-8a21-0d9e4b7c5f13", "0A4E7C52-91BD-4F36-A8C0-5D2E6B1F9A73"] {
+        let own = &format!("projects/{project}/project.sqlite");
+        let kept = |data: &Path| {
+            fs::create_dir_all(data.join(own).parent().unwrap()).unwrap();
+            copy_store(data, &data.join(own));
+        };
+        assert_refused!(kept, ProjectStore at own);
+    }
 }
 
 #[test]
