@@ -48,7 +48,7 @@ class ScratchMachine:
         self.write_program("converter", self.converter, OLD_STORE=STORES[old], NEW_BUILD=new, NEW_STORE=STORES[new])
         self.write_program("judge", self.judge)
         self.builds = {sha256(self.fwd): "old", sha256(self.staged): "new"}
-        (self.data / "projects.toml").write_text(f'[[projects]]\nid = "{PROJECT}"\nname = "made up"\n')
+        (self.data / "projects.toml").write_text(f'[[project]]\nid = "{PROJECT}"\nname = "made up"\n')
         self.write_store(self.data, old)
         case.addCleanup(self.end_daemon)
 

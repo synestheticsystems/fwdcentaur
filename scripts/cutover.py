@@ -470,7 +470,8 @@ def run_tool(command, hop):
                 tool.wait()
                 stopped += (
                     f" and then {received}, which killed the hop's tool: beside the data folder it can have left what it was "
-                    f"making, a copy of the data folder and a daemon on that copy; to remove them, {hop.finishing_by_hand()}"
+                    f"making and a copy of the data folder, and at work a daemon on that copy and the judge; to end and "
+                    f"remove them, {hop.finishing_by_hand()}"
                 )
             time.sleep(0.1)
         output.seek(0)

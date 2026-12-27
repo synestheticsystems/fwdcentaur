@@ -89,7 +89,8 @@ def work(given, staging, record, judged, ends_when_told):
         daemon_env = {"FWD_DATA_DIR": str(check / "data"), "FWD_RUNTIME_DIR": str(check / "run")}
         subprocess.run([given["--old-fwd"], "daemon", "start"], env=daemon_env, check=True)
         children.append(json.loads((check / "run/daemon.ws").read_text())["pid"])
-        judge = subprocess.Popen(judging(given, staging), env=os.environ | {"STAND_IN_JUDGE": "works"})
+        # In a session of its own, as the converter starts each program: what kills the tool does not reach it.
+        judge = subprocess.Popen(judging(given, staging), env=os.environ | {"STAND_IN_JUDGE": "works"}, start_new_session=True)
         children.append(judge.pid)
 
         def clean_up_and_end(*_):

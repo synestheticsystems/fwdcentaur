@@ -357,6 +357,7 @@ class RunsStoppedWhileTheToolWorks(CutoverTest):
         script.send_signal(signal.SIGINT)
         said += script.communicate(timeout=60)[0]
         self.assertIn("received SIGTERM and then SIGINT, which killed the hop's tool", said)
+        self.assertIn("at work a daemon on that copy and the judge", said)
         self.assert_names_its_steps(machine, said)
         self.assert_undone(machine, Ended(script.returncode, said), BEFORE_FORWARD)
         self.clear_and_go_forward(machine, tool)
@@ -372,6 +373,7 @@ class RunsStoppedWhileTheToolWorks(CutoverTest):
     def clear_and_go_forward(self, machine, tool):
         self.assertEqual(len(machine.leftovers()), 2)
         steps = StepsByHand(self, machine)
+        self.assertEqual(sorted(steps.pids_still_running()), sorted(tool["children"]), "the daemon and the judge")
         for pid in steps.pids_still_running():
             os.kill(pid, signal.SIGKILL)
         wait_until(lambda: not any(map(is_running, tool["children"])), "the tool's children to end")
