@@ -2,8 +2,9 @@
 //! says or leaves out, a comment on each kind of record, a question of each form, a reply, one edited
 //! and one resolved; which of them `--open` lists, and how soon a forward wants a look; and the order
 //! in which `fwd message list` lists them, by when each was written and then by its id, since a store
-//! hands them out in no order. What a client that holds a message hears of an edit of it. And how
-//! a message prints that names a record by an id the record had before it was renumbered.
+//! hands them out in no order. What a client that holds a message hears of an edit of it. And of
+//! a message that names a record by an id the record had before it was renumbered, how it prints and when
+//! an edit of it writes.
 
 #[path = "../../fwd-core/tests/common/highlight.rs"]
 mod highlight;
@@ -315,5 +316,35 @@ async fn a_message_that_names_a_record_by_a_former_id_prints_its_name_and_its_pr
         "Is [Retry on disconnect]({task}) done? [Retry on disconnect]({task}) changes [src/net/ws.rs on disk]({file})."
     );
     assert!(popped.contains(&for_an_agent), "{popped}");
+    Ok(())
+}
+
+/// An edit that gives a message the text it has writes nothing, also where that text was written before
+/// its records were renumbered: typed with the ids they had then or with those they have now, it leaves
+/// the text as it is stored and no mark of an edit. One that changes a word is written, each record by
+/// the id it has now, and says by whom.
+#[tokio::test]
+async fn an_edit_that_changes_nothing_writes_nothing_where_the_text_names_a_record_by_a_former_id() -> Result<()> {
+    let s = Simulator::new().await?;
+    let task: EntityId = told_apart(&s.made(&["task", "create", "Retry on disconnect"])?).0.parse()?;
+    let file = highlight::whole_file(&s.client.graph, s.ines).await?;
+    let (was_task, was_file) = (s.former_id_of(task).await?, s.former_id_of(file).await?);
+    let text = format!("Is [[{was_task}]] in [[{was_file}@worktree]]?");
+    let asked = s.asked_by_hand(s.ines, task, &text).await?;
+    let before = s.json(&["message", "show", &asked])?;
+    assert_eq!((&before["content"], &before["edited"]), (&json!(text), &Value::Null));
+
+    let as_the_page_offers_it =
+        format!("Is [[{}]] in [[{}@worktree]]?", &task.to_base64()[..8], &file.to_base64()[..8]);
+    for typed in [&text, &as_the_page_offers_it] {
+        s.json(&["message", "edit", &asked, typed])?;
+        assert_eq!(s.json(&["message", "show", &asked])?, before, "typed as {typed}");
+    }
+
+    s.json(&["message", "edit", &asked, &text.replacen("Is", "Was", 1)])?;
+    let after = s.json(&["message", "show", &asked])?;
+    assert_eq!(after["content"], json!(format!("Was [[{task}]] in [[{file}@worktree]]?")));
+    assert!(after["edited"].is_i64(), "it says when it was edited: {after}");
+    assert_eq!(after["edited_by"], json!(s.ines.to_base64()));
     Ok(())
 }

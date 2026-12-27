@@ -3280,7 +3280,8 @@ impl Post {
 /// that `via` marks as written by the edit (`messages::EDITED_KEY`), which routing turns into
 /// `Mentioned` for a person or an agent the message did not name before; and a relation to what the
 /// text no longer names is retracted with the reason, which tells no one. A blank text is refused,
-/// and a text that stores as the message's own changes nothing, not even its `Edited`.
+/// and a text that stores as the message's own changes nothing, not even its `Edited`, also where the
+/// message's own was written before the records it names were renumbered ([`with_present_ids`]).
 pub async fn edit_message(graph: &ProjectGraph, by: EntityId, message: EntityId, content: &str) -> Result<()> {
     let (placement, (said, written, _)): (PlacementView, MessageParts) =
         graph.get(message).await.context("the message to edit")?;
@@ -3309,7 +3310,7 @@ pub async fn edit_message(graph: &ProjectGraph, by: EntityId, message: EntityId,
     let named = resolve_references(graph, by, &found).await?;
     let stored = crate::references::rewrite(content, &found, &named);
     let named = ids_of(&named);
-    if stored == text(said.content())? {
+    if stored == with_present_ids(graph, &text(said.content())?).await? {
         return Ok(());
     }
     messages::edit(graph, &placement, by, &stored, &named).await
@@ -3465,6 +3466,21 @@ pub async fn current_record(graph: &ProjectGraph, id: EntityId) -> Result<Option
         Reference::Followed { record, kind, .. } => Some((record, kind)),
         Reference::NotFollowed => None,
     })
+}
+
+/// `content`, a stored text, as it would be stored now: each reference that names a record by an id
+/// it had before it was renumbered names it by the id it has now ([`current_record`]). A reference to
+/// what the node does not hold stays as it is.
+async fn with_present_ids(graph: &ProjectGraph, content: &str) -> Result<String> {
+    let mut present = std::collections::HashMap::new();
+    for (_, id) in crate::references::stored(content) {
+        if let Some((record, _)) = current_record(graph, id).await? {
+            present.insert(id, record);
+        }
+    }
+    Ok(crate::references::render_named(content, |named| {
+        Some(Named { id: *present.get(&named.id)?, version: named.version.clone() }.stored())
+    }))
 }
 
 /// What something is and a name to show for it, as a reference or a step reads: a person as
