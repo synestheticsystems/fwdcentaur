@@ -93,8 +93,8 @@ before the look of [step 3](#3-look-into-each-folder). Then go by the first row 
 
 | The look shows | What that is | What is done |
 | --- | --- | --- |
-| the original at `$data`, the old `$fwd`, and the new binary at `$fwd.ankurah-0.10` | A `back` that is done. | Nothing, or [go forward again](#going-forward-again-after-back). |
-| the original at `$data`, the old `$fwd`, and a converted folder at `$data.ankurah-0.10` | A `forward` that undid itself, or that was killed before it exchanged the folders. | [Move the converted folder aside](#move-a-converted-folder-aside), and run `forward` again with another `--report`. |
+| the original at `$data`, the old `$fwd`, and the new binary at `$fwd.ankurah-0.10` | A `back` that is done. | Nothing, or [go forward again](#going-forward-again-after-back). If it was a `back` that refused, the pair that it goes to is in place already. |
+| the original at `$data`, the old `$fwd`, and a converted folder at `$data.ankurah-0.10` | A `forward` that undid itself, or that was killed before it exchanged the folders. | If it was a `back` that refused, nothing: the pair that it goes to is in place already. If it was a `forward`, [move the converted folder aside](#move-a-converted-folder-aside), and run it again with another `--report`. |
 | the converted folder at `$data`, and the new `$fwd` | A `forward` that is done. | Do not run `forward` again. Make [the check](#check-what-the-daemon-hosts). If it was a `back` that refused, clear the name that it speaks of as for [going forward again](#going-forward-again-after-back), and run `back` again. |
 | the converted folder at `$data`, and the old `$fwd` | A `forward` that was cut off between the folders and the binary. | [Finish `forward`](#finish-forward) or [undo `forward`](#undo-forward), then [the check](#check-what-the-daemon-hosts). |
 | the original at `$data`, and the new `$fwd` | A `back` that was cut off so. | [Finish `back`](#finish-back), then [the check](#check-what-the-daemon-hosts). |
