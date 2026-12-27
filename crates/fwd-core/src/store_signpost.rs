@@ -29,7 +29,7 @@ pub enum FolderState {
     Fresh,
     /// The store, with nothing at the former name: the daemon writes the signpost and hosts. A daemon
     /// that ended between making its store and writing the signpost leaves this.
-    Unsigned,
+    WithoutSignpost,
     /// The store and its signpost: the daemon hosts.
     Signposted,
     /// The daemon opens nothing here.
@@ -67,7 +67,7 @@ impl FolderState {
             });
         }
         if at_store == Found::Database {
-            return Ok(FolderState::Unsigned);
+            return Ok(FolderState::WithoutSignpost);
         }
         // SQLite deletes a write-ahead log it finds beside an empty database, so one that holds
         // something is refused beside an empty file as beside none. An empty one holds nothing.
@@ -86,7 +86,7 @@ impl FolderState {
     pub fn refusal(self) -> Option<RefusedFolder> {
         match self {
             FolderState::Refused(refusal) => Some(refusal),
-            FolderState::Fresh | FolderState::Unsigned | FolderState::Signposted => None,
+            FolderState::Fresh | FolderState::WithoutSignpost | FolderState::Signposted => None,
         }
     }
 }
@@ -175,7 +175,7 @@ pub enum Found {
     },
     Folder,
     /// A pipe, a socket, or a link that leads nowhere.
-    NoFile,
+    Special,
 }
 
 impl Found {
@@ -187,10 +187,10 @@ impl Found {
             Ok(_) => {}
         }
         match std::fs::metadata(path) {
-            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Found::NoFile),
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(Found::Special),
             Err(e) => return Err(e).with_context(|| format!("looking at {}", path.display())),
             Ok(metadata) if metadata.is_dir() => return Ok(Found::Folder),
-            Ok(metadata) if !metadata.is_file() => return Ok(Found::NoFile),
+            Ok(metadata) if !metadata.is_file() => return Ok(Found::Special),
             Ok(_) => {}
         }
         let start = start_of(path, 256)?;
@@ -216,7 +216,7 @@ impl std::fmt::Display for Found {
             Found::Signpost => f.write_str("a copy of the signpost"),
             Found::Other { first_line } => write!(f, "a file that is no database and begins {first_line:?}"),
             Found::Folder => f.write_str("a folder"),
-            Found::NoFile => f.write_str("neither a file nor a folder"),
+            Found::Special => f.write_str("neither a file nor a folder"),
         }
     }
 }
