@@ -1,20 +1,23 @@
 //! One record of the companion view: a small quiet mark for the kind of thing it is, its title,
 //! which opens it, under the title the lozenge of the task it is about, where it is about one, and
-//! its tags, smaller, at the right of the title's last line, or of the lozenge's, the first of them,
-//! where the document says whose row it is, the agent's name in a small muted lozenge; opened, its
-//! lines, an intention's attribution at the right, smaller and quieter (Daniel, D227: "the Name and
-//! the date of any citations should be to the right side, smaller, subtler. Attribution is
-//! secondary to the context, not primary"), then what the person can do with it: with an intention,
-//! what `intention.rs` offers; with a question, its Answer where the document offers one
-//! (`answer.rs`); and a link to its page in the app, in a new tab, where it has one. A title cut
-//! from the text the first line holds gives way to that line when the record opens, so that nothing
-//! is said twice (Daniel: "we need to be extremely efficient with layout, ergonomics, and
-//! non-repetition"), and no tag says again what the heading above it says ([`shown_tags`]). A task
-//! on hold reads in one direction: under its title, the first words of the reason of its hold, as
-//! the document gives them (`Row::hold_reason`), and its tags at the right of the reason's last
-//! line; opened, its lines give the reason whole, and its line does not say it. Every record opens,
-//! so that its short id, which copies its whole id, shows in the opened record and never in the
-//! list, which stays titles alone, for the person to name the record to an agent or to the CLI.
+//! its tags, smaller, the first of them, where the document says whose row it is, the agent's name
+//! in a small muted lozenge. The title takes the row's whole width, and the tags stand at the right
+//! of the last line the title and its lozenge take where they fit there, and else on the next line,
+//! by one rule for every row (the stylesheet's, at `.record-head`). A question that waits on the
+//! person has how soon it wants its answer in the title's line, before the title. A closed task on
+//! hold says under its title the first words of the reason of its hold, as the document gives them
+//! (`Row::hold_reason`); opened, its lines give the reason whole, and its line does not say it.
+//! Opened, a record shows its lines, an intention's attribution at the right, smaller and quieter
+//! (Daniel, D227: "the Name and the date of any citations should be to the right side, smaller,
+//! subtler. Attribution is secondary to the context, not primary"), then what the person can do
+//! with it: with an intention, what `intention.rs` offers; with a question, its Answer where the
+//! document offers one (`answer.rs`); and a link to its page in the app, in a new tab, where it has
+//! one. A title cut from the text the first line holds gives way to that line when the record
+//! opens, so that nothing is said twice (Daniel: "we need to be extremely efficient with layout,
+//! ergonomics, and non-repetition"), and no tag says again what the heading above it says
+//! ([`shown_tags`]). Every record opens, so that its short id, which copies its whole id, shows in
+//! the opened record and never in the list, which stays titles alone, for the person to name the
+//! record to an agent or to the CLI.
 
 use super::answer::Answer;
 use super::follow::ReadCount;
@@ -22,7 +25,6 @@ use super::intention::{Intention, RemovalReceipt, Removals};
 use super::markdown;
 use super::Minute;
 use crate::fmt::{self, CopyId};
-use crate::lozenges;
 use ankurah::EntityId;
 use fwd_core::model::{MessagePriority, TaskStatus};
 use fwd_core::session_view::{
@@ -122,9 +124,11 @@ fn QuestionOrTask(
 /// that waits on the person wants its answer ([`priority_lozenge`]), its title, the lozenge of the
 /// task it is about, and its tags, in the section `section`, as `row` says them, the task's lozenge
 /// leading into the page `doc` names; out of sight while something takes its place, as `hidden`
-/// says. The first words of the reason of a task's hold, where the row carries them
-/// (`Row::hold_reason`), are an element of their own, after the title, which the stylesheet puts
-/// under the title, with the tags at its right, and hides once the record is opened.
+/// says. The word before the title and the title share one element, so that the word stays in the
+/// title's line where the lozenge has the title keep lines of its own. The first words of the reason
+/// of a task's hold, where the row carries them (`Row::hold_reason`), stand after the tags, which
+/// float, so that the tags keep to the title's last line; the stylesheet hides them once the record
+/// is opened.
 #[component]
 pub(super) fn Head(
     doc: Signal<Option<Document>>,
@@ -148,18 +152,19 @@ pub(super) fn Head(
         row.with(|r| r.as_ref().filter(|r| r.title_is_cut).and_then(|r| r.lines.first()).map(|l| markdown::html(l)))
     });
     view! {
-        <summary class="record-head" class:with-reason=move || reason.with(Option::is_some)
-            hidden=move || hidden.get() on:click=keep_selection>
+        <summary class="record-head" hidden=move || hidden.get() on:click=keep_selection>
             <span class="chevron" aria-hidden="true"></span>
             {move || kind.get().map(kind_mark)}
             <span class="record-title">
-                {move || priority.get().map(|priority| view! { {priority_lozenge(priority)} " " })}
-                <span class="closed-title" class:cut=cut>{title}</span>
-                {move || full.get().map(|html| view! { <span class="open-title md" inner_html=html></span> })}
+                <span class="title-text">
+                    {move || priority.get().map(|priority| view! { {priority_lozenge(priority)} " " })}
+                    <span class="closed-title" class:cut=cut>{title}</span>
+                    {move || full.get().map(|html| view! { <span class="open-title md" inner_html=html></span> })}
+                </span>
                 {move || about.get().map(|(about, page)| about_lozenge(&about, page.as_deref()))}
             </span>
-            {move || reason.get().map(|reason| view! { <span class="hold-reason">{reason}</span> })}
             <Tags agent=agent.into() tags=tags.into()/>
+            {move || reason.get().map(|reason| view! { <span class="hold-reason">{reason}</span> })}
         </summary>
     }
 }
@@ -194,14 +199,14 @@ fn priority_look(priority: MessagePriority) -> (&'static str, &'static str) {
     }
 }
 
-/// The task a row is about, as that task's lozenge (`lozenges.rs`): its title, cut as a lozenge
-/// cuts one and whole on hover, in the look and leading where [`about_look`] says, in a new tab,
-/// as the view's other links do.
+/// The task a row is about, as that task's lozenge: its whole title, which the stylesheet cuts
+/// where the row's room ends, and whole on hover, in the look and leading where [`about_look`]
+/// says, in a new tab, as the view's other links do.
 fn about_lozenge(about: &About, page: Option<&str>) -> impl IntoView {
     let (tone, href) = about_look(about, page);
     view! {
         <a class=format!("loz alone {tone}") href=href target="_blank" rel="noopener noreferrer" title=about.title.clone()>
-            <span class="loz-name">{lozenges::task_words(&about.title)}</span>
+            <span class="loz-name">{about.title.clone()}</span>
         </a>
     }
 }
@@ -245,8 +250,7 @@ pub(super) fn Words(row: Memo<Option<Row>>) -> impl IntoView {
     }
 }
 
-/// A row's tags, smaller, at the right of its title's last line, or of what stands under the title,
-/// the lozenge of the task it is about or, under On Hold, the reason of its hold: each one's words
+/// A row's tags, smaller, where the stylesheet puts them (this module's head): each one's words
 /// and, for one that dates something, how long ago, by this page's clock, the time itself on hover.
 /// Before them, where the document says whose row it is, `agent`, the agent's name in a small muted
 /// lozenge, and on hover how the row is its, in the document's words: beside what the list is read
@@ -265,9 +269,11 @@ fn Tags(agent: Signal<Option<RowAgent>>, tags: Signal<Vec<Shown>>) -> impl IntoV
                     .map(|(n, tag)| {
                         let at = tag.at.as_deref().map(instant_ms);
                         view! {
-                            {(n > 0).then_some(" · ")}
+                            // A line the tags are broken over ends with the dot and never begins
+                            // with it.
+                            {(n > 0).then_some("\u{a0}· ")}
                             {tag.text.clone()}
-                            {(tag.text.is_some() && at.is_some()).then_some(" · ")}
+                            {(tag.text.is_some() && at.is_some()).then_some("\u{a0}· ")}
                             {at.flatten().map(|ms| view! { <Age ms=ms/> })}
                         }
                     })

@@ -25,7 +25,7 @@ pub(super) const QUESTION_TITLE_LIMIT: usize = 120;
 /// How many characters of a tag's text the view shows.
 pub(super) const TAG_LIMIT: usize = 80;
 /// How many characters of the reason of a hold a row gives as its first words
-/// (`Row::hold_reason`), for a reader to show on a line or two beside the row's title; the first
+/// (`Row::hold_reason`), for a reader to show on a line or two under the row's title; the first
 /// of the row's lines gives the reason whole.
 pub(super) const HOLD_REASON_LIMIT: usize = 80;
 /// How many characters of a line the view says of a list, of a row or of the whole document shows,

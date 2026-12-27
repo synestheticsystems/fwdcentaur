@@ -170,8 +170,6 @@ pub fn RemovalReceipt(intention: EntityId) -> impl IntoView {
             view! {
                 <li class="record intention-row" class:removed=made>
                     <div class="record-head">
-                        // The caret's room, so that the title stands where the others' do.
-                        <span aria-hidden="true"></span>
                         {kind_mark(RowKind::Intention)}
                         <span class="record-title"><span class="closed-title">{title}</span></span>
                     </div>
