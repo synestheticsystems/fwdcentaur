@@ -243,4 +243,6 @@ beside it.
 | `src/testing.rs` | what the tests of several modules run on and with |
 
 The tests read the folders in `crates/fixtures/store-c8df01cc`, whose README says what each holds. In the place of
-the old build and of the judge they run the scripts in `tests/stand-ins`.
+the old build and of the judge they run the scripts in `tests/stand-ins`, but for those in `tests/joined`: these run
+the judge and fwd as the workspace builds them, so `cargo build --workspace` goes before a run of this crate's tests
+alone. What the new store holds is held to fwd's own code, in the tests beside what writes it.
