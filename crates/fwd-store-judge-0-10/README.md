@@ -36,9 +36,12 @@ folders write the same report.
   beside the file it opens. A folder with a write-ahead log, a shared-memory file or a journal beside a
   database is refused, since what the log holds would be missed. Beside a project's `anchors.sqlite` in the old
   folder they are passed over, since nothing of it is carried.
-- What it says is of the stores it read. It takes the SHA-256 of both before it opens them, and looks at both
-  folders once more when everything is read. Where a store was written meanwhile, a file came or went, or one that
-  is refused stands beside a database, it ends with status 2, names the file and leaves no verdict.
+- What it says is of the folders it read. It takes the SHA-256 of every file before it opens the stores, and looks
+  at both folders once more when everything is read: at each file's SHA-256, and after that at the names. Where a
+  file was written meanwhile, came or went, or one that is refused stands beside a database, it ends with status 2,
+  names the file and leaves no verdict. Of a project's `anchors.sqlite` in the old folder, and of what stands
+  beside it, only the names are looked at. The judge takes no lock and cannot see what is written after that last
+  look: whoever runs it sees to it that nothing else writes to the two folders.
 - The old format is read by shapes written out here (`src/store/format/old.rs`), since no published
   Ankurah reads it. The new one is read by the types that 0.10.2 publishes.
 - `--definitions` is the table that gives each definition the Commons minted, by its id in the old store,

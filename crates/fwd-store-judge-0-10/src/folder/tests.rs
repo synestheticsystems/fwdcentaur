@@ -95,6 +95,12 @@ fn a_folder_that_is_not_there_or_has_no_store_is_refused() {
     assert!(matches!(refused, Err(FolderError::Store(FileError::Absent(found))) if found == absent));
 }
 
+fn change_a_byte(file: &Path) {
+    let mut bytes = fs::read(file).unwrap();
+    bytes[0] ^= 1;
+    fs::write(file, bytes).unwrap();
+}
+
 /// What the folders of a pair are refused with once `change` is made to them between the two reads.
 fn refused_after(change: impl FnOnce(&PairOfFolders)) -> Option<FolderError> {
     let pair = PairOfFolders::copied();
@@ -113,8 +119,35 @@ fn a_store_that_was_written_since_it_was_read_is_refused() {
     let add = r#"INSERT INTO "_ankurah_meta" VALUES ('more', 'x')"#;
     for of in [PairOfFolders::old_store, PairOfFolders::new_store] {
         let refused = refused_after(|pair| run_sql(&of(pair), add));
-        let Some(FolderError::StoreWritten(found)) = refused else { panic!("{refused:?}") };
+        let Some(FolderError::Written(found)) = refused else { panic!("{refused:?}") };
         assert_eq!(found.file_name(), of(&PairOfFolders::copied()).file_name());
+    }
+}
+
+#[test]
+fn a_file_of_which_a_byte_was_changed_since_the_folder_was_read_is_refused_by_its_name() {
+    for (folder, file) in [("old", "daemon.toml"), ("new", "daemon.toml"), ("new", CHECKOUTS), ("new", OLD_STORE)] {
+        let refused = refused_after(|pair| change_a_byte(&pair.old.with_file_name(folder).join(file)));
+        let Some(FolderError::Written(found)) = refused else { panic!("{folder}/{file}: {refused:?}") };
+        assert!(found.ends_with(Path::new(folder).join(file)), "{found:?}");
+    }
+}
+
+#[test]
+fn anchors_of_the_old_folder_that_were_written_since_it_was_read_refuse_nothing() {
+    assert!(refused_after(|pair| change_a_byte(&pair.old.join(ANCHORS))).is_none());
+}
+
+#[test]
+fn a_folder_is_looked_through_for_a_log_after_its_files_were_read_again() {
+    for of in [PairOfFolders::old_store, PairOfFolders::new_store] {
+        // Of two changes the one that is named is the one that was looked for first. A log that comes while the
+        // files are read is seen only by a look that follows.
+        let refused = refused_after(|pair| {
+            change_a_byte(&of(pair));
+            fs::write(of(pair).with_extension("sqlite-wal"), "").unwrap();
+        });
+        assert!(matches!(refused, Some(FolderError::Written(_))), "{refused:?}");
     }
 }
 
@@ -142,11 +175,7 @@ fn a_file_that_is_changed_by_a_byte_or_gone_or_new_is_a_fault() {
         change(&pair.new);
         pair.faults()
     };
-    let changed = change(&|new| {
-        let mut bytes = fs::read(new.join("projects.toml")).unwrap();
-        bytes[0] ^= 1;
-        fs::write(new.join("projects.toml"), bytes).unwrap();
-    });
+    let changed = change(&|new| change_a_byte(&new.join("projects.toml")));
     assert_eq!(changed, [Check::FileDiffers].into());
     assert_eq!(change(&|new| fs::remove_file(new.join("daemon.toml")).unwrap()), [Check::FileMissing].into());
     assert_eq!(change(&|new| fs::remove_file(new.join(CHECKOUTS)).unwrap()), [Check::FileMissing].into());
@@ -196,5 +225,16 @@ fn what_is_neither_a_file_nor_a_folder_is_a_fault_in_either() {
         let link = pair.old.with_file_name(folder).join("link");
         std::os::unix::fs::symlink("daemon.toml", link).unwrap();
         assert_eq!(pair.faults(), [Check::NeitherFileNorFolder].into(), "{folder}");
+    }
+}
+
+#[test]
+fn a_store_that_is_a_link_is_judged_and_the_link_is_a_fault() {
+    for of in [PairOfFolders::old_store, PairOfFolders::new_store] {
+        let pair = PairOfFolders::copied();
+        let elsewhere = pair.old.with_file_name("elsewhere.sqlite");
+        fs::rename(of(&pair), &elsewhere).unwrap();
+        std::os::unix::fs::symlink(&elsewhere, of(&pair)).unwrap();
+        assert_eq!(pair.faults(), [Check::NeitherFileNorFolder].into());
     }
 }
