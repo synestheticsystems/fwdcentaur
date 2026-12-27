@@ -226,7 +226,7 @@ At the end SQLite checks the file, which is then the whole store: no write-ahead
 | --- | --- |
 | `src/carry` | reading a store of one format, translating its events to another, and writing the new store. It names nothing of fwd's or of the Commons': what must be known of fwd's store is given to it as data |
 | `src/fwd` | what must be known of fwd's store: what it kept (`former`), what the Commons has (`commons`), the plan, what is added (`added`), and what the new store will hold (`expected`) |
-| `src/files.rs` | the files that a run is given and makes: what a data folder must be, what becomes of its files, and the folders a run makes beside it (`files/folder.rs`) |
+| `src/files.rs` | the files that a run is given and makes: what a data folder must be, what becomes of its files, and the folders a run makes beside it (`files/folder.rs`), and what is true of any SQLite file (`files/sqlite.rs`) |
 | `src/old_build.rs` | that the old build has nothing left to carry over |
 | `src/judge.rs` | what is required of the judge |
 | `src/program.rs`, `src/stop.rs` | the programs that a run starts, and how it is asked to end |

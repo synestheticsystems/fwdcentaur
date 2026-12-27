@@ -1,6 +1,7 @@
 //! The files that a run is given, and those that it makes.
 
 pub mod folder;
+pub mod sqlite;
 
 use std::fs::File;
 use std::io;

@@ -15,7 +15,7 @@ use serde::Deserialize;
 pub use self::carried::STORE_SIGNPOST;
 use self::entries::Entries;
 pub use self::temporary::TemporaryFolder;
-use crate::carry::c8df01cc::store::{open_immutable, SIDECARS};
+use crate::files::sqlite::{open_immutable, SIDECARS};
 use crate::files::{sha256_of, FileError};
 
 /// The store of a folder fwd wrote before Ankurah 0.10. A folder that was carried over holds a text

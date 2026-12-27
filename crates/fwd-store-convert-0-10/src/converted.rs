@@ -14,11 +14,11 @@ use rusqlite::Connection;
 use tempfile::TempDir;
 
 use crate::carry::c8df01cc::shapes::{Id32, ModelId, SystemModel};
-use crate::carry::c8df01cc::store::open_immutable;
 use crate::carry::c8df01cc::survey::Survey;
 use crate::carry::new_store;
 use crate::carry::new_store::row_order::RowOrder;
 use crate::carry::new_store::Contents;
+use crate::files::sqlite::open_immutable;
 use crate::fixture;
 use crate::fwd::commons::Minted;
 use crate::fwd::former::own::Own;

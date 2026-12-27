@@ -23,8 +23,8 @@ pub use self::read_back::{Difference, Differences};
 use self::row_order::RowOrder;
 use super::added::Added;
 use super::c8df01cc::shapes::Id32;
-use super::c8df01cc::store::sidecar_of;
 use super::translation::Translation;
+use crate::files::sqlite::sidecar_of;
 use crate::stop::{Stop, Stopped};
 
 #[derive(Debug, thiserror::Error)]

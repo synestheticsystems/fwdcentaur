@@ -6,9 +6,10 @@
 
 use std::path::{Path, PathBuf};
 
-use rusqlite::{Connection, OpenFlags, OptionalExtension};
+use rusqlite::{Connection, OptionalExtension};
 
 use super::shapes::{decode_exact, AttestationSet, Clock, EventBody, Id32, ModelId, ShapeError, StateBuffers};
+use crate::files::sqlite::{open_immutable, sidecar_of};
 
 /// The tables every SQLite store of that revision has (`storage/sqlite/src/engine.rs:37-43`).
 /// Every other table is a component's materialized rows, which the engine registered in its map.
@@ -24,20 +25,6 @@ const FIXED_TABLES: [&str; 6] = [
 /// The protocol version that revision writes (`proto/src/peering.rs:20`). 0.10.2 writes the same
 /// number, so this check cannot tell the two apart: the event shapes do.
 const PROTOCOL_VERSION: &str = "1";
-
-/// What the name of a file ends with that SQLite keeps beside a database it has open: its
-/// write-ahead log, its shared-memory file, its rollback journal.
-pub const SIDECARS: [&str; 3] = ["-wal", "-shm", "-journal"];
-
-/// The first file there is that SQLite keeps beside the database `path` while it is open.
-pub fn sidecar_of(path: &Path) -> Option<PathBuf> {
-    let beside = |suffix| {
-        let mut beside = path.as_os_str().to_owned();
-        beside.push(suffix);
-        PathBuf::from(beside)
-    };
-    SIDECARS.into_iter().map(beside).find(|beside| beside.exists())
-}
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
@@ -209,22 +196,6 @@ impl OldStore {
 
 fn in_row(table: &str, rowid: i64) -> impl Fn(ShapeError) -> StoreError + '_ {
     move |error| StoreError::Shape { table: table.to_owned(), rowid, error }
-}
-
-/// Opens a database only to read it, as a file nothing else is writing: SQLite takes no lock and
-/// makes no file beside it. It passes over a write-ahead log, so the caller has made sure that none
-/// is there.
-pub fn open_immutable(path: &Path) -> Result<Connection, rusqlite::Error> {
-    // SQLite reads `?` and `#` in such a name as the start of its query or fragment, and `%` as an escape.
-    let mut uri = String::from("file:");
-    for byte in path.as_os_str().as_encoded_bytes() {
-        match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' => uri.push(*byte as char),
-            _ => uri.push_str(&format!("%{byte:02X}")),
-        }
-    }
-    uri.push_str("?immutable=1&mode=ro");
-    Connection::open_with_flags(uri, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI)
 }
 
 #[cfg(test)]

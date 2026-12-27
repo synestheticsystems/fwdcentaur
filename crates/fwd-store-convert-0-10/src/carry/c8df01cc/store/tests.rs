@@ -72,15 +72,6 @@ fn a_blob_with_a_byte_more_than_its_shape_is_refused_by_its_row() {
 }
 
 #[test]
-fn a_store_is_opened_whatever_characters_its_path_holds() {
-    let (scratch, data) = fixture::copy("migrated");
-    let odd = scratch.path().join("a b?c#d%41é");
-    fs::rename(&data, &odd).unwrap();
-    let store = OldStore::open(&odd.join("store.sqlite")).unwrap();
-    assert_eq!(store.states().unwrap().len(), fixture::store("migrated").states().unwrap().len());
-}
-
-#[test]
 fn a_components_rows_come_in_the_order_of_their_last_writes() {
     let (store, readme) = (fixture::store("migrated"), fixture::readme_of("migrated"));
     let tables = store.table_names().unwrap();
