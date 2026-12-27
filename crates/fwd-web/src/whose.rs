@@ -45,12 +45,19 @@ pub enum Found {
 /// that principal had before it was renumbered, or by the start of an id, for both of which the
 /// daemon reads the project's former ids; with whom it names, or that several share it, while the
 /// page's list of principals has not loaded; or that no principal has it, so a route naming no one
-/// who exists says so instead of waiting for ever. A lookup that failed, as one made while the
-/// daemon is away does, is made again once each time the connection comes back.
+/// who exists says so instead of waiting for ever. A name it refused is asked about again when the
+/// project's principals change, since the start of an id may then start a new principal's. A lookup
+/// that failed, as one made while the daemon is away does, is made again once each time the
+/// connection comes back.
 pub fn found(named: Memo<Option<String>>) -> Memo<Found> {
-    let lookup = Lookup::of(named);
+    let lookup = Lookup::of(named, Memo::new(|_| store::principals().len()));
     Effect::new(move |_| {
         if let Some(handle) = named.get() {
+            lookup.ask(handle);
+        }
+    });
+    Effect::new(move |_| {
+        if let Some(handle) = lookup.refused_among_others() {
             lookup.ask(handle);
         }
     });
@@ -81,37 +88,80 @@ enum PrincipalAnswer {
 /// What the page has on a name a route gave: the name, and the daemon's answer.
 type Answered = (String, PrincipalAnswer);
 
+/// The latest asking of the daemon about a name the route gave.
+#[derive(Clone, Copy, Default)]
+struct Asking {
+    /// Which asking it is, counted from the page's first.
+    number: u64,
+    /// Whether the daemon has yet to answer it.
+    under_way: bool,
+    /// How many principals the page's list held as it was made.
+    principals: usize,
+}
+
 /// The lookup of the name a route gives.
 #[derive(Clone, Copy)]
 struct Lookup {
     /// The name the route gives now.
     named: Memo<Option<String>>,
+    /// How many principals the page's list holds now.
+    principals: Memo<usize>,
+    latest: StoredValue<Asking>,
     /// What the daemon last answered for a name the route gave at that moment ([`Lookup::keep`]).
     answered: RwSignal<Option<Answered>>,
 }
 
 impl Lookup {
-    fn of(named: Memo<Option<String>>) -> Lookup {
-        Lookup { named, answered: RwSignal::new(None) }
+    fn of(named: Memo<Option<String>>, principals: Memo<usize>) -> Lookup {
+        Lookup { named, principals, latest: StoredValue::new(Asking::default()), answered: RwSignal::new(None) }
     }
 
     /// Asks the daemon about `handle`, and keeps what it answers.
     fn ask(self, handle: String) {
+        let asking = self.begin();
         spawn_local(async move {
             let named = naming::principal_named(&graph(), &handle, None).await;
             let answer = told(&handle, named.map(|principal| principal.map(|p| p.id())));
-            self.keep((handle, answer));
+            self.keep(asking, (handle, answer));
         });
     }
 
-    /// Keeps `answer`, which the daemon gave just now, when the route still gives the name it is
-    /// for. The daemon may answer for an earlier name after it answered for the one the route
-    /// gives now, and in that one's place the late answer would leave the page waiting for good,
-    /// since a name is asked about once. Nothing is kept once the page is gone.
-    fn keep(self, answer: Answered) {
+    /// An asking begins, which is the latest from now on. Gives its number.
+    fn begin(self) -> u64 {
+        let number = self.latest.get_value().number + 1;
+        self.latest.set_value(Asking { number, under_way: true, principals: self.principals.get_untracked() });
+        number
+    }
+
+    /// Keeps `answer`, which the daemon gave just now to the asking `asking`, when that is the
+    /// latest and the route still gives the name it is for. The daemon may answer an earlier asking
+    /// after a later one, of another name or of the same, and in the later one's place the late
+    /// answer would leave the page waiting for good, or showing what no longer holds. Nothing is
+    /// kept once the page is gone.
+    fn keep(self, asking: u64, answer: Answered) {
+        if self.latest.try_get_value().is_none_or(|latest| latest.number != asking) {
+            return;
+        }
+        self.latest.update_value(|latest| latest.under_way = false);
         if self.named.try_get_untracked().flatten().as_ref() == Some(&answer.0) {
             let _ = self.answered.try_set(Some(answer));
         }
+    }
+
+    /// The name to ask about again since the page's principals changed: the one the route gives,
+    /// where the daemon refused it when the page's list held another number of them than it does
+    /// now. The page's list settles a new principal's name and whole id by itself, and not the
+    /// start of its id. The refusal stands until the daemon has answered again. None while an
+    /// asking is under way: when that one ends in a refusal, the list is compared with what it held
+    /// as that asking was made, so a list that changes many times as it loads has the daemon asked
+    /// one thing at a time. Read inside a closure, which then runs again as the list changes and as
+    /// the daemon answers.
+    fn refused_among_others(self) -> Option<String> {
+        let (handle, principals) = (self.named.get()?, self.principals.get());
+        let refused = |(asked, answer): &Answered| *asked == handle && matches!(answer, PrincipalAnswer::Refused(_));
+        let refused = self.answered.with(|answered| answered.as_ref().is_some_and(refused));
+        let latest = self.latest.get_value();
+        (refused && !latest.under_way && latest.principals != principals).then_some(handle)
     }
 
     /// Asks again about a name whose lookup failed each time the connection to the daemon comes
@@ -294,6 +344,16 @@ mod tests {
     use fwd_core::naming::Refused;
     use leptos::prelude::*;
 
+    /// The lookup of the name `route` gives, on a page whose list of principals does not change.
+    fn lookup_of(route: RwSignal<Option<String>>) -> Lookup {
+        Lookup::of(Memo::new(move |_| route.get()), Memo::new(|_| 2))
+    }
+
+    /// The daemon is asked about `name`, and answers.
+    fn answers(lookup: Lookup, name: &str, answer: PrincipalAnswer) {
+        lookup.keep(lookup.begin(), (name.into(), answer));
+    }
+
     #[test]
     fn whose_page_is_the_pages_own_principals_answer_else_the_daemons_for_that_name() {
         let (alice, bob) = (EntityId::from_bytes([1; 32]), EntityId::from_bytes([2; 32]));
@@ -341,27 +401,76 @@ mod tests {
     }
 
     #[test]
-    fn an_answer_for_an_earlier_name_never_takes_the_place_of_the_one_for_the_name_the_route_gives() {
+    fn the_answer_to_an_earlier_asking_never_takes_the_place_of_the_latest_ones() {
         let owner = Owner::new();
         owner.set();
         let (alice, bob) = (EntityId::from_bytes([1; 32]), EntityId::from_bytes([2; 32]));
         let route = RwSignal::new(Some("Aa1Aa1Aa".to_string()));
-        let lookup = Lookup::of(Memo::new(move |_| route.get()));
+        let lookup = lookup_of(route);
         let shown = |name: &str| lookup.answered.with_untracked(|answered| found_for(name, None, answered.as_ref()));
         // The route's name changes while the daemon is asked about the first, and the daemon
         // answers for the second before it answers for the first.
+        let first = lookup.begin();
         route.set(Some("Bb2Bb2Bb".into()));
-        lookup.keep(("Bb2Bb2Bb".into(), PrincipalAnswer::Principal(bob)));
+        let second = lookup.begin();
+        lookup.keep(second, ("Bb2Bb2Bb".into(), PrincipalAnswer::Principal(bob)));
         assert_eq!(shown("Bb2Bb2Bb"), Found::Principal(bob));
-        lookup.keep(("Aa1Aa1Aa".into(), PrincipalAnswer::Principal(alice)));
+        lookup.keep(first, ("Aa1Aa1Aa".into(), PrincipalAnswer::Principal(alice)));
         assert_eq!(shown("Bb2Bb2Bb"), Found::Principal(bob), "the late answer for the first is dropped");
-        // Or it answers for the first before it answers for the second.
+        // Or it answers for the first before the page has asked about the second.
         lookup.answered.set(None);
+        let second = lookup.begin();
         route.set(Some("Cc3Cc3Cc".into()));
-        lookup.keep(("Bb2Bb2Bb".into(), PrincipalAnswer::Principal(bob)));
+        lookup.keep(second, ("Bb2Bb2Bb".into(), PrincipalAnswer::Principal(bob)));
         assert_eq!(lookup.answered.get_untracked(), None, "nothing is kept of a name the route has left");
-        lookup.keep(("Cc3Cc3Cc".into(), PrincipalAnswer::Principal(alice)));
+        answers(lookup, "Cc3Cc3Cc", PrincipalAnswer::Principal(alice));
         assert_eq!(shown("Cc3Cc3Cc"), Found::Principal(alice));
+        // Or the same name is asked about twice, and the first asking is answered last.
+        let (first, second) = (lookup.begin(), lookup.begin());
+        lookup.keep(second, ("Cc3Cc3Cc".into(), PrincipalAnswer::Principal(bob)));
+        lookup.keep(first, ("Cc3Cc3Cc".into(), PrincipalAnswer::Refused("No principal has it.".into())));
+        assert_eq!(shown("Cc3Cc3Cc"), Found::Principal(bob));
+    }
+
+    /// The start of an id in the address that names no one yet names a principal once one is made
+    /// whose id it starts, which the page's own principals do not settle.
+    #[test]
+    fn a_refused_name_is_asked_about_again_when_the_principals_change() {
+        let owner = Owner::new();
+        owner.set();
+        let (route, principals) = (RwSignal::new(Some("Aa1Aa1Aa".to_string())), RwSignal::new(2));
+        let lookup = Lookup::of(Memo::new(move |_| route.get()), Memo::new(move |_| principals.get()));
+        let refused = || ("Aa1Aa1Aa".to_string(), PrincipalAnswer::Refused("No principal has it.".into()));
+        let again = || Some("Aa1Aa1Aa".to_string());
+        lookup.keep(lookup.begin(), refused());
+        assert_eq!(lookup.refused_among_others(), None, "refused among the principals there are");
+        principals.set(3);
+        assert_eq!(lookup.refused_among_others(), again());
+        // It is asked about again. The refusal stands meanwhile, and a second change asks nothing
+        // beside the asking under way, which may have been answered before that change was made: so
+        // its refusal has the name asked about once more.
+        let asking = lookup.begin();
+        principals.set(4);
+        assert_eq!(lookup.refused_among_others(), None, "one is under way");
+        assert_eq!(lookup.answered.get_untracked(), Some(refused()));
+        lookup.keep(asking, refused());
+        assert_eq!(lookup.refused_among_others(), again());
+        lookup.keep(lookup.begin(), refused());
+        assert_eq!(lookup.refused_among_others(), None);
+        // The route goes on to a name the daemon has yet to answer for.
+        principals.set(5);
+        route.set(Some("Bb2Bb2Bb".into()));
+        assert_eq!(lookup.refused_among_others(), None, "the refusal is of the name the route has left");
+        // No other answer is asked about again for a change of the principals: a failed lookup is
+        // made again when the connection comes back.
+        for answer in [
+            PrincipalAnswer::Principal(EntityId::from_bytes([1; 32])),
+            PrincipalAnswer::Failed("the daemon is away".into()),
+        ] {
+            answers(lookup, "Bb2Bb2Bb", answer.clone());
+            principals.update(|principals| *principals += 1);
+            assert_eq!(lookup.refused_among_others(), None, "{answer:?}");
+        }
     }
 
     #[test]
@@ -388,10 +497,10 @@ mod tests {
         let owner = Owner::new();
         owner.set();
         let route = RwSignal::new(Some("Aa1Aa1Aa".to_string()));
-        let lookup = Lookup::of(Memo::new(move |_| route.get()));
+        let lookup = lookup_of(route);
         let shown = |name: &str| lookup.answered.with_untracked(|answered| found_for(name, None, answered.as_ref()));
         let fails =
-            |name: &str| lookup.keep((name.into(), PrincipalAnswer::Failed(format!("`{name}`: the daemon is away"))));
+            |name: &str| answers(lookup, name, PrincipalAnswer::Failed(format!("`{name}`: the daemon is away")));
         let why = |name: &str| Found::Refused(format!("`{name}`: the daemon is away"));
         assert_eq!(lookup.came_back(), None, "its first lookup is under way");
         for _ in 0..2 {
@@ -405,7 +514,7 @@ mod tests {
             PrincipalAnswer::Principal(EntityId::from_bytes([1; 32])),
             PrincipalAnswer::Refused("No principal has it.".into()),
         ] {
-            lookup.keep(("Aa1Aa1Aa".into(), answer.clone()));
+            answers(lookup, "Aa1Aa1Aa", answer.clone());
             assert_eq!(lookup.came_back(), None, "{answer:?}");
             assert_eq!(lookup.answered.get_untracked(), Some(("Aa1Aa1Aa".into(), answer)), "and it stays");
         }
@@ -427,12 +536,12 @@ mod tests {
         let owner = Owner::new();
         owner.set();
         let connection = Mut::new(true);
-        let lookup = Lookup::of(Memo::new(|_| Some("Aa1Aa1Aa".to_string())));
+        let lookup = lookup_of(RwSignal::new(Some("Aa1Aa1Aa".into())));
         let _again = lookup.ask_again_on_return(&connection.read());
-        let failed = ("Aa1Aa1Aa".to_string(), PrincipalAnswer::Failed("the daemon is away".into()));
-        lookup.keep(failed.clone());
+        let failed = PrincipalAnswer::Failed("the daemon is away".into());
+        answers(lookup, "Aa1Aa1Aa", failed.clone());
         connection.set(false);
-        assert_eq!(lookup.answered.get_untracked(), Some(failed));
+        assert_eq!(lookup.answered.get_untracked(), Some(("Aa1Aa1Aa".into(), failed)));
     }
 
     #[test]
