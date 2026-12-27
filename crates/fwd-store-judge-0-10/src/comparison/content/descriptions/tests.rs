@@ -114,12 +114,15 @@ fn a_description_set_on_two_branches_is_a_fault_at_whatever_generations_and_ids(
 #[test]
 fn a_description_set_again_after_a_branch_that_set_something_else_is_no_fault() {
     let title = Property::Defined(own_property(&OLD, "cognition.intention", "title"));
-    let events: &[(u8, &[u8], Property, &str)] = &[
-        (4, &[], description(), "It held"),
-        (5, &[], title, "The board"),
-        (6, &[4, 5], description(), "It held again"),
-    ];
-    assert_eq!(faults_with_events(events), [].into());
+    // Whichever of the two that the last event follows is the one that set it.
+    for (sets, beside) in [(4, 5), (5, 4)] {
+        let events: &[(u8, &[u8], Property, &str)] = &[
+            (sets, &[], description(), "It held"),
+            (beside, &[], title, "The board"),
+            (6, &[4, 5], description(), "It held again"),
+        ];
+        assert_eq!(faults_with_events(events), [].into(), "{sets} sets it");
+    }
 }
 
 #[test]

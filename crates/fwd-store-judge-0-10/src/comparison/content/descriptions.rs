@@ -43,9 +43,12 @@ impl Descriptions {
     }
 
     fn add_steps(&mut self, old: &Store, record: &Record) {
+        // Where no two events stand at one generation each follows all before it, and no history need be walked.
+        let events = || old.events_of(record);
+        let has_branches = events().zip(events().skip(1)).any(|(one, next)| one.generation() == next.generation());
         let mut before = String::new();
         let mut last_set = None;
-        for event in old.events_of(record) {
+        for event in events() {
             let set: Vec<&Option<Value>> =
                 event.entries().filter(|(property, _)| self.is(**property)).map(|(_, value)| value).collect();
             if set.is_empty() {
@@ -53,7 +56,8 @@ impl Descriptions {
             }
             // Of two values set on two branches the later one stands, where a text would merge the two edits.
             let last = last_set.replace(event.id);
-            if last.is_some_and(|last| !old.history(event).any(|before| before.id == last)) {
+            let follows = |last| !has_branches || old.history(event).any(|before| before.id == last);
+            if last.is_some_and(|last| !follows(last)) {
                 self.unruled.push((event.id, Check::DescriptionSetOnTwoBranches));
                 continue;
             }
