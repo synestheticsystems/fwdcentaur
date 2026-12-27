@@ -64,16 +64,18 @@ async fn a_prefix_that_names_two_records_is_refused_with_both_listed_and_one_tha
     let daniel = ops::ensure_principal(&graph, "dnorman", "Daniel", PrincipalKind::Human, None).await?;
     let (retry, cap) =
         (task(&graph, daniel, "Retry on disconnect").await?, task(&graph, daniel, "Cap the delay").await?);
-    // The task `cap` once had an id that starts as `retry`'s id does now.
-    let shared = retry.to_base64()[..8].to_string();
-    let cited = starting(&shared);
+    // The task `cap` once had an id that starts as `retry`'s id does now and has another ninth
+    // character. That one is chosen, since a random one is now and then the same.
+    let own = retry.to_base64();
+    let shared = own[..8].to_string();
+    let cited = starting(&format!("{shared}{}", if own[8..].starts_with('A') { 'B' } else { 'A' }));
     renumbered(&graph, &cited, cap).await?;
     let refused = ops::resolve_id(&graph, &shared, ops::ANY).await.expect_err("two tasks start so");
     let said = refused.to_string();
     assert!(said.contains("starts the ids of 2 entities"), "{said}");
-    assert!(said.contains(&format!("task {}", &retry.to_base64()[..12])), "{said}");
+    assert!(said.contains(&format!("task {}", &own[..12])), "{said}");
     assert!(said.contains(&format!("(formerly {})", &cited[..12])), "{said}");
-    assert_eq!(ops::resolve_id(&graph, &cited[..10], ops::ANY).await?, cap, "a longer prefix names one");
+    assert_eq!(ops::resolve_id(&graph, &cited[..9], ops::ANY).await?, cap, "a longer prefix names one");
 
     // Renumbered twice, `retry` has two former ids with one start: that start names it alone.
     let twice = starting("Zz9Zz9Zz");
