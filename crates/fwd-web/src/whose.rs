@@ -48,7 +48,7 @@ pub enum Found {
 /// who exists says so instead of waiting for ever. A name it refused is asked about again when the
 /// project's principals change, since the start of an id may then start a new principal's. A lookup
 /// that failed, as one made while the daemon is away does, is made again once each time the
-/// connection comes back.
+/// connection comes back, and so is one under way then that fails after.
 pub fn found(named: Memo<Option<String>>) -> Memo<Found> {
     let lookup = Lookup::of(named, Memo::new(|_| store::principals().len()));
     Effect::new(move |_| {
@@ -95,6 +95,8 @@ struct Asking {
     number: u64,
     /// Whether the daemon has yet to answer it.
     under_way: bool,
+    /// Whether the connection to the daemon has come back since it was made.
+    returned: bool,
     /// How many principals the page's list held as it was made.
     principals: usize,
 }
@@ -122,14 +124,17 @@ impl Lookup {
         spawn_local(async move {
             let named = naming::principal_named(&graph(), &handle, None).await;
             let answer = told(&handle, named.map(|principal| principal.map(|p| p.id())));
-            self.keep(asking, (handle, answer));
+            if let Some(handle) = self.keep(asking, (handle, answer)) {
+                self.ask(handle);
+            }
         });
     }
 
     /// An asking begins, which is the latest from now on. Gives its number.
     fn begin(self) -> u64 {
         let number = self.latest.get_value().number + 1;
-        self.latest.set_value(Asking { number, under_way: true, principals: self.principals.get_untracked() });
+        let principals = self.principals.get_untracked();
+        self.latest.set_value(Asking { number, under_way: true, returned: false, principals });
         number
     }
 
@@ -138,14 +143,22 @@ impl Lookup {
     /// after a later one, of another name or of the same, and in the later one's place the late
     /// answer would leave the page waiting for good, or showing what no longer holds. Nothing is
     /// kept once the page is gone.
-    fn keep(self, asking: u64, answer: Answered) {
-        if self.latest.try_get_value().is_none_or(|latest| latest.number != asking) {
-            return;
-        }
+    ///
+    /// Nor is a failure kept of an asking during which the connection came back: the daemon can be
+    /// asked now, and the return left that asking to end ([`Lookup::came_back`]). Gives the name to
+    /// ask about again then, and none otherwise.
+    #[must_use = "the page waits for the answer about the name it gives"]
+    fn keep(self, asking: u64, answer: Answered) -> Option<String> {
+        let latest = self.latest.try_get_value().filter(|latest| latest.number == asking)?;
         self.latest.update_value(|latest| latest.under_way = false);
-        if self.named.try_get_untracked().flatten().as_ref() == Some(&answer.0) {
-            let _ = self.answered.try_set(Some(answer));
+        if self.named.try_get_untracked().flatten().as_ref() != Some(&answer.0) {
+            return None;
         }
+        if latest.returned && matches!(answer.1, PrincipalAnswer::Failed(_)) {
+            return Some(answer.0);
+        }
+        let _ = self.answered.try_set(Some(answer));
+        None
     }
 
     /// The name to ask about again since the page's principals changed: the one the route gives,
@@ -180,10 +193,12 @@ impl Lookup {
     /// The connection to the daemon came back: the name to ask about again, once, which is the one
     /// the route gives when its lookup failed. The page waits for its answer again, as it did
     /// before the failure. None for a name the daemon has answered for, whichever way, and for one
-    /// whose lookup is still under way.
+    /// whose lookup is still under way, which is asked about again if that lookup fails
+    /// ([`Lookup::keep`]).
     #[must_use = "the page waits for the answer about the name it gives"]
     fn came_back(self) -> Option<String> {
         let handle = self.named.try_get_untracked().flatten()?;
+        self.latest.update_value(|latest| latest.returned = true);
         let failed = |(asked, answer): &Answered| *asked == handle && matches!(answer, PrincipalAnswer::Failed(_));
         if !self.answered.try_with_untracked(|answered| answered.as_ref().is_some_and(failed))? {
             return None;
@@ -351,7 +366,7 @@ mod tests {
 
     /// The daemon is asked about `name`, and answers.
     fn answers(lookup: Lookup, name: &str, answer: PrincipalAnswer) {
-        lookup.keep(lookup.begin(), (name.into(), answer));
+        assert_eq!(lookup.keep(lookup.begin(), (name.into(), answer)), None);
     }
 
     #[test]
@@ -413,22 +428,25 @@ mod tests {
         let first = lookup.begin();
         route.set(Some("Bb2Bb2Bb".into()));
         let second = lookup.begin();
-        lookup.keep(second, ("Bb2Bb2Bb".into(), PrincipalAnswer::Principal(bob)));
+        assert_eq!(lookup.keep(second, ("Bb2Bb2Bb".into(), PrincipalAnswer::Principal(bob))), None);
         assert_eq!(shown("Bb2Bb2Bb"), Found::Principal(bob));
-        lookup.keep(first, ("Aa1Aa1Aa".into(), PrincipalAnswer::Principal(alice)));
+        assert_eq!(lookup.keep(first, ("Aa1Aa1Aa".into(), PrincipalAnswer::Principal(alice))), None);
         assert_eq!(shown("Bb2Bb2Bb"), Found::Principal(bob), "the late answer for the first is dropped");
         // Or it answers for the first before the page has asked about the second.
         lookup.answered.set(None);
         let second = lookup.begin();
         route.set(Some("Cc3Cc3Cc".into()));
-        lookup.keep(second, ("Bb2Bb2Bb".into(), PrincipalAnswer::Principal(bob)));
+        assert_eq!(lookup.keep(second, ("Bb2Bb2Bb".into(), PrincipalAnswer::Principal(bob))), None);
         assert_eq!(lookup.answered.get_untracked(), None, "nothing is kept of a name the route has left");
         answers(lookup, "Cc3Cc3Cc", PrincipalAnswer::Principal(alice));
         assert_eq!(shown("Cc3Cc3Cc"), Found::Principal(alice));
         // Or the same name is asked about twice, and the first asking is answered last.
         let (first, second) = (lookup.begin(), lookup.begin());
-        lookup.keep(second, ("Cc3Cc3Cc".into(), PrincipalAnswer::Principal(bob)));
-        lookup.keep(first, ("Cc3Cc3Cc".into(), PrincipalAnswer::Refused("No principal has it.".into())));
+        assert_eq!(lookup.keep(second, ("Cc3Cc3Cc".into(), PrincipalAnswer::Principal(bob))), None);
+        assert_eq!(
+            lookup.keep(first, ("Cc3Cc3Cc".into(), PrincipalAnswer::Refused("No principal has it.".into()))),
+            None
+        );
         assert_eq!(shown("Cc3Cc3Cc"), Found::Principal(bob));
     }
 
@@ -442,7 +460,7 @@ mod tests {
         let lookup = Lookup::of(Memo::new(move |_| route.get()), Memo::new(move |_| principals.get()));
         let refused = || ("Aa1Aa1Aa".to_string(), PrincipalAnswer::Refused("No principal has it.".into()));
         let again = || Some("Aa1Aa1Aa".to_string());
-        lookup.keep(lookup.begin(), refused());
+        assert_eq!(lookup.keep(lookup.begin(), refused()), None);
         assert_eq!(lookup.refused_among_others(), None, "refused among the principals there are");
         principals.set(3);
         assert_eq!(lookup.refused_among_others(), again());
@@ -453,9 +471,9 @@ mod tests {
         principals.set(4);
         assert_eq!(lookup.refused_among_others(), None, "one is under way");
         assert_eq!(lookup.answered.get_untracked(), Some(refused()));
-        lookup.keep(asking, refused());
+        assert_eq!(lookup.keep(asking, refused()), None);
         assert_eq!(lookup.refused_among_others(), again());
-        lookup.keep(lookup.begin(), refused());
+        assert_eq!(lookup.keep(lookup.begin(), refused()), None);
         assert_eq!(lookup.refused_among_others(), None);
         // The route goes on to a name the daemon has yet to answer for.
         principals.set(5);
@@ -527,6 +545,39 @@ mod tests {
         route.set(Some("Aa1Aa1Aa".into()));
         owner.cleanup();
         assert_eq!(lookup.came_back(), None, "the page is gone");
+    }
+
+    /// A lookup may be under way still as the daemon goes and comes back, and fail only then. That
+    /// return found no failure, and the next may be long in coming, so the name is asked about again
+    /// now, once.
+    #[test]
+    fn a_name_whose_lookup_was_under_way_as_the_connection_came_back_is_asked_about_again_when_it_fails() {
+        let owner = Owner::new();
+        owner.set();
+        let route = RwSignal::new(Some("Aa1Aa1Aa".to_string()));
+        let lookup = lookup_of(route);
+        let failed = || ("Aa1Aa1Aa".to_string(), PrincipalAnswer::Failed("the daemon went away".into()));
+        let before = lookup.begin();
+        assert_eq!(lookup.came_back(), None, "it is under way");
+        assert_eq!(lookup.keep(before, failed()), Some("Aa1Aa1Aa".into()));
+        assert_eq!(lookup.answered.get_untracked(), None, "the page waits on");
+        assert_eq!(lookup.keep(lookup.begin(), failed()), None, "an asking begun since the return");
+        assert_eq!(lookup.answered.get_untracked(), Some(failed()));
+        // What the daemon answers to one under way at a return is kept, and such a refusal stands
+        // while the name is asked about again.
+        let asking = lookup.begin();
+        let refused = ("Aa1Aa1Aa".to_string(), PrincipalAnswer::Refused("No principal has it.".into()));
+        assert_eq!(lookup.came_back(), Some("Aa1Aa1Aa".into()), "the failure before it");
+        assert_eq!(lookup.keep(asking, refused.clone()), None);
+        let asking = lookup.begin();
+        assert_eq!(lookup.came_back(), None);
+        assert_eq!(lookup.keep(asking, failed()), Some("Aa1Aa1Aa".into()));
+        assert_eq!(lookup.answered.get_untracked(), Some(refused));
+        // Nothing is asked of a name the route has left.
+        let asking = lookup.begin();
+        assert_eq!(lookup.came_back(), None);
+        route.set(Some("Bb2Bb2Bb".into()));
+        assert_eq!(lookup.keep(asking, failed()), None);
     }
 
     /// A lookup made while the connection is lost fails at once, so the failure stands until it is
