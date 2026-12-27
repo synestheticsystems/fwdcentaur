@@ -107,7 +107,7 @@ checks! {
     FormerIdNotItsOwn => "a former id is the id of a record too, or leads to two",
     FormerIdBeginsAsAnother => "the first characters of a former id lead to two records of its project",
     NotOneCommentOfAHold => "a held task does not have one comment that says why",
-    HoldOfNobody => "an old task on hold names nobody who is carried, so its comment has nobody to be by",
+    HoldOfNobody => "an old task on hold names no principal who is carried, so its comment has nobody to be by",
     CommentOfNoHold => "a comment that says why a task was held is on one that was not",
     StatusEventDiffers => "the event that puts a task on hold does something else, or does not follow all others",
 

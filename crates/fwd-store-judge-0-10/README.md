@@ -126,8 +126,8 @@ worked out from the old store, and is compared whole: its memberships, its value
   were there among them, leads to one record alone: by the whole of it in the whole store, and by its first eight
   characters in its project.
 - **The comment of a hold** for every task whose `hold` has a reason: a message on the task with that reason, by
-  whoever has the task or else made it, at the time it was held. An old task on hold that names neither, or nobody
-  who is carried, is a fault.
+  whoever has the task or else made it, at the time it was held. An old task on hold is a fault where it names
+  neither, or names there a record that is no principal or is not carried.
 
 And a held task that was open or in progress has one event more, after all others, which sets its status to
 `on_hold`. No other event is without a partner. What was added bears the time of the old store's latest event, but

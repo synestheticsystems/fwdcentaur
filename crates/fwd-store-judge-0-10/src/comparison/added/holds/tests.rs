@@ -90,6 +90,31 @@ fn a_hold_with_nobody_to_say_why_is_a_fault_of_the_old_task() {
 }
 
 #[test]
+fn a_hold_whose_task_names_a_record_that_is_no_principal_is_a_fault_of_the_old_task() {
+    let task = record(HELD);
+    let project = OLD.records[&task].value(Property::Defined(own_property(&OLD, "task", "project"))).cloned();
+    assert!(project.is_some());
+    for name in ["assignee", "created_by"] {
+        let mut old = Events::of(&OLD);
+        // Nobody has the task but where the assignee is the one that is asked about.
+        let named = [("assignee", project.clone().filter(|_| name == "assignee")), ("created_by", project.clone())];
+        for (name, value) in named {
+            let entries = old.values(own_property(&OLD, "task", name));
+            for (_, was) in entries.filter(|(event, _)| OLD.event(*event).unwrap().record == task) {
+                *was = value.clone();
+            }
+        }
+        let old = old.store();
+        let present = |name| old.records[&task].value(Property::Defined(own_property(&old, "task", name)));
+        assert_eq!(present(name), project.as_ref());
+        // The comment is by the project, as the task has it.
+        let found = judged(&old, &carried(&old).store()).0;
+        let found: Vec<_> = found.iter().map(|finding| (finding.check, finding.old, finding.new)).collect();
+        assert_eq!(found, [(Check::HoldOfNobody, Some(task), None)], "{name}");
+    }
+}
+
+#[test]
 fn a_comment_of_a_hold_whose_event_does_the_same_in_another_order_is_a_fault() {
     let found = faults_after(|new| new.event(comment()).operations.rotate_left(1));
     assert_eq!(found, [Check::AddedRecordNotOfItsShape].into());
