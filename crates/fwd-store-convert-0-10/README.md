@@ -62,6 +62,9 @@ does the first of these steps alone.
 | `projects/<project>/anchors.sqlite` | not there, nor what SQLite keeps beside it: it is a cache, which fwd makes again |
 | every other file | the same |
 
+`<project>` is the UUID by which fwd calls a project's folder. In a folder of any other name below `projects/`,
+files of those two names are nothing of fwd's and stay the same.
+
 Each file and folder has the permissions of the former one.
 
 ## The report

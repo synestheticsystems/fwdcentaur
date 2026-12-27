@@ -205,11 +205,19 @@ impl DataFolder {
     }
 }
 
-/// Whether `file`, a path from a data folder, is `projects/<project>/<name>`.
+/// Whether `file`, a path from a data folder, is `projects/<project>/<name>`. The index is not asked for the
+/// project: one that was taken out of it leaves its folder.
 fn is_of_a_project(file: &Path, name: &str) -> bool {
     let steps: Vec<Component> = file.components().collect();
-    matches!(steps.as_slice(), [Component::Normal(projects), _, Component::Normal(last)]
-        if *projects == OsStr::new("projects") && *last == OsStr::new(name))
+    matches!(steps.as_slice(), [Component::Normal(projects), Component::Normal(project), Component::Normal(last)]
+        if *projects == OsStr::new("projects") && is_uuid(project) && *last == OsStr::new(name))
+}
+
+/// Whether `name` has the form of a UUID, by which fwd calls the folder of a project.
+fn is_uuid(name: &OsStr) -> bool {
+    let Some(name) = name.to_str() else { return false };
+    name.split('-').map(str::len).eq([8, 4, 4, 4, 12])
+        && name.bytes().all(|byte| byte == b'-' || byte.is_ascii_hexdigit())
 }
 
 /// Whether anything has this name, a link that leads nowhere included.
