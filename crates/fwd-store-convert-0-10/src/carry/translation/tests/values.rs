@@ -165,23 +165,56 @@ fn json_that_would_be_written_otherwise_or_does_not_parse_is_refused() {
 }
 
 #[test]
-fn a_string_that_is_json_as_text_is_written_anew_only_where_it_names_a_record() {
+fn a_string_that_is_json_as_text_has_the_new_id_of_a_record_and_else_the_same_bytes() {
     let Store { mut made, kind, word, named, .. } = a_store();
+    let naming = |id: &dyn std::fmt::Display| format!(r#"{{"a":["{id}"],"b":1}}"#);
     let mut record = |text: &str| made.record(&[kind], &[(word, string(text))]);
-    let names = record(&format!("{{ \"b\": 1, \"a\": [\"{named}\"] }}"));
-    let (names_none, no_json) = (record("{ \"b\": 1, \"a\": [ ] }"), record("{ not json"));
+    let names = record(&naming(&named));
     let itself = record(&named.to_string());
+    // None of these names a record, since an id in running text names none, and the last is no JSON.
+    let others = [
+        "{ \"b\": 1, \"a\": [ ] }".to_owned(),
+        r#"{"x":1,"x":123456789012345678901234567890}"#.to_owned(),
+        format!(r#"{{"b":1,"a":"see \"{named}\""}}"#),
+        "{ not json".to_owned(),
+    ];
+    let carried_as_they_are = others.each_ref().map(|text| record(text));
     let translation = carried(&made, &plan_with(&made, word, HoldsIds::JsonAsText));
     let new = |record| new_value(&translation, record, word);
-    // In the order of the keys, as fwd writes such a text: neither is built to keep the order they came in.
-    let rewritten = format!(r#"{{"a":["{}"],"b":1}}"#, translation.record_ids[&named]);
-    assert_eq!(new(names), new_string(&rewritten));
-    assert_eq!(new(names_none), new_string("{ \"b\": 1, \"a\": [ ] }"));
-    assert_eq!(new(no_json), new_string("{ not json"));
+    assert_eq!(new(names), new_string(&naming(&translation.record_ids[&named])));
     assert_eq!(new(itself), new_string(&named.to_string()), "an id is no JSON");
+    for (record, text) in carried_as_they_are.into_iter().zip(&others) {
+        assert_eq!(new(record), new_string(text));
+    }
     let met = &translation.met;
     assert_eq!(met.ids_in_values, [(word, IdsInValues { of_records: 1, ..Default::default() })].into());
     assert_eq!((&met.no_json, &met.ids_as_strings), (&[(word, 2)].into(), &[(word, 1)].into()));
+}
+
+#[test]
+fn json_as_text_that_names_a_record_and_would_be_written_otherwise_or_does_not_parse_is_refused() {
+    let Store { mut made, kind, word, named, .. } = a_store();
+    let id = named.to_string();
+    let (first, rest) = id.split_at(1);
+    let texts = [
+        format!(r#"{{"ref": "{named}"}}"#),
+        format!(r#"{{"ref":"\u{:04x}{rest}"}}"#, first.as_bytes()[0]),
+        format!(r#"{{"ref":"{named}","a":1}}"#),
+        format!(r#"{{"n":123456789012345678901234567890,"ref":"{named}"}}"#),
+        format!(r#"{{"ref":"{named}","x":1,"x":2}}"#),
+        // Of a member that is given twice the first is lost, and here it is the one that names the record.
+        format!(r#"{{"ref":"{named}","ref":2}}"#),
+        // Both are JSON, and serde_json reads neither: it follows no more than 127 arrays, and has no number so large.
+        format!(r#"{}"{named}"{}"#, "[".repeat(150), "]".repeat(150)),
+        format!(r#"{{"ref":"{named}","n":1e999}}"#),
+    ];
+    let records = texts.each_ref().map(|text| made.record(&[kind], &[(word, string(text))]));
+    let plan = plan_with(&made, word, HoldsIds::JsonAsText);
+    let refused = refusals(&made.survey().unwrap(), &plan);
+    assert_eq!(refused.len(), records.len(), "{refused:?}");
+    for (refused, record) in refused.into_iter().zip(records) {
+        assert_refused!(refused, record, CannotCarry::JsonNotAsWritten { property } if *property == word);
+    }
 }
 
 /// No event waits for such a string, so the record that it names can be one whose event is translated later.

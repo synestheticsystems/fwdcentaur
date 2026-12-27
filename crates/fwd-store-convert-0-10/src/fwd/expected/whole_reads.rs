@@ -44,6 +44,9 @@ impl WholeReads {
         let new = |old: Option<Id32>| old.and_then(|old| translation.record_ids.get(&old).copied());
         let fwds = |kind: Kind| (kind.component(), new(own.component(kind.component())));
         let placement = (PLACEMENT, new(own.component(PLACEMENT)));
+        // By this value alone fwd finds a message, an intention, a quotation and a repository in a project,
+        // whatever another component of the record says.
+        let placed_in = ("project", new(own.property(PLACEMENT, PROJECT_OF)));
         let title = ("Title", Some(component::<Title>()));
         let titled = ("title", Some(property::<Title>("title")));
         let created = ("Created", Some(component::<Created>()));
@@ -67,7 +70,7 @@ impl WholeReads {
             message: Whole {
                 components: vec![placement, fwds(Kind::Message), ("Message", Some(component::<Message>())), created],
                 values: vec![
-                    ("project", new(own.property(PLACEMENT, PROJECT_OF))),
+                    placed_in,
                     ("time", Some(property::<Created>("created"))),
                     ("author", Some(property::<Created>("by"))),
                 ],
@@ -81,10 +84,10 @@ impl WholeReads {
                     ("Description", Some(component::<Description>())),
                     created,
                 ],
-                vec![titled],
+                vec![placed_in, titled],
             ),
-            quotation: whole(vec![placement, ("Quotation", Some(component::<Quotation>())), created], vec![]),
-            repository: whole(vec![placement, ("Repository", Some(component::<Repository>()))], vec![]),
+            quotation: whole(vec![placement, ("Quotation", Some(component::<Quotation>())), created], vec![placed_in]),
+            repository: whole(vec![placement, ("Repository", Some(component::<Repository>()))], vec![placed_in]),
             labels: PropertyId::EntityId(labels),
         }
     }

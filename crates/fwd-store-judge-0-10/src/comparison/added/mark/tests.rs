@@ -3,7 +3,8 @@ use std::collections::BTreeSet;
 use crate::findings::Check;
 use crate::store::{BuiltInComponent, BuiltInProperty, Component, Entries, Id, Operation, Property, Value};
 use crate::test_stores::carried::{
-    added, carried, entries, faults, faults_after, general, judged, new_property, text_written, Events, UNMIGRATED,
+    added, carried, entries, faults, faults_after, general, judged, new_property, own_property, partner, text_written,
+    Events, OLD, UNMIGRATED,
 };
 
 const PARTS: [&str; 3] = ["component", "property", "declaration"];
@@ -148,4 +149,37 @@ fn a_second_definition_of_the_mark_is_a_fault_where_the_old_store_has_one() {
     let ids = PARTS.map(of_the_mark);
     let mark = carried(&UNMIGRATED).events.into_iter().filter(|event| ids.contains(&event.id));
     assert_eq!(faults_after(|new| new.events.extend(mark)), [Check::NewRecordWithoutPartner].into());
+}
+
+#[test]
+fn a_mark_that_the_old_store_does_not_define_whole_is_a_fault_though_it_is_carried_as_it_is() {
+    let mark = OLD.catalog.labelled("migrated").next().unwrap();
+    let migration = own_property(&OLD, "migrated", "migration");
+    let declaration = OLD.catalog.declaration_of(mark, migration).unwrap();
+    let another = Value::Reference(OLD.catalog.labelled("scope").next().unwrap());
+    for (part, key, other) in [
+        (mark, BuiltInProperty::Name, text("Another")),
+        (migration, BuiltInProperty::Backend, text("yrs")),
+        (migration, BuiltInProperty::ValueType, text("json")),
+        (declaration, BuiltInProperty::Optional, Some(Value::Bool(true))),
+        (declaration, BuiltInProperty::Optional, None),
+        (declaration, BuiltInProperty::Model, Some(another)),
+    ] {
+        let mut old = Events::of(&OLD);
+        entries(old.event(part)).insert(Property::BuiltIn(key), other.clone()).unwrap();
+        let old = old.store();
+        assert_eq!(faults(&old, &carried(&old).store()), [Check::MarkNotDefined].into(), "{key:?} {other:?}");
+    }
+
+    // Each part with its partner. Without the property the comments of holds have no place for their word either.
+    for (part, others) in [(declaration, vec![]), (migration, vec![Check::AddedRecordNotOfItsShape])] {
+        let (mut old, mut new) = (Events::of(&OLD), carried(&OLD));
+        old.events.retain(|event| event.record != part);
+        new.events.retain(|event| event.record != partner(part));
+        let found = faults(&old.store(), &new.store());
+        assert!(
+            found.contains(&Check::MarkNotDefined) && found.is_superset(&others.into_iter().collect()),
+            "{found:?}"
+        );
+    }
 }

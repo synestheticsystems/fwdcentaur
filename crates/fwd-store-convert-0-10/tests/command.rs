@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::os::unix::fs::symlink;
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -123,11 +124,66 @@ fn a_folder_is_converted_and_the_old_build_sees_no_folder_and_no_variable_of_the
 
 #[test]
 fn each_signal_that_ends_a_program_ends_a_run_with_nothing_left() {
+    assert_each_signal_ends_a_run(|command| command);
+}
+
+/// Of the thread that calls it, and of the program that this then becomes. It may be called between a fork and what
+/// follows it.
+fn block_every_signal() {
+    // SAFETY: zeroes are a `sigset_t`.
+    unsafe {
+        let mut blocked = std::mem::zeroed();
+        libc::sigfillset(&mut blocked);
+        libc::pthread_sigmask(libc::SIG_BLOCK, &blocked, std::ptr::null_mut());
+    }
+}
+
+/// A process can be started with a signal blocked, which then waits until it is let through.
+#[test]
+fn each_signal_ends_a_run_though_the_caller_had_it_blocked() {
+    assert_each_signal_ends_a_run(|command| {
+        // SAFETY: each call may be made between a fork and what follows it.
+        unsafe {
+            command.pre_exec(|| {
+                block_every_signal();
+                Ok(())
+            })
+        }
+    });
+}
+
+/// Such a signal ends the process on the spot, with nothing said, where it is let through before it has a handler.
+#[test]
+fn each_signal_that_was_there_before_the_run_began_ends_it_as_a_later_one_does() {
+    for signal in [libc::SIGINT, libc::SIGTERM, libc::SIGHUP] {
+        let conversion = ScratchRun::new();
+        let mut command = conversion.command();
+        // SAFETY: each call may be made between a fork and what follows it.
+        unsafe {
+            command.pre_exec(move || {
+                block_every_signal();
+                libc::kill(libc::getpid(), signal);
+                Ok(())
+            });
+        }
+        let run = command.output().unwrap();
+        let said = String::from_utf8(run.stderr).unwrap();
+        assert_eq!(
+            (run.status.code(), said.as_str()),
+            (Some(1), "error: data is not converted: the run was asked to end before it was done\n"),
+            "signal {signal}"
+        );
+        assert!(!conversion.is_there("new"), "signal {signal}");
+    }
+}
+
+/// Of a run whose command is `started` in some way.
+fn assert_each_signal_ends_a_run(started: impl Fn(&mut Command) -> &mut Command) {
     for signal in ["INT", "TERM", "HUP"] {
         let conversion = ScratchRun::new();
-        // The stand-in is started by the run itself, and would hang for good.
+        // The stand-in is started by the run itself, and would hang until the limit passes.
         fs::write(conversion.at("old-build/on-migrate"), format!("kill -{signal} $PPID; sleep 600")).unwrap();
-        let run = conversion.command().output().unwrap();
+        let run = started(conversion.command().args(["--old-fwd-timeout", "60"])).output().unwrap();
         let said = String::from_utf8(run.stderr).unwrap();
         assert_eq!((run.status.code(), run.stdout.is_empty()), (Some(1), true), "{signal}: {said}");
         assert_eq!(said, "error: data is not converted: the run was asked to end before it was done\n");
@@ -135,6 +191,27 @@ fn each_signal_that_ends_a_program_ends_a_run_with_nothing_left() {
         let daemon = fs::read_to_string(conversion.at("old-build/daemon.pid")).unwrap();
         let runs = Command::new("kill").args(["-0", daemon.trim()]).output().unwrap();
         assert!(!runs.status.success(), "{signal}: the daemon runs still");
+    }
+}
+
+/// macOS alone lets a folder's owner rule that a file made in it can be neither renamed nor removed.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_draft_of_the_report_that_cannot_be_removed_is_named() {
+    let conversion = ScratchRun::new();
+    let rule = "chmod +a 'everyone deny delete,file_inherit,only_inherit' \"$here/../report\"";
+    fs::write(conversion.at("old-build/on-stop"), rule).unwrap();
+    let run = conversion.command().output().unwrap();
+    // So that the scratch folder can be removed.
+    let mut without_rules = Command::new("/bin/chmod");
+    assert!(without_rules.args(["-R", "-N"]).arg(conversion.at("report")).status().unwrap().success());
+
+    let said = String::from_utf8(run.stderr).unwrap();
+    assert_eq!(run.status.code(), Some(1), "{said}");
+    for name in ["old-build.txt", "refusals.txt", "run.txt"] {
+        assert!(conversion.at(&format!("report/{name}.draft")).is_file(), "{name}: {said}");
+        let left = format!("report/{name}.draft is left behind, and can be removed: ");
+        assert_eq!(said.lines().filter(|line| line.contains(&left)).count(), 1, "{name}: {said}");
     }
 }
 

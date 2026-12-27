@@ -70,12 +70,12 @@ impl<'a> Arrival<'a> {
         // other that gives the value.
         let first = writes().find(|write| is(&of.value, &write.property) && write.value.is_some());
         let event = first.map(|write| write.event);
-        let before_first = event.map(|event| record.before(&event)).unwrap_or_default();
-        let place = |of_write: &Id32| match &event {
+        let first = event.map(|event| (event, record.before(&event)));
+        let place = |of_write: &Id32| match &first {
             None => Place::Before,
-            Some(first) if of_write == first || record.before(of_write).contains(first) => Place::FromThenOn,
-            Some(_) if before_first.contains(of_write) => Place::Before,
-            Some(first) => Place::Beside(*first),
+            Some((first, _)) if of_write == first || record.before(of_write).contains(first) => Place::FromThenOn,
+            Some((_, before)) if before.contains(of_write) => Place::Before,
+            Some((first, _)) => Place::Beside(*first),
         };
         let mut too_early = HashSet::new();
         for Write { property, value, event: of_write, .. } in writes() {

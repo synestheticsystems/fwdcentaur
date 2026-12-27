@@ -85,28 +85,70 @@ impl Catalog {
         found.map(|(id, _)| *id)
     }
 
+    /// The declaration of the property for the component.
+    pub fn declaration_of(&self, component: Id, property: Id) -> Option<Id> {
+        let mut declarations = self.declarations.iter();
+        let found = declarations.find(|(_, declaration)| {
+            declaration.component == Some(component) && declaration.property == Some(property)
+        });
+        found.map(|(id, _)| *id)
+    }
+
     /// A property as a finding names it: its component's label and its own name, or its id where the
     /// catalog does not say them.
     pub fn name_of(&self, property: Property) -> String {
-        let id = match property {
-            Property::BuiltIn(property) => return property.name().to_owned(),
-            Property::Defined(id) => id,
-        };
-        let definition = self.properties.get(&id);
-        let label = definition.and_then(|definition| self.label(definition.component?));
-        match (label, definition.and_then(|definition| definition.name.as_deref())) {
-            (Some(label), Some(name)) => format!("{label}.{name}"),
-            _ => id.to_string(),
+        match property {
+            Property::BuiltIn(property) => property.name().to_owned(),
+            Property::Defined(id) => self.label_and_name(id).unwrap_or_else(|| id.to_string()),
         }
     }
 
+    /// A property as a finding of a column that is not there once names it. Findings that say the same are one, and
+    /// two properties of one component can have one name: a property that is not built in is named with its id.
+    pub fn name_with_id_of(&self, property: Property) -> String {
+        match property {
+            Property::BuiltIn(property) => property.name().to_owned(),
+            Property::Defined(id) => {
+                self.label_and_name(id).map_or_else(|| id.to_string(), |name| format!("{name} {id}"))
+            }
+        }
+    }
+
+    fn label_and_name(&self, property: Id) -> Option<String> {
+        let definition = self.properties.get(&property)?;
+        Some(format!("{}.{}", self.label(definition.component?)?, definition.name.as_deref()?))
+    }
+
+    /// A component as a finding names it. Findings that say the same are one, and labels can be equal: a component
+    /// that is not built in is always named with its id.
     pub fn name_of_component(&self, component: Component) -> String {
         match component {
             Component::BuiltIn(BuiltInComponent::System) => "system".to_owned(),
             Component::BuiltIn(BuiltInComponent::Component) => "component".to_owned(),
             Component::BuiltIn(BuiltInComponent::Property) => "property".to_owned(),
             Component::BuiltIn(BuiltInComponent::Declaration) => "declaration".to_owned(),
-            Component::Defined(id) => self.label(id).map_or_else(|| id.to_string(), str::to_owned),
+            Component::Defined(id) => self.label(id).map_or_else(|| id.to_string(), |label| format!("{label} {id}")),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{BuiltInComponent, Catalog, Component, ComponentDefinition, Id};
+
+    #[test]
+    fn no_two_components_have_one_name_whatever_their_labels_say() {
+        let not_defined = Id([9; 32]);
+        let labels = [Some("property".to_owned()), Some("property".to_owned()), Some(not_defined.to_string()), None];
+        let ids = (1..).map(|byte| Id([byte; 32]));
+        let components = ids.zip(labels).map(|(id, label)| (id, ComponentDefinition { label, name: None })).collect();
+        let catalog = Catalog { components, ..Catalog::default() };
+        let defined = catalog.components.keys().copied().chain([not_defined]).map(Component::Defined);
+        let mut names: Vec<_> = defined
+            .chain([Component::BuiltIn(BuiltInComponent::Property)])
+            .map(|component| catalog.name_of_component(component))
+            .collect();
+        names.sort();
+        assert!(names.windows(2).all(|two| two[0] != two[1]), "{names:?}");
     }
 }

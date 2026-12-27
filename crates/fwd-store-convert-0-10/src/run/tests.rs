@@ -154,9 +154,10 @@ fn the_text_of_the_fixture_is_the_one_kept_beside_this_test() {
     assert!(text == expected, "the first lines apart, where one is not longer: {first_apart:?}");
 }
 
-/// The report is handed on where the store is not.
+/// The report is handed on where the store is not. What a record has under a property that fwd reads one of a fixed
+/// set of words from is told in it all the same, whatever string that is; none of these stands under one.
 #[test]
-fn a_report_holds_nothing_of_what_a_record_says() {
+fn a_report_holds_none_of_the_titles_texts_names_and_paths_of_the_records() {
     let report = report_of_the_fixture();
     for words in ["Sweep the pier", "Wait for", "mira", "otter", "tides.txt", "harbor", "Boards are of larch"] {
         for (name, file) in &report {

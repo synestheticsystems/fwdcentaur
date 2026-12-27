@@ -25,6 +25,10 @@ pub fn check(rules: &Rules<'_>, added: &Added<'_>, findings: &mut Findings) {
         for old in expected.keys() {
             findings.in_store(Check::FormerIdMissing, Side::Old, Some(*old), None);
         }
+        // No record can be a whole former id without all three, also where none is needed.
+        for (id, _) in added {
+            findings.in_store(Check::FormerIdOfNothing, Side::New, Some(*id), None);
+        }
         return;
     };
     let mut by_text: BTreeMap<String, Added<'_>> = BTreeMap::new();
@@ -102,8 +106,9 @@ fn former_ids_expected(rules: &Rules<'_>, findings: &mut Findings) -> BTreeMap<I
     expected
 }
 
-/// Whether every former id of the new store, those that were carried among them, leads to one record: by the
-/// whole of it over every project, and by its first characters in its own.
+/// Whether no former id of the new store, those that were carried among them, leads to two records: by the whole of
+/// it over every project, where it is no record's id either, and by its first characters in its own. One that leads to
+/// none is no fault: a carried one is as it was in the old store.
 fn check_leads(rules: &Rules<'_>, properties: &FormerIdProperties, added: &Added<'_>, findings: &mut Findings) {
     let added: BTreeSet<Id> = added.iter().map(|(id, _)| *id).collect();
     let projects = Projects::of_the_new(rules.new);

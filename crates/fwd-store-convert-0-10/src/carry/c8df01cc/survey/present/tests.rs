@@ -38,7 +38,7 @@ fn of_two_writes_at_one_generation_the_one_with_the_greater_event_id_gives_the_p
 }
 
 #[test]
-fn an_event_is_told_those_before_it_and_the_values_it_left_without_what_is_beside_it() {
+fn an_event_is_told_the_values_it_left_without_what_is_beside_it() {
     let mut made = Made::with_a_root();
     let (kind, word) = made.component("kind", "word");
     let (_, other) = made.component("other", "other");
@@ -52,10 +52,6 @@ fn an_event_is_told_those_before_it_and_the_values_it_left_without_what_is_besid
 
     let survey = made.survey().unwrap();
     let record = survey.record(&record).unwrap();
-    assert_eq!(record.before(&record.id), [].into());
-    assert_eq!(record.before(&after_one), [record.id, one].into());
-    assert_eq!(record.before(&beside), [record.id].into());
-    assert_eq!(record.before(&joining), [record.id, one, after_one, beside].into());
     assert_eq!(record.values_after(&after_one), [(word, &value("c")), (other, &value("a"))].into());
     assert_eq!(record.values_after(&beside), [(word, &value("a"))].into());
     assert_eq!(record.values_after(&joining), [(word, &value("d"))].into());
@@ -79,8 +75,7 @@ fn a_present_value_that_names_an_earlier_event_as_its_writer_is_a_fault() {
     let survey = fixture::survey("migrated");
     let (record, written) = written_twice(&survey);
     let earlier = record.writes.iter().find(|write| write.property == written).unwrap();
-    let rank = WriteRank { generation: earlier.generation, event_id: earlier.event };
-    let faults = faults_after(|db| change_state(db, record, |present| entry(present, written).rank = rank));
+    let faults = faults_after(|db| change_state(db, record, |present| entry(present, written).rank = earlier.rank()));
     let writer_now = record.present[&written].rank.event_id;
     assert!(
         matches!(faults.as_slice(), [Fault::PresentWriterDiffers { record: id, named, writer, .. }]

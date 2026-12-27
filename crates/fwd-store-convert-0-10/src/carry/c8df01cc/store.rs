@@ -10,6 +10,7 @@ use rusqlite::{Connection, OptionalExtension};
 
 use super::shapes::{decode_exact, AttestationSet, Clock, EventBody, Id32, ModelId, ShapeError, StateBuffers};
 use crate::files::sqlite::{open_immutable, sidecar_of};
+use crate::files::FileError;
 
 /// The tables every SQLite store of that revision has (`storage/sqlite/src/engine.rs:37-43`).
 /// Every other table is a component's materialized rows, which the engine registered in its map.
@@ -34,6 +35,8 @@ pub enum StoreError {
     Shape { table: String, rowid: i64, error: ShapeError },
     #[error("{0} is beside the store: the store is in use, or was not closed cleanly")]
     NotClosed(PathBuf),
+    #[error(transparent)]
+    File(#[from] FileError),
     #[error("the store has no table {0}, which every store of Ankurah's SQLite engine has")]
     NoFixedTable(&'static str),
     #[error("the store records protocol version {found:?}, where {PROTOCOL_VERSION:?} is the one that is read")]
@@ -73,7 +76,7 @@ impl OldStore {
     /// Open `path`, and check that it is a SQLite store of that revision's layout with no table
     /// that reading it would pass over.
     pub fn open(path: &Path) -> Result<Self, StoreError> {
-        if let Some(beside) = sidecar_of(path) {
+        if let Some(beside) = sidecar_of(path)? {
             // An immutable open ignores a write-ahead log, so the newest writes would be missed.
             return Err(StoreError::NotClosed(beside));
         }

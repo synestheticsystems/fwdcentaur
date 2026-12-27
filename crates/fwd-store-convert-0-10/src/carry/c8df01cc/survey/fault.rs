@@ -38,6 +38,8 @@ pub enum Fault {
     StoredMembershipsDiffer { record: Id32 },
     #[error("record {record} is stored as in a component, and has no state")]
     MembershipOfNoRecord { record: Id32 },
+    #[error("the table of the component {component:?} does not hold each record in that component once and no other")]
+    RowsAreNotTheMembers { component: ModelId },
     #[error("the state of definition {record}: {error}")]
     CatalogStateDoesNotDecode { record: Id32, error: ShapeError },
     #[error("definition {record} has no {lacking}")]

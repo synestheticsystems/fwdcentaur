@@ -21,9 +21,10 @@ pub struct Holds {
     pub standing: Vec<Hold>,
     /// How many times `hold` was written, cleared or set.
     pub entries: usize,
-    /// The reasons of holds that were ended.
+    /// The reasons of holds that were ended, but for one that stands now again.
     pub ended: usize,
-    /// The reasons that another one took the place of while the task was on hold.
+    /// The reasons that one in other words took the place of while the task was on hold, but for one that stands
+    /// now again.
     pub replaced: usize,
 }
 
@@ -86,6 +87,7 @@ impl Holds {
                 _ => None,
             };
             let by = named(assignee).or_else(|| named(maker));
+            let by = by.filter(|by| kinds.kind(by) == Some(Kind::Principal));
             if status.is_none() {
                 refused.push(Refusal::HoldOnNoStatus { task: record.id });
             }
@@ -105,12 +107,18 @@ impl Holds {
     }
 
     fn count(&mut self, task: &Record, hold: PropertyId) {
-        let entries: Vec<_> = task.writes.iter().filter(|write| write.property == hold).collect();
+        let mut entries: Vec<_> = task.writes.iter().filter(|write| write.property == hold).collect();
+        // The last is then the one that stands. The sort keeps the order of two that one event wrote.
+        entries.sort_by_key(|write| write.rank());
         self.entries += entries.len();
-        for two in entries.windows(2).filter(|two| two[0].value.is_some()) {
-            match two[1].value {
-                None => self.ended += 1,
-                Some(_) => self.replaced += 1,
+        let stands = task.value(&hold);
+        for two in entries.windows(2) {
+            match (&two[0].value, &two[1].value) {
+                // It is in the comment too.
+                (Some(reason), _) if Some(reason) == stands => {}
+                (Some(_), None) => self.ended += 1,
+                (Some(reason), Some(next)) if reason != next => self.replaced += 1,
+                _ => {}
             }
         }
     }

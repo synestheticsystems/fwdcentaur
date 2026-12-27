@@ -7,6 +7,11 @@ use std::process::{Command, Output};
 
 use rusqlite::Connection;
 
+#[path = "../src/test_stores/copy_folder.rs"]
+mod copy_folder;
+
+use copy_folder::copy_folder;
+
 const JUDGE: &str = env!("CARGO_BIN_EXE_fwd-store-judge-0-10");
 
 /// One of the fixture's data folders: `migrated`, or `converted`, which was made of it.
@@ -38,10 +43,7 @@ fn listing(folder: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
 }
 
 fn copy(folder: &str, to: &Path) {
-    for (name, bytes) in listing(&fixture(folder)) {
-        std::fs::create_dir_all(to.join(&name).parent().unwrap()).unwrap();
-        std::fs::write(to.join(name), bytes).unwrap();
-    }
+    copy_folder(&fixture(folder), to);
 }
 
 #[test]
@@ -63,8 +65,10 @@ fn a_folder_that_passes_ends_with_0_and_two_runs_leave_both_as_they_were_and_wri
     assert_eq!(run.status.code(), Some(0), "{said}");
     assert!(said.ends_with("The new folder passes\n"), "{said}");
     let written = listing(&report);
-    judged(&old, &new, &report);
-    assert!(listing(&report) == written, "two runs on one pair do not write one report");
+    let second = scratch.path().join("second report");
+    let run = judged(&old, &new, &second);
+    assert_eq!(run.status.code(), Some(0), "{}", String::from_utf8_lossy(&run.stderr));
+    assert!(listing(&second) == written, "two runs on one pair do not write one report");
     assert!((listing(&old), listing(&new)) == before, "a judged folder is not as it was, or a file stands beside it");
 
     let names: Vec<&str> = written.keys().map(|name| name.to_str().unwrap()).collect();
@@ -111,10 +115,8 @@ fn a_folder_with_a_database_that_was_not_closed_ends_with_2_and_leaves_no_verdic
     let [old, new, report] = ["old", "new", "report"].map(|name| scratch.path().join(name));
     copy("migrated", &old);
     copy("converted", &new);
-    std::fs::create_dir(&report).unwrap();
     for store in [old.join("store.sqlite"), new.join("store.sqlite"), new.join("store-0.10.sqlite")] {
         for ending in ["-wal", "-shm", "-journal"] {
-            std::fs::write(report.join("verdict.json"), "the verdict of an earlier run").unwrap();
             let beside = PathBuf::from(format!("{}{ending}", store.display()));
             std::fs::write(&beside, "").unwrap();
             let run = judged(&old, &new, &report);
@@ -122,6 +124,34 @@ fn a_folder_with_a_database_that_was_not_closed_ends_with_2_and_leaves_no_verdic
             assert!(String::from_utf8(run.stderr).unwrap().contains(beside.to_str().unwrap()), "{beside:?}");
             assert!(!report.join("verdict.json").exists(), "{beside:?}");
             std::fs::remove_file(&beside).unwrap();
+            std::fs::remove_dir_all(&report).unwrap();
         }
     }
+}
+
+#[test]
+fn a_judged_folder_that_is_not_there_ends_with_2_and_leaves_no_verdict() {
+    let scratch = tempfile::tempdir().unwrap();
+    let [absent, report] = ["absent", "report"].map(|name| scratch.path().join(name));
+    for (old, new) in [(&fixture("migrated"), &absent), (&absent, &fixture("converted"))] {
+        let run = judged(old, new, &report);
+        assert_eq!(run.status.code(), Some(2));
+        assert!(String::from_utf8(run.stderr).unwrap().contains(absent.to_str().unwrap()));
+        assert!(!report.join("verdict.json").exists());
+    }
+}
+
+/// Written into, such a folder would hold this run's report beside an earlier run's verdict.
+#[test]
+fn a_report_folder_that_is_there_ends_with_2_and_stays_as_it_was() {
+    let scratch = tempfile::tempdir().unwrap();
+    let report = scratch.path().join("report");
+    std::fs::create_dir(&report).unwrap();
+    std::fs::write(report.join("verdict.json"), "the verdict of an earlier run").unwrap();
+    let before = listing(&report);
+    let run = judged(&fixture("migrated"), &fixture("converted"), &report);
+    let said = String::from_utf8(run.stderr).unwrap();
+    assert!(listing(&report) == before, "the report's folder is not as it was");
+    assert_eq!(run.status.code(), Some(2), "{said}");
+    assert!(said.contains(report.to_str().unwrap()), "{said}");
 }

@@ -12,7 +12,7 @@ mod text;
 mod value;
 
 pub use catalog::Catalog;
-pub use file::{Column, FileError, StoreFile, SIDECARS};
+pub use file::{name_of_row, Column, ColumnKind, FileError, StoreFile, PROPERTY_COLUMNS, SIDECARS};
 #[cfg(test)]
 pub use file::{EventRow, RowPlaces, StoreWriter};
 #[cfg(test)]
@@ -176,6 +176,18 @@ impl Store {
     /// of two that write one property, the later one here is the one whose value stands.
     pub fn events_of<'a>(&'a self, record: &'a Record) -> impl Iterator<Item = &'a Event> + 'a {
         record.events.iter().map(|at| &self.events[*at])
+    }
+
+    /// The event and every one before it on the branches that lead to it, in the order of `events_of`.
+    pub fn history<'a>(&'a self, event: &'a Event) -> impl Iterator<Item = &'a Event> + 'a {
+        let mut history = BTreeMap::new();
+        let mut waiting = vec![event];
+        while let Some(event) = waiting.pop() {
+            if history.insert((event.generation(), event.id), event).is_none() {
+                waiting.extend(event.parents.iter().filter_map(|(_, parent)| self.event(*parent)));
+            }
+        }
+        history.into_values()
     }
 
     pub fn creation_of<'a>(&'a self, record: &'a Record) -> Option<&'a Event> {

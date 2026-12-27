@@ -1,7 +1,10 @@
-//! One row of the new store's file wrong, or what a record holds at present, while every event is right.
+//! One row of the new store's file wrong or in other bytes, or what a record holds at present wrong, while every
+//! event is right.
 
-use yrs::{ReadTxn, StateVector, Text, Transact};
+use yrs::updates::decoder::Decode;
+use yrs::{ReadTxn, StateVector, Text, Transact, Update};
 
+use super::{counts_of_the_fixture, message, PLAIN};
 use crate::findings::Check;
 use crate::store::{Edit, Id, Property, State, Value};
 use crate::test_stores::carried::{general, own_property, record, OLD};
@@ -112,6 +115,40 @@ fn a_text_that_the_events_do_not_give_is_a_fault_though_every_row_says_it() {
         },
         &[Check::TextNotOfEvents, Check::PresentTextDiffers],
     );
+}
+
+/// The same log in bytes that the engine does not write: the first character in a piece of its own. The log
+/// is of one text, which one writer wrote at once.
+fn with_the_first_character_apart(state: &State) -> Vec<u8> {
+    let writers = Update::decode_v2(&state.text_bytes).unwrap().state_vector();
+    let writers: Vec<u64> = writers.iter().map(|(writer, _)| *writer).collect();
+    let ([writer], [(key, text)]) = (&writers[..], &Vec::from_iter(&state.texts)[..]) else {
+        panic!("the log has more than one writer or text")
+    };
+    let document = yrs::Doc::with_client_id(*writer);
+    let place = document.get_or_insert_text(key.to_string().as_str());
+    let (first, rest) = text.split_at(text.chars().next().unwrap().len_utf8());
+    let pieces = [first, rest].map(|piece| {
+        let before = document.transact().state_vector();
+        place.push(&mut document.transact_mut(), piece);
+        let written = document.transact().encode_diff_v2(&before);
+        written
+    });
+    yrs::merge_updates_v2(&pieces).unwrap()
+}
+
+#[test]
+fn a_log_that_stands_in_other_bytes_is_counted_and_is_no_fault() {
+    let pair = PairOfFolders::copied();
+    pair.change_new_states(|new| {
+        let state = new.records.get_mut(&became(message(PLAIN))).unwrap().state.as_mut().unwrap();
+        state.text_bytes = with_the_first_character_apart(state);
+    });
+    let judgement = pair.judged();
+    assert!(judgement.passes(), "{judgement}");
+    let mut expected = counts_of_the_fixture();
+    expected.insert("logs of edits that are equal and stand in other bytes".to_owned(), 1);
+    assert_eq!(judgement.counts, expected);
 }
 
 #[test]

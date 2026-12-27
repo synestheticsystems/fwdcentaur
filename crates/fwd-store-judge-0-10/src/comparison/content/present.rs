@@ -142,7 +142,7 @@ impl PresentCheck<'_, '_> {
         let mut expected: BTreeMap<Id, String> = BTreeMap::new();
         for (key, text) in &old.texts {
             // A key that has become nothing, or the one of another text, leaves the text without a place.
-            let placed = self.translation.text_key(*key).filter(|key| !expected.contains_key(key));
+            let placed = self.translation.definition(*key).filter(|key| !expected.contains_key(key));
             match placed {
                 Some(key) => {
                     expected.insert(key, text.clone());
@@ -162,7 +162,12 @@ impl PresentCheck<'_, '_> {
         if let Some(text) =
             described.filter(|text| !text.is_empty() || new.texts.contains_key(&self.descriptions.text_key()))
         {
-            expected.insert(self.descriptions.text_key(), text);
+            let key = self.descriptions.text_key();
+            // A text that has this key already, as a task's `what` does, is without a place too.
+            if expected.insert(key, text).is_some() {
+                let name = self.new.catalog.name_of(Property::Defined(key));
+                self.findings.between_named(Check::PresentTextDiffers, pair, name);
+            }
         }
         let keys: BTreeSet<&Id> = expected.keys().chain(new.texts.keys()).collect();
         for key in keys {
@@ -178,7 +183,7 @@ impl PresentCheck<'_, '_> {
     /// The log of edits that the texts are kept as is the old one's. A description's is written by writers of
     /// the new store's own, and is set aside.
     fn check_log(&mut self, pair: Pair, old: &State, new: &State, has_description: bool) {
-        let Ok(expected) = old.edit.with_keys(|key| self.translation.text_key(key)) else {
+        let Ok(expected) = old.edit.with_keys(|key| self.translation.definition(key)) else {
             return; // The text under the key is found above.
         };
         let same = if has_description {
@@ -203,7 +208,7 @@ impl PresentCheck<'_, '_> {
     fn bytes_with_new_keys(&self, old: &State) -> Vec<u8> {
         let mut bytes = old.text_bytes.clone();
         for key in old.edit.keys() {
-            let Some(new) = self.translation.text_key(key) else { continue };
+            let Some(new) = self.translation.definition(key) else { continue };
             let (key, new) = (key.to_string(), new.to_string());
             let mut at = 0;
             while let Some(found) = bytes[at..].windows(key.len()).position(|window| window == key.as_bytes()) {

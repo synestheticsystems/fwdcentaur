@@ -105,7 +105,7 @@ impl OldBuild {
     /// Starts the daemon and waits until it answers, so that no command has to: one gives up after ten seconds.
     fn serve(&self, copy: &ServedCopy, told: &mut String, stop: Stop) -> Result<Running, OldBuildError> {
         let began = Instant::now();
-        let mut daemon = copy.serve(&self.program)?;
+        let mut daemon = copy.serve(&self.program, stop)?;
         while !copy.is_served_by(&daemon) {
             if let Some(status) = daemon.ended().map_err(Waiting::from)? {
                 return Err(OldBuildError::DaemonEnded(status));
@@ -125,7 +125,7 @@ impl OldBuild {
         // It is not to start another daemon where the one that was started here has ended.
         let arguments = ["--project", project, "--format", "json", "--no-autostart", "admin", "migrate"];
         let began = Instant::now();
-        let mut call = copy.start(&self.program, arguments, CALL)?;
+        let mut call = copy.start(&self.program, arguments, CALL, stop)?;
         let status = call.wait_within(began, self.limit, stop)?;
         drop(call);
         let printed = copy.printed(CALL)?;
@@ -148,7 +148,7 @@ impl OldBuild {
     fn stop(&self, mut daemon: Running, copy: &ServedCopy, told: &mut String, stop: Stop) -> Result<(), OldBuildError> {
         const CALL: &str = "stop";
         let began = Instant::now();
-        let mut call = copy.start(&self.program, ["daemon", "stop"], CALL)?;
+        let mut call = copy.start(&self.program, ["daemon", "stop"], CALL, stop)?;
         let Some(status) = daemon.wait_within(began, self.limit, stop)? else {
             tell(told, "`fwd daemon stop`", &copy.printed(CALL)?);
             return Err(OldBuildError::DaemonStays(self.limit));

@@ -4,7 +4,7 @@ mod carried;
 mod entries;
 mod temporary;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fs;
 use std::io::{self, Read};
@@ -16,7 +16,8 @@ pub use self::carried::STORE_SIGNPOST;
 use self::entries::Entries;
 pub use self::temporary::TemporaryFolder;
 use crate::files::sqlite::{database_beside, open_immutable};
-use crate::files::{sha256_of, FileError};
+use crate::files::{is_there, sha256_of, FileError};
+use crate::stop::Stopped;
 
 /// The store of a folder fwd wrote before Ankurah 0.10. A folder that was carried over holds a text
 /// file of this name, which tells an older build that the store is elsewhere.
@@ -36,6 +37,8 @@ const SQLITE_HEADER: &[u8; 16] = b"SQLite format 3\0";
 
 #[derive(Debug, thiserror::Error)]
 pub enum FolderError {
+    #[error(transparent)]
+    Stopped(#[from] Stopped),
     #[error("{0} has no projects.toml, so it is not a fwd data folder")]
     NotDataFolder(PathBuf),
     #[error("{0} is not there, so the folder holds no store to convert")]
@@ -44,7 +47,7 @@ pub enum FolderError {
     NoDatabase(PathBuf),
     #[error("{old} and {new} are both there, and which of the two holds the folder's records is not for a conversion to choose")]
     BothStores { old: PathBuf, new: PathBuf },
-    #[error("{0} is beside a database: a daemon is serving the folder, or the last process to open that database did not close it; stop the daemon (`fwd daemon stop`) and run again")]
+    #[error("{0} is beside a database, by its name: a daemon is serving the folder, or the last process to open that database did not close it; stop the daemon (`fwd daemon stop`) and run again")]
     Busy(PathBuf),
     #[error("{0} is a project's own store, from before fwd kept one store for every project: fwd's source holds the tool that moves such a store, with its README, at commit bf9443ec")]
     ProjectStore(PathBuf),
@@ -152,31 +155,48 @@ impl DataFolder {
     /// had the checksums `before`, with none more and none fewer. A store alone does not tell, since what was
     /// just written into it can stand in a file beside it.
     pub fn require_unchanged(&self, before: &Checksums) -> Result<(), FolderError> {
+        self.require_same(before, || self.checksums())
+    }
+
+    /// That look, with what `read_again` gives for the checksums that the files have now. The folder is looked
+    /// through before they are read, since a daemon that serves it is a reason to end before a large store is read;
+    /// and after, since reading them takes a while, in which one can have begun to write. That goes by the names
+    /// alone: what is written into a file after it was read, with no new name beside it, is not seen.
+    fn require_same(
+        &self,
+        before: &Checksums,
+        read_again: impl FnOnce() -> Result<Checksums, FolderError>,
+    ) -> Result<(), FolderError> {
         self.check()?;
-        let now = self.checksums()?;
-        let differs = |file: &&PathBuf| before.0.get(*file) != now.0.get(*file);
-        match before.0.keys().chain(now.0.keys()).find(differs) {
+        let now = read_again()?;
+        let there = self.check()?;
+        let is_as_it_was =
+            |file: &PathBuf| there.contains(file) && before.0.get(file).is_some_and(|sum| now.0.get(file) == Some(sum));
+        match before.0.keys().chain(now.0.keys()).chain(&there).find(|file| !is_as_it_was(file)) {
             Some(file) => Err(FolderError::Changed(self.path.join(file))),
             None => Ok(()),
         }
     }
 
-    fn check(&self) -> Result<(), FolderError> {
-        for file in Entries::of(&self.path)?.files {
-            let path = self.path.join(&file);
-            if let Some(database) = database_beside(&file) {
+    /// Requires that nothing has a database of the folder open and that its store is the only one in it. Gives
+    /// the files that are there.
+    fn check(&self) -> Result<BTreeSet<PathBuf>, FolderError> {
+        let files = Entries::of(&self.path)?.files;
+        for file in &files {
+            let path = self.path.join(file);
+            if let Some(database) = database_beside(file) {
                 // A command that was ended while it worked on a cache leaves these, and no daemon folds them in.
                 // Nothing is lost with them, since they are not carried.
                 if !is_of_a_project(&database, ANCHORS) {
                     return Err(FolderError::Busy(path));
                 }
-            } else if is_of_a_project(&file, "project.sqlite") {
+            } else if is_of_a_project(file, "project.sqlite") {
                 return Err(FolderError::ProjectStore(path));
             } else if path != self.store() && is_ankurah_store(&path)? {
                 return Err(FolderError::StrayStore(path));
             }
         }
-        Ok(())
+        Ok(files.into_iter().collect())
     }
 
     /// The path of a folder that a run is to make: it is not there yet, and lies neither inside nor
@@ -205,20 +225,19 @@ impl DataFolder {
     }
 }
 
-/// Whether `file`, a path from a data folder, is `projects/<project>/<name>`.
+/// Whether `file`, a path from a data folder, is `projects/<project>/<name>`. The index is not asked for the
+/// project: one that was taken out of it leaves its folder.
 fn is_of_a_project(file: &Path, name: &str) -> bool {
     let steps: Vec<Component> = file.components().collect();
-    matches!(steps.as_slice(), [Component::Normal(projects), _, Component::Normal(last)]
-        if *projects == OsStr::new("projects") && *last == OsStr::new(name))
+    matches!(steps.as_slice(), [Component::Normal(projects), Component::Normal(project), Component::Normal(last)]
+        if *projects == OsStr::new("projects") && is_uuid(project) && *last == OsStr::new(name))
 }
 
-/// Whether anything has this name, a link that leads nowhere included.
-fn is_there(path: &Path) -> Result<bool, FolderError> {
-    match fs::symlink_metadata(path) {
-        Ok(_) => Ok(true),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(FileError::at(path)(error).into()),
-    }
+/// Whether `name` has the form of a UUID, by which fwd calls the folder of a project.
+fn is_uuid(name: &OsStr) -> bool {
+    let Some(name) = name.to_str() else { return false };
+    name.split('-').map(str::len).eq([8, 4, 4, 4, 12])
+        && name.bytes().all(|byte| byte == b'-' || byte.is_ascii_hexdigit())
 }
 
 fn is_database(path: &Path) -> Result<bool, FolderError> {

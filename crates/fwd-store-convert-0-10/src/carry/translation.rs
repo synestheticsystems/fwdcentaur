@@ -76,12 +76,6 @@ impl Translation {
         }
     }
 
-    /// The id in the new store of the record that a reference of the old one names, as references to it are
-    /// carried: the same one where it names no record.
-    pub fn reference(&self, old: &Id32) -> EntityId {
-        self.record_ids.get(old).copied().unwrap_or(EntityId::from_bytes(old.0))
-    }
-
     fn once(survey: &Survey, plan: &Plan) -> Result<Self, AllRefused> {
         let mut ids = NewIds::new(survey, plan);
         let mut met = Met::default();

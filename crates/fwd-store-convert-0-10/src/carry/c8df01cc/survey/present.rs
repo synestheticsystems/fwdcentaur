@@ -15,6 +15,13 @@ pub struct Write {
     pub generation: u32,
 }
 
+impl Write {
+    /// Of the writes of a property the one of the highest rank stands, and of two in one event the later one.
+    pub fn rank(&self) -> WriteRank {
+        WriteRank { generation: self.generation, event_id: self.event }
+    }
+}
+
 /// Every last-writer-wins value `events` write, in their order.
 pub(super) fn writes_of(events: &[StoredEvent], generations: &HashMap<Id32, u32>, faults: &mut Faults) -> Vec<Write> {
     let mut writes = Vec::new();
@@ -40,13 +47,12 @@ pub(super) fn writes_of(events: &[StoredEvent], generations: &HashMap<Id32, u32>
     writes
 }
 
-/// Ankurah ranks the writes of a property by generation and then by event id
-/// (`core/src/property/backend/lww.rs`), and the highest stands; of two in one event, the later one.
+/// The write that stands of each property, by [`Write::rank`].
 fn standing<'a>(writes: impl Iterator<Item = &'a Write>) -> BTreeMap<PropertyId, &'a Write> {
     let mut standing: BTreeMap<PropertyId, &Write> = BTreeMap::new();
     for write in writes {
         let highest = standing.entry(write.property).or_insert(write);
-        if (write.generation, write.event) >= (highest.generation, highest.event) {
+        if write.rank() >= highest.rank() {
             *highest = write;
         }
     }
@@ -78,7 +84,7 @@ pub(super) fn check(
             faults.add(Fault::PresentValueNeverWritten { record, property });
             continue;
         };
-        if *rank != (WriteRank { generation: write.generation, event_id: write.event }) {
+        if *rank != write.rank() {
             faults.add(Fault::PresentWriterDiffers {
                 record,
                 property,

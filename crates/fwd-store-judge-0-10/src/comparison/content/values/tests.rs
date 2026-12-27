@@ -2,10 +2,13 @@ use std::collections::BTreeSet;
 
 use serde_json::json;
 
-use crate::findings::Check;
-use crate::sha256;
-use crate::store::{Id, Property, Value};
-use crate::test_stores::carried::{carried, entries, faults, faults_after, own_property, partner, record, Events, OLD};
+use crate::findings::{Check, Finding};
+use crate::store::{BuiltInProperty, Id, Property, Store, Value};
+use crate::test_stores::carried::{
+    carried, entries, faults, faults_after, judged, own_property, partner, record, Events, OLD, TABLE,
+};
+
+mod anchor_keys;
 
 /// The checks that do not hold once the value under fwd's `property` in the record's creation event, or in
 /// the first event of any record that sets one where no record is named, is changed in the new store.
@@ -24,24 +27,9 @@ fn faults_with_value(property: (&str, &str), of: Option<Id>, change: impl Fn(&mu
     })
 }
 
-/// The same for the old store, whose new one is as it was made of the fixture.
-fn faults_with_old_value(property: (&str, &str), change: impl Fn(&mut Value)) -> BTreeSet<Check> {
-    let mut old = Events::of(&OLD);
-    let value = old.values(own_property(&OLD, property.0, property.1)).find_map(|(_, value)| value.as_mut());
-    change(value.unwrap());
-    faults(&old.store(), &carried(&OLD).store())
-}
-
 /// The id of a record that is not carried.
 fn not_carried() -> Id {
     *OLD.catalog.components.keys().find(|id| !OLD.made_in_a_node(**id)).unwrap()
-}
-
-fn text(value: &mut Value) -> &mut String {
-    match value {
-        Value::Text(text) => text,
-        _ => panic!("{value:?} is no text"),
-    }
 }
 
 fn json(value: &mut Value) -> &mut serde_json::Value {
@@ -58,6 +46,32 @@ fn a_reference_to_another_record_is_a_fault() {
         *value = Value::Reference(other);
     });
     assert_eq!(found, [Check::ReferenceDiffers].into());
+}
+
+#[test]
+fn a_carried_definition_that_names_one_which_the_new_store_does_not_have_is_a_fault() {
+    let without_fragments = |old: &Store| {
+        let lines = TABLE.lines().iter().filter(|line| line.label == "text.fragment");
+        let definitions: BTreeSet<Id> = lines.filter_map(|line| line.new_id).collect();
+        let mut new = carried(old);
+        new.events.retain(|event| !definitions.contains(&event.id));
+        judged(old, &new.store()).0
+    };
+    assert_eq!(without_fragments(&OLD), [], "nothing names a fragment");
+    let mut old = Events::of(&OLD);
+    let fragment = TABLE.component("text.fragment").unwrap();
+    entries(old.event(own_property(&OLD, "task", "created_by")))
+        .insert(Property::BuiltIn(BuiltInProperty::TargetModel), Some(Value::Reference(fragment.old_id)));
+    let old = old.store();
+    assert_eq!(faults(&old, &carried(&old).store()), [].into());
+    // Found by what is missing, and by the property that names it.
+    let missing = Finding {
+        check: Check::DefinitionMissing,
+        old: Some(fragment.old_id),
+        new: fragment.new_id,
+        name: Some(BuiltInProperty::TargetModel.name().to_owned()),
+    };
+    assert_eq!(without_fragments(&old), [missing]);
 }
 
 #[test]
@@ -150,41 +164,16 @@ fn an_id_in_the_scopes_that_a_principal_serves_left_as_it_was_is_a_fault() {
 }
 
 #[test]
-fn an_anchor_key_over_the_old_repository_is_a_fault() {
-    let anchor = OLD.records[&record("tides.txt")].clone();
-    let key = own_property(&OLD, "codeanchor", "anchor_key");
-    let old = anchor.value(Property::Defined(key)).unwrap().clone();
-    let found = faults_with_value(("codeanchor", "anchor_key"), None, |value| *value = old.clone());
-    assert_eq!(found, [Check::AnchorKeyNotOfItsAnchor].into());
-}
-
-#[test]
-fn an_old_anchor_key_that_is_not_its_anchor_s_is_a_fault() {
-    let found = faults_with_old_value(("codeanchor", "anchor_key"), |value| text(value).push('0'));
-    assert_eq!(found, [Check::AnchorKeyNotOfItsAnchor].into());
-}
-
-#[test]
-fn the_key_of_an_anchor_that_a_later_event_moved_is_made_of_what_it_was_on_before() {
-    let anchor = record("tides.txt");
-    let of = |name| Property::Defined(own_property(&OLD, "codeanchor", name));
-    let value = |name| OLD.records[&anchor].value(of(name)).unwrap();
-    let (Value::I64(first), Value::I64(last)) = (value("start_line"), value("end_line")) else { panic!("no lines") };
-    let (repository, basis) = (value("repo").as_reference().unwrap(), value("basis_blob").as_text().unwrap());
-    let digits = sha256::of_bytes(format!("{repository}\0moved.txt\0{basis}\0{first}-{last}\0"));
-    let text = |text: &str| Some(Value::Text(text.to_owned()));
-    let mut old = Events::of(&OLD);
-    let before = OLD.events_of(&OLD.records[&anchor]).last().unwrap().id;
-    let changes = [(of("path"), text("moved.txt")), (of("anchor_key"), text(&format!("fwd-anchor:1:{digits}")))];
-    let moved = old.event_after(before, changes.into());
-    old.events.push(moved);
-    let old = old.store();
-    let new = carried(&old).store();
-    let key = Property::Defined(partner(own_property(&OLD, "codeanchor", "anchor_key")));
-    let keys = new.events_of(&new.records[&partner(anchor)]).flat_map(|event| event.entries());
-    let keys: Vec<_> = keys.filter(|(property, _)| **property == key).map(|(_, value)| value).collect();
-    assert!(keys.len() == 2 && keys[0] != keys[1], "{keys:?}");
-    assert_eq!(faults(&old, &new), [].into());
+fn scopes_that_a_principal_serves_with_a_key_given_twice_are_not_read_as_json() {
+    let scope = record("Pier boards");
+    let once = |id: Id| Value::Text(format!(r#"{{"scopes":["{id}"]}}"#));
+    let twice = |id: Id| Value::Text(format!(r#"{{"scopes":[],"scopes":["{id}"]}}"#));
+    let serves = |was, is| faults_with_both("mira", ("principal", "serves"), was, is);
+    assert_eq!(serves(once(scope), once(partner(scope))), [].into());
+    assert_eq!(serves(once(scope), twice(partner(scope))), [Check::ValueDiffers].into());
+    // An old one is the same to the byte then, like one that is no JSON.
+    assert_eq!(serves(twice(scope), twice(scope)), [].into());
+    assert_eq!(serves(twice(scope), twice(partner(scope))), [Check::ValueDiffers].into());
 }
 
 /// The relation of the fixture that names a record the store does not hold, by its property.

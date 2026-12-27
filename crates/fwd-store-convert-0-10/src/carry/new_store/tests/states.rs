@@ -1,6 +1,6 @@
 //! The states of records with collaborative texts, byte for byte.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use ankurah::core::property::backend::YrsBackend;
 use ankurah::proto::EventId;
@@ -91,19 +91,6 @@ fn fork(small: &Small) -> [EventId; 2] {
     [1, 2].map(|nth| record.events[nth].new.id())
 }
 
-impl Small {
-    /// What each record of the store holds in each backend.
-    fn states(&self) -> BTreeMap<EntityId, StateBuffers> {
-        let store = Connection::open(self.path()).unwrap();
-        let mut states = store.prepare(r#"SELECT "id", "state_buffer" FROM "_ankurah_entity""#).unwrap();
-        let states = states.query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, Vec<u8>>(1)?))).unwrap();
-        let decoded = |(id, buffers): (String, Vec<u8>)| {
-            (EntityId::from_base64(id).unwrap(), StateBuffers(bincode::deserialize(&buffers).unwrap()))
-        };
-        states.map(|state| decoded(state.unwrap())).collect()
-    }
-}
-
 /// The texts as the engine writes them once it has read them.
 fn read_and_written_again(texts: &[u8]) -> Vec<u8> {
     YrsBackend::from_state_buffer(&texts.to_vec()).unwrap().to_state_buffer().unwrap()
@@ -132,9 +119,9 @@ fn a_record_whose_row_is_put_in_its_place_keeps_the_bytes_that_its_events_gave_i
     }
 }
 
-/// The events are imported in the order that the former store has them in, and Ankurah's own tool replays them in
-/// one that goes by their ids. Each of these stores has its ids, and what the one order gives in other bytes than
-/// the other is the state that the tool looks for.
+/// The events are imported by generation and, within one, in the order in which the former store wrote them, and
+/// Ankurah's own tool replays them in one that goes by their ids. Each of these stores has its ids, and what the one
+/// order gives in other bytes than the other is the state that the tool looks for.
 #[test]
 fn a_text_that_two_writers_changed_without_knowing_of_each_other_is_as_a_replay_gives_it() {
     let (mut in_both_orders, mut in_other_bytes) = (BTreeSet::new(), 0);

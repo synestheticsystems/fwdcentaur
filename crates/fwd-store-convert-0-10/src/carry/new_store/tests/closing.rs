@@ -17,6 +17,18 @@ fn a_store_that_something_still_has_open_is_not_done_with() {
     close(&small.path()).unwrap();
 }
 
+/// The name with `-journal` is longer than a file system takes, so nobody can say whether such a file is there.
+#[test]
+fn a_store_beside_which_a_name_cannot_be_looked_up_is_not_done_with() {
+    let small = Small::new();
+    small.write().unwrap();
+    let path = small.scratch.path().join("s".repeat(250));
+    std::fs::rename(small.path(), &path).unwrap();
+    let left = close(&path);
+    let of_the_journal = |path: &Path| path.to_str().unwrap().ends_with("s-journal");
+    assert!(matches!(&left, Err(NewStoreError::File(file)) if of_the_journal(&file.path)), "{left:?}");
+}
+
 #[test]
 fn a_store_that_sqlite_finds_damaged_is_refused_with_what_it_finds() {
     let small = Small::new();

@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use super::{ReportError, ReportFolder, VERDICT};
 use crate::findings::{Findings, Side};
@@ -16,21 +16,27 @@ fn good() -> Judgement {
     Judgement { findings, counts, comparison: Some(comparison), census: Some(census) }
 }
 
+/// A folder with a store in it, to be judged beside the fixture's, and the path of that store.
+fn new_folder(scratch: &Path) -> (PathBuf, PathBuf) {
+    let folder = scratch.join("new");
+    fs::create_dir(&folder).unwrap();
+    let store = folder.join(NEW_STORE);
+    fs::write(&store, "abc").unwrap();
+    (folder, store)
+}
+
 /// Writes the report on `judgement` into a folder, with a file in the place of the new store.
-fn write(judgement: &Judgement, scratch: &Path) -> std::path::PathBuf {
-    let new = scratch.join("new");
-    fs::create_dir_all(&new).unwrap();
-    fs::write(new.join(NEW_STORE), "abc").unwrap();
-    let (old, report) = (fixture_folder("migrated"), scratch.join("made/for/the/report"));
+fn write(judgement: &Judgement, scratch: &Path) -> PathBuf {
+    let (new, _) = new_folder(scratch);
+    let (old, report) = (fixture_folder("migrated"), scratch.join("report"));
     let folder = ReportFolder::make(&report, [&old, &new]).unwrap();
-    folder
-        .write(
-            judgement,
-            (&DataFolder::read(&old, Side::Old).unwrap(), &DataFolder::read(&new, Side::New).unwrap()),
-            &TABLE,
-        )
-        .unwrap();
+    write_into(&folder, judgement, [&old, &new]).unwrap();
     report
+}
+
+fn write_into(folder: &ReportFolder, judgement: &Judgement, [old, new]: [&Path; 2]) -> Result<(), ReportError> {
+    let folders = (&DataFolder::read(old, Side::Old).unwrap(), &DataFolder::read(new, Side::New).unwrap());
+    folder.write(judgement, folders, &TABLE)
 }
 
 /// The lines of a file of columns, without its heading.
@@ -46,9 +52,11 @@ fn rows(report: &Path, name: &str, heading: &str) -> Vec<String> {
 
 #[test]
 fn the_verdict_says_whether_the_folder_passed_and_of_which_stores() {
-    let scratch = tempfile::tempdir().unwrap();
     let mut judgement = good();
-    let said = |judgement: &Judgement| fs::read_to_string(write(judgement, scratch.path()).join(VERDICT)).unwrap();
+    let said = |judgement: &Judgement| {
+        let scratch = tempfile::tempdir().unwrap();
+        fs::read_to_string(write(judgement, scratch.path()).join(VERDICT)).unwrap()
+    };
     let verdict: serde_json::Value = serde_json::from_str(&said(&judgement)).unwrap();
     let expected = serde_json::json!({
         "passed": true,
@@ -107,27 +115,88 @@ fn the_counts_that_both_programs_make_have_a_line_each_and_one_for_a_kind_that_a
     }
 }
 
+/// Two empty folders to be judged, under `scratch`.
+fn judged_folders(scratch: &Path) -> [PathBuf; 2] {
+    ["old", "new"].map(|name| {
+        let folder = scratch.join(name);
+        fs::create_dir(&folder).unwrap();
+        folder
+    })
+}
+
+fn is_empty(folder: &Path) -> bool {
+    fs::read_dir(folder).unwrap().next().is_none()
+}
+
 #[test]
 fn a_report_in_a_folder_that_is_judged_is_refused_and_nothing_is_made_there() {
     let scratch = tempfile::tempdir().unwrap();
-    let [old, new] = ["old", "new"].map(|name| scratch.path().join(name));
-    for folder in [&old, &new] {
-        fs::create_dir(folder).unwrap();
+    let [old, new] = judged_folders(scratch.path());
+    let link = scratch.path().join("a link to the new folder");
+    std::os::unix::fs::symlink(&new, &link).unwrap();
+    for (report, judged) in
+        [(old.clone(), &old), (old.join("report"), &old), (new.join("report"), &new), (link.join("report"), &new)]
+    {
+        let refused = ReportFolder::make(&report, [&old, &new]);
+        assert!(matches!(refused, Err(ReportError::InAJudgedFolder(found)) if found == *judged), "{report:?}");
     }
-    for folder in [&old, &new] {
-        for report in [folder.clone(), folder.join("a/report")] {
-            let refused = ReportFolder::make(&report, [&old, &new]);
-            assert!(matches!(refused, Err(ReportError::InAJudgedFolder(found)) if found == *folder));
-        }
-        assert_eq!(fs::read_dir(folder).unwrap().count(), 0);
+    assert!(is_empty(&old) && is_empty(&new));
+}
+
+/// Made on the way, the missing folder would give the path another meaning than it had when it was looked at.
+#[test]
+fn a_report_under_a_folder_that_is_not_there_is_refused_and_nothing_is_made() {
+    let scratch = tempfile::tempdir().unwrap();
+    let [old, new] = judged_folders(scratch.path());
+    let missing = scratch.path().join("missing");
+    for report in [missing.join("../new/report"), missing.join("report")] {
+        let refused = ReportFolder::make(&report, [&old, &new]);
+        assert!(matches!(refused, Err(ReportError::File { .. })), "{report:?}");
+    }
+    assert!(!missing.exists() && is_empty(&new));
+}
+
+/// A link that leads nowhere is there too: asked for with a slash behind it, a folder would be made where it leads.
+#[test]
+fn a_report_folder_that_is_there_is_refused_by_whatever_name_and_nothing_is_made() {
+    let scratch = tempfile::tempdir().unwrap();
+    let [old, new] = judged_folders(scratch.path());
+    let [there, link, nowhere] = ["there", "link", "nowhere"].map(|name| scratch.path().join(name));
+    fs::create_dir(&there).unwrap();
+    std::os::unix::fs::symlink(&nowhere, &link).unwrap();
+    for report in [there.join(""), there.join(".."), link.join(""), "/".into()] {
+        let refused = ReportFolder::make(&report, [&old, &new]);
+        assert!(matches!(refused, Err(ReportError::AlreadyThere(found)) if found == report), "{report:?}");
+    }
+    assert!(!nowhere.exists() && is_empty(&there));
+}
+
+#[test]
+fn a_file_that_came_into_the_report_s_folder_is_not_written_over_though_it_is_a_judged_store() {
+    for name in ["report.txt", VERDICT] {
+        let scratch = tempfile::tempdir().unwrap();
+        let ((new, store), old) = (new_folder(scratch.path()), fixture_folder("migrated"));
+        let report = scratch.path().join("report");
+        let folder = ReportFolder::make(&report, [&old, &new]).unwrap();
+        fs::hard_link(&store, report.join(name)).unwrap();
+        let written = write_into(&folder, &good(), [&old, &new]);
+        assert_eq!(fs::read_to_string(&store).unwrap(), "abc", "the judged store, by {name}");
+        assert!(matches!(written, Err(ReportError::File { path, .. }) if path.ends_with(name)), "{name}");
     }
 }
 
 #[test]
-fn an_earlier_verdict_is_gone_before_the_next_judgement_begins() {
+fn a_report_stands_where_its_folder_was_made_though_a_link_on_the_way_leads_elsewhere_since() {
     let scratch = tempfile::tempdir().unwrap();
-    let report = write(&good(), scratch.path());
-    assert!(report.join(VERDICT).exists());
-    ReportFolder::make(&report, [&fixture_folder("migrated"), &scratch.path().join("new")]).unwrap();
-    assert!(!report.join(VERDICT).exists() && report.join("report.txt").exists());
+    let ((new, _), old) = (new_folder(scratch.path()), fixture_folder("migrated"));
+    let [first, second, way] = ["first", "second", "way"].map(|name| scratch.path().join(name));
+    fs::create_dir(&first).unwrap();
+    fs::create_dir_all(second.join("report")).unwrap();
+    std::os::unix::fs::symlink(&first, &way).unwrap();
+    let folder = ReportFolder::make(&way.join("report"), [&old, &new]).unwrap();
+    fs::remove_file(&way).unwrap();
+    std::os::unix::fs::symlink(&second, &way).unwrap();
+    write_into(&folder, &good(), [&old, &new]).unwrap();
+    assert!(is_empty(&second.join("report")), "the report went where the link leads now");
+    assert!(first.join("report").join(VERDICT).exists());
 }

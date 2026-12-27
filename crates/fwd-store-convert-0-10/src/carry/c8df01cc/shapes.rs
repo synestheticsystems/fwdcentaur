@@ -308,8 +308,9 @@ pub struct LwwDiff {
 /// order can be checked.
 pub type LwwChanges = Vec<(PropertyId, Option<Value>)>;
 
-/// `core/src/property/backend/lww.rs:45-49`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+/// `core/src/property/backend/lww.rs:45-49`. Ankurah compares two by generation and then by event id, so the
+/// order of the fields counts here.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct WriteRank {
     pub generation: u32,
     pub event_id: Id32,

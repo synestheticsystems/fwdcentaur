@@ -24,7 +24,8 @@ fn the_fixture_carried_over_by_the_rules_has_no_fault_and_its_known_counts() {
         (Reason::MovedDefinition, tally(36, 36)),
         (Reason::UndoneSessionRecord, tally(1, 3)),
     ];
-    assert_eq!(comparison.account, Account { carried: tally(462, 659), not_carried: not_carried.into() });
+    let account = Account { carried: tally(462, 659), not_carried: not_carried.into(), without_partner: tally(0, 0) };
+    assert_eq!(comparison.account, account);
     assert_eq!((OLD.records.len(), OLD.events.len()), (729, 928));
     let [reference] = &comparison.carried_as_it_is.absent_references[..] else {
         panic!("{:?}", comparison.carried_as_it_is.absent_references)

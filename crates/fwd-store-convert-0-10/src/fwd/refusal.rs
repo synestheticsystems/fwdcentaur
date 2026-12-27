@@ -62,7 +62,7 @@ pub enum Refusal {
     #[error("task {task} is on hold and has no status")]
     HoldOnNoStatus { task: Id32 },
     #[error(
-        "task {task} is on hold and names neither an assignee nor who made it, for whose words its reason is taken"
+        "task {task} is on hold and its assignee, or who made it where it has none, is no principal that is carried, so its reason would be the words of nobody"
     )]
     HoldByNobody { task: Id32 },
     #[error("task {task} was put on hold at {time}, which is more milliseconds than fwd can store")]
@@ -103,7 +103,7 @@ pub enum Refusal {
         MOST
     )]
     TooManyInAll { kind: Kind, count: usize },
-    #[error("no message would hold a value for {property}, by which fwd selects messages, and the store of {records} records is too large for such a selection")]
+    #[error("no message would hold a value for {property}, by which fwd selects messages, and in a store of {records} records one must")]
     NoHolder { property: &'static str, records: usize },
 }
 

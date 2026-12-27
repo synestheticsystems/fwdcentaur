@@ -8,7 +8,7 @@ use crate::folder::{DataFolder, FolderError, NEW_STORE};
 use crate::store::{Component, FileError, Operation, Property, Value};
 use crate::test_stores::carried::{carried, fixture_folder, judged as judged_in_memory, OLD, TABLE};
 use crate::test_stores::pair_of_folders::{run_sql, PairOfFolders};
-use crate::test_stores::small_store::Things;
+use crate::test_stores::small_store::{without_its_key, Things};
 
 mod kept_pair;
 
@@ -83,6 +83,14 @@ fn nothing_is_compared_with_an_old_store_that_does_not_hold_together() {
 }
 
 #[test]
+fn a_state_that_stands_twice_is_a_fault_of_the_old_store_too() {
+    let pair = PairOfFolders::copied();
+    let again = r#"INSERT INTO "_ankurah_entity" SELECT * FROM "_ankurah_entity" WHERE "rowid" = 1"#;
+    run_sql(&pair.old_store(), &format!("{} {again}", without_its_key("_ankurah_entity")));
+    assert_eq!(pair.faults(), [Check::RecordedTwice].into());
+}
+
+#[test]
 fn a_table_that_the_old_engine_does_not_have_is_a_fault_of_the_old_store() {
     for (table, sql) in [
         ("stray", r#"CREATE TABLE "stray" ("id" TEXT)"#),
@@ -101,9 +109,9 @@ fn a_table_that_the_old_engine_does_not_have_is_a_fault_of_the_old_store() {
 fn there_is_no_judgement_on_a_folder_that_did_not_stay_as_it_was() {
     let write = |store: &Path| run_sql(store, r#"INSERT INTO "_ankurah_meta" VALUES ('more', 'x')"#);
     let old_written = refused_after(|pair| write(&pair.old_store()));
-    assert!(matches!(old_written, FolderError::StoreWritten(store) if store.ends_with("old/store.sqlite")));
+    assert!(matches!(old_written, FolderError::Written(store) if store.ends_with("old/store.sqlite")));
     let new_written = refused_after(|pair| write(&pair.new_store()));
-    assert!(matches!(new_written, FolderError::StoreWritten(store) if store.ends_with("new/store-0.10.sqlite")));
+    assert!(matches!(new_written, FolderError::Written(store) if store.ends_with("new/store-0.10.sqlite")));
     // Beside a file that the judge does not open, where nothing but the second look at the folder finds it.
     let not_closed = refused_after(|pair| std::fs::write(pair.new.join("store.sqlite-wal"), "").unwrap());
     let FolderError::Store(FileError::NotClosed(found)) = not_closed else { panic!("{not_closed:?}") };

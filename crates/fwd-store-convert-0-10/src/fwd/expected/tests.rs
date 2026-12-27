@@ -49,21 +49,30 @@ fn a_store_whose_catalog_has_no_mark_gets_its_three_definitions() {
 }
 
 #[test]
-fn the_messages_of_the_fixture_that_hold_each_property_are_counted_with_the_comments_of_holds() {
-    let messages = MadeStore::new().converted().expected.messages;
+fn the_messages_that_hold_each_property_are_counted_with_the_comments_of_holds() {
+    let mut store = MadeStore::new();
+    // The fixture has none with a scope, and as many that reply as are in a thread. With these, no two of the
+    // properties that only some messages hold are held by as many.
+    let message = id(store.first_in("message"));
+    let reply_in_a_thread = [("message.thread", message.clone()), ("message.reply_to", message)];
+    store.message(&[("message.scope", id(store.first_in("scope")))]);
+    store.message(&reply_in_a_thread[..1]);
+    store.message(&reply_in_a_thread);
+    store.message(&reply_in_a_thread);
+    let messages = store.converted().expected.messages;
     assert_eq!((messages.edited, messages.closed), (2, 1));
     let counts: Vec<_> = messages.selections.counts().collect();
     let expected = [
-        ("project", 27 + 14),
-        ("by", 27 + 14),
-        ("status", 27 + 14),
-        ("context", 27 + 14),
+        ("project", 27 + 4 + 14),
+        ("by", 27 + 4 + 14),
+        ("status", 27 + 4 + 14),
+        ("context", 27 + 4 + 14),
         ("task", 12 + 14),
         ("anchor", 3),
-        ("scope", 0),
+        ("scope", 1),
         ("decision", 4),
-        ("reply_to", 3),
-        ("thread", 3),
+        ("reply_to", 3 + 2),
+        ("thread", 3 + 3),
     ];
     assert_eq!(counts, expected);
 }
@@ -121,17 +130,50 @@ fn an_intention_a_quotation_and_a_repository_that_would_be_in_no_list_are_refuse
     let intention = [("placement.project", project.clone()), ("cognition.intention.title", string("Ropes hold"))];
     let intention = store.record(&["placement", "cognition.intention"], &intention, &[]);
     let quotation = store.record(&["placement", "text.quotation"], &[("placement.project", project.clone())], &[]);
-    // The old component of a repository names its project, so nothing else refuses this one.
+    // The old component of a repository names its project, so this one is in a project. What refuses it is that it
+    // has no placement, and with that none that names the project.
     let repository = store.record(&["repo", "git.repository"], &[("repo.project", project)], &[]);
     let refused: Vec<(Id32, &str)> = store
         .refused()
         .iter()
         .map(|refusal| match refusal {
             Refusal::LacksComponent { record, component, .. } => (*record, *component),
+            Refusal::LacksValue { record, property, .. } => (*record, *property),
             other => panic!("{other}"),
         })
         .collect();
-    assert_eq!(refused, [(intention, "Created"), (quotation, "Created"), (repository, "placement")]);
+    let expected = [(intention, "Created"), (quotation, "Created"), (repository, "placement"), (repository, "project")];
+    assert_eq!(refused, expected);
+}
+
+/// The older component of a repository names its project too, and fwd does not look there.
+#[test]
+fn an_intention_a_quotation_and_a_repository_whose_placement_names_no_project_are_refused() {
+    let mut store = MadeStore::new();
+    let principal = id(store.principal);
+    let named_elsewhere = [
+        ("repo.project", id(store.project)),
+        ("placement.project", None),
+        ("records.created.created", number(1)),
+        ("records.created.by", principal),
+    ];
+    let titled = [&named_elsewhere[..], &[("cognition.intention.title", string("Ropes hold"))]].concat();
+    let intention = ["repo", "placement", "cognition.intention", "records.created"];
+    let quotation = ["repo", "placement", "text.quotation", "records.created"];
+    let expected = [
+        (store.record(&intention, &titled, &[]), Kind::Intention),
+        (store.record(&quotation, &named_elsewhere, &[]), Kind::Quotation),
+        (store.record(&["repo", "placement", "git.repository"], &named_elsewhere[..2], &[]), Kind::Repository),
+    ];
+    let refused: Vec<(Id32, Kind)> = store
+        .refused()
+        .iter()
+        .map(|refusal| match refusal {
+            Refusal::LacksValue { record, kind, property: "project" } => (*record, *kind),
+            other => panic!("{other}"),
+        })
+        .collect();
+    assert_eq!(refused, expected);
 }
 
 #[test]

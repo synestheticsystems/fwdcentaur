@@ -1,5 +1,7 @@
 //! The report of a run: a folder of its own, which only its owner can read. It names records by their ids
-//! and says how many there are of what, and holds nothing of what a record says.
+//! and says how many there are of what. Beside the UUIDs of the projects and the names of components and
+//! properties, it holds of what a record says each word under a property that fwd reads one of a fixed set from,
+//! whatever string stands there, and what is in [`OLD_BUILD`] and in the copy of the new store.
 
 mod run;
 mod store_copy;
@@ -8,7 +10,8 @@ mod text;
 
 use std::collections::BTreeMap;
 use std::fmt::Display;
-use std::fs::{self, DirBuilder};
+use std::fs::{self, DirBuilder, File};
+use std::io::Write;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 
@@ -17,6 +20,7 @@ pub use self::store_copy::{StoreCopy, StoreCopyError};
 pub use self::tables::ACCOUNTS_OF_THE_RECORDS;
 use self::text::{checkouts, conversion, old_store};
 use crate::carry::c8df01cc::survey::{FixedWords, Survey};
+use crate::files::remove_or_say_so;
 use crate::fwd::commons::table::TABLE;
 use crate::fwd::commons::Minted;
 use crate::fwd::former::checkouts::Checkouts;
@@ -28,8 +32,8 @@ pub const TEXT: &str = "report.txt";
 pub const REFUSALS: &str = "refusals.txt";
 /// The table of the Commons' definitions, for the judge.
 pub const DEFINITIONS: &str = "definitions.tsv";
-/// What the old build of fwd answered. It alone can hold what a record says, where that build had something left
-/// to carry over.
+/// What the old build of fwd answered, which can hold what a record says where that build had something left to
+/// carry over.
 pub const OLD_BUILD: &str = "old-build.txt";
 /// What of a run another on the same folder does not give again: the programs, the stores and the times.
 pub const RUN: &str = "run.txt";
@@ -115,8 +119,18 @@ impl Report {
         self.write(TEXT, &self.text)
     }
 
+    /// Writes a file made new, `<name>.draft`, and gives it its name. What stood under that name, an earlier text or
+    /// what somebody put there, loses it and is not written into: it could be a link to the former store.
     fn write(&self, name: &str, text: &str) -> Result<(), ReportError> {
-        let path = self.path(name);
-        fs::write(&path, text).map_err(|error| ReportError { path, error })
+        let (path, draft) = (self.path(name), self.path(&format!("{name}.draft")));
+        let mut file = File::create_new(&draft).map_err(|error| ReportError { path: draft.clone(), error })?;
+        file.write_all(text.as_bytes()).and_then(|()| fs::rename(&draft, &path)).map_err(|error| {
+            // A run that fails can write the same file once more.
+            remove_or_say_so(&draft);
+            ReportError { path, error }
+        })
     }
 }
+
+#[cfg(test)]
+mod tests;

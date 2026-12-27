@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use crate::findings::Check;
 use crate::store::{Component, Id, Operation, Property, Value};
-use crate::test_stores::carried::{entries, general, own_property, record, OLD};
+use crate::test_stores::carried::{component_name, entries, general, own_property, record, OLD};
 use crate::test_stores::pair_of_folders::{became, faults_after, run_sql, PairOfFolders, NEW};
 
 mod added;
@@ -23,6 +23,19 @@ fn new_component(label: &str) -> Component {
 /// What one of fwd's own properties that did not move has become.
 fn new_property(label: &str, name: &str) -> Property {
     Property::Defined(became(own_property(&OLD, label, name)))
+}
+
+/// A message of the fixture that was never edited and never resolved.
+const PLAIN: &str = "Does anyone have the old log?";
+
+/// The fixture's message that begins with these words.
+fn message(words: &str) -> Id {
+    let content = own_property(&OLD, "message", "content");
+    let says = |id: &&Id| {
+        let state = OLD.records[id].state.as_ref().unwrap();
+        state.texts.get(&content).is_some_and(|text| text.starts_with(words))
+    };
+    *OLD.records.keys().find(says).unwrap()
 }
 
 fn counts_of_the_fixture() -> BTreeMap<String, u64> {
@@ -54,6 +67,7 @@ fn counts_of_the_fixture() -> BTreeMap<String, u64> {
         ("messages of the old store that were resolved", 1),
         ("messages of the new store in org.ankurah.commons.records.closed", 1),
         ("records of the new store that are placed in a project", 64),
+        ("old files of anchors, which are not carried", 1),
     ] {
         count(what, number);
     }
@@ -144,8 +158,8 @@ fn two_rows_exchanged_are_listed_under_their_table_and_fail_nothing() {
     assert!(judgement.passes(), "{judgement}");
     let order = judgement.comparison.unwrap().row_order;
     let moved = order.iter().filter(|order| !order.out_of_place.is_empty());
-    let moved: BTreeMap<&str, usize> = moved.map(|order| (&*order.component, order.out_of_place.len())).collect();
-    assert_eq!(moved, [("notification", 1)].into());
+    let moved: BTreeMap<&String, usize> = moved.map(|order| (&order.component, order.out_of_place.len())).collect();
+    assert_eq!(moved, [(&component_name("notification"), 1)].into());
 }
 
 #[test]
@@ -157,9 +171,9 @@ fn a_comment_of_a_hold_put_before_every_message_is_listed_and_fails_nothing() {
     let judgement = pair.judged();
     assert!(judgement.passes(), "{judgement}");
     let order = judgement.comparison.unwrap().row_order;
-    let before = order.iter().filter_map(|order| Some((&*order.component, order.added_before.as_ref()?)));
-    let before: BTreeMap<&str, &Vec<Id>> = before.collect();
-    assert_eq!(before, [("formerid", &vec![]), ("message", &vec![*comment])].into());
+    let before = order.iter().filter_map(|order| Some((&order.component, order.added_before.as_ref()?)));
+    let before: BTreeMap<&String, &Vec<Id>> = before.collect();
+    assert_eq!(before, [(&component_name("formerid"), &vec![]), (&component_name("message"), &vec![*comment])].into());
 }
 
 #[test]
