@@ -30,6 +30,7 @@ class RunsStoppedWhileTheToolWorks(CutoverTest):
                 script.send_signal(received)
                 said, _ = script.communicate(timeout=60)
                 self.assertIn(f"received {received.name}: asked the hop's tool (pid {tool['pid']}) to end", said)
+                self.assert_has_a_row_by_hand("forward", f"received {received.name}", said)
                 self.assertEqual(machine.leftovers(), [])
                 self.assertEqual([pid for pid in (tool["pid"], *tool["children"]) if is_running(pid)], [])
                 self.assert_undone(machine, Ended(script.returncode, said), BEFORE_FORWARD)
@@ -52,6 +53,7 @@ class RunsStoppedWhileTheToolWorks(CutoverTest):
         script.send_signal(signal.SIGINT)
         said += script.communicate(timeout=60)[0]
         self.assertIn("received SIGTERM and then SIGINT, which killed the hop's tool", said)
+        self.assert_has_a_row_by_hand("forward", "which killed the hop's tool", said)
         self.assertIn("at work a daemon on that copy and the judge", said)
         self.assert_names_its_steps(machine, said)
         self.assert_undone(machine, Ended(script.returncode, said), BEFORE_FORWARD)

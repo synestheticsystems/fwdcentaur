@@ -8,7 +8,7 @@ from pathlib import Path
 import cutover
 from cutover_testing.machine import ScratchMachine
 from cutover_testing.states import BEFORE_FORWARD, CONVERTED, DIRECTIONS, NEW_PAIR
-from cutover_testing.steps_by_hand import BY_HAND
+from cutover_testing.steps_by_hand import BY_HAND, rows_of_the_runs_undone
 
 IN_THE_UNDO = 2  # an undo comes a second time to each change that the run has made
 
@@ -65,10 +65,13 @@ class CutoverTest(unittest.TestCase):
         self.assertEqual(len(named), 1, said)
         self.assertIn("this daemon is made to refuse its folder", Path(named[0]).read_text())
 
-    def assert_said_as_the_steps_by_hand_have_it(self, words, said):
-        """What a person looks up in the file is what the run said."""
+    def assert_has_a_row_by_hand(self, direction, words, said):
+        """What a run in this direction said before it undid itself is what a person looks up in the table of
+        such runs, in a row that is for that direction."""
         self.assertIn(words, said)
-        self.assertTrue(f"`{words}`" in BY_HAND.read_text(), f"the steps by hand do not quote {words!r}")
+        runs = [run for says, run, _ in rows_of_the_runs_undone() if f"`{words}`" in says]
+        self.assertEqual(len(runs), 1, f"{words!r} in the table of the runs that undid themselves")
+        self.assertIn(runs[0], ("either", f"`{direction}`"), words)
 
     def assert_names_its_steps(self, machine, said):
         """What a run says sends a person to the steps of its own hop, by that hop's own names."""

@@ -34,6 +34,7 @@ class DaemonsThroughAnotherRuntimeFolder(CutoverTest):
                 machine.faults = [f"{machine.old if direction == 'forward' else machine.new}:starts-another-at-{call}"]
                 ended = machine.cutover(direction)
                 self.assert_names_the_other(machine, ended.said)
+                self.assert_has_a_row_by_hand(direction, "is served through another runtime folder", ended.said)
                 self.assert_undone(machine, ended, standing)
 
     def test_one_that_starts_on_the_new_folder_is_told_of_and_stops_nothing(self):

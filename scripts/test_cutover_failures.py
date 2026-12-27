@@ -41,7 +41,7 @@ class RunsThatFail(CutoverTest):
                 machine = self.switchable("ankurah-0.10", "forward")
                 machine.converter_does = converter_does
                 ended = machine.cutover("forward")
-                self.assert_said_as_the_steps_by_hand_have_it(words, ended.said)
+                self.assert_has_a_row_by_hand("forward", words, ended.said)
                 self.assert_undone(machine, ended, standing)
                 machine.converter_does = ""
                 StepsByHand(self, machine).finish("forward")
@@ -53,6 +53,7 @@ class RunsThatFail(CutoverTest):
                 machine.faults = [f"{getattr(machine, incoming)}:refuses"]
                 ended = machine.cutover(direction)
                 self.assert_undone(machine, ended, undone(direction))
+                self.assert_has_a_row_by_hand(direction, "the daemon it started exited with status", ended.said)
                 self.assert_names_the_log_of_the_daemon_that_failed(machine, ended.said)
 
     def test_a_new_daemon_that_does_not_host_what_the_old_one_did_is_reported_and_stays(self):

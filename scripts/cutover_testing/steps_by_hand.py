@@ -10,6 +10,14 @@ from cutover_testing.states import DIRECTIONS
 BY_HAND = SCRIPT.with_name("cutover-ankurah-0.10-by-hand.md")
 
 
+def rows_of_the_runs_undone():
+    """The table by which a person finds what to do after a run that undid itself: of each row what the run
+    says, which run can say it (`forward`, or `either`), and what is done."""
+    section = re.search(r"^## When a run undid itself\n(.*?)^## ", BY_HAND.read_text(), re.MULTILINE | re.DOTALL)[1]
+    _, _, *rows = [line for line in section.splitlines() if line.startswith("| ")]
+    return [tuple(row.strip("| ").split(" | ")) for row in rows]
+
+
 class StepsByHand:
     """The file's steps on one scratch machine, for the test `case`."""
 

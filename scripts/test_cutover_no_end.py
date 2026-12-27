@@ -48,7 +48,7 @@ class CallsWithoutAnAnswer(CutoverTest):
                     machine.faults = [f"{getattr(machine, build)}:hangs-at-{call}"]
                     ended = machine.cutover(direction, start_wait=6)
                     self.assertEqual(ended.status, 1, ended.said)
-                    self.assert_said_as_the_steps_by_hand_have_it("had not ended after", ended.said)
+                    self.assert_has_a_row_by_hand(direction, "had not ended after", ended.said)
                     if (build, call) != (incoming, "status"):  # which is asked for as long as the daemon has to answer
                         self.assertEqual(ended.said.count(f"(try {tries} of 3)"), 1 if tries > 1 else 0, ended.said)
                     if build == outgoing and call != "backup" or call == "version-of-the-staged":
@@ -125,6 +125,7 @@ class DaemonsThatAreSlowToEnd(CutoverTest):
                 self.assertEqual(ended.status, 1, ended.said)
                 self.assertNotIn("was asked to stop", ended.said)
                 self.assertRegex(ended.said, r"FAILED: no `fwd daemon stop` .* this call is made to fail")
+                self.assert_has_a_row_by_hand(direction, "is known to have reached the daemon", ended.said)
                 self.assert_rests(machine, before, serving="old" if incoming == "new" else "new")
                 self.assertEqual(machine.daemon(), daemon)
 
@@ -137,7 +138,7 @@ class DaemonsThatAreSlowToEnd(CutoverTest):
                 ended = machine.cutover(direction, stop_wait=4)
                 self.assertEqual(ended.status, 1, ended.said)
                 self.assertIn("`fwd daemon stop` stopped nothing", ended.said)
-                self.assert_said_as_the_steps_by_hand_have_it("was asked to stop, and its process is still there", ended.said)
+                self.assert_has_a_row_by_hand(direction, "was asked to stop, and its process is still there", ended.said)
                 self.assertIn("is still there after 4 s", ended.said)
                 self.assertIn("nothing is switched over", ended.said)
                 self.assert_rests(machine, before, serving="old" if incoming == "new" else "new")
@@ -153,6 +154,7 @@ class DaemonsThatAreSlowToEnd(CutoverTest):
         machine.faults = [f"{incoming}:silent", f"{incoming}:{fault}"]
         ended = machine.cutover(direction, stop_wait=stop_wait, start_wait=1)
         self.assert_undone(machine, ended, undone(direction))
+        self.assert_has_a_row_by_hand(direction, "the daemon it started did not answer within", ended.said)
         self.assertIn(f"its process has {stop_wait} s, and is killed after that", ended.said)
         self.assertNotIn(True, [is_running(int(pid)) for pid in re.findall(r"it started \(pid (\d+)\)", ended.said)])
         return machine, ended

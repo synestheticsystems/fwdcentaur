@@ -55,7 +55,7 @@ fn the_last_row_sends_a_person_to_the_files_that_a_refused_run_leaves() {
 fn table_of_the_runs_undone() -> String {
     let steps = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../scripts/cutover-ankurah-0.10-by-hand.md");
     let steps = fs::read_to_string(steps).unwrap();
-    let (_, table) = steps.split_once("\n## When `forward` undid itself\n").expect("the section with the table");
+    let (_, table) = steps.split_once("\n## When a run undid itself\n").expect("the section with the table");
     let (table, _) = table.split_once("\n## ").expect("a section after it");
     table.to_owned()
 }

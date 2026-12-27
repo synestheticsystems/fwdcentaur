@@ -16,7 +16,8 @@ class StepsByHandWithoutAKill(CutoverTest):
     def test_the_limits_are_those_of_the_script(self):
         text = " ".join(BY_HAND.read_text().split())
         for words in (
-            f"gives it more than {cutover.STOP_WAIT} seconds",
+            f"`--stop-wait` gives it more than {cutover.STOP_WAIT} seconds",
+            f"`--start-wait` gives it more than {cutover.START_WAIT} seconds",
             f"gives one that only reads {cutover.READ_LIMIT} seconds and makes it {['once', 'twice', 'three times'][cutover.READ_TRIES - 1]}",
             f"the backup {cutover.BACKUP_LIMIT} seconds",
             f"for each lock {cutover.LOCK_WAIT} seconds at most",
