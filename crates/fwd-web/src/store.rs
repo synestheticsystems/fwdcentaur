@@ -1006,7 +1006,7 @@ impl Held {
             tasks: tasks(),
             relations: relations(),
             scopes: scopes(),
-            messages: messages_of_known_authors(migrated_answer(), messages),
+            messages: messages_once_marks_are_read(migrated_answer(), messages),
             migrated: migrated_messages(store()).get(),
         }
     }
@@ -1023,13 +1023,13 @@ impl Held {
     }
 }
 
-/// The `messages` that count as work of the principals they name as their authors, by what the page
-/// can say of a message it holds no migration's mark for (`marks`, [`migrated_answer`]): all of them
-/// once the daemon has answered for the marks, which tell apart those a migration made, and none
-/// until then or where the marks could not be read. A message a migration made looks like any other
-/// without its mark, and would give the author it names, who may never have written it, a scope to be
-/// told apart by. Tasks and scopes carry no such mark, and count meanwhile.
-fn messages_of_known_authors<M>(marks: Answer, messages: impl FnOnce() -> Vec<M>) -> Vec<M> {
+/// The `messages` a principal's scopes may be read from, by what the page can say of a message it
+/// holds no migration's mark for (`marks`, [`migrated_answer`]): all of them once the daemon has
+/// answered for the marks, by which `naming::scopes_of` then leaves out those a migration made, and
+/// none until then or where the marks could not be read. A message a migration made looks like any
+/// other without its mark, and would give the author it names, who may never have written it, a scope
+/// to be told apart by. Tasks and scopes carry no such mark, and count meanwhile.
+fn messages_once_marks_are_read<M>(marks: Answer, messages: impl FnOnce() -> Vec<M>) -> Vec<M> {
     match marks {
         Answer::NotHeld => messages(),
         Answer::Waiting | Answer::Failed(_) => Vec::new(),
@@ -1373,13 +1373,13 @@ mod tests {
     }
 
     #[test]
-    fn messages_count_for_the_authors_they_name_only_once_the_marks_of_a_migration_have_loaded() {
+    fn messages_are_handed_on_only_once_the_marks_of_a_migration_have_loaded() {
         let held = || vec!["a comment carried over", "a comment"];
         for marks in [Answer::Waiting, Answer::Failed("the daemon is away".into())] {
-            let counted = messages_of_known_authors(marks.clone(), held);
-            assert!(counted.is_empty(), "{marks:?}: any of {counted:?} may be a migration's");
+            let handed_on = messages_once_marks_are_read(marks.clone(), held);
+            assert!(handed_on.is_empty(), "{marks:?}: any of {handed_on:?} may be a migration's");
         }
-        assert_eq!(messages_of_known_authors(Answer::NotHeld, held), held(), "the marks tell them apart");
+        assert_eq!(messages_once_marks_are_read(Answer::NotHeld, held), held(), "the marks go on beside them");
     }
 
     /// The readiness of an open task with these dependencies, as the page weighs each one it found.
