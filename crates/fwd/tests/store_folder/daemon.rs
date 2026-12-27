@@ -294,6 +294,24 @@ async fn a_store_without_its_signpost_is_hosted_and_given_one() -> Result<()> {
     folder.has_its_store_and_signpost()
 }
 
+/// The signpost says that the folder's store is one this build reads, so none is written to a store
+/// its node refuses. A store of the former format under the new name is such a store, and no build here
+/// makes one: one with an entry of its catalog spoiled stands for it.
+#[tokio::test]
+async fn a_store_the_daemons_node_refuses_is_given_no_signpost() -> Result<()> {
+    let folder = Folder::new()?;
+    folder.is_hosted_and_signposted().await?;
+    std::fs::remove_file(folder.at(SIGNPOST))?;
+    let store = rusqlite::Connection::open(folder.at(STORE))?;
+    let entry = "id = (SELECT id FROM _ankurah_model LIMIT 1)";
+    assert_eq!(store.execute(&format!("UPDATE _ankurah_entity SET state_buffer = x'00' WHERE {entry}"), [])?, 1);
+    drop(store);
+    let error = refusal_of_the_daemon(&folder.paths)?;
+    assert!(error.contains("starting a node over the store"), "{error}");
+    assert!(!folder.at(SIGNPOST).exists());
+    Ok(())
+}
+
 /// Without its signpost a store is hosted by no daemon, since an older build would make a store of its
 /// own beside it. A folder at the name of the signpost's draft keeps it from being written. The store is
 /// made before it, so that a start that ends between the two leaves no signpost to a store that is not
