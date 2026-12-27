@@ -203,3 +203,36 @@ fn write_by_property(f: &mut String, survey: &Survey, what: &str, counts: &BTree
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::fwd::made_store::{json, number, string, MadeStore};
+
+    /// In the fixture's own store each of these is as many as another beside it, or none.
+    #[test]
+    fn what_was_resolved_is_told_from_what_is_active_again_and_an_events_id_from_that_of_nothing() {
+        let mut store = MadeStore::new();
+        let resolved = [("message.status", string("resolved")), ("message.resolved", number(8))];
+        let active = [("message.status", string("active")), ("message.resolved", None)];
+        let messages = [0, 1, 2].map(|_| store.message(&resolved));
+        let event = store.update(messages[0], &[], &active);
+        store.update(messages[1], &[], &active);
+        let nothing = ["A", "E"].map(|letter| letter.repeat(43));
+        let context = format!(r#"{{"ids":["{event}","{}","{}"]}}"#, nothing[0], nothing[1]);
+        store.message(&[("message.context", json(&context))]);
+
+        let text = text(&store.survey(), &store.converted());
+        // One message of the fixture's is resolved, and its messages name seven records.
+        for line in [
+            "       4  resolved once, now or before",
+            "       2  resolved and made active again since",
+            &format!(
+                "       7        1        2  {}",
+                store.fixture.catalog.property_label(&store.property("message.context"))
+            ),
+        ] {
+            assert!(text.contains(&format!("\n{line}\n")), "{line:?} in {text}");
+        }
+    }
+}

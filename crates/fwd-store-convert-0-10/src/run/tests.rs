@@ -141,42 +141,14 @@ fn the_counts_give_every_kind_in_every_project_and_add_up_to_the_store() {
     assert_eq!(over_the_node, expected);
 }
 
+/// The text that is kept was held to the fixture's README, which counts the records of each kind in each project
+/// and the holds by the status of their tasks, and names the odd references and heads.
 #[test]
-fn the_text_tells_what_the_store_holds_and_what_becomes_of_it() {
+fn the_text_of_the_fixture_is_the_one_kept_beside_this_test() {
     let text = &report_of_the_fixture()[TEXT];
-    assert!(text.starts_with("729 records, 928 events\n"), "{text}");
-    for (records, component, made) in [(22, "task", "made by a node"), (9, "cognition.intention", "minted")] {
-        let line = |line: &str| {
-            line.trim_start().starts_with(&format!("{records}  {component} (")) && line.ends_with(&format!(", {made}"))
-        };
-        assert!(text.lines().any(line), "{component} in {text}");
-    }
-    let roles = ["3  implementer", "1  lead", "2  reviewer", "1  triage", "2  supervisor, in earlier events alone"];
-    let from = text.lines().skip_while(|line| !line.starts_with("  principal.agent_role ("));
-    let given: Vec<&str> = from.skip(1).take_while(|line| line.starts_with("     ")).map(str::trim).collect();
-    assert_eq!(given, roles, "{text}");
-    for line in [
-        "     462      659  carried",
-        "     729      928  together",
-        "      14  comments that say why a task is on hold",
-        "time of what is made, in milliseconds: 1798146263270, the greatest that an old event bears; of a comment, that of its hold",
-        "reasons that stand in such an entry alone: 2 of holds that ended, 1 that another replaced",
-        "       2  edited",
-        "      26  task",
-        "       1  ties between writes that a later write settled",
-        "       1  records whose last events are several",
-        "  record F_aWk-jqLQNSiNmCIjRlneiyprwRZwxwtoGYAm7Z4oE, notification:",
-        "       0  ties between writes that nothing settled, each kept as the old store has it",
-        "       1        0  projects/6f1c2a90-3b5d-4c7e-8a21-0d9e4b7c5f13/checkouts.json",
-        "       0        0  projects/b24e7d08-95a1-4f36-9c60-7e18d3a2f54b/checkouts.json",
-    ] {
-        assert!(text.contains(&format!("\n{line}\n")), "{line:?} in {text}");
-    }
-    let absent = text.lines().find(|line| line.contains("relation.to_id")).unwrap();
-    assert!(
-        absent.contains(", which a former id says QYgW6LTwde2RK0EfB9cqQm_dne8bVC8V9Bb74Un5CM0 had, now "),
-        "{absent}"
-    );
+    let expected = include_str!("tests/report-of-migrated.txt");
+    let first_apart = text.lines().zip(expected.lines()).find(|(line, expected)| line != expected);
+    assert!(text == expected, "the first lines apart, where one is not longer: {first_apart:?}");
 }
 
 /// The report is handed on where the store is not.
