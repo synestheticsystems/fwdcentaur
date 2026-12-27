@@ -528,8 +528,8 @@ enum AdminCommand {
         #[arg(long, value_name = "FOLDER")]
         to: Option<PathBuf>,
         /// How many backups of this data folder, taken on this machine, the folder keeps, the new
-        /// one included; older ones are removed, and nothing else in the folder is, a backup in
-        /// another build's format included.
+        /// one included; older ones are removed. Nothing else in the folder is removed, and neither
+        /// is a backup in another build's format, which is not counted.
         #[arg(long, default_value_t = 7, value_parser = clap::value_parser!(u64).range(1..))]
         keep: u64,
     },
