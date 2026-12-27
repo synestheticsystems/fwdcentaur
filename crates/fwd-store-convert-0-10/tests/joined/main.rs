@@ -9,7 +9,6 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::time::SystemTime;
 
 /// One of the fixture's data folders.
 fn fixture(folder: &str) -> PathBuf {
@@ -40,8 +39,8 @@ fn program(name: &str) -> PathBuf {
     let program = Path::new(env!("CARGO_BIN_EXE_fwd-store-convert-0-10")).with_file_name(name);
     let changed = |path: &Path| fs::metadata(path).and_then(|file| file.modified());
     let Ok(built) = changed(&program) else { panic!("{program:?} is not there: `cargo build --workspace` makes it") };
-    let stale = |source: &PathBuf| changed(source).unwrap_or_else(|_| SystemTime::now()) > built;
-    if let Some(source) = sources(&program).iter().find(|source| stale(source)) {
+    let is_as_built = |source: &Path| changed(source).is_ok_and(|changed| changed <= built);
+    if let Some(source) = sources(&program).iter().find(|source| !is_as_built(source)) {
         panic!("{program:?} was built before {source:?} changed: `cargo build --workspace` makes it anew");
     }
     program
@@ -57,14 +56,4 @@ fn sources(program: &Path) -> Vec<PathBuf> {
     let sources: Vec<PathBuf> = sources.filter(|source| source.extension().is_some_and(|kind| kind == "rs")).collect();
     assert!(!sources.is_empty(), "{told}");
     sources
-}
-
-/// The command of the judge on two data folders, with its report in `report`.
-fn judge(old: &Path, new: &Path, report: &Path) -> Command {
-    let mut judge = Command::new(program("fwd-store-judge-0-10"));
-    let definitions = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/fwd/commons/definitions.tsv");
-    for (name, path) in [("--old", old), ("--new", new), ("--definitions", &*definitions), ("--report", report)] {
-        judge.arg(name).arg(path);
-    }
-    judge
 }

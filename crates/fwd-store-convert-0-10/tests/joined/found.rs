@@ -113,15 +113,22 @@ async fn is_found(projects: &[ProjectGraph], listed: &Listed, cited: &str, recor
     true
 }
 
-/// Which record is which is the judge's word, and not the converter's own.
+/// The new id of every record that was carried over from the fixture's folder `migrated` to `converted`, by its old
+/// one, as the judge tells them, which works them out from the two stores.
+fn by_the_judge(report: &Path) -> BTreeMap<String, EntityId> {
+    let mut judge = Command::new(program("fwd-store-judge-0-10"));
+    judge.arg("--old").arg(fixture("migrated")).arg("--new").arg(fixture("converted")).arg("--report").arg(report);
+    judge.arg("--definitions").arg(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/fwd/commons/definitions.tsv"));
+    assert!(judge.output().unwrap().status.success());
+    let map = fs::read_to_string(report.join("record-map.tsv")).unwrap();
+    let pairs = map.lines().skip(1).map(|line| line.split_once('\t').unwrap());
+    pairs.map(|(old, new)| (old.to_owned(), new.parse().unwrap())).collect()
+}
+
 #[tokio::test]
 async fn fwd_finds_every_record_by_each_id_it_was_cited_by_whole_and_by_its_first_eight_characters() {
     let scratch = TempDir::new().unwrap();
-    let report = scratch.path().join("report");
-    assert!(judge(&fixture("migrated"), &fixture("converted"), &report).output().unwrap().status.success());
-    let map = fs::read_to_string(report.join("record-map.tsv")).unwrap();
-    let pairs = map.lines().skip(1).map(|line| line.split_once('\t').unwrap());
-    let now: BTreeMap<&str, EntityId> = pairs.map(|(old, new)| (old, new.parse().unwrap())).collect();
+    let now = by_the_judge(&scratch.path().join("report"));
 
     let store = scratch.path().join("store-0.10.sqlite");
     fs::copy(fixture("converted").join("store-0.10.sqlite"), &store).unwrap();
@@ -149,6 +156,6 @@ async fn fwd_finds_every_record_by_each_id_it_was_cited_by_whole_and_by_its_firs
     let former: Vec<(String, String)> = former.collect();
     assert_eq!(former.len(), 8);
     for (cited, record) in former {
-        assert!(!now.contains_key(&*cited) && is_found(&projects, &listed, &cited, now[&*record]).await, "{cited}");
+        assert!(!now.contains_key(&cited) && is_found(&projects, &listed, &cited, now[&record]).await, "{cited}");
     }
 }
