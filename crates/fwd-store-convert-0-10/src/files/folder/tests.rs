@@ -241,30 +241,43 @@ fn a_folder_is_not_as_it_was_once_a_file_changes_or_comes_or_goes_or_a_database_
     assert!(matches!(&opened, Err(FolderError::Busy(met)) if *met == data.join("store.sqlite-wal")), "{opened:?}");
 }
 
+#[test]
+fn a_folder_that_a_daemon_serves_is_refused_before_its_files_are_read_again() {
+    let (_scratch, _, folder) = data_folder();
+    let before = folder.checksums().unwrap();
+    let log = folder.path().join("store.sqlite-wal");
+    fs::write(&log, "").unwrap();
+    let opened = folder.require_same(&before, || panic!("they are read"));
+    assert!(matches!(&opened, Err(FolderError::Busy(met)) if *met == log), "{opened:?}");
+}
+
 /// It takes a while to read every file, and a daemon can be started meanwhile.
 #[test]
 fn a_folder_is_looked_through_again_once_its_files_were_read_again() {
     let (_scratch, _, folder) = data_folder();
     let data = folder.path();
     let before = folder.checksums().unwrap();
-    let read_again = folder.checksums().unwrap();
-    folder.require_same(&before, &read_again).unwrap();
+    let after_reading = |happens: &dyn Fn()| {
+        folder.require_same(&before, || {
+            let read = folder.checksums();
+            happens();
+            read
+        })
+    };
+    after_reading(&|| {}).unwrap();
 
     let log = data.join("store.sqlite-wal");
-    fs::write(&log, "").unwrap();
-    let opened = folder.require_same(&before, &read_again);
+    let opened = after_reading(&|| fs::write(&log, "").unwrap());
     assert!(matches!(&opened, Err(FolderError::Busy(met)) if *met == log), "{opened:?}");
     fs::remove_file(&log).unwrap();
 
     let come = data.join("projects/new");
-    fs::write(&come, "").unwrap();
-    let changed = folder.require_same(&before, &read_again);
+    let changed = after_reading(&|| fs::write(&come, "").unwrap());
     assert!(matches!(&changed, Err(FolderError::Changed(met)) if *met == come), "{changed:?}");
     fs::remove_file(&come).unwrap();
 
     let gone = data.join("identity.toml");
-    fs::remove_file(&gone).unwrap();
-    let changed = folder.require_same(&before, &read_again);
+    let changed = after_reading(&|| fs::remove_file(&gone).unwrap());
     assert!(matches!(&changed, Err(FolderError::Changed(met)) if *met == gone), "{changed:?}");
 }
 

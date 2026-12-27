@@ -152,13 +152,20 @@ impl DataFolder {
     /// had the checksums `before`, with none more and none fewer. A store alone does not tell, since what was
     /// just written into it can stand in a file beside it.
     pub fn require_unchanged(&self, before: &Checksums) -> Result<(), FolderError> {
-        self.check()?;
-        self.require_same(before, &self.checksums()?)
+        self.require_same(before, || self.checksums())
     }
 
-    /// The part of that look that follows once every file was read again and had the checksums `now`. The folder is
-    /// looked through anew, since reading them takes a while, in which a daemon can have begun to write.
-    fn require_same(&self, before: &Checksums, now: &Checksums) -> Result<(), FolderError> {
+    /// That look, with what `read_again` gives for the checksums that the files have now. The folder is looked
+    /// through before they are read, since a daemon that serves it is a reason to end before a large store is read;
+    /// and after, since reading them takes a while, in which one can have begun to write. That goes by the names
+    /// alone: what is written into a file after it was read, with no new name beside it, is not seen.
+    fn require_same(
+        &self,
+        before: &Checksums,
+        read_again: impl FnOnce() -> Result<Checksums, FolderError>,
+    ) -> Result<(), FolderError> {
+        self.check()?;
+        let now = read_again()?;
         let there = self.check()?;
         let is_as_it_was =
             |file: &PathBuf| there.contains(file) && before.0.get(file).is_some_and(|sum| now.0.get(file) == Some(sum));
