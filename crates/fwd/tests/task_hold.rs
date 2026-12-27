@@ -1,7 +1,8 @@
 //! A task on hold through the CLI (D281, "A task on hold has the status on hold: it is in progress
-//! nowhere"): which tasks `fwd task hold` takes and that it takes each for a reason, what ends a
-//! hold, how each command that prints or lists a task gives one on hold, what `fwd graph` counts of its
-//! messages, and what `fwd task list --status` lists. Each test runs the CLI against a scratch daemon of its own.
+//! nowhere"): which tasks `fwd task hold` takes and that it takes each for a reason, what ends a hold,
+//! how each command that prints or lists a task gives one on hold, what `fwd graph` counts of its
+//! messages, and what `fwd task list --status` lists. Each test runs the CLI against a scratch daemon
+//! of its own.
 
 #[path = "common/checkout.rs"]
 mod checkout;
@@ -166,8 +167,8 @@ fn a_task_on_hold_reads_on_hold_wherever_a_command_prints_its_status() -> Result
     Ok(())
 }
 
-/// `fwd graph` counts each task's messages, whether the task is on hold, where the comments of its holds are
-/// among them, or not.
+/// `fwd graph` counts each task's messages, whether the task is on hold, where the comments of its
+/// holds are among them, or not.
 #[test]
 fn the_graph_counts_the_messages_of_a_task_on_hold_and_of_any_other() -> Result<()> {
     let s = Checkout::new("hold")?;

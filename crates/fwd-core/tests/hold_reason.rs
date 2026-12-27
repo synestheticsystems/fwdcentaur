@@ -208,8 +208,9 @@ async fn a_task_released_or_moved_on_has_no_reason_of_a_hold() -> Result<()> {
 #[component(id = "iWrKbV6gFd3tPkoVKmFkGyR2VVuDitsSWhb32k3_MDA", no_ffi)]
 struct Created {}
 
-/// A comment of a hold whose time does not read may be the latest, so it is an error and never passed over
-/// for an earlier hold's. Its text has no such case: one left out reads as an empty one, which is no reason.
+/// A comment of a hold whose time does not read may be the latest, so it is an error and never passed
+/// over for an earlier hold's. Its text has no such case: one left out reads as an empty one, which is
+/// no reason.
 #[tokio::test]
 async fn a_comment_of_a_hold_whose_time_does_not_read_is_an_error() -> Result<()> {
     let p = project().await?;

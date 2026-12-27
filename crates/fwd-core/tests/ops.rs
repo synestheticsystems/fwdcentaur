@@ -845,9 +845,9 @@ async fn the_questions_that_waited_reach_the_agent_that_comes_to_answer_for_thei
     // Told of them, the triage agents have heard them: nothing is planned again.
     routing::apply(&graph, &planned).await?;
     assert!(routing::plan_for_waiting_questions(&graph).await?.is_empty());
-    // triage-bot reads the one of TLS, and is retired with no successor: that of Windows, unread in an inbox
-    // no agent reads now, waits, since no agent answers for what concerns no scope, and reaches the
-    // agent endorsed for the whole project next; that of TLS does not.
+    // triage-bot reads the one of TLS, and is retired with no successor: that of Windows, unread in
+    // an inbox no agent reads now, waits, since no agent answers for what concerns no scope, and
+    // reaches the agent endorsed for the whole project next; that of TLS does not.
     let told = ops::inbox(&graph, triage, true).await?;
     let read: Vec<EntityId> = told
         .iter()

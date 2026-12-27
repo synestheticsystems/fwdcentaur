@@ -77,8 +77,8 @@ pub struct Holding {
 }
 
 impl Holding {
-    /// What `p`, a principal of `project`, holds in `sections`, where the tasks `hold_reasons_read_of` were
-    /// read with the reasons of their holds.
+    /// What `p`, a principal of `project`, holds in `sections`, where the tasks
+    /// `hold_reasons_read_of` were read with the reasons of their holds.
     fn of(
         project: &ProjectRecord,
         p: &PrincipalView,

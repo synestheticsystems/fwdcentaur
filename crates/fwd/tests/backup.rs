@@ -276,9 +276,9 @@ impl ReadByTheGraph {
 /// hosts the folder reads each back with all it said. Those a person reads by a command are compared as
 /// it prints them: a task, a scope, a decision, a message and an intention, with the titles, the texts,
 /// the priority, the labels, and whose words an intention has. These five are compared as a list of
-/// their kind holds them too, the message by every property of its components. A repository is compared by its upstream, and a principal, a relation, a
-/// highlight, a notification and a session's conversation by every property. A `FormerId` is not there,
-/// since nothing in fwd makes one anew.
+/// their kind holds them too, the message by every property of its components. A repository is compared
+/// by its upstream, and a principal, a relation, a highlight, a notification and a session's
+/// conversation by every property. A `FormerId` is not there, since nothing in fwd makes one anew.
 #[tokio::test]
 async fn a_restored_folder_holds_every_kind_of_record_with_all_it_says() -> Result<()> {
     let root = Scratch::new()?;
