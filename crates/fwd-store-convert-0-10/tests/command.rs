@@ -194,6 +194,27 @@ fn assert_each_signal_ends_a_run(started: impl Fn(&mut Command) -> &mut Command)
     }
 }
 
+/// macOS alone lets a folder's owner rule that a file made in it can be neither renamed nor removed.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_draft_of_the_report_that_cannot_be_removed_is_named() {
+    let conversion = ScratchRun::new();
+    let rule = "chmod +a 'everyone deny delete,file_inherit,only_inherit' \"$here/../report\"";
+    fs::write(conversion.at("old-build/on-stop"), rule).unwrap();
+    let run = conversion.command().output().unwrap();
+    // So that the scratch folder can be removed.
+    let mut without_rules = Command::new("/bin/chmod");
+    assert!(without_rules.args(["-R", "-N"]).arg(conversion.at("report")).status().unwrap().success());
+
+    let said = String::from_utf8(run.stderr).unwrap();
+    assert_eq!(run.status.code(), Some(1), "{said}");
+    for name in ["old-build.txt", "refusals.txt", "run.txt"] {
+        assert!(conversion.at(&format!("report/{name}.draft")).is_file(), "{name}: {said}");
+        let left = format!("report/{name}.draft is left behind, and can be removed: ");
+        assert_eq!(said.lines().filter(|line| line.contains(&left)).count(), 1, "{name}: {said}");
+    }
+}
+
 /// It can hang for good, and a daemon of it can need a minute on a busy machine.
 #[test]
 fn a_call_of_the_old_build_can_take_300_seconds_or_as_long_as_the_command_is_told() {

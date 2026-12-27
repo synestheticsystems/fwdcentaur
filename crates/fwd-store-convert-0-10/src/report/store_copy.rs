@@ -1,9 +1,9 @@
-use std::fs::{self, File};
+use std::fs::File;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use crate::files::folder::NEW_STORE;
-use crate::files::{sha256_of, FileError};
+use crate::files::{remove_or_say_so, sha256_of, FileError};
 
 #[derive(Debug, thiserror::Error)]
 pub enum StoreCopyError {
@@ -58,20 +58,14 @@ impl Drop for StoreCopy {
             return;
         }
         for file in &self.files {
-            match fs::remove_file(file) {
-                Err(error) if error.kind() != io::ErrorKind::NotFound => {
-                    // Where nobody hears it any longer there is nobody to tell.
-                    let _ = writeln!(io::stderr(), "{} is left behind, and can be removed: {error}", file.display());
-                }
-                _ => {}
-            }
+            remove_or_say_so(file);
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::fs::Permissions;
+    use std::fs::{self, Permissions};
     use std::os::unix::fs::PermissionsExt;
 
     use tempfile::TempDir;

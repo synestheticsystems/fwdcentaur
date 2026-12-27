@@ -20,6 +20,7 @@ pub use self::store_copy::{StoreCopy, StoreCopyError};
 pub use self::tables::ACCOUNTS_OF_THE_RECORDS;
 use self::text::{checkouts, conversion, old_store};
 use crate::carry::c8df01cc::survey::{FixedWords, Survey};
+use crate::files::remove_or_say_so;
 use crate::fwd::commons::table::TABLE;
 use crate::fwd::commons::Minted;
 use crate::fwd::former::checkouts::Checkouts;
@@ -124,8 +125,8 @@ impl Report {
         let (path, draft) = (self.path(name), self.path(&format!("{name}.draft")));
         let mut file = File::create_new(&draft).map_err(|error| ReportError { path: draft.clone(), error })?;
         file.write_all(text.as_bytes()).and_then(|()| fs::rename(&draft, &path)).map_err(|error| {
-            // A run that fails can write the same file once more. Where the draft stays, that says so.
-            let _ = fs::remove_file(&draft);
+            // A run that fails can write the same file once more.
+            remove_or_say_so(&draft);
             ReportError { path, error }
         })
     }
