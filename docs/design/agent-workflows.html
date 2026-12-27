@@ -396,7 +396,7 @@ a:focus-visible,button:focus-visible{outline:2px solid var(--impl);outline-offse
 <h2>Statuses</h2>
 <figure>
 <div class="scroll">
-<svg viewBox="0 0 980 360" width="980" height="360" role="img" aria-label="Task status transitions: create to Open or Proposed; Proposed to Open by approve or Rejected by reject; Open to InProgress by start; Open or InProgress to OnHold by hold, with a reason; OnHold to InProgress by start or to Open by release, and by submit, done, cancel and rejustify as from InProgress; InProgress to InReview by submit; InReview to Done by accept or back by return; Open or InProgress to Proposed by rejustify; non-terminal to Cancelled; terminal states reopen to Open" xmlns="http://www.w3.org/2000/svg" style="min-width:760px;aspect-ratio:980/360">
+<svg viewBox="0 0 980 360" width="980" height="360" role="img" aria-label="Task status transitions: create to Open or Proposed; Proposed to Open by approve or Rejected by reject; Open to InProgress by start; Open or InProgress to OnHold by hold, with a reason; OnHold to InProgress by start or to Open by release, and by submit, done, cancel and rejustify as from InProgress; InProgress to InReview by submit, or to Done when the task needs no review; Open or InProgress to Done by done, when the task needs no review; InReview to Done by accept or back by return; Open or InProgress to Proposed by rejustify; Open, InProgress, OnHold or InReview to Cancelled by cancel, with a reason; terminal states reopen to Open" xmlns="http://www.w3.org/2000/svg" style="min-width:760px;aspect-ratio:980/360">
   <defs><marker id="ah4" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="currentColor"/></marker></defs>
   <g font-family="IBM Plex Sans, system-ui, sans-serif" font-size="12" fill="currentColor" style="color:var(--ink)">
     <!-- nodes -->
@@ -448,6 +448,7 @@ a:focus-visible,button:focus-visible{outline:2px solid var(--impl);outline-offse
     <text x="744" y="156" text-anchor="middle">submit</text>
     <text x="744" y="192" text-anchor="middle" fill="var(--muted)">return</text>
     <text x="852" y="222" text-anchor="start">accept</text><text x="852" y="237" text-anchor="start" fill="var(--muted)">by another principal</text>
+    <text x="970" y="318" text-anchor="end" font-size="11" fill="var(--muted)">or by submit or done, when</text><text x="970" y="333" text-anchor="end" font-size="11" fill="var(--muted)">the task needs no review</text>
     <text x="425" y="74" text-anchor="middle" fill="var(--muted)">rejustify (assignment stays)</text>
     <text x="522" y="60" text-anchor="middle">hold</text><text x="546" y="112" text-anchor="start">release</text>
     <text x="618" y="120" text-anchor="end">hold</text><text x="672" y="120" text-anchor="start">start</text>
