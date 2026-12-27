@@ -11,7 +11,7 @@ fn the_document_gives_the_address_of_the_sessions_companion_view() {
     let json = printed(&held(Vec::new(), person(&[])).document(PAGE));
     assert_eq!(json["companion"], format!("{PAGE}#/sessions/s1"));
     let route = json["companion"].as_str().and_then(|address| address.strip_prefix(PAGE)).expect("after the page");
-    assert_eq!(Route::parse(route), Route::Session("s1".into()));
+    assert_eq!(Route::parse(route), Route::session("s1"));
 }
 
 /// A session no principal is bound to says so in one line; with the daemon out of reach, the last

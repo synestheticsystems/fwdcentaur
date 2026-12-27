@@ -31,7 +31,7 @@ pub fn App() -> impl IntoView {
     let session = Memo::new({
         let route = route.clone();
         move |_| match route.get() {
-            Route::Session(session) => Some(session),
+            Route::Session(page) => Some(page.session().to_string()),
             _ => None,
         }
     });
