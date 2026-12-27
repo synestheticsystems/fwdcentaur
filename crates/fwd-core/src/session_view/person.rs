@@ -79,12 +79,10 @@ impl Person {
                 person.principals.insert(record, principal);
                 continue;
             }
-            match naming::by_name(all, &handle, Some(PrincipalKind::Human)).as_slice() {
-                [] => {}
-                [one] => {
-                    person.principals.insert(project.record, one.id());
-                }
-                _ => person.shared.push(project.clone()),
+            if let Some(one) = naming::one_person_named(all, &handle) {
+                person.principals.insert(project.record, one.id());
+            } else if !naming::by_name(all, &handle, Some(PrincipalKind::Human)).is_empty() {
+                person.shared.push(project.clone());
             }
         }
         if person.principals.is_empty() && person.shared.is_empty() {
