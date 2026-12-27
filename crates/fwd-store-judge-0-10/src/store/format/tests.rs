@@ -132,6 +132,10 @@ fn each_row_that_does_not_decode_is_a_finding_of_its_own_by_its_table() {
         (spoilt("_ankurah_entity", "id"), rows_of("_ankurah_entity", 9)),
         (spoilt("_ankurah_entity_model", "entity_id"), rows_of("_ankurah_entity_model", 9)),
         (
+            lengthened("_ankurah_entity_model", "(1, 3)"),
+            [1, 3].map(|row| format!("row {row} of the table _ankurah_entity_model: {longer}")).into(),
+        ),
+        (
             lengthened(tables, "(1, 3)"),
             [
                 format!("row 1 of the table {tables}, the key of the table _ankurah_model: {longer}"),
@@ -146,6 +150,10 @@ fn each_row_that_does_not_decode_is_a_finding_of_its_own_by_its_table() {
                 format!("row 3 of the table {columns}, a key of the column id: {longer}"),
             ]
             .into(),
+        ),
+        (
+            format!(r#"UPDATE "{columns}" SET "property_key" = ' ' || "property_key" WHERE "rowid" IN (1, 3)"#),
+            [1, 3].map(|row| format!("row {row} of the table {columns}, a key of the column id: {longer}")).into(),
         ),
     ] {
         let found = findings_after(&Things::new(), &sql).into_iter();

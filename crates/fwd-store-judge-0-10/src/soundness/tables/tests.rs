@@ -147,7 +147,7 @@ fn a_component_labelled_as_a_built_in_one_is_called_has_findings_of_its_own() {
     let things = Things::of_a_component_labelled("property");
     let first = things.first;
     let both = r#""materialization_table_name" IN ('_ankurah_property', 'thing')"#;
-    let map = "_ankurah_sqlite_model_map";
+    let [map, columns] = ["_ankurah_sqlite_model_map", "_ankurah_sqlite_column_map"];
     for (check, sql) in [
         (
             Check::RecordedTwice,
@@ -169,6 +169,15 @@ fn a_component_labelled_as_a_built_in_one_is_called_has_findings_of_its_own() {
             format!(
                 r#"UPDATE "_ankurah_sqlite_column_map" SET "column_name" = 'key'
                    WHERE "column_name" = 'id' AND "model_key" IN (SELECT "model_key" FROM "{map}" WHERE {both})"#
+            ),
+        ),
+        (
+            Check::RecordedTwice,
+            format!(
+                r#"{} INSERT INTO "{columns}" SELECT "keys"."model_key", "property_key", "column_name"
+                   FROM "{columns}", (SELECT "model_key" FROM "{map}" WHERE {both}) AS "keys", (VALUES (1), (2))
+                   WHERE "column_name" = 'count'"#,
+                without_its_key(columns)
             ),
         ),
     ] {
