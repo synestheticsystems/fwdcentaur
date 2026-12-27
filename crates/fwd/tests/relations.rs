@@ -16,7 +16,7 @@ use anyhow::{anyhow, Result};
 use checkout::Checkout;
 use fwd_core::model::{AgentRole, RelationStatus, RelationView};
 use fwd_core::ops;
-use relation_of_a_word::relation_of;
+use relation_of_a_word::make_relation;
 use serde_json::{json, Value};
 
 impl Checkout {
@@ -25,11 +25,7 @@ impl Checkout {
     async fn related(&self, word: Option<&str>, ends: (&str, &str), status: RelationStatus) -> Result<String> {
         let client = self.client().await?;
         let ends = (ends.0.parse()?, ends.1.parse()?);
-        let made = relation_of(client.graph.project(), self.tester()?, word, ends);
-        let trx = client.graph.begin();
-        let id = trx.create(&relation_of_a_word::Relation { status, ..made }).await?.id();
-        trx.commit().await?;
-        Ok(id.to_base64())
+        Ok(make_relation(&client.graph, self.tester()?, word, ends, status).await?.to_base64())
     }
 
     /// What `fwd --format <format> <args>`, which must succeed, prints and what it says on standard error.

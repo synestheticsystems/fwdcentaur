@@ -3,7 +3,7 @@
 //! task it is about, as the row carries it and as a view that stands follows it through each of its
 //! changes; and the records its text cites, named and never shown by id.
 
-use super::relation_of_a_word::relation_of;
+use super::relation_of_a_word::make_relation;
 use super::*;
 use ankurah_commons::property::Timestamp;
 use ankurah_commons::records::{Created, EditedView};
@@ -271,13 +271,11 @@ async fn a_cited_relation_is_named_by_its_kind_also_where_this_build_does_not_kn
     let task = |title: &str| CreateTask { title: title.into(), ..Default::default() };
     let first = ops::create_task(&t.alpha, t.tester, task("Retry on disconnect")).await?;
     let then = ops::create_task(&t.alpha, t.tester, task("Log each retry")).await?;
-    let trx = t.alpha.begin();
     let mut cited = Vec::new();
     for word in ["depends_on", "seconded_by"] {
-        let relation = relation_of(t.alpha.project(), t.tester, Some(word), (then, first));
-        cited.push(trx.create(&relation).await?.id().to_base64());
+        let relation = make_relation(&t.alpha, t.tester, Some(word), (then, first), RelationStatus::Accepted).await?;
+        cited.push(relation.to_base64());
     }
-    trx.commit().await?;
     let words = format!("Do you still want [[{}]] beside [[{}]]?", cited[0], cited[1]);
     ops::post_message(&t.alpha, t.lead, &words, MessagePriority::Now, asking(t.tester)).await?;
     let json = view(&t.alpha, Reader::Identity("tester")).await?;

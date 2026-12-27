@@ -27,7 +27,7 @@ use fwd_core::project_graph::{InProjectView, ProjectGraph, Whose};
 use fwd_core::rules::{NotReadyReason, Readiness, Verb};
 use fwd_core::task_move::{self, Brought, Destination, MoveLock, Moved, Refused};
 use message::by_hand;
-use relation_of_a_word::relation_of;
+use relation_of_a_word::make_relation;
 use serde_json::json;
 use std::time::Duration;
 use tokio::sync::mpsc;
@@ -639,15 +639,6 @@ async fn a_step_that_is_a_task_stays_with_that_task_through_each_move() -> Resul
     Ok(())
 }
 
-/// A relation that alpha's person makes in `graph` from the first of `ends` to the second, whose kind is
-/// stored as `word`.
-async fn related(t: &Two, graph: &ProjectGraph, word: Option<&str>, ends: (EntityId, EntityId)) -> Result<EntityId> {
-    let trx = graph.begin();
-    let id = trx.create(&relation_of(graph.project(), t.daniel, word, ends)).await?.id();
-    trx.commit().await?;
-    Ok(id)
-}
-
 /// Every record of alpha and of beta that a move may change, each relation with its status.
 async fn held_by_both(t: &Two) -> Result<Vec<(EntityId, EntityId, Option<RelationStatus>)>> {
     let mut held = Vec::new();
@@ -673,7 +664,7 @@ async fn a_move_that_would_take_along_relations_of_unknown_kinds_moves_no_task()
     let plain = task(&t.alpha, t.daniel, "Name the kinds").await?;
     let f = filed(&t).await?;
     for (word, from) in [("seconded_by", f.task), ("borrowed_from", f.comment), ("seconded_by", f.comment)] {
-        related(&t, &t.alpha, Some(word), (from, f.prerequisite)).await?;
+        make_relation(&t.alpha, t.daniel, Some(word), (from, f.prerequisite), RelationStatus::Accepted).await?;
     }
     let before = held_by_both(&t).await?;
 
@@ -696,8 +687,10 @@ async fn a_relation_of_an_unknown_kind_that_a_move_leaves_as_it_is_does_not_refu
     let t = two().await?;
     let (moving, stays) =
         (task(&t.alpha, t.daniel, "Name the kinds").await?, task(&t.alpha, t.daniel, "Pick the store").await?);
-    let into = related(&t, &t.alpha, Some("seconded_by"), (stays, moving)).await?;
-    let there = related(&t, &t.beta, Some("borrowed_from"), (moving, stays)).await?;
+    let into =
+        make_relation(&t.alpha, t.daniel, Some("seconded_by"), (stays, moving), RelationStatus::Accepted).await?;
+    let there =
+        make_relation(&t.beta, t.daniel, Some("borrowed_from"), (moving, stays), RelationStatus::Accepted).await?;
     let moved = self::moving(&t, &t.alpha, t.daniel, &[moving], to_beta(&t).await?, None).await?.remove(0);
     assert!(moved.moved, "{moved:?}");
     assert_eq!(
@@ -714,7 +707,7 @@ async fn a_move_that_would_take_along_a_relation_with_no_kind_fails_and_writes_n
     let t = two().await?;
     let (moving, other) =
         (task(&t.alpha, t.daniel, "Name the kinds").await?, task(&t.alpha, t.daniel, "Pick the store").await?);
-    related(&t, &t.alpha, None, (moving, other)).await?;
+    make_relation(&t.alpha, t.daniel, None, (moving, other), RelationStatus::Accepted).await?;
     let before = held_by_both(&t).await?;
     let failed = self::moving(&t, &t.alpha, t.daniel, &[moving], to_beta(&t).await?, None).await.unwrap_err();
     assert!(failed.to_string().contains("property is missing"), "{failed}");

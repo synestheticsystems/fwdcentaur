@@ -12,7 +12,7 @@ use fwd_core::model::*;
 use fwd_core::ops::{self, CreateTask, Kind};
 use fwd_core::reason;
 use project::{project, Project};
-use relation_of_a_word::relation_of;
+use relation_of_a_word::make_relation;
 use serde_json::json;
 
 async fn task(p: &Project, title: &str) -> Result<EntityId> {
@@ -22,11 +22,7 @@ async fn task(p: &Project, title: &str) -> Result<EntityId> {
 /// A relation between two tasks whose kind is stored as `word`, with `status`.
 async fn related(p: &Project, word: Option<&str>, status: RelationStatus) -> Result<EntityId> {
     let ends = (task(p, "Cap the retry delay").await?, task(p, "Log each retry").await?);
-    let trx = p.graph.begin();
-    let made = relation_of(p.graph.project(), p.person, word, ends);
-    let id = trx.create(&relation_of_a_word::Relation { status, ..made }).await?.id();
-    trx.commit().await?;
-    Ok(id)
+    make_relation(&p.graph, p.person, word, ends, status).await
 }
 
 /// What names a relation by its id, for a reader or in a sentence, says that this build does not know its
