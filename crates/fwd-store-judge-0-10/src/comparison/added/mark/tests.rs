@@ -111,9 +111,20 @@ fn a_definition_of_the_mark_whose_event_does_more_is_a_fault() {
             assert_eq!(faults_with(change), [Check::MarkNotDefined].into(), "{part}: {what}");
         }
     }
-    let as_a_property = Operation::Membership(Component::BuiltIn(BuiltInComponent::Property));
-    let found = faults_with(|new| new.event(of_the_mark("component")).operations[1] = as_a_property);
-    assert!(found.contains(&Check::MarkNotDefined), "{found:?}");
+}
+
+#[test]
+fn a_part_of_the_mark_that_a_second_event_makes_what_it_must_be_is_a_fault() {
+    let [component, property] = [BuiltInComponent::Component, BuiltInComponent::Property]
+        .map(|kind| Operation::Membership(Component::BuiltIn(kind)));
+    let found = faults_with(|new| {
+        let id = of_the_mark("component");
+        let mut second = new.event_after(id, Entries::new());
+        second.operations = vec![component];
+        new.events.push(second);
+        new.event(id).operations[1] = property;
+    });
+    assert_eq!(found, [Check::MarkNotDefined, Check::AddedRecordWithSecondEvent].into());
 }
 
 #[test]
