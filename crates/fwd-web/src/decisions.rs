@@ -147,7 +147,7 @@ fn snapshot() -> Vec<Listed> {
 /// the list hidden, and beside the list dragging the panel's left edge sets its width
 /// (`panel.rs`); the route stays what it was. `scope` is the scope whose rulings the list keeps
 /// with the project's, the page's choice (`scope_filter::follow`): none until the page has picked
-/// the one it opens on.
+/// the one it opens on, or while it cannot tell which one its address names.
 #[component]
 pub fn DecisionsPage(selected: Memo<Option<EntityId>>, scope: Memo<Option<ScopeChoice>>) -> impl IntoView {
     let size = PanelSize::new(PANEL_WIDTH);

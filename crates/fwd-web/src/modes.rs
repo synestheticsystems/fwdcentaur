@@ -107,8 +107,9 @@ pub fn kind(models: &Models<Model>) -> Option<&'static Kind> {
 
 /// The models the entity `id` carries, as the page holds it (`store::kind_of`): the project's
 /// records first, then those it names in other projects; none while nothing holds it (not arrived
-/// yet, of a kind the page reads nothing of, or held by no project of the node). Each entity carries
-/// one model today, whatever components stand beside it, so the kind holding the id answers.
+/// yet, of a kind the page reads nothing of, or held by no project of the node). An entity
+/// carries one model at most today, whatever components stand beside it, so the kind holding the
+/// id answers.
 pub fn models_of(id: EntityId) -> Models<Model> {
     store::kind_of(id).map(Models::one).unwrap_or_default()
 }

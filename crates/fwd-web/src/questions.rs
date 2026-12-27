@@ -57,7 +57,7 @@ const HINT: &str =
 /// The questions asked of the principal `whose` names, from the route (`whose.rs`), or of the
 /// acting principal when it names none; `routed` is the question the route selects, and `scope`
 /// the scope the questions are about, the page's choice (`scope_filter::follow`): none until the
-/// page has picked the one it opens on.
+/// page has picked the one it opens on, or while it cannot tell which one its address names.
 #[component]
 pub fn Questions(
     routed: Memo<Option<EntityId>>,

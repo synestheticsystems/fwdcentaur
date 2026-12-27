@@ -95,8 +95,9 @@ const _: () = assert!(12.0 + ALSO_LETTERS as f64 * 5.5 < W - 12.0 - 10.0);
 /// The Graph page: its filters and the drawing, and beside it (beneath it on a narrow page) the
 /// panel of the task the route selects. At every width a button lets the panel fill the page, the
 /// drawing hidden, and beside the drawing dragging the panel's left edge sets its width
-/// (`panel.rs`); the route stays what it was. `scope` is the scope whose tasks the page draws, the
-/// page's choice (`scope_filter::follow`): none until the page has picked the one it opens on.
+/// (`panel.rs`); the route stays what it was. `scope` is the scope whose tasks the page draws,
+/// the page's choice (`scope_filter::follow`): none until the page has picked the one it opens
+/// on, or while it cannot tell which one its address names.
 #[component]
 pub fn GraphPage(selected: Memo<Option<EntityId>>, scope: Memo<Option<ScopeChoice>>) -> impl IntoView {
     // The zoom, the two choices of what to show and the canvas's scroll as the person left them,

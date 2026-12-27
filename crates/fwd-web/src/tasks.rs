@@ -52,7 +52,8 @@ const PANEL_WIDTH: &str = "fwd.web.task-panel-width";
 /// left edge sets its width (`panel.rs`); the route stays what it was. In the VS Code webview a
 /// task's panel opens filling the page, with a Back control that returns to where the task was
 /// opened from (`back.rs`). `scope` is the scope the list keeps the tasks of, the page's choice
-/// (`scope_filter::follow`): none until the page has picked the one it opens on.
+/// (`scope_filter::follow`): none until the page has picked the one it opens on, or while it
+/// cannot tell which one its address names.
 #[component]
 pub fn TasksPage(
     selected: Memo<Option<EntityId>>,

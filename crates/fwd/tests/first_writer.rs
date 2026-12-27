@@ -1,12 +1,13 @@
-//! A client that is the first in a store to write each of the Commons' components fwd writes, through
-//! a scratch daemon's socket: no write of it waits. A daemon that does not know a component's name
-//! or a property's as it stores a record of it waits one second for each, in case the name is on its
-//! way, and then names the table or the column by an id for as long as the store lasts. A client's
-//! own definition of a component the Commons mint never reaches the daemon, so the daemon knows them
-//! because it binds each before anyone joins it, at every start (`fwd_core::durable`, where that is
-//! tested: routing's standing query of messages would install `Message` and `Created` too). The store
-//! here is a standing one, which a build that knew none of them wrote. What a wait leaves behind is
-//! read from it, and not a time, which a loaded machine stretches.
+//! A client that is the first in a store to write each of the Commons' components fwd writes,
+//! through a scratch daemon's socket: no write of it waits. A daemon that does not know a
+//! component's name or a property's as it stores a record of it waits one second for each, in case
+//! the name is on its way, and then names the table or the column by an id for as long as the store
+//! lasts. A client's own definition of a component the Commons mint never reaches the daemon, so
+//! the daemon knows them because it binds each before anyone joins it, at every start: that a new
+//! store gets each is tested in `fwd_core::durable` (routing's standing query of messages would
+//! install `Message` and `Created` too), and the store here is a standing one, which a build that
+//! knew none of them wrote. What a wait leaves behind is read from it, and not a time, which a
+//! loaded machine stretches.
 
 mod common;
 
