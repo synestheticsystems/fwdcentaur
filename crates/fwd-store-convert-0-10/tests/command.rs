@@ -161,6 +161,9 @@ fn each_signal_that_was_there_before_the_run_began_ends_it_as_a_later_one_does()
         // SAFETY: each call may be made between a fork and what follows it.
         unsafe {
             command.pre_exec(move || {
+                // An ignored signal is dropped and never waits, and what the caller ignores is ignored here too: SIGINT
+                // in a background job of a script, SIGHUP under `nohup`.
+                libc::signal(signal, libc::SIG_DFL);
                 block_every_signal();
                 libc::kill(libc::getpid(), signal);
                 Ok(())
