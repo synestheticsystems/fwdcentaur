@@ -39,11 +39,11 @@ folders write the same report.
   these, whatever the two hold. Beside a project's `anchors.sqlite` in the old folder they are passed over, since
   nothing of it is carried.
 - What it says is of the folders it read. It takes the SHA-256 of every file before it opens the stores, and
-  looks at both folders once more when everything is read: at each file's SHA-256, and after that at the names
-  and the permissions. Where something was written meanwhile, came or went or was given other permissions, or a
+  looks at both folders once more when everything is read: first at the SHA-256 of every file of both, and after
+  that at the names and the permissions in both. Where something was written meanwhile, came or went or was given other permissions, or a
   file that is refused stands beside a database, it ends with status 2, names the place and leaves no verdict.
-  Of a project's `anchors.sqlite` in the old folder, and of what stands beside it, only the names and the
-  permissions are looked at. The judge takes no lock and cannot see what is written after that last look:
+  Of a project's `anchors.sqlite` in the old folder, and of the files that SQLite keeps beside it, only the names
+  and the permissions are looked at. The judge takes no lock and cannot see what is written after that last look:
   whoever runs it sees to it that nothing else writes to the two folders.
 - The old format is read by shapes written out here (`src/store/format/old.rs`), since no published
   Ankurah reads it. The new one is read by the types that 0.10.2 publishes.

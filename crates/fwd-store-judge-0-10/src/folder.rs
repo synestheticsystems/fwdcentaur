@@ -45,8 +45,8 @@ pub struct DataFolder {
     path: PathBuf,
     side: Side,
     listing: Listing,
-    /// Of every file that is read, as it was before the store was opened.
-    sha256: BTreeMap<PathBuf, String>,
+    /// The SHA-256 of every file that is judged, as it was before the store was opened.
+    sha256_by_file: BTreeMap<PathBuf, String>,
 }
 
 impl DataFolder {
@@ -61,25 +61,20 @@ impl DataFolder {
         if !store.is_file() {
             return Err(FileError::Absent(store).into());
         }
-        let read = listing.all(Kind::File).filter(|file| !is_left_out(file, side));
-        // The store is read also where a link leads to it, which is no file in the listing.
-        let read: BTreeSet<&Path> = read.chain([Path::new(store_name(side))]).collect();
-        let sha256 = read.into_iter().map(|file| {
+        // The store is judged also where a link leads to it, which is no file in the listing.
+        let mut judged = BTreeSet::from([Path::new(store_name(side))]);
+        judged.extend(listing.all(Kind::File).filter(|file| !is_left_out(file, side)));
+        let mut sha256_by_file = BTreeMap::new();
+        for file in judged {
             let path = path.join(file);
             let sha256 = sha256::of_file(&path).map_err(|source| FolderError::Unread { path, source })?;
-            Ok((file.to_owned(), sha256))
-        });
-        let sha256 = sha256.collect::<Result<_, FolderError>>()?;
-        Ok(Self { path: path.to_owned(), side, listing, sha256 })
+            sha256_by_file.insert(file.to_owned(), sha256);
+        }
+        Ok(Self { path: path.to_owned(), side, listing, sha256_by_file })
     }
 
-    /// Reads the folder once more and refuses it where it is not as it was. A store is read as a file that nobody
-    /// writes, so SQLite says nothing of one that is written all the same, and a judgement on it would vouch for a
-    /// store that nobody judged.
-    ///
-    /// The listing comes last: what is written to a store while the files are read may be in a log beside it alone.
-    pub fn check_unchanged(&self) -> Result<(), FolderError> {
-        for (file, sha256) in &self.sha256 {
+    fn check_files_unchanged(&self) -> Result<(), FolderError> {
+        for (file, sha256) in &self.sha256_by_file {
             let path = self.path.join(file);
             match sha256::of_file(&path) {
                 Ok(now) if now == *sha256 => {}
@@ -88,6 +83,10 @@ impl DataFolder {
                 Err(source) => return Err(FolderError::Unread { path, source }),
             }
         }
+        Ok(())
+    }
+
+    fn check_listing_unchanged(&self) -> Result<(), FolderError> {
         let now = list(&self.path, self.side)?;
         let Some(differs) = self.listing.first_that_differs(&now) else { return Ok(()) };
         let is_there_still = self.listing.get(differs).is_some_and(|was| now.has(was.kind, differs));
@@ -101,13 +100,26 @@ impl DataFolder {
     }
 
     pub fn store_sha256(&self) -> &str {
-        &self.sha256[Path::new(store_name(self.side))]
+        &self.sha256_by_file[Path::new(store_name(self.side))]
     }
 
     fn bytes(&self, file: &Path) -> Result<Vec<u8>, FolderError> {
         let path = self.path.join(file);
         fs::read(&path).map_err(|source| FolderError::Unread { path, source })
     }
+}
+
+/// Looks at both folders once more and refuses one that is not as it was. A store is read as a file that nobody
+/// writes, so SQLite says nothing of one that is written all the same, and a judgement on it would vouch for a store
+/// that nobody judged.
+///
+/// The listings of both come after the files of both: what is written to a store while the files of either folder are
+/// read may be in a log beside it alone.
+pub fn check_unchanged(old: &DataFolder, new: &DataFolder) -> Result<(), FolderError> {
+    old.check_files_unchanged()?;
+    new.check_files_unchanged()?;
+    old.check_listing_unchanged()?;
+    new.check_listing_unchanged()
 }
 
 fn store_name(side: Side) -> &'static str {
@@ -252,8 +264,9 @@ fn check_folders(old: &Listing, new: &Listing, findings: &mut Findings) {
     }
 }
 
-/// What is missing or is another kind of thing in the new folder is a fault already, and has none here. The two
-/// folders themselves are not compared: whoever makes the new one may keep it closed to others until it has passed.
+/// Only what stands in both folders, as the same kind of thing in each, is compared here: whether something may be
+/// missing is asked of the files and of the folders. The two folders themselves are not compared: whoever makes the
+/// new one may keep it closed to others until it has passed.
 fn check_permissions(old: &Listing, new: &Listing, findings: &mut Findings) {
     // The signpost, the other thing that the old store becomes, has its name.
     let new_store = old.get(Path::new(OLD_STORE)).map(|old_store| (Path::new(NEW_STORE), old_store));

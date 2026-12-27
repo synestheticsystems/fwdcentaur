@@ -4,7 +4,9 @@ use std::fs;
 use std::os::unix::ffi::OsStrExt;
 use std::path::Path;
 
-use super::{check_checkouts, database_beside, DataFolder, FolderError, NEW_STORE, OLD_STORE, SIGNPOST};
+use super::{
+    check_checkouts, check_unchanged, database_beside, DataFolder, FolderError, NEW_STORE, OLD_STORE, SIGNPOST,
+};
 use crate::comparison::JsonIds;
 use crate::findings::{Check, Findings, Side};
 use crate::store::{FileError, Id};
@@ -156,12 +158,12 @@ fn change_a_byte(file: &Path) {
     fs::write(file, bytes).unwrap();
 }
 
-/// What the folders of a pair are refused with once `change` is made to them between the two reads.
+/// What the folders of a pair are refused with once `change` is made to them between the two looks.
 fn refused_after(change: impl FnOnce(&PairOfFolders)) -> Option<FolderError> {
     let pair = PairOfFolders::copied();
     let (old, new) = pair.read();
     change(&pair);
-    old.check_unchanged().and_then(|()| new.check_unchanged()).err()
+    check_unchanged(&old, &new).err()
 }
 
 #[test]
@@ -194,16 +196,27 @@ fn anchors_of_the_old_folder_that_were_written_since_it_was_read_refuse_nothing(
 }
 
 #[test]
-fn a_folder_is_looked_through_for_a_log_after_its_files_were_read_again() {
-    for of in [PairOfFolders::old_store, PairOfFolders::new_store] {
-        // Of two changes the one that is named is the one that was looked for first. A log that comes while the
-        // files are read is seen only by a look that follows.
+fn both_folders_are_looked_through_for_a_log_after_the_files_of_both_were_read_again() {
+    let stores = [PairOfFolders::old_store, PairOfFolders::new_store];
+    // Of two changes the one that is named is the one that was looked for first. A log that comes while the files of
+    // either folder are read is seen only by a look that follows.
+    for (written, logged) in stores.into_iter().flat_map(|written| stores.map(|logged| (written, logged))) {
         let refused = refused_after(|pair| {
-            change_a_byte(&of(pair));
-            fs::write(of(pair).with_extension("sqlite-wal"), "").unwrap();
+            change_a_byte(&written(pair));
+            fs::write(logged(pair).with_extension("sqlite-wal"), "").unwrap();
         });
         assert!(matches!(refused, Some(FolderError::Written(_))), "{refused:?}");
     }
+}
+
+#[test]
+fn a_file_that_cannot_be_read_again_is_refused_by_its_name() {
+    let refused = refused_after(|pair| {
+        fs::remove_file(pair.new.join("daemon.toml")).unwrap();
+        fs::create_dir(pair.new.join("daemon.toml")).unwrap();
+    });
+    let Some(FolderError::Unread { path, .. }) = refused else { panic!("{refused:?}") };
+    assert!(path.ends_with("new/daemon.toml"), "{path:?}");
 }
 
 #[test]

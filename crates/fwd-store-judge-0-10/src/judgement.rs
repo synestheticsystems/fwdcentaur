@@ -35,8 +35,7 @@ pub fn judge(old: &DataFolder, new: &DataFolder, table: &DefinitionTable) -> Res
     let census = compared
         .as_ref()
         .map(|compared| census::take(&compared.old, &compared.new, &compared.comparison.pairing, &mut findings));
-    old.check_unchanged()?;
-    new.check_unchanged()?;
+    folder::check_unchanged(old, new)?;
     let (findings, counts) = findings.into_parts();
     Ok(Judgement { findings, counts, comparison: compared.map(|compared| compared.comparison), census })
 }
