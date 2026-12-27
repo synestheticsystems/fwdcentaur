@@ -90,18 +90,8 @@ async fn the_view_of_a_session_whose_agents_had_all_retired_hears_one_name_itsel
     Ok(())
 }
 
-/// The person is the one person of their name in each project: what is asked of them there waits
-/// on them, and its Answer acts as that principal, by its id. Where two people share the name, what
-/// is asked of either is not counted as theirs and the document says so; a name only an agent
-/// has, or an id that names an agent, is said on the document and offers nothing to answer; an id,
-/// or its start, that names a person reads as their name does.
-#[tokio::test]
-async fn the_person_is_resolved_once_and_strictly_in_each_project() -> Result<()> {
-    let t = two().await?;
-    let in_alpha =
-        ops::post_message(&t.alpha, t.lead, "Should the primer name the page?", MessagePriority::Now, asking(t.tester))
-            .await?;
-    // A second person named tester in beta, which the commands would never make, but a store can hold.
+/// A second person named tester in beta, which the commands would never make, but a store can hold.
+async fn second_tester_in_beta(t: &Two) -> Result<EntityId> {
     let trx = t.beta.begin();
     let twin = trx
         .create(&Principal {
@@ -121,6 +111,29 @@ async fn the_person_is_resolved_once_and_strictly_in_each_project() -> Result<()
         .await?
         .id();
     trx.commit().await?;
+    Ok(twin)
+}
+
+/// The record that `former` is an id `record` had before `graph`'s project was renumbered.
+async fn formerly(graph: &ProjectGraph, former: String, record: EntityId) -> Result<()> {
+    let trx = graph.begin();
+    trx.create(&FormerId { project: graph.project(), former, record }).await?;
+    trx.commit().await?;
+    Ok(())
+}
+
+/// The person is the one person of their name in each project: what is asked of them there waits
+/// on them, and its Answer acts as that principal, by its id. Where two people share the name, what
+/// is asked of either is not counted as theirs and the document says so; a name only an agent
+/// has, or an id that names an agent, is said on the document and offers nothing to answer; an id,
+/// or its start, that names a person reads as their name does.
+#[tokio::test]
+async fn the_person_is_resolved_once_and_strictly_in_each_project() -> Result<()> {
+    let t = two().await?;
+    let in_alpha =
+        ops::post_message(&t.alpha, t.lead, "Should the primer name the page?", MessagePriority::Now, asking(t.tester))
+            .await?;
+    let twin = second_tester_in_beta(&t).await?;
     let beta_lead =
         ops::principals(&t.beta).await?.into_iter().find(|p| p.handle().ok().as_deref() == Some("lead-sam"));
     let beta_lead = beta_lead.map(|p| p.id()).expect("lead-sam in beta");
@@ -158,5 +171,46 @@ async fn the_person_is_resolved_once_and_strictly_in_each_project() -> Result<()
         nobody["lines"],
         json!(["no person is named nobody in any project fwd holds, so nothing here waits on you and nothing can be answered."])
     );
+    Ok(())
+}
+
+/// `--as` finds a person by an id they had before their project was renumbered, whole or by its
+/// first eight characters, as it does by their present id, whichever project keeps the former id
+/// and whichever the view is read through. Two people are named tester in beta, so only the id says
+/// which of them the question asked there waits on.
+#[tokio::test]
+async fn a_former_id_names_the_person_its_present_id_does() -> Result<()> {
+    let t = two().await?;
+    second_tester_in_beta(&t).await?;
+    let question = "Which of you is it?";
+    ops::post_message(&t.beta, t.their_lead, question, MessagePriority::Now, asking(t.their_tester)).await?;
+    let former = EntityId::random().to_base64();
+    formerly(&t.beta, former.clone(), t.their_tester).await?;
+
+    let by_present_id = view(&t.alpha, Reader::Named(&t.their_tester.to_base64())).await?;
+    assert_eq!(rows(&by_present_id, 1, "waits_on_you").len(), 1, "{by_present_id}");
+    for typed in [&former[..], &former[..8]] {
+        let by_former_id = view(&t.alpha, Reader::Named(typed)).await?;
+        assert_eq!(by_former_id["lines"], by_present_id["lines"], "{typed}");
+        assert_eq!(by_former_id["principals"], by_present_id["principals"], "{typed}");
+    }
+    Ok(())
+}
+
+/// A name some principal has, and a principal's whole present id, say whom the view is for by
+/// themselves, so no former id is asked about either: not one that begins with the name, nor one
+/// that reads as the present id, which would each make the lead a second principal it may name.
+#[tokio::test]
+async fn no_former_id_is_asked_about_a_name_or_a_whole_present_id() -> Result<()> {
+    let t = two().await?;
+    let by_name = view(&t.alpha, Reader::Identity("tester")).await?;
+    let present = t.tester.to_base64();
+    formerly(&t.alpha, format!("tester{}", &EntityId::random().to_base64()[6..]), t.lead).await?;
+    formerly(&t.alpha, present.clone(), t.lead).await?;
+    for typed in ["tester", &present] {
+        let named = view(&t.alpha, Reader::Named(typed)).await?;
+        assert_eq!(named["lines"], by_name["lines"], "{typed}");
+        assert_eq!(named["principals"], by_name["principals"], "{typed}");
+    }
     Ok(())
 }

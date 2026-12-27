@@ -41,6 +41,7 @@ pub use freshness::Freshness;
 pub use person::{Person, Reader};
 pub use text::one_line;
 
+use crate::former_ids::FormerIds;
 use crate::live_read::LiveRead;
 use crate::messages::MessageParts;
 use crate::model::{PlacementView, PrincipalKind, TaskStatus};
@@ -388,7 +389,12 @@ pub async fn read(graph: &ProjectGraph, named: &str, reader: Reader<'_>) -> Resu
     };
     let session = key.id;
     let known = Known::read(graph).await?;
-    let mut person = Person::resolve(&known, reader);
+    // Every project's, as `known` holds every project's principals.
+    let former = match reader.former_id_start(&known) {
+        Some(start) => FormerIds::from_views(&graph.former_ids_starting(start).await?),
+        None => FormerIds::default(),
+    };
+    let mut person = Person::resolve(&known, reader, &former);
     let SessionHoldings { active: holdings, left_on_hold, retired } =
         working_set::read_session(graph, &known, &session, &extent()).await?;
     let waiting: Vec<EntityId> =
