@@ -8,7 +8,7 @@ use serde::de::DeserializeOwned;
 use serde::Serialize;
 
 use super::file::{EventRow, FileError, StateRow, StoreFile};
-use super::{Clock, Component, ComponentTable, Edit, Event, Id, State, Store, TextError, Values};
+use super::{Catalog, Clock, Component, ComponentTable, Edit, Event, Id, State, Store, TextError, Values};
 use crate::findings::{Check, Findings, Side};
 
 mod new;
@@ -67,7 +67,7 @@ pub fn read<F: Format>(file: &StoreFile, side: Side, findings: &mut Findings) ->
     let mut unreadable = |id: &str, what: &str, error: DecodeError| {
         findings.in_store(Check::Undecodable, side, Id::from_text(id), Some(format!("{what}: {error}")));
     };
-    // What a second row would replace unseen, by the record it is of, where it is of one.
+    // What a second row would replace unseen: the record it is of, what it is, and the component, where it is of one.
     let mut twice = Vec::new();
     let mut events = Vec::new();
     for row in file.events()? {
@@ -81,7 +81,7 @@ pub fn read<F: Format>(file: &StoreFile, side: Side, findings: &mut Findings) ->
         match state::<F>(&row) {
             Ok((id, state)) => {
                 if states.insert(id, state).is_some() {
-                    twice.push((Some(id), "a state"));
+                    twice.push((Some(id), "a state", None));
                 }
             }
             Err(error) => unreadable(&row.id, "a state", error),
@@ -106,7 +106,7 @@ pub fn read<F: Format>(file: &StoreFile, side: Side, findings: &mut Findings) ->
             }
         }
         if tables.insert(component, ComponentTable { name, ids }).is_some() {
-            twice.push((None, "a component's table"));
+            twice.push((None, "the table of", Some(component)));
         }
     }
     let mut memberships: BTreeMap<Component, BTreeSet<Id>> = BTreeMap::new();
@@ -114,17 +114,32 @@ pub fn read<F: Format>(file: &StoreFile, side: Side, findings: &mut Findings) ->
         match (Id::from_text(&id), F::component(&key)) {
             (Some(record), Ok(component)) => {
                 if !memberships.entry(component).or_default().insert(record) {
-                    twice.push((Some(record), "a membership"));
+                    twice.push((Some(record), "a membership in", Some(component)));
                 }
             }
             (None, _) => unreadable(&id, "a membership", DecodeError::Id),
             (_, Err(error)) => unreadable(&id, "a membership", error),
         }
     }
-    for (record, what) in twice {
-        findings.in_store(Check::RecordedTwice, side, record, Some(what.to_owned()));
+    let store = Store::new(events, states, tables, memberships);
+    for (record, what, component) in twice {
+        let name = match component {
+            Some(component) => format!("{what} {}", name_apart(&store.catalog, component)),
+            None => what.to_owned(),
+        };
+        findings.in_store(Check::RecordedTwice, side, record, Some(name));
     }
-    Ok(Store::new(events, states, tables, memberships))
+    Ok(store)
+}
+
+/// The component's name, and its id too where another has the same label, as two of the old store's do: findings that
+/// say the same are one.
+fn name_apart(catalog: &Catalog, component: Component) -> String {
+    let name = catalog.name_of_component(component);
+    match component {
+        Component::Defined(id) if catalog.labelled(&name).nth(1).is_some() => format!("{name} {id}"),
+        _ => name,
+    }
 }
 
 fn state<F: Format>(row: &StateRow) -> Result<(Id, State), DecodeError> {
