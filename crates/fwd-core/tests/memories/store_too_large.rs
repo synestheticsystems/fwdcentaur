@@ -3,8 +3,9 @@ use fwd_core::intentions;
 use fwd_core::ops::{CreateDecision, CreateScope, CreateTask, Kind};
 
 /// Every read of a memory, on `w`, as an agent of the session s1 and through a command and a message:
-/// what each finds of `expected`, the memories the store holds, all of them impl-sam's.
-async fn every_read_finds(w: &World, expected: &[&PlacedMemory]) -> Result<()> {
+/// what each finds of `expected`, the memories the store holds, all of them impl-sam's and each touched
+/// `touched` times.
+async fn every_read_finds(w: &World, expected: &[&PlacedMemory], touched: usize) -> Result<()> {
     let sam = w.sam().await?;
     let ids = BTreeSet::from_iter(expected.iter().map(|m| id(m)));
     assert_eq!(BTreeSet::from_iter(attached(w, &sam).await?), ids, "attached to the agent");
@@ -15,7 +16,7 @@ async fn every_read_finds(w: &World, expected: &[&PlacedMemory]) -> Result<()> {
     for memory in expected {
         assert_eq!(held_by(w, memory).await?, [w.sam], "where it stands");
         let touches = memories::touches(&w.widgets, id(memory)).await?;
-        assert_eq!(touches.len(), 1, "its touches");
+        assert_eq!(touches.len(), touched, "its touches");
         let start = fwd_core::rules::short_id(&id(memory));
         for graph in [&w.widgets, &w.relay] {
             assert_eq!(ops::resolve_id(graph, &start, &[Kind::Memory]).await?, id(memory), "by its start");
@@ -78,7 +79,7 @@ async fn before_the_first_memory(w: &World) -> Result<()> {
 }
 
 /// A store in use, which holds more records than SQLite takes values in one statement. Before its
-/// first memory and after, every read answers, where one that named a property no record carries yet
+/// first memory, before the first touch of it and after, every read answers, where one that named a property no record carries yet
 /// would load the whole store in one statement and fail.
 #[tokio::test]
 async fn every_read_of_a_memory_answers_on_a_store_too_large_to_read_whole_before_and_after_the_first_one() -> Result<()>
@@ -88,10 +89,11 @@ async fn every_read_of_a_memory_answers_on_a_store_too_large_to_read_whole_befor
     before_the_first_memory(&w).await?;
     cap.lower().await?;
 
-    every_read_finds(&w, &[]).await?;
+    every_read_finds(&w, &[], 0).await?;
     let first = memory(&w.widgets, &w.sam().await?, RETRY).await?;
+    every_read_finds(&w, &[&first], 0).await?;
     let occasion = memories::Occasion { words: "the reconnect", scope: None, at: fwd_core::now_ms() };
     memories::touch(&w.widgets, &w.sam().await?, std::slice::from_ref(&first), occasion).await?;
-    every_read_finds(&w, &[&first]).await?;
+    every_read_finds(&w, &[&first], 1).await?;
     Ok(())
 }

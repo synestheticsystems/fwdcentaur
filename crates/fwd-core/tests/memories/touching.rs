@@ -1,10 +1,15 @@
 use super::*;
+use ankurah::changes::ChangeSet;
+use ankurah::signals::Subscribe;
 use ankurah::View;
 use fwd_core::intentions;
 use fwd_core::memories::{NotWork, Occasion, RelationNotRead, Touch, BEARS_ON_KEY};
 use fwd_core::messages::MessageParts;
 use fwd_core::ops::{CreateScope, CreateTask, NamesNothing};
 use fwd_core::routing;
+use std::sync::{Arc, Mutex};
+use tokio::runtime::Handle;
+use tokio::task::block_in_place;
 
 const HOUR: i64 = 3_600_000;
 /// The start of an hour of the clock: 2023-11-14 22:00 UTC.
@@ -204,6 +209,10 @@ async fn a_touch_whose_reason_names_two_records_by_one_start_is_refused_naming_b
     assert!(refused.downcast_ref::<NotWork>().is_none(), "{refused:?}");
     let said = refused.to_string();
     assert!(said.contains(&format!("`{shared}` starts the ids of 2 entities")), "{said}");
+    for task in tasks {
+        // Four characters more of the id than were typed of the former one.
+        assert!(said.contains(&format!("task {} (formerly", &task.to_base64()[..12])), "{task}: {said}");
+    }
     assert_eq!(w.written().await?, before);
     Ok(())
 }
@@ -334,11 +343,44 @@ async fn the_time_of_the_last_use_never_goes_back() -> Result<()> {
     Ok(())
 }
 
+/// A listener on the project's relations, which is called as the commit that brings the touch ends and
+/// before whatever would follow it, finds in the store the touch, its mention of the task and the time on
+/// the memory's attachment: one transaction wrote the three.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_touch_its_ties_and_the_time_of_the_last_use_are_written_in_one_transaction() -> Result<()> {
+    let w = world().await?;
+    let it = memory(&w.widgets, &w.lead().await?, RETRY).await?;
+    let cap = task(&w, "Cap the backoff").await?;
+    let relations = w.widgets.query_all::<RelationView>()?;
+    relations.wait_initialized().await?;
+    let stored_when_heard = Arc::new(Mutex::new(Vec::new()));
+    let (heard, graph, store) = (stored_when_heard.clone(), w.widgets.clone(), Handle::current());
+    let _listening = relations.subscribe(move |_: ChangeSet<RelationView>| {
+        let stored = async || {
+            let mut stored = BTreeMap::new();
+            for r in graph.all::<RelationView>().await? {
+                stored.insert(r.kind()?, r.last_used()?);
+            }
+            anyhow::Ok(stored)
+        };
+        heard.lock().expect("not poisoned").push(block_in_place(|| store.block_on(stored())).ok());
+    });
+
+    touch(&w, &w.lead().await?, &it, &bracketed(cap), TEN).await?;
+    let all_three = BTreeMap::from([
+        (RelationKind::AttachedTo, Some(TEN)),
+        (RelationKind::TouchedBy, None),
+        (RelationKind::Mention, None),
+    ]);
+    assert_eq!(*stored_when_heard.lock().expect("not poisoned"), [Some(all_three)], "heard of once, with all three");
+    Ok(())
+}
+
 /// Two memories of relay in one touch, the second of them attached by a relation that widgets recorded,
 /// which a transaction of relay may not date: neither is touched, no tie to the task is left, and the
 /// first's attachment is not dated.
 #[tokio::test]
-async fn a_touch_its_ties_and_the_time_of_the_last_use_are_written_in_one_transaction() -> Result<()> {
+async fn several_memories_of_one_project_are_touched_in_one_transaction() -> Result<()> {
     let w = world().await?;
     let in_relay = Actor::read(&w.relay, w.lead_in_relay, Holder::Agent(LEAD)).await?;
     let first = memory(&w.relay, &in_relay, "The relay drops a late ack").await?;
@@ -353,10 +395,6 @@ async fn a_touch_its_ties_and_the_time_of_the_last_use_are_written_in_one_transa
     assert!(memories::touch(&w.widgets, &w.lead().await?, &[first.clone(), second], occasion).await.is_err());
     assert_eq!(w.written().await?, before);
     assert_eq!(last_uses(&w, &first).await?, BTreeMap::from([(w.lead_in_relay, None)]));
-    // Alone, the first takes all three.
-    touch(&w, &w.lead().await?, &first, &words, TEN).await?;
-    assert_eq!(w.relay.relations_to(cap, Some(RelationKind::Mention)).await?.len(), 1);
-    assert_eq!(last_uses(&w, &first).await?, BTreeMap::from([(w.lead_in_relay, Some(TEN))]));
     Ok(())
 }
 

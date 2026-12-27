@@ -224,5 +224,10 @@ async fn an_attachment_and_a_touch_are_neither_linked_nor_unlinked_by_hand() -> 
     let untied = refusal(ops::unlink(&w.widgets, w.sam, mention, touched.id(), task, "done").await);
     assert!(untied.contains("stands as long as the touch does"), "{untied}");
     assert_eq!(w.written().await?, before);
+    // The mention of the same task by a message is taken off, as every mention but a touch's is.
+    let text = format!("See [[{}]].", task.to_base64());
+    let said = MessageContext::default();
+    let said = ops::post_message(&w.widgets, w.tide, &text, MessagePriority::Later, said).await?;
+    assert_eq!(ops::unlink(&w.widgets, w.tide, mention, said, task, "done").await?, 1);
     Ok(())
 }
