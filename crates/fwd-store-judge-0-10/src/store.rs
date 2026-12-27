@@ -12,7 +12,7 @@ mod text;
 mod value;
 
 pub use catalog::Catalog;
-pub use file::{row_in, Column, ColumnKind, FileError, StoreFile, PROPERTY_COLUMNS, SIDECARS};
+pub use file::{name_of_row, Column, ColumnKind, FileError, StoreFile, PROPERTY_COLUMNS, SIDECARS};
 #[cfg(test)]
 pub use file::{EventRow, RowPlaces, StoreWriter};
 #[cfg(test)]

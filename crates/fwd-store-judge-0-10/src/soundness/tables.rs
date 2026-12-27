@@ -8,7 +8,7 @@ use rusqlite::types::Value as Sql;
 use crate::findings::{Check, Findings, Side};
 use crate::raw_bytes::json_text;
 use crate::store::{
-    property_of_column, row_in, Column, ColumnKind, Component, FileError, Format, Id, NewFormat, Property, Record,
+    name_of_row, property_of_column, Column, ColumnKind, Component, FileError, Format, Id, NewFormat, Property, Record,
     Store, StoreFile, Value, PROPERTY_COLUMNS,
 };
 
@@ -89,7 +89,8 @@ fn columns_by_component(store: &Store, file: &StoreFile, findings: &mut Findings
                 findings.in_store(Check::IdInAnotherColumn, Side::New, None, Some(name));
             }
             (Err(error), _) | (_, Err(error)) => {
-                let name = format!("{}, a key of the column {}: {error}", row_in(PROPERTY_COLUMNS, place), row.column);
+                let name =
+                    format!("{}, a key of the column {}: {error}", name_of_row(PROPERTY_COLUMNS, place), row.column);
                 findings.in_store(Check::Undecodable, Side::New, None, Some(name));
             }
         }

@@ -218,9 +218,10 @@ impl StoreFile {
     }
 }
 
-/// A row that cannot be read, as a finding names it: by its table and its place there from 1 on, since nothing in the
-/// row itself need tell it from another. A [`StoreFile`] lists the rows of each table in their order for this.
-pub fn row_in(table: &str, place: usize) -> String {
+/// A row that cannot be read, as a finding names it: by its table and its place there, since nothing in the row itself
+/// need tell it from another. The place is counted from 1 in the order of `rowid`, in which a [`StoreFile`] lists the
+/// rows of each table for this. It is not the `rowid`, which leaves numbers out where a row was deleted or replaced.
+pub fn name_of_row(table: &str, place: usize) -> String {
     format!("row {place} of the table {table}")
 }
 

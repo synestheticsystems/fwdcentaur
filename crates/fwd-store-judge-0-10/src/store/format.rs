@@ -7,7 +7,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 
-use super::file::{row_in, EventRow, FileError, StateRow, StoreFile, COMPONENT_TABLES, EVENTS, MEMBERSHIPS, RECORDS};
+use super::file::{
+    name_of_row, EventRow, FileError, StateRow, StoreFile, COMPONENT_TABLES, EVENTS, MEMBERSHIPS, RECORDS,
+};
 use super::{Clock, Component, ComponentTable, Edit, Event, Id, State, Store, TextError, Values};
 use crate::findings::{Check, Findings, Side};
 
@@ -74,7 +76,7 @@ pub fn read<F: Format>(file: &StoreFile, side: Side, findings: &mut Findings) ->
     for (place, row) in (1..).zip(file.events()?) {
         match F::event(&row) {
             Ok(event) => events.push(event),
-            Err(error) => unreadable(&row.id, row_in(EVENTS, place), error),
+            Err(error) => unreadable(&row.id, name_of_row(EVENTS, place), error),
         }
     }
     let mut states = BTreeMap::new();
@@ -85,7 +87,7 @@ pub fn read<F: Format>(file: &StoreFile, side: Side, findings: &mut Findings) ->
                     twice.insert((Some(id), "a state", None));
                 }
             }
-            Err(error) => unreadable(&row.id, row_in(RECORDS, place), error),
+            Err(error) => unreadable(&row.id, name_of_row(RECORDS, place), error),
         }
     }
     let mut tables = BTreeMap::new();
@@ -94,8 +96,8 @@ pub fn read<F: Format>(file: &StoreFile, side: Side, findings: &mut Findings) ->
         let component = match F::component(&key) {
             Ok(component) => component,
             Err(error) => {
-                let row = row_in(COMPONENT_TABLES, place);
-                unreadable("", format!("{row}, the key of the table {name}"), error);
+                let what = format!("{}, the key of the table {name}", name_of_row(COMPONENT_TABLES, place));
+                unreadable("", what, error);
                 continue;
             }
         };
@@ -105,7 +107,7 @@ pub fn read<F: Format>(file: &StoreFile, side: Side, findings: &mut Findings) ->
         for (place, id) in (1..).zip(listed) {
             match Id::from_text(&id) {
                 Some(id) => ids.push(id),
-                None => unreadable("", row_in(&name, place), DecodeError::Id),
+                None => unreadable("", name_of_row(&name, place), DecodeError::Id),
             }
         }
         if tables.insert(component, ComponentTable { name, ids }).is_some() {
@@ -120,8 +122,8 @@ pub fn read<F: Format>(file: &StoreFile, side: Side, findings: &mut Findings) ->
                     twice.insert((Some(record), "a membership in", Some(component)));
                 }
             }
-            (None, _) => unreadable(&id, row_in(MEMBERSHIPS, place), DecodeError::Id),
-            (_, Err(error)) => unreadable(&id, row_in(MEMBERSHIPS, place), error),
+            (None, _) => unreadable(&id, name_of_row(MEMBERSHIPS, place), DecodeError::Id),
+            (_, Err(error)) => unreadable(&id, name_of_row(MEMBERSHIPS, place), error),
         }
     }
     let store = Store::new(events, states, tables, memberships);
