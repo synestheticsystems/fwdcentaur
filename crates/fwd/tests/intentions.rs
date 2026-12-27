@@ -138,6 +138,12 @@ fn an_agent_records_what_the_person_said_and_an_intention_of_another_project_sho
     let theirs = s.made(&s.beta, None, &["intention", "create", "Builds stay under a minute", "--words", ""], "")?;
     let shown = s.json(&s.alpha, None, &["intention", "show", &theirs])?;
     assert_eq!((&shown["from_project"], &shown["title"]), (&"beta".into(), &"Builds stay under a minute".into()));
+    // For people, in its own project: recorded with no words, it ends with who recorded it.
+    let out = s.run(&s.beta, None, &["--format", "text", "intention", "show", &theirs], "")?;
+    let day = fwd_core::decision_log::date(shown["created"].as_i64().ok_or_else(|| anyhow!("no created"))?);
+    let short: String = theirs.chars().take(8).collect();
+    let expected = format!("{short} Builds stay under a minute [open]\n  @tester, {day}\n");
+    assert_eq!(String::from_utf8(out.stdout)?, expected, "{}", String::from_utf8_lossy(&out.stderr));
     Ok(())
 }
 
