@@ -71,11 +71,13 @@ impl NotCarried {
             }
         }
         for declaration in moved_declarations(own) {
-            for id in [declaration.property, declaration.id] {
-                let record = survey.record(&id).expect("a definition of the catalog is a record");
-                let is_all = is_a_plain_definition(record);
-                refused.extend(not_carried.leave(record, WhyLeft::MovedDefinition, is_all));
-            }
+            let record = |id| survey.record(id).expect("a definition of the catalog is a record");
+            let (property, declares) = (record(&declaration.property), record(&declaration.id));
+            refused.extend(not_carried.leave(property, WhyLeft::MovedDefinition, is_a_plain_definition(property)));
+            // One that takes another component's property for its own says more than that a property moved.
+            let is_of_its_own = survey.catalog.properties[&property.id].minted_for == Some(declaration.model);
+            let is_all = is_of_its_own && is_a_plain_definition(declares);
+            refused.extend(not_carried.leave(declares, WhyLeft::MovedDefinition, is_all));
         }
         refused.extend(not_carried.leave_the_undone(survey, own));
         refused.extend(not_carried.leave_the_root(survey));

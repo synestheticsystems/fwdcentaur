@@ -133,8 +133,9 @@ A store of fwd's:
 - that lacks one of the definitions that the Commons minted;
 - with a record that is not carried and holds more than it is left behind for, which would be lost: a definition
   or a kind of edge that the Commons minted, with a second event; the definition or the declaration of a property
-  that moved, with a second event or with anything else in its first; or an undone conversation that is in another
-  component too or has an event that writes what was not made for a conversation;
+  that moved, with a second event or with anything else in its first; the declaration by which a component has for
+  its own such a property that was not made for it; or an undone conversation that is in another component too or
+  has an event that writes what was not made for a conversation;
 - with a record of no kind that fwd writes, or of two; one that names no project that is carried, or two;
 - with a task on hold whose reason is blank, or whose assignee, or who made it where it has none, is no principal,
   or a message that says already that it is such a reason;
@@ -157,7 +158,8 @@ What a translation refuses, since no rule says what it becomes:
   write in other bytes, but for JSON kept as text that names no record, which is carried as it is; JSON that has
   a record's id for a key;
 - a component, a property, a reference or an id in a value, a plain string among them, that names a record that
-  is not carried; a reference to a record that is not there, unless the plan names it;
+  is not carried, as a declaration does by which a component has another's property that moved; a reference to a
+  record that is not there, unless the plan names it;
 - a value that stands because its event has the greatest id of several at one generation, where by the new ids
   the value of another of them would stand. The refusal names both events. The ids are a function of the store,
   so a second run refuses it too, and one more write of that property settles it. Where the new ids leave the

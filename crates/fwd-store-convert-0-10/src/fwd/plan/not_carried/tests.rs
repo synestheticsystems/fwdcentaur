@@ -105,7 +105,7 @@ fn a_record_that_is_not_carried_and_holds_more_than_its_creation_event_is_refuse
 /// What the creation event of a definition has beside what makes it one.
 #[derive(Clone, Default)]
 struct More {
-    /// In the change that has the definition's own values.
+    /// In the change that has the definition's own values, each instead of the one it has under that property.
     values: Vec<(PropertyId, Option<Value>)>,
     /// In the batch of that change.
     changes: Vec<Vec<u8>>,
@@ -121,7 +121,8 @@ fn with_another_title_of_a_scope(defines: More, declares: More) -> (MadeStore, [
     store.take_out_component("scope");
     let mut made = |values: &[(SystemProperty, Option<Value>)], more: More, model| {
         let values = values.iter().map(|(of, value)| (PropertyId::System(*of), value.clone()));
-        let values: Vec<_> = values.chain(more.values).collect();
+        let of_its_own = values.filter(|(of, _)| !more.values.iter().any(|(given, _)| given == of));
+        let values: Vec<_> = of_its_own.chain(more.values.clone()).collect();
         let values = batch("lww", [vec![change(&values)], more.changes].concat());
         store.made.record_of([vec![values, add(ModelId::System(model))], more.operations].concat())
     };
@@ -179,6 +180,42 @@ fn a_moved_definition_that_says_more_in_its_creation_event_is_refused() {
     let of_a_property = More { values: vec![(name, string("title"))], ..More::default() };
     let (store, [_, declared]) = with_another_title_of_a_scope(More::default(), of_a_property);
     assert_more_than_left(&store, declared, WhyLeft::MovedDefinition);
+}
+
+#[test]
+fn a_component_whose_property_that_moves_was_made_for_another_or_for_none_is_refused() {
+    let minted_for = PropertyId::System(SystemProperty::MintedFor);
+    let ModelId::EntityId(task) = MadeStore::new().component("task") else { panic!("a component of Ankurah's own") };
+    for made_for in [id(task), None] {
+        let made_so = More { values: vec![(minted_for, made_for)], ..More::default() };
+        let (store, [_, declared]) = with_another_title_of_a_scope(made_so, More::default());
+        assert_more_than_left(&store, declared, WhyLeft::MovedDefinition);
+    }
+}
+
+/// The store of the fixture with one record more, which declares that a task has `of_another` too.
+fn with_a_task_that_declares(of_another: &str) -> (MadeStore, Id32) {
+    use SystemProperty::*;
+    let mut store = MadeStore::new();
+    let ModelId::EntityId(task) = store.component("task") else { panic!("a component of Ankurah's own") };
+    let of_another = property(&store, of_another);
+    let values = [(Model, id(task)), (Property, id(of_another)), (Optional, Some(Value::Bool(false)))];
+    let values = values.map(|(of, value)| (PropertyId::System(of), value));
+    let declared = store.made.record(&[ModelId::System(SystemModel::ModelProperty)], &values);
+    (store, declared)
+}
+
+#[test]
+fn a_component_that_declares_another_s_property_is_carried_so_unless_that_property_moves() {
+    let (store, declared) = with_a_task_that_declares("sessionconversation.undone");
+    assert!(store.converted().translation.record_ids.contains_key(&declared));
+
+    let (store, declared) = with_a_task_that_declares("message.content");
+    let refusal = store.refusal();
+    let Refusal::Carrying(Refused { record, refusal: CannotCarry::NotCarried { id, .. }, .. }) = &refusal else {
+        panic!("{refusal}")
+    };
+    assert_eq!((*record, *id), (declared, property(&store, "message.content")));
 }
 
 #[test]
