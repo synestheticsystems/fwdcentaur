@@ -217,11 +217,11 @@ async fn a_former_id_names_the_person_its_present_id_does() -> Result<()> {
 
     for (graph, through) in [(&t.beta, "beta"), (&t.alpha, "alpha")] {
         let by_present_id = view(graph, Reader::Named(&t.their_tester.to_base64())).await?;
-        assert_eq!(rows(&by_present_id, 1, "waits_on_you").len(), 1, "through {through}: {by_present_id}");
+        assert_eq!(rows(&by_present_id, "waits_on_you").len(), 1, "through {through}: {by_present_id}");
         for typed in [&former[..], &former[..8]] {
             let by_former_id = view(graph, Reader::Named(typed)).await?;
             assert_eq!(by_former_id["lines"], by_present_id["lines"], "{typed} through {through}");
-            assert_eq!(by_former_id["principals"], by_present_id["principals"], "{typed} through {through}");
+            assert_eq!(by_former_id["sections"], by_present_id["sections"], "{typed} through {through}");
         }
     }
     Ok(())
@@ -237,7 +237,7 @@ async fn a_start_that_a_present_id_and_a_former_one_share_names_no_one() -> Resu
     ops::post_message(&t.alpha, t.lead, question, MessagePriority::Now, asking(t.tester)).await?;
     let start = &t.tester.to_base64()[..8];
     let by_start = view(&t.alpha, Reader::Named(start)).await?;
-    assert_eq!(rows(&by_start, 0, "waits_on_you").len(), 1, "the start alone names the tester: {by_start}");
+    assert_eq!(rows(&by_start, "waits_on_you").len(), 1, "the start alone names the tester: {by_start}");
 
     formerly(&t.beta, format!("{start}{}", &EntityId::random().to_base64()[8..]), t.their_lead).await?;
     let shared = view(&t.alpha, Reader::Named(start)).await?;
@@ -245,7 +245,7 @@ async fn a_start_that_a_present_id_and_a_former_one_share_names_no_one() -> Resu
         shared["lines"],
         json!(["`--as` starts the ids of more than one principal; give more of it, so nothing here waits on you and nothing can be answered."])
     );
-    assert!(rows(&shared, 0, "waits_on_you").is_empty(), "{shared}");
+    assert!(rows(&shared, "waits_on_you").is_empty(), "{shared}");
     Ok(())
 }
 
@@ -263,7 +263,7 @@ async fn no_former_id_is_asked_about_a_name_or_a_whole_present_id() -> Result<()
     for typed in ["tester", &present] {
         let named = view(&t.alpha, Reader::Named(typed)).await?;
         assert_eq!(named["lines"], by_name["lines"], "{typed}");
-        assert_eq!(named["principals"], by_name["principals"], "{typed}");
+        assert_eq!(named["sections"], by_name["sections"], "{typed}");
     }
     Ok(())
 }
