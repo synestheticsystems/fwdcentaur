@@ -9,11 +9,17 @@
 //! again: that name is taken when its writer takes it. An answer that still stands moves the task
 //! as whoever the page acted as when the box was taken ([`NameBox::answered`]).
 //!
+//! Leaving the panel takes nothing back: a box is taken as the person clicks away from it too, and
+//! that click may be on another task, which removes the panel before the daemon has answered. The
+//! move is made all the same, and a refusal that has no box left to show it is logged.
+//!
 //! The pickers of the new-task form go by another rule (`new_task.rs`): an answer there is for the
 //! name the box holds, whoever typed it when, since it writes nothing and only fills in the form.
 
 use ankurah::EntityId;
 use leptos::prelude::*;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
 
 /// The box of one control: `Copy` handles, which the control's elements and callbacks share.
 #[derive(Clone, Copy)]
@@ -28,8 +34,9 @@ pub struct NameBox {
     /// taking the task out of a scope: how it ended says nothing of the name in the box.
     refused_move: RwSignal<Option<String>>,
     /// How many times the box was typed in, closed or taken: by it an answer knows whether the box
-    /// is as it was when it was taken.
-    changes: StoredValue<u64>,
+    /// is as it was when it was taken. A taking shares the count, which the control's panel would
+    /// otherwise take with it when it is left.
+    changes: StoredValue<Arc<AtomicU64>>,
 }
 
 /// The box as it stood when it was taken: what was typed in it, and who takes it. Whose move it is
@@ -37,12 +44,20 @@ pub struct NameBox {
 pub struct Taken {
     text: String,
     by: EntityId,
-    changes: u64,
+    /// The box's count of changes, and what it stood at when the box was taken.
+    changes: Arc<AtomicU64>,
+    changes_then: u64,
 }
 
 impl Taken {
     pub fn text(&self) -> &str {
         &self.text
+    }
+
+    /// Whether the box was neither typed in, closed nor taken again since, whether or not it is
+    /// still on the page.
+    fn stands(&self) -> bool {
+        self.changes.load(Ordering::Relaxed) == self.changes_then
     }
 }
 
@@ -62,7 +77,7 @@ impl NameBox {
             typed: RwSignal::new(String::new()),
             refused_name: RwSignal::new(None),
             refused_move: RwSignal::new(None),
-            changes: StoredValue::new(0),
+            changes: StoredValue::new(Arc::default()),
         }
     }
 
@@ -118,39 +133,58 @@ impl NameBox {
     /// whose answer is still to come no longer stands.
     pub fn take(self, by: EntityId) -> Taken {
         self.changed();
-        Taken { text: self.typed.get_untracked(), by, changes: self.changes.get_value() }
+        let changes = self.changes.get_value();
+        let changes_then = changes.load(Ordering::Relaxed);
+        Taken { text: self.typed.get_untracked(), by, changes, changes_then }
     }
 
     /// The daemon has answered for the name `taken` from the box, which names `named`: a record,
     /// none where the box was blank, or no record, and why. Nothing comes of it where the box was
-    /// typed in, closed or taken again since, or is gone from the page. Else a refusal is said and
-    /// leaves the name to mend, and anything else closes the box. Gives the move to make, if any.
+    /// typed in, closed or taken again since. Else a refusal is said and leaves the name to mend,
+    /// and anything else closes the box, if it is still on the page. Gives the move to make, if any.
     #[must_use = "the move is the caller's to make"]
     pub fn answered(self, taken: Taken, named: Result<Option<EntityId>, String>) -> Option<NamedMove> {
-        if self.changes.try_get_value() != Some(taken.changes) {
+        if !taken.stands() {
             return None;
         }
         match named {
             Ok(named) => {
-                self.dismiss();
+                if !self.changes.is_disposed() {
+                    self.dismiss();
+                }
                 Some(NamedMove { by: taken.by, record: named? })
             }
             Err(why) => {
-                self.refused_name.set(Some(why));
+                say_or_log(self.refused_name, Some(why));
                 None
             }
         }
     }
 
     /// A move of the control's ended: why it was refused, or nothing more of the last move's
-    /// refusal. Why a name still in the box was refused stands. The page may be gone by then.
+    /// refusal. Why a name still in the box was refused stands.
     pub fn moved(self, moved: Result<(), String>) {
-        self.refused_move.try_set(moved.err());
+        say_or_log(self.refused_move, moved.err());
     }
 
     fn changed(self) {
-        self.changes.update_value(|changes| *changes += 1);
+        self.changes.with_value(|changes| changes.fetch_add(1, Ordering::Relaxed));
     }
+}
+
+/// Has the control say `why` it refused, in `refused`, or nothing more there; logs the refusal where
+/// the control is gone from the page.
+fn say_or_log(refused: RwSignal<Option<String>>, why: Option<String>) {
+    if let Some(unsaid) = say(refused, why) {
+        tracing::warn!("a name or a move was refused once its control was gone from the page: {unsaid}");
+    }
+}
+
+/// Has the control say `why` it refused, in `refused`, or nothing more there. Gives the refusal back
+/// where the control is gone from the page, so that nothing says it.
+#[must_use = "a refusal given back was said nowhere"]
+fn say(refused: RwSignal<Option<String>>, why: Option<String>) -> Option<String> {
+    refused.try_set(why).flatten()
 }
 
 #[cfg(test)]
@@ -287,13 +321,57 @@ mod tests {
         }
     }
 
+    /// A person types the start of an id and clicks another task, which takes the box and removes its
+    /// panel before the daemon has answered: they took nothing back, so the move is made.
     #[test]
-    fn an_answer_that_arrives_once_the_page_is_gone_does_nothing() {
+    fn a_name_whose_panel_is_left_while_the_daemon_is_asked_still_moves_the_task() {
         let owner = Owner::new();
         owner.set();
         let (name_box, taken) = taken();
         owner.cleanup();
-        assert_eq!(name_box.answered(taken, Ok(Some(id(NAMED)))), None);
+        assert_eq!(
+            name_box.answered(taken, Ok(Some(id(NAMED)))),
+            Some(NamedMove { by: id(ME), record: id(NAMED) }),
+            "the panel was left with its box as it was taken"
+        );
+    }
+
+    /// What the person did to the box before leaving its panel counts once the panel is gone as it did
+    /// before: a name taken back moves nothing, and one taken twice moves the task once.
+    #[test]
+    fn a_name_closed_or_taken_again_before_its_panel_is_left_moves_nothing() {
+        let named = || Ok(Some(id(NAMED)));
+        let owner = Owner::new();
+        owner.set();
+        let (name_box, closed) = taken();
+        name_box.dismiss();
+        let (twice, first) = taken();
+        let second = twice.take(id(2));
+        owner.cleanup();
+        assert_eq!(name_box.answered(closed, named()), None, "closed by the person");
+        assert_eq!(twice.answered(first, named()), None, "taken again since");
+        assert_eq!(twice.answered(second, named()), Some(NamedMove { by: id(2), record: id(NAMED) }));
+    }
+
+    /// Once the panel is gone nothing on the page says why the name or the move was refused, so the
+    /// reason is given back to be logged. A move that was made leaves nothing to log, and neither does
+    /// a refusal that the box says.
+    #[test]
+    fn a_refusal_is_given_back_to_be_logged_only_once_the_panel_that_would_say_it_is_gone() {
+        let owner = Owner::new();
+        owner.set();
+        let (name_box, taken) = taken();
+        let why = || Some("no scope has that name".to_string());
+        for refused in [name_box.refused_name, name_box.refused_move] {
+            assert_eq!(say(refused, why()), None);
+            assert_eq!(refused.get_untracked(), why(), "the box says it");
+        }
+        owner.cleanup();
+        for refused in [name_box.refused_name, name_box.refused_move] {
+            assert_eq!(say(refused, why()), why());
+            assert_eq!(say(refused, None), None, "nothing was refused");
+        }
+        assert_eq!(name_box.answered(taken, Err("no scope has that name".into())), None, "no move comes of it");
         name_box.moved(Err("the daemon is away".into()));
     }
 }

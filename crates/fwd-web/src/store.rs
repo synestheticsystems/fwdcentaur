@@ -270,7 +270,7 @@ pub fn open_with(tasks: Tasks, reads: &[Collection]) -> Result<(), String> {
         watching.extend(records);
     }
     let former_id_lookups = FormerIdLookups::default();
-    watching.push(former_id_lookups.ask_again_on_return(&connected()));
+    watching.push(former_id_lookups.ask_again_on_return(&connected(), FormerIdLookups::settle));
     let store = Store {
         here: graph.record(),
         tasks,
@@ -363,6 +363,32 @@ pub fn messages() -> Vec<(PlacementView, MessageParts)> {
 /// a closure, which then runs again when that changes.
 pub fn messages_answer() -> Answer {
     standing_answer(&message_records(store()).listed)
+}
+
+/// What the page can say of a task that [`tasks`] does not hold, as [`messages_answer`] says it.
+pub fn tasks_answer() -> Answer {
+    standing_answer(&task_records(store()).listed)
+}
+
+/// What the page can say of a scope that [`scopes`] does not hold, as [`messages_answer`] says it.
+pub fn scopes_answer() -> Answer {
+    standing_answer(&scope_records(store()).listed)
+}
+
+/// What the page can say of a principal that [`principals`] does not hold, as [`messages_answer`] says it.
+fn principals_answer() -> Answer {
+    standing_answer(&principal_records(store()).listed)
+}
+
+/// What the page can say of a decision that [`decisions`] does not hold, as [`messages_answer`] says it.
+pub fn decisions_answer() -> Answer {
+    standing_answer(&decision_records(store()).listed)
+}
+
+/// What the page can say of a relation that [`relations`] does not hold, as [`messages_answer`] says
+/// it: that a task is worked in no scope only once the daemon has answered the query.
+pub fn relations_answer() -> Answer {
+    standing_answer(&store().relations.listed)
 }
 
 /// Whether a migration made the message `message`, of whichever project, as far as the page has read
@@ -934,14 +960,28 @@ pub fn principal_named(name: &str, former: &FormerIds) -> Result<Option<Principa
 /// What `name` names among the page's principals whatever ids they had before they were
 /// renumbered, of which the page holds none (`fwd_core::naming::settled`): the principal that has
 /// the name or whose whole id it is, or the sentence that refuses a name two or more share. None
-/// where the answer waits for the project's former ids, which the daemon reads: for a name no
-/// principal has by its name or by its whole id, the start of an id among them.
+/// where the daemon decides: for a name no principal has by its name or by its whole id, the start
+/// of an id among them, which waits for the project's former ids, and for one a single principal
+/// has among a list that may lack others ([`settled_among`]).
 pub fn principal_settled(name: &str) -> Option<Result<EntityId, String>> {
     let principals = principals();
-    Some(match naming::settled(&principals, name, None)? {
+    let named = match naming::settled(&principals, name, None)? {
         Settled::One(p) => Ok(p.id()),
         Settled::Shared(several) => Err(refusal(name, &several, false)),
-    })
+    };
+    settled_among(named, principals_answer())
+}
+
+/// What the page's list of principals settles of a name that names `named` in it, where the page can
+/// say `list` of a principal the list does not hold ([`principals_answer`]): its one holder only once
+/// the daemon has answered for the list. Principals arrive in batches, and until then, as for good
+/// where the list did not load, another that shares the name may be missing. A name the list shows as
+/// shared is refused at once, since no arrival makes it one principal's.
+fn settled_among(named: Result<EntityId, String>, list: Answer) -> Option<Result<EntityId, String>> {
+    match named {
+        Ok(_) if list != Answer::NotHeld => None,
+        named => Some(named),
+    }
 }
 
 /// The sentence that refuses `name`, which the `several` principals share, or whose ids it starts
@@ -1332,6 +1372,17 @@ mod tests {
         assert_eq!(in_project(title(), false, Some(Whose::Other(beta()))), "Ship the connector in beta");
         assert_eq!(in_project(title(), false, None), "Ship the connector in another project", "never as its own");
         assert_eq!(in_project(title(), true, None), "Ship the connector");
+    }
+
+    #[test]
+    fn a_name_is_its_one_holders_only_once_the_list_of_principals_has_loaded() {
+        let shared = || Err("2 principals of this project are named `impl`".to_string());
+        for list in [Answer::Waiting, Answer::Failed("the daemon is away".into())] {
+            assert_eq!(settled_among(Ok(id(1)), list.clone()), None, "{list:?}: another may share it");
+            assert_eq!(settled_among(shared(), list.clone()), Some(shared()), "{list:?}");
+        }
+        assert_eq!(settled_among(Ok(id(1)), Answer::NotHeld), Some(Ok(id(1))));
+        assert_eq!(settled_among(shared(), Answer::NotHeld), Some(shared()));
     }
 
     /// The readiness of an open task with these dependencies, as the page weighs each one it found.
