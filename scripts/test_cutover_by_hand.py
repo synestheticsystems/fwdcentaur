@@ -1,6 +1,7 @@
 """The commands of cutover-ankurah-0.10-by-hand.md where no run was killed, and the limits that it names."""
 
 import os
+import re
 import signal
 import subprocess
 import threading
@@ -23,6 +24,12 @@ class StepsByHandWithoutAKill(CutoverTest):
             f"for each lock {cutover.LOCK_WAIT} seconds at most",
         ):
             self.assertIn(words, text)
+
+    def test_whatever_sends_a_person_on_names_a_heading_of_the_file(self):
+        text = BY_HAND.read_text()
+        headings = re.findall(r"^##+ (.*)$", text, re.MULTILINE)
+        places = {re.sub(r"[^a-z0-9 -]", "", heading.lower()).replace(" ", "-") for heading in headings}
+        self.assertLessEqual(set(re.findall(r"\]\(#(.*?)\)", text)), places)
 
     def test_the_undo_of_a_forward_puts_the_old_pair_back_from_each_state_of_the_switch(self):
         for standing in (FORWARD_EXCHANGED, FORWARD_RENAMED, FORWARD_COPIED, FORWARD_LINKED, NEW_PAIR):

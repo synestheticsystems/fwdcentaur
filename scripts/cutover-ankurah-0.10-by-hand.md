@@ -1,17 +1,25 @@
 # Finishing or undoing the switch to Ankurah 0.10 by hand
 
-`cutover.py --hop ankurah-0.10` undoes what it switched when it fails or is stopped by a signal. It
-cannot when it is killed outright (SIGKILL, a crash, a power cut), and an undo can fail too. This file
-says what each of these leaves and how a person finishes or undoes it, and
-[what is done](#when-a-run-undid-itself) where a run undid itself. `cutover.py --help` numbers the
-steps that the tables below name. The locks go with the script's process, so any `fwd` command may
-meanwhile start the daemon of whichever build is installed on whichever folder is in place. A build
-on the other build's folder refuses it and leaves its store as it was; the old build tries for about
-thirty seconds first.
+`cutover.py --hop ankurah-0.10` undoes what it switched when it fails, or is stopped by a signal, before the
+new daemon has answered. After that it leaves the new pair in place. When it is killed outright (SIGKILL, a
+crash, a power cut) it undoes nothing, and an undo can fail too. What it said last tells which it was:
 
-**After a kill, or an undo that failed, the step is not told by the last line on the screen.** Between two of its renames the script has the
-original folder at `<data>.ankurah-0.10`, the very name a finished conversion has, and it says nothing
-until after the second. So do the three things that follow before anything else, in this order.
+| It said | What stands on this Mac | Go on at |
+| --- | --- | --- |
+| that a path `exists already`, or that one `is missing, so there is nothing to go back to` | What stood there before the run, which began nothing. | [When a run refuses to begin](#when-a-run-refuses-to-begin) |
+| `nothing was changed, and the daemon was not stopped`, or `nothing is switched over` | The folder and the `fwd` from before the run. | [When a run undid itself](#when-a-run-undid-itself) |
+| `FAILED AFTER THE SWITCH` | The pair that the run was to put in place, with its daemon at work. | [When it failed after the switch](#when-it-failed-after-the-switch) |
+| `THE UNDO FAILED`, or none of these, since it was killed | The screen does not say. | Steps 1 to 3, which follow, and then [a kill during `forward`](#a-kill-during-forward) or [during `back`](#a-kill-during-back) |
+
+In every case [name the paths](#1-name-the-paths) first. `cutover.py --help` numbers the steps that the tables
+below name. The locks go with the script's process, so any `fwd` command may meanwhile start the daemon of
+whichever build is installed on whichever folder is in place. A build on the other build's folder refuses it
+and leaves its store as it was; the old build tries for about thirty seconds first.
+
+**After a kill, or an undo that failed, the step is not told by the last line on the screen.** Between two of
+its renames the script has the original folder at `<data>.ankurah-0.10`, the very name a finished conversion
+has, and it says nothing until after the second. So do the three things that follow before anything else, in
+this order.
 
 ## 1. Name the paths
 
@@ -71,13 +79,32 @@ done
 Which build a binary is, its SHA-256 says: `forward` printed those of the installed and the staged
 `fwd` before it changed anything.
 
+## When a run refuses to begin
+
+It says that a path `exists already`, or that one `is missing, so there is nothing to go back to`. It changed
+nothing, and the daemon was not stopped. An earlier run has left the names so, and the folder that it speaks of
+can be the original, `$data.c8df01cc` as well as `$data.ankurah-0.10`. Move nothing and remove nothing before
+the look of [step 3](#3-look-into-each-folder). Then go by the first row that fits what it shows:
+
+| The look shows | What that is | What is done |
+| --- | --- | --- |
+| the original at `$data`, the old `$fwd`, and the new binary at `$fwd.ankurah-0.10` | A `back` that is done. | Nothing, or [go forward again](#going-forward-again-after-back). |
+| the original at `$data`, the old `$fwd`, and a converted folder at `$data.ankurah-0.10` | A `forward` that undid itself, or that was killed before it exchanged the folders. | [Move the converted folder aside](#move-a-converted-folder-aside), and run `forward` again with another `--report`. |
+| the converted folder at `$data`, and the new `$fwd` | A `forward` that is done. | Do not run `forward` again. Make [the check](#check-what-the-daemon-hosts). If it was a `back` that refused, clear the name that it speaks of as for [going forward again](#going-forward-again-after-back), and run `back` again. |
+| the converted folder at `$data`, and the old `$fwd` | A `forward` that was cut off between the folders and the binary. | [Finish `forward`](#finish-forward) or [undo `forward`](#undo-forward), then [the check](#check-what-the-daemon-hosts). |
+| the original at `$data`, and the new `$fwd` | A `back` that was cut off so. | [Finish `back`](#finish-back), then [the check](#check-what-the-daemon-hosts). |
+| anything else | | Change nothing, and ask. |
+
+Where it goes on with `name a folder for the report that does not`, only the `--report` is taken: give another.
+Any other refusal of this sort says itself what is to be mended.
+
 ## When a run undid itself
 
-It says so: `nothing is switched over`, or, where it ended before it stopped the daemon, `nothing was
-changed, and the daemon was not stopped`. The data folder and the installed `fwd` are those from before the
-run, so nothing is to be undone by hand, and any `fwd` command starts the installed build's daemon. What the
-script says before those words names the reason. Look it up here, do what its row says, and only then run the
-same command again, from its start and with a daemon that answers.
+It says so: `nothing is switched over`, or, where it ended before it stopped the daemon,
+`nothing was changed, and the daemon was not stopped`. The data folder and the installed `fwd` are those from
+before the run, so nothing is to be undone by hand, and any `fwd` command starts the installed build's daemon.
+What the script says before those words names the reason. Look it up here, do what its row says, and only then
+run the same command again, from its start and with a daemon that answers.
 
 A `forward` that is run again is given another `--report`, and
 [the converted folder is moved aside](#move-a-converted-folder-aside) first if one is at
@@ -93,7 +120,7 @@ A `forward` that is run again is given another `--report`, and
 | `the lifetime lock at` a path `is held by another process` | either | The daemon ended as it was asked to, and another took its place before the script could. `pgrep -fl 'fwd daemon serve'` lists it. If `"$fwd" daemon status` answers, that is the installed build's daemon on the folder from before: run the same command again. If it does not answer, `kill` the one that names this run's runtime folder first. |
 | `the daemon it started exited with status` a number, or `the daemon it started did not answer within` so many seconds | either | The build that was to come could not open its folder, or was too slow. The pair from before is in place again. The reason is at the end of the `daemon.log` that the script names in its last lines: in `$data.ankurah-0.10` after a `forward`, in `$data.c8df01cc` after a `back`. Read it before you run anything again. Neither folder is removed, since a command can have written to it, and `$data.c8df01cc` is the original and keeps its name. If the daemon was only slow, run the same command again when the Mac is less busy: `--start-wait` gives it more than 120 seconds. If it refused its folder, the next run ends the same way: ask first. |
 | a command of `fwd` `had not ended after` so many seconds | either | A command that the script runs can hang under load. The script gives one that only reads 300 seconds and makes it three times (`READ_LIMIT` and `READ_TRIES` in `cutover.py`), and the backup 1800 seconds, once (`BACKUP_LIMIT`). If it was the backup, [clear a stopped backup](#clear-a-stopped-backup). Then run the same command again. |
-| `received SIGINT`, `received SIGTERM` or `received SIGHUP` | either | A Ctrl-C, another program or a terminal that was closed ended the run. Nothing is to be mended: run the same command again. |
+| `received SIGINT`, `received SIGTERM` or `received SIGHUP` | either | A Ctrl-C, another program or a terminal that was closed ended the run. If that was during the backup, [clear a stopped backup](#clear-a-stopped-backup). Then run the same command again. |
 | the same, `which killed the hop's tool` | `forward` | A second signal did not let the converter clean up. Do what the [row for step 5](#a-kill-during-forward) says. |
 | `store.sqlite-wal is beside a database`, or `-shm` | `forward` | The last daemon was killed and did not fold its newest writes into the store, so the converter refuses the folder. [Fold in the write-ahead log](#fold-in-a-write-ahead-log). |
 | `store-0.10.sqlite are both there`, or `store-0.10.sqlite-wal is beside a database` | `forward` | Beside the original store lies a new one, or a file of SQLite's of that name. A daemon of the new build makes it when it is still at work while the folders are exchanged under it. The original store is as it was. Do not remove the new one: a command can have written to it. [Move it aside](#move-a-stray-new-store-aside), and run `forward` again. |
@@ -137,8 +164,8 @@ Make [the check](#check-what-the-daemon-hosts) by hand, and then:
 | steps 8 to 10 | The new pair in place, with the original at `$data.c8df01cc` and the old binary at `$fwd.c8df01cc`. The daemon the script started keeps running. | Nothing is to be moved. [The check](#check-what-the-daemon-hosts). |
 | the undo, or an undo that failed | The undo puts back the binary, then the folder's name, then the folder. Until the last of these the look shows the converted folder at `$data`: a state of step 6 or 7. After it the original is at `$data` with the old `$fwd`, and the converted folder at `$data.ankurah-0.10`. | As for step 6 or 7. After the last, [move the converted folder aside](#move-a-converted-folder-aside). |
 
-Finishing and then `cutover.py back` also undoes a `forward`, but `back` asks for a daemon that
-answers. Where the new build's daemon does not start, undo by hand.
+Finishing and then `cutover.py back --hop ankurah-0.10` also undoes a `forward`, but `back` asks for a daemon
+that answers. Where the new build's daemon does not start, undo by hand.
 
 ## A kill during `back`
 

@@ -108,6 +108,7 @@ class RunsStopped(CutoverTest):
                 ended = machine.cutover(direction, at(change, "before", "surprise", call=IN_THE_UNDO))
                 self.assertEqual(ended.status, 2, ended.said)
                 self.assertIn(f"THE UNDO FAILED: LookupError: made to fail before the {change}", ended.said)
+                self.assert_said_as_the_steps_by_hand_have_it("THE UNDO FAILED", ended.said)
                 self.assert_names_its_steps(machine, ended.said)
                 self.assert_rests(machine, before)
 

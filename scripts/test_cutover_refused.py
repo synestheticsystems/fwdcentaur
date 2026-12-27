@@ -40,6 +40,7 @@ class RunsRefused(CutoverTest):
                 self.assert_refused_with_the_daemon_at_work(machine, machine.cutover("forward"), 1, f"{taken} exists already")
                 taken.rmdir()
         (machine.home / "way-in").symlink_to(machine.data)
+        self.assert_said_as_the_steps_by_hand_have_it("name a folder for the report that does not", machine.cutover("forward", report=machine.backups).said)
         for report, reason in (
             (machine.home / "nowhere/report", f"{machine.home / 'nowhere'} is no folder"),
             (machine.data / "report", "lies in a folder that this run reads or moves"),
@@ -53,7 +54,7 @@ class RunsRefused(CutoverTest):
     def test_a_run_over_what_an_earlier_one_left_has_a_person_look_before_anything_is_moved(self):
         for direction, standing, reason in (
             ("forward", FORWARD_EXCHANGED, "exists already"), ("forward", FORWARD_RENAMED, "exists already"), ("forward", NEW_PAIR, "exists already"),
-            ("back", FORWARD_EXCHANGED, "is missing"), ("back", FORWARD_RENAMED, "is missing"),
+            *(("back", standing, "is missing, so there is nothing to go back to") for standing in (FORWARD_EXCHANGED, FORWARD_RENAMED)),
             ("back", {**NEW_PAIR, "fwd.new": "new"}, "exists already"),
         ):
             with self.subTest(direction=direction, standing=standing):
@@ -61,6 +62,7 @@ class RunsRefused(CutoverTest):
                 self.daemon = None
                 ended = machine.cutover(direction)
                 self.assert_refused_with_the_daemon_at_work(machine, ended, 1, reason)
+                self.assert_said_as_the_steps_by_hand_have_it(reason, ended.said)
                 self.assertNotIn("move it aside first", ended.said)
                 self.assertIn("move nothing before you have looked", ended.said)
                 self.assert_names_its_steps(machine, ended.said)
@@ -99,7 +101,7 @@ class RunsRefused(CutoverTest):
                     machine.faults = [f"{getattr(machine, build)}:{fault}"]
                     ended = machine.cutover(direction)
                     self.assert_refused_with_the_daemon_at_work(machine, ended, 1, reason)
-                    self.assertIn("nothing was changed, and the daemon was not stopped", ended.said)
+                    self.assert_said_as_the_steps_by_hand_have_it("nothing was changed, and the daemon was not stopped", ended.said)
                     self.assertNotIn("Traceback", ended.said)
 
     def test_the_judge_and_the_report_are_asked_for_by_the_hop_that_takes_them_and_by_no_other(self):

@@ -55,7 +55,7 @@ class CutoverTest(unittest.TestCase):
 
     def assert_undone(self, machine, ended, standing):
         self.assertEqual(ended.status, 1, ended.said)
-        self.assertIn("nothing is switched over", ended.said)
+        self.assert_said_as_the_steps_by_hand_have_it("nothing is switched over", ended.said)
         self.assert_rests(machine, standing)
 
     def assert_names_the_log_of_the_daemon_that_failed(self, machine, said):
