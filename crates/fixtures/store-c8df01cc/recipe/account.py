@@ -86,7 +86,8 @@ def holds(store: Store) -> list[str]:
                 f"{store.handles[author]}, its {whose}", f"`{author}`", last.time, words(reason),
             ])  # fmt: skip
         for e, after in zip(before, events[1:]):
-            if e.sets[property] is not None:
+            # The one that stands now is in the table above, and one that the next entry repeats is told of with that.
+            if e.sets[property] not in (None, reason, after.sets[property]):
                 how = "ended" if after.sets[property] is None else "replaced"
                 ended.append([task["title"], f"`{id}`", how, words(e.sets[property])])
     by_status = ", ".join(f"{n} {status}" for status, n in sorted(Counter(row[3] for row in standing).items()))
