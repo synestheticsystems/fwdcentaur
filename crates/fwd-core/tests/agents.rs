@@ -5,6 +5,7 @@
 //! principal or is refused; and an agent that has not named itself is told how to.
 
 use ankurah::{policy::DEFAULT_CONTEXT, EntityId};
+use ankurah_commons::records::EditedView;
 use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::Result;
 use fwd_core::durable;
@@ -556,23 +557,19 @@ async fn a_successor_edits_the_messages_of_the_principal_it_succeeded_and_no_one
     );
     let person = refusal(ops::edit_message(&graph, daniel, answer, "mine now").await);
     assert_eq!(person, stranger);
-    let (_, untouched): (PlacementView, MessageRoutingView) = graph.get(answer).await?;
-    assert_eq!(
-        (untouched.edited()?, untouched.edited_by()?.map(|r| r.id()).transpose()?),
-        (None, None),
-        "a refused edit writes nothing"
-    );
+    let untouched: PlacementView = graph.get(answer).await?;
+    assert!(graph.component_of::<EditedView>(&untouched).await?.is_none(), "a refused edit writes nothing");
 
     // The successor corrects it where it stands; the message stays its author's and says who
     // edited it.
     ops::edit_message(&graph, new, answer, "the primer is `docs/using-fwd.md`").await?;
     let read: (PlacementView, MessageParts) = graph.get(answer).await?;
-    let (_, (said, written, edited)) = &read;
+    let (placement, (said, written, _)) = &read;
     assert_eq!(ops::text(said.content())?, "the primer is `docs/using-fwd.md`");
     assert_eq!(written.by()?.id()?, old);
-    assert!(edited.edited()?.is_some());
-    assert_eq!(edited.edited_by()?.map(|r| r.id()).transpose()?, Some(new));
-    assert_eq!(ops::json_of_message(&read)?["edited_by"], new.to_base64());
+    let edited = graph.component_of::<EditedView>(placement).await?.expect("it says that it was edited");
+    assert_eq!(edited.by()?.map(|r| r.id()).transpose()?, Some(new));
+    assert_eq!(ops::json_of_message(&read, Some(&edited))?["edited_by"], new.to_base64());
 
     // Succeeded in turn, the successor passes the right on: the successor of its successor edits
     // the message too, and a refusal names the agent at work now.
@@ -587,10 +584,7 @@ async fn a_successor_edits_the_messages_of_the_principal_it_succeeded_and_no_one
         "{stranger}"
     );
     ops::edit_message(&graph, third, answer, "@impl-alice, @triage-1 meant `docs/using-fwd.md`").await?;
-    assert_eq!(
-        graph.get::<(PlacementView, MessageRoutingView)>(answer).await?.1.edited_by()?.map(|r| r.id()).transpose()?,
-        Some(third)
-    );
+    assert_eq!(edited.by()?.map(|r| r.id()).transpose()?, Some(third));
 
     // Alice, named anew, hears of it from the agent that made the edit. The predecessor, named
     // too, would reach its last successor, which made the edit, and so reaches no one.

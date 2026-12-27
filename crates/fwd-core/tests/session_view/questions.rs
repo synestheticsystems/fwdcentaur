@@ -5,7 +5,7 @@
 
 use super::*;
 use ankurah_commons::property::Timestamp;
-use ankurah_commons::records::Created;
+use ankurah_commons::records::{Created, EditedView};
 use fwd_core::ops::Amend;
 use fwd_core::project::Paths;
 use fwd_core::project_graph::ProjectRecord;
@@ -57,13 +57,8 @@ async fn a_question_edited_since_it_was_asked_is_dated_by_the_edit_and_is_fresh_
     assert_eq!(Freshness::since(asked), Freshness::Old);
 
     ops::edit_message(&t.alpha, t.lead, question, "Is the backoff doubled, or capped at two seconds?").await?;
-    let edited = t
-        .alpha
-        .get::<(PlacementView, MessageRoutingView)>(question)
-        .await?
-        .1
-        .edited()?
-        .expect("an edit says when it was made");
+    let edited = t.alpha.component_of::<EditedView>(&placement).await?.expect("an edit says when it was made");
+    let edited = edited.edited()?.unix_millis();
     let [asking, touched] = &tags().await?[..] else {
         panic!("the tag that says it was asked, then when it was touched")
     };

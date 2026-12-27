@@ -28,10 +28,6 @@ pub fn by_hand(project: Ref<Project>, author: EntityId, at: i64, text: &str) -> 
             scope: None,
             decision: None,
             context: Json::new(json!({})),
-            resolved_by: None,
-            resolved: None,
-            edited: None,
-            edited_by: None,
         },
     )
 }

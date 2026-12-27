@@ -21,6 +21,7 @@ use crate::route::Route;
 use crate::{hold, reason, routing, subject};
 use ankurah::ankql::ast::{Parsed, Selection};
 use ankurah::EntityId;
+use ankurah_commons::records::EditedView;
 use anyhow::{anyhow, Result};
 use std::cmp::Reverse;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -498,7 +499,8 @@ impl Read<'_> {
     ) -> Result<()> {
         let mut keyed = Vec::new();
         for m in messages {
-            match question_facts(&m) {
+            let edited = graph.component_of::<EditedView>(&m.0).await?;
+            match question_facts(&m, edited.as_ref()) {
                 Ok(facts) => keyed.push((facts, m.0)),
                 Err(_) => listed.unreadable.push(m.0.id()),
             }
@@ -742,7 +744,8 @@ struct QuestionFacts {
     about: Option<EntityId>,
 }
 
-fn question_facts(question: &(PlacementView, MessageParts)) -> Result<QuestionFacts> {
+/// What the question `question` is listed by, `edited` being what it carries of its last edit.
+fn question_facts(question: &(PlacementView, MessageParts), edited: Option<&EditedView>) -> Result<QuestionFacts> {
     let context = MessageContext::from_view(question)?;
     let (_, (message, written, routing)) = question;
     Ok(QuestionFacts {
@@ -750,7 +753,7 @@ fn question_facts(question: &(PlacementView, MessageParts)) -> Result<QuestionFa
         to: context.to,
         priority: routing.priority()?,
         created: messages::written_at(written)?,
-        edited: routing.edited()?,
+        edited: edited.map(messages::last_edit).transpose()?.map(|(at, _)| at),
         content: ops::text(message.content())?,
         about: context.task_id,
     })

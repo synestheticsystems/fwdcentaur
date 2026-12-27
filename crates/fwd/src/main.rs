@@ -3,7 +3,7 @@
 
 use ankurah::EntityId;
 use ankurah_commons::git::RepositoryView;
-use ankurah_commons::records::TitleView;
+use ankurah_commons::records::{EditedView, TitleView};
 use anyhow::{anyhow, bail, Context as _, Result};
 use clap::parser::ValueSource;
 use clap::{ArgMatches, Args, CommandFactory, FromArgMatches, Parser, Subcommand, ValueEnum};
@@ -4112,12 +4112,14 @@ async fn asked_of(app: &App, to: Option<&str>) -> Result<Option<String>> {
     Ok(None)
 }
 
-/// What every command prints of the message `m` itself: its JSON, and for one a migration made, the
-/// migration's name as `migrated`, so that its words are not taken for its author's
-/// ([`author_line`]). Every message a command prints is made here, before anything is added to it.
+/// What every command prints of the message `m` itself: its JSON, with what only some messages carry,
+/// read here: when it was last edited and by whom, and for one a migration made, the migration's name as
+/// `migrated`, so that its words are not taken for its author's ([`author_line`]). Every message a
+/// command prints is made here, before anything is added to it.
 async fn json_of_message(graph: &ProjectGraph, m: &(PlacementView, MessageParts)) -> Result<Value> {
-    let mut v = ops::json_of_message(m)?;
     let (placement, _) = m;
+    let edited = graph.component_of::<EditedView>(placement).await?;
+    let mut v = ops::json_of_message(m, edited.as_ref())?;
     if let Some(migration) = migrated::migration_of(graph, placement).await? {
         v["migrated"] = json!(migration);
     }
@@ -4151,20 +4153,18 @@ async fn message_json(graph: &ProjectGraph, m: &(PlacementView, MessageParts)) -
 /// when an agent that succeeded its author edited it, then its text with each reference named.
 async fn show_message(app: &App, id: EntityId) -> Result<()> {
     let graph = app.graph();
-    let m: (PlacementView, MessageParts) = graph.get(id).await?;
-    let v = message_json(graph, &m).await?;
+    let v = message_json(graph, &graph.get(id).await?).await?;
     match app.format {
         Format::Text => {
-            let (_, (_, written, routing)) = &m;
-            let author_id = written.by()?.id()?;
-            let author = ops::handle_of(graph, author_id).await?;
+            let author_id = v["author"].as_str().unwrap_or("");
+            let author = ops::handle_of(graph, ops::parse_id(author_id)?).await?;
             let status = v["status"].as_str().unwrap_or("");
-            let by = match routing.edited_by()?.map(|r| r.id()).transpose()?.filter(|by| *by != author_id) {
-                Some(by) => format!(" by @{}", ops::handle_of(graph, by).await?),
+            let by = match v["edited_by"].as_str().filter(|by| *by != author_id) {
+                Some(by) => format!(" by @{}", ops::handle_of(graph, ops::parse_id(by)?).await?),
                 None => String::new(),
             };
             let edited =
-                routing.edited()?.map(|t| format!(", edited {}{by}", fwd_core::reason::ago(t))).unwrap_or_default();
+                v["edited"].as_i64().map(|t| format!(", edited {}{by}", fwd_core::reason::ago(t))).unwrap_or_default();
             let (id, author) = (v["id"].as_str().unwrap_or(""), author_line(&author, &v));
             println!("{id} @{author} [{status}{edited}]\n{}", readable(&v, false));
             Ok(())

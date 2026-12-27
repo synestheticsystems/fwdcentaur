@@ -4,7 +4,8 @@
 //! answers nothing and was never edited or resolved carries each of them all the same, and each of the
 //! five reads finds it: a list of its project's, a read by its id, one followed from another project, a
 //! live query, and the live read of the records a page names. A message of another project is neither
-//! made nor changed. A list of messages ends on the id, since a store hands them out in no order, and
+//! made nor changed. The Commons' `Edited` and `Closed` come to a message at its first edit and its first
+//! resolving, each once. A list of messages ends on the id, since a store hands them out in no order, and
 //! the reads by what a message answers hold on a store too large to read whole. That each maker makes a
 //! message by one event is tested with the makers of the other records (record.rs).
 
@@ -17,13 +18,18 @@ use ankurah::signals::{Peek, Subscribe};
 use ankurah::types::BaseComponent;
 use ankurah::{policy::DEFAULT_CONTEXT, Context, EntityId, LiveQuery, View};
 use ankurah_commons::messaging::Message;
+use ankurah_commons::property::Timestamp;
+use ankurah_commons::records::{ClosedView, Edited, EditedView};
 use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::Result;
 use fwd_core::durable;
-use fwd_core::messages::MessageParts;
-use fwd_core::model::{MessagePriority, MessageRouting, MessageStatus, PlacementView, PrincipalKind};
+use fwd_core::messages::{self, MessageParts};
+use fwd_core::model::{
+    MessagePriority, MessageRouting, MessageRoutingView, MessageStatus, PlacementView, PrincipalKind,
+};
 use fwd_core::ops::{self, MessageContext};
 use fwd_core::project_graph::{Followed, NodeGraph, ProjectGraph, ProjectGraphError, RecordViews};
+use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::time::Duration;
 use tokio::sync::mpsc;
@@ -179,6 +185,89 @@ async fn a_message_of_another_project_is_neither_made_nor_changed_and_the_transa
     let (_, (_, _, routing)): Whole = t.alpha.get(ours).await?;
     assert_eq!((said(&t.node, ours).await?.as_str(), routing.status()?), ("Name the page.", MessageStatus::Active));
     assert_eq!(said(&t.node, theirs).await?, "Draw the panel.");
+    Ok(())
+}
+
+/// The first edit of a message gives it an `Edited`, which says when it was made and by whom, and each
+/// later one sets that and adds nothing. One that says when and names no one, as an edit from before a
+/// message kept its editor does once it is carried over, is printed so.
+#[tokio::test]
+async fn the_first_edit_of_a_message_says_when_and_by_whom_and_a_later_one_says_it_anew() -> Result<()> {
+    let t = two().await?;
+    let id = posted(&t.alpha, t.ines, "Is the backof doubled?", None).await?;
+    let (placement, _): Whole = t.alpha.get(id).await?;
+    let carried = async || -> Result<Option<(i64, Option<EntityId>)>> {
+        let edited = t.alpha.component_of::<EditedView>(&placement).await?;
+        Ok(edited.map(|edited| messages::last_edit(&edited)).transpose()?)
+    };
+    assert_eq!((carried().await?, placement.memberships().len()), (None, 4), "never edited");
+    ops::edit_message(&t.alpha, t.ines, id, "Is the backoff doubled?").await?;
+    let (first, by) = carried().await?.expect("edited");
+    assert_eq!((by, placement.memberships().len()), (Some(t.ines), 5));
+    tokio::time::sleep(Duration::from_millis(5)).await;
+    ops::edit_message(&t.alpha, t.ines, id, "Is the backoff doubled each time?").await?;
+    let (second, by) = carried().await?.expect("edited");
+    assert_eq!((by, placement.memberships().len(), second > first), (Some(t.ines), 5, true), "edited again");
+
+    let old = posted(&t.alpha, t.ines, "Name the page.", None).await?;
+    let read: Whole = t.alpha.get(old).await?;
+    let trx = t.alpha.begin();
+    let edited = Edited { edited: Timestamp::from_unix_millis(7), by: None };
+    trx.edit(&read.0)?.add_components(edited).await?;
+    trx.commit().await?;
+    let edited = t.alpha.component_of::<EditedView>(&read.0).await?;
+    let printed = ops::json_of_message(&read, edited.as_ref())?;
+    assert_eq!((&printed["edited"], &printed["edited_by"]), (&json!(7), &Value::Null));
+    Ok(())
+}
+
+/// The status of a message and what its `Closed` says, when, by whom and how, as the test below compares
+/// them; no `Closed` for one that carries none.
+async fn standing(graph: &ProjectGraph, id: EntityId) -> Result<(MessageStatus, Option<Ended>)> {
+    let (placement, routing): (PlacementView, MessageRoutingView) = graph.get(id).await?;
+    let Some(closed) = graph.component_of::<ClosedView>(&placement).await? else {
+        return Ok((routing.status()?, None));
+    };
+    assert_eq!(closed.reason()?, None, "fwd keeps no reason of it");
+    let by = closed.by()?.map(|by| by.id()).transpose()?;
+    Ok((routing.status()?, Some(Ended { at: closed.closed()?.is_some(), by, outcome: closed.outcome()? })))
+}
+
+/// Whether a message's `Closed` says when it ended, who ended it, and how.
+#[derive(Debug, PartialEq)]
+struct Ended {
+    at: bool,
+    by: Option<EntityId>,
+    outcome: Option<String>,
+}
+
+/// The first resolving of a message gives it a `Closed`, which says when, by whom and how it ended; made
+/// active again it keeps that, with nothing in it; and resolved once more it has it filled in. After each,
+/// it and the message's status say the same. A message whose status alone says that it is resolved, as one
+/// carried over with no time of its resolving does, is made active by its status alone.
+#[tokio::test]
+async fn a_message_resolved_made_active_and_resolved_again_has_one_closed_which_says_what_its_status_does() -> Result<()>
+{
+    let t = two().await?;
+    let id = posted(&t.alpha, t.ines, "Name the page.", None).await?;
+    let resolved = |by| Some(Ended { at: true, by: Some(by), outcome: Some("resolved".into()) });
+    let open_again = || Some(Ended { at: false, by: None, outcome: None });
+    assert_eq!(standing(&t.alpha, id).await?, (MessageStatus::Active, None), "never resolved");
+    ops::resolve_message(&t.alpha, t.ines, id).await?;
+    assert_eq!(standing(&t.alpha, id).await?, (MessageStatus::Resolved, resolved(t.ines)));
+    ops::unresolve_message(&t.alpha, t.ines, id).await?;
+    assert_eq!(standing(&t.alpha, id).await?, (MessageStatus::Active, open_again()));
+    ops::resolve_message(&t.alpha, t.omar, id).await?;
+    assert_eq!(standing(&t.alpha, id).await?, (MessageStatus::Resolved, resolved(t.omar)), "by another");
+    assert_eq!(t.alpha.get::<PlacementView>(id).await?.memberships().len(), 5, "its four and one `Closed`");
+
+    let (placement, said, created, routing) = message::by_hand(t.alpha.project(), t.ines, 1, "Draw the panel.");
+    let routing = MessageRouting { status: MessageStatus::Resolved, ..routing };
+    let trx = t.alpha.begin();
+    let carried_over = trx.create(&(placement, said, created, routing)).await?.0.id();
+    trx.commit().await?;
+    ops::unresolve_message(&t.alpha, t.ines, carried_over).await?;
+    assert_eq!(standing(&t.alpha, carried_over).await?, (MessageStatus::Active, None), "and is given no `Closed`");
     Ok(())
 }
 

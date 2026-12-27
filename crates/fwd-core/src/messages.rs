@@ -6,8 +6,12 @@
 //! `Placement`, which names its project; the Commons' `Message`, what it says and what it answers, and
 //! `Created`, who wrote it and when; and fwd's own `MessageRouting`, what it is about, whom it asks and
 //! whether it is still open. A read hands out the views of the four, `(PlacementView, MessageParts)`,
-//! and finds no message that lacks one of them, so every message fwd makes is made by [`create`]. One
-//! that a migration made carries its mark besides (`crate::migrated`), read through
+//! and finds no message that lacks one of them, so every message fwd makes is made by [`create`].
+//!
+//! A message carries more once there is something for it to say (`crate::lifecycle`): the Commons'
+//! `Edited` from its first edit on, and `Closed` from its first resolving on; and one that a migration
+//! made carries its mark (`crate::migrated`). No read of whole messages names one of these, since it
+//! would find no other message: each is read from the message it may be on, through
 //! `ProjectGraph::component_of`.
 //!
 //! What replaces a message's text ([`edit`]) and what resolves it or makes it active again
@@ -22,10 +26,10 @@ pub use mention::{mention_ordinal, EDITED_KEY};
 use crate::lifecycle;
 use crate::model::*;
 use crate::project_graph::{Followed, ProjectGraph, ProjectTransaction};
-use ankurah::property::{Json, PropertyAccessError, Ref};
+use ankurah::property::{Json, PropertyAccessError, PropertyError, Ref};
 use ankurah::EntityId;
 use ankurah_commons::messaging::{Message, MessageView};
-use ankurah_commons::records::CreatedView;
+use ankurah_commons::records::{CreatedView, EditedView};
 use anyhow::Result;
 use mention::{write_mentions, WrittenBy};
 use serde_json::{json, Value};
@@ -89,10 +93,6 @@ pub(crate) async fn create(trx: &ProjectTransaction, message: NewMessage<'_>, at
         scope: message.scope.map(Ref::new),
         decision: message.decision.map(Ref::new),
         context: Json::new(message.context),
-        resolved_by: None,
-        resolved: None,
-        edited: None,
-        edited_by: None,
     };
     let written = lifecycle::created(message.author, at);
     let (made, ..) = trx.create(&(Placement { project: trx.project() }, said, written, routing)).await?;
@@ -104,6 +104,15 @@ pub(crate) async fn create(trx: &ProjectTransaction, message: NewMessage<'_>, at
 /// When the message `written` says it was, in milliseconds since the Unix epoch, as fwd's own times are.
 pub fn written_at(written: &CreatedView) -> Result<i64, PropertyAccessError> {
     Ok(written.created()?.unix_millis())
+}
+
+/// When a message's text was last changed, as its `Edited` says, in milliseconds since the Unix epoch, and
+/// by whom: its author, or an agent that succeeded its author, by whose name a reader knows whose words
+/// the text holds now. No one is named on a message last edited before 2026-09-30, when only its author
+/// edited one.
+pub fn last_edit(edited: &EditedView) -> Result<(i64, Option<EntityId>), PropertyAccessError> {
+    let by = edited.by()?.map(|by| by.id().map_err(PropertyError::from)).transpose()?;
+    Ok((edited.edited()?.unix_millis(), by))
 }
 
 /// `messages`, as a read gave them, in the order a list of them comes in: the one written first first,
@@ -138,26 +147,29 @@ pub(crate) async fn edit(
     let at = crate::now_ms();
     let trx = graph.begin();
     trx.edit_part::<Message>(message).await?.content()?.replace(text)?;
-    let m = trx.edit_part::<MessageRouting>(message).await?;
-    m.edited()?.set(&Some(at))?;
-    m.edited_by()?.set(&Some(Ref::new(by)))?;
+    lifecycle::record_edit(graph, &trx, message, by, at).await?;
     write_mentions(&trx, by, message.id(), named, WrittenBy::Edit { before }, at).await?;
     Ok(trx.commit().await?)
 }
 
-/// Moves the message `message` places to `status` in `trx`: resolved, with `by` and the time `at` as
-/// who resolved it and when, or back to active, forgetting both.
+/// Moves the message `message` places, one of `graph`'s project, to `status` in `trx`, and says so in the
+/// Commons' words beside it: resolved, by `by` at `at`, or open again, as one made active is. Readers go
+/// by the status.
 pub(crate) async fn set_status(
+    graph: &ProjectGraph,
     trx: &ProjectTransaction,
     message: &PlacementView,
     status: MessageStatus,
     by: EntityId,
     at: i64,
 ) -> Result<()> {
-    let m = trx.edit_part::<MessageRouting>(message).await?;
-    let resolved = status == MessageStatus::Resolved;
-    m.status()?.set(&status)?;
-    m.resolved_by()?.set(&resolved.then(|| Ref::new(by)))?;
-    m.resolved()?.set(&resolved.then_some(at))?;
+    trx.edit_part::<MessageRouting>(message).await?.status()?.set(&status)?;
+    match status {
+        MessageStatus::Active => lifecycle::record_reopening(graph, trx, message).await?,
+        MessageStatus::Resolved | MessageStatus::Deleted => {
+            let closed = lifecycle::closed(by, at, status.to_string(), None);
+            lifecycle::record_ending(graph, trx, message, closed).await?;
+        }
+    }
     Ok(())
 }

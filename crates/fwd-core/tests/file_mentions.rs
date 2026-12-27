@@ -6,6 +6,7 @@
 
 use ankurah::{policy::DEFAULT_CONTEXT, EntityId};
 use ankurah_commons::messaging::MessageView;
+use ankurah_commons::records::EditedView;
 use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::Result;
 use fwd_core::anchoring::{self, git};
@@ -261,9 +262,9 @@ async fn a_stored_file_mention_reads_again_with_no_checkout_keeping_its_version(
     let start: String = file.id.to_base64().chars().take(8).collect();
     assert_eq!(editable, format!("The primer is [[{start}@{head}]]."));
     ops::edit_message(&graph, me, m, &editable).await?;
-    let (_, (said, _, after)): (PlacementView, MessageParts) = graph.get(m).await?;
+    let (after, said): (PlacementView, MessageView) = graph.get(m).await?;
     assert_eq!(ops::text(said.content())?, text, "the same text");
-    assert_eq!(after.edited()?, None, "an edit that changes nothing marks nothing");
+    assert!(graph.component_of::<EditedView>(&after).await?.is_none(), "an edit that changes nothing marks nothing");
     ops::edit_message(&graph, me, m, &format!("The staged primer is [[{start}@index]].")).await?;
     assert_eq!(
         named(&graph, m).await?,

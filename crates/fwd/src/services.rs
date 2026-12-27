@@ -1106,4 +1106,36 @@ mod tests {
         assert_eq!(routed, vec![fresh]);
         Ok(())
     }
+
+    /// A message's first edit and its first resolving, each of which gives it a component it did not carry,
+    /// are changes of a message the standing query holds: routing takes the message once, as it is
+    /// posted, and neither of the two.
+    #[tokio::test]
+    async fn a_message_is_routed_as_it_is_posted_and_not_as_it_is_edited_or_resolved() -> Result<()> {
+        let (node, graph) = project().await?;
+        let ines = ops::ensure_principal(&graph, "ines", "Ines", PrincipalKind::Human, None).await?;
+        let query = node.query_all::<(PlacementView, MessageParts)>()?;
+        query.wait_initialized().await?;
+        let (tx, mut changes) = mpsc::unbounded_channel();
+        let _guard = query.subscribe(move |cs: ChangeSet<(PlacementView, MessageParts)>| {
+            let routed: Vec<EntityId> = made(&cs).iter().map(|(placement, _)| placement.id()).collect();
+            let _ = tx.send((routed, cs.updated().len()));
+        });
+        let about_nothing = MessageContext::default();
+        let posted = ops::post_message(&graph, ines, "Name the page.", MessagePriority::Next, about_nothing).await?;
+        ops::edit_message(&graph, ines, posted, "Name each page.").await?;
+        ops::resolve_message(&graph, ines, posted).await?;
+
+        // The minute only detects a change that never comes.
+        let (mut routed, mut updates) = (Vec::new(), 0);
+        while updates < 2 {
+            let (made, updated) = tokio::time::timeout(std::time::Duration::from_secs(60), changes.recv())
+                .await?
+                .ok_or_else(|| anyhow!("the query ended"))?;
+            routed.extend(made);
+            updates += updated;
+        }
+        assert_eq!(routed, vec![posted]);
+        Ok(())
+    }
 }

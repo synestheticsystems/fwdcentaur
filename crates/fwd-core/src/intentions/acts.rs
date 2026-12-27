@@ -9,16 +9,16 @@
 //! names is read in the graph the act is given, the project its writer names things in.
 
 use super::{assignments, followed_principal, outcome, quotation, whose_words, IntentionParts, Outcome};
-use crate::lifecycle::{at, principal_ref};
+use crate::lifecycle;
 use crate::model::{MessagePriority, PlacementView, PrincipalKind, PrincipalView, RelationStatus};
 use crate::now_ms;
 use crate::ops::{self, MessageContext, Post};
-use crate::project_graph::{ProjectGraph, ProjectTransaction};
+use crate::project_graph::ProjectGraph;
 use crate::references;
 use crate::rules;
 use ankurah::property::Ref;
 use ankurah::EntityId;
-use ankurah_commons::records::{Closed, ClosedView, Description, Edited, EditedView, Title};
+use ankurah_commons::records::{ClosedView, Description, Title};
 use anyhow::{bail, Result};
 
 /// Responds to the intention as `by`: a comment on it, `text` as given, its references resolved in
@@ -90,7 +90,7 @@ pub async fn reword(
         trx.edit_part::<Description>(placement).await?.description()?.replace(w)?;
         quotation::quote_given(&trx, placement.id(), w.to_string(), written_for, by, now).await?;
     }
-    record_edit(&there, &trx, placement, by, now).await?;
+    lifecycle::record_edit(&there, &trx, placement, by, now).await?;
     comment.write(&trx).await?;
     trx.commit().await?;
     Ok(true)
@@ -148,8 +148,7 @@ async fn close(
     said_by: Option<EntityId>,
     note: Option<&str>,
 ) -> Result<()> {
-    let carried = graph.component_of::<ClosedView>(placement).await?;
-    if let Some(ended) = outcome(carried.as_ref())? {
+    if let Some(ended) = outcome(graph.component_of::<ClosedView>(placement).await?.as_ref())? {
         bail!("the intention is {ended} already");
     }
     in_speakers_words(graph, placement, by, said_by).await?;
@@ -165,20 +164,8 @@ async fn close(
     let comment = prepare_comment(graph, by, placement.id(), &[said], note, &[]).await?;
     let there = graph.graph_of(placement)?;
     let trx = there.begin();
-    let closed =
-        Closed { closed: Some(at(now_ms())), by: Some(principal_ref(by)), outcome: Some(ending.to_string()), reason };
-    match carried {
-        Some(_) => {
-            let m = trx.edit_part::<Closed>(placement).await?;
-            m.closed()?.set(&closed.closed)?;
-            m.by()?.set(&closed.by)?;
-            m.outcome()?.set(&closed.outcome)?;
-            m.reason()?.set(&closed.reason)?;
-        }
-        None => {
-            trx.edit(placement)?.add_components(closed).await?;
-        }
-    }
+    let closed = lifecycle::closed(by, now_ms(), ending.to_string(), reason);
+    lifecycle::record_ending(&there, &trx, placement, closed).await?;
     comment.write(&trx).await?;
     Ok(trx.commit().await?)
 }
@@ -254,29 +241,6 @@ async fn in_speakers_words(
     };
     rules::can_change_words(speaker, written_for)?;
     Ok(written_for)
-}
-
-/// Records in `trx` that `by` changed the words of the placed record `placement` is on at `now`: its
-/// `Edited`, added at its first edit.
-async fn record_edit(
-    graph: &ProjectGraph,
-    trx: &ProjectTransaction,
-    placement: &PlacementView,
-    by: EntityId,
-    now: i64,
-) -> Result<()> {
-    let edit = Edited { edited: at(now), by: Some(principal_ref(by)) };
-    match graph.component_of::<EditedView>(placement).await? {
-        Some(_) => {
-            let m = trx.edit_part::<Edited>(placement).await?;
-            m.edited()?.set(&edit.edited)?;
-            m.by()?.set(&edit.by)?;
-        }
-        None => {
-            trx.edit(placement)?.add_components(edit).await?;
-        }
-    }
-    Ok(())
 }
 
 /// `text` trimmed, when it says anything.

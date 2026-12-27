@@ -8,7 +8,9 @@ use ankurah::policy::DEFAULT_CONTEXT;
 use ankurah::EntityId;
 use ankurah_commons::messaging::MessageView;
 use ankurah_commons::property::Timestamp;
-use ankurah_commons::records::{Created, CreatedView, Labels, LabelsView, ReasonView, TitleView};
+use ankurah_commons::records::{
+    ClosedView, Created, CreatedView, EditedView, Labels, LabelsView, ReasonView, TitleView,
+};
 use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::Result;
 use fwd_core::durable;
@@ -1766,14 +1768,15 @@ async fn an_author_edits_a_message_in_place_and_its_mentions_follow_the_text() -
     );
     let blank = ops::edit_message(&graph, c.triage, question, "  \n").await.unwrap_err().to_string();
     assert_eq!(blank, "a message's text cannot be blank; write what it should say instead");
-    let (_, (said, _, routing)): (PlacementView, MessageParts) = graph.get(question).await?;
-    assert_eq!((ops::text(said.content())?, routing.edited()?), (posted_text.clone(), None), "nothing written");
+    let (_, said): (PlacementView, MessageView) = graph.get(question).await?;
+    let untouched = (ops::text(said.content())?, last_edit(&graph, question).await?);
+    assert_eq!(untouched, (posted_text.clone(), None), "nothing written");
     assert_eq!(ops::relations_from(&graph, question, Some(RelationKind::Mention)).await?.len(), 2);
 
     // The triage agent asks Bob instead of Alice, the task named second as before.
     ops::edit_message(&graph, c.triage, question, &format!("@impl-bob, see [[{short}]]: can you take it?")).await?;
     let after: (PlacementView, MessageParts) = graph.get(question).await?;
-    let (placement, (said, _, routing)) = &after;
+    let (placement, (said, ..)) = &after;
     assert_eq!(
         ops::text(said.content())?,
         format!("[[{}]], see [[{}]]: can you take it?", bob.to_base64(), t.to_base64()),
@@ -1782,11 +1785,12 @@ async fn an_author_edits_a_message_in_place_and_its_mentions_follow_the_text() -
     assert_eq!(placement.id(), question);
     assert_eq!(place(&after)?, (created, reply_to, thread));
     assert_eq!(thread_order().await?, vec![question, answer], "it keeps its place among the replies");
-    let edited = routing.edited()?.expect("an edit records when it was made");
+    let (edited, by) = last_edit(&graph, question).await?.expect("an edit records when it was made");
     assert!(edited >= created);
-    assert_eq!(ops::json_of_message(&after)?["edited"], edited);
-    assert_eq!(routing.edited_by()?.map(|r| r.id()).transpose()?, Some(c.triage), "and who made it, the author here");
-    assert_eq!(ops::json_of_message(&after)?["edited_by"], c.triage.to_base64());
+    assert_eq!(by, Some(c.triage), "and who made it, the author here");
+    let printed = ops::json_of_message(&after, graph.component_of::<EditedView>(placement).await?.as_ref())?;
+    assert_eq!(printed["edited"], edited);
+    assert_eq!(printed["edited_by"], c.triage.to_base64());
 
     let edges = ops::relations_from(&graph, question, Some(RelationKind::Mention)).await?;
     let edge = |id: EntityId| edges.iter().find(|r| r.id() == id).unwrap();
@@ -1823,10 +1827,10 @@ async fn an_author_edits_a_message_in_place_and_its_mentions_follow_the_text() -
     }
 
     // A text that stores as the message's own changes nothing, not even when it was edited.
-    let stamped = graph.get::<(PlacementView, MessageRoutingView)>(question).await?.1.edited()?;
+    let stamped = last_edit(&graph, question).await?;
     let same = ops::text(graph.get::<(PlacementView, MessageView)>(question).await?.1.content())?;
     ops::edit_message(&graph, c.triage, question, &same).await?;
-    assert_eq!(graph.get::<(PlacementView, MessageRoutingView)>(question).await?.1.edited()?, stamped);
+    assert_eq!(last_edit(&graph, question).await?, stamped);
 
     // Daniel's inbox names the thread by its first words, as its first message reads now.
     let replied = ops::inbox(&graph, c.daniel, false).await?;
@@ -1975,12 +1979,28 @@ async fn steps_are_added_listed_checked_and_unchecked() -> Result<()> {
     Ok(())
 }
 
+/// When the message `message` was last edited and by whom, as the test of edits compares it; none for one
+/// never edited.
+async fn last_edit(graph: &ProjectGraph, message: EntityId) -> Result<Option<(i64, Option<EntityId>)>> {
+    let edited = graph.component_of::<EditedView>(&graph.get::<PlacementView>(message).await?).await?;
+    Ok(edited.map(|edited| messages::last_edit(&edited)).transpose()?)
+}
+
 /// A message's status and who resolved it, and a step's status and who checked it, as the tests
-/// below compare them: the time each was moved is there exactly when the person is.
+/// below compare them: the time each was moved is there exactly when the person is, and a message's
+/// `Closed` says that it is resolved exactly when its status does.
 async fn thread_state(graph: &ProjectGraph, message: EntityId) -> Result<(MessageStatus, Option<EntityId>)> {
-    let (_, m): (PlacementView, MessageRoutingView) = graph.get(message).await?;
-    assert_eq!(m.resolved()?.is_some(), m.resolved_by()?.is_some(), "who resolved it and when go together");
-    Ok((m.status()?, m.resolved_by()?.map(|r| r.id()).transpose()?))
+    let (placement, routing): (PlacementView, MessageRoutingView) = graph.get(message).await?;
+    let status = routing.status()?;
+    let Some(closed) = graph.component_of::<ClosedView>(&placement).await? else {
+        assert_eq!(status, MessageStatus::Active, "one that was never resolved carries no `Closed`");
+        return Ok((status, None));
+    };
+    let (by, outcome) = (closed.by()?.map(|r| r.id()).transpose()?, closed.outcome()?);
+    assert_eq!((closed.closed()?.is_some(), closed.reason()?), (by.is_some(), None), "who and when go together");
+    assert_eq!(outcome, by.map(|_| "resolved".to_string()), "how it ended, while it has");
+    assert_eq!(status == MessageStatus::Resolved, by.is_some(), "its status says the same");
+    Ok((status, by))
 }
 
 async fn step_state(graph: &ProjectGraph, edge: EntityId) -> Result<(RelationStatus, Option<EntityId>)> {

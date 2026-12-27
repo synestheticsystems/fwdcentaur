@@ -739,8 +739,8 @@ impl Changes {
 /// relation there that is no standing step (proposed, retracted, rejected) stays as it is; a moved
 /// step that is none is refused, as [`check_step`] refuses it, and so is a moved relation of
 /// another kind. A member already where the move takes it is left as it is, so its record of who
-/// moved it and when stays; the caller writes `by` and the time on each member that moves (a
-/// message's `resolved_by` and `resolved`, a step's `closed_by` and `closed`), or clears them.
+/// moved it and when stays; the caller writes `by` and the time on each member that moves (on a
+/// message's `Closed`, and a step's `closed_by` and `closed`), or clears them.
 pub fn move_step_and_thread(
     moved: Moved,
     done: bool,

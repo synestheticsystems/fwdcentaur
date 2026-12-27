@@ -13,7 +13,7 @@ mod common;
 use ankurah::changes::ChangeSet;
 use ankurah::signals::Subscribe;
 use ankurah::EntityId;
-use ankurah_commons::records::CreatedView;
+use ankurah_commons::records::{CreatedView, EditedView};
 use anyhow::{anyhow, Result};
 use common::Scratch;
 use fwd_core::anchoring::git;
@@ -205,7 +205,8 @@ async fn records(graph: &ProjectGraph) -> Result<BTreeMap<EntityId, Value>> {
         all.insert(a.id(), ops::json_of_anchor(&a)?);
     }
     for m in graph.all::<(PlacementView, MessageParts)>().await? {
-        all.insert(m.0.id(), ops::json_of_message(&m)?);
+        let edited = graph.component_of::<EditedView>(&m.0).await?;
+        all.insert(m.0.id(), ops::json_of_message(&m, edited.as_ref())?);
     }
     for n in graph.all::<NotificationView>().await? {
         all.insert(n.id(), ops::json_of_notification(&n)?);

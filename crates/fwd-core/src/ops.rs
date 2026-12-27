@@ -23,7 +23,7 @@ use ankurah_commons::cognition::IntentionView;
 use ankurah_commons::git::Repository;
 use ankurah_commons::git::RepositoryView;
 use ankurah_commons::records::{
-    AcceptanceCriteria, Description, Labels, LabelsView, Priority, Reason, Title, TitleView,
+    AcceptanceCriteria, Description, EditedView, Labels, LabelsView, Priority, Reason, Title, TitleView,
 };
 use anyhow::{anyhow, bail, Context as _, Result};
 use serde_json::{json, Value};
@@ -1937,7 +1937,7 @@ pub async fn remove_step(
     m.closed()?.set(&Some(t))?;
     m.closed_reason()?.set(&Some(reason.to_string()))?;
     for id in &retired.messages {
-        set_message_status(&trx, &messages, *id, MessageStatus::Resolved, by, t).await?;
+        set_message_status(graph, &trx, &messages, *id, MessageStatus::Resolved, by, t).await?;
     }
     for (id, status) in &retired.steps {
         set_step_status(&trx, &relations, *id, *status, by, t)?;
@@ -2007,7 +2007,7 @@ async fn write_changes(
     let t = now();
     let trx = graph.begin();
     if let Some((id, status)) = changes.message {
-        set_message_status(&trx, messages, id, status, by, t).await?;
+        set_message_status(graph, &trx, messages, id, status, by, t).await?;
     }
     for (id, status) in &changes.steps {
         set_step_status(&trx, relations, *id, *status, by, t)?;
@@ -2019,6 +2019,7 @@ async fn write_changes(
 /// Moves the message `id`, one of `messages`, to `status` in `trx`: resolved, with `by` and the
 /// time `t` as who resolved it and when, or back to active, forgetting both.
 async fn set_message_status(
+    graph: &ProjectGraph,
     trx: &ProjectTransaction,
     messages: &[(PlacementView, MessageParts)],
     id: EntityId,
@@ -2030,7 +2031,7 @@ async fn set_message_status(
         .iter()
         .find(|(placement, _)| placement.id() == id)
         .ok_or_else(|| anyhow!("message {id} is not loaded"))?;
-    messages::set_status(trx, placement, status, by, t).await
+    messages::set_status(graph, trx, placement, status, by, t).await
 }
 
 /// Moves the step `id`, one of `relations`, to `status` in `trx`: checked, with `by` and the time
@@ -3253,25 +3254,25 @@ impl Post {
     }
 }
 
-/// Replaces the text of `message` with `content`, as `by`, so that a message sent with a mistake
-/// in it is corrected where it stands instead of answered by a second message, which would split
-/// its discussion across two threads. `by` is its author or an agent that succeeded its author
+/// Replaces the text of `message` with `content`, as `by`, so that a message sent with a mistake in
+/// it is corrected where it stands instead of answered by a second message, which would split its
+/// discussion across two threads. `by` is its author or an agent that succeeded its author
 /// (`rules::can_edit_message`), so that an agent relaunched to carry on the author's job corrects
 /// what its predecessor wrote (task sVCUXcEg); the agents that succeeded the author are read from
 /// the graph's principals, as routing reads them (`routing::Successors::chain`). Anyone else is
 /// refused with a sentence naming the author and, when an agent succeeded it, the agent that
 /// carries on its job now, whom to ask. Nothing else about the message changes: its id, its thread
-/// and its place in it (when it was created) stay, `edited` records when the text changed and
-/// `edited_by` who changed it, and the text it had stays in the entity's history. The new text is
-/// read as a post's is ([`post_message`]): each inline reference is resolved and stored as
-/// `[[<full id>]]`, and one that names nothing refuses the edit with the same sentence, writing
-/// nothing. In the same transaction the message's `mention` relations are brought to what the new
-/// text names (`messages::edit`): a reference to what the text named before keeps its relation,
-/// which takes the reference's new place among the references; a reference to anything else gets
-/// a relation that `via` marks as written by the edit (`messages::EDITED_KEY`), which routing turns
-/// into `Mentioned` for a person or an agent the message did not name before; and a relation to
-/// what the text no longer names is retracted with the reason, which tells no one. A blank text is
-/// refused, and a text that stores as the message's own changes nothing, not even `edited`.
+/// and its place in it (when it was created) stay, its `Edited` records when the text changed and
+/// who changed it, and the text it had stays in the entity's history. The new text is read as a
+/// post's is ([`post_message`]): each inline reference is resolved and stored as `[[<full id>]]`,
+/// and one that names nothing refuses the edit with the same sentence, writing nothing. In the same
+/// transaction the message's `mention` relations are brought to what the new text names
+/// (`messages::edit`): a reference to what the text named before keeps its relation, which takes
+/// the reference's new place among the references; a reference to anything else gets a relation
+/// that `via` marks as written by the edit (`messages::EDITED_KEY`), which routing turns into
+/// `Mentioned` for a person or an agent the message did not name before; and a relation to what the
+/// text no longer names is retracted with the reason, which tells no one. A blank text is refused,
+/// and a text that stores as the message's own changes nothing, not even its `Edited`.
 pub async fn edit_message(graph: &ProjectGraph, by: EntityId, message: EntityId, content: &str) -> Result<()> {
     let (placement, (said, written, _)): (PlacementView, MessageParts) =
         graph.get(message).await.context("the message to edit")?;
@@ -4060,17 +4061,17 @@ impl DecisionComment {
     }
 }
 
-/// So that a decision's record gives why it closed with the names its note named, drawn as
-/// lozenges on the page and printed by name in the exported log, where `closed_reason` keeps the
-/// note as it was typed (task b6bAAF57, "Show a decision's closing note as its comment, with names
-/// drawn, not the raw text"): the note the move that closed a decision in `status` gave in the
-/// comment it wrote ([`DecisionMove::closing`]: rejecting, superseding or repealing it), found
-/// among `comments`, the decision's comments, by the move its `context.move` names ([`MOVE_KEY`]).
-/// The comment keeps each reference as the move resolved it, `[[<full id>]]`, and the note is its
-/// text after the words the move opened it with ([`move_note`]). When two moves of the decision
-/// raced, both comments stand (docs/design/data-model.md, Decision), and the later one's note is
-/// given, by when each was written and then by its id. None for a decision still open, and for one closed before its moves wrote comments,
-/// whose note is its `closed_reason` alone.
+/// So that a decision's record gives why it closed with the names its note named, drawn as lozenges
+/// on the page and printed by name in the exported log, where `closed_reason` keeps the note as it
+/// was typed (task b6bAAF57, "Show a decision's closing note as its comment, with names drawn, not
+/// the raw text"): the note the move that closed a decision in `status` gave in the comment it
+/// wrote ([`DecisionMove::closing`]: rejecting, superseding or repealing it), found among
+/// `comments`, the decision's comments, by the move its `context.move` names ([`MOVE_KEY`]). The
+/// comment keeps each reference as the move resolved it, `[[<full id>]]`, and the note is its text
+/// after the words the move opened it with ([`move_note`]). When two moves of the decision raced,
+/// both comments stand (docs/design/data-model.md, Decision), and the later one's note is given, by
+/// when each was written and then by its id. None for a decision still open, and for one closed
+/// before its moves wrote comments, whose note is its `closed_reason` alone.
 pub fn closing_note(status: DecisionStatus, comments: &[DecisionComment]) -> Option<&str> {
     let mv = DecisionMove::closing(status)?;
     let named = mv.participle();
@@ -4324,7 +4325,13 @@ pub fn json_of_scope(s: &ScopeView) -> Result<Value> {
     }))
 }
 
-pub fn json_of_message((placement, (message, written, routing)): &(PlacementView, MessageParts)) -> Result<Value> {
+/// A message as the CLI prints it, with `edited` what it carries of its last edit; none for one never
+/// edited.
+pub fn json_of_message(
+    (placement, (message, written, routing)): &(PlacementView, MessageParts),
+    edited: Option<&EditedView>,
+) -> Result<Value> {
+    let edit = edited.map(messages::last_edit).transpose()?;
     Ok(json!({
         "id": placement.id().to_base64(),
         "author": written.by()?.id()?.to_base64(),
@@ -4339,9 +4346,8 @@ pub fn json_of_message((placement, (message, written, routing)): &(PlacementView
         "reply_to": message.reply_to()?.map(|r| r.id()).transpose()?.map(|id| id.to_base64()),
         "thread": message.thread()?.map(|r| r.id()).transpose()?.map(|id| id.to_base64()),
         "context": Value::from(routing.context()?),
-        "edited": routing.edited()?,
-        // Who last edited its text: its author, or an agent that succeeded its author.
-        "edited_by": routing.edited_by()?.map(|r| r.id()).transpose()?.map(|id| id.to_base64()),
+        "edited": edit.map(|(at, _)| at),
+        "edited_by": edit.and_then(|(_, by)| by).map(|id| id.to_base64()),
     }))
 }
 

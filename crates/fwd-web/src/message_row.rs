@@ -21,8 +21,9 @@ use crate::session::{self, graph};
 use crate::thread::{self, Actions, Editor, Hooks, Link, Model, Query, RowAt, Sending, ThreadState};
 use crate::{empty, fmt, references, steps, store};
 use ankurah::EntityId;
+use ankurah_commons::records::EditedView;
 use fwd_core::messages;
-use fwd_core::model::{MessagePriority, MessageRoutingView, MessageStatus};
+use fwd_core::model::{MessagePriority, MessageRoutingView, MessageStatus, PlacementView};
 use fwd_core::ops::{self, MessageContext};
 use fwd_core::{routing, rules};
 use leptos::prelude::*;
@@ -150,6 +151,17 @@ fn successors_of(author: EntityId) -> Vec<EntityId> {
     routing::Successors::of(&store::principals()).chain(author)
 }
 
+/// When the text of the message `message` was last edited, in milliseconds since the Unix epoch, and by
+/// whom; none for one never edited, and for one whose edit cannot be read. A message carries what says so
+/// only from its first edit on, after the page has drawn it, and no query of the page names it. So it is
+/// looked for at each drawing, with no wait, since a drawing cannot wait and a component of the Commons is
+/// known by the ids it was minted with; and the closure this is read in runs again at any change to the
+/// message, its first edit among them.
+fn last_edit(message: &PlacementView) -> Option<(i64, Option<EntityId>)> {
+    message.track();
+    messages::last_edit(&message.cast::<EditedView>().ok()?).ok()
+}
+
 #[component]
 pub fn MessageRow(state: ThreadState, at: RowAt) -> impl IntoView {
     let (id, row) = (at.id, at.appearance);
@@ -160,7 +172,7 @@ pub fn MessageRow(state: ThreadState, at: RowAt) -> impl IntoView {
     let author = move || message.get().map(|m| author(&m));
     let to = move || message.get().and_then(|(_, (_, _, routing))| addressee(&routing));
     let meta = move || {
-        message.get().map(|(_, (_, written, routing))| {
+        message.get().map(|(placement, (_, written, routing))| {
             let ago = fmt::ago(messages::written_at(&written).unwrap_or(0));
             // A question's priority says how soon it wants an answer; a reply only repeats it.
             let said = match addressee(&routing) {
@@ -171,13 +183,12 @@ pub fn MessageRow(state: ThreadState, at: RowAt) -> impl IntoView {
             // and when an agent that succeeded its author changed it, the row names that agent,
             // since the words are no longer all the author's.
             let author = written.by().ok().and_then(|r| r.id().ok());
-            let by = routing.edited_by().ok().flatten().and_then(|r| r.id().ok()).filter(|by| Some(*by) != author);
-            match (routing.edited().ok().flatten(), by) {
-                (Some(edited), Some(by)) => {
+            match last_edit(&placement).map(|(edited, by)| (edited, by.filter(|by| Some(*by) != author))) {
+                Some((edited, Some(by))) => {
                     format!("{said} · edited by {}, {}", store::handle_of(by), fmt::clock(edited))
                 }
-                (Some(edited), None) => format!("{said} · edited, {}", fmt::clock(edited)),
-                (None, _) => said,
+                Some((edited, None)) => format!("{said} · edited, {}", fmt::clock(edited)),
+                None => said,
             }
         })
     };

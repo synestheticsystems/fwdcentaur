@@ -65,12 +65,10 @@ impl Store {
 }
 
 /// The fourteen components of the Commons that fwd writes, each with the write that is its first use
-/// here: a message posted; an intention recorded in someone else's words, with the quotation of them;
-/// its rewording; its end; a repository that code is anchored in; and a task, with its why, its
-/// done-when, its priority and its labels, beside the title and the description an intention had
-/// written before it. Someone else's words come before any other of an intention, since the daemon
-/// binds `Attribution` itself once it routes a comment on an intention, as a rewording writes one, to
-/// whoever's words it is in.
+/// here: a message posted, edited and resolved; an intention recorded in someone else's words, with the
+/// quotation of them; a repository that code is anchored in; and a task, with its why, its done-when,
+/// its priority and its labels, beside the title and the description an intention had written before
+/// it.
 #[tokio::test]
 async fn a_client_is_the_first_in_a_store_to_write_each_of_the_commons_components_and_waits_for_none() -> Result<()> {
     let root = Scratch::new()?;
@@ -87,16 +85,16 @@ async fn a_client_is_the_first_in_a_store_to_write_each_of_the_commons_component
     let mut store = Store { had: tables_and_columns(&paths)?.0, paths: paths.clone() };
 
     let about_nothing = MessageContext::default();
-    ops::post_message(graph, ines, "Name the page.", MessagePriority::Next, about_nothing).await?;
+    let posted = ops::post_message(graph, ines, "Name the page.", MessagePriority::Next, about_nothing).await?;
     store.first_used("posting a message", &["message", "created"])?;
+    ops::edit_message(graph, ines, posted, "Name each page.").await?;
+    store.first_used("editing a message", &["edited"])?;
+    ops::resolve_message(graph, ines, posted).await?;
+    store.first_used("resolving a message", &["closed"])?;
     let words = "The list stays.".to_string();
-    let hers = intentions::create(graph, tide, "Readers keep their place", words, Some(ines)).await?;
+    intentions::create(graph, tide, "Readers keep their place", words, Some(ines)).await?;
     let made = ["intention", "title", "description", "quotation", "attribution"];
     store.first_used("recording an intention in someone else's words", &made)?;
-    intentions::reword(graph, ines, &hers, Some("Readers keep their places"), None, None, None).await?;
-    store.first_used("rewording an intention", &["edited"])?;
-    intentions::fulfil(graph, ines, &hers, Some("shipped"), None, None).await?;
-    store.first_used("ending an intention", &["closed"])?;
     for args in [&["init", "-q"][..], &["remote", "add", "origin", "git@example.com:acme/simulator.git"]] {
         fwd_core::anchoring::git(&checkout, args)?;
     }

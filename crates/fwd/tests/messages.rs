@@ -1,23 +1,28 @@
 //! What the commands print of a message: the keys of its JSON and their values, whatever the message
 //! says or leaves out, a comment, a question of each form, a reply, one edited and one resolved; and the
 //! order in which `fwd message list` lists them, by when each was written and then by its id, since a
-//! store hands them out in no order.
+//! store hands them out in no order. And what a client that holds a message hears of an edit of it.
 
 #[path = "../../fwd-core/tests/common/message.rs"]
 mod message;
 
 mod common;
 
+use ankurah::error::RetrievalError;
 use ankurah::property::Ref;
+use ankurah::signals::{Peek, Subscribe};
 use ankurah::EntityId;
+use ankurah_commons::records::EditedView;
 use anyhow::{anyhow, Result};
 use common::Scratch;
 use fwd_core::daemon::{self, Autostart, Client};
-use fwd_core::model::{MessageRouting, PrincipalKind};
+use fwd_core::messages::{self, MessageParts};
+use fwd_core::model::{MessageRouting, PlacementView, PrincipalKind};
 use fwd_core::ops;
 use fwd_core::project::{self, Paths};
 use serde_json::{json, Value};
 use std::path::PathBuf;
+use std::time::Duration;
 
 /// The project `simulator` in a scratch daemon of its own, which the person Ines acts in, and a client
 /// of that daemon.
@@ -129,6 +134,32 @@ async fn a_message_is_printed_with_the_same_keys_whatever_it_says() -> Result<()
     let listed = s.json(&["message", "list", "--on", &task])?;
     assert_eq!(listed.as_array().map(Vec::len), Some(3), "the comment and its thread: {listed}");
     assert_eq!(told_apart(&listed[0]), (comment, of_the_comment), "as it is listed");
+    Ok(())
+}
+
+/// A client that holds a message hears the edit that first gives it `Edited`, made by someone else, and
+/// finds then, with no wait and though its node never used the component, that the message carries it and
+/// who edited it. So a page draws a message again that it drew before anyone edited it
+/// (`message_row::last_edit` in crates/fwd-web).
+#[tokio::test]
+async fn a_client_that_holds_a_message_hears_its_first_edit_and_finds_it_with_no_wait() -> Result<()> {
+    let s = Simulator::new().await?;
+    let graph = &s.client.graph;
+    let id = s.made(&["ask", "--to", "ines", "Is the backof doubled?"])?["id"].as_str().unwrap_or_default().to_string();
+    let held = graph.query_all::<(PlacementView, MessageParts)>()?;
+    held.wait_durable_answered().await?;
+    let (message, _) = held.peek().pop().ok_or_else(|| anyhow!("the client holds no message"))?;
+    let unedited = message.cast::<EditedView>().expect_err("no one has edited it");
+    assert!(matches!(unedited, RetrievalError::MissingComponent { .. }), "{unedited:?}");
+
+    let (tx, mut heard) = tokio::sync::mpsc::unbounded_channel();
+    let _hearing = message.subscribe(move |message: PlacementView| {
+        let edited = message.cast::<EditedView>().ok().and_then(|edited| messages::last_edit(&edited).ok());
+        let _ = tx.send(edited.and_then(|(_, by)| by));
+    });
+    s.json(&["message", "edit", &id, "Is the backoff doubled?"])?;
+    // The minute only detects a change that never comes.
+    assert_eq!(tokio::time::timeout(Duration::from_secs(60), heard.recv()).await?, Some(Some(s.ines)));
     Ok(())
 }
 

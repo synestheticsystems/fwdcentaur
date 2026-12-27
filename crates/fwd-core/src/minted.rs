@@ -39,7 +39,7 @@ pub(crate) async fn bind(ctx: &Context) -> Result<(), RetrievalError> {
     ctx.resolve_model_id::<AcceptanceCriteria>().await?;
     ctx.resolve_model_id::<Priority>().await?;
     ctx.resolve_model_id::<Labels>().await?;
-    // What a message says and what it answers, beside its `Created`.
+    // What a message says and what it answers, beside its `Created`, `Edited` and `Closed`.
     ctx.resolve_model_id::<Message>().await?;
     // A repository that code is anchored in.
     ctx.resolve_model_id::<Repository>().await?;

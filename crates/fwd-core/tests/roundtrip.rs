@@ -264,11 +264,9 @@ async fn components_round_trip_through_sqlite() -> Result<()> {
 
     // Typed reverse query from the anchor to the messages on it.
     let on_anchor = ctx.fetch::<(Message, MessageRouting)>(with_id("anchor = ?", ids.anchor)?).await?;
-    let [(said, routing)] = &on_anchor[..] else { panic!("one message is on it: {}", on_anchor.len()) };
+    let [(said, _)] = &on_anchor[..] else { panic!("one message is on it: {}", on_anchor.len()) };
     assert_eq!(said.id(), ids.message);
     assert_eq!(said.content()?, "Back off, don't hammer the server on reconnect.");
-    assert_eq!(routing.edited()?, None, "a message never edited has no time of an edit");
-    assert!(routing.edited_by()?.is_none(), "nor anyone who edited it");
 
     let anchor = ctx.get::<CodeAnchor>(ids.anchor).await?;
     assert_eq!(anchor.basis_blob()?.as_deref(), Some("9f3c0000"));

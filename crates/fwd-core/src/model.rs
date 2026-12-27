@@ -603,7 +603,8 @@ string_enum_property!(MessageStatus);
 /// What routing and the lists read of a message: how soon it wants an answer, whether it is still
 /// open, what it is about and whom it asks. It is fwd's own component on a message, beside the
 /// Commons' that hold the rest (`crate::messages`): what it says and what it answers, who wrote it and
-/// when. The `Placement` on the message names its project.
+/// when, and, once they have, who edited it and who resolved it. The `Placement` on the message names
+/// its project.
 ///
 /// What it is about lives in typed reference fields (`task`, `anchor`, `scope`, `decision`), so that
 /// reverse queries work over the wire; `context` keeps whom it asks, among the rest: on a message that
@@ -638,20 +639,6 @@ pub struct MessageRouting {
     /// A comment on a decision, such as the reason recorded when the decision moved.
     pub decision: Option<Ref<Decision>>,
     pub context: Json,
-    pub resolved_by: Option<Ref<Principal>>,
-    #[active_type(LWW)]
-    pub resolved: Option<i64>,
-    /// When its author, or an agent that succeeded its author, last edited its text (`edited_by`
-    /// says which), so a reader knows the words changed after they were sent. Absent on a message
-    /// never edited, and on every message written before the field existed, which older readers
-    /// never ask for.
-    #[active_type(LWW)]
-    pub edited: Option<i64>,
-    /// Who last edited its text, set with `edited` by every edit: its author, or an agent that
-    /// succeeded its author (task sVCUXcEg), so that a reader knows whose words the text holds now
-    /// when they are not the author's. Absent on a message never edited, and on one last edited
-    /// before the field existed (2026-09-30), when only its author edited a message.
-    pub edited_by: Option<Ref<Principal>>,
 }
 
 // ---------------------------------------------------------------------------------------------
