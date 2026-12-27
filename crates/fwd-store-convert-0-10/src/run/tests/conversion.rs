@@ -123,12 +123,34 @@ fn assert_converted(name: &str, converted: &Converted, file: &str, becomes: impl
     assert!(report["store-0.10.sqlite"] == store, "the copy is not the store");
     let sum = sha256_of(&new_store).unwrap();
     assert_eq!(report["store-0.10.sqlite.sha256"], format!("{sum}  store-0.10.sqlite\n").as_bytes());
-    let run = std::str::from_utf8(&report["run.txt"]).unwrap();
-    for sum in [sum, sha256_of(&asked.given.old_fwd).unwrap(), sha256_of(&asked.given.judge).unwrap()] {
-        assert!(run.contains(&format!("\n{sum}  ")), "{run}");
-    }
-    assert!(run.contains("each call of which has 120 seconds"), "{run}");
+    assert_tells_of_the_run(std::str::from_utf8(&report["run.txt"]).unwrap(), &asked.given);
     asked
+}
+
+/// The checksums are what ties a run to the build of each program and to the stores, and the times what a person
+/// plans the next run by.
+fn assert_tells_of_the_run(told: &str, given: &Given) {
+    let (files, steps) = told.split_once("\n\n").expect("the files and the times");
+    let used = [
+        (std::env::current_exe().unwrap(), concat!("fwd-store-convert-0-10 ", env!("CARGO_PKG_VERSION"))),
+        (given.old_fwd.clone(), "the old build of fwd, each call of which has 120 seconds"),
+        (given.judge.clone(), "the judge"),
+        (given.from.join("store.sqlite"), "store.sqlite, the former store"),
+        (given.to.join("store-0.10.sqlite"), "store-0.10.sqlite, the new store"),
+    ];
+    let used = used.map(|(file, what)| format!("{}  {what}", sha256_of(&file).unwrap()));
+    assert_eq!(files.lines().skip(1).collect::<Vec<_>>(), used);
+
+    let steps = steps.lines().skip(1).map(|line| line.trim_start().split_once("  ").expect("a time and a step"));
+    let steps: Vec<&str> = steps.map(|(took, step)| took.parse::<f64>().map(|_| step).unwrap()).collect();
+    let expected = [
+        "the former folder is read, and what it becomes is worked out",
+        "the old build of fwd has nothing left to carry over in a copy of it",
+        "the new store is written and read back, and the other files are beside it",
+        "the judge passes the new folder",
+        "the new store is copied into the report, and the former folder is as it was",
+    ];
+    assert_eq!(steps, expected);
 }
 
 /// The files of a report but for those in the judge's folder.
