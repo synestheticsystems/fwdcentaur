@@ -69,9 +69,9 @@ async fn the_view_asked_for_by_a_recorded_conversation_hears_a_record_give_it_to
     let subject = format!("claude-code:{app}/main");
     ops::add_principal(&t.alpha, "lead-kim", Some(AgentRole::Lead), None, None, None, Some(&subject)).await?;
     let read = async |named: &str| session_view::read(&t.alpha, named, Reader::Identity("tester")).await;
-    // The session a view reads, and the names of the principals it shows.
+    // The session a view reads, and the names of the principals it is read from.
     let shown = |held: &Held| {
-        let names: Vec<String> = held.document(PAGE).principals.into_iter().map(|group| group.title).collect();
+        let names: Vec<String> = held.holdings.iter().map(|holding| holding.handle.clone()).collect();
         (held.session.clone(), names)
     };
     let the_session_with_its_lead = (app.to_string(), vec!["lead-kim".to_string()]);
@@ -150,6 +150,6 @@ async fn a_view_that_reads_a_record_without_a_field_it_needs_says_that_a_field_c
         ["fwd could not read what this session holds: a field of a record it reads could not be read. This is what it last read; it tries again."],
         "{failed:#}"
     );
-    assert_eq!(said.principals, shown.principals);
+    assert_eq!(said.sections, shown.sections);
     Ok(())
 }

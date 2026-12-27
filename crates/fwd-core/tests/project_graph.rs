@@ -7,7 +7,8 @@
 //! ids of every project, and the former ids that start with what someone types, which an id someone
 //! types may name; a read of the project's own, its former ids that start with an id, which answers
 //! on a store too large to read whole, with none of another project's; and last, the record that an
-//! id from before a renumbering names now, the project's own before another's.
+//! id from before a renumbering names now, the project's own before another's, and none, also on
+//! such a store, where no project keeps a former id.
 
 // What this suite shares with others of the crate: a store too large to read whole.
 mod common;
@@ -342,6 +343,49 @@ async fn one_read_finds_the_record_a_former_id_names_the_projects_own_before_any
         assert_eq!(statements_naming(former), 1, "{case}: one read");
     }
     assert_eq!(beta.renumbered_own_first(in_both).await?, Some(a), "and in beta, beta's own");
+    Ok(())
+}
+
+/// Where no record was renumbered, no store has a column for a former id, and one that holds more
+/// records than one statement takes values (`common`) refuses a read by one, which would load them
+/// all. A page's lookup of an id there answers that no record had it, and that of a name typed into a
+/// picker that no former id starts with it; neither makes such a read, for each id and each name anew,
+/// until a project keeps a former id, which alpha's page then finds.
+#[tokio::test]
+async fn an_id_is_no_former_one_where_none_is_kept_also_on_a_store_too_large_to_read_whole() -> Result<()> {
+    use ankurah::EntityId;
+    use fwd_core::model::FormerId;
+    let (store, cap) = common::store_to_cap().await?;
+    let pool = store.pool().clone();
+    let ctx = durable::open(store).await?.context_async(DEFAULT_CONTEXT).await?;
+    let alpha = ProjectGraph::ensure(ctx.clone(), uuid::Uuid::new_v4(), "alpha").await?;
+    let beta = ProjectGraph::ensure(ctx.clone(), uuid::Uuid::new_v4(), "beta").await?;
+    cap.lower().await?;
+
+    let [nobodys, former, record] = [(); 3].map(|()| EntityId::random());
+    let by_former = format!("former = '{}'", nobodys.to_base64());
+    let refused = ctx.fetch::<FormerId>(by_former.as_str()).await.map(|found| found.len()).expect_err("a whole store");
+    assert!(refused.to_string().contains("too many SQL variables"), "{refused}");
+    trace(&pool).await?;
+    for id in [nobodys, former] {
+        assert_eq!(alpha.renumbered_own_first(id).await?, None);
+        assert_eq!(statements_naming(id), 0, "no read by the id");
+    }
+    let typed = former.to_base64();
+    assert!(alpha.own_former_ids_starting(&typed[..8]).await.is_err(), "as a command reads it");
+    assert_eq!(alpha.own_former_ids_starting_where_kept(&typed[..8]).await?.len(), 0);
+
+    let trx = beta.begin();
+    trx.create(&FormerId { project: beta.project(), former: former.to_base64(), record }).await?;
+    trx.commit().await?;
+    assert_eq!(alpha.renumbered_own_first(former).await?, Some(record), "the first one kept, which is beta's");
+    assert_eq!(alpha.renumbered_own_first(nobodys).await?, None);
+    assert_eq!(alpha.own_former_ids_starting_where_kept(&typed[..8]).await?.len(), 0, "a picker takes no other's");
+    let trx = alpha.begin();
+    trx.create(&FormerId { project: alpha.project(), former: former.to_base64(), record }).await?;
+    trx.commit().await?;
+    let found = alpha.own_former_ids_starting_where_kept(&typed[..8]).await?;
+    assert_eq!(found.iter().map(|kept| kept.record()).collect::<Result<Vec<_>, _>>()?, [record]);
     Ok(())
 }
 

@@ -233,7 +233,9 @@ fn a_session_keeps_its_principals_across_a_rewind_and_reads_the_same_by_any_of_i
         .map(|named| s.text(s.dir.path(), &[], &["session", "view", named]))
         .collect::<Result<_>>()?;
     let view: Value = serde_json::from_str(&views[0])?;
-    assert_eq!(view["principals"][0]["title"], "lead-sam", "{view}");
+    assert_eq!(view["lines"], json!([]), "the session has a principal: {view}");
+    let active = view["sections"].as_array().into_iter().flatten().find(|s| s["section"] == "active_tasks");
+    assert_eq!(active.map(|s| &s["records"][0]["title"]), Some(&json!("Keep the session")), "{view}");
     assert!(view["companion"].as_str().is_some_and(|address| address.ends_with(X)), "{view}");
     assert_eq!(views[1], views[0], "by the later conversation");
     assert_eq!(views[2], views[0], "by the key");

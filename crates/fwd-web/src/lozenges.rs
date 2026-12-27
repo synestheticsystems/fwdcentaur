@@ -37,7 +37,7 @@ use fwd_core::messages::{self, MessageParts};
 use fwd_core::model::*;
 use fwd_core::ops;
 use fwd_core::project_graph::ProjectRecord;
-use fwd_core::rules::{nothing_holds_up, Readiness};
+use fwd_core::rules::known_to_be_held_up;
 use leptos::prelude::*;
 use std::collections::{BTreeMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -65,7 +65,7 @@ pub enum Join {
 /// where it sorts.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum End {
-    /// A task: its status, and whether something holds it up (a hold, an unfinished or closed
+    /// A task: its status, and whether something is known to hold it up (a hold, an unfinished or closed
     /// dependency, a date to come). Only a dependency's lozenge asks the second.
     Task {
         status: TaskStatus,
@@ -725,13 +725,6 @@ fn message_route(id: EntityId) -> Route {
     Route::inbox()
 }
 
-/// Whether a task of this readiness is drawn as blocked: something is known to hold it up
-/// (`rules::nothing_holds_up`). One that is being worked on or waits for review is not, nor one of which
-/// a dependency could not be read, since nothing is known to stand in its way.
-fn blocked(readiness: &Readiness) -> bool {
-    matches!(readiness, Readiness::NotReady(_)) && !nothing_holds_up(readiness)
-}
-
 /// What the page knows of `id`, and when it was made, looked up by id in the page's store, the
 /// project's records first (`store::kind_of`); `readiness` asks whether a task is blocked, which
 /// only a dependency's lozenge shows.
@@ -742,7 +735,7 @@ fn end(id: EntityId, readiness: bool) -> (End, Option<i64>) {
             (End::Decision { number: d.number().unwrap_or(0), status }, d.created().ok())
         }),
         Some(Model::Task) => store::task(id).map_or((End::Unknown, None), |(t, _)| {
-            let blocked = readiness && blocked(&store::readiness(&t));
+            let blocked = readiness && known_to_be_held_up(&store::readiness(&t));
             (End::Task { status: t.status().unwrap_or(TaskStatus::Proposed), blocked }, t.created().ok())
         }),
         Some(Model::Message) => {
@@ -1089,7 +1082,7 @@ fn few_words(target: Target) -> String {
 }
 
 /// A task's title as its lozenge shows it, cut short.
-pub fn task_words(title: &str) -> String {
+fn task_words(title: &str) -> String {
     fmt::truncate(title, 44)
 }
 
@@ -1708,21 +1701,6 @@ mod tests {
             vec![joined(K::WorkedIn, true, 50, End::Scope), joined(K::RelatesTo, true, 40, task(TaskStatus::Open))];
         assert_eq!(facets(&super::plan(None, &all, None, &[Facet::WorkedIn])), vec![Facet::RelatesTo]);
         assert_eq!(facets(&plan(None, &all, None)), vec![Facet::RelatesTo, Facet::WorkedIn]);
-    }
-
-    #[test]
-    fn a_task_on_hold_or_waiting_is_blocked_and_one_worked_on_or_not_known_is_not() {
-        use fwd_core::rules::{NotReadyReason as R, UnknownReason};
-        let status = |status| Readiness::NotReady(vec![R::Status(status)]);
-        assert!(blocked(&status(TaskStatus::OnHold)));
-        assert!(blocked(&Readiness::NotReady(vec![R::BlockedBy(EntityId::from_bytes([3; 32]))])));
-        assert!(blocked(&Readiness::NotReady(vec![R::NotYetDue(0)])));
-        assert!(!blocked(&status(TaskStatus::InProgress)));
-        assert!(!blocked(&status(TaskStatus::InReview)));
-        assert!(!blocked(&Readiness::Ready));
-        assert!(!blocked(&Readiness::Unknown(vec![UnknownReason::DependencyUnavailable(EntityId::from_bytes(
-            [3; 32]
-        ))])));
     }
 
     #[test]

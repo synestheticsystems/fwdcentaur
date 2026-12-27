@@ -82,7 +82,8 @@ use ankurah::ankql::ast::{Parsed, Predicate, Selection};
 use ankurah::component::Component;
 use ankurah::error::{MutationError, RetrievalError};
 use ankurah::property::{PropertyAccessError, PropertyError};
-use ankurah::{Context, Entity, EntityId, MatchArgs, Ref, Value, View};
+use ankurah::types::ComponentStructDescriptor;
+use ankurah::{BaseComponent, Context, Entity, EntityId, MatchArgs, Ref, Value, View};
 use ankurah_commons::cognition::IntentionView;
 use ankurah_commons::messaging::{Message, MessageView};
 use ankurah_commons::records::{Created, TitleView};
@@ -90,6 +91,7 @@ use std::collections::BTreeSet;
 use uuid::Uuid;
 
 mod conversations;
+mod held;
 mod live;
 mod node;
 mod record;
@@ -154,7 +156,14 @@ macro_rules! in_project {
                 record.project()?.set(project)
             }
         }
-    )*};
+    )*
+
+    /// The components whose records each name their project, as a store's catalog describes them. The tool that
+    /// carries a store over (crates/fwd-store-convert-0-10) has a list of its own, which its tests hold to this one.
+    pub fn components_in_project() -> Vec<&'static ComponentStructDescriptor> {
+        vec![$(<$component>::descriptor()),*]
+    }
+    };
 }
 
 in_project!(
@@ -276,18 +285,22 @@ pub fn text(read: Result<String, PropertyAccessError>) -> Result<String, Propert
 pub struct ProjectGraph {
     ctx: Context,
     project: EntityId,
-    conversations_held: conversations::ConversationsHeld,
+    /// Whether it is known that the node holds a record of a conversation
+    /// ([`ProjectGraph::holds_session_conversations`]).
+    conversations_held: held::KnownHeld,
+    /// Whether it is known that the node keeps a former id ([`ProjectGraph::holds_former_ids`]).
+    former_ids_held: held::KnownHeld,
 }
 
 impl ProjectGraph {
     fn bound(ctx: Context, project: EntityId) -> ProjectGraph {
-        ProjectGraph { ctx, project, conversations_held: Default::default() }
+        ProjectGraph { ctx, project, conversations_held: Default::default(), former_ids_held: Default::default() }
     }
 
     /// The graph of the project `project` is the record of, made from this one: it shares what
-    /// this one knows of the node ([`conversations::ConversationsHeld`]).
+    /// this one knows of the node ([`held::KnownHeld`]).
     fn sibling(&self, project: EntityId) -> ProjectGraph {
-        ProjectGraph { ctx: self.ctx.clone(), project, conversations_held: self.conversations_held.clone() }
+        ProjectGraph { project, ..self.clone() }
     }
 
     /// The records of the project `uuid` names, of which there is one once the daemon hosts it.
@@ -525,6 +538,19 @@ impl ProjectGraph {
         self.project
     }
 
+    /// Whether the node keeps a former id, in any project: asked of the store until it has said yes
+    /// (`held`). A node whose records were never renumbered, as none of a new store were, keeps
+    /// none, so a reader that asks this first makes no read by a former id there, each of which
+    /// would load the whole store. A page's lookups of the ids it meets and lists no record by
+    /// ([`ProjectGraph::renumbered_own_first`]) and of the names typed into its pickers
+    /// ([`ProjectGraph::own_former_ids_starting_where_kept`]) ask it. The other reads by a former id do
+    /// not: those the commands make, and those the page makes through what it shares with them
+    /// (`naming::principal_named`, [`ProjectGraph::follow`] of a record the node does not hold, and the
+    /// references of a posted text).
+    pub async fn holds_former_ids(&self) -> Result<bool, RetrievalError> {
+        self.former_ids_held.ask::<FormerId>(&self.ctx).await
+    }
+
     /// What every project keeps of the former id `id` (`former_ids`), of which whoever asks says whose
     /// decides ([`ProjectGraph::renumbered_in_any_project`], [`ProjectGraph::renumbered_own_first`]).
     async fn kept_of(&self, id: EntityId) -> Result<Vec<FormerIdView>, RetrievalError> {
@@ -544,8 +570,12 @@ impl ProjectGraph {
     /// of the other projects do, since an id names a record of any project (D181). None when no
     /// project keeps it, or when those that decide name different records, which would be a guess.
     /// One read answers for every project, so that an id the project keeps no former id for, as the
-    /// present id of another project's record is, costs no second one.
+    /// present id of another project's record is, costs no second one; and it is not made while the
+    /// node keeps no former id ([`ProjectGraph::holds_former_ids`]).
     pub async fn renumbered_own_first(&self, id: EntityId) -> Result<Option<EntityId>, ProjectGraphError> {
+        if !self.holds_former_ids().await? {
+            return Ok(None);
+        }
         let (mut own, mut others) = (Vec::new(), Vec::new());
         for kept in self.kept_of(id).await? {
             // One whose project cannot be read may be the project's own, so it fails the lookup
@@ -701,6 +731,15 @@ impl ProjectGraph {
             return Ok(Vec::new());
         }
         self.fetch(selecting(starting("former", prefix))).await
+    }
+
+    /// [`ProjectGraph::own_former_ids_starting`] for a name typed into a page's picker: none, with no
+    /// read by the name, while the node keeps no former id ([`ProjectGraph::holds_former_ids`]).
+    pub async fn own_former_ids_starting_where_kept(&self, prefix: &str) -> Result<Vec<FormerIdView>, RetrievalError> {
+        if !self.holds_former_ids().await? {
+            return Ok(Vec::new());
+        }
+        self.own_former_ids_starting(prefix).await
     }
 
     /// The tasks assigned to `principal` that are not done, cancelled or rejected, of every

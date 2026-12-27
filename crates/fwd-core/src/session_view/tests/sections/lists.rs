@@ -1,17 +1,17 @@
-//! The lists of a principal's group: the list each record stands in by whom it waits on, when each
-//! row was last touched, the records that could not be read, said in their list, and the page
-//! that Waiting On You gives when it is cut short.
+//! The sections of what the session's agents hold: the one each record stands in by whom it waits
+//! on, the order of what waits on the person, when each row was last touched, and the records that
+//! could not be read, said in their section.
 
 use super::*;
 
-/// A question the principal asked the person waits on them, by the person's principal in any
-/// project or by their name, unless they answered it in its thread; one it asked anyone else, or no
-/// one in particular, waits on others; its active tasks are the questions asked of it, then the
-/// tasks it works on now, and a task it has yet to start is in its backlog, which is collapsed.
-/// Each row carries its own text, its tags and its path, other parties named by their names, and no
-/// attribution, which an intention's row alone carries; only what waits on the person can be
-/// answered, as the person's principal in the question's project, by its id, in the person's words
-/// on standard input.
+/// A question an agent of the session asked the person waits on them, by the person's principal in
+/// any project or by their name, unless they answered it in its thread; one it asked anyone else,
+/// or no one in particular, waits on others; the active tasks are the questions asked of the agent,
+/// then the tasks it works on now, and a task it has yet to start is in the backlog, which is
+/// collapsed. Each row carries its own text, its tags and its path, other parties named by their
+/// names, and no attribution, which an intention's row alone carries; only what waits on the person
+/// can be answered, as the person's principal in the question's project, by its id, in the person's
+/// words on standard input.
 #[test]
 fn each_record_stands_in_the_list_of_whom_it_waits_on() {
     let asked = vec![
@@ -33,18 +33,10 @@ fn each_record_stands_in_the_list_of_whom_it_waits_on() {
         ),
     ];
     let sections = [vec![section(SectionKind::YouAsked, asked)], holds].concat();
-    let view = held(vec![holding(20, "lead-sam", "main", sections, 0)], person(&[id(15)]));
+    let view = held(vec![holding(20, "lead-sam", "main", sections)], person(&[id(15)]));
     let json = printed(&view.document(PAGE));
-    let group = &json["principals"][0];
-    let lists: Vec<(&str, Vec<&str>)> = group["sections"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|s| {
-            let titles = s["records"].as_array().unwrap().iter().map(|r| r["title"].as_str().unwrap()).collect();
-            (s["section"].as_str().unwrap(), titles)
-        })
-        .collect();
+    let lists: Vec<(&str, Vec<&str>)> =
+        kinds(&json).into_iter().map(|kind| (kind, titles(&list(&json, kind)["records"]))).collect();
     assert_eq!(
         lists,
         [
@@ -58,7 +50,7 @@ fn each_record_stands_in_the_list_of_whom_it_waits_on() {
         ],
         "the question the person answered is in no list: {json}"
     );
-    let waits = &group["sections"][0];
+    let waits = list(&json, "waits_on_you");
     assert_eq!(waits["records"][0]["kind"], "ask");
     assert_eq!(
         waits["records"][0]["tags"],
@@ -82,25 +74,25 @@ fn each_record_stands_in_the_list_of_whom_it_waits_on() {
         }]),
         "the answer runs in the question's project, as the person's principal there"
     );
-    let active = &group["sections"][1]["records"];
+    let active = &list(&json, "active_tasks")["records"];
     assert_eq!(active[0]["tags"][0]["text"], "from tester");
     assert_eq!(active[1]["tags"], json!([{"text": "in progress", "tone": null, "at": null}]));
     assert_eq!(active[1]["lines"], json!(["Retry once the daemon answers."]));
-    let next_up = &group["sections"][2]["records"][0];
+    let next_up = &list(&json, "backlog")["records"][0];
     assert_eq!(next_up["lines"], json!([]), "a task with no what has no line");
     assert_eq!((&next_up["tags"][0]["text"], &next_up["tags"][1]["text"]), (&json!("open"), &json!("in beta")));
-    let others = &group["sections"][3];
+    let others = list(&json, "waits_on_others");
     let tags: Vec<&Value> = others["records"].as_array().unwrap().iter().map(|r| &r["tags"][0]["text"]).collect();
     assert_eq!(tags, [&json!("to impl-sam"), &json!("to no one in particular")]);
-    for list in group["sections"].as_array().unwrap() {
-        let answerable = list["section"] == "waits_on_you";
-        for row in list["records"].as_array().unwrap() {
+    for section in json["sections"].as_array().unwrap() {
+        let answerable = section["section"] == "waits_on_you";
+        for row in section["records"].as_array().unwrap() {
             assert_eq!(row["actions"].as_array().unwrap().is_empty(), !answerable, "{row}");
             assert_eq!(row["attribution"], Value::Null, "{row}");
         }
     }
     let headed: Vec<(&Value, &Value)> =
-        group["sections"].as_array().unwrap().iter().map(|s| (&s["title"], &s["prominence"])).collect();
+        json["sections"].as_array().unwrap().iter().skip(1).map(|s| (&s["title"], &s["prominence"])).collect();
     let (secondary, collapsed) = (json!("secondary"), json!("collapsed"));
     assert_eq!(
         headed,
@@ -113,6 +105,36 @@ fn each_record_stands_in_the_list_of_whom_it_waits_on() {
     );
 }
 
+/// What waits on the person is one list in the order they triage it: now, then next, then later;
+/// within one priority the oldest first; and of two asked in the same moment the one of the lesser
+/// id. Who asks changes no place in it.
+#[test]
+fn what_waits_on_the_person_is_in_priority_order_then_the_oldest_first_whoever_asks() {
+    let asked_at =
+        |question: Record, seconds: i64| Record { created: Some(1_794_600_000_000 + seconds * 1000), ..question };
+    let question = |n: u8, priority, seconds| asked_at(asked_you(n, priority), seconds);
+    let leads = vec![
+        question(10, MessagePriority::Later, 1),
+        question(11, MessagePriority::Now, 9),
+        question(12, MessagePriority::Next, 5),
+        question(15, MessagePriority::Next, 7),
+    ];
+    let implementers = vec![
+        question(13, MessagePriority::Now, 3),
+        question(14, MessagePriority::Next, 7),
+        question(16, MessagePriority::Later, 0),
+    ];
+    let holdings = vec![
+        holding(20, "lead-sam", "main", vec![section(SectionKind::YouAsked, leads)]),
+        holding(30, "impl-sam", "a1", vec![section(SectionKind::YouAsked, implementers)]),
+    ];
+    let json = printed(&held(holdings, person(&[])).document(PAGE));
+    let waits = list(&json, "waits_on_you");
+    let ids: Vec<&Value> = waits["records"].as_array().unwrap().iter().map(|r| &r["id"]).collect();
+    assert_eq!(ids, [13, 11, 12, 14, 15, 16, 10].map(|n| json!(id(n).to_base64())).iter().collect::<Vec<_>>());
+    assert_eq!(waits["agents"], json!([]), "never divided by who asks");
+}
+
 /// Each question that waits on the person says how soon it wants its answer, in the word a message
 /// keeps, and the list how many are blockers, none included; a question that waits on anyone else
 /// says nothing of it, a blocker or not.
@@ -121,34 +143,23 @@ fn what_waits_on_the_person_says_how_soon_it_is_wanted_and_counts_its_blockers()
     let to_an_agent = Record { priority: Some(MessagePriority::Now), ..ask(14, by(to(30)), 0) };
     let printed_of = |asked: Vec<Record>| {
         let sections = vec![section(SectionKind::YouAsked, asked)];
-        let json = printed(&held(vec![holding(20, "lead-sam", "main", sections, 0)], person(&[])).document(PAGE));
-        json["principals"][0]["sections"].clone()
+        printed(&held(vec![holding(20, "lead-sam", "main", sections)], person(&[])).document(PAGE))
     };
-    let lists = printed_of(vec![
+    let json = printed_of(vec![
         asked_you(10, MessagePriority::Now),
         asked_you(11, MessagePriority::Now),
         asked_you(12, MessagePriority::Next),
         asked_you(13, MessagePriority::Later),
         to_an_agent,
     ]);
-    let said: Vec<&Value> = lists[0]["records"].as_array().unwrap().iter().map(|row| &row["priority"]).collect();
-    assert_eq!(said, ["now", "now", "next", "later"], "{lists}");
-    assert_eq!(lists[0]["blockers"], 2);
-    assert_eq!(lists[1]["section"], "waits_on_others");
-    assert_eq!((lists[1].get("blockers"), lists[1]["records"][0].get("priority")), (None, None), "{lists}");
-    assert_eq!(printed_of(vec![asked_you(12, MessagePriority::Next)])[0]["blockers"], 0);
-}
-
-/// The blockers are counted before the list is cut to keep the document short, so that the person
-/// is told of those they are not shown.
-#[test]
-fn blockers_the_document_leaves_out_are_counted_still() {
-    let long = |n: u8| Record { text: Some("word ".repeat(400)), ..asked_you(n, MessagePriority::Now) };
-    let sections = vec![section(SectionKind::YouAsked, (0..80u8).map(long).collect())];
-    let document = held(vec![holding(20, "lead-sam", "main", sections, 0)], person(&[])).document(PAGE);
-    let waits = &document.principals[0].sections[0];
-    assert!(waits.shown < 80, "{}", waits.shown);
-    assert_eq!(waits.blockers, Some(80));
+    let waits = list(&json, "waits_on_you");
+    let said: Vec<&Value> = waits["records"].as_array().unwrap().iter().map(|row| &row["priority"]).collect();
+    assert_eq!(said, ["now", "now", "next", "later"], "{waits}");
+    assert_eq!(waits["blockers"], 2);
+    let others = list(&json, "waits_on_others");
+    assert_eq!(titles(&others["records"]), ["Question 14? The whole of it."]);
+    assert_eq!((others.get("blockers"), others["records"][0].get("priority")), (None, None), "{others}");
+    assert_eq!(list(&printed_of(vec![asked_you(12, MessagePriority::Next)]), "waits_on_you")["blockers"], 0);
 }
 
 /// Every row carries when it was last touched, as the one tag of it that has a time. A question's
@@ -181,8 +192,8 @@ fn every_row_is_dated_once_by_when_it_was_last_touched() {
         section(SectionKind::AskedOfYou, vec![ask(12, from(1), 0)]),
         section(SectionKind::Assigned, assigned),
     ];
-    let json = printed(&held(vec![holding(20, "lead-sam", "main", sections, 0)], person(&[])).document(PAGE));
-    let tags: Vec<Vec<(&str, Option<&str>)>> = json["principals"][0]["sections"]
+    let json = printed(&held(vec![holding(20, "lead-sam", "main", sections)], person(&[])).document(PAGE));
+    let tags: Vec<Vec<(&str, Option<&str>)>> = json["sections"]
         .as_array()
         .unwrap()
         .iter()
@@ -208,9 +219,10 @@ fn every_row_is_dated_once_by_when_it_was_last_touched() {
 }
 
 /// Records that could not be read are said in the list they would stand in, by count, with no id:
-/// the questions asked of the principal and its tasks among its active tasks, the first of the
-/// three lists a task whose status is not known could stand in, which then stands with no rows;
-/// and the questions it asked, whose addressee is not known, in what waits on others.
+/// the questions asked of the session's agents and their tasks among the active tasks, the first of
+/// the three lists a task whose status is not known could stand in, which then stands with no rows,
+/// those of a retired principal's, which it may have left on hold, among them; and the questions
+/// they asked, whose addressee is not known, in what waits on others.
 #[test]
 fn records_that_could_not_be_read_are_said_in_their_list() {
     let mut asked_of = section(SectionKind::AskedOfYou, Vec::new());
@@ -219,53 +231,29 @@ fn records_that_could_not_be_read_are_said_in_their_list() {
     assigned.unreadable = vec![id(42)];
     let mut asked = section(SectionKind::YouAsked, Vec::new());
     asked.unreadable = vec![id(43)];
-    let view = held(vec![holding(20, "lead-sam", "main", vec![asked, asked_of, assigned], 0)], person(&[]));
+    let mut view = held(vec![holding(20, "lead-sam", "main", vec![asked, asked_of, assigned])], person(&[]));
+    let left = Section { unreadable: vec![id(44)], ..section(SectionKind::Assigned, Vec::new()) };
+    view.left_on_hold = vec![holding(22, "impl-done", "a2", vec![left])];
     let json = printed(&view.document(PAGE));
     let lists: Vec<(&Value, &Value)> =
-        json["principals"][0]["sections"].as_array().unwrap().iter().map(|s| (&s["section"], &s["lines"])).collect();
+        json["sections"].as_array().unwrap().iter().skip(1).map(|s| (&s["section"], &s["lines"])).collect();
     assert_eq!(
         lists,
         [
             (
                 &json!("active_tasks"),
                 &json!([
-                    "fwd could not read 2 of the questions asked of it.",
-                    "fwd could not read 1 of the tasks assigned to it."
+                    "fwd could not read 2 of the questions asked of this session's agents.",
+                    "fwd could not read 2 of the tasks assigned to this session's agents."
                 ])
             ),
             (&json!("backlog"), &json!([])),
             (
                 &json!("waits_on_others"),
-                &json!(["fwd could not read 1 of the questions it asked, so whom they ask is not known."])
+                &json!([
+                    "fwd could not read 1 of the questions this session's agents asked, so whom they ask is not known."
+                ])
             ),
         ]
     );
-}
-
-/// What waits on the person, cut to keep the document short, gives the person's own Questions page
-/// in the principal's project when every question of it is there, and no page when one is in
-/// another project, which that page does not list.
-#[test]
-fn what_waits_on_the_person_cut_short_gives_their_questions_page_only_where_it_lists_them_all() {
-    let many = |last_project: u8| -> Vec<Record> {
-        (0..80u8)
-            .map(|n| {
-                let mut question = ask(n, by(to(1)), if n == 79 { last_project } else { 0 });
-                question.text = Some("word ".repeat(400));
-                question
-            })
-            .collect()
-    };
-    let document = |records| {
-        held(vec![holding(20, "lead-sam", "main", vec![section(SectionKind::YouAsked, records)], 0)], person(&[]))
-            .document(PAGE)
-    };
-    let here = document(many(0));
-    let waits = &here.principals[0].sections[0];
-    assert!(waits.shown < waits.of, "{} of {}", waits.shown, waits.of);
-    assert_eq!(waits.more, Some(format!("?p={}#/questions?for={}", project(0).uuid, id(1).to_base64())));
-    let elsewhere = document(many(1));
-    let waits = &elsewhere.principals[0].sections[0];
-    assert_eq!(waits.more, None);
-    assert_eq!(waits.lines, [format!("{} of 80 shown; the rest are left out to keep this view short.", waits.shown)]);
 }

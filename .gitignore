@@ -13,8 +13,6 @@ crates/fwd-web/target
 crates/fwd-web/dist
 crates/fwd-host/target
 crates/fwd-host/pkg
-crates/fwd-store-convert-0-10/target
-crates/fwd-store-judge-0-10/target
 __pycache__/
 # What scripts/build-wallboard.sh writes, and a display's own configuration and the files its
 # launcher writes beside it (deploy/wallboard/README.md)

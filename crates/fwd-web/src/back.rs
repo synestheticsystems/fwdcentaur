@@ -32,7 +32,7 @@
 
 use crate::panel::PanelSize;
 use crate::route::{self, Route};
-use crate::scope_filter::ScopeChoice;
+use crate::scope_filter::PageScope;
 use crate::{decision_row, task_row};
 use ankurah::EntityId;
 use leptos::prelude::*;
@@ -305,22 +305,23 @@ impl Back {
     }
 }
 
-/// Keeps the trail as the Tasks page's panel changes, `selected` being the task the panel shows
-/// and `scope` the scope the list keeps: each task the panel comes to fills the page
-/// (`size.full`), except one Back came back to, which is as it was when the page went on from it,
-/// and the list or the form for a new task taking the page empties the trail. Called in the page's
-/// component, in the webview only.
-pub fn follow(size: PanelSize, selected: Memo<Option<EntityId>>, scope: Memo<Option<ScopeChoice>>) -> Back {
-    follow_page(Page::Tasks, size, selected, Signal::derive(move || Route::tasks(None, scope.get())))
+/// Keeps the trail as the Tasks page's panel changes, `selected` being the task the panel shows and
+/// `scope` the page's scope choice, which the list Back leads to carries as a link does
+/// ([`PageScope::linked`]): each task the panel comes to fills the page (`size.full`), except one
+/// Back came back to, which is as it was when the page went on from it, and the list or the form
+/// for a new task taking the page empties the trail. Called in the page's component, in the webview
+/// only.
+pub fn follow(size: PanelSize, selected: Memo<Option<EntityId>>, scope: PageScope) -> Back {
+    follow_page(Page::Tasks, size, selected, Signal::derive(move || Route::tasks(None, scope.linked.get())))
 }
 
 /// Keeps the trail as the Decisions page's panel changes, `selected` being the decision the panel
-/// shows and `scope` the list's scope filter: a decision a panel on the trail opened joins it, one
-/// opened from another page begins it anew ([`Trail::arrive`] says whether either fills the page),
-/// one opened any other way has no Back, and the list alone taking the page empties the trail.
-/// Called in the page's component, in the webview only.
-pub fn follow_decisions(size: PanelSize, selected: Memo<Option<EntityId>>, scope: Memo<Option<ScopeChoice>>) -> Back {
-    let list = Signal::derive(move || Route::Decisions { decision: None, scope: scope.get() });
+/// shows and `scope` the page's scope choice, carried as in [`follow`]: a decision a panel on the
+/// trail opened joins it, one opened from another page begins it anew ([`Trail::arrive`] says
+/// whether either fills the page), one opened any other way has no Back, and the list alone taking
+/// the page empties the trail. Called in the page's component, in the webview only.
+pub fn follow_decisions(size: PanelSize, selected: Memo<Option<EntityId>>, scope: PageScope) -> Back {
+    let list = Signal::derive(move || Route::Decisions { decision: None, scope: scope.linked.get() });
     follow_page(Page::Decisions, size, selected, list)
 }
 
@@ -403,6 +404,7 @@ fn place(to: &Route) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::scope_filter::ScopeChoice;
 
     fn id(n: u8) -> EntityId {
         EntityId::from_bytes([n; 32])
@@ -790,6 +792,24 @@ mod tests {
         trail.arrive(was, Some(list()), true);
         assert!(trail.arrive(now, Some(Route::inbox()), true));
         assert_eq!(trail.back(now, list()), Route::inbox());
+    }
+
+    #[test]
+    fn a_task_opened_from_another_has_its_own_panel_though_one_of_them_came_by_a_former_id_before() {
+        // Task 1 came by the id 11 it had before, and the page put its present id in the route.
+        let (was, now, other) = (task(11), task(1), task(2));
+        let mut trail = Trail::default();
+        trail.arrive(was, None, false);
+        trail.remember_renumbered(&at(was), &at(now));
+        trail.arrive(now, Some(at(was)), true);
+        // Task 1 opened from task 2 later, by its present id.
+        trail.arrive(other, Some(list()), true);
+        trail.arrive(now, Some(at(other)), true);
+        assert_eq!(trail.back(now, list()), at(other));
+        // Task 2 opened from task 1, which came by its former id again.
+        trail.arrive(was, Some(list()), true);
+        trail.arrive(other, Some(at(was)), true);
+        assert_eq!(trail.back(other, list()), at(was));
     }
 
     #[test]

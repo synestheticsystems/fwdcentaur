@@ -150,17 +150,22 @@ impl Readiness {
     }
 }
 
-/// Whether nothing a task depends on, no hold and no date to come keeps it from being started: its
-/// readiness, leaving out every status but on hold, so that a move made on the task (a start, a mark
-/// done) does not make it one that waits. What cannot be known holds it up.
-pub fn nothing_holds_up(readiness: &Readiness) -> bool {
-    match readiness {
-        Readiness::Ready => true,
-        Readiness::NotReady(reasons) => {
-            reasons.iter().all(|r| matches!(r, NotReadyReason::Status(s) if *s != TaskStatus::OnHold))
-        }
-        Readiness::Unknown(_) => false,
-    }
+/// Whether a task of this readiness is known to be held up, by what it depends on, by a hold or by a
+/// date to come: its readiness, leaving out every status but on hold, so that a move made on the task (a
+/// start, a mark done) does not make it one that waits. A dependency that could not be read is not known
+/// to hold it up.
+pub fn known_to_be_held_up(readiness: &Readiness) -> bool {
+    let holds_up = |reason: &NotReadyReason| !matches!(reason, NotReadyReason::Status(s) if *s != TaskStatus::OnHold);
+    matches!(readiness, Readiness::NotReady(reasons) if reasons.iter().any(holds_up))
+}
+
+/// Whether nothing holds a task up, given what [`readiness`] weighs: it is not
+/// [known to be held up](known_to_be_held_up), and every task it depends on could be read. The
+/// dependencies are asked themselves, since the readiness of a task that someone started names its
+/// status and leaves out what is unknown.
+pub fn nothing_holds_up(task: &TaskSnapshot, deps: &[Dependency], now: i64) -> bool {
+    let unread = deps.iter().any(|dep| matches!(dep, Dependency::Here(_, None)));
+    !unread && !known_to_be_held_up(&readiness(task, deps, now))
 }
 
 /// Whether a task filed early is still not actionable at `now`, so that the views it would crowd
@@ -1962,15 +1967,40 @@ mod tests {
 
     #[test]
     fn a_task_is_held_up_by_being_on_hold_and_by_what_it_waits_on_not_by_a_move_made_on_it() {
-        use super::NotReadyReason as R;
-        assert!(nothing_holds_up(&Readiness::Ready));
-        assert!(nothing_holds_up(&Readiness::NotReady(vec![R::Status(TaskStatus::InProgress)])), "started");
-        assert!(!nothing_holds_up(&Readiness::NotReady(vec![R::BlockedBy(id())])));
-        let on_hold = R::Status(TaskStatus::OnHold);
-        assert!(!nothing_holds_up(&Readiness::NotReady(vec![on_hold.clone()])), "on hold");
-        assert!(!nothing_holds_up(&Readiness::NotReady(vec![on_hold, R::BlockedBy(id())])), "and blocked too");
-        assert!(!nothing_holds_up(&Readiness::NotReady(vec![R::DependencyClosed(id(), TaskStatus::Cancelled)])));
-        assert!(!nothing_holds_up(&Readiness::NotReady(vec![R::NotYetDue(0)])));
-        assert!(!nothing_holds_up(&Readiness::Unknown(Vec::new())));
+        const DATE: i64 = NOW + 1;
+        let task = |status, not_before| TaskSnapshot { id: id(), status, not_before };
+        let on = |status| vec![Dependency::Here(id(), Some(status))];
+        let free = [
+            (task(TaskStatus::Open, None), vec![]),
+            (task(TaskStatus::Open, None), on(TaskStatus::Done)),
+            (task(TaskStatus::InProgress, None), vec![]),
+            (task(TaskStatus::InReview, None), on(TaskStatus::Done)),
+            (task(TaskStatus::InProgress, Some(DATE)), vec![]),
+        ];
+        let held_up = [
+            (task(TaskStatus::OnHold, None), vec![]),
+            (task(TaskStatus::OnHold, None), on(TaskStatus::Open)),
+            (task(TaskStatus::Open, Some(DATE)), vec![]),
+            (task(TaskStatus::Open, None), on(TaskStatus::InProgress)),
+            (task(TaskStatus::InProgress, None), on(TaskStatus::Open)),
+            (task(TaskStatus::Open, None), on(TaskStatus::Cancelled)),
+        ];
+        for (tasks, held) in [(&free[..], false), (&held_up[..], true)] {
+            for (task, deps) in tasks {
+                assert_eq!(known_to_be_held_up(&readiness(task, deps, NOW)), held, "{task:?} {deps:?}");
+                assert_eq!(nothing_holds_up(task, deps, NOW), !held, "{task:?} {deps:?}");
+            }
+        }
+    }
+
+    /// Neither is said of it, whether or not its status alone already says that it is not ready.
+    #[test]
+    fn a_task_with_a_dependency_nobody_could_read_is_not_known_to_be_held_up_nor_said_to_be_free() {
+        for status in [TaskStatus::Open, TaskStatus::InProgress, TaskStatus::InReview] {
+            let task = TaskSnapshot { id: id(), status, not_before: None };
+            let deps = [Dependency::Here(id(), Some(TaskStatus::Done)), Dependency::Here(id(), None)];
+            assert!(!known_to_be_held_up(&readiness(&task, &deps, NOW)), "{status:?}");
+            assert!(!nothing_holds_up(&task, &deps, NOW), "{status:?}");
+        }
     }
 }

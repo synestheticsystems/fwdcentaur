@@ -9,6 +9,8 @@ use ankurah::policy::DEFAULT_CONTEXT;
 use ankurah::proto::SystemComponent;
 use ankurah::{ComponentId, Context, EntityId, Node, PermissiveAgent, PropertyId};
 use ankurah_storage_sqlite::SqliteStorageEngine;
+use fwd_core::durable;
+use fwd_core::project_graph::{NodeGraph, ProjectGraph};
 use rusqlite::types::Value;
 use rusqlite::Connection;
 use tempfile::TempDir;
@@ -87,17 +89,30 @@ impl Converted {
     }
 }
 
-/// What `look` gives of a new store through a node of its own, over a copy, since an engine writes beside the
-/// store it opens.
-pub fn through_a_node<T, F: Future<Output = T>>(store: &Path, look: impl FnOnce(Context) -> F) -> T {
+/// What `look` gives of a copy of a new store, since an engine writes beside the store it opens.
+pub fn on_a_copy<T, F: Future<Output = T>>(store: &Path, look: impl FnOnce(PathBuf) -> F) -> T {
     let scratch = TempDir::new().unwrap();
     let copy = scratch.path().join("copy.sqlite");
     std::fs::copy(store, &copy).unwrap();
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-    runtime.block_on(async {
+    runtime.block_on(look(copy))
+}
+
+/// What `look` gives of a new store through a node of its own.
+pub fn through_a_node<T, F: Future<Output = T>>(store: &Path, look: impl FnOnce(Context) -> F) -> T {
+    on_a_copy(store, |copy| async move {
         let engine = SqliteStorageEngine::open(&copy).await.unwrap();
         let node = Node::new_durable(Arc::new(engine), PermissiveAgent::new());
         look(node.context_async(DEFAULT_CONTEXT).await.unwrap()).await
+    })
+}
+
+/// What `look` gives of the projects of a new store as fwd reads them, through a node that fwd opens.
+pub fn through_fwd<T, F: Future<Output = T>>(store: &Path, look: impl FnOnce(Vec<ProjectGraph>) -> F) -> T {
+    on_a_copy(store, |copy| async move {
+        let node = durable::open(SqliteStorageEngine::open(&copy).await.unwrap()).await.unwrap();
+        let every = NodeGraph::new(node.context_async(DEFAULT_CONTEXT).await.unwrap());
+        look(every.projects().await.unwrap()).await
     })
 }
 

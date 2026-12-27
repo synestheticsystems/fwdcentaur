@@ -3,19 +3,19 @@
 
 use super::*;
 
-/// The session's active intentions stand at the document's root, before its principals, above
-/// everything else; with none assigned the section is there all the same, saying so, and what could
-/// not be read is said by count.
+/// The session's active intentions stand first in the document, above everything else; with none
+/// assigned the section is there all the same, saying so, and what could not be read is said by
+/// count.
 #[test]
 fn the_sessions_active_intentions_stand_first_and_say_so_when_there_are_none() {
-    let mut view = held(vec![holding(20, "lead-sam", "main", Vec::new(), 0)], person(&[]));
+    let mut view = held(vec![holding(20, "lead-sam", "main", Vec::new())], person(&[]));
     let none = printed(&view.document(PAGE));
     assert_eq!(
         none["sections"],
         json!([{
             "section": "active_intentions", "prominence": "primary", "title": "Active Intentions",
             "lines": ["No active intentions recorded for this session yet."], "shown": 0, "of": 0, "more": null,
-            "records": [],
+            "records": [], "agents": [],
         }])
     );
     view.unreadable_intentions = 1;
@@ -91,4 +91,19 @@ fn an_intention_offers_what_its_rules_let_the_person_do_and_says_why_not_the_res
     let no_person = Person { handle: None, said: Some("an agent".into()), ..person(&[]) };
     let no_person = Person { principals: BTreeMap::new(), ..no_person };
     assert_eq!(intention::intention_actions(&no_person, it, &project(1), true, None, &holding), (Vec::new(), None));
+}
+
+/// An intention's row names those of the session's principals that hold it, in their order, each
+/// name once though two hold it under one, as plain text on one line, cut where it is long. One fwd
+/// cannot find is left out, never shown by its id.
+#[test]
+fn an_intentions_holders_are_named_once_each_in_plain_text() {
+    let long = format!("lead\u{7}\n{}", "x".repeat(300));
+    let names = HashMap::from([(20, "lead-ines"), (21, "lead-sam"), (22, "lead-ines"), (23, long.as_str())])
+        .into_iter()
+        .map(|(n, name)| (id(n), name.to_string()))
+        .collect();
+    let named = intention::holders_named(&[21, 20, 22, 24, 23].map(id), &names);
+    let cut = format!("lead {}…", "x".repeat(TITLE_LIMIT - "lead ".len() - 1));
+    assert_eq!(named, ["lead-sam", "lead-ines", cut.as_str()]);
 }

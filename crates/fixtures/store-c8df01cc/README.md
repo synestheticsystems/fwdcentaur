@@ -49,8 +49,8 @@ or the account below. `recipe/account.py` prints that account and `FILES.tsv` fr
 stand; it reads the stores with plain SQLite and shares no code with what the tests here test.
 
 `converted` is made anew with the converter, the build above and the judge, `crates/fwd-store-judge-0-10`, whenever
-what the converter makes changes. Every run makes the same folder, but that SQLite counts its own writes in eight
-bytes of the store:
+what the converter makes changes, by which a test in its `tests/joined` fails. Every run makes the same folder, but
+that SQLite counts its own writes in eight bytes of the store:
 
 ```
 fwd-store-convert-0-10 --from crates/fixtures/store-c8df01cc/migrated --to <a folder that is not there> \

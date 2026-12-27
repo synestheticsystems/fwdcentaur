@@ -483,10 +483,11 @@ impl Piece {
 /// identity of its own, or with no line range, the whole file at that version (Daniel,
 /// 2026-09-28, "A whole-file reference is an anchor with no line range"). The version is named by
 /// git's object id of the content the person was looking at, whether or not it was ever
-/// committed, so the same span of the same content is the same anchor on every machine. Nothing
-/// here changes after creation, except that an anchor made before these fields existed gains its
-/// key and basis once a checkout can supply them. Where the span is now in another version is
-/// computed on demand and cached outside the graph (`sidecar`). See docs/design/anchoring.md.
+/// committed, so the same span of the same content is the same anchor on every machine under one
+/// record of the repository (`crate::anchoring::anchor_key`). Nothing here changes after creation,
+/// except that an anchor made before these fields existed gains its key and basis once a checkout
+/// can supply them. Where the span is now in another version is computed on demand and cached
+/// outside the graph (`sidecar`). See docs/design/anchoring.md.
 #[derive(Component, Debug, Clone, Serialize, Deserialize)]
 pub struct CodeAnchor {
     /// The project the record belongs to, set when it is made; only a move to another project
@@ -932,10 +933,10 @@ pub struct Migrated {
 
 /// An id a record had before it was renumbered, which people may have cited for months in messages,
 /// commits and notes, kept so that what they wrote still finds the record. Moving the projects'
-/// separate stores into the daemon's one store gives every record a new id, and a later change of
-/// Ankurah's stored format may give it another, so a record can have several former ids, one
+/// separate stores into the daemon's one store gave every record a new id, and the move to the
+/// format that began with Ankurah 0.10 gave it another, so a record can have several former ids, one
 /// entity each. Every place that takes an id (`ops::resolve_id`, the page's router, the reference
-/// parser) accepts a former id, whole or as a prefix, beside current ids. Only the move that
+/// parser) accepts a former id, whole or as a prefix, beside current ids. Only a move that
 /// renumbers records writes these.
 #[derive(Component, Debug, Clone, Serialize, Deserialize)]
 pub struct FormerId {

@@ -5,35 +5,18 @@
 //! what an agent holds do; none takes a caller's.
 //!
 //! No read here loads the whole store, as the store's engine would for a read by conversation or by
-//! session, which every stamped command makes, until the store holds a record of a conversation.
-//! The engine reads a selection that names a property of a component from the component's table
-//! where the table has a column for the property; where it has none, it loads every record of the
-//! store in one statement and filters them itself (ankurah-storage-sqlite, `Query::prepare` and
-//! `load_states`), which on a store of tens of thousands of records costs the whole store at each
-//! read, and past SQLite's 32,766 values in one statement fails outright. The table, with columns
-//! for `conversation` and `session`, which every record holds, comes with the first record. So
-//! those reads read nothing while the node holds no record of a conversation
-//! ([`ProjectGraph::holds_session_conversations`]), which a selection that names no property tells
-//! without loading the store, and a reader waiting for a conversation's first record listens for
-//! any record meanwhile: `LiveRead::session_of_conversation` chooses which of the two live queries
-//! here a reader opens, and nothing outside the crate opens either.
+//! session, which every stamped command makes, until the store holds a record of a conversation
+//! (`held`). So those reads read nothing while the node holds none
+//! ([`ProjectGraph::holds_session_conversations`]), and a reader waiting for a conversation's first
+//! record listens for any record meanwhile: `LiveRead::session_of_conversation` chooses which of the
+//! two live queries here a reader opens, and nothing outside the crate opens either.
 
 use super::selections::{equals, selecting};
 use super::ProjectGraph;
 use crate::model::{SessionConversation, SessionConversationView};
-use ankurah::ankql::ast::{Parsed, Predicate, Selection};
+use ankurah::ankql::ast::{Parsed, Predicate};
 use ankurah::error::RetrievalError;
 use ankurah::{LiveQuery, Value};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
-
-/// Whether the node is known to hold a record of a conversation of a session, shared by a graph and
-/// every graph made from it ([`ProjectGraph::graph_of_project`], `graph_of`), so that the store is
-/// asked only until it answers yes. A yes is kept, since a store that holds a record of a
-/// conversation always will: Ankurah keeps no way to delete one. A no is not, since any command may
-/// write the first record at any moment.
-#[derive(Clone, Default)]
-pub(super) struct ConversationsHeld(Arc<AtomicBool>);
 
 impl ProjectGraph {
     /// The records of the conversation `conversation`, of every project: the session it belongs
@@ -76,22 +59,10 @@ impl ProjectGraph {
         self.ctx.query::<SessionConversation>(selecting(Predicate::True))
     }
 
-    /// Whether the node holds a record of a conversation of a session, in any project: yes
-    /// without asking once the store has said so (`ConversationsHeld`), and until then
-    /// read by a selection that names no property, which the store's engine answers loading one
-    /// record at most: at once where the component has no table, and where it has one by walking the
-    /// store's index of ids to the first of the component's records.
+    /// Whether the node holds a record of a conversation of a session, in any project, which any
+    /// command may write the first of: asked of the store until it has said yes (`held`).
     pub async fn holds_session_conversations(&self) -> Result<bool, RetrievalError> {
-        let ConversationsHeld(known) = &self.conversations_held;
-        if known.load(Ordering::Relaxed) {
-            return Ok(true);
-        }
-        let any: Selection<Parsed> = Selection { predicate: Predicate::True, order_by: None, limit: Some(1) };
-        let held = !self.ctx.fetch::<SessionConversation>(any).await?.is_empty();
-        if held {
-            known.store(true, Ordering::Relaxed);
-        }
-        Ok(held)
+        self.conversations_held.ask::<SessionConversation>(&self.ctx).await
     }
 
     /// The records of a conversation of a session `predicate` selects, of every project: none,
