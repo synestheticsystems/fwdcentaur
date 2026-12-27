@@ -5,10 +5,14 @@
 //! there already keeps its scopes, each refusal writes nothing, and each project's lists and live
 //! queries see the task leave and arrive.
 
+#[path = "common/message.rs"]
+mod message;
+
 use ankurah::changes::{ChangeSet, ItemChange};
 use ankurah::policy::DEFAULT_CONTEXT;
 use ankurah::signals::Subscribe;
-use ankurah::{Context, EntityId, LiveQuery, View};
+use ankurah::{Context, EntityId, LiveQuery, Ref, View};
+use ankurah_commons::messaging::Message;
 use ankurah_commons::records::CreatedView;
 use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::Result;
@@ -20,6 +24,7 @@ use fwd_core::project::Paths;
 use fwd_core::project_graph::{InProjectView, ProjectGraph, Whose};
 use fwd_core::rules::{NotReadyReason, Readiness, Verb};
 use fwd_core::task_move::{self, Brought, Destination, MoveLock, Moved, Refused};
+use message::by_hand;
 use serde_json::json;
 use std::time::Duration;
 use tokio::sync::mpsc;
@@ -110,7 +115,8 @@ async fn put<V: InProjectView>(t: &Two, graph: &ProjectGraph, record: EntityId) 
 }
 
 /// What alpha holds of a task filed there with something of every kind that belongs to it, and
-/// beside it what stays: a comment that names alice and her reply; the scope `Inbox`; a
+/// beside it what stays: a comment that names alice and her reply, and a reply that names its thread
+/// alone, as one written before replies took their thread's subject does; the scope `Inbox`; a
 /// dependency on a task that stays and a dependent that stays; a citation of alpha's decision;
 /// two steps, a task, whose `step_of` is that task's, and a note written about the task, whose
 /// `step_of` is the note's; a former id of the task and of the comment; and a notification about
@@ -119,6 +125,7 @@ struct Filed {
     task: EntityId,
     comment: EntityId,
     reply: EntityId,
+    reply_of_the_thread_alone: EntityId,
     mention: EntityId,
     prerequisite: EntityId,
     depends_on: EntityId,
@@ -155,6 +162,11 @@ async fn filed(t: &Two) -> Result<Filed> {
         ops::post_message(alpha, daniel, "@impl-alice, the catalog first", MessagePriority::Next, on_it).await?;
     let answer = MessageContext { reply_to: Some(comment), ..Default::default() };
     let reply = ops::post_message(alpha, alice, "on it", MessagePriority::Next, answer).await?;
+    let (placement, said, created, routing) = by_hand(alpha.project(), alice, fwd_core::now_ms(), "half done");
+    let said = Message { reply_to: Some(Ref::new(comment)), thread: Some(Ref::new(comment)), ..said };
+    let trx = alpha.begin();
+    let reply_of_the_thread_alone = trx.create(&(placement, said, created, routing)).await?.0.id();
+    trx.commit().await?;
     let mention = ops::relations_from(alpha, comment, Some(RelationKind::Mention)).await?[0].id();
     let depends_on = ops::relations_from(alpha, moving, Some(RelationKind::DependsOn)).await?[0].id();
     let spec = CreateTask { title: "Publish the catalog".into(), after: vec![moving], ..Default::default() };
@@ -187,6 +199,7 @@ async fn filed(t: &Two) -> Result<Filed> {
         task: moving,
         comment,
         reply,
+        reply_of_the_thread_alone,
         mention,
         prerequisite,
         depends_on,
@@ -221,15 +234,15 @@ async fn a_moved_task_takes_what_belongs_to_it_and_leaves_what_does_not() -> Res
         moving(&t, &t.alpha, t.daniel, &[f.task], to_beta(&t).await?, Some("it is beta's work")).await?.remove(0);
 
     assert!(moved.moved && moved.from.name == "alpha" && !moved.kept_scopes, "{moved:?}");
-    let brought = Brought { messages: 3, relations: 5, former_ids: 2 };
+    let brought = Brought { messages: 4, relations: 5, former_ids: 2 };
     assert_eq!(
         moved.brought, brought,
-        "the comment, its reply and the note; worked_in, depends_on, cites, the mention and the note's step_of"
+        "the comment, its two replies and the note; worked_in, depends_on, cites, the mention and the note's step_of"
     );
     assert_eq!((moved.taken_off.as_slice(), moved.worked_in.as_slice()), (&[t.inbox][..], &[t.commons][..]));
     let after = ops::json_of_task(&t.beta.get::<(TaskView, TaskParts)>(f.task).await?, None, None)?;
     assert_eq!(after, before, "every field unchanged");
-    for message in [f.comment, f.reply, f.step_note] {
+    for message in [f.comment, f.reply, f.reply_of_the_thread_alone, f.step_note] {
         assert_eq!(project_of::<PlacementView>(&t, message).await?, "beta");
     }
     for relation in [f.mention, f.depends_on, f.cites, f.in_inbox, f.steps[1]] {
@@ -369,9 +382,9 @@ async fn a_move_stopped_before_the_task_moved_finishes_when_run_again() -> Resul
     let moved = moving(&t, &t.alpha, t.daniel, &[f.task], to_beta(&t).await?, None).await?.remove(0);
 
     assert!(moved.moved);
-    assert_eq!(moved.brought, Brought { messages: 2, relations: 3, former_ids: 2 }, "what was left");
+    assert_eq!(moved.brought, Brought { messages: 3, relations: 3, former_ids: 2 }, "what was left");
     assert_eq!(project_of::<TaskView>(&t, f.task).await?, "beta");
-    for message in [f.comment, f.reply, f.step_note] {
+    for message in [f.comment, f.reply, f.reply_of_the_thread_alone, f.step_note] {
         assert_eq!(project_of::<PlacementView>(&t, message).await?, "beta");
     }
     for relation in [f.mention, f.depends_on, f.cites, f.in_inbox, f.steps[1]] {

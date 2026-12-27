@@ -1,7 +1,7 @@
 //! A task on hold through the CLI (D281, "A task on hold has the status on hold: it is in progress
 //! nowhere"): which tasks `fwd task hold` takes and that it takes each for a reason, what ends a
-//! hold, how each command that prints or lists a task gives one on hold, and what `fwd task list
-//! --status` lists. Each test runs the CLI against a scratch daemon of its own.
+//! hold, how each command that prints or lists a task gives one on hold, what `fwd graph` counts of its
+//! messages, and what `fwd task list --status` lists. Each test runs the CLI against a scratch daemon of its own.
 
 #[path = "common/checkout.rs"]
 mod checkout;
@@ -162,6 +162,27 @@ fn a_task_on_hold_reads_on_hold_wherever_a_command_prints_its_status() -> Result
         statuses,
         json!(["proposed", "open", "in_progress", "on_hold", "in_review", "done", "cancelled", "rejected"])
     );
+    Ok(())
+}
+
+/// `fwd graph` counts each task's messages, whether the task is on hold, where the comments of its holds are
+/// among them, or not.
+#[test]
+fn the_graph_counts_the_messages_of_a_task_on_hold_and_of_any_other() -> Result<()> {
+    let s = Checkout::new("hold")?;
+    let (held, open, quiet) = (s.file("Cap the backoff", &[])?, s.file("Name the page", &[])?, s.file("Log it", &[])?);
+    s.json(&["comment", &held, "Two seconds?"])?;
+    s.hold(&held)?;
+    for remark in ["Reports?", "Or Lists?"] {
+        s.json(&["comment", &open, remark])?;
+    }
+    let graph = s.json(&["graph"])?;
+    let mut counted: Vec<(&str, &Value)> = Vec::new();
+    for task in graph["tasks"].as_array().into_iter().flatten() {
+        counted.push((task["id"].as_str().unwrap_or_default(), &task["message_count"]));
+    }
+    counted.sort_by_key(|(id, _)| [&held, &open, &quiet].iter().position(|task| task == id));
+    assert_eq!(counted, [(held.as_str(), &json!(2)), (open.as_str(), &json!(2)), (quiet.as_str(), &json!(0))]);
     Ok(())
 }
 

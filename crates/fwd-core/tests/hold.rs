@@ -150,13 +150,17 @@ async fn the_general_move_puts_no_task_on_hold_without_a_reason_that_reads() -> 
     Ok(())
 }
 
-/// A task on hold is put on hold again for another reason: it stays on hold, and has one comment more.
+/// A task on hold is put on hold again for another reason: it stays on hold, has one comment more, and
+/// says that it changed, by which the lists of what changed last go.
 #[tokio::test]
 async fn a_second_hold_writes_a_second_comment_and_the_task_stays_on_hold() -> Result<()> {
     let p = project().await?;
     let task = p.task(TaskStatus::OnHold, false).await?;
+    let before = p.stands(task).await?;
+    a_moment().await;
     assert_eq!(ops::hold(&p.graph, p.person, task, "waits for the review").await?, TaskStatus::OnHold);
     let stands = p.stands(task).await?;
+    assert!(stands.updated > before.updated);
     assert_eq!(
         (stands.status, &stands.comments[..]),
         (TaskStatus::OnHold, &[REASON, "waits for the review"].map(String::from)[..])
