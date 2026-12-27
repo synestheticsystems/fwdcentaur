@@ -156,8 +156,8 @@ def main():
             )
         else:
             back(machine, hop)
-    except Failure as failure:  # of step 0: `switch` ends those of every later step itself
-        raise SystemExit(f"{failure}; nothing was changed, and the daemon was not stopped") from None
+    except Exception as error:  # of step 0: `switch` ends those of every later step itself
+        raise SystemExit(f"{in_words(error)}; nothing was changed, and the daemon was not stopped") from None
 
 
 def default_data_dir():
@@ -537,16 +537,16 @@ def switch(machine, hop, back_up, make_incoming, install, uninstall, resting_fol
         if progress.answered:
             # Clients may have written to the new daemon since it answered: undoing now would
             # strand those writes in the resting folder. So the failure is reported, not undone.
-            say(f"FAILED AFTER THE SWITCH: {error}")
+            say(f"FAILED AFTER THE SWITCH: {in_words(error)}")
             say(f"the new pair is in place and serving: {machine.data} with {machine.installed}; clients may already have written to it")
             say("going back is your decision: cutover.py back")
             bootstrap.release()
             sys.exit(1)
-        say(f"FAILED: {error}")
+        say(f"FAILED: {in_words(error)}")
         try:
             undo(machine, lifetime, progress, uninstall, resting_folder, incoming_folder)
-        except (Failure, OSError, subprocess.SubprocessError) as undo_error:
-            say(f"THE UNDO FAILED: {undo_error}")
+        except Exception as undo_error:
+            say(f"THE UNDO FAILED: {in_words(undo_error)}")
             say(f"{paths_now(machine, hop)}; finish or undo the switch by hand: {hop.finishing_by_hand()}")
             lifetime.release()
             bootstrap.release()
@@ -646,15 +646,21 @@ def paths_now(machine, hop):
     return f"present now: {', '.join(present) or 'none of the resting names'}; {machine.installed} is {installed}"
 
 
-def runs(binary):
-    try:
-        return answer_to(lambda: run([str(binary), "--version"], READ_LIMIT)).returncode == 0
-    except (NoAnswer, OSError):
+def in_words(error):
+    """What an error says to a person. One that Python raises where an answer is not what this script
+    reads, such as a key that is missing, is told with its sort: its own words can be that key alone."""
+    return str(error) if isinstance(error, (Failure, OSError)) else f"{type(error).__name__}: {error}"
+
+
         return False
 
 
 def answer_to(read):
     """What `read` gives, a call that changes nothing and so is made again where it gave no answer,
+def runs(binary):
+    try:
+        return answer_to(lambda: run([str(binary), "--version"], READ_LIMIT)).returncode == 0
+    except (NoAnswer, OSError):
     READ_TRIES times in all."""
     for made in range(1, READ_TRIES + 1):
         try:

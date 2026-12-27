@@ -179,8 +179,27 @@ class RunsRefused(CutoverTest):
                 self.assert_refused_with_the_daemon_at_work(machine, machine.cutover("forward", report=report), 1, reason)
                 self.assertFalse(report.exists())
 
-    def test_the_judge_and_the_report_are_asked_for_by_the_hop_that_takes_them_and_by_no_other(self):
+    def test_a_run_that_meets_no_installed_fwd_or_an_answer_it_cannot_read_says_so_and_changes_nothing(self):
+        for direction, build in (("forward", "old"), ("back", "new")):
+            with self.subTest(direction=direction, met="no installed fwd"):
+                machine = self.switchable("ankurah-0.10", direction)
+                self.daemon = machine.daemon()
+                machine.fwd.unlink()
+                ended = machine.cutover(direction)
+                self.assert_refused_with_the_daemon_at_work(machine, ended, 1, f"'{machine.fwd}'; nothing was changed")
+                self.assertNotIn("Traceback", ended.said)
+            for fault, reason in (("unreadable", "KeyError: 'tasks'"), ("no-json", "JSONDecodeError: ")):
+                with self.subTest(direction=direction, met=fault):
+                    machine = self.switchable("ankurah-0.10", direction)
+                    self.daemon = machine.daemon()
+                    machine.faults = [f"{getattr(machine, build)}:{fault}"]
+                    ended = machine.cutover(direction)
+                    self.assert_refused_with_the_daemon_at_work(machine, ended, 1, reason)
+                    self.assertIn("nothing was changed, and the daemon was not stopped", ended.said)
+                    self.assertNotIn("Traceback", ended.said)
+
         for hop, reason in (("ankurah-0.10", "needs --judge and --report"), ("one-store", "takes neither --judge nor --report")):
+    def test_the_judge_and_the_report_are_asked_for_by_the_hop_that_takes_them_and_by_no_other(self):
             with self.subTest(hop=hop):
                 machine = self.switchable(hop, "forward")
                 self.daemon = machine.daemon()

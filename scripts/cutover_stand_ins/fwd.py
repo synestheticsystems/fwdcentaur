@@ -74,6 +74,8 @@ def carry_out(args):
             start_if_none_answers()
             store = read_store()
             tasks = store["tasks"] + store["closed tasks"][1 if faulty("shrunk") else 0:]
+            if faulty("no-json"):
+                print("Opening the store")
             print(json.dumps({} if faulty("unreadable") else {"tasks": tasks, "relations": store["relations"]}))
         case ["decision", "list"]:
             start_if_none_answers()
