@@ -376,6 +376,20 @@ async fn a_proposed_relation_of_an_unknown_kind_tells_no_one() -> Result<()> {
     Ok(())
 }
 
+/// A relation whose status is missing is broken: routing it is an error, of a kind this build does not know
+/// too.
+#[tokio::test]
+async fn a_relation_without_a_status_is_an_error_whether_or_not_its_kind_is_known() -> Result<()> {
+    let (a, _) = two().await?;
+    let ends = (task(&a.graph, a.daniel, "Name the kinds").await?, task(&a.graph, a.daniel, "Pick the store").await?);
+    for word in ["relates_to", "seconded_by"] {
+        let relation = make_relation(&a.graph, a.daniel, Some(word), ends, None::<RelationStatus>).await?;
+        let planned = routing::plan_for_relation(&a.graph, &a.graph.relation(relation).await?).await;
+        assert!(planned.is_err(), "{word}");
+    }
+    Ok(())
+}
+
 /// A new task that holds a relation of a kind this build does not know tells everyone it would without it:
 /// the triage agent of its proposal, and the author of the message it was discovered from.
 #[tokio::test]

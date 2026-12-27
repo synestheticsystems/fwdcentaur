@@ -1361,8 +1361,9 @@ async fn open_thread(
 /// lists one ([`Batch::message_behind`]). No one hears of a relation they made. One of a kind this
 /// build does not know tells no one, and the log says so.
 pub async fn plan_for_relation(graph: &ProjectGraph, rel: &RelationView) -> Result<Vec<Planned>> {
-    let Some(kind) = routed_kind(rel)? else { return Ok(vec![]) };
+    // Read before the kind, so that a relation whose status cannot be read is an error whatever its kind.
     let status = rel.status()?;
+    let Some(kind) = routed_kind(rel)? else { return Ok(vec![]) };
     if kind == RelationKind::Mention {
         return plan_for_edited_mention(graph, rel).await;
     }

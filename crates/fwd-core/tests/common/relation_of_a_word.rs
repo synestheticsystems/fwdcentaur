@@ -1,7 +1,8 @@
 //! A relation whose kind is whatever text a test gives, for the suites that hold what this build does with
-//! a relation of a kind it does not know, or of what is no kind: fwd's own component gives a relation
-//! one of the kinds this build knows and no other. The component here is known to a store by the same
-//! label with the same properties, which it is held to, so every read of relations finds what it makes.
+//! a relation of a kind it does not know, or with a broken one, of what is no kind or without a status:
+//! fwd's own component gives a relation one of the kinds this build knows and no other, and a status. The
+//! component here is known to a store by the same label with the same properties, which it is held to, so
+//! every read of relations finds what it makes.
 
 use ankurah::property::{Json, PropertyError, Ref};
 use ankurah::{BaseComponent, Component, EntityId, Property, Value};
@@ -12,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::collections::BTreeSet;
 
-/// The text a relation's kind is stored as, or that it has none.
+/// The text a property is stored as, or that it is missing.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Word(Option<String>);
 
@@ -37,7 +38,7 @@ pub struct Relation {
     pub from_id: EntityId,
     pub to_id: EntityId,
     #[active_type(LWW)]
-    pub status: RelationStatus,
+    pub status: Word,
     pub created_by: Ref<Principal>,
     pub created: i64,
     pub via: Json,
@@ -67,13 +68,13 @@ fn declared<C: BaseComponent>() -> (&'static str, BTreeSet<(&'static str, &'stat
 }
 
 /// Makes a relation in `graph`'s project, by `by`, from the first of `ends` to the second, whose kind is
-/// stored as `word`, or is missing, with `status`. Answers its id.
+/// stored as `word`, or is missing, with `status`, or with none. Answers its id.
 pub async fn make_relation(
     graph: &ProjectGraph,
     by: EntityId,
     word: Option<&str>,
     (from_id, to_id): (EntityId, EntityId),
-    status: RelationStatus,
+    status: impl Into<Option<RelationStatus>>,
 ) -> Result<EntityId> {
     assert_eq!(declared::<Relation>(), declared::<model::Relation>(), "the tests' relation is not declared as fwd's");
     let trx = graph.begin();
@@ -82,7 +83,7 @@ pub async fn make_relation(
         kind: Word(word.map(str::to_string)),
         from_id,
         to_id,
-        status,
+        status: Word(status.into().map(|status| status.to_string())),
         created_by: Ref::new(by),
         created: fwd_core::now_ms(),
         via: Json::new(json!({"actor_id": by.to_base64()})),
