@@ -44,6 +44,8 @@
     --muted: #9aa3b2;
     --line: #2b313b;
     --accent: #5b8cff;
+    /* White is 3.2 to 1 on the lighter blue; the panel's colour is 5.2 to 1. */
+    --accent-ink: var(--panel);
     --unread: #2a2717;
     --age-recent: #c0c6cf;
   }
