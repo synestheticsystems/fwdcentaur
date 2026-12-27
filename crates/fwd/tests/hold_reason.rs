@@ -1,6 +1,7 @@
 //! The reason a task is on hold for, as the CLI takes and prints it: the comment that keeps it, named
 //! for people as a message's text is, what refuses a hold without one, and a comment of a hold that
-//! does not read, which fails the command that would print the reason. And the comment a migration made
+//! does not read, which fails the command that would print the reason, but not one that has changed the
+//! task. And the comment a migration made
 //! of such a reason, whose author may never have written it: every command that prints it with its
 //! author says that it was carried over. Each test runs the CLI against a scratch daemon of its own.
 
@@ -18,7 +19,8 @@ use anyhow::{anyhow, Result};
 use checkout::Checkout;
 use fwd_core::daemon::{self, Autostart, Client};
 use fwd_core::hold::HELD;
-use fwd_core::model::{MessageRouting, Migrated};
+use fwd_core::messages::MessageParts;
+use fwd_core::model::{MessageRouting, Migrated, PlacementView, TaskParts, TaskView};
 use fwd_core::ops::MOVE_KEY;
 use fwd_core::project::{NamedProject, Paths};
 use serde_json::{json, Value};
@@ -94,6 +96,44 @@ async fn a_comment_of_a_hold_that_does_not_read_fails_the_command_that_would_giv
     }
     let held = s.text(&["context", "--include", "assigned"])?;
     assert!(held.contains("On hold: 1"), "{held}");
+    Ok(())
+}
+
+/// A hold and an amendment are answered as made where a comment that does not read keeps the task from
+/// being read back: the command succeeds with the task's id, and says beside it that the change was made
+/// and that running it again would make it twice. Taken for failures and run again, the hold would give the
+/// task a second comment and the amendment would append its text twice.
+#[tokio::test]
+async fn a_change_to_a_task_that_cannot_be_read_back_is_answered_as_made() -> Result<()> {
+    let s = Checkout::new("reason")?;
+    let task = s.made(&["task", "create", "Draw the panel", "--why", "People ask for it."])?;
+    let id: EntityId = task.parse()?;
+    let client = s.client().await?;
+    let trx = client.node.context_async(DEFAULT_CONTEXT).await?.begin();
+    trx.create(&unreadable_message::on_task(client.graph.project(), id, s.tester()?, 1, "Draw it twice.")).await?;
+    trx.commit().await?;
+
+    for (args, done) in [
+        (["task", "hold", &task, "--reason", "waits for the review"], "put on hold"),
+        (["task", "amend", &task, "--why-append", "Twice a week."], "amended"),
+    ] {
+        let out = s.output("json", &args)?;
+        let said = String::from_utf8(out.stderr)?;
+        assert!(out.status.success(), "{args:?}: {said}");
+        assert_eq!(serde_json::from_slice::<Value>(&out.stdout)?, json!({ "id": task }), "{args:?}");
+        let made =
+            format!("NOTE: the task {} was {done}, but it could not be read back (why the task {task}", short(&task));
+        assert!(said.starts_with(&made), "{args:?}: {said}");
+        assert!(said.ends_with("running this command again would do it twice\n"), "{args:?}: {said}");
+    }
+    let mut comments = Vec::new();
+    for (_, (said, ..)) in client.graph.messages_about::<(PlacementView, MessageParts)>("task", id).await? {
+        comments.push(said.content()?.to_string());
+    }
+    comments.sort();
+    assert_eq!(comments, ["Draw it twice.", "waits for the review"]);
+    let (_, (_, _, why, ..)): (TaskView, TaskParts) = client.graph.get(id).await?;
+    assert_eq!(why.reason()?.to_string(), "People ask for it.\n\nTwice a week.");
     Ok(())
 }
 

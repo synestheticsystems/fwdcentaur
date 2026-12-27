@@ -4508,6 +4508,22 @@ async fn task_json(app: &App, id: EntityId) -> Result<Value> {
     task_json_of(app.graph(), &app.graph().get(id).await?).await
 }
 
+/// Prints the task `id`, which the command has changed, as changed, whatever fails as it is read back: a
+/// caller that took the command for a failure and ran it again would give the task a second comment of its
+/// hold, or append an amendment's text twice. A task that cannot be read back is answered by its id alone,
+/// and a note says that it was `done` ("put on hold", "amended") and why it is not shown.
+async fn print_changed_task(app: &App, id: EntityId, done: &str) -> Result<()> {
+    let answer = task_json(app, id).await.unwrap_or_else(|why| {
+        let id = id.to_base64();
+        app.note(format!(
+            "NOTE: the task {} was {done}, but it could not be read back ({why:#}); running this command again would do it twice",
+            short_id(&id)
+        ));
+        json!({ "id": id })
+    });
+    app.print(answer)
+}
+
 /// What every command prints of the task `read`: its JSON, with its readiness and, where it is on
 /// hold, the reason of its hold, each read here. `fwd graph` alone, which reads the comments on all its
 /// tasks on hold together, takes each reason from those.
@@ -5493,12 +5509,12 @@ async fn run(app: &App, command: Command) -> Result<()> {
                     },
                 )
                 .await?;
-                app.print(task_json(app, id).await?)
+                print_changed_task(app, id, "amended").await
             }
             TaskCommand::Hold { id, reason } => {
                 let id = app.id(&id, &[Kind::Task]).await?;
                 ops::hold(graph, app.me, id, &reason).await?;
-                app.print(task_json(app, id).await?)
+                print_changed_task(app, id, "put on hold").await
             }
             TaskCommand::Release { id } => {
                 let id = app.id(&id, &[Kind::Task]).await?;
