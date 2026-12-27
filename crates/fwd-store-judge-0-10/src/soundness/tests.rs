@@ -6,8 +6,8 @@ use rusqlite::{params, Connection};
 
 use super::check;
 use crate::findings::{Check, Findings, Side};
-use crate::store::{Id, Origin, Property, Store, Value};
-use crate::test_stores::carried::{own_property, record, Events, OLD};
+use crate::store::{BuiltInProperty, Id, Operation, Origin, Property, Store, Value};
+use crate::test_stores::carried::{entries, own_property, record, text_written, Events, OLD};
 use crate::test_stores::small_store::{creation, faults, faults_after, member, set, store_of, Things};
 
 fn faults_of(store: &Store) -> BTreeSet<Check> {
@@ -76,6 +76,37 @@ fn a_value_of_another_kind_than_declared_is_a_fault() {
     let status = own_property(&OLD, "task", "status");
     let found = faults_in_events(|old| *old.values(status).next().unwrap().1 = Some(Value::I64(1)));
     assert_eq!(found, [Check::KindNotAsDeclared].into());
+}
+
+#[test]
+fn a_value_of_another_kind_under_a_property_that_is_built_in_is_a_fault() {
+    let declaration = *OLD.catalog.declarations.keys().next().unwrap();
+    let optional = Property::BuiltIn(BuiltInProperty::Optional);
+    let found = faults_in_events(|old| {
+        let was = entries(old.event(declaration)).insert(optional, Some(Value::Text("no".to_owned())));
+        assert!(matches!(was, Some(Some(Value::Bool(_)))), "{was:?}");
+    });
+    assert_eq!(found, [Check::KindNotAsDeclared].into());
+}
+
+#[test]
+fn a_text_under_a_key_that_is_not_defined_or_is_a_value_s_is_a_fault() {
+    for (key, check) in
+        [(Id([1; 32]), Check::KeyNotInCatalog), (own_property(&OLD, "task", "status"), Check::BackendNotAsDeclared)]
+    {
+        let task = record("Sweep the pier");
+        let edit = Operation::Edits(vec![text_written(key, "words")]);
+        let mut both = Events::of(&OLD);
+        both.event(task).operations.push(edit);
+        let mut in_the_event = both.store();
+        in_the_event.records.get_mut(&task).unwrap().state.as_mut().unwrap().texts.remove(&key).unwrap();
+        let mut in_the_state = Events::of(&OLD).store();
+        let state = in_the_state.records.get_mut(&task).unwrap().state.as_mut().unwrap();
+        state.texts.insert(key, "words".to_owned());
+        for store in [in_the_event, in_the_state] {
+            assert_eq!(faults_of(&store), [check].into());
+        }
+    }
 }
 
 #[test]
