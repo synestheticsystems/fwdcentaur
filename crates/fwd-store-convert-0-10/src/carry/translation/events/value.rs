@@ -67,13 +67,26 @@ impl Values<'_> {
         Ok(json)
     }
 
-    /// Text that names no record stays byte for byte, however it is spaced.
+    /// Text that names no record stays byte for byte, however it is written. One that names a record is refused
+    /// where it is not as serde_json writes it: written anew it could lose a member that is given twice, or the
+    /// digits of a large number.
     fn json_as_text(&mut self, property: &old::PropertyId, text: &str) -> Result<String, CannotCarry> {
         let Ok(mut json) = serde_json::from_str(text) else {
             *self.met.no_json.entry(*property).or_default() += 1;
             return self.string(property, text);
         };
-        Ok(if self.repoint(property, &mut json)? { json.to_string() } else { text.to_owned() })
+        let as_written = Json::to_string(&json) == text;
+        let mut names_a_record = self.repoint(property, &mut json)?;
+        if as_written {
+            return Ok(json.to_string());
+        }
+        // A member that is given twice is in `json` once, so the text itself is asked too. An id has no character
+        // that JSON escapes: it stands whole between two quotation marks.
+        names_a_record |= text.split('"').any(|string| self.ids.record_of_the_store(string).is_some());
+        match names_a_record {
+            true => Err(CannotCarry::JsonNotAsWritten { property: *property }),
+            false => Ok(text.to_owned()),
+        }
     }
 
     /// Writes the new id of a record for its old one wherever a string of `json` is that id. Says whether

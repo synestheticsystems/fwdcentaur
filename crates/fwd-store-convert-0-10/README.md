@@ -146,7 +146,8 @@ What a translation refuses, since no rule says what it becomes:
 - an event that is attested or has an author, one that adds a record to no component or to one twice, one
   of which nothing is left, and one with a change of another backend than Ankurah's two;
 - a value under what is no property, or of another kind than its property's; JSON that `serde_json` would
-  write in other bytes, or that has a record's id for a key;
+  write in other bytes, or, where the value is JSON kept as text, such a text that names a record; JSON that has
+  a record's id for a key;
 - a component, a property, a reference or an id in a value, a plain string among them, that names a record that
   is not carried; a reference to a record that is not there, unless the plan names it;
 - a value that stands because its event has the greatest id of several at one generation, where by the new ids
