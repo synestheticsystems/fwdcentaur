@@ -48,26 +48,6 @@ fn a_store_whose_catalog_has_no_mark_gets_its_three_definitions() {
     assert_eq!(store.converted().expected.inventory.mark_definitions, 3);
 }
 
-/// The former definitions give a place for a message's project only where some build made that component. The
-/// comment of a hold is a message too.
-#[test]
-fn a_store_that_holds_messages_or_holds_and_no_placement_is_refused_and_one_without_either_is_not() {
-    let mut store = MadeStore::new();
-    store.take_out_component("placement");
-    let refused = store.refused();
-    assert!(refused.iter().any(|refusal| matches!(refusal, Refusal::MessagesAndNoPlacement)), "{refused:?}");
-
-    let message = store.component("message");
-    let is_message = |id: &Id32| store.fixture.record(id).is_some_and(|record| record.memberships.contains(&message));
-    let messages: Vec<Id32> = store.fixture.records.iter().map(|record| record.id).filter(is_message).collect();
-    store.made.take_out(|record| messages.contains(record));
-    let refusal = store.refusal();
-    assert!(matches!(refusal, Refusal::NoPlaceFor { component: "placement", property: "project", .. }), "{refusal}");
-
-    store.take_out_holds();
-    store.converted();
-}
-
 #[test]
 fn the_messages_of_the_fixture_that_hold_each_property_are_counted_with_the_comments_of_holds() {
     let messages = MadeStore::new().converted().expected.messages;
@@ -200,15 +180,6 @@ fn labels_that_are_no_array_of_strings_are_refused() {
         })
         .collect();
     assert_eq!(refused, odd);
-}
-
-#[test]
-fn a_message_in_another_component_beside_fwds_own_is_refused() {
-    let mut store = MadeStore::new();
-    let message = store.message(&[]);
-    store.update(message, &["records.edited"], &[]);
-    let refused = store.refused();
-    assert!(matches!(refused[0], Refusal::MessageInAnotherComponent { record } if record == message), "{refused:?}");
 }
 
 #[test]

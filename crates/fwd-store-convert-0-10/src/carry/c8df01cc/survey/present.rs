@@ -95,3 +95,6 @@ pub(super) fn check(
         faults.add(Fault::WrittenValueNotPresent { record, property });
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -142,6 +142,14 @@ impl MadeStore {
         self.made.take_out(|record| out.contains(record));
     }
 
+    /// Takes out the messages of the fixture.
+    pub fn take_out_messages(&mut self) {
+        let message = self.component("message");
+        let messages = self.fixture.records.iter().filter(|record| record.memberships.contains(&message));
+        let messages: BTreeSet<Id32> = messages.map(|record| record.id).collect();
+        self.made.take_out(|record| messages.contains(record));
+    }
+
     /// Takes out the tasks on hold.
     pub fn take_out_holds(&mut self) {
         let hold = self.property("task.hold");

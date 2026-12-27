@@ -36,3 +36,6 @@ fn was_cleared(record: &Record, property: &PropertyId) -> bool {
         writes().any(|set| set.value.is_some() && before.contains(&set.event))
     })
 }
+
+#[cfg(test)]
+mod tests;

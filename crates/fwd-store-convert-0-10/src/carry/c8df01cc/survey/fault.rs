@@ -79,3 +79,19 @@ impl fmt::Display for Faults {
         write_by_sort(f, &self.0, |a, b| discriminant(a) == discriminant(b))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_refusal_names_each_sort_of_fault_once_with_how_many_more_there_are() {
+        let mut faults = Faults::default();
+        let id = |byte| Id32([byte; 32]);
+        faults.add(Fault::EventStoredTwice { event: id(1) });
+        faults.add(Fault::RecordWithoutEvents { record: id(2) });
+        faults.add(Fault::EventStoredTwice { event: id(3) });
+        let first = format!("  event {} is stored twice, and 1 more such", id(1));
+        assert_eq!(faults.to_string(), format!("{first}\n  record {} has no event", id(2)));
+    }
+}

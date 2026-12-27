@@ -47,6 +47,19 @@ fn a_store_that_never_had_a_former_id_is_refused_for_each_property_of_one() {
     assert!(refused.iter().all(|refusal| matches!(refusal, Refusal::NoPlaceFor { component: "formerid", .. })));
 }
 
+/// The comment of a hold is a message, whose project the placement names.
+#[test]
+fn a_store_that_holds_a_hold_and_no_placement_is_refused_and_one_without_either_is_not() {
+    let mut store = MadeStore::new();
+    store.take_out_component("placement");
+    store.take_out_messages();
+    let refusal = store.refusal();
+    assert!(matches!(refusal, Refusal::NoPlaceFor { component: "placement", property: "project", .. }), "{refusal}");
+
+    store.take_out_holds();
+    store.converted();
+}
+
 #[test]
 fn a_component_that_has_the_label_of_the_mark_and_another_shape_is_refused() {
     let mut store = MadeStore::new();
