@@ -129,10 +129,10 @@ pub fn default_dir(paths: &Paths) -> PathBuf {
 /// older backup is removed, so a run that fails never costs a good backup.
 ///
 /// A folder whose store is of the format before Ankurah 0.10 is refused, since this build opens no
-/// such store and a backup copies a database through SQLite. Any other folder the daemon would refuse
-/// is copied, so that nothing in it is lost, and the answer says why it would: one whose every project
-/// still has a store of its own among them, though those stores are of that former format too and are
-/// copied through SQLite as any database is.
+/// such store and a backup copies a database through SQLite. So is one that got such a store while it
+/// was copied. Any other folder the daemon would refuse is copied, so that nothing in it is lost, and
+/// the answer says why it would: one whose every project still has a store of its own among them, though
+/// those stores are of that former format too and are copied through SQLite as any database is.
 pub fn take(paths: &Paths, to: &Path, keep: usize) -> Result<Taken> {
     let data_dir = resolved(&paths.data_dir)?;
     let to = resolved(to)?;
@@ -151,16 +151,24 @@ pub fn take(paths: &Paths, to: &Path, keep: usize) -> Result<Taken> {
             data_dir.display()
         );
     }
-    let folder_refused = refusal_of(paths, &data_dir)?;
-    if let Some(refusal @ (RefusedFolder::FormerStore { .. } | RefusedFolder::TwoStores { .. })) = folder_refused {
-        return Err(refusal.into());
-    }
+    let folder_refused = match refusal_of(paths, &data_dir)? {
+        Some(refusal) if refusal.holds_a_former_store() => return Err(refusal.into()),
+        refused => refused,
+    };
     create_private_dir(&to)?;
     let taken = crate::now_ms();
     let name = LocalTime::at(taken).folder_name();
     let partial = to.join(format!("{name}.{}.partial", std::process::id()));
     create_new_private_dir(&partial)?;
     let finished = copy_out(&data_dir, &partial, taken).and_then(|manifest| {
+        // The files are opened one after another by their paths, and the folder may have been exchanged
+        // for another since it was looked at.
+        if refusal_of(paths, &partial)?.is_some_and(|refusal| refusal.holds_a_former_store()) {
+            bail!(
+                "{} was changed while it was copied: a store of the format before Ankurah 0.10 is among the files copied, and the folder held none before; take the backup again once nothing else moves files there",
+                data_dir.display()
+            );
+        }
         let backup = settle(&to, &partial, &name)?;
         Ok((manifest, backup))
     });
@@ -697,6 +705,40 @@ mod tests {
             .map(|entry| Ok(entry?.file_name().to_string_lossy().into_owned()))
             .collect::<Result<_>>()?;
         assert!(!files.iter().any(|f| f.ends_with("-wal") || f.ends_with("-shm")), "the copy is one file: {files:?}");
+        Ok(())
+    }
+
+    /// The folder's store becomes one of the former format after the backup has looked at the folder and
+    /// before it copies the store, as where another folder is put in this one's place. The anchors' cache
+    /// is copied before the store, and holds the copying up for as long as it is locked here.
+    #[test]
+    fn a_backup_that_copies_a_former_store_put_there_meanwhile_fails_and_removes_no_older_one() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let (paths, _daemon) = data_folder(root.path())?;
+        std::fs::write(paths.former_store_path(), "fwd store: store-0.10.sqlite\n")?;
+        let project = NamedProject::from(&Index::load(&paths)?.projects[0]);
+        let anchors = Connection::open(paths.storage_dir(&project).join("anchors.sqlite"))?;
+        anchors.execute_batch("CREATE TABLE anchor (id TEXT)")?;
+        let backups = root.path().canonicalize()?.join("backups");
+        let older = take(&paths, &backups, 1)?.backup;
+        let backups_there =
+            || -> Result<Vec<PathBuf>> { std::fs::read_dir(&backups)?.map(|entry| Ok(entry?.path())).collect() };
+
+        anchors.execute_batch("BEGIN EXCLUSIVE")?;
+        let failed = std::thread::scope(|scope| {
+            let backup = scope.spawn(|| take(&paths, &backups, 1));
+            while !backup.is_finished()
+                && !backups_there()?.iter().any(|folder| *folder != older && folder.join("projects").is_dir())
+            {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            std::fs::remove_file(paths.former_store_path())?;
+            Connection::open(paths.former_store_path())?.execute_batch("CREATE TABLE kept (text TEXT)")?;
+            anchors.execute_batch("COMMIT")?;
+            anyhow::Ok(backup.join().expect("the backup's thread").expect_err("the copy holds a former store"))
+        })?;
+        assert!(format!("{failed:#}").contains("was changed while it was copied"), "{failed:#}");
+        assert_eq!(backups_there()?, [older], "no part of the copy is left, and the older backup is there");
         Ok(())
     }
 

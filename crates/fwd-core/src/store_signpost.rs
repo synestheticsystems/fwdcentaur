@@ -173,6 +173,13 @@ pub enum RefusedFolder {
     Strays(Vec<Stray>),
 }
 
+impl RefusedFolder {
+    /// Whether a store of the format before Ankurah 0.10 is there, alone or beside this build's.
+    pub(crate) fn holds_a_former_store(&self) -> bool {
+        matches!(self, RefusedFolder::FormerStore { .. } | RefusedFolder::TwoStores { .. })
+    }
+}
+
 impl Serialize for RefusedFolder {
     /// As its sentence, which a backup prints in its JSON.
     fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
