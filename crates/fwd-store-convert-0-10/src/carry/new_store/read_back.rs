@@ -1,11 +1,13 @@
 //! A new store read back through Ankurah's engine and held to what was written into it.
 
-use std::collections::BTreeMap;
+mod replay;
+
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::mem::discriminant;
 use std::path::Path;
 
-use ankurah::core::error::RetrievalError;
+use ankurah::core::error::{MutationError, RetrievalError};
 use ankurah::core::property::backend::{backend_from_string, LWWBackend, PropertyBackend};
 use ankurah::core::storage::StorageEngine;
 use ankurah::proto::{Event, EventId, Membership, State};
@@ -13,6 +15,7 @@ use ankurah::{ComponentId, EntityId, PropertyId};
 use ankurah_storage_common::naming;
 use rusqlite::Connection;
 
+use self::replay::Replay;
 use super::{open, Contents, NewStoreError};
 use crate::carry::added::head;
 use crate::carry::by_sort::write_by_sort;
@@ -31,6 +34,10 @@ pub enum Difference {
     Components { record: EntityId },
     #[error("what record {record} holds in the backend {backend:?} does not decode: {error}")]
     State { record: EntityId, backend: String, error: RetrievalError },
+    #[error("the events of record {record} cannot be replayed: {error}")]
+    NotReplayed { record: EntityId, error: Box<MutationError> },
+    #[error("what record {record} holds in the backend {backend:?} is not, byte for byte, what a replay of its events gives")]
+    Buffer { record: EntityId, backend: String },
     #[error("the value of record {record} under {property} names no event of the record as the one that wrote it")]
     Writer { record: EntityId, property: PropertyId },
     #[error("the store holds {stored} {what}, where {expected} were expected")]
@@ -50,8 +57,8 @@ impl fmt::Display for Differences {
     }
 }
 
-/// Holds the store at `path` to `written`, the events of each record of `contents`, and to the counts that
-/// `contents` gives. All of it is read before it is refused.
+/// Holds the store at `path` to `written`, the events of each record of `contents` with those of definitions
+/// first, and to the counts that `contents` gives. All of it is read before it is refused.
 pub(super) async fn read_back(
     path: &Path,
     contents: &Contents<'_>,
@@ -59,6 +66,7 @@ pub(super) async fn read_back(
     stop: Stop<'_>,
 ) -> Result<(), NewStoreError> {
     let engine = open(path).await?;
+    let replay = Replay::new().await?;
     let mut differences = Vec::new();
     for events in written {
         stop.look()?;
@@ -70,7 +78,15 @@ pub(super) async fn read_back(
         match read.await {
             Ok((state, stored)) => {
                 let stored = stored.into_iter().map(|event| (event.payload.id(), event.payload)).collect();
+                let found = differences.len();
                 of_a_record(record, &state, &stored, events, &mut differences);
+                // Where something is wrong already, the replay would only tell it once more.
+                if differences.len() == found {
+                    match replay.state(record, &stored).await {
+                        Ok(replayed) => differences.extend(other_buffers(record, &state, &replayed)),
+                        Err(error) => differences.push(Difference::NotReplayed { record, error }),
+                    }
+                }
             }
             Err(error) => differences.push(Difference::NotRead { record, error }),
         }
@@ -117,6 +133,16 @@ fn of_a_record(
             Err(error) => differences.push(refused(error)),
         }
     }
+}
+
+/// What `record` holds in other bytes than its events give when they are `replayed`. Ankurah's own tool refuses a
+/// store for one such state, also where the two say the same. The head and the components have been held to the
+/// events themselves.
+fn other_buffers(record: EntityId, state: &State, replayed: &State) -> Vec<Difference> {
+    let (stored, replayed) = (&state.state_buffers, &replayed.state_buffers);
+    let backends: BTreeSet<&String> = stored.keys().chain(replayed.keys()).collect();
+    let others = backends.into_iter().filter(|backend| stored.get(*backend) != replayed.get(*backend));
+    others.map(|backend| Difference::Buffer { record, backend: backend.clone() }).collect()
 }
 
 /// What no one record shows: that there is nothing in the store beside them, and what the engine called its

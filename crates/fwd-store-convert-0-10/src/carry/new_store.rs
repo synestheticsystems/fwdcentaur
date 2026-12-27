@@ -13,8 +13,8 @@ use std::path::{Path, PathBuf};
 
 use ankurah::core::error::{MutationError, NodeReadinessError};
 use ankurah::core::schema::registration::RegistrationError;
-use ankurah::proto::Event;
-use ankurah::EntityId;
+use ankurah::proto::{Event, Membership};
+use ankurah::{ComponentId, EntityId};
 use ankurah_storage_sqlite::{register_id_bytes, SqliteStorageEngine};
 use rusqlite::Connection;
 
@@ -45,6 +45,8 @@ pub enum NewStoreError {
     Rows { record: Id32, error: Box<MutationError> },
     #[error("importing {records} added record(s), of which {first} is the first: {error}")]
     ImportAdded { first: EntityId, records: usize, error: Box<MutationError> },
+    #[error("a node to replay the new store's events in: {0}")]
+    Replay(Box<dyn Error + Send + Sync>),
     #[error("Ankurah warned while it had the new store open:\n  {}", .0.join("\n  "))]
     Warned(Vec<String>),
     #[error("the new store does not hold what was written into it:\n{0}")]
@@ -75,12 +77,21 @@ pub struct Contents<'a> {
 }
 
 impl Contents<'_> {
-    /// The events of each record.
+    /// The events of each record, those of definitions first: Ankurah's engine waits a while for the name of a
+    /// table or a column whose definition it was not given yet.
     fn of_each_record<'a>(&'a self, definitions: &'a [Event]) -> Vec<Vec<&'a Event>> {
         let carried = self.translation.records.iter().map(|record| self.added.events_of(record).collect());
         let with_one_event = definitions.iter().chain(self.added.records()).map(|creation| vec![creation]);
-        with_one_event.chain(carried).collect()
+        let mut records: Vec<Vec<&Event>> = with_one_event.chain(carried).collect();
+        records.sort_by_key(|events| !is_definition(events[0]));
+        records
     }
+}
+
+/// Whether the record that `creation` makes is one of the catalog's.
+fn is_definition(creation: &Event) -> bool {
+    let mut components = creation.operations().memberships();
+    components.any(|Membership::Add(component)| matches!(component, ComponentId::System(_)))
 }
 
 /// Writes `contents` into a new store at `path`, where nothing is yet, and reads all of it back. What an error

@@ -252,6 +252,21 @@ fn what_is_added_stands_after_what_is_carried_and_what_has_an_order_stands_in_it
     assert_eq!(name, "due north");
 }
 
+#[test]
+fn the_events_of_definitions_come_before_those_of_all_other_records() {
+    let mut small = Small::new();
+    let name = PropertyId::EntityId(small.new_id(small.property));
+    let entries = [(name, Some(ankurah::Value::String("south".into())))].into();
+    let components = small.translation.records.last().unwrap().present().components.into_iter().collect();
+    small.added.in_order = vec![NewRecord { entries, text: None, components }.creation([1; 32], 9).unwrap()];
+    let contents = small.contents();
+    let of_each_record = contents.of_each_record(&[]);
+    assert_eq!(of_each_record.len(), contents.records);
+    assert!(of_each_record.is_sorted_by_key(|events| !is_definition(events[0])));
+    let definitions = of_each_record.iter().filter(|events| is_definition(events[0])).count();
+    assert_eq!(definitions, contents.records - small.records.len() - 1);
+}
+
 /// Whoever counts what there is to be counts it otherwise than by the events that are written.
 #[test]
 fn a_store_that_holds_all_that_was_written_and_not_as_much_as_was_counted_is_refused() {

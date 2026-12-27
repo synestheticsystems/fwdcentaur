@@ -6,11 +6,11 @@ use std::sync::Arc;
 use ankurah::core::error::MutationError;
 use ankurah::core::storage::{StorageEngine, StorageTransaction};
 use ankurah::policy::DEFAULT_CONTEXT;
-use ankurah::proto::{Attested, Event, Membership};
-use ankurah::{ComponentId, Node, PermissiveAgent};
+use ankurah::proto::{Attested, Event};
+use ankurah::{Node, PermissiveAgent};
 use ankurah_storage_sqlite::SqliteStorageEngine;
 
-use super::{open, Contents, NewStoreError};
+use super::{is_definition, open, Contents, NewStoreError};
 use crate::carry::translation::CarriedRecord;
 use crate::stop::Stop;
 
@@ -30,7 +30,8 @@ pub(super) async fn import(path: &Path, contents: &Contents<'_>, stop: Stop<'_>)
         component.install(&context).await?;
     }
 
-    let (definitions, others): (Vec<_>, Vec<_>) = translation.records.iter().partition(|record| is_definition(record));
+    let (definitions, others): (Vec<_>, Vec<_>) =
+        translation.records.iter().partition(|record| is_definition(&record.events[0].new));
     for record in definitions {
         writer.carried(record, added.events_of(record)).await?;
     }
@@ -101,10 +102,4 @@ impl Writer<'_> {
         let events: Vec<Attested<Event>> = events.into_iter().map(|event| Attested::opt(event.clone(), None)).collect();
         self.node.import_events(&events).await.map_err(Box::new)
     }
-}
-
-/// Whether the record is one of the catalog's.
-fn is_definition(record: &CarriedRecord) -> bool {
-    let mut components = record.events[0].new.operations().memberships();
-    components.any(|Membership::Add(component)| matches!(component, ComponentId::System(_)))
 }

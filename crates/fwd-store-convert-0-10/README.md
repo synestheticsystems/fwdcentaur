@@ -217,8 +217,12 @@ holds' times: a list that goes by a table has them after what was there.
 The store is then read back through the engine. It must hold the events that were written and no others, each
 record with the head and the components that its events give, and as many records and events as were counted
 from the old records and the holds; every state must decode, and every value name the event that wrote it; and
-no table or column may have an id for its name. A warning of Ankurah's while it writes or reads fails the run.
-At the end SQLite checks the file, which is then the whole store: no write-ahead log is left beside it.
+no table or column may have an id for its name. The events of each record are also replayed in a new node, in
+memory and in the order in which Ankurah's own tool replays them, and what the record holds must be what that
+gives, byte for byte. So a store is refused here that the tool would refuse, for a text that says the same in
+other bytes too: one that two events changed without knowing of each other can come out so. The refusal names
+the record and the backend. A warning of Ankurah's while it writes or reads fails the run. At the end SQLite
+checks the file, which is then the whole store: no write-ahead log is left beside it.
 
 ## Where things are
 

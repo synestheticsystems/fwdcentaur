@@ -93,3 +93,28 @@ fn a_record_whose_row_is_put_in_its_place_keeps_the_bytes_that_its_events_gave_i
         }
     }
 }
+
+/// The engine reads both without an error. The first says the same as the state that was written, and the second
+/// lacks the texts whole.
+#[test]
+fn a_state_that_a_replay_does_not_give_to_the_byte_is_told_of_with_the_record_and_the_backend() {
+    let read_and_written_again = |buffers: &mut StateBuffers| {
+        let texts = read_and_written_again(&buffers["yrs"]);
+        buffers.0.insert("yrs".into(), texts);
+    };
+    let without_texts = |buffers: &mut StateBuffers| drop(buffers.0.remove("yrs"));
+    for change in [&read_and_written_again as &dyn Fn(&mut StateBuffers), &without_texts] {
+        let small = with_texts();
+        let north = small.new_id(small.records[0]);
+        let difference = small.difference(|store| {
+            let mut buffers = small.states().remove(&north).unwrap();
+            change(&mut buffers);
+            let give = r#"UPDATE "_ankurah_entity" SET "state_buffer" = ? WHERE "id" = ?"#;
+            store.execute(give, params![bincode::serialize(&buffers.0).unwrap(), north.to_base64()]).unwrap();
+        });
+        assert!(
+            matches!(&difference, Difference::Buffer { record, backend } if (*record, &**backend) == (north, "yrs")),
+            "{difference}"
+        );
+    }
+}
