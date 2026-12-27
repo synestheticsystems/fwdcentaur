@@ -1,8 +1,11 @@
 //! What the commands print of a message: the keys of its JSON and their values, whatever the message
-//! says or leaves out, a comment, a question of each form, a reply, one edited and one resolved; and the
-//! order in which `fwd message list` lists them, by when each was written and then by its id, since a
-//! store hands them out in no order. And what a client that holds a message hears of an edit of it.
+//! says or leaves out, a comment on each kind of record, a question of each form, a reply, one edited
+//! and one resolved; which of them `--open` lists, and how soon a forward wants a look; and the order
+//! in which `fwd message list` lists them, by when each was written and then by its id, since a store
+//! hands them out in no order. And what a client that holds a message hears of an edit of it.
 
+#[path = "../../fwd-core/tests/common/highlight.rs"]
+mod highlight;
 #[path = "../../fwd-core/tests/common/message.rs"]
 mod message;
 
@@ -18,7 +21,7 @@ use common::Scratch;
 use fwd_core::daemon::{self, Autostart, Client};
 use fwd_core::messages::{self, MessageParts};
 use fwd_core::model::{MessageRouting, PlacementView, PrincipalKind};
-use fwd_core::ops;
+use fwd_core::ops::{self, CreateDecision, CreateScope};
 use fwd_core::project::{self, Paths};
 use serde_json::{json, Value};
 use std::path::PathBuf;
@@ -116,6 +119,22 @@ async fn a_message_is_printed_with_the_same_keys_whatever_it_says() -> Result<()
     let (question, printed) = told_apart(&s.made(&["ask", "Is the backof doubled?"])?);
     let of_no_one = with(says("Is the backof doubled?", "now"), json!({"context": {"asks": "project"}}));
     assert_eq!(printed, of_no_one, "of no one in particular");
+    // Made through the client: `fwd scope create` would place the scope on the branch the test runs on,
+    // and every later command would find itself in it.
+    let scope = CreateScope { title: "Replication".into(), ..Default::default() };
+    let scope = ops::create_scope(&s.client.graph, s.ines, scope).await?.to_base64();
+    let ruling = CreateDecision { title: "Two seconds at most".into(), ..Default::default() };
+    let ruling = ops::create_decision(&s.client.graph, s.ines, ruling).await?.to_base64();
+    let lines = highlight::whole_file(&s.client.graph, s.ines).await?.to_base64();
+    for (key, on) in [("scope", &scope), ("decision", &ruling), ("anchor", &lines)] {
+        let (_, printed) = told_apart(&s.made(&["comment", on, "Is it settled?"])?);
+        let mut of_it = says("Is it settled?", "next");
+        of_it[key] = json!(on);
+        assert_eq!(printed, of_it, "a comment on a {key}");
+    }
+    let (_, printed) = told_apart(&s.made(&["--scope", &scope, "ask", "Who replays the log?"])?);
+    let context = json!({"context": {"asks": "project", "asks_scope": scope, "written_in": scope}});
+    assert_eq!(printed, with(says("Who replays the log?", "now"), context), "of a scope");
     let (reply, printed) = told_apart(&s.made(&["reply", &comment, "At two seconds."])?);
     let answering = json!({"task": task, "reply_to": comment, "thread": comment});
     assert_eq!(printed, with(says("At two seconds.", "next"), answering), "a reply, on what it answers is on");
@@ -134,6 +153,30 @@ async fn a_message_is_printed_with_the_same_keys_whatever_it_says() -> Result<()
     let listed = s.json(&["message", "list", "--on", &task])?;
     assert_eq!(listed.as_array().map(Vec::len), Some(3), "the comment and its thread: {listed}");
     assert_eq!(told_apart(&listed[0]), (comment, of_the_comment), "as it is listed");
+    Ok(())
+}
+
+/// `fwd message list --open` leaves out what is resolved and nothing else, and a message forwarded wants
+/// a look as soon as it did.
+#[tokio::test]
+async fn the_open_messages_are_listed_and_a_forward_is_as_urgent_as_what_it_forwards() -> Result<()> {
+    let s = Simulator::new().await?;
+    let task = told_apart(&s.made(&["task", "create", "Cap the backoff"])?).0;
+    let made = |args: &[&str]| -> Result<(String, Value)> { Ok(told_apart(&s.made(args)?)) };
+    let (now, _) = made(&["comment", &task, "The page is down.", "--priority", "now"])?;
+    let (later, _) = made(&["comment", &task, "Rename it one day.", "--priority", "later"])?;
+    for (forwarded, priority) in [(&now, "now"), (&later, "later")] {
+        let (_, printed) = made(&["forward", forwarded, "--to", "ines"])?;
+        assert_eq!((&printed["reply_to"], &printed["priority"]), (&json!(forwarded), &json!(priority)));
+    }
+    s.json(&["message", "resolve", &now])?;
+    let ids = |listed: Value| -> Vec<String> {
+        listed.as_array().into_iter().flatten().map(|message| told_apart(message).0).collect()
+    };
+    let mut open = ids(s.json(&["message", "list", "--on", &task])?);
+    assert_eq!(open.len(), 4, "two comments and a forward of each");
+    open.retain(|id| *id != now);
+    assert_eq!(ids(s.json(&["message", "list", "--on", &task, "--open"])?), open);
     Ok(())
 }
 
