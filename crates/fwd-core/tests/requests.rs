@@ -2,8 +2,9 @@
 //! page's are clients: one, for a record of its project read by its id (`ProjectGraph::get`),
 //! whether the read names one component of it or several, one for a record that another cites,
 //! whichever kind it proves to be (`ProjectGraph::follow_any`), one for an id a page looks for among
-//! the former ids (`ProjectGraph::renumbered_own_first`) and one more until it has learned that the
-//! node keeps any, one for each part of the records whose messages it reads together
+//! the former ids (`ProjectGraph::renumbered_own_first`), or for the start of one that a session's view
+//! is read for (`session_view::read`), and one more until it has learned that the node keeps any, one
+//! for each part of the records whose messages it reads together
 //! (`ProjectGraph::messages_about_any`), as a task's move reads the replies in its threads, and none
 //! more for each message among a principal's work (`naming::Loaded`), which tells by itself whether a
 //! migration made it, also where its task moves to another project before the next request. Every trip
@@ -31,6 +32,7 @@ use fwd_core::naming;
 use fwd_core::ops::{self, CreateDecision, CreateScope, CreateTask, MessageContext};
 use fwd_core::project::Paths;
 use fwd_core::project_graph::{Followed, ProjectGraph, Referent, IDS_PER_READ};
+use fwd_core::session_view::{self, Reader};
 use fwd_core::task_move::{self, Destination, MoveLock};
 use nobodys::nobodys;
 use serde_json::json;
@@ -250,6 +252,43 @@ async fn a_page_asks_the_daemon_for_an_id_among_the_former_ids_only_where_the_no
     let project = alpha.projects().await?.remove(0);
     let made_from_it = alpha.graph_of_project(&project);
     assert_eq!(looked_up(&made_from_it, EntityId::random()).await?, (None, 1, 1), "which it knows from then on");
+    Ok(())
+}
+
+/// A session's view asks for the former ids where its reader is named by the start of an id alone: in one
+/// request, and one before it, whether the node keeps any, until that has been answered yes. For a name,
+/// a principal's whole present id and this machine's identity it asks nothing of them. What the view says
+/// would not tell, since it is the same where they are asked for and left unused; and the page, which names
+/// its reader by a whole id, reads the view again at each change.
+#[tokio::test]
+async fn a_sessions_view_asks_the_daemon_for_former_ids_for_the_start_of_an_id_alone() -> Result<()> {
+    let daemon = durable::open(SqliteStorageEngine::open_in_memory().await?).await?;
+    let uuid = uuid::Uuid::new_v4();
+    let hosted = ProjectGraph::ensure(daemon.context_async(DEFAULT_CONTEXT).await?, uuid, "alpha").await?;
+    let ines = ops::ensure_principal(&hosted, "ines-w", "Ines", PrincipalKind::Human, None).await?;
+    let trx = hosted.begin();
+    trx.create(&FormerId { project: hosted.project(), former: EntityId::random().to_base64(), record: ines }).await?;
+    trx.commit().await?;
+
+    let client = Node::new(Arc::new(SqliteStorageEngine::open_in_memory().await?), PermissiveAgent::new());
+    let asked = join(&client, &daemon).await?;
+    let alpha = ProjectGraph::open(client.context_async(DEFAULT_CONTEXT).await?, uuid).await?;
+    let whole = ines.to_base64();
+    // The components' own registrations are asked for with the first read of each, so that comes before.
+    alpha.all::<FormerIdView>().await?;
+    session_view::read(&alpha, "s1", Reader::Identity("ines-w")).await?;
+    let requests = async |reader: Reader<'_>| {
+        let before = (asked.in_all(), asked.times_by("former"));
+        session_view::read(&alpha, "s1", reader).await?;
+        anyhow::Ok((asked.in_all() - before.0, asked.times_by("former") - before.1))
+    };
+    let (view, by_former_id) = requests(Reader::Identity("ines-w")).await?;
+    assert_eq!(by_former_id, 0, "for the identity");
+    assert_eq!(requests(Reader::Named("ines-w")).await?, (view, 0), "for a name");
+    assert_eq!(requests(Reader::Named(&whole)).await?, (view, 0), "for a whole present id");
+    let start = Reader::Named(&whole[..8]);
+    assert_eq!(requests(start).await?, (view + 2, 1), "for the start of an id, whether any is kept and which");
+    assert_eq!(requests(start).await?, (view + 1, 1), "and for each later one, which");
     Ok(())
 }
 
