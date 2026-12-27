@@ -293,7 +293,8 @@ fn a_run_that_is_asked_to_end_at_any_step_leaves_nothing() {
 #[test]
 fn a_run_that_is_asked_to_end_while_the_store_is_read_does_not_go_on_to_work_out_what_it_becomes() {
     let [old_fwd, judge] = plain();
-    let asked = Asked::small(old_fwd, judge);
+    // A store that would be refused as soon as that is worked out, so that the refusal would tell of it.
+    let asked = Asked::on("unmigrated", old_fwd, judge);
     let is_read = || asked.given.report.join(TEXT).exists();
     let stopped = convert(&asked.given, Stop::when(&is_read)).unwrap_err().to_string();
     assert_eq!(stopped, "the run was asked to end before it was done");
