@@ -9,6 +9,7 @@ use rusqlite::types::Value as Sql;
 use rusqlite::{Connection, OpenFlags, Row};
 
 use super::id::Id;
+use crate::findings::Side;
 
 const META: &str = "_ankurah_meta";
 const COMPONENT_TABLES: &str = "_ankurah_sqlite_model_map";
@@ -16,11 +17,11 @@ const PROPERTY_COLUMNS: &str = "_ankurah_sqlite_column_map";
 const RECORDS: &str = "_ankurah_entity";
 const EVENTS: &str = "_ankurah_event";
 const MEMBERSHIPS: &str = "_ankurah_entity_model";
-/// The new engine's ordered maps, which nothing of fwd's asks for.
+/// The ordered maps, which the new engine alone has and nothing of fwd's asks for.
 const MAPS: &str = "_ankurah_map";
 
-/// The tables an engine keeps beside the ones it makes for components.
-const FIXED_TABLES: [&str; 7] = [META, COMPONENT_TABLES, PROPERTY_COLUMNS, RECORDS, EVENTS, MEMBERSHIPS, MAPS];
+/// The tables that either engine keeps beside the ones it makes for components.
+const FIXED_TABLES: [&str; 6] = [META, COMPONENT_TABLES, PROPERTY_COLUMNS, RECORDS, EVENTS, MEMBERSHIPS];
 
 /// What both Ankurahs write into a store they make, and refuse a store without.
 const PROTOCOL_VERSION: &str = "1";
@@ -133,12 +134,12 @@ impl StoreFile {
         self.rows(&query, |row| Ok(ColumnRow { component: row.get(0)?, property: row.get(1)?, column: row.get(2)? }))
     }
 
-    /// The tables that are none of the engine's fixed ones.
-    pub fn other_tables(&self) -> Result<BTreeSet<String>, FileError> {
+    /// The tables that are none of the fixed ones of the engine that a store of this side is kept by.
+    pub fn other_tables(&self, side: Side) -> Result<BTreeSet<String>, FileError> {
         let query =
             r#"SELECT "name" FROM "sqlite_master" WHERE "type" = 'table' AND "name" NOT LIKE 'sqlite\_%' ESCAPE '\'"#;
         let mut tables: BTreeSet<String> = self.rows(query, |row| row.get(0))?.into_iter().collect();
-        tables.retain(|name| !FIXED_TABLES.contains(&name.as_str()));
+        tables.retain(|name| !FIXED_TABLES.contains(&name.as_str()) && (side == Side::Old || name != MAPS));
         Ok(tables)
     }
 

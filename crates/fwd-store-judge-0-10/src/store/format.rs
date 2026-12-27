@@ -84,7 +84,7 @@ pub fn read<F: Format>(file: &StoreFile, side: Side, findings: &mut Findings) ->
         }
     }
     let mut tables = BTreeMap::new();
-    let present = file.other_tables()?;
+    let present = file.other_tables(side)?;
     for (key, name) in file.component_tables()? {
         let component = match F::component(&key) {
             Ok(component) => component,

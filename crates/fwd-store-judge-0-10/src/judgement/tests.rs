@@ -83,6 +83,21 @@ fn nothing_is_compared_with_an_old_store_that_does_not_hold_together() {
 }
 
 #[test]
+fn a_table_that_the_old_engine_does_not_have_is_a_fault_of_the_old_store() {
+    for (table, sql) in [
+        ("stray", r#"CREATE TABLE "stray" ("id" TEXT)"#),
+        // The ordered maps, which the new engine alone keeps.
+        ("_ankurah_map", r#"CREATE TABLE "_ankurah_map" ("map" TEXT); INSERT INTO "_ankurah_map" VALUES ('m')"#),
+    ] {
+        let pair = PairOfFolders::copied();
+        run_sql(&pair.old_store(), sql);
+        let judgement = pair.judged();
+        let found: Vec<_> = judgement.findings.iter().map(|found| (found.check, found.name.as_deref())).collect();
+        assert_eq!(found, [(Check::TableOfNoComponent, Some(table))]);
+    }
+}
+
+#[test]
 fn there_is_no_judgement_on_a_folder_that_did_not_stay_as_it_was() {
     let write = |store: &Path| run_sql(store, r#"INSERT INTO "_ankurah_meta" VALUES ('more', 'x')"#);
     let old_written = refused_after(|pair| write(&pair.old_store()));

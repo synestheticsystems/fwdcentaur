@@ -13,7 +13,7 @@ use crate::store::{
 /// Whether every table is the engine's or a component's, in a store of either format.
 pub fn check_tables(store: &Store, file: &StoreFile, side: Side, findings: &mut Findings) -> Result<(), FileError> {
     let named: BTreeSet<&str> = store.tables.values().map(|table| table.name.as_str()).collect();
-    for table in file.other_tables()? {
+    for table in file.other_tables(side)? {
         if !named.contains(table.as_str()) {
             findings.in_store(Check::TableOfNoComponent, side, None, Some(table));
         }
