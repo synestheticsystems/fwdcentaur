@@ -151,10 +151,10 @@ hand, and move no folder: after a `forward` the original is at `$data.c8df01cc`.
 Make [the check](#check-what-the-daemon-hosts) by hand, and then:
 
 - It finds no fault: the switch is done, and nothing more is to be done.
-- It finds a fault after a `forward`: whether to go back is your decision. The command for it is the script's last
-  line, with the folders of this run: `cutover.py back --hop ankurah-0.10` and what stands after that. What was
-  written since the switch is then only in `$data.ankurah-0.10`, so stop the sessions from writing while you
-  decide. `back` needs a daemon that answers. Where the new one does not even start any more,
+- It finds a fault after a `forward`: whether to go back is your decision. The command for it, with the folders of
+  this run, stands in the script's last lines after `going back is your decision:`, from `python3` to the end of the
+  line. What was written since the switch is then only in `$data.ankurah-0.10`, so stop the sessions from writing
+  while you decide. `back` needs a daemon that answers. Where the new one does not even start any more,
   [undo `forward`](#undo-forward) by hand.
 - It finds a fault after a `back`: leave everything as it is, and ask.
 

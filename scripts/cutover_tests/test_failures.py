@@ -93,6 +93,8 @@ class RunsThatFail(CutoverTest):
                     }[direction]
                     self.assertIn(f"{in_place} is in place and serving", ended.said)
                     self.assertIn(what_next, ended.said)
+                    if direction == "forward":
+                        self.assert_said_as_the_steps_by_hand_have_it("going back is your decision:", ended.said, "When it failed after the switch")
                     self.assert_rests(machine, changes[-1][2], serving=build)
 
     def test_a_write_made_before_the_script_saw_the_daemon_answer_is_kept_by_the_undo(self):
