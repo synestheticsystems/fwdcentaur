@@ -30,7 +30,7 @@
 use crate::followed::Answer;
 use crate::referents::Mode;
 use crate::route::{self, Route};
-use crate::scope_filter::ScopeChoice;
+use crate::scope_filter::{PageScope, ScopeChoice};
 use crate::session::{self, graph};
 use crate::{fmt, keys, labels, message_row, modes, panel, references, store};
 use ankurah::error::RetrievalError;
@@ -478,9 +478,10 @@ impl Draft {
 
 /// The panel's form. `scope` is the scope the Tasks page's list keeps, the header's selector's
 /// choice, which the task made is worked in when it is one scope ([`spec`]) and which the page keeps
-/// once the task is made; until the page has it, no task is made ([`chosen_scope`]).
+/// once the task is made, unless it lists by it only for now; until the page has it, no task is made
+/// ([`chosen_scope`]).
 #[component]
-pub fn NewTask(draft: Draft, scope: Memo<Option<ScopeChoice>>) -> impl IntoView {
+pub fn NewTask(draft: Draft, scope: PageScope) -> impl IntoView {
     let error = RwSignal::new(None::<String>);
     let busy = RwSignal::new(false);
     let create = move || {
@@ -488,19 +489,20 @@ pub fn NewTask(draft: Draft, scope: Memo<Option<ScopeChoice>>) -> impl IntoView 
         if busy.get_untracked() {
             return;
         }
-        let scope = match chosen_scope(scope.get_untracked()) {
-            Ok(scope) => scope,
+        let worked_in = match chosen_scope(scope.listed.get_untracked()) {
+            Ok(choice) => choice,
             Err(why) => {
                 error.set(Some(why));
                 return;
             }
         };
+        let linked = scope.linked.get_untracked();
         let filled = draft.read();
         busy.set(true);
         spawn_local(async move {
             // The names typed into the pickers are read once the daemon has answered for them.
             let spec = match known(&filled.typed()).await {
-                Ok(known) => spec(&filled, &known, scope),
+                Ok(known) => spec(&filled, &known, worked_in),
                 Err(why) => Err(why),
             };
             let made = match spec {
@@ -513,7 +515,7 @@ pub fn NewTask(draft: Draft, scope: Memo<Option<ScopeChoice>>) -> impl IntoView 
                     session::wrote(me);
                     error.try_set(None);
                     draft.clear();
-                    route::go(Route::tasks(Some(id), Some(scope)));
+                    route::go(Route::tasks(Some(id), linked));
                 }
                 Err(why) => {
                     error.try_set(Some(why));
@@ -555,7 +557,7 @@ pub fn NewTask(draft: Draft, scope: Memo<Option<ScopeChoice>>) -> impl IntoView 
     view! {
         <div class="detail new-task" node_ref=pane on:keydown=on_key>
             <button class="btn subtle panel-close" title="Close the form; what is written stays until it is cleared"
-                on:click=move |_| route::go(Route::tasks(None, scope.get_untracked()))>"Close"</button>
+                on:click=move |_| route::go(Route::tasks(None, scope.linked.get_untracked()))>"Close"</button>
             <header class="detail-head">
                 <h3>"New task"</h3>
                 <div class="muted">{move || format!("created by {}, who the page acts as", who())}</div>

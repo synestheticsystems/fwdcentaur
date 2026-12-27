@@ -37,7 +37,7 @@ use crate::cards::{self, Item, Marks, Notifications, Page};
 use crate::empty::{Empty, Nothing};
 use crate::referents::Models;
 use crate::route::{self, Route};
-use crate::scope_filter::ScopeChoice;
+use crate::scope_filter::{PageScope, ScopeChoice};
 use crate::thread::{self, Model, OpenQueries, ThreadState};
 use crate::whose::{self, Found, WhosePicker};
 use crate::{ask, session, store};
@@ -56,17 +56,13 @@ const HINT: &str =
 
 /// The questions asked of the principal `whose` names, from the route (`whose.rs`), or of the
 /// acting principal when it names none; `routed` is the question the route selects, and `scope`
-/// the scope the questions are about, the page's choice (`scope_filter::follow`): none until the
-/// page has picked the one it opens on, or while it cannot tell which one its address names.
+/// the scope the questions are about, the page's choice (`scope_filter::follow`).
 #[component]
-pub fn Questions(
-    routed: Memo<Option<EntityId>>,
-    whose: Memo<Option<String>>,
-    scope: Memo<Option<ScopeChoice>>,
-) -> impl IntoView {
+pub fn Questions(routed: Memo<Option<EntityId>>, whose: Memo<Option<String>>, scope: PageScope) -> impl IntoView {
     let found = whose::found(whose);
-    let choose =
-        Callback::new(move |whose| route::go(Route::Questions { question: None, whose, scope: scope.get_untracked() }));
+    let choose = Callback::new(move |whose| {
+        route::go(Route::Questions { question: None, whose, scope: scope.linked.get_untracked() })
+    });
     move || {
         let me = session::acting().get()?.id();
         Some(match found.get() {
@@ -84,7 +80,7 @@ fn QuestionsFor(
     me: EntityId,
     whose: EntityId,
     routed: Memo<Option<EntityId>>,
-    scope: Memo<Option<ScopeChoice>>,
+    scope: PageScope,
     choose: Callback<Option<String>>,
 ) -> impl IntoView {
     let open_only = RwSignal::new(true);
@@ -108,13 +104,13 @@ fn QuestionsFor(
     // With "open only", the selected card stays until the selection moves on, so resolving it
     // does not pull it away. None while the page picks the scope it opens on.
     let groups = Memo::new(move |_| {
-        let Some(choice) = scope.get() else { return Vec::new() };
+        let Some(choice) = scope.listed.get() else { return Vec::new() };
         let kept = Kept { whom: asked.get(), front: FrontLines::now(), open_only: open_only.get(), choice };
         questions.with(|questions| kept.listed(questions, chosen()))
     });
     // How many questions asked of `whose` the scope leaves out.
     let left_out = Memo::new(move |_| {
-        let Some(choice) = scope.get() else { return 0 };
+        let Some(choice) = scope.listed.get() else { return 0 };
         let kept = Kept { whom: asked.get(), front: FrontLines::now(), open_only: open_only.get(), choice };
         questions.with(|questions| kept.left_out(questions, chosen()))
     });
@@ -132,7 +128,10 @@ fn QuestionsFor(
     };
     // The questions come from the page's standing message query, so the first selection waits
     // for the daemon's answer to it, as the inbox's does, and for the scope the page lists by.
-    cards::keep_one_selected(page, Signal::derive(move || store::standing_loaded() && scope.with(Option::is_some)));
+    cards::keep_one_selected(
+        page,
+        Signal::derive(move || store::standing_loaded() && scope.listed.with(Option::is_some)),
+    );
     cards::follow_selection(page);
     cards::listen_for_keys(page);
     // The question the route names is the one selected, each time the route names one.
@@ -145,7 +144,7 @@ fn QuestionsFor(
     // another principal's, rather than keep a card that scope leaves out (a selected card stays
     // listed whatever the filters).
     Effect::new(move |before: Option<Option<ScopeChoice>>| {
-        let now = scope.get();
+        let now = scope.listed.get();
         if before.flatten().is_some_and(|before| Some(before) != now) {
             selected.set(None);
         }
@@ -156,7 +155,7 @@ fn QuestionsFor(
     let reading = move || (!acts).then(|| whose::reading_questions(&store::handle_of(whose), &store::handle_of(me)));
     // The questions the scope leaves out, said beneath the heading, with a way to all of them.
     let outside = move || {
-        let sentence = left_out_words(left_out.get(), open_only.get(), &store::handle_of(whose), scope.get()?)?;
+        let sentence = left_out_words(left_out.get(), open_only.get(), &store::handle_of(whose), scope.listed.get()?)?;
         let every_scope = move |_| route::go(route::route().get_untracked().with_scope(ScopeChoice::All));
         Some(view! {
             <p class="left-out-note">
@@ -165,7 +164,7 @@ fn QuestionsFor(
             </p>
         })
     };
-    let nothing = Signal::derive(move || match scope.get() {
+    let nothing = Signal::derive(move || match scope.listed.get() {
         Some(_) => Nothing::Questions {
             handle: store::handle_of(whose),
             open_only: open_only.get(),
@@ -176,7 +175,7 @@ fn QuestionsFor(
     let headings = move || groups.with(|groups| groups.iter().map(|(heading, _)| *heading).collect::<Vec<_>>());
     view! {
         <section class="page questions">
-            <ask::AskBox me=me scope=scope/>
+            <ask::AskBox me=me scope=scope.listed/>
             <header class="page-head">
                 <h2>"Questions"</h2>
                 <WhosePicker me=me shown=Some(whose) hint=HINT choose=choose/>

@@ -181,8 +181,8 @@ enum RouteChoice {
     Named(ScopeChoice),
     /// A scope, by an id of which the page cannot tell yet which record it names.
     Waiting,
-    /// A scope, by an id whose read failed. It is made again when the connection comes back.
-    Failed,
+    /// A scope, by this id, whose read failed. It is made again when the connection comes back.
+    Failed(EntityId),
 }
 
 impl RouteChoice {
@@ -195,7 +195,7 @@ impl RouteChoice {
             Some(ScopeChoice::Scope(id)) => match names_now(id) {
                 NamesNow::Record(scope) => RouteChoice::Named(ScopeChoice::Scope(scope)),
                 NamesNow::Waiting => RouteChoice::Waiting,
-                NamesNow::Failed => RouteChoice::Failed,
+                NamesNow::Failed => RouteChoice::Failed(id),
             },
             Some(choice) => RouteChoice::Named(choice),
         }
@@ -228,7 +228,7 @@ fn settle(here: &Route, named: RouteChoice, kept: Option<ScopeChoice>) -> Settle
     match (named, kept) {
         (RouteChoice::Named(named), _) => Settle::Take(named),
         (RouteChoice::Waiting, _) => Settle::Stay,
-        (RouteChoice::Failed, _) => Settle::ListForNow,
+        (RouteChoice::Failed(_), _) => Settle::ListForNow,
         (RouteChoice::Unnamed, Some(kept)) => Settle::FillIn(kept),
         (RouteChoice::Unnamed, None) => Settle::Pick,
     }
@@ -243,15 +243,40 @@ fn lists_by(named: RouteChoice, kept: Option<ScopeChoice>, for_now: Option<Scope
     match named {
         RouteChoice::Named(named) => Some(named),
         RouteChoice::Waiting => None,
-        RouteChoice::Failed => for_now,
+        RouteChoice::Failed(_) => for_now,
         RouteChoice::Unnamed => kept.or(for_now),
     }
 }
 
+/// The choice a link to one of the four pages carries from a route that names `named`: the one the
+/// page lists by ([`lists_by`]) where that is the route's or the page's own, `kept`. One the page
+/// lists by only for now is in no link, since the page a link leads to takes the choice its route
+/// names for its own. Where the read of the scope the route names failed, a link carries that scope
+/// by the id the route has, so that the next page asks for it again; where the route names none, a
+/// link carries none, and the next page picks.
+fn links_carry(named: RouteChoice, kept: Option<ScopeChoice>) -> Option<ScopeChoice> {
+    match named {
+        RouteChoice::Named(named) => Some(named),
+        RouteChoice::Waiting => None,
+        RouteChoice::Failed(scope) => Some(ScopeChoice::Scope(scope)),
+        RouteChoice::Unnamed => kept,
+    }
+}
+
+/// The scope choice as the page showing uses it ([`follow`]). The two differ only while the page
+/// lists by a choice for now, where a read failed.
+#[derive(Clone, Copy)]
+pub struct PageScope {
+    /// The choice the page lists by, which the header's select shows: none while the page has yet to
+    /// pick the one it opens on, or cannot tell which one its address names.
+    pub listed: Memo<Option<ScopeChoice>>,
+    /// The choice a link to one of the four pages carries ([`links_carry`]).
+    pub linked: Memo<Option<ScopeChoice>>,
+}
+
 /// Keeps the page's scope choice as the route changes, and answers the choice the page showing
-/// lists by ([`lists_by`]), which the header's links and select show on every page. A choice the
-/// route names is the page's from then on, once the page can tell which scope it is
-/// ([`RouteChoice`]). A route of the four pages that names none takes the page's choice, which the
+/// lists by and the one its links carry ([`PageScope`]), on every page. A choice the route names is
+/// the page's from then on, once the page can tell which scope it is ([`RouteChoice`]). A route of the four pages that names none takes the page's choice, which the
 /// page puts in it in place of the route that named none, without a new step in the browser's
 /// history, so a reload and a link copied from the address bar keep it; while the page has none
 /// yet, it picks the one it opens on ([`start_on`]) once the daemon has answered the standing
@@ -260,7 +285,7 @@ fn lists_by(named: RouteChoice, kept: Option<ScopeChoice>, for_now: Option<Scope
 /// for failed, it lists by [`opening_scope`], and keeps that nowhere, until the read is made again
 /// as the connection comes back; and so where it would pick from the project's relations and they did
 /// not load, until they have. Called once, by the shell.
-pub fn follow(route: ArcRwSignal<Route>) -> Memo<Option<ScopeChoice>> {
+pub fn follow(route: ArcRwSignal<Route>) -> PageScope {
     let kept = RwSignal::from(kept());
     // What the page lists by where a read its choice waits for failed ([`lists_by`]).
     let for_now = RwSignal::new(None::<ScopeChoice>);
@@ -298,7 +323,10 @@ pub fn follow(route: ArcRwSignal<Route>) -> Memo<Option<ScopeChoice>> {
             Settle::ListForNow => for_now.set(Some(opening())),
         }
     });
-    Memo::new(move |_| lists_by(named.get(), kept.get(), for_now.get()))
+    PageScope {
+        listed: Memo::new(move |_| lists_by(named.get(), kept.get(), for_now.get())),
+        linked: Memo::new(move |_| links_carry(named.get(), kept.get())),
+    }
 }
 
 /// The record a route names that has a say in the scope the page opens on. A question has none: it
@@ -454,7 +482,10 @@ fn starting_scope(scopes: &[ScopeFacts], working: &[(i64, EntityId)]) -> ScopeCh
 #[cfg(test)]
 mod tests {
     use super::ScopeChoice::{self, *};
-    use super::{lists_by, name, start_on, starting_scope, Keeps, RouteChoice, RouteRecord, ScopeFacts, Settle, Start};
+    use super::{
+        links_carry, lists_by, name, start_on, starting_scope, Keeps, RouteChoice, RouteRecord, ScopeFacts, Settle,
+        Start,
+    };
     use crate::followed::Answer;
     use crate::route::{Route, ScopePanel};
     use crate::store::NamesNow;
@@ -695,6 +726,7 @@ mod tests {
             for kept in [None, Some(before)] {
                 assert_eq!(super::settle(&here, named, kept), Settle::Stay, "{} {kept:?}", here.hash());
                 assert_eq!(lists_by(named, kept, Some(before)), None, "{} {kept:?}", here.hash());
+                assert_eq!(links_carry(named, kept), None, "{} {kept:?}", here.hash());
             }
         }
     }
@@ -741,6 +773,30 @@ mod tests {
         assert_eq!(lists_by(RouteChoice::Unnamed, kept, for_now), kept);
         assert_eq!(lists_by(RouteChoice::Unnamed, None, for_now), for_now);
         assert_eq!(lists_by(RouteChoice::Unnamed, None, None), None, "the page has yet to pick");
+    }
+
+    /// A choice the page lists by only for now is in no link, or the page it leads to would keep it: a
+    /// link carries the scope the address names, by the id whose read failed, which the next page asks
+    /// about again, and from an address that names none it carries none, so that the next page picks.
+    /// Any other choice the page lists by goes along.
+    #[test]
+    fn a_link_carries_the_choice_the_address_names_or_the_pages_own_and_not_the_one_for_now() {
+        let (task, former, now) = (id(20), id(40), id(2));
+        for here in naming_the_scope_by(former) {
+            let failed = RouteChoice::of(&here, |_| NamesNow::Failed);
+            for kept in [None, Some(Scope(id(3)))] {
+                let carried = links_carry(failed, kept);
+                assert_eq!(carried, Some(Scope(former)), "{} {kept:?}", here.hash());
+                let named = RouteChoice::of(&Route::tasks(Some(task), carried), |_| NamesNow::Record(now));
+                assert_eq!(named, RouteChoice::Named(Scope(now)), "{} {kept:?}", here.hash());
+            }
+        }
+        let carried = links_carry(RouteChoice::Unnamed, None);
+        assert_eq!(carried, None, "listed by the one for now alone");
+        assert_eq!(settle(&Route::tasks(Some(task), carried), None), Settle::Pick);
+        let (kept, named) = (Some(Scope(id(3))), Scope(now));
+        assert_eq!(links_carry(RouteChoice::Unnamed, kept), kept);
+        assert_eq!(links_carry(RouteChoice::Named(named), kept), Some(named));
     }
 
     #[test]

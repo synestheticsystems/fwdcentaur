@@ -25,7 +25,7 @@ use crate::lozenges::Facet;
 use crate::panel::{FullScreenToggle, PanelEdge, PanelSize};
 use crate::referents::Models;
 use crate::route::{self, Route};
-use crate::scope_filter::ScopeChoice;
+use crate::scope_filter::{PageScope, ScopeChoice};
 use crate::session::{self, graph};
 use crate::steps::{self, Steps};
 use crate::thread::{self, Hooks, Model, ThreadState};
@@ -52,14 +52,9 @@ const PANEL_WIDTH: &str = "fwd.web.task-panel-width";
 /// left edge sets its width (`panel.rs`); the route stays what it was. In the VS Code webview a
 /// task's panel opens filling the page, with a Back control that returns to where the task was
 /// opened from (`back.rs`). `scope` is the scope the list keeps the tasks of, the page's choice
-/// (`scope_filter::follow`): none until the page has picked the one it opens on, or while it
-/// cannot tell which one its address names.
+/// (`scope_filter::follow`).
 #[component]
-pub fn TasksPage(
-    selected: Memo<Option<EntityId>>,
-    scope: Memo<Option<ScopeChoice>>,
-    new_task: Memo<bool>,
-) -> impl IntoView {
+pub fn TasksPage(selected: Memo<Option<EntityId>>, scope: PageScope, new_task: Memo<bool>) -> impl IntoView {
     let size = PanelSize::new(PANEL_WIDTH);
     let back = session::locked().then(|| back::follow(size, selected, scope));
     // What was written for a new task, kept while the panel shows a task and back.
@@ -137,7 +132,7 @@ fn list_order(
 }
 
 #[component]
-fn TaskList(selected: Memo<Option<EntityId>>, scope: Memo<Option<ScopeChoice>>) -> impl IntoView {
+fn TaskList(selected: Memo<Option<EntityId>>, scope: PageScope) -> impl IntoView {
     // The filters as the list was left, when Back in the VS Code webview is bringing the page back
     // from another page; else as a visit starts (`page_state.rs`). The list keeps them there as
     // they change.
@@ -160,7 +155,7 @@ fn TaskList(selected: Memo<Option<EntityId>>, scope: Memo<Option<ScopeChoice>>) 
     });
     // None while the page picks the scope it opens on.
     let rows = move || {
-        let wanted_scope = scope.get()?;
+        let wanted_scope = scope.listed.get()?;
         let tasks = store::tasks();
         let messages = store::messages();
         let progress = steps::progress_by_task();
@@ -240,7 +235,7 @@ fn TaskList(selected: Memo<Option<EntityId>>, scope: Memo<Option<ScopeChoice>>) 
         <header class="page-head">
             <h2>"Tasks"</h2>
             <button class="btn primary" title="Write a task with every field fwd task create takes but its not-before date"
-                on:click=move |_| route::go(Route::NewTask { scope: scope.get_untracked() })>"New task"</button>
+                on:click=move |_| route::go(Route::NewTask { scope: scope.linked.get_untracked() })>"New task"</button>
             <input class="search" type="search" placeholder="filter by title" prop:value=move || search.get()
                 on:input=move |ev| search.set(event_target_value(&ev))/>
             <labels::LabelFilter chosen=label/>
@@ -262,14 +257,15 @@ fn TaskList(selected: Memo<Option<EntityId>>, scope: Memo<Option<ScopeChoice>>) 
         </header>
         // The scope the list is filtered to: its line, what names it and a link to its panel.
         {move || {
-            scope.get().and_then(ScopeChoice::scope).map(|s| view! { <div class="scope-head">{scope_row::heading(s)}</div> })
+            let chosen = scope.listed.get().and_then(ScopeChoice::scope);
+            chosen.map(|s| view! { <div class="scope-head">{scope_row::heading(s)}</div> })
         }}
         {list}
     }
 }
 
 /// One task's line; a click on it opens the task's panel, the list keeping its scope filter.
-fn task_line(r: Row, selected: Memo<Option<EntityId>>, scope: Memo<Option<ScopeChoice>>) -> impl IntoView {
+fn task_line(r: Row, selected: Memo<Option<EntityId>>, scope: PageScope) -> impl IntoView {
     let id = r.id;
     let steps = r.steps.map(|(done, total)| {
         let words = steps::progress_words((done, total));
@@ -277,7 +273,7 @@ fn task_line(r: Row, selected: Memo<Option<EntityId>>, scope: Memo<Option<ScopeC
     });
     view! {
         <tr class="row" class:selected=move || selected.get() == Some(id)
-            on:click=move |_| route::go(Route::tasks(Some(id), scope.get_untracked()))>
+            on:click=move |_| route::go(Route::tasks(Some(id), scope.linked.get_untracked()))>
             // Each cell names its field, which a narrow page shows beside it once the rows stack
             // (app.css).
             <td class="title">{r.title}{labels::pills(r.labels)}{steps}</td>

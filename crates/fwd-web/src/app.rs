@@ -8,7 +8,7 @@
 
 use crate::cards::Notifications;
 use crate::route::{self, Route};
-use crate::scope_filter::{self, HeaderScope, ScopeChoice};
+use crate::scope_filter::{self, HeaderScope, PageScope};
 use crate::session::{self, graph};
 use crate::{anchors, companion, decisions, graph, inbox, lozenges, questions, scopes, tasks};
 use crate::{clock, fmt, speech, store, waiting};
@@ -62,8 +62,7 @@ fn Shell() -> impl IntoView {
         }
     });
     // The scope the Questions, Tasks, Decisions and Graph pages list by, one choice for the four,
-    // which each of their routes carries: none until the page has picked the one it opens on, or
-    // while it cannot tell which one its address names.
+    // which each of their routes carries, and the one the links to them carry.
     let scope = scope_filter::follow(route.clone());
     // A route naming an id a record had before it was renumbered, from a bookmark or a note, is
     // put in place of by the route naming the record now, as the daemon answers for each id of the
@@ -129,7 +128,7 @@ fn Shell() -> impl IntoView {
                     "scopes" => view! { <scopes::Scopes panel=scope_panel/> }.into_any(),
                     "questions" => view! { <questions::Questions routed=question whose=whose scope=scope/> }.into_any(),
                     "anchors" => view! { <anchors::AnchorPage id=anchor/> }.into_any(),
-                    _ => view! { <inbox::Inbox whose=whose scope=scope/> }.into_any(),
+                    _ => view! { <inbox::Inbox whose=whose scope=scope.listed/> }.into_any(),
                 }}
             </main>
             <lozenges::LozengePreview/>
@@ -138,17 +137,17 @@ fn Shell() -> impl IntoView {
     .into_any()
 }
 
-/// The top bar. `scope` is the scope the Questions, Tasks, Decisions and Graph pages list by, which
+/// The top bar. `scope` is the scope choice of the Questions, Tasks, Decisions and Graph pages, which
 /// the select after the project's shows and the nav's links to those pages carry, so that it
 /// follows the person from one to another, through the Inbox and the Scopes page too.
 #[component]
-fn Header(scope: Memo<Option<ScopeChoice>>) -> impl IntoView {
+fn Header(scope: PageScope) -> impl IntoView {
     view! {
         <header class="topbar">
             <div class="brand">
                 <span class="mark">"fwd"</span>
                 <ProjectPicker/>
-                <HeaderScope chosen=scope/>
+                <HeaderScope chosen=scope.listed/>
             </div>
             <nav class="nav">
                 <NavLink to=Route::inbox() label="Inbox" scope=scope/>
@@ -210,12 +209,12 @@ pub fn NewerBuild() -> impl IntoView {
 }
 
 /// A link in the nav to the page `to` leads to, naming no task and no one else's page: with the
-/// page's scope choice, `scope`, when the page lists by scope and the page has one.
+/// scope choice links carry, when that page lists by scope and there is one.
 #[component]
-fn NavLink(to: Route, label: &'static str, scope: Memo<Option<ScopeChoice>>) -> impl IntoView {
+fn NavLink(to: Route, label: &'static str, scope: PageScope) -> impl IntoView {
     let route = route::route();
     let section = to.section();
-    let href = move || scope.get().map_or_else(|| to.hash(), |choice| to.with_scope(choice).hash());
+    let href = move || scope.linked.get().map_or_else(|| to.hash(), |choice| to.with_scope(choice).hash());
     view! {
         <a href=href class="navlink" class:active=move || route.get().section() == section>{label}</a>
     }

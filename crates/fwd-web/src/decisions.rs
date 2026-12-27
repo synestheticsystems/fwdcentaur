@@ -32,7 +32,7 @@ use crate::fmt::CopyId;
 use crate::panel::{FullScreenToggle, PanelEdge, PanelSize};
 use crate::referents::{Mode, Models};
 use crate::route::{self, Route};
-use crate::scope_filter::{self, ScopeChoice};
+use crate::scope_filter::{self, PageScope, ScopeChoice};
 use crate::session::graph;
 use crate::thread::{self, Hooks, Model, OpenQueries, ThreadState};
 use crate::{back, decision_row, fmt, keys, lozenges, modes, page_state, session, store};
@@ -146,10 +146,9 @@ fn snapshot() -> Vec<Listed> {
 /// panel of the decision the route selects. At every width a button lets the panel fill the page,
 /// the list hidden, and beside the list dragging the panel's left edge sets its width
 /// (`panel.rs`); the route stays what it was. `scope` is the scope whose rulings the list keeps
-/// with the project's, the page's choice (`scope_filter::follow`): none until the page has picked
-/// the one it opens on, or while it cannot tell which one its address names.
+/// with the project's, the page's choice (`scope_filter::follow`).
 #[component]
-pub fn DecisionsPage(selected: Memo<Option<EntityId>>, scope: Memo<Option<ScopeChoice>>) -> impl IntoView {
+pub fn DecisionsPage(selected: Memo<Option<EntityId>>, scope: PageScope) -> impl IntoView {
     let size = PanelSize::new(PANEL_WIDTH);
     // In the VS Code webview a decision opened from a task's panel fills the page, with Back to the
     // task, and one opened from that decision's panel has Back to it (`back.rs`; task toDjwytu,
@@ -199,11 +198,7 @@ pub fn DecisionsPage(selected: Memo<Option<EntityId>>, scope: Memo<Option<ScopeC
 /// The list of decisions and its filters. `full` is whether the decision panel fills the page,
 /// the list hidden.
 #[component]
-fn DecisionList(
-    selected: Memo<Option<EntityId>>,
-    scope: Memo<Option<ScopeChoice>>,
-    full: RwSignal<bool>,
-) -> impl IntoView {
+fn DecisionList(selected: Memo<Option<EntityId>>, scope: PageScope, full: RwSignal<bool>) -> impl IntoView {
     // The status and area as the list was left, when Back in the VS Code webview is bringing the
     // page back from another page; else every status and every area, as a visit starts
     // (`page_state.rs`). The list keeps them there as they change.
@@ -215,7 +210,7 @@ fn DecisionList(
     });
     // None while the page picks the scope it opens on.
     let shown = Memo::new(move |_| {
-        let scope = scope.get()?;
+        let scope = scope.listed.get()?;
         Some(listed(&snapshot(), &Filter { status: status.get(), area: area.get(), scope }))
     });
     arrows_move_the_selection(shown, selected, scope, full);
@@ -282,7 +277,7 @@ fn DecisionList(
         .into_any()
     };
     // What the list holds, beside the filters.
-    let caption = move || match scope.get() {
+    let caption = move || match scope.listed.get() {
         Some(ScopeChoice::All) | None => "every ruling recorded, by number",
         Some(ScopeChoice::NoScope) => "the rulings that govern the whole project, by number",
         Some(ScopeChoice::Scope(_)) => "the rulings that govern the whole project and this scope's, by number",
@@ -327,7 +322,7 @@ fn line_id(id: EntityId) -> String {
 fn decision_line(
     (d, title): (DecisionView, TitleView),
     selected: Memo<Option<EntityId>>,
-    scope: Memo<Option<ScopeChoice>>,
+    scope: PageScope,
 ) -> impl IntoView {
     let id = d.id();
     let number = format!("D{}", d.number().unwrap_or(0));
@@ -339,7 +334,7 @@ fn decision_line(
     };
     view! {
         <tr class="row" id=line_id(id) class:selected=move || selected.get() == Some(id)
-            on:click=move |_| route::go(Route::Decisions { decision: Some(id), scope: scope.get_untracked() })>
+            on:click=move |_| route::go(Route::Decisions { decision: Some(id), scope: scope.linked.get_untracked() })>
             // Each cell but the first names its field, which a narrow page shows beside it once the
             // rows stack (app.css).
             <td class="title"><span class="decision-number">{number}</span>" "{title.title().unwrap_or_default()}</td>
@@ -376,7 +371,7 @@ fn ruled(d: &DecisionView) -> String {
 fn arrows_move_the_selection(
     shown: Memo<Option<Vec<EntityId>>>,
     selected: Memo<Option<EntityId>>,
-    scope: Memo<Option<ScopeChoice>>,
+    scope: PageScope,
     full: RwSignal<bool>,
 ) {
     let listener = window_event_listener(leptos::ev::keydown, move |ev| {
@@ -404,7 +399,7 @@ fn arrows_move_the_selection(
         };
         let Some(id) = next.and_then(|i| ids.get(i)).copied() else { return };
         ev.prevent_default();
-        route::go(Route::Decisions { decision: Some(id), scope: scope.get_untracked() });
+        route::go(Route::Decisions { decision: Some(id), scope: scope.linked.get_untracked() });
         request_animation_frame(move || {
             let line = web_sys::window().and_then(|w| w.document()).and_then(|d| d.get_element_by_id(&line_id(id)));
             if let Some(line) = line {
