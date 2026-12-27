@@ -15,8 +15,9 @@
 //! An id an entity had before it was renumbered counts as its id. The page holds no collection of
 //! those, so before a typed name is read, the daemon is asked for the project's former ids that
 //! start with it, unless something the page holds answers the name ([`known`]). The start of an id may
-//! start another's too, one the page has not loaded yet, so it is refused until the lists it is read
-//! against have loaded ([`resolve`]).
+//! start another's too, one the page has not loaded yet, and a whole id that no record the page holds
+//! has may be such a one's: either is refused until the lists it is read against have loaded
+//! ([`resolve`]).
 //!
 //! "Create task" (or Ctrl+Enter in any field) writes the task through `ops::create_task`, as
 //! `fwd task create` does, as whoever the page acts as and worked in the scope the header's
@@ -105,6 +106,13 @@ pub struct Known {
 }
 
 impl Known {
+    /// Takes in the page's list of the records of `kind`: their ids, and what the page can say of a
+    /// record of that kind that is not among them.
+    fn list(&mut self, kind: Kind, ids: impl Iterator<Item = EntityId>, answer: Answer) {
+        self.entities.extend(ids.map(|id| (id, kind)));
+        self.answers.push((kind, answer));
+    }
+
     /// The decisions that have the number `text` gives, when it reads as one (`D12`).
     fn numbered(&self, text: &str) -> Vec<EntityId> {
         match rules::decision_number(text) {
@@ -136,7 +144,7 @@ impl Known {
     /// the page holds answers it ([`Known::unanswered`]): a list that may hold what it names, of a kind
     /// the picker takes, or of the decisions where it may be the number of one, is still loading or did
     /// not load.
-    fn unread(&self, text: &str, slot: Slot) -> Option<String> {
+    fn why_not_yet(&self, text: &str, slot: Slot) -> Option<String> {
         if !ops::may_start_an_id(text) || self.unanswered(&[text]).is_empty() {
             return None;
         }
@@ -158,11 +166,11 @@ impl Known {
 /// The entity a name typed into a picker stands for, by the rule a command line runs
 /// (`ops::name_to_id`: the whole id, the start of one, six characters or more, or `D<n>` for a
 /// decision), among what the page holds of the picker's kinds, once it holds all there is of them
-/// ([`Known::unread`]). The command line takes any whole id as it is; the picker takes only one of the
-/// kinds it offers.
+/// ([`Known::why_not_yet`]). The command line takes any whole id as it is; the picker takes only one
+/// of the kinds it offers.
 pub fn resolve(text: &str, slot: Slot, known: &Known) -> Result<EntityId, String> {
     let text = text.trim();
-    if let Some(why) = known.unread(text, slot) {
+    if let Some(why) = known.why_not_yet(text, slot) {
         return Err(why);
     }
     let numbered = known.numbered(text);
@@ -239,19 +247,18 @@ fn chosen_scope(choice: Option<ScopeChoice>) -> Result<ScopeChoice, String> {
     choice.ok_or_else(|| "the page cannot tell yet which scope the task would be in: try again in a moment".into())
 }
 
-/// What the page's standing queries hold that a picker can name.
+/// What the page's standing queries hold that a picker can name, each kind's records with what the page
+/// can say of one of that kind that is not among them.
 fn held() -> Known {
     let decisions = store::decisions();
-    let mut entities: Vec<(EntityId, Kind)> = store::tasks().iter().map(|(t, _)| (t.id(), Kind::Task)).collect();
-    entities.extend(store::messages().iter().map(|(placement, _)| (placement.id(), Kind::Message)));
-    entities.extend(decisions.iter().map(|(d, _)| (d.id(), Kind::Decision)));
-    let numbers = decisions.iter().filter_map(|(d, _)| Some((d.id(), d.number().ok()?))).collect();
-    let answers = vec![
-        (Kind::Task, store::tasks_answer()),
-        (Kind::Message, store::messages_answer()),
-        (Kind::Decision, store::decisions_answer()),
-    ];
-    Known { entities, numbers, former_ids: FormerIds::default(), answers }
+    let mut held = Known {
+        numbers: decisions.iter().filter_map(|(d, _)| Some((d.id(), d.number().ok()?))).collect(),
+        ..Known::default()
+    };
+    held.list(Kind::Task, store::tasks().iter().map(|(t, _)| t.id()), store::tasks_answer());
+    held.list(Kind::Message, store::messages().iter().map(|(placement, _)| placement.id()), store::messages_answer());
+    held.list(Kind::Decision, decisions.iter().map(|(d, _)| d.id()), store::decisions_answer());
+    held
 }
 
 /// What a picker can name once the daemon has answered for the names `typed` into the pickers:
@@ -898,12 +905,12 @@ mod tests {
         assert_eq!(resolve(&cited[..6], CAME_FROM, &read(message)), Ok(message), "where a message is taken");
     }
 
-    /// The start of an id is read only against lists that have loaded, since one still loading, or that
-    /// failed, may lack a record whose id starts so too: of the kinds the picker takes and, for a name
-    /// that may be a decision's number, of the decisions. A name the page has the one answer to is not
-    /// held up, nor a form in which none is typed.
+    /// An id is read only against lists that have loaded, since one still loading, or that failed, may
+    /// lack a record whose id starts so too, or the record of a whole id: of the kinds the picker takes
+    /// and, for a name that may be a decision's number, of the decisions. A name the page has the one
+    /// answer to is not held up, nor a form in which none is typed.
     #[test]
-    fn a_start_of_an_id_is_refused_while_a_list_it_is_read_against_has_not_loaded() {
+    fn an_id_is_refused_while_a_list_that_may_have_another_answer_to_it_has_not_loaded() {
         let (held, [_, _, c, ..]) = known();
         let cited = id(40).to_base64();
         let known = |but: &[(Kind, Answer)]| Known {
@@ -930,6 +937,11 @@ mod tests {
         for whole in [&c.to_base64(), &cited] {
             assert_eq!(resolve(whole, CAME_FROM, &none_loaded), Ok(c), "{whole} is an id of one record alone");
         }
+        let unheld = id(60).to_base64();
+        let refused = resolve(&unheld, PART_OF, &known(&[(Kind::Task, Answer::Waiting)])).unwrap_err();
+        assert!(refused.contains("the project's tasks are still loading"), "it may be a task on its way: {refused}");
+        let refused = resolve(&unheld, PART_OF, &known(&[])).unwrap_err();
+        assert!(refused.contains("is not the id of a task this page holds"), "{refused}");
         let filled = Filled { title: "Cap the retry delay".into(), ..Filled::default() };
         assert!(spec(&filled, &none_loaded, ScopeChoice::All).is_ok(), "no name is typed");
 
