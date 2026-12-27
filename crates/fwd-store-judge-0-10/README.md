@@ -13,8 +13,9 @@ It ends with status 0 only if every check holds, with 1 if one does not, and wit
 It prints each check that does not hold with the number of places where it does not, and writes the whole
 into the report's folder, which it makes; the folder above it must be there. Each run is given a new one, also after
 a run that ended with 2, which may leave its folder empty: a report's folder that is there already is refused and
-left as it was, since a link in it could lead the report over one of the stores. It cannot stand in one of the two
-folders that are judged, since both are only read. Two runs on the same folders write the same report.
+left as it was, since a link in it could lead the report over one of the stores. For the same reason no file of the
+report is written over one that came into the folder since: the run ends with 2. The report cannot stand in one of the
+two folders that are judged, since both are only read. Two runs on the same folders write the same report.
 
 | File of the report | What it holds |
 | --- | --- |

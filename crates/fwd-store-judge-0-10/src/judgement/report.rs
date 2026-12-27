@@ -2,8 +2,8 @@
 //! its verdict, and writes four of its files too, in the same form, so that what the two say can be held to each
 //! other.
 
-use std::fs;
-use std::io;
+use std::fs::{self, File};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use serde_json::json;
@@ -31,7 +31,8 @@ fn of(path: &Path) -> impl FnOnce(io::Error) -> ReportError + '_ {
     move |source| ReportError::File { path: path.to_owned(), source }
 }
 
-/// The folder that a report is written into.
+/// The folder that a report is written into, by the real path that it was made at: the path as it was given may go over
+/// a link, which can lead elsewhere by the time the report is written.
 pub struct ReportFolder(PathBuf);
 
 impl ReportFolder {
@@ -49,11 +50,11 @@ impl ReportFolder {
                 return Err(ReportError::InAJudgedFolder(folder.to_owned()));
             }
         }
-        fs::create_dir(place).map_err(|source| match source.kind() {
+        fs::create_dir(&place).map_err(|source| match source.kind() {
             io::ErrorKind::AlreadyExists => ReportError::AlreadyThere(path.to_owned()),
             _ => ReportError::File { path: path.to_owned(), source },
         })?;
-        Ok(Self(path.to_owned()))
+        Ok(Self(place))
     }
 
     pub fn path(&self) -> &Path {
@@ -79,9 +80,11 @@ impl ReportFolder {
         self.file(VERDICT, &format!("{verdict}\n"))
     }
 
+    /// Makes the file anew. One that is there by now is an error and is left as it is, since it could be a judged store
+    /// by another name.
     fn file(&self, name: &str, text: &str) -> Result<(), ReportError> {
         let path = self.0.join(name);
-        fs::write(&path, text).map_err(of(&path))
+        File::create_new(&path).and_then(|mut file| file.write_all(text.as_bytes())).map_err(of(&path))
     }
 }
 

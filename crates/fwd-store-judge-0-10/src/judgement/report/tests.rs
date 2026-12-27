@@ -16,21 +16,27 @@ fn good() -> Judgement {
     Judgement { findings, counts, comparison: Some(comparison), census: Some(census) }
 }
 
+/// A folder with a store in it, to be judged beside the fixture's, and the path of that store.
+fn new_folder(scratch: &Path) -> (PathBuf, PathBuf) {
+    let folder = scratch.join("new");
+    fs::create_dir(&folder).unwrap();
+    let store = folder.join(NEW_STORE);
+    fs::write(&store, "abc").unwrap();
+    (folder, store)
+}
+
 /// Writes the report on `judgement` into a folder, with a file in the place of the new store.
 fn write(judgement: &Judgement, scratch: &Path) -> PathBuf {
-    let new = scratch.join("new");
-    fs::create_dir_all(&new).unwrap();
-    fs::write(new.join(NEW_STORE), "abc").unwrap();
+    let (new, _) = new_folder(scratch);
     let (old, report) = (fixture_folder("migrated"), scratch.join("report"));
     let folder = ReportFolder::make(&report, [&old, &new]).unwrap();
-    folder
-        .write(
-            judgement,
-            (&DataFolder::read(&old, Side::Old).unwrap(), &DataFolder::read(&new, Side::New).unwrap()),
-            &TABLE,
-        )
-        .unwrap();
+    write_into(&folder, judgement, [&old, &new]).unwrap();
     report
+}
+
+fn write_into(folder: &ReportFolder, judgement: &Judgement, [old, new]: [&Path; 2]) -> Result<(), ReportError> {
+    let folders = (&DataFolder::read(old, Side::Old).unwrap(), &DataFolder::read(new, Side::New).unwrap());
+    folder.write(judgement, folders, &TABLE)
 }
 
 /// The lines of a file of columns, without its heading.
@@ -163,4 +169,34 @@ fn a_report_folder_that_is_there_is_refused_by_whatever_name_and_nothing_is_made
         assert!(matches!(refused, Err(ReportError::AlreadyThere(found)) if found == report), "{report:?}");
     }
     assert!(!nowhere.exists() && is_empty(&there));
+}
+
+#[test]
+fn a_file_that_came_into_the_report_s_folder_is_not_written_over_though_it_is_a_judged_store() {
+    for name in ["report.txt", VERDICT] {
+        let scratch = tempfile::tempdir().unwrap();
+        let ((new, store), old) = (new_folder(scratch.path()), fixture_folder("migrated"));
+        let report = scratch.path().join("report");
+        let folder = ReportFolder::make(&report, [&old, &new]).unwrap();
+        fs::hard_link(&store, report.join(name)).unwrap();
+        let written = write_into(&folder, &good(), [&old, &new]);
+        assert_eq!(fs::read_to_string(&store).unwrap(), "abc", "the judged store, by {name}");
+        assert!(matches!(written, Err(ReportError::File { path, .. }) if path.ends_with(name)), "{name}");
+    }
+}
+
+#[test]
+fn a_report_stands_where_its_folder_was_made_though_a_link_on_the_way_leads_elsewhere_since() {
+    let scratch = tempfile::tempdir().unwrap();
+    let ((new, _), old) = (new_folder(scratch.path()), fixture_folder("migrated"));
+    let [first, second, way] = ["first", "second", "way"].map(|name| scratch.path().join(name));
+    fs::create_dir(&first).unwrap();
+    fs::create_dir_all(second.join("report")).unwrap();
+    std::os::unix::fs::symlink(&first, &way).unwrap();
+    let folder = ReportFolder::make(&way.join("report"), [&old, &new]).unwrap();
+    fs::remove_file(&way).unwrap();
+    std::os::unix::fs::symlink(&second, &way).unwrap();
+    write_into(&folder, &good(), [&old, &new]).unwrap();
+    assert!(is_empty(&second.join("report")), "the report went where the link leads now");
+    assert!(first.join("report").join(VERDICT).exists());
 }
