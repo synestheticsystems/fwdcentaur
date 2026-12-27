@@ -214,16 +214,9 @@ impl NameBox {
 /// Has the control say `why` it refused, in `refused`, or nothing more there; logs the refusal where
 /// the control is gone from the page.
 fn say_or_log(refused: RwSignal<Option<String>>, why: Option<String>) {
-    if let Some(unsaid) = say(refused, why) {
+    if let Some(unsaid) = refused.try_set(why).flatten() {
         tracing::warn!("a name or a move was refused once its control was gone from the page: {unsaid}");
     }
-}
-
-/// Has the control say `why` it refused, in `refused`, or nothing more there. Gives the refusal back
-/// where the control is gone from the page, so that nothing says it.
-#[must_use = "a refusal given back was said nowhere"]
-fn say(refused: RwSignal<Option<String>>, why: Option<String>) -> Option<String> {
-    refused.try_set(why).flatten()
 }
 
 #[cfg(test)]
@@ -441,25 +434,62 @@ mod tests {
         assert_eq!(shown(again), (true, String::new(), vec![]), "the box there is as the person left it");
     }
 
-    /// Once the panel is gone nothing on the page says why the name or the move was refused, so the
-    /// reason is given back to be logged. A move that was made leaves nothing to log, and neither does
-    /// a refusal that the box says.
+    /// Counts the warnings logged on the thread it is the subscriber of.
+    #[derive(Clone, Default)]
+    struct Warnings(Arc<AtomicU64>);
+
+    impl Warnings {
+        /// How many warnings `does` logs.
+        fn of(does: impl FnOnce()) -> u64 {
+            let warnings = Warnings::default();
+            tracing::subscriber::with_default(warnings.clone(), does);
+            warnings.0.load(Ordering::Relaxed)
+        }
+    }
+
+    impl tracing::Subscriber for Warnings {
+        fn enabled(&self, metadata: &tracing::Metadata<'_>) -> bool {
+            *metadata.level() == tracing::Level::WARN
+        }
+        fn event(&self, _: &tracing::Event<'_>) {
+            self.0.fetch_add(1, Ordering::Relaxed);
+        }
+        fn new_span(&self, _: &tracing::span::Attributes<'_>) -> tracing::span::Id {
+            tracing::span::Id::from_u64(1)
+        }
+        fn record(&self, _: &tracing::span::Id, _: &tracing::span::Record<'_>) {}
+        fn record_follows_from(&self, _: &tracing::span::Id, _: &tracing::span::Id) {}
+        fn enter(&self, _: &tracing::span::Id) {}
+        fn exit(&self, _: &tracing::span::Id) {}
+    }
+
+    /// Once the panel is gone nothing on the page says why the name or the move was refused, so each
+    /// refusal is logged, once. A name taken back or a move that was made leaves nothing to log, and
+    /// neither does a refusal that the box says.
     #[test]
-    fn a_refusal_is_given_back_to_be_logged_only_once_the_panel_that_would_say_it_is_gone() {
+    fn a_refusal_is_logged_only_once_the_panel_that_would_say_it_is_gone() {
+        let no_scope = || Err("no scope has that name".to_string());
+        let away = || Err("the daemon is away".to_string());
         let owner = Owner::new();
         owner.set();
-        let (name_box, taken) = taken();
-        let why = || Some("no scope has that name".to_string());
-        for refused in [name_box.refused_name, name_box.refused_move] {
-            assert_eq!(say(refused, why()), None);
-            assert_eq!(refused.get_untracked(), why(), "the box says it");
-        }
+        let (name_box, refused) = taken();
+        let said = Warnings::of(|| {
+            assert_eq!(name_box.answered(refused, no_scope()), None);
+            name_box.moved(away());
+        });
+        assert_eq!(said, 0, "the box says both");
+        assert_eq!(name_box.refusals(), ["no scope has that name", "the daemon is away"]);
+
+        let ((_, refused), (_, named), (dismissed, taken_back)) = (taken(), taken(), taken());
+        dismissed.dismiss();
         owner.cleanup();
-        for refused in [name_box.refused_name, name_box.refused_move] {
-            assert_eq!(say(refused, why()), why());
-            assert_eq!(say(refused, None), None, "nothing was refused");
-        }
-        assert_eq!(name_box.answered(taken, Err("no scope has that name".into())), None, "no move comes of it");
-        name_box.moved(Err("the daemon is away".into()));
+        assert_eq!(Warnings::of(|| assert_eq!(name_box.answered(refused, no_scope()), None)), 1, "a name refused");
+        assert_eq!(Warnings::of(|| name_box.moved(away())), 1, "a move refused");
+        let unrefused = Warnings::of(|| {
+            assert!(name_box.answered(named, Ok(Some(id(NAMED)))).is_some());
+            name_box.moved(Ok(()));
+            assert_eq!(dismissed.answered(taken_back, no_scope()), None);
+        });
+        assert_eq!(unrefused, 0, "a move made, and a name taken back");
     }
 }
