@@ -179,4 +179,4 @@ class DaemonsThatAreSlowToEnd(CutoverTest):
         steps = StepsByHand(self, machine)
         self.assertEqual(steps.run("Fold in a write-ahead log").splitlines()[-1], "store.sqlite")
         self.assertFalse(log.exists())
-        steps.finish("forward")
+        steps.run_again("forward")

@@ -74,10 +74,8 @@ class RunsStoppedWhileTheToolWorks(CutoverTest):
         for pid in steps.pids_still_running():
             os.kill(pid, signal.SIGKILL)
         wait_until(lambda: not any(map(is_running, tool["children"])), "the tool's children to end")
-        steps.run("Clear what the converter left", pid=tool["pid"])
-        self.assertEqual(machine.leftovers(), [])
         machine.converter_does = ""
-        steps.finish("forward")
+        steps.finish("forward", "conversion")
 
     def test_the_tool_goes_on_undisturbed_when_the_script_alone_is_killed(self):
         machine, script, tool = self.start_and_wait_for_the_tool("ankurah-0.10", "works")
@@ -91,4 +89,4 @@ class RunsStoppedWhileTheToolWorks(CutoverTest):
         self.assertEqual(steps.pids_still_running(), [])
         self.assert_rests(machine, CONVERTED)
         machine.converter_does = ""
-        steps.finish("forward")
+        steps.finish("forward", "conversion")

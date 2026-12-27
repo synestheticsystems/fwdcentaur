@@ -24,7 +24,7 @@ class RunsStopped(CutoverTest):
         self.assertEqual(ended.status, -signal.SIGKILL, ended.said)
         self.assertEqual(len(list(machine.backups.glob("*.partial"))), 1)
         self.assert_rests(machine, BEFORE_FORWARD)
-        StepsByHand(self, machine).finish("forward")
+        StepsByHand(self, machine).finish("forward", "backup")
 
     def test_a_failure_before_any_change_is_undone(self):
         for hop, direction, change, _, _ in self.changes():
@@ -78,7 +78,7 @@ class RunsStopped(CutoverTest):
                         wait_until(machine.daemon, "the daemon that the killed run started")
                     self.assert_rests(machine, standing, serving=DIRECTIONS[direction][3] if started else None)
                     if hop == "ankurah-0.10":
-                        StepsByHand(self, machine).finish(direction)
+                        StepsByHand(self, machine).finish(direction, change, side)
 
     def test_two_signals_that_come_together_are_undone_as_one(self):
         machine = self.switchable("ankurah-0.10", "forward")
@@ -97,7 +97,7 @@ class RunsStopped(CutoverTest):
                 self.assert_names_the_log_of_the_daemon_that_failed(machine, ended.said)
                 self.assert_rests(machine, before)
                 if hop == "ankurah-0.10":
-                    StepsByHand(self, machine).finish(direction)
+                    StepsByHand(self, machine).finish(direction, change, in_the_undo=True)
 
     def test_an_undo_that_fails_by_an_error_of_another_sort_says_what_stands_too(self):
         for direction, (_, _, changes, _) in DIRECTIONS.items():
@@ -122,7 +122,7 @@ class RunsStopped(CutoverTest):
                     self.assertEqual(ended.status, -signal.SIGKILL, ended.said)
                     self.assert_rests(machine, standing)
                     if hop == "ankurah-0.10":
-                        StepsByHand(self, machine).finish(direction)
+                        StepsByHand(self, machine).finish(direction, change, side, in_the_undo=True)
 
     def test_forward_runs_again_after_a_back_whose_undo_was_killed_with_two_names_on_the_old_binary(self):
         machine = self.switchable("ankurah-0.10", "back")

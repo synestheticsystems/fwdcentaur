@@ -1,7 +1,6 @@
 """The commands of cutover-ankurah-0.10-by-hand.md where no run was killed, and the limits that it names."""
 
 import os
-import re
 import signal
 import subprocess
 import threading
@@ -10,13 +9,14 @@ from cutover_run.machine import START_WAIT, STOP_WAIT
 from cutover_run.steps.directions import BACKUP_LIMIT
 from cutover_run.system.locks import LOCK_WAIT
 from cutover_run.system.programs import READ_LIMIT, READ_TRIES
+from cutover_testing.by_hand_file import BY_HAND, headings, places_linked
 from cutover_testing.case import CutoverTest
 from cutover_testing.machine import is_running, wait_until
 from cutover_testing.states import (
     BACK_EXCHANGED, BACK_RENAMED, BEFORE_FORWARD, CONVERTED, DIRECTIONS, FORWARD_COPIED, FORWARD_EXCHANGED, FORWARD_LINKED,
     FORWARD_RENAMED, NEW_PAIR,
 )
-from cutover_testing.steps_by_hand import BY_HAND, StepsByHand
+from cutover_testing.steps_by_hand import StepsByHand
 
 
 class StepsByHandWithoutAKill(CutoverTest):
@@ -32,10 +32,7 @@ class StepsByHandWithoutAKill(CutoverTest):
             self.assertIn(words, text)
 
     def test_whatever_sends_a_person_on_names_a_heading_of_the_file(self):
-        text = BY_HAND.read_text()
-        headings = re.findall(r"^##+ (.*)$", text, re.MULTILINE)
-        places = {re.sub(r"[^a-z0-9 -]", "", heading.lower()).replace(" ", "-") for heading in headings}
-        self.assertLessEqual(set(re.findall(r"\]\(#(.*?)\)", text)), places)
+        self.assertLessEqual(set(places_linked(BY_HAND.read_text())), set(headings()))
 
     def test_the_undo_of_a_forward_puts_the_old_pair_back_from_each_state_of_the_switch(self):
         for standing in (FORWARD_EXCHANGED, FORWARD_RENAMED, FORWARD_COPIED, FORWARD_LINKED, NEW_PAIR):
@@ -51,7 +48,7 @@ class StepsByHandWithoutAKill(CutoverTest):
         for runtime in (machine.runtime, machine.another_runtime):
             machine.start_daemon(FWD_RUNTIME_DIR=str(runtime))
         steps = StepsByHand(self, machine)
-        self.assertIn("another runtime folder", steps.run("Undo `forward`", does="nothing"))
+        self.assertIn("another runtime folder", steps.run("Undo `forward`", does="nothing", fails=True))
         self.assert_rests(machine, NEW_PAIR)
         os.kill(machine.daemon(machine.another_runtime)["pid"], signal.SIGTERM)
         wait_until(lambda: not machine.daemon(machine.another_runtime), "the other daemon to end")
@@ -98,7 +95,7 @@ class StepsByHandWithoutAKill(CutoverTest):
     def test_a_new_store_whose_move_was_cut_off_between_two_files_is_whole_in_one_folder_after_the_next(self):
         machine, steps, stray = self.with_a_stray_new_store()
         moves_one_and_dies = steps.stand_in("mv", 'for last; do :; done; /bin/mv "$1" "$last"; kill -9 $PPID')
-        steps.run("Move a stray new store aside")
+        steps.run("Move a stray new store aside", fails=True)
         self.assertEqual(len([name for name in stray if (machine.data / name).exists()]), 2)
         moves_one_and_dies.unlink()
         steps.run("Move a stray new store aside")
@@ -135,21 +132,21 @@ class StepsByHandWithoutAKill(CutoverTest):
         self.assertEqual(machine.standing(), {"data": "original", "fwd": "old"})
 
     def test_a_finish_stops_at_the_first_command_that_fails_and_goes_on_from_there_once_that_is_mended(self):
-        for direction, standing, taken in (
-            ("forward", FORWARD_EXCHANGED, "data.old"),
-            ("forward", FORWARD_RENAMED, "fwd.old"),
-            ("back", BACK_EXCHANGED, "data.new"),
-            ("back", BACK_RENAMED, "fwd.new"),
+        for direction, change, standing, taken in (
+            ("forward", "rename", FORWARD_EXCHANGED, "data.old"),
+            ("forward", "copy", FORWARD_RENAMED, "fwd.old"),
+            ("back", "rename", BACK_EXCHANGED, "data.new"),
+            ("back", "link", BACK_RENAMED, "fwd.new"),
         ):
             with self.subTest(direction=direction, taken=taken):
                 machine = self.machine("ankurah-0.10", standing)
                 steps = StepsByHand(self, machine)
                 # A link that leads nowhere: the block finds nothing under the name, and cannot give the name either.
                 machine.path(taken).symlink_to(machine.home / "nowhere")
-                steps.run(f"Finish `{direction}`", complains=True)
+                steps.run(f"Finish `{direction}`", complains=True, fails=True)
                 self.assertEqual(machine.standing(), standing)
                 machine.path(taken).unlink()
-                steps.finish(direction)
+                steps.finish(direction, change)
 
     def test_the_names_that_a_next_run_needs_free_are_cleared_and_the_only_old_binary_is_kept(self):
         machine = self.machine("ankurah-0.10", {**NEW_PAIR, "fwd.new": "new"})

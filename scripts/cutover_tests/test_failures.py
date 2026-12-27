@@ -45,7 +45,7 @@ class RunsThatFail(CutoverTest):
                 self.assert_has_a_row_by_hand("forward", words, ended.said)
                 self.assert_undone(machine, ended, standing)
                 machine.converter_does = ""
-                StepsByHand(self, machine).finish("forward")
+                StepsByHand(self, machine).run_again("forward")
 
     def test_the_log_of_a_daemon_that_does_not_start_is_named_where_the_undo_leaves_it(self):
         for direction, (_, _, _, incoming) in DIRECTIONS.items():
