@@ -103,15 +103,20 @@ fn a_record_of_the_store_is_never_taken_for_an_absent_one() {
 
 #[test]
 fn what_names_a_record_that_is_not_carried_is_refused() {
-    let Store { mut made, kind, to, json, named, .. } = a_store();
+    let Store { mut made, kind, word, to, json, named } = a_store();
     let by_reference = made.record(&[kind], &[(to, Some(old::Value::EntityId(named)))]);
     let in_json = made.record(&[kind], &[(json, old_json(&json!([named.to_string()])))]);
+    let as_a_string = made.record(&[kind], &[(word, string(&named.to_string()))]);
+    made.record(&[kind], &[(word, string(&format!("see {named}")))]);
     let mut plan = root_aside(made.root);
     plan.not_carried.insert(named, "record left out");
     let mut refused = refusals(&made.survey().unwrap(), &plan);
     assert_refused!(refused.remove(0), by_reference,
         Refusal::NotCarried { role: Role::Reference, id, why: "record left out" } if *id == named);
-    assert_refused!(refused.remove(0), in_json, Refusal::NotCarried { role: Role::InValue, id, .. } if *id == named);
+    for in_a_value in [in_json, as_a_string] {
+        assert_refused!(refused.remove(0), in_a_value,
+            Refusal::NotCarried { role: Role::InValue, id, .. } if *id == named);
+    }
     assert!(refused.is_empty());
 }
 
@@ -179,13 +184,16 @@ fn a_string_that_is_json_as_text_is_written_anew_only_where_it_names_a_record() 
     assert_eq!((&met.no_json, &met.ids_as_strings), (&[(word, 2)].into(), &[(word, 1)].into()));
 }
 
+/// No event waits for such a string, so the record that it names can be one whose event is translated later.
 #[test]
 fn a_string_that_is_a_records_id_and_that_nothing_says_holds_one_is_carried_and_counted() {
     let Store { mut made, kind, word, named, .. } = a_store();
     let record = made.record(&[kind], &[(word, string(&named.to_string()))]);
-    let translation = carried(&made, &root_aside(made.root));
-    assert_eq!(new_value(&translation, record, word), new_string(&named.to_string()));
-    assert_eq!(translation.met.ids_as_strings, [(word, 1)].into());
+    for survey in [made.survey().unwrap(), turned(&made)] {
+        let translation = Translation::of(&survey, &root_aside(made.root)).unwrap_or_else(|error| panic!("{error}"));
+        assert_eq!(new_value(&translation, record, word), new_string(&named.to_string()));
+        assert_eq!(translation.met.ids_as_strings, [(word, 1)].into());
+    }
 }
 
 /// Says that `word` is the string `to` refers to by its old id, and works it out from the new one.

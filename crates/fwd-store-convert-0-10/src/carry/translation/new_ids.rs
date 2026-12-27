@@ -49,11 +49,16 @@ impl<'a> NewIds<'a> {
         self.survey.index.contains_key(record) && !self.plan.not_carried.contains_key(record)
     }
 
+    fn require_carried(&self, role: Role, id: &Id32) -> Result<(), Refusal> {
+        match self.plan.not_carried.get(id) {
+            Some(why) => Err(Refusal::NotCarried { role, id: *id, why }),
+            None => Ok(()),
+        }
+    }
+
     /// The new id of a record of the store.
     fn record(&self, role: Role, id: &Id32) -> Result<EntityId, Refusal> {
-        if let Some(why) = self.plan.not_carried.get(id) {
-            return Err(Refusal::NotCarried { role, id: *id, why });
-        }
+        self.require_carried(role, id)?;
         self.records.get(id).copied().ok_or(Refusal::NamesRefused { role, id: *id })
     }
 
@@ -143,9 +148,17 @@ impl<'a> NewIds<'a> {
         })
     }
 
-    /// Whether `string` is, whole, the id of a record that is carried.
-    pub fn is_a_carried_record(&self, string: &str) -> bool {
-        Id32::from_base64(string).is_ok_and(|id| self.is_carried(&id))
+    /// Whether `string` is, whole, the id of a record of the store, which must be one that is carried. It need not
+    /// have a new id yet: no event waits for a string that is carried as it is.
+    pub fn is_a_carried_record(&self, string: &str) -> Result<bool, Refusal> {
+        let Some(id) = self.record_of_the_store(string) else { return Ok(false) };
+        self.require_carried(Role::InValue, &id)?;
+        Ok(true)
+    }
+
+    /// The record of which `string` is, whole, the id.
+    pub fn record_of_the_store(&self, string: &str) -> Option<Id32> {
+        Id32::from_base64(string).ok().filter(|id| self.survey.index.contains_key(id))
     }
 }
 

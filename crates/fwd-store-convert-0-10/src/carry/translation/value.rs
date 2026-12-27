@@ -29,7 +29,7 @@ impl Values<'_> {
             (_, old::Value::I64(number)) => Value::I64(*number),
             (_, old::Value::F64(number)) => Value::F64(*number),
             (_, old::Value::Bool(truth)) => Value::Bool(*truth),
-            (_, old::Value::String(string)) => Value::String(self.string(property, string)),
+            (_, old::Value::String(string)) => Value::String(self.string(property, string)?),
             (_, old::Value::EntityId(id)) => Value::Ref(self.reference(property, id)?),
             (_, old::Value::Object(bytes)) => Value::Object(bytes.clone()),
             (_, old::Value::Binary(bytes)) => Value::Binary(bytes.clone()),
@@ -37,13 +37,14 @@ impl Values<'_> {
         })
     }
 
-    /// A string is carried as it is, also one that is an id: only the application that wrote it knows
-    /// whether it was meant as one.
-    pub fn string(&mut self, property: &old::PropertyId, string: &str) -> String {
-        if self.ids.is_a_carried_record(string) {
+    /// A string is carried as it is, also one that is the id of a carried record: only the application that wrote
+    /// it knows whether it was meant as one. The id of a record that is not carried is refused here too, since
+    /// nothing in the new store could tell what it named.
+    fn string(&mut self, property: &old::PropertyId, string: &str) -> Result<String, Refusal> {
+        if self.ids.is_a_carried_record(string)? {
             *self.met.ids_as_strings.entry(*property).or_default() += 1;
         }
-        string.to_owned()
+        Ok(string.to_owned())
     }
 
     fn reference(&mut self, property: &old::PropertyId, id: &Id32) -> Result<EntityId, Refusal> {
@@ -69,7 +70,7 @@ impl Values<'_> {
     fn json_as_text(&mut self, property: &old::PropertyId, text: &str) -> Result<String, Refusal> {
         let Ok(mut json) = serde_json::from_str(text) else {
             *self.met.no_json.entry(*property).or_default() += 1;
-            return Ok(self.string(property, text));
+            return self.string(property, text);
         };
         Ok(if self.repoint(property, &mut json)? { json.to_string() } else { text.to_owned() })
     }
@@ -99,7 +100,7 @@ impl Values<'_> {
             }
             Json::Object(entries) => {
                 for (key, value) in entries.iter_mut() {
-                    if let Some(id) = record_of_the_store(self.ids, key) {
+                    if let Some(id) = self.ids.record_of_the_store(key) {
                         return Err(Refusal::IdIsKey { property: *property, id });
                     }
                     changed |= self.repoint(property, value)?;
@@ -132,10 +133,6 @@ fn rule_of<'a>(ids: &NewIds<'a>, property: &old::PropertyId) -> Option<&'a Holds
     }
 }
 
-fn record_of_the_store(ids: &NewIds, string: &str) -> Option<Id32> {
-    Id32::from_base64(string).ok().filter(|id| ids.survey.index.contains_key(id))
-}
-
 /// The records whose new ids are written where `value` has their old ones inside it.
 pub(super) fn records_named(ids: &NewIds, property: &old::PropertyId, value: &old::Value) -> Vec<Id32> {
     let json: Option<Json> = match (value, rule_of(ids, property)) {
@@ -147,7 +144,7 @@ pub(super) fn records_named(ids: &NewIds, property: &old::PropertyId, value: &ol
     let mut open: Vec<&Json> = json.iter().collect();
     while let Some(value) = open.pop() {
         match value {
-            Json::String(string) => named.extend(record_of_the_store(ids, string)),
+            Json::String(string) => named.extend(ids.record_of_the_store(string)),
             Json::Array(items) => open.extend(items),
             Json::Object(entries) => open.extend(entries.values()),
             Json::Null | Json::Bool(_) | Json::Number(_) => {}
