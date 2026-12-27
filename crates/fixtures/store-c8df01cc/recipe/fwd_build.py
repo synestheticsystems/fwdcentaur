@@ -8,15 +8,14 @@ import sqlite3
 import subprocess
 import time
 from pathlib import Path
-from subprocess import PIPE
 
 # What a command says that a busy machine kept from reading the catalog as it connected: it has
 # written nothing yet, so it is run again.
 NOT_BEGUN = "failed to reconstruct the local catalog"
 
-# How long a command is waited for, in seconds. This build can hang as it ends, once it has written
-# and printed everything: it is killed then, and what it printed is its answer, or no JSON at all
-# where it had not come so far, which ends the recipe.
+# How long a command is waited for, in seconds. This build can hang as it ends, and what it printed by
+# then is no answer: the write that it speaks of was once not in the store. So a command that does not
+# end ends the recipe, which is begun anew in another scratch folder.
 ENDS_WITHIN = 120
 
 
@@ -53,20 +52,21 @@ class Fwd:
                 "FWD_CLAUDE_SESSION": conversation,
                 "FWD_CLAUDE_AGENT": agent,
             }
-        command = [str(self.binary), "--format", "json", *args]
         for _ in range(5):
-            process = subprocess.Popen(command, cwd=folder, env=env, stdout=PIPE, stderr=PIPE, text=True)
-            try:
-                printed, said = process.communicate(timeout=ENDS_WITHIN)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                printed, said = process.communicate()
-                return json.loads(printed)
-            if process.returncode == 0:
-                return json.loads(printed)
-            if NOT_BEGUN not in said:
+            done = self.ended(folder, env, "--format", "json", *args)
+            if done.returncode == 0:
+                return json.loads(done.stdout)
+            if NOT_BEGUN not in done.stderr:
                 break
-        raise SystemExit(f"fwd {' '.join(args)} ended with {process.returncode}: {said}")
+        raise SystemExit(f"fwd {' '.join(args)} ended with {done.returncode}: {done.stderr}")
+
+    def ended(self, folder: Path, env: dict, *args: str) -> subprocess.CompletedProcess:
+        """The command `fwd <args>` once it has ended by itself. The recipe ends with one that does not."""
+        command = [str(self.binary), *args]
+        try:
+            return subprocess.run(command, cwd=folder, env=env, capture_output=True, text=True, timeout=ENDS_WITHIN)
+        except subprocess.TimeoutExpired:
+            raise SystemExit(f"fwd {' '.join(args)} had not ended after {ENDS_WITHIN} s and was killed; what it was to write can be missing") from None
 
     def app_lists(self, session: str, current: str, earlier=()):
         """Writes the desktop app's record of `session`, which says whose conversations are its own,
@@ -82,7 +82,7 @@ class Fwd:
         """Starts the daemon. macOS checks a program it has never run before it runs it, for longer
         than the launcher waits for a daemon, so the build runs once first, and a daemon that is slow
         to listen is waited for."""
-        subprocess.run([str(self.binary), "--version"], env=self.environment(), check=True, capture_output=True)
+        self.ended(self.scratch, self.environment(), "--version").check_returncode()
         for _ in range(20):
             started = self.daemon("start")
             if started.returncode == 0:
@@ -103,8 +103,7 @@ class Fwd:
             time.sleep(0.2)
 
     def daemon(self, *args: str) -> subprocess.CompletedProcess:
-        command = [str(self.binary), "daemon", *args]
-        return subprocess.run(command, cwd=self.scratch, env=self.environment(), capture_output=True, text=True)
+        return self.ended(self.scratch, self.environment(), "daemon", *args)
 
     def stop(self):
         """Stops the daemon, and requires that it did and closed every database."""
