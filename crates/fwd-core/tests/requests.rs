@@ -102,6 +102,12 @@ impl Asked {
         (is_reached, end)
     }
 
+    /// Takes back a [`Pause`] the client has not reached, once it asks for nothing more, so that whoever
+    /// waits for the pause hears that it never comes instead of waiting for ever.
+    fn take_back_pause(&self) {
+        self.pause.lock().expect("no test panicked holding it").take();
+    }
+
     /// How many requests the daemon has been sent.
     fn in_all(&self) -> usize {
         self.requests.lock().expect("no test panicked holding it").len()
@@ -417,16 +423,21 @@ async fn a_carried_comment_whose_task_moves_between_a_commands_reads_gives_its_a
     let asked = join(&client, &daemon).await?;
     let alpha = ProjectGraph::open(client.context_async(DEFAULT_CONTEXT).await?, from).await?;
     let (reached, end) = asked.pause_after("by");
+    let builders = [builder];
+    let loaded = async {
+        let loaded = naming::Loaded::of(&alpha, &builders).await;
+        asked.take_back_pause();
+        loaded
+    };
     let moved = async {
-        reached.await?;
+        reached.await.expect("the command asks for more after its messages");
         let lock = MoveLock::take(&paths, || panic!("no other move holds the lock")).await?;
         let beta = Destination::named(&hosted, "beta", None).await?;
         let moved = task_move::place(&hosted, &[task], beta, lock).await?.make(&hosted, ines, None).await?.remove(0);
         end.send(()).expect("the command waits for its next read");
         anyhow::Ok(moved)
     };
-    let builders = [builder];
-    let (loaded, moved) = tokio::try_join!(naming::Loaded::of(&alpha, &builders), moved)?;
+    let (loaded, moved) = tokio::try_join!(loaded, moved)?;
     assert_eq!(moved.brought.messages, 1, "the comment moved with its task");
     assert_eq!(loaded.work().messages.len(), 1, "the command had read the comment before");
     assert_eq!(naming::scopes_of(builder, &loaded.work()), []);
