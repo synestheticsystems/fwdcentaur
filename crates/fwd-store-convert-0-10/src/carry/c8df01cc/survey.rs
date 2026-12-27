@@ -2,6 +2,7 @@
 //! catalog of definitions as the catalog's own records state it. A survey is only had of a store
 //! whose parts agree with each other: each disagreement is a [`Fault`], and one refuses the store.
 
+mod before;
 mod catalog;
 mod fault;
 mod known;
@@ -33,6 +34,8 @@ pub struct Record {
     pub events: Vec<StoredEvent>,
     /// The generation of each event, by event id: 1 for the creation event, else one above its highest parent.
     pub generations: HashMap<Id32, u32>,
+    /// Whether no two of its events are of one generation, so that each follows all those before it.
+    pub in_line: bool,
     /// The components this record's events add it to, in the order they add them.
     pub memberships: Vec<ModelId>,
     /// Every last-writer-wins value its events write, in the order of the events.
@@ -63,18 +66,6 @@ impl Record {
     /// Where it is no event of the record. The one that a present value names as its writer is.
     pub fn time_of(&self, event: &Id32) -> u64 {
         self.events.iter().find(|of| of.id == *event).expect("an event of the record").body.timestamp()
-    }
-
-    /// The events of the record that `event` follows, whatever stands between them. Generations do not
-    /// tell: of two events on different branches one can have the lower generation and not come before.
-    pub fn before(&self, event: &Id32) -> HashSet<Id32> {
-        let parents: HashMap<&Id32, &Clock> = self.events.iter().map(|event| (&event.id, &event.parent)).collect();
-        let mut before = HashSet::new();
-        let mut open = vec![event];
-        while let Some(event) = open.pop() {
-            open.extend(parents[event].0.iter().map(|(_, parent)| parent).filter(|parent| before.insert(**parent)));
-        }
-        before
     }
 }
 
@@ -192,6 +183,7 @@ fn record(state: StoredState, mut events: Vec<StoredEvent>, faults: &mut Faults)
     if creations != 1 || !events[0].body.is_genesis() {
         faults.add(Fault::NotOneCreation { record: id, creations });
     }
+    let in_line = generations.values().collect::<HashSet<_>>().len() == events.len();
     check_head(&state, &events, &generations, faults);
     let mut memberships = Vec::new();
     for component in events.iter().flat_map(|event| memberships_of(&event.body)) {
@@ -216,7 +208,7 @@ fn record(state: StoredState, mut events: Vec<StoredEvent>, faults: &mut Faults)
             BTreeMap::new()
         }
     };
-    Record { id, state, present, events, generations, memberships, writes }
+    Record { id, state, present, events, generations, in_line, memberships, writes }
 }
 
 /// A record's last-writer-wins state: empty if it has no such buffer.
