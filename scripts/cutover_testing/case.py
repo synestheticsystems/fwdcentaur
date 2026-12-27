@@ -65,6 +65,11 @@ class CutoverTest(unittest.TestCase):
         self.assertEqual(len(named), 1, said)
         self.assertIn("this daemon is made to refuse its folder", Path(named[0]).read_text())
 
+    def assert_said_as_the_steps_by_hand_have_it(self, words, said):
+        """What a person looks up in the file is what the run said."""
+        self.assertIn(words, said)
+        self.assertTrue(f"`{words}`" in BY_HAND.read_text(), f"the steps by hand do not quote {words!r}")
+
     def assert_has_a_row_by_hand(self, direction, words, said):
         """What a run in this direction said before it undid itself is what a person looks up in the table of
         such runs, in a row that is for that direction."""

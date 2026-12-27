@@ -102,6 +102,30 @@ A `forward` that is run again is given another `--report`, and
 | that a file `is not as it was when the run began`, or `these files changed during the conversion` | `forward` | Another command wrote the project index or a cache meanwhile. Nothing is to be mended: run `forward` again. After the first of the two no converted folder is left, after the second there is one to move aside. |
 | `the conversion failed`, and none of the rows above | `forward` | The converter refuses the folder. What it refuses stands after these words, each thing by itself. If the report's folder is there, its `refusals.txt` says the same; if it was the judge that did not pass the new folder, what the judge met is in `judge.txt` and in the folder `judge` there. A folder that is refused as it is opened, for a link in it or a file that SQLite keeps beside a database, has no report. The store stays as it is, and the installed build serves it, until that is settled: do not run `forward` again before. |
 
+## When it failed after the switch
+
+It says `FAILED AFTER THE SWITCH`, and then which pair `is in place and serving`: the new one after a `forward`,
+the previous one after a `back`. The switch is made. Its daemon has answered, so commands can have written to
+the folder since, and the script undid nothing. Do not run the same command again, do not undo anything by
+hand, and move no folder: after a `forward` the original is at `$data.c8df01cc`.
+
+| It says | What that means |
+| --- | --- |
+| `counts shrank in` a project | After a `forward` the daemon reads fewer tasks or decisions than the one before it. A session can have moved a task with `fwd task move` in between: look for that task in the project it can have gone to. If it is nowhere, this is a fault. |
+| that projects are `missing` | After a `forward` the daemon does not host a project that the one before it did. This is a fault, unless a session took the project out of `$data/projects.toml` meanwhile. |
+| that the daemon `could not open` so many projects | This is a fault. The line has the error of each. |
+| anything else, such as a command that `had not ended after` so many seconds | The script's check did not come to its end. No fault is known. |
+
+Make [the check](#check-what-the-daemon-hosts) by hand, and then:
+
+- It finds no fault: the switch is done, and nothing more is to be done.
+- It finds a fault after a `forward`: whether to go back is your decision. The command for it is the script's last
+  line, with the folders of this run: `cutover.py back --hop ankurah-0.10` and what stands after that. What was
+  written since the switch is then only in `$data.ankurah-0.10`, so stop the sessions from writing while you
+  decide. `back` needs a daemon that answers. Where the new one does not even start any more,
+  [undo `forward`](#undo-forward) by hand.
+- It finds a fault after a `back`: leave everything as it is, and ask.
+
 ## A kill during `forward`
 
 | Killed during | Left behind | To finish or undo |
@@ -266,11 +290,18 @@ for id in $("$fwd" daemon status | jq -r '.projects[].id'); do
 done
 ```
 
-The daemon hosts every project that `projects.toml` lists, none with an error, and no number is below
-the one the script printed for that project before it stopped the daemon. Where the script's lines are
-gone, `counts.tsv` in the report's folder has each project's `task` and `decision` records as the
-conversion left them. It has more `relation` records than the command lists, which leaves out those that
-are no longer in force.
+All is well where the daemon hosts every project that `projects.toml` lists, none with an error, and no project
+has fewer tasks or fewer decisions than the script printed for it before it stopped the daemon. Where the
+script's lines are gone, `counts.tsv` in the report's folder has each project's `task` and `decision` records as
+the conversion left them: a number below those is a fault. It has more `relation` records than the command
+lists, which leaves out those that are no longer in force.
+
+Some differences are no fault. The script tells them in lines that say `to read, and no fault by itself`:
+
+- After a `forward`, fewer relations, or a project more. Sessions could still write between the script's count
+  and the stop, and they end relations and register projects as they work.
+- After a `back`, a lower number of any kind, or a project that is not there. That is
+  `what was written since the cutover is only in` the converted folder, at `$data.ankurah-0.10`, where it is kept.
 
 This checks what the daemon reads, and not the store. That every record is there is the judge's word,
 which the converter had before it gave the folder its name.

@@ -15,6 +15,7 @@ class CountsThatDiffer(CutoverTest):
         self.assertEqual(ended.status, 0, ended.said)
         self.assertNotIn("FAILED", ended.said)
         self.assertRegex(ended.said, rf"\] to read, and no fault by itself: {line}(.|\n)*\] done\n$")
+        self.assert_said_as_the_steps_by_hand_have_it("to read, and no fault by itself", ended.said)
         self.assert_rests(machine, standing, serving)
 
     def test_a_back_after_use_says_where_what_was_written_since_the_cutover_is(self):
@@ -28,6 +29,7 @@ class CountsThatDiffer(CutoverTest):
                 machine.run_fwd(*write)
                 ended = machine.cutover("back")
                 self.assertIn(f"what was written since the cutover is only in {machine.path('data.new')}", ended.said)
+                self.assert_said_as_the_steps_by_hand_have_it("what was written since the cutover is only in", ended.said)
                 self.assert_ended_well_with_a_line_to_read(machine, ended, OLD_PAIR, "old", line)
 
     def test_a_relation_that_a_session_ends_after_the_first_count_fails_no_forward(self):

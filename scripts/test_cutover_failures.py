@@ -59,10 +59,12 @@ class RunsThatFail(CutoverTest):
     def test_a_new_daemon_that_does_not_host_what_the_old_one_did_is_reported_and_stays(self):
         for direction, (_, changes, _, build) in DIRECTIONS.items():
             # What `back` finds missing was written after the cutover, as far as the script can tell.
-            of_a_forward = (("hosts-none", f"missing ['{PROJECT}']"), ("shrunk", f"counts shrank in {PROJECT}"))
-            for fault, reason in (
-                ("project-error", "could not open 1 project(s): this project is made not to open"),
-                ("unreadable", "KeyError: 'tasks'"),
+            of_a_forward = (
+                ("hosts-none", f"missing ['{PROJECT}']", "missing"), ("shrunk", f"counts shrank in {PROJECT}", "counts shrank in"),
+            )
+            for fault, reason, looked_up in (
+                ("project-error", "could not open 1 project(s): this project is made not to open", "could not open"),
+                ("unreadable", "KeyError: 'tasks'", None),
                 *(of_a_forward if direction == "forward" else ()),
             ):
                 with self.subTest(direction=direction, fault=fault):
@@ -70,8 +72,9 @@ class RunsThatFail(CutoverTest):
                     machine.faults = [f"{machine.new if build == 'new' else machine.old}:{fault}"]
                     ended = machine.cutover(direction)
                     self.assertEqual(ended.status, 1, ended.said)
-                    self.assertIn("FAILED AFTER THE SWITCH", ended.said)
                     self.assertIn(reason, ended.said)
+                    for words in ("FAILED AFTER THE SWITCH", "is in place and serving", *([looked_up] if looked_up else [])):
+                        self.assert_said_as_the_steps_by_hand_have_it(words, ended.said)
                     if fault == "shrunk":
                         self.assertIn(f"{machine.report / 'counts.tsv'} has both numbers", ended.said)
                     in_place, what_next = {
