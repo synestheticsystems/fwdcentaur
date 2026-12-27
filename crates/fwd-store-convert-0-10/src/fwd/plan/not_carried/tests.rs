@@ -139,10 +139,10 @@ fn with_another_title_of_a_scope(defines: More, declares: More) -> (MadeStore, [
     (store, [title, declared])
 }
 
-/// What refuses `store`, which is that `record` holds more than it is left for.
-fn assert_more_than_left(store: &MadeStore, of: Id32, for_reason: WhyLeft) {
+/// What refuses `store`, which is that `left` holds more than it is left for, which is `why`.
+fn assert_more_than_left(store: &MadeStore, left: Id32, why: WhyLeft) {
     let refusal = store.refusal();
-    let is_it = matches!(refusal, Refusal::MoreThanLeft { record, reason } if (record, reason) == (of, for_reason));
+    let is_it = matches!(refusal, Refusal::MoreThanLeft { record, reason } if (record, reason) == (left, why));
     assert!(is_it, "{refusal}");
 }
 
@@ -170,6 +170,15 @@ fn a_moved_definition_that_says_more_in_its_creation_event_is_refused() {
         let (store, [_, declared]) = with_another_title_of_a_scope(More::default(), more);
         assert_more_than_left(&store, declared, WhyLeft::MovedDefinition);
     }
+
+    // What the other kind of definition has.
+    let optional = PropertyId::System(SystemProperty::Optional);
+    let of_a_declaration = More { values: vec![(optional, Some(Value::Bool(true)))], ..More::default() };
+    let (store, [title, _]) = with_another_title_of_a_scope(of_a_declaration, More::default());
+    assert_more_than_left(&store, title, WhyLeft::MovedDefinition);
+    let of_a_property = More { values: vec![(name, string("title"))], ..More::default() };
+    let (store, [_, declared]) = with_another_title_of_a_scope(More::default(), of_a_property);
+    assert_more_than_left(&store, declared, WhyLeft::MovedDefinition);
 }
 
 #[test]
