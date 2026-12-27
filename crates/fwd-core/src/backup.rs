@@ -6,11 +6,10 @@
 //! out logs, locks and files still being written. It checks each copied database with SQLite's
 //! integrity check, writes a manifest naming every file with its size and SHA-256 last, and then
 //! removes the oldest backups of the same data folder, in this build's format, beyond the number to
-//! keep. `restore` checks
-//! a backup against its manifest and copies it into a data folder that is empty or does not exist
-//! yet, so it never overwrites a graph, and never into the data folder while this environment's
-//! daemon serves it. Both say when the daemon would refuse the folder they read or wrote
-//! (`store_signpost`). See docs/design/daemon.md, "Backups".
+//! keep. `restore` checks a backup against its manifest and copies it into a data folder that is
+//! empty or does not exist yet, so it never overwrites a graph, and never into the data folder while
+//! this environment's daemon serves it. Both say when the daemon would refuse the folder they read or
+//! wrote (`store_signpost`). See docs/design/daemon.md, "Backups".
 
 use crate::daemon::{read_port_file, try_lock};
 use crate::project::{fsync_dir, Index, NamedProject, Paths};

@@ -2,9 +2,8 @@
 //! runs and writes restores, into a new folder, every project with its graph as it was at one
 //! moment; `--keep` removes the oldest backups of this data folder in this build's format and nothing
 //! else in the folder; a restored folder holds the store with the signpost to it, and each kind of
-//! record with all it says;
-//! and a restore is refused into a folder that is not empty and into the data folder a daemon
-//! serves, which it leaves as it was.
+//! record with all it says; and a restore is refused into a folder that is not empty and into the data
+//! folder a daemon serves, which it leaves as it was.
 
 mod common;
 
