@@ -260,11 +260,13 @@ impl<'a> Carrying<'a> {
         }
     }
 
-    /// The fixture's anchors keep the values their keys are made of, so what stands at present is what
-    /// stood when a key was set.
+    /// The key of the anchor as it stands after `event`. No two events of an anchor stand side by side, so that is
+    /// what its events up to this one give.
     fn anchor_key(&self, event: &Event) -> String {
-        let record = &self.old.records[&event.record];
-        let value = |name| record.value(Property::Defined(own_property(self.old, "codeanchor", name)));
+        let events = self.old.events_of(&self.old.records[&event.record]);
+        let until = events.take_while(|other| other.generation() <= event.generation());
+        let values: BTreeMap<&Property, &Option<Value>> = until.flat_map(Event::entries).collect();
+        let value = |name| values.get(&Property::Defined(own_property(self.old, "codeanchor", name)))?.as_ref();
         let text = |name| value(name).and_then(Value::as_text).unwrap();
         let number = |name| match value(name) {
             Some(Value::I64(number)) => *number,

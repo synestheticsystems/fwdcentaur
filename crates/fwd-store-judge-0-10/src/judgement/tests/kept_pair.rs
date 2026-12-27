@@ -4,8 +4,8 @@
 use std::collections::BTreeMap;
 
 use crate::findings::Check;
-use crate::store::{Component, Entries, Event, Id, Operation, Origin, Property, Value};
-use crate::test_stores::carried::{creation, entries, general, own_property, record, Events, OLD};
+use crate::store::{Component, Id, Operation, Property, Value};
+use crate::test_stores::carried::{entries, general, own_property, record, OLD};
 use crate::test_stores::pair_of_folders::{became, faults_after, run_sql, PairOfFolders, NEW};
 
 mod added;
@@ -23,17 +23,6 @@ fn new_component(label: &str) -> Component {
 /// What one of fwd's own properties that did not move has become.
 fn new_property(label: &str, name: &str) -> Property {
     Property::Defined(became(own_property(&OLD, label, name)))
-}
-
-/// One event more on a record, after the event `parent`, that sets `entries`.
-fn event_after(events: &mut Events, parent: Id, entries: Entries) -> Event {
-    let parent = events.event(parent);
-    let mut event = creation(Id([9; 32]));
-    event.record = parent.record;
-    event.origin = Origin::Update;
-    event.parents = vec![(parent.generation(), parent.id)];
-    event.operations = vec![Operation::Changes(vec![entries])];
-    event
 }
 
 fn counts_of_the_fixture() -> BTreeMap<String, u64> {

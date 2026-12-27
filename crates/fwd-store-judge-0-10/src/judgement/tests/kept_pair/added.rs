@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 
 use serde_json::json;
 
-use super::{event_after, new_component, new_property};
+use super::{new_component, new_property};
 use crate::findings::Check;
 use crate::store::{Component, Entries, Event, Id, Operation, Property, Value};
 use crate::test_stores::carried::{commons, commons_component, entries, own_property, record, text_written, OLD};
@@ -139,7 +139,7 @@ fn a_comment_of_a_hold_made_wrong_and_put_right_by_a_second_event_is_a_fault() {
     let status = new_property("message", "status");
     let found = faults_after(|new| {
         let right = entries(new.event(comment(HELD))).insert(status, text("resolved")).unwrap();
-        let second = event_after(new, comment(HELD), Entries::from([(status, right)]));
+        let second = new.event_after(comment(HELD), Entries::from([(status, right)]));
         new.events.push(second);
     });
     assert_eq!(found, [Check::AddedRecordWithSecondEvent, Check::AddedValueDiffers].into());

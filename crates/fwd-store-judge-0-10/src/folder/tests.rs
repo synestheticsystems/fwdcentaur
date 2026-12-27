@@ -129,7 +129,10 @@ fn a_list_of_checkouts_with_an_old_id_or_another_value_or_that_is_no_json_is_a_f
     let old = fs::read_to_string(pair.old.join(CHECKOUTS)).unwrap();
     for (text, check) in [
         (old.clone(), Check::JsonIdDiffers),
+        (right.replace("false", "true"), Check::ValueDiffers),
         (right.replace("main", "other"), Check::ValueDiffers),
+        // The list with its one checkout twice.
+        (format!("[{0},{0}]", &right[1..right.len() - 1]), Check::ValueDiffers),
         (right.replace(']', ""), Check::CheckoutsNotJson),
     ] {
         fs::write(pair.new.join(CHECKOUTS), text).unwrap();

@@ -119,6 +119,18 @@ impl Events {
         self.events.iter_mut().find(|event| event.id == id).unwrap()
     }
 
+    /// One event more on a record, after the event `parent`, that sets `entries`.
+    pub fn event_after(&mut self, parent: Id, entries: Entries) -> Event {
+        let parent = self.event(parent);
+        Event {
+            record: parent.record,
+            origin: Origin::Update,
+            parents: vec![(parent.generation(), parent.id)],
+            operations: vec![Operation::Changes(vec![entries])],
+            ..creation(Id([9; 32]))
+        }
+    }
+
     /// Takes the record out of the component, in the one event that adds it.
     pub fn take_out(&mut self, record: Id, component: Component) {
         let is_it = |does: &Operation| matches!(does, Operation::Membership(added) if *added == component);

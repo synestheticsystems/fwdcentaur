@@ -2,7 +2,6 @@
 
 use serde_json::json;
 
-use super::event_after;
 use crate::findings::Check;
 use crate::store::{Entries, Id, Property, Value};
 use crate::test_stores::carried::{entries, own_property, record, OLD, TABLE};
@@ -15,7 +14,7 @@ fn a_second_event_on_a_definition_that_is_not_carried_is_a_fault() {
     for definition in [minted, moved] {
         let pair = PairOfFolders::copied();
         pair.change_old(|old| {
-            let second = event_after(old, definition, Entries::new());
+            let second = old.event_after(definition, Entries::new());
             old.events.push(second);
         });
         assert_eq!(pair.faults(), [Check::RecordNotCarriedHoldsMore].into());

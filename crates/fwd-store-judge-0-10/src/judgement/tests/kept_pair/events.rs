@@ -2,7 +2,7 @@
 
 use serde_json::json;
 
-use super::{event_after, new_component, new_property};
+use super::{new_component, new_property};
 use crate::findings::Check;
 use crate::store::{Component, Entries, Event, Id, Operation, Property, TextChange, Value};
 use crate::test_stores::carried::{
@@ -207,7 +207,7 @@ fn a_task_that_was_done_put_on_hold_by_an_event_more_is_a_fault() {
     let last = became(OLD.events_of(&OLD.records[&record("Oil the gauge's hinge")]).last().unwrap().id);
     let on_hold = Some(Value::Text("on_hold".to_owned()));
     let found = faults_after(|new| {
-        let held = event_after(new, last, [(new_property("task", "status"), on_hold)].into());
+        let held = new.event_after(last, [(new_property("task", "status"), on_hold)].into());
         new.events.push(held);
     });
     let expected = [
@@ -238,7 +238,7 @@ fn a_component_that_fwd_writes_and_the_new_catalog_lacks_is_a_fault() {
 fn a_definition_of_the_commons_put_right_by_a_second_event_is_a_fault() {
     let quotation = commons_component("text.quotation");
     let found = faults_after(|new| {
-        let second = event_after(new, quotation, Entries::new());
+        let second = new.event_after(quotation, Entries::new());
         new.events.push(second);
     });
     assert_eq!(found, [Check::AddedRecordWithSecondEvent].into());

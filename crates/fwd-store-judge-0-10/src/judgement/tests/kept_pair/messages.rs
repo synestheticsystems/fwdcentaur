@@ -3,7 +3,6 @@
 
 use std::collections::BTreeSet;
 
-use super::event_after;
 use crate::findings::Check;
 use crate::store::{Component, Event, Id, Operation, Property, Value};
 use crate::test_stores::carried::{commons, commons_component, entries, own_property, Events, OLD};
@@ -159,7 +158,7 @@ fn an_old_message_with_an_editor_or_a_resolver_and_no_time_is_a_fault() {
 fn an_old_message_whose_edit_is_taken_back_is_a_fault() {
     let edit = OLD.events_of(&OLD.records[&message(EDITED)]).last().unwrap().id;
     let change = |old: &mut Events| {
-        let taken_back = event_after(old, edit, [(of_a_message("edited"), None)].into());
+        let taken_back = old.event_after(edit, [(of_a_message("edited"), None)].into());
         old.events.push(taken_back);
     };
     assert_refused(change, Check::EditCleared);
