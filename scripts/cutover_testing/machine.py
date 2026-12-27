@@ -185,8 +185,8 @@ class ScratchMachine:
         return Ended(script.returncode, output)
 
     def start_cutover(self, direction, *stops, judge=None, report=None, stop_wait=None, start_wait=None, cwd=None):
-        """The script at work, started in the folder `cwd` where that is given. It runs through stopped_at.py only when something is to stop it or one
-        of its limits is another."""
+        """The script at work, started in the folder `cwd` where that is given. It runs through
+        stopped_at.py only when something is to stop it or one of its limits is another."""
         command = [sys.executable, "-B", SCRIPT]
         if stops or self.limits:
             command = [sys.executable, "-B", HERE / "stopped_at.py", SCRIPT, json.dumps({"stops": stops, "limits": self.limits})]

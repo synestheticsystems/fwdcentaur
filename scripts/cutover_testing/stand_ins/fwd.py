@@ -3,13 +3,14 @@
 Its store is a file that begins as an SQLite database does and names the build that wrote it, and a
 daemon of another build refuses it, as fwd's do. While a daemon serves it, and after one that was
 killed, a write-ahead log stands beside it. `note` and `task create` are a client's writes, and `init`
-registers a project by the id it is given, each with the same records. A folder that holds the file
-`broken-worktree` is one that no call can be made in. STAND_IN_FAULTS makes one
-build fail in a named way, as `<build>:<fault>`; of a call that CALLS names, `hangs-at-<call>` has it
-answer and then not end, `hangs-once-at-<call>` the first time alone, `fails-at-<call>` has it do
-nothing but end with an error, `fails-once-at-<call>` the first time alone, and `starts-another-at-<call>`
-has a second daemon at work on the data folder from the first time on, through the runtime folder
-STAND_IN_ANOTHER_RUNTIME names."""
+registers a project by the id it is given, each with the same records. No call can be made in a folder
+that holds the file `broken-worktree`.
+
+STAND_IN_FAULTS makes one build fail in a named way, as `<build>:<fault>`. Of a call that CALLS names,
+`hangs-at-<call>` has it answer and then not end, and `fails-at-<call>` has it do nothing but end with an
+error; `hangs-once-at-<call>` and `fails-once-at-<call>` do so the first time alone. With
+`starts-another-at-<call>` a second daemon is at work on the data folder from the first such call on,
+through the runtime folder that STAND_IN_ANOTHER_RUNTIME names."""
 
 import fcntl
 import json
