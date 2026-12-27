@@ -336,7 +336,7 @@ async fn one_triage_per_scope(
         if let Some((held, _)) = first(&|s: &Serving| s.serves_scope(scope)) {
             bail!(
                 "the scope {} has a triage agent already, @{held}, and a scope has one: free the scope first (`fwd principal scope remove {} --for {held}`), or retire @{held} (`fwd principal retire {held}`), for `@{handle}` to serve it",
-                scope_named(graph, scope).await,
+                scope_named(graph, scope).await?,
                 short_id(scope)
             );
         }
@@ -1059,10 +1059,10 @@ pub async fn stop_serving(graph: &ProjectGraph, name: &str, what: Serves) -> Res
     let after = before.clone().without(what);
     if after == before {
         let what = match what {
-            Serves::Scope(scope) | Serves::Found(scope) => format!("the scope {}", scope_named(graph, scope).await),
+            Serves::Scope(scope) | Serves::Found(scope) => format!("the scope {}", scope_named(graph, scope).await?),
             Serves::ProjectWide => "the whole project".to_string(),
         };
-        bail!("`@{handle}` does not serve {what}: it serves {}", serving_words(graph, &before).await);
+        bail!("`@{handle}` does not serve {what}: it serves {}", serving_words(graph, &before).await?);
     }
     set_serving(graph, &p, &after).await
 }
@@ -1110,21 +1110,25 @@ fn short_id(id: EntityId) -> String {
 }
 
 /// A scope as the sentences name it: its title in quotes and the first eight characters of its id,
-/// `"Replication" (Ab3dEf12)`.
-async fn scope_named(graph: &ProjectGraph, scope: EntityId) -> String {
-    let read = graph.get::<(ScopeView, TitleView)>(scope).await;
-    let title = read.ok().and_then(|(_, title)| title.title().ok()).unwrap_or_default();
-    format!("\"{title}\" ({})", short_id(scope))
+/// `"Replication" (Ab3dEf12)`, with its project's name inside the quotes when it is another
+/// project's, since a triage agent may serve a scope of any project.
+async fn scope_named(graph: &ProjectGraph, scope: EntityId) -> Result<String> {
+    Ok(match graph.follow::<(ScopeView, TitleView)>(scope).await? {
+        Followed::Held { project, found: (_, title), .. } => {
+            format!("\"{}\" ({})", in_project(title.title()?, &project), short_id(scope))
+        }
+        Followed::NotHeld => not_followed(&scope.to_base64()),
+    })
 }
 
 /// What `serving` serves, in words for a sentence: `the scopes "Replication" (Ab3dEf12) and
 /// "Storage" (Cd4eFg56)`, `the whole project`, both, or `nothing`.
-pub async fn serving_words(graph: &ProjectGraph, serving: &Serving) -> String {
+pub async fn serving_words(graph: &ProjectGraph, serving: &Serving) -> Result<String> {
     let mut parts = Vec::new();
     if !serving.scopes.is_empty() {
         let mut named = Vec::new();
         for &scope in &serving.scopes {
-            named.push(scope_named(graph, scope).await);
+            named.push(scope_named(graph, scope).await?);
         }
         let noun = if named.len() == 1 { "the scope" } else { "the scopes" };
         parts.push(format!("{noun} {}", and_list(&named)));
@@ -1132,11 +1136,7 @@ pub async fn serving_words(graph: &ProjectGraph, serving: &Serving) -> String {
     if serving.project_wide {
         parts.push("the whole project".to_string());
     }
-    if parts.is_empty() {
-        "nothing".to_string()
-    } else {
-        parts.join(" and ")
-    }
+    Ok(if parts.is_empty() { "nothing".to_string() } else { parts.join(" and ") })
 }
 
 /// `items` joined for a sentence: `a`, `a and b`, `a, b and c`.

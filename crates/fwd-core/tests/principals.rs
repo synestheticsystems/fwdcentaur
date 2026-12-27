@@ -616,3 +616,25 @@ async fn the_scope_a_checkout_finds_is_taken_only_by_a_triage_agent_that_would_s
     assert_eq!(front(&graph, Some(docs)).await?, Some(old));
     Ok(())
 }
+
+/// A triage agent may serve a scope of another project, whose title names something else in this one: the
+/// refusal of a second agent that asks for it, and of an agent that would give up a scope it does not
+/// serve, name it by its title and its project.
+#[tokio::test]
+async fn a_scope_of_another_project_is_named_with_its_project_where_a_triage_agent_is_refused() -> Result<()> {
+    let (ctx, alpha) = context_and_project().await?;
+    let beta = ProjectGraph::ensure(ctx, uuid::Uuid::new_v4(), "beta").await?;
+    let omar = ops::ensure_principal(&beta, "omar", "Omar", PrincipalKind::Human, None).await?;
+    let (billing, seats) = (scope(&beta, omar, "Billing").await?, scope(&beta, omar, "Seats").await?);
+    for (handle, serves) in [("triage-a", ops::Serves::Scope(billing)), ("triage-b", ops::Serves::ProjectWide)] {
+        ops::add_principal(&alpha, handle, Some(AgentRole::Triage), Some(serves), None, None, None).await?;
+    }
+    let billing_named = format!("the scope \"Billing in beta\" ({})", &billing.to_base64()[..8]);
+
+    let second = ops::serve(&alpha, "triage-b", ops::Serves::Scope(billing)).await.unwrap_err().to_string();
+    assert!(second.starts_with(&format!("{billing_named} has a triage agent already, @triage-a,")), "{second}");
+    let not_served = ops::stop_serving(&alpha, "triage-a", ops::Serves::Scope(seats)).await.unwrap_err().to_string();
+    let seats_named = format!("the scope \"Seats in beta\" ({})", &seats.to_base64()[..8]);
+    assert_eq!(not_served, format!("`@triage-a` does not serve {seats_named}: it serves {billing_named}"));
+    Ok(())
+}

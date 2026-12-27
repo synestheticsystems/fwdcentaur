@@ -1762,9 +1762,8 @@ impl App {
         let Some((branch, scopes)) = &self.several else { return Ok(self.scope) };
         let mut named = Vec::with_capacity(scopes.len());
         for &id in scopes {
-            let read = self.graph().get::<(ScopeView, TitleView)>(id).await;
-            let title = read.ok().and_then(|(_, title)| title.title().ok()).unwrap_or_default();
-            named.push((id, title));
+            let (_, title) = self.graph().get::<(ScopeView, TitleView)>(id).await?;
+            named.push((id, title.title()?));
         }
         Err(rules::RuleError::SeveralScopesHere { branch: branch.clone(), scopes: named }.into())
     }
