@@ -42,6 +42,7 @@ fn a_reason_is_counted_as_ended_or_replaced_where_it_is_not_the_one_that_stands_
     };
     let [tar, rope] = ["Wait for tar.", "Wait for rope."].map(Some);
     assert_eq!(over(&[tar, tar]), (0, 0));
+    assert_eq!(over(&[tar, tar, rope]), (0, 1));
     assert_eq!(over(&[tar, rope]), (0, 1));
     assert_eq!(over(&[tar, rope, tar]), (0, 1));
     assert_eq!(over(&[tar, None, rope]), (1, 0));

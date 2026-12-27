@@ -197,7 +197,7 @@ mod tests {
     }
 
     #[test]
-    fn a_program_that_is_not_waited_for_any_longer_is_ended_with_every_process_it_started() {
+    fn a_program_that_is_not_waited_for_any_longer_is_ended_with_every_process_of_its_group() {
         let scratch = TempDir::new().unwrap();
         let [is_known, id] = ["known", "id"].map(|name| scratch.path().join(name));
         let script = format!("cd '{}'; sleep 600 & echo $! > id; : > known; wait", scratch.path().display());
@@ -222,6 +222,7 @@ mod tests {
 
         let program = left_running().unwrap();
         program.wait_until_over().unwrap();
+        assert!(program.is_over().unwrap());
         drop(program);
         assert_is_gone(&id);
     }
