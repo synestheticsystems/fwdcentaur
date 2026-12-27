@@ -156,12 +156,12 @@ mod tests {
     #[test]
     fn a_property_is_named_by_its_id_where_the_catalog_does_not_say_its_label_or_name() {
         let [thing, no_label, not_defined] = [101, 102, 103].map(|byte| Id([byte; 32]));
-        let component = |label| ComponentDefinition { label, name: None };
-        let components = [(thing, component(Some("thing".to_owned()))), (no_label, component(None))].into();
+        let labelled = |label| ComponentDefinition { label, name: None };
+        let components = [(thing, labelled(Some("thing".to_owned()))), (no_label, labelled(None))].into();
         let count = || Some("count".to_owned());
-        let without_a_name =
+        let not_nameable =
             [(Some(thing), None), (None, count()), (Some(no_label), count()), (Some(not_defined), count())];
-        let definitions = [(Some(thing), count()), (Some(thing), count())].into_iter().chain(without_a_name);
+        let definitions = [(Some(thing), count()), (Some(thing), count())].into_iter().chain(not_nameable);
         let properties = (1..).map(|byte| Id([byte; 32])).zip(definitions).map(|(id, (component, name))| {
             (id, PropertyDefinition { component, name, backend: None, value_type: None })
         });
