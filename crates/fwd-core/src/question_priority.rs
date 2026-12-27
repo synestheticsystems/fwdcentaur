@@ -33,6 +33,16 @@ pub enum Refused {
     },
 }
 
+/// The priority of a question whose asker gives none: to the person `asked`, `next`, since a
+/// blocker is what its asker says is one, and to an agent, or to no one in particular (`asked` none),
+/// `now`.
+pub async fn default_for(graph: &ProjectGraph, asked: Option<EntityId>) -> Result<MessagePriority> {
+    Ok(match asked {
+        Some(principal) if ops::is_a_person(graph, principal).await? => MessagePriority::Next,
+        _ => MessagePriority::Now,
+    })
+}
+
 /// The principals the person `asked`, whom a question of `graph`'s project asks, acts as on it: the
 /// one the question names, and, once the question has moved here with its task from the project it
 /// was asked in, the person of that name here too, whom the Current Session page shows it to

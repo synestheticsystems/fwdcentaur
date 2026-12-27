@@ -237,8 +237,8 @@ fn spec(root: &clap::Command, words: &'static str) -> Spec {
         if !description.is_empty() {
             property["description"] = json!(description);
         }
-        // A default the CLI gives a value it is not given (`priority`: `now` for `ask`, `next` for
-        // `comment`), not a switch's `false`.
+        // A default the CLI gives a value it is not given (`priority`: `next` for `comment`), not a
+        // switch's `false`.
         if let ([default], false) = (defaults.as_slice(), shape == Shape::Switch) {
             property["default"] = match default.parse::<i64>() {
                 Ok(n) => json!(n),
@@ -466,8 +466,11 @@ mod tests {
         // The argument's short help, and a default as the schema's own `default`.
         assert_eq!(props["after"]["description"], "depends_on targets");
         assert_eq!(props["what"]["default"], "");
-        assert_eq!(tool("ask").schema["properties"]["priority"]["default"], "now");
         assert_eq!(tool("comment").schema["properties"]["priority"]["default"], "next");
+        // One the command settles by whom it asks is no default of the schema's.
+        let ask = tool("ask");
+        let priority = ask.schema["properties"]["priority"].as_object().expect("ask takes a priority");
+        assert!(!priority.contains_key("default"), "{priority:?}");
         assert_eq!(create.schema["required"], json!(["project", "title"]));
         let list = tool("task list");
         let props = list.schema["properties"].as_object().unwrap();

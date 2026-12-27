@@ -1,6 +1,7 @@
-//! How soon a question wants its answer, as `fwd message priority` sets it once it is asked: whom the
-//! command takes a new priority from, by the question's id or by that of the notification that told of
-//! it. Each test runs the CLI against a scratch daemon of its own.
+//! How soon a question wants its answer, as `fwd ask` files it and `fwd message priority` sets it
+//! afterwards: what `ask` stores and says when it is given no `--priority`, by whom it asks, and who
+//! `message priority` takes a new one from, by the question's id or by that of the notification that
+//! told of it. Each test runs the CLI against a scratch daemon of its own.
 
 #[path = "common/checkout.rs"]
 mod checkout;
@@ -50,6 +51,21 @@ impl Widgets {
         Ok(root)
     }
 
+    /// The question `lead-a` files with `args`: its id, its priority, and what `fwd ask` says beside it.
+    /// The command logs nothing, so that what stands on standard error is what fwd says there, which
+    /// the tests compare whole, and never a warning of a library's on a loaded machine.
+    fn filed(&self, args: &[&str]) -> Result<(String, String, String)> {
+        let ask = [&["--as", "lead-a", "ask"][..], args].concat();
+        let out = self.checkout.command("json", &ask).env("RUST_LOG", "off").output()?;
+        let beside = String::from_utf8(out.stderr)?;
+        if !out.status.success() {
+            return Err(anyhow!("fwd {} failed: {beside}", ask.join(" ")));
+        }
+        let made: Value = serde_json::from_slice(&out.stdout)?;
+        let field = |name: &str| made["record"][name].as_str().unwrap_or_default().to_string();
+        Ok((field("id"), field("priority"), beside))
+    }
+
     /// The id of the question `lead-a` asks with `args`.
     fn asked(&self, args: &[&str]) -> Result<String> {
         self.checkout.made(&[&["--as", "lead-a", "ask"][..], args].concat())
@@ -69,6 +85,43 @@ impl Widgets {
             }
         }
     }
+}
+
+/// A question to a person filed with no `--priority` is wanted soon, and one line beside the answer
+/// says so, names the two other choices and how to make one for this question. One given a priority
+/// keeps it and says nothing.
+#[test]
+fn a_question_to_a_person_is_wanted_soon_unless_said_and_says_so_in_one_line() -> Result<()> {
+    let w = Widgets::new()?;
+    let (id, priority, beside) = w.filed(&["--to", "@tester", "Which size of widget ships first?"])?;
+    assert_eq!(priority, "next");
+    assert_eq!(
+        beside,
+        format!(
+            "fwd: no --priority was given, so this question was filed as wanted soon (next): give --priority now if it blocks your work, or --priority later if it can wait; `fwd message priority {} now` changes this one\n",
+            &id[..8]
+        )
+    );
+    for given in ["now", "next", "later"] {
+        let (_, priority, beside) = w.filed(&["--to", "@tester", "--priority", given, "Which colours?"])?;
+        assert_eq!((priority.as_str(), beside.as_str()), (given, ""));
+    }
+    Ok(())
+}
+
+/// A question to an agent, or to no one in particular, filed with no `--priority` wants its answer
+/// now, and nothing is said of its priority: only, of one asked of no one while no triage agent
+/// answers, that it waits.
+#[test]
+fn a_question_to_an_agent_or_to_no_one_wants_its_answer_now_unless_said() -> Result<()> {
+    let w = Widgets::new()?;
+    let (_, priority, beside) = w.filed(&["--to", "impl-a", "Can you take the small widget?"])?;
+    assert_eq!((priority.as_str(), beside.as_str()), ("now", ""));
+    let (_, priority, beside) = w.filed(&["Who reviews the small widget?"])?;
+    assert_eq!(priority, "now");
+    let waits = "fwd: this question waits, asked of the project, until an agent serves it or the whole project";
+    assert!(beside.starts_with(waits) && !beside.contains("priority"), "{beside}");
+    Ok(())
 }
 
 /// `fwd message priority` sets a question's priority for its asker and for the person it asks, by

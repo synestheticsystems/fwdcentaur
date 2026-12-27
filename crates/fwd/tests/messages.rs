@@ -142,11 +142,7 @@ async fn a_message_is_printed_with_the_same_keys_whatever_it_says() -> Result<()
     let of_the_comment = with(says("Double the delay.", "next"), json!({"task": task}));
     assert_eq!(printed, of_the_comment, "a comment");
     let (_, printed) = told_apart(&s.made(&["ask", "--to", "ines", "Is the retry capped?"])?);
-    assert_eq!(
-        printed,
-        with(says("Is the retry capped?", "now"), json!({"context": {"to": ines}})),
-        "of one principal"
-    );
+    assert_eq!(printed, with(says("Is the retry capped?", "next"), json!({"context": {"to": ines}})), "of a person");
     let (question, printed) = told_apart(&s.made(&["ask", "Is the backof doubled?"])?);
     let of_no_one = with(says("Is the backof doubled?", "now"), json!({"context": {"asks": "project"}}));
     assert_eq!(printed, of_no_one, "of no one in particular");

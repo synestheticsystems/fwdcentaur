@@ -1280,6 +1280,15 @@ pub async fn handle_of(graph: &ProjectGraph, principal: EntityId) -> Result<Stri
     })
 }
 
+/// Whether `principal`, of whichever project, is a person; one the node does not hold is not said to
+/// be.
+pub(crate) async fn is_a_person(graph: &ProjectGraph, principal: EntityId) -> Result<bool> {
+    Ok(match graph.follow::<PrincipalView>(principal).await? {
+        Followed::Held { found, .. } => found.kind()? == PrincipalKind::Human,
+        Followed::NotHeld => false,
+    })
+}
+
 /// `@` and the handle [`handle_of`] shows: how a refusal names a person.
 pub(crate) async fn at_handle(graph: &ProjectGraph, principal: EntityId) -> Result<String> {
     Ok(format!("@{}", handle_of(graph, principal).await?))
