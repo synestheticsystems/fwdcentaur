@@ -983,16 +983,28 @@ struct Held {
     relations: Vec<RelationView>,
     scopes: Vec<(ScopeView, TitleView)>,
     messages: Vec<(PlacementView, MessageParts)>,
+    migrated: Vec<MigratedMessage>,
 }
 
 impl Held {
     fn now() -> Held {
-        Held { tasks: tasks(), relations: relations(), scopes: scopes(), messages: messages() }
+        Held {
+            tasks: tasks(),
+            relations: relations(),
+            scopes: scopes(),
+            messages: messages(),
+            migrated: migrated_messages(store()).get(),
+        }
     }
 
     fn scope_titles_of(&self, id: EntityId) -> Vec<String> {
-        let work =
-            Work { tasks: &self.tasks, relations: &self.relations, scopes: &self.scopes, messages: &self.messages };
+        let work = Work {
+            tasks: &self.tasks,
+            relations: &self.relations,
+            scopes: &self.scopes,
+            messages: &self.messages,
+            migrated: &self.migrated,
+        };
         naming::scope_titles(&naming::scopes_of(id, &work), &self.scopes)
     }
 }
