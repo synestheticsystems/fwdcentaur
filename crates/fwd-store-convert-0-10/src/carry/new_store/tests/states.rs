@@ -113,7 +113,7 @@ fn a_state_that_a_replay_does_not_give_to_the_byte_is_told_of_with_the_record_an
             store.execute(give, params![bincode::serialize(&buffers.0).unwrap(), north.to_base64()]).unwrap();
         });
         assert!(
-            matches!(&difference, Difference::Buffer { record, backend } if (*record, &**backend) == (north, "yrs")),
+            matches!(&difference, Difference::NotAsReplayed { record, backend } if (*record, &**backend) == (north, "yrs")),
             "{difference}"
         );
     }

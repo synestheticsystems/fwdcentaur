@@ -27,13 +27,14 @@ impl Replay {
         Ok(Self { engine, node })
     }
 
-    /// The state that `record` has once it is given `events`, which are all of its own.
-    pub async fn state(
+    /// Gives the node `events`, which are all of those of `record`, and answers with the state that it then has.
+    pub async fn state_after(
         &self,
         record: EntityId,
         events: &BTreeMap<EventId, Event>,
     ) -> Result<State, Box<MutationError>> {
-        let events: Vec<_> = in_order(events).into_iter().map(|event| Attested::opt(event.clone(), None)).collect();
+        let events: Vec<_> =
+            in_replay_order(events).into_iter().map(|event| Attested::opt(event.clone(), None)).collect();
         self.node.import_events(&events).await?;
         let state = self.engine.get_state(record).await.map_err(MutationError::from)?;
         Ok(state.payload.state)
@@ -43,7 +44,7 @@ impl Replay {
 /// Each event after its parents, and of several that can come next the one of the least id. Ankurah's own tool
 /// replays a store in this order. In another one a text can come out in other bytes, where two events that do not
 /// know of each other changed it.
-fn in_order(events: &BTreeMap<EventId, Event>) -> Vec<&Event> {
+fn in_replay_order(events: &BTreeMap<EventId, Event>) -> Vec<&Event> {
     let mut children: BTreeMap<&EventId, Vec<&EventId>> = BTreeMap::new();
     let mut waits_for: BTreeMap<&EventId, usize> = BTreeMap::new();
     for (id, event) in events {
@@ -98,14 +99,14 @@ mod tests {
         let events: BTreeMap<EventId, Event> = events.map(|event| (event.id(), event)).collect();
 
         let mut left = events.clone();
-        for event in in_order(&events) {
+        for event in in_replay_order(&events) {
             let can_come = |event: &Event| event.parent.ids().all(|parent| !left.contains_key(parent));
             let least = left.iter().find(|(_, event)| can_come(event)).map(|(id, _)| id.clone());
             assert_eq!(Some(event.id()), least);
             left.remove(&event.id());
         }
         assert!(left.is_empty());
-        let generations = in_order(&events).into_iter().map(Event::generation);
+        let generations = in_replay_order(&events).into_iter().map(Event::generation);
         assert!(!generations.is_sorted(), "the order of the generations is not the one asked for");
     }
 }

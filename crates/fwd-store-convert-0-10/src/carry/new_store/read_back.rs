@@ -37,7 +37,7 @@ pub enum Difference {
     #[error("the events of record {record} cannot be replayed: {error}")]
     NotReplayed { record: EntityId, error: Box<MutationError> },
     #[error("what record {record} holds in the backend {backend:?} is not, byte for byte, what a replay of its events gives")]
-    Buffer { record: EntityId, backend: String },
+    NotAsReplayed { record: EntityId, backend: String },
     #[error("the value of record {record} under {property} names no event of the record as the one that wrote it")]
     Writer { record: EntityId, property: PropertyId },
     #[error("the store holds {stored} {what}, where {expected} were expected")]
@@ -82,8 +82,8 @@ pub(super) async fn read_back(
                 of_a_record(record, &state, &stored, events, &mut differences);
                 // Where something is wrong already, the replay would only tell it once more.
                 if differences.len() == found {
-                    match replay.state(record, &stored).await {
-                        Ok(replayed) => differences.extend(other_buffers(record, &state, &replayed)),
+                    match replay.state_after(record, &stored).await {
+                        Ok(replayed) => differences.extend(not_as_replayed(record, &state, &replayed)),
                         Err(error) => differences.push(Difference::NotReplayed { record, error }),
                     }
                 }
@@ -138,11 +138,11 @@ fn of_a_record(
 /// What `record` holds in other bytes than its events give when they are `replayed`. Ankurah's own tool refuses a
 /// store for one such state, also where the two say the same. The head and the components have been held to the
 /// events themselves.
-fn other_buffers(record: EntityId, state: &State, replayed: &State) -> Vec<Difference> {
+fn not_as_replayed(record: EntityId, state: &State, replayed: &State) -> Vec<Difference> {
     let (stored, replayed) = (&state.state_buffers, &replayed.state_buffers);
     let backends: BTreeSet<&String> = stored.keys().chain(replayed.keys()).collect();
-    let others = backends.into_iter().filter(|backend| stored.get(*backend) != replayed.get(*backend));
-    others.map(|backend| Difference::Buffer { record, backend: backend.clone() }).collect()
+    let differing = backends.into_iter().filter(|backend| stored.get(*backend) != replayed.get(*backend));
+    differing.map(|backend| Difference::NotAsReplayed { record, backend: backend.clone() }).collect()
 }
 
 /// What no one record shows: that there is nothing in the store beside them, and what the engine called its
