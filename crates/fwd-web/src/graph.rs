@@ -760,8 +760,7 @@ fn render(
         // Who is doing it: its assignee (docs/DECISIONS.md, D45), where the node showed the owner
         // of its scope until scopes lost their owner (D108).
         let assignee = ops::assignee_of(t).ok().flatten().map(store::handle_of);
-        // While it is not yet due its date says more than its status, which its box's look says too.
-        let mut sub = clock::comes_due(t).map_or_else(|| fmt::status_label(status), not_before::words);
+        let mut sub = standing(status, clock::comes_due(t));
         if let Some(pr) = priority.priority().ok().flatten() {
             sub.push_str(&format!(" · P{pr}"));
         }
@@ -1079,9 +1078,33 @@ fn remember_order(order: Order) {
     }
 }
 
+/// How a task stands, as the second line of its box begins: its status, and while it is not yet due
+/// (`comes_due`) its date in the status's place, which says more where the box's look says the status
+/// too. No look says that a task is on hold, so on one that is the date follows the status.
+fn standing(status: TaskStatus, comes_due: Option<i64>) -> String {
+    match comes_due {
+        None => fmt::status_label(status),
+        Some(date) if status == TaskStatus::OnHold => {
+            format!("{} · {}", fmt::status_label(status), not_before::words(date))
+        }
+        Some(date) => not_before::words(date),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_box_gives_its_tasks_date_and_says_on_hold_beside_it() {
+        let date = 1_799_600_000_000;
+        let words = not_before::words(date);
+        assert_eq!(standing(TaskStatus::Proposed, Some(date)), words);
+        assert_eq!(standing(TaskStatus::Open, Some(date)), words);
+        assert_eq!(standing(TaskStatus::OnHold, Some(date)), format!("on hold · {words}"));
+        assert_eq!(standing(TaskStatus::OnHold, None), "on hold");
+        assert_eq!(standing(TaskStatus::InProgress, None), "in progress");
+    }
 
     // The wallboard renderer's tests build their edges with `id`, `waits` and `part_of` as well.
     pub(super) fn id(n: u8) -> EntityId {
