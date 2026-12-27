@@ -28,6 +28,15 @@ class RunsThatFail(CutoverTest):
                         self.assert_said_as_the_steps_by_hand_have_it("these files changed during the conversion", ended.said)
                     self.assert_undone(machine, ended, standing)
 
+    def test_the_log_of_a_daemon_that_does_not_start_is_named_where_the_undo_leaves_it(self):
+        for direction, (_, _, _, incoming) in DIRECTIONS.items():
+            with self.subTest(direction=direction):
+                machine = self.switchable("ankurah-0.10", direction)
+                machine.faults = [f"{getattr(machine, incoming)}:refuses"]
+                ended = machine.cutover(direction)
+                self.assert_undone(machine, ended, undone(direction))
+                self.assert_names_the_log_of_the_daemon_that_failed(machine, ended.said)
+
     def test_a_new_daemon_that_does_not_host_what_the_old_one_did_is_reported_and_stays(self):
         for direction, (_, changes, _, build) in DIRECTIONS.items():
             # What `back` finds missing was written after the cutover, as far as the script can tell.

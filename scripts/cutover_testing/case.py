@@ -1,7 +1,9 @@
 """What every test of cutover.py begins with and holds a run to, on a scratch machine."""
 
+import re
 import sys
 import unittest
+from pathlib import Path
 
 import cutover
 from cutover_testing.machine import ScratchMachine
@@ -55,6 +57,13 @@ class CutoverTest(unittest.TestCase):
         self.assertEqual(ended.status, 1, ended.said)
         self.assertIn("nothing is switched over", ended.said)
         self.assert_rests(machine, standing)
+
+    def assert_names_the_log_of_the_daemon_that_failed(self, machine, said):
+        """The one `daemon.log` that is named is the one that has the daemon's last words."""
+        home = re.escape(str(machine.home))
+        named = re.findall(rf"{home}(?:(?!{home}).)*?/daemon\.log", said)
+        self.assertEqual(len(named), 1, said)
+        self.assertIn("this daemon is made to refuse its folder", Path(named[0]).read_text())
 
     def assert_said_as_the_steps_by_hand_have_it(self, words, said):
         """What a person looks up in the table of the runs that undid themselves is what the run said."""

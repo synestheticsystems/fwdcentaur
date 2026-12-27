@@ -324,7 +324,7 @@ class Machine:
         deadline = time.monotonic() + START_WAIT
         while time.monotonic() < deadline:
             if daemon.poll() is not None:
-                raise Failure(f"the daemon it started exited with status {daemon.returncode}; see {self.data / 'daemon.log'}")
+                raise Failure(f"the daemon it started exited with status {daemon.returncode}")
             try:
                 with uninterrupted():
                     status = self.status(limit)
@@ -336,7 +336,7 @@ class Machine:
             except NoAnswer as error:
                 say(str(error))
             time.sleep(0.2)
-        raise Failure(f"the daemon it started did not answer within {START_WAIT} s; see {self.data / 'daemon.log'}")
+        raise Failure(f"the daemon it started did not answer within {START_WAIT} s")
 
 
 class Lock:
@@ -634,6 +634,8 @@ def switch(machine, hop, back_up, make_incoming, install, uninstall, resting_fol
             undo(machine, lifetime, progress, uninstall, resting_folder, incoming_folder)
         except Exception as undo_error:
             say(f"THE UNDO FAILED: {in_words(undo_error)}")
+            if progress.daemon is not None and progress.exchanged:
+                say_where_its_log_is(machine.data)
             say(f"{paths_now(machine, hop)}; finish or undo the switch by hand: {hop.finishing_by_hand()}")
             lifetime.release()
             bootstrap.release()
@@ -745,6 +747,13 @@ def undo(machine, lifetime, progress, uninstall, resting_folder, incoming_folder
     say(f"undone: {machine.data} and {machine.installed} are as they were; the folder that was to replace it is at {incoming_folder}")
     if progress.daemon is not None:
         say(f"a daemon was started on {incoming_folder}, so a command can have written to it: move it aside if its name is needed, and never remove it")
+        say_where_its_log_is(incoming_folder)
+
+
+def say_where_its_log_is(folder):
+    """The folder that a daemon served has its log. The undo moves it, and the folder that takes its place
+    can have a `daemon.log` of an earlier daemon."""
+    say(f"what the daemon it started printed is at the end of {folder / 'daemon.log'}")
 
 
 def swap(a, b):

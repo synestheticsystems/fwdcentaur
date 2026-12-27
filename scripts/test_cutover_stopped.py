@@ -74,6 +74,7 @@ class RunsStopped(CutoverTest):
                 self.assertEqual(ended.status, 2, ended.said)
                 self.assertIn(f"THE UNDO FAILED: made to fail before the {change}", ended.said)
                 self.assert_names_its_steps(machine, ended.said)
+                self.assert_names_the_log_of_the_daemon_that_failed(machine, ended.said)
                 self.assert_rests(machine, before)
                 if hop == "ankurah-0.10":
                     StepsByHand(self, machine).finish(direction)
