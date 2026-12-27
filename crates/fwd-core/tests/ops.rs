@@ -22,6 +22,7 @@ use fwd_core::ops::{self, CreateDecision, CreateScope, CreateTask, EditScope, Me
 use fwd_core::project_graph::ProjectGraph;
 use fwd_core::routing;
 use fwd_core::rules::{DecisionMove, NotReadyReason, Readiness, Verb};
+use serde_json::json;
 use std::sync::Arc;
 
 /// The graph of a project alone in a store in memory.
@@ -2342,6 +2343,33 @@ async fn a_task_is_labelled_and_unlabelled_after_it_is_filed() -> Result<()> {
     let err = ops::amend(&graph, t, contradiction).await.unwrap_err();
     assert_eq!(err.to_string(), "`ui` is both added and taken off; give it once");
     assert_eq!(read().await?, amended, "the refusal writes nothing");
+    Ok(())
+}
+
+/// Labels stored as anything but a list of words are an error to whoever changes them, who would
+/// otherwise write the words that read in place of the rest, and to whoever prints the task; the refused
+/// change leaves what is stored as it was.
+#[tokio::test]
+async fn labels_that_are_no_list_of_words_are_neither_changed_nor_printed() -> Result<()> {
+    let graph = project().await?;
+    let c = cast(&graph).await?;
+    let t = ops::create_task(&graph, c.daniel, task("Fix the preview")).await?;
+    let stores = async |labels: &serde_json::Value| -> Result<()> {
+        let trx = graph.begin();
+        let stored = ankurah::property::Json::new(labels.clone());
+        trx.edit_part::<Labels>(&graph.get::<TaskView>(t).await?).await?.labels()?.set(&stored)?;
+        Ok(trx.commit().await?)
+    };
+    for stored in [json!("bug"), json!(["bug", 1]), json!({"bug": true})] {
+        stores(&stored).await?;
+        for refused in [ops::label_task(&graph, t, "ui").await, ops::unlabel_task(&graph, t, "bug").await] {
+            assert!(refused.is_err(), "{stored} was changed");
+        }
+        let whole: (TaskView, TaskParts) = graph.get(t).await?;
+        assert!(ops::json_of_task(&whole, None, None).is_err(), "{stored} was printed");
+        let (_, labels): (TaskView, LabelsView) = graph.get(t).await?;
+        assert_eq!(serde_json::Value::from(labels.labels()?), stored);
+    }
     Ok(())
 }
 

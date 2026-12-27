@@ -2608,10 +2608,11 @@ fn append_paragraph(current: &str, addition: &str) -> String {
 // Labels
 
 /// A task's labels, as its `Labels` stores them: the words of the list, in order (`labels.rs`
-/// says what a label is).
+/// says what a label is). A stored value that is no list of words is an error: whoever changes a
+/// task's labels writes the whole list, and would put the words it could read in place of the rest.
 pub fn labels_of(labels: &LabelsView) -> Result<Vec<String>, PropertyAccessError> {
-    let stored: Value = labels.labels()?.into();
-    Ok(stored.as_array().into_iter().flatten().filter_map(|l| l.as_str().map(str::to_string)).collect())
+    let words = serde_json::from_value(labels.labels()?.into());
+    Ok(words.map_err(|e| PropertyError::DeserializeError(Box::new(e)))?)
 }
 
 /// Gives `task` the label `label`, stored in its one form (`labels::label`: trimmed, single
@@ -4314,7 +4315,7 @@ pub fn json_of_task(
         "hold_reason": hold_reason,
         "not_before": t.not_before()?,
         "priority": priority.priority()?,
-        "labels": Value::from(labels.labels()?),
+        "labels": labels_of(labels)?,
         "context": Value::from(t.context()?),
         "created_by": t.created_by()?.id()?.to_base64(),
         "created": t.created()?,
