@@ -5370,11 +5370,13 @@ async fn run(app: &App, command: Command) -> Result<()> {
                         None => "status != 'done' AND status != 'cancelled' AND status != 'rejected'".to_string(),
                     };
                     let mut found: Vec<(TaskView, TaskParts)> = graph.fetch(selected.as_str()).await?;
+                    let mut ranks = std::collections::HashMap::with_capacity(found.len());
+                    for (t, (_, _, _, _, priority, _)) in &found {
+                        ranks.insert(t.id(), priority.priority()?.unwrap_or(9));
+                    }
                     // By the id last, so that of tasks alike in the rest the limit cuts the same ones
                     // each time.
-                    found.sort_by_key(|(t, (_, _, _, _, priority, _))| {
-                        (priority.priority().ok().flatten().unwrap_or(9), t.created().unwrap_or(0), t.id())
-                    });
+                    found.sort_by_key(|(t, _)| (ranks[&t.id()], t.created().unwrap_or(0), t.id()));
                     found
                 };
                 if mine {

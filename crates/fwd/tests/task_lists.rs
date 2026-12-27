@@ -1,19 +1,38 @@
 //! The order in which the command lists tasks. A store hands them out in no order, so each list sorts
 //! them by what a reader looks for first and ends on the task's id: tasks alike in all the rest come
-//! in one order each time, and `--limit` cuts the same ones.
+//! in one order each time, and `--limit` cuts the same ones. A list that cannot place a task among the
+//! others fails.
 
 mod common;
 
-use ankurah::EntityId;
+use ankurah::policy::DEFAULT_CONTEXT;
+use ankurah::property::Json;
+use ankurah::{EntityId, View};
+use ankurah_commons::records::{AcceptanceCriteria, Description, Labels, Reason, Title};
 use anyhow::{anyhow, Result};
 use common::Scratch;
-use fwd_core::daemon::{self, Autostart};
+use fwd_core::daemon::{self, Autostart, Client};
 use fwd_core::model::{PrincipalKind, RelationKind, ScopeStatus, TaskView};
 use fwd_core::ops::{self, CreateScope, CreateTask};
 use fwd_core::project::{self, Paths};
 use fwd_core::project_graph::ProjectGraph;
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::path::PathBuf;
+
+/// The Commons' `Priority`, known to a store by the ids the Commons minted it and its property with, as a
+/// text, which its getter does not read.
+mod in_words {
+    use ankurah::Component;
+    use serde::{Deserialize, Serialize};
+
+    #[derive(Component, Debug, Clone, Serialize, Deserialize)]
+    #[component(id = "ZI5B6rKoYubJUN4hmRHtjFqo63uRKFdWnEo7NyNOSuw", no_ffi)]
+    pub struct Priority {
+        #[active_type(LWW)]
+        #[property(id = "hnTF-C5uorpk5KErVjv4sp-ynlALIA-nav88CCHbnPs")]
+        pub priority: Option<String>,
+    }
+}
 
 /// The ids of the tasks in what `fwd <args>` prints for `ines` in the project `simulator`, in the order
 /// it prints them: those of the list itself, or of `tasks` where it prints more than tasks.
@@ -50,12 +69,16 @@ async fn filed(
     Ok(task)
 }
 
-/// `fwd task list` lists by priority and then by age, the tasks of one priority and one age by their
-/// ids, whichever statuses it reads, and `--limit` keeps the first of those; `fwd graph` lists every
-/// task by its age and then by its id; and `fwd scope show` lists the tasks worked in the scope as they
-/// came to be worked in it.
-#[tokio::test]
-async fn tasks_alike_in_all_a_list_sorts_by_are_listed_by_their_ids() -> Result<()> {
+/// The project `simulator` in a daemon of its own, and a client of it. Whoever takes it ends the daemon
+/// with [`stopped`].
+struct Simulator {
+    _root: Scratch,
+    paths: Paths,
+    client: Client,
+    ines: EntityId,
+}
+
+async fn simulator() -> Result<Simulator> {
     let root = Scratch::new()?;
     let paths = root.paths("run", "data");
     let checkout = root.path().join("simulator");
@@ -64,8 +87,26 @@ async fn tasks_alike_in_all_a_list_sorts_by_are_listed_by_their_ids() -> Result<
     let project = project::init(&paths, &checkout, options)?.0.project;
     let spawn = Autostart::Spawn { daemon_bin: PathBuf::from(env!("CARGO_BIN_EXE_fwd")) };
     let client = daemon::ensure_daemon(&paths, &project, spawn).await?;
-    let graph = &client.graph;
-    let ines = ops::ensure_principal(graph, "ines", "Ines", PrincipalKind::Human, None).await?;
+    let ines = ops::ensure_principal(&client.graph, "ines", "Ines", PrincipalKind::Human, None).await?;
+    Ok(Simulator { _root: root, paths, client, ines })
+}
+
+async fn stopped(simulator: Simulator) -> Result<()> {
+    drop(simulator.client);
+    match daemon::stop(&simulator.paths).await? {
+        true => Ok(()),
+        false => Err(anyhow!("no daemon to stop")),
+    }
+}
+
+/// `fwd task list` lists by priority and then by age, the tasks of one priority and one age by their
+/// ids, whichever statuses it reads, and `--limit` keeps the first of those; `fwd graph` lists every
+/// task by its age and then by its id; and `fwd scope show` lists the tasks worked in the scope as they
+/// came to be worked in it.
+#[tokio::test]
+async fn tasks_alike_in_all_a_list_sorts_by_are_listed_by_their_ids() -> Result<()> {
+    let s = simulator().await?;
+    let (graph, ines) = (&s.client.graph, s.ines);
     let scope = CreateScope {
         title: "Replication".into(),
         intention: String::new(),
@@ -96,15 +137,36 @@ async fn tasks_alike_in_all_a_list_sorts_by_are_listed_by_their_ids() -> Result<
     trx.commit().await?;
 
     let by_priority = [&alike[..], &[later, unranked]].concat();
-    assert_eq!(listed(&paths, &["task", "list"])?, by_priority);
-    assert_eq!(listed(&paths, &["task", "list", "--status", "open"])?, by_priority);
-    assert_eq!(listed(&paths, &["task", "list", "--limit", "3"])?, alike[..3], "the first by their ids");
-    assert_eq!(listed(&paths, &["graph"])?, [&[unranked][..], &alike, &[later]].concat(), "oldest first");
-    assert_eq!(listed(&paths, &["scope", "show", &scope.to_base64()])?, in_scope);
+    assert_eq!(listed(&s.paths, &["task", "list"])?, by_priority);
+    assert_eq!(listed(&s.paths, &["task", "list", "--status", "open"])?, by_priority);
+    assert_eq!(listed(&s.paths, &["task", "list", "--limit", "3"])?, alike[..3], "the first by their ids");
+    assert_eq!(listed(&s.paths, &["graph"])?, [&[unranked][..], &alike, &[later]].concat(), "oldest first");
+    assert_eq!(listed(&s.paths, &["scope", "show", &scope.to_base64()])?, in_scope);
 
-    drop(client);
-    match daemon::stop(&paths).await? {
-        true => Ok(()),
-        false => Err(anyhow!("no daemon to stop")),
-    }
+    stopped(s).await
+}
+
+/// A task whose priority does not read has a place among the others that no one can tell, and the limit
+/// might cut it: the list fails, however few tasks it is asked for.
+#[tokio::test]
+async fn a_list_that_a_priority_does_not_read_in_fails_and_cuts_no_task_unsaid() -> Result<()> {
+    let s = simulator().await?;
+    let spec = |title: &str| CreateTask { title: title.into(), priority: Some(1), ..Default::default() };
+    let first = ops::create_task(&s.client.graph, s.ines, spec("Cap the backoff")).await?;
+    assert_eq!(listed(&s.paths, &["task", "list", "--limit", "1"])?, [first]);
+    let unread = (
+        s.client.graph.get::<TaskView>(first).await?.to_model()?,
+        Title { title: "Retry on disconnect".into() },
+        Description { description: String::new() },
+        Reason { reason: String::new() },
+        AcceptanceCriteria { criteria: String::new() },
+        in_words::Priority { priority: Some("now".into()) },
+        Labels { labels: Json::new(json!([])) },
+    );
+    let trx = s.client.node.context_async(DEFAULT_CONTEXT).await?.begin();
+    trx.create(&unread).await?;
+    trx.commit().await?;
+    let refused = listed(&s.paths, &["task", "list", "--limit", "1"]).unwrap_err().to_string();
+    assert!(refused.contains("now"), "{refused}");
+    stopped(s).await
 }
