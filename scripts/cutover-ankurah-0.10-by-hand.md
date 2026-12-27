@@ -151,14 +151,23 @@ rm -rf "$data.ankurah-0.10.partial-<pid>"
 
 ### Fold in a write-ahead log
 
-The installed build's daemon folds the log into the store when it starts on the folder and stops as it
-should. The last command lists `store.sqlite` alone then.
+The installed build's daemon folds the log into the store once it has opened the folder and is then stopped
+as it should be. A start gives up after ten seconds while its daemon goes on opening, so the first line asks
+again until the daemon answers. Meanwhile it can print a `kill` line. **Do not run that line**: it ends the
+daemon at once and leaves the log again.
 
 ```sh
-"$fwd" daemon start
+until "$fwd" daemon start; do sleep 2; done
 "$fwd" daemon stop
 ls "$data" | grep '^store'
 ```
+
+If it goes on for some minutes, end it with Ctrl-C and read the end of `$data/daemon.log`.
+
+The last command lists `store.sqlite` alone when it is done. If it still lists `store.sqlite-wal`, a daemon has
+the folder open, and the log is that daemon's and no fault. The command of [step 2](#2-end-what-still-runs)
+shows it. If it is the one that `"$fwd" daemon status` names, another command has started it: run `forward`,
+which stops it and so folds the log in. If it is another, end it as step 2 says, and paste the block again.
 
 ### Move a stray new store aside
 

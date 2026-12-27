@@ -183,9 +183,12 @@ def start_if_none_answers():
     command = [sys.argv[0], "daemon", "serve", "--runtime-dir", runtime, "--data-dir", data]
     with open(os.path.join(data, "daemon.log"), "ab") as log:
         daemon = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=log, stderr=log, start_new_session=True)
+    gives_up = time.monotonic() + (1 if faulty("start-gives-up") else 60)
     while not answering():
         if daemon.poll() is not None:
             sys.exit("the daemon this command started ended before it answered")
+        if time.monotonic() >= gives_up:
+            sys.exit(f"no command reaches the daemon: it has not begun to listen; ending it lets the next command start a fresh daemon:\n  kill {daemon.pid}")
         time.sleep(0.05)
     bootstrap.close()
 
@@ -203,7 +206,7 @@ def end(*_):
 def serve():
     lifetime = lock("daemon.lock", wait=0)
     signal.signal(signal.SIGTERM, end)
-    if faulty("tries-for-long"):  # to open a store that it then refuses
+    if faulty("tries-for-long"):  # to open its store
         time.sleep(3)
     read_store()
     projects = registered()

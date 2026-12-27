@@ -7,8 +7,8 @@ import threading
 
 import cutover
 from cutover_testing.case import CutoverTest
-from cutover_testing.machine import wait_until
-from cutover_testing.states import CONVERTED, FORWARD_COPIED, FORWARD_EXCHANGED, FORWARD_LINKED, FORWARD_RENAMED, NEW_PAIR
+from cutover_testing.machine import is_running, wait_until
+from cutover_testing.states import BEFORE_FORWARD, CONVERTED, FORWARD_COPIED, FORWARD_EXCHANGED, FORWARD_LINKED, FORWARD_RENAMED, NEW_PAIR
 from cutover_testing.steps_by_hand import BY_HAND, StepsByHand
 
 
@@ -61,6 +61,17 @@ class StepsByHandWithoutAKill(CutoverTest):
         wait_until(lambda: machine.lock_is_held("daemon.lock"), "a daemon of the old build to try the converted folder")
         StepsByHand(self, machine).run("Undo `forward`")
         self.assertEqual(machine.standing(), {"data": "original", "fwd": "old", "data.aside": "converted"})
+
+    def test_the_log_of_a_daemon_that_was_killed_is_folded_in_though_a_start_gives_up_before_the_daemon_answers(self):
+        machine = self.switchable("ankurah-0.10", "forward")
+        killed, log = machine.daemon()["pid"], machine.data / "store.sqlite-wal"
+        os.kill(killed, signal.SIGKILL)
+        wait_until(lambda: not is_running(killed), "the daemon that was killed")
+        self.assertTrue(log.exists())
+        machine.faults = [f"{machine.old}:tries-for-long", f"{machine.old}:start-gives-up"]
+        said = StepsByHand(self, machine).run("Fold in a write-ahead log", complains=True)
+        self.assertEqual(said.splitlines()[-1], "store.sqlite")
+        self.assert_rests(machine, BEFORE_FORWARD)
 
     def test_a_new_store_in_the_original_folder_is_moved_aside_whole_once_nothing_has_it_open(self):
         machine = self.machine("ankurah-0.10")
