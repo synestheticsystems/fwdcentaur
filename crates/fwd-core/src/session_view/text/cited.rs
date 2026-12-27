@@ -3,14 +3,12 @@
 //! ids. Each cited record is followed wherever it is, and shown by what names it, as the inbox's
 //! sentences name it (`reason`): a task by its title, a decision by its number and title, a scope by
 //! its title, a highlight by its file, a message by its first words, a person or an agent by `@` and
-//! its name, an intention and a memory by its title, and a touch of a memory, alone, by an id, the start
-//! of its memory's, since the title would be one read more; in a Markdown block, as a link to its page
-//! where the page has one. The task a question is about is followed with them, and named as its lozenge
-//! names it.
+//! its name, an intention and a memory by its title; in a Markdown block, as a link to its page where
+//! the page has one. The task a question is about is followed with them, and named as its lozenge names
+//! it.
 
 use super::{markdown, plain, TITLE_LIMIT};
 use crate::anchor_name::AnchorName;
-use crate::memories;
 use crate::model::{StoredRelationKind, TaskStatus};
 use crate::project_graph::{Followed, ProjectGraph, Referent, Whose};
 use crate::references::{self, Named};
@@ -138,7 +136,7 @@ impl Cited {
                 format!("a {} relation", kind.to_string().replace('_', " "))
             }
             Referent::Relation { kind } => kind.relation_named(),
-            Referent::Touch { memory } => memories::touch_named(*memory),
+            Referent::Touch { .. } => "a touch of a memory".into(),
             // Read where the view names it. A label cannot fail the document, so a title that
             // cannot be read is named as such.
             Referent::Intention(title) => title.title().unwrap_or_else(|_| INTENTION_NOT_READ.into()),

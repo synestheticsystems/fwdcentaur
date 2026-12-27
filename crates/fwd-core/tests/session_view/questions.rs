@@ -339,9 +339,9 @@ async fn a_cited_memory_is_named_by_its_title() -> Result<()> {
     Ok(())
 }
 
-/// A question that cites a touch names the memory it is of by the start of its id, with no link.
+/// A question that cites a touch says that it is one of a memory, with neither an id nor a link.
 #[tokio::test]
-async fn a_cited_touch_is_named_by_its_memory() -> Result<()> {
+async fn a_cited_touch_is_named_as_a_touch_of_a_memory_without_an_id() -> Result<()> {
     let t = two().await?;
     let lead = Actor::read(&t.alpha, t.lead, Holder::Principal(t.lead)).await?;
     let new = NewMemory { title: "The backoff has a cap", why: "a retry waited an hour", description: "" };
@@ -354,7 +354,7 @@ async fn a_cited_touch_is_named_by_its_memory() -> Result<()> {
     let words = format!("What was [[{}]] for? {why}", touched.id().to_base64());
     ops::post_message(&t.alpha, t.lead, &words, MessagePriority::Now, asking(t.tester)).await?;
     let json = view(&t.alpha, Reader::Identity("tester")).await?;
-    let said = format!("What was a touch of the memory {} for? {why}", &memory.0.id().to_base64()[..8]);
+    let said = format!("What was a touch of a memory for? {why}");
     assert_eq!(rows(&json, "waits_on_you")[0]["lines"], json!([said]));
     Ok(())
 }
