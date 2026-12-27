@@ -103,8 +103,9 @@ impl Catalog {
         }
     }
 
-    /// A property as a finding of a column that is not there once names it. Findings that say the same are one, and
-    /// two properties of one component can have one name: a property that is not built in is named with its id.
+    /// A property whose column is listed twice or is missing, as a finding names it. Findings that say the same are
+    /// one, and two properties of one component can have one name: a property that is not built in is always named
+    /// with its id.
     pub fn name_with_id_of(&self, property: Property) -> String {
         match property {
             Property::BuiltIn(property) => property.name().to_owned(),
@@ -134,7 +135,7 @@ impl Catalog {
 
 #[cfg(test)]
 mod tests {
-    use super::{BuiltInComponent, Catalog, Component, ComponentDefinition, Id};
+    use super::{BuiltInComponent, Catalog, Component, ComponentDefinition, Id, Property, PropertyDefinition};
 
     #[test]
     fn no_two_components_have_one_name_whatever_their_labels_say() {
@@ -150,5 +151,31 @@ mod tests {
             .collect();
         names.sort();
         assert!(names.windows(2).all(|two| two[0] != two[1]), "{names:?}");
+    }
+
+    #[test]
+    fn a_property_is_named_by_its_id_where_the_catalog_does_not_say_its_label_or_name() {
+        let [thing, no_label, not_defined] = [101, 102, 103].map(|byte| Id([byte; 32]));
+        let component = |label| ComponentDefinition { label, name: None };
+        let components = [(thing, component(Some("thing".to_owned()))), (no_label, component(None))].into();
+        let count = || Some("count".to_owned());
+        let without_a_name =
+            [(Some(thing), None), (None, count()), (Some(no_label), count()), (Some(not_defined), count())];
+        let definitions = [(Some(thing), count()), (Some(thing), count())].into_iter().chain(without_a_name);
+        let properties = (1..).map(|byte| Id([byte; 32])).zip(definitions).map(|(id, (component, name))| {
+            (id, PropertyDefinition { component, name, backend: None, value_type: None })
+        });
+        let catalog = Catalog { components, properties: properties.collect(), ..Catalog::default() };
+
+        let ids: Vec<_> = catalog.properties.keys().copied().chain([not_defined]).collect();
+        let (named, not_named) = ids.split_at(2);
+        for id in named {
+            assert_eq!(catalog.name_of(Property::Defined(*id)), "thing.count");
+            assert_eq!(catalog.name_with_id_of(Property::Defined(*id)), format!("thing.count {id}"));
+        }
+        for id in not_named {
+            assert_eq!(catalog.name_of(Property::Defined(*id)), id.to_string());
+            assert_eq!(catalog.name_with_id_of(Property::Defined(*id)), id.to_string());
+        }
     }
 }
