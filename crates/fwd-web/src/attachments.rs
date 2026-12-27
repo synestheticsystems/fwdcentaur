@@ -322,8 +322,10 @@ mod tests {
 
     #[test]
     fn a_highlight_named_by_an_id_it_had_before_shows_beneath_the_message_once() {
-        // Highlight 1 by the id it had before and by its present one: one highlight all the same.
-        let text = format!("{} waits on {}, on {} and on {}", named(13), named(11), named(2), named(1));
+        // Highlight 1 by the id it had before, by its present one and by the former one again: one
+        // highlight all the same.
+        let text =
+            format!("{} waits on {}, on {}, on {} and on {}", named(13), named(11), named(2), named(1), named(11));
         assert_eq!(attached(&text, current, models, &[]), vec![id(1), id(2)], "where the text first names each");
     }
 
