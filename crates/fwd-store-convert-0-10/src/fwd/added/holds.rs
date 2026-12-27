@@ -49,7 +49,7 @@ fn comment(places: &Places, mark: &Mark, kinds: &Kinds, hold: &Hold) -> Result<E
     let own = |name| places.property(Kind::Message.component(), name);
     let commons = PropertyId::EntityId;
     let string = |string: &str| Some(Value::String(string.to_owned()));
-    let reference = |old| Some(Value::Ref(places.translation.reference(&old)));
+    let reference = |old| Some(Value::Ref(places.translation.record_ids[&old]));
     let project = kinds.project_record_of(&hold.task).expect("a hold is of a task, which has a project");
     let entries = [
         (places.property(PLACEMENT, PROJECT_OF), reference(project)),
