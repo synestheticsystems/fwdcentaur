@@ -301,6 +301,19 @@ async fn a_touch_by_a_subagent_is_the_last_touch_for_its_whole_session_and_for_n
     Ok(())
 }
 
+/// impl-sam's touch, written after the lead's, was made an hour before it: the attachment that the lead's
+/// dated keeps the later time, and one that no touch had dated takes impl-sam's.
+#[tokio::test]
+async fn the_time_of_the_last_use_never_goes_back() -> Result<()> {
+    let w = world().await?;
+    let it = memory(&w.widgets, &w.lead().await?, RETRY).await?;
+    touch(&w, &w.lead().await?, &it, "the reconnect", TEN + HOUR).await?;
+    memories::attach(&w.widgets, &w.sam().await?, &it).await?;
+    assert!(touch(&w, &w.sam().await?, &it, "the reconnect", TEN).await?.1);
+    assert_eq!(last_uses(&w, &it).await?, BTreeMap::from([(w.lead, Some(TEN + HOUR)), (w.sam, Some(TEN))]));
+    Ok(())
+}
+
 /// Two memories of relay in one touch, the second of them attached by a relation that widgets recorded,
 /// which a transaction of relay may not date: neither is touched, no tie to the task is left, and the
 /// first's attachment is not dated.

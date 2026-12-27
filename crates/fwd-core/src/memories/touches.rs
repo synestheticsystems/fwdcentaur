@@ -96,8 +96,15 @@ pub async fn touch(
             came_of.push((place, Touch::Covered(last)));
             continue;
         }
-        // Those a touch written now dates: every attachment that stands in the toucher's own session.
-        let dated = attachments(graph, memory.0.id(), actor.session_or_self()).await?;
+        // Those a touch written now dates: every attachment that stands in the toucher's own session, but
+        // for one used later still, since of two agents that touch at once the first to begin may write last.
+        let mut dated = Vec::new();
+        for r in attachments(graph, memory.0.id(), actor.session_or_self()).await? {
+            let last_used = r.last_used().map_err(|unread| RelationNotRead::new(&r, unread))?;
+            if last_used.is_none_or(|last| last < occasion.at) {
+                dated.push(r);
+            }
+        }
         places.push(place);
         touching.push((memory, Touching { dated, by: actor.me, occasion, note: &note, work: &work }));
     }
