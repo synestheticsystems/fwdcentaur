@@ -433,6 +433,8 @@ def convert(machine, hop, converter, converted, judge, report):
     status, errors = run_tool(command, hop)
     if status != 0:
         raise Failure(f"the conversion failed: {errors.strip() or 'a store was refused'}")
+    for line in errors.splitlines():
+        say(f"the hop's tool said on its error stream: {line}")
 
 
 def run_tool(command, hop):

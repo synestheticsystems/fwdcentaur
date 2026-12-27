@@ -65,7 +65,7 @@ impl OldBuild {
     /// Runs `fwd admin migrate` for each of `projects` on a copy of `folder` beside `destination`, and refuses the
     /// folder unless every answer says that nothing was changed. Nothing is run a second time: a call that gave no
     /// answer may have changed something, and the next would not say so. What the old build answered is added to
-    /// `told`, however this ends, and nothing else of the copy is left.
+    /// `told`, however this ends. Nothing else of the copy is left where this ends well.
     pub fn require_nothing_to_migrate(
         &self,
         folder: &DataFolder,
@@ -78,8 +78,9 @@ impl OldBuild {
         let done = self.ask_for_each(projects, &copy, told, stop);
         if done.is_err() {
             tell(told, "the daemon", &copy.printed("daemon")?);
+            return done;
         }
-        done
+        Ok(copy.remove()?)
     }
 
     fn ask_for_each(

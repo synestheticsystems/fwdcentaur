@@ -126,6 +126,13 @@ class RunsThatEndWell(CutoverTest):
                     expected += ["--old-fwd", machine.fwd, "--judge", machine.judge, "--report", machine.report]
                 self.assertEqual(machine.called(), {"arguments": [str(part) for part in expected], "locks held": True})
 
+    def test_what_the_tool_says_on_its_error_stream_is_told_though_it_ended_well(self):
+        machine = self.switchable("ankurah-0.10", "forward")
+        machine.converter_does = "warns"
+        ended = machine.cutover("forward")
+        self.assertEqual(ended.status, 0, ended.said)
+        self.assertIn("the hop's tool said on its error stream: a copy of the store is left behind", ended.said)
+
     def test_the_one_store_is_no_file_beside_the_stores_by_either_name(self):
         machine = self.machine("ankurah-0.10", NEW_PAIR)
         for folder in (machine.data, machine.path("data.old")):

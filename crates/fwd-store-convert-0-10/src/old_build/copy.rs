@@ -23,8 +23,8 @@ const RUN: &str = PLACES[1].1;
 /// The daemon's file that says where it listens.
 const PORT_FILE: &str = "daemon.ws";
 
-/// A folder with the copy of a data folder in it and the other folders that fwd works in. It is removed when this
-/// is dropped, so what runs in it is to end before.
+/// A folder with the copy of a data folder in it and the other folders that fwd works in. It is removed at the
+/// latest when this is dropped, so what runs in it is to end before.
 pub(super) struct ServedCopy {
     folder: TemporaryFolder,
     environment: Vec<(&'static str, PathBuf)>,
@@ -83,6 +83,11 @@ impl ServedCopy {
             fs::read(&path).map_err(io(&path))
         });
         Ok([out?, err?])
+    }
+
+    /// Removes the folder, or fails where something of it stays.
+    pub fn remove(self) -> Result<(), FolderError> {
+        self.folder.remove()
     }
 
     fn printed_at(&self, name: &str, kind: &str) -> PathBuf {

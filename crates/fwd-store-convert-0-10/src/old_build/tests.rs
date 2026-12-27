@@ -1,5 +1,7 @@
 //! The check run on a folder of the fixture, with a program that stands in for the old build.
 
+use std::fs::{self, Permissions};
+use std::os::unix::fs::PermissionsExt;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use tempfile::TempDir;
@@ -52,6 +54,13 @@ fn folder() -> (TempDir, DataFolder) {
     let (scratch, data) = fixture::copy("migrated");
     let folder = DataFolder::open(&data).unwrap();
     (scratch, folder)
+}
+
+/// Asks `stand_in` for the projects of `folder` on a copy beside `destination`.
+fn asked_of(folder: &DataFolder, stand_in: StandIn, destination: &Path) -> Result<(), OldBuildError> {
+    let old_build = OldBuild { program: stand_in.program(), limit: PATIENT };
+    let projects = folder.projects().unwrap();
+    old_build.require_nothing_to_migrate(folder, &projects, destination, &mut String::new(), Stop::NEVER)
 }
 
 /// Of a stand-in that runs `script` first where it is asked what is left to migrate.
@@ -169,6 +178,34 @@ fn a_run_that_is_to_end_and_a_panic_leave_neither_the_copy_nor_its_daemon() {
         false => false,
     };
     assert!(catch_unwind(AssertUnwindSafe(|| checked(stand_in, PATIENT, Stop::when(&panics)))).is_err());
+}
+
+/// The copy has the permissions of the folder, and holds all that its store does.
+#[test]
+fn nothing_of_the_copy_is_left_where_the_folder_holds_one_that_nobody_may_write_into() {
+    let (scratch, folder) = folder();
+    let kept = folder.path().join("kept");
+    fs::create_dir(&kept).unwrap();
+    fs::write(kept.join("a file"), "").unwrap();
+    fs::set_permissions(&kept, Permissions::from_mode(0o555)).unwrap();
+    let before = everything_in(scratch.path());
+    let done = asked_of(&folder, StandIn::for_the_old_build(), &scratch.path().join("new"));
+    let after = everything_in(scratch.path());
+    fs::set_permissions(&kept, Permissions::from_mode(0o755)).unwrap();
+    done.unwrap();
+    assert!(after == before, "something of the copy is left");
+}
+
+#[test]
+fn a_copy_that_cannot_be_removed_refuses_the_folder_though_nothing_was_left_to_migrate() {
+    let (_scratch, folder) = folder();
+    let beside = TempDir::new().unwrap();
+    let nobody_may_write = "chmod 500 \"$FWD_DATA_DIR/../..\"";
+    let stand_in = StandIn::for_the_old_build().on("stop", nobody_may_write);
+    let done = asked_of(&folder, stand_in, &beside.path().join("new"));
+    fs::set_permissions(beside.path(), Permissions::from_mode(0o700)).unwrap();
+    let Err(OldBuildError::Folder(FolderError::LeftBehind { path, .. })) = &done else { panic!("{done:?}") };
+    assert!(path.exists() && path.starts_with(beside.path()), "{}", path.display());
 }
 
 /// The port that the settings name is that of the daemon that served the folder, and a page or a command that

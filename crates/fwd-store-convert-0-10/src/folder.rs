@@ -56,6 +56,8 @@ pub enum FolderError {
     Index { path: PathBuf, error: Box<toml::de::Error> },
     #[error("{0} is not as it was when the run began: something writes into the folder")]
     Changed(PathBuf),
+    #[error("{path} is left behind, and can be removed: {error}")]
+    LeftBehind { path: PathBuf, error: io::Error },
     #[error("{0} already exists")]
     Exists(PathBuf),
     #[error("{made} is {relation} {other}")]

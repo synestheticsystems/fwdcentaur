@@ -1,14 +1,14 @@
 use std::fs::{self, DirBuilder, Permissions};
-use std::io::{stderr, Write};
+use std::io::{stderr, Result as IoResult, Write};
 use std::mem;
-use std::os::unix::fs::DirBuilderExt;
+use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
 use super::{io, is_there, FolderError};
 
 /// A folder that a run makes for its own work, beside the destination and under a name that no fwd reads. Its
 /// owner alone can read it. However the run ends, it is removed with all that is in it, unless it became the
-/// destination, or the run is killed.
+/// destination, or the run is killed. A run that is done with it and goes on [removes](Self::remove) it itself.
 #[derive(Debug)]
 pub struct TemporaryFolder {
     path: PathBuf,
@@ -43,20 +43,48 @@ impl TemporaryFolder {
         mem::forget(self);
         Ok(())
     }
+
+    /// Removes the folder with all that is in it. Fails where something of it stays, so that a run does not end
+    /// well with a copy of all that a person's store holds beside it.
+    pub fn remove(self) -> Result<(), FolderError> {
+        let removed = remove(&self.path);
+        mem::forget(self);
+        removed
+    }
 }
 
 impl Drop for TemporaryFolder {
     fn drop(&mut self) {
-        if let Err(error) = fs::remove_dir_all(&self.path) {
-            // Where nobody hears it any longer there is nobody to tell.
-            let _ = writeln!(stderr(), "{} is left behind, and can be removed: {error}", self.path.display());
+        if let Err(left) = remove(&self.path) {
+            // The run has failed already, for a reason of its own. Where nobody hears this any longer there is
+            // nobody to tell.
+            let _ = writeln!(stderr(), "{left}");
         }
     }
 }
 
+fn remove(folder: &Path) -> Result<(), FolderError> {
+    // What this does not come to, the removal does not either, and says so.
+    let _ = let_the_owner_write(folder);
+    fs::remove_dir_all(folder).map_err(|error| FolderError::LeftBehind { path: folder.to_owned(), error })
+}
+
+/// Lets the owner write into `folder` and into every folder in it. A copy has the permissions of what it is a copy
+/// of, and they can forbid to take a file out of it.
+fn let_the_owner_write(folder: &Path) -> IoResult<()> {
+    let mode = fs::metadata(folder)?.permissions().mode();
+    fs::set_permissions(folder, Permissions::from_mode(mode | 0o700))?;
+    for entry in fs::read_dir(folder)? {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() {
+            let_the_owner_write(&entry.path())?;
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
-    use std::os::unix::fs::PermissionsExt;
     use std::panic::catch_unwind;
 
     use tempfile::TempDir;
@@ -82,6 +110,25 @@ mod tests {
         });
         assert!(run.is_err() && !path.exists());
         assert_eq!(fs::read_dir(scratch.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn it_is_removed_with_a_folder_in_it_that_nobody_may_write_into_whether_the_run_goes_on_or_ends() {
+        let scratch = TempDir::new().unwrap();
+        for goes_on in [true, false] {
+            let folder = TemporaryFolder::beside(&scratch.path().join("new"), "check").unwrap();
+            let kept = folder.path().join("copy/kept");
+            fs::create_dir_all(&kept).unwrap();
+            fs::write(kept.join("a file"), "").unwrap();
+            for folder in [kept.as_path(), kept.parent().unwrap()] {
+                fs::set_permissions(folder, Permissions::from_mode(0o555)).unwrap();
+            }
+            match goes_on {
+                true => folder.remove().unwrap(),
+                false => drop(folder),
+            }
+            assert_eq!(fs::read_dir(scratch.path()).unwrap().count(), 0, "goes on: {goes_on}");
+        }
     }
 
     #[test]

@@ -2,11 +2,12 @@
 
 It writes what it was called with, and whether cutover.py held both daemon locks then, into the
 folder STAND_IN_RECORD names. The tool of a judged hop also has the folder judged, and leaves its
-report and a signpost at the old store's name. STAND_IN_CONVERTER names what else it does:
-`fails`; `edits-the-index`, a write beside the stores while it works; `works`, which goes on until
-it is told to end or until STAND_IN_RECORD holds `finish`; and `never-ends`, which ignores that it
-is told to end. While a judged one works it has what only it can clear away: a copy of the old
-folder with a daemon of the old build on it, what it is making, and the judge."""
+report and a signpost at the old store's name. STAND_IN_CONVERTER names what else it does: `fails`;
+`warns`, a line on its error stream though it ends well; `edits-the-index`, a write beside the
+stores while it works; `works`, which goes on until it is told to end or until STAND_IN_RECORD holds
+`finish`; and `never-ends`, which ignores that it is told to end. While a judged one works it has
+what only it can clear away: a copy of the old folder with a daemon of the old build on it, what it
+is making, and the judge."""
 
 import fcntl
 import json
@@ -33,6 +34,8 @@ def main():
     (record / "called.json").write_text(json.dumps({"arguments": sys.argv[1:], "locks held": locks_held}))
     if does == "fails":
         sys.exit("this conversion is made to fail,\nfor a reason that has a line of its own")
+    if does == "warns":
+        print("a copy of the store is left behind", file=sys.stderr)
     if does == "edits-the-index":
         with open(given["--from"] / "projects.toml", "a") as index:
             index.write("# edited\n")

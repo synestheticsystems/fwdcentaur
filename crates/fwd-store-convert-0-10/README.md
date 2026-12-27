@@ -28,7 +28,8 @@ makes the new data folder. Nothing gets the name `--to` before all of this is do
    change nothing. No later build has that command. It writes where it changes something, so it runs on a copy of
    the folder, with a daemon of its own and an environment that names nothing outside the copy. The copy
    is without `daemon.toml`, by which its daemon would listen where the folder's own did, to whoever still waits
-   for that one. A call that takes longer than `--old-fwd-timeout` seconds, 300 where that is not given, gave no
+   for that one. It holds all that the store does, so it is removed before the run goes on, and a run that leaves
+   something of it fails. A call that takes longer than `--old-fwd-timeout` seconds, 300 where that is not given, gave no
    answer, and none is run twice: a run that begins anew makes another copy.
 3. The new store is written and read back, and the other files are laid beside it.
 4. The judge passes the new folder, having read these two stores, and its maps are the ones made here. It is a
