@@ -3846,6 +3846,24 @@ fn by_number(d: &DecisionView) -> (i64, i64, EntityId) {
     (d.number().unwrap_or(0), d.created().unwrap_or(0), d.id())
 }
 
+/// The decisions among `decisions` whose number is `n`, in their order. A number that does not read may
+/// be `n`, so where none that reads is, the read's error is the answer; a decision that was found is
+/// named whatever another's record holds.
+fn decisions_numbered(n: i64, decisions: &[DecisionView]) -> Result<Vec<EntityId>> {
+    let (mut found, mut unread) = (Vec::new(), None);
+    for decision in decisions {
+        match decision.number() {
+            Ok(number) if number == n => found.push(decision.id()),
+            Ok(_) => {}
+            Err(e) => unread = Some(e),
+        }
+    }
+    match unread {
+        Some(e) if found.is_empty() => Err(e.into()),
+        _ => Ok(found),
+    }
+}
+
 /// Files a decision under the next number: accepted and ruled by `decided_by` (else the filer),
 /// or proposed for a ruling with `propose`; attached to `scope` when one is given, else governing
 /// the whole project. A scope that does not exist is refused before anything is written.
@@ -3870,7 +3888,9 @@ pub async fn create_decision(graph: &ProjectGraph, by: EntityId, spec: CreateDec
             bail!("{from} is not a task, a message or a decision, so a decision cannot have been made in its context");
         }
     }
-    let number = rules::next_decision_number(numbered_decisions(graph).await?.iter().filter_map(|d| d.number().ok()));
+    // A number that does not read is one the next decision might take too, so it fails the filing.
+    let taken: Vec<i64> = numbered_decisions(graph).await?.iter().map(|d| d.number()).collect::<Result<_, _>>()?;
+    let number = rules::next_decision_number(taken);
     let t = now();
     let (status, decided_by, decided) = if spec.propose {
         (DecisionStatus::Proposed, None, None)
@@ -4591,9 +4611,7 @@ pub async fn locate(graph: &ProjectGraph, s: &str, kinds: &[Kind]) -> Result<Loc
         return Ok(Located { id, project: Whose::This });
     }
     let numbered: Vec<EntityId> = match rules::decision_number(s) {
-        Some(n) => {
-            numbered_decisions(graph).await?.iter().filter(|d| d.number().ok() == Some(n)).map(|d| d.id()).collect()
-        }
+        Some(n) => decisions_numbered(n, &numbered_decisions(graph).await?)?,
         None => Vec::new(),
     };
     if !numbered.is_empty() || !may_start_an_id(s) {

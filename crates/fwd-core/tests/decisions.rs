@@ -11,6 +11,7 @@ mod two;
 
 use ankurah::changes::ChangeSet;
 use ankurah::error::RetrievalError;
+use ankurah::property::PropertyAccessError;
 use ankurah::signals::{Peek, Subscribe};
 use ankurah::{EntityId, LiveQuery, Ref};
 use ankurah_commons::records::{Title, TitleView};
@@ -53,6 +54,23 @@ fn proposal(project: Ref<Project>, number: i64, person: EntityId) -> Decision {
         closed: None,
         closed_reason: None,
         closed_reason_message: None,
+    }
+}
+
+/// fwd's own component of a decision by the name a store knows it by, with no number.
+mod unnumbered {
+    use ankurah::{Component, EntityId, Ref};
+    use fwd_core::model::{DecisionStatus, Project};
+    use serde::{Deserialize, Serialize};
+
+    #[derive(Component, Debug, Clone, Serialize, Deserialize)]
+    #[component(no_ffi)]
+    pub struct Decision {
+        pub project: Ref<Project>,
+        #[active_type(LWW)]
+        pub status: DecisionStatus,
+        pub author: EntityId,
+        pub created: i64,
     }
 }
 
@@ -268,5 +286,27 @@ async fn a_decision_that_lacks_its_title_keeps_its_number() -> Result<()> {
     }
     let listed: Vec<EntityId> = ops::decisions(&t.alpha).await?.iter().map(|(d, _)| d.id()).collect();
     assert_eq!(listed, [first, next]);
+    Ok(())
+}
+
+/// A decision whose number does not read may have any number: the next decision is not filed, since it
+/// might take that one's, and a number that no decision is found under gives the read's error, not that
+/// nothing has it; a decision whose number reads is named by it all the same.
+#[tokio::test]
+async fn a_decision_whose_number_does_not_read_gives_its_number_to_no_other() -> Result<()> {
+    let t = two().await?;
+    let first = ops::create_decision(&t.alpha, t.ines, bare("Retries back off")).await?;
+    let trx = t.node.begin();
+    let status = DecisionStatus::Proposed;
+    let unnumbered = unnumbered::Decision { project: t.alpha.project(), status, author: t.ines, created: 1 };
+    trx.create(&(unnumbered, Title { title: "Retries jitter".into() })).await?;
+    trx.commit().await?;
+
+    let refused = ops::create_decision(&t.alpha, t.ines, bare("Retries give up")).await.unwrap_err();
+    assert!(refused.is::<PropertyAccessError>(), "{refused:?}");
+    assert_eq!(t.alpha.all::<DecisionView>().await?.len(), 2, "nothing was made");
+    assert_eq!(ops::resolve_id(&t.alpha, "D1", &[Kind::Decision]).await?, first);
+    let unread = ops::resolve_id(&t.alpha, "D2", &[Kind::Decision]).await.unwrap_err();
+    assert!(unread.is::<PropertyAccessError>(), "{unread:?}");
     Ok(())
 }
