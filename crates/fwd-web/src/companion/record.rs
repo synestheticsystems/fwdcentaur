@@ -3,9 +3,10 @@
 //! its tags, smaller, the first of them, where the document says whose row it is, the agent's name
 //! in a small muted lozenge. The title takes the row's whole width, and the tags stand at the right
 //! of the last line the title and its lozenge take where they fit there, and else on the next line,
-//! by one rule for every row (the stylesheet's, at `.record-head`). A question that waits on the
-//! person has how soon it wants its answer in the title's line, before the title. A closed task on
-//! hold says under its title the first words of the reason of its hold, as the document gives them
+//! by one rule for every row (the stylesheet's, at `.record-head`). Of the questions that wait on
+//! the person a blocker alone has its word before its title, in the title's line; one wanted soon or
+//! fine to answer someday has its word among its tags, after the agent's name. A closed task on hold
+//! says under its title the first words of the reason of its hold, as the document gives them
 //! (`Row::hold_reason`); opened, its lines give the reason whole, and its line does not say it.
 //! Opened, a record shows its lines, an intention's attribution at the right, smaller and quieter
 //! (Daniel, D227: "the Name and the date of any citations should be to the right side, smaller,
@@ -121,15 +122,14 @@ fn QuestionOrTask(
     }
 }
 
-/// A record's line, which opens and closes it: its caret, the mark of its kind, how soon a question
-/// that waits on the person wants its answer ([`priority_lozenge`]), its title, the lozenge of the
-/// task it is about, and its tags, in the section `section`, as `row` says them, the task's lozenge
-/// leading into the page `doc` names; out of sight while something takes its place, as `hidden`
-/// says. The word before the title and the title share one element, so that the word stays in the
-/// title's line where the lozenge has the title keep lines of its own. The first words of the reason
-/// of a task's hold, where the row carries them (`Row::hold_reason`), stand after the tags, which
-/// float, so that the tags keep to the title's last line; the stylesheet hides them once the record
-/// is opened.
+/// A record's line, which opens and closes it: its caret, the mark of its kind, a blocker's word
+/// ([`priority_before_title`]), its title, the lozenge of the task it is about, and its tags, in the
+/// section `section`, as `row` says them, the task's lozenge leading into the page `doc` names; out
+/// of sight while something takes its place, as `hidden` says. The word before the title and the
+/// title share one element, so that the word stays in the title's line where the lozenge has the
+/// title keep lines of its own. The first words of the reason of a task's hold, where the row
+/// carries them (`Row::hold_reason`), stand after the tags, which float, so that the tags keep to
+/// the title's last line; the stylesheet hides them once the record is opened.
 #[component]
 pub(super) fn Head(
     doc: Signal<Option<Document>>,
@@ -142,7 +142,7 @@ pub(super) fn Head(
         let about = row.with(|r| r.as_ref().and_then(|r| r.about.clone()))?;
         Some((about, doc.with(|d| d.as_ref().and_then(|d| d.page.clone()))))
     });
-    let priority = Memo::new(move |_| row.with(|r| r.as_ref().and_then(|r| r.priority)));
+    let blocker = Memo::new(move |_| row.with(|r| r.as_ref().and_then(priority_before_title)));
     let title = Memo::new(move |_| row.with(|r| r.as_ref().map(|r| r.title.clone()).unwrap_or_default()));
     let tags = Memo::new(move |_| row.with(|r| r.as_ref().map(|r| shown_tags(section, r)).unwrap_or_default()));
     let agent = Memo::new(move |_| row.with(|r| r.as_ref().and_then(|r| r.agent.clone())));
@@ -158,7 +158,7 @@ pub(super) fn Head(
             {move || kind.get().map(kind_mark)}
             <span class="record-title">
                 <span class="title-text">
-                    {move || priority.get().map(|priority| view! { {priority_lozenge(priority)} " " })}
+                    {move || blocker.get().map(|word| view! { <span class="badge">{word}</span> " " })}
                     <span class="closed-title" class:cut=cut>{title}</span>
                     {move || full.get().map(|html| view! { <span class="open-title md" inner_html=html></span> })}
                 </span>
@@ -182,21 +182,20 @@ pub(super) fn kind_mark(kind: RowKind) -> impl IntoView {
     view! { <span class=class role="img" aria-label=word title=word></span> }
 }
 
-/// How soon a question under Waiting On You wants its answer, as a lozenge at the start of its
-/// title, so that the person sees at a glance which questions hold up an agent's work.
-fn priority_lozenge(priority: MessagePriority) -> impl IntoView {
-    let (class, word) = priority_look(priority);
-    view! { <span class=class>{word}</span> }
+/// How soon `row`, a question, wants its answer, where that is said before its title, in a filled
+/// lozenge: of a blocker alone, so that the person sees at a glance which questions hold up an
+/// agent's work.
+fn priority_before_title(row: &Row) -> Option<&'static str> {
+    (row.priority == Some(MessagePriority::Now)).then_some("Blocker")
 }
 
-/// The lozenge of a question's priority, by the name the page's styles give it, and its word: a
-/// blocker's is filled, as the header's count of what waits on the person is, and the other two
-/// are as quiet as a count.
-fn priority_look(priority: MessagePriority) -> (&'static str, &'static str) {
-    match priority {
-        MessagePriority::Now => ("badge", "Blocker"),
-        MessagePriority::Next => ("pill", "Soon"),
-        MessagePriority::Later => ("pill", "Someday"),
+/// How soon `row`, a question, wants its answer, where that is said among its tags, as a plain word
+/// like theirs: of one that is no blocker.
+fn priority_among_tags(row: &Row) -> Option<&'static str> {
+    match row.priority? {
+        MessagePriority::Now => None,
+        MessagePriority::Next => Some("Soon"),
+        MessagePriority::Later => Some("Someday"),
     }
 }
 
@@ -373,14 +372,16 @@ struct Shown {
 /// what an age says by itself: under Waiting On You, that a question waits on the person, whose
 /// time stays where it gives one, as it does until the question's text is edited; under Active
 /// Tasks and under Backlog, a task's usual state there, in progress and open; and of the tag that
-/// says when a row was last touched, its words.
+/// says when a row was last touched, its words. First stands how soon a question that is no blocker
+/// wants its answer ([`priority_among_tags`]).
 fn shown_tags(section: ListKind, row: &Row) -> Vec<Shown> {
     let usual = match (section, row.kind) {
         (ListKind::ActiveTasks, RowKind::Task) => Some(status_words(TaskStatus::InProgress)),
         (ListKind::Backlog, RowKind::Task) => Some(status_words(TaskStatus::Open)),
         _ => None,
     };
-    row.tags
+    let tags = row
+        .tags
         .iter()
         .filter(|tag| usual.as_ref() != Some(&tag.text) || tag.at.is_some())
         .map(|tag: &Tag| {
@@ -388,8 +389,8 @@ fn shown_tags(section: ListKind, row: &Row) -> Vec<Shown> {
             let age_alone = waits_on_you || (tag.at.is_some() && tag.text == TOUCHED);
             Shown { text: (!age_alone).then(|| tag.text.clone()), at: tag.at.clone() }
         })
-        .filter(|shown| shown.text.is_some() || shown.at.is_some())
-        .collect()
+        .filter(|shown| shown.text.is_some() || shown.at.is_some());
+    priority_among_tags(row).map(|word| Shown { text: Some(word.into()), at: None }).into_iter().chain(tags).collect()
 }
 
 #[cfg(test)]
@@ -524,11 +525,19 @@ mod tests {
         assert_eq!(about_look(&about(None, Some(path)), None), ("link", None));
     }
 
-    /// Each of the three priorities has its own word, and the blocker's lozenge alone is filled.
+    /// Each of the three priorities has its own word, once: a blocker's before the title, and the
+    /// other two first among the tags, before the age. A row with no priority says none.
     #[test]
-    fn a_questions_priority_reads_as_its_word_and_a_blocker_alone_stands_out() {
-        let looks = [MessagePriority::Now, MessagePriority::Next, MessagePriority::Later].map(priority_look);
-        assert_eq!(looks, [("badge", "Blocker"), ("pill", "Soon"), ("pill", "Someday")]);
+    fn a_questions_priority_reads_as_its_word_a_blockers_before_its_title_and_the_others_among_the_tags() {
+        let says = |priority| {
+            let asked = Row { priority, ..row(RowKind::Ask, vec![tag("asked", Some(Tone::Attention), Some(AT))]) };
+            (priority_before_title(&asked), shown_tags(ListKind::WaitsOnYou, &asked))
+        };
+        let age = shown(None, Some(AT));
+        assert_eq!(says(Some(MessagePriority::Now)), (Some("Blocker"), vec![age.clone()]));
+        assert_eq!(says(Some(MessagePriority::Next)), (None, vec![shown(Some("Soon"), None), age.clone()]));
+        assert_eq!(says(Some(MessagePriority::Later)), (None, vec![shown(Some("Someday"), None), age.clone()]));
+        assert_eq!(says(None), (None, vec![age]));
     }
 
     /// A row's Answer is the document's action to answer it, whatever else on it asks for words:

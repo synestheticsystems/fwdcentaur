@@ -832,18 +832,18 @@ details[open] > summary .chevron { margin-top: 5px; transform: rotate(45deg); }
 .kind-mark.task::before { width: 7px; height: 7px; margin: 6px auto 0; border-radius: 2px; }
 .kind-mark.intention::before { width: 6px; height: 6px; margin: 7px auto 0; transform: rotate(45deg); }
 .record-title { overflow-wrap: anywhere; }
-/* How soon a question under Waiting On You wants its answer (companion/record.rs,
-   `priority_lozenge`), before its title and in the title's line, and how many are blockers, beside
-   the section's heading (companion/section.rs): a blocker in the header's filled badge, whose
-   margins are for its place after a link, the others in a count's quiet pill. */
-.title-text > .badge, .title-text > .pill { margin: 0 2px 0 0; }
+/* A blocker's word under Waiting On You (companion/record.rs, `priority_before_title`), before its
+   title and in the title's line, and how many blockers there are, beside the section's heading
+   (companion/section.rs), both in the header's filled badge, whose margins are for its place after
+   a link. */
+.title-text > .badge { margin: 0 2px 0 0; }
 .companion-section h2 > .badge { margin: 0 0 0 4px; white-space: nowrap; }
 .companion-section.primary details[open] > summary .record-title { font-weight: 500; }
 /* A title cut from its text gives way, once its row opens, to that text, whose first paragraph
-   runs on from the word before the title, and whose last runs as a title does, so that the tags
-   follow it by the same rule. What follows the first keeps a paragraph's distance from it, a
-   second and last one too, by the room at the first one's end. A list, a quotation or a block of
-   code that begins the text stands under the word, and one that ends it has the tags under it. */
+   runs on from a blocker's word, and whose last runs as a title does, so that the tags follow it by
+   the same rule. What follows the first keeps a paragraph's distance from it, a second and last one
+   too, by the room at the first one's end. A list, a quotation or a block of code that begins the
+   text stands under the word, and one that ends it has the tags under it. */
 .open-title { display: none; }
 details[open] > summary .closed-title.cut { display: none; }
 details[open] > summary .open-title, .open-title > :is(p:first-child, p:last-child) { display: inline; }
