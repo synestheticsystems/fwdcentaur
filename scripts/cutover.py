@@ -52,13 +52,16 @@ forward:
       the old one then rests as <data>.<old>
    7. install the staged fwd by a rename; the old binary rests as <installed>.<old>
    8. release the lifetime lock and start the new daemon; commands reach it once it answers
-   9. check that it hosts exactly the projects the old one did, none with an error, and that it
-      reads no fewer tasks, relations and decisions in any of them. That checks the daemon and not
-      the store: whether every record was carried is for the hop's tool to say
+   9. check that it hosts every project the old one did, none with an error, and that it reads no
+      fewer tasks and decisions in any of them. Sessions could still write between the first count and
+      the stop, and they end relations and register projects as they work: fewer relations and a
+      project more are said, in a line that begins `to read`, and fail nothing. That checks the daemon
+      and not the store: whether every record was carried is for the hop's tool to say
   10. release the bootstrap lock
 
 back: the same steps with the resting folder and binary, without the backup and the tool; the
-incoming folder then rests as <data>.<new>. What was written after the cutover is only there.
+incoming folder then rests as <data>.<new>. What was written after the cutover is only there, so in
+step 9 a project that is missing and a lower count of any kind are lines to read too.
 
 A failure, SIGINT, SIGTERM or SIGHUP up to step 8 undoes whatever was switched and ends the daemon
 this script started, so the next command starts the previous build's daemon on the previous folder.
@@ -454,6 +457,9 @@ def forward(machine, hop, staged, converter, backups, judge, report):
         uninstall=lambda: os.replace(old_binary, machine.installed),
         resting_folder=old_rest,
         incoming_folder=converted,
+        check=lambda status, projects, before: check_new_daemon(machine, status, projects, before, report),
+        in_place="the new pair",
+        what_next="going back is your decision: cutover.py back",
     )
 
 
@@ -491,6 +497,9 @@ def back(machine, hop):
         uninstall=uninstall,
         resting_folder=converted,
         incoming_folder=old_rest,
+        check=lambda status, projects, before: check_previous_daemon(machine, status, projects, before, converted),
+        in_place="the previous pair",
+        what_next=f"to go forward again, {hop.by_hand}",
     )
 
 
@@ -550,10 +559,12 @@ def run_tool(command, hop):
         return tool.returncode, errors.read().decode(errors="replace")
 
 
-def switch(machine, hop, back_up, make_incoming, install, uninstall, resting_folder, incoming_folder):
+def switch(machine, hop, back_up, make_incoming, install, uninstall, resting_folder, incoming_folder, check, in_place, what_next):
     """Steps 0 to 10 for either direction: `make_incoming` makes `incoming_folder` from the data
     folder, which then rests as `resting_folder` while `incoming_folder` takes its place, and
-    `install` puts the binary for it in place."""
+    `install` puts the binary for it in place. `check` holds the daemon that serves it then to what the
+    one before it hosted and read; where it fails, `in_place` says which pair stays, and `what_next` what
+    a person can do."""
     try:
         status = answer_to(machine.status)
     except NoDaemon as error:
@@ -606,7 +617,7 @@ def switch(machine, hop, back_up, make_incoming, install, uninstall, resting_fol
         others = machine.other_daemons(own=status["pid"])
         if others:
             say(f"to read: {others}; end it, so that every command reaches one daemon")
-        check_projects(machine, status, projects, before)
+        check(status, projects, before)
     except Exception as error:  # an answer of the new build that this script cannot read among them
         # A signal must not cut short what follows, whatever this error came of.
         signal.pthread_sigmask(signal.SIG_BLOCK, STOPPING)
@@ -614,8 +625,8 @@ def switch(machine, hop, back_up, make_incoming, install, uninstall, resting_fol
             # Clients may have written to the new daemon since it answered: undoing now would
             # strand those writes in the resting folder. So the failure is reported, not undone.
             say(f"FAILED AFTER THE SWITCH: {in_words(error)}")
-            say(f"the new pair is in place and serving: {machine.data} with {machine.installed}; clients may already have written to it")
-            say("going back is your decision: cutover.py back")
+            say(f"{in_place} is in place and serving: {machine.data} with {machine.installed}; clients may already have written to it")
+            say(what_next)
             bootstrap.release()
             sys.exit(1)
         say(f"FAILED: {in_words(error)}")
@@ -635,23 +646,75 @@ def switch(machine, hop, back_up, make_incoming, install, uninstall, resting_fol
     say("done")
 
 
-def check_projects(machine, status, projects, before):
-    hosted = {project["id"] for project in status.get("projects", [])}
-    failed = [project for project in status.get("projects", []) if project.get("error")]
-    if failed:
-        raise Failure(f"the daemon it started could not open {len(failed)} project(s): " + "; ".join(project["error"] for project in failed))
-    if hosted != projects:
-        raise Failure(f"the daemon it started hosts {len(hosted)} projects, the previous one {len(projects)}: missing {sorted(projects - hosted)}, new {sorted(hosted - projects)}")
-    say(f"it hosts the same {len(hosted)} projects, none with an error")
-    after = machine.counts(hosted)
+def check_new_daemon(machine, status, projects, before, report):
+    """Holds the daemon of the new folder to the `projects` that the old one hosted and to what it read of
+    them, `before`. Sessions could write between that count and the stop, so what they do every day is a line
+    to read here, and what they hardly ever do is a failure."""
+    hosted = hosted_projects(status)
+    if projects - hosted:
+        raise Failure(
+            f"the daemon it started hosts {len(hosted)} projects, the previous one {len(projects)}: missing {sorted(projects - hosted)}. "
+            f"Sessions could still write when the first were counted: {machine.data / 'projects.toml'} is what it goes by"
+        )
+    say(f"it hosts the {len(projects)} projects of the previous one, none with an error")
+    for project in sorted(hosted - projects):
+        to_read(f"it hosts one project more, {project}, which entered projects.toml meanwhile")
+    judged = "; the judge passed every relation before the folders were exchanged" if report else ""
+    at_the_stop = f". {report / 'counts.tsv'} has both numbers as the old daemon left them, and a number below those is a fault" if report else ""
     shrank = []
-    for project, counts in after.items():
-        was = before[project]
-        say(f"  {project}: tasks, relations, decisions {counts}" + ("" if was == counts else f" (before the stop: {was})"))
-        if any(now < then for now, then in zip(counts, was)):
+    for project, then, now in count_again(machine, hosted, before):
+        (tasks, relations, decisions), (had_tasks, had_relations, had_decisions) = now, then
+        if relations < had_relations:
+            to_read(
+                f"fewer relations than before the stop in {project}, {relations} against {had_relations}. A session that checks a "
+                f"step, unlinks or edits a comment meanwhile does that{judged}"
+            )
+        if tasks < had_tasks or decisions < had_decisions:
             shrank.append(project)
     if shrank:
-        raise Failure(f"counts shrank in {', '.join(shrank)}")
+        raise Failure(
+            f"counts shrank in {', '.join(shrank)}: fewer tasks or decisions than before the stop. Sessions could still write when the "
+            "first were counted, but only `fwd task move` makes a project's tasks fewer, and no command its decisions: look for the "
+            f"task in another project's line{at_the_stop}"
+        )
+
+
+def check_previous_daemon(machine, status, projects, before, left):
+    """Has the daemon of the folder that rested since the cutover answer for each project. That it hosts fewer
+    projects and reads fewer records than the one before it is what going back means: the rest is in `left`,
+    the folder that it left."""
+    hosted = hosted_projects(status)
+    say(f"it hosts {len(hosted)} projects, none with an error")
+    fewer = [project for project, then, now in count_again(machine, hosted, before) if any(n < t for n, t in zip(now, then))]
+    if projects - hosted:
+        to_read(f"it does not host {', '.join(sorted(projects - hosted))}, which the daemon before it did")
+    if fewer:
+        to_read(f"fewer records than the daemon before it read, in {', '.join(fewer)}")
+    say(f"what was written since the cutover is only in {left}")
+
+
+def hosted_projects(status):
+    """The projects that the daemon it started hosts, each of which it could open."""
+    failed = [project["error"] for project in status.get("projects", []) if project.get("error")]
+    if failed:
+        raise Failure(f"the daemon it started could not open {len(failed)} project(s): {'; '.join(failed)}")
+    return {project["id"] for project in status.get("projects", [])}
+
+
+def count_again(machine, hosted, before):
+    """Counts what the daemon it started reads, and says it; for each project that was counted `before`, both
+    counts."""
+    after = machine.counts(hosted)
+    for project, now in after.items():
+        then = before.get(project)
+        said_before = f" (before the stop: {then})" if then not in (now, None) else ""
+        say(f"  {project}: tasks, relations, decisions {now}{said_before}")
+    return [(project, before[project], now) for project, now in after.items() if project in before]
+
+
+def to_read(what):
+    """Says what a person looks at after a run that ended well."""
+    say(f"to read, and no fault by itself: {what}")
 
 
 def undo(machine, lifetime, progress, uninstall, resting_folder, incoming_folder):

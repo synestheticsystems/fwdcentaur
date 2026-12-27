@@ -2,7 +2,8 @@
 
 Its store is a file that begins as an SQLite database does and names the build that wrote it, and a
 daemon of another build refuses it, as fwd's do. While a daemon serves it, and after one that was
-killed, a write-ahead log stands beside it. `note` is a client's write. A folder that holds the file
+killed, a write-ahead log stands beside it. `note` and `task create` are a client's writes, and `init`
+registers a project by the id it is given, each with the same records. A folder that holds the file
 `broken-worktree` is one that no call can be made in. STAND_IN_FAULTS makes one
 build fail in a named way, as `<build>:<fault>`; of a call that CALLS names, `hangs-at-<call>` has it
 answer and then not end, `hangs-once-at-<call>` the first time alone, `fails-at-<call>` has it do
@@ -13,6 +14,7 @@ STAND_IN_ANOTHER_RUNTIME names."""
 import fcntl
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -92,10 +94,14 @@ def carry_out(args):
             print(json.dumps(read_store()["decisions"]))
         case ["note", text]:
             start_if_none_answers()
-            store = read_store()
-            store["notes"].append(text)
-            with open(os.path.join(data, STORE), "wb") as file:
-                file.write(DATABASE + json.dumps(store).encode())
+            write_store(lambda store: store["notes"].append(text))
+        case ["task", "create", title]:
+            start_if_none_answers()
+            write_store(lambda store: store["tasks"].append(title))
+        case ["init", project]:
+            start_if_none_answers()
+            register(project)
+            write_port_file(answering() | {"projects": registered()})
         case _:
             sys.exit(f"the stand-in for fwd has no command {args}")
 
@@ -113,6 +119,30 @@ def read_store():
     if header != DATABASE or json.loads(store)["build"] != BUILD:
         sys.exit(f"{data} holds a store that is not of {BUILD}")
     return json.loads(store)
+
+
+def write_store(change):
+    store = read_store()
+    change(store)
+    with open(os.path.join(data, STORE), "wb") as file:
+        file.write(DATABASE + json.dumps(store).encode())
+
+
+def registered():
+    """The projects that the folder's index lists, which a daemon hosts."""
+    with open(os.path.join(data, "projects.toml")) as index:
+        return [{"id": project} for project in re.findall(r'^id = "(.*)"$', index.read(), re.MULTILINE)]
+
+
+def register(project):
+    with open(os.path.join(data, "projects.toml"), "a") as index:
+        index.write(f'\n[[project]]\nid = "{project}"\nname = "made up"\n')
+
+
+def write_port_file(answer):
+    with open(f"{port_file}.tmp", "w") as file:
+        json.dump(answer, file)
+    os.rename(f"{port_file}.tmp", port_file)
 
 
 def lock(name, wait):
@@ -163,6 +193,8 @@ def end(*_):
     for fault, seconds in (("slow-to-end", 1), ("late-to-end", 12)):
         if faulty(fault):
             time.sleep(seconds)
+    if faulty("drops-a-relation-as-it-ends"):
+        write_store(lambda store: store["relations"].pop())
     if not faulty("never-ends"):
         sys.exit(0)
 
@@ -170,7 +202,8 @@ def end(*_):
 def serve():
     lifetime = lock("daemon.lock", wait=0)
     signal.signal(signal.SIGTERM, end)
-    projects = [{"id": project} for project in read_store()["projects"]]
+    read_store()
+    projects = registered()
     if faulty("refuses"):
         sys.exit("this daemon is made to refuse its folder")
     if faulty("project-error"):
@@ -180,9 +213,7 @@ def serve():
     write_ahead_log = os.path.join(data, f"{STORE}-wal")
     open(write_ahead_log, "a").close()
     if not faulty("silent"):
-        with open(f"{port_file}.tmp", "w") as file:
-            json.dump({"pid": os.getpid(), "build": BUILD, "projects": projects}, file)
-        os.rename(f"{port_file}.tmp", port_file)
+        write_port_file({"pid": os.getpid(), "build": BUILD, "projects": projects})
     try:
         while os.path.exists(runtime):  # a scratch machine that is gone needs no daemon
             time.sleep(0.2)
@@ -212,6 +243,8 @@ def back_up(into, most):
 
     if faulty("backup-fails"):
         sys.exit("this backup is made to fail")
+    if faulty("a-project-is-registered-at-backup"):  # by another command, which needs no daemon for it
+        register("3d813cbb-47fb-42ba-91df-831e1593ac29")
     whole = os.path.join(into, f"backup-{os.getpid()}")
     shutil.copytree(data, f"{whole}.partial")
     if faulty("backup-killed-with-its-caller"):

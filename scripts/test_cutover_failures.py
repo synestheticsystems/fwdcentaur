@@ -30,11 +30,12 @@ class RunsThatFail(CutoverTest):
 
     def test_a_new_daemon_that_does_not_host_what_the_old_one_did_is_reported_and_stays(self):
         for direction, (_, changes, _, build) in DIRECTIONS.items():
+            # What `back` finds missing was written after the cutover, as far as the script can tell.
+            of_a_forward = (("hosts-none", f"missing ['{PROJECT}']"), ("shrunk", f"counts shrank in {PROJECT}"))
             for fault, reason in (
                 ("project-error", "could not open 1 project(s): this project is made not to open"),
-                ("hosts-none", f"missing ['{PROJECT}']"),
-                ("shrunk", f"counts shrank in {PROJECT}"),
-                ("unreadable", "FAILED AFTER THE SWITCH"),
+                ("unreadable", "KeyError: 'tasks'"),
+                *(of_a_forward if direction == "forward" else ()),
             ):
                 with self.subTest(direction=direction, fault=fault):
                     machine = self.switchable("ankurah-0.10", direction)
@@ -43,6 +44,14 @@ class RunsThatFail(CutoverTest):
                     self.assertEqual(ended.status, 1, ended.said)
                     self.assertIn("FAILED AFTER THE SWITCH", ended.said)
                     self.assertIn(reason, ended.said)
+                    if fault == "shrunk":
+                        self.assertIn(f"{machine.report / 'counts.tsv'} has both numbers", ended.said)
+                    in_place, what_next = {
+                        "forward": ("the new pair", "going back is your decision: cutover.py back"),
+                        "back": ("the previous pair", f"to go forward again, {cutover.HOPS['ankurah-0.10'].by_hand}"),
+                    }[direction]
+                    self.assertIn(f"{in_place} is in place and serving", ended.said)
+                    self.assertIn(what_next, ended.said)
                     self.assert_rests(machine, changes[-1][2], serving=build)
 
     def test_a_write_made_before_the_script_saw_the_daemon_answer_is_kept_by_the_undo(self):
