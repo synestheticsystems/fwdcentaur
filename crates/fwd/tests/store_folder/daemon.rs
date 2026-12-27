@@ -34,6 +34,16 @@ impl Folder {
         self.at(name).display().to_string()
     }
 
+    /// Leaves in the folder what a start killed while SQLite made its store leaves, an empty file at the
+    /// store's name and the journal of an empty database beside it, and gives what a refusal says of that
+    /// journal: SQLite cuts to nothing a store it finds the journal beside, the store put back among them.
+    fn with_the_journal_of_a_first_start(&self) -> Result<String> {
+        let journal = format!("{STORE}-journal");
+        self.put(STORE, "")?;
+        std::fs::write(self.at(&journal), journal_header(0))?;
+        Ok(format!("move {} out of the folder, deleting nothing, before you put any store there", self.named(&journal)))
+    }
+
     /// A client of the daemon that this starts on the folder.
     async fn hosted(&self) -> Result<Client> {
         let spawn = Autostart::Spawn { daemon_bin: PathBuf::from(env!("CARGO_BIN_EXE_fwd")) };
@@ -142,7 +152,28 @@ fn a_signpost_to_a_store_that_is_not_there_is_refused_and_no_store_is_made() -> 
         ])
     };
     refused_over("there is nothing")?;
-    folder.with_each_foreign_thing(STORE, |found| refused_over(found))
+    folder.with_each_foreign_thing(STORE, |found| refused_over(found))?;
+    refused_over(&folder.with_the_journal_of_a_first_start()?)
+}
+
+/// A folder of projects that cannot be searched may hold a hosted project's, so the daemon ends there and
+/// makes no store: with one made, the next start would find it with its signpost and host it, empty.
+#[cfg(unix)]
+#[test]
+fn a_folder_of_projects_that_cannot_be_searched_ends_the_start_and_no_store_is_made() -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let folder = Folder::new()?;
+    let hosted = folder.paths.storage_dir(&folder.project);
+    std::fs::create_dir_all(&hosted)?;
+    let before = listing(&folder.paths.data_dir)?;
+    let allow = |mode| std::fs::set_permissions(folder.at("projects"), std::fs::Permissions::from_mode(mode));
+    allow(0o000)?;
+    let refused = refusal_of_the_daemon(&folder.paths);
+    allow(0o755)?;
+    let error = refused?;
+    assert!(error.contains(&format!("looking at {}", hosted.display())), "{error}");
+    assert_eq!(listing(&folder.paths.data_dir)?, before, "the folder is as it was");
+    Ok(())
 }
 
 /// The daemon makes a project's folder only once its store is open, so one in a folder with neither the
@@ -172,6 +203,8 @@ async fn a_folder_that_lost_its_store_and_the_signpost_is_refused_and_no_store_i
     folder.put(&log, "the last writes")?;
     refused_over(&format!("What SQLite kept beside it, {}, belongs to the store", folder.named(&log)))?;
     std::fs::remove_file(folder.at(&log))?;
+    refused_over(&folder.with_the_journal_of_a_first_start()?)?;
+    std::fs::remove_file(folder.at(&format!("{STORE}-journal")))?;
 
     std::fs::rename(&kept, folder.at(STORE))?;
     assert_eq!(folder.titles_with("second").await?, ["first", "second"]);
@@ -235,13 +268,17 @@ fn journal_header(former_pages: u32) -> [u8; 512] {
 }
 
 /// The first statement on a new store makes its first page under a rollback journal. A daemon killed
-/// there leaves the store's file empty and the journal's header beside it.
+/// there leaves the store's file empty and the journal's header beside it, or as much of the header as was
+/// written.
 #[tokio::test]
 async fn a_folder_left_by_a_start_killed_while_sqlite_made_the_store_is_a_fresh_folder() -> Result<()> {
-    let folder = Folder::new()?;
-    folder.put(STORE, "")?;
-    std::fs::write(folder.at(&format!("{STORE}-journal")), journal_header(0))?;
-    folder.is_hosted_and_signposted().await
+    for written in [&journal_header(0)[..], &journal_header(0)[..12]] {
+        let folder = Folder::new()?;
+        folder.put(STORE, "")?;
+        std::fs::write(folder.at(&format!("{STORE}-journal")), written)?;
+        folder.is_hosted_and_signposted().await?;
+    }
+    Ok(())
 }
 
 /// A journal over a database that had pages holds them as they were before its last statement, and is

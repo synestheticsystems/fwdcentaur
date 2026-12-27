@@ -154,7 +154,7 @@ pub fn take(paths: &Paths, to: &Path, keep: usize) -> Result<Taken> {
         );
     }
     let folder_refused = match refusal_of(paths, &data_dir)? {
-        Some(refusal) if refusal.holds_a_former_store() => return Err(refusal.into()),
+        Some(refusal) if refusal.holds_the_former_store() => return Err(refusal.into()),
         refused => refused,
     };
     create_private_dir(&to)?;
@@ -165,7 +165,7 @@ pub fn take(paths: &Paths, to: &Path, keep: usize) -> Result<Taken> {
     let finished = copy_out(&data_dir, &partial, taken).and_then(|manifest| {
         // The files are opened one after another by their paths, and the folder may have been exchanged
         // for another since it was looked at.
-        if refusal_of(paths, &partial)?.is_some_and(|refusal| refusal.holds_a_former_store()) {
+        if refusal_of(paths, &partial)?.is_some_and(|refusal| refusal.holds_the_former_store()) {
             bail!(
                 "{} was changed while it was copied: a store of the format before Ankurah 0.10 is among the files copied, and the folder held none before; take the backup again once nothing else moves files there",
                 data_dir.display()
