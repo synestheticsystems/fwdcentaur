@@ -109,6 +109,32 @@ parts_of_tuples!(A, B, C, D, E, F, G, H, I, J, K);
 /// record's components whose first does
 /// ([`ProjectTransaction::create`](super::ProjectTransaction::create)). Ankurah makes one entity of
 /// it, by one event that carries every component.
+///
+/// The views of the components after the first are [`Parts`], none of which names a project:
+///
+/// ```
+/// use fwd_core::model::Placement;
+/// use fwd_core::project_graph::ProjectTransaction;
+/// # use ankurah_commons::records::Title;
+/// # use fwd_core::project_graph::ProjectGraphError;
+/// async fn titled(trx: &ProjectTransaction, title: Title) -> Result<(), ProjectGraphError> {
+///     trx.create(&(Placement { project: trx.project() }, title)).await?;
+///     Ok(())
+/// }
+/// ```
+///
+/// A tuple whose second component names a project too does not compile, since the record could name
+/// another project there than the one it is made in:
+///
+/// ```compile_fail
+/// use fwd_core::model::{FormerId, Placement};
+/// use fwd_core::project_graph::ProjectTransaction;
+/// # use fwd_core::project_graph::ProjectGraphError;
+/// async fn twice(trx: &ProjectTransaction, former: FormerId) -> Result<(), ProjectGraphError> {
+///     trx.create(&(Placement { project: trx.project() }, former)).await?;
+///     Ok(())
+/// }
+/// ```
 pub trait NewRecord: Components {
     /// The project the record names.
     fn project_ref(&self) -> Ref<Project>;
@@ -120,10 +146,13 @@ impl<C: InProject> NewRecord for C {
     }
 }
 
-/// A record is made of up to twelve components, as many as one creation of Ankurah's takes.
+/// A record is made of up to twelve components, as many as one creation of Ankurah's takes. The
+/// project is asked of the first alone, so no other may name one.
 macro_rules! new_records_of_tuples {
     ($first:ident $(, $rest:ident)*) => {
-        impl<Own: InProject, $first: Component $(, $rest: Component)*> NewRecord for (Own, $first $(, $rest)*) {
+        impl<Own: InProject, $first: Component<View: Parts> $(, $rest: Component<View: Parts>)*> NewRecord
+            for (Own, $first $(, $rest)*)
+        {
             fn project_ref(&self) -> Ref<Project> {
                 InProject::project_ref(&self.0)
             }
