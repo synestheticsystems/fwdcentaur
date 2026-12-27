@@ -20,6 +20,7 @@ use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::Result;
 use fwd_core::durable;
 use fwd_core::intentions::{self, IntentionParts};
+use fwd_core::memories::{self, Actor, NewMemory};
 use fwd_core::model::{
     FormerId, FormerIdView, MessagePriority, MessageRoutingView, PlacementView, PrincipalKind, RelationKind,
     StoredRelationKind, TaskView,
@@ -28,6 +29,7 @@ use fwd_core::ops::{self, CreateDecision, CreateScope, CreateTask, MessageContex
 use fwd_core::project::Paths;
 use fwd_core::project_graph::{Followed, ProjectGraph, Referent, IDS_PER_READ};
 use fwd_core::task_move::{self, Destination, MoveLock};
+use fwd_core::working_set::Holder;
 use nobodys::nobodys;
 use serde_json::json;
 use std::collections::BTreeSet;
@@ -156,12 +158,16 @@ async fn a_client_asks_the_daemon_once_for_a_cited_record_of_whichever_kind() ->
     let anchor = highlight::whole_file(&hosted, ines).await?;
     let intention =
         intentions::create(&hosted, ines, "Readers keep their place", "The list stays.".into(), None).await?;
+    let tide = ops::ensure_principal(&hosted, "impl-tide", "impl-tide", PrincipalKind::Agent, None).await?;
+    let writer = Actor::read(&hosted, tide, Holder::Principal(tide)).await?;
+    let new = NewMemory { title: "The delay doubles", why: "a retry came too soon", description: "" };
+    let memory = memories::create(&hosted, &writer, new).await?.memory;
 
     let client = Node::new(Arc::new(SqliteStorageEngine::open_in_memory().await?), PermissiveAgent::new());
     let asked = join(&client, &daemon).await?;
     let alpha = ProjectGraph::open(client.context_async(DEFAULT_CONTEXT).await?, uuid).await?;
     type Is = fn(&Referent) -> bool;
-    let cited: [(EntityId, Is); 8] = [
+    let cited: [(EntityId, Is); 9] = [
         (task, |found| matches!(found, Referent::Task { title, .. } if title == "Cap the retry delay")),
         (scope, |found| matches!(found, Referent::Scope { title, .. } if title == "Replication")),
         (decision, |found| matches!(found, Referent::Decision { title, .. } if title == "Two seconds at most")),
@@ -174,6 +180,10 @@ async fn a_client_asks_the_daemon_once_for_a_cited_record_of_whichever_kind() ->
         (
             intention.0.id(),
             |found| matches!(found, Referent::Intention(title) if title.title().is_ok_and(|t| t == "Readers keep their place")),
+        ),
+        (
+            memory.0.id(),
+            |found| matches!(found, Referent::Memory(title) if title.title().is_ok_and(|t| t == "The delay doubles")),
         ),
     ];
     for (id, is) in cited {

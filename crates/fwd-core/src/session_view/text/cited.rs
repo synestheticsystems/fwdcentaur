@@ -3,8 +3,9 @@
 //! ids. Each cited record is followed wherever it is, and shown by what names it, as the inbox's
 //! sentences name it (`reason`): a task by its title, a decision by its number and title, a scope by
 //! its title, a highlight by its file, a message by its first words, a person or an agent by `@` and
-//! its name, an intention by its title; in a Markdown block, as a link to its page where the page has
-//! one. The task a question is about is followed with them, and named as its lozenge names it.
+//! its name, an intention and a memory by its title; in a Markdown block, as a link to its page where
+//! the page has one. The task a question is about is followed with them, and named as its lozenge names
+//! it.
 
 use super::{markdown, plain, TITLE_LIMIT};
 use crate::anchor_name::AnchorName;
@@ -22,7 +23,10 @@ use uuid::Uuid;
 const NOT_FOUND: &str = "something fwd cannot find";
 
 /// What a reference to an intention whose title cannot be read is shown as.
-const TITLE_NOT_READ: &str = "an intention whose title fwd cannot read";
+const INTENTION_NOT_READ: &str = "an intention whose title fwd cannot read";
+
+/// What a reference to a memory whose title cannot be read is shown as.
+const MEMORY_NOT_READ: &str = "a memory whose title fwd cannot read";
 
 /// The records the texts of one read cite, followed.
 #[derive(Debug, Clone, Default)]
@@ -134,7 +138,8 @@ impl Cited {
             Referent::Relation { kind } => kind.relation_named(),
             // Read where the view names it. A label cannot fail the document, so a title that
             // cannot be read is named as such.
-            Referent::Intention(title) => title.title().unwrap_or_else(|_| TITLE_NOT_READ.into()),
+            Referent::Intention(title) => title.title().unwrap_or_else(|_| INTENTION_NOT_READ.into()),
+            Referent::Memory(title) => title.title().unwrap_or_else(|_| MEMORY_NOT_READ.into()),
         }
     }
 
@@ -149,7 +154,8 @@ impl Cited {
             Referent::Message { .. }
             | Referent::Principal { .. }
             | Referent::Relation { .. }
-            | Referent::Intention(_) => return None,
+            | Referent::Intention(_)
+            | Referent::Memory(_) => return None,
         };
         Some(page_path(found.project, &route))
     }

@@ -33,6 +33,7 @@ pub mod intentions;
 pub mod labels;
 mod lifecycle;
 pub mod live_read;
+pub mod memories;
 pub mod messages;
 #[cfg(feature = "native")]
 mod minted;

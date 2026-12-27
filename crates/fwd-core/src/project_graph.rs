@@ -41,8 +41,10 @@
 //!   thread ([`ProjectGraph::answers_to`]), wherever they were written (`session_view`); and a
 //!   fifth, given several principals' ids, the unfinished tasks assigned to any of them
 //!   ([`ProjectGraph::unfinished_tasks_assigned_to_any`]), which reads those of a session's retired
-//!   principals at once, however many it has. Each has a live form that follows the same rule. No
-//!   read takes a caller's selection across projects.
+//!   principals at once, however many it has. Each has a live form that follows the same rule. The
+//!   relations of one kind to any of several principals are read at once in the same way
+//!   ([`ProjectGraph::relations_to_any`]): the memories attached to a session (`memories`). No read
+//!   takes a caller's selection across projects.
 //! - Which principal session a Claude Code conversation belongs to is read wherever it was recorded
 //!   ([`ProjectGraph::sessions_of_conversation`], `conversations`), since a session's agents act in
 //!   several projects and the record names only the one its command ran in.
@@ -58,10 +60,10 @@
 //!
 //! - A record is read through the view of the component that names its project, alone or beside
 //!   the views of its other components, by the same reads and under the same rule (`record`). Where
-//!   none of a kind's own components names a project, as none of an intention's or a message's does,
-//!   the `Placement` component on the record's entity does (`model::Placement`), so a list reads the
-//!   others with its `Placement` in one selection that carries the project, and one read by its id is
-//!   the project's or followed into its own.
+//!   none of a kind's own components names a project, as none of an intention's, a memory's or a
+//!   message's does, the `Placement` component on the record's entity does (`model::Placement`), so a
+//!   list reads the others with its `Placement` in one selection that carries the project, and one read
+//!   by its id is the project's or followed into its own.
 //!
 //! - A record changes project in one write alone, [`ProjectTransaction::take_in`], which a task's
 //!   move to another project makes (`task_move`), and a record of another project is changed
@@ -448,6 +450,21 @@ impl ProjectGraph {
         self.ctx.fetch::<Relation>(touching("to_id", to, kind)).await
     }
 
+    /// The relations of `kind` to any of `principals`, whichever project made them, read at once
+    /// however many the principals are; none for no principal.
+    pub async fn relations_to_any(
+        &self,
+        principals: &BTreeSet<EntityId>,
+        kind: RelationKind,
+    ) -> Result<Vec<RelationView>, RetrievalError> {
+        if principals.is_empty() {
+            return Ok(Vec::new());
+        }
+        let of_kind = equals("kind", Value::String(kind.to_string()));
+        let to_any = Predicate::And(Box::new(of_kind), Box::new(among("to_id", principals)));
+        self.ctx.fetch::<Relation>(selecting(to_any)).await
+    }
+
     /// The messages whose `field`, one of the fields that say what a message is about (`task`,
     /// `anchor`, `scope`, `decision`) or which thread it is in (`thread`, `reply_to`), holds the
     /// record `about`, whichever project wrote them: a message about a record is a connection to it,
@@ -648,9 +665,12 @@ impl ProjectGraph {
                 return at(s.project_id(), Referent::Scope { title: title.title()?, status: s.status()? });
             }
             // One no project placed is no record of fwd's.
-            if self.component_of::<IntentionView>(&record).await?.is_some() {
-                if let Some(placement) = self.component_of::<PlacementView>(&record).await? {
+            if let Some(placement) = self.component_of::<PlacementView>(&record).await? {
+                if self.component_of::<IntentionView>(&record).await?.is_some() {
                     return at(placement.project_id(), Referent::Intention(title));
+                }
+                if self.component_of::<MemoryView>(&record).await?.is_some() {
+                    return at(placement.project_id(), Referent::Memory(title));
                 }
             }
         }
@@ -878,4 +898,6 @@ pub enum Referent {
     },
     /// An intention, by the view of its title, which a reader reads where it names it.
     Intention(TitleView),
+    /// A memory, by the view of its title, as an intention.
+    Memory(TitleView),
 }

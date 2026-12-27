@@ -348,6 +348,10 @@ pub enum RelationKind {
     /// Intention -> Principal: the intention is assigned to the principal, one of the principals it
     /// is assigned to, each by a relation of its own (`crate::intentions::assign`).
     AssignedTo,
+    /// Memory -> Principal: the memory is attached to the principal, and so to the session its agent
+    /// is of, each principal by a relation of its own (`crate::memories::attach`). Detaching
+    /// retracts it with who, when and why on the relation itself, which stays.
+    AttachedTo,
     /// Message -> Task, Relation, Scope or Intention: a comment linked to what it concerns. A comment
     /// on an intention is joined to it by one as it is written (`ops::Post::concerning`), which
     /// routing reads to tell whoever holds the intention (docs/DECISIONS.md, D274).
@@ -903,13 +907,24 @@ pub struct Decision {
 // Placement
 
 /// The project a record is placed in, as a component on the record's own entity, where no other of its
-/// components names one: an intention, a quotation, a repository and a message. The Commons' components
-/// name no project, and a project's lists are read by this one as they are by the `project` field of
-/// fwd's own (`crate::project_graph`).
+/// components names one: an intention, a memory, a quotation, a repository and a message. The Commons'
+/// components name no project, and a project's lists are read by this one as they are by the `project`
+/// field of fwd's own (`crate::project_graph`).
 #[derive(Component, Debug, Clone, Serialize, Deserialize)]
 pub struct Placement {
     pub project: Ref<Project>,
 }
+
+// ---------------------------------------------------------------------------------------------
+// Memory
+
+/// That the record is something an agent learned that a later reader should know or act on
+/// (`crate::memories`), as a component on the record's own entity. What it says is in the Commons'
+/// `Title`, `Reason` and `Description` beside it, which other kinds of record carry too, so a read of
+/// memories names this one beside the [`Placement`], and has nothing in it to select one by: a memory is
+/// selected by its project or by its id.
+#[derive(Component, Debug, Clone, Serialize, Deserialize)]
+pub struct Memory {}
 
 // ---------------------------------------------------------------------------------------------
 // Migrated

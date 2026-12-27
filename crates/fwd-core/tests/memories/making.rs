@@ -1,0 +1,120 @@
+use super::*;
+use ankurah::changes::ChangeSet;
+use ankurah::signals::Subscribe;
+use std::sync::{Arc, Mutex};
+use tokio::runtime::Handle;
+use tokio::task::block_in_place;
+
+/// Every value of a memory is there from its making, with one attachment, to its writer. A listener on
+/// the project's records, which is called as the commit that brings the memory ends and before
+/// whatever would follow it, finds the attachment in the store: one transaction made both.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_memory_is_made_with_its_attachment_to_whoever_wrote_it_down_or_not_at_all() -> Result<()> {
+    let w = world().await?;
+    let placed = w.widgets.query_all::<PlacementView>()?;
+    placed.wait_initialized().await?;
+    let attachments_when_heard = Arc::new(Mutex::new(Vec::new()));
+    let (heard, graph, store) = (attachments_when_heard.clone(), w.widgets.clone(), Handle::current());
+    let _listening = placed.subscribe(move |_: ChangeSet<PlacementView>| {
+        let read = block_in_place(|| store.block_on(graph.all::<RelationView>()));
+        heard.lock().expect("not poisoned").push(read.map(|relations| relations.len()).ok());
+    });
+
+    let new = NewMemory { title: "  Reads \n retry  ", why: " seen twice ", description: "in\nthe reconnect test" };
+    let made = memories::create(&w.widgets, &w.sam().await?, new).await?.memory;
+    let (placement, (_, title, why, description, created)) = &made;
+    assert_eq!(title.title()?, "Reads retry", "on one line");
+    assert_eq!((why.reason()?.as_str(), description.description()?.as_str()), ("seen twice", "in\nthe reconnect test"));
+    assert_eq!((placement.project_id()?, created.by()?.id()?), (w.widgets.record(), w.sam));
+    let [attachment] = &w.widgets.relations_from(id(&made), None).await?[..] else { panic!("one relation") };
+    assert_eq!((attachment.kind()?, attachment.to_id()?), (RelationKind::AttachedTo, w.sam));
+    assert_eq!((attachment.status()?, attachment.project_id()?), (RelationStatus::Accepted, w.widgets.record()));
+    assert_eq!(*attachments_when_heard.lock().expect("not poisoned"), [Some(1)], "heard of once, attached");
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_memory_with_no_why_or_a_title_that_is_blank_too_long_or_holds_a_reference_is_refused_and_nothing_is_written(
+) -> Result<()> {
+    let w = world().await?;
+    let sam = w.sam().await?;
+    let before = w.written().await?;
+    let long = "x".repeat(memories::TITLE_LIMIT + 1);
+    for (title, why, said) in [
+        (RETRY, " \n", "--why cannot be blank"),
+        (" \n ", RETRY_WHY, "cannot be blank"),
+        (
+            long.as_str(),
+            RETRY_WHY,
+            "at most 200 characters, and this one has 201: give what it cannot carry with --description",
+        ),
+        ("Reads retry, as [[D12]] has it", RETRY_WHY, "put `[[D12]]` in --description"),
+    ] {
+        let refused = refusal(memories::create(&w.widgets, &sam, NewMemory { title, why, description: "" }).await);
+        assert!(refused.contains(said), "{refused}");
+    }
+    assert_eq!(w.written().await?, before);
+
+    // The spaces a title loses count for nothing, and an at-sign stays as it is.
+    let longest = format!("{}  @{}", "x".repeat(100), "y".repeat(98));
+    let kept = memory(&w.widgets, &sam, &longest).await?;
+    assert_eq!(kept.1 .1.title()?.chars().count(), memories::TITLE_LIMIT);
+    Ok(())
+}
+
+/// The engine stores no value for an empty text, so a read that took one by its value would lose it.
+#[tokio::test]
+async fn a_memory_with_no_description_is_listed_shown_and_held_as_one_with_a_description_is() -> Result<()> {
+    let w = world().await?;
+    let sam = w.sam().await?;
+    let bare = memory(&w.widgets, &sam, RETRY).await?;
+    let new = NewMemory { title: "The backoff has a cap", why: RETRY_WHY, description: "thirty seconds" };
+    let described = memories::create(&w.widgets, &sam, new).await?.memory;
+    let both = BTreeSet::from([id(&bare), id(&described)]);
+    assert_eq!(attached(&w, &sam).await?.into_iter().collect::<BTreeSet<_>>(), both);
+    let project = memories::of_project(&w.widgets).await?;
+    assert_eq!(project.listed.iter().map(|(m, _)| id(m)).collect::<BTreeSet<_>>(), both);
+    for (memory, description) in [(&bare, ""), (&described, "thirty seconds")] {
+        assert_eq!(held_by(&w, memory).await?, [w.sam]);
+        let (_, (.., read, _)): PlacedMemory = w.widgets.get(id(memory)).await?;
+        assert_eq!(ops::text(read.description())?, description);
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn an_agent_writes_and_attaches_a_memory_and_a_person_does_neither() -> Result<()> {
+    let w = world().await?;
+    let sams = memory(&w.widgets, &w.sam().await?, RETRY).await?;
+    memories::attach(&w.widgets, &w.tide().await?, &sams).await?;
+    assert_eq!(held_by(&w, &sams).await?.into_iter().collect::<BTreeSet<_>>(), BTreeSet::from([w.sam, w.tide]));
+
+    let before = w.written().await?;
+    let omar = w.omar().await?;
+    let written = refusal(memory(&w.widgets, &omar, "The backoff has a cap").await);
+    assert!(written.contains("attached to the session of the agent that writes it down"), "{written}");
+    let attached = refusal(memories::attach(&w.widgets, &omar, &sams).await);
+    assert!(attached.contains("attached to an agent's session"), "{attached}");
+    assert_eq!(w.written().await?, before);
+    Ok(())
+}
+
+/// A command run twice makes one memory. What another session has attached, what another project
+/// holds and what the session let go stand in no one's way.
+#[tokio::test]
+async fn a_second_memory_with_the_same_sentence_is_refused_naming_the_one_the_session_has() -> Result<()> {
+    let w = world().await?;
+    let (lead, sam) = (w.lead().await?, w.sam().await?);
+    let first = memory(&w.widgets, &sam, RETRY).await?;
+    let again = RETRY.to_uppercase().replace(' ', "  ");
+    let refused = refusal(memory(&w.widgets, &lead, &again).await);
+    let named = fwd_core::rules::short_id(&id(&first));
+    assert!(refused.contains(&named) && refused.contains("attached to your session"), "{refused}");
+
+    memory(&w.widgets, &w.tide().await?, RETRY).await?;
+    let lead_in_relay = Actor::read(&w.relay, w.lead_in_relay, Holder::Agent(LEAD)).await?;
+    memory(&w.relay, &lead_in_relay, RETRY).await?;
+    memories::detach(&w.widgets, &lead, &[first], &[], "said better now").await?;
+    memory(&w.widgets, &lead, RETRY).await?;
+    Ok(())
+}

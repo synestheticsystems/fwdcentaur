@@ -1418,6 +1418,7 @@ pub fn joins(kind: RelationKind) -> &'static [Join] {
         RelationKind::AnchoredAt => &[Join { from: TASK, to: OneOf(&[Kind::Anchor]) }],
         RelationKind::WorkedIn => &[Join { from: TASK, to: OneOf(&[Kind::Scope]) }],
         RelationKind::AssignedTo => &[Join { from: OneOf(&[Kind::Intention]), to: OneOf(&[Kind::Principal]) }],
+        RelationKind::AttachedTo => &[Join { from: OneOf(&[Kind::Memory]), to: OneOf(&[Kind::Principal]) }],
         RelationKind::StepOf => &[Join { from: Anything, to: TASK }],
         RelationKind::Concerns => {
             &[Join { from: MESSAGE, to: OneOf(&[Kind::Task, Kind::Relation, Kind::Scope, Kind::Intention]) }]
@@ -1433,7 +1434,7 @@ pub fn joins(kind: RelationKind) -> &'static [Join] {
 
 /// The relation kinds [`link`] makes, in the order the table of relations in
 /// docs/design/data-model.md gives them: every kind but `mention`, which posting a message's text
-/// makes, and `assigned_to`, which `intentions::assign` makes.
+/// makes, and those the acts on an intention or a memory make ([`made_by_its_acts`]).
 pub const LINKED: &[RelationKind] = &[
     RelationKind::DependsOn,
     RelationKind::SubtaskOf,
@@ -1522,7 +1523,7 @@ async fn end_kind(graph: &ProjectGraph, id: EntityId) -> Result<Option<Kind>> {
 /// its task's checklist ([`add_step`]); a task is worked in each of its scopes once, by one
 /// `worked_in`, and in any number of scopes (docs/DECISIONS.md, D136, "A task may be worked in
 /// several scopes"; until 2026-10-03 a second scope was refused); a mention is made only by posting
-/// the text that holds it, and `assigned_to` only by `intentions::assign`.
+/// the text that holds it, and a kind [`made_by_its_acts`] names only by those acts.
 #[allow(clippy::too_many_arguments)]
 pub async fn link(
     graph: &ProjectGraph,
@@ -1534,8 +1535,10 @@ pub async fn link(
     propose: bool,
     via: Value,
 ) -> Result<EntityId> {
+    if let Some(refusal) = made_by_its_acts(kind) {
+        bail!(refusal);
+    }
     match kind {
-        RelationKind::AssignedTo => bail!(ASSIGNED_NOT_LINKED),
         RelationKind::Mention => bail!(
             "a mention is written in a message's text (`@handle`, `[[<id>]]`, `[[D<number>]]`) and made when the message is posted; it is not linked"
         ),
@@ -1599,9 +1602,16 @@ pub async fn link(
     Ok(id)
 }
 
-/// Why [`link`] and [`unlink`] refuse an `assigned_to`: `intentions::assign` alone makes one, and
-/// `intentions::unassign` alone takes one off, by its rule of who may take an intention off whom.
-const ASSIGNED_NOT_LINKED: &str = "an intention is assigned with `fwd intention assign <intention>` and taken off with `fwd intention unassign <intention>`, not linked or unlinked; who does a task is its assignee (`fwd task assign <task> @handle`)";
+/// Why [`link`] and [`unlink`] refuse a relation of `kind`, for a kind that the acts on an intention
+/// or a memory alone make and take off (`intentions::assign`, `memories::attach`), by their rules of
+/// who may do it to whom: the sentence that names those acts. None for every other kind.
+fn made_by_its_acts(kind: RelationKind) -> Option<&'static str> {
+    match kind {
+        RelationKind::AssignedTo => Some("an intention is assigned with `fwd intention assign <intention>` and taken off with `fwd intention unassign <intention>`, not linked or unlinked; who does a task is its assignee (`fwd task assign <task> @handle`)"),
+        RelationKind::AttachedTo => Some("a memory is attached with `fwd memory attach <memory>` and detached with `fwd memory detach --reason <why> <memory>`, not linked or unlinked"),
+        _ => None,
+    }
+}
 
 /// A relation of `kind` from the first of `ends` to the second, with `status`, that `by` makes
 /// now, as [`link`] writes one, and `add_highlight_step` the step of a new highlight.
@@ -1637,10 +1647,10 @@ pub(crate) fn new_relation(
 /// reason. Returns how many. A supersession of one decision by another is refused: retracting it
 /// would leave the old decision Superseded with no successor, and nothing moves a superseded
 /// decision back, so a supersession is never undone; a new decision supersedes the successor
-/// instead. An `assigned_to` is refused as [`link`] refuses one. The relations are changed in the
-/// graph's project, which a command that retracts them runs in, whichever project their ends are
-/// in (docs/DECISIONS.md, D181); one of another project is refused by the transaction
-/// (`ProjectGraphError::OfAnotherProject`).
+/// instead. A kind whose own acts make it is refused as [`link`] refuses it ([`made_by_its_acts`]).
+/// The relations are changed in the graph's project, which a command that retracts them runs in,
+/// whichever project their ends are in (docs/DECISIONS.md, D181); one of another project is refused
+/// by the transaction (`ProjectGraphError::OfAnotherProject`).
 pub async fn unlink(
     graph: &ProjectGraph,
     by: EntityId,
@@ -1649,8 +1659,8 @@ pub async fn unlink(
     to: EntityId,
     reason: &str,
 ) -> Result<usize> {
-    if kind == RelationKind::AssignedTo {
-        bail!(ASSIGNED_NOT_LINKED);
+    if let Some(refusal) = made_by_its_acts(kind) {
+        bail!(refusal);
     }
     if kind == RelationKind::Supersedes {
         if let (Ok(old), Ok(new)) = (graph.get::<DecisionView>(to).await, graph.get::<DecisionView>(from).await) {
@@ -3462,6 +3472,7 @@ pub const MENTIONABLE: &[Kind] = &[
     Kind::Anchor,
     Kind::Relation,
     Kind::Intention,
+    Kind::Memory,
     Kind::Principal,
 ];
 
@@ -3514,8 +3525,8 @@ pub async fn describe(graph: &ProjectGraph, id: EntityId) -> Result<Option<(Kind
     })
 }
 
-/// A record's kind and the name [`describe`] gives it, from what was read of it: an intention's
-/// title read from the view of it.
+/// A record's kind and the name [`describe`] gives it, from what was read of it: the title of an
+/// intention or a memory read from the view of it.
 pub fn named(referent: &Referent) -> Result<(Kind, String), PropertyAccessError> {
     Ok(match referent {
         Referent::Task { title, .. } => (Kind::Task, title.clone()),
@@ -3528,6 +3539,7 @@ pub fn named(referent: &Referent) -> Result<(Kind, String), PropertyAccessError>
         Referent::Relation { kind } => (Kind::Relation, kind.relation_named()),
         Referent::Principal { handle } => (Kind::Principal, format!("@{handle}")),
         Referent::Intention(title) => (Kind::Intention, title.title()?),
+        Referent::Memory(title) => (Kind::Memory, title.title()?),
     })
 }
 
@@ -4518,6 +4530,7 @@ pub enum Kind {
     /// A person or an agent: named inline in a message's text, and by id given to `--said-by`.
     Principal,
     Intention,
+    Memory,
 }
 
 impl Kind {
@@ -4532,6 +4545,7 @@ impl Kind {
             Kind::Notification => "notification",
             Kind::Principal => "principal",
             Kind::Intention => "intention",
+            Kind::Memory => "memory",
         }
     }
 
@@ -4549,6 +4563,7 @@ impl Kind {
             Kind::Notification => graph.ids_starting::<NotificationView>(prefix, formerly).await?,
             Kind::Principal => graph.ids_starting::<PrincipalView>(prefix, formerly).await?,
             Kind::Intention => graph.ids_starting::<(PlacementView, IntentionView)>(prefix, formerly).await?,
+            Kind::Memory => graph.ids_starting::<(PlacementView, MemoryView)>(prefix, formerly).await?,
         })
     }
 
@@ -4573,6 +4588,7 @@ impl Kind {
             Kind::Notification => graph.ids_in_every_project::<NotificationView>(prefix, formerly).await?,
             Kind::Principal => graph.ids_in_every_project::<PrincipalView>(prefix, formerly).await?,
             Kind::Intention => graph.ids_in_every_project::<(PlacementView, IntentionView)>(prefix, formerly).await?,
+            Kind::Memory => graph.ids_in_every_project::<(PlacementView, MemoryView)>(prefix, formerly).await?,
         })
     }
 
@@ -4596,13 +4612,22 @@ impl Kind {
             Kind::Notification => held::<NotificationView>(graph, id).await,
             Kind::Principal => held::<PrincipalView>(graph, id).await,
             Kind::Intention => held::<(PlacementView, IntentionView)>(graph, id).await,
+            Kind::Memory => held::<(PlacementView, MemoryView)>(graph, id).await,
         }
     }
 }
 
 /// Every kind of entity a command line names by id.
-pub const ANY: &[Kind] =
-    &[Kind::Task, Kind::Message, Kind::Decision, Kind::Scope, Kind::Anchor, Kind::Relation, Kind::Intention];
+pub const ANY: &[Kind] = &[
+    Kind::Task,
+    Kind::Message,
+    Kind::Decision,
+    Kind::Scope,
+    Kind::Anchor,
+    Kind::Relation,
+    Kind::Intention,
+    Kind::Memory,
+];
 
 /// The shortest prefix of an id that a command line takes for the whole id.
 pub const MIN_PREFIX: usize = 6;
