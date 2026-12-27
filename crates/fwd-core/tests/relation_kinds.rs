@@ -112,6 +112,7 @@ async fn a_relation_of_an_unknown_kind_is_changed_by_no_write_of_a_step() -> Res
     let before = stored(&p, relation).await?;
     for check in [true, false] {
         assert_refused(ops::check_step(&p.graph, p.person, relation, check).await, relation, "seconded_by");
+        assert_eq!(stored(&p, relation).await?, before);
     }
     let removed = ops::remove_step(&p.graph, p.person, task, relation, "added by mistake", false).await;
     assert_refused(removed, relation, "seconded_by");

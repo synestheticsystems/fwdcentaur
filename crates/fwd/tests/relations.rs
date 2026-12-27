@@ -2,9 +2,9 @@
 //! graph` print, on a store that holds relations of kinds this build does not know, as one in which
 //! another build wrote may: each command answers with the relations it knows and says how many it passed
 //! over and of which words, and says nothing where it passed over none; what is no kind fails it; and no
-//! command changes such a relation. And what reads no relation, or only those of the kinds it names, goes
-//! on answering on such a store, the daemon's start and its routing among them. Each test runs the CLI
-//! against a scratch daemon of its own.
+//! command changes such a relation. And on such a store the daemon starts, its routing goes on, and the
+//! reads that print no relations answer, naming such a relation with its word where they tell of one. Each
+//! test runs the CLI against a scratch daemon of its own.
 
 #[path = "common/checkout.rs"]
 mod checkout;
@@ -90,23 +90,45 @@ fn printed(answer: &Value) -> Vec<(String, String, String)> {
     found
 }
 
-/// Each of the four reads answers with every relation of a kind this build knows, and says that it passed
-/// over three others and of which words: in a field where the JSON is an object, on standard error where
-/// it is a list, and for people in the last line. A relation of an unknown kind that touches none of the
-/// tasks `fwd graph` lists is not one it left out.
+/// The relations of `fwd graph` in `answer`, which come in the store's order, by their ids; an answer of
+/// another of [`reads`] stays as it is.
+fn in_order(mut answer: Value) -> Value {
+    if let Some(relations) = answer.get_mut("relations").and_then(Value::as_array_mut) {
+        relations.sort_by_key(|r| r["id"].to_string());
+    }
+    answer
+}
+
+/// The lines of `text`, what the read `args` prints for people: those of `fwd graph` sorted, as
+/// [`in_order`] says.
+fn lines_in_order<'a>(args: &[&str], text: &'a str) -> Vec<&'a str> {
+    let mut lines: Vec<&str> = text.split('\n').collect();
+    if args == ["graph"] {
+        lines.sort();
+    }
+    lines
+}
+
+/// Each of the four reads answers as it did before the store held relations of kinds this build does not
+/// know, with every relation of a kind it knows, and says beside that alone that it passed over three
+/// others and of which words: in a field where the JSON is an object, on standard error where it is a
+/// list, and for people in the last line. A relation of an unknown kind that touches none of the tasks `fwd
+/// graph` lists is not one it left out.
 #[tokio::test]
 async fn each_read_of_relations_passes_over_those_of_unknown_kinds_and_says_so() -> Result<()> {
     let s = Checkout::new("widgets")?;
     let j = joined(&s)?;
     let (task, accepted, proposed) = (&j.task, RelationStatus::Accepted, RelationStatus::Proposed);
-    s.related(Some("seconded_by"), (task, &j.prerequisite), accepted).await?;
-    s.related(Some("seconded_by"), (&j.dependent, task), proposed).await?;
-    s.related(Some("borrowed_from"), (task, task), accepted).await?;
     let (gone, away) = (s.made(&["task", "create", "Sort the kinds"])?, s.made(&["task", "create", "Count them"])?);
-    s.related(Some("seconded_by"), (&gone, &away), accepted).await?;
     for closed in [&gone, &away] {
         s.json(&["task", "cancel", closed, "--reason", "no longer needed"])?;
     }
+    let before: Vec<(Value, String)> =
+        reads(task).iter().map(|args| Ok((s.json(args)?, s.text(args)?))).collect::<Result<_>>()?;
+    s.related(Some("seconded_by"), (task, &j.prerequisite), accepted).await?;
+    s.related(Some("seconded_by"), (&j.dependent, task), proposed).await?;
+    s.related(Some("borrowed_from"), (task, task), accepted).await?;
+    s.related(Some("seconded_by"), (&gone, &away), accepted).await?;
 
     let line = "fwd: passed over 3 relations of kinds this build does not know: borrowed_from 1, seconded_by 2\n";
     let mut known = vec![
@@ -114,19 +136,33 @@ async fn each_read_of_relations_passes_over_those_of_unknown_kinds_and_says_so()
         ("depends_on".to_string(), j.dependent.clone(), task.clone()),
     ];
     known.sort();
-    for args in reads(task) {
+    for (args, (mut expected, text_before)) in reads(task).into_iter().zip(before) {
+        assert_eq!(printed(&expected), known, "{args:?}: {expected}");
         let (json, said) = s.saying("json", &args)?;
-        let answer: Value = serde_json::from_str(&json)?;
-        assert_eq!(printed(&answer), known, "{args:?}: {answer}");
-        if answer.is_array() {
+        if expected.is_array() {
             assert_eq!(said, line, "{args:?}");
         } else {
-            let expected = json!({"count": 3, "kinds": {"borrowed_from": 1, "seconded_by": 2}});
-            assert_eq!((&answer["relations_passed_over"], said.as_str()), (&expected, ""), "{args:?}: {answer}");
+            expected["relations_passed_over"] = json!({"count": 3, "kinds": {"borrowed_from": 1, "seconded_by": 2}});
+            assert_eq!(said, "", "{args:?}");
         }
+        assert_eq!(in_order(serde_json::from_str(&json)?), in_order(expected), "{args:?}");
         let (text, said) = s.saying("text", &args)?;
-        assert!(text.ends_with(&format!("\n{line}")) && text.matches("passed over").count() == 1, "{args:?}: {text}");
+        let answer = text.strip_suffix(line).unwrap_or_else(|| panic!("{args:?}: {text}"));
+        assert_eq!(lines_in_order(&args, answer), lines_in_order(&args, &text_before), "{args:?}");
         assert_eq!(said, "", "{args:?}");
+    }
+    Ok(())
+}
+
+/// `fwd task explain` gives the relation from the task among those out of it, and the one to it among those
+/// in.
+#[test]
+fn task_explain_gives_the_relations_from_the_task_apart_from_those_to_it() -> Result<()> {
+    let s = Checkout::new("widgets")?;
+    let j = joined(&s)?;
+    let answer = s.json(&["task", "explain", &j.task])?;
+    for (list, from, to) in [("relations_out", &j.task, &j.prerequisite), ("relations_in", &j.dependent, &j.task)] {
+        assert_eq!(printed(&answer[list]), [("depends_on".into(), from.clone(), to.clone())], "{list}: {answer}");
     }
     Ok(())
 }
@@ -226,10 +262,11 @@ async fn no_command_changes_a_relation_of_an_unknown_kind_or_makes_one() -> Resu
 }
 
 /// On a store that holds relations of a kind this build does not know, one of them proposed and told of in
-/// an agent's inbox, the daemon starts, and what reads no relation of the kind answers: `fwd context`, the
-/// session view, the inbox, the list of tasks, a task without its relations and its thread.
+/// an agent's inbox, the daemon starts, and the reads that print no relations answer: the inbox and `fwd
+/// context`, which name the proposed one with its word, the session view, the list of tasks, a task without
+/// its relations and its thread.
 #[tokio::test]
-async fn what_reads_no_relation_of_an_unknown_kind_answers_beside_one() -> Result<()> {
+async fn the_daemon_starts_and_the_other_reads_answer_beside_a_relation_of_an_unknown_kind() -> Result<()> {
     let s = Checkout::new("widgets")?;
     let j = joined(&s)?;
     let comment = s.made(&["comment", &j.task, "the kinds first"])?;
@@ -276,7 +313,14 @@ async fn routing_passes_over_a_new_relation_of_an_unknown_kind_and_goes_on() -> 
     s.json(&["principal", "add", "impl-sam", "--role", "implementer"])?;
     let relation = s.related(Some("seconded_by"), (&j.task, &j.prerequisite), RelationStatus::Proposed).await?;
     s.json(&["task", "assign", &j.task, "impl-sam"])?;
-    s.text(&["--as", "impl-sam", "watch", "--count", "1", "--timeout", "60"])?;
+    let told = s.printed("json", &["--as", "impl-sam", "watch", "--count", "1", "--timeout", "60"])?;
+    // A watch ends at its timeout as it does at its count, so what it printed says which it was.
+    let told: Vec<Value> = told.lines().map(serde_json::from_str).collect::<Result<_, _>>()?;
+    let assigned = |event: &Value| {
+        let notification = &event["notification"];
+        notification["type"] == "task_assigned" && notification["target"]["id"] == j.task.as_str()
+    };
+    assert!(told.iter().any(assigned), "{told:?}");
     let log = std::fs::read_to_string(s.paths().log_path())?;
     let relation: EntityId = relation.parse()?;
     let line =

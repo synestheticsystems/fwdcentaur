@@ -655,26 +655,33 @@ async fn held_by_both(t: &Two) -> Result<Vec<(EntityId, EntityId, Option<Relatio
     Ok(held)
 }
 
-/// A move of two tasks, of which one and a comment on it hold relations of kinds this build does not
-/// know, is refused whole, saying how many that task has and of which words, and the task before it
-/// stays where it was too: nothing is written.
+/// A move of three tasks, of which one with a comment on it, and another, hold relations of kinds this
+/// build does not know, is refused whole, saying of each of the two how many it has and of which words, and
+/// the task before them stays where it was too: nothing is written.
 #[tokio::test]
 async fn a_move_that_would_take_along_relations_of_unknown_kinds_moves_no_task() -> Result<()> {
     let t = two().await?;
     let plain = task(&t.alpha, t.daniel, "Name the kinds").await?;
     let f = filed(&t).await?;
-    for (word, from) in [("seconded_by", f.task), ("borrowed_from", f.comment), ("seconded_by", f.comment)] {
+    let another = task(&t.alpha, t.daniel, "Sort the kinds").await?;
+    let made =
+        [("seconded_by", f.task), ("borrowed_from", f.comment), ("seconded_by", f.comment), ("borrowed_from", another)];
+    for (word, from) in made {
         make_relation(&t.alpha, t.daniel, Some(word), (from, f.prerequisite), RelationStatus::Accepted).await?;
     }
     let before = held_by_both(&t).await?;
 
-    let refused = moving(&t, &t.alpha, t.daniel, &[plain, f.task], to_beta(&t).await?, None).await.unwrap_err();
+    let tasks = [plain, f.task, another];
+    let refused = moving(&t, &t.alpha, t.daniel, &tasks, to_beta(&t).await?, None).await.unwrap_err();
 
     let Some(Refused::UnknownKinds(kept)) = refused.downcast_ref() else { panic!("{refused:?}") };
-    let [(named, unknown)] = &kept[..] else { panic!("the one task that has any: {kept:?}") };
-    assert_eq!(*named, f.task.to_base64()[..8]);
-    assert_eq!(unknown.by_word().collect::<Vec<_>>(), [("borrowed_from", 1), ("seconded_by", 2)]);
-    let words = format!("`{named}` has 3 relations of kinds this build does not know: borrowed_from 1, seconded_by 2");
+    let kept: Vec<_> = kept.iter().map(|(task, unknown)| (&task[..], unknown.by_word().collect::<Vec<_>>())).collect();
+    let (its, anothers) = (&f.task.to_base64()[..8], &another.to_base64()[..8]);
+    assert_eq!(kept, [(its, vec![("borrowed_from", 1), ("seconded_by", 2)]), (anothers, vec![("borrowed_from", 1)])]);
+    let words = format!(
+        "`{its}` has 3 relations of kinds this build does not know: borrowed_from 1, seconded_by 2; \
+         `{anothers}` has 1 relation of a kind this build does not know: borrowed_from 1"
+    );
     assert!(refused.to_string().ends_with(&words), "{refused}");
     assert_eq!(held_by_both(&t).await?, before);
     Ok(())

@@ -152,7 +152,7 @@ impl fmt::Display for RelationsOfUnknownKinds {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ops::LINKED;
+    use strum::IntoEnumIterator;
 
     fn read(word: &str) -> Result<StoredRelationKind, PropertyError> {
         StoredRelationKind::from_value(Some(Value::String(word.into())))
@@ -160,8 +160,7 @@ mod tests {
 
     #[test]
     fn the_word_of_every_kind_this_build_knows_is_well_formed_and_reads_as_that_kind() {
-        // `LINKED` holds every kind but these two.
-        for kind in LINKED.iter().copied().chain([RelationKind::Mention, RelationKind::AssignedTo]) {
+        for kind in RelationKind::iter() {
             let word = kind.to_string();
             assert!(is_kind_word(&word), "{word}");
             assert_eq!(read(&word).ok(), Some(StoredRelationKind::Known(kind)));

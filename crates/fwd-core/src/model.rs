@@ -320,6 +320,7 @@ pub type TaskParts = (TitleView, DescriptionView, ReasonView, AcceptanceCriteria
 /// whatever reads a relation that no selection by its kind found reads its [`StoredRelationKind`].
 #[cfg_attr(feature = "wasm", ::wasm_bindgen::prelude::wasm_bindgen)]
 #[cfg_attr(feature = "uniffi", derive(::uniffi::Enum))]
+#[cfg_attr(test, derive(strum::EnumIter))]
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, strum::Display, strum::EnumString,
 )]
