@@ -41,6 +41,8 @@ pub enum NewStoreError {
     Definitions { component: &'static str, error: Box<RegistrationError> },
     #[error("importing record {record}: {error}")]
     Import { record: Id32, error: Box<MutationError> },
+    #[error("writing the rows of record {record} anew: {error}")]
+    Rows { record: Id32, error: Box<MutationError> },
     #[error("importing {records} added record(s), of which {first} is the first: {error}")]
     ImportAdded { first: EntityId, records: usize, error: Box<MutationError> },
     #[error("Ankurah warned while it had the new store open:\n  {}", .0.join("\n  "))]

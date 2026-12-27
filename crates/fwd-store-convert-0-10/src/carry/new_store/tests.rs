@@ -1,5 +1,7 @@
 //! Small stores, written and then altered as a fault of the engine or of the import could have left them.
 
+mod states;
+
 use std::cell::Cell;
 
 use ankurah::core::property::backend::{LWWBackend, PropertyBackend};

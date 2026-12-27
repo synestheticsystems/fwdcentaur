@@ -209,9 +209,10 @@ Ankurah's published engine writes it (`carry::new_store`): it is given the event
 anew. The definitions of the Commons' components come first, those that fwd writes whatever records the store
 has, then the store's own definitions, and then every other record, in the order the old store first wrote
 them. The engine names a component's table and its columns once, at their first use, and names them by an id
-where it finds no definition. Then every record's creation event is given to it once more, in the order of
-rows: that changes no record and writes its rows anew. What is added comes last, the comments in the order of
-their holds' times: a list that goes by a table has them after what was there.
+where it finds no definition. Then each record's rows are written anew, in the order of rows, from the state that
+the store holds, which stays as it is to the byte: Ankurah's own tool takes a store only where each state is the
+one that a replay of the record's events gives. What is added comes last, the comments in the order of their
+holds' times: a list that goes by a table has them after what was there.
 
 The store is then read back through the engine. It must hold the events that were written and no others, each
 record with the head and the components that its events give, and as many records and events as were counted
