@@ -1039,7 +1039,8 @@ async fn a_record_that_leaves_a_field_out_is_printed() -> Result<()> {
 /// else, each once though two of its principals hold one, one its principal of beta alone holds
 /// after those of alpha's, each in its speaker's words with the day they were written down, one
 /// recorded with no words with the day alone, one of another project named with it, and one since
-/// fulfilled in one line with the command that takes it off; an unassigned one is gone; and the JSON gives them as records of kind `intention`.
+/// fulfilled in one line with the command that takes it off; an unassigned one is gone; and the
+/// JSON gives them as records of kind `intention`.
 #[test]
 fn the_hook_prints_the_agents_active_intentions_first_in_their_speakers_words() -> Result<()> {
     let s = Scratch::new()?;

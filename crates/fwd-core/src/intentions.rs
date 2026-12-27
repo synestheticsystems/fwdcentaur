@@ -4,11 +4,11 @@
 //! `Closed` once fulfilled or withdrawn, placed in a project by fwd's `Placement` (`project_graph`).
 //! Whose words a description holds is a quotation beside it (`quotation`). A read hands out the views
 //! of the components every intention carries with its placement, `(PlacementView, IntentionParts)`,
-//! and the other components are read through `ProjectGraph::component_of`. An intention is assigned to a principal, or to several, by an
-//! `assigned_to` relation for each, which lives with the intention in its project (D218, D219).
-//! What is done to an intention that whoever works by it must hear of, a response to it, its
-//! rewording, its end and its being taken off principals, is in `acts`, each change written with a
-//! comment that says what it was.
+//! and the other components are read through `ProjectGraph::component_of`. An intention is assigned
+//! to a principal, or to several, by an `assigned_to` relation for each, which lives with the
+//! intention in its project (D218, D219). What is done to an intention that whoever works by it
+//! must hear of, a response to it, its rewording, its end and its being taken off principals, is in
+//! `acts`, each change written with a comment that says what it was.
 
 mod acts;
 mod quotation;
