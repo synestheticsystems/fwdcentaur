@@ -912,11 +912,10 @@ fn the_command_that_prints_the_rest_reads_the_same_working_set() -> Result<()> {
     Ok(())
 }
 
-/// Records stored without fields an older build or another writer left out, as models of the same
-/// names and fewer properties make them.
+/// Records that leave fields out, as components of the same names and fewer properties make them.
 mod sparse {
     use ankurah::property::{Json, Ref};
-    use ankurah::{EntityId, Model};
+    use ankurah::{Component, EntityId};
     use fwd_core::model::{
         MessagePriority, NotificationStatus, NotificationType, Principal, Project, RelationKind, RelationStatus,
         TaskStatus,
@@ -924,8 +923,8 @@ mod sparse {
     use serde::{Deserialize, Serialize};
 
     /// A relation with no creation time.
-    #[derive(Model, Debug, Clone, Serialize, Deserialize)]
-    #[model(no_ffi)]
+    #[derive(Component, Debug, Clone, Serialize, Deserialize)]
+    #[component(no_ffi)]
     pub struct Relation {
         pub project: Ref<Project>,
         #[active_type(LWW)]
@@ -939,8 +938,8 @@ mod sparse {
     }
 
     /// A task with no creation time.
-    #[derive(Model, Debug, Clone, Serialize, Deserialize)]
-    #[model(no_ffi)]
+    #[derive(Component, Debug, Clone, Serialize, Deserialize)]
+    #[component(no_ffi)]
     pub struct Task {
         pub project: Ref<Project>,
         #[active_type(LWW)]
@@ -961,8 +960,8 @@ mod sparse {
     }
 
     /// A notification with no creation time.
-    #[derive(Model, Debug, Clone, Serialize, Deserialize)]
-    #[model(no_ffi)]
+    #[derive(Component, Debug, Clone, Serialize, Deserialize)]
+    #[component(no_ffi)]
     pub struct Notification {
         pub project: Ref<Project>,
         pub recipient: Ref<Principal>,
@@ -977,12 +976,12 @@ mod sparse {
     }
 }
 
-/// `fwd context` prints sparse records as it did: a question with no text is one line that ends at
-/// its colon, a ready task with no creation time is listed by its title, and a notification with
-/// no creation time by its sentence, none of them failing the read or left out as unreadable for a
-/// fact only the person's view shows.
+/// `fwd context` prints a record that leaves a field out: a question with no text is one line that
+/// ends at its colon, a ready task with no creation time is listed by its title, and a notification
+/// with no creation time by its sentence, none of them failing the read or left out as unreadable
+/// for a fact only the person's view shows.
 #[tokio::test]
-async fn sparse_records_print_as_they_did() -> Result<()> {
+async fn a_record_that_leaves_a_field_out_is_printed() -> Result<()> {
     let s = Scratch::new()?;
     s.json(&s.alpha, Some("main"), &["principal", "add", "impl-sam", "--role", "implementer"])?;
     let client = s.client(&s.alpha).await?;
@@ -1038,9 +1037,9 @@ async fn sparse_records_print_as_they_did() -> Result<()> {
 
 /// What a reset gives back first: the hook prints the agent's active intentions before everything
 /// else, each once though two of its principals hold one, one its principal of beta alone holds
-/// after those of alpha's, each in its speaker's words with the day they were written down, one of
-/// another project named with it, and one since fulfilled in one line with the command that takes
-/// it off; an unassigned one is gone; and the JSON gives them as records of kind `intention`.
+/// after those of alpha's, each in its speaker's words with the day they were written down, one
+/// recorded with no words with the day alone, one of another project named with it, and one since
+/// fulfilled in one line with the command that takes it off; an unassigned one is gone; and the JSON gives them as records of kind `intention`.
 #[test]
 fn the_hook_prints_the_agents_active_intentions_first_in_their_speakers_words() -> Result<()> {
     let s = Scratch::new()?;
@@ -1052,7 +1051,7 @@ fn the_hook_prints_the_agents_active_intentions_first_in_their_speakers_words() 
     let theirs = create(&s.beta, "Builds stay under a minute", "release builds")?;
     let done = create(&s.alpha, "Name the page", "a short name")?;
     let dropped = create(&s.alpha, "Draw the panel", "")?;
-    let betas = create(&s.beta, "Logs name their run", "each line")?;
+    let betas = create(&s.beta, "Logs name their run", "")?;
     for id in [&ours, &theirs, &done, &dropped] {
         s.json(&s.alpha, Some("main"), &["intention", "assign", id])?;
     }
@@ -1076,8 +1075,7 @@ fn the_hook_prints_the_agents_active_intentions_first_in_their_speakers_words() 
     release builds
 {} Name the page [fulfilled]: still assigned to you; `fwd intention unassign {}` takes it off
 {} Logs name their run
-  @tester, {day}:
-    each line
+  @tester, {day}
 fwdcentaur context for impl-sam (implementer) in alpha",
         short(&ours),
         short(&theirs),

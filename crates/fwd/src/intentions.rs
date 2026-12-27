@@ -277,9 +277,9 @@ async fn print_assignment(
 /// not `graph`'s.
 async fn heading(
     graph: &ProjectGraph,
-    (placement, (intention, _)): &(PlacementView, IntentionParts),
+    (placement, (_, title, ..)): &(PlacementView, IntentionParts),
 ) -> Result<String> {
-    Ok(format!("{} {}{}", short_id(&placement.id()), intention.title()?, elsewhere(graph, placement).await?))
+    Ok(format!("{} {}{}", short_id(&placement.id()), title.title()?, elsewhere(graph, placement).await?))
 }
 
 /// The person `--said-by` names, by [`principal_anywhere`]'s rule.
@@ -394,24 +394,24 @@ async fn other_project(graph: &ProjectGraph, project: EntityId) -> Result<Option
 /// stands as `status`, each principal by its id with its name beside it, whose words its latest
 /// quotation says the description holds (`speaker`), and its project when that is not `graph`'s.
 pub(crate) async fn intention_json(graph: &ProjectGraph, record: &(PlacementView, IntentionParts)) -> Result<Value> {
-    let (placement, (intention, created)) = record;
+    let (placement, (_, title, description, created)) = record;
     let edited = graph.component_of::<EditedView>(placement).await?;
     let closed = graph.component_of::<ClosedView>(placement).await?;
-    let created_by = *created.by()?;
+    let created_by = created.by()?.id()?;
     let speaker = intentions::whose_words(graph, placement.id()).await?.and_then(|(speaker, _)| speaker);
     let edited_by = match &edited {
-        Some(e) => e.by()?.map(|by| *by),
+        Some(e) => e.by()?.map(|by| by.id()).transpose()?,
         None => None,
     };
     let closed_by = match &closed {
-        Some(c) => c.by()?.map(|by| *by),
+        Some(c) => c.by()?.map(|by| by.id()).transpose()?,
         None => None,
     };
     let mut v = json!({
         "id": placement.id().to_base64(),
         "kind": "intention",
-        "title": intention.title()?,
-        "words": intention.description()?,
+        "title": title.title()?,
+        "words": ops::text(description.description())?,
         "status": intentions::status(intentions::outcome(closed.as_ref())?),
         "created_by": created_by.to_base64(),
         "created_by_handle": ops::handle_of(graph, created_by).await?,
@@ -445,22 +445,18 @@ async fn optional_handle(graph: &ProjectGraph, id: Option<EntityId>) -> Result<O
 /// when they were written down, and by whom when that was someone else; then the description, and
 /// why it ended when its `Closed` says.
 async fn intention_text(graph: &ProjectGraph, record: &(PlacementView, IntentionParts)) -> Result<String> {
-    let (placement, (intention, _)) = record;
+    let (placement, (_, title, description, _)) = record;
     let closed = graph.component_of::<ClosedView>(placement).await?;
     let status = intentions::status(intentions::outcome(closed.as_ref())?);
-    let mut text = format!(
-        "{} {} [{status}]{}",
-        short_id(&placement.id()),
-        intention.title()?,
-        elsewhere(graph, placement).await?
-    );
+    let mut text =
+        format!("{} {} [{status}]{}", short_id(&placement.id()), title.title()?, elsewhere(graph, placement).await?);
     if let Some((speaker, day, writer)) = spoken(graph, record).await? {
         text.push_str(&format!("\n  @{speaker}, {day}"));
         if let Some(writer) = writer {
             text.push_str(&format!(", written down by @{writer}"));
         }
     }
-    text.push_str(&words_after(&intention.description()?));
+    text.push_str(&words_after(&ops::text(description.description())?));
     if let Some(reason) = closed.as_ref().map(ClosedView::reason).transpose()?.flatten() {
         text.push_str(&format!("\n  {status}: {reason}"));
     }
@@ -482,7 +478,7 @@ pub(crate) async fn spoken(
     let Some((Some(speaker), recorded)) = intentions::whose_words(graph, placement.id()).await? else {
         return Ok(None);
     };
-    let writer = optional_handle(graph, Some(*recorded.by()?).filter(|by| *by != speaker)).await?;
+    let writer = optional_handle(graph, Some(recorded.by()?.id()?).filter(|by| *by != speaker)).await?;
     Ok(Some((ops::handle_of(graph, speaker).await?, date(recorded.created()?.unix_millis()), writer)))
 }
 

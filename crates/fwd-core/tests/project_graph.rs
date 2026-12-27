@@ -16,7 +16,7 @@ use ankurah::{policy::DEFAULT_CONTEXT, Context};
 use ankurah_storage_sqlite::{SqliteConnectionManager, SqliteStorageEngine};
 use anyhow::Result;
 use fwd_core::durable;
-use fwd_core::model::ProjectView;
+use fwd_core::model::Project;
 use fwd_core::project_graph::{ProjectGraph, ProjectGraphError};
 use std::sync::Mutex;
 
@@ -29,7 +29,7 @@ async fn store() -> Result<Context> {
 /// Every project record the store holds, by name.
 async fn named(ctx: &Context) -> Result<Vec<String>> {
     let mut names =
-        ctx.fetch::<ProjectView>("uuid != ''").await?.iter().map(|p| p.name()).collect::<Result<Vec<_>, _>>()?;
+        ctx.fetch::<Project>("uuid != ''").await?.iter().map(|p| p.name()).collect::<Result<Vec<_>, _>>()?;
     names.sort();
     Ok(names)
 }
@@ -97,7 +97,7 @@ async fn following_an_id_reads_its_record_in_whichever_project_with_that_project
         matches!(alpha.follow::<TaskView>(nothing).await?, Followed::NotHeld),
         "an id the node holds no record for"
     );
-    assert!(matches!(alpha.follow::<TaskView>(person).await?, Followed::NotHeld), "a record of another model");
+    assert!(matches!(alpha.follow::<TaskView>(person).await?, Followed::NotHeld), "a record of another component");
 
     // An id beta's task had before it was renumbered, which beta keeps, names the task it is now.
     let former = ankurah::EntityId::random();
@@ -145,7 +145,7 @@ async fn the_ids_a_typed_id_may_name_are_every_projects_with_their_project() -> 
     let person = fwd_core::ops::ensure_principal(&alpha, "dnorman", "Daniel", PrincipalKind::Human, None).await?;
     let ours = task(&alpha, person, "Cap").await?;
     let theirs = task(&beta, person, "Retry").await?;
-    let (alpha_record, beta_record) = (*alpha.project(), *beta.project());
+    let (alpha_record, beta_record) = (alpha.record(), beta.record());
     for (task, project) in [(ours, alpha_record), (theirs, beta_record)] {
         let found = alpha.ids_in_every_project::<TaskView>(&task.to_base64()[..6], &[]).await?;
         assert_eq!(found, vec![(task, project)]);
@@ -325,10 +325,11 @@ async fn one_read_finds_the_record_a_former_id_names_the_projects_own_before_any
 
 /// A former id as no writer makes one: it names no project.
 mod without_a_project {
-    use ankurah::{EntityId, Model};
+    use ankurah::{Component, EntityId};
     use serde::{Deserialize, Serialize};
 
-    #[derive(Model, Debug, Clone, Serialize, Deserialize)]
+    #[derive(Component, Debug, Clone, Serialize, Deserialize)]
+    #[component(no_ffi)]
     pub struct FormerId {
         pub former: String,
         pub record: EntityId,

@@ -1,10 +1,10 @@
 //! Intention records: a statement of something wanted, a title and a description that belong to no
-//! one (D229), built on the Commons' models. Each is one entity of the components `Intention` and
-//! `Created`, then `Edited` once reworded and `Closed` once fulfilled or withdrawn, placed in a
-//! project by fwd's `Placement` (`project_graph`). Whose words a description holds is a quotation
-//! beside it (`quotation`). A read hands out the views of the components every intention carries
-//! with its placement, `(PlacementView, IntentionParts)`, and the other components are read through
-//! `ProjectGraph::component_of`. An intention is assigned to a principal, or to several, by an
+//! one (D229), built on the Commons' components. Each is one entity: `Intention`, which says that it
+//! is one, with its `Title`, its `Description` and its `Created`, then `Edited` once reworded and
+//! `Closed` once fulfilled or withdrawn, placed in a project by fwd's `Placement` (`project_graph`).
+//! Whose words a description holds is a quotation beside it (`quotation`). A read hands out the views
+//! of the components every intention carries with its placement, `(PlacementView, IntentionParts)`,
+//! and the other components are read through `ProjectGraph::component_of`. An intention is assigned to a principal, or to several, by an
 //! `assigned_to` relation for each, which lives with the intention in its project (D218, D219).
 //! What is done to an intention that whoever works by it must hear of, a response to it, its
 //! rewording, its end and its being taken off principals, is in `acts`, each change written with a
@@ -16,24 +16,26 @@ mod quotation;
 pub use acts::{fulfil, respond, reword, unassign_from, withdraw};
 pub use quotation::{joined_to, quotation_of, speaker, whose_words, whose_words_among, Quoted};
 
-use crate::model::{PlacementView, PrincipalKind, PrincipalView, RelationKind, RelationStatus, RelationView};
+use crate::model::{
+    Placement, PlacementView, PrincipalKind, PrincipalView, RelationKind, RelationStatus, RelationView,
+};
 use crate::now_ms;
 use crate::ops;
 use crate::project_graph::{Followed, ProjectGraph};
 use crate::rules;
-use ankurah::model::{ComponentViews, Mutable};
-use ankurah::property::{PropertyError, Ref};
+use ankurah::component::Mutable;
+use ankurah::property::{PropertyAccessError, PropertyError, Ref};
 use ankurah::EntityId;
 use ankurah_commons::cognition::{Intention, IntentionView};
 use ankurah_commons::identity::Principal as CommonsPrincipal;
 use ankurah_commons::property::Timestamp;
-use ankurah_commons::records::{ClosedView, Created, CreatedView};
+use ankurah_commons::records::{ClosedView, Created, CreatedView, Description, DescriptionView, Title, TitleView};
 use anyhow::{bail, Result};
 use serde_json::json;
 use std::collections::HashSet;
 
 /// The components every intention carries, which a read takes it by.
-pub type IntentionParts = (IntentionView, CreatedView);
+pub type IntentionParts = (IntentionView, TitleView, DescriptionView, CreatedView);
 
 /// How an intention ended, as its `Closed.outcome` says. The Commons keep no status on an
 /// intention: it is open until it is closed.
@@ -47,7 +49,7 @@ pub enum Outcome {
 /// How the intention whose `Closed` is `closed` ended: none while it is open, which it is until a
 /// closing gives `Closed` a time, and again once a reopening takes the time off. A closed intention
 /// whose outcome is neither word cannot be read as one.
-pub fn outcome(closed: Option<&ClosedView>) -> Result<Option<Outcome>, PropertyError> {
+pub fn outcome(closed: Option<&ClosedView>) -> Result<Option<Outcome>, PropertyAccessError> {
     let Some(closed) = closed else { return Ok(None) };
     if closed.closed()?.is_none() {
         return Ok(None);
@@ -55,7 +57,7 @@ pub fn outcome(closed: Option<&ClosedView>) -> Result<Option<Outcome>, PropertyE
     let word = closed.outcome()?.unwrap_or_default();
     match word.parse() {
         Ok(outcome) => Ok(Some(outcome)),
-        Err(_) => Err(PropertyError::InvalidValue { value: word, ty: "an intention's outcome".into() }),
+        Err(_) => Err(PropertyError::InvalidValue { value: word, ty: "an intention's outcome".into() }.into()),
     }
 }
 
@@ -64,14 +66,14 @@ pub fn status(outcome: Option<Outcome>) -> &'static str {
     outcome.map_or("open", Into::into)
 }
 
-/// The principal `id` as a Commons model refers to one (`Created.by`, `Edited.by`, `Closed.by`,
-/// `Attribution.speaker`): the id names a fwd principal (`model::Principal`), which does not carry
-/// the Commons' principal component yet.
+/// The principal `id` as a component of the Commons refers to one (`Created.by`, `Edited.by`,
+/// `Closed.by`, `Attribution.speaker`): the id names a fwd principal (`model::Principal`), which
+/// does not carry the Commons' principal component yet.
 pub(crate) fn principal_ref(id: EntityId) -> Ref<CommonsPrincipal> {
     Ref::new(id)
 }
 
-/// `millis` since the Unix epoch, as the Commons' models hold a moment.
+/// `millis` since the Unix epoch, as the Commons' components hold a moment.
 fn at(millis: i64) -> Timestamp {
     Timestamp::from_unix_millis(millis)
 }
@@ -106,14 +108,21 @@ pub async fn create(
     let speaker = rules::speaker_of(by, followed_principal(graph, said_by).await?)?;
     let now = now_ms();
     let trx = graph.begin();
-    let made = trx.create_placed(&Intention { title, description: words.clone() }).await?;
-    let record = Mutable::entity(&*made);
-    trx.add(record, &Created { created: at(now), by: principal_ref(by) }).await?;
+    let (placement, intention, title, description, created) = trx
+        .create(&(
+            Placement { project: trx.project() },
+            Intention {},
+            Title { title },
+            Description { description: words.clone() },
+            Created { created: at(now), by: principal_ref(by) },
+        ))
+        .await?;
     // Read through the transaction, the views follow the record once it is committed.
-    let views = <(PlacementView, IntentionParts)>::views_of(record.read())?;
-    quotation::quote_given(&trx, record.id(), words, speaker, by, now).await?;
+    let parts = (intention.read()?, title.read()?, description.read()?, created.read()?);
+    let made = (placement.read()?, parts);
+    quotation::quote_given(&trx, placement.id(), words, speaker, by, now).await?;
     trx.commit().await?;
-    Ok(views)
+    Ok(made)
 }
 
 /// Assigns the intention to the principal `to`, as `by` does: an accepted `assigned_to` relation
@@ -191,7 +200,7 @@ pub struct Assigned {
 pub async fn assigned_to(graph: &ProjectGraph, principal: EntityId) -> Result<Vec<Assigned>> {
     let (mut holding, mut unreadable) = (Vec::new(), Vec::new());
     for r in graph.relations_to(principal, Some(RelationKind::AssignedTo)).await? {
-        let assignment = || -> Result<Option<(i64, EntityId)>, PropertyError> {
+        let assignment = || -> Result<Option<(i64, EntityId)>, PropertyAccessError> {
             if !rules::holds(RelationKind::AssignedTo, r.status()?) {
                 return Ok(None);
             }

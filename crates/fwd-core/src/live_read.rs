@@ -10,8 +10,8 @@ use crate::project_graph::{ProjectGraph, ProjectRecord};
 use crate::query::with_id;
 use crate::subject;
 use crate::working_set::questions_by_name;
+use ankurah::component::Views;
 use ankurah::core::livequery::EntityLiveQuery;
-use ankurah::model::ComponentViews;
 use ankurah::signals::{Listener, ListenerGuard, Signal};
 use ankurah::{EntityId, LiveQuery};
 use ankurah_commons::cognition::IntentionView;
@@ -59,8 +59,8 @@ pub enum LiveRead {
     /// The intentions assigned to a principal, of any project: an assignment made or taken off.
     IntentionsAssignedTo(EntityId),
     /// An intention assigned to a principal, wherever it is: its title, its description, or its
-    /// ending, which a component of its own records, since a change to any component of the entity
-    /// changes the query's result.
+    /// ending, each of which a component of its own records, since a change to any component of the
+    /// entity changes the query's result.
     AssignedIntention(EntityId),
     /// The `relates_to` relations to an assigned intention, which join its quotations to it: one
     /// made or retracted.
@@ -155,6 +155,6 @@ impl LiveRead {
     }
 }
 
-fn listening<R: ComponentViews>(query: LiveQuery<R>, listener: Listener) -> Listening {
+fn listening<R: Views>(query: LiveQuery<R>, listener: Listener) -> Listening {
     Listening { _listener: query.listen(listener), query: query.into() }
 }

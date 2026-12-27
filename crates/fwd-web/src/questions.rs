@@ -253,9 +253,9 @@ impl Question {
 /// project. A reply, a forward among them, carries what the message it answers is about
 /// (`ops::post_message`), so a question forwarded stays where it was.
 fn scope_about(m: &MessageView, governs: &HashMap<EntityId, EntityId>) -> Vec<EntityId> {
-    let named = m.scope().ok().flatten().map(EntityId::from);
-    let task = m.task().ok().flatten().map(EntityId::from);
-    let decision = m.decision().ok().flatten().map(EntityId::from);
+    let named = m.scope().ok().flatten().and_then(|r| r.id().ok());
+    let task = m.task().ok().flatten().and_then(|r| r.id().ok());
+    let decision = m.decision().ok().flatten().and_then(|r| r.id().ok());
     about(named, task.map(store::scopes_of_task).unwrap_or_default(), decision.and_then(|d| governs.get(&d).copied()))
 }
 

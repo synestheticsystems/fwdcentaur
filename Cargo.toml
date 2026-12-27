@@ -13,23 +13,22 @@ license = "AGPL-3.0-only"
 repository = "https://github.com/synestheticsystems/fwdcentaur"
 
 [workspace.dependencies]
-# Pinned by hash (docs/DECISIONS.md, D23: fwdcentaur pins Ankurah by hash) to Ankurah's main at
-# c8df01cc, where a durable node imports events made outside it, which seeding the Commons' kept mint
-# needs. A store written by Ankurah f8e85d2, on the feat/storage-node-sqlite-wasm branch, is in an
-# earlier stored format, which this revision does not open.
-# crates/fwd-host stays on f8e85d2 until storage/sqlite-node, the SQLite engine it runs on in Node.js,
-# reaches Ankurah main.
-ankurah                = { git = "https://github.com/ankurah/ankurah", rev = "c8df01cc9354a1236d36443476baf7dc65f8ddee", features = ["derive"] }
-ankurah-storage-sqlite = { git = "https://github.com/ankurah/ankurah", rev = "c8df01cc9354a1236d36443476baf7dc65f8ddee" }
-ankurah-websocket-server = { git = "https://github.com/ankurah/ankurah", rev = "c8df01cc9354a1236d36443476baf7dc65f8ddee" }
-ankurah-websocket-client = { git = "https://github.com/ankurah/ankurah", rev = "c8df01cc9354a1236d36443476baf7dc65f8ddee" }
-# The shared model definitions fwd's intentions are built on, at a commit that pins the same Ankurah
-# revision as the lines above: crates of two revisions would not share Ankurah's types. Its models
-# declare the ids of their kept mint, which every durable node fwd opens imports first
-# (`fwd_core::durable`). `text` holds the quotation that says whose words an intention's description
-# holds; `git`, `graph`, `messaging` and `work` hold what fwd's own models move onto, one kind of
-# record at a time (D223).
-ankurah-commons        = { git = "https://github.com/ankurah/commons", rev = "f1ef03a3f085f5ee729d410193ad6ee5a2ae4570", default-features = false, features = ["cognition", "git", "graph", "identity", "messaging", "records", "text", "work"] }
+# The published Ankurah, without its default feature `stream`, of which fwd uses nothing. The page
+# takes the same version (crates/fwd-web/Cargo.toml). A store written by a build of fwd from before it
+# is in an earlier stored format, which this version does not read. crates/fwd-host stays on f8e85d2
+# until a published Ankurah carries a SQLite engine for Node.js.
+ankurah                = { version = "0.10.2", default-features = false, features = ["core", "derive"] }
+ankurah-storage-sqlite = "0.10.2"
+ankurah-websocket-server = "0.10.2"
+ankurah-websocket-client = "0.10.2"
+# The shared component definitions fwd's intentions are built on, pinned by hash
+# (docs/DECISIONS.md, D23: fwdcentaur tracks the storage-engine-contract line, pinned by hash), since
+# the Commons is not published; this commit builds on any release compatible with Ankurah 0.10.2, so
+# Cargo gives it the crates above. Each component carries its minted definition, which a node installs
+# at the component's first use. `text` holds the quotation that says whose words an intention's
+# description holds, and `git` the repository a project records. `no-ffi` keeps the Commons' components
+# out of the bindings the page's build and a build with `uniffi` make for fwd's own.
+ankurah-commons        = { git = "https://github.com/ankurah/commons", rev = "0af4df6df043e6662bb06644abcd71ce98a82d40", default-features = false, features = ["cognition", "git", "identity", "records", "text", "no-ffi"] }
 # The connection pool ankurah-storage-sqlite is built on, the same major: the CLI builds the pool
 # of its in-memory store itself (crates/fwd-core/src/daemon.rs, `ephemeral_store`).
 bb8                    = "0.9"

@@ -89,7 +89,7 @@ async fn renumbered(graph: &ProjectGraph, record: EntityId) -> Result<String> {
 
 /// The project `record` is in, by name.
 async fn project_of<V: InProjectView>(t: &Two, record: EntityId) -> Result<&'static str> {
-    let view: V = t.node.get(record).await?;
+    let view = t.node.get::<V::Model>(record).await?;
     Ok(match view.project_id()? {
         p if p == t.alpha.record() => "alpha",
         p if p == t.beta.record() => "beta",
@@ -101,7 +101,7 @@ async fn project_of<V: InProjectView>(t: &Two, record: EntityId) -> Result<&'sta
 /// interrupted after it would have left it.
 async fn put<V: InProjectView>(t: &Two, graph: &ProjectGraph, record: EntityId) -> Result<()> {
     let trx = t.node.begin();
-    let view: V = t.node.get(record).await?;
+    let view = t.node.get::<V::Model>(record).await?;
     V::name_project(&*trx.edit::<V::Model>(view.entity())?, &graph.project())?;
     trx.commit().await?;
     Ok(())
@@ -252,8 +252,8 @@ async fn a_moved_task_takes_what_belongs_to_it_and_leaves_what_does_not() -> Res
     assert_eq!(left.closed_reason()?.as_deref(), Some("the task moved from alpha to beta"));
     let comment: MessageView = t.beta.get(moved.comment.expect("the move's comment")).await?;
     assert_eq!(ops::text(comment.content())?, "Moved from alpha to beta: it is beta's work");
-    assert_eq!(comment.task()?.map(EntityId::from), Some(f.task));
-    assert_eq!(EntityId::from(comment.author()?), t.daniel, "by the mover, alpha's principal");
+    assert_eq!(comment.task()?.map(|r| r.id()).transpose()?, Some(f.task));
+    assert_eq!(comment.author()?.id()?, t.daniel, "by the mover, alpha's principal");
     let comments = ops::messages_about(&t.beta, "task", f.task).await?;
     assert_eq!(comments.len(), 4, "the move wrote one comment beside the three");
     Ok(())
@@ -325,10 +325,10 @@ async fn the_principals_a_moved_task_names_stay_alphas_and_are_named_with_alpha(
     assert_eq!(ops::assignee_of(&moving)?, Some(t.alice));
     assert_eq!(ops::handle_of(&t.beta, t.alice).await?, "impl-alice in alpha");
     let comment: MessageView = t.beta.get(f.comment).await?;
-    assert_eq!(EntityId::from(comment.author()?), t.daniel);
-    assert_eq!(EntityId::from(t.beta.relation(f.depends_on).await?.created_by()?), t.daniel);
+    assert_eq!(comment.author()?.id()?, t.daniel);
+    assert_eq!(t.beta.relation(f.depends_on).await?.created_by()?.id()?, t.daniel);
     let record: MessageView = t.beta.get(moved.comment.expect("the move's comment")).await?;
-    assert_eq!(EntityId::from(record.author()?), t.daniel);
+    assert_eq!(record.author()?.id()?, t.daniel);
     assert_eq!(ops::handle_of(&t.beta, t.daniel).await?, "dnorman in alpha", "not beta's dnorman");
     assert_ne!(t.daniel, t.their_daniel);
     Ok(())
@@ -411,7 +411,7 @@ async fn a_task_there_already_takes_in_a_record_left_behind_and_keeps_its_scopes
     Ok(())
 }
 
-/// Every record of every model a project holds, by id, for checking that a refusal wrote nothing.
+/// Every record of every component a project holds, by id, for checking that a refusal wrote nothing.
 async fn everything(graph: &ProjectGraph) -> Result<Vec<EntityId>> {
     let mut all: Vec<EntityId> = Vec::new();
     all.extend(graph.all::<TaskView>().await?.iter().map(View::id));
@@ -486,7 +486,7 @@ struct Heard {
 }
 
 impl Heard {
-    fn on<V: View + Clone + Send + Sync + 'static>(query: LiveQuery<V>) -> Heard {
+    fn on<V: InProjectView>(query: LiveQuery<V>) -> Heard {
         let (tx, arrived) = mpsc::unbounded_channel();
         let _guard = query.subscribe(move |changes: ChangeSet<V>| {
             for change in &changes.changes {
@@ -576,11 +576,11 @@ async fn a_step_that_is_a_task_stays_with_that_task_through_each_move() -> Resul
     let to_gamma = Destination::named(&t.alpha, "gamma", None).await?;
     moving(&t, &t.alpha, t.daniel, &[s], to_gamma, None).await?;
     assert_eq!(project_of::<RelationView>(&t, step).await?, "another", "the step went with S to gamma");
-    assert!(gamma.owns(&t.node.get::<RelationView>(step).await?));
+    assert!(gamma.owns(&t.node.get::<Relation>(step).await?));
 
     let again = moving(&t, &t.beta, t.their_daniel, &[p], to_beta(&t).await?, None).await?.remove(0);
     assert_eq!((again.moved, again.brought), (false, Brought::default()), "{again:?}");
-    assert!(gamma.owns(&t.node.get::<RelationView>(step).await?), "P's move takes no relation into P");
+    assert!(gamma.owns(&t.node.get::<Relation>(step).await?), "P's move takes no relation into P");
     assert_eq!(checklist(t.beta.clone()).await?, [step]);
     Ok(())
 }

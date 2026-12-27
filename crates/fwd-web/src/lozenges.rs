@@ -711,15 +711,15 @@ fn message_route(id: EntityId) -> Route {
     if message_row::addressee(&m).is_some() {
         return Route::question(id);
     }
-    let root = m.thread().ok().flatten().or(m.reply_to().ok().flatten()).map(EntityId::from);
+    let root = m.thread().ok().flatten().or(m.reply_to().ok().flatten()).and_then(|r| r.id().ok());
     if let Some(root) = root.filter(|root| is_question(*root)) {
         return Route::question(root);
     }
-    if let Some(task) = m.task().ok().flatten() {
-        return Route::task(task.into());
+    if let Some(task) = m.task().ok().flatten().and_then(|r| r.id().ok()) {
+        return Route::task(task);
     }
-    if let Some(decision) = m.decision().ok().flatten() {
-        return Route::decision(decision.into());
+    if let Some(decision) = m.decision().ok().flatten().and_then(|r| r.id().ok()) {
+        return Route::decision(decision);
     }
     Route::inbox()
 }
@@ -778,10 +778,10 @@ fn planned(id: EntityId, parent: Option<EntityId>, leave_out: &'static [Facet]) 
         let opens_thread = |m: &MessageView| m.reply_to().ok().flatten().is_none();
         if let Some(m) = store::message(id).filter(opens_thread) {
             let subjects = [
-                m.task().ok().flatten().map(EntityId::from),
-                m.decision().ok().flatten().map(EntityId::from),
-                m.scope().ok().flatten().map(EntityId::from),
-                m.anchor().ok().flatten().map(EntityId::from),
+                m.task().ok().flatten().and_then(|r| r.id().ok()),
+                m.decision().ok().flatten().and_then(|r| r.id().ok()),
+                m.scope().ok().flatten().and_then(|r| r.id().ok()),
+                m.anchor().ok().flatten().and_then(|r| r.id().ok()),
             ];
             for other in subjects.into_iter().flatten() {
                 let (end, created) = end(other, false);
@@ -1041,8 +1041,12 @@ fn name_view(target: Target) -> AnyView {
         Target::Message(id) => {
             let message = Memo::new(move |_| {
                 store::message(id).map(|m| {
-                    let author =
-                        m.author().ok().map(|a| store::handle_beside(EntityId::from(a), &m)).unwrap_or_default();
+                    let author = m
+                        .author()
+                        .ok()
+                        .and_then(|a| a.id().ok())
+                        .map(|a| store::handle_beside(a, &m))
+                        .unwrap_or_default();
                     let words = first_words(&references::plain(&ops::text(m.content()).unwrap_or_default()));
                     (author, store::named(format!("“{words}”"), &m))
                 })
@@ -1432,7 +1436,7 @@ fn message_preview(id: EntityId) -> AnyView {
         let Some(m) = store::message(id) else {
             return view! { <p class="muted">{empty::absent(id, Some(Model::Message))}</p> }.into_any();
         };
-        let author = m.author().ok().map(|a| store::handle_of(EntityId::from(a))).unwrap_or_default();
+        let author = m.author().ok().and_then(|a| a.id().ok()).map(store::handle_of).unwrap_or_default();
         let to = message_row::addressee(&m);
         view! {
             <div class="loz-preview-head">

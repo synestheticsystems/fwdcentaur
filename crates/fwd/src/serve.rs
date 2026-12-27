@@ -220,10 +220,9 @@ struct DaemonNode {
 }
 
 impl DaemonNode {
-    /// Opens the node over `store` (made on first use), with its Ankurah system (created on first
-    /// use) and the Commons' kept mint (`fwd_core::durable`), starts the routing service over every
-    /// project's records in it, and readies the socket clients join it through. Runs under the
-    /// lifetime lock.
+    /// Opens the node over `store` (made on first use), with the Commons' components that fwd writes
+    /// bound on it (`fwd_core::durable`), starts the routing service over every project's records in
+    /// it, and readies the socket clients join it through. Runs under the lifetime lock.
     async fn open(store: SqliteStorageEngine) -> Result<DaemonNode> {
         let node = durable::open(store).await?;
         let ctx = node.context_async(DEFAULT_CONTEXT).await?;

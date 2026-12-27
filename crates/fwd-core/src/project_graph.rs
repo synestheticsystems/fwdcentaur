@@ -56,7 +56,7 @@
 //!
 //! - A record is read through the view of the component that names its project, alone or beside
 //!   the views of its other components, by the same reads and under the same rule (`record`). A
-//!   record built on the Commons' models names no project: the `Placement` component on its
+//!   record built on the Commons' components names no project: the `Placement` component on its
 //!   entity does (`model::Placement`), so a list reads its components with its `Placement` in one
 //!   selection that carries the project, and one read by its id is the project's or followed into
 //!   its own.
@@ -76,55 +76,64 @@ use crate::model::*;
 use crate::ops::{ASKS_KEY, ASKS_PROJECT};
 use crate::query::{with_id, with_ids, with_string};
 use ankurah::ankql::ast::{ComparisonOperator, Expr, Parsed, PathExpr, Predicate, Selection};
+use ankurah::component::Component;
 use ankurah::error::{MutationError, RetrievalError};
-use ankurah::model::MutableBorrow;
-use ankurah::property::PropertyError;
-use ankurah::transaction::Transaction;
-use ankurah::{Context, EntityId, LiveQuery, MatchArgs, Model, Ref, Value, View};
-use ankurah_commons::cognition::IntentionView;
+use ankurah::property::{PropertyAccessError, PropertyError};
+use ankurah::{Context, EntityId, LiveQuery, MatchArgs, Ref, Value, View};
+use ankurah_commons::cognition::Intention;
+use ankurah_commons::records::{Title, TitleView};
 use std::collections::BTreeSet;
 use uuid::Uuid;
 
 mod conversations;
+mod live;
 mod record;
+mod transaction;
 
-pub use record::{Parts, RecordViews};
+pub use live::LiveFollow;
+pub use record::{NewRecord, Parts, RecordViews};
+pub use transaction::ProjectTransaction;
 
-/// A model whose records each name their project: the eight models of a project's work,
+/// A component whose records each name their project: the eight components of a project's work,
 /// [`FormerId`], [`SessionConversation`], and [`Placement`], which places a record built on the
-/// Commons' models.
-pub trait InProject: Model {
+/// Commons' components.
+pub trait InProject: Component {
     /// The project the record names.
-    fn project_id(&self) -> EntityId;
+    fn project_ref(&self) -> Ref<Project>;
 }
 
 /// The view of a record that names its project: what a [`ProjectGraph`] reads a record through,
-/// alone or beside the views of the record's other components ([`RecordViews`]).
-pub trait InProjectView: View + Clone + Send + Sync + 'static {
+/// alone or beside the views of the record's other components ([`RecordViews`]). It names its
+/// component by its bound, so that the graph takes the component, which Ankurah's reads name, from
+/// the view a caller writes.
+pub trait InProjectView: View<Model: InProject<View = Self>> + Clone + Send + Sync + 'static {
     /// The project the record names.
-    fn project_id(&self) -> Result<EntityId, PropertyError>;
+    fn project_id(&self) -> Result<EntityId, PropertyAccessError>;
 
     /// Names `project` as the project of the record `record` changes: what
     /// [`ProjectTransaction::take_in`] writes.
-    fn name_project(record: &<Self::Model as Model>::Mutable, project: &Ref<Project>) -> Result<(), PropertyError>;
+    fn name_project(
+        record: &<Self::Model as Component>::Mutable,
+        project: &Ref<Project>,
+    ) -> Result<(), PropertyAccessError>;
 }
 
 macro_rules! in_project {
-    ($($model:ty => $view:ty),* $(,)?) => {$(
-        impl InProject for $model {
-            fn project_id(&self) -> EntityId {
-                *self.project
+    ($($component:ty => $view:ty),* $(,)?) => {$(
+        impl InProject for $component {
+            fn project_ref(&self) -> Ref<Project> {
+                self.project
             }
         }
         impl InProjectView for $view {
-            fn project_id(&self) -> Result<EntityId, PropertyError> {
-                Ok(*self.project()?)
+            fn project_id(&self) -> Result<EntityId, PropertyAccessError> {
+                Ok(self.project()?.id().map_err(PropertyError::from)?)
             }
 
             fn name_project(
-                record: &<$model as Model>::Mutable,
+                record: &<$component as Component>::Mutable,
                 project: &Ref<Project>,
-            ) -> Result<(), PropertyError> {
+            ) -> Result<(), PropertyAccessError> {
                 record.project()?.set(project)
             }
         }
@@ -179,16 +188,12 @@ pub enum ProjectGraphError {
     /// ends with this, and runs there when it is run again.
     #[error("{} is a record of project `{project}`, not of `{here}`, whose graph read it by its id", .record.to_base64())]
     InAnotherProject { record: EntityId, project: String, here: String },
-    /// A component was to be added to a record that carries it already
-    /// ([`ProjectTransaction::add`]).
-    #[error("the record carries `{label}` already")]
-    AlreadyCarried { label: &'static str },
     #[error(transparent)]
     Retrieval(Box<RetrievalError>),
     #[error(transparent)]
     Mutation(Box<MutationError>),
     #[error(transparent)]
-    Property(#[from] PropertyError),
+    Property(Box<PropertyAccessError>),
 }
 
 impl From<RetrievalError> for ProjectGraphError {
@@ -203,6 +208,18 @@ impl From<MutationError> for ProjectGraphError {
     }
 }
 
+impl From<PropertyAccessError> for ProjectGraphError {
+    fn from(e: PropertyAccessError) -> Self {
+        ProjectGraphError::Property(Box::new(e))
+    }
+}
+
+impl From<PropertyError> for ProjectGraphError {
+    fn from(e: PropertyError) -> Self {
+        PropertyAccessError::from(e).into()
+    }
+}
+
 fn ids(records: &[EntityId]) -> String {
     records.iter().map(EntityId::to_base64).collect::<Vec<_>>().join(", ")
 }
@@ -211,7 +228,7 @@ fn ids(records: &[EntityId]) -> String {
 /// `Ref` field misses live updates (Ankurah issue #259).
 fn comparing(field: &str, operator: ComparisonOperator, value: Value) -> Predicate<Parsed> {
     Predicate::Comparison {
-        left: Box::new(Expr::Path(PathExpr { component: None, steps: vec![field.to_string()] })),
+        left: Box::new(Expr::Path(PathExpr::simple(field))),
         operator,
         right: Box::new(Expr::Literal(value)),
     }
@@ -229,9 +246,9 @@ fn among(field: &str, ids: &BTreeSet<EntityId>) -> Predicate<Parsed> {
         return Predicate::False;
     }
     Predicate::Comparison {
-        left: Box::new(Expr::Path(PathExpr { component: None, steps: vec![field.to_string()] })),
+        left: Box::new(Expr::Path(PathExpr::simple(field))),
         operator: ComparisonOperator::In,
-        right: Box::new(Expr::ExprList(ids.iter().map(|id| Expr::Literal(Value::EntityId(*id))).collect())),
+        right: Box::new(Expr::ExprList(ids.iter().map(|id| Expr::Literal(Value::Ref(*id))).collect())),
     }
 }
 
@@ -254,8 +271,8 @@ fn starting(field: &str, prefix: &str) -> Predicate<Parsed> {
 fn named_by_start(prefix: &str, formerly: &[EntityId]) -> Selection<Parsed> {
     let started = match EntityId::base64_prefix_range(prefix) {
         Ok(ids) => Predicate::And(
-            Box::new(comparing("id", ComparisonOperator::GreaterThanOrEqual, Value::EntityId(*ids.start()))),
-            Box::new(comparing("id", ComparisonOperator::LessThanOrEqual, Value::EntityId(*ids.end()))),
+            Box::new(comparing("id", ComparisonOperator::GreaterThanOrEqual, Value::Ref(*ids.start()))),
+            Box::new(comparing("id", ComparisonOperator::LessThanOrEqual, Value::Ref(*ids.end()))),
         ),
         // A character outside an id's alphabet, more characters than an id has, or a 43rd character
         // no id ends in: no id starts so.
@@ -263,7 +280,7 @@ fn named_by_start(prefix: &str, formerly: &[EntityId]) -> Selection<Parsed> {
     };
     let named = formerly
         .iter()
-        .fold(started, |any, record| Predicate::Or(Box::new(any), Box::new(equals("id", Value::EntityId(*record)))));
+        .fold(started, |any, record| Predicate::Or(Box::new(any), Box::new(equals("id", Value::Ref(*record)))));
     selecting(named)
 }
 
@@ -274,7 +291,7 @@ fn selecting(predicate: Predicate<Parsed>) -> Selection<Parsed> {
 
 /// The relations whose `end` (`from_id` or `to_id`) is `id`, of `kind` when one is given.
 fn touching(end: &str, id: EntityId, kind: Option<RelationKind>) -> Selection<Parsed> {
-    let at = equals(end, Value::EntityId(id));
+    let at = equals(end, Value::Ref(id));
     selecting(match kind {
         Some(kind) => Predicate::And(Box::new(at), Box::new(equals("kind", Value::String(kind.to_string())))),
         None => at,
@@ -301,10 +318,10 @@ fn unfinished_tasks_assigned_to_any(principals: &BTreeSet<EntityId>) -> anyhow::
 
 /// The open messages `principal` wrote that ask someone, or no one in particular, of every project.
 fn open_questions_by(principal: EntityId) -> anyhow::Result<Selection<Parsed>> {
-    // The browser's IndexedDB engine fails a whole fetch on a row that lacks a property or a JSON
-    // path the predicate compares, where SQLite skips the row (Ankurah task g5M3ZVqe), so each
-    // comparison of one a row may lack is guarded by IS NOT NULL, which selects the same rows; the
-    // guard goes once fwd's pin has the fix.
+    // The browser's IndexedDB engine fails a whole read, a live query as a fetch, on a row that
+    // lacks a property or a JSON path the predicate compares, where SQLite skips the row (Ankurah
+    // task g5M3ZVqe, seen in Ankurah 0.10.2), so each comparison of one a row may lack is guarded by
+    // IS NOT NULL, which selects the same rows.
     let asking = format!(
         "author = ? AND status = '{}' AND (context.to IS NOT NULL OR (context.{ASKS_KEY} IS NOT NULL AND context.{ASKS_KEY} = '{ASKS_PROJECT}'))",
         MessageStatus::Active
@@ -328,7 +345,7 @@ fn answers_to(message: EntityId) -> anyhow::Result<Selection<Parsed>> {
 
 /// The one record that `kept`, what is kept of one former id, names now: none for nothing kept, and
 /// none where two name different records, which would be a guess.
-fn one_record(kept: &[FormerIdView]) -> Result<Option<EntityId>, PropertyError> {
+fn one_record(kept: &[FormerIdView]) -> Result<Option<EntityId>, PropertyAccessError> {
     let mut named = kept.iter().map(|f| f.record());
     let Some(first) = named.next().transpose()? else { return Ok(None) };
     for other in named {
@@ -339,12 +356,21 @@ fn one_record(kept: &[FormerIdView]) -> Result<Option<EntityId>, PropertyError> 
     Ok(Some(first))
 }
 
-/// None for a record the node does not hold, or holds as a record of another model.
+/// None for a record the node does not hold, or holds as a record of another kind.
 fn absent<T>(read: Result<T, RetrievalError>) -> Result<Option<T>, RetrievalError> {
     match read {
         Ok(found) => Ok(Some(found)),
         Err(RetrievalError::EntityNotFound(_) | RetrievalError::MissingComponent { .. }) => Ok(None),
         Err(e) => Err(e),
+    }
+}
+
+/// A collaborative text as a getter gives it, an empty one for an empty text: one made empty has no
+/// stored value, which its getter says is missing, and for prose that means empty, not absent.
+pub fn text(read: Result<String, PropertyAccessError>) -> Result<String, PropertyAccessError> {
+    match read {
+        Err(PropertyAccessError::Property(PropertyError::Missing)) => Ok(String::new()),
+        read => read,
     }
 }
 
@@ -369,7 +395,7 @@ impl ProjectGraph {
 
     /// The records of the project `uuid` names, of which there is one once the daemon hosts it.
     async fn records_of(ctx: &Context, uuid: Uuid) -> Result<Vec<ProjectView>, RetrievalError> {
-        ctx.fetch(equals("uuid", Value::String(uuid.to_string()))).await
+        ctx.fetch::<Project>(equals("uuid", Value::String(uuid.to_string()))).await
     }
 
     /// The graph of the project `uuid` names, for a client of the daemon that hosts it.
@@ -417,7 +443,7 @@ impl ProjectGraph {
     /// machine's index while the daemon runs; a daemon that starts later takes the name from the
     /// index as it hosts the project ([`ProjectGraph::ensure`]).
     pub async fn rename(&self, name: &str) -> Result<(), ProjectGraphError> {
-        let record: ProjectView = self.ctx.get(self.project).await?;
+        let record = self.ctx.get::<Project>(self.project).await?;
         let trx = self.ctx.begin();
         record.edit(&trx)?.name()?.set(&name.to_string())?;
         Ok(trx.commit().await?)
@@ -426,14 +452,14 @@ impl ProjectGraph {
     /// `args` narrowed to the project's records.
     fn scoped(&self, args: MatchArgs<Parsed>) -> MatchArgs<Parsed> {
         let MatchArgs { selection, cache_policy } = args;
-        let in_project = equals("project", Value::EntityId(self.project));
+        let in_project = equals("project", Value::Ref(self.project));
         let predicate = Predicate::And(Box::new(in_project), Box::new(selection.predicate));
         MatchArgs { selection: Selection { predicate, ..selection }, cache_policy }
     }
 
     /// Every record of the project's.
     fn everything(&self) -> Selection<Parsed> {
-        selecting(equals("project", Value::EntityId(self.project)))
+        selecting(equals("project", Value::Ref(self.project)))
     }
 
     /// The project's records that `args` selects, each read as `R`: the view that names its
@@ -444,65 +470,34 @@ impl ProjectGraph {
         args: impl TryInto<MatchArgs<Parsed>, Error = impl Into<RetrievalError>>,
     ) -> Result<Vec<R>, RetrievalError> {
         let args = args.try_into().map_err(Into::into)?;
-        self.ctx.fetch(self.scoped(args)).await
+        self.ctx.fetch::<R::Select>(self.scoped(args)).await
     }
 
     /// Every record of the project's read as `R`.
     pub async fn all<R: RecordViews>(&self) -> Result<Vec<R>, RetrievalError> {
-        self.ctx.fetch(self.everything()).await
-    }
-
-    /// A live query on the project's records that `args` selects, read as `R`.
-    pub fn query<R: RecordViews>(
-        &self,
-        args: impl TryInto<MatchArgs<Parsed>, Error = impl Into<RetrievalError>>,
-    ) -> Result<LiveQuery<R>, RetrievalError> {
-        let args = args.try_into().map_err(Into::into)?;
-        self.ctx.query(self.scoped(args))
-    }
-
-    /// A live query on every record of the project's read as `R`.
-    pub fn query_all<R: RecordViews>(&self) -> Result<LiveQuery<R>, RetrievalError> {
-        self.ctx.query(self.everything())
-    }
-
-    /// The record `id` read as `R`, wherever in the node it is, for [`ProjectGraph::follow`]. The
-    /// first read is there so that a read of one view is a `get` and no more: where `R` names
-    /// several, what it read is thrown away, and the fetch [`ProjectGraph::whole`] makes reads the
-    /// record again.
-    async fn by_id<R: RecordViews>(&self, id: EntityId) -> Result<R, RetrievalError> {
-        let own: R::Own = self.ctx.get(id).await?;
-        self.whole(id, own).await
-    }
-
-    /// The record `id` read as `R`, once `own`, the view that names its project, is read. Ankurah
-    /// reads a record by its id through one component, so a read that names others is, after that
-    /// one, a fetch that selects the id: a fetch binds each component the node has not bound yet,
-    /// as views taken from a record already read do not, and a record that lacks one of them is
-    /// not found.
-    async fn whole<R: RecordViews>(&self, id: EntityId, own: R::Own) -> Result<R, RetrievalError> {
-        if let Some(read) = R::from_own(own) {
-            return Ok(read);
-        }
-        let found: Vec<R> = self.ctx.fetch(selecting(equals("id", Value::EntityId(id)))).await?;
-        found.into_iter().next().ok_or(RetrievalError::EntityNotFound(id))
+        self.ctx.fetch::<R::Select>(self.everything()).await
     }
 
     /// The project's record `id`, read as `R`. A record of another project is refused, naming
     /// that project ([`ProjectGraphError::InAnotherProject`]): a command that acts on a record of
     /// another project runs in that project's graph, and an id a record holds is followed
     /// ([`ProjectGraph::follow`]). That is so of one that lacks a component `R` names too, as a
-    /// quotation read as an intention does: whose a record is, is looked at before what it carries.
-    /// It is looked at through the view that names the project ([`RecordViews::own`]), so another
-    /// project's record that lacks that one, as a task read as an intention does, is not found.
-    /// A record that names a project the node holds no record of is not found here, as an id that
-    /// names nothing is not, nor is one of this project's that lacks a component `R` names.
+    /// quotation read as an intention does: whose a record is, is said before what it lacks. It is
+    /// told by the view that names the project ([`RecordViews::own`]), so another project's record
+    /// that lacks that one, as a task read as an intention does, is not found. A record that names a
+    /// project the node holds no record of is not found here, as an id that names nothing is not,
+    /// nor is one of this project's that lacks a component `R` names.
     pub async fn get<R: RecordViews>(&self, id: EntityId) -> Result<R, ProjectGraphError> {
-        let own: R::Own = self.ctx.get(id).await?;
-        self.refuse_in_another_project(&own).await?;
-        let read: R = self.whole(id, own).await?;
-        // The record may have moved to another project between the two reads, so what is handed out
-        // is checked itself.
+        let read = match self.ctx.get::<R::Select>(id).await {
+            // One read in every case but a refusal: only the record that lacks a component is asked
+            // whose it is by a read of its own.
+            Err(RetrievalError::MissingComponent { .. }) => {
+                let own = self.ctx.get::<<R::Own as View>::Model>(id).await?;
+                self.refuse_in_another_project(&own).await?;
+                return Err(RetrievalError::EntityNotFound(id).into());
+            }
+            read => read?,
+        };
         self.refuse_in_another_project(read.own()).await?;
         Ok(read)
     }
@@ -515,7 +510,7 @@ impl ProjectGraph {
         }
         match self.whose(project).await? {
             Some(Whose::Other(there)) => {
-                let here: ProjectView = self.ctx.get(self.project).await?;
+                let here = self.ctx.get::<Project>(self.project).await?;
                 Err(ProjectGraphError::InAnotherProject { record: own.id(), project: there.name, here: here.name()? })
             }
             Some(Whose::This) | None => Err(RetrievalError::EntityNotFound(own.id()).into()),
@@ -529,7 +524,7 @@ impl ProjectGraph {
         from: EntityId,
         kind: Option<RelationKind>,
     ) -> Result<Vec<RelationView>, RetrievalError> {
-        self.ctx.fetch(touching("from_id", from, kind)).await
+        self.ctx.fetch::<Relation>(touching("from_id", from, kind)).await
     }
 
     /// The relations to the record `to`, of `kind` when one is given, whichever project made them:
@@ -540,16 +535,7 @@ impl ProjectGraph {
         to: EntityId,
         kind: Option<RelationKind>,
     ) -> Result<Vec<RelationView>, RetrievalError> {
-        self.ctx.fetch(touching("to_id", to, kind)).await
-    }
-
-    /// A live query on what [`ProjectGraph::relations_to`] reads.
-    pub fn query_relations_to(
-        &self,
-        to: EntityId,
-        kind: Option<RelationKind>,
-    ) -> Result<LiveQuery<RelationView>, RetrievalError> {
-        self.ctx.query(touching("to_id", to, kind))
+        self.ctx.fetch::<Relation>(touching("to_id", to, kind)).await
     }
 
     /// The messages whose `field`, one of the fields that say what a message is about (`task`,
@@ -557,21 +543,21 @@ impl ProjectGraph {
     /// record `about`, whichever project wrote them: a message about a record is a connection to it,
     /// as a relation is, so it shows on the record wherever it was written (D176).
     pub async fn messages_about(&self, field: &str, about: EntityId) -> Result<Vec<MessageView>, RetrievalError> {
-        self.ctx.fetch(selecting(equals(field, Value::EntityId(about)))).await
+        self.ctx.fetch::<Message>(selecting(equals(field, Value::Ref(about)))).await
     }
 
     /// The relation `id`, whichever project made it, as a record's relations hold it
     /// ([`ProjectGraph::relations_from`]): a command that changes it runs in the project that made
     /// it.
     pub async fn relation(&self, id: EntityId) -> Result<RelationView, RetrievalError> {
-        self.ctx.get(id).await
+        self.ctx.get::<Relation>(id).await
     }
 
     /// The graph of the project `record` is in: this project's graph for one of its records, else
     /// that project's. A rule about a record reached by following an id, such as who triages the
     /// scope a task is worked in, is read among that record's project's principals, and what tells
     /// a principal of another project is written in that project, where its inbox lists it.
-    pub fn graph_of<V: InProjectView>(&self, record: &V) -> Result<ProjectGraph, PropertyError> {
+    pub fn graph_of<V: InProjectView>(&self, record: &V) -> Result<ProjectGraph, PropertyAccessError> {
         Ok(self.sibling(record.project_id()?))
     }
 
@@ -586,14 +572,14 @@ impl ProjectGraph {
         if project == self.project {
             return Ok(Some(Whose::This));
         }
-        let Some(p) = absent(self.ctx.get::<ProjectView>(project).await)? else { return Ok(None) };
+        let Some(p) = absent(self.ctx.get::<Project>(project).await)? else { return Ok(None) };
         Ok(Some(Whose::Other(ProjectRecord::of(&p)?)))
     }
 
     /// Every project of the node, by its record, UUID and name: where a task may be moved
     /// (`task_move`). A project is no project's record, so this lists no project's records.
     pub async fn projects(&self) -> Result<Vec<ProjectRecord>, ProjectGraphError> {
-        let every: Vec<ProjectView> = self.ctx.fetch(selecting(Predicate::True)).await?;
+        let every = self.ctx.fetch::<Project>(selecting(Predicate::True)).await?;
         Ok(every.iter().map(ProjectRecord::of).collect::<Result<_, _>>()?)
     }
 
@@ -611,8 +597,7 @@ impl ProjectGraph {
     /// project keeps that former id (`former_ids`); none when no project keeps it, or when the
     /// projects that keep it name different records, which would be a guess.
     async fn renumbered(&self, id: EntityId) -> Result<Option<EntityId>, ProjectGraphError> {
-        let kept: Vec<FormerIdView> =
-            self.ctx.fetch(selecting(equals("former", Value::String(id.to_base64())))).await?;
+        let kept = self.ctx.fetch::<FormerId>(selecting(equals("former", Value::String(id.to_base64())))).await?;
         Ok(one_record(&kept)?)
     }
 
@@ -646,10 +631,10 @@ impl ProjectGraph {
     /// `R`, one that lacks a component `R` names among them, is [`Followed::NotHeld`], which a
     /// reader shows as a record that cannot be followed here, never as an error or a guess.
     pub async fn follow<R: RecordViews>(&self, id: EntityId) -> Result<Followed<R>, ProjectGraphError> {
-        let found = match absent(self.by_id::<R>(id).await)? {
+        let found: Option<R> = match absent(self.ctx.get::<R::Select>(id).await)? {
             Some(read) => Some(read),
             None => match self.renumbered(id).await? {
-                Some(record) => absent(self.by_id::<R>(record).await)?,
+                Some(record) => absent(self.ctx.get::<R::Select>(record).await)?,
                 None => None,
             },
         };
@@ -680,39 +665,34 @@ impl ProjectGraph {
     /// The record `id` wherever in the node it is, its project and what [`Referent`] keeps of it;
     /// none when the node holds no record of a kind a reference names.
     async fn referent(&self, id: EntityId) -> Result<Option<(EntityId, EntityId, Referent)>, ProjectGraphError> {
-        let at = |project: Result<EntityId, PropertyError>, referent| Ok(Some((id, project?, referent)));
-        if let Some(t) = absent(self.ctx.get::<TaskView>(id).await)? {
+        let at = |project: Result<EntityId, PropertyAccessError>, referent| Ok(Some((id, project?, referent)));
+        if let Some(t) = absent(self.ctx.get::<Task>(id).await)? {
             return at(t.project_id(), Referent::Task { title: t.title()?, status: t.status()? });
         }
-        if let Some(d) = absent(self.ctx.get::<DecisionView>(id).await)? {
+        if let Some(d) = absent(self.ctx.get::<Decision>(id).await)? {
             let referent = Referent::Decision { number: d.number()?, title: d.title()?, status: d.status()? };
             return at(d.project_id(), referent);
         }
-        if let Some(s) = absent(self.ctx.get::<ScopeView>(id).await)? {
+        if let Some(s) = absent(self.ctx.get::<Scope>(id).await)? {
             return at(s.project_id(), Referent::Scope { title: s.title()?, status: s.status()? });
         }
-        if let Some(m) = absent(self.ctx.get::<MessageView>(id).await)? {
-            let content = match m.content() {
-                Err(PropertyError::Missing) => String::new(),
-                read => read?,
-            };
-            let words = crate::reason::first_words(&content, crate::reason::NAME_WORDS);
+        if let Some(m) = absent(self.ctx.get::<Message>(id).await)? {
+            let words = crate::reason::first_words(&text(m.content())?, crate::reason::NAME_WORDS);
             return at(m.project_id(), Referent::Message { words, status: m.status()? });
         }
-        if let Some(a) = absent(self.ctx.get::<CodeAnchorView>(id).await)? {
+        if let Some(a) = absent(self.ctx.get::<CodeAnchor>(id).await)? {
             let lines = if a.whole_file()?.unwrap_or(false) { None } else { Some((a.start_line()?, a.end_line()?)) };
             return at(a.project_id(), Referent::Anchor { path: a.path()?, lines });
         }
-        if let Some(p) = absent(self.ctx.get::<PrincipalView>(id).await)? {
+        if let Some(p) = absent(self.ctx.get::<Principal>(id).await)? {
             return at(p.project_id(), Referent::Principal { handle: p.handle()? });
         }
-        if let Some(r) = absent(self.ctx.get::<RelationView>(id).await)? {
+        if let Some(r) = absent(self.ctx.get::<Relation>(id).await)? {
             return at(r.project_id(), Referent::Relation { kind: r.kind()? });
         }
-        if let Some(i) = absent(self.ctx.get::<IntentionView>(id).await)? {
-            // One no project placed is no record of fwd's.
-            let Some(placement) = absent(self.ctx.get::<PlacementView>(id).await)? else { return Ok(None) };
-            return at(placement.project_id(), Referent::Intention(i));
+        // Read with the placement that names its project: one no project placed is no record of fwd's.
+        if let Some((placement, (_, title))) = absent(self.ctx.get::<(Placement, (Intention, Title))>(id).await)? {
+            return at(placement.project_id(), Referent::Intention(title));
         }
         Ok(None)
     }
@@ -738,21 +718,21 @@ impl ProjectGraph {
         prefix: &str,
         formerly: &[EntityId],
     ) -> Result<Vec<(EntityId, EntityId)>, ProjectGraphError> {
-        let every: Vec<R> = self.ctx.fetch(named_by_start(prefix, formerly)).await?;
+        let every: Vec<R> = self.ctx.fetch::<R::Select>(named_by_start(prefix, formerly)).await?;
         Ok(every
             .iter()
             .map(|read| Ok((read.own().id(), read.own().project_id()?)))
-            .collect::<Result<_, PropertyError>>()?)
+            .collect::<Result<_, PropertyAccessError>>()?)
     }
 
     /// The former ids of each of `records`, of whichever project keeps them: what a record moved
     /// to another project takes with it, so that what cited it by an id it had still finds it
     /// there (`task_move`).
     pub async fn former_ids_of(&self, records: &[EntityId]) -> Result<Vec<FormerIdView>, RetrievalError> {
-        let mut each = records.iter().map(|id| equals("record", Value::EntityId(*id)));
+        let mut each = records.iter().map(|id| equals("record", Value::Ref(*id)));
         let Some(first) = each.next() else { return Ok(Vec::new()) };
         let any = each.fold(first, |any, one| Predicate::Or(Box::new(any), Box::new(one)));
-        self.ctx.fetch(selecting(any)).await
+        self.ctx.fetch::<FormerId>(selecting(any)).await
     }
 
     /// The former ids, of every project, that start with `prefix`, the start of an id someone
@@ -763,7 +743,7 @@ impl ProjectGraph {
         if !prefix.is_ascii() {
             return Ok(Vec::new());
         }
-        self.ctx.fetch(selecting(starting("former", prefix))).await
+        self.ctx.fetch::<FormerId>(selecting(starting("former", prefix))).await
     }
 
     /// The project's own former ids that start with `prefix`, read as
@@ -779,7 +759,7 @@ impl ProjectGraph {
     /// The tasks assigned to `principal` that are not done, cancelled or rejected, of every
     /// project: a task moved to another project keeps its assignee.
     pub async fn unfinished_tasks_assigned_to(&self, principal: EntityId) -> anyhow::Result<Vec<TaskView>> {
-        Ok(self.ctx.fetch(unfinished_tasks_assigned_to(principal)?).await?)
+        Ok(self.ctx.fetch::<Task>(unfinished_tasks_assigned_to(principal)?).await?)
     }
 
     /// The tasks assigned to any of `principals` that are not done, cancelled or rejected, of every
@@ -791,26 +771,26 @@ impl ProjectGraph {
         if principals.is_empty() {
             return Ok(Vec::new());
         }
-        Ok(self.ctx.fetch(unfinished_tasks_assigned_to_any(principals)?).await?)
+        Ok(self.ctx.fetch::<Task>(unfinished_tasks_assigned_to_any(principals)?).await?)
     }
 
     /// The open messages `principal` wrote that ask someone, or no one in particular, of every
     /// project: a message moved with its task keeps its author.
     pub async fn open_questions_by(&self, principal: EntityId) -> anyhow::Result<Vec<MessageView>> {
-        Ok(self.ctx.fetch(open_questions_by(principal)?).await?)
+        Ok(self.ctx.fetch::<Message>(open_questions_by(principal)?).await?)
     }
 
     /// The open messages that ask `principal` by its id, of every project: a message moved with its
     /// task keeps its addressee.
     pub async fn open_questions_to(&self, principal: EntityId) -> anyhow::Result<Vec<MessageView>> {
-        Ok(self.ctx.fetch(open_questions_to(principal)?).await?)
+        Ok(self.ctx.fetch::<Message>(open_questions_to(principal)?).await?)
     }
 
     /// The messages that answer `message` in its thread, whichever project wrote them: those that
     /// reply to it, and those of the thread it opens. A question asked of the person has been
     /// answered once one of these is theirs (`session_view`), as the page's Waiting on you counts it.
     pub async fn answers_to(&self, message: EntityId) -> anyhow::Result<Vec<MessageView>> {
-        Ok(self.ctx.fetch(answers_to(message)?).await?)
+        Ok(self.ctx.fetch::<Message>(answers_to(message)?).await?)
     }
 
     /// The project of each of `projects`, project records as [`ProjectGraph::ids_in_every_project`]
@@ -823,12 +803,6 @@ impl ProjectGraph {
             }
         }
         Ok(out)
-    }
-
-    /// A transaction that makes and edits the project's records alone, but for the two writes
-    /// [`ProjectTransaction`] names.
-    pub fn begin(&self) -> ProjectTransaction {
-        ProjectTransaction { trx: self.ctx.begin(), ctx: self.ctx.clone(), project: self.project }
     }
 }
 
@@ -851,159 +825,25 @@ impl NodeGraph {
 
     /// Every record in the node read as `R`, of whichever project.
     pub async fn all<R: RecordViews>(&self) -> Result<Vec<R>, RetrievalError> {
-        self.ctx.fetch(selecting(Predicate::True)).await
+        self.ctx.fetch::<R::Select>(selecting(Predicate::True)).await
     }
 
     /// A live query on every record in the node read as `R`, of whichever project: a record
     /// whose project changes is an update in it, never a record that leaves and another that
     /// arrives.
     pub fn query_all<R: RecordViews>(&self) -> Result<LiveQuery<R>, RetrievalError> {
-        self.ctx.query(selecting(Predicate::True))
+        self.ctx.query::<R::Select>(selecting(Predicate::True))
     }
 
     /// The graph of the project `record` is in, by whose rules a change to it is routed.
-    pub fn graph_of<V: InProjectView>(&self, record: &V) -> Result<ProjectGraph, PropertyError> {
+    pub fn graph_of<V: InProjectView>(&self, record: &V) -> Result<ProjectGraph, PropertyAccessError> {
         Ok(ProjectGraph::bound(self.ctx.clone(), record.project_id()?))
     }
 
     /// The graph of every project the node holds a record of.
     pub async fn projects(&self) -> Result<Vec<ProjectGraph>, RetrievalError> {
-        let every: Vec<ProjectView> = self.ctx.fetch(selecting(Predicate::True)).await?;
+        let every = self.ctx.fetch::<Project>(selecting(Predicate::True)).await?;
         Ok(every.iter().map(|p| ProjectGraph::bound(self.ctx.clone(), p.id())).collect())
-    }
-}
-
-/// The live reads of a page that shows one project: what its records name, wherever it is. A page
-/// lists one project's records ([`ProjectGraph::query_all`]) and names what they hold the ids of
-/// (the far end of a relation, a message's author, a task's assignee), which may be a record of
-/// another project; it names that record with its project's name, as the command line does
-/// ([`ProjectGraph::follow`]), and keeps it current as it changes there.
-impl ProjectGraph {
-    /// A live query on the records whose ids are `ids`, read as `R`, of whichever project: the
-    /// records a page names by their ids and does not list, which [`LiveFollow::follow_ids`] changes
-    /// as the page names others. An id the node holds no record of as `R` is not among its
-    /// results. Nothing that lists records reads through it.
-    pub fn follow_live<R: RecordViews>(&self, ids: &BTreeSet<EntityId>) -> Result<LiveFollow<R>, RetrievalError> {
-        let reads = Reads::Records;
-        Ok(LiveFollow { query: self.ctx.query(selecting(reads.predicate(ids)))?, reads })
-    }
-
-    /// A live query on the relations that other projects made from or to any of `ids`: what a page
-    /// reads beside its project's own relations, so that a relation another project made, pointing
-    /// at one of this project's records, shows on that record, and a record of another project
-    /// shows with its own relations. It reads by the records' ids, since the store has no join
-    /// that would find them by the records' project. [`LiveFollow::follow_ids`] changes the records
-    /// it reads them for.
-    pub fn relations_made_elsewhere_live(
-        &self,
-        ids: &BTreeSet<EntityId>,
-    ) -> Result<LiveFollow<RelationView>, RetrievalError> {
-        let reads = Reads::RelationsMadeElsewhere { here: self.project };
-        Ok(LiveFollow { query: self.ctx.query(selecting(reads.predicate(ids)))?, reads })
-    }
-
-    /// A live query on the messages whose `field` holds the record `about`, whichever project wrote
-    /// them: the conversation a page shows beneath a record, read live as
-    /// [`ProjectGraph::messages_about`] reads it, so that a record of another project shows with its
-    /// own conversation.
-    pub fn query_messages_about(&self, field: &str, about: EntityId) -> Result<LiveQuery<MessageView>, RetrievalError> {
-        self.ctx.query(selecting(equals(field, Value::EntityId(about))))
-    }
-
-    /// A live query on every project of the node: the names by which a page names a record of
-    /// another project beside it. A project is no project's record, so this lists no project's
-    /// records.
-    pub fn query_projects(&self) -> Result<LiveQuery<ProjectView>, RetrievalError> {
-        self.ctx.query(selecting(Predicate::True))
-    }
-}
-
-/// The live forms of the reads of what an agent holds, each given one principal's id, several
-/// principals' or one message's, and building its own selection, as the reads do, and of the
-/// following of an id one of its records holds: what a view that follows a working set listens to,
-/// to read it again when one of them changes (`live_read`).
-impl ProjectGraph {
-    /// A live query on what [`ProjectGraph::unfinished_tasks_assigned_to`] reads.
-    pub fn query_unfinished_tasks_assigned_to(&self, principal: EntityId) -> anyhow::Result<LiveQuery<TaskView>> {
-        Ok(self.ctx.query(unfinished_tasks_assigned_to(principal)?)?)
-    }
-
-    /// A live query on what [`ProjectGraph::unfinished_tasks_assigned_to_any`] reads.
-    pub fn query_unfinished_tasks_assigned_to_any(
-        &self,
-        principals: &BTreeSet<EntityId>,
-    ) -> anyhow::Result<LiveQuery<TaskView>> {
-        Ok(self.ctx.query(unfinished_tasks_assigned_to_any(principals)?)?)
-    }
-
-    /// A live query on what [`ProjectGraph::open_questions_by`] reads.
-    pub fn query_open_questions_by(&self, principal: EntityId) -> anyhow::Result<LiveQuery<MessageView>> {
-        Ok(self.ctx.query(open_questions_by(principal)?)?)
-    }
-
-    /// A live query on what [`ProjectGraph::open_questions_to`] reads.
-    pub fn query_open_questions_to(&self, principal: EntityId) -> anyhow::Result<LiveQuery<MessageView>> {
-        Ok(self.ctx.query(open_questions_to(principal)?)?)
-    }
-
-    /// A live query on what [`ProjectGraph::answers_to`] reads.
-    pub fn query_answers_to(&self, message: EntityId) -> anyhow::Result<LiveQuery<MessageView>> {
-        Ok(self.ctx.query(answers_to(message)?)?)
-    }
-
-    /// A live query on the record `id` read as `R`, wherever it is: the live form of following
-    /// an id a record holds ([`ProjectGraph::follow`]), which tells of each change to the record
-    /// the id names, in whichever of its components, its move to another project among them. An
-    /// id the node holds no record of as `R` gives it no result.
-    pub fn query_followed<R: RecordViews>(&self, id: EntityId) -> Result<LiveQuery<R>, RetrievalError> {
-        self.ctx.query(selecting(equals("id", Value::EntityId(id))))
-    }
-}
-
-/// What a [`LiveFollow`] reads for the ids it is given.
-#[derive(Clone, Copy)]
-enum Reads {
-    /// The records with those ids.
-    Records,
-    /// The relations from or to those ids that a project other than `here` made.
-    RelationsMadeElsewhere { here: EntityId },
-}
-
-impl Reads {
-    fn predicate(self, ids: &BTreeSet<EntityId>) -> Predicate<Parsed> {
-        // No id selects nothing.
-        if ids.is_empty() {
-            return Predicate::False;
-        }
-        match self {
-            Reads::Records => among("id", ids),
-            Reads::RelationsMadeElsewhere { here } => {
-                let elsewhere = comparing("project", ComparisonOperator::NotEqual, Value::EntityId(here));
-                let touching = Predicate::Or(Box::new(among("from_id", ids)), Box::new(among("to_id", ids)));
-                Predicate::And(Box::new(elsewhere), Box::new(touching))
-            }
-        }
-    }
-}
-
-/// A live query a page reads what its records name through ([`ProjectGraph::follow_live`],
-/// [`ProjectGraph::relations_made_elsewhere_live`]), over ids it changes as the page names others.
-#[derive(Clone)]
-pub struct LiveFollow<R: RecordViews> {
-    query: LiveQuery<R>,
-    reads: Reads,
-}
-
-impl<R: RecordViews> LiveFollow<R> {
-    /// The live query, to read its results and wait for the daemon's answer.
-    pub fn live(&self) -> &LiveQuery<R> {
-        &self.query
-    }
-
-    /// Reads for `ids` from now on, in place of the ids it read for: what no longer matches leaves
-    /// the results and what now matches arrives, each a change of its own.
-    pub fn follow_ids(&self, ids: &BTreeSet<EntityId>) -> Result<(), RetrievalError> {
-        self.query.update_selection(selecting(self.reads.predicate(ids)))
     }
 }
 
@@ -1037,7 +877,7 @@ pub struct ProjectRecord {
 
 impl ProjectRecord {
     /// The project `view` shows.
-    pub fn of(view: &ProjectView) -> Result<ProjectRecord, PropertyError> {
+    pub fn of(view: &ProjectView) -> Result<ProjectRecord, PropertyAccessError> {
         let text = view.uuid()?;
         let uuid =
             text.parse().map_err(|_| PropertyError::InvalidValue { value: text, ty: "a project's UUID".into() })?;
@@ -1080,116 +920,8 @@ pub enum Referent {
     Relation {
         kind: RelationKind,
     },
-    /// An intention, by its view, whose title a reader reads where it names it.
-    Intention(IntentionView),
-}
-
-/// A transaction in one project's graph: it makes only records that name the project, and edits
-/// only the project's records, but for the two writes that reach a record of another project
-/// ([`ProjectTransaction::take_in`], [`ProjectTransaction::rebind_of_any_project`]).
-pub struct ProjectTransaction {
-    trx: Transaction,
-    /// The context the transaction began on, which binds a component before a record is given it
-    /// or changed through it ([`ProjectTransaction::add`], [`ProjectTransaction::edit_part`]).
-    ctx: Context,
-    project: EntityId,
-}
-
-impl ProjectTransaction {
-    /// The project's record, for the `project` field of a record being made.
-    pub fn project(&self) -> Ref<Project> {
-        Ref::new(self.project)
-    }
-
-    /// Makes `model`, which must name the transaction's project.
-    pub async fn create<'rec, 'trx: 'rec, M: InProject>(
-        &'trx self,
-        model: &M,
-    ) -> Result<MutableBorrow<'rec, M::Mutable>, ProjectGraphError> {
-        let named = model.project_id();
-        if named != self.project {
-            return Err(ProjectGraphError::OtherProject { named, bound: self.project });
-        }
-        Ok(self.trx.create(model).await?)
-    }
-
-    /// Takes the record `view` shows into the transaction's project, from whichever project it is
-    /// in, and gives it to change further in this transaction: the one write that changes a
-    /// record's project, which a task's move to another project makes for the task and what
-    /// belongs to it (`task_move`), so that what one project grouped another groups, every id that
-    /// names the record naming it still. A record of the project already is taken as it is. Every
-    /// other change to a record of another project is refused ([`ProjectTransaction::edit`]), but
-    /// the one [`ProjectTransaction::rebind_of_any_project`] makes.
-    #[cfg(feature = "native")]
-    pub(crate) fn take_in<'rec, 'trx: 'rec, V: InProjectView>(
-        &'trx self,
-        view: &V,
-    ) -> Result<MutableBorrow<'rec, <V::Model as Model>::Mutable>, ProjectGraphError> {
-        let taken = self.trx.edit::<V::Model>(view.entity())?;
-        V::name_project(&taken, &Ref::new(self.project))?;
-        Ok(taken)
-    }
-
-    /// Binds the principal `principal`, of whichever project, to `subject`, in this transaction,
-    /// and leaves it in its project: an exception to the rule that a transaction changes its own
-    /// project's records alone ([`ProjectTransaction::edit`] refuses a record of another project),
-    /// the only one beside [`ProjectTransaction::take_in`], made for one write, the move of a
-    /// principal session's principals to its key at the first command that carries a conversation
-    /// of the session with the key (`session_key::Recording::write`). A session's agents act in
-    /// several projects, and their principals move to its key together with the records of its
-    /// conversations, or not at all: where each project's move is a transaction of its own, a
-    /// command cut off between two of them leaves a principal bound under a key that no record
-    /// names, and nothing then leads from that principal to the conversation it was bound under.
-    /// Nothing else may use it, and it changes the principal's subject alone.
-    pub(crate) fn rebind_of_any_project(
-        &self,
-        principal: &PrincipalView,
-        subject: &str,
-    ) -> Result<(), ProjectGraphError> {
-        self.trx.edit::<Principal>(principal.entity())?.subject()?.set(&Some(subject.to_string()))?;
-        Ok(())
-    }
-
-    /// The record `view` shows, to change in this transaction through the component that names
-    /// its project. A record of another project is refused
-    /// ([`ProjectGraphError::OfAnotherProject`]).
-    pub fn edit<'rec, 'trx: 'rec, V: InProjectView>(
-        &'trx self,
-        view: &V,
-    ) -> Result<MutableBorrow<'rec, <V::Model as Model>::Mutable>, ProjectGraphError> {
-        self.refuse_of_another_project(view)?;
-        Ok(self.trx.edit::<V::Model>(view.entity())?)
-    }
-
-    /// The component `C` of the record `own` shows, to change in this transaction: a component
-    /// other than the one that names the record's project is reached through the view that names
-    /// it, which is checked, and the record changed is that view's own, so that no view of another
-    /// record can stand in. A record of another project is refused as [`ProjectTransaction::edit`]
-    /// refuses it, before anything is staged, and a component the record does not carry is not
-    /// there to change (`RetrievalError::MissingComponent`). It waits, where `edit` does not: what
-    /// the store lacks of `C`'s declaration, as a store an older build made lacks a property added
-    /// since, is registered first, where the edit alone would refuse the record
-    /// (`RetrievalError::UnboundDeclaration`).
-    pub async fn edit_part<'rec, 'trx: 'rec, C: Model>(
-        &'trx self,
-        own: &impl InProjectView,
-    ) -> Result<MutableBorrow<'rec, C::Mutable>, ProjectGraphError> {
-        self.refuse_of_another_project(own)?;
-        self.ctx.resolve_model_id::<C>().await.map_err(RetrievalError::from)?;
-        Ok(self.trx.edit::<C>(own.entity())?)
-    }
-
-    /// Refuses a record of another project.
-    fn refuse_of_another_project(&self, view: &impl InProjectView) -> Result<(), ProjectGraphError> {
-        match view.project_id()? {
-            project if project == self.project => Ok(()),
-            project => Err(ProjectGraphError::OfAnotherProject { record: view.id(), project }),
-        }
-    }
-
-    pub async fn commit(self) -> Result<(), ProjectGraphError> {
-        Ok(self.trx.commit().await?)
-    }
+    /// An intention, by the view of its title, which a reader reads where it names it.
+    Intention(TitleView),
 }
 
 #[cfg(test)]
@@ -1205,7 +937,7 @@ mod tests {
     #[test]
     fn the_questions_by_and_to_a_principal_skip_a_message_without_the_paths_they_compare() {
         let principal = EntityId::from_bytes([1; 32]);
-        let mine = || [("author", Value::EntityId(principal)), ("status", Value::String("active".into()))];
+        let mine = || [("author", Value::Ref(principal)), ("status", Value::String("active".into()))];
         let reply = mine();
         let [author, status] = mine();
         let asking = [author.clone(), status.clone(), ("context.to", Value::String(principal.to_base64()))];
@@ -1228,13 +960,13 @@ mod tests {
         let status = |status: &str| ("status", Value::String(status.into()));
         assert_eq!(evaluate(&assigned, &[status("open")]), Ok(false), "assigned to no one");
         for principal in [id(1), id(2)] {
-            let theirs = |at: &str| [status(at), ("assignee", Value::EntityId(principal))];
+            let theirs = |at: &str| [status(at), ("assignee", Value::Ref(principal))];
             assert_eq!(evaluate(&assigned, &theirs("in_progress")), Ok(true));
             for finished in ["done", "cancelled", "rejected"] {
                 assert_eq!(evaluate(&assigned, &theirs(finished)), Ok(false), "{finished}");
             }
         }
-        assert_eq!(evaluate(&assigned, &[status("open"), ("assignee", Value::EntityId(id(3)))]), Ok(false));
+        assert_eq!(evaluate(&assigned, &[status("open"), ("assignee", Value::Ref(id(3)))]), Ok(false));
     }
 
     /// The answers in a question's thread skip a message that opens a thread, which has no
@@ -1246,7 +978,7 @@ mod tests {
         let answers = answers_to(question).expect("a selection");
         let status = || ("status", Value::String("active".into()));
         assert_eq!(evaluate(&answers, &[status()]), Ok(false));
-        assert_eq!(evaluate(&answers, &[status(), ("reply_to", Value::EntityId(question))]), Ok(true));
-        assert_eq!(evaluate(&answers, &[status(), ("thread", Value::EntityId(question))]), Ok(true));
+        assert_eq!(evaluate(&answers, &[status(), ("reply_to", Value::Ref(question))]), Ok(true));
+        assert_eq!(evaluate(&answers, &[status(), ("thread", Value::Ref(question))]), Ok(true));
     }
 }

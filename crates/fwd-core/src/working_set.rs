@@ -693,13 +693,13 @@ struct QuestionFacts {
 fn question_facts(m: &MessageView) -> Result<QuestionFacts> {
     let context = MessageContext::from_view(m)?;
     Ok(QuestionFacts {
-        author: m.author()?.into(),
+        author: m.author()?.id()?,
         to: context.to,
         priority: m.priority()?,
         created: m.created()?,
         edited: m.edited()?,
         content: ops::text(m.content())?,
-        about: m.task()?.map(EntityId::from),
+        about: m.task()?.map(|r| r.id()).transpose()?,
     })
 }
 
@@ -753,10 +753,10 @@ impl<'a> Written<'a> {
 /// (`routing::asked_of`): what [`Read::questions`] reads beside the questions asked by its id, and
 /// the live form of it ([`LiveRead::QuestionsByName`]).
 pub fn questions_by_name(handle: &str, of_no_one: bool) -> Result<Selection<Parsed>> {
-    // The browser's IndexedDB engine fails a whole fetch on a row that lacks a JSON path the
-    // predicate compares, where SQLite skips the row (Ankurah task g5M3ZVqe), so each comparison
-    // of one is guarded by IS NOT NULL, which selects the same rows; the guard goes once fwd's pin
-    // has the fix.
+    // The browser's IndexedDB engine fails a whole read, a live query as a fetch, on a row that
+    // lacks a JSON path the predicate compares, where SQLite skips the row (Ankurah task g5M3ZVqe,
+    // seen in Ankurah 0.10.2), so each comparison of one is guarded by IS NOT NULL, which selects
+    // the same rows.
     let mut by_rule = format!(
         "status = '{}' AND ((context.to IS NOT NULL AND (context.to = ? OR context.to = ?))",
         MessageStatus::Active

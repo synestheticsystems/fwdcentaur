@@ -51,7 +51,7 @@ use crate::rules::{ListedAs, ShownStatus};
 use crate::session_key;
 use crate::subject;
 use crate::working_set::{self, Addressee, Extent, Holding, Known, Party, Record, SectionKind, SessionHoldings};
-use ankurah::property::PropertyError;
+use ankurah::property::PropertyAccessError;
 use ankurah::EntityId;
 use anyhow::{anyhow, Result};
 use cited::Cited;
@@ -394,7 +394,7 @@ pub async fn read(graph: &ProjectGraph, named: &str, reader: Reader<'_>) -> Resu
     for question in waiting {
         let answers = graph.answers_to(question).await?;
         // An answer whose author cannot be read is not known to be the person's.
-        if answers.iter().any(|m| m.author().is_ok_and(|author| person.is(EntityId::from(author)))) {
+        if answers.iter().any(|m| m.author().ok().and_then(|r| r.id().ok()).is_some_and(|author| person.is(author))) {
             person.answered.insert(question);
         }
     }
@@ -861,11 +861,13 @@ impl Document {
     /// in plain words, with no id, why it could not be read again.
     pub fn unreadable(&self, error: &anyhow::Error) -> Document {
         let field = |cause: &(dyn std::error::Error + 'static)| {
-            cause.is::<PropertyError>()
+            cause.is::<PropertyAccessError>()
                 || matches!(cause.downcast_ref::<ProjectGraphError>(), Some(ProjectGraphError::Property(_)))
         };
         let why = if error.chain().any(field) {
             "a field of a record it reads could not be read"
+        } else if error.chain().any(|cause| cause.is::<session_key::SessionsDisagree>()) {
+            "its conversation is recorded for more than one session, and fwd does not guess which it belongs to"
         } else {
             "the daemon did not give what it asked for"
         };

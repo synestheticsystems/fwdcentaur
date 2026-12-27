@@ -1,5 +1,5 @@
-//! A graph written before `Task::not_before` existed opens with no migration: on an in-process durable
-//! node, a task written without the property reads as a task with no date.
+//! A task's record may leave `Task::not_before` out: on an in-process durable node, a task written
+//! without the property reads as a task with no date.
 
 use ankurah::property::{Json, Ref};
 use ankurah::{policy::DEFAULT_CONTEXT, Context};
@@ -13,23 +13,23 @@ use fwd_core::rules::{NotReadyReason, Readiness};
 use serde_json::{json, Value};
 
 /// A project alone in a store in memory: the node's context, through which the test writes a task
-/// as an older build wrote it, and the project's graph.
-async fn older_project() -> Result<(Context, ProjectGraph)> {
+/// that leaves its date out, and the project's graph.
+async fn context_and_project() -> Result<(Context, ProjectGraph)> {
     let node = durable::open(SqliteStorageEngine::open_in_memory().await?).await?;
     let ctx = node.context_async(DEFAULT_CONTEXT).await?;
     let graph = ProjectGraph::ensure(ctx.clone(), uuid::Uuid::new_v4(), "test").await?;
     Ok((ctx, graph))
 }
 
-/// `Task` as it stood before the field, with the project it names, under the task collection's own
-/// name, so that the test can write what a graph from then holds.
-mod before_the_field {
+/// A task that leaves its date out: a component of the name of `fwd_core::model::Task`, so that it is
+/// read as one, with fewer properties.
+mod sparse {
     use ankurah::property::{Json, Ref};
-    use ankurah::Model;
+    use ankurah::Component;
     use fwd_core::model::{Principal, Project, TaskStatus};
     use serde::{Deserialize, Serialize};
 
-    #[derive(Model, Debug, Clone, Serialize, Deserialize)]
+    #[derive(Component, Debug, Clone, Serialize, Deserialize)]
     pub struct Task {
         pub project: Ref<Project>,
         #[active_type(LWW)]
@@ -60,17 +60,17 @@ mod before_the_field {
     }
 }
 
-/// Such a task has no date, is ready as it was, and takes a date like any other.
+/// Such a task has no date, is ready, and takes a date like any other.
 #[tokio::test]
-async fn a_task_written_before_the_field_existed_reads_as_one_with_no_date() -> Result<()> {
-    let (ctx, graph) = older_project().await?;
+async fn a_task_that_leaves_its_date_out_reads_as_one_with_no_date() -> Result<()> {
+    let (ctx, graph) = context_and_project().await?;
     let tester = ops::ensure_principal(&graph, "tester", "Tester", PrincipalKind::Human, None).await?;
     let now = fwd_core::now_ms();
     let trx = ctx.begin();
-    let old = trx
-        .create(&before_the_field::Task {
+    let undated = trx
+        .create(&sparse::Task {
             project: graph.project(),
-            title: "Written before the field".into(),
+            title: "Written with no date".into(),
             what: String::new(),
             why: String::new(),
             done_when: String::new(),
@@ -91,15 +91,15 @@ async fn a_task_written_before_the_field_existed_reads_as_one_with_no_date() -> 
         .id();
     trx.commit().await?;
 
-    let task: TaskView = graph.get(old).await?;
+    let task: TaskView = graph.get(undated).await?;
     assert_eq!(task.not_before()?, None);
     assert_eq!(ops::json_of_task(&task, None)?.get("not_before"), Some(&Value::Null));
     assert!(ops::readiness(&graph, &task).await?.is_ready());
     let ready = ops::ready_tasks(&graph, None).await?;
-    assert_eq!(ready.iter().map(|t| t.id()).collect::<Vec<_>>(), vec![old], "it is on the frontier as it was");
+    assert_eq!(ready.iter().map(|t| t.id()).collect::<Vec<_>>(), vec![undated], "it is on the frontier");
 
     let ahead = now + 3_600_000;
-    ops::amend(&graph, old, ops::Amend { not_before: Some(Some(ahead)), ..Default::default() }).await?;
+    ops::amend(&graph, undated, ops::Amend { not_before: Some(Some(ahead)), ..Default::default() }).await?;
     assert_eq!(ops::readiness(&graph, &task).await?, Readiness::NotReady(vec![NotReadyReason::NotYetDue(ahead)]));
     assert!(ops::ready_tasks(&graph, None).await?.is_empty(), "it leaves the frontier until then");
     Ok(())

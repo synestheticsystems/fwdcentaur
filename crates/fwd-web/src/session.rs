@@ -4,7 +4,7 @@
 //! projects it hosts, pick one (the one the URL names with `?p=<uuid>`, else the one this tab
 //! last opened while the daemon still has it open, else the first that opened), open a fresh
 //! IndexedDB database for it, connect to that project's socket, wait for the node to join the
-//! daemon's system and finish initializing, open the project's graph, through which every read and
+//! daemon and finish initializing, open the project's graph, through which every read and
 //! write goes (`fwd_core::project_graph`), remember the project for this tab, install the
 //! reactive_graph bridge, then pick the acting principal: `?as=<handle>` in the URL, otherwise
 //! the project's person. The daemon is the page's own origin, which serves the page, unless
@@ -57,7 +57,7 @@ static ACTING: OnceLock<ArcRwSignal<Option<PrincipalView>>> = OnceLock::new();
 static BOOTED_ON: OnceLock<Option<String>> = OnceLock::new();
 static NEWER_BUILD: OnceLock<ArcRwSignal<Option<String>>> = OnceLock::new();
 
-/// How long the node may take to join the daemon's system before the page gives up with a
+/// How long the node may take to join the daemon and be ready before the page gives up with a
 /// sentence instead of a blank screen.
 const JOIN_TIMEOUT_MS: i32 = 8_000;
 const POLL_STEP_MS: i32 = 50;
@@ -287,13 +287,13 @@ pub async fn wallboard_node(project_id: &str) -> Result<(), String> {
     Ok(())
 }
 
-/// Waits, with no deadline, for the wallboard's node to join the daemon's system, then opens the
+/// Waits, with no deadline, for the wallboard's node to join the daemon, then opens the
 /// project's graph. A daemon that answers later admits this same node and connector, and once they
 /// are set up an ordinary disconnect replaces neither.
 #[cfg(feature = "wallboard")]
 pub async fn wallboard_graph() -> Result<(), String> {
     let node = NODE.get().ok_or("The wallboard node has not started")?;
-    node.system.wait_system_ready().await.map_err(|e| e.to_string())?;
+    node.wait_ready().await.map_err(|e| e.to_string())?;
     let context = node.context_async(DEFAULT_CONTEXT).await.map_err(|e| e.to_string())?;
     let graph = ProjectGraph::open(context, project_uuid(&project().id)?).await.map_err(|e| e.to_string())?;
     GRAPH.set(graph).map_err(|_| "The wallboard graph already opened".to_string())
@@ -537,10 +537,10 @@ fn ws_url(daemon: Option<&str>, project: &str) -> String {
     format!("{scheme}://{host}{path}")
 }
 
-/// Waits, at most `JOIN_TIMEOUT_MS`, for the node to join the daemon's system over the socket,
-/// then to finish its own initialization and open the graph of project `id`, which it returns. A
+/// Waits, at most `JOIN_TIMEOUT_MS`, for the node to join the daemon over the socket, then
+/// to finish its own initialization and open the graph of project `id`, which it returns. A
 /// joined node is not initialized yet (its synchronous `context` refuses until it is), and
-/// `wait_system_ready` has no timeout of its own and only resolves over the socket, so the waits
+/// `wait_ready` has no timeout of its own and only resolves over the socket, so the waits
 /// run as one task while this polls, since the wasm executor offers no select.
 async fn join(node: &Node<IndexedDBStorageEngine, PermissiveAgent>, id: &str) -> Result<ProjectGraph, String> {
     let uuid = project_uuid(id)?;
@@ -551,7 +551,7 @@ async fn join(node: &Node<IndexedDBStorageEngine, PermissiveAgent>, id: &str) ->
         let node = node.clone();
         async move {
             let result = async {
-                node.system.wait_system_ready().await.map_err(|e| e.to_string())?;
+                node.wait_ready().await.map_err(|e| e.to_string())?;
                 let context = node.context_async(DEFAULT_CONTEXT).await.map_err(|e| e.to_string())?;
                 ProjectGraph::open(context, uuid).await.map_err(|e| e.to_string())
             };

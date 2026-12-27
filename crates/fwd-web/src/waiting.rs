@@ -229,8 +229,8 @@ impl Note {
         let placed = |message: EntityId| {
             let m = store::message(message)?;
             Some(Placed {
-                reply_to: m.reply_to().ok().flatten().map(EntityId::from),
-                thread: m.thread().ok().flatten().map(EntityId::from),
+                reply_to: m.reply_to().ok().flatten().and_then(|r| r.id().ok()),
+                thread: m.thread().ok().flatten().and_then(|r| r.id().ok()),
             })
         };
         Some(Note::read(n.id(), t, unread, &target, &originator, at, priority, placed))
@@ -877,9 +877,9 @@ pub fn answers(reader: EntityId) -> (Memo<HashSet<EntityId>>, RwSignal<bool>) {
         answered_by(
             reader,
             query.get().iter().filter_map(|m| {
-                let author = EntityId::from(m.author().ok()?);
-                let reply_to = m.reply_to().ok().flatten().map(EntityId::from);
-                let thread = m.thread().ok().flatten().map(EntityId::from);
+                let author = m.author().ok()?.id().ok()?;
+                let reply_to = m.reply_to().ok().flatten().and_then(|r| r.id().ok());
+                let thread = m.thread().ok().flatten().and_then(|r| r.id().ok());
                 Some((author, reply_to, thread))
             }),
         )
@@ -1006,10 +1006,10 @@ pub fn question_scope(m: &MessageView) -> Option<EntityId> {
     m.scope()
         .ok()
         .flatten()
-        .map(EntityId::from)
-        .or_else(|| m.task().ok().flatten().and_then(|t| task_scope(EntityId::from(t))))
+        .and_then(|r| r.id().ok())
+        .or_else(|| m.task().ok().flatten().and_then(|t| task_scope(t.id().ok()?)))
         .or_else(|| {
-            let decision = store::decision(EntityId::from(m.decision().ok().flatten()?))?;
+            let decision = store::decision(m.decision().ok().flatten()?.id().ok()?)?;
             ops::governs(&decision).ok().flatten()
         })
 }
@@ -1589,8 +1589,8 @@ mod tests {
 
     impl ankurah::core::selection::filter::ValueLookup<ankurah::ankql::ast::Parsed> for Stored {
         fn value_at(&self, path: &ankurah::ankql::ast::PathExpr) -> Option<ankurah::Value> {
-            match path.property() {
-                "recipient" => Some(ankurah::Value::EntityId(self.recipient)),
+            match path.to_string().as_str() {
+                "recipient" => Some(ankurah::Value::Ref(self.recipient)),
                 "status" => Some(ankurah::Value::String(self.status.to_string())),
                 "notification_type" => Some(ankurah::Value::String(self.t.to_string())),
                 _ => None,

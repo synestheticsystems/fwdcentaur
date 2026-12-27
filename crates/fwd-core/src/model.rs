@@ -4,12 +4,12 @@
 //! per-recipient notifications with Json `target` and `originator` refs; Json `context` maps).
 //!
 //! A daemon keeps every project it hosts in one node and one store (docs/DECISIONS.md, D135), so
-//! every record of the eight models a project's work is made of names its [`Project`] in a
+//! every record of the eight components a project's work is made of names its [`Project`] in a
 //! `project` field, set when the record is made; only a task's move to another project
 //! (`crate::task_move`) changes it, for the task and what belongs to it. That field groups a
-//! project's records: the project's graph
-//! (`crate::project_graph`) adds it to every list, every live query and every creation, while the
-//! ids one record holds of another are followed whichever project that other is in (D176).
+//! project's records: the project's graph (`crate::project_graph`) adds it to every list, every
+//! live query and every creation, while the ids one record holds of another are followed whichever
+//! project that other is in (D176).
 //!
 //! Enumerations (`string_enum_property!`) are stored as their snake_case names (`"in_progress"`), so predicates read
 //! `status = 'in_progress'` and unknown values survive as strings. Identity is the Ankurah
@@ -18,7 +18,7 @@
 
 use ankurah::{
     property::{Json, Ref},
-    EntityId, Model,
+    Component, EntityId,
 };
 use serde::{Deserialize, Serialize};
 
@@ -50,11 +50,11 @@ macro_rules! string_enum_property {
 // ---------------------------------------------------------------------------------------------
 // Project
 
-/// One project of the daemon's node: one entity per project, which every record of the models below
-/// names. Made by the daemon as it first hosts the project, from this machine's index
-/// (`projects.toml`). fwd's own plain model: who belongs to a project is said by its principals,
-/// each of which is someone's part in one project.
-#[derive(Model, Debug, Clone, Serialize, Deserialize)]
+/// One project of the daemon's node: one entity per project, which every record of the components
+/// below names. Made by the daemon as it first hosts the project, from this machine's index
+/// (`projects.toml`). fwd's own plain component: who belongs to a project is said by its
+/// principals, each of which is someone's part in one project.
+#[derive(Component, Debug, Clone, Serialize, Deserialize)]
 pub struct Project {
     /// The project's public name, which never changes: the UUID that the index, every repository's
     /// `.fwd/project.toml` and the page's addresses carry, as hyphenated lowercase text.
@@ -117,7 +117,7 @@ string_enum_property!(AgentRole);
 /// A person or an agent identity. Agents are principals in their own right so attribution and
 /// inboxes work the same way for both. A principal is someone's part in one project, with its role
 /// and its inbox there, so a person or an agent in two projects is two principals with one handle.
-#[derive(Model, Debug, Clone, Serialize, Deserialize)]
+#[derive(Component, Debug, Clone, Serialize, Deserialize)]
 pub struct Principal {
     /// The project the record belongs to, set when it is made; only a move to another project
     /// changes it.
@@ -166,16 +166,16 @@ pub struct Principal {
     /// What a triage agent answers first for (docs/DECISIONS.md, D122: "it should be effectively
     /// per scope"; `ops::Serving`), as JSON text: `{"scopes": ["<scope id>", ...]}`, the scopes it
     /// serves, and `"project_wide": true` where it is endorsed to serve the whole project, which
-    /// takes what no scope's own triage agent does. Text rather than a `Json` field because the
-    /// Model derive of the pinned Ankurah (0.9.3) gives every field a getter for the page's wasm
-    /// build, and an optional `Json` has none, while a field added after principals were written
-    /// must be optional, so that those read it as none. Kept on the principal, as a task's assignee
-    /// is on the task (docs/DECISIONS.md, D45), so that the one write that gives an agent triage
-    /// says what it serves, succession moves it with the role in one transaction, and the page
-    /// reads it from the principals it holds. None for every other principal, for a triage agent
-    /// that serves nothing, which receives nothing for its role, and on a principal recorded before
-    /// the field existed (2026-09-30), the triage agents of then among them, until their leads bind
-    /// or endorse them (`fwd principal scope`).
+    /// takes what no scope's own triage agent does. Text rather than a `Json` field because
+    /// Ankurah's Component derive gives every field a getter for the page's wasm build, and an
+    /// optional `Json` has none (as of Ankurah 0.10.2), while a field added after principals were
+    /// written must be optional, so that those read it as none. Kept on the principal, as a task's
+    /// assignee is on the task (docs/DECISIONS.md, D45), so that the one write that gives an agent
+    /// triage says what it serves, succession moves it with the role in one transaction, and the
+    /// page reads it from the principals it holds. None for every other principal, for a triage
+    /// agent that serves nothing, which receives nothing for its role, and on a principal recorded
+    /// before the field existed (2026-09-30), the triage agents of then among them, until their
+    /// leads bind or endorse them (`fwd principal scope`).
     #[active_type(LWW)]
     pub serves: Option<String>,
     /// When the principal last wrote to the graph, in milliseconds since the epoch by the writer's
@@ -225,7 +225,7 @@ string_enum_property!(TaskStatus);
 /// The unit of work. Three prose fields answer three questions: what, why, and how we will know
 /// it is done. One status field; one optional assignee, the person or agent doing it; where the
 /// work happens is a `worked_in` relation to a scope; readiness is derived, never stored.
-#[derive(Model, Debug, Clone, Serialize, Deserialize)]
+#[derive(Component, Debug, Clone, Serialize, Deserialize)]
 pub struct Task {
     /// The project the record belongs to, set when it is made; only a move to another project
     /// changes it.
@@ -365,7 +365,7 @@ pub enum RelationStatus {
 string_enum_property!(RelationStatus);
 
 /// An edge is an entity with two named endpoints and full provenance. Binary only in v1.
-#[derive(Model, Debug, Clone, Serialize, Deserialize)]
+#[derive(Component, Debug, Clone, Serialize, Deserialize)]
 pub struct Relation {
     /// The project the record belongs to, set when it is made; only a move to another project
     /// changes it.
@@ -374,7 +374,7 @@ pub struct Relation {
     pub kind: RelationKind,
     /// Named `from_id`/`to_id` because `from` is a reserved word in ankql predicates. Plain ids
     /// rather than `Ref<T>`: an endpoint may be a task, a message, a scope or an anchor, and a
-    /// `Ref` needs one model. Stored identically (`Value::EntityId`).
+    /// `Ref` needs one component. Stored identically (`Value::Ref`).
     pub from_id: EntityId,
     pub to_id: EntityId,
     #[active_type(LWW)]
@@ -463,14 +463,14 @@ impl Piece {
 /// here changes after creation, except that an anchor made before these fields existed gains its
 /// key and basis once a checkout can supply them. Where the span is now in another version is
 /// computed on demand and cached outside the graph (`sidecar`). See docs/design/anchoring.md.
-#[derive(Model, Debug, Clone, Serialize, Deserialize)]
+#[derive(Component, Debug, Clone, Serialize, Deserialize)]
 pub struct CodeAnchor {
     /// The project the record belongs to, set when it is made; only a move to another project
     /// changes it.
     pub project: Ref<Project>,
     /// The repository the file is in, a record placed with the Commons' `git.Repository`: a plain
-    /// id, stored as a `Ref` is, since that model generates no bindings for the page, which a `Ref`
-    /// to it would need.
+    /// id, stored as a `Ref` is, since that component generates no bindings for the page, which a
+    /// `Ref` to it would need.
     pub repo: EntityId,
     /// Repo-relative, at the anchored version.
     #[active_type(LWW)]
@@ -604,7 +604,7 @@ string_enum_property!(MessageStatus);
 /// intention is joined to it by a `concerns` relation, not by a field (docs/DECISIONS.md, D274).
 /// Its author, or an agent that succeeded its author, may edit its text later
 /// (`ops::edit_message`), which changes nothing else about it but saying when and by whom.
-#[derive(Model, Debug, Clone, Serialize, Deserialize)]
+#[derive(Component, Debug, Clone, Serialize, Deserialize)]
 pub struct Message {
     /// The project the record belongs to, set when it is made; only a move to another project
     /// changes it.
@@ -726,7 +726,7 @@ string_enum_property!(NotificationStatus);
 /// target and at what triggered it; the content stays on the message or task. One per recipient.
 /// A notification about what one author does on one task grows while it stays unread, so a burst
 /// of steps and comments reaches its recipient once (docs/design/agents-and-inbox.md, rule 10).
-#[derive(Model, Debug, Clone, Serialize, Deserialize)]
+#[derive(Component, Debug, Clone, Serialize, Deserialize)]
 pub struct Notification {
     /// The project the record belongs to, set when it is made; only a move to another project
     /// changes it.
@@ -776,7 +776,7 @@ string_enum_property!(ScopeStatus);
 /// (docs/DECISIONS.md, D108, "A scope has no owner: scopes are not assigned to principals"). Tasks
 /// attach through `worked_in` relations; who does a task is its `assignee`. Local-only fields
 /// (working directory, worktree, attached sessions) live in the daemon, not here.
-#[derive(Model, Debug, Clone, Serialize, Deserialize)]
+#[derive(Component, Debug, Clone, Serialize, Deserialize)]
 pub struct Scope {
     /// The project the record belongs to, set when it is made; only a move to another project
     /// changes it.
@@ -834,7 +834,7 @@ string_enum_property!(DecisionStatus);
 /// and dependency rulings are cited and repealed the same way. A ruling governs the scope it is
 /// attached to, or the whole project when it is attached to none. Moves are verbs (accept,
 /// reject, supersede, repeal), each recording its reason as a comment on the decision.
-#[derive(Model, Debug, Clone, Serialize, Deserialize)]
+#[derive(Component, Debug, Clone, Serialize, Deserialize)]
 pub struct Decision {
     /// The project the record belongs to, set when it is made; only a move to another project
     /// changes it.
@@ -893,10 +893,10 @@ pub struct Decision {
 // ---------------------------------------------------------------------------------------------
 // Placement
 
-/// The project a record built on the Commons' models is placed in, as a component on the record's
-/// own entity: those models name no project, and a project's lists are read by it as they are by
-/// the `project` field of fwd's own models (`crate::project_graph`).
-#[derive(Model, Debug, Clone, Serialize, Deserialize)]
+/// The project a record built on the Commons' components is placed in, as a component on the
+/// record's own entity: the Commons' name no project, and a project's lists are read by it as they
+/// are by the `project` field of fwd's own components (`crate::project_graph`).
+#[derive(Component, Debug, Clone, Serialize, Deserialize)]
 pub struct Placement {
     pub project: Ref<Project>,
 }
@@ -908,8 +908,8 @@ pub struct Placement {
 /// makes from records people wrote, such as a quotation of the words an intention once held itself,
 /// states what it read in them, and the mark tells it from a record someone made. A migration is no
 /// record of its own, so it is named by text. No command of fwd makes a record that carries one.
-#[derive(Model, Debug, Clone, Serialize, Deserialize)]
-#[model(no_ffi)]
+#[derive(Component, Debug, Clone, Serialize, Deserialize)]
+#[component(no_ffi)]
 pub struct Migrated {
     /// The migration's name, such as `intention_words`.
     #[active_type(LWW)]
@@ -926,15 +926,15 @@ pub struct Migrated {
 /// entity each. Every place that takes an id (`ops::resolve_id`, the page's router, the reference
 /// parser) accepts a former id, whole or as a prefix, beside current ids. Only the move that
 /// renumbers records writes these.
-#[derive(Model, Debug, Clone, Serialize, Deserialize)]
+#[derive(Component, Debug, Clone, Serialize, Deserialize)]
 pub struct FormerId {
     /// The project the record belongs to, set when it is made; only a move to another project
     /// changes it.
     pub project: Ref<Project>,
     /// The earlier id as people wrote it: its base64 text, which a cited prefix is matched against.
     pub former: String,
-    /// The record the earlier id names now, of any model above but `Project`: a plain id, as a
-    /// relation's ends are, since a `Ref` names one model. A move that renumbers the record again
+    /// The record the earlier id names now, of any component above but `Project`: a plain id, as a
+    /// relation's ends are, since a `Ref` names one component. A move that renumbers the record again
     /// re-points it.
     pub record: EntityId,
 }
@@ -956,8 +956,8 @@ pub struct FormerId {
 /// commands at once may each make one, which name the same session. fwd never infers one, so a
 /// session forked from another never takes its principals. Read in every project, whichever one it
 /// was made in, since a session's agents act in several.
-#[derive(Model, Debug, Clone, Serialize, Deserialize)]
-#[model(no_ffi)]
+#[derive(Component, Debug, Clone, Serialize, Deserialize)]
+#[component(no_ffi)]
 pub struct SessionConversation {
     /// The project the command that recorded it ran in, which groups it and decides nothing.
     pub project: Ref<Project>,

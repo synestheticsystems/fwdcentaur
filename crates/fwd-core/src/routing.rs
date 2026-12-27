@@ -390,10 +390,7 @@ impl Successors {
     /// Each principal of `principals` that a successor took over, with that successor.
     pub fn of(principals: &[PrincipalView]) -> Successors {
         Successors(
-            principals
-                .iter()
-                .filter_map(|p| Some((p.id(), EntityId::from(p.succeeded_by().ok().flatten()?))))
-                .collect(),
+            principals.iter().filter_map(|p| Some((p.id(), p.succeeded_by().ok().flatten()?.id().ok()?))).collect(),
         )
     }
 
@@ -426,7 +423,7 @@ impl Successors {
 async fn reached(graph: &ProjectGraph, principal: EntityId) -> Result<EntityId> {
     let mut chain = vec![principal];
     while let Followed::Held { found, .. } = graph.follow::<PrincipalView>(chain[chain.len() - 1]).await? {
-        match found.succeeded_by().ok().flatten().map(EntityId::from) {
+        match found.succeeded_by().ok().flatten().and_then(|r| r.id().ok()) {
             Some(next) if !chain.contains(&next) => chain.push(next),
             _ => break,
         }
@@ -531,7 +528,7 @@ async fn mentioned(graph: &ProjectGraph, message: EntityId) -> Result<Vec<Entity
 /// the replies between a message and its thread's first message are not read.
 async fn intentions_concerned(graph: &ProjectGraph, msg: &MessageView) -> Result<Vec<EntityId>> {
     let mut on = Vec::new();
-    let root = msg.thread()?.map(EntityId::from);
+    let root = msg.thread()?.map(|r| r.id()).transpose()?;
     for message in std::iter::once(msg.id()).chain(root) {
         for rel in ops::relations_from(graph, message, Some(RelationKind::Concerns)).await? {
             if !crate::rules::holds(RelationKind::Concerns, rel.status()?) {
@@ -552,7 +549,7 @@ async fn intentions_concerned(graph: &ProjectGraph, msg: &MessageView) -> Result
 /// What a notification caused by a message records of it: the message, its author as the actor,
 /// and what it is about.
 fn message_originator(msg: &MessageView, mc: &ops::MessageContext) -> Result<Value> {
-    let author: EntityId = msg.author()?.into();
+    let author = msg.author()?.id()?;
     let mut originator = json!({"message_id": msg.id().to_base64(), "actor_id": author.to_base64()});
     if let Some(t) = mc.task_id {
         originator["task_id"] = json!(t.to_base64());
@@ -725,7 +722,7 @@ fn for_front_line(p: Planned, f: ops::FrontLine) -> Planned {
 /// Rules 1 to 6, the rule for a comment on a highlight that is a step, and the rule for a comment
 /// on an intention, for a new message.
 pub async fn plan_for_message(graph: &ProjectGraph, msg: &MessageView) -> Result<Vec<Planned>> {
-    let author: EntityId = msg.author()?.into();
+    let author = msg.author()?.id()?;
     let priority = msg.priority()?;
     let mc = ops::MessageContext::from_view(msg)?;
     let msg_target = target("Message", msg.id());
@@ -762,16 +759,16 @@ pub async fn plan_for_message(graph: &ProjectGraph, msg: &MessageView) -> Result
     // started the thread, and whoever wrote in it, in that order, so the most specific reason is
     // the one kept. A reply addressed to someone (a forward) is not for them: see below.
     if let (Some(reply_to), false) = (mc.reply_to, addressed) {
-        let root_id = msg.thread()?.map(EntityId::from).unwrap_or(reply_to);
+        let root_id = msg.thread()?.map(|r| r.id()).transpose()?.unwrap_or(reply_to);
         let mut participants = Vec::new();
         for (id, why) in [(reply_to, Why::ParentAuthor), (root_id, Why::ThreadAuthor)] {
             if let Followed::Held { found, .. } = graph.follow::<MessageView>(id).await? {
-                participants.push((EntityId::from(found.author()?), why));
+                participants.push((found.author()?.id()?, why));
             }
         }
         let thread: Vec<MessageView> = ops::messages_about(graph, "thread", root_id).await?;
         for m in thread {
-            participants.push((m.author()?.into(), Why::Participant));
+            participants.push((m.author()?.id()?, Why::Participant));
         }
         for (p, why) in participants {
             planned.push(note(p, NotificationType::Replied, msg_target.clone(), why));
@@ -808,7 +805,7 @@ pub async fn plan_for_message(graph: &ProjectGraph, msg: &MessageView) -> Result
         for task in tasks_stepped(graph, anchor).await? {
             let Followed::Held { found: t, .. } = graph.follow::<TaskView>(task).await? else { continue };
             step_of.push(task);
-            let parties = [Some(EntityId::from(t.created_by()?)), ops::assignee_of(&t)?];
+            let parties = [Some(t.created_by()?.id()?), ops::assignee_of(&t)?];
             for party in parties.into_iter().flatten() {
                 step_parties.push(party);
                 let step = note(party, NotificationType::CodeCommented, target("CodeAnchor", anchor), Why::StepParty);
@@ -842,13 +839,13 @@ pub async fn plan_for_message(graph: &ProjectGraph, msg: &MessageView) -> Result
         if let Followed::Held { found: d, .. } = graph.follow::<DecisionView>(decision).await? {
             let about = target("Decision", decision);
             planned.push(note(
-                d.author()?.into(),
+                d.author()?.id()?,
                 NotificationType::DecisionCommented,
                 about.clone(),
                 Why::DecisionAuthor,
             ));
             if let Some(decider) = d.decided_by()? {
-                planned.push(note(decider.into(), NotificationType::DecisionCommented, about, Why::Decider));
+                planned.push(note(decider.id()?, NotificationType::DecisionCommented, about, Why::Decider));
             }
         }
     }
@@ -1013,7 +1010,7 @@ async fn heard_by_triage(projects: &[ProjectGraph]) -> Result<HashSet<EntityId>>
             let originator: Value = n.originator().ok()?.into();
             let for_triage = originator.get("why").is_none() || why_of(&originator) == Some(Why::Triage);
             let read = n.status().ok()? != NotificationStatus::Unread;
-            let reads_still = active.contains(&EntityId::from(n.recipient().ok()?));
+            let reads_still = active.contains(&n.recipient().ok()?.id().ok()?);
             (for_triage && (read || reads_still)).then(|| id_at(&originator, "message_id")).flatten()
         }));
     }
@@ -1061,7 +1058,7 @@ async fn citing_authors(graph: &ProjectGraph, decision: EntityId) -> Result<Vec<
 /// task worked in none to the one that serves the whole project; TaskCreated to the authors of the
 /// messages it was discovered from or motivated by.
 pub async fn plan_for_task_created(graph: &ProjectGraph, task: &TaskView) -> Result<Vec<Planned>> {
-    let creator: EntityId = task.created_by()?.into();
+    let creator = task.created_by()?.id()?;
     let priority = MessagePriority::Next;
     let originator = json!({"actor_id": creator.to_base64(), "task_id": task.id().to_base64()});
     let tgt = target("Task", task.id());
@@ -1080,7 +1077,7 @@ pub async fn plan_for_task_created(graph: &ProjectGraph, task: &TaskView) -> Res
         let source: EntityId = rel.to_id()?;
         if let Followed::Held { found: m, .. } = graph.follow::<MessageView>(source).await? {
             let created = Planned::new(
-                m.author()?.into(),
+                m.author()?.id()?,
                 NotificationType::TaskCreated,
                 priority,
                 tgt.clone(),
@@ -1153,7 +1150,7 @@ pub async fn plan_for_task_status(
             let approver = context.get("approved_by").and_then(Value::as_str).and_then(|s| s.parse::<EntityId>().ok());
             planned.push(match approver {
                 Some(approver) => review(approver, Why::Approver),
-                None => review(task.created_by()?.into(), Why::Creator),
+                None => review(task.created_by()?.id()?, Why::Creator),
             });
         }
     }
@@ -1282,9 +1279,9 @@ async fn open_thread(
     if !opens || m.status()? != MessageStatus::Active {
         return Ok(None);
     }
-    let mut writers = vec![EntityId::from(m.author()?)];
+    let mut writers = vec![m.author()?.id()?];
     for reply in ops::messages_about(graph, "thread", m.id()).await? {
-        writers.push(reply.author()?.into());
+        writers.push(reply.author()?.id()?);
     }
     let asks = asked_of(graph, principals, &mc).await?.map(|a| a.recipient());
     Ok(Some(OpenThread { message: m.id(), writers, asks, at: m.created()?, priority: m.priority()? }))
@@ -1310,7 +1307,7 @@ pub async fn plan_for_relation(graph: &ProjectGraph, rel: &RelationView) -> Resu
     if kind == RelationKind::Mention {
         return plan_for_edited_mention(graph, rel).await;
     }
-    let creator: EntityId = rel.created_by()?.into();
+    let creator = rel.created_by()?.id()?;
     let originator = json!({"actor_id": creator.to_base64(), "relation_id": rel.id().to_base64()});
     let mut planned = Vec::new();
     if status == RelationStatus::Proposed {
@@ -1330,7 +1327,7 @@ pub async fn plan_for_relation(graph: &ProjectGraph, rel: &RelationView) -> Resu
             let step = rel.from_id()?;
             let item = BatchItem::Step { relation: rel.id(), step, at: rel.created()? };
             let threads = open_threads(graph, step, rel.id()).await?;
-            for party in [Some(EntityId::from(t.created_by()?)), ops::assignee_of(&t)?].into_iter().flatten() {
+            for party in [Some(t.created_by()?.id()?), ops::assignee_of(&t)?].into_iter().flatten() {
                 let mut batch = Batch::of_one(task, item);
                 let mut priority = MessagePriority::Next;
                 if !threads.is_empty() {
@@ -1417,7 +1414,7 @@ async fn plan_for_edited_mention(graph: &ProjectGraph, rel: &RelationView) -> Re
     if named_before || told_of(graph, reader, message).await? {
         return Ok(vec![]);
     }
-    let editor: EntityId = rel.created_by()?.into();
+    let editor = rel.created_by()?.id()?;
     let mut originator = message_originator(&msg, &ops::MessageContext::from_view(&msg)?)?;
     originator["actor_id"] = json!(editor.to_base64());
     let mentioned = Planned::new(
@@ -1462,7 +1459,7 @@ async fn told_messages(graph: &ProjectGraph, recipient: EntityId) -> Result<Hash
 /// else the one that serves the whole project, and the project's people, who may accept or reject
 /// it; never its author. A ruling recorded as given notifies no one.
 pub async fn plan_for_decision_created(graph: &ProjectGraph, decision: &DecisionView) -> Result<Vec<Planned>> {
-    let author: EntityId = decision.author()?.into();
+    let author = decision.author()?.id()?;
     if decision.status()? != DecisionStatus::Proposed {
         return Ok(vec![]);
     }
@@ -1515,7 +1512,7 @@ pub async fn plan_for_decision_status(
     // the reason without looking it up (and `plan_for_message` leaves these recipients out of that
     // comment's own notifications).
     if let Some(reason) = decision.closed_reason_message()? {
-        originator["message_id"] = json!(EntityId::from(reason).to_base64());
+        originator["message_id"] = json!(reason.id()?.to_base64());
     }
     let mut planned = Vec::new();
     for rel in ops::relations_to(graph, decision.id(), Some(RelationKind::Cites)).await? {

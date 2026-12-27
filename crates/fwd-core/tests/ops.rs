@@ -171,7 +171,7 @@ async fn move_comments(graph: &ProjectGraph, task: EntityId) -> Result<Vec<(Enti
     for m in ops::messages_about(graph, "task", task).await? {
         let context: serde_json::Value = m.context()?.into();
         if let Some(mv) = context.get(ops::MOVE_KEY).and_then(|v| v.as_str()) {
-            found.push((EntityId::from(m.author()?), ops::text(m.content())?, mv.to_string()));
+            found.push((m.author()?.id()?, ops::text(m.content())?, mv.to_string()));
         }
     }
     Ok(found)
@@ -287,8 +287,8 @@ async fn messages_route_to_the_people_who_need_to_know() -> Result<()> {
     )
     .await?;
     let rv: MessageView = graph.get(r).await?;
-    assert_eq!(rv.thread()?.map(ankurah::EntityId::from), Some(m1));
-    assert_eq!(rv.task()?.map(ankurah::EntityId::from), Some(a), "the subject is carried into the reply");
+    assert_eq!(rv.thread()?.map(|r| r.id()).transpose()?, Some(m1));
+    assert_eq!(rv.task()?.map(|r| r.id()).transpose()?, Some(a), "the subject is carried into the reply");
     let planned = routing::plan_for_message(&graph, &rv).await?;
     let mut recipients: Vec<_> = planned.iter().map(|p| (p.recipient, p.notification_type)).collect();
     recipients.sort();
@@ -1318,7 +1318,7 @@ async fn a_scope_is_made_and_edited_a_field_at_a_time() -> Result<()> {
     };
     let id = ops::create_scope(&graph, c.daniel, spec).await?;
     let s: ScopeView = graph.get(id).await?;
-    assert_eq!((s.status()?, s.started()?, EntityId::from(s.created_by()?)), (ScopeStatus::Planned, None, c.daniel));
+    assert_eq!((s.status()?, s.started()?, s.created_by()?.id()?), (ScopeStatus::Planned, None, c.daniel));
     let shown = ops::json_of_scope(&s)?;
     assert_eq!(shown["context"]["repo"], "github.com/synesthetic/fwdcentaur", "a remote URL is stored as its key");
     assert_eq!(shown["branches"], json!(["main", "feat/hosting"]), "each branch once, trimmed, no blanks");
@@ -1750,7 +1750,7 @@ async fn an_author_edits_a_message_in_place_and_its_mentions_follow_the_text() -
     assert_eq!(thread_order().await?, vec![question, answer]);
     let before: MessageView = graph.get(question).await?;
     let place = |m: &MessageView| -> Result<(i64, Option<EntityId>, Option<EntityId>)> {
-        Ok((m.created()?, m.reply_to()?.map(EntityId::from), m.thread()?.map(EntityId::from)))
+        Ok((m.created()?, m.reply_to()?.map(|r| r.id()).transpose()?, m.thread()?.map(|r| r.id()).transpose()?))
     };
     let (created, reply_to, thread) = place(&before)?;
     assert_eq!((reply_to, thread), (Some(root), Some(root)));
@@ -1791,7 +1791,7 @@ async fn an_author_edits_a_message_in_place_and_its_mentions_follow_the_text() -
     let edited = after.edited()?.expect("an edit records when it was made");
     assert!(edited >= created);
     assert_eq!(ops::json_of_message(&after)?["edited"], edited);
-    assert_eq!(after.edited_by()?.map(EntityId::from), Some(c.triage), "and who made it, the author here");
+    assert_eq!(after.edited_by()?.map(|r| r.id()).transpose()?, Some(c.triage), "and who made it, the author here");
     assert_eq!(ops::json_of_message(&after)?["edited_by"], c.triage.to_base64());
 
     let edges = ops::relations_from(&graph, question, Some(RelationKind::Mention)).await?;
@@ -1799,7 +1799,7 @@ async fn an_author_edits_a_message_in_place_and_its_mentions_follow_the_text() -
     assert_eq!(edge(to_task).status()?, RelationStatus::Accepted, "the task, still named, keeps its relation");
     let gone = edge(to_alice);
     assert_eq!(gone.status()?, RelationStatus::Retracted, "Alice, no longer named, has hers retracted");
-    assert_eq!(gone.closed_by()?.map(EntityId::from), Some(c.triage));
+    assert_eq!(gone.closed_by()?.map(|r| r.id()).transpose()?, Some(c.triage));
     assert_eq!(
         gone.closed_reason()?.as_deref(),
         Some("the message's text no longer names it: an edit of the text removed the reference")
@@ -1953,14 +1953,14 @@ async fn steps_are_added_listed_checked_and_unchecked() -> Result<()> {
     ops::check_step(&graph, c.daniel, first, true).await?;
     let checked: RelationView = graph.get(first).await?;
     assert_eq!(checked.status()?, RelationStatus::Resolved);
-    assert_eq!(checked.closed_by()?.map(EntityId::from), Some(c.daniel));
+    assert_eq!(checked.closed_by()?.map(|r| r.id()).transpose()?, Some(c.daniel));
     assert!(checked.closed()?.is_some());
     ops::check_step(&graph, c.daniel, first, true).await?;
     assert_eq!(listed(graph.clone()).await?[0], (first, RelationStatus::Resolved), "checking twice changes nothing");
     ops::check_step(&graph, c.daniel, first, false).await?;
     let unchecked: RelationView = graph.get(first).await?;
     assert_eq!(
-        (unchecked.status()?, unchecked.closed_by()?.map(EntityId::from), unchecked.closed()?),
+        (unchecked.status()?, unchecked.closed_by()?.map(|r| r.id()).transpose()?, unchecked.closed()?),
         (RelationStatus::Accepted, None, None)
     );
 
@@ -1986,13 +1986,13 @@ async fn steps_are_added_listed_checked_and_unchecked() -> Result<()> {
 async fn thread_state(graph: &ProjectGraph, message: EntityId) -> Result<(MessageStatus, Option<EntityId>)> {
     let m: MessageView = graph.get(message).await?;
     assert_eq!(m.resolved()?.is_some(), m.resolved_by()?.is_some(), "who resolved it and when go together");
-    Ok((m.status()?, m.resolved_by()?.map(EntityId::from)))
+    Ok((m.status()?, m.resolved_by()?.map(|r| r.id()).transpose()?))
 }
 
 async fn step_state(graph: &ProjectGraph, edge: EntityId) -> Result<(RelationStatus, Option<EntityId>)> {
     let r: RelationView = graph.get(edge).await?;
     assert_eq!(r.closed()?.is_some(), r.closed_by()?.is_some(), "who checked it and when go together");
-    Ok((r.status()?, r.closed_by()?.map(EntityId::from)))
+    Ok((r.status()?, r.closed_by()?.map(|r| r.id()).transpose()?))
 }
 
 /// How many messages, relations and notifications the project holds: moving a step and its thread
@@ -3148,7 +3148,7 @@ async fn a_tasks_scopes_change_in_one_write_down_to_none_telling_no_one() -> Res
         .collect();
     assert_eq!(off.len(), 1);
     assert_eq!(off[0].status()?, RelationStatus::Retracted);
-    assert_eq!(off[0].closed_by()?.map(EntityId::from), Some(c.implementer), "who took it off");
+    assert_eq!(off[0].closed_by()?.map(|r| r.id()).transpose()?, Some(c.implementer), "who took it off");
     // Taken off one by one, the last too: in no scope.
     ops::change_scopes(&graph, c.daniel, t, &[], &[c.scope]).await?;
     ops::change_scopes(&graph, c.daniel, t, &[], &[docs, hosting]).await?;
@@ -3277,7 +3277,7 @@ async fn a_task_made_in_a_scope_is_worked_in_it_from_the_start() -> Result<()> {
         ops::relations_from(&graph, made_in, Some(RelationKind::WorkedIn))
             .await?
             .iter()
-            .map(|r| (r.to_id().unwrap(), r.status().unwrap(), r.created_by().unwrap().into()))
+            .map(|r| (r.to_id().unwrap(), r.status().unwrap(), r.created_by().unwrap().id().unwrap()))
             .collect();
     assert_eq!(edges, vec![(c.scope, RelationStatus::Accepted, c.daniel)]);
     let context = serde_json::Value::from(graph.get::<TaskView>(made_in).await?.context()?);
@@ -3332,16 +3332,16 @@ async fn decisions_are_numbered_moved_by_verbs_and_named_by_number() -> Result<(
     // A person's own ruling is accepted and decided by them; a relayed one names who ruled.
     let v1: DecisionView = graph.get(d1).await?;
     assert_eq!(
-        (v1.status()?, v1.decided_by()?.map(ankurah::EntityId::from)),
+        (v1.status()?, v1.decided_by()?.map(|r| r.id()).transpose()?),
         (DecisionStatus::Accepted, Some(c.daniel))
     );
     assert!(v1.decided()?.is_some());
     let v3: DecisionView = graph.get(d3).await?;
-    assert_eq!(EntityId::from(v3.author()?), c.triage);
-    assert_eq!(v3.decided_by()?.map(EntityId::from), Some(c.daniel));
+    assert_eq!(v3.author()?.id()?, c.triage);
+    assert_eq!(v3.decided_by()?.map(|r| r.id()).transpose()?, Some(c.daniel));
     assert_eq!(v3.area()?.as_deref(), Some("process"), "the area is kept trimmed");
     let v2: DecisionView = graph.get(d2).await?;
-    assert_eq!((v2.status()?, v2.decided_by()?.map(EntityId::from)), (DecisionStatus::Proposed, None));
+    assert_eq!((v2.status()?, v2.decided_by()?.map(|r| r.id()).transpose()?), (DecisionStatus::Proposed, None));
 
     // D<number> and a unique prefix name a decision; the wrong kind and a short prefix are refused.
     assert_eq!(ops::resolve_id(&graph, "D2", &[ops::Kind::Decision]).await?, d2);
@@ -3366,12 +3366,12 @@ async fn decisions_are_numbered_moved_by_verbs_and_named_by_number() -> Result<(
         DecisionStatus::Rejected
     );
     let v2: DecisionView = graph.get(d2).await?;
-    assert_eq!(v2.decided_by()?.map(EntityId::from), Some(c.daniel), "whoever rejects a proposal rules on it");
+    assert_eq!(v2.decided_by()?.map(|r| r.id()).transpose()?, Some(c.daniel), "whoever rejects a proposal rules on it");
     assert_eq!(v2.closed_reason()?.as_deref(), Some("a cap is safer"));
     let comments = ops::messages_about(&graph, "decision", d2).await?;
     assert_eq!(comments.len(), 1);
     assert_eq!(comments[0].content()?, "Rejected: a cap is safer");
-    assert_eq!(EntityId::from(comments[0].author()?), c.daniel);
+    assert_eq!(comments[0].author()?.id()?, c.daniel);
 
     // Supersession: the successor must be accepted and another decision; the old one is marked,
     // linked and commented in one write.
@@ -3383,7 +3383,10 @@ async fn decisions_are_numbered_moved_by_verbs_and_named_by_number() -> Result<(
     ops::move_decision(&graph, c.daniel, d4, DecisionMove::Accept, "measured it").await?;
     ops::supersede_decision(&graph, c.daniel, d1, d4, "jitter avoids stampedes").await?;
     let v1: DecisionView = graph.get(d1).await?;
-    assert_eq!((v1.status()?, v1.closed_by()?.map(EntityId::from)), (DecisionStatus::Superseded, Some(c.daniel)));
+    assert_eq!(
+        (v1.status()?, v1.closed_by()?.map(|r| r.id()).transpose()?),
+        (DecisionStatus::Superseded, Some(c.daniel))
+    );
     let lineage = ops::relations_to(&graph, d1, Some(RelationKind::Supersedes)).await?;
     assert_eq!(lineage.iter().map(|r| r.from_id().unwrap()).collect::<Vec<_>>(), vec![d4]);
     assert_eq!(
@@ -3425,22 +3428,19 @@ async fn a_ruling_recorded_on_a_persons_word_names_them_as_its_decider() -> Resu
     // Accepted by the triage agent on Daniel's word: Daniel ruled, and the triage agent wrote the note.
     ops::move_decision_for(&graph, c.triage, c.daniel, name, DecisionMove::Accept, "Daniel said yes").await?;
     let v: DecisionView = graph.get(name).await?;
-    assert_eq!((v.status()?, v.decided_by()?.map(EntityId::from)), (DecisionStatus::Accepted, Some(c.daniel)));
+    assert_eq!((v.status()?, v.decided_by()?.map(|r| r.id()).transpose()?), (DecisionStatus::Accepted, Some(c.daniel)));
     let notes = ops::messages_about(&graph, "decision", name).await?;
     assert_eq!(notes.len(), 1);
-    assert_eq!(
-        (EntityId::from(notes[0].author()?), notes[0].content()?),
-        (c.triage, "Accepted: Daniel said yes".into())
-    );
+    assert_eq!((notes[0].author()?.id()?, notes[0].content()?), (c.triage, "Accepted: Daniel said yes".into()));
 
     // Declined likewise: the decider is the one who closed it, and the note is the triage agent's.
     ops::move_decision_for(&graph, c.triage, c.daniel, license, DecisionMove::Reject, "not yet").await?;
     let v: DecisionView = graph.get(license).await?;
     assert_eq!(
-        (v.status()?, v.decided_by()?.map(EntityId::from), v.closed_by()?.map(EntityId::from)),
+        (v.status()?, v.decided_by()?.map(|r| r.id()).transpose()?, v.closed_by()?.map(|r| r.id()).transpose()?),
         (DecisionStatus::Rejected, Some(c.daniel), Some(c.daniel))
     );
-    assert_eq!(EntityId::from(ops::messages_about(&graph, "decision", license).await?[0].author()?), c.triage);
+    assert_eq!(ops::messages_about(&graph, "decision", license).await?[0].author()?.id()?, c.triage);
 
     // The exported log names the person as the one who ruled, and the triage agent as the filer.
     let log = fwd_core::decision_log::render(&fwd_core::decision_log::entries(&graph).await?);
@@ -3836,7 +3836,7 @@ async fn decisions_route_to_their_filers_their_deciders_and_what_rests_on_them()
     )
     .await?;
     let av: MessageView = graph.get(answer).await?;
-    assert_eq!(av.decision()?.map(EntityId::from), Some(d), "a reply inherits the decision it is about");
+    assert_eq!(av.decision()?.map(|r| r.id()).transpose()?, Some(d), "a reply inherits the decision it is about");
 
     // What rests on the ruling: Alice's task, the triage agent's question and Daniel's own decision.
     let t = ops::create_task(&graph, c.implementer, task("Cap the retry delay")).await?;
@@ -3866,7 +3866,7 @@ async fn decisions_route_to_their_filers_their_deciders_and_what_rests_on_them()
     let reason = planned[0].originator["message_id"].as_str().unwrap().parse::<EntityId>()?;
     let rv: MessageView = graph.get(reason).await?;
     assert_eq!(rv.content()?, "Repealed: the transport retries now");
-    assert_eq!(dv.closed_reason_message()?.map(EntityId::from), Some(reason), "the decision names its reason");
+    assert_eq!(dv.closed_reason_message()?.map(|r| r.id()).transpose()?, Some(reason), "the decision names its reason");
     assert_eq!(serde_json::Value::from(rv.context()?)["move"], "repealed");
     // The reason is a comment on the decision too, whose filer (the triage agent) would hear it as
     // one; the triage agent rests something on the ruling, so the repeal already told it, with this

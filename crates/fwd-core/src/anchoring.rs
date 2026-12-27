@@ -35,7 +35,7 @@ const UNTRACKED_SCAN_LIMIT: usize = 500;
 /// How many renames are followed back through history before giving up.
 const RENAME_HOPS: usize = 8;
 
-/// What an anchor holds, as this module reads and writes it; see the `CodeAnchor` model.
+/// What an anchor holds, as this module reads and writes it; see the `CodeAnchor` component.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AnchorSpec {
     pub path: String,
@@ -50,7 +50,7 @@ pub struct AnchorSpec {
     pub basis_patch: Option<String>,
     pub pieces: Vec<Piece>,
     pub commit_sha: Option<String>,
-    /// The first cut's basis (the model's `blob_sha`): the HEAD blob a selection unchanged since
+    /// The first cut's basis (the component's `blob_sha`): the HEAD blob a selection unchanged since
     /// HEAD was mapped onto. Only anchors made before `basis_blob` existed have one.
     pub legacy_blob: Option<String>,
     pub anchored_text: String,
@@ -446,7 +446,8 @@ fn hunk_header(header: &str) -> Result<(usize, usize, usize)> {
 /// The anchor's identity (the proposal's section 3.1): `fwd-anchor:1:` and the SHA-256 of the
 /// repository entity's id, the path, the basis blob, the line range (empty for a whole-file
 /// anchor) and the columns (empty until columns exist), NUL-separated. The same lines of the same
-/// content in the same repository give the same key on any machine.
+/// content give the same key on any machine under one record of the repository; a repository
+/// recorded anew, as in another store, has another id and gives other keys.
 pub fn anchor_key(repo: &str, path: &str, basis_blob: &str, lines: Option<(i64, i64)>) -> String {
     let range = lines.map(|(start, end)| format!("{start}-{end}")).unwrap_or_default();
     let columns = "";

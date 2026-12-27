@@ -329,8 +329,8 @@ async fn an_agent_renames_itself_and_keeps_its_id_and_everything_that_refers_to_
     assert_eq!(renamed.display_name()?, "implementer-replication", "the display name, which was the name, follows");
     assert_eq!(ops::role_of(&renamed), Some(AgentRole::Implementer), "its role stays");
     assert_eq!(renamed.subject()?.as_deref(), Some(subject), "and so does the agent bound to it");
-    assert_eq!(EntityId::from(graph.get::<TaskView>(task).await?.created_by()?), one);
-    assert_eq!(EntityId::from(graph.get::<MessageView>(said).await?.author()?), one);
+    assert_eq!(graph.get::<TaskView>(task).await?.created_by()?.id()?, one);
+    assert_eq!(graph.get::<MessageView>(said).await?.author()?.id()?, one);
     let unread: Vec<EntityId> = ops::inbox(&graph, one, true).await?.iter().map(|n| n.id()).collect();
     assert_eq!(unread, vec![waiting], "its inbox is its own still");
     let content = graph.get::<MessageView>(mention).await?.content()?;

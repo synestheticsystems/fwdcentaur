@@ -1,4 +1,4 @@
-//! fwd-core: the Ankurah models and rules shared by the daemon (hosting the durable node that
+//! fwd-core: the Ankurah components and rules shared by the daemon (hosting the durable node that
 //! holds every project), the CLI (an ephemeral node) and the web UI (an ephemeral node in the
 //! browser). Everything with semantics lives here so clients, the daemon and tests run one
 //! implementation, and all of it reads and writes one project at a time, through
@@ -6,8 +6,8 @@
 //! which that module names. See docs/design/data-model.md.
 //!
 //! Features: `native` (default) adds the daemon client, the project directories and git-driven
-//! anchoring; `wasm` compiles the rest for the browser (crates/fwd-web); `uniffi` gives the models
-//! bindings for a Swift app.
+//! anchoring; `wasm` compiles the rest for the browser (crates/fwd-web); `uniffi` gives the
+//! components bindings for a Swift app.
 
 #[cfg(feature = "uniffi")]
 uniffi::setup_scaffolding!();
@@ -31,6 +31,8 @@ pub mod guidance;
 pub mod intentions;
 pub mod labels;
 pub mod live_read;
+#[cfg(feature = "native")]
+mod minted;
 pub mod model;
 pub mod naming;
 pub mod not_before;

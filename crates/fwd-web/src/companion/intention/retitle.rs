@@ -19,7 +19,7 @@
 use super::{placed, sent_to, stamp, write, Offer, Written};
 use crate::companion::Connected;
 use crate::keys;
-use ankurah::property::PropertyError;
+use ankurah::property::PropertyAccessError;
 use ankurah::EntityId;
 use fwd_core::intentions::{self, IntentionParts};
 use fwd_core::model::PlacementView;
@@ -259,8 +259,8 @@ pub fn Retitle(
 }
 
 /// The title of the intention `record` holds, as the record itself has it.
-fn title_of((_, (intention, _)): &(PlacementView, IntentionParts)) -> Result<String, PropertyError> {
-    intention.title()
+fn title_of((_, (_, title, ..)): &(PlacementView, IntentionParts)) -> Result<String, PropertyAccessError> {
+    title.title()
 }
 
 /// What a save did.

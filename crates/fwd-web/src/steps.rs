@@ -191,7 +191,7 @@ pub fn checked_with<I: Copy + Ord>(
 /// so that its resolve button says so. A message on no highlight checks none, and its button reads
 /// nothing more.
 pub fn checked_by_resolving(message: EntityId) -> Vec<EntityId> {
-    let highlight = store::message(message).and_then(|m| m.anchor().ok().flatten()).map(EntityId::from);
+    let highlight = store::message(message).and_then(|m| m.anchor().ok().flatten()).and_then(|r| r.id().ok());
     let Some(highlight) = highlight else { return Vec::new() };
     let first = anchor_row::first_thread(highlight).map(|m| m.id());
     checked_with(message, Some(highlight), first, edges(&store::relations_of(highlight)))
@@ -317,7 +317,7 @@ pub fn Steps(task: EntityId) -> impl IntoView {
     let may_remove = Memo::new(move |_| {
         let me = session::acting().get().map(|p| p.id());
         store::task(task)
-            .and_then(|t| Some(offers_remove(t.created_by().ok()?.into(), ops::assignee_of(&t).ok().flatten(), me)))
+            .and_then(|t| Some(offers_remove(t.created_by().ok()?.id().ok()?, ops::assignee_of(&t).ok().flatten(), me)))
             .unwrap_or(false)
     });
     // The step whose removal is open beneath its line, the reason written for it, whether to retire

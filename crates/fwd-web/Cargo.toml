@@ -8,7 +8,7 @@ publish = false
 
 # Its own workspace: this crate only ever targets wasm32-unknown-unknown (trunk builds it into
 # dist/, which `fwd` embeds), so the root workspace excludes it and `cargo build --workspace`
-# there stays native. Pins match the root workspace's Ankurah version exactly.
+# there stays native. Its Ankurah crates are of the root workspace's version exactly.
 [workspace]
 
 [features]
@@ -19,12 +19,15 @@ wallboard = ["dep:serde", "dep:unicode-width"]
 
 [dependencies]
 fwd-core = { path = "../fwd-core", default-features = false, features = ["wasm"] }
-ankurah = { git = "https://github.com/ankurah/ankurah", rev = "c8df01cc9354a1236d36443476baf7dc65f8ddee", features = ["derive", "wasm"] }
+# `stream`, Ankurah's default, is not asked for, as the root workspace asks for none of it; the page is
+# built with it all the same, since Ankurah's wasm socket client below turns it on whatever this line
+# asks.
+ankurah = { version = "0.10.2", default-features = false, features = ["core", "derive", "wasm"] }
 # Leptos reads Ankurah signals through the reactive_graph bridge (ReactiveGraphObserver), not
 # the React bindings: never turn on `ankurah/react` here.
-ankurah-signals = { git = "https://github.com/ankurah/ankurah", rev = "c8df01cc9354a1236d36443476baf7dc65f8ddee", features = ["reactive-graph"] }
-ankurah-websocket-client-wasm = { git = "https://github.com/ankurah/ankurah", rev = "c8df01cc9354a1236d36443476baf7dc65f8ddee" }
-ankurah-storage-indexeddb-wasm = { git = "https://github.com/ankurah/ankurah", rev = "c8df01cc9354a1236d36443476baf7dc65f8ddee" }
+ankurah-signals = { version = "0.10.2", features = ["reactive-graph"] }
+ankurah-websocket-client-wasm = "0.10.2"
+ankurah-storage-indexeddb-wasm = "0.10.2"
 leptos = { version = "0.8", features = ["csr"] }
 console_error_panic_hook = "0.1"
 wasm-bindgen = "0.2"

@@ -83,7 +83,7 @@ pub fn open(parent: EntityId, link: Link) -> Option<Query> {
 pub fn listing(parent: EntityId, link: Link, query: Option<&Query>) -> Listing<EntityId, Model, Link> {
     match link {
         Link::Comments => thread::from_messages(query, |m| {
-            let on_task = m.task().ok().flatten().map(EntityId::from) == Some(parent);
+            let on_task = m.task().ok().flatten().and_then(|r| r.id().ok()) == Some(parent);
             let answers_another = m.reply_to().ok().flatten().is_some();
             (on_task && !answers_another).then(|| Child {
                 id: m.id(),

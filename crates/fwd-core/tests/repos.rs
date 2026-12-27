@@ -8,7 +8,7 @@ use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::Result;
 use fwd_core::anchoring::git;
 use fwd_core::durable;
-use fwd_core::model::PlacementView;
+use fwd_core::model::{Placement, PlacementView};
 use fwd_core::ops::{self, repo_key};
 use fwd_core::project_graph::ProjectGraph;
 use serde_json::json;
@@ -65,7 +65,7 @@ async fn clones_and_worktrees_of_one_upstream_share_one_repo() -> Result<()> {
 
 /// A repository recorded with no default branch is still the one its upstream names: a checkout of
 /// that upstream gets it, and no second one is registered. (Until repositories moved onto the
-/// Commons' model, the lookup read only those with a default branch.)
+/// Commons' component, the lookup read only those with a default branch.)
 #[tokio::test]
 async fn a_repository_with_no_default_branch_is_found_by_its_upstream() -> Result<()> {
     let graph = project().await?;
@@ -75,13 +75,47 @@ async fn a_repository_with_no_default_branch_is_found_by_its_upstream() -> Resul
         remote_urls: Json::new(json!(["git@example.com:acme/simulator.git"])),
         default_branch: String::new(),
     };
-    let id = trx.create_placed(&recorded).await?.id();
+    let id = trx.create(&(Placement { project: trx.project() }, recorded)).await?.0.id();
     trx.commit().await?;
     let dir = tempfile::tempdir()?;
     let root = dir.path().join("simulator");
     init_repo(&root, Some("https://example.com/acme/simulator"))?;
     assert_eq!(ops::ensure_repo(&graph, &root).await?, id);
     assert_eq!(graph.all::<(PlacementView, RepositoryView)>().await?.len(), 1);
+    Ok(())
+}
+
+/// Two commands at once can each record one upstream, and no read promises an order: of the
+/// repositories that share one, a checkout of it gets the one with the least id, whichever was
+/// recorded first. The key of each anchor made in it holds that id, so that it is one for every
+/// caller.
+#[tokio::test]
+async fn of_two_repositories_of_one_upstream_a_checkout_gets_the_one_with_the_least_id() -> Result<()> {
+    let graph = project().await?;
+    let dir = tempfile::tempdir()?;
+    for (upstream, least_is_first) in [("simulator", true), ("compiler", false)] {
+        let recorded = async || {
+            let trx = graph.begin();
+            let repository = Repository {
+                name: upstream.into(),
+                remote_urls: Json::new(json!([format!("git@example.com:acme/{upstream}.git")])),
+                default_branch: "main".into(),
+            };
+            let id = trx.create(&(Placement { project: trx.project() }, repository)).await?.0.id();
+            // Left out of the store until its id is known, so that the two come in the order asked.
+            anyhow::Ok((id, trx))
+        };
+        let (a, b) = (recorded().await?, recorded().await?);
+        let (least, other) = if a.0 < b.0 { (a, b) } else { (b, a) };
+        let expected = least.0;
+        let in_order = if least_is_first { [least.1, other.1] } else { [other.1, least.1] };
+        for trx in in_order {
+            trx.commit().await?;
+        }
+        let root = dir.path().join(upstream);
+        init_repo(&root, Some(&format!("https://example.com/acme/{upstream}")))?;
+        assert_eq!(ops::ensure_repo(&graph, &root).await?, expected, "the least recorded first: {least_is_first}");
+    }
     Ok(())
 }
 

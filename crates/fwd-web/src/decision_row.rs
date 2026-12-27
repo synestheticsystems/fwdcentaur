@@ -36,7 +36,7 @@ pub fn open(parent: EntityId, link: Link) -> Option<Query> {
 pub fn listing(parent: EntityId, link: Link, query: Option<&Query>) -> Listing<EntityId, Model, Link> {
     match link {
         Link::DecisionComments => thread::from_messages(query, |m| {
-            let on_decision = m.decision().ok().flatten().map(EntityId::from) == Some(parent);
+            let on_decision = m.decision().ok().flatten().and_then(|r| r.id().ok()) == Some(parent);
             let answers_another = m.reply_to().ok().flatten().is_some();
             (on_decision && !answers_another).then(|| Child {
                 id: m.id(),
@@ -113,7 +113,7 @@ pub fn closing_section(id: EntityId) -> impl IntoView {
         let d = store::decision(id)?;
         let comments: Vec<DecisionComment> = store::messages()
             .iter()
-            .filter(|m| m.decision().ok().flatten().map(EntityId::from) == Some(id))
+            .filter(|m| m.decision().ok().flatten().and_then(|r| r.id().ok()) == Some(id))
             .filter_map(|m| DecisionComment::of(m).ok())
             .collect();
         why_it_closed(d.status().ok(), d.closed_reason().ok().flatten(), &comments)
@@ -127,8 +127,8 @@ pub fn closing_section(id: EntityId) -> impl IntoView {
 
 /// Who ruled on a decision and when, or who proposed it: "decided by dnorman, 2026-09-24".
 pub fn ruled(d: &DecisionView) -> String {
-    let author = d.author().ok().map(EntityId::from);
-    let decider = d.decided_by().ok().flatten().map(EntityId::from);
+    let author = d.author().ok().and_then(|r| r.id().ok());
+    let decider = d.decided_by().ok().flatten().and_then(|r| r.id().ok());
     let name = |p: Option<EntityId>| p.map(store::handle_of).unwrap_or_default();
     let day = d.decided().ok().flatten().or(d.created().ok()).map(decision_log::date).unwrap_or_default();
     match (d.status().ok(), decider) {

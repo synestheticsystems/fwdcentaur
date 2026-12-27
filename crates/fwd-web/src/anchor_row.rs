@@ -39,7 +39,7 @@ pub fn open(parent: EntityId, link: Link) -> Option<Query> {
 pub fn listing(parent: EntityId, link: Link, query: Option<&Query>) -> Listing<EntityId, Model, Link> {
     match link {
         Link::AnchorComments => thread::from_messages(query, |m| {
-            let on_anchor = m.anchor().ok().flatten().map(EntityId::from) == Some(parent);
+            let on_anchor = m.anchor().ok().flatten().and_then(|r| r.id().ok()) == Some(parent);
             let answers_another = m.reply_to().ok().flatten().is_some();
             (on_anchor && !answers_another).then(|| Child {
                 id: m.id(),
@@ -112,7 +112,7 @@ pub fn file_name(id: EntityId, version: &Version) -> Option<String> {
 
 /// The page's messages on the highlight `id`.
 fn messages_on(id: EntityId) -> Vec<MessageView> {
-    store::messages().into_iter().filter(|m| m.anchor().ok().flatten().map(EntityId::from) == Some(id)).collect()
+    store::messages().into_iter().filter(|m| m.anchor().ok().flatten().and_then(|r| r.id().ok()) == Some(id)).collect()
 }
 
 /// The first message of the first thread on the highlight `id` (`rules::first_thread`), from the

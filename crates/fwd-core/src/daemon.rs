@@ -430,15 +430,16 @@ async fn ephemeral_store() -> Result<SqliteStorageEngine> {
     SqliteStorageEngine::new(pool).await
 }
 
-/// Joins a new ephemeral node to the daemon `pf` names through `project`'s socket, waits until it
-/// is ready, and opens the project's graph. The node is ready once the daemon has answered its
-/// first queries (Ankurah's catalog of the models), for as long as that takes while the socket is
-/// open; a daemon that stops
-/// before answering them ends the wait with [`Lost`], within [`LOST_AFTER`]. Until 2026-09-30 that
-/// wait had no end: the socket client retried the old port and the queries waited for a daemon
-/// that had moved elsewhere, and a command caught there never ended (task tXSgMMXC). From the
-/// moment the node is ready, the client records every close of its socket, for a command that
-/// writes ([`Client::while_writing`]).
+/// Joins a new ephemeral node to the daemon `pf` names through `project`'s socket, within `timeout`,
+/// waits until it is ready, and opens the project's graph. The node is ready once the daemon has
+/// answered its first queries (Ankurah's catalog of the components) and it holds every definition
+/// they gave, which takes the command well under a second of a processor's time and so, where
+/// builds share the processors, several seconds by the clock: that wait has a bound of its own,
+/// [`READY_TIMEOUT`], and not the connection's. A daemon that stops before answering them ends it
+/// with [`Lost`], within [`LOST_AFTER`]. Until 2026-09-30 it had no end: the socket client retried
+/// the old port and the queries waited for a daemon that had moved elsewhere, and a command caught
+/// there never ended (task tXSgMMXC). From the moment the node is ready, the client records every
+/// close of its socket, for a command that writes ([`Client::while_writing`]).
 pub async fn connect(paths: &Paths, pf: &PortFile, project: &NamedProject, timeout: Duration) -> Result<Client> {
     let port = pf.port;
     let storage = ephemeral_store().await?;
@@ -451,12 +452,17 @@ pub async fn connect(paths: &Paths, pf: &PortFile, project: &NamedProject, timeo
         .await
         .map_err(|_| anyhow!("timed out connecting to the daemon on port {port}"))?
         .map_err(|e| anyhow!("daemon connection failed: {e}"))?;
-    tokio::time::timeout(timeout, node.system.wait_system_ready())
-        .await
-        .map_err(|_| anyhow!("timed out waiting for the daemon's system on port {port}"))?
-        .map_err(|e| anyhow!("the daemon's system is not ready: {e}"))?;
     let port_file = paths.port_file();
     let opened = async {
+        tokio::time::timeout(READY_TIMEOUT, node.wait_ready())
+            .await
+            .map_err(|_| {
+                anyhow!(
+                    "the daemon on port {port} did not answer this command's first queries within {}s",
+                    READY_TIMEOUT.as_secs()
+                )
+            })?
+            .context("this command's node did not become ready")?;
         let ctx = node.context_async(DEFAULT_CONTEXT).await?;
         ProjectGraph::open(ctx, project.id)
             .await
@@ -489,6 +495,10 @@ pub enum Autostart {
 }
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(3);
+/// How long a command waits for its node to be ready once it has joined the daemon ([`connect`]):
+/// longer than [`LOST_AFTER`], so that a daemon that went away is said to have, and this bound ends
+/// the wait for one alone that keeps the socket open and answers nothing.
+const READY_TIMEOUT: Duration = Duration::from_secs(60);
 const START_DEADLINE: Duration = Duration::from_secs(10);
 const POLL: Duration = Duration::from_millis(100);
 

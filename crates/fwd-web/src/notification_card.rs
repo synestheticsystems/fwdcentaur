@@ -86,7 +86,7 @@ pub fn place(n: &NotificationView) -> Place {
     match about(n) {
         Some((message, Model::Message)) => {
             let first = store::message(message)
-                .and_then(|m| m.thread().ok().flatten().or(m.reply_to().ok().flatten()).map(EntityId::from))
+                .and_then(|m| m.thread().ok().flatten().or(m.reply_to().ok().flatten()).and_then(|r| r.id().ok()))
                 .unwrap_or(message);
             Place { key: first, root: Some((first, Model::Message)) }
         }
@@ -222,7 +222,8 @@ fn parts_view(parts: Vec<Part>) -> Vec<AnyView> {
 /// lozenge of the highlight it is on.
 fn batch_view(batch: Batch) -> AnyView {
     let held: Vec<Held<EntityId>> = batch.items.iter().map(Held::from).collect();
-    let on = |message: EntityId| store::message(message).and_then(|m| m.anchor().ok().flatten()).map(EntityId::from);
+    let on =
+        |message: EntityId| store::message(message).and_then(|m| m.anchor().ok().flatten()).and_then(|r| r.id().ok());
     let entries = Memo::new(move |_| reason::batch_entries(&held, on));
     let comment =
         |message: EntityId| modes::draw(Mode::Embedded, Mode::ListItem, message, &Models::one(Model::Message));
@@ -257,7 +258,7 @@ fn batch_view(batch: Batch) -> AnyView {
 /// that recipient (`reason::reply_id`), then when and how urgent; and beneath it, for a batch, the
 /// items it holds.
 fn reason_line(me: EntityId, reader: EntityId, n: &NotificationView) -> AnyView {
-    let reply = n.recipient().ok().and_then(|recipient| reason::reply_id(n.id(), recipient.into(), Some(reader)));
+    let reply = n.recipient().ok().and_then(|recipient| reason::reply_id(n.id(), recipient.id().ok()?, Some(reader)));
     let t = n.notification_type().ok();
     let target: Value = n.target().map(Into::into).unwrap_or(Value::Null);
     let originator: Value = n.originator().map(Into::into).unwrap_or(Value::Null);
