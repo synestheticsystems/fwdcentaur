@@ -5,7 +5,7 @@ use ankurah::proto::{Event, Membership, Operation};
 use ankurah::{ComponentId, PropertyId, Value};
 
 use crate::carry::added::Added;
-use crate::carry::change::entries_of;
+use crate::carry::change::{entries_of, text_keys};
 use crate::carry::translation::Present;
 use crate::fwd::commons::Minted;
 use crate::fwd::Conversion;
@@ -20,11 +20,14 @@ pub struct Form {
     pub components: BTreeSet<ComponentId>,
     /// The kind of each last-writer-wins value, and none where it is cleared.
     pub values: BTreeMap<PropertyId, Option<Discriminant<Value>>>,
+    /// The keys of the collaborative texts, each the id of its property.
+    pub texts: BTreeSet<String>,
 }
 
 pub fn form(event: &Event) -> Form {
     let operations = event.operations();
     let entries = operations.backend_operations("lww").flat_map(entries_of);
+    let texts = operations.backend_operations("yrs").flat_map(|change| text_keys(&change.diff).unwrap());
     Form {
         operations: operations
             .0
@@ -36,6 +39,7 @@ pub fn form(event: &Event) -> Form {
             .collect(),
         components: operations.memberships().map(|Membership::Add(component)| *component).collect(),
         values: entries.map(|(property, value)| (property, value.as_ref().map(discriminant))).collect(),
+        texts: texts.collect(),
     }
 }
 

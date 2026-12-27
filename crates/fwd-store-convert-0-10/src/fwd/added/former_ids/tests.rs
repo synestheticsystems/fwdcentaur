@@ -83,9 +83,9 @@ fn one_that_is_made_has_the_form_of_one_that_fwd_made() {
     assert!(carried.iter().chain(&made).all(|form| *form == carried[0]), "{:?} and {:?}", carried[0], made[0]);
 }
 
-/// fwd reads those that a run makes beside those that it makes itself.
+/// fwd reads a former id through its struct, so one written through that struct is what a run's has to look like.
 #[test]
-fn one_that_is_made_has_the_form_of_one_that_fwd_on_the_new_format_makes() {
+fn one_that_is_made_has_the_form_of_one_written_through_fwds_struct() {
     let made = &FIXTURE.conversion.added.in_any_order[0];
     let of_fwd = on_a_copy(&FIXTURE.store(), |copy| async move {
         let node = durable::open(SqliteStorageEngine::open(&copy).await.unwrap()).await.unwrap();
