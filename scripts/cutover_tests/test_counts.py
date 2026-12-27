@@ -37,7 +37,8 @@ class CountsThatDiffer(CutoverTest):
         machine.faults = [f"{machine.old}:drops-a-relation-as-it-ends"]
         machine.start_daemon()
         ended = machine.cutover("forward")
-        line = rf"fewer relations than before the stop in {re.escape(PROJECT)}, 1 against 2\."
+        judged = "the judge passed every relation before the folders were exchanged"
+        line = rf"fewer relations than before the stop in {re.escape(PROJECT)}, 1 against 2\. .*; {judged}\n"
         self.assert_ended_well_with_a_line_to_read(machine, ended, NEW_PAIR, "new", line)
 
     def test_a_project_that_is_registered_after_the_first_count_fails_no_forward(self):
