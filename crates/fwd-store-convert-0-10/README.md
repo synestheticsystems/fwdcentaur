@@ -15,7 +15,10 @@ In fwd's source, `cargo build --release -p fwd-store-convert-0-10 -p fwd-store-j
 judge that it runs.
 
 Stop the daemon that serves the folder first, and keep it stopped: what is looked at when the tool
-starts is no lock.
+starts is no lock. Where the tool is run by itself, and not by `scripts/cutover.py`, run no `fwd` command on the folder
+either, from the start of the conversion to its end: a command starts a daemon where it finds none, and can register a
+project in `projects.toml` without any. The new folder can lack what such a command wrote, with
+nothing said of it (step 6).
 
 ```
 fwd-store-convert-0-10 --from <data folder> --to <a data folder that is not there>
@@ -36,13 +39,14 @@ makes the new data folder. Nothing gets the name `--to` before all of this is do
    answer, and none is run twice: a run that begins anew makes another copy.
 3. The new store is written and read back, and the other files are laid beside it.
 4. The judge passes the new folder, having read these two stores, and its maps are the ones made here. It is a
-   program of its own that shares nothing with this one.
+   program of its own that shares nothing with this one. It has no time limit: one that hangs is waited for until a
+   signal ends the run, which then leaves nothing but its report, as below.
 5. A copy of the new store is left in the report, for what looks into the store as it was made: a daemon writes
    into the one that it serves.
 6. The former folder is as it was: every file has the SHA-256 it had, and nothing has a database of it open. The
    folder is looked through for that before its files are read again, and once more after, then by their names
-   alone. What is written into a file after it was read, with no new name beside it, is not seen, so whoever runs
-   this keeps the daemon stopped until the end.
+   alone. What is written into a file after it was read, with no new name beside it, is not seen, nor is anything
+   that is written after that last look.
 
 A run that fails, or that SIGINT, SIGTERM or SIGHUP asks to end, leaves nothing but its report: it ends every
 program that it started and removes what it made. One that is killed can leave the copy at
