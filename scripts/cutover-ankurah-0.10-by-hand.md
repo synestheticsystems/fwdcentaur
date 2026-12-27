@@ -6,7 +6,7 @@ crash, a power cut) it undoes nothing, and an undo can fail too. What it said la
 
 | It said | What stands on this Mac | Go on at |
 | --- | --- | --- |
-| that a path `exists already`, or that one `is missing, so there is nothing to go back to` | What stood there before the run, which began nothing. | [When a run refuses to begin](#when-a-run-refuses-to-begin) |
+| that a path `exists already`, or that one `is missing, so there is nothing to go back to`; or, on a line with no time before it, another reason not to begin, such as `does not run` or `no daemon answers through` | What stood there before the run, which began nothing. | [When a run refuses to begin](#when-a-run-refuses-to-begin) |
 | `nothing was changed, and the daemon was not stopped`, or `nothing is switched over` | The folder and the `fwd` from before the run. | [When a run undid itself](#when-a-run-undid-itself) |
 | `FAILED AFTER THE SWITCH` | The pair that the run was to put in place, with its daemon at work. | [When it failed after the switch](#when-it-failed-after-the-switch) |
 | `THE UNDO FAILED`, or none of these, since it was killed | The screen does not say. | Steps 1 to 3, which follow, and then [a kill during `forward`](#a-kill-during-forward) or [during `back`](#a-kill-during-back) |
@@ -81,10 +81,15 @@ Which build a binary is, its SHA-256 says: `forward` printed those of the instal
 
 ## When a run refuses to begin
 
-It says that a path `exists already`, or that one `is missing, so there is nothing to go back to`. It changed
-nothing, and the daemon was not stopped. An earlier run has left the names so, and the folder that it speaks of
-can be the original, `$data.c8df01cc` as well as `$data.ankurah-0.10`. Move nothing and remove nothing before
-the look of [step 3](#3-look-into-each-folder). Then go by the first row that fits what it shows:
+It changed nothing, and the daemon was not stopped. Most of its reasons say themselves what is to be mended:
+that a program `does not run`, that `no daemon answers through` the runtime folder, or what is wrong with the
+folder for the report. Mend that, and run the same command again. Where it goes on with
+`name a folder for the report that does not`, only the `--report` is taken: give another.
+
+It is another matter where it says that a path `exists already`, or that one
+`is missing, so there is nothing to go back to`. An earlier run has left the names so, and the folder that it
+speaks of can be the original, `$data.c8df01cc` as well as `$data.ankurah-0.10`. Move nothing and remove nothing
+before the look of [step 3](#3-look-into-each-folder). Then go by the first row that fits what it shows:
 
 | The look shows | What that is | What is done |
 | --- | --- | --- |
@@ -94,9 +99,6 @@ the look of [step 3](#3-look-into-each-folder). Then go by the first row that fi
 | the converted folder at `$data`, and the old `$fwd` | A `forward` that was cut off between the folders and the binary. | [Finish `forward`](#finish-forward) or [undo `forward`](#undo-forward), then [the check](#check-what-the-daemon-hosts). |
 | the original at `$data`, and the new `$fwd` | A `back` that was cut off so. | [Finish `back`](#finish-back), then [the check](#check-what-the-daemon-hosts). |
 | anything else | | Change nothing, and ask. |
-
-Where it goes on with `name a folder for the report that does not`, only the `--report` is taken: give another.
-Any other refusal of this sort says itself what is to be mended.
 
 ## When a run undid itself
 

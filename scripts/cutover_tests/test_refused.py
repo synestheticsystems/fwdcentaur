@@ -27,7 +27,9 @@ class RunsRefused(CutoverTest):
                     program.write_text("#!/bin/sh\nexit 3\n")
                     if broken == "missing":
                         program.unlink()
-                    self.assert_refused_with_the_daemon_at_work(machine, machine.cutover("forward"), 1, f"{program} does not run")
+                    ended = machine.cutover("forward")
+                    self.assert_refused_with_the_daemon_at_work(machine, ended, 1, f"{program} does not run")
+                    self.assert_said_as_the_steps_by_hand_have_it("does not run", ended.said)
                     program.write_bytes(whole)
                     program.chmod(0o755)
 
@@ -75,6 +77,7 @@ class RunsRefused(CutoverTest):
                 self.daemon = None
                 ended = machine.cutover(direction)
                 self.assert_refused_with_the_daemon_at_work(machine, ended, 1, f"no daemon answers through {machine.runtime} (no daemon is answering)")
+                self.assert_said_as_the_steps_by_hand_have_it("no daemon answers through", ended.said)
             with self.subTest(direction=direction, answers="the daemon of another folder"):
                 machine = self.machine("ankurah-0.10", DIRECTIONS[direction][0])
                 another = machine.data.with_name(f"{machine.data.name}.another")
