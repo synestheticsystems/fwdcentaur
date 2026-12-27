@@ -9,6 +9,8 @@ use ankurah_commons::records::Closed;
 use anyhow::{anyhow, Result};
 use fwd_core::daemon::{self, Autostart, Client};
 use fwd_core::memories::PlacedMemory;
+use fwd_core::model::PrincipalKind;
+use fwd_core::ops;
 use fwd_core::project::{NamedProject, Paths};
 use serde_json::{json, Value};
 use std::io::Write;
@@ -391,6 +393,26 @@ fn a_memory_that_is_not_the_readers_says_so_before_anything_else() -> Result<()>
     let said = (&let_go["handle"], &let_go["detached_by_handle"], &let_go["reason"]);
     assert_eq!(said, (&json!("impl-sam"), &json!("lead-ines"), &json!("the retry it was for is merged")));
     assert_eq!((&read["touches"]["count"], &read["touches"]["last"][0]["by_handle"]), (&json!(1), &json!("impl-sam")));
+    Ok(())
+}
+
+/// Whoever names whom to take a memory off by a name that an agent and a person of the project share is
+/// told of the two, not that no id starts so, though the name could be the start of one; the id of one
+/// names it.
+#[tokio::test]
+async fn a_memory_is_detached_from_neither_of_two_that_share_the_name_given() -> Result<()> {
+    let s = Scratch::new()?;
+    let sams = s.memory(SAM, RETRY)?;
+    ops::ensure_principal(&s.client().await?.graph, "impl-sam", "", PrincipalKind::Human, None).await?;
+    let shown = s.json(&s.widgets, None, &["memory", "show", &sams])?;
+    let sam = shown["attached_to"][0]["id"].as_str().ok_or_else(|| anyhow!("no principal in {shown}"))?;
+
+    let refused = s.refused(None, &["memory", "detach", "--reason", "merged", "--from", "impl-sam", &sams])?;
+    assert!(refused.contains("2 principals of this project are named `impl-sam`"), "{refused}");
+    assert_eq!(s.listed(SAM, &[])?, std::slice::from_ref(&sams));
+    let by_id = ["memory", "detach", "--reason", "merged", "--from", short(sam), &sams];
+    let detached = s.json(&s.widgets, None, &by_id)?;
+    assert_eq!(detached[0]["detached_from"], json!([{"id": sam, "handle": "impl-sam"}]));
     Ok(())
 }
 

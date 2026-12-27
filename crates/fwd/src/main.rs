@@ -4165,13 +4165,18 @@ async fn principal_for(app: &App, handle: Option<&str>) -> Result<EntityId> {
 }
 
 /// The principal `named` names, for an argument that takes one of any project: by name, one of this
-/// project's principals; by id, whole or its start, one of any project's.
+/// project's principals; by id, whole or its start, one of any project's. An id of another project's
+/// is sought only where nobody here has the name: one that several here share, and a read that failed,
+/// are refused as they are.
 async fn principal_anywhere(app: &App, named: &str) -> Result<EntityId> {
-    let named = named.trim_start_matches('@');
-    match principal_for(app, Some(named)).await {
-        Ok(here) => Ok(here),
-        Err(_) if ops::may_start_an_id(named) => app.id(named, &[Kind::Principal]).await,
-        Err(none) => Err(none),
+    let named = naming::bare(named);
+    if named == "me" {
+        return Ok(app.me);
+    }
+    match naming::principal_named(app.graph(), named, None).await? {
+        Some(here) => Ok(here.id()),
+        None if ops::may_start_an_id(named) => app.id(named, &[Kind::Principal]).await,
+        None => bail!(no_principal_named(named)),
     }
 }
 
