@@ -9,7 +9,8 @@ same records. No call can be made in a folder that holds the file `broken-worktr
 STAND_IN_FAULTS makes one build fail in a named way, as `<build>:<fault>`. Of a call that CALLS names,
 `hangs-at-<call>` has it answer and then not end, and `fails-at-<call>` has it do nothing but end with an
 error; `hangs-once-at-<call>` and `fails-once-at-<call>` do so the first time alone. `ends-the-daemon-at-<call>`
-has the daemon end as the first such call begins, which then starts another as any call does where none answers. With
+has the daemon end as the first such call begins, which then starts another as any call does where none answers.
+`stops-once-it-listens` has the daemon end as one does that is asked to stop as soon as it listens. With
 `starts-another-at-<call>` a second daemon, which has none of these faults, is at work on the data folder
 from the first such call on, through the runtime folder that STAND_IN_ANOTHER_RUNTIME names. Once another folder
 has the name of its own, that one writes a project's checkouts by the path that it began with, as fwd's do."""
@@ -239,6 +240,8 @@ def serve():
         if not faulty("silent"):
             signal.signal(signal.SIGTERM, end)  # which ends it at once until it listens, as it does fwd's daemon
             write_port_file({"pid": os.getpid(), "build": BUILD, "projects": projects})
+        if faulty("stops-once-it-listens"):
+            end()
         while os.path.exists(runtime):  # a scratch machine that is gone needs no daemon
             if writes_checkouts and os.stat(data).st_ino != served:
                 write_checkouts(projects[0]["id"])
