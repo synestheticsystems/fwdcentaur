@@ -238,7 +238,7 @@ fn settle(here: &Route, named: RouteChoice, kept: Option<ScopeChoice>) -> Settle
 /// route's; for a route that names none the page's own, `kept`, until the page has put it in the
 /// route, so that a page reached by such a route lists by it at once; and `for_now` where the read
 /// of an id the route names failed, of its scope, or of its task or decision while the page has no
-/// choice yet, and where the page has none because the project's relations did not load.
+/// choice yet, and where the page has none because a list it would pick from did not load.
 fn lists_by(named: RouteChoice, kept: Option<ScopeChoice>, for_now: Option<ScopeChoice>) -> Option<ScopeChoice> {
     match named {
         RouteChoice::Named(named) => Some(named),
@@ -274,17 +274,18 @@ pub struct PageScope {
     pub linked: Memo<Option<ScopeChoice>>,
 }
 
-/// Keeps the page's scope choice as the route changes, and answers the choice the page showing
-/// lists by and the one its links carry ([`PageScope`]), on every page. A choice the route names is
-/// the page's from then on, once the page can tell which scope it is ([`RouteChoice`]). A route of the four pages that names none takes the page's choice, which the
-/// page puts in it in place of the route that named none, without a new step in the browser's
-/// history, so a reload and a link copied from the address bar keep it; while the page has none
-/// yet, it picks the one it opens on ([`start_on`]) once the daemon has answered the standing
-/// queries (their first answer, from the browser's own storage, which starts empty, would say the
-/// project had no scopes) and for the id the route names. Where the read of an id the page waits
-/// for failed, it lists by [`opening_scope`], and keeps that nowhere, until the read is made again
-/// as the connection comes back; and so where it would pick from the project's relations and they did
-/// not load, until they have. Called once, by the shell.
+/// Keeps the page's scope choice as the route changes, and answers the choice the page showing lists
+/// by and the one its links carry ([`PageScope`]), on every page. A choice the route names is the
+/// page's from then on, once the page can tell which scope it is ([`RouteChoice`]). A route of the
+/// four pages that names none takes the page's choice, which the page puts in it in place of the
+/// route that named none, without a new step in the browser's history, so a reload and a link copied
+/// from the address bar keep it; while the page has none yet, it picks the one it opens on
+/// ([`start_on`]) once the daemon has answered the standing queries (their first answer, from the
+/// browser's own storage, which starts empty, would say the project had no scopes) and for the id
+/// the route names. Where the read of an id the page waits for failed, it lists by
+/// [`opening_scope`], and keeps that nowhere, until the read is made again as the connection comes
+/// back; and so where it would pick from a list of the project's that did not load
+/// ([`FailedLists`]), until it has. Called once, by the shell.
 pub fn follow(route: ArcRwSignal<Route>) -> PageScope {
     let kept = RwSignal::from(kept());
     // What the page lists by where a read its choice waits for failed ([`lists_by`]).
@@ -306,11 +307,11 @@ pub fn follow(route: ArcRwSignal<Route>) -> PageScope {
             Settle::FillIn(choice) => route::replace(here.with_scope(choice)),
             Settle::Pick => {
                 if store::standing_loaded() {
-                    // Read here and not within `scope_of`, whose reads are untracked, so that the page
-                    // picks again once the relations have loaded.
-                    let relations = store::relations_answer();
+                    // Read here and not within `scope_of` or `opening`, whose reads are untracked, so that
+                    // the page picks again once a list that failed has loaded.
+                    let failed = FailedLists::read();
                     let scope_of = |named| untrack(|| scope_of(named));
-                    match start_on(&here, store::names_now, &relations, scope_of, opening) {
+                    match start_on(&here, store::names_now, failed, scope_of, opening) {
                         Start::Waits => {}
                         Start::ForNow(choice) => for_now.set(Some(choice)),
                         Start::On(choice) => {
@@ -353,6 +354,41 @@ impl RouteRecord {
     }
 }
 
+/// Which of the project's lists that a page's opening choice is made from did not load
+/// (`store::standing_loaded` counts a failure as an answer). A choice made without one of them may be
+/// another than the page would have opened on, so the page lists by it only for now.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct FailedLists {
+    tasks: bool,
+    scopes: bool,
+    relations: bool,
+    decisions: bool,
+}
+
+impl FailedLists {
+    /// As the page's standing queries stand: read inside a closure, which then runs again when one of
+    /// these fails or loads.
+    fn read() -> FailedLists {
+        let failed = |answer| matches!(answer, Answer::Failed(_));
+        FailedLists {
+            tasks: failed(store::tasks_answer()),
+            scopes: failed(store::scopes_answer()),
+            relations: failed(store::relations_answer()),
+            decisions: failed(store::decisions_answer()),
+        }
+    }
+
+    /// Whether the page may open on another choice than [`opening_scope`] gives now once these have
+    /// loaded, its route naming `named`: that choice is made from the tasks, the scopes and the
+    /// relations, and a decision that says no scope may be one the page has yet to read.
+    fn may_change_the_opening(self, named: Option<RouteRecord>) -> bool {
+        self.tasks
+            || self.scopes
+            || self.relations
+            || (self.decisions && matches!(named, Some(RouteRecord::Decision(_))))
+    }
+}
+
 /// Where a page starts whose route names no choice, the page having none yet ([`start_on`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Start {
@@ -372,26 +408,25 @@ enum Start {
 /// record has now (`names_now`, `store::names_now`). It waits while the daemon has yet to answer
 /// for the id, and where the id is one a record had before it was renumbered: the shell is putting
 /// the route that names the record in place of this one. Where the read of the id failed, the list
-/// shows by `opening` meanwhile, since that read says nothing of the list. So it does where the
-/// query of the project's relations failed (`relations`, `store::relations_answer`), unless the route
-/// names a decision that says its scope itself: a task is worked in a scope by a relation, so without
-/// them every task seems to be worked in none, and `opening` misses the acting principal's own work.
-/// A scope that a person chooses before then is in the route, and the page takes it from there
-/// ([`settle`]).
+/// shows by `opening` meanwhile, since that read says nothing of the list. So it does where a list
+/// that `opening` is made from did not load (`failed`), unless the record the route names says its
+/// scope all the same. A task says it by its relations, without which it seems to be worked in none; a
+/// decision says it itself. A scope that a person chooses before then is in the route, and the page
+/// takes it from there ([`settle`]).
 fn start_on(
     here: &Route,
     names_now: impl FnOnce(EntityId) -> NamesNow,
-    relations: &Answer,
+    failed: FailedLists,
     scope_of: impl FnOnce(RouteRecord) -> Option<ScopeChoice>,
     opening: impl FnOnce() -> ScopeChoice,
 ) -> Start {
-    let relations_failed = matches!(relations, Answer::Failed(_));
-    let on_opening = if relations_failed { Start::ForNow } else { Start::On };
-    let Some(named) = RouteRecord::named_by(here) else { return on_opening(opening()) };
+    let named = RouteRecord::named_by(here);
+    let on_opening = if failed.may_change_the_opening(named) { Start::ForNow } else { Start::On };
+    let Some(named) = named else { return on_opening(opening()) };
     match names_now(named.id()) {
         NamesNow::Record(now) if now == named.id() => {
             let scope = match named {
-                RouteRecord::Task(_) if relations_failed => None,
+                RouteRecord::Task(_) if failed.relations => None,
                 _ => scope_of(named),
             };
             scope.map_or_else(|| on_opening(opening()), Start::On)
@@ -483,10 +518,9 @@ fn starting_scope(scopes: &[ScopeFacts], working: &[(i64, EntityId)]) -> ScopeCh
 mod tests {
     use super::ScopeChoice::{self, *};
     use super::{
-        links_carry, lists_by, name, start_on, starting_scope, Keeps, RouteChoice, RouteRecord, ScopeFacts, Settle,
-        Start,
+        links_carry, lists_by, name, start_on, starting_scope, FailedLists, Keeps, RouteChoice, RouteRecord,
+        ScopeFacts, Settle, Start,
     };
-    use crate::followed::Answer;
     use crate::route::{Route, ScopePanel};
     use crate::store::NamesNow;
     use ankurah::EntityId;
@@ -606,7 +640,7 @@ mod tests {
     /// told `names_now` of the id the route names: else on scope 1.
     fn starts(here: &Route, names_now: NamesNow) -> Start {
         assert_eq!(settle(here, None), Settle::Pick, "{}", here.hash());
-        start_on(here, |_| names_now, &Answer::NotHeld, scope_of, || Scope(id(1)))
+        start_on(here, |_| names_now, FailedLists::default(), scope_of, || Scope(id(1)))
     }
 
     /// A page loaded on an address written before the renumbering, which names a task or a decision
@@ -642,7 +676,8 @@ mod tests {
             assert_eq!(starts(&here, NamesNow::Record(nothing)), Start::On(Scope(id(1))), "{}", here.hash());
         }
         for here in [Route::tasks(None, None), Route::NewTask { scope: None }, Route::question(id(20))] {
-            let start = start_on(&here, |_| panic!("asked about an id"), &Answer::NotHeld, scope_of, || Scope(id(1)));
+            let start =
+                start_on(&here, |_| panic!("asked about an id"), FailedLists::default(), scope_of, || Scope(id(1)));
             assert_eq!(start, Start::On(Scope(id(1))), "{}", here.hash());
         }
     }
@@ -658,28 +693,40 @@ mod tests {
         assert_eq!(starts(&Route::task(id(20)), NamesNow::Record(id(20))), Start::On(Scope(id(2))));
     }
 
-    /// Where the project's relations did not load, every task seems to be worked in no scope, and no
-    /// scope to have anybody's work under way in it. The list shows all the same, by a choice the page
-    /// does not keep, and the page opens where it would have once they have loaded. The scope a
-    /// decision is attached to is in the decision, and is no relation.
+    /// Where a list the page opens by did not load, the choice made without it may be the wrong one: with
+    /// no relations every task seems to be worked in no scope, with no tasks nobody has work under way,
+    /// and with no scopes none is active. The page lists by the choice all the same and does not keep it,
+    /// and opens where it would have once the list has loaded. A record the page holds that says its
+    /// scope has the page open on it, whatever else is missing: a decision says it itself, and a task by
+    /// its relations.
     #[test]
-    fn relations_that_did_not_load_hold_back_no_list_and_settle_no_choice_made_from_them() {
+    fn a_list_that_did_not_load_holds_back_no_list_and_settles_no_choice_made_without_it() {
         let start =
-            |here: &Route, relations: &Answer| start_on(here, NamesNow::Record, relations, scope_of, || Scope(id(1)));
-        let failed = Answer::Failed("the daemon could not answer".into());
+            |here: &Route, failed: FailedLists| start_on(here, NamesNow::Record, failed, scope_of, || Scope(id(1)));
+        let loaded = FailedLists::default();
+        let tasks = FailedLists { tasks: true, ..loaded };
+        let scopes = FailedLists { scopes: true, ..loaded };
+        let relations = FailedLists { relations: true, ..loaded };
+        let decisions = FailedLists { decisions: true, ..loaded };
         let on_the_graph = Route::Graph { task: Some(id(20)), scope: None };
-        for (here, once_loaded) in [
-            (Route::task(id(20)), Scope(id(2))),
-            (Route::task(id(21)), NoScope),
-            (on_the_graph, Scope(id(2))),
-            (Route::decision(id(31)), Scope(id(1))),
-            (Route::tasks(None, None), Scope(id(1))),
-            (Route::question(id(20)), Scope(id(1))),
+        for (here, once_loaded, waits_for) in [
+            (Route::tasks(None, None), Scope(id(1)), vec![tasks, scopes, relations]),
+            (Route::question(id(20)), Scope(id(1)), vec![tasks, scopes, relations]),
+            // The page may lack the record itself, of which it then knows no scope.
+            (Route::task(id(50)), Scope(id(1)), vec![tasks, scopes, relations]),
+            (Route::decision(id(31)), Scope(id(1)), vec![tasks, scopes, relations, decisions]),
+            (Route::task(id(20)), Scope(id(2)), vec![relations]),
+            (Route::task(id(21)), NoScope, vec![relations]),
+            (on_the_graph, Scope(id(2)), vec![relations]),
+            (Route::decision(id(30)), Scope(id(3)), vec![]),
         ] {
-            assert_eq!(start(&here, &failed), Start::ForNow(Scope(id(1))), "{}", here.hash());
-            assert_eq!(start(&here, &Answer::NotHeld), Start::On(once_loaded), "{}", here.hash());
+            assert_eq!(start(&here, loaded), Start::On(once_loaded), "{}", here.hash());
+            for failed in [tasks, scopes, relations, decisions] {
+                let start_now =
+                    if waits_for.contains(&failed) { Start::ForNow(Scope(id(1))) } else { Start::On(once_loaded) };
+                assert_eq!(start(&here, failed), start_now, "{} {failed:?}", here.hash());
+            }
         }
-        assert_eq!(start(&Route::decision(id(30)), &failed), Start::On(Scope(id(3))));
     }
 
     /// A person chooses a scope in the header while the daemon has yet to answer for the id the

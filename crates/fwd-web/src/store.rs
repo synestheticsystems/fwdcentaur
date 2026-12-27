@@ -370,6 +370,11 @@ pub fn tasks_answer() -> Answer {
     standing_answer(&task_records(store()).listed)
 }
 
+/// What the page can say of a scope that [`scopes`] does not hold, as [`messages_answer`] says it.
+pub fn scopes_answer() -> Answer {
+    standing_answer(&scope_records(store()).listed)
+}
+
 /// What the page can say of a principal that [`principals`] does not hold, as [`messages_answer`] says it.
 fn principals_answer() -> Answer {
     standing_answer(&principal_records(store()).listed)
