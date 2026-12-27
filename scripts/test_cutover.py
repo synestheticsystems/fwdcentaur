@@ -168,6 +168,16 @@ class RunsRefused(CutoverTest):
                 taken.mkdir()
                 self.assert_refused_with_the_daemon_at_work(machine, machine.cutover("forward"), 1, f"{taken} exists already")
                 taken.rmdir()
+        (machine.home / "way-in").symlink_to(machine.data)
+        for report, reason in (
+            (machine.home / "nowhere/report", f"{machine.home / 'nowhere'} is no folder"),
+            (machine.data / "report", "lies in a folder that this run reads or moves"),
+            (machine.home / "way-in/report", "lies in a folder that this run reads or moves"),
+            (machine.path("data.new"), "lies in a folder that this run reads or moves"),
+        ):
+            with self.subTest(report=report):
+                self.assert_refused_with_the_daemon_at_work(machine, machine.cutover("forward", report=report), 1, reason)
+                self.assertFalse(report.exists())
 
     def test_the_judge_and_the_report_are_asked_for_by_the_hop_that_takes_them_and_by_no_other(self):
         for hop, reason in (("ankurah-0.10", "needs --judge and --report"), ("one-store", "takes neither --judge nor --report")):

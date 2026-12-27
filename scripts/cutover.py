@@ -348,8 +348,14 @@ def forward(machine, hop, staged, converter, backups, judge, report):
     for path in (converted, old_rest, old_binary):
         if path.exists():
             raise SystemExit(f"{path} exists already; move it aside first")
-    if report is not None and report.exists():
-        raise SystemExit(f"{report} exists already; name a folder for the report that does not")
+    if report is not None:
+        # The hop's tool refuses such a folder too, and by then the daemon is stopped.
+        if os.path.lexists(report):
+            raise SystemExit(f"{report} exists already; name a folder for the report that does not")
+        if not report.parent.is_dir():
+            raise SystemExit(f"{report.parent} is no folder, so the report cannot be made in it; name another for the report")
+        if any(report.resolve().is_relative_to(folder.resolve()) for folder in (machine.data, converted, old_rest)):
+            raise SystemExit(f"{report} lies in a folder that this run reads or moves; name another for the report")
     given = [binary for binary in (staged, converter, judge) if binary is not None]
     for binary in given:
         if not runs(binary):
