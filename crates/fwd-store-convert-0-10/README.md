@@ -67,14 +67,15 @@ Each file and folder has the permissions of the former one.
 ## The report
 
 Its folder can be read by its owner alone. It names records by their ids and says how many there are of
-what, and holds nothing of what a record says, but for the copy of the store, and for `old-build.txt` where the
-old build had something left to carry over.
+what. Of what a record says it holds three things: each word under a property that fwd reads one of a fixed set
+from, now or in an earlier event, whatever string stands there; what the old build answered, in `old-build.txt`,
+where it had something left to carry over; and the copy of the store.
 
 | File | Holds |
 | --- | --- |
 | `report.txt` | what the store holds, what is carried and what is not, the records of each kind in each project as they are and as they will be, the holds, the messages, and whatever was met that is carried and should be known of |
 | `record-map.tsv`, `event-map.tsv` | the new id of every record and every event that is carried |
-| `not-carried.tsv` | every other record, with the reason, and the id that the new store has in its place, if it has one |
+| `not-carried.tsv` | every other record, with the reason, and the id that the Commons gives for it now, if it gives one. The new store has a definition of that id only where fwd writes its component or a carried record is in it, and no kind of edge |
 | `counts.tsv` | the counts that a judgment of the conversion makes too |
 | `refusals.txt` | where the run failed, each thing it failed for. Where the folder itself is refused the tables are not there |
 | `old-build.txt` | what the old build answered for each project, and how its daemon started and ended |
@@ -169,8 +170,9 @@ All of it is looked for before the store is refused, and the refusal says each s
 the new id of each record and event. It writes no store. An event keeps its nonce, its time, its place
 among the others and the order of what it does. What the format forces is changed: a creation event names
 no system root, an unknown author has another number, and so every id is another, wherever an event names
-a component, a property, a record or a parent. An id inside a JSON value is changed where a string is that
-id and nothing else; one in running text stays as it was typed.
+a component, a property, a record or a parent. A record's id inside a JSON value is changed where a string is
+that id and nothing else, and an event's stays there and is counted. An id in running text stays as it was
+typed.
 
 The plan (`carry::translation::plan`) says what must be known of one application's store: which records are not carried,
 which definitions another takes the place of, which properties' values move, a last-writer-wins string to a
@@ -223,11 +225,11 @@ them. The engine names a component's table and its columns once, at their first 
 where it finds no definition. Then each record's rows are written anew, in the order of rows, from the state that
 the store holds, which stays as it is to the byte: Ankurah's own tool takes a store only where each state is the
 one that a replay of the record's events gives. That tool replays events by their ids where they did not know of
-each other, and the import gives them in the order the old store wrote them, so a text that two of them changed
-can come out in other bytes. The state of a record whose events the two orders put differently is therefore the
-one that a new node, in memory, gives when it has them in the tool's order (`carry::new_store::replay`), and its
-events stay in the order they were imported in. What is added comes last, the comments in the order of their
-holds' times: a list that goes by a table has them after what was there.
+each other, and the import gives them by generation and, within one, in the order the old store wrote them, so a
+text that two of them changed can come out in other bytes. The state of a record whose events the two orders put
+differently is therefore the one that a new node, in memory, gives when it has them in the tool's order
+(`carry::new_store::replay`), and its events stay in the order they were imported in. What is added comes last, the
+comments in the order of their holds' times: a list that goes by a table has them after what was there.
 
 The store is then read back through the engine. It must hold the events that were written and no others, each
 record with the head and the components that its events give, and as many records and events as were counted

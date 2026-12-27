@@ -1,5 +1,7 @@
 //! The report of a run: a folder of its own, which only its owner can read. It names records by their ids
-//! and says how many there are of what, and holds nothing of what a record says.
+//! and says how many there are of what. Of what a record says it holds each word under a property that fwd
+//! reads one of a fixed set from, whatever string stands there, and what is in [`OLD_BUILD`] and in the copy of
+//! the new store.
 
 mod run;
 mod store_copy;
@@ -28,8 +30,8 @@ pub const TEXT: &str = "report.txt";
 pub const REFUSALS: &str = "refusals.txt";
 /// The table of the Commons' definitions, for the judge.
 pub const DEFINITIONS: &str = "definitions.tsv";
-/// What the old build of fwd answered. It alone can hold what a record says, where that build had something left
-/// to carry over.
+/// What the old build of fwd answered, which can hold what a record says where that build had something left to
+/// carry over.
 pub const OLD_BUILD: &str = "old-build.txt";
 /// What of a run another on the same folder does not give again: the programs, the stores and the times.
 pub const RUN: &str = "run.txt";

@@ -119,9 +119,9 @@ fn a_record_whose_row_is_put_in_its_place_keeps_the_bytes_that_its_events_gave_i
     }
 }
 
-/// The events are imported in the order that the former store has them in, and Ankurah's own tool replays them in
-/// one that goes by their ids. Each of these stores has its ids, and what the one order gives in other bytes than
-/// the other is the state that the tool looks for.
+/// The events are imported by generation and, within one, in the order in which the former store wrote them, and
+/// Ankurah's own tool replays them in one that goes by their ids. Each of these stores has its ids, and what the one
+/// order gives in other bytes than the other is the state that the tool looks for.
 #[test]
 fn a_text_that_two_writers_changed_without_knowing_of_each_other_is_as_a_replay_gives_it() {
     let (mut in_both_orders, mut in_other_bytes) = (BTreeSet::new(), 0);
