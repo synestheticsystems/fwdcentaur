@@ -8,6 +8,8 @@ use fwd_core::daemon::{self, Autostart, Client};
 use fwd_core::model::{PrincipalKind, TaskView};
 use fwd_core::ops::{self, CreateTask};
 use std::path::PathBuf;
+use std::process::Command;
+use std::time::Duration;
 
 /// Where the store is, and where the signpost to it stands.
 const STORE: &str = "store-0.10.sqlite";
@@ -62,8 +64,7 @@ impl Folder {
     /// The titles of the project's tasks, once a task titled `title` is added.
     async fn titles_with(&self, title: &str) -> Result<Vec<String>> {
         let client = self.hosted().await?;
-        let me = ops::ensure_principal(&client.graph, "ines", "Ines", PrincipalKind::Human, None).await?;
-        ops::create_task(&client.graph, me, CreateTask { title: title.into(), ..Default::default() }).await?;
+        add_task(&client, title).await?;
         let tasks = client.graph.all::<TaskView>().await?;
         let mut titles = Vec::new();
         for task in &tasks {
@@ -74,6 +75,12 @@ impl Folder {
         assert!(daemon::stop(&self.paths).await?);
         Ok(titles)
     }
+}
+
+async fn add_task(client: &Client, title: &str) -> Result<()> {
+    let me = ops::ensure_principal(&client.graph, "ines", "Ines", PrincipalKind::Human, None).await?;
+    ops::create_task(&client.graph, me, CreateTask { title: title.into(), ..Default::default() }).await?;
+    Ok(())
 }
 
 #[test]
@@ -254,8 +261,9 @@ fn a_store_of_the_former_format_beside_projects_own_stores_is_refused_as_the_for
     folder.is_refused(&["is a store of the format before Ankurah 0.10", "the converter is not in this build"])
 }
 
-/// A daemon killed between making its store and writing the signpost, or while it wrote the
-/// signpost's draft, leaves a store with nothing at the former name.
+/// A start that ends between making its store and writing the signpost, or while it writes the
+/// signpost's draft, leaves a store with nothing at the former name. The test makes that folder from
+/// one whose daemon was told to stop.
 #[tokio::test]
 async fn a_store_without_its_signpost_is_hosted_and_given_one() -> Result<()> {
     let folder = Folder::new()?;
@@ -264,6 +272,29 @@ async fn a_store_without_its_signpost_is_hosted_and_given_one() -> Result<()> {
     folder.put("store.sqlite.tmp", "fwd sto")?;
     assert_eq!(folder.titles_with("second").await?, ["first", "second"]);
     folder.has_its_store_and_signpost()
+}
+
+/// A daemon that is killed, or whose machine loses power, leaves its last writes in the write-ahead log
+/// beside the store. The next one hosts the folder with them, also where the signpost is not there.
+#[tokio::test]
+async fn a_store_whose_daemon_was_killed_is_hosted_with_the_writes_in_its_log() -> Result<()> {
+    for signposted in [true, false] {
+        let folder = Folder::new()?;
+        let client = folder.hosted().await?;
+        add_task(&client, "first").await?;
+        assert!(Command::new("kill").args(["-9", &client.pf.pid.to_string()]).status()?.success());
+        drop(client);
+        while daemon::daemon_alive(&folder.paths)? {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        assert!(std::fs::metadata(folder.at(&format!("{STORE}-wal")))?.len() > 0, "the writes are in the log");
+        if !signposted {
+            std::fs::remove_file(folder.at(SIGNPOST))?;
+        }
+        assert_eq!(folder.titles_with("second").await?, ["first", "second"]);
+        folder.has_its_store_and_signpost()?;
+    }
+    Ok(())
 }
 
 /// A command that starts the daemon on a folder it refuses says that the daemon ended and where its

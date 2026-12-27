@@ -116,6 +116,7 @@ async fn a_backup_taken_while_the_daemon_writes_restores_every_project_as_it_was
     // counted when it finished, is counted by now.
     let after = written.get();
     let taken = printed(&output)?;
+    assert!(taken.get("folder_refused").is_none(), "a store with writes in its log is hosted: {taken}");
     let backup = PathBuf::from(taken["backup"].as_str().expect("the backup's folder"));
     assert_eq!(backup.parent(), Some(root.path().join("data-backups").canonicalize()?.as_path()), "{taken}");
     let names: Vec<&str> =
