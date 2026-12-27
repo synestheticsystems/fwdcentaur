@@ -22,3 +22,43 @@ where
     minted::bind(&node.context_async(DEFAULT_CONTEXT).await?).await.context("binding the Commons' components")?;
     Ok(node)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ankurah_storage_sqlite::SqliteStorageEngine;
+    use rusqlite::{Connection, OpenFlags};
+    use std::collections::BTreeSet;
+
+    /// A new store holds the definition of each of the Commons' components that fwd writes once its node
+    /// is handed out, before anything is read from it or written to it. The daemon's own reads would
+    /// install some of them later, so what a client meets there (tests/first_writer.rs of the command)
+    /// does not show that each is bound here.
+    #[tokio::test]
+    async fn a_node_is_handed_out_with_each_of_the_commons_components_bound() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("fwd.sqlite");
+        let _node = open(SqliteStorageEngine::open(&path).await?).await?;
+        let store = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let mut read = store.prepare("SELECT name FROM _ankurah_model")?;
+        let defined = read.query_map([], |row| row.get(0))?.collect::<rusqlite::Result<BTreeSet<String>>>()?;
+        let written = [
+            "AcceptanceCriteria",
+            "Attribution",
+            "Closed",
+            "Created",
+            "Description",
+            "Edited",
+            "Intention",
+            "Labels",
+            "Message",
+            "Priority",
+            "Quotation",
+            "Reason",
+            "Repository",
+            "Title",
+        ];
+        assert_eq!(defined, written.map(String::from).into());
+        Ok(())
+    }
+}

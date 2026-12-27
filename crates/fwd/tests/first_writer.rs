@@ -3,8 +3,9 @@
 //! or a property's as it stores a record of it waits one second for each, in case the name is on its
 //! way, and then names the table or the column by an id for as long as the store lasts. A client's
 //! own definition of a component the Commons mint never reaches the daemon, so the daemon knows them
-//! only because it binds them before anyone joins it (`fwd_core::durable`). What a wait leaves
-//! behind is read here from the daemon's store, and not a time, which a loaded machine stretches.
+//! because it binds each before anyone joins it (`fwd_core::durable`, where that is tested: routing's
+//! standing query of messages would install `Message` and `Created` too). What a wait leaves behind is
+//! read here from the daemon's store, and not a time, which a loaded machine stretches.
 
 mod common;
 
