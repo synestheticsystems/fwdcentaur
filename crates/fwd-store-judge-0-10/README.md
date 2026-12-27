@@ -148,8 +148,10 @@ for the comments of holds.
 ## What may differ
 
 - **Old records without a partner**: the old system's root; the definitions and the kinds of edge that the
-  Commons minted; the definitions and declarations of the eighteen properties of fwd's that moved; and the
-  record of a conversation that was undone. Each is listed with its reason, and one that holds more than its
-  reason accounts for is a fault.
+  Commons minted; the definitions of the eighteen properties of fwd's that moved, each with its own component's
+  declaration of it; and the record of a conversation that was undone. Each is listed with its reason, and one that
+  holds more than its reason accounts for is a fault: one with a second event or in a second component, a definition
+  that moved whose event writes more than the definition, and a conversation, which can have many events, that holds
+  what was not made for one.
 - **The order of the rows** in a component's table is counted and listed, and fails nothing. So are the former
   ids and the comments of holds that stand before what was there.

@@ -1,5 +1,7 @@
 use crate::findings::Check;
-use crate::store::{BuiltInComponent, Component, Entries, Event, Id, Operation, Origin, Property};
+use crate::store::{
+    BuiltInComponent, BuiltInProperty, Component, Entries, Event, Id, Operation, Origin, Property, Value,
+};
 use crate::test_stores::carried::{
     carried, creation, entries, faults, own_property, record, text_written, Events, OLD, TABLE,
 };
@@ -80,4 +82,48 @@ fn a_task_that_says_it_was_undone_and_is_no_conversation_must_be_carried() {
     assert_eq!(faults(&old, &carried(&old).store()), [].into());
     let found = faults(&old, &carried(&OLD).store());
     assert_eq!(found, [Check::EntryMissing, Check::PresentValueMissing].into());
+}
+
+/// The definition by which a property's one component declares it.
+fn declaration_of(property: Id) -> Id {
+    let mut declarations = OLD.catalog.declarations.iter();
+    *declarations.find(|(_, declaration)| declaration.property == Some(property)).unwrap().0
+}
+
+#[test]
+fn a_moved_definition_whose_one_event_holds_more_than_the_definition_is_a_fault() {
+    let title = own_property(&OLD, "task", "title");
+    let declaration = declaration_of(title);
+    let status = Property::Defined(own_property(&OLD, "task", "status"));
+    let what = own_property(&OLD, "task", "what");
+    let another_name = (BuiltInProperty::Name, Value::Text("heading".to_owned()));
+    let optional = (BuiltInProperty::Optional, Value::Bool(true));
+    for (definition, (key, before)) in [(title, another_name), (declaration, optional)] {
+        let mut with_a_value = Events::of(&OLD);
+        assert!(entries(with_a_value.event(definition)).insert(status, None).is_none());
+        let mut with_a_text = Events::of(&OLD);
+        let edit = Operation::Edits(vec![text_written(what, "Mend the rail")]);
+        with_a_text.event(definition).operations.push(edit);
+        // Of two values under one key the first is nowhere but in the event.
+        let mut with_a_value_before = Events::of(&OLD);
+        let change = Operation::Changes(vec![[(Property::BuiltIn(key), Some(before))].into()]);
+        with_a_value_before.event(definition).operations.insert(0, change);
+        for (more, old) in [("a value", with_a_value), ("a text", with_a_text), ("a value before", with_a_value_before)]
+        {
+            let found = faults(&old.store(), &carried(&OLD).store());
+            assert_eq!(found, [Check::RecordNotCarriedHoldsMore].into(), "{more} in {definition}");
+        }
+    }
+}
+
+#[test]
+fn a_declaration_of_a_moved_property_by_another_component_must_be_carried() {
+    let title = own_property(&OLD, "task", "title");
+    let scope = OLD.catalog.labelled("scope").next().unwrap();
+    let mut old = Events::of(&OLD);
+    let mut second = Event { operations: old.event(declaration_of(title)).operations.clone(), ..creation(Id([9; 32])) };
+    entries(&mut second).insert(Property::BuiltIn(BuiltInProperty::Model), Some(Value::Reference(scope)));
+    old.events.push(second);
+    let found = faults(&old.store(), &carried(&OLD).store());
+    assert_eq!(found, [Check::OldRecordWithoutPartner, Check::OldEventWithoutPartner].into());
 }

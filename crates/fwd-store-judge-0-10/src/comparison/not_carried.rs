@@ -17,7 +17,8 @@ pub enum Reason {
     /// The new store has the Commons' present mint instead.
     MintedDefinition,
     MintedKindOfEdge,
-    /// A property of fwd's own whose values stand under another component's now, or its declaration.
+    /// A property of fwd's own whose values stand under another component's now, or its own component's declaration
+    /// of it.
     MovedDefinition,
     /// The record of a conversation that its session was undone from, which nothing reads.
     UndoneSessionRecord,
@@ -80,7 +81,9 @@ pub fn records_not_carried(old: &Store, table: &DefinitionTable) -> BTreeMap<Id,
     let moved: BTreeSet<Id> = moved_properties(old).collect();
     not_carried.extend(moved.iter().map(|id| (*id, Reason::MovedDefinition)));
     for (id, declaration) in &old.catalog.declarations {
-        if declaration.property.is_some_and(|property| moved.contains(&property)) {
+        let property = declaration.property.filter(|property| moved.contains(property));
+        let definition = property.and_then(|property| old.catalog.properties.get(&property));
+        if definition.is_some_and(|definition| definition.component == declaration.component) {
             not_carried.insert(*id, Reason::MovedDefinition);
         }
     }
@@ -114,8 +117,31 @@ fn is_system_root(old: &Store, record: &Record) -> bool {
 fn holds_no_more(old: &Store, record: &Record, reason: Reason) -> bool {
     match reason {
         Reason::UndoneSessionRecord => is_a_conversation_alone(old, record),
-        _ => record.events.len() == 1 && record.components.len() == 1,
+        Reason::MovedDefinition => is_a_definition_alone(old, record),
+        // The root is told by all that it holds, and the id of what was minted is the hash of its creation event.
+        Reason::SystemRoot | Reason::MintedDefinition | Reason::MintedKindOfEdge => {
+            record.events.len() == 1 && record.components.len() == 1
+        }
     }
+}
+
+/// Whether the record is the definition of a property, or a declaration, and nothing else: one event, which adds it
+/// to the one component, writes each of that component's properties once, and writes no text.
+fn is_a_definition_alone(old: &Store, record: &Record) -> bool {
+    use BuiltInProperty as Key;
+    let events: Vec<_> = old.events_of(record).collect();
+    let [creation] = events[..] else { return false };
+    let components: Vec<_> = creation.memberships().collect();
+    let properties: &[Key] = match components[..] {
+        [Component::BuiltIn(BuiltInComponent::Property)] => {
+            &[Key::Name, Key::MintedFor, Key::Backend, Key::ValueType, Key::TargetModel]
+        }
+        [Component::BuiltIn(BuiltInComponent::Declaration)] => &[Key::Model, Key::Property, Key::Optional],
+        _ => return false,
+    };
+    let written = creation.entries().map(|(property, _)| *property);
+    written.eq(properties.iter().map(|property| Property::BuiltIn(*property)))
+        && creation.text_changes().next().is_none()
 }
 
 /// Whether the record is a conversation's and nothing else: in the one component of these, with no event that writes
