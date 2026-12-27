@@ -1,8 +1,8 @@
 use super::*;
 use crate::carry::c8df01cc::shapes::Id32;
 use crate::carry::translation::Refusal as NotCarried;
-use crate::fwd::made_store::{id, number, string, Given, MadeStore};
 use crate::fwd::Refusal;
+use crate::testing::made_store::{id, number, string, Given, MadeStore};
 
 /// An anchor on these lines of the fixture's repository, with this key.
 fn anchor(store: &mut MadeStore, key: &str, others: &[Given]) -> Id32 {

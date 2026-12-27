@@ -1,8 +1,8 @@
 use super::*;
 use crate::carry::c8df01cc::survey::PropertyDef;
-use crate::converted::FIXTURE;
 use crate::fwd::commons::Minted;
-use crate::fwd::made_store::MadeStore;
+use crate::testing::converted::FIXTURE;
+use crate::testing::made_store::MadeStore;
 
 /// What refuses the fixture's store once `alter` has changed its definition of `place`, or once it has none.
 fn refused_with(place: &Place, alter: Option<fn(&mut PropertyDef)>) -> Vec<Refusal> {

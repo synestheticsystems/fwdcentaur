@@ -3,7 +3,7 @@ use std::fs;
 use tempfile::TempDir;
 
 use super::*;
-use crate::fixture;
+use crate::testing::fixture;
 
 /// Opens the fixture's store once `alter` has changed it.
 fn opened_after(alter: impl FnOnce(&Connection)) -> Result<(TempDir, OldStore), StoreError> {

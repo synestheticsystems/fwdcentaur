@@ -3,12 +3,12 @@
 
 use std::collections::HashSet;
 
-use super::new_ids::NewIds;
 use super::value::records_named;
 use crate::carry::c8df01cc::shapes::{ModelId, Operation, PropertyId, Value};
 use crate::carry::c8df01cc::survey::{memberships_of, Record};
 use crate::carry::change::text_keys;
-use crate::carry::plan::NewDefinition;
+use crate::carry::translation::new_ids::NewIds;
+use crate::carry::translation::plan::NewDefinition;
 
 /// The records, by their place in the survey, whose new ids the creation event of `record` needs. What
 /// cannot be told is left out: the translation of the event refuses it.
@@ -54,7 +54,7 @@ fn needs(ids: &NewIds, record: &Record) -> Vec<usize> {
 }
 
 /// The carried records by their place in the survey, each after those its creation event needs.
-pub(super) fn in_order(ids: &NewIds) -> Vec<usize> {
+pub(in crate::carry::translation) fn in_order(ids: &NewIds) -> Vec<usize> {
     let carried = (0..ids.survey.records.len()).filter(|nth| ids.is_carried(&ids.survey.records[*nth].id));
     each_after_its_needs(carried, |nth| needs(ids, &ids.survey.records[nth]))
 }

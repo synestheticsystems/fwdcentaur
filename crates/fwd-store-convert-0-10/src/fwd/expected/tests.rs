@@ -2,10 +2,10 @@ use super::bound::LIMITS;
 use super::*;
 use crate::carry::c8df01cc::shapes::Id32;
 use crate::carry::translation::AbsentReference;
-use crate::converted::FIXTURE;
-use crate::fixture;
-use crate::fwd::made_store::{id, json, number, string, MadeStore};
 use crate::fwd::{Conversion, Refusal};
+use crate::testing::converted::FIXTURE;
+use crate::testing::fixture;
+use crate::testing::made_store::{id, json, number, string, MadeStore};
 
 #[test]
 fn the_fixtures_new_store_is_what_is_carried_with_what_is_made() {

@@ -9,7 +9,7 @@ use std::process::ExitStatus;
 
 use serde::Deserialize;
 
-use crate::program::{in_words, Program, Running, Waiting};
+use crate::programs::{in_words, Program, Running, Waiting};
 use crate::report::{Report, ReportError, ACCOUNTS_OF_THE_RECORDS, DEFINITIONS};
 use crate::stop::Stop;
 

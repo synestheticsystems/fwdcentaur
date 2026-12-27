@@ -7,14 +7,12 @@
 //! component, property, reference and parent is named by its new id. The nonce, the time, the generation,
 //! the order of operations and every other value of an event are its own.
 
-mod creations;
 mod events;
+mod findings;
 mod history;
-mod met;
 mod new_ids;
+pub mod plan;
 mod present;
-mod refusal;
-mod value;
 
 use std::collections::HashMap;
 
@@ -24,14 +22,14 @@ use ankurah::EntityId;
 use self::events::Events;
 use self::history::Arrivals;
 use self::new_ids::NewIds;
+use self::plan::Plan;
 use super::c8df01cc::shapes::Id32;
 use super::c8df01cc::store::StoredEvent;
 use super::c8df01cc::survey::{Record, Survey};
-use super::plan::Plan;
 
-pub use met::{AbsentReference, IdsInValues, Met, MissingValue, Tie};
+pub use findings::met::{AbsentReference, IdsInValues, Met, MissingValue, Tie};
+pub use findings::refusal::{Refusal, Refusals, Refused, Role};
 pub use present::Present;
-pub use refusal::{Refusal, Refusals, Refused, Role};
 
 #[derive(Debug)]
 pub struct Translation {
@@ -106,7 +104,7 @@ impl Translation {
         };
         // Every creation event, and then the others, which can name any record: so what names a record finds
         // its new id, unless that record is refused.
-        for nth in creations::in_order(&ids) {
+        for nth in events::creations::in_order(&ids) {
             let record = &survey.records[nth];
             if let Some(new_id) = carry(&ids, record, record.genesis()) {
                 ids.records.insert(record.id, new_id);

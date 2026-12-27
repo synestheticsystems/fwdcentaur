@@ -5,7 +5,7 @@ use ankurah::Value as New;
 use sha2::{Digest, Sha256};
 
 use crate::carry::c8df01cc::shapes::{PropertyId, Value as Old};
-use crate::carry::plan::{ValuesAfter, WorkOut};
+use crate::carry::translation::plan::{ValuesAfter, WorkOut};
 use crate::fwd::former::kinds::Kind;
 use crate::fwd::former::own::Own;
 

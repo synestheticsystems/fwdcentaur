@@ -5,7 +5,7 @@ use old::{Clock, ModelId};
 use super::*;
 use crate::carry::c8df01cc::made::{add, batch as old_batch, change, set};
 use crate::carry::change::WrittenText;
-use crate::carry::plan::{Moved, NewDefinition};
+use crate::carry::translation::plan::{Moved, NewDefinition};
 
 const TEXT: u8 = 1;
 

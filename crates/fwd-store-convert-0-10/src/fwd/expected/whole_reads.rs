@@ -132,7 +132,7 @@ fn is_array_of_strings(value: &Value) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::converted::FIXTURE;
+    use crate::testing::converted::FIXTURE;
 
     /// The plan has each record brought into all of them. This is what would tell if it no longer did.
     #[test]

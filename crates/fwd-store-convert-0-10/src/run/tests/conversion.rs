@@ -6,10 +6,10 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 
 use super::*;
 use crate::carry::c8df01cc::shapes::Id32;
-use crate::converted::{tables, Converted, FIXTURE, UNMARKED};
 use crate::files::folder::STORE_SIGNPOST;
 use crate::fwd::commons::table::TABLE;
-use crate::stand_in::StandIn;
+use crate::testing::converted::{tables, Converted, FIXTURE, UNMARKED};
+use crate::testing::stand_in::StandIn;
 
 /// A copy of a folder with what a run on it is given.
 struct Asked {

@@ -1,7 +1,7 @@
 use super::*;
 use crate::carry::c8df01cc::survey::Unknown;
-use crate::fwd::made_store::{id, json, string, MadeStore};
 use crate::fwd::Refusal;
+use crate::testing::made_store::{id, json, string, MadeStore};
 
 #[test]
 fn every_component_and_every_word_of_the_fixture_is_known() {

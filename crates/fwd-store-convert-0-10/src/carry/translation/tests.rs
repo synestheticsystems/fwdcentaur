@@ -17,7 +17,7 @@ use super::*;
 use crate::carry::c8df01cc::made::{text, Made};
 use crate::carry::c8df01cc::shapes as old;
 use crate::carry::change::last_writer_wins;
-use crate::carry::plan::Plan;
+use crate::carry::translation::plan::Plan;
 
 /// A plan that says no more than that the system root is not carried.
 fn root_aside(root: Id32) -> Plan {

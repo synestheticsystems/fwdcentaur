@@ -3,7 +3,7 @@
 use old::{Clock, ModelId};
 
 use super::*;
-use crate::carry::plan::{ComesWith, Constant, Moved, NewDefinition};
+use crate::carry::translation::plan::{ComesWith, Constant, Moved, NewDefinition};
 
 const EDITED: u8 = 1;
 const EDITOR: u8 = 2;

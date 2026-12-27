@@ -72,8 +72,8 @@ mod tests {
     use super::*;
     use crate::carry::c8df01cc::made::{add, batch, set, text};
     use crate::carry::c8df01cc::shapes::Id32;
-    use crate::fwd::made_store::{string, MadeStore};
     use crate::fwd::Refusal;
+    use crate::testing::made_store::{string, MadeStore};
 
     fn told(store: &MadeStore) -> Option<String> {
         let survey = store.survey();

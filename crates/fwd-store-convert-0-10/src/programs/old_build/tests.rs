@@ -7,8 +7,8 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use tempfile::TempDir;
 
 use super::*;
-use crate::fixture::{self, everything_in, everything_inside};
-use crate::stand_in::StandIn;
+use crate::testing::fixture::{self, everything_in, everything_inside};
+use crate::testing::stand_in::StandIn;
 
 const HARBOR: &str = "6f1c2a90-3b5d-4c7e-8a21-0d9e4b7c5f13";
 const ORCHARD: &str = "b24e7d08-95a1-4f36-9c60-7e18d3a2f54b";

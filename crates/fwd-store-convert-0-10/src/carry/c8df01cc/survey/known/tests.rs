@@ -1,7 +1,7 @@
 use super::*;
 use crate::carry::c8df01cc::made::Made;
 use crate::carry::c8df01cc::shapes::SystemModel;
-use crate::fixture;
+use crate::testing::fixture;
 
 fn node_made(label: &str) -> ComponentName {
     ComponentName::NodeMade(label.into())

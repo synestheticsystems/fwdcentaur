@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::path::PathBuf;
 
-use crate::fwd::checkouts::Checkouts;
+use crate::fwd::former::checkouts::Checkouts;
 
 pub fn text(checkouts: &BTreeMap<PathBuf, Checkouts>) -> String {
     let mut text = String::from(

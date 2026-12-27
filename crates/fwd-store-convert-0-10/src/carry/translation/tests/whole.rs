@@ -7,8 +7,8 @@ use ankurah::core::property::backend::{PropertyBackend, YrsBackend};
 
 use super::*;
 use crate::carry::c8df01cc::shapes::EventBody;
-use crate::carry::plan::HoldsIds;
-use crate::fixture;
+use crate::carry::translation::plan::HoldsIds;
+use crate::testing::fixture;
 
 /// The root of the store, which is not carried, and the ids that its references name and it does not hold.
 fn plan_for(survey: &Survey) -> Plan {

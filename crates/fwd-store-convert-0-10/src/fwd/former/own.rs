@@ -68,7 +68,7 @@ impl<'a> Own<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fwd::made_store::MadeStore;
+    use crate::testing::made_store::MadeStore;
 
     /// What refuses the catalog of the store, of which there is one thing.
     fn refusal(store: &MadeStore) -> Refusal {

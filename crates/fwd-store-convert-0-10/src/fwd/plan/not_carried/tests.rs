@@ -1,7 +1,7 @@
 use super::*;
 use crate::carry::c8df01cc::shapes::Value;
 use crate::carry::translation::{Refusal as InAnEvent, Refused};
-use crate::fwd::made_store::{id, json, number, string, MadeStore};
+use crate::testing::made_store::{id, json, number, string, MadeStore};
 
 #[test]
 fn each_reason_has_the_records_and_the_events_that_the_fixture_has_of_it() {

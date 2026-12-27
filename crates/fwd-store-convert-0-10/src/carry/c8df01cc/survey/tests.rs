@@ -5,7 +5,7 @@ use rusqlite::{params, Connection};
 use super::*;
 use crate::carry::c8df01cc::made::{bytes, encode_lww_state, Made};
 use crate::carry::c8df01cc::shapes::*;
-use crate::fixture;
+use crate::testing::fixture;
 
 /// The property that the component labelled `label` declares as `name`.
 fn property(survey: &Survey, label: &str, name: &str) -> PropertyId {

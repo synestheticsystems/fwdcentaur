@@ -10,7 +10,7 @@ use ankurah_commons::records::{
 
 use crate::carry::c8df01cc::shapes::{Id32, Value as Old};
 use crate::carry::c8df01cc::survey::Declaration;
-use crate::carry::plan::{ComesWith, Constant, Moved, NewDefinition};
+use crate::carry::translation::plan::{ComesWith, Constant, Moved, NewDefinition};
 use crate::fwd::commons::{component, property, Minted};
 use crate::fwd::former::kinds::{Kind, PLACEMENT, PROJECT_OF};
 use crate::fwd::former::own::Own;

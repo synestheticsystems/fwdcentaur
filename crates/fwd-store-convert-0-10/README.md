@@ -162,7 +162,7 @@ no system root, an unknown author has another number, and so every id is another
 a component, a property, a record or a parent. An id inside a JSON value is changed where a string is that
 id and nothing else; one in running text stays as it was typed.
 
-The plan (`carry::plan`) says what must be known of one application's store: which records are not carried,
+The plan (`carry::translation::plan`) says what must be known of one application's store: which records are not carried,
 which definitions another takes the place of, which properties' values move, a last-writer-wins string to a
 collaborative text among them, which components an event adds beside another or with the first value of a
 property, which strings hold ids, and which ids name nothing. Where values or a component go is given by the new id, or by the old one of a
@@ -227,11 +227,10 @@ At the end SQLite checks the file, which is then the whole store: no write-ahead
 | `src/carry` | reading a store of one format, translating its events to another, and writing the new store. It names nothing of fwd's or of the Commons': what must be known of fwd's store is given to it as data |
 | `src/fwd` | what must be known of fwd's store: what it kept (`former`), what the Commons has (`commons`), the plan, what is added (`added`), and what the new store will hold (`expected`) |
 | `src/files.rs` | the files that a run is given and makes: what a data folder must be, what becomes of its files, and the folders a run makes beside it (`files/folder.rs`), and what is true of any SQLite file (`files/sqlite.rs`) |
-| `src/old_build.rs` | that the old build has nothing left to carry over |
-| `src/judge.rs` | what is required of the judge |
-| `src/program.rs`, `src/stop.rs` | the programs that a run starts, and how it is asked to end |
-| `src/run.rs` | the steps of a run, in their order |
-| `src/report.rs` | the files of the report |
+| `src/programs.rs` | the programs that a run is given and starts: that the old build has nothing left to carry over (`programs/old_build.rs`), and what is required of the judge (`programs/judge.rs`) |
+| `src/run.rs`, `src/stop.rs` | the steps of a run, in their order, and how it is asked to end |
+| `src/report.rs` | the files of the report, and what it says to a person (`report/text`) |
+| `src/testing.rs` | what the tests of several modules run on and with |
 
 The tests read the folders in `crates/fixtures/store-c8df01cc`, whose README says what each holds. In the place of
 the old build and of the judge they run the scripts in `tests/stand-ins`.

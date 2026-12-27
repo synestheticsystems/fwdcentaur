@@ -1,6 +1,6 @@
 use super::*;
-use crate::fixture;
-use crate::fwd::made_store::{id, string, MadeStore};
+use crate::testing::fixture;
+use crate::testing::made_store::{id, string, MadeStore};
 
 /// The other project of the store.
 fn another_project(store: &MadeStore) -> Id32 {

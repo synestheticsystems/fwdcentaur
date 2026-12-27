@@ -4,10 +4,10 @@ use super::*;
 use crate::carry::c8df01cc::shapes::{Id32, Value as Old};
 use crate::carry::change::entries_of;
 use crate::carry::translation::Present;
-use crate::converted::{Converted, FIXTURE, UNMARKED};
-use crate::fixture::{self, ToldHold};
 use crate::fwd::added::tests::form;
-use crate::fwd::made_store::{id, string, MadeStore};
+use crate::testing::converted::{Converted, FIXTURE, UNMARKED};
+use crate::testing::fixture::{self, ToldHold};
+use crate::testing::made_store::{id, string, MadeStore};
 
 /// The two folders whose stores are converted, each with its conversion and what its README tells.
 fn told() -> [(&'static Converted, Vec<ToldHold>); 2] {

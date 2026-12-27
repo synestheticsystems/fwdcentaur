@@ -2,7 +2,6 @@
 //! and what a build of it on Ankurah 0.10.2 must find.
 
 mod added;
-pub mod checkouts;
 pub mod commons;
 pub mod expected;
 pub mod former;
@@ -98,7 +97,5 @@ impl Conversion {
     }
 }
 
-#[cfg(test)]
-pub(crate) mod made_store;
 #[cfg(test)]
 mod tests;

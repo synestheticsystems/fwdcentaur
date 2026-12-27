@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use tempfile::TempDir;
 
-use crate::program::Program;
+use crate::programs::Program;
 
 /// One of them in a folder of its own.
 pub struct StandIn {

@@ -1,5 +1,8 @@
 //! The programs that a run is given and starts.
 
+pub mod judge;
+pub mod old_build;
+
 use std::env;
 use std::io;
 use std::os::unix::process::{CommandExt, ExitStatusExt};

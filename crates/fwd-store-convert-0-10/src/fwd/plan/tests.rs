@@ -11,10 +11,10 @@ use ankurah_commons::records::{
 
 use super::*;
 use crate::carry::c8df01cc::shapes::{ModelId, PropertyId, Value};
-use crate::carry::plan::{Moved, NewDefinition};
-use crate::fixture;
+use crate::carry::translation::plan::{Moved, NewDefinition};
 use crate::fwd::commons::{component, property};
-use crate::fwd::made_store::MadeStore;
+use crate::testing::fixture;
+use crate::testing::made_store::MadeStore;
 
 fn plan_of(store: &MadeStore) -> Plan {
     let own = Own::of(&store.fixture.catalog).unwrap();

@@ -65,7 +65,7 @@ mod tests {
     use super::*;
     use crate::carry::c8df01cc::made::{change, Made};
     use crate::carry::c8df01cc::shapes::{BackendOperation, Clock, Operation, PropertyId as Old, Value as OldValue};
-    use crate::carry::plan::Plan;
+    use crate::carry::translation::plan::Plan;
     use crate::carry::translation::Translation;
 
     #[test]

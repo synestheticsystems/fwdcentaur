@@ -5,10 +5,10 @@ use std::collections::{HashMap, HashSet};
 use ankurah::proto::{SystemComponent, SystemProperty};
 use ankurah::{ComponentId, EntityId, PropertyId, ValueType};
 
-use super::refusal::{Refusal, Role};
+use super::findings::refusal::{Refusal, Role};
 use crate::carry::c8df01cc::shapes::{self as old, Id32};
 use crate::carry::c8df01cc::survey::{PropertyDef, Survey};
-use crate::carry::plan::{Moved, NewDefinition, Plan};
+use crate::carry::translation::plan::{Moved, NewDefinition, Plan};
 
 /// The new ids of records known so far: a record's is known once its creation event is translated.
 pub(super) struct NewIds<'a> {

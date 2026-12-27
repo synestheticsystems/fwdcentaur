@@ -6,11 +6,11 @@ use std::collections::BTreeSet;
 use crate::carry::c8df01cc::made::{add, batch, set, text, Made};
 use crate::carry::c8df01cc::shapes::{Id32, ModelId, PropertyId, Value};
 use crate::carry::c8df01cc::survey::{Record, Survey};
-use crate::fixture;
 use crate::fwd::commons::table::Sort;
 use crate::fwd::commons::Minted;
 use crate::fwd::former::own::Own;
 use crate::fwd::{Conversion, Refusal};
+use crate::testing::fixture;
 
 /// A value under a property, which is named by the old label of its component, a dot, and its own name. None
 /// is a cleared one.

@@ -3,6 +3,7 @@
 use std::collections::BTreeMap;
 use std::fmt::{self, Write};
 
+use super::parted;
 use crate::carry::c8df01cc::shapes::{ModelId, PropertyId};
 use crate::carry::c8df01cc::survey::Survey;
 use crate::carry::new_store::row_order::{Contradicted, RowOrder};
@@ -11,7 +12,6 @@ use crate::fwd::expected::bound::{MOST, READ_OVER_ALL_PROJECTS};
 use crate::fwd::expected::inventory::carried_by_kind;
 use crate::fwd::former::holds::{Hold, Holds};
 use crate::fwd::Conversion;
-use crate::report::parted;
 
 pub fn text(survey: &Survey, conversion: &Conversion) -> String {
     let mut text = String::new();
@@ -207,7 +207,7 @@ fn write_by_property(f: &mut String, survey: &Survey, what: &str, counts: &BTree
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::fwd::made_store::{json, number, string, MadeStore};
+    use crate::testing::made_store::{json, number, string, MadeStore};
 
     /// In the fixture's own store each of these is as many as another beside it, or none.
     #[test]

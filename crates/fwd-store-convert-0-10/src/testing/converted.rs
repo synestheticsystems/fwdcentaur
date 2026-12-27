@@ -19,11 +19,11 @@ use crate::carry::new_store;
 use crate::carry::new_store::row_order::RowOrder;
 use crate::carry::new_store::Contents;
 use crate::files::sqlite::open_immutable;
-use crate::fixture;
 use crate::fwd::commons::Minted;
 use crate::fwd::former::own::Own;
 use crate::fwd::Conversion;
 use crate::stop::Stop;
+use crate::testing::fixture;
 
 /// A store, what it becomes, and the store that was made of it.
 pub struct Converted {

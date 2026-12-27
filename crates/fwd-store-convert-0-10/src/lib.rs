@@ -4,16 +4,10 @@
 pub mod carry;
 pub mod files;
 pub mod fwd;
-pub mod judge;
-pub mod old_build;
-pub mod program;
+pub mod programs;
 pub mod report;
 pub mod run;
 pub mod stop;
 
 #[cfg(test)]
-mod converted;
-#[cfg(test)]
-mod fixture;
-#[cfg(test)]
-mod stand_in;
+mod testing;

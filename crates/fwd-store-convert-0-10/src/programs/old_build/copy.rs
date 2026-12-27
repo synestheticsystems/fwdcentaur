@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use super::OldBuildError;
 use crate::files::folder::{DataFolder, FolderError, TemporaryFolder};
 use crate::files::FileError;
-use crate::program::{Program, ProgramError, Running};
+use crate::programs::{Program, ProgramError, Running};
 
 type Places = [(&'static str, &'static str); 5];
 /// The variables by which fwd finds every folder that it works in, each with the name of that folder in the copy.

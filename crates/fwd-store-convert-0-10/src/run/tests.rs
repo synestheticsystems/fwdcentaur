@@ -10,9 +10,9 @@ use std::path::PathBuf;
 use tempfile::TempDir;
 
 use super::*;
-use crate::fixture::{self, alter_store, copy, everything_in, everything_inside};
 use crate::fwd::former::kinds::Kind;
 use crate::report::{REFUSALS, TEXT};
+use crate::testing::fixture::{self, alter_store, copy, everything_in, everything_inside};
 
 /// A copy of the folder `name` with the path of a report beside it, which is not made yet.
 fn copy_and_report(name: &str) -> (TempDir, PathBuf, PathBuf) {

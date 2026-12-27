@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 
 use super::*;
-use crate::fixture;
-use crate::fwd::made_store::{json, string, MadeStore};
+use crate::testing::fixture;
+use crate::testing::made_store::{json, string, MadeStore};
 
 #[test]
 fn the_fixtures_holds_are_those_that_its_readme_tells_of() {

@@ -6,9 +6,9 @@ use std::collections::HashSet;
 
 use crate::carry::c8df01cc::shapes::{Id32, PropertyId, Value};
 use crate::carry::c8df01cc::survey::{Record, Write};
-use crate::carry::plan::{ComesWith, Constant, NewDefinition, Plan};
-use crate::carry::translation::met::{Met, MissingValue};
-use crate::carry::translation::refusal::{Refusal, Refused};
+use crate::carry::translation::findings::met::{Met, MissingValue};
+use crate::carry::translation::findings::refusal::{Refusal, Refused};
+use crate::carry::translation::plan::{ComesWith, Constant, NewDefinition, Plan};
 
 /// For one record, every component of the plan that comes with a value, in the plan's order.
 #[derive(Debug)]

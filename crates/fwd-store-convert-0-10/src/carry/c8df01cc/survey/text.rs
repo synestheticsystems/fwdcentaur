@@ -33,7 +33,7 @@ impl Record {
 mod tests {
     use super::*;
     use crate::carry::c8df01cc::survey::ComponentName;
-    use crate::fixture;
+    use crate::testing::fixture;
 
     #[test]
     fn a_text_of_a_record_is_read_and_one_that_was_never_written_is_none() {

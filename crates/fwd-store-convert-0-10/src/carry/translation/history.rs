@@ -9,11 +9,11 @@ use ankurah::proto::EventId;
 
 pub(super) use arrivals::Arrivals;
 
-use super::met::{Met, Tie};
-use super::refusal::{Refusal, Refused};
+use super::findings::met::{Met, Tie};
+use super::findings::refusal::{Refusal, Refused};
 use crate::carry::c8df01cc::shapes::{Id32, Operation, PropertyId};
 use crate::carry::c8df01cc::survey::{Record, Write};
-use crate::carry::plan::{Moved, Plan};
+use crate::carry::translation::plan::{Moved, Plan};
 
 fn becomes_text(plan: &Plan, property: &PropertyId) -> bool {
     matches!(property, PropertyId::EntityId(id) if matches!(plan.moved.get(id), Some(Moved::ToText(_))))

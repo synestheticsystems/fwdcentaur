@@ -1,13 +1,10 @@
 //! The report of a run: a folder of its own, which only its owner can read. It names records by their ids
 //! and says how many there are of what, and holds nothing of what a record says.
 
-mod checkouts;
-mod conversion;
-mod old_store;
-mod parted;
 mod run;
 mod store_copy;
 mod tables;
+mod text;
 
 use std::collections::BTreeMap;
 use std::fmt::Display;
@@ -18,10 +15,11 @@ use std::path::{Path, PathBuf};
 pub use self::run::Run;
 pub use self::store_copy::{StoreCopy, StoreCopyError};
 pub use self::tables::ACCOUNTS_OF_THE_RECORDS;
+use self::text::{checkouts, conversion, old_store};
 use crate::carry::c8df01cc::survey::{FixedWords, Survey};
-use crate::fwd::checkouts::Checkouts;
 use crate::fwd::commons::table::TABLE;
 use crate::fwd::commons::Minted;
+use crate::fwd::former::checkouts::Checkouts;
 use crate::fwd::Conversion;
 
 /// What the report says to a person.

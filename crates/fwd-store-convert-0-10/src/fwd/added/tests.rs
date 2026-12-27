@@ -7,10 +7,10 @@ use ankurah::{ComponentId, PropertyId, Value};
 use crate::carry::added::Added;
 use crate::carry::change::entries_of;
 use crate::carry::translation::Present;
-use crate::converted::{FIXTURE, UNMARKED};
-use crate::fixture;
 use crate::fwd::commons::Minted;
 use crate::fwd::Conversion;
+use crate::testing::converted::{FIXTURE, UNMARKED};
+use crate::testing::fixture;
 
 /// What two events have alike that say the same sort of thing of two records.
 #[derive(Debug, PartialEq)]

@@ -3,7 +3,7 @@
 use super::*;
 use crate::carry::c8df01cc::made::{add, batch as old_batch, set};
 use crate::carry::change::rekeyed;
-use crate::carry::plan::{Moved, NewDefinition};
+use crate::carry::translation::plan::{Moved, NewDefinition};
 
 const GONE: &str = "definition that another replaces";
 

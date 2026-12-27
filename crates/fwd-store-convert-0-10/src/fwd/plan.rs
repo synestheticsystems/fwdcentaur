@@ -14,7 +14,7 @@ use super::former::kinds::Kind;
 use super::former::own::Own;
 use crate::carry::c8df01cc::shapes::{Id32, Value};
 use crate::carry::c8df01cc::survey::Survey;
-use crate::carry::plan::{HoldsIds, Plan};
+use crate::carry::translation::plan::{HoldsIds, Plan};
 
 pub use moves::moved_and_not_defined;
 

@@ -10,13 +10,13 @@ use crate::carry::c8df01cc::survey::{Survey, SurveyError};
 use crate::carry::new_store::{self, NewStoreError};
 use crate::files::folder::{DataFolder, FolderError, TemporaryFolder, NEW_STORE, OLD_STORE};
 use crate::files::{sha256_of, FileError};
-use crate::fwd::checkouts::{Checkouts, CheckoutsError};
 use crate::fwd::commons::{Minted, OfTwoCommits};
+use crate::fwd::former::checkouts::{Checkouts, CheckoutsError};
 use crate::fwd::former::known::known;
 use crate::fwd::{Conversion, Refusals};
-use crate::judge::{self, JudgeError, Pair};
-use crate::old_build::{OldBuild, OldBuildError};
-use crate::program::{Program, ProgramError};
+use crate::programs::judge::{self, JudgeError, Pair};
+use crate::programs::old_build::{OldBuild, OldBuildError};
+use crate::programs::{Program, ProgramError};
 use crate::report::{Report, ReportError, Run, StoreCopyError};
 use crate::stop::{Stop, Stopped};
 

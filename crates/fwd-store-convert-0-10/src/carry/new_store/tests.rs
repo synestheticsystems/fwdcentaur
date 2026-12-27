@@ -12,7 +12,7 @@ use super::*;
 use crate::carry::added::{update, NewRecord};
 use crate::carry::c8df01cc::made::Made;
 use crate::carry::c8df01cc::shapes::{PropertyId as Old, Value};
-use crate::carry::plan::Plan;
+use crate::carry::translation::plan::Plan;
 
 /// A translation of a store with records in one component. In a new one they are three, of which the first has a
 /// second event.

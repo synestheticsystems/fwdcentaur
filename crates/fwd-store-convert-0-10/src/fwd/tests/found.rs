@@ -13,12 +13,12 @@ use ankurah_commons::records::{
 use crate::carry::c8df01cc::shapes::{Id32, PropertyId as Old, Value};
 use crate::carry::c8df01cc::survey::Record;
 use crate::carry::translation::Present;
-use crate::converted::{column, components, through_a_node, Converted, FIXTURE, UNMARKED};
 use crate::files::sqlite::open_immutable;
 use crate::fwd::commons::{self, component, NAMESPACE};
 use crate::fwd::former::kinds::{Kind, PLACEMENT, PROJECT_OF};
 use crate::fwd::former::own::Own;
-use crate::fwd::made_store::MadeStore;
+use crate::testing::converted::{column, components, through_a_node, Converted, FIXTURE, UNMARKED};
+use crate::testing::made_store::MadeStore;
 
 /// The carried records of the fixture that are in the component labelled `label`.
 fn members(names: &MadeStore, label: &str) -> Vec<&'static Record> {

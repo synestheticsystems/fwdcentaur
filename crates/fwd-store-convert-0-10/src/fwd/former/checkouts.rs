@@ -79,8 +79,8 @@ impl Checkouts {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::converted::FIXTURE;
-    use crate::fixture;
+    use crate::testing::converted::FIXTURE;
+    use crate::testing::fixture;
 
     fn carried(text: &str) -> Result<Checkouts, CheckoutsError> {
         Checkouts::of(text, &FIXTURE.old, &FIXTURE.conversion.translation)

@@ -3,7 +3,7 @@ use crate::carry::c8df01cc::made::Made;
 use crate::carry::c8df01cc::shapes::{Clock, LwwState};
 use crate::carry::c8df01cc::survey::tests::{change_state, faults_after, with_events};
 use crate::carry::c8df01cc::survey::Survey;
-use crate::fixture;
+use crate::testing::fixture;
 
 /// A record that writes one property in two events or more, with that property.
 fn written_twice(survey: &Survey) -> (&Record, PropertyId) {

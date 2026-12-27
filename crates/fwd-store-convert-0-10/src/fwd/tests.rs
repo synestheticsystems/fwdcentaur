@@ -7,13 +7,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ankurah::{PropertyId, Value};
 
-use super::made_store::MadeStore;
 use super::*;
 use crate::carry::c8df01cc::shapes::{Id32, PropertyId as Old, Value as OldValue};
 use crate::carry::change::entries_of;
 use crate::carry::translation::CarriedRecord;
-use crate::fixture;
 use crate::fwd::former::kinds::Kind;
+use crate::testing::fixture;
+use crate::testing::made_store::MadeStore;
 
 /// A store with its conversion.
 struct Converted {

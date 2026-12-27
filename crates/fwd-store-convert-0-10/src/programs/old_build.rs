@@ -18,7 +18,7 @@ pub use self::answer::Unlike;
 use self::copy::ServedCopy;
 use crate::files::folder::{DataFolder, FolderError};
 use crate::files::FileError;
-use crate::program::{in_words, Program, ProgramError, Running, Waiting};
+use crate::programs::{in_words, Program, ProgramError, Running, Waiting};
 use crate::stop::Stop;
 
 #[derive(Debug, thiserror::Error)]

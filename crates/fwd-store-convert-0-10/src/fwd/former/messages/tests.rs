@@ -1,5 +1,5 @@
-use crate::fwd::made_store::MadeStore;
 use crate::fwd::Refusal;
+use crate::testing::made_store::MadeStore;
 
 /// The former definitions give a place for a message's project only where some build made that component.
 #[test]

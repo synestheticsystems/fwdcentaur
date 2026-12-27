@@ -8,7 +8,7 @@ use super::*;
 use crate::carry::c8df01cc::shapes::ModelId;
 use crate::carry::translation::{MissingValue, Present, Refusal as InAnEvent};
 use crate::fwd::commons::{component, property};
-use crate::fwd::made_store::{id, number, string};
+use crate::testing::made_store::{id, number, string};
 
 impl Converted {
     fn component(&self, label: &str) -> EntityId {

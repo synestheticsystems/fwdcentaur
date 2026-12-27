@@ -4,7 +4,7 @@ use old::ModelId;
 use serde_json::json;
 
 use super::*;
-use crate::carry::plan::{HoldsIds, ValuesAfter};
+use crate::carry::translation::plan::{HoldsIds, ValuesAfter};
 
 /// A store with a component that has a property of each kind that can hold an id.
 struct Store {

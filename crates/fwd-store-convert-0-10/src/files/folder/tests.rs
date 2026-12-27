@@ -3,7 +3,7 @@ use std::os::unix::fs::{symlink, PermissionsExt};
 use tempfile::TempDir;
 
 use super::*;
-use crate::fixture;
+use crate::testing::fixture;
 
 /// Opens a copy of the fixture's folder once `alter` has changed it. The folder's path is given with
 /// links resolved, as a refusal names what it met.

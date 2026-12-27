@@ -7,7 +7,7 @@ use std::fmt;
 
 use ankurah::{EntityId, Value};
 
-use super::c8df01cc::shapes::{self as old, Id32};
+use crate::carry::c8df01cc::shapes::{self as old, Id32};
 
 /// A plan that says nothing carries every record, and each definition as the record it is.
 #[derive(Debug, Default)]

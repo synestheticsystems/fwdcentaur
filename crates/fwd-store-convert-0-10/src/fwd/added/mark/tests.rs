@@ -3,9 +3,9 @@ use std::collections::BTreeMap;
 use super::*;
 use crate::carry::change::entries_of;
 use crate::carry::translation::Present;
-use crate::converted::{FIXTURE, UNMARKED};
 use crate::fwd::added::tests::form;
 use crate::fwd::former::own::Own;
+use crate::testing::converted::{FIXTURE, UNMARKED};
 
 #[test]
 fn the_definitions_are_made_as_a_node_makes_them_where_the_catalog_has_none() {

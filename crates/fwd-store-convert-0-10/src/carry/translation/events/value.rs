@@ -4,12 +4,12 @@
 use ankurah::{EntityId, Value};
 use serde_json::Value as Json;
 
-use super::met::{AbsentReference, Met};
-use super::new_ids::{Named, NewIds};
-use super::refusal::Refusal;
 use crate::carry::c8df01cc::shapes::{self as old, Id32};
 use crate::carry::c8df01cc::survey::Record;
-use crate::carry::plan::{HoldsIds, ValuesAfter, WorkOut};
+use crate::carry::translation::findings::met::{AbsentReference, Met};
+use crate::carry::translation::findings::refusal::Refusal;
+use crate::carry::translation::new_ids::{Named, NewIds};
+use crate::carry::translation::plan::{HoldsIds, ValuesAfter, WorkOut};
 
 /// The values of one event.
 pub(super) struct Values<'a> {

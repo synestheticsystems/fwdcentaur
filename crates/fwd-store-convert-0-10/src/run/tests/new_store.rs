@@ -10,9 +10,9 @@ use ankurah_commons::records::Created;
 use super::*;
 use crate::carry::new_store::row_order::RowOrder;
 use crate::carry::translation::Present;
-use crate::converted::{column, Converted, FIXTURE};
 use crate::files::sqlite::open_immutable;
 use crate::fwd::commons::component;
+use crate::testing::converted::{column, Converted, FIXTURE};
 
 /// The ids of the records in the table of each component, in the order of its rows.
 fn rows(store: &Path) -> BTreeMap<ComponentId, Vec<EntityId>> {
