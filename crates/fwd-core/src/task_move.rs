@@ -260,7 +260,8 @@ impl Move {
     /// `note`, whose references are read as a post's are before anything is written. A task there
     /// already is reported so, with whatever of it was left behind taken in. What belongs to every
     /// task is read first, and where a relation among it that is not there yet is of a kind this build
-    /// does not know, no task is moved ([`Refused::UnknownKinds`]).
+    /// does not know, no task is moved ([`Refused::UnknownKinds`]), nor where its kind cannot be read
+    /// ([`ChangeRefused::KindNotRead`]).
     pub async fn make(&self, graph: &ProjectGraph, by: EntityId, note: Option<&str>) -> Result<Vec<Moved>> {
         if graph.record() != self.runs_in.record {
             return Err(Refused::RunsElsewhere { project: self.runs_in.name.clone() }.into());
@@ -317,17 +318,21 @@ pub struct Brought {
 }
 
 /// Refuses a move of the tasks `held` belongs to into the destination's graph `there`, where a relation
-/// it would take in is of a kind this build does not know ([`Refused::UnknownKinds`]). One that is
-/// there already is changed by no move.
+/// it would take in is of a kind this build does not know ([`Refused::UnknownKinds`]), or of one that
+/// cannot be read, which is named with its task ([`ChangeRefused::KindNotRead`]). One that is there
+/// already is changed by no move.
 fn refuse_unknown_kinds(there: &ProjectGraph, held: &[Belongings]) -> Result<()> {
     let mut kept: Vec<(String, UnknownKinds)> = Vec::new();
     for belongings in held {
+        let task = short(belongings.task);
         let mut unknown = UnknownKinds::default();
         for r in belongings.relations.iter().filter(|r| !there.owns(*r)) {
-            unknown.known_kind(r)?;
+            let counted = unknown.known_kind(r).map_err(|e| ChangeRefused::kind_not_read(r, e));
+            counted
+                .with_context(|| format!("nothing was moved, since the task `{task}` takes its relations with it"))?;
         }
         if !unknown.is_empty() {
-            kept.push((short(belongings.task), unknown));
+            kept.push((task, unknown));
         }
     }
     if kept.is_empty() {

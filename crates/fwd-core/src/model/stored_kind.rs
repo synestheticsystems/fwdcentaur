@@ -77,8 +77,14 @@ impl Property for StoredRelationKind {
 pub enum ChangeRefused {
     #[error("refused: the relation {relation} is of a kind this build does not know, `{word}`, and this build changes no such relation")]
     UnknownKind { relation: EntityId, word: String },
-    #[error(transparent)]
-    NoKind(#[from] PropertyAccessError),
+    #[error("refused: the kind of the relation {relation} cannot be read, and this build changes no such relation")]
+    KindNotRead { relation: EntityId, source: Box<PropertyAccessError> },
+}
+
+impl ChangeRefused {
+    pub(crate) fn kind_not_read(relation: &RelationView, source: PropertyAccessError) -> ChangeRefused {
+        ChangeRefused::KindNotRead { relation: relation.id(), source: Box::new(source) }
+    }
 }
 
 impl RelationView {
@@ -91,9 +97,10 @@ impl RelationView {
     }
 
     /// The relation's kind, for a write that changes the relation: refused where this build does not
-    /// know the kind, since what the change would mean for such a relation, it cannot tell.
+    /// know the kind, since what the change would mean for such a relation, it cannot tell, and where
+    /// what is stored is no kind.
     pub fn kind_to_change(&self) -> Result<RelationKind, ChangeRefused> {
-        match self.stored_kind()? {
+        match self.stored_kind().map_err(|e| ChangeRefused::kind_not_read(self, e))? {
             StoredRelationKind::Known(kind) => Ok(kind),
             StoredRelationKind::Unknown(word) => Err(ChangeRefused::UnknownKind { relation: self.id(), word }),
         }

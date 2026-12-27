@@ -119,14 +119,19 @@ async fn a_relation_of_an_unknown_kind_is_changed_by_no_write_of_a_step() -> Res
     Ok(())
 }
 
-/// A proposed relation whose kind is missing is broken: it is neither approved nor rejected.
+/// A proposed relation whose kind is missing is broken: it is neither approved nor rejected, and the
+/// refusal names it.
 #[tokio::test]
 async fn a_relation_with_no_kind_is_neither_approved_nor_rejected() -> Result<()> {
     let p = project().await?;
     let relation = related(&p, None, RelationStatus::Proposed).await?;
     for approve in [true, false] {
         let refused = ops::decide_relation(&p.graph, p.person, relation, approve, None).await.unwrap_err();
-        assert!(matches!(refused.downcast_ref(), Some(ChangeRefused::NoKind(_))), "{refused:?}");
+        let Some(ChangeRefused::KindNotRead { relation: named, .. }) = refused.downcast_ref() else {
+            panic!("{refused:?}")
+        };
+        assert_eq!(*named, relation);
+        assert!(refused.to_string().contains(&relation.to_string()), "{refused}");
     }
     assert_eq!(p.graph.relation(relation).await?.status()?, RelationStatus::Proposed);
     Ok(())

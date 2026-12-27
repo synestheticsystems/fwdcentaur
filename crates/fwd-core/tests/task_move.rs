@@ -700,17 +700,22 @@ async fn a_relation_of_an_unknown_kind_that_a_move_leaves_as_it_is_does_not_refu
     Ok(())
 }
 
-/// A relation from the task whose kind is missing is broken, and a move that would take it along fails and
-/// writes nothing.
+/// A relation from the task whose kind is missing is broken, and a move that would take it along is
+/// refused, naming the relation and the task it is from of the two that would move, and writes nothing.
 #[tokio::test]
 async fn a_move_that_would_take_along_a_relation_with_no_kind_fails_and_writes_nothing() -> Result<()> {
     let t = two().await?;
     let (moving, other) =
         (task(&t.alpha, t.daniel, "Name the kinds").await?, task(&t.alpha, t.daniel, "Pick the store").await?);
-    make_relation(&t.alpha, t.daniel, None, (moving, other), RelationStatus::Accepted).await?;
+    let broken = make_relation(&t.alpha, t.daniel, None, (moving, other), RelationStatus::Accepted).await?;
     let before = held_by_both(&t).await?;
-    let failed = self::moving(&t, &t.alpha, t.daniel, &[moving], to_beta(&t).await?, None).await.unwrap_err();
-    assert!(failed.to_string().contains("property is missing"), "{failed}");
+    let refused = self::moving(&t, &t.alpha, t.daniel, &[other, moving], to_beta(&t).await?, None).await.unwrap_err();
+    let Some(ChangeRefused::KindNotRead { relation, .. }) = refused.downcast_ref() else { panic!("{refused:?}") };
+    assert_eq!(*relation, broken);
+    let said = format!("{refused:#}");
+    let task = format!("the task `{}`", &moving.to_base64()[..8]);
+    assert!(said.contains(&task) && said.contains(&broken.to_string()), "{said}");
+    assert!(said.ends_with("property is missing"), "{said}");
     assert_eq!(held_by_both(&t).await?, before);
     Ok(())
 }
