@@ -16,7 +16,7 @@ pub use self::carried::STORE_SIGNPOST;
 use self::entries::Entries;
 pub use self::temporary::TemporaryFolder;
 use crate::files::sqlite::{database_beside, open_immutable};
-use crate::files::{sha256_of, FileError};
+use crate::files::{is_there, sha256_of, FileError};
 
 /// The store of a folder fwd wrote before Ankurah 0.10. A folder that was carried over holds a text
 /// file of this name, which tells an older build that the store is elsewhere.
@@ -218,15 +218,6 @@ fn is_uuid(name: &OsStr) -> bool {
     let Some(name) = name.to_str() else { return false };
     name.split('-').map(str::len).eq([8, 4, 4, 4, 12])
         && name.bytes().all(|byte| byte == b'-' || byte.is_ascii_hexdigit())
-}
-
-/// Whether anything has this name, a link that leads nowhere included.
-fn is_there(path: &Path) -> Result<bool, FolderError> {
-    match fs::symlink_metadata(path) {
-        Ok(_) => Ok(true),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(FileError::at(path)(error).into()),
-    }
 }
 
 fn is_database(path: &Path) -> Result<bool, FolderError> {

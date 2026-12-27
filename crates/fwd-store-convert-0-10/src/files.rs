@@ -3,7 +3,7 @@
 pub mod folder;
 pub mod sqlite;
 
-use std::fs::File;
+use std::fs::{self, File};
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -21,6 +21,15 @@ impl FileError {
     /// Makes one of the system's error, with the path that was asked for.
     pub fn at(path: &Path) -> impl Fn(io::Error) -> Self + '_ {
         move |error| Self { path: path.to_owned(), error }
+    }
+}
+
+/// Whether anything has this name, a link that leads nowhere included.
+pub fn is_there(path: &Path) -> Result<bool, FileError> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(FileError::at(path)(error)),
     }
 }
 

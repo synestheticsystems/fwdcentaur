@@ -4,8 +4,8 @@ use std::mem;
 use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 
-use super::{is_there, FolderError};
-use crate::files::FileError;
+use super::FolderError;
+use crate::files::{is_there, FileError};
 
 /// A folder that a run makes for its own work, beside the destination and under a name that no fwd reads. Its
 /// owner alone can read it. However the run ends, it is removed with all that is in it, unless it became the
