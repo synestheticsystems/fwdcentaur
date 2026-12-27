@@ -85,9 +85,8 @@ struct Trail {
     /// Where Back last led, until the page gets there: that page, or that panel, comes back as it
     /// was left.
     returning: Option<Route>,
-    /// The panel whose route the page last put another in place of, since it named its task or
-    /// decision by an id from before a renumbering, and that panel by its present id: one panel,
-    /// though the page comes to it twice ([`Trail::arrive`]).
+    /// The panel whose former id the page last replaced in its route, by that id and by its present
+    /// one. The page comes to it under both, and it is one panel ([`Trail::arrive`]).
     renumbered: Option<(Panel, Panel)>,
 }
 
@@ -105,8 +104,9 @@ impl Trail {
     /// and the trail is let go of, since the page has moved on from every panel on it. A decision
     /// without Back whose lozenge opened a task comes back from Back on the task without Back
     /// still, though it comes back from another page. The panel on top of the trail coming again by
-    /// its present id, once the page has put that id in its route ([`Trail::renumber`]), is the
-    /// same panel: it stays as it is, with what Back on it returns to.
+    /// its present id, once the page has put that id in its route
+    /// ([`Trail::remember_renumbered`]), is the same panel: it stays as it is, with what Back on it
+    /// returns to.
     fn arrive(&mut self, panel: Panel, from: Option<Route>, full: bool) -> bool {
         let returning = self.returning.take();
         let top = self.opened.last().map(|o| o.panel);
@@ -199,10 +199,10 @@ impl Trail {
     /// The page puts the route `now` in place of `was`, whose ids it brought to the ones their
     /// records have now. The panel both show is remembered where its own id is one of them, and not
     /// renamed here: the page may learn of the id before the panel has arrived by the old one.
-    fn renumber(&mut self, was: &Route, now: &Route) {
+    fn remember_renumbered(&mut self, was: &Route, now: &Route) {
         let panels = Panel::of(was).zip(Panel::of(now));
-        if let Some(renumbered) = panels.filter(|(was, now)| was != now) {
-            self.renumbered = Some(renumbered);
+        if let Some(panels) = panels.filter(|(was, now)| was != now) {
+            self.renumbered = Some(panels);
         }
     }
 
@@ -238,8 +238,8 @@ pub fn returning_to(section: &str) -> bool {
 
 /// The page is about to put the route `now` in place of `was`, which names a record by an id it had
 /// before it was renumbered: a panel the route shows stays the panel it is, with Back where it led.
-pub fn renumbered(was: &Route, now: &Route) {
-    trail().update_untracked(|t| t.renumber(was, now));
+pub fn remember_renumbered(was: &Route, now: &Route) {
+    trail().update_untracked(|t| t.remember_renumbered(was, now));
 }
 
 /// A page whose panels go on the trail.
@@ -733,14 +733,14 @@ mod tests {
         let mut trail = Trail::default();
         assert!(trail.arrive(was, None, false));
         trail.fill(was, false);
-        trail.renumber(&at(was), &at(now));
+        trail.remember_renumbered(&at(was), &at(now));
         assert!(!trail.arrive(now, Some(at(was)), true), "it stays as the person made it, whatever the page's size");
         assert_eq!(trail.opened.len(), 1, "one task, one panel");
         assert_eq!(trail.back(now, list()), list(), "and Back leads to the list, not to the task again");
         // Where the page can tell at once, the trail is told before the panel has arrived by the
         // former id.
         let mut trail = Trail::default();
-        trail.renumber(&at(was), &at(now));
+        trail.remember_renumbered(&at(was), &at(now));
         trail.arrive(was, None, false);
         trail.arrive(now, Some(at(was)), true);
         assert_eq!(trail.back(now, list()), list());
@@ -754,7 +754,7 @@ mod tests {
             let mut trail = Trail::default();
             trail.arrive(a, Some(list()), false);
             trail.arrive(was, Some(at(a)), true);
-            trail.renumber(&at(was), &at(now));
+            trail.remember_renumbered(&at(was), &at(now));
             assert!(trail.arrive(now, Some(at(was)), true));
             assert_eq!(trail.back(now, list()), at(a), "{now:?}");
             assert!(trail.arrive(a, Some(at(now)), true), "back at A");
@@ -770,8 +770,8 @@ mod tests {
         let in_scope = |panel, scope| at(panel).with_scope(ScopeChoice::Scope(id(scope)));
         let mut trail = Trail::default();
         trail.arrive(was, None, false);
-        trail.renumber(&in_scope(was, 17), &in_scope(now, 17));
-        trail.renumber(&in_scope(now, 17), &in_scope(now, 7));
+        trail.remember_renumbered(&in_scope(was, 17), &in_scope(now, 17));
+        trail.remember_renumbered(&in_scope(now, 17), &in_scope(now, 7));
         trail.arrive(now, Some(in_scope(was, 17)), true);
         assert_eq!(trail.opened.len(), 1, "one task, one panel");
         assert_eq!(trail.back(now, list()), list());
@@ -783,7 +783,7 @@ mod tests {
         let (was, now) = (task(11), task(1));
         let mut trail = Trail::default();
         trail.arrive(was, None, false);
-        trail.renumber(&at(was), &at(now));
+        trail.remember_renumbered(&at(was), &at(now));
         trail.arrive(now, Some(at(was)), true);
         // It comes by that id again, and the person goes to the Inbox before the daemon answers,
         // and opens the task from a card there.
@@ -799,7 +799,7 @@ mod tests {
         let mut trail = Trail::default();
         trail.arrive(was, Some(decisions()), false);
         assert!(!trail.holds(was));
-        trail.renumber(&at(was), &at(now));
+        trail.remember_renumbered(&at(was), &at(now));
         assert!(!trail.arrive(now, Some(at(was)), false));
         assert!(!trail.holds(now));
     }

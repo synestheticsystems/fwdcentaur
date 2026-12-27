@@ -76,7 +76,7 @@ fn Shell() -> impl IntoView {
             if store::standing_loaded() {
                 let now = here.with_ids(store::current);
                 if now != here {
-                    back::renumbered(&here, &now);
+                    back::remember_renumbered(&here, &now);
                     route::replace(now);
                 }
             }
