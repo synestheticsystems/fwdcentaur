@@ -3,10 +3,13 @@
 //! whether the read names one component of it or several, one for a record that another cites,
 //! whichever kind it proves to be (`ProjectGraph::follow_any`), one for an id a page looks for among
 //! the former ids (`ProjectGraph::renumbered_own_first`) and one more until it has learned that the
-//! node keeps any, and one for each part of the records whose messages it reads together
-//! (`ProjectGraph::messages_about_any`), as a task's move reads the replies in its threads. Every trip
+//! node keeps any, one for each part of the records whose messages it reads together
+//! (`ProjectGraph::messages_about_any`), as a task's move reads the replies in its threads, and none
+//! more for each message among a principal's work (`naming::Loaded`), which tells by itself whether a
+//! migration made it, also where its task moves to another project before the next request. Every trip
 //! more is paid by each record a command or a page reads so. The client's node and the daemon's stand
-//! in this process, joined by what a socket would carry, where the requests can be counted.
+//! in this process, joined by what a socket would carry, where the requests can be counted, and one
+//! held back while the daemon's graph changes.
 
 #[path = "common/highlight.rs"]
 mod highlight;
@@ -21,8 +24,10 @@ use anyhow::Result;
 use fwd_core::durable;
 use fwd_core::intentions::{self, IntentionParts};
 use fwd_core::model::{
-    FormerId, FormerIdView, MessagePriority, MessageRoutingView, PlacementView, PrincipalKind, RelationKind, TaskView,
+    AgentRole, FormerId, FormerIdView, MessagePriority, MessageRoutingView, Migrated, PlacementView, PrincipalKind,
+    RelationKind, TaskView,
 };
+use fwd_core::naming;
 use fwd_core::ops::{self, CreateDecision, CreateScope, CreateTask, MessageContext};
 use fwd_core::project::Paths;
 use fwd_core::project_graph::{Followed, ProjectGraph, Referent, IDS_PER_READ};
@@ -31,7 +36,7 @@ use nobodys::nobodys;
 use serde_json::json;
 use std::collections::BTreeSet;
 use std::sync::{Arc, Mutex};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 
 type SqliteNode = Node<SqliteStorageEngine, PermissiveAgent>;
 
@@ -59,40 +64,67 @@ impl PeerSender for Way {
 /// What a client has asked the daemon for, one text for each request: whatever a request asks, a record
 /// by its id or the records a query selects, its text holds each id it names.
 #[derive(Clone, Default)]
-struct Asked(Arc<Mutex<Vec<String>>>);
+struct Asked {
+    requests: Arc<Mutex<Vec<String>>>,
+    pause: Arc<Mutex<Option<Pause>>>,
+}
+
+/// A stop in a client's way to the daemon, at its first request after one that selects records by the
+/// property `after`: whoever set it is told when it is `reached`, and the request goes on when it is
+/// `over`.
+struct Pause {
+    after: &'static str,
+    reached: oneshot::Sender<()>,
+    over: oneshot::Receiver<()>,
+}
 
 impl Asked {
-    fn hear(&self, message: &NodeMessage) {
-        if let NodeMessage::Request { request, .. } = message {
-            self.0.lock().expect("no test panicked holding it").push(format!("{:?}", request.body));
+    /// Hears a message on its way to the daemon, which goes on once this ends.
+    async fn hear(&self, message: &NodeMessage) {
+        let NodeMessage::Request { request, .. } = message else { return };
+        let due =
+            self.pause.lock().expect("no test panicked holding it").take_if(|pause| self.times_by(pause.after) > 0);
+        self.requests.lock().expect("no test panicked holding it").push(format!("{:?}", request.body));
+        if let Some(Pause { reached, over, .. }) = due {
+            // Either end is gone only with the test that set the pause.
+            let _ = reached.send(());
+            let _ = over.await;
         }
+    }
+
+    /// Sets a [`Pause`] at the client's first request after one that selects records by `label`, and
+    /// gives what tells that it is reached and what ends it.
+    fn pause_after(&self, label: &'static str) -> (oneshot::Receiver<()>, oneshot::Sender<()>) {
+        let ((reached, is_reached), (end, over)) = (oneshot::channel(), oneshot::channel());
+        *self.pause.lock().expect("no test panicked holding it") = Some(Pause { after: label, reached, over });
+        (is_reached, end)
     }
 
     /// How many requests the daemon has been sent.
     fn in_all(&self) -> usize {
-        self.0.lock().expect("no test panicked holding it").len()
+        self.requests.lock().expect("no test panicked holding it").len()
     }
 
     /// How many requests to the daemon have selected records by the property `label`.
     fn times_by(&self, label: &str) -> usize {
         let named = format!("label: {label:?}");
-        self.0.lock().expect("no test panicked holding it").iter().filter(|asked| asked.contains(&named)).count()
+        self.requests.lock().expect("no test panicked holding it").iter().filter(|asked| asked.contains(&named)).count()
     }
 
     /// How many requests to the daemon have named `id`.
     fn times(&self, id: EntityId) -> usize {
         let id = id.to_base64();
-        self.0.lock().expect("no test panicked holding it").iter().filter(|asked| asked.contains(&id)).count()
+        self.requests.lock().expect("no test panicked holding it").iter().filter(|asked| asked.contains(&id)).count()
     }
 }
 
-/// A way to `node`, which takes each message sent on it once `hear` has heard it.
-fn way_to(node: &SqliteNode, hear: impl Fn(&NodeMessage) + Send + 'static) -> Box<Way> {
+/// A way to `node`, which takes each message sent on it once `asked` has heard it.
+fn way_to(node: &SqliteNode, asked: Asked) -> Box<Way> {
     let (messages, mut sent) = mpsc::unbounded_channel();
     let taking = node.clone();
     tokio::spawn(async move {
         while let Some(message) = sent.recv().await {
-            hear(&message);
+            asked.hear(&message).await;
             let node = taking.clone();
             tokio::spawn(async move { node.handle_message(message).await });
         }
@@ -103,9 +135,8 @@ fn way_to(node: &SqliteNode, hear: impl Fn(&NodeMessage) + Send + 'static) -> Bo
 /// Joins `client` to `daemon`, and gives what it asks the daemon for from then on.
 async fn join(client: &SqliteNode, daemon: &SqliteNode) -> Result<Asked> {
     let asked = Asked::default();
-    let heard = asked.clone();
-    client.register_peer(daemon.presence().await?, way_to(daemon, move |message| heard.hear(message))).await?;
-    daemon.register_peer(client.presence().await?, way_to(client, |_| ())).await?;
+    client.register_peer(daemon.presence().await?, way_to(daemon, asked.clone())).await?;
+    daemon.register_peer(client.presence().await?, way_to(client, Asked::default())).await?;
     client.wait_ready().await?;
     Ok(asked)
 }
@@ -278,5 +309,87 @@ async fn a_client_asks_the_daemon_once_for_the_replies_in_every_thread_of_a_task
     let moved = task_move::place(&alpha, &[task], beta, lock).await?.make(&alpha, ines, None).await?.remove(0);
     assert_eq!(moved.brought.messages, 2);
     assert_eq!(asked.times_by("thread"), 1, "the replies to both comments");
+    Ok(())
+}
+
+/// A comment a migration made on the task `task`, as the converter of a store leaves one: it names
+/// `author`, who may never have written it, and carries the mark that says so.
+async fn carried_over(graph: &ProjectGraph, author: EntityId, task: EntityId) -> Result<()> {
+    let on_it = MessageContext { task_id: Some(task), ..Default::default() };
+    let comment = ops::post_message(graph, author, "Waits for the vendor", MessagePriority::Next, on_it).await?;
+    let comment: PlacementView = graph.get(comment).await?;
+    let trx = graph.begin();
+    trx.edit(&comment)?.add_components(Migrated { migration: "ankurah-0.10/hold-reason".into() }).await?;
+    Ok(trx.commit().await?)
+}
+
+/// What the scopes of a principal's work are read from is asked for in four requests, for the relations
+/// that say where tasks are worked, its messages, the tasks and the scopes, however many messages it
+/// wrote: which of them a migration made is told by the messages themselves.
+#[tokio::test]
+async fn a_client_asks_the_daemon_nothing_more_for_the_messages_among_a_principals_work() -> Result<()> {
+    let daemon = durable::open(SqliteStorageEngine::open_in_memory().await?).await?;
+    let uuid = uuid::Uuid::new_v4();
+    let hosted = ProjectGraph::ensure(daemon.context_async(DEFAULT_CONTEXT).await?, uuid, "alpha").await?;
+    let ines = ops::ensure_principal(&hosted, "ines", "Ines", PrincipalKind::Human, None).await?;
+    let task = CreateTask { title: "Cap the retry delay".into(), ..Default::default() };
+    let task = ops::create_task(&hosted, ines, task).await?;
+
+    let client = Node::new(Arc::new(SqliteStorageEngine::open_in_memory().await?), PermissiveAgent::new());
+    let asked = join(&client, &daemon).await?;
+    let alpha = ProjectGraph::open(client.context_async(DEFAULT_CONTEXT).await?, uuid).await?;
+    // The components' own registrations are asked for with the first message read, so that comes before.
+    carried_over(&hosted, ines, task).await?;
+    naming::Loaded::of(&alpha, &[ines]).await?;
+    let mut requests = Vec::new();
+    for _ in 0..2 {
+        carried_over(&hosted, ines, task).await?;
+        let on_it = MessageContext { task_id: Some(task), ..Default::default() };
+        ops::post_message(&hosted, ines, "Is it capped?", MessagePriority::Next, on_it).await?;
+        let before = asked.in_all();
+        let loaded = naming::Loaded::of(&alpha, &[ines]).await?;
+        requests.push((loaded.work().messages.len(), asked.in_all() - before));
+    }
+    assert_eq!(requests, [(3, 4), (5, 4)], "the messages read and the requests made");
+    Ok(())
+}
+
+/// A comment a migration made is no work of the author it names, also where another process moves its
+/// task to another project, and the comment with it, after a command has read the comment and before the
+/// command has read all it needs: what it read of the comment holds the mark.
+#[tokio::test]
+async fn a_carried_comment_whose_task_moves_between_a_commands_reads_gives_its_author_no_scope() -> Result<()> {
+    let daemon = durable::open(SqliteStorageEngine::open_in_memory().await?).await?;
+    let (from, to) = (uuid::Uuid::new_v4(), uuid::Uuid::new_v4());
+    let hosted = ProjectGraph::ensure(daemon.context_async(DEFAULT_CONTEXT).await?, from, "alpha").await?;
+    ProjectGraph::ensure(daemon.context_async(DEFAULT_CONTEXT).await?, to, "beta").await?;
+    let ines = ops::ensure_principal(&hosted, "ines", "Ines", PrincipalKind::Human, None).await?;
+    let builder = ops::add_principal(&hosted, "builder", Some(AgentRole::Implementer), None, None, None, None).await?;
+    let scope = CreateScope { title: "Replication".into(), ..Default::default() };
+    let scope = ops::create_scope(&hosted, ines, scope).await?;
+    let task = CreateTask { title: "Cap the retry delay".into(), scope: Some(scope), ..Default::default() };
+    let task = ops::create_task(&hosted, ines, task).await?;
+    carried_over(&hosted, builder, task).await?;
+    let folders = tempfile::tempdir()?;
+    let paths = Paths { runtime_dir: folders.path().join("run"), data_dir: folders.path().join("data") };
+    paths.ensure()?;
+
+    let client = Node::new(Arc::new(SqliteStorageEngine::open_in_memory().await?), PermissiveAgent::new());
+    let asked = join(&client, &daemon).await?;
+    let alpha = ProjectGraph::open(client.context_async(DEFAULT_CONTEXT).await?, from).await?;
+    let (reached, end) = asked.pause_after("by");
+    let moved = async {
+        reached.await?;
+        let lock = MoveLock::take(&paths, || panic!("no other move holds the lock")).await?;
+        let beta = Destination::named(&hosted, "beta", None).await?;
+        let moved = task_move::place(&hosted, &[task], beta, lock).await?.make(&hosted, ines, None).await?.remove(0);
+        end.send(()).expect("the command waits for its next read");
+        anyhow::Ok(moved)
+    };
+    let builders = [builder];
+    let (loaded, moved) = tokio::try_join!(naming::Loaded::of(&alpha, &builders), moved)?;
+    assert_eq!(moved.brought.messages, 1, "the comment moved with its task");
+    assert_eq!(loaded.work().messages.len(), 1, "the command had read the comment before");
+    assert_eq!(naming::scopes_of(builder, &loaded.work()), []);
     Ok(())
 }
