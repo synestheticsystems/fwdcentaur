@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::*;
+use crate::carry::c8df01cc::made::set;
 use crate::testing::fixture;
 use crate::testing::made_store::{id, json, string, MadeStore};
 
@@ -48,6 +49,18 @@ fn a_reason_is_counted_as_ended_or_replaced_where_it_is_not_the_one_that_stands_
     assert_eq!(over(&[tar, None, rope]), (1, 0));
     assert_eq!(over(&[tar, None, tar]), (0, 0));
     assert_eq!(over(&[tar, None]), (1, 0));
+}
+
+/// Both have the rank of the event, so only their order in it says which was first.
+#[test]
+fn a_reason_that_one_event_writes_and_then_clears_is_counted_as_ended() {
+    let mut store = MadeStore::new();
+    let hold = store.property("task.hold");
+    let task = store.task(&[]);
+    let before = store.converted().holds;
+    store.made.update_of(task, vec![set(&[(hold, string("Wait for tar."))]), set(&[(hold, None)])]);
+    let now = store.converted().holds;
+    assert_eq!((now.ended - before.ended, now.replaced - before.replaced), (1, 0));
 }
 
 /// Which of two reasons that were given without knowledge of each other stands goes by the ids of their events.
