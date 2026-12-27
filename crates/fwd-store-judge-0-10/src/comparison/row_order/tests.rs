@@ -1,6 +1,6 @@
 use super::longest_rising_subsequence;
 use crate::store::Component;
-use crate::test_stores::carried::{added, carried, judged, partner, record, OLD};
+use crate::test_stores::carried::{added, carried, component_name, judged, partner, record, OLD};
 
 #[test]
 fn two_rows_exchanged_are_listed_under_their_table_and_fail_nothing() {
@@ -14,7 +14,7 @@ fn two_rows_exchanged_are_listed_under_their_table_and_fail_nothing() {
     assert_eq!(found, []);
     let moved: Vec<_> = comparison.row_order.iter().filter(|order| !order.out_of_place.is_empty()).collect();
     let [order] = moved[..] else { panic!("{moved:?}") };
-    assert_eq!((order.component.as_str(), order.rows, order.out_of_place.len()), ("message", 27, 1));
+    assert_eq!((&order.component, order.rows, order.out_of_place.len()), (&component_name("message"), 27, 1));
     assert!([first, second].contains(&order.out_of_place[0].1));
 }
 
@@ -26,13 +26,14 @@ fn a_former_id_added_before_those_that_were_there_is_listed_and_fails_nothing() 
     new.order.get_mut(&Component::Defined(partner(former_id))).unwrap().insert(0, first);
     let (found, _, comparison) = judged(&OLD, &new.store());
     assert_eq!(found, []);
-    let before: Vec<_> = comparison
-        .row_order
-        .iter()
-        .filter_map(|order| Some((&*order.component, order.added_before.clone()?)))
-        .collect();
+    let before: Vec<_> =
+        comparison.row_order.iter().filter_map(|order| Some((&order.component, order.added_before.clone()?))).collect();
     assert_eq!(before.len(), 2);
-    assert!(before.contains(&("formerid", vec![first])) && before.contains(&("message", vec![])), "{before:?}");
+    assert!(
+        before.contains(&(&component_name("formerid"), vec![first]))
+            && before.contains(&(&component_name("message"), vec![])),
+        "{before:?}"
+    );
 }
 
 #[test]

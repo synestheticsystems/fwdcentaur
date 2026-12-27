@@ -1,5 +1,5 @@
 use crate::findings::Check;
-use crate::test_stores::small_store::{faults_after, without_its_key, Things};
+use crate::test_stores::small_store::{faults_after, findings_after, without_its_key, Things};
 
 #[test]
 fn a_store_laid_out_as_the_engine_lays_it_out_has_no_fault() {
@@ -139,6 +139,42 @@ fn a_state_a_membership_a_component_s_table_or_a_column_that_the_engine_s_tables
     ] {
         let sql = format!(r#"{} INSERT INTO "{table}" SELECT * FROM "{table}" WHERE {row}"#, without_its_key(table));
         assert_eq!(faults_after(&things, &sql), [Check::RecordedTwice].into(), "{table}");
+    }
+}
+
+#[test]
+fn a_component_labelled_as_a_built_in_one_is_called_has_findings_of_its_own() {
+    let things = Things::of_a_component_labelled("property");
+    let first = things.first;
+    let both = r#""materialization_table_name" IN ('_ankurah_property', 'thing')"#;
+    let map = "_ankurah_sqlite_model_map";
+    for (check, sql) in [
+        (
+            Check::RecordedTwice,
+            format!(r#"{} INSERT INTO "{map}" SELECT * FROM "{map}" WHERE {both}"#, without_its_key(map)),
+        ),
+        (
+            Check::MembershipRowsNotOfEvents,
+            format!(
+                r#"UPDATE "_ankurah_entity_model" SET "model_key" = (SELECT "model_key" FROM "{map}"
+                   WHERE "materialization_table_name" = '_ankurah_property') WHERE "entity_id" = '{first}'"#
+            ),
+        ),
+        (
+            Check::TableRowsNotTheMembers,
+            format!(r#"DELETE FROM "thing" WHERE "id" = '{first}'; DELETE FROM "_ankurah_property" WHERE "rowid" = 1"#),
+        ),
+        (
+            Check::IdInAnotherColumn,
+            format!(
+                r#"UPDATE "_ankurah_sqlite_column_map" SET "column_name" = 'key'
+                   WHERE "column_name" = 'id' AND "model_key" IN (SELECT "model_key" FROM "{map}" WHERE {both})"#
+            ),
+        ),
+    ] {
+        let found = findings_after(&things, &sql);
+        let checks: Vec<Check> = found.iter().map(|finding| finding.check).collect();
+        assert_eq!(checks, [check, check], "{found:?}");
     }
 }
 

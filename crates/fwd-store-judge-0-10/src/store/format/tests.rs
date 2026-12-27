@@ -122,7 +122,7 @@ fn each_table_and_each_membership_that_is_listed_twice_is_a_finding_of_its_own_b
     let components = [
         "records.attribution DfGhlrbNm6EcEMTL1XOU1Cft54dEbjxZ1b0AX-R0ibE",
         "records.attribution R8DOFHVoN-xX5Y9Qsr8gdEJi9naxV60fsKRwKdapCmY",
-        "task",
+        "task bN-BgctW2G8o0baHyd9bQ9VjwOSWOMy0c3wKfVWb3G4",
     ];
     let listed =
         format!(r#"INSERT INTO "_ankurah_sqlite_model_map" SELECT * FROM "_ankurah_sqlite_model_map" WHERE {tables};"#);

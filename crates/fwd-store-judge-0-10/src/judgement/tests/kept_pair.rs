@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use crate::findings::Check;
 use crate::store::{Component, Id, Operation, Property, Value};
-use crate::test_stores::carried::{entries, general, own_property, record, OLD};
+use crate::test_stores::carried::{component_name, entries, general, own_property, record, OLD};
 use crate::test_stores::pair_of_folders::{became, faults_after, run_sql, PairOfFolders, NEW};
 
 mod added;
@@ -158,8 +158,8 @@ fn two_rows_exchanged_are_listed_under_their_table_and_fail_nothing() {
     assert!(judgement.passes(), "{judgement}");
     let order = judgement.comparison.unwrap().row_order;
     let moved = order.iter().filter(|order| !order.out_of_place.is_empty());
-    let moved: BTreeMap<&str, usize> = moved.map(|order| (&*order.component, order.out_of_place.len())).collect();
-    assert_eq!(moved, [("notification", 1)].into());
+    let moved: BTreeMap<&String, usize> = moved.map(|order| (&order.component, order.out_of_place.len())).collect();
+    assert_eq!(moved, [(&component_name("notification"), 1)].into());
 }
 
 #[test]
@@ -171,9 +171,9 @@ fn a_comment_of_a_hold_put_before_every_message_is_listed_and_fails_nothing() {
     let judgement = pair.judged();
     assert!(judgement.passes(), "{judgement}");
     let order = judgement.comparison.unwrap().row_order;
-    let before = order.iter().filter_map(|order| Some((&*order.component, order.added_before.as_ref()?)));
-    let before: BTreeMap<&str, &Vec<Id>> = before.collect();
-    assert_eq!(before, [("formerid", &vec![]), ("message", &vec![*comment])].into());
+    let before = order.iter().filter_map(|order| Some((&order.component, order.added_before.as_ref()?)));
+    let before: BTreeMap<&String, &Vec<Id>> = before.collect();
+    assert_eq!(before, [(&component_name("formerid"), &vec![]), (&component_name("message"), &vec![*comment])].into());
 }
 
 #[test]

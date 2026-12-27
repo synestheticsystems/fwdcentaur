@@ -85,7 +85,7 @@ fn columns_by_component(store: &Store, file: &StoreFile, findings: &mut Findings
             }
             (Ok(_), Ok(None)) if row.column == ID_COLUMN => {}
             (Ok(component), Ok(None)) => {
-                let name = format!("{}.{}", store.catalog.name_of_component(component), row.column);
+                let name = format!("{}: {}", store.catalog.name_of_component(component), row.column);
                 findings.in_store(Check::IdInAnotherColumn, Side::New, None, Some(name));
             }
             _ => findings.in_store(Check::Undecodable, Side::New, None, Some("a key of the map of columns".to_owned())),

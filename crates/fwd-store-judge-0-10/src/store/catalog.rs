@@ -109,22 +109,36 @@ impl Catalog {
         }
     }
 
+    /// A component as a finding names it. Findings that say the same are one, and labels can be equal: a component
+    /// that is not built in is always named with its id.
     pub fn name_of_component(&self, component: Component) -> String {
         match component {
             Component::BuiltIn(BuiltInComponent::System) => "system".to_owned(),
             Component::BuiltIn(BuiltInComponent::Component) => "component".to_owned(),
             Component::BuiltIn(BuiltInComponent::Property) => "property".to_owned(),
             Component::BuiltIn(BuiltInComponent::Declaration) => "declaration".to_owned(),
-            Component::Defined(id) => self.label(id).map_or_else(|| id.to_string(), str::to_owned),
+            Component::Defined(id) => self.label(id).map_or_else(|| id.to_string(), |label| format!("{label} {id}")),
         }
     }
+}
 
-    /// The component's name, and its id too where another component has the same label.
-    pub fn unique_name_of_component(&self, component: Component) -> String {
-        let name = self.name_of_component(component);
-        match component {
-            Component::Defined(id) if self.labelled(&name).nth(1).is_some() => format!("{name} {id}"),
-            _ => name,
-        }
+#[cfg(test)]
+mod tests {
+    use super::{BuiltInComponent, Catalog, Component, ComponentDefinition, Id};
+
+    #[test]
+    fn no_two_components_have_one_name_whatever_their_labels_say() {
+        let not_defined = Id([9; 32]);
+        let labels = [Some("property".to_owned()), Some("property".to_owned()), Some(not_defined.to_string()), None];
+        let ids = (1..).map(|byte| Id([byte; 32]));
+        let components = ids.zip(labels).map(|(id, label)| (id, ComponentDefinition { label, name: None })).collect();
+        let catalog = Catalog { components, ..Catalog::default() };
+        let defined = catalog.components.keys().copied().chain([not_defined]).map(Component::Defined);
+        let mut names: Vec<_> = defined
+            .chain([Component::BuiltIn(BuiltInComponent::Property)])
+            .map(|component| catalog.name_of_component(component))
+            .collect();
+        names.sort();
+        assert!(names.windows(2).all(|two| two[0] != two[1]), "{names:?}");
     }
 }

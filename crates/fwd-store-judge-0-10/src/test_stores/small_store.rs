@@ -12,12 +12,12 @@ use ankurah::{ComponentId, EntityId, PropertyId, Value};
 use rusqlite::{params, Connection};
 use yrs::{ReadTxn, Text, Transact};
 
-use crate::findings::{Check, Findings, Side};
+use crate::findings::{Check, Finding, Findings, Side};
 use crate::soundness;
 use crate::store::{read, EventRow, Format, NewFormat, RowPlaces, Store, StoreFile, StoreWriter};
 use crate::test_stores::carried::Events;
 
-/// A component `thing` with a property of every kind that fwd's records have, and two things in it: one as
+/// A component with a property of every kind that fwd's records have, and two things in it: one as
 /// it was made, and one with a later event that changes a value, clears another and edits the text.
 pub struct Things {
     pub events: Vec<Event>,
@@ -39,12 +39,17 @@ const PROPERTIES: [(&str, &str, &str); 6] = [
 ];
 
 impl Things {
+    /// With the component labelled `thing`.
     pub fn new() -> Self {
+        Self::of_a_component_labelled("thing")
+    }
+
+    pub fn of_a_component_labelled(component_label: &str) -> Self {
         let label = |property, text: &str| (PropertyId::System(property), Some(Value::String(text.to_owned())));
         let mut events = vec![creation(
             1,
             vec![
-                set([label(SystemProperty::Label, "thing"), label(SystemProperty::Name, "Thing")].into()),
+                set([label(SystemProperty::Label, component_label), label(SystemProperty::Name, "Thing")].into()),
                 member(ComponentId::System(SystemComponent::Model)),
             ],
         )];
@@ -141,8 +146,8 @@ pub fn store_of(events: &[Event]) -> Store {
     Events { events, order: BTreeMap::new() }.store()
 }
 
-/// The checks of a store by itself that do not hold for the new store in `path`.
-pub fn faults(path: &Path) -> BTreeSet<Check> {
+/// Each place where a check of a store by itself does not hold for the new store in `path`.
+fn findings(path: &Path) -> Vec<Finding> {
     let mut findings = Findings::default();
     let file = StoreFile::open(path).unwrap();
     let store: Store = read::<NewFormat>(&file, Side::New, &mut findings).unwrap();
@@ -150,15 +155,25 @@ pub fn faults(path: &Path) -> BTreeSet<Check> {
     soundness::check_new(&store, &file, &mut findings).unwrap();
     soundness::check_tables(&store, &file, Side::New, &mut findings).unwrap();
     soundness::check_rows(&store, &file, &mut findings).unwrap();
-    findings.into_parts().0.into_iter().map(|finding| finding.check).collect()
+    findings.into_parts().0
+}
+
+/// The checks of a store by itself that do not hold for the new store in `path`.
+pub fn faults(path: &Path) -> BTreeSet<Check> {
+    findings(path).into_iter().map(|finding| finding.check).collect()
 }
 
 /// The checks that do not hold once `sql` was run on the store of `things`.
 pub fn faults_after(things: &Things, sql: &str) -> BTreeSet<Check> {
+    findings_after(things, sql).into_iter().map(|finding| finding.check).collect()
+}
+
+/// Each place where a check does not hold once `sql` was run on the store of `things`.
+pub fn findings_after(things: &Things, sql: &str) -> Vec<Finding> {
     let folder = tempfile::tempdir().unwrap();
     let path = things.write(folder.path());
     Connection::open(&path).unwrap().execute_batch(sql).unwrap();
-    faults(&path)
+    findings(&path)
 }
 
 /// The SQL that makes a table anew without the key that keeps a row from standing in it twice.

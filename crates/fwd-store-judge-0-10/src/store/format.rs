@@ -123,9 +123,8 @@ pub fn read<F: Format>(file: &StoreFile, side: Side, findings: &mut Findings) ->
     }
     let store = Store::new(events, states, tables, memberships);
     for (record, what, component) in twice {
-        // Findings that say the same are one, so each names a component that no other is named as.
         let name = match component {
-            Some(component) => format!("{what} {}", store.catalog.unique_name_of_component(component)),
+            Some(component) => format!("{what} {}", store.catalog.name_of_component(component)),
             None => what.to_owned(),
         };
         findings.in_store(Check::RecordedTwice, side, record, Some(name));
