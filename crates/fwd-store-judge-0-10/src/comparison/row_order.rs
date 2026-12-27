@@ -25,8 +25,9 @@ pub struct TableOrder {
 /// The labels of those two.
 const ADDED_LAST: [&str; 2] = ["message", "formerid"];
 
-/// Compares the tables that a component has in both stores, found through each engine's own map. A table
-/// that is missing, or that lacks a row, is found where the new store is looked at by itself.
+/// Compares the tables that a component has in both stores, found through each engine's own map. In the new
+/// store a table that is missing, or that lacks a row, is found where that store is looked at by itself. A row
+/// that the old table lacks gives its partner no place to be held to, and the partner is passed over.
 pub fn compare(old: &Store, new: &Store, pairing: &Pairing, translation: &Translation<'_>) -> Vec<TableOrder> {
     let olds: HashMap<Id, Id> = pairing.records.iter().map(|(old, new)| (*new, *old)).collect();
     let mut orders = Vec::new();

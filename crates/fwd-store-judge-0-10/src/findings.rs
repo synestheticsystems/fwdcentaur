@@ -124,7 +124,7 @@ checks! {
 
     // A message's edit and its resolving.
     MessageInAnotherComponent => "an old message is in a component besides its own",
-    NameWithoutTime => "an old message says who edited or resolved it and not when",
+    NameWithoutTime => "an old event says who edited or resolved a message, and neither it nor one before it says when",
     EditCleared => "an old event takes back that a message was edited",
     FirstTimeTwice => "two old events each edit or resolve a message first",
     ResolvedInAnotherStatus => "an old message was resolved at a time and has another status",

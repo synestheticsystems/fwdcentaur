@@ -185,8 +185,8 @@ fn check_selected_by(new: &Store, messages: &BTreeSet<Id>, findings: &mut Findin
     }
 }
 
-/// Whether a selection by a property that `holders` records have a value of loads more records of the store than
-/// a statement can name.
+/// Whether a selection by a property that `holders` records have a value of now may load more records of the store
+/// than a statement can name. It does where no record ever had one; one whose value was cleared is not told apart.
 fn is_unanswerable(records: u64, holders: u64) -> bool {
     holders == 0 && records > MOST_SELECTED
 }

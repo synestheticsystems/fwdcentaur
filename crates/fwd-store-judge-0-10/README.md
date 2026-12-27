@@ -143,8 +143,9 @@ for the comments of holds.
 - No kind has more than 30,000 records in a project, and none that the daemon reads whole at its start has more
   over all of them.
 - The messages that say they were edited, or resolved, are those that some old event edited or resolved.
-- In a store of more than 32,766 records, each of the ten properties that fwd selects messages by has a value in
-  some message. Without one the engine answers the selection by loading the whole store, and fails.
+- In a store of more than 32,766 records, some message has a value now for each of the ten properties that fwd
+  selects messages by. Where none ever had one, the engine answers the selection by loading the whole store, and
+  fails. A value that was cleared since would do for the engine, and is a fault here all the same.
 
 ## What may differ
 
@@ -154,5 +155,8 @@ for the comments of holds.
   holds more than its reason accounts for is a fault: one with a second event or in a second component, a definition
   that moved whose event writes more than the definition, and a conversation, which can have many events, that holds
   what was not made for one.
+- **What the old store's tables that fwd's lists were read from said**, where it was not what the records' events
+  give. Of these the order of the rows alone is compared. The new store's are held to the events, so they are right
+  where the two differ, and the difference is neither looked for nor named.
 - **The order of the rows** in a component's table is counted and listed, and fails nothing. So are the former
   ids and the comments of holds that stand before what was there.
