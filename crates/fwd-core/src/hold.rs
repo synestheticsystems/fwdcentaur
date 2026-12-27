@@ -32,12 +32,18 @@ pub const HELD: &str = "held";
 /// stores one, so a reader is given it whole. Routing tells of it whom a comment on the task tells, those
 /// the reason names among them, and never `by`. Refused, with nothing written, for a task that no hold
 /// parks, saying what its status is, and for a blank reason (`rules::can_hold`); and for a reason that
-/// names something that is not there, in the words a post is refused in.
+/// names something that is not there, in the words a post is refused in. A task that someone finishes, or
+/// moves to another project, while the reason is read is refused too, and stays as they left it.
 pub async fn hold(graph: &ProjectGraph, by: EntityId, task: EntityId, reason: &str) -> Result<TaskStatus> {
-    let view: TaskView = graph.get(task).await?;
-    rules::can_hold(view.status()?, reason)?;
-    let on_hold = rules::transition(view.status()?, Verb::Hold, view.needs_review()?)?;
+    // Before the reason is read, since reading one that names a file makes a highlight.
+    rules::can_hold(graph.get::<TaskView>(task).await?.status()?, reason)?;
     let said = ops::read_move_reason(graph, by, reason).await?;
+    // Read again: what the reason names is asked for one after another, and what someone made of the task
+    // meanwhile would be written over.
+    let view: TaskView = graph.get(task).await?;
+    let status = view.status()?;
+    rules::can_hold(status, reason)?;
+    let on_hold = rules::transition(status, Verb::Hold, view.needs_review()?)?;
     let trx = graph.begin();
     let m = trx.edit(&view)?;
     m.status()?.set(&on_hold)?;

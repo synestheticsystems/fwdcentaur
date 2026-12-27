@@ -3,18 +3,17 @@
 //! whether the read names one component of it or several, one for a record that another cites,
 //! whichever kind it proves to be (`ProjectGraph::follow_any`), and one for each part of the records
 //! whose messages it reads together (`ProjectGraph::messages_about_any`), as a task's move reads the
-//! replies in its threads. Every trip more is paid by each record a command or a page reads so. The
-//! client's node and the daemon's stand in this process, joined by what a socket would carry, where the
-//! requests can be counted.
+//! replies in its threads. Every trip more is paid by each record a command or a page reads so.
 
 #[path = "common/highlight.rs"]
 mod highlight;
 #[path = "common/nobodys.rs"]
 mod nobodys;
+#[path = "common/peers.rs"]
+mod peers;
 
-use ankurah::core::connector::{PeerSender, SendError};
 use ankurah::proto::NodeMessage;
-use ankurah::{policy::DEFAULT_CONTEXT, EntityId, Node, PermissiveAgent};
+use ankurah::{policy::DEFAULT_CONTEXT, EntityId};
 use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::Result;
 use fwd_core::durable;
@@ -25,33 +24,11 @@ use fwd_core::project::Paths;
 use fwd_core::project_graph::{Followed, ProjectGraph, Referent, IDS_PER_READ};
 use fwd_core::task_move::{self, Destination, MoveLock};
 use nobodys::nobodys;
+use peers::SqliteNode;
 use serde_json::json;
 use std::collections::BTreeSet;
+use std::future::ready;
 use std::sync::{Arc, Mutex};
-use tokio::sync::mpsc;
-
-type SqliteNode = Node<SqliteStorageEngine, PermissiveAgent>;
-
-/// One node's way to the other, `to`.
-#[derive(Clone)]
-struct Way {
-    to: EntityId,
-    messages: mpsc::UnboundedSender<NodeMessage>,
-}
-
-impl PeerSender for Way {
-    fn send_message(&self, message: NodeMessage) -> Result<(), SendError> {
-        self.messages.send(message).map_err(|_| SendError::ConnectionClosed)
-    }
-
-    fn recipient_node_id(&self) -> EntityId {
-        self.to
-    }
-
-    fn cloned(&self) -> Box<dyn PeerSender> {
-        Box::new(self.clone())
-    }
-}
 
 /// What a client has asked the daemon for, one text for each request: whatever a request asks, a record
 /// by its id or the records a query selects, its text holds each id it names.
@@ -83,28 +60,16 @@ impl Asked {
     }
 }
 
-/// A way to `node`, which takes each message sent on it once `hear` has heard it.
-fn way_to(node: &SqliteNode, hear: impl Fn(&NodeMessage) + Send + 'static) -> Box<Way> {
-    let (messages, mut sent) = mpsc::unbounded_channel();
-    let taking = node.clone();
-    tokio::spawn(async move {
-        while let Some(message) = sent.recv().await {
-            hear(&message);
-            let node = taking.clone();
-            tokio::spawn(async move { node.handle_message(message).await });
-        }
-    });
-    Box::new(Way { to: node.id, messages })
-}
-
-/// Joins `client` to `daemon`, and gives what it asks the daemon for from then on.
-async fn join(client: &SqliteNode, daemon: &SqliteNode) -> Result<Asked> {
+/// A client's node joined to `daemon`, and what it asks the daemon for from then on.
+async fn client_of(daemon: &SqliteNode) -> Result<(SqliteNode, Asked)> {
     let asked = Asked::default();
     let heard = asked.clone();
-    client.register_peer(daemon.presence().await?, way_to(daemon, move |message| heard.hear(message))).await?;
-    daemon.register_peer(client.presence().await?, way_to(client, |_| ())).await?;
-    client.wait_ready().await?;
-    Ok(asked)
+    let client = peers::client_of(daemon, move |message| {
+        heard.hear(message);
+        ready(())
+    })
+    .await?;
+    Ok((client, asked))
 }
 
 #[tokio::test]
@@ -119,8 +84,7 @@ async fn a_client_asks_the_daemon_once_for_a_record_it_reads_by_its_id() -> Resu
         intentions::create(&hosted, ines, "Readers keep their place", "The list stays.".into(), None).await?;
     let intention = intention.0.id();
 
-    let client = Node::new(Arc::new(SqliteStorageEngine::open_in_memory().await?), PermissiveAgent::new());
-    let asked = join(&client, &daemon).await?;
+    let (client, asked) = client_of(&daemon).await?;
     let alpha = ProjectGraph::open(client.context_async(DEFAULT_CONTEXT).await?, uuid).await?;
     assert_eq!((asked.times(task), asked.times(intention)), (0, 0), "before either is read");
     assert_eq!(alpha.get::<TaskView>(task).await?.created_by()?.id()?, ines);
@@ -153,8 +117,7 @@ async fn a_client_asks_the_daemon_once_for_a_cited_record_of_whichever_kind() ->
     let intention =
         intentions::create(&hosted, ines, "Readers keep their place", "The list stays.".into(), None).await?;
 
-    let client = Node::new(Arc::new(SqliteStorageEngine::open_in_memory().await?), PermissiveAgent::new());
-    let asked = join(&client, &daemon).await?;
+    let (client, asked) = client_of(&daemon).await?;
     let alpha = ProjectGraph::open(client.context_async(DEFAULT_CONTEXT).await?, uuid).await?;
     type Is = fn(&Referent) -> bool;
     let cited: [(EntityId, Is); 8] = [
@@ -199,8 +162,7 @@ async fn a_client_asks_the_daemon_once_for_each_part_of_the_tasks_whose_messages
         tasks.push(task);
     }
 
-    let client = Node::new(Arc::new(SqliteStorageEngine::open_in_memory().await?), PermissiveAgent::new());
-    let asked = join(&client, &daemon).await?;
+    let (client, asked) = client_of(&daemon).await?;
     let alpha = ProjectGraph::open(client.context_async(DEFAULT_CONTEXT).await?, uuid).await?;
     let mut requests = Vec::new();
     for named in [BTreeSet::new(), tasks.iter().copied().collect(), nobodys(IDS_PER_READ - 1).chain(tasks).collect()] {
@@ -227,8 +189,7 @@ async fn a_client_asks_the_daemon_once_for_the_replies_in_every_thread_of_a_task
         ops::post_message(&hosted, ines, text, MessagePriority::Next, on_it).await?;
     }
 
-    let client = Node::new(Arc::new(SqliteStorageEngine::open_in_memory().await?), PermissiveAgent::new());
-    let asked = join(&client, &daemon).await?;
+    let (client, asked) = client_of(&daemon).await?;
     let alpha = ProjectGraph::open(client.context_async(DEFAULT_CONTEXT).await?, from).await?;
     let folders = tempfile::tempdir()?;
     let paths = Paths { runtime_dir: folders.path().join("run"), data_dir: folders.path().join("data") };

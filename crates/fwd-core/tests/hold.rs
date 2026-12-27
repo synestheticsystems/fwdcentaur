@@ -4,14 +4,19 @@
 //! listed. The comment that gives the reason of a hold is tested in hold_reason.rs, the rules beside
 //! them (src/rules.rs), and the commands in crates/fwd/tests/task_hold.rs.
 
+#[path = "common/peers.rs"]
+mod peers;
 #[path = "common/project.rs"]
 mod project;
 
-use ankurah::EntityId;
+use ankurah::{policy::DEFAULT_CONTEXT, EntityId};
+use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::Result;
+use fwd_core::durable;
 use fwd_core::hold;
 use fwd_core::model::*;
 use fwd_core::ops::{self, CreateTask};
+use fwd_core::project_graph::ProjectGraph;
 use fwd_core::rules::{NotReadyReason, Readiness, RuleError, Verb};
 use fwd_core::working_set::{self, Extent, Holder, RecordKind, SectionKind};
 use project::{project, Project, REASON};
@@ -130,6 +135,36 @@ async fn an_open_task_and_one_in_progress_are_put_on_hold_by_either_way_and_no_f
             assert_eq!(p.stands(task).await?, before, "a task that is {status} stays as it was");
         }
     }
+    Ok(())
+}
+
+/// A task finished by someone else while the reason of its hold is read, here as the hold asks for the
+/// task the reason names, is not put on hold: the hold is refused as one of a finished task is, the task
+/// stays done, and no comment gives a reason.
+#[tokio::test]
+async fn a_task_finished_while_the_reason_of_its_hold_is_read_stays_done() -> Result<()> {
+    let daemon = durable::open(SqliteStorageEngine::open_in_memory().await?).await?;
+    let uuid = uuid::Uuid::new_v4();
+    let hosted = ProjectGraph::ensure(daemon.context_async(DEFAULT_CONTEXT).await?, uuid, "test").await?;
+    let ines = ops::ensure_principal(&hosted, "ines", "Ines", PrincipalKind::Human, None).await?;
+    let filed = async |title: &str| {
+        ops::create_task(&hosted, ines, CreateTask { title: title.into(), ..Default::default() }).await
+    };
+    let (task, named) = (filed("Draw the panel").await?, filed("Name the page").await?.to_base64());
+
+    let (asked_for, there) = (named.clone(), hosted.clone());
+    let (client, mut finished) =
+        peers::client_with_a_moment(&daemon, move |request| format!("{request:?}").contains(&asked_for), async move {
+            ops::transition(&there, ines, task, Verb::Done, None).await.map(drop)
+        })
+        .await?;
+    let graph = ProjectGraph::open(client.context_async(DEFAULT_CONTEXT).await?, uuid).await?;
+    let held = ops::hold(&graph, ines, task, &format!("waits for [[{named}]]")).await;
+    finished.try_recv()??;
+    let refused = held.expect_err("the task is done");
+    assert_eq!(refused.downcast_ref(), Some(&RuleError::NotHoldable { status: TaskStatus::Done }), "{refused:#}");
+    assert_eq!(hosted.get::<TaskView>(task).await?.status()?, TaskStatus::Done);
+    assert!(ops::messages_about(&hosted, "task", task).await?.is_empty(), "no comment gives a reason");
     Ok(())
 }
 
