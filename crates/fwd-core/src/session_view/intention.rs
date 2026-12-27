@@ -148,6 +148,7 @@ impl HeldIntention {
             kind: RowKind::Intention,
             title: plain(&title.title()?, TITLE_LIMIT),
             title_is_cut: false,
+            priority: None,
             about: None,
             hold_reason: None,
             tags,

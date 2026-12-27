@@ -366,6 +366,7 @@ mod tests {
             kind,
             title: "A title".into(),
             title_is_cut: false,
+            priority: None,
             about: None,
             hold_reason: None,
             tags,

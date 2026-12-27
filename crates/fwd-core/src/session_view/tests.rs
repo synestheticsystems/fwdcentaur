@@ -13,7 +13,7 @@ mod questions;
 mod tasks;
 
 use super::*;
-use crate::model::AgentRole;
+use crate::model::{AgentRole, MessagePriority};
 use crate::working_set::{Asking, RecordKind, Section};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -51,9 +51,15 @@ fn ask(n: u8, asking: Asking, in_project: u8) -> Record {
         created: Some(1_794_600_000_000 + i64::from(n) * 1000),
         changed: None,
         about: None,
+        priority: Some(MessagePriority::Next),
         project: project(in_project),
         route: Some(Route::question(id(n))),
     }
+}
+
+/// The question [`ask`] makes to the person, of `priority`.
+fn asked_you(n: u8, priority: MessagePriority) -> Record {
+    Record { priority: Some(priority), ..ask(n, by(to(1)), 0) }
 }
 
 fn by(to: Addressee) -> Asking {
@@ -77,6 +83,7 @@ fn task(n: u8, status: TaskStatus, what: &str, in_project: u8) -> Record {
         created: Some(0),
         changed: None,
         about: None,
+        priority: None,
         project: project(in_project),
         route: Some(Route::task(id(n))),
     }

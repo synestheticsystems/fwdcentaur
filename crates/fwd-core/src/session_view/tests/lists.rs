@@ -113,6 +113,44 @@ fn each_record_stands_in_the_list_of_whom_it_waits_on() {
     );
 }
 
+/// Each question that waits on the person says how soon it wants its answer, in the word a message
+/// keeps, and the list how many are blockers, none included; a question that waits on anyone else
+/// says nothing of it, a blocker or not.
+#[test]
+fn what_waits_on_the_person_says_how_soon_it_is_wanted_and_counts_its_blockers() {
+    let to_an_agent = Record { priority: Some(MessagePriority::Now), ..ask(14, by(to(30)), 0) };
+    let printed_of = |asked: Vec<Record>| {
+        let sections = vec![section(SectionKind::YouAsked, asked)];
+        let json = printed(&held(vec![holding(20, "lead-sam", "main", sections, 0)], person(&[])).document(PAGE));
+        json["principals"][0]["sections"].clone()
+    };
+    let lists = printed_of(vec![
+        asked_you(10, MessagePriority::Now),
+        asked_you(11, MessagePriority::Now),
+        asked_you(12, MessagePriority::Next),
+        asked_you(13, MessagePriority::Later),
+        to_an_agent,
+    ]);
+    let said: Vec<&Value> = lists[0]["records"].as_array().unwrap().iter().map(|row| &row["priority"]).collect();
+    assert_eq!(said, ["now", "now", "next", "later"], "{lists}");
+    assert_eq!(lists[0]["blockers"], 2);
+    assert_eq!(lists[1]["section"], "waits_on_others");
+    assert_eq!((lists[1].get("blockers"), lists[1]["records"][0].get("priority")), (None, None), "{lists}");
+    assert_eq!(printed_of(vec![asked_you(12, MessagePriority::Next)])[0]["blockers"], 0);
+}
+
+/// The blockers are counted before the list is cut to keep the document short, so that the person
+/// is told of those they are not shown.
+#[test]
+fn blockers_the_document_leaves_out_are_counted_still() {
+    let long = |n: u8| Record { text: Some("word ".repeat(400)), ..asked_you(n, MessagePriority::Now) };
+    let sections = vec![section(SectionKind::YouAsked, (0..80u8).map(long).collect())];
+    let document = held(vec![holding(20, "lead-sam", "main", sections, 0)], person(&[])).document(PAGE);
+    let waits = &document.principals[0].sections[0];
+    assert!(waits.shown < 80, "{}", waits.shown);
+    assert_eq!(waits.blockers, Some(80));
+}
+
 /// Every row carries when it was last touched, as the one tag of it that has a time. A question's
 /// is the tag that says when it was asked, of whom or by whom, while it stands as it was asked;
 /// once its text was edited it is `touched`, the last of its tags, at that edit, and the tag that

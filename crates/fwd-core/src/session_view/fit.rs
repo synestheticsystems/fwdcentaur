@@ -112,6 +112,7 @@ mod tests {
             kind: RowKind::Task,
             title: format!("Task {n}"),
             title_is_cut: false,
+            priority: None,
             about: None,
             hold_reason: None,
             tags: Vec::new(),
@@ -138,6 +139,7 @@ mod tests {
                     lines: Vec::new(),
                     shown: rows,
                     of: rows,
+                    blockers: None,
                     more: None,
                     records: (0..rows).map(|n| row(n, 250)).collect(),
                 })
@@ -245,6 +247,7 @@ mod tests {
             lines: Vec::new(),
             shown: 80,
             of: 80,
+            blockers: None,
             more: None,
             records: (0..80).map(|n| row(n, 250)).collect(),
         };

@@ -117,29 +117,32 @@ fn the_document_has_the_contracts_keys_and_no_control_characters() {
         names
     };
     assert_eq!(keys(&json), expect(&["title", "page", "companion", "lines", "sections", "principals"]));
-    let list_keys = expect(&["section", "prominence", "title", "lines", "shown", "of", "more", "records"]);
-    assert_eq!(keys(&json["sections"][0]), list_keys);
+    let list_keys = ["section", "prominence", "title", "lines", "shown", "of", "more", "records"];
+    assert_eq!(keys(&json["sections"][0]), expect(&list_keys));
     let group = &json["principals"][0];
     assert_eq!(keys(group), expect(&["id", "title", "own_thread", "tags", "lines", "sections"]));
+    // What waits on the person alone says how soon it is wanted, on each row and as a count.
+    let row_keys = [
+        "id",
+        "kind",
+        "title",
+        "title_is_cut",
+        "about",
+        "hold_reason",
+        "tags",
+        "lines",
+        "attribution",
+        "path",
+        "actions",
+    ];
     let list = &group["sections"][0];
-    assert_eq!(keys(list), list_keys);
+    assert_eq!(keys(list), expect(&[&list_keys[..], &["blockers"]].concat()));
     let row = &list["records"][0];
-    assert_eq!(
-        keys(row),
-        expect(&[
-            "id",
-            "kind",
-            "title",
-            "title_is_cut",
-            "about",
-            "hold_reason",
-            "tags",
-            "lines",
-            "attribution",
-            "path",
-            "actions"
-        ])
-    );
+    assert_eq!(keys(row), expect(&[&row_keys[..], &["priority"]].concat()));
+    for other in &group["sections"].as_array().expect("sections")[1..] {
+        assert_eq!(keys(other), expect(&list_keys));
+        assert_eq!(keys(&other["records"][0]), expect(&row_keys));
+    }
     assert_eq!(keys(&row["about"]), expect(&["title", "tone", "path"]));
     assert_eq!(keys(&row["tags"][0]), expect(&["text", "tone", "at"]));
     assert_eq!(keys(&row["actions"][0]), expect(&["label", "args", "input", "act", "by"]));

@@ -11,7 +11,11 @@ use checkout::Checkout;
 use fwd_core::anchoring::git;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
+use std::process::Output;
 use std::time::{Duration, Instant};
+
+/// The Claude Code session `lead-b` works in, whose view a test reads.
+const SESSION: &str = "5e55104a-0000-4000-8000-000000000312";
 
 /// The project widgets, which the person `tester` joined and the agents `lead-a` and `impl-a` named
 /// themselves in.
@@ -34,11 +38,14 @@ impl Widgets {
 
     /// The JSON `fwd <args>`, which must succeed, prints in the checkout `root` of another project.
     fn json_in(&self, root: &Path, args: &[&str]) -> Result<Value> {
-        let out = self.checkout.command("json", args).current_dir(root).output()?;
-        if !out.status.success() {
-            return Err(anyhow!("fwd {} failed: {}", args.join(" "), String::from_utf8_lossy(&out.stderr)));
-        }
-        Ok(serde_json::from_slice(&out.stdout)?)
+        succeeded(args, self.checkout.command("json", args).current_dir(root).output()?)
+    }
+
+    /// The JSON `fwd <args>`, which must succeed, prints to the own thread of [`SESSION`].
+    fn json_in_session(&self, args: &[&str]) -> Result<Value> {
+        let mut command = self.checkout.command("json", args);
+        command.env("FWD_CLAUDE_SESSION", SESSION).env("FWD_CLAUDE_AGENT", "main");
+        succeeded(args, command.output()?)
     }
 
     /// A checkout of its own for a second project, `name`, of the same daemon, which `tester` joins too.
@@ -87,9 +94,17 @@ impl Widgets {
     }
 }
 
+/// The JSON that `fwd <args>`, which ended as `out` says and must have succeeded, printed.
+fn succeeded(args: &[&str], out: Output) -> Result<Value> {
+    if !out.status.success() {
+        return Err(anyhow!("fwd {} failed: {}", args.join(" "), String::from_utf8_lossy(&out.stderr)));
+    }
+    Ok(serde_json::from_slice(&out.stdout)?)
+}
+
 /// A question to a person filed with no `--priority` is wanted soon, and one line beside the answer
-/// says so, names the two other choices and how to make one for this question. One given a priority
-/// keeps it and says nothing.
+/// says so, names the two other choices and how to make one for this question, and the view of the
+/// asker's session is given it as `next`. One given a priority keeps it and says nothing.
 #[test]
 fn a_question_to_a_person_is_wanted_soon_unless_said_and_says_so_in_one_line() -> Result<()> {
     let w = Widgets::new()?;
@@ -106,6 +121,17 @@ fn a_question_to_a_person_is_wanted_soon_unless_said_and_says_so_in_one_line() -
         let (_, priority, beside) = w.filed(&["--to", "@tester", "--priority", given, "Which colours?"])?;
         assert_eq!((priority.as_str(), beside.as_str()), (given, ""));
     }
+
+    w.json_in_session(&["principal", "add", "lead-b", "--role", "lead"])?;
+    w.json_in_session(&["ask", "--to", "@tester", "Which colours do we offer?"])?;
+    let document = w.json(&["session", "view", SESSION])?;
+    let waiting = document["principals"][0]["sections"]
+        .as_array()
+        .and_then(|sections| sections.iter().find(|section| section["section"] == "waits_on_you"))
+        .ok_or_else(|| anyhow!("no Waiting On You in {document}"))?;
+    let rows: Vec<_> = waiting["records"].as_array().into_iter().flatten().collect();
+    assert_eq!(rows.len(), 1, "{document}");
+    assert_eq!((&rows[0]["priority"], &waiting["blockers"]), (&Value::from("next"), &Value::from(0)));
     Ok(())
 }
 

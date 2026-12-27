@@ -1150,6 +1150,7 @@ mod tests {
                         created: None,
                         changed: None,
                         about: None,
+                        priority: None,
                         project: project(project_n),
                         route: Some(Route::task(EntityId::from_bytes([i as u8; 32]))),
                     })
