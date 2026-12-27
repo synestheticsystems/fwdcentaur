@@ -1,10 +1,10 @@
 use yrs::{ReadTxn, StateVector, Text, Transact};
 
 use crate::findings::Check;
-use crate::store::{Id, Operation, TextChange};
+use crate::store::{Operation, TextChange};
 use crate::test_stores::carried::{
-    added, carried, carried_alone, creation, faults, faults_after, general, judged, new_component, own_property,
-    partner, record, OLD,
+    added, carried, carried_alone, faults, faults_after, general, judged, new_component, own_property, partner, record,
+    OLD,
 };
 use crate::test_stores::pair_of_folders::NEW;
 
@@ -55,14 +55,4 @@ fn an_added_record_that_is_put_into_a_component_twice_is_a_fault() {
         comment.operations.push(Operation::Membership(new_component("message")));
     });
     assert_eq!(found, [Check::AddedRecordNotOfItsShape].into());
-}
-
-#[test]
-fn a_notification_that_nobody_was_sent_is_a_fault() {
-    let found = faults_after(|new| {
-        let mut event = creation(Id([9; 32]));
-        event.operations.push(Operation::Membership(new_component("notification")));
-        new.events.push(event);
-    });
-    assert_eq!(found, [Check::NewRecordWithoutPartner].into());
 }

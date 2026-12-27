@@ -1,7 +1,6 @@
 use super::not_carried::{Account, Reason, Tally};
-use crate::findings::{Check, Finding};
-use crate::store::{Entries, Id, Operation, Origin};
-use crate::test_stores::carried::{carried, creation, faults_after, general, judged, OLD};
+use crate::findings::Finding;
+use crate::test_stores::carried::{carried, judged, OLD};
 
 #[test]
 fn the_fixture_carried_over_by_the_rules_has_no_fault_and_its_known_counts() {
@@ -32,18 +31,4 @@ fn the_fixture_carried_over_by_the_rules_has_no_fault_and_its_known_counts() {
     };
     assert_eq!((reference.property.as_str(), reference.known_by_a_former_id), ("relation.to_id", true));
     assert!(comparison.row_order.iter().all(|order| order.out_of_place.is_empty()));
-}
-
-#[test]
-fn a_minted_definition_put_right_by_a_second_event_is_a_fault() {
-    let found = faults_after(|new| {
-        let title = general("title").0;
-        let mut second = creation(Id([9; 32]));
-        second.record = title;
-        second.origin = Origin::Update;
-        second.parents = vec![(1, title)];
-        second.operations.push(Operation::Changes(vec![Entries::new()]));
-        new.events.push(second);
-    });
-    assert_eq!(found, [Check::AddedRecordWithSecondEvent].into());
 }

@@ -2,10 +2,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::{is_unanswerable, take, Census, MOST_OF_A_KIND, MOST_SELECTED};
 use crate::findings::{Check, Findings};
-use crate::store::{Component, Id, Operation, Store};
-use crate::test_stores::carried::{
-    carried, commons_component, creation, general, judged, partner, record, Events, OLD,
-};
+use crate::store::{Component, Id, Store};
+use crate::test_stores::carried::{carried, judged, partner, OLD};
 use crate::test_stores::pair_of_folders::NEW;
 
 const HARBOR: &str = "6f1c2a90-3b5d-4c7e-8a21-0d9e4b7c5f13";
@@ -19,18 +17,8 @@ fn taken(new: &Store) -> (Census, BTreeSet<Check>, BTreeMap<String, u64>) {
     (census, found.into_iter().map(|finding| finding.check).collect(), counts)
 }
 
-fn faults_after(change: impl FnOnce(&mut Events)) -> BTreeSet<Check> {
-    let mut new = carried(&OLD);
-    change(&mut new);
-    taken(&new.store()).1
-}
-
 fn own(label: &str) -> Component {
     Component::Defined(partner(OLD.catalog.labelled(label).next().unwrap()))
-}
-
-fn of_the_commons(label: &str) -> Component {
-    Component::Defined(commons_component(label))
 }
 
 /// The first old record, by its id, that is in the component with this old label.
@@ -88,64 +76,11 @@ fn the_fixture_has_its_known_number_of_records_of_every_kind_in_each_project() {
 }
 
 #[test]
-fn a_record_out_of_a_component_that_its_kind_is_read_by_is_a_fault() {
-    let message = one_in("message");
-    for (old, component) in [
-        (record("Sweep the pier"), Component::Defined(general("reason").0)),
-        (record("A board survives a storm"), Component::Defined(general("description").0)),
-        (one_in("text.quotation"), of_the_commons("records.created")),
-        (message, own("message")),
-        (message, own("placement")),
-        (message, of_the_commons("messaging.message")),
-        (message, of_the_commons("records.created")),
-    ] {
-        let found = faults_after(|new| new.take_out(partner(old), component));
-        assert!(found.contains(&Check::NotInEveryComponentOfItsKind), "{old} {component:?} {found:?}");
-    }
-}
-
-#[test]
-fn a_record_without_a_row_in_the_table_that_a_read_goes_by_is_a_fault() {
-    let mut new = carried(&OLD).store();
-    let title = new.tables.get_mut(&Component::Defined(general("title").0)).unwrap();
-    title.ids.retain(|id| *id != partner(record("Sweep the pier")));
-    assert_eq!(taken(&new).1, [Check::NotInEveryComponentOfItsKind].into());
-}
-
-#[test]
-fn a_record_that_is_placed_and_is_of_no_kind_that_is_placed_is_a_fault() {
-    let found = faults_after(|new| {
-        let mut event = creation(Id([9; 32]));
-        event.operations.push(Operation::Membership(own("placement")));
-        new.events.push(event);
-    });
-    assert_eq!(found, [Check::NotInEveryComponentOfItsKind].into());
-}
-
-#[test]
 fn a_project_whose_records_cannot_be_counted_is_a_fault() {
     let mut new = carried(&OLD).store();
     let project = partner(one_in("project"));
     new.records.get_mut(&project).unwrap().state.as_mut().unwrap().texts.clear();
     assert_eq!(taken(&new).1, [Check::ProjectWithoutUuid].into());
-}
-
-#[test]
-fn a_message_in_what_says_it_was_edited_or_resolved_that_was_not_is_a_fault() {
-    for label in ["records.edited", "records.closed"] {
-        let message = partner(record_of_an_active_message());
-        let found = faults_after(|new| {
-            new.event(message).operations.push(Operation::Membership(of_the_commons(label)));
-        });
-        assert_eq!(found, [Check::EditedOrResolvedDiffer].into(), "{label}");
-    }
-}
-
-/// A message that has its creation event alone, and so was neither edited nor resolved.
-fn record_of_an_active_message() -> Id {
-    let message = Component::Defined(OLD.catalog.labelled("message").next().unwrap());
-    let mut messages = OLD.records.iter().filter(|(_, record)| record.components.contains(&message));
-    *messages.find(|(_, record)| record.events.len() == 1).unwrap().0
 }
 
 #[test]

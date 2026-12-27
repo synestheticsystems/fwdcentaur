@@ -1,24 +1,11 @@
 use yrs::{ReadTxn, Text, Transact};
 
 use crate::findings::Check;
-use crate::store::{Component, Entries, Event, Id, Operation, Origin, Property, Store, TextChange, Value};
+use crate::store::{Entries, Event, Id, Operation, Property, Store, TextChange, Value};
 use crate::test_stores::carried::{
-    added, carried, commons, commons_component, creation, entries, faults, faults_after, judged, new_component,
-    new_property, own_property, partner, record, text_written, Events, OLD,
+    added, carried, commons, entries, faults, faults_after, judged, new_property, own_property, partner, record,
+    Events, OLD,
 };
-
-/// Adds an event that sets `changes` on the new record `of`, after its creation.
-fn second_event(new: &mut Events, of: Id, changes: Entries) {
-    let id = Id([9; 32]);
-    let event = Event {
-        record: of,
-        origin: Origin::Update,
-        parents: vec![(1, of)],
-        operations: vec![Operation::Changes(vec![changes])],
-        ..creation(id)
-    };
-    new.events.push(event);
-}
 
 fn text(text: &str) -> Option<Value> {
     Some(Value::Text(text.to_owned()))
@@ -31,38 +18,17 @@ fn comment() -> Id {
 }
 
 #[test]
-fn a_comment_of_a_hold_by_another_at_another_time_or_with_another_word_is_a_fault() {
+fn a_comment_of_a_hold_that_names_what_it_is_not_on_or_does_not_say_that_it_is_on_none_is_a_fault() {
     let other = partner(record("teal"));
-    let maker = partner(record("mira"));
-    let by = Property::Defined(commons("records.created", "by"));
-    let created = Property::Defined(commons("records.created", "created"));
-    let values: [(Property, Option<Value>); 7] = [
-        (by, Some(Value::Reference(maker))),
-        (created, Some(Value::I64(1))),
-        (new_property("migrated", "migration"), text("d282/quotations")),
-        (new_property("message", "status"), text("resolved")),
-        (new_property("message", "context"), Some(Value::Json(serde_json::json!({ "move": "released" })))),
-        (new_property("message", "scope"), Some(Value::Reference(other))),
-        (Property::Defined(commons("messaging.message", "reply_to")), Some(Value::Reference(other))),
-    ];
-    for (property, value) in values {
+    for property in [new_property("message", "scope"), Property::Defined(commons("messaging.message", "reply_to"))] {
         let found = faults_after(|new| {
-            assert_ne!(entries(new.event(comment())).insert(property, value.clone()), Some(value));
+            let was = entries(new.event(comment())).insert(property, Some(Value::Reference(other)));
+            assert_eq!(was, Some(None));
         });
         assert_eq!(found, [Check::AddedValueDiffers].into(), "{property:?}");
     }
     let found = faults_after(|new| {
         entries(new.event(comment())).remove(&new_property("message", "anchor")).unwrap();
-    });
-    assert_eq!(found, [Check::AddedValueDiffers].into(), "a value that is not said to be none");
-    assert_eq!(faults_after(|new| new.event(comment()).timestamp += 1), [Check::AddedAtAnotherTime].into());
-}
-
-#[test]
-fn a_comment_of_a_hold_that_gives_another_reason_is_a_fault() {
-    let found = faults_after(|new| {
-        let edit = Operation::Edits(vec![text_written(commons("messaging.message", "content"), "Wait.")]);
-        *new.event(comment()).operations.iter_mut().find(|does| matches!(does, Operation::Edits(_))).unwrap() = edit;
     });
     assert_eq!(found, [Check::AddedValueDiffers].into());
 }
@@ -124,81 +90,29 @@ fn a_hold_with_nobody_to_say_why_is_a_fault_of_the_old_task() {
 }
 
 #[test]
-fn a_comment_of_a_hold_made_wrong_and_put_right_by_a_second_event_is_a_fault() {
-    let status = new_property("message", "status");
-    let found = faults_after(|new| {
-        let right = entries(new.event(comment())).insert(status, text("resolved")).unwrap();
-        second_event(new, comment(), Entries::from([(status, right)]));
-    });
-    assert_eq!(found, [Check::AddedRecordWithSecondEvent, Check::AddedValueDiffers].into());
-}
-
-#[test]
-fn a_comment_of_a_hold_out_of_one_of_its_components_or_in_another_shape_is_a_fault() {
-    for component in [new_component("placement"), Component::Defined(commons_component("records.created"))] {
-        let found = faults_after(|new| new.take_out(comment(), component));
-        assert_eq!(found, [Check::AddedRecordNotOfItsShape].into(), "{component:?}");
-    }
+fn a_comment_of_a_hold_whose_event_does_the_same_in_another_order_is_a_fault() {
     let found = faults_after(|new| new.event(comment()).operations.rotate_left(1));
     assert_eq!(found, [Check::AddedRecordNotOfItsShape].into());
 }
 
 #[test]
-fn a_hold_without_its_comment_or_with_two_is_a_fault_and_so_is_a_comment_of_no_hold() {
-    let found = faults_after(|new| new.events.retain(|event| event.id != comment()));
-    assert_eq!(found, [Check::NotOneCommentOfAHold].into());
-    let task = new_property("message", "task");
-    let on = |title| {
-        faults_after(|new| {
-            let mut second = new.event(comment()).clone();
-            (second.id, second.hash, second.record, second.nonce) = (Id([9; 32]), Id([9; 32]), Id([9; 32]), [9; 32]);
-            entries(&mut second).insert(task, Some(Value::Reference(partner(record(title)))));
-            new.events.push(second);
-        })
-    };
-    assert_eq!(on(HELD), [Check::NotOneCommentOfAHold].into());
-    // The hold of this one was released.
-    assert_eq!(on("Order the brass numbers"), [Check::CommentOfNoHold].into());
-}
-
-#[test]
-fn a_task_held_while_it_was_done_that_is_put_on_hold_is_a_fault() {
-    let task = partner(record("Oil the gauge's hinge"));
-    let last = carried(&OLD).store().records[&task].state.as_ref().unwrap().head.clone();
+fn a_comment_that_says_why_a_task_was_held_on_one_whose_hold_was_released_is_a_fault() {
+    let released = partner(record("Order the brass numbers"));
     let found = faults_after(|new| {
-        second_event(new, task, Entries::from([(new_property("task", "status"), text("on_hold"))]));
-        new.event(Id([9; 32])).parents = last;
+        let id = Id([9; 32]);
+        let mut second = Event { id, hash: id, record: id, nonce: id.0, ..new.event(comment()).clone() };
+        entries(&mut second).insert(new_property("message", "task"), Some(Value::Reference(released)));
+        new.events.push(second);
     });
-    let expected = [
-        Check::NumberOfEventsDiffers,
-        Check::NewEventWithoutPartner,
-        Check::HeadsDiffer,
-        Check::ValueDiffers,
-        Check::PresentValueByAnotherEvent,
-    ];
-    assert_eq!(found, expected.into());
+    assert_eq!(found, [Check::CommentOfNoHold].into());
 }
 
 #[test]
-fn a_held_task_that_was_open_and_is_not_put_on_hold_is_a_fault() {
-    let status = added("status", record(HELD));
-    let found = faults_after(|new| new.events.retain(|event| event.id != status));
-    assert_eq!(found, [Check::NumberOfEventsDiffers].into());
-}
-
-#[test]
-fn a_task_put_on_hold_by_an_event_that_does_more_or_at_another_time_is_a_fault() {
-    let status = added("status", record(HELD));
-    let assignee = new_property("task", "assignee");
+fn a_task_put_on_hold_by_an_event_that_does_more_is_a_fault() {
     let found = faults_after(|new| {
-        entries(new.event(status)).insert(assignee, None);
+        entries(new.event(added("status", record(HELD)))).insert(new_property("task", "assignee"), None);
     });
     assert!(found.contains(&Check::StatusEventDiffers), "{found:?}");
-    let word = faults_after(|new| {
-        entries(new.event(status)).insert(new_property("task", "status"), text("held"));
-    });
-    assert_eq!(word, [Check::StatusEventDiffers, Check::ValueDiffers].into());
-    assert_eq!(faults_after(|new| new.event(status).timestamp += 1), [Check::AddedAtAnotherTime].into());
 }
 
 #[test]

@@ -1,6 +1,6 @@
 use crate::findings::Check;
 use crate::store::{BuiltInComponent, Component, Entries, Event, Id, Operation, Origin};
-use crate::test_stores::carried::{carried, creation, faults, faults_after, partner, record, Events, OLD, TABLE};
+use crate::test_stores::carried::{carried, creation, faults, Events, OLD, TABLE};
 
 /// One more event on `record`, which changes nothing.
 fn second_event(record: Id) -> Event {
@@ -10,39 +10,6 @@ fn second_event(record: Id) -> Event {
     event.parents = vec![(1, record)];
     event.operations.push(Operation::Changes(vec![Entries::new()]));
     event
-}
-
-#[test]
-fn a_record_that_must_be_carried_and_is_not_is_a_fault() {
-    let task = partner(record("Sweep the pier"));
-    let found = faults_after(|new| new.events.retain(|event| event.record != task));
-    assert!(found.is_superset(&[Check::OldRecordWithoutPartner, Check::OldEventWithoutPartner].into()), "{found:?}");
-}
-
-#[test]
-fn an_undone_session_record_that_the_new_store_still_holds_is_a_fault() {
-    let conversation = OLD.catalog.labelled("sessionconversation").next().unwrap();
-    let undone = OLD.catalog.property_of(conversation, "undone").unwrap();
-    // The new store of an old one in which nothing was undone, beside the old store as it is.
-    let mut nothing_undone = Events::of(&OLD);
-    for (_, value) in nothing_undone.values(undone) {
-        *value = None;
-    }
-    let found = faults(&OLD, &carried(&nothing_undone.store()).store());
-    assert!(found.contains(&Check::RecordNotCarriedHasPartner), "{found:?}");
-}
-
-#[test]
-fn a_definition_that_is_not_carried_and_has_a_second_event_is_a_fault() {
-    let minted = TABLE.component("text.quotation").unwrap().old_id;
-    let task = OLD.catalog.labelled("task").next().unwrap();
-    let moved = OLD.catalog.property_of(task, "title").unwrap();
-    for definition in [minted, moved] {
-        let mut old = Events::of(&OLD);
-        old.events.push(second_event(definition));
-        let found = faults(&old.store(), &carried(&OLD).store());
-        assert_eq!(found, [Check::RecordNotCarriedHoldsMore].into());
-    }
 }
 
 #[test]

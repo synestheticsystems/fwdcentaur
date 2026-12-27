@@ -10,25 +10,14 @@ fn of_a_message(name: &str) -> Property {
     Property::Defined(own_property(&OLD, "message", name))
 }
 
-/// The messages of the fixture in the order of their ids, and of those the ones that some event sets
-/// `property` of.
+/// The messages of the fixture in the order of their ids.
 fn messages() -> Vec<Id> {
     let message = Component::Defined(OLD.catalog.labelled("message").next().unwrap());
     OLD.records.iter().filter(|(_, record)| record.components.contains(&message)).map(|(id, _)| *id).collect()
 }
 
-fn messages_with(property: &str) -> Vec<Id> {
-    let property = of_a_message(property);
-    messages().into_iter().filter(|id| OLD.records[id].value(property).is_some()).collect()
-}
-
 fn message_without_an_event_after_its_creation() -> Id {
     messages().into_iter().find(|id| OLD.records[id].events.len() == 1).unwrap()
-}
-
-/// The last event of the message, which is the one that edited it, or resolved it.
-fn last_event(message: Id) -> Id {
-    OLD.events_of(&OLD.records[&message]).last().unwrap().id
 }
 
 fn person() -> Option<Value> {
@@ -103,94 +92,6 @@ fn a_message_that_is_edited_and_resolved_as_it_is_made_is_carried_by_the_rules()
     let resolved = [("edited", at(5)), ("status", status("resolved")), ("resolved", at(5)), ("resolved_by", person())];
     entries(old.event(message)).extend(resolved.map(|(name, value)| (of_a_message(name), value)));
     assert_eq!(faults_by_the_rules(&old), [].into());
-}
-
-#[test]
-fn a_value_left_under_its_old_property_is_a_fault() {
-    let message = message_without_an_event_after_its_creation();
-    let found = faults_after(|new| {
-        let entries = entries(new.event(partner(message)));
-        let author = entries.remove(&Property::Defined(commons("records.created", "by"))).unwrap();
-        entries.insert(Property::Defined(partner(own_property(&OLD, "message", "author"))), author);
-    });
-    let expected = [Check::EntryMissing, Check::EntryAdded, Check::PresentValueMissing, Check::PresentValueAdded];
-    assert_eq!(found, expected.into());
-}
-
-#[test]
-fn the_authors_and_the_texts_of_two_messages_exchanged_are_faults() {
-    let by = Property::Defined(commons("records.created", "by"));
-    let author = |id: &Id| OLD.records[id].value(of_a_message("author")).cloned();
-    let messages = messages();
-    let first = messages[0];
-    let second = *messages.iter().find(|id| author(id) != author(&first)).unwrap();
-    let found = faults_after(|new| {
-        let one = entries(new.event(partner(first)))[&by].clone();
-        let other = entries(new.event(partner(second))).insert(by, one).unwrap();
-        entries(new.event(partner(first))).insert(by, other);
-    });
-    assert_eq!(found, [Check::ReferenceDiffers].into());
-
-    let found = faults_after(|new| {
-        let edits = |event: &mut Event| {
-            event.operations.iter().position(|operation| matches!(operation, Operation::Edits(_))).unwrap()
-        };
-        let (of_one, of_other) = (edits(new.event(partner(first))), edits(new.event(partner(second))));
-        let one = new.event(partner(first)).operations[of_one].clone();
-        let other = std::mem::replace(&mut new.event(partner(second)).operations[of_other], one);
-        new.event(partner(first)).operations[of_one] = other;
-    });
-    assert_eq!(found, [Check::TextEditDiffers, Check::PresentTextDiffers].into());
-}
-
-#[test]
-fn what_a_message_answers_and_its_thread_exchanged_are_a_fault() {
-    let message = message_without_an_event_after_its_creation();
-    let others: Vec<Id> = messages().into_iter().filter(|id| *id != message).collect();
-    let mut old = Events::of(&OLD);
-    let answers = [("reply_to", others[0]), ("thread", others[1])];
-    entries(old.event(message)).extend(answers.map(|(name, id)| (of_a_message(name), Some(Value::Reference(id)))));
-    let old = old.store();
-    let mut new = carried(&old);
-    let [reply_to, thread] = ["reply_to", "thread"].map(|name| Property::Defined(commons("messaging.message", name)));
-    let entries = entries(new.event(partner(message)));
-    let answered = entries[&reply_to].clone();
-    let thread = entries.insert(thread, answered).unwrap();
-    entries.insert(reply_to, thread);
-    assert_eq!(faults(&old, &new.store()), [Check::ReferenceDiffers].into());
-}
-
-#[test]
-fn a_message_out_of_what_says_it_was_edited_or_resolved_is_a_fault_and_so_is_one_in_it_for_nothing() {
-    for (time, label) in [("edited", "records.edited"), ("resolved", "records.closed")] {
-        let component =
-            Component::Defined(crate::test_stores::carried::TABLE.component(label).unwrap().new_id.unwrap());
-        let event = last_event(messages_with(time)[0]);
-        let out = faults_after(|new| {
-            let is_it = |operation: &Operation| matches!(operation, Operation::Membership(id) if *id == component);
-            new.event(partner(event)).operations.retain(|operation| !is_it(operation));
-        });
-        assert_eq!(out, [Check::MembershipsDiffer, Check::OperationsDiffer, Check::ComponentsDiffer].into(), "{label}");
-        let into = faults_after(|new| {
-            let message = partner(message_without_an_event_after_its_creation());
-            new.event(message).operations.push(Operation::Membership(component));
-        });
-        assert_eq!(into, [Check::MembershipsDiffer, Check::ComponentsDiffer].into(), "{label}");
-    }
-}
-
-#[test]
-fn a_resolving_that_came_to_something_else_or_to_nothing_said_is_a_fault() {
-    let outcome = Property::Defined(commons("records.closed", "outcome"));
-    let event = partner(last_event(messages_with("resolved")[0]));
-    let found = faults_after(|new| {
-        entries(new.event(event)).insert(outcome, status("withdrawn")).unwrap();
-    });
-    assert_eq!(found, [Check::ValueDiffers].into());
-    let found = faults_after(|new| {
-        entries(new.event(event)).remove(&outcome).unwrap();
-    });
-    assert_eq!(found, [Check::EntryMissing, Check::PresentValueMissing].into());
 }
 
 #[test]

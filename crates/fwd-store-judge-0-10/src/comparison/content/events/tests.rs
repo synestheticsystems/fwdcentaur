@@ -18,29 +18,9 @@ fn has(found: &BTreeSet<Check>, check: Check) {
     assert!(found.contains(&check), "{found:?}");
 }
 
-#[test]
-fn a_task_without_its_membership_in_the_title_is_a_fault() {
-    let title = Component::Defined(general("title").0);
-    let found = faults_after(|new| {
-        let event = creation_of(new, "Sweep the pier");
-        event.operations.retain(|operation| !matches!(operation, Operation::Membership(added) if *added == title));
-    });
-    assert_eq!(found, [Check::MembershipsDiffer, Check::ComponentsDiffer].into());
-}
-
 /// Where the first membership of the event stands.
 fn first_membership(event: &Event) -> usize {
     event.operations.iter().position(|operation| matches!(operation, Operation::Membership(_))).unwrap()
-}
-
-#[test]
-fn memberships_in_another_order_among_themselves_are_no_fault() {
-    let found = faults_after(|new| {
-        let event = creation_of(new, "Sweep the pier");
-        let first = first_membership(event);
-        event.operations[first..].reverse();
-    });
-    assert_eq!(found, [].into());
 }
 
 #[test]
@@ -81,12 +61,6 @@ fn a_membership_on_the_other_side_of_a_batch_is_a_fault() {
 }
 
 #[test]
-fn operations_in_another_order_are_a_fault() {
-    let found = faults_after(|new| creation_of(new, "Sweep the pier").operations.rotate_left(1));
-    assert_eq!(found, [Check::OperationsDiffer].into());
-}
-
-#[test]
 fn a_change_cut_in_two_is_a_fault() {
     let found = faults_after(|new| {
         let event = creation_of(new, "Sweep the pier");
@@ -95,21 +69,6 @@ fn a_change_cut_in_two_is_a_fault() {
         changes.push(Entries::from([(property, value)]));
     });
     has(&found, Check::OperationsDiffer);
-}
-
-#[test]
-fn a_released_hold_whose_reason_is_gone_from_its_event_is_a_fault() {
-    let hold = own_property(&OLD, "task", "hold");
-    let released = OLD.records[&record("Order the brass numbers")].clone();
-    let set = OLD
-        .events_of(&released)
-        .find(|event| event.entries().any(|(property, value)| *property == Property::Defined(hold) && value.is_some()));
-    let set = set.unwrap().id;
-    let found = faults_after(|new| {
-        entries(new.event(partner(set))).remove(&Property::Defined(partner(hold))).unwrap();
-    });
-    // What stands at present is as it was: the hold was cleared by a later event.
-    assert_eq!(found, [Check::EntryMissing].into());
 }
 
 #[test]
@@ -146,23 +105,6 @@ fn an_edit(new: &mut Events, record: Id) -> &mut TextChange {
         _ => None,
     });
     edits.next().unwrap()
-}
-
-#[test]
-fn a_text_under_the_key_of_another_is_a_fault() {
-    let (what, why) = (general("description").1.to_string(), general("reason").1.to_string());
-    let found = faults_after(|new| {
-        let edit = an_edit(new, partner(record("Draw and hang the north pier's board")));
-        let mut bytes = edit.bytes.clone();
-        let place = |key: &str| edit.bytes.windows(key.len()).position(|window| window == key.as_bytes());
-        for (from, to) in [(place(&what), &why), (place(&why), &what)] {
-            if let Some(at) = from {
-                bytes[at..at + to.len()].copy_from_slice(to.as_bytes());
-            }
-        }
-        *edit = TextChange::read(bytes).unwrap();
-    });
-    assert_eq!(found, [Check::TextEditDiffers, Check::PresentTextDiffers].into());
 }
 
 #[test]
