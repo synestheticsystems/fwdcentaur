@@ -16,7 +16,7 @@ async fn touch(w: &World, actor: &Actor, it: &PlacedMemory, words: &str, at: i64
     let mut touches = memories::touch(&w.widgets, actor, std::slice::from_ref(it), occasion).await?;
     Ok(match touches.pop() {
         Some(Touch::Written(r)) => (r, true),
-        Some(Touch::Standing(r)) => (r, false),
+        Some(Touch::Covered(r)) => (r, false),
         None => panic!("nothing came of the touch"),
     })
 }
@@ -243,9 +243,9 @@ async fn a_second_touch_within_the_hour_adds_none_and_one_after_it_adds_another(
     Ok(())
 }
 
-/// Within one hour the lead touches a memory for a task, for that task again and for nothing by name,
-/// for another task beside the first, and then for the two again: the second and the last name nothing
-/// that a touch of the hour does not, and leave the last touch written.
+/// Within one hour the lead touches a memory for a task, for that task again and for nothing by name, for
+/// another task alone, and then for the first again and for both, which its touches of the hour name
+/// between them and the last of them does not: each that names nothing new leaves the last touch written.
 #[tokio::test]
 async fn a_second_touch_in_the_same_clock_hour_is_written_only_if_it_names_something_new() -> Result<()> {
     let w = world().await?;
@@ -257,7 +257,7 @@ async fn a_second_touch_in_the_same_clock_hour_is_written_only_if_it_names_somet
         (bracketed(cap), true),
         (format!("again {}", bracketed(cap)), false),
         ("the reconnect".to_string(), false),
-        (both.clone(), true),
+        (bracketed(retry), true),
         (bracketed(cap), false),
         (both, false),
     ];
@@ -272,7 +272,7 @@ async fn a_second_touch_in_the_same_clock_hour_is_written_only_if_it_names_somet
     }
     let every = memories::touches(&w.widgets, id(&it)).await?;
     let named = every.iter().map(memories::bears_on).collect::<Result<Vec<_>, _>>()?;
-    assert_eq!(named, [vec![retry, cap], vec![cap]], "with all it names");
+    assert_eq!(named, [[retry], [cap]], "with all it names");
     assert_eq!(last_uses(&w, &it).await?[&w.lead], Some(TEN + 3 * 60_000), "as the last that was written");
     Ok(())
 }
@@ -320,6 +320,33 @@ async fn a_touch_its_ties_and_the_time_of_the_last_use_are_written_in_one_transa
     touch(&w, &w.lead().await?, &first, &words, TEN).await?;
     assert_eq!(w.relay.relations_to(cap, Some(RelationKind::Mention)).await?.len(), 1);
     assert_eq!(last_uses(&w, &first).await?, BTreeMap::from([(w.lead_in_relay, Some(TEN))]));
+    Ok(())
+}
+
+/// A memory of widgets that a touch of the hour covers, then one of relay that cannot be written, as when
+/// widgets recorded its attachment: the error tells of no memory touched. With another of widgets beside
+/// them, which was written before relay's failed, it names that one alone.
+#[tokio::test]
+async fn a_touch_that_failed_names_no_memory_that_a_touch_covered_as_touched() -> Result<()> {
+    let w = world().await?;
+    let lead = w.lead().await?;
+    let covered = memory(&w.widgets, &lead, RETRY).await?;
+    let written = memory(&w.widgets, &lead, "The backoff has a cap").await?;
+    let failing = memory(&w.relay, &w.tide().await?, "The relay drops a late ack").await?;
+    related_at(&w.widgets, RelationKind::AttachedTo, id(&failing), w.lead_in_relay, 10).await?;
+    touch(&w, &lead, &covered, "the reconnect", TEN).await?;
+
+    let before = w.written().await?;
+    let occasion = Occasion { words: "the reconnect", scope: None, at: TEN + 1 };
+    let given = [covered, failing, written];
+    let none = refusal(memories::touch(&w.widgets, &lead, &given[..2], occasion).await);
+    assert!(!none.contains("touched: "), "{none}");
+    assert_eq!(w.written().await?, before);
+    let partly =
+        refusal(memories::touch(&w.widgets, &lead, &[&given[..1], &given[2..], &given[1..2]].concat(), occasion).await);
+    let [_, failing, written] = given.each_ref().map(|it| fwd_core::rules::short_id(&id(it)));
+    let said = format!("touched: {written}; not touched, since a later project's failed: {failing}: ");
+    assert!(partly.starts_with(&said), "{partly}");
     Ok(())
 }
 
@@ -414,7 +441,7 @@ async fn one_occasion_touches_several_memories_or_none() -> Result<()> {
     let touches = memories::touch(&w.widgets, &lead, &both, occasion("the reconnect")).await?;
     let of = |t: &Touch| match t {
         Touch::Written(r) => Ok((r.from_id()?, r.project_id()?)),
-        Touch::Standing(_) => anyhow::bail!("not written"),
+        Touch::Covered(_) => anyhow::bail!("not written"),
     };
     let made = touches.iter().map(of).collect::<Result<Vec<_>>>()?;
     assert_eq!(made, [(id(&there), w.relay.record()), (id(&here), w.widgets.record())], "each once, where it lives");

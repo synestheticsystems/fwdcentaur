@@ -29,7 +29,7 @@ pub const BEARS_ON_KEY: &str = "bears_on";
 /// An hour in milliseconds.
 const HOUR: i64 = 3_600_000;
 
-/// Whether a touch made at `touched` stands for one at `now`, both in milliseconds since the epoch:
+/// Whether a touch made at `touched` covers one at `now`, both in milliseconds since the epoch:
 /// in the same hour of the clock, in UTC. By an hour counted from the touch, a memory used just
 /// before an hour's end and again after it would show no use in the second hour.
 fn covers(touched: i64, now: i64) -> bool {
@@ -52,8 +52,8 @@ pub struct Occasion<'a> {
 pub enum Touch {
     /// The touch that was written.
     Written(RelationView),
-    /// The actor's last touch of the same hour, which stands for this one: nothing was written.
-    Standing(RelationView),
+    /// The actor's last touch of the same hour, which covers this one: nothing was written.
+    Covered(RelationView),
 }
 
 /// Why the words a memory is touched for are refused: what they name in double brackets ties the
@@ -85,21 +85,29 @@ pub async fn touch(
         bail!("a touch says what the memory bore on: --for cannot be blank");
     }
     let (note, work) = read_words(graph, words).await?;
-    let mut touching = Vec::new();
-    for memory in each_once(memories) {
+    // Each with the memory's place among those given.
+    let (mut came_of, mut places, mut touching) = (Vec::new(), Vec::new(), Vec::new());
+    for (place, memory) in each_once(memories).into_iter().enumerate() {
         refuse_ended(graph, &memory.0, "not touched").await?;
-        let standing = standing_for(actor, touches(graph, memory.0.id()).await?, occasion.at, &work)?;
+        if let Some(last) = covering(actor, touches(graph, memory.0.id()).await?, occasion.at, &work)? {
+            came_of.push((place, Touch::Covered(last)));
+            continue;
+        }
         // Those a touch written now dates: every attachment that stands in the toucher's own session.
         let dated = attachments(graph, memory.0.id(), actor.session_or_self()).await?;
-        touching.push((memory, Touching { standing, dated, by: actor.me, occasion, note: &note, work: &work }));
+        places.push(place);
+        touching.push((memory, Touching { dated, by: actor.me, occasion, note: &note, work: &work }));
     }
-    in_each_project(graph, touching, "touched").await
+    // A touch that another covers is no act: no project's transaction is opened for it, and no error says
+    // that it was done.
+    let written = in_each_project(graph, touching, "touched").await?.into_iter().map(Touch::Written);
+    came_of.extend(places.into_iter().zip(written));
+    came_of.sort_by_key(|(place, _)| *place);
+    Ok(came_of.into_iter().map(|(_, touch)| touch).collect())
 }
 
-/// A touch of one memory by `by`, unless one stands for it.
+/// A touch of one memory by `by`.
 struct Touching<'a> {
-    /// The touch that stands for this one ([`standing_for`]): nothing is written then.
-    standing: Option<RelationView>,
     /// The attachments it dates.
     dated: Vec<RelationView>,
     by: EntityId,
@@ -110,12 +118,9 @@ struct Touching<'a> {
 }
 
 impl Act for Touching<'_> {
-    type Written = Touch;
+    type Written = RelationView;
 
-    async fn write(self, trx: &ProjectTransaction, (placement, _): &PlacedMemory) -> Result<Touch> {
-        if let Some(standing) = self.standing {
-            return Ok(Touch::Standing(standing));
-        }
+    async fn write(self, trx: &ProjectTransaction, (placement, _): &PlacedMemory) -> Result<RelationView> {
         let at = self.occasion.at;
         let mut touched = relation_to_maker(trx, self.by, RelationKind::TouchedBy, placement.id());
         touched.created = at;
@@ -134,13 +139,13 @@ impl Act for Touching<'_> {
         for r in &self.dated {
             trx.edit(r)?.last_used()?.set(&Some(at))?;
         }
-        Ok(Touch::Written(written))
+        Ok(written)
     }
 }
 
-/// The touch among `touches`, which hold the last made first, that stands for one the actor would
-/// make at `at` for `work`: its last of that hour, where its touches of that hour name all of `work`.
-fn standing_for(
+/// The touch among `touches`, which hold the last made first, that covers one the actor would make at
+/// `at` for `work`: its last of that hour, where its touches of that hour name all of `work`.
+fn covering(
     actor: &Actor,
     touches: Vec<RelationView>,
     at: i64,
@@ -234,7 +239,7 @@ mod tests {
     use super::covers;
 
     #[test]
-    fn a_touch_stands_for_another_of_the_same_hour_of_the_clock_and_of_no_other() {
+    fn a_touch_covers_another_of_the_same_hour_of_the_clock_and_of_no_other() {
         // 2023-11-14 22:00 UTC.
         let ten = 1_699_999_200_000;
         let minutes = |m: i64| ten + m * 60_000;

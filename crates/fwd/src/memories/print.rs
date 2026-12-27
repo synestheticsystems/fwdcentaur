@@ -240,7 +240,7 @@ impl Printer<'_> {
         for touch in touches {
             let (written, r) = match touch {
                 Touch::Written(r) => (true, r),
-                Touch::Standing(r) => (false, r),
+                Touch::Covered(r) => (false, r),
             };
             let id = r.from_id()?;
             let title = titles.of(id)?;

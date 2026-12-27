@@ -19,7 +19,9 @@ pub(super) fn each_once(memories: &[PlacedMemory]) -> Vec<&PlacedMemory> {
     each
 }
 
-/// What is done to one memory of several, with all that was read before anything is written.
+/// What is done to one memory of several, with all that was read before anything is written. It is a type
+/// and no async closure, since a command that the daemon runs for an MCP caller is a future that passes
+/// between threads, and the compiler takes none that holds such a closure for one that may.
 pub(super) trait Act {
     /// What it came to.
     type Written;
