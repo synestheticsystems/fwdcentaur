@@ -160,9 +160,9 @@ Make [the check](#check-what-the-daemon-hosts) by hand, and then:
 | steps 0 to 4 | The original at `$data`, the old `$fwd`, maybe no daemon, and maybe a stopped backup's `.partial` folder in `$backups`. | [Clear a stopped backup](#clear-a-stopped-backup) and run `forward` again. |
 | step 5, or after a second signal, which kills the converter | The original at `$data` and the old `$fwd`. Beside them, maybe: a converted folder at `$data.ankurah-0.10`; the converter's copy of the data folder, `$data.ankurah-0.10.check-<pid>`, which begins with `SQLite format 3` too; what it was making, `$data.ankurah-0.10.partial-<pid>`; its report's folder, maybe with a copy of the new store, which no `fwd` reads. | [Clear what the converter left](#clear-what-the-converter-left), [move the converted folder aside](#move-a-converted-folder-aside), and run `forward` again with another `--report`. Where the look shows the original at `$data.ankurah-0.10`, this is the next row. |
 | step 6 | The converted folder at `$data`, the original at `$data.ankurah-0.10` or at `$data.c8df01cc`, the old `$fwd`. | [Finish `forward`](#finish-forward) or [undo `forward`](#undo-forward), then [the check](#check-what-the-daemon-hosts). |
-| step 7 | The same, with the original at `$data.c8df01cc`, and maybe `$fwd.incoming` and `$fwd.c8df01cc`, a link to the old binary. `$fwd` is the new build once the step is done. | As for step 6. |
-| steps 8 to 10 | The new pair in place, with the original at `$data.c8df01cc` and the old binary at `$fwd.c8df01cc`. The daemon the script started keeps running. | Nothing is to be moved. [The check](#check-what-the-daemon-hosts). |
-| the undo, or an undo that failed | The undo puts back the binary, then the folder's name, then the folder. Until the last of these the look shows the converted folder at `$data`: a state of step 6 or 7. After it the original is at `$data` with the old `$fwd`, and the converted folder at `$data.ankurah-0.10`. | As for step 6 or 7. After the last, [move the converted folder aside](#move-a-converted-folder-aside). |
+| step 7 | The same, with the original at `$data.c8df01cc`, and maybe `$fwd.incoming` and `$fwd.c8df01cc`, a link to the old binary. `$fwd` is still the old build: where it is the new one the step was done, and the next row holds. | As for step 6. |
+| the end of step 7, or steps 8 to 10 | The new pair in place, with the original at `$data.c8df01cc` and the old binary at `$fwd.c8df01cc`. A daemon that the script started keeps running. | Nothing is to be moved. [The check](#check-what-the-daemon-hosts). If `"$fwd" daemon status` answers, commands can have written to the folder, so nothing is undone by hand: to go back, run `cutover.py back --hop ankurah-0.10`. Only where the new daemon does not start is [undo `forward`](#undo-forward) the way. |
+| the undo, or an undo that failed | The undo puts back the binary, then the folder's name, then the folder. Until the last of these the look shows the converted folder at `$data`, with the new `$fwd` at first and then with the old one. After it the original is at `$data` with the old `$fwd`, and the converted folder at `$data.ankurah-0.10`. | With the new `$fwd`, as for the row above; with the old one, as for step 6. After the last, [move the converted folder aside](#move-a-converted-folder-aside). |
 
 Finishing and then `cutover.py back --hop ankurah-0.10` also undoes a `forward`, but `back` asks for a daemon
 that answers. Where the new build's daemon does not start, undo by hand.
@@ -262,6 +262,9 @@ fi
 ```
 
 ### Undo `forward`
+
+Not while the new build's daemon answers: this stops that daemon, and what commands have written to it is then
+only in the folder that is set aside. `cutover.py back --hop ankurah-0.10` goes back from there.
 
 The script's own function undoes it, as the script would have. It takes both locks first, so that no
 other command starts a daemon meanwhile, stops a daemon that answers, and waits for one that still tries
