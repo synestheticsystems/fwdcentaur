@@ -1,5 +1,7 @@
 use super::*;
+use crate::references::editable;
 use ankurah::signals::Mut;
+use fwd_core::references::Written;
 use leptos::prelude::{ArcMemo, Get, RwSignal, Set};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -364,6 +366,40 @@ fn a_reader_of_the_record_an_id_names_now_hears_the_answer_and_gives_the_id_back
     assert!(names(1), "and names the id still, having given it back and named it anew");
     drop((now, owner));
     assert!(!names(1), "the reader is gone, and has given back what it named");
+}
+
+/// The text for a message's edit box is worked out once, in the click that opens the box, and names
+/// nothing afterwards: the ids in it stay named by the row that shows the message, and by it alone.
+/// The row's owner stands here while its text stops naming the id, as after an edit of the message.
+#[test]
+fn the_text_of_an_edit_box_names_a_former_ids_record_and_does_not_hold_the_id() {
+    let lookups = FormerIdLookups::default();
+    // A settling is on its way whenever the ids change, so that none is started, which only a
+    // browser can do.
+    let on_its_way = |n: u8| lock(&lookups.asked).take(id(n), Standing::NotListed);
+    let names = |n: u8| lock(&lookups.asked).leases.names(id(n));
+    on_its_way(5);
+    let row = Owner::new();
+    let shown = row.with(|| {
+        let lookups = lookups.clone();
+        ArcMemo::new(move |_| lookups.current(id(1), Standing::NotListed))
+    });
+    shown.get();
+    let (asking, _) = lookups.next_reads();
+    on_its_way(6);
+    read_ended(&lookups, id(1), asking, FormerIdAnswer::Renumbered(id(9)));
+    assert_eq!(shown.get(), id(9));
+    let boxed = row.with(|| {
+        let as_typed = |record| (record == id(9)).then(|| Written::Handle("lead-sam".into()));
+        let current = |named| lookups.current(named, Standing::NotListed);
+        editable(&format!("ask [[{}]]", id(1).to_base64()), current, as_typed)
+    });
+    assert_eq!(boxed, "ask @lead-sam");
+    assert!(names(1), "the row shows it still");
+    drop(shown);
+    assert!(!names(1), "the row's text was the one reader of the id");
+    assert_eq!(lookups.next_reads().1, vec![id(6)]);
+    assert!(!lock(&lookups.asked).answers.contains_key(&id(1)), "nothing is kept of it");
 }
 
 /// A reader that does something once from the record an id names is told when the page cannot tell
