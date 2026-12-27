@@ -30,7 +30,7 @@ use serde::{Deserialize, Serialize};
 
 mod stored_kind;
 
-pub use stored_kind::{StoredRelationKind, UnknownKinds};
+pub use stored_kind::{ChangeRefused, StoredRelationKind, UnknownKinds};
 
 /// Implements `ankurah::Property` for a unit enum by storing its strum `Display` string and
 /// parsing it back with `FromStr`. Used instead of `#[derive(Property)]`, which stores the

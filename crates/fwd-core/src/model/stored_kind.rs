@@ -1,9 +1,10 @@
 //! A relation's kind as a store holds it. Builds of fwd differ in the kinds they know, and a build may
 //! be started on a store in which another wrote, so a relation's kind is read here, before anything
 //! goes by it, as one this build knows, as the word of one it does not, or, where it is neither, as the
-//! error it is. A relation of a kind this build does not know means something this
-//! build cannot say: a read that lists relations passes over it and says so ([`UnknownKinds`]),
-//! whatever names it names it as what it is ([`StoredRelationKind::relation_named`]).
+//! error it is. A relation of a kind this build does not know means something this build cannot say: a
+//! read that lists relations passes over it and says so ([`UnknownKinds`]), whatever names it names it as
+//! what it is ([`StoredRelationKind::relation_named`]), and no write of this build changes it
+//! ([`RelationView::kind_to_change`]).
 
 use super::{Relation, RelationKind, RelationView};
 use ankurah::core::schema::StructPropertyExt;
@@ -71,6 +72,15 @@ impl Property for StoredRelationKind {
     }
 }
 
+/// Why this build does not change a relation.
+#[derive(Debug, thiserror::Error)]
+pub enum ChangeRefused {
+    #[error("refused: the relation {relation} is of a kind this build does not know, `{word}`, and this build changes no such relation")]
+    UnknownKind { relation: EntityId, word: String },
+    #[error(transparent)]
+    NoKind(#[from] PropertyAccessError),
+}
+
 impl RelationView {
     /// The relation's kind, of a kind this build knows or not; an error where what is stored is no
     /// kind. `kind()` is for a relation that a selection by its kind found.
@@ -78,6 +88,15 @@ impl RelationView {
         self.track();
         let kind = Relation::descriptor().field_by_name("kind").expect("a relation has a kind");
         kind.read(self.entity())
+    }
+
+    /// The relation's kind, for a write that changes the relation: refused where this build does not
+    /// know the kind, since what the change would mean for such a relation, it cannot tell.
+    pub fn kind_to_change(&self) -> Result<RelationKind, ChangeRefused> {
+        match self.stored_kind()? {
+            StoredRelationKind::Known(kind) => Ok(kind),
+            StoredRelationKind::Unknown(word) => Err(ChangeRefused::UnknownKind { relation: self.id(), word }),
+        }
     }
 }
 

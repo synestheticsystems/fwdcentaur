@@ -1,7 +1,8 @@
 //! The relations that `fwd relations`, `fwd task show --include relations`, `fwd task explain` and `fwd
 //! graph` print, on a store that holds relations of kinds this build does not know, as one in which
 //! another build wrote may: each command answers with the relations it knows and says how many it passed
-//! over and of which words, and says nothing where it passed over none; and what is no kind fails it. And what reads no relation, or only those of the kinds it names, goes
+//! over and of which words, and says nothing where it passed over none; what is no kind fails it; and no
+//! command changes such a relation. And what reads no relation, or only those of the kinds it names, goes
 //! on answering on such a store, the daemon's start among them. Each test runs the CLI
 //! against a scratch daemon of its own.
 
@@ -12,7 +13,7 @@ mod relation_of_a_word;
 
 use anyhow::{anyhow, Result};
 use checkout::Checkout;
-use fwd_core::model::{AgentRole, RelationStatus};
+use fwd_core::model::{AgentRole, RelationStatus, RelationView};
 use fwd_core::ops;
 use relation_of_a_word::relation_of;
 use serde_json::{json, Value};
@@ -38,6 +39,13 @@ impl Checkout {
             true => Ok((String::from_utf8(out.stdout)?, said)),
             false => Err(anyhow!("fwd {} failed: {said}", args.join(" "))),
         }
+    }
+
+    /// Every relation of the project as it is stored, whichever kind it has.
+    async fn relations(&self) -> Result<Vec<Value>> {
+        let mut all: Vec<RelationView> = self.client().await?.graph.all().await?;
+        all.sort_by_key(|r| r.id());
+        all.iter().map(|r| Ok(json!([ops::json_of_relation(r)?, r.project()?.id()?.to_base64()]))).collect()
     }
 }
 
@@ -193,6 +201,30 @@ async fn a_relation_of_no_kind_fails_each_read() -> Result<()> {
             }
         }
     }
+    Ok(())
+}
+
+/// Approving or rejecting a relation of a kind this build does not know is refused with its word, and `fwd
+/// link` and `fwd unlink` take no word that is no kind of this build's; the project's relations stay as
+/// they were.
+#[tokio::test]
+async fn no_command_changes_a_relation_of_an_unknown_kind_or_makes_one() -> Result<()> {
+    let s = Checkout::new("widgets")?;
+    let j = joined(&s)?;
+    let relation = s.related(Some("seconded_by"), (&j.task, &j.prerequisite), RelationStatus::Proposed).await?;
+    let before = s.relations().await?;
+    for args in [&["relation", "approve", &relation][..], &["relation", "reject", &relation, "--reason", "not now"]] {
+        let refusal = s.refusal(args)?;
+        assert!(refusal.contains(&relation) && refusal.contains("`seconded_by`"), "{args:?}: {refusal}");
+    }
+    for args in [
+        &["link", &j.task, "seconded_by", &j.prerequisite][..],
+        &["unlink", &j.task, "seconded_by", &j.prerequisite, "--reason", "not now"],
+    ] {
+        let refusal = s.refusal(args)?;
+        assert!(refusal.contains("invalid value 'seconded_by'"), "{args:?}: {refusal}");
+    }
+    assert_eq!(s.relations().await?, before);
     Ok(())
 }
 
