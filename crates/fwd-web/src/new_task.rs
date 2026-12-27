@@ -97,11 +97,25 @@ pub fn spec(filled: &Filled, known: &Known, scope: ScopeChoice) -> Result<Create
     })
 }
 
-/// The choice of the header's selector that a task is made under, or why none can be made yet. The page
-/// has no choice until it can tell which scope its address names, and a task made meanwhile would be
-/// in no scope, without a word.
-fn chosen_scope(choice: Option<ScopeChoice>) -> Result<ScopeChoice, String> {
-    choice.ok_or_else(|| "the page cannot tell yet which scope the task would be in: try again in a moment".into())
+/// The page's scope choice as a task made now takes it ([`made_under`]).
+#[derive(Debug, PartialEq, Eq)]
+struct MadeUnder {
+    /// The choice the task is made under ([`spec`]).
+    worked_in: ScopeChoice,
+    /// The choice the route to the task made carries.
+    carried: Option<ScopeChoice>,
+}
+
+/// What a task made now takes of the page's scope choice, or why none can be made yet. The task is made
+/// under the choice the page lists by, which the header's selector shows, and the route to it carries
+/// what the page's links do, since the page would keep a choice it lists by only for now. The page lists
+/// by none until it can tell which scope its address names, and a task made meanwhile would be in no
+/// scope, without a word.
+fn made_under(scope: PageScope) -> Result<MadeUnder, String> {
+    match scope.listed.get_untracked() {
+        Some(worked_in) => Ok(MadeUnder { worked_in, carried: scope.linked.get_untracked() }),
+        None => Err("the page cannot tell yet which scope the task would be in: try again in a moment".into()),
+    }
 }
 
 /// How many messages a picker's list offers, the newest; the start of any message's id names it.
@@ -308,7 +322,7 @@ impl Draft {
 /// The panel's form. `scope` is the scope the Tasks page's list keeps, the header's selector's
 /// choice, which the task made is worked in when it is one scope ([`spec`]) and which the page keeps
 /// once the task is made, unless it lists by it only for now; until the page has it, no task is made
-/// ([`chosen_scope`]).
+/// ([`made_under`]).
 #[component]
 pub fn NewTask(draft: Draft, scope: PageScope) -> impl IntoView {
     let error = RwSignal::new(None::<String>);
@@ -318,14 +332,13 @@ pub fn NewTask(draft: Draft, scope: PageScope) -> impl IntoView {
         if busy.get_untracked() {
             return;
         }
-        let worked_in = match chosen_scope(scope.listed.get_untracked()) {
-            Ok(choice) => choice,
+        let MadeUnder { worked_in, carried } = match made_under(scope) {
+            Ok(made_under) => made_under,
             Err(why) => {
                 error.set(Some(why));
                 return;
             }
         };
-        let linked = scope.linked.get_untracked();
         let filled = draft.read();
         busy.set(true);
         spawn_local(async move {
@@ -344,7 +357,7 @@ pub fn NewTask(draft: Draft, scope: PageScope) -> impl IntoView {
                     session::wrote(me);
                     error.try_set(None);
                     draft.clear();
-                    route::go(Route::tasks(Some(id), linked));
+                    route::go(Route::tasks(Some(id), carried));
                 }
                 Err(why) => {
                     error.try_set(Some(why));
@@ -632,14 +645,38 @@ mod tests {
         }
     }
 
+    /// The scope choice of a page that lists by `listed` and whose links carry `linked`.
+    fn page_scope(listed: Option<ScopeChoice>, linked: Option<ScopeChoice>) -> PageScope {
+        PageScope { listed: Memo::new(move |_| listed), linked: Memo::new(move |_| linked) }
+    }
+
     /// The address may name its scope by an id from before a renumbering, which the page asks the
     /// daemon about: "Create task" pressed meanwhile is refused, and any choice made is taken as it is.
     #[test]
     fn no_task_is_made_before_the_page_can_tell_which_scope_its_address_names() {
-        let refused = chosen_scope(None).expect_err("no choice yet");
-        assert!(refused.starts_with("the page cannot tell yet which scope"), "{refused}");
+        let owner = Owner::new();
+        owner.set();
+        for linked in [None, Some(ScopeChoice::Scope(id(7)))] {
+            let refused = made_under(page_scope(None, linked)).expect_err("no choice yet");
+            assert!(refused.starts_with("the page cannot tell yet which scope"), "{refused}");
+        }
         for choice in [ScopeChoice::All, ScopeChoice::NoScope, ScopeChoice::Scope(id(6))] {
-            assert_eq!(chosen_scope(Some(choice)), Ok(choice));
+            let made = MadeUnder { worked_in: choice, carried: Some(choice) };
+            assert_eq!(made_under(page_scope(Some(choice), Some(choice))), Ok(made));
+        }
+    }
+
+    /// While the page lists by a choice only for now, since a read failed, the task is made under that
+    /// one, which the header shows, and the route to it carries what the page's links do: the scope the
+    /// address names, or none.
+    #[test]
+    fn a_task_is_made_under_the_choice_the_page_lists_by_and_its_route_carries_what_the_links_do() {
+        let owner = Owner::new();
+        owner.set();
+        let for_now = ScopeChoice::Scope(id(6));
+        for linked in [None, Some(ScopeChoice::Scope(id(7)))] {
+            let made = MadeUnder { worked_in: for_now, carried: linked };
+            assert_eq!(made_under(page_scope(Some(for_now), linked)), Ok(made), "{linked:?}");
         }
     }
 
