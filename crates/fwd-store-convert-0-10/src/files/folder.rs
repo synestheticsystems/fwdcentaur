@@ -4,7 +4,7 @@ mod carried;
 mod entries;
 mod temporary;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fs;
 use std::io::{self, Read};
@@ -153,30 +153,40 @@ impl DataFolder {
     /// just written into it can stand in a file beside it.
     pub fn require_unchanged(&self, before: &Checksums) -> Result<(), FolderError> {
         self.check()?;
-        let now = self.checksums()?;
-        let differs = |file: &&PathBuf| before.0.get(*file) != now.0.get(*file);
-        match before.0.keys().chain(now.0.keys()).find(differs) {
+        self.require_same(before, &self.checksums()?)
+    }
+
+    /// The part of that look that follows once every file was read again and had the checksums `now`. The folder is
+    /// looked through anew, since reading them takes a while, in which a daemon can have begun to write.
+    fn require_same(&self, before: &Checksums, now: &Checksums) -> Result<(), FolderError> {
+        let there = self.check()?;
+        let is_as_it_was =
+            |file: &PathBuf| there.contains(file) && before.0.get(file).is_some_and(|sum| now.0.get(file) == Some(sum));
+        match before.0.keys().chain(now.0.keys()).chain(&there).find(|file| !is_as_it_was(file)) {
             Some(file) => Err(FolderError::Changed(self.path.join(file))),
             None => Ok(()),
         }
     }
 
-    fn check(&self) -> Result<(), FolderError> {
-        for file in Entries::of(&self.path)?.files {
-            let path = self.path.join(&file);
-            if let Some(database) = database_beside(&file) {
+    /// Requires that nothing has a database of the folder open and that its store is the only one in it. Gives
+    /// the files that are there.
+    fn check(&self) -> Result<BTreeSet<PathBuf>, FolderError> {
+        let files = Entries::of(&self.path)?.files;
+        for file in &files {
+            let path = self.path.join(file);
+            if let Some(database) = database_beside(file) {
                 // A command that was ended while it worked on a cache leaves these, and no daemon folds them in.
                 // Nothing is lost with them, since they are not carried.
                 if !is_of_a_project(&database, ANCHORS) {
                     return Err(FolderError::Busy(path));
                 }
-            } else if is_of_a_project(&file, "project.sqlite") {
+            } else if is_of_a_project(file, "project.sqlite") {
                 return Err(FolderError::ProjectStore(path));
             } else if path != self.store() && is_ankurah_store(&path)? {
                 return Err(FolderError::StrayStore(path));
             }
         }
-        Ok(())
+        Ok(files.into_iter().collect())
     }
 
     /// The path of a folder that a run is to make: it is not there yet, and lies neither inside nor

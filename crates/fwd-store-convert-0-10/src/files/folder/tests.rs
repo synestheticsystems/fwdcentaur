@@ -241,6 +241,33 @@ fn a_folder_is_not_as_it_was_once_a_file_changes_or_comes_or_goes_or_a_database_
     assert!(matches!(&opened, Err(FolderError::Busy(met)) if *met == data.join("store.sqlite-wal")), "{opened:?}");
 }
 
+/// It takes a while to read every file, and a daemon can be started meanwhile.
+#[test]
+fn a_folder_is_looked_through_again_once_its_files_were_read_again() {
+    let (_scratch, _, folder) = data_folder();
+    let data = folder.path();
+    let before = folder.checksums().unwrap();
+    let read_again = folder.checksums().unwrap();
+    folder.require_same(&before, &read_again).unwrap();
+
+    let log = data.join("store.sqlite-wal");
+    fs::write(&log, "").unwrap();
+    let opened = folder.require_same(&before, &read_again);
+    assert!(matches!(&opened, Err(FolderError::Busy(met)) if *met == log), "{opened:?}");
+    fs::remove_file(&log).unwrap();
+
+    let come = data.join("projects/new");
+    fs::write(&come, "").unwrap();
+    let changed = folder.require_same(&before, &read_again);
+    assert!(matches!(&changed, Err(FolderError::Changed(met)) if *met == come), "{changed:?}");
+    fs::remove_file(&come).unwrap();
+
+    let gone = data.join("identity.toml");
+    fs::remove_file(&gone).unwrap();
+    let changed = folder.require_same(&before, &read_again);
+    assert!(matches!(&changed, Err(FolderError::Changed(met)) if *met == gone), "{changed:?}");
+}
+
 // ---- What becomes of its files ----
 
 fn mode(path: &Path) -> u32 {

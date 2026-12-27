@@ -39,7 +39,9 @@ makes the new data folder. Nothing gets the name `--to` before all of this is do
    program of its own that shares nothing with this one.
 5. A copy of the new store is left in the report, for what looks into the store as it was made: a daemon writes
    into the one that it serves.
-6. The former folder is as it was: every file has the SHA-256 it had, and nothing has a database of it open.
+6. The former folder is as it was: every file has the SHA-256 it had, and nothing has a database of it open. The
+   folder is looked through for that before its files are read again and after. What is written later is not
+   seen, so whoever runs this keeps the daemon stopped until the end.
 
 A run that fails, or that SIGINT, SIGTERM or SIGHUP asks to end, leaves nothing but its report: it ends every
 program that it started and removes what it made. One that is killed can leave the copy at
