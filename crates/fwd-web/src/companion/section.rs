@@ -58,6 +58,7 @@ pub fn Section(doc: Signal<Option<Document>>, at: SectionAt, first: Signal<Optio
     });
     let title = Memo::new(move |_| head.with(|h| h.as_ref().map(|(title, ..)| title.clone()).unwrap_or_default()));
     let holds = Memo::new(move |_| head.with(|h| h.as_ref().map_or(0, |(.., of)| *of)));
+    let blockers = Memo::new(move |_| doc.with(|d| d.as_ref().and_then(|d| at.find(d)).and_then(blockers_said)));
     let prominence = Memo::new(move |_| head.with(|h| h.as_ref().map(|(_, prominence, _)| *prominence)));
     // Collapsed until the person expands it, where the document says so. The section says both of
     // itself on the page, that it is collapsible and whether it is collapsed now: the stylesheet
@@ -105,7 +106,11 @@ pub fn Section(doc: Signal<Option<Document>>, at: SectionAt, first: Signal<Optio
                     if collapsible.get() {
                         view! { <Toggle title=title holds=holds expanded=expanded/> }.into_any()
                     } else {
-                        view! { {move || title.get()} }.into_any()
+                        view! {
+                            {move || title.get()}
+                            {move || blockers.get().map(|said| view! { " " <span class="badge">{said}</span> })}
+                        }
+                        .into_any()
                     }
                 }}
             </h2>
@@ -118,6 +123,16 @@ pub fn Section(doc: Signal<Option<Document>>, at: SectionAt, first: Signal<Optio
                 </ul>
             })}
         </section>
+    }
+}
+
+/// What the heading of `list` says of the blockers among the questions it holds, shown or not, in
+/// the lozenge a blocker's own row has; nothing where it holds none.
+fn blockers_said(list: &List) -> Option<String> {
+    match list.blockers? {
+        0 => None,
+        1 => Some("1 blocker".into()),
+        several => Some(format!("{several} blockers")),
     }
 }
 
@@ -154,4 +169,28 @@ pub fn Lines(class: &'static str, lines: Signal<Vec<String>>) -> impl IntoView {
 /// Each of `lines`, a Markdown block, as the page draws it.
 pub fn blocks(lines: &[String]) -> Vec<impl IntoView> {
     lines.iter().map(|line| view! { <div class="md" inner_html=markdown::html(line)></div> }).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The heading of Waiting On You counts its blockers, those the document left out for room
+    /// among them, and says nothing where it holds none; no other section speaks of blockers.
+    #[test]
+    fn a_heading_counts_the_blockers_its_section_holds_and_says_nothing_of_none() {
+        let list = |blockers| List {
+            section: ListKind::WaitsOnYou,
+            prominence: Prominence::Secondary,
+            title: "Waiting On You".into(),
+            lines: Vec::new(),
+            shown: 0,
+            of: 3,
+            blockers,
+            more: None,
+            records: Vec::new(),
+        };
+        let said = [None, Some(0), Some(1), Some(2)].map(|blockers| blockers_said(&list(blockers)));
+        assert_eq!(said, [None, None, Some("1 blocker".into()), Some("2 blockers".into())]);
+    }
 }
