@@ -2,10 +2,11 @@
 //! as its reader holds it. Which of them carry the project, and which follow a record wherever it
 //! is, is the rule of the reads that answer once ([`ProjectGraph`]).
 
-use super::{
+use super::selections::{
     among, answers_to, comparing, equals, open_questions_by, open_questions_to, selecting, touching,
-    unfinished_tasks_assigned_to, unfinished_tasks_assigned_to_any, NodeGraph, ProjectGraph, RecordViews,
+    unfinished_tasks_assigned_to, unfinished_tasks_assigned_to_any,
 };
+use super::{NodeGraph, ProjectGraph, RecordViews};
 use crate::messages::migrated::MarkedMessage;
 use crate::messages::MessageParts;
 use crate::model::*;

@@ -18,7 +18,8 @@
 //! any record meanwhile: `LiveRead::session_of_conversation` chooses which of the two live queries
 //! here a reader opens, and nothing outside the crate opens either.
 
-use super::{equals, selecting, ProjectGraph};
+use super::selections::{equals, selecting};
+use super::ProjectGraph;
 use crate::model::{SessionConversation, SessionConversationView};
 use ankurah::ankql::ast::{Parsed, Predicate, Selection};
 use ankurah::error::RetrievalError;
