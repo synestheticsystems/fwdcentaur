@@ -8,7 +8,7 @@ use std::path::Path;
 use rusqlite::types::Value as Sql;
 use rusqlite::{params, Connection, OptionalExtension};
 
-use super::{index_by_id, quoted, COMPONENT_TABLES, EVENTS, MEMBERSHIPS, PROPERTY_COLUMNS, RECORDS};
+use super::{quoted, register_id_bytes, COMPONENT_TABLES, EVENTS, MEMBERSHIPS, PROPERTY_COLUMNS, RECORDS};
 use crate::store::format::{clock_text, column_key, nothing_attested, Writing};
 use crate::store::{Catalog, Id, Property, Record, State, Store, Value};
 
@@ -26,7 +26,7 @@ impl<F: Writing> StoreWriter<F> {
         let file = Connection::open(path).unwrap();
         // Nobody else reads the file while it is written, and it is thrown away after the test.
         file.execute_batch("PRAGMA journal_mode = MEMORY; PRAGMA synchronous = OFF").unwrap();
-        index_by_id(&file).unwrap();
+        register_id_bytes(&file).unwrap();
         Self { file, format: PhantomData }
     }
 

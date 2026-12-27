@@ -6,8 +6,8 @@ use sha2::{Digest, Sha256};
 
 use crate::store::Id;
 
-/// The table the judge knows. The converter hands it the file, and another file would be the
-/// converter's word for what it did.
+/// The table the judge knows. The program that carries a store over hands it the file, and another file would be
+/// that program's word for what it did.
 const SHA256: &str = "76015263db7c88de3cebca9bda8d309e609769d0134006d5105e8a8d1b2509fc";
 
 const HEADER: &str = "old_id\tkind\tlabel\tname\tnew_id\troad";

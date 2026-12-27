@@ -1,8 +1,8 @@
 //! The definitions that the Commons minted: what each one of the old store is in the new, which of
 //! them the new catalog must hold, and what each says there.
 //!
-//! The converter goes by the same table of ids, and a wrong line in it would bend the store and the
-//! judgement alike. So every line is held against what both catalogs say.
+//! The program that carries a store over goes by the same table of ids, and a wrong line in it would bend the
+//! store and the judgement alike. So every line is held against what both catalogs say.
 
 use std::collections::BTreeSet;
 use std::fmt;

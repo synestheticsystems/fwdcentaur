@@ -1,4 +1,4 @@
-use super::longest_rising_run;
+use super::longest_rising_subsequence;
 use crate::store::Component;
 use crate::test_stores::carried::{added, carried, judged, partner, record, OLD};
 
@@ -36,8 +36,9 @@ fn a_former_id_added_before_those_that_were_there_is_listed_and_fails_nothing() 
 }
 
 #[test]
-fn the_longest_rising_run_leaves_out_the_fewest() {
-    let kept = |numbers: &[usize]| longest_rising_run(numbers).iter().map(|at| numbers[*at]).collect::<Vec<_>>();
+fn the_longest_rising_subsequence_leaves_out_the_fewest() {
+    let kept =
+        |numbers: &[usize]| longest_rising_subsequence(numbers).iter().map(|at| numbers[*at]).collect::<Vec<_>>();
     assert!(kept(&[]).is_empty());
     assert_eq!(kept(&[0, 1, 2]), [0, 1, 2]);
     assert_eq!(kept(&[3, 0, 1, 2]), [0, 1, 2]);

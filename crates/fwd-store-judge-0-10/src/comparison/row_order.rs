@@ -40,7 +40,7 @@ pub fn compare(old: &Store, new: &Store, pairing: &Pairing, translation: &Transl
         let rows: Vec<(usize, (Id, Id))> =
             partners.filter_map(|(old, new)| Some((*place_of.get(&old)?, (old, new)))).collect();
         let places: Vec<usize> = rows.iter().map(|(place, _)| *place).collect();
-        let kept = longest_rising_run(&places);
+        let kept = longest_rising_subsequence(&places);
         let mut out_of_place: BTreeMap<usize, (Id, Id)> = rows.iter().copied().collect();
         for at in kept {
             out_of_place.remove(&rows[at].0);
@@ -60,7 +60,7 @@ pub fn compare(old: &Store, new: &Store, pairing: &Pairing, translation: &Transl
 }
 
 /// Where the elements of a longest strictly rising subsequence of `numbers` stand.
-fn longest_rising_run(numbers: &[usize]) -> Vec<usize> {
+fn longest_rising_subsequence(numbers: &[usize]) -> Vec<usize> {
     // For each length, where the subsequence of that length with the smallest last number ends.
     let mut ends: Vec<usize> = Vec::new();
     let mut before: Vec<Option<usize>> = Vec::with_capacity(numbers.len());
@@ -73,9 +73,9 @@ fn longest_rising_run(numbers: &[usize]) -> Vec<usize> {
             ends[length] = at;
         }
     }
-    let mut run: Vec<usize> = std::iter::successors(ends.last().copied(), |at| before[*at]).collect();
-    run.reverse();
-    run
+    let mut subsequence: Vec<usize> = std::iter::successors(ends.last().copied(), |at| before[*at]).collect();
+    subsequence.reverse();
+    subsequence
 }
 
 #[cfg(test)]

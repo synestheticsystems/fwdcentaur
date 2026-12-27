@@ -83,7 +83,7 @@ impl StoreFile {
         let sqlite = |source| FileError::Sqlite { path: path.to_owned(), source };
         let flags = OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_URI;
         let connection = Connection::open_with_flags(unchanging(path), flags).map_err(sqlite)?;
-        index_by_id(&connection).map_err(sqlite)?;
+        register_id_bytes(&connection).map_err(sqlite)?;
         let file = Self { path: path.to_owned(), connection };
         let versions = file
             .rows(&format!(r#"SELECT "value" FROM "{META}" WHERE "key" = 'protocol_version'"#), |row| {
@@ -199,7 +199,7 @@ pub struct Column<'a> {
 
 /// Gives SQLite the function of the engines' own by which they index records by an id's bytes. SQLite needs it
 /// before it checks that index.
-fn index_by_id(connection: &Connection) -> rusqlite::Result<()> {
+fn register_id_bytes(connection: &Connection) -> rusqlite::Result<()> {
     let deterministic = FunctionFlags::SQLITE_UTF8 | FunctionFlags::SQLITE_DETERMINISTIC;
     connection.create_scalar_function("ankurah_id_bytes", 1, deterministic, |call| {
         Ok(Id::from_text(&call.get::<String>(0)?).map(|id| id.0.to_vec()))
