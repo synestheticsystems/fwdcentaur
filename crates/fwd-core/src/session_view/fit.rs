@@ -118,6 +118,7 @@ mod tests {
             tags: Vec::new(),
             lines: vec!["word ".repeat(words)],
             attribution: None,
+            holders: None,
             path: None,
             actions: Vec::new(),
         }

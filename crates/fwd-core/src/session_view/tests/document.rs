@@ -132,6 +132,7 @@ fn the_document_has_the_contracts_keys_and_no_control_characters() {
         "tags",
         "lines",
         "attribution",
+        "holders",
         "path",
         "actions",
     ];

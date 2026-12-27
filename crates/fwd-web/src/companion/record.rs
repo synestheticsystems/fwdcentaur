@@ -393,6 +393,7 @@ mod tests {
             tags,
             lines: Vec::new(),
             attribution: None,
+            holders: None,
             path: None,
             actions: Vec::new(),
         }

@@ -65,6 +65,10 @@ pub struct Row {
     /// prominently; none for an intention no quotation names a speaker for, and for any other
     /// record.
     pub attribution: Option<Byline>,
+    /// The names of the principals of the session's own thread that hold an intention, each once,
+    /// plain text on one line, for a reader to say whom an act on it reached; none for any other
+    /// record.
+    pub holders: Option<Vec<String>>,
     /// Where the page shows it, after the page's address.
     pub path: Option<String>,
     pub actions: Vec<Action>,
@@ -275,6 +279,7 @@ impl Held {
             tags,
             lines,
             attribution: None,
+            holders: None,
             path: r.route.as_ref().map(|route| page_path(r.project.uuid, route)),
             actions: Vec::new(),
         }

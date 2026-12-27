@@ -191,6 +191,7 @@ mod tests {
             tags: Vec::new(),
             lines: Vec::new(),
             attribution: None,
+            holders: None,
             path: None,
             actions: vec![answer.clone()],
         };

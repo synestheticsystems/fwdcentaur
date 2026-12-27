@@ -57,7 +57,8 @@ async fn the_active_intentions_are_those_assigned_to_the_sessions_own_thread() -
             "id": ours.0.id().to_base64(), "kind": "intention", "title": "Readers keep their place",
             "title_is_cut": false, "about": null, "hold_reason": null, "tags": [],
             "lines": ["The list stays where I left it.", "In the words of Ines Moreau (design), who alone can retitle or withdraw it."],
-            "attribution": {"by": "Ines Moreau (design)", "at": day}, "path": null, "actions": [],
+            "attribution": {"by": "Ines Moreau (design)", "at": day}, "holders": ["lead-sam"], "path": null,
+            "actions": [],
         })
     );
     assert_eq!(
@@ -81,9 +82,10 @@ async fn the_active_intentions_are_those_assigned_to_the_sessions_own_thread() -
 /// Each action on an intention acts as the person's principal in the project the intention is
 /// placed in, whichever principal of the session holds it: beta's intention as their principal of
 /// beta, and alpha's as their principal of alpha. Its "Not for this session" takes it off every
-/// principal of the session's own thread that holds it, of any project, and not the subagent's. One
-/// in the person's own words, open, can be retitled and withdrawn; one in an agent's words says so
-/// in a tag, so that the list shows which intentions the person never stated.
+/// principal of the session's own thread that holds it, of any project, and not the subagent's, and
+/// the row names those principals, by each name they go by. One in the person's own words, open, can
+/// be retitled and withdrawn; one in an agent's words says so in a tag, so that the list shows which
+/// intentions the person never stated.
 #[tokio::test]
 async fn a_row_acts_as_the_persons_principal_where_the_intention_is_placed() -> Result<()> {
     let t = two().await?;
@@ -94,6 +96,7 @@ async fn a_row_acts_as_the_persons_principal_where_the_intention_is_placed() -> 
         intentions::assign(&t.beta, t.their_lead, it, t.their_lead).await?;
     }
     intentions::assign(&t.alpha, t.subagent, &inferred, t.subagent).await?;
+    ops::rename_principal(&t.alpha, t.lead, "lead-ines").await?;
 
     let json = view(&t.alpha, Reader::Identity("tester")).await?;
     let row = |record: &(PlacementView, intentions::IntentionParts)| -> Value {
@@ -112,20 +115,21 @@ async fn a_row_acts_as_the_persons_principal_where_the_intention_is_placed() -> 
     let by = |row: &Value| -> Vec<Value> {
         row["actions"].as_array().into_iter().flatten().map(|a| a["by"].clone()).collect()
     };
-    let holders = json!({"unassign": {"from": [t.lead.to_base64(), t.their_lead.to_base64()]}});
+    let off_both = json!({"unassign": {"from": [t.lead.to_base64(), t.their_lead.to_base64()]}});
 
     let in_beta = row(&theirs);
     let all = ["Respond", "Edit title", "This is not my intention", "Not for this session"];
     assert_eq!(labels(&in_beta), all, "{in_beta}");
     assert!(by(&in_beta).iter().all(|p| *p == json!(t.their_tester.to_base64())), "{in_beta}");
-    assert_eq!(in_beta["actions"][3]["act"], holders);
+    assert_eq!((&in_beta["actions"][3]["act"], &in_beta["holders"]), (&off_both, &json!(["lead-ines", "lead-sam"])));
 
     let in_alpha = row(&inferred);
     assert_eq!(labels(&in_alpha), ["Respond", "Not for this session"], "{in_alpha}");
     assert!(by(&in_alpha).iter().all(|p| *p == json!(t.tester.to_base64())), "{in_alpha}");
-    assert_eq!(in_alpha["actions"][1]["act"], holders, "the subagent's assignment stays");
-    assert_eq!(tags_but_touched(&in_alpha), json!([{"text": "in lead-sam's words", "tone": null, "at": null}]));
-    assert_eq!(in_alpha["lines"], json!(["In the words of lead-sam, who alone can retitle or withdraw it."]));
+    assert_eq!(in_alpha["actions"][1]["act"], off_both, "the subagent's assignment stays");
+    assert_eq!(in_alpha["holders"], in_beta["holders"], "and the subagent is none of the holders named");
+    assert_eq!(tags_but_touched(&in_alpha), json!([{"text": "in lead-ines's words", "tone": null, "at": null}]));
+    assert_eq!(in_alpha["lines"], json!(["In the words of lead-ines, who alone can retitle or withdraw it."]));
     Ok(())
 }
 
