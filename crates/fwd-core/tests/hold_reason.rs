@@ -7,7 +7,7 @@
 use ankurah::changes::ChangeSet;
 use ankurah::property::{Json, Ref};
 use ankurah::signals::{Peek, Subscribe};
-use ankurah::{EntityId, LiveQuery};
+use ankurah::{Component, EntityId, LiveQuery};
 use ankurah_commons::messaging::MessageView;
 use anyhow::Result;
 use fwd_core::hold::{self, HELD};
@@ -21,6 +21,7 @@ use fwd_core::rules::{RuleError, Verb};
 use fwd_core::working_set::{self, Extent, Holder, Holding, RecordKind, SectionKind};
 use message::ByHand;
 use project::{project, project_over, Project, REASON};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::time::Duration;
 
@@ -201,9 +202,34 @@ async fn a_task_released_or_moved_on_has_no_reason_of_a_hold() -> Result<()> {
     Ok(())
 }
 
-/// A comment of a hold that does not read is an error and never no reason. What the agent is assigned,
-/// read with the reasons of its holds, says that the task could not be read, and lists the others; read
-/// without them, as `fwd context` reads it, it meets no comment and lists the task as on hold.
+/// A `Created` of the Commons' that says neither when nor by whom, known to a store by the id the Commons
+/// minted it with.
+#[derive(Component, Debug, Clone, Serialize, Deserialize)]
+#[component(id = "iWrKbV6gFd3tPkoVKmFkGyR2VVuDitsSWhb32k3_MDA", no_ffi)]
+struct Created {}
+
+/// A comment of a hold whose time does not read may be the latest, so it is an error and never passed over
+/// for an earlier hold's. Its text has no such case: one left out reads as an empty one, which is no reason.
+#[tokio::test]
+async fn a_comment_of_a_hold_whose_time_does_not_read_is_an_error() -> Result<()> {
+    let p = project().await?;
+    let task = p.task("Draw the panel").await?;
+    ops::hold(&p.graph, p.agent, task, REASON).await?;
+    let (placement, said, _, routing) = message::by_hand(p.graph.project(), p.agent, 1, "waits for a name");
+    let context = Json::new(json!({MOVE_KEY: HELD}));
+    let routing = MessageRouting { task: Some(Ref::new(task)), context, ..routing };
+    let trx = p.node.begin();
+    trx.create(&(placement, said, Created {}, routing)).await?;
+    trx.commit().await?;
+    let refused = hold::reason_of(&p.graph, &p.view(task).await?).await.expect_err("its time does not read");
+    assert!(matches!(refused, ProjectGraphError::Property(_)), "{refused:?}");
+    Ok(())
+}
+
+/// A comment of a hold that does not read, here one whose context does not, is an error and never no
+/// reason. What the agent is assigned, read with the reasons of its holds, says that the task could not be
+/// read, and lists the others; read without them, as `fwd context` reads it, it meets no comment and lists
+/// the task as on hold.
 #[tokio::test]
 async fn a_comment_of_a_hold_that_does_not_read_is_an_error_and_its_task_is_said_to_be_unreadable() -> Result<()> {
     let p = project().await?;
