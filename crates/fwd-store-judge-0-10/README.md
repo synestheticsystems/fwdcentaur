@@ -80,7 +80,8 @@ event adds beside one another are held as a set, since no reader goes by their o
 - A definition of fwd's own is a record like any other. One of the Commons' becomes what the table says.
 - The title of a task, a scope and a decision, and a task's `what`, `why`, `done_when`, priority and labels
   stand under the Commons' general components, which the record is a member of besides its own. So do an
-  intention's title and description.
+  intention's title and description. What moved is found by its name, so an old catalog in which two properties of
+  one of fwd's own components have one name is a fault.
 - What a message says, what it answers and its thread, who wrote it and when stand under the Commons' components,
   and its project under the component that places a record. When it was edited and by whom stands in a component
   that it is in from its first edit on, and when it was resolved in another. Until then the old store holds

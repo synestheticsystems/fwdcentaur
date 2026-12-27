@@ -70,6 +70,7 @@ checks! {
     NewDefinitionNotAsMinted => "a definition of the new catalog is not what its mint file says",
     DefinitionMissing => "the new catalog lacks a definition that it must hold",
     DroppedPropertyHeld => "the old store holds something under a property that the new Commons does not have",
+    NameOfTwoProperties => "two properties of one of fwd's own components in the old catalog have one name",
     PlacementNotDefined => "the old store holds messages and does not define what places a record in a project",
     EdgeKindInNewStore => "the new store holds a kind of edge",
 
