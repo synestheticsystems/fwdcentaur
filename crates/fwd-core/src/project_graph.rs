@@ -79,7 +79,8 @@ use ankurah::ankql::ast::{Parsed, Predicate, Selection};
 use ankurah::component::Component;
 use ankurah::error::{MutationError, RetrievalError};
 use ankurah::property::{PropertyAccessError, PropertyError};
-use ankurah::{Context, Entity, EntityId, MatchArgs, Ref, Value, View};
+use ankurah::types::ComponentStructDescriptor;
+use ankurah::{BaseComponent, Context, Entity, EntityId, MatchArgs, Ref, Value, View};
 use ankurah_commons::cognition::IntentionView;
 use ankurah_commons::messaging::{Message, MessageView};
 use ankurah_commons::records::{Created, TitleView};
@@ -151,7 +152,14 @@ macro_rules! in_project {
                 record.project()?.set(project)
             }
         }
-    )*};
+    )*
+
+    /// The components whose records each name their project, as a store's catalog describes them, for whoever
+    /// must know every kind of record that a project can have, such as a tool that carries a store over.
+    pub fn components_in_project() -> Vec<&'static ComponentStructDescriptor> {
+        vec![$(<$component>::descriptor()),*]
+    }
+    };
 }
 
 in_project!(
