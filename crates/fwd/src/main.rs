@@ -1782,9 +1782,8 @@ impl App {
     }
 
     /// Whose working set the command reads (`fwd context`, `fwd intention list --active`), and who
-    /// acts on a memory or reads its own (`fwd memory`): every
-    /// principal bound to the agent its subject names, in every project, else the principal it acts
-    /// as.
+    /// acts on a memory or lists those attached to it (`fwd memory`): every principal bound to the
+    /// agent its subject names, in every project, else the principal it acts as.
     fn holder(&self) -> Holder<'_> {
         match &self.subject {
             Some(agent) => Holder::Agent(agent),
@@ -3422,8 +3421,8 @@ fn stamps(joining: bool, words: &str) -> bool {
 /// Whether `command` reads about the principal it acts as, which a command that acts as no one is
 /// refused rather than run for the person (task JFASz_E2): `inbox` and `watch` for no one else
 /// (`--for` naming no one, or `me`), `context`, `session stop-check`, `task list --mine`, `task
-/// next`, which offers the caller's own tasks first, and `memory list` but for `--all`. `--for` naming someone says whose inbox it
-/// reads, so that read runs.
+/// next`, which offers the caller's own tasks first, and `memory list` but for `--all`. `--for`
+/// naming someone says whose inbox it reads, so that read runs.
 fn reads_about_caller(command: &Command) -> bool {
     let own = |whose: &Option<String>| whose.as_deref().is_none_or(|w| w == "me");
     match command {
