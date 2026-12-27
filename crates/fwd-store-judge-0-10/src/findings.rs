@@ -58,6 +58,9 @@ checks! {
     FileMissing => "a file of the old folder is not in the new one",
     FileDiffers => "a file of the new folder is not the old one byte for byte",
     FileAdded => "the new folder holds a file that the old one does not account for",
+    FolderMissing => "a folder in the old folder is not in the new one",
+    FolderAdded => "a folder in the new folder is not in the old one",
+    PermissionsDiffer => "something in the new folder does not have the permissions of what it comes of",
     CheckoutsNotJson => "a list of checkouts is no JSON",
     NeitherFileNorFolder => "something in a folder is neither a file nor a folder, and nothing says what becomes of it",
 
@@ -186,9 +189,9 @@ impl Findings {
         self.found.push(Finding { check, old, new, name });
     }
 
-    /// What is wrong with a file of a data folder, by its path from there.
-    pub fn in_folder(&mut self, check: Check, side: Side, file: &Path) {
-        self.in_store(check, side, None, Some(file.to_string_lossy().into_owned()));
+    /// What is wrong with something in a data folder, by its path from there.
+    pub fn in_folder(&mut self, check: Check, side: Side, path: &Path) {
+        self.in_store(check, side, None, Some(path.to_string_lossy().into_owned()));
     }
 
     pub fn between(&mut self, check: Check, pair: Pair) {

@@ -11,6 +11,8 @@ use crate::store::{FileError, Id};
 use crate::test_stores::carried::{fixture_folder, partner, OLD};
 use crate::test_stores::pair_of_folders::{run_sql, PairOfFolders};
 
+mod folders_and_permissions;
+
 const CHECKOUTS: &str = "projects/6f1c2a90-3b5d-4c7e-8a21-0d9e4b7c5f13/checkouts.json";
 const ANCHORS: &str = "projects/6f1c2a90-3b5d-4c7e-8a21-0d9e4b7c5f13/anchors.sqlite";
 /// A database beside the anchors that no build of fwd makes.

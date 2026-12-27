@@ -1,6 +1,6 @@
 //! The data folder around a store: the file by which a build of fwd tells that the store moved, the lists of a
-//! project's checkouts, which hold ids of records, and everything else, which is as it was. And whether the folder
-//! stayed as it was while it was judged.
+//! project's checkouts, which hold ids of records, and everything else, which is as it was; the folders in it, and
+//! the permissions of all that. And whether the folder stayed as it was while it was judged.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
@@ -15,6 +15,10 @@ use crate::comparison::JsonIds;
 use crate::findings::{Check, Findings, Side};
 use crate::sha256;
 use crate::store::{FileError, SIDECARS};
+
+mod listing;
+
+use listing::{Kind, Listing};
 
 /// The store of an old folder. In a new one a file of the name stands that no build reads as a store.
 pub const OLD_STORE: &str = "store.sqlite";
@@ -33,6 +37,8 @@ pub enum FolderError {
     CameOrWent(PathBuf),
     #[error("{0} was written while its folder was judged")]
     Written(PathBuf),
+    #[error("{0} was given other permissions while its folder was judged")]
+    PermissionsChanged(PathBuf),
     #[error(transparent)]
     Store(#[from] FileError),
 }
@@ -40,7 +46,7 @@ pub enum FolderError {
 pub struct DataFolder {
     path: PathBuf,
     side: Side,
-    names: Names,
+    listing: Listing,
     /// Of every file that is read, as it was before the store was opened.
     sha256: BTreeMap<PathBuf, String>,
 }
@@ -52,13 +58,13 @@ impl DataFolder {
         if !path.is_dir() {
             return Err(FolderError::Absent(path.to_owned()));
         }
-        let names = Names::of(path, side)?;
+        let listing = list(path, side)?;
         let store = store_in(path, side);
         if !store.is_file() {
             return Err(FileError::Absent(store).into());
         }
-        let read = names.files.iter().map(PathBuf::as_path).filter(|file| !is_left_out(file, side));
-        // The store is read also where a link leads to it, which `names` has among the others.
+        let read = listing.all(Kind::File).filter(|file| !is_left_out(file, side));
+        // The store is read also where a link leads to it, which is no file in the listing.
         let read: BTreeSet<&Path> = read.chain([Path::new(store_name(side))]).collect();
         let sha256 = read.into_iter().map(|file| {
             let path = path.join(file);
@@ -66,14 +72,14 @@ impl DataFolder {
             Ok((file.to_owned(), sha256))
         });
         let sha256 = sha256.collect::<Result<_, FolderError>>()?;
-        Ok(Self { path: path.to_owned(), side, names, sha256 })
+        Ok(Self { path: path.to_owned(), side, listing, sha256 })
     }
 
     /// Reads the folder once more and refuses it where it is not as it was. A store is read as a file that nobody
     /// writes, so SQLite says nothing of one that is written all the same, and a judgement on it would vouch for a
     /// store that nobody judged.
     ///
-    /// The names come last: what is written to a store while the files are read may be in a log beside it alone.
+    /// The listing comes last: what is written to a store while the files are read may be in a log beside it alone.
     pub fn check_unchanged(&self) -> Result<(), FolderError> {
         for (file, sha256) in &self.sha256 {
             let path = self.path.join(file);
@@ -84,10 +90,11 @@ impl DataFolder {
                 Err(source) => return Err(FolderError::Unread { path, source }),
             }
         }
-        match self.names.first_that_differs(&Names::of(&self.path, self.side)?) {
-            Some(name) => Err(FolderError::CameOrWent(self.path.join(name))),
-            None => Ok(()),
-        }
+        let now = list(&self.path, self.side)?;
+        let Some(differs) = self.listing.first_that_differs(&now) else { return Ok(()) };
+        let is_there_still = self.listing.get(differs).is_some_and(|was| now.has(was.kind, differs));
+        let path = self.path.join(differs);
+        Err(if is_there_still { FolderError::PermissionsChanged(path) } else { FolderError::CameOrWent(path) })
     }
 
     /// Where the folder's store is.
@@ -122,53 +129,18 @@ fn database_beside(name: &OsStr) -> Option<&OsStr> {
     SIDECARS.iter().find_map(database).map(OsStr::from_bytes)
 }
 
-/// What stands in a folder and in those below it, by the paths from there.
-#[derive(Default)]
-struct Names {
-    files: BTreeSet<PathBuf>,
-    /// What is neither a file nor a folder.
-    others: BTreeSet<PathBuf>,
-}
-
-impl Names {
-    /// A folder in which a database was not closed is refused, since what stands beside the database would be
-    /// missed. In an old folder that is no loss where the file becomes nothing.
-    fn of(folder: &Path, side: Side) -> Result<Self, FolderError> {
-        let mut names = Self::default();
-        names.add(folder, Path::new(""))?;
-        for file in &names.files {
-            let database = database_beside(file.as_os_str());
-            let not_closed = database.is_some_and(|database| names.files.contains(Path::new(database)));
-            if not_closed && !is_left_out(file, side) {
-                return Err(FileError::NotClosed(folder.join(file)).into());
-            }
+/// Lists a folder of the side `side`. One in which a database was not closed is refused, since what stands beside the
+/// database would be missed. In an old folder that is no loss where the file becomes nothing.
+fn list(folder: &Path, side: Side) -> Result<Listing, FolderError> {
+    let listing = Listing::of(folder)?;
+    for file in listing.all(Kind::File) {
+        let database = database_beside(file.as_os_str());
+        let not_closed = database.is_some_and(|database| listing.has(Kind::File, Path::new(database)));
+        if not_closed && !is_left_out(file, side) {
+            return Err(FileError::NotClosed(folder.join(file)).into());
         }
-        Ok(names)
     }
-
-    fn add(&mut self, folder: &Path, below: &Path) -> Result<(), FolderError> {
-        let path = folder.join(below);
-        let unread = |source| FolderError::Unread { path: path.clone(), source };
-        for entry in fs::read_dir(&path).map_err(unread)? {
-            let entry = entry.map_err(unread)?;
-            let name = below.join(entry.file_name());
-            let kind = entry.file_type().map_err(unread)?;
-            if kind.is_dir() {
-                self.add(folder, &name)?;
-            } else if kind.is_file() {
-                self.files.insert(name);
-            } else {
-                self.others.insert(name);
-            }
-        }
-        Ok(())
-    }
-
-    /// The first name that stands in one of the two alone, or as another thing.
-    fn first_that_differs<'a>(&'a self, other: &'a Self) -> Option<&'a PathBuf> {
-        let mut differ = self.files.symmetric_difference(&other.files);
-        differ.next().or_else(|| self.others.symmetric_difference(&other.others).next())
-    }
+    Ok(listing)
 }
 
 /// What a file of the old folder becomes.
@@ -213,8 +185,8 @@ fn is_left_out(file: &Path, side: Side) -> bool {
     side == Side::Old && matches!(becomes(file), Becomes::Nothing)
 }
 
-/// Checks every file of the two folders but the stores themselves. `ids` is missing where the stores were not
-/// compared; then nothing can be said of the ids that a list of checkouts holds.
+/// Checks everything in the two folders but what is in the stores themselves. `ids` is missing where the stores were
+/// not compared; then nothing can be said of the ids that a list of checkouts holds.
 pub fn check(
     old: &DataFolder,
     new: &DataFolder,
@@ -222,17 +194,29 @@ pub fn check(
     findings: &mut Findings,
 ) -> Result<(), FolderError> {
     for folder in [old, new] {
-        for other in &folder.names.others {
+        for other in folder.listing.all(Kind::Other) {
             findings.in_folder(Check::NeitherFileNorFolder, folder.side, other);
         }
     }
-    let mut unexpected: BTreeSet<&PathBuf> = new.names.files.iter().collect();
-    for name in [OLD_STORE, NEW_STORE] {
-        unexpected.remove(&PathBuf::from(name));
-    }
     check_signpost(new, findings)?;
+    check_files(old, new, ids, findings)?;
+    check_folders(&old.listing, &new.listing, findings);
+    check_permissions(&old.listing, &new.listing, findings);
+    Ok(())
+}
+
+fn check_files(
+    old: &DataFolder,
+    new: &DataFolder,
+    ids: Option<&JsonIds<'_>>,
+    findings: &mut Findings,
+) -> Result<(), FolderError> {
+    let mut unexpected: BTreeSet<&Path> = new.listing.all(Kind::File).collect();
+    for name in [OLD_STORE, NEW_STORE] {
+        unexpected.remove(Path::new(name));
+    }
     let mut not_carried = 0;
-    for file in &old.names.files {
+    for file in old.listing.all(Kind::File) {
         let becomes = becomes(file);
         match becomes {
             Becomes::Store => continue,
@@ -260,9 +244,31 @@ pub fn check(
     Ok(())
 }
 
+/// Every folder is carried, also one that is empty or of which nothing is carried.
+fn check_folders(old: &Listing, new: &Listing, findings: &mut Findings) {
+    for folder in old.all(Kind::Folder).filter(|folder| !new.has(Kind::Folder, folder)) {
+        findings.in_folder(Check::FolderMissing, Side::Old, folder);
+    }
+    for folder in new.all(Kind::Folder).filter(|folder| !old.has(Kind::Folder, folder)) {
+        findings.in_folder(Check::FolderAdded, Side::New, folder);
+    }
+}
+
+/// What is missing or is another kind of thing in the new folder is a fault already, and has none here. The two
+/// folders themselves are not compared: whoever makes the new one may keep it closed to others until it has passed.
+fn check_permissions(old: &Listing, new: &Listing, findings: &mut Findings) {
+    // The signpost, the other thing that the old store becomes, has its name.
+    let new_store = old.get(Path::new(OLD_STORE)).map(|old_store| (Path::new(NEW_STORE), old_store));
+    for (path, was) in old.entries().chain(new_store) {
+        if new.get(path).is_some_and(|is| is.kind == was.kind && is.mode != was.mode) {
+            findings.in_folder(Check::PermissionsDiffer, Side::New, path);
+        }
+    }
+}
+
 fn check_signpost(new: &DataFolder, findings: &mut Findings) -> Result<(), FolderError> {
     let file = Path::new(OLD_STORE);
-    if !new.names.files.contains(file) || !new.bytes(file)?.starts_with(SIGNPOST) {
+    if !new.listing.has(Kind::File, file) || !new.bytes(file)?.starts_with(SIGNPOST) {
         findings.in_folder(Check::SignpostMissing, Side::New, file);
     }
     Ok(())

@@ -23,7 +23,7 @@ folders write the same report.
 | `event-map.tsv` | every old event that has a partner, with it, their generation and their records |
 | `not-carried.tsv` | every old record that is not carried, with the reason, and the id that a definition has in the Commons now |
 | `counts.tsv` | the new records of each kind in each project, and over every project of the kinds that fwd reads so; and the old records and events, those that were carried and those that were not for each reason |
-| `report.txt` | the rest: every count, every check with the number of places where it does not hold, and each place by its old id, its new id and the name of the property, the component or the file, never by a value |
+| `report.txt` | the rest: every count, every check with the number of places where it does not hold, and each place by its old id, its new id and the name of the property, the component, the file or the folder, never by a value |
 
 `--version` alone prints the version.
 
@@ -38,12 +38,13 @@ folders write the same report.
   SQLite's do (`-wal`, `-shm`, `-journal`), beside a file of the name without that ending, is taken for one of
   these, whatever the two hold. Beside a project's `anchors.sqlite` in the old folder they are passed over, since
   nothing of it is carried.
-- What it says is of the folders it read. It takes the SHA-256 of every file before it opens the stores, and looks
-  at both folders once more when everything is read: at each file's SHA-256, and after that at the names. Where a
-  file was written meanwhile, came or went, or one that is refused stands beside a database, it ends with status 2,
-  names the file and leaves no verdict. Of a project's `anchors.sqlite` in the old folder, and of what stands
-  beside it, only the names are looked at. The judge takes no lock and cannot see what is written after that last
-  look: whoever runs it sees to it that nothing else writes to the two folders.
+- What it says is of the folders it read. It takes the SHA-256 of every file before it opens the stores, and
+  looks at both folders once more when everything is read: at each file's SHA-256, and after that at the names
+  and the permissions. Where something was written meanwhile, came or went or was given other permissions, or a
+  file that is refused stands beside a database, it ends with status 2, names the place and leaves no verdict.
+  Of a project's `anchors.sqlite` in the old folder, and of what stands beside it, only the names and the
+  permissions are looked at. The judge takes no lock and cannot see what is written after that last look:
+  whoever runs it sees to it that nothing else writes to the two folders.
 - The old format is read by shapes written out here (`src/store/format/old.rs`), since no published
   Ankurah reads it. The new one is read by the types that 0.10.2 publishes.
 - `--definitions` is the table that gives each definition the Commons minted, by its id in the old store,
@@ -95,7 +96,11 @@ for a person. A project's `checkouts.json` is the same but for the ids in it, an
 there, nor is a file that SQLite kept beside it, since fwd makes it anew; how many such files the old folder holds
 is counted. A project's files are those in a folder below `projects/` whose name has the form of a UUID, as fwd
 names it, whether or not `projects.toml` has the project. Every other file is the same byte for byte, and there is
-no other.
+no other. Every folder is there, also one of which nothing is carried, and there is no other.
+
+Each file and folder has the permissions of what it comes of, the new store and the file in the place of the old one
+those of the old store. Not compared are the permissions of the two folders that the judge is given: whoever makes the
+new one may keep it closed to others until it has passed.
 
 ## What was added
 
