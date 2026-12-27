@@ -963,9 +963,10 @@ fn record_json(h: &Holding, kind: SectionKind, r: &Record) -> Value {
 
 /// What a record's line says of it after its id, in the section `kind`: a question asked of the
 /// agent by whom it is from, one it asked by whom it asks, each before its first words; a task
-/// assigned to it with its status in brackets, and a ready task by its title alone; a notification by its sentence. Its whitespace is collapsed once it is composed, so that
-/// a name or a text that holds newlines, or no text at all, makes one line with no space left at
-/// its end.
+/// assigned to it with its status in brackets, and a ready task by its title alone; a
+/// notification by its sentence. Its whitespace is collapsed once it is composed, so that a name
+/// or a text that holds newlines, or no text at all, makes one line with no space left at its
+/// end.
 fn listed_title(kind: SectionKind, r: &Record) -> String {
     let line = match &r.kind {
         RecordKind::Ask(Asking::Of { from }) => format!("from @{}: {}", from.handle, r.title),

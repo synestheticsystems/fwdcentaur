@@ -38,8 +38,9 @@ use wasm_bindgen_futures::spawn_local;
 
 /// Whether Start shows on the panel of a task with `status` and `assignee` for `viewer`, the
 /// principal the page acts as: where `ops::start` would let the viewer start it
-/// (`rules::can_start`: a task open or on hold that is assigned to the starter or to nobody). A task assigned to someone else is
-/// reassigned first, and a page acting as no one starts nothing.
+/// (`rules::can_start`: a task open or on hold that is assigned to the starter or to nobody). A
+/// task assigned to someone else is reassigned first, and a page acting as no one starts
+/// nothing.
 pub fn shows(status: TaskStatus, assignee: Option<EntityId>, viewer: Option<EntityId>) -> bool {
     viewer.is_some_and(|viewer| rules::can_start(status, assignee, viewer).is_ok())
 }

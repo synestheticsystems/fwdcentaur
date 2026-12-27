@@ -50,8 +50,8 @@ const PAGE: usize = 50;
 const PENDING_FOCUS_MS: f64 = 5_000.0;
 
 /// The record's components an entity can carry, by the page's names for them. Every entity a
-/// thread draws as a row carries one of the page's models today; Manifold's are meant to sit beside them on
-/// the same entities.
+/// thread draws as a row carries one of the page's models today; Manifold's are meant to sit
+/// beside them on the same entities.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Model {
     Message,
