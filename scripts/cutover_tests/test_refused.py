@@ -150,6 +150,7 @@ class RunsRefused(CutoverTest):
                 self.daemon = machine.daemon()
                 ended = machine.cutover(direction)
                 self.assert_refused_with_the_daemon_at_work(machine, ended, 1, f"does not name --data-dir {machine.data}: ")
+                self.assert_has_a_row_by_hand(direction, "does not name --data-dir", ended.said)
                 self.assertEqual(machine.standing(), DIRECTIONS[direction][0])
 
     def test_a_run_that_meets_no_installed_fwd_or_an_answer_it_cannot_read_says_so_and_changes_nothing(self):

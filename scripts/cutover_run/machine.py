@@ -130,17 +130,17 @@ class Machine:
         if others:
             raise Failure(f"{self.served_by_others(others)}: end it, wait until `ps` lists it no more, and run this again")
 
-    def tell_of_other_daemons(self, folders, what_next, besides=()):
-        """Says which other daemons of these folders there are and what a person does about them, `what_next`,
-        where a run goes on whatever the look finds, and where it cannot be made. The process ids it told of."""
+    def tell_of_other_daemons(self, what_next, besides=()):
+        """Says which other daemons there are of each folder that `what_next` has, and what it has a person do about
+        them, where a run goes on whatever the look finds, and where it cannot be made. The process ids it told of."""
         try:
-            others = self.other_daemons(folders, besides)
+            others = self.other_daemons(what_next, besides)
         except (NoAnswer, OSError) as error:
-            of_these = " or ".join(map(str, folders))
+            of_these = " or ".join(map(str, what_next))
             say(f"to read: whether another daemon serves {of_these} is not known, since the look for one gave no answer: {error}")
             return []
-        if others:
-            say(f"to read: {self.served_by_others(others)}; {what_next}")
+        for folder, pids in others.items():
+            say(f"to read: {self.served_by_others({folder: pids})}; {what_next[folder]}")
         return [pid for pids in others.values() for pid in pids]
 
     def served_by_others(self, others):

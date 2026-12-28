@@ -43,12 +43,18 @@ def undo(machine, lifetime, progress, uninstall, resting_folder, incoming_folder
     lifetime.take(30)
     # A daemon of another runtime folder does not stop the undo: that would leave in place what the run could not
     # finish, for commands to write to. It keeps its store open by whatever name, and finds its other files by the
-    # one that the data folder has.
-    told = machine.tell_of_other_daemons(
-        (machine.data,),
-        f"once the folders are put back it goes on serving {incoming_folder}, and writes each project's checkouts.json into "
-        f"{machine.data}: end it before anything is run again",
+    # one that the folder had when it began. One that began on the folder at rest has the very store that the next
+    # daemon of the data folder opens, and its command line names no folder that a later run looks for.
+    on_the_folder_at_rest = (
+        f"it serves the folder that is put back at {machine.data}, so any command of fwd would start a second daemon on "
+        "that store: end it first"
     )
+    told = machine.tell_of_other_daemons({
+        machine.data: f"where it began after this run had exchanged the folders it goes on serving {incoming_folder} once they are "
+        f"put back, and writes each project's checkouts.json into {machine.data}; where it began before, it serves {machine.data}: "
+        "end it before anything is run again",
+        resting_folder: on_the_folder_at_rest,
+    })
     if progress.installed:
         uninstall()
         progress.installed = False
@@ -65,12 +71,11 @@ def undo(machine, lifetime, progress, uninstall, resting_folder, incoming_folder
             say(f"{log} belongs with its database: the last of what the daemon wrote can be in this file alone, so the two stay together")
         say_where_its_log_is(incoming_folder)
     # Another can have begun since that look, on either folder.
-    machine.tell_of_other_daemons(
-        (machine.data,),
-        f"where it began before the folders were put back it serves {incoming_folder}, and writes each project's checkouts.json "
-        f"into {machine.data}: end it before anything is run again",
-        besides=told,
-    )
+    machine.tell_of_other_daemons({
+        machine.data: f"where it began before the folders were put back it serves {incoming_folder}, and writes each project's "
+        f"checkouts.json into {machine.data}: end it before anything is run again",
+        resting_folder: on_the_folder_at_rest,
+    }, besides=told)
 
 
 def undo_forward_by_hand(hop, data, installed):

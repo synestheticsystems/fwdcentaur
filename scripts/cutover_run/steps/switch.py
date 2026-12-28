@@ -72,7 +72,9 @@ def switch(machine, hop, count, back_up, make_incoming, install, uninstall, rest
             progress.daemon = machine.start_daemon()
         status = machine.await_answer(progress)
         say(f"the daemon it started (pid {status['pid']}) answers")
-        machine.tell_of_other_daemons(in_place_by_turns, "end it, so that every command reaches one daemon", besides=(status["pid"],))
+        machine.tell_of_other_daemons(
+            dict.fromkeys(in_place_by_turns, "end it, so that every command reaches one daemon"), besides=(status["pid"],),
+        )
         check(status, projects, before)
         signals.hold_signals_back()
     except Exception as error:  # an answer of the new build that this script cannot read among them

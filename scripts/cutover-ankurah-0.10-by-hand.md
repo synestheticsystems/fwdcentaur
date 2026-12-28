@@ -168,7 +168,9 @@ A `forward` that is run again is given another `--report`, and
 | no `fwd daemon stop` `is known to have reached the daemon` | either | The daemon serves as before. It can be sound and only slow to answer, so do not `kill` it for this. Run the same command again when the Mac is less busy. |
 | that the daemon that answers `does not name --data-dir` with the data folder | either | The runtime folder is that of another data folder's daemon, or a command that had an `FWD_DATA_DIR` of its own started one through this one. The script did not stop it. Give the run the `--data-dir` and the `--runtime-dir` that belong together, or end that daemon by `"$fwd" daemon stop`. Any `fwd` command starts the data folder's then. Run the same command again. |
 | the data folder, or the one that is to take its place, `is served through another runtime folder` | either | A second daemon has the folder open. A command that had a `TMPDIR` or an `FWD_RUNTIME_DIR` of its own started it, maybe to look into the resting folder, and the script's locks do not hold it off. End the process that the line names, and no other: `kill <pid>`, once, and wait until `ps -p <pid>` lists it no more. Then run the same command again. If a second daemon is there again, a session still has that variable: find it first. Where the line begins with `to read`, the next row holds too. |
-| of such a daemon, that `once the folders are put back it goes on serving` another folder, or that `where it began before the folders were put back it serves` another | either | The folders were exchanged back under that daemon. What was written through it is in the folder that the line names after these words, and nowhere else. Only each project's `checkouts.json` it writes by the path that it began with, which is in `$data`. End it before any other command of `fwd` is run, and [look after the checkouts](#look-after-the-checkouts). |
+| of such a daemon, that `where it began after this run had exchanged the folders it goes on serving` another folder, or that `where it began before the folders were put back it serves` another | either | The folders were exchanged back, and that daemon was at work meanwhile. Which folder it serves is told by the store that it has open: `lsof -wnP -p <pid>` lists that file, with `sqlite` in its name, by the name that its folder has now. End the daemon before any other command of `fwd` is run. If its store is in `$data`, it began before the folders were exchanged, and what was written through it is where it belongs. If not, what was written through it is in that other folder, and nowhere else. Only each project's `checkouts.json` it wrote by the path that it began with, which is in `$data`: [look after the checkouts](#look-after-the-checkouts). |
+| of such a daemon, that `it serves the folder that is put back at` the data folder's path | either | A command looked into the folder at rest, and that folder is `$data` again. The daemon has its store open, though its command line names the folder by the name that it had: neither a daemon that a command starts nor the next run's look among the processes meets it. End it before any other command of `fwd` is run. What was written through it is in `$data`. |
+| whether another daemon serves the folders, that it `is not known, since the look for one gave no answer` | either | The undo was done for all that. Make the look of [step 2](#2-end-what-still-runs) before any command of `fwd` is run, and end what it lists on `$data`, `$data.c8df01cc` or `$data.ankurah-0.10`. |
 | `the bootstrap lock at` a path `is held by another process` | either | Another command was starting a daemon, or looking for one, for more than 60 seconds. The daemon was not stopped. Run the same command again. |
 | that another daemon `took the place of the one that was looked at` | either | The daemon ended between the script's first look and its lock, and a command started the next one. That one was not stopped, and serves as before. Run the same command again, which looks at it anew. |
 | `the lifetime lock at` a path `is held by another process` | either | The daemon ended as it was asked to, and another took its place before the script could. `pgrep -fl 'fwd daemon serve'` lists it. If `"$fwd" daemon status` answers, that is the installed build's daemon on the folder from before: run the same command again. If it does not answer, it can still be opening its projects, and a `kill` would cut that off: ask again for some minutes. Only if it never answers, `kill` the one that names this run's runtime folder. |
@@ -371,8 +373,9 @@ fi
 
 ### Look after the checkouts
 
-A daemon writes each project's `checkouts.json` by the path that it began with. One that went on while the folders were
-exchanged under it can so have written that file into the folder at `$data`, in which each scope has another id than in
+This is for a daemon that serves another folder than `$data` and whose command line names `$data`. A daemon writes each
+project's `checkouts.json` by the path that it began with, so one that went on while the folders were exchanged under it
+can have written that file into the folder at `$data`, in which each scope has another id than in
 its own. The daemon of `$data` passes over an id that it does not know, and a checkout that was bound to that scope is
 then bound to none.
 
@@ -380,11 +383,11 @@ After a `forward` that undid itself, the backup that it made has the files as th
 name, the newest that `ls "$backups"` lists. This is run once the other daemon is gone, and before any command of `fwd`:
 
 ```sh
-(cd "$backups/<name>" && for file in projects/*/checkouts.json; do cmp "$file" "$data/$file"; done)
+diff -rqN -x 'store*' "$backups/<name>" "$data" | grep 'checkouts.json differ'
 ```
 
-It prints nothing where the files are alike. One that it says differs is put back by a `cp` from the backup, while no
-daemon serves `$data`.
+It prints nothing where the files are alike, and names a file too that only one of the two has. While no daemon serves
+`$data`, each that it names is put back by a `cp` from the backup, or moved away where the backup has none.
 
 If a command of `fwd` was run first, a difference can be its daemon's own. After a `back` that undid itself, and after
 `done`, no backup need have the ids of the folder at `$data`. Go then by what `"$fwd" --project <project id> checkouts`
