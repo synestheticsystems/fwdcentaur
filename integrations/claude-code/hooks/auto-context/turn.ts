@@ -125,7 +125,7 @@ async function decideWhatFollows($: EngineInterface, turn: EndedTurn, threshold:
   } else if (current.phase === 'compacting') {
     await turnEndedCompacting($, current, size, threshold)
   } else if (current.phase === 'reviewing') {
-    await turnEndedReviewing($, current, turn, size, threshold)
+    await turnEndedReviewing($, current, current !== before, turn, size, threshold)
   } else if (cutOff && current.review !== undefined) {
     // The turn was cut off in a review that the agent ran and nobody had told it was due: its
     // hand-over is left alone, and the context grows before the mod asks for a review.
@@ -192,14 +192,22 @@ async function turnEndedCompacting($: EngineInterface, pending: Phase<'compactin
  * attempt, since a review that was cut off has not failed: however many are, the reset does not run
  * without a hand-over for it. Where the review was the agent's own, the one that follows is the first
  * the mod asks for, and its request says nothing of a review before it that could be looked through.
+ * `unstored` says that the size read at this very turn's end has moved where the mod stands.
  */
-async function turnEndedReviewing($: EngineInterface, asked: Phase<'reviewing'>, turn: EndedTurn, size: number | undefined, threshold: number): Promise<void> {
+async function turnEndedReviewing(
+  $: EngineInterface,
+  asked: Phase<'reviewing'>,
+  unstored: boolean,
+  turn: EndedTurn,
+  size: number | undefined,
+  threshold: number,
+): Promise<void> {
   if (size !== undefined && size < threshold) {
     await moveTo($, WATCHING)
     return
   }
-  // With no size to read, the one the review was asked for at is the last that is known.
-  const tokens = size ?? asked.askedAt
+  // With no size to read, the last that is known is that of the cut-off, or the one the review was asked for at.
+  const tokens = size ?? asked.cutOffAt ?? asked.askedAt
   const { told, review, reviewAfter, ...lasting } = asked
   const written = isReviewedHandOver(turn.answer) ? 'found' : await handOverSince($, asked.askedAfter)
   // What the session holds decides. A hand-over seen at the cut-off speaks only where that cannot be read.
@@ -210,7 +218,7 @@ async function turnEndedReviewing($: EngineInterface, asked: Phase<'reviewing'>,
     if (turn.reason === 'answer') {
       const isFirst = asked.attempt === 0
       await askForReview($, tokens, threshold, isFirst ? 1 : asked.attempt, isFirst && search === 'none' ? undefined : search)
-    } else if (told || review !== undefined) {
+    } else if (unstored || told || review !== undefined) {
       await moveTo($, lasting)
     }
   } else if (review === 'mod' || tokens >= asked.askedAt + ASK_AGAIN_AFTER) {

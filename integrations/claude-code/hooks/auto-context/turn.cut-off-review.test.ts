@@ -194,6 +194,30 @@ test('a second cut-off that has no size to read leaves the size of the first: a 
   expect((await batch(750_000)).additionalContext?.length).toBe(1)
 })
 
+test('a second review that is cut off, and asked for again at a turn’s end that has no size to read, is still to come after a turn that ran ahead of it: no compaction without a hand-over follows', OPTIONS, async ($, on) => {
+  const engine: EngineBehavior = { tokens: 512_000 }
+  const { seen, end, beginReview } = await session($, on, engine)
+  await end('ok')
+  await beginReview()
+  await end('NOT NOW')
+  await beginReview()
+  engine.tokens = 650_000
+  await end('', 'aborted')
+  engine.tokens = undefined
+  await end('An answer to the person.')
+  engine.tokens = 650_000
+  await end('A turn that ran ahead of the review.')
+  expect(seen).toEqual({ reviews: [expect.any(String), expect.any(String), expect.any(String)], compactions: [], prompts: [] })
+})
+
+test('a rewind after the cut-off that is seen only at the end of a turn that fails gives the next running turn its room from the smaller size', OPTIONS, async ($, on) => {
+  const engine: EngineBehavior = { tokens: 900_000 }
+  const { end, batch } = await reviewCutOff($, on, engine)
+  engine.tokens = 555_000
+  await end('', 'error')
+  expect((await batch(655_000)).additionalContext).toEqual([expect.stringContaining('At 705k tokens the turn is ended where it stands.')])
+})
+
 test('a review the agent begins again by itself after the mod’s was cut off is neither told to end nor ended, and its hand-over is followed by the reset', OPTIONS, async ($, on) => {
   const { seen, batch, end, agentBeginsReview } = await reviewCutOff($, on, { tokens: 512_000 })
   await agentBeginsReview(520_000)
