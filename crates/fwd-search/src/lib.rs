@@ -9,11 +9,23 @@
 //! text as it was written. What a search prints of a record is read from the store at that moment,
 //! so an answer never shows words a record no longer has.
 //!
-//! The crate takes from `fwd-core` what the modules of a search are held to (`fwd_core::search_contract`)
-//! and nothing else, and names no model, no vector database and no harness. It is plain synchronous code,
-//! which whoever keeps the index current runs on a thread of its own, while a command that searches opens
-//! it to read only. An id is fwd's base64 text, which the crate compares and never decodes.
+//! Likeness brings records forward. An embedding model turns the opening of a record's text into
+//! a vector, and a vector index says which vectors are nearest to a query's. Each is a module of
+//! another crate, which this one knows by the contract it keeps (`fwd_core::search_contract`). One piece
+//! of logic keeps the two indexes level with the store (`filling`).
+//!
+//! fwd's index is this machine's list of projects (`fwd_core::project::Index`), so the one here is the
+//! search index and the other the vector index, in full, wherever one of them is named.
+//!
+//! The crate takes those contracts alone from `fwd-core`, and names no model, no vector database and no
+//! harness. It is plain synchronous code, which whoever keeps the indexes current runs on a thread of its
+//! own, while a command that searches opens them to read only. An id is fwd's base64 text, which the crate
+//! compares and never decodes.
 
+pub mod embedding;
+pub mod filling;
+#[cfg(test)]
+mod made_up_modules;
 pub mod search_index;
 mod word;
 
