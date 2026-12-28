@@ -3940,11 +3940,12 @@ const NO_HEARTBEAT: &str = "`fwd inbox pop --heartbeat` is refused: `--heartbeat
 /// What `fwd ask` and `fwd forward` say on standard error when `--to` gives the old role word.
 const OLD_TO_SENTENCE: &str = "fwd: took `--to supervisor` as a question asked of no one in particular, which the triage agent of the scope it concerns answers: the supervisor role became the fixed roles (lead, triage, implementer, reviewer) on 2026-09-29, and the next build refuses the word, so leave --to off to ask no one in particular";
 
-/// The sentence that refuses a name no principal of the project has, with the command that makes
+/// The refusal of a name no principal of the project has, with the command that makes
 /// one: an agent names itself, with a name no other principal of the project has as a matter of
 /// practice (docs/DECISIONS.md, D110), and a person comes with their own `fwd init`.
-fn no_principal_named(handle: &str) -> String {
-    format!(
+fn no_principal_named(name: &str) -> anyhow::Error {
+    let handle = naming::bare(name);
+    anyhow!(
         "no principal of this project is named `{handle}`: an agent names itself and selects its role with `fwd principal add {handle} --role {}`, choosing a name no other principal of the project has, and a person joins with `fwd init`",
         ops::ROLE_WORDS
     )
@@ -3957,11 +3958,8 @@ fn no_principal_named(handle: &str) -> String {
 /// second principal; a name two or more principals share is refused, listing each by its id, which
 /// the command then takes.
 async fn act_as(graph: &ProjectGraph, name: &str) -> Result<EntityId> {
-    let name = naming::bare(name);
-    match naming::principal_named(graph, name, None).await? {
-        Some(p) => Ok(p.id()),
-        None => bail!(no_principal_named(name)),
-    }
+    let named = naming::principal_named(graph, name, None).await?;
+    named.map(|p| p.id()).ok_or_else(|| no_principal_named(name))
 }
 
 /// Refuses a command that writes work into the project when `principal` is an agent that holds no
@@ -4161,29 +4159,32 @@ async fn unbound_notice(graph: &ProjectGraph, principal: EntityId) -> Result<Opt
     Ok(ops::serves_nothing_yet(&p).then(|| fwd_core::guidance::unbound(&p.handle().unwrap_or_default())))
 }
 
-/// The principal a handle names on the command line (`--to`, `--for`, `task assign`,
-/// `--decided-by`): `me`, or none, for the principal the command acts as; any other handle the
-/// principal that has it, and a name none has is refused with the command that makes it.
-async fn principal_for(app: &App, handle: Option<&str>) -> Result<EntityId> {
-    match handle {
-        None | Some("me") => Ok(app.me),
-        Some(h) => act_as(app.graph(), h).await,
+/// The principal of this project that `named` names on the command line: `me` for the principal the
+/// command acts as; any other name, or an id, the principal that has it, and none where no one does.
+async fn principal_here(app: &App, named: &str) -> Result<Option<EntityId>> {
+    if named == "me" {
+        return Ok(Some(app.me));
     }
+    Ok(naming::principal_named(app.graph(), named, None).await?.map(|p| p.id()))
+}
+
+/// The principal a handle names on the command line (`--to`, `--for`, `task assign`,
+/// `--decided-by`), as [`principal_here`] reads it, or, without one, the principal the command acts as;
+/// a name no one has is refused with the command that makes it.
+async fn principal_for(app: &App, handle: Option<&str>) -> Result<EntityId> {
+    let named = handle.unwrap_or("me");
+    principal_here(app, named).await?.ok_or_else(|| no_principal_named(named))
 }
 
 /// The principal `named` names, for an argument that takes one of any project: by name, one of this
-/// project's principals; by id, whole or its start, one of any project's. An id of another project's
-/// is sought only where nobody here has the name: one that several here share, and a read that failed,
-/// are refused as they are.
+/// project's principals ([`principal_here`]); by id, whole or its start, one of any project's. An id of
+/// another project's is sought only where nobody here has the name: one that several here share, and a
+/// read that failed, are refused as they are.
 async fn principal_anywhere(app: &App, named: &str) -> Result<EntityId> {
     let named = naming::bare(named);
-    if named == "me" {
-        return Ok(app.me);
-    }
-    match naming::principal_named(app.graph(), named, None).await? {
-        Some(here) => Ok(here.id()),
+    match principal_here(app, named).await? {
         None if ops::may_start_an_id(named) => app.id(named, &[Kind::Principal]).await,
-        None => bail!(no_principal_named(named)),
+        here => here.ok_or_else(|| no_principal_named(named)),
     }
 }
 
@@ -6814,7 +6815,7 @@ mod tests {
         assert!(OLD_TO_SENTENCE.starts_with("fwd: took `--to supervisor` as a question asked of no one in particular"));
         assert!(OLD_TO_SENTENCE.ends_with("so leave --to off to ask no one in particular"));
         assert_eq!(
-            no_principal_named("impl-carol"),
+            no_principal_named("impl-carol").to_string(),
             "no principal of this project is named `impl-carol`: an agent names itself and selects its role with `fwd principal add impl-carol --role lead|triage|implementer|reviewer`, choosing a name no other principal of the project has, and a person joins with `fwd init`"
         );
     }

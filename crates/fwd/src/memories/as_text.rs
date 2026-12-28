@@ -14,13 +14,13 @@ use fwd_core::references;
 use fwd_core::rules::short_id;
 use fwd_core::session_view::one_line;
 
-/// That the memory `memory` was not touched, since the touch `standing` of the same hour stands for one:
+/// That the memory `memory` was not touched, since the touch `covering`, of the same hour, covers it:
 /// when that was made and what for. It asks the daemon for nothing, since other memories of the command
 /// may have been touched: what the words name is given by the start of its id.
-pub(super) fn not_touched_again(memory: EntityId, standing: &RelationView) -> Result<String> {
-    let ago = fwd_core::reason::ago(standing.created()?);
+pub(super) fn not_touched_again(memory: EntityId, covering: &RelationView) -> Result<String> {
+    let ago = fwd_core::reason::ago(covering.created()?);
     let named = |named: &references::Named| Some(format!("[{}]", short_id(&named.id)));
-    let words = references::render_named(&standing.note()?.unwrap_or_default(), named);
+    let words = references::render_named(&covering.note()?.unwrap_or_default(), named);
     Ok(format!(
         "{} not touched again: you touched it {ago} for {}; one touch is kept for each hour of the clock, and another only for work that none of them names, so this one was not written",
         short_id(&memory),
