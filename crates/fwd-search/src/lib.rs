@@ -24,10 +24,12 @@
 //! fwd's index is this machine's list of projects (`fwd_core::project::Index`), so the one here is the
 //! search index and the other the vector index, in full, wherever one of them is named.
 //!
-//! The crate takes those contracts alone from `fwd-core`, and names no model, no vector database and no
-//! harness. It is plain synchronous code, which whoever keeps the indexes current runs on a thread of its
-//! own, while a command that searches opens them to read only. An id is fwd's base64 text, which the crate
-//! compares and never decodes.
+//! The crate takes from `fwd-core` those contracts and the rules by which fwd reads a decision's number and
+//! the start of an id. Where a rule there takes a typed value that is only a text here, the crate has the
+//! rule for the text, and a test holds the two level. It names no model, no vector database and no harness.
+//! It is plain synchronous code, which whoever keeps the indexes current runs on a thread of its own, while a
+//! command that searches opens them to read only. An id is fwd's base64 text, which the crate compares and
+//! never decodes.
 
 pub mod embedding;
 pub mod filling;

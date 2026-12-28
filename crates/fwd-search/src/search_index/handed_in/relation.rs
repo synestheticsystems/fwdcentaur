@@ -27,11 +27,13 @@ pub struct VersionedRelation<'a> {
     pub version: &'a [u8],
 }
 
-/// The statuses a relation holds in, as fwd stores them (`fwd_core::model::RelationStatus`).
+/// The statuses a relation holds in, as fwd stores them (`fwd_core::model::RelationStatus`). A relation is
+/// handed in with its kind and its status as texts, which may be of a build that has others.
 const ACCEPTED: &str = "accepted";
 const RESOLVED: &str = "resolved";
 
-/// fwd's word for the kind of relation by which a new decision replaces an old one.
+/// fwd's word for the kind of relation by which a new decision replaces an old one
+/// (`fwd_core::model::RelationKind::Supersedes`).
 const SUPERSEDES: &str = "supersedes";
 
 /// What a relation gives while it holds, by its kind.
@@ -119,6 +121,8 @@ mod tests {
     use super::*;
     use crate::search_index::made_up::{self, Tested};
     use crate::search_index::ties::Tie;
+    use fwd_core::model::{RelationKind, RelationStatus};
+    use fwd_core::rules;
 
     fn worked_in(thing: &str) -> Tie {
         Tie { thing: thing.to_owned(), kind: TieKind::WorkedIn }
@@ -241,6 +245,34 @@ mod tests {
             assert_eq!(made_up::ties_of(&scratch, "comment-a")?, [] as [Tie; 0], "{status}");
         }
         Ok(())
+    }
+
+    #[test]
+    fn a_relation_that_gives_something_holds_here_where_it_holds_by_the_cores_rule() {
+        for kind in [
+            RelationKind::Cites,
+            RelationKind::Concerns,
+            RelationKind::DependsOn,
+            RelationKind::DiscoveredFrom,
+            RelationKind::Mention,
+            RelationKind::MotivatedBy,
+            RelationKind::RelatesTo,
+            RelationKind::StepOf,
+            RelationKind::SubtaskOf,
+            RelationKind::Supersedes,
+            RelationKind::WorkedIn,
+        ] {
+            let gives = Gives::of(&kind.to_string()).unwrap_or_else(|| panic!("{kind} gives nothing"));
+            for status in [
+                RelationStatus::Proposed,
+                RelationStatus::Accepted,
+                RelationStatus::Retracted,
+                RelationStatus::Rejected,
+                RelationStatus::Resolved,
+            ] {
+                assert_eq!(gives.holds_in(&status.to_string()), rules::holds(kind, status), "{kind}, {status}");
+            }
+        }
     }
 
     #[test]

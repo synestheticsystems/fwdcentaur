@@ -36,7 +36,8 @@ impl TieKind {
     const OF_FIELDS: [TieKind; 5] =
         [TieKind::Project, TieKind::Task, TieKind::Decision, TieKind::Scope, TieKind::Thread];
 
-    /// The kinds of tie a relation gives, each by the word fwd has for that kind of relation.
+    /// The kinds of tie a relation gives, each by the word fwd has for that kind of relation
+    /// (`fwd_core::model::RelationKind`, of which some give no tie).
     const OF_RELATIONS: [TieKind; 10] = [
         TieKind::WorkedIn,
         TieKind::Cites,
@@ -89,5 +90,31 @@ impl FromSql for TieKind {
         let word = value.as_str()?;
         let kind = TieKind::OF_FIELDS.into_iter().chain(TieKind::OF_RELATIONS).find(|kind| kind.word() == word);
         kind.ok_or_else(|| FromSqlError::Other(format!("`{word}` is no kind of tie this build holds").into()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fwd_core::model::RelationKind;
+
+    #[test]
+    fn a_tie_that_a_relation_gives_has_the_cores_word_for_that_kind_of_relation() {
+        let given_by = [
+            (TieKind::WorkedIn, RelationKind::WorkedIn),
+            (TieKind::Cites, RelationKind::Cites),
+            (TieKind::SubtaskOf, RelationKind::SubtaskOf),
+            (TieKind::DependsOn, RelationKind::DependsOn),
+            (TieKind::RelatesTo, RelationKind::RelatesTo),
+            (TieKind::DiscoveredFrom, RelationKind::DiscoveredFrom),
+            (TieKind::MotivatedBy, RelationKind::MotivatedBy),
+            (TieKind::Concerns, RelationKind::Concerns),
+            (TieKind::StepOf, RelationKind::StepOf),
+            (TieKind::Mention, RelationKind::Mention),
+        ];
+        assert_eq!(given_by.map(|(tie, _)| tie), TieKind::OF_RELATIONS, "each of them stands here");
+        for (tie, relation) in given_by {
+            assert_eq!(tie.word(), relation.to_string());
+        }
     }
 }

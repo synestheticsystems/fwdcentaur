@@ -31,8 +31,8 @@ use phrases::on_one_line;
 pub use scope_vote::printed_vote;
 use std::error::Error;
 
-/// How many characters of its id name a record in a line: fwd's short reference
-/// (`fwd_core::rules::short_id`).
+/// How many characters of its id name a record in a line, as in fwd's short reference. The core's rule
+/// (`fwd_core::rules::short_id`) takes an id that was decoded, and here it is a text.
 const SHORT_ID: usize = 8;
 
 /// Reads what is printed of a record, from the store its caller searches.

@@ -14,6 +14,7 @@ use crate::search::searcher::{ActiveThing, ComesBy};
 use crate::search::SearchOptions;
 use crate::search_index::handed_in::record::VersionedRecord;
 use crate::search_index::made_up::{self, About, Tested};
+use fwd_core::rules;
 use fwd_core::search_contract::embedder::Fingerprint;
 
 fn options() -> SearchOptions<'static> {
@@ -54,3 +55,10 @@ const WORK: [ActiveThing<'static>; 3] = [
     ActiveThing { record: "workHers-task", kind: SearchedKind::Task, comes_by: ComesBy::Agent("quay-builder") },
     ActiveThing { record: "k3Lm9QxT-question", kind: SearchedKind::Question, comes_by: ComesBy::Searcher },
 ];
+
+#[test]
+fn a_record_is_named_by_as_much_of_its_id_as_the_cores_short_reference_has() -> Tested {
+    let id = "k3-Lm_9QxTbQ7xK3aLm2Pq8Rt5Vw1Yc4Df6Gh0Jk3NU";
+    assert_eq!(short(id), rules::short_id(&id.parse()?));
+    Ok(())
+}

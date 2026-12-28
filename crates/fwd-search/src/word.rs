@@ -12,6 +12,8 @@
 //! Both readers therefore take a full id for one, and for nothing else. The start of an id looks like
 //! words, and a query takes one for an id once a record was found by it (`search/candidates/query.rs`).
 
+use fwd_core::rules;
+
 /// What a text is made of.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Part<'a> {
@@ -24,13 +26,16 @@ impl Part<'_> {
     /// The number of the decision it names, and none for an id, whatever it begins with.
     pub(crate) fn decision_number(self) -> Option<i64> {
         match self {
-            Part::Word(word) => decision_number(word),
+            Part::Word(word) => rules::decision_number(word),
             Part::Id(_) => None,
         }
     }
 }
 
-/// How many characters a full id has: 32 bytes in base64.
+/// How many characters a full id has: 32 bytes in base64. The core reads one by decoding it
+/// (`fwd_core::references::stored`), and here, where an id is carried as a text, its length and its alphabet
+/// tell it. The last character of an id has two bits to spare, which are nothing in every id that is written,
+/// so a text that only looks like one can be an id here and none to the core.
 const LENGTH_OF_AN_ID: usize = 43;
 
 /// The words and the ids of `text`, in order.
@@ -63,19 +68,10 @@ fn in_a_word(c: char) -> bool {
     c.is_alphanumeric() || ('\u{300}'..='\u{36f}').contains(&c)
 }
 
-/// The number of the decision `word` names: `D12` or `d12` is decision 12, as fwd reads a
-/// decision's number wherever one is typed (`fwd_core::rules::decision_number`).
-fn decision_number(word: &str) -> Option<i64> {
-    let digits = word.strip_prefix(['D', 'd'])?;
-    if digits.is_empty() || digits.len() > 18 || !digits.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    digits.parse().ok()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use fwd_core::references;
 
     #[test]
     fn a_word_is_a_run_of_letters_and_digits() {
@@ -99,11 +95,20 @@ mod tests {
     }
 
     #[test]
-    fn a_decision_number_is_d_and_digits() {
-        assert_eq!(decision_number("D12"), Some(12));
-        assert_eq!(decision_number("d7"), Some(7));
-        for not_one in ["D", "12", "D12a", "MD5", "Dx", "D-1", "D1000000000000000000"] {
-            assert_eq!(decision_number(not_one), None, "{not_one}");
+    fn a_text_in_double_brackets_is_a_full_id_here_where_it_is_one_to_the_core() {
+        let id = "D7-9_bQ7xK3aLm2Pq8Rt5Vw1Yc4Df6Gh0Jk3Nn7Ss2U";
+        let (longer, foreign) = (format!("{id}A"), format!("é{}", &id[2..]));
+        for (inner, is_one) in [(id, true), (&id[1..], false), (&longer, false), (&foreign, false), ("D12", false)] {
+            let text = format!("as [[{inner}]] says");
+            let here = parts(&text).any(|part| matches!(part, Part::Id(_)));
+            assert_eq!([here, !references::stored(&text).is_empty()], [is_one; 2], "{inner}");
         }
+    }
+
+    #[test]
+    fn a_word_names_a_decision_by_its_number_and_an_id_names_none_whatever_it_begins_with() {
+        assert_eq!(Part::Word("D1234567").decision_number(), Some(1_234_567));
+        assert_eq!(Part::Id("D1234567").decision_number(), None);
+        assert_eq!(Part::Word("MD5").decision_number(), None);
     }
 }

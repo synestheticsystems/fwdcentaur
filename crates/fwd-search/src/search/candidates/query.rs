@@ -1,11 +1,8 @@
 //! A query as it was typed, cut into what is asked of the search index.
 
 use crate::word::{self, Part};
+use fwd_core::ops;
 use std::collections::HashSet;
-
-/// How many characters of an id name a record: fwd takes a reference by its id's first six or
-/// more (`fwd_core::references`).
-const START_OF_AN_ID: usize = 6;
 
 /// A word of a query that may be a record's address.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -110,7 +107,7 @@ impl<'a> Query<'a> {
     pub(super) fn addresses(&self) -> impl Iterator<Item = Address<'a>> + '_ {
         self.plain.iter().flat_map(|plain| word::runs(plain)).flat_map(|run| {
             let numbers = word::parts(run).filter_map(Part::decision_number);
-            let starts = run.split(|c| !word::of_an_id(c)).filter(|start| start.len() >= START_OF_AN_ID);
+            let starts = run.split(|c| !word::of_an_id(c)).filter(|start| ops::may_start_an_id(start));
             numbers.map(Address::DecisionNumbered).chain(starts.map(Address::StartOfAnId))
         })
     }

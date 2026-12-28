@@ -43,9 +43,10 @@ impl Address<'_> {
 }
 
 /// What `query` names by an address, in the query's order: `D<number>`, the decision of that number in
-/// the project the search is asked from; and a word of six characters or more that starts exactly one
-/// record's id in reach. Each record is given by its id with the address, and one that is named twice is
-/// there twice. They are of whatever kind: the kinds a caller asks for narrow a search, and a lookup is none.
+/// the project the search is asked from; and a word long enough to be the start of an id
+/// (`fwd_core::ops::may_start_an_id`) that starts exactly one record's id in reach. Each record is given by its
+/// id with the address, and one that is named twice is there twice. They are of whatever kind: the kinds a
+/// caller asks for narrow a search, and a lookup is none.
 pub(super) fn looked_up<'a>(
     conn: &Connection,
     query: &Query<'a>,
