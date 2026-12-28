@@ -51,6 +51,35 @@ test('a hand-over that was the last answer of a turn cut off is followed by the 
   expect(seen).toEqual({ reviews: [expect.any(String)], compactions: [expect.any(String)], prompts: [expect.any(String)] })
 })
 
+for (const [rewind, isLeft, follows] of [
+  ['past that answer', false, 'the review again'],
+  ['to a place after that answer', true, 'the compaction'],
+] as const) {
+  test(`where the last answer of a turn cut off was the hand-over and the person then rewinds ${rewind}, what the session holds decides: the next turn is followed by ${follows}`, OPTIONS, async ($, on) => {
+    const engine: EngineBehavior = { tokens: 560_000 }
+    const { seen, end, batch, beginReview } = await session($, on, engine)
+    await end('ok')
+    await beginReview()
+    await end(HAND_OVER, 'aborted')
+    engine.since = isLeft ? [{ role: 'assistant', text: HAND_OVER, toolUses: [] }] : []
+    await batch(555_000)
+    await end('An answer to the person.')
+    expect(seen.compactions.length).toBe(isLeft ? 1 : 0)
+    expect(seen.reviews.length).toBe(isLeft ? 1 : 2)
+  })
+}
+
+test('where the last answer of a turn cut off was the hand-over, the context has shrunk since and what the session wrote cannot be read, the review is asked for again', OPTIONS, async ($, on) => {
+  const engine: EngineBehavior = { tokens: 560_000, rowsSince: 'refused' }
+  const { seen, end, beginReview } = await session($, on, engine)
+  await end('ok')
+  await beginReview()
+  await end(HAND_OVER, 'aborted')
+  engine.tokens = 540_000
+  await end('An answer to the person.')
+  expect(seen).toEqual({ reviews: [expect.any(String), expect.any(String)], compactions: [], prompts: [] })
+})
+
 test('a turn after a review that was cut off that ends with an answer and no hand-over is followed by the review again at once, with no notice of a dropped reset', OPTIONS, async ($, on) => {
   const engine: EngineBehavior = { tokens: 512_000 }
   const { seen, toasts, end, beginReview } = await reviewCutOff($, on, engine)

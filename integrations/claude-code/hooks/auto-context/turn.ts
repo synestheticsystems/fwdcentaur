@@ -201,7 +201,9 @@ async function turnEndedReviewing($: EngineInterface, asked: Phase<'reviewing'>,
   // With no size to read, the one the review was asked for at is the last that is known.
   const tokens = size ?? asked.askedAt
   const { told, review, reviewAfter, ...lasting } = asked
-  const search = asked.handedOver || isReviewedHandOver(turn.answer) ? 'found' : await handOverSince($, asked.askedAfter)
+  const written = isReviewedHandOver(turn.answer) ? 'found' : await handOverSince($, asked.askedAfter)
+  // What the session holds decides. A hand-over seen at the cut-off speaks only where that cannot be read.
+  const search = asked.handedOver && written !== 'none' ? 'found' : written
   if (search === 'found') {
     await compactAfterThisHook($, { reviewed: true, attempt: 1 }, tokens, threshold)
   } else if (review !== 'mod' && (asked.cutOffAt !== undefined || asked.request === undefined)) {
