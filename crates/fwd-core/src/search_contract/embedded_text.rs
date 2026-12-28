@@ -7,8 +7,9 @@ use sha2::{Digest, Sha256};
 /// an older recipe are made anew.
 pub const RECIPE: u32 = 1;
 
-/// How many characters of a record a model is given at the most.
-const MOST_CHARACTERS: usize = 2_000;
+/// How many characters of one text a model is given at the most. A record's text is cut there. A query is not
+/// cut but refused, since nothing would tell the searcher which of its words had no part in the answer.
+pub const MOST_CHARACTERS: usize = 2_000;
 
 /// What of a record is embedded: its title, a line break and the opening of its body. One without a
 /// title gives its body alone.
