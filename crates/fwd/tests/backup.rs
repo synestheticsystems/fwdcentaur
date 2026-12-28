@@ -186,9 +186,9 @@ async fn whole_messages(client: &daemon::Client) -> Result<Vec<Value>> {
     Ok(found)
 }
 
-/// Every task, scope, decision, intention and memory of the project, as a list reads them, by their ids. A read
-/// of all of a kind finds a record only by the table the store keeps for each of its components;
-/// `fwd <kind> show` reads one by its id, which asks none of them.
+/// Every task, scope, decision, intention and memory of the project, as a list reads them, by their
+/// ids. A read of all of a kind finds a record only by the table the store keeps for each of its
+/// components; `fwd <kind> show` reads one by its id, which asks none of them.
 async fn listed(client: &daemon::Client) -> Result<[Vec<Value>; 5]> {
     let graph = &client.graph;
     let mut tasks: Vec<(TaskView, TaskParts)> = graph.all().await?;
@@ -285,9 +285,10 @@ impl ReadByTheGraph {
 /// hosts the folder reads each back with all it said. Those a person reads by a command are compared as
 /// it prints them: a task, a scope, a decision, a message, an intention and a memory, with the titles,
 /// the texts, the priority, the labels, whose words an intention has, and to whom a memory is attached.
-/// These six are compared as a list of their kind holds them too, the message by every property of its components. A repository is compared
-/// by its upstream, and a principal, a relation, a highlight, a notification and a session's
-/// conversation by every property. A `FormerId` is not there, since nothing in fwd makes one anew.
+/// These six are compared as a list of their kind holds them too, the message by every property of
+/// its components. A repository is compared by its upstream, and a principal, a relation, a highlight,
+/// a notification and a session's conversation by every property. A `FormerId` is not there, since
+/// nothing in fwd makes one anew.
 #[tokio::test]
 async fn a_restored_folder_holds_every_kind_of_record_with_all_it_says() -> Result<()> {
     let root = Scratch::new()?;

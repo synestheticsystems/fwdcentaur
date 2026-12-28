@@ -554,22 +554,26 @@ impl ProjectGraph {
     }
 
     /// Whether the node keeps a former id, in any project: asked of the store until it has said yes
-    /// (`held`). A node whose records were never renumbered, as none of a new store were, keeps
-    /// none, so a reader that asks this first makes no read by a former id there, each of which
-    /// would load the whole store. A page's lookups of the ids it meets and lists no record by
-    /// ([`ProjectGraph::renumbered_own_first`]) and of the names typed into its pickers
-    /// ([`ProjectGraph::own_former_ids_starting_where_kept`]) ask it. The other reads by a former id do
-    /// not: those the commands make, and those the page makes through what it shares with them
-    /// (`naming::principal_named`, [`ProjectGraph::follow`] of a record the node does not hold, and the
-    /// references of a posted text).
-    pub async fn holds_former_ids(&self) -> Result<bool, RetrievalError> {
+    /// (`held`), so that where former ids are kept a command and a page each ask this small question
+    /// once. A node whose records were never renumbered, as none of a new store's were, keeps none.
+    async fn holds_former_ids(&self) -> Result<bool, RetrievalError> {
         self.former_ids_held.ask::<FormerId>(&self.ctx).await
+    }
+
+    /// The former ids `args` selects: none, unread, while the node keeps none
+    /// ([`ProjectGraph::holds_former_ids`]), where the read would load the whole store. Each read of
+    /// former ids here goes through this one, so that none of its callers has to ask first.
+    async fn former_ids_where(&self, args: impl Into<MatchArgs<Parsed>>) -> Result<Vec<FormerIdView>, RetrievalError> {
+        if !self.holds_former_ids().await? {
+            return Ok(Vec::new());
+        }
+        self.ctx.fetch::<FormerId>(args.into()).await
     }
 
     /// What every project keeps of the former id `id` (`former_ids`), of which whoever asks says whose
     /// decides ([`ProjectGraph::renumbered_in_any_project`], [`ProjectGraph::renumbered_own_first`]).
     async fn kept_of(&self, id: EntityId) -> Result<Vec<FormerIdView>, RetrievalError> {
-        self.ctx.fetch::<FormerId>(selecting(equals("former", Value::String(id.to_base64())))).await
+        self.former_ids_where(selecting(equals("former", Value::String(id.to_base64())))).await
     }
 
     /// The record that `id`, an id a record had before it was renumbered, names now, in whichever
@@ -585,12 +589,8 @@ impl ProjectGraph {
     /// of the other projects do, since an id names a record of any project (D181). None when no
     /// project keeps it, or when those that decide name different records, which would be a guess.
     /// One read answers for every project, so that an id the project keeps no former id for, as the
-    /// present id of another project's record is, costs no second one; and it is not made while the
-    /// node keeps no former id ([`ProjectGraph::holds_former_ids`]).
+    /// present id of another project's record is, costs no second one.
     pub async fn renumbered_own_first(&self, id: EntityId) -> Result<Option<EntityId>, ProjectGraphError> {
-        if !self.holds_former_ids().await? {
-            return Ok(None);
-        }
         let (mut own, mut others) = (Vec::new(), Vec::new());
         for kept in self.kept_of(id).await? {
             // One whose project cannot be read may be the project's own, so it fails the lookup
@@ -731,7 +731,7 @@ impl ProjectGraph {
         let mut each = records.iter().map(|id| equals("record", Value::Ref(*id)));
         let Some(first) = each.next() else { return Ok(Vec::new()) };
         let any = each.fold(first, |any, one| Predicate::Or(Box::new(any), Box::new(one)));
-        self.ctx.fetch::<FormerId>(selecting(any)).await
+        self.former_ids_where(selecting(any)).await
     }
 
     /// The former ids, of every project, that start with `prefix`, the start of an id someone
@@ -742,7 +742,7 @@ impl ProjectGraph {
         if !prefix.is_ascii() {
             return Ok(Vec::new());
         }
-        self.ctx.fetch::<FormerId>(selecting(starting("former", prefix))).await
+        self.former_ids_where(selecting(starting("former", prefix))).await
     }
 
     /// The project's own former ids that start with `prefix`, read as
@@ -752,16 +752,7 @@ impl ProjectGraph {
         if !prefix.is_ascii() {
             return Ok(Vec::new());
         }
-        self.fetch(selecting(starting("former", prefix))).await
-    }
-
-    /// [`ProjectGraph::own_former_ids_starting`] for a name typed into a page's picker: none, with no
-    /// read by the name, while the node keeps no former id ([`ProjectGraph::holds_former_ids`]).
-    pub async fn own_former_ids_starting_where_kept(&self, prefix: &str) -> Result<Vec<FormerIdView>, RetrievalError> {
-        if !self.holds_former_ids().await? {
-            return Ok(Vec::new());
-        }
-        self.own_former_ids_starting(prefix).await
+        self.former_ids_where(self.scoped(selecting(starting("former", prefix)).into())).await
     }
 
     /// The tasks assigned to `principal` that are not done, cancelled or rejected, of every

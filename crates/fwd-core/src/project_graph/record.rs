@@ -60,10 +60,10 @@ impl<V: InProjectView, R: Parts> RecordViews for (V, R) {
 /// The views of a record's components other than the one that names its project: one component's
 /// view (`RepositoryView`) or a tuple of them (`IntentionParts`). Each view that a read names, or a
 /// creation makes ([`NewRecord`]), beside the one that names the project is listed once, below, and
-/// none of them names a project. The graph adds the project to a list's selection as a bare name,
-/// which Ankurah refuses where two of a read's components declare it as different properties; and a
-/// creation asks the project of its first component alone, so another that named one could name
-/// another project than the record is made in.
+/// none of them names a project, which the build holds of each. The graph adds the project to a
+/// list's selection as a bare name, which Ankurah refuses where two of a read's components declare
+/// it as different properties; and a creation asks the project of its first component alone, so
+/// another that named one could name another project than the record is made in.
 pub trait Parts: Views + Clone + Send + Sync + 'static {
     /// The components these are the views of.
     type Components: Projection<Views = Self>;
@@ -74,7 +74,23 @@ macro_rules! parts {
         impl Parts for $view {
             type Components = $component;
         }
+        const _: () = names_no_project!($view);
     )*};
+}
+
+/// Compiles for a view that names no project alone, so that the build refuses one that does where
+/// [`parts!`] lists it: such a view has `check` by both implementations, and which is meant is then
+/// not known.
+macro_rules! names_no_project {
+    ($view:ty) => {{
+        trait NamesNoProject<By> {
+            fn check() {}
+        }
+        struct ItsProject;
+        impl<V> NamesNoProject<()> for V {}
+        impl<V: InProjectView> NamesNoProject<ItsProject> for V {}
+        let _ = <$view as NamesNoProject<_>>::check;
+    }};
 }
 
 parts!(

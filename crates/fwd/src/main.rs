@@ -1783,9 +1783,8 @@ impl App {
     }
 
     /// Whose working set the command reads (`fwd context`, `fwd intention list --active`), and who
-    /// acts on a memory or reads its own (`fwd memory`): every
-    /// principal bound to the agent its subject names, in every project, else the principal it acts
-    /// as.
+    /// acts on a memory or lists those attached to it (`fwd memory`): every principal bound to the
+    /// agent its subject names, in every project, else the principal it acts as.
     fn holder(&self) -> Holder<'_> {
         match &self.subject {
             Some(agent) => Holder::Agent(agent),
@@ -3423,8 +3422,8 @@ fn stamps(joining: bool, words: &str) -> bool {
 /// Whether `command` reads about the principal it acts as, which a command that acts as no one is
 /// refused rather than run for the person (task JFASz_E2): `inbox` and `watch` for no one else
 /// (`--for` naming no one, or `me`), `context`, `session stop-check`, `task list --mine`, `task
-/// next`, which offers the caller's own tasks first, and `memory list` but for `--all`. `--for` naming someone says whose inbox it
-/// reads, so that read runs.
+/// next`, which offers the caller's own tasks first, and `memory list` but for `--all`. `--for`
+/// naming someone says whose inbox it reads, so that read runs.
 fn reads_about_caller(command: &Command) -> bool {
     let own = |whose: &Option<String>| whose.as_deref().is_none_or(|w| w == "me");
     match command {
@@ -4166,13 +4165,18 @@ async fn principal_for(app: &App, handle: Option<&str>) -> Result<EntityId> {
 }
 
 /// The principal `named` names, for an argument that takes one of any project: by name, one of this
-/// project's principals; by id, whole or its start, one of any project's.
+/// project's principals; by id, whole or its start, one of any project's. An id of another project's
+/// is sought only where nobody here has the name: one that several here share, and a read that failed,
+/// are refused as they are.
 async fn principal_anywhere(app: &App, named: &str) -> Result<EntityId> {
-    let named = named.trim_start_matches('@');
-    match principal_for(app, Some(named)).await {
-        Ok(here) => Ok(here),
-        Err(_) if ops::may_start_an_id(named) => app.id(named, &[Kind::Principal]).await,
-        Err(none) => Err(none),
+    let named = naming::bare(named);
+    if named == "me" {
+        return Ok(app.me);
+    }
+    match naming::principal_named(app.graph(), named, None).await? {
+        Some(here) => Ok(here.id()),
+        None if ops::may_start_an_id(named) => app.id(named, &[Kind::Principal]).await,
+        None => bail!(no_principal_named(named)),
     }
 }
 

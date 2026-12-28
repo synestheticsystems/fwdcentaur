@@ -115,36 +115,38 @@ pub fn content(text: &str) -> AnyView {
         .into_any()
 }
 
-/// A message's stored text as its writer would type it again, for the box that edits it: a person
-/// by `@handle` while no other principal of the project has the handle, a decision by `[[D12]]`,
-/// anything else, a person whose handle is shared included, by the start of its id in double
-/// brackets (`fwd_core::references::editable`), each looked up in the page's standing queries, so
-/// the box shows names a person can read and the edit resolves them to what they named: a handle
-/// two principals share would be refused when the edit is saved. Read inside a closure: an id is
-/// asked about for a reader alone, which gives it back when it runs again or goes
-/// (`store::current`).
-pub fn editable(text: &str) -> String {
-    typed_again(text, store::current, |id| match store::kind_of(id)? {
+/// A message's stored text as its writer would type it again, for the box that edits it: each
+/// reference as `as_typed` gives the record it names ([`as_typed`]), and by the start of its id in
+/// double brackets where that gives nothing (`fwd_core::references::editable`). `current` says
+/// which record an id names now (`store::current`), since the text may name it by an id it had
+/// before it was renumbered; the start written is of the id the text holds, which the edit resolves
+/// whether it is the record's present one or a former one. The text is worked out once, in the click
+/// that opens the box, and not read again: what is looked up for it is named by a reader of its own,
+/// gone when it is done, so that nothing of it stays named by whatever reader the caller runs in.
+pub fn editable(
+    text: &str,
+    current: impl Fn(EntityId) -> EntityId,
+    as_typed: impl Fn(EntityId) -> Option<Written>,
+) -> String {
+    let reader = Owner::new();
+    let typed = reader.with(|| untrack(|| fwd_core::references::editable(text, |id| as_typed(current(id)))));
+    reader.cleanup();
+    typed
+}
+
+/// The record `id` as a person would type it, as the page's standing queries name it: a person by
+/// `@handle` while no other principal of the project has the handle, since one that two share would
+/// be refused when the edit is saved, and a decision of the project by `[[D12]]`, since its number
+/// names the project's own. None for anything else, which goes by its id.
+pub fn as_typed(id: EntityId) -> Option<Written> {
+    match store::kind_of(id)? {
         Model::Principal => store::unique_handle(id).map(Written::Handle),
-        // A decision's number names the project's own decision: one of another project goes by its id.
         Model::Decision => store::decision(id)
             .filter(|(d, _)| store::whose(d) == Some(Whose::This))
             .and_then(|(d, _)| d.number().ok())
             .map(|n| Written::Bracketed(format!("D{n}"))),
         _ => None,
-    })
-}
-
-/// The stored text `text` with each reference as `as_typed` gives the record it names: `current`
-/// says which one that is, since the text may name it by an id it had before it was renumbered.
-/// A reference `as_typed` gives nothing for is the start of the id the text holds, which the edit
-/// resolves whether the id is the record's present one or a former one.
-fn typed_again(
-    text: &str,
-    current: impl Fn(EntityId) -> EntityId,
-    as_typed: impl Fn(EntityId) -> Option<Written>,
-) -> String {
-    fwd_core::references::editable(text, |id| as_typed(current(id)))
+    }
 }
 
 /// `text` with each reference named in words, where a lozenge cannot go (a lozenge's own name, a
@@ -274,7 +276,7 @@ mod tests {
             format!("should [[{person}]] read [[{decision}]] before [[{task}]]?")
         };
         let boxed = |task: u8| format!("should @lead-sam read [[D12]] before [[{}]]?", &id(task).to_base64()[..8]);
-        assert_eq!(typed_again(&stored(1, 2, 3), current, as_typed), boxed(3), "by their present ids");
-        assert_eq!(typed_again(&stored(11, 12, 13), current, as_typed), boxed(13), "by those they had before");
+        assert_eq!(editable(&stored(1, 2, 3), current, as_typed), boxed(3), "by their present ids");
+        assert_eq!(editable(&stored(11, 12, 13), current, as_typed), boxed(13), "by those they had before");
     }
 }

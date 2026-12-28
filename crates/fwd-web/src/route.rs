@@ -23,11 +23,8 @@ pub fn route() -> ArcRwSignal<Route> {
             let target = signal.clone();
             let listener = Closure::<dyn FnMut()>::new(move || {
                 let next = Route::parse(&current_hash());
-                let left = target.get_untracked();
-                if next != left && !next.fills_in(&left) {
-                    if let Ok(mut previous) = PREVIOUS.lock() {
-                        *previous = Some(left);
-                    }
+                if let Ok(mut previous) = PREVIOUS.lock() {
+                    *previous = previous_after(previous.take(), target.get_untracked(), &next);
                 }
                 target.set(next);
             });
@@ -49,6 +46,17 @@ pub fn previous() -> Option<Route> {
     PREVIOUS.lock().ok()?.clone()
 }
 
+/// The route before the one the page is on ([`previous`]), once the page's address has changed from
+/// the route `was` to `now`, `previous` being the one before `was`: `was`, unless `now` leaves the
+/// page where it was.
+pub(crate) fn previous_after(previous: Option<Route>, was: Route, now: &Route) -> Option<Route> {
+    if *now == was || now.fills_in(&was) {
+        previous
+    } else {
+        Some(was)
+    }
+}
+
 pub fn go(route: Route) {
     if let Some(w) = web_sys::window() {
         let _ = w.location().set_hash(&route.hash());
@@ -66,4 +74,22 @@ pub fn replace(route: Route) {
 
 fn current_hash() -> String {
     web_sys::window().and_then(|w| w.location().hash().ok()).unwrap_or_default()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scope_filter::ScopeChoice;
+    use ankurah::EntityId;
+
+    #[test]
+    fn the_route_before_is_the_one_the_page_left_and_not_the_same_place_without_its_scope() {
+        let task = Route::task(EntityId::from_bytes([1; 32]));
+        let scoped = task.with_scope(ScopeChoice::All);
+        let before = Some(Route::inbox());
+        assert_eq!(previous_after(None, Route::inbox(), &task), before, "the page's first move");
+        assert_eq!(previous_after(before.clone(), task.clone(), &scoped), before, "the scope choice put in");
+        assert_eq!(previous_after(before.clone(), scoped.clone(), &scoped), before, "the address it had");
+        assert_eq!(previous_after(before, scoped.clone(), &Route::inbox()), Some(scoped), "a move on from there");
+    }
 }

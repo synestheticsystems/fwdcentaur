@@ -448,7 +448,7 @@ pub fn scope_titles(scopes: &[EntityId], held: &[(ScopeView, TitleView)]) -> Vec
 
 /// The work of some principals, fetched for a command: every task, the relations that say where
 /// tasks are worked, every scope, the messages that name one of those principals as their author,
-/// and the messages a migration made.
+/// and which of these messages a migration made.
 pub struct Loaded {
     tasks: Vec<TaskView>,
     relations: Vec<RelationView>,
@@ -465,7 +465,15 @@ impl Loaded {
         for p in principals {
             messages.extend(graph.fetch::<(PlacementView, MessageParts)>(with_id("Created::by = ?", *p)?).await?);
         }
-        let (tasks, scopes, migrated) = (graph.all().await?, graph.all().await?, graph.all().await?);
+        let mut migrated = Vec::new();
+        for (placement, (_, _, routing)) in &messages {
+            // Off the message's own record, which was read whole: a read of the project's marks would miss
+            // the mark of a message that another process has moved to another project since, with its task.
+            if let Some(mark) = graph.component_of::<MigratedView>(placement).await? {
+                migrated.push((placement.clone(), (routing.clone(), mark)));
+            }
+        }
+        let (tasks, scopes) = (graph.all().await?, graph.all().await?);
         Ok(Loaded { tasks, relations, scopes, messages, migrated })
     }
 

@@ -1516,7 +1516,7 @@ pub(crate) mod tests {
     }
 
     pub(crate) fn task(title: &str, priority: Option<i64>, status: TaskStatus) -> Task {
-        let status = status_rank(status.into());
+        let status = status_rank(status);
         Task { title: title.into(), id: format!("id-{title}"), priority, status, band: None }
     }
 

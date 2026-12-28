@@ -33,6 +33,7 @@
 //! ([`own_former_ids_starting`]).
 
 mod former_id_lookups;
+mod standing_query;
 
 pub use former_id_lookups::{own_former_ids_starting, NamesNow};
 
@@ -50,7 +51,7 @@ use fwd_core::naming::{self, Named, Settled, Work};
 use fwd_core::ops;
 use fwd_core::project_graph::{Followed, InProjectView, ProjectGraph, ProjectRecord, RecordViews, Whose};
 use fwd_core::rules::{self, Readiness, TaskSnapshot};
-use leptos::prelude::{untrack, ArcRwSignal, ArcTrigger, Get, Notify, Set, Track};
+use leptos::prelude::{untrack, ArcRwSignal, ArcTrigger, Get, Notify, Track};
 use send_wrapper::SendWrapper;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
@@ -61,19 +62,20 @@ use crate::followed::{Answer, Following};
 use crate::session::{self, graph};
 use crate::thread::Model;
 use former_id_lookups::{FormerIdLookups, Standing};
+use standing_query::StandingQuery;
 use std::fmt;
 
 /// One kind of record the page reads, each as `R`, the view that names its project alone or beside
 /// the views of its other components: its project's, which its lists show, and those it names and
 /// does not list, wherever in the node they are (`followed.rs`).
 struct Records<R: RecordViews> {
-    listed: LiveQuery<R>,
+    listed: StandingQuery<R>,
     named: Following<R>,
 }
 
 impl<R: RecordViews> Records<R> {
     fn open(graph: &ProjectGraph, listed: LiveQuery<R>) -> Result<Records<R>, ankurah::error::RetrievalError> {
-        Ok(Records { listed, named: Following::new(graph.follow_live(&BTreeSet::new())?) })
+        Ok(Records { listed: StandingQuery::new(listed), named: Following::new(graph.follow_live(&BTreeSet::new())?) })
     }
 }
 
@@ -87,7 +89,7 @@ struct Store {
     /// The relations other projects made from or to the records whose relations a reader reads.
     relations_elsewhere: Following<RelationView>,
     /// Every project of the node, by whose names the page names a record of another project.
-    projects: LiveQuery<ProjectView>,
+    projects: StandingQuery<ProjectView>,
     /// The collections the page reads beside its tasks and their relations, each opened only when
     /// the page names it.
     scopes: Option<Records<(ScopeView, TitleView)>>,
@@ -97,7 +99,7 @@ struct Store {
     decisions: Option<Records<(DecisionView, TitleView)>>,
     /// The messages a migration made, of every project, each with its mark: which of the messages
     /// the page shows, from wherever it reads them, are such ([`is_migrated`]). They are few.
-    migrated_messages: Option<LiveQuery<MigratedMessage>>,
+    migrated_messages: Option<StandingQuery<MigratedMessage>>,
     /// Whether the daemon has answered every standing query above (`standing_loaded`).
     answered: ArcRwSignal<bool>,
     /// The ids readers meet that the queries above list no record by, and what the daemon answers
@@ -227,7 +229,7 @@ pub fn open_with(tasks: Tasks, reads: &[Collection]) -> Result<(), String> {
         .relations_made_elsewhere_live(&BTreeSet::new())
         .map(Following::new)
         .map_err(refused("relations made elsewhere"))?;
-    let projects = graph.query_projects().map_err(refused("projects"))?;
+    let projects = graph.query_projects().map(StandingQuery::new).map_err(refused("projects"))?;
     let scopes = named(Collection::Scopes)
         .then(|| records(&graph, graph.query_all::<(ScopeView, TitleView)>()).map_err(refused("scopes")))
         .transpose()?;
@@ -244,7 +246,7 @@ pub fn open_with(tasks: Tasks, reads: &[Collection]) -> Result<(), String> {
         .then(|| records(&graph, graph.query_all::<(DecisionView, TitleView)>()).map_err(refused("decisions")))
         .transpose()?;
     let migrated_messages = named(Collection::MigratedMessages)
-        .then(|| graph.query_migrated_messages().map_err(refused("migrated messages")))
+        .then(|| graph.query_migrated_messages().map(StandingQuery::new).map_err(refused("migrated messages")))
         .transpose()?;
     // Watched from before any of them answers, so that every arrival is heard.
     let (arrivals, ends) = (Arrivals::default(), Ends::default());
@@ -291,7 +293,7 @@ pub fn open_with(tasks: Tasks, reads: &[Collection]) -> Result<(), String> {
         opened_with: asked,
     };
     STORE.set(SendWrapper::new(store)).ok();
-    spawn_local(record_the_daemons_answer());
+    spawn_local(note_the_daemons_answers());
     Ok(())
 }
 
@@ -336,7 +338,7 @@ fn decision_records(store: &Store) -> &Records<(DecisionView, TitleView)> {
     opened(&store.decisions, Collection::Decisions)
 }
 /// The messages a migration made, which the page lists nowhere.
-fn migrated_messages(store: &Store) -> &LiveQuery<MigratedMessage> {
+fn migrated_messages(store: &Store) -> &StandingQuery<MigratedMessage> {
     opened(&store.migrated_messages, Collection::MigratedMessages)
 }
 
@@ -362,33 +364,33 @@ pub fn messages() -> Vec<(PlacementView, MessageParts)> {
 /// so that nobody takes a comment the page could not read for one that was never written. Read inside
 /// a closure, which then runs again when that changes.
 pub fn messages_answer() -> Answer {
-    standing_answer(&message_records(store()).listed)
+    message_records(store()).listed.answer()
 }
 
 /// What the page can say of a task that [`tasks`] does not hold, as [`messages_answer`] says it.
 pub fn tasks_answer() -> Answer {
-    standing_answer(&task_records(store()).listed)
+    task_records(store()).listed.answer()
 }
 
 /// What the page can say of a scope that [`scopes`] does not hold, as [`messages_answer`] says it.
 pub fn scopes_answer() -> Answer {
-    standing_answer(&scope_records(store()).listed)
+    scope_records(store()).listed.answer()
 }
 
 /// What the page can say of a principal that [`principals`] does not hold, as [`messages_answer`] says it.
 fn principals_answer() -> Answer {
-    standing_answer(&principal_records(store()).listed)
+    principal_records(store()).listed.answer()
 }
 
 /// What the page can say of a decision that [`decisions`] does not hold, as [`messages_answer`] says it.
 pub fn decisions_answer() -> Answer {
-    standing_answer(&decision_records(store()).listed)
+    decision_records(store()).listed.answer()
 }
 
 /// What the page can say of a relation that [`relations`] does not hold, as [`messages_answer`] says
 /// it: that a task is worked in no scope only once the daemon has answered the query.
 pub fn relations_answer() -> Answer {
-    standing_answer(&store().relations.listed)
+    store().relations.listed.answer()
 }
 
 /// Whether a migration made the message `message`, of whichever project, as far as the page has read
@@ -400,17 +402,7 @@ pub fn is_migrated(message: EntityId) -> bool {
 /// What the page can say of a message that [`is_migrated`] does not find, as [`messages_answer`] says
 /// it: that no migration made it only once the daemon has answered the query.
 pub fn migrated_answer() -> Answer {
-    standing_answer(migrated_messages(store()))
-}
-
-/// What the page can say of a record that `query`, a standing query, does not hold: the query keeps
-/// its own failure, which [`standing_loaded`] counts as an answer.
-fn standing_answer<R: Views + Clone + 'static>(query: &LiveQuery<R>) -> Answer {
-    match query.error().get() {
-        Some(error) => Answer::Failed(error.to_string()),
-        None if standing_loaded() => Answer::NotHeld,
-        None => Answer::Waiting,
-    }
+    migrated_messages(store()).answer()
 }
 
 /// Every decision of the project, each with its title, by number (`ops::decisions_by_number`).
@@ -462,40 +454,22 @@ pub fn standing_loaded() -> bool {
     store().answered.get()
 }
 
-/// Records that the daemon has answered every standing query the page opened, or that one failed:
-/// a failure is logged and counts as an answer, so nothing waits for it forever. The daemon answers
-/// them side by side, so waiting for each in turn takes as long as the slowest.
-async fn record_the_daemons_answer() {
+/// Notes which of the standing queries the page opened the daemon has answered, each as it is answered,
+/// and then that all of them are. The daemon answers them side by side.
+async fn note_the_daemons_answers() {
     let store = store();
-    let mut answers = vec![
-        ("tasks", store.tasks.listed.wait_durable_answered().await),
-        ("relations", store.relations.listed.wait_durable_answered().await),
-        ("projects", store.projects.wait_durable_answered().await),
+    let mut notes = vec![
+        store.tasks.listed.note_answer("tasks"),
+        store.relations.listed.note_answer("relations"),
+        store.projects.note_answer("projects"),
     ];
-    if let Some(scopes) = &store.scopes {
-        answers.push(("scopes", scopes.listed.wait_durable_answered().await));
-    }
-    if let Some(principals) = &store.principals {
-        answers.push(("principals", principals.listed.wait_durable_answered().await));
-    }
-    if let Some(messages) = &store.messages {
-        answers.push(("messages", messages.listed.wait_durable_answered().await));
-    }
-    if let Some(anchors) = &store.anchors {
-        answers.push(("anchors", anchors.listed.wait_durable_answered().await));
-    }
-    if let Some(decisions) = &store.decisions {
-        answers.push(("decisions", decisions.listed.wait_durable_answered().await));
-    }
-    if let Some(migrated) = &store.migrated_messages {
-        answers.push(("migrated messages", migrated.wait_durable_answered().await));
-    }
-    for (what, answer) in answers {
-        if let Err(e) = answer {
-            tracing::warn!("the {what} query did not load: {e}");
-        }
-    }
-    store.answered.set(true);
+    notes.extend(store.scopes.as_ref().map(|scopes| scopes.listed.note_answer("scopes")));
+    notes.extend(store.principals.as_ref().map(|principals| principals.listed.note_answer("principals")));
+    notes.extend(store.messages.as_ref().map(|messages| messages.listed.note_answer("messages")));
+    notes.extend(store.anchors.as_ref().map(|anchors| anchors.listed.note_answer("anchors")));
+    notes.extend(store.decisions.as_ref().map(|decisions| decisions.listed.note_answer("decisions")));
+    notes.extend(store.migrated_messages.as_ref().map(|migrated| migrated.note_answer("migrated messages")));
+    standing_query::note_all(notes, store.answered.clone()).await;
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -1032,7 +1006,7 @@ impl Held {
             tasks: tasks(),
             relations: relations(),
             scopes: scopes(),
-            messages: messages(),
+            messages: messages_once_marks_are_read(migrated_answer(), messages),
             migrated: migrated_messages(store()).get(),
         }
     }
@@ -1046,6 +1020,19 @@ impl Held {
             migrated: &self.migrated,
         };
         naming::scope_titles(&naming::scopes_of(id, &work), &self.scopes)
+    }
+}
+
+/// The `messages` a principal's scopes may be read from, by what the page can say of a message it
+/// holds no migration's mark for (`marks`, [`migrated_answer`]): all of them once the daemon has
+/// answered for the marks, by which `naming::scopes_of` then leaves out those a migration made, and
+/// none until then or where the marks could not be read. A message a migration made looks like any
+/// other without its mark, and would give the author it names, who may never have written it, a scope
+/// to be told apart by. Tasks and scopes carry no such mark, and count meanwhile.
+fn messages_once_marks_are_read<M>(marks: Answer, messages: impl FnOnce() -> Vec<M>) -> Vec<M> {
+    match marks {
+        Answer::NotHeld => messages(),
+        Answer::Waiting | Answer::Failed(_) => Vec::new(),
     }
 }
 
@@ -1383,6 +1370,16 @@ mod tests {
         }
         assert_eq!(settled_among(Ok(id(1)), Answer::NotHeld), Some(Ok(id(1))));
         assert_eq!(settled_among(shared(), Answer::NotHeld), Some(shared()));
+    }
+
+    #[test]
+    fn messages_are_handed_on_only_once_the_marks_of_a_migration_have_loaded() {
+        let held = || vec!["a comment carried over", "a comment"];
+        for marks in [Answer::Waiting, Answer::Failed("the daemon is away".into())] {
+            let handed_on = messages_once_marks_are_read(marks.clone(), held);
+            assert!(handed_on.is_empty(), "{marks:?}: any of {handed_on:?} may be a migration's");
+        }
+        assert_eq!(messages_once_marks_are_read(Answer::NotHeld, held), held(), "the marks go on beside them");
     }
 
     /// The readiness of an open task with these dependencies, as the page weighs each one it found.
