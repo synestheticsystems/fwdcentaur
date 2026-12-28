@@ -1,0 +1,241 @@
+//! Who answers for a question once it is asked (`answering::Answering`): its asker, whoever carries
+//! on the asker's job or its session's, or no one, among the principals of several projects, over a
+//! store in memory.
+
+use ankurah::{policy::DEFAULT_CONTEXT, EntityId, Ref};
+use ankurah_storage_sqlite::SqliteStorageEngine;
+use anyhow::Result;
+use fwd_core::answering::{Answerer, Answering, AskerNotAmong};
+use fwd_core::model::{AgentRole, PrincipalKind, PrincipalView};
+use fwd_core::project_graph::ProjectGraph;
+use fwd_core::{durable, ops, subject};
+
+/// Three projects over one store.
+struct Projects {
+    widgets: ProjectGraph,
+    gadgets: ProjectGraph,
+    sprockets: ProjectGraph,
+}
+
+async fn projects() -> Result<Projects> {
+    let node = durable::open(SqliteStorageEngine::open_in_memory().await?).await?;
+    let ctx = node.context_async(DEFAULT_CONTEXT).await?;
+    let named = |name: &'static str| ProjectGraph::ensure(ctx.clone(), uuid::Uuid::new_v4(), name);
+    Ok(Projects {
+        widgets: named("widgets").await?,
+        gadgets: named("gadgets").await?,
+        sprockets: named("sprockets").await?,
+    })
+}
+
+/// An agent of `graph`'s project, bound to `subject` where it gives one.
+async fn agent(graph: &ProjectGraph, name: &str, subject: Option<&str>) -> Result<EntityId> {
+    ops::add_principal(graph, name, Some(AgentRole::Implementer), None, None, None, subject).await
+}
+
+/// The subject of `agent` of the Claude Code session `session`.
+fn claude(session: &str, agent: &str) -> Result<String> {
+    subject::claude_code(session, agent)
+}
+
+impl Projects {
+    /// The three by the id of their records, the least first.
+    fn by_id(&self) -> [&ProjectGraph; 3] {
+        let mut graphs = [&self.widgets, &self.gadgets, &self.sprockets];
+        graphs.sort_by_key(|graph| graph.record());
+        graphs
+    }
+
+    /// Every project's principals.
+    async fn principals(&self) -> Result<Vec<PrincipalView>> {
+        let mut all = Vec::new();
+        for graph in [&self.widgets, &self.gadgets, &self.sprockets] {
+            all.extend(ops::principals(graph).await?);
+        }
+        Ok(all)
+    }
+
+    /// Who answers for what `asker` asked, the same in whatever order the principals are given.
+    async fn answerer(&self, asker: EntityId) -> Result<Answerer> {
+        let principals = self.principals().await?;
+        let answerer = Answering::among(&principals).answers_for(asker)?;
+        assert_eq!(
+            Answering::among(principals.iter().rev()).answers_for(asker)?,
+            answerer,
+            "given the other way round"
+        );
+        Ok(answerer)
+    }
+}
+
+/// Whoever asked a question answers for it while it is at work: a subagent whose lead is at work too,
+/// an agent that acts by a name alone and is bound to nothing, and a person.
+#[tokio::test]
+async fn the_asker_answers_for_its_question_while_it_is_at_work() -> Result<()> {
+    let p = projects().await?;
+    agent(&p.widgets, "lead-1", Some(&claude("s1", "main")?)).await?;
+    let subagent = agent(&p.widgets, "impl-a", Some(&claude("s1", "a1")?)).await?;
+    let unbound = agent(&p.widgets, "impl-b", None).await?;
+    let person = ops::ensure_principal(&p.widgets, "tester", "tester", PrincipalKind::Human, None).await?;
+    for asker in [subagent, unbound, person] {
+        let answerer = p.answerer(asker).await?;
+        assert_eq!(answerer, Answerer::Asker(asker));
+        assert_eq!(answerer.principal(), Some(asker));
+    }
+    Ok(())
+}
+
+/// The last of the principals that succeeded an asker in turn answers for it, before the own thread of
+/// the asker's session. Once that last one has retired, those between it and the asker answer for
+/// nothing, and the question passes to the own thread.
+#[tokio::test]
+async fn the_last_of_its_successors_answers_for_an_asker_that_was_succeeded() -> Result<()> {
+    let p = projects().await?;
+    let own_thread = agent(&p.widgets, "lead-1", Some(&claude("s1", "main")?)).await?;
+    let first = agent(&p.widgets, "impl-a", Some(&claude("s1", "a1")?)).await?;
+    let second = agent(&p.widgets, "impl-b", Some(&claude("s2", "a2")?)).await?;
+    ops::succeed_principal(&p.widgets, "impl-a", second).await?;
+    let third = agent(&p.widgets, "impl-c", Some(&claude("s3", "a3")?)).await?;
+    ops::succeed_principal(&p.widgets, "impl-b", third).await?;
+    for asker in [first, second] {
+        let answerer = p.answerer(asker).await?;
+        assert_eq!(answerer, Answerer::Successor(third));
+        assert_eq!(answerer.principal(), Some(third));
+    }
+    ops::retire_principal(&p.widgets, "impl-c").await?;
+    assert_eq!(p.answerer(first).await?, Answerer::OwnThread(own_thread));
+    Ok(())
+}
+
+/// The own thread of its session answers for a subagent that has finished, a Claude Code session's and
+/// a Codex one's alike, and never another session's, though its id is the same in the other harness.
+#[tokio::test]
+async fn the_own_thread_of_its_session_answers_for_a_finished_subagent() -> Result<()> {
+    let p = projects().await?;
+    let of_claude_code = agent(&p.widgets, "lead-1", Some(&claude("s1", "main")?)).await?;
+    let of_codex = agent(&p.widgets, "lead-2", Some(&subject::codex("s1", "s1")?)).await?;
+    agent(&p.widgets, "lead-3", Some(&claude("s2", "main")?)).await?;
+    agent(&p.widgets, "impl-c", Some(&claude("s1", "a2")?)).await?;
+    let of_a_claude_code_session = agent(&p.widgets, "impl-a", Some(&claude("s1", "a1")?)).await?;
+    let of_a_codex_session = agent(&p.widgets, "impl-b", Some(&subject::codex("s1", "t1")?)).await?;
+    for finished in ["impl-a", "impl-b"] {
+        ops::retire_principal(&p.widgets, finished).await?;
+    }
+    for (asker, own_thread) in [(of_a_claude_code_session, of_claude_code), (of_a_codex_session, of_codex)] {
+        let answerer = p.answerer(asker).await?;
+        assert_eq!(answerer, Answerer::OwnThread(own_thread));
+        assert_eq!(answerer.principal(), Some(own_thread));
+    }
+    Ok(())
+}
+
+/// An own thread that works in several projects answers as its principal in the asker's project, though
+/// that project's id is the greatest; where it has none at work there, as the one of the other project
+/// with the lesser id; and of two in one project, as the one with the lesser id.
+#[tokio::test]
+async fn the_own_thread_answers_as_its_principal_in_the_askers_project_and_else_as_one_of_another() -> Result<()> {
+    let p = projects().await?;
+    let [lesser, greater, askers] = p.by_id();
+    let own_thread = claude("s1", "main")?;
+    let asker = agent(askers, "impl-a", Some(&claude("s1", "a1")?)).await?;
+    ops::retire_principal(askers, "impl-a").await?;
+    let mut in_order = vec![(askers, agent(askers, "lead-1", Some(&own_thread)).await?)];
+    for graph in [lesser, greater] {
+        let mut there = [agent(graph, "lead-1", Some(&own_thread)).await?, agent(graph, "lead-2", None).await?];
+        let trx = graph.begin();
+        trx.edit(&graph.get::<PrincipalView>(there[1]).await?)?.subject()?.set(&Some(own_thread.clone()))?;
+        trx.commit().await?;
+        there.sort();
+        in_order.extend(there.map(|id| (graph, id)));
+    }
+    for (graph, principal) in in_order {
+        assert_eq!(p.answerer(asker).await?, Answerer::OwnThread(principal));
+        ops::retire_principal(graph, &principal.to_base64()).await?;
+    }
+    assert_eq!(p.answerer(asker).await?, Answerer::NoOne);
+    Ok(())
+}
+
+/// An own thread that another session's agent succeeded, as a lead is after a hand-over, is answered
+/// for by the last of its successors, once it is at work in no project: by that of its principal in the
+/// asker's project, else by that of its principal in the other project with the lesser id.
+#[tokio::test]
+async fn the_last_of_the_own_threads_successors_answers_once_the_own_thread_is_at_work_nowhere() -> Result<()> {
+    let p = projects().await?;
+    let [lesser, greater, askers] = p.by_id();
+    let asker = agent(askers, "impl-a", Some(&claude("s1", "a1")?)).await?;
+    ops::retire_principal(askers, "impl-a").await?;
+    let mut in_order = Vec::new();
+    for graph in [askers, lesser, greater] {
+        let own_thread = agent(graph, "lead-1", Some(&claude("s1", "main")?)).await?;
+        let second = agent(graph, "lead-2", Some(&claude("s2", "main")?)).await?;
+        let third = agent(graph, "lead-3", Some(&claude("s3", "main")?)).await?;
+        in_order.push((graph, own_thread, second, third));
+    }
+    for &(graph, own_thread, second, third) in &in_order {
+        assert_eq!(p.answerer(asker).await?, Answerer::OwnThread(own_thread), "at work in a project still");
+        ops::succeed_principal(graph, "lead-1", second).await?;
+        ops::succeed_principal(graph, "lead-2", third).await?;
+    }
+    for (graph, _, _, third) in in_order {
+        let answerer = p.answerer(asker).await?;
+        assert_eq!(answerer, Answerer::OwnThreadsSuccessor(third));
+        assert_eq!(answerer.principal(), Some(third));
+        ops::retire_principal(graph, "lead-3").await?;
+    }
+    assert_eq!(p.answerer(asker).await?, Answerer::NoOne);
+    Ok(())
+}
+
+/// Where the own thread of the asker's session has retired too, no one answers for the question, though
+/// a subagent of that session and another session's own thread are at work; and no one does for an asker
+/// that has retired and was bound to no session.
+#[tokio::test]
+async fn no_one_answers_where_the_own_thread_has_retired_too_and_no_other_sessions_does() -> Result<()> {
+    let p = projects().await?;
+    let own_thread = agent(&p.widgets, "lead-1", Some(&claude("s1", "main")?)).await?;
+    let subagent = agent(&p.widgets, "impl-a", Some(&claude("s1", "a1")?)).await?;
+    let unbound = agent(&p.widgets, "impl-b", None).await?;
+    agent(&p.widgets, "impl-c", Some(&claude("s1", "a2")?)).await?;
+    agent(&p.widgets, "lead-2", Some(&claude("s2", "main")?)).await?;
+    for finished in ["lead-1", "impl-a", "impl-b"] {
+        ops::retire_principal(&p.widgets, finished).await?;
+    }
+    for asker in [own_thread, subagent, unbound] {
+        let answerer = p.answerer(asker).await?;
+        assert_eq!(answerer, Answerer::NoOne);
+        assert_eq!(answerer.principal(), None);
+    }
+    Ok(())
+}
+
+/// A reader that holds one project's principals does not know who answers for a question that moved
+/// there from another, and is told so: it is not a question that no one answers for.
+#[tokio::test]
+async fn an_asker_that_is_not_among_the_principals_is_an_error_and_not_a_question_no_one_answers_for() -> Result<()> {
+    let p = projects().await?;
+    let asker = agent(&p.widgets, "impl-a", None).await?;
+    let of_gadgets = ops::principals(&p.gadgets).await?;
+    assert_eq!(Answering::among(&of_gadgets).answers_for(asker), Err(AskerNotAmong { asker }));
+    Ok(())
+}
+
+/// A succession that comes round again, which no command makes, ends: each of its principals has
+/// retired, so the question passes to the own thread of its asker's session.
+#[tokio::test]
+async fn a_succession_that_loops_ends() -> Result<()> {
+    let p = projects().await?;
+    let own_thread = agent(&p.widgets, "lead-1", Some(&claude("s1", "main")?)).await?;
+    let first = agent(&p.widgets, "impl-a", Some(&claude("s1", "a1")?)).await?;
+    let second = agent(&p.widgets, "impl-b", Some(&claude("s1", "a2")?)).await?;
+    ops::succeed_principal(&p.widgets, "impl-a", second).await?;
+    let trx = p.widgets.begin();
+    let looped = trx.edit(&p.widgets.get::<PrincipalView>(second).await?)?;
+    looped.active()?.set(&false)?;
+    looped.succeeded_by()?.set(&Some(Ref::new(first)))?;
+    trx.commit().await?;
+    for asker in [first, second] {
+        assert_eq!(p.answerer(asker).await?, Answerer::OwnThread(own_thread));
+    }
+    Ok(())
+}
