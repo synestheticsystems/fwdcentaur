@@ -80,6 +80,13 @@ impl ProjectTransaction {
     /// names the record naming it still. A record of the project already is taken as it is. Every
     /// other change to a record of another project is refused ([`ProjectTransaction::edit`]), but
     /// the one [`ProjectTransaction::rebind_of_any_project`] makes.
+    ///
+    /// The record's `Ownership` stays as it is (`ownership`), which is right only where both projects
+    /// belong to one person, or to no one. Nothing here looks at that. On a node that a server shares
+    /// among people, a person's context reads only the projects that are theirs, and a move goes to a
+    /// project the mover's context reads. A root context reads every project, so whoever moves a record
+    /// as root must first see that both projects have one owner: a record moved between two people's
+    /// would stand in one's project and belong to the other.
     #[cfg(feature = "native")]
     pub(crate) fn take_in<'rec, 'trx: 'rec, V: InProjectView>(
         &'trx self,

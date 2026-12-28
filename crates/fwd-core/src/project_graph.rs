@@ -73,7 +73,10 @@
 //!   move to another project makes (`task_move`), and a record of another project is changed
 //!   where it is in one other, [`ProjectTransaction::rebind_of_any_project`], which the move of a
 //!   principal session's principals to its key makes (`session_key`); every other write of a
-//!   project's graph makes and changes that project's records alone.
+//!   project's graph makes and changes that project's records alone. Neither of the two looks at whom
+//!   the projects belong to: the first leaves the record its owner, so whoever makes it as a root
+//!   context must first see that both projects have one, and the second changes a principal's subject
+//!   alone.
 //!
 //! The Ankurah context the graph wraps never leaves this module, so an operation that left the
 //! project out of a list would not compile. A record's project is read each time and never
