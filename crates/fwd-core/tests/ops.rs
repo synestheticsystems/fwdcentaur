@@ -6,7 +6,7 @@ mod message;
 
 use ankurah::policy::DEFAULT_CONTEXT;
 use ankurah::property::{Json, Ref};
-use ankurah::EntityId;
+use ankurah::{EntityId, Value};
 use ankurah_commons::messaging::MessageView;
 use ankurah_commons::property::Timestamp;
 use ankurah_commons::records::{
@@ -208,6 +208,30 @@ async fn the_reasons_a_task_is_not_ready_come_in_the_order_it_came_to_depend_on_
     made.sort();
     let reasons = made.into_iter().map(|(_, _, first)| NotReadyReason::BlockedBy(first)).collect();
     assert_eq!(ops::readiness(&graph, &graph.get(waiting).await?).await?, Readiness::NotReady(reasons));
+    Ok(())
+}
+
+/// The time a dependency was made is of another type than it has, as no writer of fwd's leaves one: the
+/// task's readiness is not told while the dependency holds, and is once it was taken back.
+#[tokio::test]
+async fn a_dependency_whose_time_cannot_be_read_is_an_error_while_it_holds() -> Result<()> {
+    let graph = project().await?;
+    let c = cast(&graph).await?;
+    let first = ops::create_task(&graph, c.daniel, task("Comes first")).await?;
+    let waiting = ops::create_task(&graph, c.daniel, CreateTask { after: vec![first], ..task("Waits") }).await?;
+    let relations = graph.relations_from(waiting, Some(RelationKind::DependsOn)).await?;
+    let [relation] = &relations[..] else { panic!("one dependency: {relations:?}") };
+    let trx = graph.begin();
+    let created = trx.edit(relation)?.created()?;
+    created.backend.set(created.property, Some(Value::Bool(true)));
+    trx.commit().await?;
+
+    let waiting: TaskView = graph.get(waiting).await?;
+    assert!(ops::readiness(&graph, &waiting).await.is_err());
+    let trx = graph.begin();
+    trx.edit(relation)?.status()?.set(&RelationStatus::Retracted)?;
+    trx.commit().await?;
+    assert!(ops::readiness(&graph, &waiting).await?.is_ready());
     Ok(())
 }
 

@@ -12,7 +12,7 @@
 //! between showed the row gone; a document read before may list the row still, and the removal
 //! stands in its place meanwhile.
 
-use crate::companion::record::kind_mark;
+use crate::companion::mark::row_mark;
 use ankurah::EntityId;
 use fwd_core::session_view::{ListKind, RowKind};
 use leptos::prelude::*;
@@ -170,7 +170,7 @@ pub fn RemovalReceipt(intention: EntityId) -> impl IntoView {
             view! {
                 <li class="record intention-row" class:removed=made>
                     <div class="record-head">
-                        {kind_mark(RowKind::Intention)}
+                        {row_mark(RowKind::Intention, None)}
                         <span class="record-title"><span class="closed-title">{title}</span></span>
                     </div>
                     <div class="record-body removal-receipt" role="status">

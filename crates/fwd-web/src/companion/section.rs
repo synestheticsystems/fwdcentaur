@@ -7,6 +7,7 @@
 //! the page shows it; the page remembers nothing of it beyond that.
 
 use super::intention::Removals;
+use super::mark::decorative_blocker_mark;
 use super::markdown;
 use super::record::Record;
 use crate::{accordion, keys};
@@ -90,7 +91,7 @@ pub fn Section(doc: Signal<Option<Document>>, section: ListKind, first: Signal<O
                     } else {
                         view! {
                             {move || title.get()}
-                            {move || blockers.get().map(|said| view! { " " <span class="badge">{said}</span> })}
+                            {move || blockers.get().map(|said| view! { " " <span class="badge blocker-count">{decorative_blocker_mark()}{said}</span> })}
                         }
                         .into_any()
                     }
@@ -111,8 +112,8 @@ pub fn Section(doc: Signal<Option<Document>>, section: ListKind, first: Signal<O
     }
 }
 
-/// What the heading of `list` says of the blockers among the questions it holds, in the lozenge a
-/// blocker's own row has; nothing where it holds none.
+/// What the heading of `list` says of the blockers among the questions it holds; nothing where it
+/// holds none.
 fn blockers_said(list: &List) -> Option<String> {
     match list.blockers? {
         0 => None,

@@ -12,7 +12,8 @@ use std::collections::BTreeMap;
 pub type Unreadable = BTreeMap<EntityId, Option<RelationNotRead>>;
 
 /// An attachment or a touch that does not read, so that what it says of its memory is not known: why a
-/// read of one memory or an act on it is refused, and why a list counts the memory as [`Unreadable`].
+/// read of one memory or an act on it is refused, and, for an attachment, why a list counts the memory as
+/// [`Unreadable`].
 #[derive(Debug, thiserror::Error)]
 pub enum RelationNotRead {
     #[error("the memory {memory} cannot be read, since its relation {relation} cannot be")]
