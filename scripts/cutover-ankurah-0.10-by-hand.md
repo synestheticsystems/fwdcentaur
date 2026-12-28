@@ -292,18 +292,22 @@ the block looks for both, and names the process that still has it open. That one
 
 The store's files belong together, the write-ahead log with its database. They go into `$data.stray`, and that
 folder gets the time into its name once all of them are there. Where the block was cut off before that, paste it
-again, in this shell or in another: it goes on with the same folder. If it then finds no file left to move
-(`no matches found`), the folder is whole, and lacks only the time in its name.
+again, in this shell or in another: it goes on with the same folder, and where no file is left to move it gives
+that folder its name.
 
 ```sh
+new="$(ls "$data" | grep '^store-0\.10\.sqlite')"
 if [ "$(head -c 15 "$data/store.sqlite")" != "SQLite format 3" ]; then
   echo "nothing changed: $data is not the original folder"
-elif lsof -wnP "$data"/store-0.10.sqlite* 2>&1 | grep .; then
+elif [ -z "$new" ] && [ ! -e "$data.stray" ]; then
+  echo "nothing changed: no new store is in $data"
+elif [ -n "$new" ] && lsof -wnP "$data"/store-0.10.sqlite* 2>&1 | grep .; then
   echo "nothing changed: the process above has the new store open, or the look for one failed"
-elif [ -e "$data/store-0.10.sqlite" ] && [ -e "$data.stray/store-0.10.sqlite" ]; then
-  echo "nothing changed: $data.stray holds another new store; give that folder another name first"
+elif [ -n "$new" ] && ls "$data.stray" 2>/dev/null | grep -F -x -e "$new"; then
+  echo "nothing changed: $data.stray has files of these names from another new store; give that folder another name first"
 else
-  mkdir -p "$data.stray" && mv "$data"/store-0.10.sqlite* "$data.stray" &&
+  mkdir -p "$data.stray" &&
+    { [ -z "$new" ] || mv "$data"/store-0.10.sqlite* "$data.stray"; } &&
     mv -v "$data.stray" "$data.stray-$(date +%Y-%m-%dT%H%M%S)"
 fi
 ```

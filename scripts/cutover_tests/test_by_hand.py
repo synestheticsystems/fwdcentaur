@@ -228,14 +228,30 @@ class StepsByHandWithoutAKill(CutoverTest):
         steps.run("Move a stray new store aside")
         self.assert_moved_aside_whole(machine, stray)
 
-    def test_a_new_store_is_not_moved_over_another_whose_folder_has_no_time_in_its_name_yet(self):
+    def test_a_new_store_whose_move_was_cut_off_before_its_folder_had_its_name_gets_it_from_the_next(self):
         machine, steps, stray = self.with_a_stray_new_store()
-        another = machine.data.with_name("fwd.stray") / "store-0.10.sqlite"
-        another.parent.mkdir()
-        another.write_text("another store")
-        steps.run("Move a stray new store aside", does="nothing")
-        self.assertEqual(another.read_text(), "another store")
-        self.assertLess(set(stray), {path.name for path in machine.data.iterdir()})
+        gives_no_name = steps.stand_in("mv", '[ "$1" != -v ] && exec /bin/mv "$@"')
+        steps.run("Move a stray new store aside", fails=True)
+        self.assertEqual({path.name for path in machine.data.with_name("fwd.stray").iterdir()}, set(stray))
+        gives_no_name.unlink()
+        steps.run("Move a stray new store aside")
+        self.assert_moved_aside_whole(machine, stray)
+        self.assertIn("no new store is in", steps.run("Move a stray new store aside", does="nothing"))
+        self.assert_moved_aside_whole(machine, stray)
+
+    def test_no_file_of_a_new_store_is_moved_over_one_of_another_whose_folder_has_no_time_in_its_name_yet(self):
+        database, log = "store-0.10.sqlite", "store-0.10.sqlite-wal"
+        for of_the_one, of_the_other in (((database, log), (database,)), ((log,), (database, log))):
+            with self.subTest(of_the_one=of_the_one, of_the_other=of_the_other):
+                machine = self.machine("ankurah-0.10")
+                resting = machine.data.with_name("fwd.stray")
+                resting.mkdir()
+                for folder, names, text in ((machine.data, of_the_one, "the one"), (resting, of_the_other, "the other")):
+                    for name in names:
+                        (folder / name).write_text(text)
+                StepsByHand(self, machine).run("Move a stray new store aside", does="nothing")
+                self.assertEqual({path.name: path.read_text() for path in resting.iterdir()}, dict.fromkeys(of_the_other, "the other"))
+                self.assertLess(set(of_the_one), {path.name for path in machine.data.iterdir()})
 
     def test_a_new_store_stays_where_the_look_for_who_has_it_open_fails(self):
         machine, steps, stray = self.with_a_stray_new_store()
