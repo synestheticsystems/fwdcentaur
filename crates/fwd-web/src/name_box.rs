@@ -18,8 +18,9 @@
 //! of the task's changes across its panels ([`TaskChanges`]), so that a name taken in the new box, an
 //! assignee seen there, or an unassignment made there leaves the answer for the old one behind, and an
 //! earlier name is never set over a later choice. A box opened there, typed in or closed takes nothing
-//! back that was taken before it. Where moves add up, as the scopes a task is added to do, the boxes
-//! share nothing.
+//! back that was taken before it, and neither does an earlier move of the control's own that shows only
+//! then ([`NameBox::close_for_own_move`]). Where moves add up, as the scopes a task is added to do, the
+//! boxes share nothing.
 //!
 //! The pickers of the new-task form go by another rule (`new_task.rs`): an answer there is for the
 //! name the box holds, whoever typed it when, since it writes nothing and only fills in the form.
@@ -64,25 +65,28 @@ impl Changes {
     }
 }
 
-/// The counts of the tasks' changes that one control's boxes share, one for each task, which outlive the
-/// task's panel: a count is kept while a box of the task is on the page or an answer for one is to come.
-pub struct TaskChanges(Mutex<BTreeMap<EntityId, Weak<AtomicU64>>>);
+/// What one control's panels share of each task, which outlives the task's panel: a task's is kept while
+/// a panel of the task is on the page or an answer or a write for one is to come.
+pub struct SharedByTask<T>(Mutex<BTreeMap<EntityId, Weak<T>>>);
 
-impl TaskChanges {
-    pub const fn new() -> TaskChanges {
-        TaskChanges(Mutex::new(BTreeMap::new()))
+/// The counts of the tasks' changes that one control's boxes share.
+pub type TaskChanges = SharedByTask<AtomicU64>;
+
+impl<T: Default> SharedByTask<T> {
+    pub const fn new() -> SharedByTask<T> {
+        SharedByTask(Mutex::new(BTreeMap::new()))
     }
 
-    /// The count for `task`: the one its boxes and their answers hold, else a new one.
-    fn of(&self, task: EntityId) -> Arc<AtomicU64> {
-        let mut counts = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        counts.retain(|_, count| count.strong_count() > 0);
-        if let Some(count) = counts.get(&task).and_then(Weak::upgrade) {
-            return count;
+    /// What is shared of `task`: what its panels, their answers and their writes hold, else a new one.
+    pub fn of(&self, task: EntityId) -> Arc<T> {
+        let mut by_task = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        by_task.retain(|_, shared| shared.strong_count() > 0);
+        if let Some(shared) = by_task.get(&task).and_then(Weak::upgrade) {
+            return shared;
         }
-        let count = Arc::default();
-        counts.insert(task, Arc::downgrade(&count));
-        count
+        let shared = Arc::default();
+        by_task.insert(task, Arc::downgrade(&shared));
+        shared
     }
 }
 
@@ -181,6 +185,13 @@ impl NameBox {
         self.empty();
     }
 
+    /// Closes the box, empty, for a move of the control's own that shows only now. The person may have
+    /// taken another name meanwhile, the later choice, whose answer still stands; so this counts as no
+    /// change of the box or of the task.
+    pub fn close_for_own_move(self) {
+        self.clear();
+    }
+
     /// Closes the box, empty, and says no more of any refusal: the person is done with it all. A name
     /// taken in another of the task's boxes still stands.
     pub fn dismiss(self) {
@@ -188,10 +199,18 @@ impl NameBox {
         self.refused_move.set(None);
     }
 
+    /// Closes the box, empty, which is no change of a box that is closed already: one that closed for a
+    /// move of the control's own is told that it was left as the browser takes it away.
     fn empty(self) {
+        if self.open.get_untracked() {
+            self.box_changed();
+        }
+        self.clear();
+    }
+
+    fn clear(self) {
         self.open.set(false);
         self.typed.set(String::new());
-        self.box_changed();
         self.refused_name.set(None);
     }
 
@@ -209,8 +228,9 @@ impl NameBox {
 
     /// The daemon has answered for the name `taken` from the box, which names `named`: a record,
     /// none where the box was blank, or no record, and why. Nothing comes of it where it no longer
-    /// stands ([`Taken::stands`]). Else a refusal is said and leaves the name to mend,
-    /// and anything else closes the box, if it is still on the page. Gives the move to make, if any.
+    /// stands ([`Taken::stands`]). Else a refusal is said, and leaves the name to mend where the box
+    /// still holds it, and anything else closes the box, if it is still on the page. Gives the move to
+    /// make, if any.
     #[must_use = "the move is the caller's to make"]
     pub fn answered(self, taken: Taken, named: Result<Option<EntityId>, String>) -> Option<NamedMove> {
         if !taken.stands() {
@@ -403,6 +423,22 @@ mod tests {
             Some(NamedMove { by: id(ME), record: id(NAMED) }),
             "the panel was left with its box as it was taken"
         );
+    }
+
+    /// The control's earlier move shows while the daemon is asked about a later name, and the box, which
+    /// holds that name, closes. The browser may then tell the box, as it goes, that it was changed and
+    /// left; it holds nothing by then, and the later name still moves the task.
+    #[test]
+    fn a_name_still_moves_the_task_though_the_controls_own_earlier_move_closed_its_box() {
+        let owner = Owner::new();
+        owner.set();
+        let (name_box, taken) = taken();
+        name_box.close_for_own_move();
+        assert_eq!(shown(name_box), (false, String::new(), vec![]));
+        let blank = name_box.take(id(ME));
+        name_box.dismiss();
+        assert_eq!(name_box.answered(blank, Ok(None)), None);
+        assert_eq!(name_box.answered(taken, Ok(Some(id(NAMED)))), Some(NamedMove { by: id(ME), record: id(NAMED) }));
     }
 
     /// What the person did to the box before leaving its panel counts once the panel is gone as it did
