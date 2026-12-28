@@ -3,7 +3,9 @@
 //!
 //! The nearest tasks that are worked in a scope vote for it, and a nearer one counts for more. Which are
 //! nearest is the caller's to find, by the sentence alone: the vote asks where a sentence belongs and not
-//! what a session wants, so no searcher, no lean and no dial has a part in it.
+//! what a session wants. So no searcher has a part in it, nor has what a search does for one: its lean, which
+//! moves the query toward the session's work, and its dial, how many places a record can rise for what it
+//! shares with that work (`search::SearchOptions`).
 //!
 //! The vote proposes and does not decide: whoever asked chooses among the scopes with most of it. So a
 //! scope is not held back for its size, though one that many tasks are worked in gets votes for anything.
@@ -12,11 +14,13 @@ use crate::search_index::ties::TieKind;
 use crate::{SearchIndex, SearchIndexError, SearchedKind};
 use std::collections::BTreeMap;
 
-/// How many tasks vote.
+/// How many tasks vote. With fewer, one or two that are near by chance settle the vote. With more, tasks
+/// that are far from the sentence have a say in it. Ten is a starting value.
 const VOTERS: usize = 10;
 
 /// What is added to a voter's rank among the ten before it counts, so that the first does not outweigh
-/// the others together: the voter at rank r gives 1/(10 + r).
+/// the others together: the voter at rank r gives 1/(10 + r). With ten added, the first of ten counts for not
+/// quite twice the last. That is a starting value too: a smaller number gives the nearest more of the vote.
 const RANKS_ADDED: f64 = 10.0;
 
 /// What a scope got of the vote.

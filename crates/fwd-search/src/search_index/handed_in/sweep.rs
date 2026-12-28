@@ -16,8 +16,9 @@ use std::collections::{HashMap, HashSet};
 
 /// How many rows of the full-text index may be rewritten or taken out before a sweep fills the words again,
 /// as a share of the records held, unless its caller has reason to choose another: a twentieth. A record
-/// that was edited five times counts five. At a quarter the ranking by words has moved so far that the first
-/// lines of most answers are not those of a fresh file, and a filling is short.
+/// that was edited five times counts five. The rows that are gone skew the ranking by words
+/// (`search_index/words.rs`), so a smaller share keeps it nearer to that of a fresh file, and a larger one has
+/// fewer sweeps hold every text in memory and write every word again. A twentieth is a starting value.
 pub const DRIFT_ALLOWED: f64 = 0.05;
 
 /// A sweep under way. While it lasts everything is handed in through it, so that a record or a

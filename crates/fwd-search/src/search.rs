@@ -70,6 +70,10 @@ pub struct SearchOptions<'a> {
     pub dial: f64,
 }
 
+/// The usual choice, whose numbers are starting values. 50 candidates reach well past the 6 lines that are
+/// printed, so that there is something for the session's work to lift. A lean of a third leaves the query
+/// nearer to what was asked than to that work. A dial of 12, twice the lines, lets a record that is tied to
+/// the work come onto them from beyond the cut, but not from far beyond it.
 impl Default for SearchOptions<'_> {
     fn default() -> Self {
         let (kinds, lean) = (&SearchedKind::ALL, 1.0 / 3.0);

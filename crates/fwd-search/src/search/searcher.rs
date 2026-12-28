@@ -1,8 +1,9 @@
 //! Whoever searches, and what is active in their session.
 //!
-//! No search is without context: every search is biased by where the searcher works, in what it
-//! includes, how it ranks, the score it shows and why (D292). So nothing here orders a record without
-//! a searcher.
+//! The same words asked from different work want different records first, and whoever asks has to see why
+//! one is there. So where a searcher works has a part in every search: in what is brought forward, in the
+//! order, in the numbers behind it and in the reason a line gives. Nothing here orders a record without a
+//! searcher.
 //!
 //! The crate knows no harness and does not know which principal is the person, so it says neither what
 //! is active in a session nor what waits on the person: its caller reads both from the store.

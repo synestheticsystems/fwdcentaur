@@ -1,8 +1,9 @@
 //! Ordering what was brought forward for whoever searches.
 //!
 //! What was looked up stands first. Below it each step moves lines, and another order of the steps would
-//! give another answer, so they stand in this one: the dial, folding (`placing/folding.rs`), decisions that
-//! were replaced (`placing/replaced.rs`), the line of the best match without the session, and the cut.
+//! give another answer, so they stand in this one: the dial, by which a record rises for what it shares with
+//! the searcher (`SearchOptions::dial`), folding (`placing/folding.rs`), decisions that were replaced
+//! (`placing/replaced.rs`), the line of the best match without the session, and the cut.
 
 mod folding;
 pub mod replaced;

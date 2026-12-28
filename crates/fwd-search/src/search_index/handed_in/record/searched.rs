@@ -89,18 +89,18 @@ mod tests {
             ..made_up::task("task-a", "")
         };
         scratch.hand_in(&task)?;
-        scratch.hand_in(&made_up::decision("decision-a", 292, "Lanterns are counted at dusk"))?;
+        scratch.hand_in(&made_up::decision("decision-a", 9001, "Lanterns are counted at dusk"))?;
 
         assert_eq!(made_up::holding(&scratch, "harbour")?, ["task-a"]);
         assert_eq!(made_up::holding(&scratch, "watch")?, ["task-a"], "each word of a label is a word");
-        assert_eq!(made_up::holding(&scratch, "D292")?, ["decision-a"]);
+        assert_eq!(made_up::holding(&scratch, "D9001")?, ["decision-a"]);
         Ok(())
     }
 
     #[test]
     fn a_decisions_number_is_not_embedded() {
         let fields = RecordFields::Decision {
-            number: 292,
+            number: 9001,
             title: "Lanterns are counted at dusk",
             decision: "Count them",
             context: "",
