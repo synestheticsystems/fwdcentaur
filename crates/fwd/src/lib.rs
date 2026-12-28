@@ -1,5 +1,5 @@
 //! fwd: the fwdcentaur CLI, an ephemeral Ankurah node. Grammar in docs/design/cli.md; this is
-//! the proof-of-concept subset.
+//! the proof-of-concept subset. The binary `fwd` (src/bin/fwd.rs) runs it, through [`main`].
 
 use ankurah::EntityId;
 use ankurah_commons::git::RepositoryView;
@@ -2377,7 +2377,7 @@ fn joins(matches: &ArgMatches) -> bool {
 }
 
 #[tokio::main]
-async fn main() -> Result<()> {
+pub async fn main() -> Result<()> {
     let parsed = Cli::try_parse().ok();
     let pane = parsed.as_ref().is_some_and(|cli| cli.format == Some(Format::Pane));
     // A pane runs only the commands the view's actions name, and the others print outside it; so
