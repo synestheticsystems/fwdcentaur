@@ -35,6 +35,9 @@ pub use places::refused;
 /// - [`refused`] gave nothing for them, and nothing else was refused on the way, what `kinds` and `holds` came with
 ///   among it.
 /// - [`Expected::of`](super::expected::Expected::of) found nothing that fwd would miss.
+/// - `time` is the [`latest_time`](crate::carry::c8df01cc::survey::Survey::latest_time) of the same survey, so that
+///   a second run makes the same events. Any other time is taken too, and one read from a clock makes other events
+///   at each run.
 ///
 /// Past a refusal it can succeed and make what fwd does not read as it is meant. A hold whose reason is blank
 /// stands among `holds` though it was refused, and gets a comment that says nothing. A component labelled

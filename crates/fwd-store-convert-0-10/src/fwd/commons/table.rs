@@ -52,8 +52,8 @@ pub enum Road {
 /// [`plan`](crate::fwd::plan::plan) each say which lines they look up without asking whether they are there.
 ///
 /// # Panics
-/// Where a line of `table` is not of the form that [`TABLE`] has. That one is compiled in, and a test reads it. One
-/// that is given from outside is neither, so whoever brings it needs such a test.
+/// Where a line of `table` is not of the form that [`TABLE`] has. A test here reads every line of [`TABLE`]. None
+/// can read a table that is kept elsewhere, so whoever brings one needs such a test.
 pub fn lines(table: &str) -> Vec<Line> {
     table.lines().skip(1).map(|text| line(text).unwrap_or_else(|| panic!("no line of the table: {text:?}"))).collect()
 }

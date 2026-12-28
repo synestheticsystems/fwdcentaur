@@ -149,10 +149,12 @@ impl Minted {
     /// `lines`, unless they and the linked Commons are of two commits, which would put values where nothing
     /// reads them. An id of the Commons that no line has says nothing of that: the old store had none of it.
     ///
-    /// It holds new ids alone: those of the components that the linked Commons has, of their properties that kept
-    /// label and name, and of the properties that moved. It passes over a declaration, a kind of edge, a property
-    /// that the table says was dropped or came under another label, any other line whose component the linked
-    /// Commons does not have, and a line that is missing.
+    /// It holds new ids alone: those of the components that fwd writes and of the others that both
+    /// [`TABLE`](table::TABLE) and the linked Commons have, of their properties that kept label and name, and of the
+    /// properties that moved. Of the last it knows the `title` and the `description` of `cognition.intention`, and
+    /// refuses any other. It passes over a declaration, a kind of edge, a property that the table says was dropped
+    /// or came under another label, and a line that is missing. It also passes over any other component, even one
+    /// that the linked Commons has, with those of its properties that did not move.
     ///
     /// It looks at no old id. That each belongs to its line and stands once is for the caller to establish: the
     /// [`plan`](super::plan::plan) sends what is under an old id where its line says, and keeps one of two lines
