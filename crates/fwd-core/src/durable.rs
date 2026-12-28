@@ -1,12 +1,23 @@
-//! The durable nodes fwd opens: the daemon's over its store, and any other a test opens over a store
-//! of its own. [`open`] is the one place fwd makes a durable node, and it hands the node out only once
-//! the Commons' components that fwd writes are bound on it, so that no client can be the first in the
-//! store to use one: such a client's write waits for each name the node lacks (`minted`).
+//! The durable nodes that hold fwd's records. [`open`] is where fwd opens a node of its own: the
+//! daemon's over its store, and any other a test opens over a store of its own. It hands the node out
+//! only once the Commons' components that fwd writes are bound on it, so that no client can be the
+//! first in the store to use one: such a client's write waits for each name the node lacks (`minted`).
+//!
+//! A server that shares its node among people makes the node itself, under the agent that enforces its
+//! access policy, and calls [`bind_all`] on it. It cannot wait first until the node is ready, as `open`
+//! does: under ankurah-jwt-auth's agent a new node is ready only once a policy is stored in it, which
+//! the server does itself.
 
 use crate::minted;
+use crate::model::{
+    CodeAnchor, Decision, FormerId, Memory, MessageRouting, Migrated, Notification, Placement, Principal, Project,
+    Relation, Scope, SessionConversation, Task,
+};
+use ankurah::error::RetrievalError;
 use ankurah::policy::DEFAULT_CONTEXT;
 use ankurah::storage::StorageEngine;
-use ankurah::{Node, PermissiveAgent};
+use ankurah::{Context, Node, PermissiveAgent};
+use ankurah_commons::records::Ownership;
 use anyhow::{Context as _, Result};
 use std::sync::Arc;
 
@@ -23,17 +34,46 @@ where
     Ok(node)
 }
 
+/// Binds, as the root context `root` of a node that a server shares among people, every component that a
+/// client of fwd reads or writes there: the Commons' that [`open`] binds, fwd's own, and `Ownership`,
+/// which says whose a record is. A node that has them is left as it is.
+///
+/// The server calls it before it lets a client in. Under ankurah-jwt-auth's agent a rule of the policy
+/// names a component by its label, and a rule whose component the store does not define yet is bound to
+/// the first definition registered with that label, whoever signed in registers it
+/// (ankurah-jwt-auth 0.10.2, `authoring::schema_registered`). Once these are bound, each of their rules
+/// holds fwd's definition.
+pub async fn bind_all(root: &Context) -> Result<(), RetrievalError> {
+    minted::bind(root).await?;
+    root.resolve_model_id::<Project>().await?;
+    root.resolve_model_id::<Principal>().await?;
+    root.resolve_model_id::<Task>().await?;
+    root.resolve_model_id::<Relation>().await?;
+    root.resolve_model_id::<CodeAnchor>().await?;
+    root.resolve_model_id::<MessageRouting>().await?;
+    root.resolve_model_id::<Notification>().await?;
+    root.resolve_model_id::<Scope>().await?;
+    root.resolve_model_id::<Decision>().await?;
+    root.resolve_model_id::<Placement>().await?;
+    root.resolve_model_id::<Memory>().await?;
+    root.resolve_model_id::<Migrated>().await?;
+    root.resolve_model_id::<FormerId>().await?;
+    root.resolve_model_id::<SessionConversation>().await?;
+    root.resolve_model_id::<Ownership>().await?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::memories::{self, Actor, NewMemory};
-    use crate::model::{AgentRole, MessagePriority, NotificationType, PrincipalKind, PrincipalView};
+    use crate::model::{AgentRole, MessagePriority, NotificationType, PrincipalKind, PrincipalView, TaskView};
     use crate::ops::{self, CreateDecision, CreateScope, CreateTask, MessageContext};
     use crate::project_graph::{NodeGraph, ProjectGraph};
     use crate::session_key::Recording;
     use crate::working_set::Holder;
     use crate::{anchoring, intentions};
-    use ankurah::Context;
+    use ankurah::EntityId;
     use ankurah_storage_sqlite::{register_id_bytes, SqliteStorageEngine};
     use rusqlite::{Connection, OpenFlags};
     use serde_json::json;
@@ -151,6 +191,94 @@ mod tests {
         Ok(())
     }
 
+    /// Once `bind_all` has bound a shared node's root context, the store defines the twenty-nine
+    /// components written here, and nothing defines another or changes a definition: not binding again,
+    /// not the work of its projects with the records a migration makes, and not binding once more after
+    /// the store is opened again. A component that is added to fwd and left out of `bind_all` is one the
+    /// work defines.
+    #[tokio::test]
+    async fn a_shared_node_defines_every_component_its_projects_work_writes_once_it_is_bound() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("fwd.sqlite");
+        let of_the_commons = [
+            "AcceptanceCriteria",
+            "Attribution",
+            "Closed",
+            "Created",
+            "Description",
+            "Edited",
+            "Intention",
+            "Labels",
+            "Message",
+            "Ownership",
+            "Priority",
+            "Quotation",
+            "Reason",
+            "Repository",
+            "Title",
+        ];
+        let of_fwd = [
+            "CodeAnchor",
+            "Decision",
+            "FormerId",
+            "Memory",
+            "MessageRouting",
+            "Migrated",
+            "Notification",
+            "Placement",
+            "Principal",
+            "Project",
+            "Relation",
+            "Scope",
+            "SessionConversation",
+            "Task",
+        ];
+        let written: BTreeSet<String> = of_the_commons.into_iter().chain(of_fwd).map(String::from).collect();
+
+        let bound = {
+            let root = shared_root(&path).await?;
+            bind_all(&root).await?;
+            let bound = catalogue(&path)?;
+            let names = lines(&path, "SELECT name FROM _ankurah_model")?;
+            assert_eq!(names.len(), 29);
+            assert_eq!(names.into_iter().collect::<BTreeSet<_>>(), written);
+
+            bind_all(&root).await?;
+            assert_eq!(catalogue(&path)?, bound, "bound twice");
+
+            for graph in graphs(root).await? {
+                let task = work_in(&graph).await?;
+                records_of_a_migration(&graph, task).await?;
+            }
+            assert_eq!(catalogue(&path)?, bound, "after the work");
+            bound
+        };
+
+        bind_all(&shared_root(&path).await?).await?;
+        assert_eq!(catalogue(&path)?, bound, "opened and bound again");
+        Ok(())
+    }
+
+    /// The root context of a node over the store at `path` that a server makes itself, with nothing
+    /// bound on it.
+    async fn shared_root(path: &Path) -> Result<Context> {
+        let node = Node::new_durable(Arc::new(SqliteStorageEngine::open(path).await?), PermissiveAgent::new());
+        node.wait_ready().await?;
+        Ok(node.context_async(DEFAULT_CONTEXT).await?)
+    }
+
+    /// Every definition of the store at `path` by its id: each component, each property, and which
+    /// component each property is of.
+    fn catalogue(path: &Path) -> Result<Vec<String>> {
+        lines(
+            path,
+            "SELECT 'component ' || id || ' ' || name AS line FROM _ankurah_model
+             UNION ALL SELECT 'property ' || id || ' ' || name FROM _ankurah_property
+             UNION ALL SELECT 'property ' || property || ' of component ' || model FROM _ankurah_model_property
+             ORDER BY line",
+        )
+    }
+
     /// A line for each component the store at `path` defines: its name, then the names of its properties.
     /// Two definitions of one name are two lines.
     fn definitions(path: &Path) -> Result<Vec<String>> {
@@ -214,7 +342,8 @@ mod tests {
     }
 
     /// Does a project's work in `graph`'s: makes a record of every kind that an operation of fwd makes.
-    async fn work_in(graph: &ProjectGraph) -> Result<()> {
+    /// The task it made.
+    async fn work_in(graph: &ProjectGraph) -> Result<EntityId> {
         let person = ops::ensure_principal(graph, "ada", "Ada", PrincipalKind::Human, None).await?;
         let role = Some(AgentRole::Implementer);
         let agent = ops::ensure_principal(graph, "builder", "Builder", PrincipalKind::Agent, role).await?;
@@ -257,6 +386,18 @@ mod tests {
 
         let (session, carried) = (Uuid::new_v4().to_string(), Uuid::new_v4().to_string());
         Recording::Conversations { session, carried, listed: Vec::new() }.write(graph).await?;
+        Ok(task)
+    }
+
+    /// Writes in `graph`'s project what a migration alone writes, and no operation: its mark, here on the
+    /// task `task`, and an id that task had before.
+    async fn records_of_a_migration(graph: &ProjectGraph, task: EntityId) -> Result<()> {
+        let trx = graph.begin();
+        let migration = "a migration".into();
+        trx.edit(&graph.get::<TaskView>(task).await?)?.add_components(Migrated { migration }).await?;
+        let former = EntityId::random().to_base64();
+        trx.create(&FormerId { project: graph.project(), former, record: task }).await?;
+        trx.commit().await?;
         Ok(())
     }
 }
