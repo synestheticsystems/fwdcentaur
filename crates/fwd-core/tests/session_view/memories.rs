@@ -32,13 +32,13 @@ async fn touch(graph: &ProjectGraph, actor: &Actor, memory: &PlacedMemory, at: i
     Ok(())
 }
 
-/// Attaches `memory` to the principal `to` as if at `at`, in milliseconds since the epoch, which no
-/// act of fwd's takes.
-async fn attached_at(graph: &ProjectGraph, memory: &PlacedMemory, to: EntityId, at: i64) -> Result<()> {
+/// Attaches the memory `memory` to the principal `to` as if at `at`, in milliseconds since the epoch,
+/// which no act of fwd's takes, whether or not the node holds a record of that id.
+async fn attached_at(graph: &ProjectGraph, memory: EntityId, to: EntityId, at: i64) -> Result<()> {
     let attachment = Relation {
         project: graph.project(),
         kind: RelationKind::AttachedTo,
-        from_id: memory.0.id(),
+        from_id: memory,
         to_id: to,
         status: RelationStatus::Accepted,
         created_by: Ref::new(to),
@@ -126,7 +126,7 @@ async fn the_memories_go_by_when_each_came_and_are_dated_by_their_last_use() -> 
     for (title, at) in [("First", 1_700_000_000_000), ("Second", 1_710_000_000_000), ("Third", 1_720_000_000_000)] {
         let written = memory(&t.alpha, &lead, title).await?;
         memories::detach(&t.alpha, &lead, std::slice::from_ref(&written), &[], "attached anew below").await?;
-        attached_at(&t.alpha, &written, t.lead, at).await?;
+        attached_at(&t.alpha, written.0.id(), t.lead, at).await?;
         made.push(written);
     }
     let shown = async || {
@@ -144,8 +144,22 @@ async fn the_memories_go_by_when_each_came_and_are_dated_by_their_last_use() -> 
     let first = json!(["First", "2025-02-19T21:20:00Z"]);
     assert_eq!(shown().await?, [third.clone(), second, first.clone()]);
 
-    attached_at(&t.alpha, &made[1], t.subagent, 1_730_000_000_000).await?;
+    attached_at(&t.alpha, made[1].0.id(), t.subagent, 1_730_000_000_000).await?;
     assert_eq!(shown().await?, [third, json!(["Second", "2024-10-27T03:33:20Z"]), first]);
+    Ok(())
+}
+
+/// What is attached to the session and cannot be read, here a record the node does not hold, is said by
+/// count over the memories that can.
+#[tokio::test]
+async fn a_memory_that_cannot_be_read_is_counted_over_those_that_can() -> Result<()> {
+    let t = two().await?;
+    memory(&t.alpha, &agent(&t.alpha, t.lead, LEAD).await?, "Reads alone are retried").await?;
+    attached_at(&t.alpha, EntityId::from_bytes([7; 32]), t.lead, 1_700_000_000_000).await?;
+    let json = view(&t.alpha, Reader::Identity("tester")).await?;
+    assert_eq!(titles(&json), ["Reads alone are retried"]);
+    let lines = &section(&json, "memories")["lines"];
+    assert_eq!(lines, &json!(["fwd could not read 1 of the memories attached to this session."]));
     Ok(())
 }
 
