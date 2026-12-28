@@ -146,8 +146,9 @@ In the agent's own checkout, once it has named itself ("Who is acting", above), 
 4. Ask when someone else has to decide. `fwd ask --to @dnorman` is how a question reaches Daniel:
    ```sh
    fwd ask --about <task id> "Should the retry cap be configurable?"   # asked of no one in particular: the triage agent of the task's scope answers (of several, yours, else the first)
-   fwd ask --to @dnorman --about <task id> "Is Windows in scope?"
+   fwd ask --to @dnorman --about <task id> --priority now "Is Windows in scope?"
    ```
+   Say how soon a question to a person wants its answer: `--priority now`, a blocker, for what holds up your work and nothing else; `next`, wanted soon, which is what it is filed as when you give none; `later`, fine to answer someday. The person's Questions and Current Session pages order the questions by it. When it changes, `fwd message priority <question id> later` sets it again.
    A question always notifies the party it was addressed to, even when that party asked it. The answer arrives as a `replied` notification; keep working meanwhile (see "Waiting for an answer").
 5. Act on each notification. The hooks print new ones between the agent's steps and mark them read as they do:
    ```text
