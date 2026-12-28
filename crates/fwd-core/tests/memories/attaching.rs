@@ -45,12 +45,12 @@ async fn the_sessions_own_thread_takes_a_memory_off_the_whole_session_and_a_suba
     assert_eq!(off.iter().map(|d| d.memory).collect::<Vec<_>>(), [id(&shared), id(&sams)]);
     assert_eq!(BTreeSet::from_iter(off[0].from.clone()), BTreeSet::from([w.lead, w.sam]));
     assert_eq!(off[1].from, [w.sam], "what the finished subagent left");
-    assert_eq!(held_by(&w, &shared).await?, [w.tide]);
+    assert_eq!(attached_to(&w, &shared).await?, [w.tide]);
 
     let of_two = memory(&w.widgets, &lead, "The cap is thirty seconds").await?;
     memories::attach(&w.widgets, &sam, &of_two).await?;
     memories::detach(&w.widgets, &sam, std::slice::from_ref(&of_two), &[], "not mine").await?;
-    assert_eq!(held_by(&w, &of_two).await?, [w.lead]);
+    assert_eq!(attached_to(&w, &of_two).await?, [w.lead]);
     let not_sams = refusal(memories::detach(&w.widgets, &sam, &[of_two], &[], "not mine").await);
     assert!(not_sams.contains("not attached to you"), "{not_sams}");
     Ok(())
@@ -76,7 +76,7 @@ async fn a_person_takes_a_memory_off_each_principal_from_names_and_an_agent_that
 
     let off = memories::detach(&w.widgets, &omar, one, &[w.sam, w.tide, w.lead_in_relay], "merged").await?;
     assert_eq!(BTreeSet::from_iter(off[0].from.clone()), BTreeSet::from([w.sam, w.tide]), "those it was attached to");
-    assert_eq!(held_by(&w, &it).await?, [w.lead]);
+    assert_eq!(attached_to(&w, &it).await?, [w.lead]);
     Ok(())
 }
 
@@ -131,7 +131,7 @@ async fn one_reason_detaches_several_memories_or_none() -> Result<()> {
     let partly = refusal(memories::detach(&w.widgets, &lead, &[here.clone(), there.clone()], &[], "merged").await);
     let (done, not) = (fwd_core::rules::short_id(&id(&here)), fwd_core::rules::short_id(&id(&there)));
     assert!(partly.starts_with(&format!("detached: {done}; not detached")) && partly.contains(&not), "{partly}");
-    assert_eq!((held_by(&w, &here).await?, held_by(&w, &there).await?), (vec![], vec![w.lead_in_relay]));
+    assert_eq!((attached_to(&w, &here).await?, attached_to(&w, &there).await?), (vec![], vec![w.lead_in_relay]));
     Ok(())
 }
 
@@ -151,7 +151,7 @@ async fn several_memories_of_one_project_are_detached_in_one_transaction() -> Re
     let both = [first.clone(), second.clone()];
     assert!(memories::detach(&w.widgets, &w.lead().await?, &both, &[], "merged").await.is_err());
     assert_eq!(w.written().await?, before, "neither was detached");
-    assert_eq!(held_by(&w, &first).await?, [w.lead_in_relay]);
+    assert_eq!(attached_to(&w, &first).await?, [w.lead_in_relay]);
     Ok(())
 }
 
@@ -162,7 +162,7 @@ async fn a_detach_with_a_blank_reason_is_refused() -> Result<()> {
     let it = memory(&w.widgets, &sam, RETRY).await?;
     let refused = refusal(memories::detach(&w.widgets, &sam, std::slice::from_ref(&it), &[], " \n").await);
     assert!(refused.contains("--reason cannot be blank"), "{refused}");
-    assert_eq!(held_by(&w, &it).await?, [w.sam]);
+    assert_eq!(attached_to(&w, &it).await?, [w.sam]);
     Ok(())
 }
 
@@ -193,7 +193,7 @@ async fn a_memory_that_has_ended_is_not_attached() -> Result<()> {
     end(&w.widgets, &it, "withdrawn").await?;
     let refused = refusal(memories::attach(&w.widgets, &w.tide().await?, &it).await);
     assert!(refused.contains("was withdrawn"), "{refused}");
-    assert_eq!(held_by(&w, &it).await?, [w.sam]);
+    assert_eq!(attached_to(&w, &it).await?, [w.sam]);
     Ok(())
 }
 
