@@ -17,9 +17,10 @@
  * then counted, in place of the size at which the review is due.
  * `askedAfter` is the conversation's newest row when the review was asked for: its hand-over is
  * looked for in what the session wrote after it. A review whose row could not be read has none.
- * `request` tells the /fwd:auto-context that the mod ran last for this review from every earlier
- * one, which can still wait in the queue or be refused late. There is none where the mod has asked
- * for none. `cutOffAt` is there once a turn has been cut off while the mod waited for that review,
+ * `request` is there while a /fwd:auto-context of the mod's is still to begin this review: from when
+ * the mod asks until a command of its own begins the review or this one is refused. It is an id by
+ * which the refusal of an earlier command is told from that of this one. The words of a command do
+ * not carry it, so of two at one size either can begin the review. `cutOffAt` is there once a turn has been cut off while the mod waited for that review,
  * and is the context's size then, or the smallest that a running turn has shown since. The review
  * stays asked for: a hand-over at the end of a later turn is still its hand-over, and a turn that
  * ends with an answer and without one has the review asked for again. `handedOver` is there where

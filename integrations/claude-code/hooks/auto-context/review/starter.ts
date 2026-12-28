@@ -2,6 +2,7 @@ import type { EngineInterface, PromptOrigin } from 'claude-code'
 
 import type { AutoContextState } from '../../../types'
 import { changeStored, PLUGIN, standing, stored } from '../state'
+import type { Phase } from '../state'
 import { sizeAskedAt, thousands } from '../words'
 import { rowBeforeReview } from './hand-over'
 
@@ -57,23 +58,34 @@ export async function reviewRaisedByHand($: EngineInterface): Promise<void> {
  * no longer waits for it: a command cannot be taken back out of the queue, and the review would run
  * whole, at the fullest context, for a reset that does not follow it. The mod waits for one only while
  * a request of its own stands, and none that comes once the person has raised a review of theirs, or
- * runs one, or the work is being passed on: what follows is then theirs, and so is their mark.
+ * runs one, or the work is being passed on: what follows is then theirs, and so is their mark. The
+ * words do not say which of two requests at one size a command is of, and need not: the first to have
+ * its turn runs the review, and takes the request with it, so that the second is answered so.
  */
 export async function skillExpanded($: EngineInterface, skill: string, text: string): Promise<boolean> {
   const askedAt = sizeAskedAt(text)
-  const isAwaited = (held: AutoContextState | null) =>
+  const current = await stored($)
+  if (askedAt === undefined) {
+    if (current?.review === 'raised' && isReviewSkill(skill)) {
+      await changeStored($, held => (held?.review === 'raised' ? { ...held, review: 'person' } : held))
+    }
+    return true
+  }
+  const isAwaited = (held: AutoContextState | null): held is Phase<'reviewing'> =>
     held?.phase === 'reviewing' && held.request !== undefined && thousands(held.askedAt) === askedAt && !isLeftToThePerson(held)
-  const isThePersons = (held: AutoContextState | null) => held?.review === 'raised' && isReviewSkill(skill)
-  const [isKnown, review] = askedAt === undefined ? ([isThePersons, 'person'] as const) : ([isAwaited, 'mod'] as const)
-  let known = isKnown(await stored($))
-  if (known) {
+  let taken = isAwaited(current)
+  if (taken) {
     // Decided on the state as it stands when the write lands: the person can raise a review meanwhile.
     await changeStored($, held => {
-      known = isKnown(held)
-      return held === null || !known ? held : { ...held, review }
+      taken = isAwaited(held)
+      if (!isAwaited(held)) {
+        return held
+      }
+      const { request, ...awaited } = held
+      return { ...awaited, review: 'mod' }
     })
   }
-  return known || askedAt === undefined
+  return taken
 }
 
 /** A review that the session's own agent has started: one for a reset, with the row it writes its hand-over after where that could be read, or a handoff. */

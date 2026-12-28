@@ -148,7 +148,7 @@ test("a review's start is kept in the session's state with who started it, the p
   engine.tokens = 512_000
   await end('ok')
   await beginReview()
-  expect(stored()).toEqual({ phase: 'reviewing', askedAt: 512_000, attempt: 1, request: expect.any(String), askedAfter: 'the-newest-row', review: 'mod' })
+  expect(stored()).toEqual({ phase: 'reviewing', askedAt: 512_000, attempt: 1, askedAfter: 'the-newest-row', review: 'mod' })
   await end('Where the work stands: fourteen of twenty.')
   expect(stored()).toEqual({ phase: 'reviewing', askedAt: 512_000, attempt: 2, request: expect.any(String), askedAfter: 'the-newest-row' })
 })

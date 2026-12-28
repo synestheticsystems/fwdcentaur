@@ -182,7 +182,8 @@ async function turnEndedCompacting($: EngineInterface, pending: Phase<'compactin
  * followed by the reset, whether the mod's review wrote it or the agent did of its own accord.
  * With none, the mod's review has failed if it ran in this turn, and so has one that never began
  * once the context has grown: it is asked for once more, and after the last time the reset runs
- * without one. Any other turn ran ahead of the review, which is still to come. Below the threshold
+ * without one. Any other turn ran ahead of the review, which is still to come while a request for it
+ * stands: with none, no command would bring it, and it is asked for again as after a cut-off. Below the threshold
  * another hand has made the reset, and nothing is run or started: the mod watches again.
  *
  * After a turn that was cut off, the one that ends here may have gone on with the review and written
@@ -203,7 +204,7 @@ async function turnEndedReviewing($: EngineInterface, asked: Phase<'reviewing'>,
   const search = asked.handedOver || isReviewedHandOver(turn.answer) ? 'found' : await handOverSince($, asked.askedAfter)
   if (search === 'found') {
     await compactAfterThisHook($, { reviewed: true, attempt: 1 }, tokens, threshold)
-  } else if (asked.cutOffAt !== undefined && review !== 'mod') {
+  } else if (review !== 'mod' && (asked.cutOffAt !== undefined || asked.request === undefined)) {
     if (turn.reason === 'answer') {
       const isFirst = asked.attempt === 0
       await askForReview($, tokens, threshold, isFirst ? 1 : asked.attempt, isFirst && search === 'none' ? undefined : search)

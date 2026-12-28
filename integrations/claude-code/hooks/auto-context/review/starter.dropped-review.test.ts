@@ -63,6 +63,29 @@ for (const ahead of ['a turn that was cut off', 'no turn'] as const) {
   })
 }
 
+test('once a review the mod asked for has begun and was cut off, a second command with the same words is answered with that line', OPTIONS, async ($, on) => {
+  const { end, beginReview } = await session($, on, { tokens: 512_000 })
+  await end('ok')
+  expect((await beginReview()).text).toEqual(expect.stringContaining("the skill's text"))
+  await end('', 'aborted')
+  expect(await beginReview()).toEqual({ text: REVIEW_DROPPED })
+})
+
+for (const [handOver, answer] of [
+  ['no hand-over', 'The review is no longer due.'],
+  ['the hand-over', HAND_OVER],
+] as const) {
+  test(`a second review asked for by an earlier build of the mod, which gave its requests no id, is answered with that line, and the turn’s end that brings ${handOver} is followed by ${answer === HAND_OVER ? 'the reset' : 'the second review again, and by no compaction'}`, OPTIONS, async ($, on) => {
+    const { seen, end, loadSkill, stored } = await session($, on, { tokens: 613_000, stored: { phase: 'reviewing', askedAt: 512_000, attempt: 2, askedAfter: 'the-newest-row' } })
+    expect(await loadSkill(reviewArgs(512_000, 500_000, true))).toEqual({ text: REVIEW_DROPPED })
+    await end(answer)
+    expect(seen.compactions.length).toBe(answer === HAND_OVER ? 1 : 0)
+    if (answer !== HAND_OVER) {
+      expect(stored()).toEqual(expect.objectContaining({ phase: 'reviewing', attempt: 2, request: expect.any(String) }))
+    }
+  })
+}
+
 test('a dropped review of the mod’s that begins, at the size in its words, while the mod waits for the agent’s own review that was cut off is answered with that line', OPTIONS, async ($, on) => {
   const engine: EngineBehavior = { tokens: 512_000 }
   const { end, batch, typeHandoff, agentBeginsReview, beginReview, stored } = await session($, on, engine)
@@ -86,5 +109,5 @@ const WAITS_FOR_ITS_REVIEW: AutoContextState = { phase: 'reviewing', askedAt: 51
 test('a review the mod asked for is known by the size it was asked at though the threshold has been changed since', { options: { autoContext: true, autoContextThreshold: 300_000 } }, async ($, on) => {
   const { loadSkill, stored } = await session($, on, { tokens: 512_000, stored: WAITS_FOR_ITS_REVIEW })
   expect((await loadSkill(reviewArgs(512_000, 500_000, false))).text).toEqual(expect.stringContaining("the skill's text"))
-  expect(stored()).toEqual({ ...WAITS_FOR_ITS_REVIEW, review: 'mod' })
+  expect(stored()).toEqual({ phase: 'reviewing', askedAt: 512_000, attempt: 1, review: 'mod' })
 })

@@ -5,7 +5,6 @@ import { changeStored, moveTo, waitingForGrowth } from '../state'
 import { notice, reviewArgs, thousands } from '../words'
 import { rowBeforeReview } from './hand-over'
 import type { HandOverSearch } from './hand-over'
-import { isLeftToThePerson } from './starter'
 
 /**
  * Runs the review's command once this hook has returned: `$.command.run` refuses a call made inside
@@ -31,12 +30,17 @@ export async function askForReview($: EngineInterface, tokens: number, threshold
   $.clock.after(0, () => {
     $.command.run({ command: 'fwd:auto-context', args: reviewArgs(tokens, threshold, before === 'none') }).catch(async (error: unknown) => {
       await notice($, `/fwd:auto-context did not run (${String(error)})`)
-      // Only while the state still waits for this review to begin: it may have been asked for once
-      // more since. Where a turn has been cut off, the next one's end asks for it again as it is. One
-      // of the person's, or a handoff, that runs meanwhile decides at its turn's end.
-      await changeStored($, held =>
-        held?.phase === 'reviewing' && held.request === request && held.cutOffAt === undefined && !isLeftToThePerson(held) ? waitingForGrowth(tokens) : held,
-      )
+      // Only while the state still waits for this very command: it may have been asked for once more
+      // since, or another command have begun the review. Where a turn has been cut off, the next one's
+      // end asks for it again as it is. A review that runs or is raised meanwhile decides at its turn's
+      // end, and one of the agent's is then followed by the request again: none stands any more.
+      await changeStored($, held => {
+        if (held?.phase !== 'reviewing' || held.request !== request) {
+          return held
+        }
+        const { request: _refused, ...waiting } = held
+        return held.cutOffAt === undefined && held.review === undefined ? waitingForGrowth(tokens) : waiting
+      })
     })
   })
 }
