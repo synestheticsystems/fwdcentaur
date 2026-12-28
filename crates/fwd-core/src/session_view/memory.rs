@@ -63,13 +63,12 @@ pub(super) async fn attached_to_session(
     Ok((attached, unreadable))
 }
 
-/// The principals of the session `session`, active and retired, by project, then by name, then by
-/// id, as `working_set::read_session` orders those of one thread.
+/// The principals of the session `session`, active and retired, by project, then as
+/// `subject::by_name` orders them, as `working_set::read_session` gives those of one thread.
 fn principals_of(known: &Known, session: &str) -> Vec<SessionPrincipal> {
     let mut of_session = Vec::new();
     for (project, principals) in &known.projects {
-        let mut bound = subject::of_session(principals, session);
-        bound.sort_by_key(|p| (p.handle().ok(), p.id()));
+        let bound = subject::by_name(subject::of_session(principals, session));
         of_session.extend(bound.into_iter().map(|p| SessionPrincipal {
             id: p.id(),
             project: project.clone(),

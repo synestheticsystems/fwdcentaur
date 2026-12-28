@@ -96,6 +96,24 @@ async fn the_memories_of_a_subagent_that_has_finished_stay_on_the_view() -> Resu
     Ok(())
 }
 
+/// A memory attached to several subagents gives them by name, in whichever order they named themselves
+/// and it was attached to them.
+#[tokio::test]
+async fn a_memory_attached_to_several_subagents_gives_them_by_name() -> Result<()> {
+    let t = two().await?;
+    let written = memory(&t.alpha, &agent(&t.alpha, t.subagent, SAM).await?, "Reads alone are retried").await?;
+    for (name, thread) in [("impl-tide", "a2"), ("impl-cap", "a3"), ("impl-queue", "a4")] {
+        let subject = format!("claude-code:s1/{thread}");
+        let role = Some(AgentRole::Implementer);
+        let id = ops::add_principal(&t.alpha, name, role, None, None, None, Some(&subject)).await?;
+        memories::attach(&t.alpha, &agent(&t.alpha, id, &subject).await?, &written).await?;
+    }
+    let json = view(&t.alpha, Reader::Identity("tester")).await?;
+    let whose = &rows(&json, "memories")[0]["agent"]["whose"];
+    assert_eq!(whose, "attached to impl-cap, impl-queue, impl-sam and impl-tide");
+    Ok(())
+}
+
 /// The memories stand by when each first came to the session, the newest first, and each row is
 /// dated by its memory's last use: a touch of the one that came first makes its age young and
 /// leaves it where it stands. Attached to a second agent since, a memory keeps its place too, and

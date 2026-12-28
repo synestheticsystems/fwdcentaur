@@ -107,15 +107,9 @@ pub(super) fn plan(
     let mut plan = Plan::default();
     for retired in [false, true] {
         for id in from {
-            let mut movers: Vec<&PrincipalView> = subject::of_session(principals, id)
-                .into_iter()
-                .filter(|p| p.active().unwrap_or(false) != retired)
-                .collect();
-            if retired {
-                movers = subject::wrote_last_first(movers)?;
-            } else {
-                movers.sort_by_key(|p| (p.handle().ok(), p.id()));
-            }
+            let movers =
+                subject::of_session(principals, id).into_iter().filter(|p| p.active().unwrap_or(false) != retired);
+            let movers = if retired { subject::wrote_last_first(movers)? } else { subject::by_name(movers) };
             for p in movers {
                 let Some(was) = bound.get(&p.id()).cloned() else { continue };
                 if agent.is_some_and(|agent| subject::agent_of(&was) != Some(agent)) {
