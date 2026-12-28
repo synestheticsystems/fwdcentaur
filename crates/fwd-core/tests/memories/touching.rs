@@ -204,6 +204,10 @@ async fn several_memories_of_one_project_are_touched_in_one_transaction() -> Res
     assert!(memories::touch(&w.widgets, &w.lead().await?, &[first.clone(), second], occasion).await.is_err());
     assert_eq!(w.written().await?, before);
     assert_eq!(last_uses(&w, &first).await?, BTreeMap::from([(w.lead_in_relay, None)]));
+    // Alone, the first takes all three.
+    touch(&w, &w.lead().await?, &first, &words, TEN).await?;
+    assert_eq!(w.relay.relations_to(cap, Some(RelationKind::Mention)).await?.len(), 1);
+    assert_eq!(last_uses(&w, &first).await?, BTreeMap::from([(w.lead_in_relay, Some(TEN))]));
     Ok(())
 }
 

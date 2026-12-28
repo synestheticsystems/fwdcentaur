@@ -70,7 +70,6 @@ fn a_touch_that_is_not_written_says_which_stands_and_what_for() -> Result<()> {
     assert_eq!(touch(&[&leads])?, format!("{} touched: {RETRY}\n", short(&leads)));
     let said = touch(&[&leads, &sams])?;
     let [stands, touched] = said.lines().collect::<Vec<_>>()[..] else { panic!("two lines: {said}") };
-    // Between the two, how long ago that was.
     let (begins, ends) = (
         format!("{} not touched again: you touched it ", short(&leads)),
         format!(
@@ -78,7 +77,8 @@ fn a_touch_that_is_not_written_says_which_stands_and_what_for() -> Result<()> {
             short(task)
         ),
     );
-    assert!(stands.starts_with(&begins) && stands.ends_with(&ends), "{stands}");
+    let ago = stands.strip_prefix(&begins).and_then(|rest| rest.strip_suffix(&ends));
+    assert!(ago.is_some_and(|ago| ago == "just now" || ago.ends_with("m ago")), "{stands}");
     assert_eq!(touched, format!("{} touched: {BACKOFF}", short(&sams)));
     Ok(())
 }
