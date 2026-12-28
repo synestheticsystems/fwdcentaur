@@ -41,6 +41,10 @@ pub enum LiveRead {
     /// The tasks assigned to any of several principals that are not finished, wherever they are:
     /// those of a session's retired principals, of which its view keeps the ones on hold.
     TasksAssignedToAny(BTreeSet<EntityId>),
+    /// The attachments of memories to any of several principals, whichever project made them: those
+    /// of a session, whose view hears by this one read of a memory attached to it, let go or
+    /// touched, since a touch dates the attachment.
+    MemoriesAttachedToAny(BTreeSet<EntityId>),
     /// The comments on a task, wherever they were written: of a task on hold, the one that gives the
     /// reason of its hold (`hold::reason`), which arrives and is edited with no change to the task.
     CommentsOnTask(EntityId),
@@ -126,6 +130,9 @@ impl LiveRead {
             }
             LiveRead::TasksAssignedToAny(principals) => {
                 listening(graph.query_unfinished_tasks_assigned_to_any(principals)?, listener)
+            }
+            LiveRead::MemoriesAttachedToAny(principals) => {
+                listening(graph.query_relations_to_any(principals, RelationKind::AttachedTo)?, listener)
             }
             LiveRead::CommentsOnTask(task) => listening(graph.query_messages_about("task", *task)?, listener),
             LiveRead::QuestionsBy(principal) => listening(graph.query_open_questions_by(*principal)?, listener),

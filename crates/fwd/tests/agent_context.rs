@@ -1127,6 +1127,7 @@ async fn an_assignment_that_cannot_be_followed_is_counted_and_the_rest_printed()
         closed_by: None,
         closed: None,
         closed_reason: None,
+        last_used: None,
     })
     .await?;
     trx.commit().await?;

@@ -322,6 +322,15 @@ fn refusal_of_several_not_retired(subject: &str, not_retired: &[&PrincipalView])
     )
 }
 
+/// `principals` by name, then by id, so that the order is the same in whatever order they are read:
+/// the order in which a session's principals of one project stand wherever they are listed, and in
+/// which those not retired move between its keys (`crate::session_key`).
+pub(crate) fn by_name<'a>(principals: impl IntoIterator<Item = &'a PrincipalView>) -> Vec<&'a PrincipalView> {
+    let mut principals: Vec<_> = principals.into_iter().collect();
+    principals.sort_by_key(|p| (p.handle().ok(), p.id()));
+    principals
+}
+
 /// `retired`, retired principals, the one that wrote last first: the order that says which of
 /// several retired principals bound to one subject the agent is. Nothing recorded says which, so
 /// the order is a choice: the one that wrote last is the principal the agent last wrote as. One

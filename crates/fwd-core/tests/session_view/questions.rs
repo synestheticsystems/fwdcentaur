@@ -8,12 +8,14 @@ use super::relation_of_a_word::make_relation;
 use super::*;
 use ankurah_commons::property::Timestamp;
 use ankurah_commons::records::{Created, EditedView};
+use fwd_core::memories::{self, Actor, NewMemory, Occasion, Touch};
 use fwd_core::ops::Amend;
 use fwd_core::project::Paths;
 use fwd_core::project_graph::ProjectRecord;
 use fwd_core::question_priority;
 use fwd_core::session_view::Freshness;
 use fwd_core::task_move::{self, Destination, MoveLock};
+use fwd_core::working_set::Holder;
 
 /// A question the person answered in its thread waits on them no more; one another principal
 /// answered still does.
@@ -317,6 +319,43 @@ async fn a_cited_record_is_named_and_linked_and_no_id_shows() -> Result<()> {
         let ids = [task, gone, intention].map(|id| id.to_base64()[..8].to_string());
         assert!(ids.iter().all(|id| !without_links.contains(id)), "{shown}");
     }
+    Ok(())
+}
+
+/// A question that cites a memory names it by its title, with no link, since the page has no memory.
+#[tokio::test]
+async fn a_cited_memory_is_named_by_its_title() -> Result<()> {
+    let t = two().await?;
+    let lead = Actor::read(&t.alpha, t.lead, Holder::Principal(t.lead)).await?;
+    let new = NewMemory { title: "The backoff has a cap", why: "a retry waited an hour", description: "" };
+    let memory = memories::create(&t.alpha, &lead, new).await?.memory;
+    // Longer than a title holds, so that the row's line gives it whole.
+    let why = "The last retry waited an hour, and nothing in the settings says how long one may wait.";
+    let words = format!("Do you still hold that [[{}]]? {why}", memory.0.id().to_base64());
+    ops::post_message(&t.alpha, t.lead, &words, MessagePriority::Now, asking(t.tester)).await?;
+    let json = view(&t.alpha, Reader::Identity("tester")).await?;
+    let shown = format!("Do you still hold that The backoff has a cap? {why}");
+    assert_eq!(rows(&json, "waits_on_you")[0]["lines"], json!([shown]));
+    Ok(())
+}
+
+/// A question that cites a touch says that it is one of a memory, with neither an id nor a link.
+#[tokio::test]
+async fn a_cited_touch_is_named_as_a_touch_of_a_memory_without_an_id() -> Result<()> {
+    let t = two().await?;
+    let lead = Actor::read(&t.alpha, t.lead, Holder::Principal(t.lead)).await?;
+    let new = NewMemory { title: "The backoff has a cap", why: "a retry waited an hour", description: "" };
+    let memory = memories::create(&t.alpha, &lead, new).await?.memory;
+    let occasion = Occasion { words: "the reconnect", scope: None, at: 10 };
+    let touched = memories::touch(&t.alpha, &lead, std::slice::from_ref(&memory), occasion).await?;
+    let [Touch::Written(touched)] = &touched[..] else { panic!("one touch: {touched:?}") };
+    // Longer than a title holds, so that the row's line gives it whole.
+    let why = "Its words name the reconnect alone, and the reconnect was cut from the plan before it was made.";
+    let words = format!("What was [[{}]] for? {why}", touched.id().to_base64());
+    ops::post_message(&t.alpha, t.lead, &words, MessagePriority::Now, asking(t.tester)).await?;
+    let json = view(&t.alpha, Reader::Identity("tester")).await?;
+    let said = format!("What was a touch of a memory for? {why}");
+    assert_eq!(rows(&json, "waits_on_you")[0]["lines"], json!([said]));
     Ok(())
 }
 

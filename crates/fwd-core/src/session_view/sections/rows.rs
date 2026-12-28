@@ -1,5 +1,6 @@
 //! A row of the view: the title, tags, lines and actions a record is shown by, and how a question or
-//! a task of the session's principals becomes one. An intention becomes one in `intention`.
+//! a task of the session's principals becomes one. An intention becomes one in `intention`, and a
+//! memory in `memory`.
 
 use crate::model::{MessagePriority, TaskStatus};
 use crate::naming;
@@ -15,9 +16,10 @@ use crate::working_set::{Addressee, Party, Record};
 use ankurah::EntityId;
 use serde::{Serialize, Serializer};
 
-/// What the tag that dates a task's or an intention's row says: when the row was last touched, the
-/// later of the record's own last change and the moment it came to the session. A question's row is
-/// dated by the tag that says when it was asked, and by this one once its text was edited after
+/// What the tag that dates a task's, an intention's or a memory's row says: when the row was last
+/// touched, the later of the record's own last change and the moment it came to the session; for a
+/// memory, the later of that moment and its last use by an agent of the session. A question's row
+/// is dated by the tag that says when it was asked, and by this one once its text was edited after
 /// that. Whoever draws a row may show the age alone.
 pub const TOUCHED: &str = "touched";
 
@@ -27,9 +29,9 @@ pub struct Row {
     /// The record's id, unique within its list, written as its base64.
     pub id: EntityId,
     pub kind: RowKind,
-    /// Plain text on one line: a task's or an intention's title; a question's first line, whole,
-    /// where its text goes on after that line, and else its text, whole where it takes 120
-    /// characters or fewer and cut after a word where it is longer.
+    /// Plain text on one line: a task's, an intention's or a memory's title; a question's first
+    /// line, whole, where its text goes on after that line, and else its text, whole where it takes
+    /// 120 characters or fewer and cut after a word where it is longer.
     pub title: String,
     /// Whether the first of `lines` gives the text `title` is taken from, so that a reader that
     /// shows that line need not show the title above it: where the title is the start of the text,
@@ -49,7 +51,9 @@ pub struct Row {
     pub about: Option<About>,
     /// The agent of the session whose row it is. None where that tells nothing: in a list that holds
     /// the rows of the session's own thread alone, and under the agent's own name
-    /// ([`AgentWork`](super::AgentWork)); and none on an intention's row.
+    /// ([`AgentWork`](super::AgentWork)); and none on an intention's row. A memory's gives the
+    /// subagents it is attached to, and none where it is attached to the session's own thread,
+    /// whatever the rows beside it give.
     pub agent: Option<RowAgent>,
     /// The first words of the reason of its hold, plain text on one line, for a task on hold;
     /// none for any other row, and none for a hold with no reason or a blank one. The first of `lines`
@@ -57,9 +61,9 @@ pub struct Row {
     pub hold_reason: Option<String>,
     /// What the row is tagged with, one of them, the only one with an `at`, saying when it was last
     /// touched: a question's is the tag that says when it was asked, while it stands as it was
-    /// asked; a task's and an intention's, and that of a question whose text was edited since, is
-    /// [`TOUCHED`], the last of its tags. How fresh that makes the row is `Freshness::since`'s to
-    /// say, to whoever draws it.
+    /// asked; a task's, an intention's and a memory's, and that of a question whose text was edited
+    /// since, is [`TOUCHED`], the last of its tags. How fresh that makes the row is
+    /// `Freshness::since`'s to say, to whoever draws it.
     pub tags: Vec<Tag>,
     /// The record's own text as one Markdown block, cut where it is long, its references named,
     /// which for a question titled by its first line is the rest of its text; none for a task with
@@ -67,12 +71,13 @@ pub struct Row {
     /// a record with a page: its line then holds the link, which a title cannot, and `title_is_cut`
     /// says that it takes the title's place. Before it, for a task on hold, a line that gives the
     /// reason of its hold; after it, why it cannot be answered, where it cannot. An intention's is
-    /// its description, and for one since fulfilled or withdrawn a line saying so.
+    /// its description, and for one since fulfilled or withdrawn a line saying so. A memory's are its
+    /// description, where it has one, then why it was written down, `Why: ` before it.
     pub lines: Vec<String>,
     /// Whose words an intention's `lines` hold and when they were written down, as its latest
-    /// quotation says, kept apart from the words so that a reader can show it beside them, less
-    /// prominently; none for an intention no quotation names a speaker for, and for any other
-    /// record.
+    /// quotation says, or who wrote a memory down and when, kept apart from the words so that a
+    /// reader can show it beside them, less prominently; none for an intention no quotation names a
+    /// speaker for, and for a question or a task.
     pub attribution: Option<Byline>,
     /// The names of the principals of the session's own thread that hold an intention, each once,
     /// plain text on one line, for a reader to say whom an act on it reached; none for any other
@@ -102,22 +107,26 @@ pub struct About {
     pub path: Option<String>,
 }
 
-/// The agent of the session whose row a row is, as a reader draws it in a small muted lozenge.
+/// The agent of the session whose row a row is, or the agents a memory is attached to, as a reader
+/// draws them in one small muted lozenge.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct RowAgent {
-    /// The agent's name, plain text on one line.
+    /// The agent's name, plain text on one line; of several agents that a memory is attached to, how
+    /// many they are, `2 agents`.
     pub name: String,
     /// How the row is the agent's, in words, for a reader to give with the name: `asked by
     /// impl-sam` on a question it asked, which waits on someone, `asked of impl-sam` on one it was
-    /// asked or, as a triage agent, answers first for, which stands among the active tasks, and
-    /// `assigned to impl-sam` on a task.
+    /// asked or, as a triage agent, answers first for, which stands among the active tasks,
+    /// `assigned to impl-sam` on a task, and `attached to impl-sam and impl-tide` on a memory, with
+    /// the name of each agent it is attached to, once.
     pub whose: String,
 }
 
 /// Whose words a row holds, and the day they were last written down.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Byline {
-    /// The speaker's display name, plain text on one line.
+    /// The display name of an intention's speaker, or the name of a memory's writer, plain text on
+    /// one line.
     pub by: String,
     /// The day, as `YYYY-MM-DD` in this machine's time zone.
     pub at: String,
@@ -129,6 +138,7 @@ pub enum RowKind {
     Ask,
     Task,
     Intention,
+    Memory,
 }
 
 /// A short label beside a title.
@@ -160,6 +170,14 @@ impl Tag {
 
     fn dated(text: &str, at: Option<String>) -> Tag {
         Tag { at, ..Tag::plain(text) }
+    }
+
+    /// The tag that names `project`, a record's own, on its row in a list whose agents' project is
+    /// `home`: none where the two are one, and one on every row where the agents have no one
+    /// project.
+    pub(in crate::session_view) fn of_project(project: &ProjectRecord, home: Option<&ProjectRecord>) -> Option<Tag> {
+        let elsewhere = home.is_none_or(|home| home.record != project.record);
+        elsewhere.then(|| Tag::plain(&format!("in {}", project.name)))
     }
 
     /// The tag that says a row was last touched at `at`, in milliseconds since the epoch
@@ -285,9 +303,7 @@ impl Held {
         mut tags: Vec<Tag>,
         page: &str,
     ) -> Row {
-        if home.is_none_or(|home| home.record != r.project.record) {
-            tags.push(Tag::plain(&format!("in {}", r.project.name)));
-        }
+        tags.extend(Tag::of_project(&r.project, home));
         let title = plain(title, TITLE_LIMIT);
         let says_no_more = |text: &str| {
             one_line(&self.cited.plain(text)) == title && !(kind == RowKind::Ask && self.cited.links(text))
@@ -316,7 +332,7 @@ impl Held {
     }
 
     /// The name of the principal `id`, without its id where fwd cannot find it.
-    fn name(&self, id: EntityId) -> String {
+    pub(in crate::session_view) fn name(&self, id: EntityId) -> String {
         self.names.get(&id).cloned().unwrap_or_else(|| NOT_FOUND.into())
     }
 }

@@ -241,10 +241,17 @@ impl Held {
 
 /// The one project the principals that hold `listed` are of, which neither their records' rows nor
 /// the agents' names over them need name; none where they are of several, so that each says its own.
-fn project_of<'a, 'b>(mut listed: impl Iterator<Item = &'b HeldRecord<'a>>) -> Option<&'a ProjectRecord>
+fn project_of<'a, 'b>(listed: impl Iterator<Item = &'b HeldRecord<'a>>) -> Option<&'a ProjectRecord>
 where
     'a: 'b,
 {
-    let project = &listed.next()?.holder.project;
-    listed.all(|l| l.holder.project.record == project.record).then_some(project)
+    one_project(listed.map(|l| &l.holder.project))
+}
+
+/// The one project all of `projects` are, none where they are several or there is none.
+pub(in crate::session_view) fn one_project<'a>(
+    mut projects: impl Iterator<Item = &'a ProjectRecord>,
+) -> Option<&'a ProjectRecord> {
+    let first = projects.next()?;
+    projects.all(|project| project.record == first.record).then_some(first)
 }

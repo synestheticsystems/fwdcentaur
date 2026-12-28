@@ -725,6 +725,7 @@ async fn a_forward_made_in_another_projects_thread_says_whether_it_waits_where_i
         closed_by: None,
         closed: None,
         closed_reason: None,
+        last_used: None,
     })
     .await?;
     trx.commit().await?;

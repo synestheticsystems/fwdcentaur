@@ -42,6 +42,7 @@ mod dev_runner;
 mod intentions;
 mod mcp;
 mod mcp_stdio;
+mod memories;
 mod moved;
 mod relations;
 mod runs_in;
@@ -407,6 +408,12 @@ enum Command {
         #[command(subcommand)]
         command: intentions::IntentionCommand,
     },
+    /// What an agent learned that a later reader should know or act on, attached to its session:
+    /// create, list, show, attach, touch, detach.
+    Memory {
+        #[command(subcommand)]
+        command: memories::MemoryCommand,
+    },
     /// Your notifications.
     Inbox {
         #[command(subcommand)]
@@ -659,7 +666,7 @@ fn relation_kinds_help() -> String {
         help.push_str(&format!("  {kind}: {}\n", ops::joins_words(*kind)));
     }
     help.push_str(
-        "`fwd link <x> step_of <task>` is `fwd step add <task> <x>`; a decision supersedes another with `fwd decision supersede`; a mention is made by posting a message whose text names something, and `assigned_to` by `fwd intention assign`.",
+        "`fwd link <x> step_of <task>` is `fwd step add <task> <x>`; a decision supersedes another with `fwd decision supersede`; a mention is made by posting a message whose text names something, `assigned_to` by `fwd intention assign`, `attached_to` by `fwd memory attach`, and `touched_by` by `fwd memory touch`.",
     );
     help
 }
@@ -1054,15 +1061,28 @@ enum TaskCommand {
     },
 }
 
-/// A task `fwd task move` takes, which comes after its flags: a flag of the command given after the
-/// first task, read as a task since an id may start with `-`, is refused with a sentence that says
-/// so, where the parser would say that `--to` was not given. An id has six characters at least,
-/// so only one that starts with `--note` could read as a flag here, and it is named by more of it.
+/// A task `fwd task move` takes, which comes after its flags ([`after_the_flags`]).
 fn task_after_the_flags(typed: &str) -> std::result::Result<String, String> {
+    const USAGE: &str = "fwd task move --to <project> [--to-scope <scope>] [--note <text>] <id>...";
+    after_the_flags(typed, ("task", "tasks"), &["--to", "--to-scope", "--note"], USAGE)
+}
+
+/// One of the ids a command takes last, after its `flags`, each naming a record of the kind `one`
+/// (`several` its plural): a flag of the command given after the first of them, read as an id since
+/// an id may start with `-`, is refused with a sentence that says so and gives the command's
+/// `usage`, where the parser would say that a flag it wants was not given. An id has six characters
+/// at least, so only one that starts with a flag's own could read as that flag here, and it is
+/// named by more of it.
+fn after_the_flags(
+    typed: &str,
+    (one, several): (&str, &str),
+    flags: &[&str],
+    usage: &str,
+) -> std::result::Result<String, String> {
     let flag = typed.split('=').next().unwrap_or(typed);
-    if ["--to", "--to-scope", "--note"].contains(&flag) {
+    if flags.contains(&flag) {
         return Err(format!(
-            "`{flag}` comes before the tasks, which come last: an id may start with `-`, so every word after the first task is read as another task; give `fwd task move --to <project> [--to-scope <scope>] [--note <text>] <id>...`"
+            "`{flag}` comes before the {several}, which come last: an id may start with `-`, so every word after the first {one} is read as another {one}; give `{usage}`"
         ));
     }
     Ok(typed.to_string())
@@ -1632,11 +1652,12 @@ enum SessionCommand {
     /// person has not answered, the most pressing first; Active Tasks, the questions its agents are
     /// asked, those they ask one another among them, then the tasks assigned to them that are in
     /// progress or in review, under each agent's name where several have work there; Backlog, the
-    /// tasks assigned to them that are open or proposed; On Hold, those that are on hold; and
-    /// Waiting On Others, the other questions its agents asked, of anyone else or of no one in
-    /// particular. Active Intentions always stands; another section that holds nothing is left out.
-    /// A document longer than a pane takes loses rows, those that concern the person least first,
-    /// and each section that lost some says so.
+    /// tasks assigned to them that are open or proposed; On Hold, those that are on hold; Waiting
+    /// On Others, the other questions its agents asked, of anyone else or of no one in particular;
+    /// and Memories, those attached to any of its agents, the ones that have finished among them.
+    /// Active Intentions always stands; another section that holds nothing is left out. A document
+    /// longer than a pane takes loses rows, those that concern the person least first, and each
+    /// section that lost some says so.
     ///
     /// It reads for the person this machine's identity file names (`fwd init --handle`), or the
     /// person --as or FWD_AS names by a name or a principal's id, from any directory, and writes no
@@ -1761,9 +1782,9 @@ impl App {
         self.session_key.as_ref().filter(|_| self.subject.is_none()).map(|key| key.id.as_str())
     }
 
-    /// Whose working set the command reads (`fwd context`, `fwd intention list --active`): every
-    /// principal bound to the agent its subject names, in every project, else the principal it acts
-    /// as.
+    /// Whose working set the command reads (`fwd context`, `fwd intention list --active`), and who
+    /// acts on a memory or lists those attached to it (`fwd memory`): every principal bound to the
+    /// agent its subject names, in every project, else the principal it acts as.
     fn holder(&self) -> Holder<'_> {
         match &self.subject {
             Some(agent) => Holder::Agent(agent),
@@ -2309,6 +2330,12 @@ const JOINING: &[(&str, Writes)] = &[
     ("intention withdraw", Writes::Yes),
     ("intention assign", Writes::Yes),
     ("intention unassign", Writes::Yes),
+    ("memory create", Writes::Yes),
+    ("memory list", Writes::No),
+    ("memory show", Writes::No),
+    ("memory attach", Writes::Yes),
+    ("memory touch", Writes::Yes),
+    ("memory detach", Writes::Yes),
     ("inbox", Writes::No),
     ("inbox pop", Writes::No),
     ("read", Writes::No),
@@ -2498,8 +2525,8 @@ async fn run_cli() -> Result<()> {
                 serde_json::to_string_pretty(&json!({
                     "protocol": 0,
                     "build": BUILD,
-                    "features": ["project", "checkouts", "daemon", "tasks", "relations", "scopes", "messages", "inbox", "watch", "hooks", "ui", "decisions", "steps", "assignees", "mentions", "labels", "roles", "principals"],
-                    "relation_kinds": ["depends_on","subtask_of","motivated_by","discovered_from","relates_to","supersedes","duplicates","anchored_at","worked_in","concerns","cites","step_of","mention"],
+                    "features": ["project", "checkouts", "daemon", "tasks", "relations", "scopes", "messages", "inbox", "watch", "hooks", "ui", "decisions", "steps", "assignees", "mentions", "labels", "roles", "principals", "memories"],
+                    "relation_kinds": ["depends_on","subtask_of","motivated_by","discovered_from","relates_to","supersedes","duplicates","anchored_at","worked_in","concerns","cites","step_of","mention","attached_to","touched_by"],
                     "task_statuses": TaskStatus::all().map(|status| status.to_string()).collect::<Vec<_>>(),
                     "decision_statuses": ["proposed","accepted","rejected","superseded","repealed"],
                 }))?
@@ -3394,9 +3421,9 @@ fn stamps(joining: bool, words: &str) -> bool {
 
 /// Whether `command` reads about the principal it acts as, which a command that acts as no one is
 /// refused rather than run for the person (task JFASz_E2): `inbox` and `watch` for no one else
-/// (`--for` naming no one, or `me`), `context`, `session stop-check`, `task list --mine`, and `task
-/// next`, which offers the caller's own tasks first. `--for` naming someone says whose inbox it
-/// reads, so that read runs.
+/// (`--for` naming no one, or `me`), `context`, `session stop-check`, `task list --mine`, `task
+/// next`, which offers the caller's own tasks first, and `memory list` but for `--all`. `--for`
+/// naming someone says whose inbox it reads, so that read runs.
 fn reads_about_caller(command: &Command) -> bool {
     let own = |whose: &Option<String>| whose.as_deref().is_none_or(|w| w == "me");
     match command {
@@ -3404,6 +3431,7 @@ fn reads_about_caller(command: &Command) -> bool {
         Command::Context { .. } | Command::Session { command: SessionCommand::StopCheck } => true,
         Command::Task { command: TaskCommand::List { mine, .. } } => *mine,
         Command::Task { command: TaskCommand::Next { .. } } => true,
+        Command::Memory { command: memories::MemoryCommand::List { all, .. } } => !all,
         _ => false,
     }
 }
@@ -4136,6 +4164,22 @@ async fn principal_for(app: &App, handle: Option<&str>) -> Result<EntityId> {
     }
 }
 
+/// The principal `named` names, for an argument that takes one of any project: by name, one of this
+/// project's principals; by id, whole or its start, one of any project's. An id of another project's
+/// is sought only where nobody here has the name: one that several here share, and a read that failed,
+/// are refused as they are.
+async fn principal_anywhere(app: &App, named: &str) -> Result<EntityId> {
+    let named = naming::bare(named);
+    if named == "me" {
+        return Ok(app.me);
+    }
+    match naming::principal_named(app.graph(), named, None).await? {
+        Some(here) => Ok(here.id()),
+        None if ops::may_start_an_id(named) => app.id(named, &[Kind::Principal]).await,
+        None => bail!(no_principal_named(named)),
+    }
+}
+
 /// A text as typed on the command line, or, where it is `-`, standard input whole, so that any text
 /// reaches the command as it is: several lines, a leading hyphen, or nothing. A command the daemon
 /// runs for an MCP caller has no standard input, and its caller gives the text itself.
@@ -4147,6 +4191,20 @@ fn given_text(app: &App, typed: String) -> Result<String> {
     std::io::Read::read_to_string(&mut std::io::stdin().lock(), &mut text)
         .context("reading the text from standard input")?;
     Ok(text)
+}
+
+/// Reads standard input whole into the one of the texts a command was given as `-` ([`given_text`]),
+/// leaving each other as typed. Standard input is read once, so two given as `-` are refused rather
+/// than the second read as nothing.
+fn given_texts<const N: usize>(app: &App, texts: [Option<&mut String>; N]) -> Result<()> {
+    let mut texts: Vec<&mut String> = texts.into_iter().flatten().collect();
+    if texts.iter().filter(|t| t.as_str() == "-").count() > 1 {
+        bail!("standard input is read once, so give `-` to one of the texts alone");
+    }
+    for text in &mut texts {
+        **text = given_text(app, std::mem::take(*text))?;
+    }
+    Ok(())
 }
 
 /// Whom `fwd ask` or `fwd forward` asks, from `--to`: the id of the principal it names, or none for
@@ -5938,6 +5996,7 @@ async fn run(app: &App, command: Command) -> Result<()> {
             print_reply(app, "forward", posted).await
         }
         Command::Intention { command } => intentions::intention(app, command).await,
+        Command::Memory { command } => memories::memory(app, command).await,
         Command::Cite { entity, decision, note } => {
             let from = app.id(&entity, &[Kind::Task, Kind::Message, Kind::Decision]).await?;
             let decision = app.id(&decision, &[Kind::Decision]).await?;
@@ -6508,6 +6567,23 @@ mod tests {
                 "intention unassign".into(),
                 vec![A, "--to", B, "--to", A, "--note", "- as asked"],
                 vec![("id", id(A)), ("to", format!("{:?}", [B, A])), ("note", some("- as asked"))],
+            ),
+            (
+                "memory create".into(),
+                vec!["- in short", "--why", "- seen twice", "--description", "- the rest"],
+                vec![("title", id("- in short")), ("why", id("- seen twice")), ("description", id("- the rest"))],
+            ),
+            ("memory show".into(), vec![A], vec![("id", id(A))]),
+            ("memory attach".into(), vec![A], vec![("id", id(A))]),
+            (
+                "memory touch".into(),
+                vec!["--for", "- the reconnect", A, B],
+                vec![("occasion", id("- the reconnect")), ("ids", format!("{:?}", [A, B]))],
+            ),
+            (
+                "memory detach".into(),
+                vec!["--reason", "- merged", "--from", B, "--from", A, A, B],
+                vec![("reason", id("- merged")), ("from", format!("{:?}", [B, A])), ("ids", format!("{:?}", [A, B]))],
             ),
         ]);
         for verb in ["accept", "reject", "repeal"] {

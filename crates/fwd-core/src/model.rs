@@ -348,6 +348,14 @@ pub enum RelationKind {
     /// Intention -> Principal: the intention is assigned to the principal, one of the principals it
     /// is assigned to, each by a relation of its own (`crate::intentions::assign`).
     AssignedTo,
+    /// Memory -> Principal: the memory is attached to the principal, and so to the session its agent
+    /// is of, each principal by a relation of its own (`crate::memories::attach`). Detaching
+    /// retracts it with who, when and why on the relation itself, which stays.
+    AttachedTo,
+    /// Memory -> Principal: the memory bore on the principal's work when the relation was made, on
+    /// what its `note` says (`crate::memories::touch`). `via` holds the scope the principal worked in
+    /// and the work the note names. Never retracted.
+    TouchedBy,
     /// Message -> Task, Relation, Scope or Intention: a comment linked to what it concerns. A comment
     /// on an intention is joined to it by one as it is written (`ops::Post::concerning`), which
     /// routing reads to tell whoever holds the intention (docs/DECISIONS.md, D274).
@@ -366,7 +374,9 @@ pub enum RelationKind {
     StepOf,
     /// Message -> any entity: the message's text names `to` inline (`@handle`, `[[id]]`,
     /// `[[D12]]`), one edge per reference, written with the text; `via` records that it was
-    /// inline and its place among the message's references.
+    /// inline and its place among the message's references. From a `touched_by` relation, the words
+    /// the memory was touched for name the task, the question or the intention `to`, with one edge
+    /// for each, however often they name it.
     Mention,
 }
 string_enum_property!(RelationKind);
@@ -420,6 +430,14 @@ pub struct Relation {
     pub closed: Option<i64>,
     #[active_type(LWW)]
     pub closed_reason: Option<String>,
+    /// When the memory an `attached_to` is of was last touched by an agent of the session it is
+    /// attached to, in milliseconds since the epoch, set by the touch (`crate::memories::touch`), so
+    /// that a reader of what a session has attached reads no touch. None before the first, and on every
+    /// other kind. No read selects by it: until the first touch dates an attachment no relation of the
+    /// store has it, and the store's engine answers a selection that names a property no record has by
+    /// loading every record it holds (`crate::project_graph`, `conversations`).
+    #[active_type(LWW)]
+    pub last_used: Option<i64>,
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -903,13 +921,24 @@ pub struct Decision {
 // Placement
 
 /// The project a record is placed in, as a component on the record's own entity, where no other of its
-/// components names one: an intention, a quotation, a repository and a message. The Commons' components
-/// name no project, and a project's lists are read by this one as they are by the `project` field of
-/// fwd's own (`crate::project_graph`).
+/// components names one: an intention, a memory, a quotation, a repository and a message. The Commons'
+/// components name no project, and a project's lists are read by this one as they are by the `project`
+/// field of fwd's own (`crate::project_graph`).
 #[derive(Component, Debug, Clone, Serialize, Deserialize)]
 pub struct Placement {
     pub project: Ref<Project>,
 }
+
+// ---------------------------------------------------------------------------------------------
+// Memory
+
+/// That the record is something an agent learned that a later reader should know or act on
+/// (`crate::memories`), as a component on the record's own entity. What it says is in the Commons'
+/// `Title`, `Reason` and `Description` beside it, which other kinds of record carry too, so a read of
+/// memories names this one beside the [`Placement`], and has nothing in it to select one by: a memory is
+/// selected by its project or by its id.
+#[derive(Component, Debug, Clone, Serialize, Deserialize)]
+pub struct Memory {}
 
 // ---------------------------------------------------------------------------------------------
 // Migrated

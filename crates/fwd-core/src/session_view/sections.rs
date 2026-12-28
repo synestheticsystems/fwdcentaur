@@ -1,7 +1,8 @@
 //! The sections of the view: what each is, how it stands beside the others, and what it holds, its
 //! rows or, where it is divided by agent, each agent's. Which section a record of the session's
 //! principals stands in is said in `lists`, what its row says in `rows`, and which rows the pane's
-//! document leaves out to stay short in `fit`.
+//! document leaves out to stay short in `fit`. The section of the memories attached to the
+//! session is made in `super::memory`.
 
 // The page shows all the session holds, so its build has no cut to ask for.
 #[cfg(not(target_arch = "wasm32"))]
@@ -9,6 +10,7 @@ mod fit;
 mod lists;
 mod rows;
 
+pub(super) use lists::one_project;
 pub use rows::{status_words, About, Byline, Row, RowAgent, RowKind, Tag, Tone, TOUCHED};
 
 use crate::model::MessagePriority;
@@ -22,7 +24,8 @@ pub struct List {
     pub section: ListKind,
     pub prominence: Prominence,
     pub title: String,
-    /// What is said of the list: records left out, and records that could not be read.
+    /// What is said of the list: how its rows stand, where that is not plain from them, records left
+    /// out, and records that could not be read.
     pub lines: Vec<String>,
     /// How many rows it shows, those under its agents among them, of how many it holds.
     pub shown: usize,
@@ -79,6 +82,10 @@ pub enum ListKind {
     /// The open questions they asked of anyone else, or of no one in particular, but for those an
     /// agent of the session is asked, which stand among the active tasks.
     WaitsOnOthers,
+    /// The open memories attached to any principal of the session, its own thread's or a
+    /// subagent's, those of agents that have retired among them, the one that came to the session
+    /// last first.
+    Memories,
 }
 
 /// How a section is drawn beside the others.
@@ -102,13 +109,16 @@ impl ListKind {
             ListKind::Backlog => "Backlog",
             ListKind::OnHold => "On Hold",
             ListKind::WaitsOnOthers => "Waiting On Others",
+            ListKind::Memories => "Memories",
         }
     }
 
     fn prominence(self) -> Prominence {
         match self {
             ListKind::ActiveIntentions => Prominence::Primary,
-            ListKind::WaitsOnYou | ListKind::ActiveTasks | ListKind::WaitsOnOthers => Prominence::Secondary,
+            ListKind::WaitsOnYou | ListKind::ActiveTasks | ListKind::WaitsOnOthers | ListKind::Memories => {
+                Prominence::Secondary
+            }
             ListKind::Backlog | ListKind::OnHold => Prominence::Collapsed,
         }
     }

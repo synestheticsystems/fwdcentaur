@@ -12,9 +12,10 @@ use super::*;
 /// holds it, which is read from a node, in crates/fwd-core/tests/session_view/; one fwd cannot
 /// find gives nothing to listen to. The tasks of the session's retired principals are listened to
 /// as one read, those of a principal that left nothing on hold among them, and a retired
-/// principal's working set is not. The comments on each task on hold are listened to, one that a
-/// retired principal left among them, whether or not the task is shown as a row, and those on no
-/// other task.
+/// principal's working set is not. What is attached to the session's principals, active and retired
+/// together, is listened to as one read too. The comments on each task on hold are listened to, one
+/// that a retired principal left among them, whether or not the task is shown as a row, and those
+/// on no other task.
 #[test]
 fn the_live_reads_cover_what_the_document_is_made_from() {
     let mut about_a_task = ask(11, by(to(30)), 0);
@@ -46,6 +47,7 @@ fn the_live_reads_cover_what_the_document_is_made_from() {
         LiveRead::QuestionsByName { project: project(0), handle: "lead-sam".into(), of_no_one: false },
         LiveRead::TasksAssignedTo(id(20)),
         LiveRead::TasksAssignedToAny(BTreeSet::from([id(70), id(71)])),
+        LiveRead::MemoriesAttachedToAny(BTreeSet::from([id(20), id(70), id(71)])),
         LiveRead::CommentsOnTask(id(40)),
         LiveRead::CommentsOnTask(id(41)),
         LiveRead::CommentsOnTask(id(43)),
@@ -62,4 +64,20 @@ fn the_live_reads_cover_what_the_document_is_made_from() {
     let of_a_conversation =
         |read: &LiveRead| matches!(read, LiveRead::SessionOfConversation(_) | LiveRead::AnySessionConversation);
     assert!(!view.live_reads().iter().any(of_a_conversation));
+}
+
+/// The attachments of memories to the session's principals are one live read whatever the number of
+/// the principals, so that a session gains none with each subagent it starts; a session no
+/// principal is bound to has none.
+#[test]
+fn the_attachments_of_all_the_sessions_principals_are_one_live_read_whatever_their_number() {
+    let attached = |view: &Held| -> Vec<LiveRead> {
+        let of_memories = |read: &LiveRead| matches!(read, LiveRead::MemoriesAttachedToAny(_));
+        view.live_reads().into_iter().filter(of_memories).collect()
+    };
+    assert_eq!(attached(&held(Vec::new(), person(&[]))), []);
+    let subagents = (30..60).map(|n| holding(n, "impl-sam", &format!("a{n}"), Vec::new()));
+    let mut view = held(subagents.collect(), person(&[]));
+    view.retired = (60..90).map(id).collect();
+    assert_eq!(attached(&view), [LiveRead::MemoriesAttachedToAny((30..90).map(id).collect())]);
 }

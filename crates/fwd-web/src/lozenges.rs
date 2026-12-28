@@ -341,9 +341,13 @@ pub fn facet(join: Join, outward: bool, own_decision: bool, end: &End) -> Option
         (K::StepOf, true) => Facet::StepOf,
         (K::StepOf, false) => return None,
         (K::Mention, true) => return None,
+        // Named by something the page draws no lozenge for, as the words of a touch of a memory name
+        // a task, or by a message that has not arrived, which is drawn once it has.
+        (K::Mention, false) if *end == End::Unknown => return None,
         (K::Mention, false) => Facet::MentionedIn,
-        // An intention's assignment to a principal: the page shows no intentions yet.
-        (K::AssignedTo, _) => return None,
+        // An intention's assignment to a principal, and a memory's attachment and its touches: neither
+        // record has a page.
+        (K::AssignedTo | K::AttachedTo | K::TouchedBy, _) => return None,
     })
 }
 
@@ -1644,6 +1648,7 @@ mod tests {
         assert_eq!(facet(Join::Relation(K::RelatesTo), true, false, &t), Some(Facet::RelatesTo));
         assert_eq!(facet(Join::Relation(K::RelatesTo), false, false, &t), Some(Facet::RelatesTo), "either way");
         assert_eq!(facet(Join::Relation(K::AssignedTo), false, false, &End::Principal), None, "no intentions shown");
+        assert_eq!(facet(Join::Relation(K::AttachedTo), false, false, &End::Unknown), None, "no memories shown");
         assert_eq!(facet(Join::Relation(K::Concerns), true, false, &t), Some(Facet::About));
         assert_eq!(facet(Join::Relation(K::Concerns), false, false, &End::Message), None, "they hang beneath it");
         assert_eq!(facet(Join::Subject, true, false, &t), Some(Facet::On));
@@ -1652,6 +1657,7 @@ mod tests {
         assert_eq!(facet(Join::Relation(K::StepOf), false, false, &End::Anchor), None, "the checklist shows them");
         assert_eq!(facet(Join::Relation(K::Mention), false, false, &End::Message), Some(Facet::MentionedIn));
         assert_eq!(facet(Join::Relation(K::Mention), true, false, &t), None, "the message's text shows them");
+        assert_eq!(facet(Join::Relation(K::Mention), false, false, &End::Unknown), None, "a touch's words");
         assert_eq!(facet(Join::Relation(K::AnchoredAt), false, false, &t), Some(Facet::CodeOf));
     }
 
