@@ -31,7 +31,7 @@ One turn can run for hours, far past the size where the reset is due. Twice betw
 
 One limit is left open. The size is not watched from the moment a review is asked for until its reset is settled, so that the review is neither told to end nor ended. A turn that queued input starts ahead of the review is not told or ended either, however long it runs, and it can come to the window's edge, as one has in a real session.
 
-Once a turn has been cut off in a review that a reset waits for, or ahead of one, the size is watched again, since what runs next is the person's input. That turn may be going on with the review, and told to end at once it would leave the hand-over out. So it is told only once the context has grown by 100,000 tokens past the size at the cut-off, and is ended 50,000 further. Where the context has shrunk since, as a rewind leaves it, both are counted from the smaller size. A size below the threshold that a running turn shows decides nothing more: whether another hand has made the reset is decided once, as the turn ends.
+Once a turn has been cut off in a review that a reset waits for, or ahead of one, the size is watched again: the next turn can be one that input begins, and run for hours. It can as well go on with the review, which the mod cannot tell, and told to end at once it would then leave the hand-over out. So it is told only once the context has grown by 100,000 tokens past the size at the cut-off, and is ended 50,000 further. Where the context has shrunk since, as a rewind leaves it, both are counted from the smaller size. A size below the threshold that a running turn shows decides nothing more: whether another hand has made the reset is decided once, as the turn ends.
 
 ### Finding the hand-over
 
