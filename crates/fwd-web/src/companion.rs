@@ -169,7 +169,7 @@ fn set_tab_title(title: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fwd_core::session_view::{List, Prominence, Row, RowKind};
+    use fwd_core::session_view::{List, Prominence, Row, RowKind, WAITING_THRESHOLD};
 
     fn id(n: u8) -> EntityId {
         EntityId::from_bytes([n; 32])
@@ -183,8 +183,10 @@ mod tests {
             lines: Vec::new(),
             shown: rows.len(),
             of: rows.len(),
+            over: false,
+            threshold: WAITING_THRESHOLD,
             blockers: None,
-            more: None,
+            more: (),
             agents: Vec::new(),
             records: rows
                 .iter()

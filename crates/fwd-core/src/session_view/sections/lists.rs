@@ -24,6 +24,7 @@
 //! agent if several have work there, and every other row says whose it is ([`Row::agent`]).
 
 use super::rows::Asked;
+use super::threshold::mark_over;
 use super::{AgentWork, List, ListKind, Row, RowAgent, Tag};
 use crate::model::TaskStatus;
 use crate::ops::and_list;
@@ -90,7 +91,7 @@ impl AgentRecords<'_> {
 
 impl Held {
     /// The sections of what the session's principals hold, one with neither rows nor lines left
-    /// out, the rows' paths following `page`, the page's address.
+    /// out, those over the threshold marked, the rows' paths following `page`, the page's address.
     pub(in crate::session_view) fn sections(&self, page: &str) -> Vec<List> {
         let (mut listed, mut unreadable) = (self.listed(), self.unreadable());
         let home = project_of(listed.values().flatten());
@@ -112,6 +113,7 @@ impl Held {
             let row = |r: &HeldRecord<'_>| Row { agent: names_agents.then(|| r.agent()), ..self.row_of(r, home, page) };
             sections.push(kind.list(lines, records.iter().map(row).collect()));
         }
+        mark_over(&mut sections, self.has_active_principal());
         sections
     }
 
@@ -164,7 +166,7 @@ impl Held {
     }
 
     /// Those of them that wait on the person: that ask them, and that they have not answered.
-    pub(super) fn waiting_on_the_person(&self) -> impl Iterator<Item = (&Holding, &Record, &Addressee)> {
+    fn waiting_on_the_person(&self) -> impl Iterator<Item = (&Holding, &Record, &Addressee)> {
         self.asked_by_agents().filter(|(_, r, to)| self.person.asked(r, to) && !self.person.answered.contains(&r.id))
     }
 

@@ -38,6 +38,7 @@ pub use freshness::Freshness;
 pub use person::{Person, Reader};
 pub use sections::{
     status_words, About, AgentWork, Byline, List, ListKind, Prominence, Row, RowAgent, RowKind, Tag, Tone, TOUCHED,
+    WAITING_THRESHOLD,
 };
 pub use text::one_line;
 
@@ -291,6 +292,12 @@ impl Held {
         reads
     }
 
+    /// Whether a principal of the session is active, and so an agent of it is there to act on what
+    /// the view says: none is where none was ever bound to the session, or where all have retired.
+    fn has_active_principal(&self) -> bool {
+        !self.holdings.is_empty()
+    }
+
     /// The document, its rows' paths following `page`, the page's address: the session's active
     /// intentions, then what its principals hold ([`Held::sections`]), then the memories attached
     /// to it ([`Held::attached_memories`]), all of it, however much that is; the pane's is cut to a
@@ -300,7 +307,7 @@ impl Held {
     /// one.
     pub fn document(&self, page: &str) -> Document {
         let mut lines = self.person.lines();
-        if self.holdings.is_empty() {
+        if !self.has_active_principal() {
             let which = if self.retired.is_empty() { NEVER_BOUND } else { ALL_RETIRED };
             lines.insert(0, which.into());
         }

@@ -184,7 +184,7 @@ pub fn Lines(class: &'static str, lines: Signal<Vec<String>>) -> impl IntoView {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use fwd_core::session_view::{Row, RowKind};
+    use fwd_core::session_view::{Row, RowKind, WAITING_THRESHOLD};
 
     fn id(n: u8) -> EntityId {
         EntityId::from_bytes([n; 32])
@@ -228,8 +228,10 @@ mod tests {
             lines: Vec::new(),
             shown: of,
             of,
+            over: false,
+            threshold: WAITING_THRESHOLD,
             blockers: None,
-            more: None,
+            more: (),
             records,
             agents,
         }
