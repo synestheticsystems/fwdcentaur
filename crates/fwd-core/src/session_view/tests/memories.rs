@@ -31,12 +31,6 @@ fn section_of(memories: Vec<AttachedMemory>) -> List {
     view.document(PAGE).section(ListKind::Memories).expect("the section").clone()
 }
 
-/// What the row of `memory`, the only one, says of the agents it is attached to: their names, and
-/// how.
-fn attached_to(memory: AttachedMemory) -> Option<(String, String)> {
-    section_of(vec![memory]).records[0].agent.clone().map(|agent| (agent.name, agent.whose))
-}
-
 /// The memories stand once, for the whole session, after every other section, under a heading that
 /// is not collapsed: the own thread's and a subagent's in one list, in the order they were read,
 /// though the ages beside them run otherwise.
@@ -69,24 +63,29 @@ fn a_memory_attached_to_a_subagent_alone_names_it_and_one_attached_to_the_own_th
     assert_eq!(agents, [Value::Null, json!({"name": "impl-sam", "whose": "attached to impl-sam"}), Value::Null]);
 }
 
-/// A memory attached to several subagents names each in its one lozenge, in the session's order; an
-/// agent with a principal in each of two projects is named once, and one fwd cannot find without
-/// its id. Long names are cut together, as one is.
+/// A memory attached to several subagents says how many they are, and in words names each, in the
+/// session's order; an agent with a principal in each of two projects is counted and named once, and
+/// one fwd cannot find is named without its id. A long name is cut where it stands alone, and long names
+/// in words are cut together.
 #[test]
-fn a_memory_attached_to_two_subagents_names_both_on_its_row() {
-    let said = |names: &str| Some((names.to_string(), format!("attached to {names}")));
-    let names = [(31, "impl-tide".to_string()), (32, "impl-sam".into()), (33, "x".repeat(150)), (34, "y".repeat(150))];
+fn a_memory_attached_to_several_subagents_says_how_many_they_are_and_names_each() {
+    let said = |name: &str, names: &str| Some((name.to_string(), format!("attached to {names}")));
+    let names = [(31, "impl-tide".to_string()), (32, "impl-sam".into()), (33, "x".repeat(250)), (34, "y".repeat(250))];
     let named = |to: &[SessionPrincipal]| {
         let mut view = Held { memories: vec![memory(50, to)], ..held(Vec::new(), person(&[])) };
         view.names.extend(names.clone().map(|(n, name)| (id(n), name)));
         let agent = view.document(PAGE).section(ListKind::Memories)?.records[0].agent.clone();
         agent.map(|agent| (agent.name, agent.whose))
     };
-    assert_eq!(named(&[subagent(31, 0), subagent(30, 0)]), said("impl-tide and impl-sam"));
-    assert_eq!(named(&[subagent(30, 0), subagent(31, 0), subagent(32, 1)]), said("impl-sam and impl-tide"));
-    assert_eq!(attached_to(memory(50, &[subagent(99, 0)])), said("someone fwd cannot find"));
-    let both = format!("{} and {}…", "x".repeat(150), "y".repeat(TITLE_LIMIT - 150 - " and ".len() - 1));
-    assert_eq!(named(&[subagent(33, 0), subagent(34, 0)]), said(&both));
+    assert_eq!(named(&[subagent(31, 0), subagent(30, 0)]), said("2 agents", "impl-tide and impl-sam"));
+    let and_in_beta = [subagent(30, 0), subagent(31, 0), subagent(32, 1)];
+    assert_eq!(named(&and_in_beta), said("2 agents", "impl-sam and impl-tide"));
+    assert_eq!(named(&and_in_beta[..1]), said("impl-sam", "impl-sam"));
+    assert_eq!(named(&[subagent(30, 0), subagent(32, 1)]), said("impl-sam", "impl-sam"));
+    assert_eq!(named(&[subagent(99, 0)]), said("someone fwd cannot find", "someone fwd cannot find"));
+    let (x, y) = ("x".repeat(250), "y".repeat(LINE_LIMIT - "attached to ".len() - 250 - " and ".len() - 1));
+    assert_eq!(named(&[subagent(33, 0)]), said(&format!("{}…", "x".repeat(TITLE_LIMIT - 1)), &x));
+    assert_eq!(named(&[subagent(33, 0), subagent(34, 0)]), said("2 agents", &format!("{x} and {y}…")));
 }
 
 /// The longest title a memory may have stands on its row whole.

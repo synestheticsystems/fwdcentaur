@@ -110,13 +110,14 @@ pub struct About {
 /// draws them in one small muted lozenge.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct RowAgent {
-    /// The agent's name, plain text on one line; of several, their names, each once, joined as a
-    /// sentence joins them.
+    /// The agent's name, plain text on one line; of several agents that a memory is attached to, how
+    /// many they are, `2 agents`.
     pub name: String,
     /// How the row is the agent's, in words, for a reader to give with the name: `asked by
     /// impl-sam` on a question it asked, which waits on someone, `asked of impl-sam` on one it was
     /// asked or, as a triage agent, answers first for, which stands among the active tasks,
-    /// `assigned to impl-sam` on a task, and `attached to impl-sam and impl-tide` on a memory.
+    /// `assigned to impl-sam` on a task, and `attached to impl-sam and impl-tide` on a memory, with
+    /// the name of each agent it is attached to, once.
     pub whose: String,
 }
 

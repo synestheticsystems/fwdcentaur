@@ -145,10 +145,12 @@ impl Held {
         }
     }
 
-    /// The subagents of the session that `memory` is attached to, each name once, in the session's
-    /// order; none where it is attached to the session's own thread too, since a row with no name
-    /// reads as the own thread's. Each row says so of its own memory, whatever the rows beside it
-    /// say, where a row of another section names its agent once any row beside it is a subagent's.
+    /// The subagents of the session that `memory` is attached to: the name of one, or how many they
+    /// are, since several names in the room of one would be cut and read as the first alone; and in
+    /// words all of their names, each once, in the session's order. None where it is attached to the
+    /// session's own thread too, since a row with no name reads as the own thread's. Each row says so
+    /// of its own memory, whatever the rows beside it say, where a row of another section names its
+    /// agent once any row beside it is a subagent's.
     fn subagents_attached_to(&self, memory: &AttachedMemory) -> Option<RowAgent> {
         if memory.to.iter().any(|p| p.own_thread) {
             return None;
@@ -159,7 +161,11 @@ impl Held {
                 names.push(name);
             }
         }
-        let name = plain(&and_list(&names), TITLE_LIMIT);
-        Some(RowAgent { whose: format!("attached to {name}"), name })
+        let whose = plain(&format!("attached to {}", and_list(&names)), LINE_LIMIT);
+        let name = match &names[..] {
+            [one] => plain(one, TITLE_LIMIT),
+            several => format!("{} agents", several.len()),
+        };
+        Some(RowAgent { name, whose })
     }
 }
