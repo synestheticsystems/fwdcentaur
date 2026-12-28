@@ -62,7 +62,7 @@ fn the_memories_stand_last_once_for_the_whole_session() {
 /// A memory attached to a subagent alone says so by its name, whether or not a row beside it does;
 /// one attached to the session's own thread, alone or with a subagent, names no one.
 #[test]
-fn a_subagents_memory_says_whose_it_is_and_one_the_own_thread_has_too_says_nothing() {
+fn a_memory_attached_to_a_subagent_alone_names_it_and_one_attached_to_the_own_thread_too_names_no_one() {
     let both = [subagent(30, 0), own_thread(0)];
     let rows = section_of(vec![memory(50, &both[1..]), memory(51, &both[..1]), memory(52, &both)]);
     let agents: Vec<Value> = rows.records.iter().map(|row| json!(row.agent)).collect();
@@ -73,7 +73,7 @@ fn a_subagents_memory_says_whose_it_is_and_one_the_own_thread_has_too_says_nothi
 /// agent with a principal in each of two projects is named once, and one fwd cannot find without
 /// its id. Long names are cut together, as one is.
 #[test]
-fn two_subagents_that_have_one_memory_are_both_named_on_its_row() {
+fn a_memory_attached_to_two_subagents_names_both_on_its_row() {
     let said = |names: &str| Some((names.to_string(), format!("attached to {names}")));
     let names = [(31, "impl-tide".to_string()), (32, "impl-sam".into()), (33, "x".repeat(150)), (34, "y".repeat(150))];
     let named = |to: &[SessionPrincipal]| {
@@ -136,7 +136,7 @@ fn memories_that_could_not_be_read_are_said_where_none_is_listed() {
 
 /// A session that no memory is attached to has no section for them.
 #[test]
-fn a_session_that_holds_no_memory_has_no_section_for_them() {
+fn a_session_with_no_memory_attached_has_no_section_for_them() {
     let document = held(vec![holding(20, "lead-sam", "main", Vec::new())], person(&[])).document(PAGE);
     assert_eq!(document.section(ListKind::Memories), None);
 }
