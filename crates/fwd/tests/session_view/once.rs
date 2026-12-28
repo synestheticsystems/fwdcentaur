@@ -11,9 +11,9 @@ use super::*;
 /// the whole session: what waits on the person by priority, each question with the name of who asks;
 /// the active tasks, divided by agent since both have work in them, neither's project named since
 /// both work in alpha, the question lead-sam asked impl-sam among impl-sam's; the backlog and the
-/// tasks on hold, collapsed; and what waits on others. With principals in two projects at work, a row
-/// names its project. The command's help names the sections by the titles the view gives them, in the
-/// view's order.
+/// tasks on hold, collapsed; what waits on others; and last the memory impl-sam wrote down. With
+/// principals in two projects at work, a row names its project. The command's help names the
+/// sections by the titles the view gives them, in the view's order.
 #[test]
 fn the_view_has_each_section_once_for_the_whole_session_what_waits_on_the_person_first() -> Result<()> {
     let s = Scratch::new()?;
@@ -42,6 +42,9 @@ fn the_view_has_each_section_once_for_the_whole_session_what_waits_on_the_person
         &["ask", "--to", "tester", "--priority", "now", "May I cap the backoff at two seconds?"],
     )?;
     s.made(&s.alpha, None, &["ask", "--to", "lead-sam", "How long a wait?"])?;
+    let learned = "The websocket client retries reads alone";
+    let why = "a write sent again made two records";
+    s.json(&s.alpha, Some("a1"), &["memory", "create", learned, "--why", why])?;
 
     let view = s.view()?;
     assert_eq!(view["title"], "fwd Current Session");
@@ -51,7 +54,7 @@ fn the_view_has_each_section_once_for_the_whole_session_what_waits_on_the_person
         view["sections"].as_array().into_iter().flatten().filter_map(|s| s["section"].as_str()).collect();
     assert_eq!(
         sections,
-        ["active_intentions", "waits_on_you", "active_tasks", "backlog", "on_hold", "waits_on_others"],
+        ["active_intentions", "waits_on_you", "active_tasks", "backlog", "on_hold", "waits_on_others", "memories"],
         "{view}"
     );
     let waits = &list(&view, "waits_on_you").expect("waits on you")["records"];
@@ -109,6 +112,9 @@ fn the_view_has_each_section_once_for_the_whole_session_what_waits_on_the_person
         (&next_up["title"], &next_up["agent"], &next_up["tags"][1]["text"]),
         (&json!("Cap the backoff"), &Value::Null, &json!("in beta"))
     );
+    assert_eq!(titles(&view, "memories"), [learned]);
+    let memory = &list(&view, "memories").expect("the memories")["records"][0];
+    assert_eq!((&memory["kind"], &memory["agent"]["whose"]), (&json!("memory"), &json!("attached to impl-sam")));
 
     // `--as` naming the person by their principal's id reads as their name does; naming an agent,
     // it says so and nothing waits on anyone.

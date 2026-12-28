@@ -7,17 +7,19 @@
 //! person has how soon it wants its answer in the title's line, before the title. A closed task on
 //! hold says under its title the first words of the reason of its hold, as the document gives them
 //! (`Row::hold_reason`); opened, its lines give the reason whole, and its line does not say it.
-//! Opened, a record shows its lines, an intention's attribution at the right, smaller and quieter
-//! (Daniel, D227: "the Name and the date of any citations should be to the right side, smaller,
-//! subtler. Attribution is secondary to the context, not primary"), then what the person can do
-//! with it: with an intention, what `intention.rs` offers; with a question, its Answer where the
-//! document offers one (`answer.rs`); and a link to its page in the app, in a new tab, where it has
-//! one. A title cut from the text the first line holds gives way to that line when the record
-//! opens, so that nothing is said twice (Daniel: "we need to be extremely efficient with layout,
-//! ergonomics, and non-repetition"), and no tag says again what the heading above it says
-//! ([`shown_tags`]). Every record opens, so that its short id, which copies its whole id, shows in
-//! the opened record and never in the list, which stays titles alone, for the person to name the
-//! record to an agent or to the CLI.
+//! Opened, a record shows its lines, the attribution of an intention or a memory at the right,
+//! smaller and quieter (Daniel, D227: "the Name and the date of any citations should be to the
+//! right side, smaller, subtler. Attribution is secondary to the context, not primary"), then the
+//! agents a memory is attached to, all by name, where its line cuts one's or only counts several
+//! ([`attached_to`]), then what the person can do with it: with an intention, what `intention.rs`
+//! offers; with a question, its Answer where the document offers one (`answer.rs`); with a memory,
+//! nothing yet; and a link to its page in the app, in a new tab, where it has one. A title cut from
+//! the text the first line holds gives way to that line when the record opens, so that nothing is
+//! said twice (Daniel: "we need to be extremely efficient with layout, ergonomics, and
+//! non-repetition"), and no tag says again what the heading above it says ([`shown_tags`]). Every
+//! record opens, so that its short id, which copies its whole id, shows in the opened record and
+//! never in the list, which stays titles alone, for the person to name the record to an agent or to
+//! the CLI.
 
 use super::answer::Answer;
 use super::follow::ReadCount;
@@ -38,9 +40,10 @@ use wasm_bindgen::JsCast;
 const OPEN: &str = "open";
 
 /// The record `id` of the section `section` of the document `doc` shows, open from the start when
-/// `opened`: an intention with what the person can do with it (`intention.rs`), a question or a
-/// task with its Answer or the link to its page, or, where the person removed an intention from
-/// this session, the removal, in the row's place (`intention/removals.rs`).
+/// `opened`: an intention with what the person can do with it (`intention.rs`), a question, a
+/// task or a memory with its Answer or the link to its page, where it has one, or, where the person
+/// removed an intention from this session, the removal, in the row's place
+/// (`intention/removals.rs`).
 #[component]
 pub fn Record(doc: Signal<Option<Document>>, section: ListKind, id: EntityId, opened: bool) -> impl IntoView {
     let removals = expect_context::<RwSignal<Removals>>();
@@ -63,8 +66,8 @@ pub fn Record(doc: Signal<Option<Document>>, section: ListKind, id: EntityId, op
         (false, Some(RowKind::Intention)) => {
             view! { <Intention doc=doc section=section id=id row=row opened=opened/> }.into_any()
         }
-        (false, Some(RowKind::Ask | RowKind::Task)) => {
-            view! { <QuestionOrTask doc=doc section=section id=id row=row opened=opened/> }.into_any()
+        (false, Some(RowKind::Ask | RowKind::Task | RowKind::Memory)) => {
+            view! { <QuestionTaskOrMemory doc=doc section=section id=id row=row opened=opened/> }.into_any()
         }
         // Gone from the document, and no removal keeps its place.
         (false, None) => ().into_any(),
@@ -77,11 +80,12 @@ fn row_in(document: &Document, section: ListKind, id: EntityId) -> Option<&Row> 
     document.section(section)?.rows().find(|r| r.id == id)
 }
 
-/// The record `id`, a question or a task, as `row` says it: opened, its words, then a question's
-/// Answer where the document offers one, and, on the line of the Answer's button where it has one,
-/// its short id and the link to its page.
+/// The record `id`, a question, a task or a memory, as `row` says it: opened, its words, then whom
+/// a memory is attached to, where its line says so ([`attached_to`]), a question's Answer where the
+/// document offers one, and, on the line of the Answer's button where it has one, its short id and
+/// the link to its page.
 #[component]
-fn QuestionOrTask(
+fn QuestionTaskOrMemory(
     doc: Signal<Option<Document>>,
     section: ListKind,
     id: EntityId,
@@ -94,6 +98,7 @@ fn QuestionOrTask(
         let path = row.with(|r| r.as_ref().and_then(|r| r.path.clone()))?;
         page.get().map(|page| format!("{page}{path}"))
     });
+    let agents = Memo::new(move |_| row.with(|r| r.as_ref().and_then(attached_to)));
     let answer = Memo::new(move |_| {
         row.with(|r| r.as_ref().and_then(answer_of).map(|(label, input)| (label.clone(), input.clone())))
     });
@@ -103,6 +108,7 @@ fn QuestionOrTask(
                 <Head doc=doc row=row section=section hidden=false/>
                 <div class="record-body">
                     <Words row=row/>
+                    {move || agents.get().map(|agents| view! { <p class="attached-to">{agents}</p> })}
                     {move || match answer.get() {
                         // The Answer's own footer holds the question's short id and the link to its
                         // page.
@@ -178,6 +184,7 @@ pub(super) fn kind_mark(kind: RowKind) -> impl IntoView {
         RowKind::Ask => ("kind-mark ask", "question"),
         RowKind::Task => ("kind-mark task", "task"),
         RowKind::Intention => ("kind-mark intention", "intention"),
+        RowKind::Memory => ("kind-mark memory", "memory"),
     };
     view! { <span class=class role="img" aria-label=word title=word></span> }
 }
@@ -227,8 +234,8 @@ fn about_look(about: &About, page: Option<&str>) -> (&'static str, Option<String
     (tone, about.path.as_ref().zip(page).map(|(path, page)| format!("{page}{path}")))
 }
 
-/// A record's words, as `row` says them: its lines, less one its title gave way to, and an
-/// intention's attribution, which the stylesheet sets at the right of their last line.
+/// A record's words, as `row` says them: its lines, less one its title gave way to, and the
+/// attribution of an intention or a memory, which the stylesheet sets at the right of their last line.
 #[component]
 pub(super) fn Words(row: Memo<Option<Row>>) -> impl IntoView {
     let lines = Memo::new(move |_| {
@@ -253,11 +260,11 @@ pub(super) fn Words(row: Memo<Option<Row>>) -> impl IntoView {
 
 /// A row's tags, smaller, where the stylesheet puts them (this module's head): each one's words
 /// and, for one that dates something, how long ago, by this page's clock, the time itself on hover.
-/// Before them, where the document says whose row it is, `agent`, the agent's name in a small muted
-/// lozenge, and on hover how the row is its, in the document's words: beside what the list is read
-/// by, never before it (D309, "On the Current Session page Waiting On You and Working On are
-/// top-level sections: questions are listed by priority with a muted lozenge for who asks, and only
-/// Working On may be divided by agent").
+/// Before them, where the document says whose row it is, `agent`, the agent's name, or how many
+/// agents a memory is attached to, in a small muted lozenge, and on hover how the row is theirs, in
+/// the document's words: beside what the list is read by, never before it (D309, "On the Current
+/// Session page Waiting On You and Working On are top-level sections: questions are listed by
+/// priority with a muted lozenge for who asks, and only Working On may be divided by agent").
 #[component]
 fn Tags(agent: Signal<Option<RowAgent>>, tags: Signal<Vec<Shown>>) -> impl IntoView {
     view! {
@@ -307,7 +314,8 @@ fn Age(ms: i64) -> impl IntoView {
     }
 }
 
-/// Whose words an intention holds and when they were last written down, smaller.
+/// Whose words an intention holds and when they were last written down, or who wrote a memory down and
+/// when, smaller.
 #[component]
 fn Attribution(byline: Byline) -> impl IntoView {
     view! {
@@ -316,6 +324,15 @@ fn Attribution(byline: Byline) -> impl IntoView {
             <span class="attribution-at">{byline.at}</span>
         </p>
     }
+}
+
+/// Whom the memory `row` is attached to, by every one's name, as the opened row says it, where its
+/// line has the lozenge that cuts a long name and only counts several; nothing for any other record.
+fn attached_to(row: &Row) -> Option<String> {
+    let agent = row.agent.as_ref().filter(|_| row.kind == RowKind::Memory)?;
+    let mut words = agent.whose.chars();
+    let first = words.next()?;
+    Some(first.to_uppercase().chain(words).collect())
 }
 
 /// The document's Answer on `row`, a question it offers to answer: the label of its action, and the
@@ -426,6 +443,20 @@ mod tests {
 
     const AT: &str = "2026-11-13T21:52:49Z";
 
+    /// An opened memory names every agent that its line only counts; one whose line names no agent, and
+    /// a question, whose line's name says who asks it, say nothing of the kind.
+    #[test]
+    fn an_opened_memory_names_the_agents_it_is_attached_to() {
+        let of_agents = |kind| {
+            let whose = "attached to impl-sam and impl-tide".into();
+            Row { agent: Some(RowAgent { name: "2 agents".into(), whose }), ..row(kind, Vec::new()) }
+        };
+        let said = attached_to(&of_agents(RowKind::Memory));
+        assert_eq!(said.as_deref(), Some("Attached to impl-sam and impl-tide"));
+        assert_eq!(attached_to(&row(RowKind::Memory, Vec::new())), None);
+        assert_eq!(attached_to(&of_agents(RowKind::Ask)), None);
+    }
+
     /// A question waiting on the person keeps its time and loses "asked", which its heading says,
     /// and one edited since it was asked, whose "asked" gives no time, shows the age of its last
     /// touch alone; a task in progress under Active Tasks says nothing of its state, nor an open
@@ -460,7 +491,9 @@ mod tests {
         assert_eq!(shown_tags(ListKind::ActiveIntentions, &intention), [shown(Some("fulfilled"), None), age.clone()]);
         // A project that happens to be named by the word is a project's name: it dates nothing.
         let of_touched = row(RowKind::Intention, vec![tag(TOUCHED, None, None), touched()]);
-        assert_eq!(shown_tags(ListKind::ActiveIntentions, &of_touched), [shown(Some(TOUCHED), None), age]);
+        assert_eq!(shown_tags(ListKind::ActiveIntentions, &of_touched), [shown(Some(TOUCHED), None), age.clone()]);
+        let memory = row(RowKind::Memory, vec![tag("in beta", None, None), touched()]);
+        assert_eq!(shown_tags(ListKind::Memories, &memory), [elsewhere, age]);
         let from = row(RowKind::Ask, vec![tag("from lead-sam", None, Some(AT))]);
         assert_eq!(shown_tags(ListKind::ActiveTasks, &from), [shown(Some("from lead-sam"), Some(AT))]);
         let to = row(RowKind::Ask, vec![tag("to no one in particular", None, Some(AT))]);
