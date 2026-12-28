@@ -23,6 +23,24 @@ fn a_flag_given_after_the_first_memory_is_refused_with_the_order_to_give() -> Re
     Ok(())
 }
 
+/// A flag that every command has is read as an id after the first memory, one long enough to start an id
+/// and one that is not. A word that begins with one `-`, as an id may, is refused as any other.
+#[test]
+fn a_word_that_begins_as_a_flag_does_and_names_no_memory_is_refused_with_where_flags_stand() -> Result<()> {
+    let s = Scratch::new()?;
+    let leads = s.memory(LEAD, RETRY)?;
+    let order = "Flags stand before the ids, since every word after the first id is read as an id";
+    for command in [["touch", "--for", "the reconnect"], ["detach", "--reason", "merged"]] {
+        for (word, said) in [("--format", true), ("--as", true), ("-zzzzzzz", false)] {
+            let refused = s.refused(LEAD, &[&["memory"], &command[..], &[&leads, word]].concat())?;
+            assert!(refused.contains(&format!("`{word}`")), "{refused}");
+            assert_eq!(refused.contains(order), said, "{refused}");
+        }
+    }
+    assert_eq!(s.listed(LEAD, &[])?, [leads]);
+    Ok(())
+}
+
 /// The project's relations are the same after each way of reading a memory as before, and a touch on
 /// purpose is one more, which a second within the hour answers with.
 #[test]
