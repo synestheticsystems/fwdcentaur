@@ -7,7 +7,21 @@
 use crate::model::{Principal, PrincipalKind, PrincipalView};
 use crate::ops;
 use crate::project_graph::ProjectGraph;
-use anyhow::{bail, Result};
+use ankurah::{EntityId, View};
+use anyhow::Result;
+
+/// Several people of one project carry the sign-in that was asked for, so which of them the signed-in
+/// person acts as is not known.
+#[derive(Debug, thiserror::Error)]
+#[error(
+    "{} people of this project carry the signed-in person's sign-in, {}, and a person acts as one",
+    .principals.len(),
+    .principals.iter().map(EntityId::to_base64).collect::<Vec<_>>().join(" and ")
+)]
+pub struct SeveralPeople {
+    /// Each of the principals that carry it.
+    pub principals: Vec<EntityId>,
+}
 
 /// The handle a person's principal is made with: their email's local part (before the last `@`),
 /// lowercased, with each character outside `a-z`, `0-9` and `-` made a `-`; `person` when that leaves
@@ -27,10 +41,10 @@ pub fn handle(email: &str) -> String {
 }
 
 /// The person among the principals of `graph`'s project whose `auth_subject` is `auth_subject`, when
-/// there is one. Two are refused, since a person acts as one, and so is a project with a principal
-/// whose sign-in cannot be read, since it may be the person's. The person is chosen among the project's
-/// principals, not selected by `auth_subject`: in a store where no principal has one, SQLite's engine
-/// would read every record to answer (`project_graph::held`).
+/// there is one. Two are refused ([`SeveralPeople`]), since a person acts as one, and so is a project
+/// with a principal whose sign-in cannot be read, since it may be the person's. The person is chosen
+/// among the project's principals, not selected by `auth_subject`: in a store where no principal has
+/// one, SQLite's engine would read every record to answer (`project_graph::held`).
 pub async fn principal(graph: &ProjectGraph, auth_subject: &str) -> Result<Option<PrincipalView>> {
     let mut people = Vec::new();
     for principal in ops::principals(graph).await? {
@@ -39,7 +53,7 @@ pub async fn principal(graph: &ProjectGraph, auth_subject: &str) -> Result<Optio
         }
     }
     if people.len() > 1 {
-        bail!("{} people of this project carry the signed-in person's sign-in, and a person acts as one", people.len());
+        return Err(SeveralPeople { principals: people.iter().map(View::id).collect() }.into());
     }
     Ok(people.pop())
 }
@@ -90,8 +104,9 @@ mod tests {
     use super::*;
     use crate::durable;
     use ankurah::policy::DEFAULT_CONTEXT;
-    use ankurah::{Context, EntityId};
+    use ankurah::Context;
     use ankurah_storage_sqlite::SqliteStorageEngine;
+    use std::collections::BTreeSet;
     use uuid::Uuid;
 
     /// Ada's person record on the server, by its id.
@@ -151,12 +166,17 @@ mod tests {
     #[tokio::test]
     async fn two_people_with_one_sign_in_are_refused() -> Result<()> {
         let graph = project().await?;
+        let mut both = BTreeSet::new();
         for handle in ["ada", "ada-l"] {
-            carrying_adas_sign_in(&graph, handle, PrincipalKind::Human).await?;
+            both.insert(carrying_adas_sign_in(&graph, handle, PrincipalKind::Human).await?);
         }
-        let refused = "2 people of this project carry the signed-in person's sign-in, and a person acts as one";
-        assert_eq!(principal(&graph, ADA).await.unwrap_err().to_string(), refused);
-        assert_eq!(ensure_principal(&graph, ADA, "ada", "Ada").await.unwrap_err().to_string(), refused);
+        let found = principal(&graph, ADA).await.map(|_| ()).expect_err("two people carry it");
+        let made = ensure_principal(&graph, ADA, "ada", "Ada").await.map(|_| ()).expect_err("two people carry it");
+        for refused in [found, made] {
+            let SeveralPeople { principals } = refused.downcast()?;
+            assert_eq!(principals.len(), 2);
+            assert_eq!(BTreeSet::from_iter(principals), both);
+        }
         assert_eq!(ops::principals(&graph).await?.len(), 2, "no third is made");
         Ok(())
     }
