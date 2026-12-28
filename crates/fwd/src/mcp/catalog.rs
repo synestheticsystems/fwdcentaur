@@ -1,5 +1,5 @@
 //! The catalog of the MCP endpoint: every tool as `tools/list` gives it, the endpoint's own beside
-//! the offered commands (`super::tools`), each annotated read-only where a call of it writes nothing.
+//! the offered commands (`super::tools`), each annotated read-only where no call of it writes.
 
 use super::tools;
 use rmcp::model::{Tool, ToolAnnotations};
