@@ -831,8 +831,12 @@ details[open] > summary .chevron { margin-top: 5px; transform: rotate(45deg); }
 .kind-mark.task::before, .kind-mark.intention::before { content: ""; display: block; border: 1.25px solid var(--muted); }
 .kind-mark.task::before { width: 7px; height: 7px; margin: 6px auto 0; border-radius: 2px; }
 .kind-mark.intention::before { width: 6px; height: 6px; margin: 7px auto 0; transform: rotate(45deg); }
-.kind-mark.memory::before { content: ""; display: block; width: 8px; height: 11px; margin: 4px auto 0; border: 1.25px solid var(--muted); border-bottom: 0; }
-.kind-mark.memory::after { content: ""; display: block; width: 6px; height: 6px; margin: -3px auto 0; border: solid var(--muted); border-width: 1.25px 0 0 1.25px; transform: rotate(45deg); }
+.kind-mark.memory::before, .kind-mark.memory::after { content: ""; display: block; box-sizing: border-box; border: solid var(--muted); }
+.kind-mark.memory::before { width: 9px; height: 11px; margin: 5px auto 0; border-width: 1.25px 1.25px 0; }
+/* The notch, the corner of a square turned on it, whose diagonal is the outline's width, so that its
+   two strokes end on the outline's sides. It stands on whole pixels and is moved to the middle as it
+   is turned, since a browser draws a turned box from the nearest whole pixel. */
+.kind-mark.memory::after { width: 6.36px; height: 6.36px; margin: -4px 0 0 2px; border-width: 1.25px 0 0 1.25px; transform: translate(0.32px, 0.2px) rotate(45deg); }
 .record-title { overflow-wrap: anywhere; }
 /* How soon a question under Waiting On You wants its answer (companion/record.rs,
    `priority_lozenge`), before its title and in the title's line, and how many are blockers, beside
