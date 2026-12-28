@@ -146,6 +146,17 @@ export async function changeStored($: EngineInterface, change: (stored: AutoCont
 }
 
 /**
+ * Whether the mod still stands where a hook found it, but for the mark of a review. The engine's types
+ * do not say that the hooks of two events never overlap: another hand's compaction, or a command the
+ * person runs, can be taken in between a hook's read of the state and its write. What the hook made
+ * of its read then no longer holds.
+ */
+export function standsAs(found: AutoContextState, now: AutoContextState): boolean {
+  const unmarked = ({ review, reviewAfter, ...rest }: AutoContextState) => JSON.stringify(Object.entries(rest).sort())
+  return unmarked(found) === unmarked(now)
+}
+
+/**
  * Stores where the mod now stands. A hook stores the state once at most, after all it reads of it:
  * every read of one dispatch answers one moment, the engine's types say, and they leave open what
  * a read made after the hook's own write would answer.

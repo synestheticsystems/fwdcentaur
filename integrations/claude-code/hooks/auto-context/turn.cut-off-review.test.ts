@@ -218,6 +218,32 @@ test('a rewind after the cut-off that is seen only at the end of a turn that fai
   expect((await batch(655_000)).additionalContext).toEqual([expect.stringContaining('At 705k tokens the turn is ended where it stands.')])
 })
 
+test('a review the person raises while the cut-off of the mod’s is being stored stays theirs: its hand-over is followed by no compaction', OPTIONS, async ($, on) => {
+  const engine: EngineBehavior = { tokens: 512_000 }
+  const { seen, end, turnEnds, beginReview, reviewCommand, loadSkill, stored } = await session($, on, engine)
+  await end('ok')
+  await beginReview()
+  engine.beforeNextReadIsAnswered = () => reviewCommand({ kind: 'sdk' })
+  await turnEnds('', 'aborted')
+  expect(stored()).toEqual(expect.objectContaining({ review: 'raised', cutOffAt: 512_000 }))
+  await loadSkill()
+  await end(HAND_OVER)
+  expect(seen.compactions).toEqual([])
+})
+
+for (const [sizeRead, tokens] of [
+  ['at which the running turn is due to be told to end', 612_000],
+  ['smaller than the cut-off’s', 505_000],
+] as const) {
+  test(`a compaction by another hand while a batch is taking in a size ${sizeRead} stands: the batch tells the turn nothing and brings no wait back`, OPTIONS, async ($, on) => {
+    const engine: EngineBehavior = { tokens: 512_000 }
+    const { batch, typeCompact, stored } = await reviewCutOff($, on, engine)
+    engine.beforeNextReadIsAnswered = () => typeCompact()
+    expect(await batch(tokens)).toEqual({})
+    expect(stored()).toEqual({ phase: 'watching' })
+  })
+}
+
 test('a review the agent begins again by itself after the mod’s was cut off is neither told to end nor ended, and its hand-over is followed by the reset', OPTIONS, async ($, on) => {
   const { seen, batch, end, agentBeginsReview } = await reviewCutOff($, on, { tokens: 512_000 })
   await agentBeginsReview(520_000)

@@ -7,7 +7,7 @@ import { handOverSince, isReviewedHandOver } from './review/hand-over'
 import { askForReview } from './review/request'
 import { forgetReview, isLeftToThePerson, keepingReview, reviewRuns, reviewStartedIn, withAgentsReview } from './review/starter'
 import type { ToolCall } from './review/starter'
-import { afterReviewCutOff, ASK_AGAIN_AFTER, changeStored, cutOffReviewAt, isSizeWatched, moveTo, nextAskAt, roomCountedFrom, standing, stored, toldToEndAt, waitingForGrowth, WATCHING, watchingAt } from './state'
+import { afterReviewCutOff, ASK_AGAIN_AFTER, changeStored, cutOffReviewAt, isSizeWatched, moveTo, nextAskAt, roomCountedFrom, standing, standsAs, stored, toldToEndAt, waitingForGrowth, WATCHING, watchingAt } from './state'
 import type { Phase } from './state'
 import { endedHere, endSoon, notice } from './words'
 
@@ -46,7 +46,10 @@ export async function batchCompleted($: EngineInterface, calls: readonly ToolCal
     // The agent has started a review, or the size has settled a reset or ended a wait: where the
     // mod stands has moved, and no such batch is one to tell a turn to end at, or to end it at.
     // The person can raise a review of their own meanwhile, whose mark then stands.
-    await changeStored($, held => withAgentsReview(keepingReview(settled, standing(held)), started))
+    await changeStored($, held => {
+      const now = standing(held)
+      return withAgentsReview(standsAs(current, now) ? keepingReview(settled, now) : now, started)
+    })
     return result
   }
   // The size is never watched under a running review.
@@ -61,12 +64,13 @@ export async function batchCompleted($: EngineInterface, calls: readonly ToolCal
   if (current.told) {
     return result
   }
-  // The person can raise a review of their own between the read above and this write.
+  let told = false
   await changeStored($, held => {
     const now = standing(held)
-    return isSizeWatched(now) ? { ...now, told: true } : held
+    told = standsAs(current, now) && !reviewRuns(now)
+    return told ? { ...now, told: true } : held
   })
-  return { ...result, additionalContext: [...(result.additionalContext ?? []), endSoon(tokens, endedAt)] }
+  return told ? { ...result, additionalContext: [...(result.additionalContext ?? []), endSoon(tokens, endedAt)] } : result
 }
 
 /** Where the mod stands once a size has been read, or the same state where that decides nothing: the first one after a compaction settles the reset that awaited it, one below the size that the mod waits for growth from ends that wait, and one below the size of a review's cut-off takes its place. */
@@ -117,7 +121,9 @@ async function decideWhatFollows($: EngineInterface, turn: EndedTurn, threshold:
   } else if (cutOff && current.phase === 'compacting') {
     await moveTo($, await dropCutOffReset($, size, threshold))
   } else if (cutOff && (current.phase === 'reviewing' || (current.phase === 'watching' && current.review !== undefined && current.told))) {
-    await moveTo($, afterReviewCutOff(current, isReviewedHandOver(turn.answer), size, threshold))
+    const next = afterReviewCutOff(current, isReviewedHandOver(turn.answer), size, threshold)
+    // The person can raise a review of their own between the read above and this write.
+    await changeStored($, held => (held?.review === 'raised' ? { ...next, review: held.review } : next))
   } else if (current.phase === 'measuring') {
     if (current.review !== undefined) {
       await forgetReview($)
