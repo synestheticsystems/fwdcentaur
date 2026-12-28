@@ -68,12 +68,36 @@ class RunsStoppedWhileTheToolWorks(CutoverTest):
         self.assert_undone(machine, Ended(script.returncode, said), BEFORE_FORWARD)
         self.clear_and_go_forward(machine, tool)
 
+    def test_a_tool_that_another_kills_while_it_cleans_up_after_a_signal_leaves_what_is_said_and_cleared(self):
+        machine, script, tool = self.start_and_wait_for_the_tool("ankurah-0.10", "never-ends")
+        script.send_signal(signal.SIGTERM)
+        said = ""
+        while "asked the hop's tool" not in said:
+            said += script.stdout.readline()
+        os.kill(tool["pid"], signal.SIGKILL)
+        said += script.communicate(timeout=60)[0]
+        self.assertIn("FAILED: received SIGTERM and another sent the tool a SIGKILL, which killed the hop's tool", said)
+        self.assert_has_a_row_by_hand("forward", "which killed the hop's tool", said)
+        self.assert_undone(machine, Ended(script.returncode, said), BEFORE_FORWARD)
+        self.clear_and_go_forward(machine, tool)
+
+    def test_a_tool_that_another_asks_to_end_clears_up_and_the_run_is_only_made_again(self):
+        machine, script, tool = self.start_and_wait_for_the_tool("ankurah-0.10", "works")
+        os.kill(tool["pid"], signal.SIGTERM)
+        said, _ = script.communicate(timeout=60)
+        self.assertEqual(machine.leftovers(), [])
+        self.assert_has_a_row_by_hand("forward", "the run was asked to end before it was done", said)
+        self.assert_undone(machine, Ended(script.returncode, said), BEFORE_FORWARD)
+        machine.converter_does = ""
+        StepsByHand(self, machine).run_again("forward")
+
     def test_a_tool_that_another_kills_is_no_refusal_and_what_it_left_is_cleared(self):
         machine, script, tool = self.start_and_wait_for_the_tool("ankurah-0.10", "works")
         os.kill(tool["pid"], signal.SIGKILL)
         said, _ = script.communicate(timeout=60)
         self.assertIn("SIGKILL, which killed the hop's tool", said)
         self.assertNotIn("a store was refused", said)
+        self.assertIn("the hop's tool said on its error stream: this conversion takes its time\n", said)
         self.assert_has_a_row_by_hand("forward", "which killed the hop's tool", said)
         self.assertIn("at work a daemon on that copy and the judge", said)
         self.assert_names_its_steps(machine, said)

@@ -38,7 +38,7 @@ def run_tool(command, hop):
             command, stdin=subprocess.DEVNULL, stdout=output, stderr=errors, start_new_session=True,
             preexec_fn=signals.unblock_stopping_signals,
         )
-        stopped = None
+        stopped = again = None
         while tool.poll() is None:
             received = signals.take_received_signals()
             if received and stopped is None:
@@ -46,14 +46,19 @@ def run_tool(command, hop):
                 tool.terminate()
                 say(f"{stopped}: asked the hop's tool (pid {tool.pid}) to end, and waiting until it has cleaned up; another signal kills it")
             elif received:
+                again = received
                 os.killpg(tool.pid, signal.SIGKILL)
                 tool.wait()
-                stopped += f" and then {received}, {which_killed_the_tool(hop)}"
             time.sleep(0.1)
         output.seek(0)
         for line in output.read().decode(errors="replace").splitlines():
             say(line)
         if stopped is not None:
+            # A tool that another killed while it cleaned up leaves the same as one that the second signal killed. One that
+            # ended by the first signal itself, as those of the two earlier hops do, had nothing to clean up.
+            if tool.returncode == -signal.SIGKILL:
+                killed_by = f"and then {again}" if again else "and another sent the tool a SIGKILL"
+                stopped += f" {killed_by}, {which_killed_the_tool(hop)}"
             raise Failure(stopped)
         errors.seek(0)
         return tool.returncode, errors.read().decode(errors="replace")
