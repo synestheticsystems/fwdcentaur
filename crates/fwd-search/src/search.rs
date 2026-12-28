@@ -27,7 +27,8 @@ use candidates::likeness::leaning::{self, Leaner};
 use candidates::likeness::two_points::ByLikeness;
 use candidates::likeness::{Likeness, LikenessOff};
 use candidates::{holds_a_word, joining, FoundByWords};
-use fwd_core::search_contract::bounds::CandidateBounds;
+use fwd_core::search_contract::bounds::{CandidateBounds, MOST_CANDIDATES};
+use fwd_core::search_contract::embedded_text::MOST_CHARACTERS;
 use fwd_core::search_contract::embedder::Fingerprint;
 use fwd_core::search_contract::vector_index::NearestVectors;
 use order::placing::{BroughtForward, Ordered};
@@ -42,6 +43,12 @@ pub enum SearchError {
 
     #[error("the query {query:?} holds no word, so there is nothing to search for: give a word, a phrase between double quotes, a decision's number or the start of an id")]
     NoWord { query: String },
+
+    #[error("the query has {characters} characters, and a search takes {most} at the most: ask with fewer words", most = MOST_CHARACTERS)]
+    QueryTooLong { characters: usize },
+
+    #[error("words, and likeness for each of its two lists, bring from 1 to {most} candidates forward, and not {candidates}: give one of those, or none for the usual number", most = MOST_CANDIDATES)]
+    CandidatesOutOfRange { candidates: u32 },
 
     #[error("a search leans toward the session's work by a number from 0, not at all, to 1, and not by {lean}: give one of those, or none for the usual lean")]
     LeanOutOfRange { lean: f32 },
@@ -60,7 +67,8 @@ pub struct SearchOptions<'a> {
     pub every_project: bool,
     /// The kinds of record it brings forward, one at the least.
     pub kinds: &'a [SearchedKind],
-    /// How many candidates words bring forward at the most, and likeness for each of its two queries.
+    /// How many candidates words bring forward at the most, and likeness for each of its two lists: from 1 to
+    /// [`MOST_CANDIDATES`].
     pub candidates: u32,
     /// How many lines are printed.
     pub limit: usize,
@@ -77,14 +85,18 @@ pub struct SearchOptions<'a> {
 impl Default for SearchOptions<'_> {
     fn default() -> Self {
         let (kinds, lean) = (&SearchedKind::ALL, 1.0 / 3.0);
-        SearchOptions { every_project: false, kinds, candidates: 50, limit: 6, lean, dial: 12.0 }
+        SearchOptions { every_project: false, kinds, candidates: MOST_CANDIDATES, limit: 6, lean, dial: 12.0 }
     }
 }
 
 impl SearchOptions<'_> {
-    /// Refuses a choice that no search can go by. A lean above 1 would move the query past the session's
-    /// work, a dial below 0 would push that work down, and with one that is no number no order is left.
+    /// Refuses a choice that no search can go by. No list holds more than [`MOST_CANDIDATES`]. A lean above 1
+    /// would move the query past the session's work, a dial below 0 would push that work down, and with one
+    /// that is no number no order is left.
     fn check(&self) -> Result<(), SearchError> {
+        if !(1..=MOST_CANDIDATES).contains(&self.candidates) {
+            return Err(SearchError::CandidatesOutOfRange { candidates: self.candidates });
+        }
         if !(0.0..=1.0).contains(&self.lean) {
             return Err(SearchError::LeanOutOfRange { lean: self.lean });
         }
@@ -109,8 +121,9 @@ impl SearchIndex {
     /// caller does not know it either ([`Filling::waiting`](crate::filling::Filling::waiting)).
     ///
     /// When likeness is off, or a module of it fails on the way, words answer alone and the answer says
-    /// why. `options` out of their range are refused before a module is asked, and so is a query without
-    /// a word: a model gives numbers for any text, and the records nearest to those would say nothing.
+    /// why. `options` out of their range are refused before anything is read or asked, whether likeness is on or
+    /// off. So is a query that is too long, and one without a word: a model gives numbers for any text, and the
+    /// records nearest to those would say nothing.
     pub fn search(
         &self,
         query: &str,
@@ -120,6 +133,10 @@ impl SearchIndex {
         waiting: Option<usize>,
     ) -> Result<Answer, SearchError> {
         options.check()?;
+        let characters = query.chars().count();
+        if characters > MOST_CHARACTERS {
+            return Err(SearchError::QueryTooLong { characters });
+        }
         if !holds_a_word(query) {
             return Err(SearchError::NoWord { query: query.to_owned() });
         }

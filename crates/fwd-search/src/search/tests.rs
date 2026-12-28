@@ -166,7 +166,8 @@ fn options_out_of_their_range_are_refused_by_name_and_no_module_is_asked() -> Te
     let leans = [-0.1, 1.1, f32::NAN, f32::INFINITY].map(|lean| (SearchOptions { lean, ..usual() }, "leans"));
     let dials = [-1.0, f64::NAN, f64::INFINITY].map(|dial| (SearchOptions { dial, ..usual() }, "dial"));
     let kinds = [(SearchOptions { kinds: &[], ..usual() }, "kind")];
-    for (options, named) in leans.into_iter().chain(dials).chain(kinds) {
+    let candidates = [0, 51].map(|candidates| (SearchOptions { candidates, ..usual() }, "candidates"));
+    for (options, named) in leans.into_iter().chain(dials).chain(kinds).chain(candidates) {
         let searched = indexes.search("lantern", &unbound(&[]), &options).map(|_| ());
         let ordered = indexes.index.order(&found, &unbound(&[]), &HashSet::new(), &options).map(|_| ());
         for refused in [searched, ordered] {
@@ -174,6 +175,7 @@ fn options_out_of_their_range_are_refused_by_name_and_no_module_is_asked() -> Te
                 Err(SearchError::LeanOutOfRange { .. }) => "leans",
                 Err(SearchError::DialOutOfRange { .. }) => "dial",
                 Err(SearchError::NoKinds) => "kind",
+                Err(SearchError::CandidatesOutOfRange { .. }) => "candidates",
                 _ => "nothing",
             };
             assert_eq!(is_named, named, "{options:?}: {refused:?}");
@@ -183,8 +185,9 @@ fn options_out_of_their_range_are_refused_by_name_and_no_module_is_asked() -> Te
     let no_kinds = SearchError::NoKinds.to_string();
     assert!(no_kinds.ends_with(": name one kind or more"), "it does not advise what it refuses: {no_kinds}");
     assert_eq!((indexes.embedder.queries_asked.len(), indexes.vectors.asked.borrow().len()), (0, 0));
-    for (lean, dial) in [(0.0, 0.0), (1.0, 100.0)] {
-        assert!(indexes.search("lantern", &unbound(&[]), &SearchOptions { lean, dial, ..usual() }).is_ok());
+    for (lean, dial, candidates) in [(0.0, 0.0, 1), (1.0, 100.0, 50)] {
+        let options = SearchOptions { lean, dial, candidates, ..usual() };
+        assert!(indexes.search("lantern", &unbound(&[]), &options).is_ok(), "{options:?}");
     }
     Ok(())
 }

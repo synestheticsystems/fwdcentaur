@@ -40,6 +40,24 @@ fn a_query_without_a_word_is_refused_and_no_module_is_asked() -> Tested {
 }
 
 #[test]
+fn a_query_of_more_than_two_thousand_characters_is_refused_without_being_printed_and_no_module_is_asked() -> Tested {
+    let mut indexes = Indexes::with(&LANTERNS_AND)?;
+    // Of two bytes each, so that it is the characters that are counted.
+    let of = |characters: usize| format!("lantern {}", "é".repeat(characters - 8));
+    let too_long = of(2_001);
+    let by_words = indexes.index.search(&too_long, &unbound(&[]), &no_dial(), Err(LikenessOff::NoEmbedder), Some(0));
+    for refused in [indexes.search(&too_long, &unbound(&[]), &no_dial()), by_words] {
+        assert!(matches!(refused, Err(SearchError::QueryTooLong { characters: 2_001 })), "{refused:?}");
+        let sentence = refused.unwrap_err().to_string();
+        assert!(sentence.contains("2000") && !sentence.contains("lantern"), "{sentence}");
+    }
+    assert_eq!(indexes.embedder.queries_asked, [""; 0]);
+    assert_eq!(*indexes.vectors.asked.borrow(), [0; 0]);
+    assert_eq!(records(&indexes.search(&of(2_000), &unbound(&[]), &no_dial())?.lines)[0], "lantern");
+    Ok(())
+}
+
+#[test]
 fn a_record_below_the_fiftieth_by_words_that_likeness_brings_forward_did_match_a_word() -> Tested {
     let mut tasks: Vec<(String, String)> = (0..60).map(|n| (format!("task-{n:02}"), "Wick".to_owned())).collect();
     tasks.extend((0..70).map(|n| (format!("other-{n:02}"), "Nothing".to_owned())));
