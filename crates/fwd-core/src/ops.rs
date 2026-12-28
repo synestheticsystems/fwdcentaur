@@ -2236,10 +2236,13 @@ pub async fn create_task(graph: &ProjectGraph, by: EntityId, spec: CreateTask) -
 /// The accepted `depends_on` targets of a task, each followed wherever in the node it leads
 /// (`ProjectGraph::follow`, docs/DECISIONS.md, D176): a task of the project with its status, a task
 /// of another project with that project's name and its status, and a target the node holds no task
-/// for, which cannot be followed here.
+/// for, which cannot be followed here. They come in the order the task came to depend on them (each
+/// relation's `created`, then its id), so that the reasons readiness gives are listed alike each time.
 pub async fn dependencies(graph: &ProjectGraph, task: EntityId) -> Result<Vec<rules::Dependency>> {
-    let mut out = Vec::new();
-    for r in graph.relations_from(task, Some(RelationKind::DependsOn)).await? {
+    let mut relations = graph.relations_from(task, Some(RelationKind::DependsOn)).await?;
+    relations.sort_by_key(|r| (r.created().unwrap_or(0), r.id()));
+    let mut out = Vec::with_capacity(relations.len());
+    for r in relations {
         if r.status()? != RelationStatus::Accepted {
             continue;
         }
