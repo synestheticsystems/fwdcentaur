@@ -1,27 +1,30 @@
 //! Who answers for a question once it is asked (`answering::Answering`): its asker, whoever carries
-//! on the asker's job or its session's, or no one, among the principals of several projects, over a
-//! store in memory.
+//! on the asker's job or its session's, no one, or that it could not be read, among the principals of
+//! several projects, over a store in memory.
 
-use ankurah::{policy::DEFAULT_CONTEXT, EntityId, Ref};
+use ankurah::property::value::LWWMut;
+use ankurah::{policy::DEFAULT_CONTEXT, Context, EntityId, Property, Ref, Value};
 use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::Result;
-use fwd_core::answering::{Answerer, Answering, AskerNotAmong};
-use fwd_core::model::{AgentRole, PrincipalKind, PrincipalView};
+use fwd_core::answering::{Answerer, AnswererNotKnown, Answering, PrincipalField};
+use fwd_core::model::{AgentRole, Principal, PrincipalKind, PrincipalView};
 use fwd_core::project_graph::ProjectGraph;
 use fwd_core::{durable, ops, subject};
 
-/// Three projects over one store.
+/// Three projects over one store, and the node's context.
 struct Projects {
+    node: Context,
     widgets: ProjectGraph,
     gadgets: ProjectGraph,
     sprockets: ProjectGraph,
 }
 
 async fn projects() -> Result<Projects> {
-    let node = durable::open(SqliteStorageEngine::open_in_memory().await?).await?;
-    let ctx = node.context_async(DEFAULT_CONTEXT).await?;
-    let named = |name: &'static str| ProjectGraph::ensure(ctx.clone(), uuid::Uuid::new_v4(), name);
+    let node =
+        durable::open(SqliteStorageEngine::open_in_memory().await?).await?.context_async(DEFAULT_CONTEXT).await?;
+    let named = |name: &'static str| ProjectGraph::ensure(node.clone(), uuid::Uuid::new_v4(), name);
     Ok(Projects {
+        node: node.clone(),
         widgets: named("widgets").await?,
         gadgets: named("gadgets").await?,
         sprockets: named("sprockets").await?,
@@ -66,6 +69,28 @@ impl Projects {
         );
         Ok(answerer)
     }
+}
+
+/// Stores in `property` a value of another type than it has, as no writer of fwd's leaves one.
+fn mistype<T: Property>(property: LWWMut<T>) {
+    property.backend.set(property.property, Some(Value::I32(7)));
+}
+
+const FIELDS: [PrincipalField; 4] =
+    [PrincipalField::Active, PrincipalField::SucceededBy, PrincipalField::Subject, PrincipalField::Project];
+
+/// Makes `field` of the record of `principal`, one of `graph`'s project, one that does not read.
+async fn spoil(graph: &ProjectGraph, principal: EntityId, field: PrincipalField) -> Result<()> {
+    let trx = graph.begin();
+    let record = trx.edit(&graph.get::<PrincipalView>(principal).await?)?;
+    match field {
+        PrincipalField::Active => mistype(record.active()?),
+        PrincipalField::SucceededBy => mistype(record.succeeded_by()?),
+        PrincipalField::Subject => mistype(record.subject()?),
+        PrincipalField::Project => mistype(record.project()?),
+    }
+    trx.commit().await?;
+    Ok(())
 }
 
 /// Whoever asked a question answers for it while it is at work: a subagent whose lead is at work too,
@@ -216,7 +241,7 @@ async fn an_asker_that_is_not_among_the_principals_is_an_error_and_not_a_questio
     let p = projects().await?;
     let asker = agent(&p.widgets, "impl-a", None).await?;
     let of_gadgets = ops::principals(&p.gadgets).await?;
-    assert_eq!(Answering::among(&of_gadgets).answers_for(asker), Err(AskerNotAmong { asker }));
+    assert_eq!(Answering::among(&of_gadgets).answers_for(asker), Err(AnswererNotKnown::AskerNotAmong { asker }));
     Ok(())
 }
 
@@ -237,5 +262,108 @@ async fn a_succession_that_loops_ends() -> Result<()> {
     for asker in [first, second] {
         assert_eq!(p.answerer(asker).await?, Answerer::OwnThread(own_thread));
     }
+    Ok(())
+}
+
+/// A question whose every step has retired is one that no one answers for. Where a field one of those
+/// steps hangs on does not read, whosever record it is in, that is what is answered, and not that no
+/// one answers.
+#[tokio::test]
+async fn a_step_that_does_not_read_is_never_taken_for_no_one_answering() -> Result<()> {
+    use PrincipalField::*;
+    // The asker and the agent that succeeded it; the own thread of its session, and the one that
+    // succeeded that.
+    const ASKER: usize = 0;
+    const SUCCESSOR: usize = 1;
+    const OWN_THREAD: usize = 2;
+    const ITS_SUCCESSOR: usize = 3;
+    let hung_on = [
+        (ASKER, Active),
+        (ASKER, SucceededBy),
+        (SUCCESSOR, Active),
+        (SUCCESSOR, SucceededBy),
+        (ASKER, Subject),
+        (ASKER, Project),
+        (OWN_THREAD, Subject),
+        (OWN_THREAD, Project),
+        (OWN_THREAD, Active),
+        (OWN_THREAD, SucceededBy),
+        (ITS_SUCCESSOR, Active),
+        (ITS_SUCCESSOR, SucceededBy),
+    ];
+    for (whose, field) in hung_on {
+        let p = projects().await?;
+        let chain = [
+            agent(&p.widgets, "impl-a", Some(&claude("s1", "a1")?)).await?,
+            agent(&p.widgets, "impl-b", Some(&claude("s1", "a2")?)).await?,
+            agent(&p.widgets, "lead-1", Some(&claude("s1", "main")?)).await?,
+            agent(&p.widgets, "lead-2", Some(&claude("s2", "main")?)).await?,
+        ];
+        ops::succeed_principal(&p.widgets, "impl-a", chain[SUCCESSOR]).await?;
+        ops::succeed_principal(&p.widgets, "lead-1", chain[ITS_SUCCESSOR]).await?;
+        for finished in ["impl-b", "lead-2"] {
+            ops::retire_principal(&p.widgets, finished).await?;
+        }
+        assert_eq!(p.answerer(chain[ASKER]).await?, Answerer::NoOne);
+
+        spoil(&p.widgets, chain[whose], field).await?;
+        // By id, since a principal whose project does not read is in no project's list.
+        let mut principals = Vec::new();
+        for id in chain {
+            principals.push(p.node.get::<Principal>(id).await?);
+        }
+        let not_read = AnswererNotKnown::FieldNotRead { principal: chain[whose], field };
+        assert_eq!(Answering::among(&principals).answers_for(chain[ASKER]), Err(not_read), "{whose}: {field}");
+    }
+    Ok(())
+}
+
+/// A principal whose record does not read keeps no question from its answerer that does not hang on
+/// it: those answered for by their asker, a successor or an own thread at work, and one that no one
+/// answers for since its asker was of no session.
+#[tokio::test]
+async fn a_record_that_does_not_read_is_met_by_no_question_that_does_not_hang_on_it() -> Result<()> {
+    for field in FIELDS {
+        let p = projects().await?;
+        let own_thread = agent(&p.widgets, "lead-1", Some(&claude("s1", "main")?)).await?;
+        let at_work = agent(&p.widgets, "impl-a", Some(&claude("s1", "a1")?)).await?;
+        let succeeded = agent(&p.widgets, "impl-b", Some(&claude("s1", "a2")?)).await?;
+        let successor = agent(&p.widgets, "impl-c", Some(&claude("s1", "a3")?)).await?;
+        ops::succeed_principal(&p.widgets, "impl-b", successor).await?;
+        let finished = agent(&p.widgets, "impl-d", Some(&claude("s1", "a4")?)).await?;
+        let unbound = agent(&p.widgets, "impl-e", None).await?;
+        for name in ["impl-d", "impl-e"] {
+            ops::retire_principal(&p.widgets, name).await?;
+        }
+        let outsider = agent(&p.widgets, "lead-2", Some(&claude("s2", "main")?)).await?;
+        spoil(&p.widgets, outsider, field).await?;
+        let mut principals = Vec::new();
+        for id in [own_thread, at_work, succeeded, successor, finished, unbound, outsider] {
+            principals.push(p.node.get::<Principal>(id).await?);
+        }
+        let answering = Answering::among(&principals);
+        for (asker, answerer) in [
+            (at_work, Answerer::Asker(at_work)),
+            (succeeded, Answerer::Successor(successor)),
+            (finished, Answerer::OwnThread(own_thread)),
+            (unbound, Answerer::NoOne),
+        ] {
+            assert_eq!(answering.answers_for(asker), Ok(answerer), "{field}");
+        }
+    }
+    Ok(())
+}
+
+/// A successor that is none of the principals given may be at work, so a question that hangs on it is
+/// not one that no one answers for either.
+#[tokio::test]
+async fn a_successor_that_is_not_among_the_principals_is_an_error_too() -> Result<()> {
+    let p = projects().await?;
+    let asker = agent(&p.widgets, "impl-a", None).await?;
+    let successor = agent(&p.widgets, "impl-b", None).await?;
+    ops::succeed_principal(&p.widgets, "impl-a", successor).await?;
+    let asker_alone = [p.node.get::<Principal>(asker).await?];
+    let not_known = AnswererNotKnown::SuccessorNotAmong { successor };
+    assert_eq!(Answering::among(&asker_alone).answers_for(asker), Err(not_known));
     Ok(())
 }

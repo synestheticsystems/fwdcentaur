@@ -1,7 +1,9 @@
 //! Who answers for a question once it is asked: the agent that weighs whether it still wants its
 //! answer, and lowers or withdraws it. That is whoever asked it, until its asker retires or another
 //! agent succeeds it. From then on it is an agent at work that carries on the asker's job, or the job
-//! of the asker's session, where there is one ([`Answerer`]).
+//! of the asker's session, where there is one ([`Answerer`]). Where a record that would say who it is
+//! does not read, that is said ([`AnswererNotKnown`]) and never taken for a question that no one
+//! answers for, which readers leave out of what waits on someone.
 
 use crate::model::PrincipalView;
 use crate::routing::Successors;
@@ -35,7 +37,7 @@ pub enum Answerer {
     /// The last of the principals that succeeded the own thread of the session its asker worked in,
     /// which may be of another session.
     OwnThreadsSuccessor(EntityId),
-    /// No principal at work answers for it.
+    /// No principal at work answers for it: every step was read, and none of them led to one.
     NoOne,
 }
 
@@ -52,13 +54,33 @@ impl Answerer {
     }
 }
 
-/// A question's asker is none of the principals an [`Answering`] was made from, so who answers for
-/// the question is not known, which is not to say that no one does: a question that moved with its
-/// task was asked by a principal of another project.
+/// Who answers for a question is not known, which is not to say that no one does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
-#[error("{} asked this question and is none of the principals read, so who answers for it is not known", short_id(.asker))]
-pub struct AskerNotAmong {
-    pub asker: EntityId,
+pub enum AnswererNotKnown {
+    /// Its asker is none of the principals the [`Answering`] was made from, as for a reader of one
+    /// project's principals where a question moved there with its task from another.
+    #[error("who answers for this question is not known: its asker {} is none of the principals read", short_id(.asker))]
+    AskerNotAmong { asker: EntityId },
+    /// A principal that succeeded its asker, or its session's own thread, is none of them.
+    #[error("who answers for this question is not known: {}, which took over a job it hangs on, is none of the principals read", short_id(.successor))]
+    SuccessorNotAmong { successor: EntityId },
+    /// A step hangs on a field of `principal`'s record that does not read.
+    #[error("who answers for this question could not be read: the record of the principal {} does not say {field}", short_id(.principal))]
+    FieldNotRead { principal: EntityId, field: PrincipalField },
+}
+
+/// A field of a principal's record that who answers for a question hangs on, worded as what the
+/// record says by it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum PrincipalField {
+    #[error("whether it is retired (`active`)")]
+    Active,
+    #[error("who succeeded it (`succeeded_by`)")]
+    SucceededBy,
+    #[error("which agent of which session it is (`subject`)")]
+    Subject,
+    #[error("which project it is of (`project`)")]
+    Project,
 }
 
 /// The principals that say who answers for what any of them asked, taken in once for every question.
@@ -67,83 +89,125 @@ pub struct Answering {
     successors: Successors,
     /// The sessions' own threads, by project and then by id.
     own_threads: Vec<EntityId>,
+    /// The principal with the least id among those whose subject does not read, any of which may be
+    /// an own thread that is not among `own_threads`.
+    subject_not_read: Option<EntityId>,
 }
 
-/// What of a principal says whether it answers for a question. A field that does not read counts as
-/// one that is not set, so that one principal's record keeps no other's question from its answerer.
+/// What of a principal says whether it answers for a question, each field that does not read as an
+/// error that names it: only the questions whose steps hang on that field meet it.
 struct Among {
-    at_work: bool,
-    subject: Option<String>,
-    project: Option<EntityId>,
+    at_work: Result<bool, AnswererNotKnown>,
+    /// Whether it says who succeeded it, or that no one did: a successor is read from `successors`.
+    succession: Result<(), AnswererNotKnown>,
+    subject: Result<Option<String>, AnswererNotKnown>,
+    project: Result<EntityId, AnswererNotKnown>,
+}
+
+impl Among {
+    fn of(view: &PrincipalView) -> Among {
+        let not_read = |field| AnswererNotKnown::FieldNotRead { principal: view.id(), field };
+        let succession = match view.succeeded_by() {
+            Ok(Some(successor)) => successor.id().is_ok(),
+            Ok(None) => true,
+            Err(_) => false,
+        };
+        Among {
+            at_work: view.active().map_err(|_| not_read(PrincipalField::Active)),
+            succession: succession.then_some(()).ok_or(not_read(PrincipalField::SucceededBy)),
+            subject: view.subject().map_err(|_| not_read(PrincipalField::Subject)),
+            project: view.project().ok().and_then(|project| project.id().ok()).ok_or(not_read(PrincipalField::Project)),
+        }
+    }
 }
 
 impl Answering {
     /// Who answers for what any of `principals` asked. They are every project's (`working_set::Known`):
     /// a question may have moved from the project it was asked in, and an own thread may be at work in
-    /// another project than its subagent's alone.
+    /// another project than its subagent's alone. A principal whose record does not read in part is
+    /// kept with what does not, and is met by the questions that hang on it alone.
     pub fn among<'a>(principals: impl IntoIterator<Item = &'a PrincipalView>) -> Answering {
         let views: Vec<&PrincipalView> = principals.into_iter().collect();
         let successors = Successors::of(views.iter().copied());
-        let principals: HashMap<EntityId, Among> = views
-            .into_iter()
-            .map(|p| {
-                let among = Among {
-                    at_work: p.active().unwrap_or(false),
-                    subject: p.subject().ok().flatten(),
-                    project: p.project().ok().and_then(|project| project.id().ok()),
-                };
-                (p.id(), among)
-            })
-            .collect();
+        let principals: HashMap<EntityId, Among> = views.into_iter().map(|p| (p.id(), Among::of(p))).collect();
         let mut own_threads: Vec<EntityId> = principals
             .iter()
-            .filter(|(_, p)| p.subject.as_deref().is_some_and(subject::is_main_thread))
+            .filter(|(_, p)| matches!(&p.subject, Ok(Some(subject)) if subject::is_main_thread(subject)))
             .map(|(id, _)| *id)
             .collect();
-        own_threads.sort_by_key(|id| (principals[id].project, *id));
-        Answering { principals, successors, own_threads }
+        own_threads.sort_by_key(|id| (principals[id].project.ok(), *id));
+        let subject_not_read = principals.iter().filter(|(_, p)| p.subject.is_err()).map(|(id, _)| *id).min();
+        Answering { principals, successors, own_threads, subject_not_read }
     }
 
     /// Who answers for a question that `asker` asked, by the steps and the order [`Answerer`] gives.
-    pub fn answers_for(&self, asker: EntityId) -> Result<Answerer, AskerNotAmong> {
-        let asked_by = self.principals.get(&asker).ok_or(AskerNotAmong { asker })?;
-        if asked_by.at_work {
+    /// Each step is read before the next is taken, so a field that does not read ends them where the
+    /// answer hangs on it.
+    pub fn answers_for(&self, asker: EntityId) -> Result<Answerer, AnswererNotKnown> {
+        let asked_by = self.principals.get(&asker).ok_or(AnswererNotKnown::AskerNotAmong { asker })?;
+        if asked_by.at_work? {
             return Ok(Answerer::Asker(asker));
         }
-        if let Some(successor) = self.last_successor_at_work(asker) {
+        if let Some(successor) = self.last_successor_at_work(asker, asked_by)? {
             return Ok(Answerer::Successor(successor));
         }
-        let own_threads = self.own_threads_of_its_session(asked_by);
-        if let Some(own_thread) = own_threads.iter().copied().find(|id| self.is_at_work(*id)) {
-            return Ok(Answerer::OwnThread(own_thread));
+        let Some(subject) = asked_by.subject.as_ref().map_err(|not_read| *not_read)? else {
+            return Ok(Answerer::NoOne);
+        };
+        if subject::session_of(subject).is_none() {
+            return Ok(Answerer::NoOne);
         }
-        let successor = own_threads.into_iter().find_map(|id| self.last_successor_at_work(id));
-        Ok(successor.map_or(Answerer::NoOne, Answerer::OwnThreadsSuccessor))
-    }
-
-    fn is_at_work(&self, principal: EntityId) -> bool {
-        self.principals.get(&principal).is_some_and(|p| p.at_work)
+        let own_threads = self.own_threads_of_its_session(asked_by, subject)?;
+        for (id, own_thread) in &own_threads {
+            if own_thread.at_work? {
+                return Ok(Answerer::OwnThread(*id));
+            }
+        }
+        for (id, own_thread) in own_threads {
+            if let Some(successor) = self.last_successor_at_work(id, own_thread)? {
+                return Ok(Answerer::OwnThreadsSuccessor(successor));
+            }
+        }
+        // One whose subject does not read may be the own thread that was not found at work above.
+        match self.subject_not_read {
+            Some(principal) => Err(AnswererNotKnown::FieldNotRead { principal, field: PrincipalField::Subject }),
+            None => Ok(Answerer::NoOne),
+        }
     }
 
     /// The principal at the end of `principal`'s succession, which what would reach `principal`
-    /// reaches (`routing`), while it is at work.
-    fn last_successor_at_work(&self, principal: EntityId) -> Option<EntityId> {
-        self.successors.chain(principal).last().copied().filter(|last| self.is_at_work(*last))
+    /// reaches (`routing`), while it is at work; none where no one succeeded it, or the last that did
+    /// has retired.
+    fn last_successor_at_work(
+        &self,
+        principal: EntityId,
+        record: &Among,
+    ) -> Result<Option<EntityId>, AnswererNotKnown> {
+        record.succession?;
+        let Some(successor) = self.successors.chain(principal).last().copied() else { return Ok(None) };
+        let last = self.principals.get(&successor).ok_or(AnswererNotKnown::SuccessorNotAmong { successor })?;
+        last.succession?;
+        Ok(last.at_work?.then_some(successor))
     }
 
-    /// The principals of the own thread of the session `asked_by` worked in, those of its project
-    /// first; none for one bound to no agent of a session.
-    fn own_threads_of_its_session(&self, asked_by: &Among) -> Vec<EntityId> {
-        let Some(subject) = &asked_by.subject else { return Vec::new() };
-        let of_its_session = |id: &EntityId| {
-            self.principals[id].subject.as_deref().is_some_and(|own| subject::same_session(own, subject))
-        };
-        let (here, elsewhere): (Vec<EntityId>, Vec<EntityId>) = self
+    /// The principals of the own thread of the session `asked_by`, bound to `subject`, worked in, in
+    /// the order they are taken in.
+    fn own_threads_of_its_session(
+        &self,
+        asked_by: &Among,
+        subject: &str,
+    ) -> Result<Vec<(EntityId, &Among)>, AnswererNotKnown> {
+        let of_its_session = self
             .own_threads
             .iter()
-            .copied()
-            .filter(of_its_session)
-            .partition(|id| self.principals[id].project == asked_by.project);
-        [here, elsewhere].concat()
+            .map(|id| (*id, &self.principals[id]))
+            .filter(|(_, p)| matches!(&p.subject, Ok(Some(own)) if subject::same_session(own, subject)));
+        let (mut here, mut elsewhere) = (Vec::new(), Vec::new());
+        for (id, own_thread) in of_its_session {
+            let there = if own_thread.project? == asked_by.project? { &mut here } else { &mut elsewhere };
+            there.push((id, own_thread));
+        }
+        here.append(&mut elsewhere);
+        Ok(here)
     }
 }
