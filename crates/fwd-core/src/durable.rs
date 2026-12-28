@@ -67,10 +67,10 @@ pub async fn bind_all(root: &Context) -> Result<(), RetrievalError> {
 mod tests {
     use super::*;
     use crate::model::{PrincipalKind, PrincipalView, TaskView};
-    use crate::ops;
-    use crate::project_graph::{NodeGraph, ProjectGraph, ProjectRecord};
+    use crate::project_graph::{Followed, NodeGraph, ProjectGraph, ProjectRecord};
     use crate::project_work::{work_in, Checkout};
-    use ankurah::EntityId;
+    use crate::{naming, ops};
+    use ankurah::{EntityId, View};
     use ankurah_storage_sqlite::{register_id_bytes, SqliteStorageEngine};
     use rusqlite::{Connection, OpenFlags};
     use std::collections::BTreeSet;
@@ -112,9 +112,11 @@ mod tests {
     /// A daemon's store, after the work of its projects, defines the components that work writes, each
     /// with the properties written here, and holds each kind of record in the components written here, and
     /// so does the store once it is opened again, and once a daemon that starts later has hosted the same
-    /// projects and done the work of one that had none yet, which it renamed. `Ownership`, by which a
-    /// server that shares its node among people says whose a record is, is nowhere in it. Each project's
-    /// work goes through a graph got in another way.
+    /// projects and done the work of one that had none yet, which it renamed. Those lists are what the
+    /// work writes. A read defines the components it names as well: the reads done last define the two
+    /// that a migration alone writes, `FormerId` and `Migrated`, and write no record. `Ownership`, by which
+    /// a server that shares its node among people says whose a record is, is nowhere in the store, after
+    /// the work or after the reads. Each project's work goes through a graph got in another way.
     #[tokio::test]
     async fn a_daemons_store_holds_what_its_projects_work_writes_and_nothing_else() -> Result<()> {
         let dir = tempfile::tempdir()?;
@@ -191,6 +193,7 @@ mod tests {
 
         // A daemon that starts later finds each project it hosts there already.
         let ctx = again.context_async(DEFAULT_CONTEXT).await?;
+        let mut hosted = Vec::new();
         for ProjectRecord { record, uuid, name } in projects {
             let left = name == "left for later";
             let name = if left { "taken up" } else { &name };
@@ -200,9 +203,22 @@ mod tests {
                 work_in(&graph, &checkout).await?;
                 graph.rename("renamed while the daemon runs").await?;
             }
+            hosted.push(graph);
         }
         assert_eq!(definitions(&path)?, defined, "hosted again");
         assert_eq!(components_of_records(&path)?, kinds_of_record, "hosted again");
+
+        for graph in &hosted {
+            let principals: Vec<_> = ops::principals(graph).await?.iter().map(View::id).collect();
+            naming::Loaded::of(graph, &principals).await?;
+            let nothing = graph.follow_any(EntityId::random()).await?;
+            assert!(matches!(nothing, Followed::NotHeld), "no record has the id");
+        }
+        let mut read_too = defined.map(String::from).to_vec();
+        read_too.extend(["FormerId: former project record", "Migrated: migration"].map(String::from));
+        read_too.sort();
+        assert_eq!(definitions(&path)?, read_too, "read");
+        assert_eq!(components_of_records(&path)?, kinds_of_record, "read");
         Ok(())
     }
 
