@@ -18,3 +18,10 @@ fn a_table_whose_line_names_a_wrong_new_id_is_refused_with_that_line_and_no_othe
     assert_eq!((&*line.label, &*line.name), ("records.created", "by"));
     assert_eq!((line.table, line.linked), (Some(wrong), Some(right)));
 }
+
+#[test]
+fn a_table_that_is_right_and_not_this_crates_own_is_kept_as_it_was_given() {
+    let without_a_note: Vec<Line> = lines(TABLE).into_iter().filter(|line| line.label != "records.note").collect();
+    assert_ne!(without_a_note, lines(TABLE));
+    assert_eq!(Minted::of_lines(without_a_note.clone()).unwrap().lines, without_a_note);
+}
