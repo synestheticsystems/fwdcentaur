@@ -14,6 +14,8 @@
 //! another crate, which this one knows by the contract it keeps (`fwd_core::search_contract`). One piece
 //! of logic keeps the two indexes level with the store (`filling`).
 //!
+//! The tasks nearest to a sentence can say which scope it may belong to (`scope_vote`).
+//!
 //! fwd's index is this machine's list of projects (`fwd_core::project::Index`), so the one here is the
 //! search index and the other the vector index, in full, wherever one of them is named.
 //!
@@ -26,6 +28,7 @@ pub mod embedding;
 pub mod filling;
 #[cfg(test)]
 mod made_up_modules;
+pub mod scope_vote;
 pub mod search_index;
 mod word;
 
