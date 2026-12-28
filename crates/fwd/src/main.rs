@@ -1475,11 +1475,13 @@ enum MessageCommand {
     /// On the page of the asker's session (`fwd session view`) their questions stand in that order,
     /// each question under Waiting On You with its priority's mark before its title, a blocker's
     /// filled and red, so that they answer first what holds up work: say `now` for a question that
-    /// blocks your work, and lower it once it no longer does. Whoever asked the question sets it,
-    /// or an agent that succeeded its asker (`fwd principal add --succeeds`), and so does the
-    /// person it asks; anyone else is refused, and so is a message that asks no one. Once the
-    /// question has moved to another project with its task, its asker cannot yet set it by the
-    /// question's id; the person it asks can.
+    /// blocks your work, and lower it once it no longer does. Whoever answers for the question sets
+    /// it: its asker, while the asker is at work; once it has retired, the last agent that
+    /// succeeded it (`fwd principal add --succeeds`); and where none at work did, the own thread of
+    /// the asker's session, or the last agent that succeeded that. So does the person it asks;
+    /// anyone else is refused, and so is a message that asks no one. Once the question has moved to
+    /// another project with its task, whoever answers for it cannot yet set it by the question's
+    /// id; the person it asks can.
     #[command(after_long_help = "fwd message priority NlBXRW2Z now")]
     Priority {
         /// The question's id, or a notification id for the question behind it.
