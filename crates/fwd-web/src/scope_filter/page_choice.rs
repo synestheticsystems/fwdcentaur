@@ -832,8 +832,7 @@ mod tests {
                 assert_eq!(lists_by(current, opening), opening, "{} {kept:?}", here.hash());
             }
         }
-        // So it does where the read fails once the person has left for a page that lists nothing by scope,
-        // whose Ask box asks by the scope listed.
+        // So it does where the read fails once the person has left for a page that lists nothing by scope.
         let current = CurrentChoice::of(&Route::inbox(), Some(Scope(id(40))), |_| NamesNow::Failed);
         assert_eq!(super::settle(&Route::inbox(), current), Settle::ListForNow(Scope(id(40))));
         // "All scopes" and "no scope" are no record's id, and ask nothing.

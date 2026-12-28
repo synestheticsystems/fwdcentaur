@@ -30,7 +30,7 @@ use crate::page_state;
 use crate::referents::Models;
 use crate::request_row::RequestRow;
 use crate::route::{self, Route};
-use crate::scope_filter::ScopeChoice;
+use crate::scope_filter::PageScope;
 use crate::session::{self, graph};
 use crate::store;
 use crate::thread::{self, Hooks, Model, OpenQueries, ThreadState};
@@ -53,10 +53,10 @@ const HINT: &str = "Whose inbox this page shows: your own, or another principal'
 const LOADING_HINT: &str = "loading: Mark all read waits until the page holds the whole inbox";
 
 /// The Inbox of the principal `whose` names, from the route (`whose.rs`), or of the acting
-/// principal when it names none; `scope` is the header's scope choice, which the Ask box asks by
+/// principal when it names none; `scope` is the page's scope choice, which the Ask box asks by
 /// default (`ask.rs`).
 #[component]
-pub fn Inbox(whose: Memo<Option<String>>, scope: Memo<Option<ScopeChoice>>) -> impl IntoView {
+pub fn Inbox(whose: Memo<Option<String>>, scope: PageScope) -> impl IntoView {
     let found = whose::found(whose);
     let choose = Callback::new(|whose| route::go(Route::Inbox { whose }));
     move || {
@@ -73,12 +73,7 @@ type Toggle = Callback<(Section, bool)>;
 
 /// `whose`'s inbox, on a page acting as `me`, under the Ask box, which asks `scope` by default.
 #[component]
-fn InboxFor(
-    me: EntityId,
-    whose: EntityId,
-    scope: Memo<Option<ScopeChoice>>,
-    choose: Callback<Option<String>>,
-) -> impl IntoView {
+fn InboxFor(me: EntityId, whose: EntityId, scope: PageScope, choose: Callback<Option<String>>) -> impl IntoView {
     // A dismissed notification is gone from the page, so the query leaves it out rather than the
     // page holding and grouping every notification the principal was ever sent.
     let selection = with_id("recipient = ? AND status != 'dismissed'", whose).expect("static selection");
