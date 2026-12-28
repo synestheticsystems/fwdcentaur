@@ -5,7 +5,8 @@
 //! each of the five reads finds it: a list of its project's, a read by its id, one followed from
 //! another project, a live query, and the live read of the records a page names. A message of another
 //! project is neither made nor changed. The Commons' `Edited` and `Closed` come to a message at its
-//! first edit and its first resolving, each once. Two edits of a message at once leave it the mentions
+//! first edit and its first resolving, each once, and a look for its last edit that could not tell is an
+//! error. Two edits of a message at once leave it the mentions
 //! its text holds, and an edit that cannot look whether they do says that its text is written. What a
 //! sentence about a message is made from is read from whichever of the four holds it. A list of messages
 //! ends on the id, since a store hands them out in no order, the reads by what a message answers hold on
@@ -26,6 +27,7 @@ mod peers;
 mod two;
 
 use ankurah::changes::ChangeSet;
+use ankurah::error::RetrievalError;
 use ankurah::policy::DEFAULT_CONTEXT;
 use ankurah::proto::NodeRequestBody;
 use ankurah::signals::{Peek, Subscribe};
@@ -227,6 +229,31 @@ async fn the_first_edit_of_a_message_says_when_and_by_whom_and_a_later_one_says_
     let edited = t.alpha.component_of::<EditedView>(&read.0).await?;
     let printed = ops::json_of_message(&read, edited.as_ref())?;
     assert_eq!((&printed["edited"], &printed["edited_by"]), (&json!(7), &Value::Null));
+    Ok(())
+}
+
+/// A look for a message's last edit, made on the message with no read, as the page makes it while it draws,
+/// finds none on a message never edited alone. An edit is found with when and by whom, and one whose editor
+/// does not read is an error, as a look that failed is.
+#[tokio::test]
+async fn a_look_that_could_not_tell_a_messages_last_edit_is_not_one_that_found_it_never_edited() -> Result<()> {
+    let t = two().await?;
+    let id = posted(&t.alpha, t.ines, "Is the backof doubled?", None).await?;
+    let (placement, _): Whole = t.alpha.get(id).await?;
+    let look = || messages::last_edit_found(placement.cast());
+    assert_eq!(look()?, None, "never edited");
+    ops::edit_message(&t.alpha, t.ines, id, "Is the backoff doubled?").await?;
+    let edited = t.alpha.component_of::<EditedView>(&placement).await?.expect("edited");
+    assert_eq!(look()?, Some((edited.edited()?.unix_millis(), Some(t.ines))));
+
+    let trx = t.alpha.begin();
+    let by = trx.edit_part::<Edited>(&placement).await?.by()?;
+    by.backend.set(by.property, Some(ankurah::Value::Bool(true)));
+    trx.commit().await?;
+    let unread = look();
+    assert!(unread.is_err(), "its editor does not read: {unread:?}");
+    let failed = messages::last_edit_found(Err(RetrievalError::EntityNotFound(id)));
+    assert!(failed.is_err(), "the look failed: {failed:?}");
     Ok(())
 }
 

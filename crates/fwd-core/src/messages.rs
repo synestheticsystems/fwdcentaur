@@ -29,6 +29,7 @@ use crate::model::*;
 use crate::ops;
 use crate::project_graph::{Followed, ProjectGraph, ProjectTransaction};
 use crate::references;
+use ankurah::error::RetrievalError;
 use ankurah::property::{Json, PropertyAccessError, PropertyError, Ref};
 use ankurah::EntityId;
 use ankurah_commons::messaging::{Message, MessageView};
@@ -109,13 +110,27 @@ pub fn written_at(written: &CreatedView) -> Result<i64, PropertyAccessError> {
     Ok(written.created()?.unix_millis())
 }
 
-/// When a message's text was last changed, as its `Edited` says, in milliseconds since the Unix epoch, and
-/// by whom: its author, or an agent that succeeded its author, by whose name a reader knows whose words
-/// the text holds now. No one is named on a message last edited before 2026-09-30, when only its author
-/// edited one.
-pub fn last_edit(edited: &EditedView) -> Result<(i64, Option<EntityId>), PropertyAccessError> {
+/// When a message's text was last changed, in milliseconds since the Unix epoch, and by whom: its author,
+/// or an agent that succeeded its author, by whose name a reader knows whose words the text holds now. No
+/// one is named on a message last edited before 2026-09-30, when only its author edited one.
+pub type LastEdit = (i64, Option<EntityId>);
+
+/// The last edit of a message, as its `Edited` says.
+pub fn last_edit(edited: &EditedView) -> Result<LastEdit, PropertyAccessError> {
     let by = edited.by()?.map(|by| by.id().map_err(PropertyError::from)).transpose()?;
     Ok((edited.edited()?.unix_millis(), by))
+}
+
+/// The last edit of a message, by `look`, what looking on the message itself for its `Edited` gave, as the
+/// page looks while it draws and cannot wait for a read. None only where the message carries no `Edited`,
+/// and so was never edited: any other look that failed, and an edit that does not read, is an error, so
+/// that no reader takes an edited message for one never edited.
+pub fn last_edit_found(look: Result<EditedView, RetrievalError>) -> Result<Option<LastEdit>, PropertyAccessError> {
+    match look {
+        Ok(edited) => last_edit(&edited).map(Some),
+        Err(RetrievalError::MissingComponent { .. }) => Ok(None),
+        Err(unread) => Err(unread.into()),
+    }
 }
 
 /// `messages`, as a read gave them, in the order a list of them comes in: the one written first first,

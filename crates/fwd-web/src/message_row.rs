@@ -20,11 +20,9 @@ use crate::referents::{Child, Listing, Models};
 use crate::session::{self, graph};
 use crate::thread::{self, Actions, Editor, Hooks, Link, Model, Query, RowAt, Sending, ThreadState};
 use crate::{empty, fmt, references, steps, store};
-use ankurah::error::RetrievalError;
 use ankurah::property::PropertyAccessError;
 use ankurah::EntityId;
-use ankurah_commons::records::EditedView;
-use fwd_core::messages;
+use fwd_core::messages::{self, LastEdit};
 use fwd_core::model::{MessagePriority, MessageRoutingView, MessageStatus, PlacementView};
 use fwd_core::ops::{self, MessageContext};
 use fwd_core::{routing, rules};
@@ -153,28 +151,14 @@ fn successors_of(author: EntityId) -> Vec<EntityId> {
     routing::Successors::of(&store::principals()).chain(author)
 }
 
-/// When a message's text was last edited, in milliseconds since the Unix epoch, and by whom, as
-/// `messages::last_edit` gives it; none for one never edited.
-type LastEdit = Option<(i64, Option<EntityId>)>;
-
-/// The last edit of the message `message`. A message carries what says so only from its first edit on,
+/// The last edit of the message `message`; none for one never edited. A message carries what says so only from its first edit on,
 /// after the page has drawn it, and no query of the page names it. So it is looked for at each drawing,
 /// with no wait, since a drawing cannot wait and a component of the Commons is known by the ids it was
 /// minted with; and the closure this is read in runs again at any change to the message, its first edit
 /// among them.
-fn last_edit(message: &PlacementView) -> Result<LastEdit, PropertyAccessError> {
+fn last_edit(message: &PlacementView) -> Result<Option<LastEdit>, PropertyAccessError> {
     message.track();
-    edit_of(message.cast())
-}
-
-/// The last edit that `edited`, a look for what a message carries from its first edit on, found. Only a
-/// message that does not carry it was never edited; any other look that fails found nothing out.
-fn edit_of(edited: Result<EditedView, RetrievalError>) -> Result<LastEdit, PropertyAccessError> {
-    match edited {
-        Ok(edited) => messages::last_edit(&edited).map(Some),
-        Err(RetrievalError::MissingComponent { .. }) => Ok(None),
-        Err(unread) => Err(unread.into()),
-    }
+    messages::last_edit_found(message.cast())
 }
 
 /// `said`, what a message's row says beside its author, `author`, and after it the message's last edit.
@@ -185,7 +169,7 @@ fn edit_of(edited: Result<EditedView, RetrievalError>) -> Result<LastEdit, Prope
 fn with_edit(
     said: String,
     author: Option<EntityId>,
-    edit: Result<LastEdit, PropertyAccessError>,
+    edit: Result<Option<LastEdit>, PropertyAccessError>,
     name: impl FnOnce(EntityId) -> String,
     when: impl FnOnce(i64) -> String,
 ) -> String {
@@ -354,7 +338,7 @@ mod tests {
     }
 
     #[test]
-    fn a_row_says_that_an_edit_could_not_be_read_and_never_draws_its_message_as_unedited() {
+    fn a_row_says_when_and_by_whom_its_message_was_edited_and_that_an_edit_could_not_be_read() {
         let [me, you] = [1, 2].map(|b| EntityId::from_bytes([b; 32]));
         let row = |edit| {
             with_edit("5m ago".into(), Some(me), edit, |by| format!("@{}", by.to_bytes()[0]), |at| format!("at {at}"))
@@ -365,10 +349,5 @@ mod tests {
         assert_eq!(row(Ok(Some((7, Some(you))))), "5m ago · edited by @2, at 7");
         let unread = Err(PropertyAccessError::Property(PropertyError::Missing));
         assert_eq!(row(unread), "5m ago · its edit could not be read");
-
-        let never_edited = RetrievalError::MissingComponent { entity_id: me, model_id: you.into() };
-        assert_eq!(edit_of(Err(never_edited)), Ok(None));
-        let failed = edit_of(Err(RetrievalError::EntityNotFound(me)));
-        assert!(failed.is_err(), "a look that fails is not one that finds no edit: {failed:?}");
     }
 }
