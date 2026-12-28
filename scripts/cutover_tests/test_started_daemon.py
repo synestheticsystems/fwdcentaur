@@ -83,6 +83,6 @@ class RunsWhoseDaemonEnds(CutoverTest):
                     self.assert_undone(machine, Ended(script.returncode, said), undone(direction))
                     layout = machine.new if direction == "forward" else machine.old
                     self.assertEqual(machine.store_in(machine.path(incoming), layout)["notes"], ["written by a client"])
-                    self.assertIn(f"a daemon was started on {machine.path(incoming)}", said)
+                    self.assertIn(f"{machine.path(incoming)} was in place for a time", said)
                     self.assertIn("never remove it", said)
-                    self.assert_said_as_the_steps_by_hand_have_it("so a command can have written to it", said, "Look for what a command wrote")
+                    self.assert_said_as_the_steps_by_hand_have_it("was in place for a time, so a command can have written to it", said, "Look for what a command wrote")

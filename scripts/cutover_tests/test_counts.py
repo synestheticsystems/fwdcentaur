@@ -4,10 +4,9 @@ it stopped did, and no fault of the switch is the reason; and where the one to b
 import re
 
 from cutover_testing.case import CutoverTest
-from cutover_testing.machine import PROJECT
+from cutover_testing.machine import ANOTHER_PROJECT, PROJECT
 from cutover_testing.states import BEFORE_FORWARD, DIRECTIONS, NEW_PAIR, OLD_PAIR
 
-ANOTHER_PROJECT = "6fa459ea-ee8a-4ca4-894e-db77e160355e"
 COUNTS = r"tasks, relations, decisions \(4, 2, 1\)"  # of each project on a scratch machine, which all read its one store
 
 

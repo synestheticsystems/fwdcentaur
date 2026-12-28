@@ -58,8 +58,9 @@ def undo(machine, lifetime, progress, uninstall, resting_folder, incoming_folder
     folders.swap(machine.data, incoming_folder)
     progress.exchanged = False
     say(f"undone: what this run changed at {machine.data} and {machine.installed} is put back; the incoming folder is at {incoming_folder}")
+    # With no daemon too: a command registers a project by a write to the index alone.
+    say(f"{incoming_folder} was in place for a time, so a command can have written to it: move it aside if its name is needed, and never remove it")
     if progress.daemon is not None:
-        say(f"a daemon was started on {incoming_folder}, so a command can have written to it: move it aside if its name is needed, and never remove it")
         for log in sorted(incoming_folder.rglob("*.sqlite-wal")):
             say(f"{log} belongs with its database: the last of what the daemon wrote can be in this file alone, so the two stay together")
         say_where_its_log_is(incoming_folder)

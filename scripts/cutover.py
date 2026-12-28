@@ -81,11 +81,12 @@ does not open ends a `forward`.
 A failure, SIGINT, SIGTERM or SIGHUP up to step 8 undoes whatever was switched and ends the daemon
 this script started, so the next command starts the previous build's daemon on the previous folder.
 That daemon has --stop-wait seconds to end too, and is killed after that. A command can have reached
-that daemon before this script did, so the folder it served can hold a write that is nowhere else:
-it is moved aside when its name is needed, and never removed. A signal while the hop's tool works is
-passed on to the tool, and this script waits until the tool has cleaned up and ended, however long
-that takes; another signal kills the tool. Where that or anything else has killed it, this script
-says what the tool can have left at work and beside the data folder.
+that daemon before this script did, or have registered a project without one, so the folder that was in
+place meanwhile can hold a write that is nowhere else: it is moved aside when its name is needed, and
+never removed. A signal while the hop's tool works is passed on to the tool, and this script waits until
+the tool has cleaned up and ended, however long that takes; another signal kills the tool. Where that or
+anything else has killed it, this script says what the tool can have left at work and beside the data
+folder.
 Every call of fwd has a limit, since a command that hangs would else hold the locks for good. One that
 only reads is made again when it gives no answer, three times in all; one that can write is not.
 The hop's tool and its judge have none, since a limit would end one that is right and only slow. So

@@ -174,7 +174,7 @@ A `forward` that is run again is given another `--report`, and
 | `the lifetime lock at` a path `is held by another process` | either | The daemon ended as it was asked to, and another took its place before the script could. `pgrep -fl 'fwd daemon serve'` lists it. If `"$fwd" daemon status` answers, that is the installed build's daemon on the folder from before: run the same command again. If it does not answer, it can still be opening its projects, and a `kill` would cut that off: ask again for some minutes. Only if it never answers, `kill` the one that names this run's runtime folder. |
 | `the daemon it started exited with status` a number above zero, or `the daemon it started did not answer within` so many seconds | either | The build that was to come could not open its folder, or was too slow. The pair from before is in place again. The reason is at the end of the `daemon.log` that the script names in its last lines: in `$data.ankurah-0.10` after a `forward`, in `$data.c8df01cc` after a `back`. Read it before you run anything again. A command can have written to that folder: [look for what a command wrote](#look-for-what-a-command-wrote) there first. Neither folder is removed, and `$data.c8df01cc` is the original and keeps its name. If the daemon was only slow, run the same command again when the Mac is less busy: `--start-wait` gives it more than 120 seconds. If it refused its folder, the next run ends the same way: ask first. |
 | of that daemon, that it `exited with status -15`, `exited with status -9` or with another number below zero | either | A signal ended it, and the number is the signal's. -15 is a plain `kill`: most likely a session ran the `kill` line that a waiting `fwd` command prints while the daemon opens its projects. -9 is a `kill -9`, by a person or by a Mac that is short of memory. With these two the folder has no fault, and the log gives no reason. The pair from before is in place again. Tell the sessions not to run that line, [look for what a command wrote](#look-for-what-a-command-wrote), and run the same command again. With any other number the daemon broke off by itself: read its log as in the row above, and ask first. |
-| of that daemon, that it `exited with status 0` | either | It ended in order before the script had an answer from it, and neither folder has a fault. The `daemon.log` that the script names in its last lines says near its end what had it stop: `stop requested`, which is a `fwd daemon stop`, or a `fwd daemon start` or `fwd ui` that was to change on which network the daemon listens (`--lan`, `--loopback`); `terminated`, which is a plain `kill`; or `another daemon holds the lifetime lock`, with which it did not begin. The pair from before is in place again. Unless it was that lock, the daemon had begun to listen, so a session can well have written to its folder, which is not removed: [look for what a command wrote](#look-for-what-a-command-wrote) there. See that no session runs one of these commands until the next run is done, and run the same command again. |
+| of that daemon, that it `exited with status 0` | either | It ended in order before the script had an answer from it, and neither folder has a fault. The `daemon.log` that the script names in its last lines says near its end what had it stop: `stop requested`, which is a `fwd daemon stop`, or a `fwd daemon start` or `fwd ui` that was to change on which network the daemon listens (`--lan`, `--loopback`); `terminated`, which is a plain `kill`; or `another daemon holds the lifetime lock`, with which it did not begin. The pair from before is in place again. Either way a daemon can have served that folder, this one or the one that had the lock, so a session can well have written to it, and it is not removed: [look for what a command wrote](#look-for-what-a-command-wrote) there. See that no session runs one of these commands until the next run is done, and run the same command again. |
 | of a `store.sqlite-wal` or a `store-0.10.sqlite-wal`, that it `belongs with its database` | either | The daemon that the script started was ended before it had begun to listen, or was killed, and did not fold its newest writes into the store beside that file. This is no fault. Neither of the two is moved, copied or removed without the other. After a `back` they are in `$data.c8df01cc`, the original, and stay there: the daemon that the next `back` starts folds the log in. |
 | a command of `fwd` `had not ended after` so many seconds | either | A command that the script runs can hang under load. The script gives one that only reads 300 seconds and makes it three times (`READ_LIMIT` and `READ_TRIES` in `cutover_run/system/programs.py`), and the backup 1800 seconds, once (`BACKUP_LIMIT` in `cutover_run/steps/directions.py`). If it was the backup, [clear a stopped backup](#clear-a-stopped-backup). Then run the same command again. |
 | a command of `fwd`, or `ps`, that it `failed:` | either | It ended with an error, and its own words follow. One that only reads was made three times. Where it was the backup, `fwd` has removed what it had begun. Mend what the words name, such as a full disk or a `--backups` folder that cannot be written to, and run the same command again. If it ends so a second time, ask. |
@@ -318,8 +318,9 @@ fi
 
 ### Look for what a command wrote
 
-Where the script says that `a daemon was started on` a folder, `so a command can have written to it`, a session can take
-for written what is only in that folder. This tells whether there is such a write, and changes nothing in the folder.
+Where the script says of a folder that it `was in place for a time, so a command can have written to it`, a session can
+take for written what is only in that folder. This tells whether there is such a write in its store, and changes nothing
+in the folder.
 
 `<folder>` is that folder, by the name that it has now. `<before>` is its store as it was before the daemon: after a
 `forward`, the `store-0.10.sqlite` in the folder that the run was given as `--report`; after a `back`, the `store.sqlite`
@@ -340,14 +341,25 @@ look="$(mktemp -d)" &&
 It prints how many events the folder's store has and the earlier one lacks. Those of a model's definition are left out,
 since a daemon makes one by itself where its build has another name for a model.
 
-- `0`: no command wrote anything.
+- `0`: no command wrote a record.
 - Any other number: a session wrote. Ask those that ran a command of `fwd` while the script's daemon was at work, between
   `installed` and `undone` in what the script said. Once a run has ended with `done`, each looks whether its write is
   there, and makes it again where it is not. The folder is kept as it is.
 
+Two things that a command writes are not in the store, so the number says nothing of them. A project that one registered
+meanwhile (`fwd init`) is in the folder's own index, and it takes no daemon to register one:
+
+```sh
+diff "$data/projects.toml" "<folder>/projects.toml"
+```
+
+The binding of a checkout to a scope (`fwd scope attach-dir`) is in the folder's `projects/<project id>/checkouts.json`.
+A session that made one meanwhile looks with `"$fwd" checkouts`, in that checkout, whether it is there, and makes it
+again where it is not.
+
 ### Move a converted folder aside
 
-Where a daemon was started on it, [look for what a command wrote](#look-for-what-a-command-wrote) first.
+Where the script said that it `was in place for a time`, [look for what a command wrote](#look-for-what-a-command-wrote) first.
 
 ```sh
 if [ "$(head -c 15 "$data.ankurah-0.10/store.sqlite")" = "fwd store: stor" ]; then

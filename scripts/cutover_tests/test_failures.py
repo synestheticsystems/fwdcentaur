@@ -6,7 +6,7 @@ import shutil
 
 from cutover_run.hops import HOPS
 from cutover_testing.case import CutoverTest, IN_THE_UNDO, at, undone
-from cutover_testing.machine import PROJECT, SCRIPT, sha256
+from cutover_testing.machine import ANOTHER_PROJECT, PROJECT, SCRIPT, sha256
 from cutover_testing.states import BEFORE_FORWARD, CONVERTED, DIRECTIONS, FORWARD_COPIED, NEW_PAIR
 from cutover_testing.steps_by_hand import StepsByHand
 
@@ -71,6 +71,23 @@ class RunsThatFail(CutoverTest):
                     self.assert_undone(machine, ended, undone(direction))
                     self.assertEqual(index.read_text(), written)
                     StepsByHand(self, machine).run_again(direction)
+
+    def test_an_undo_says_that_the_folder_it_moves_away_can_hold_a_write_though_no_daemon_was_started(self):
+        for direction, taken, incoming in (("forward", "fwd.incoming", "data.new"), ("back", "fwd.new", "data.old")):
+            with self.subTest(direction=direction):
+                machine = self.switchable("ankurah-0.10", direction)
+
+                def register_a_project_and_take_a_name():
+                    with open(machine.data / "projects.toml", "a") as index:
+                        index.write(f'\n[[project]]\nid = "{ANOTHER_PROJECT}"\nname = "made up too"\n')
+                    machine.path(taken).touch()
+
+                ended = machine.cutover_while(direction, "rename", register_a_project_and_take_a_name)
+                self.assertEqual(ended.status, 1, ended.said)
+                self.assertNotIn("the daemon it started", ended.said)
+                self.assertIn(ANOTHER_PROJECT, (machine.path(incoming) / "projects.toml").read_text())
+                self.assertNotIn(ANOTHER_PROJECT, (machine.data / "projects.toml").read_text())
+                self.assertIn(f"{machine.path(incoming)} was in place for a time, so a command can have written to it", ended.said)
 
     def test_a_name_that_another_takes_after_the_look_is_left_to_it(self):
         for direction, name in (("forward", "fwd.incoming"), ("forward", "fwd.old"), ("back", "fwd.new")):

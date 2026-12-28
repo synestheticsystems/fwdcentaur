@@ -14,7 +14,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 SCRIPT = HERE.parent / "cutover.py"
-PROJECT = "1b4e28ba-2fa1-41d2-883f-0016d3cca427"
+PROJECT, ANOTHER_PROJECT = "1b4e28ba-2fa1-41d2-883f-0016d3cca427", "6fa459ea-ee8a-4ca4-894e-db77e160355e"
 DATABASE = b"SQLite format 3\0"
 PER_PROJECT = f"projects/{PROJECT}/project.sqlite"
 # Where each layout, by the name its folder rests under, keeps the store.
