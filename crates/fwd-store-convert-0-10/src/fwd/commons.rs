@@ -141,14 +141,17 @@ pub struct Minted {
 }
 
 impl Minted {
-    /// The one table there is, held to the linked Commons.
+    /// The table of the stores that this crate converts itself, held to the linked Commons.
     pub fn of_the_table() -> Result<Self, OfTwoCommits> {
-        Self::held_to_the_commons(table::lines(table::TABLE))
+        Self::of_lines(table::lines(table::TABLE))
     }
 
     /// `lines`, unless they and the linked Commons are of two commits, which would put values where nothing
     /// reads them. An id of the Commons that no line has says nothing of that: the old store had none of it.
-    fn held_to_the_commons(lines: Vec<Line>) -> Result<Self, OfTwoCommits> {
+    ///
+    /// It is also called from outside this crate, by a conversion of a store that another build wrote, which is
+    /// kept outside this repository and has a table of its own.
+    pub fn of_lines(lines: Vec<Line>) -> Result<Self, OfTwoCommits> {
         let mut differing = Vec::new();
         for line in &lines {
             let linked = match (line.of, line.road, linked_as(&line.label)) {

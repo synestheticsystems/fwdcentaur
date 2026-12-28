@@ -4,6 +4,9 @@
 //!
 //! What each holds is written down here and read from no old record. A nonce is a hash of what the event is
 //! about, and a time is one of the old store's, so that a second run on the same store makes the same events.
+//!
+//! [`refused`] and [`make`] are also called from outside this crate, by a conversion of a store that another
+//! build wrote, which is kept outside this repository.
 
 mod former_ids;
 mod holds;

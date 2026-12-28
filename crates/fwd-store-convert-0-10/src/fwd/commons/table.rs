@@ -1,7 +1,8 @@
-//! The definitions that the Commons had minted at the commit fwd was pinned to, with what each is called at
-//! the commit it is pinned to now. A minted definition has one id in every store, and that id changes with
-//! the stored format, so nothing in an old store says what the new one is: this table does. It was made by
-//! comparing the two commits' mints, holds for these two commits and no others, and is not edited by hand.
+//! The definitions that the Commons had minted at an earlier commit, with what each is called at the commit fwd
+//! is pinned to now. A minted definition has one id in every store, and that id changes with the stored format,
+//! so nothing in an old store says what the new one is: a table does. [`TABLE`] is the one for the commit fwd was
+//! pinned to before. It was made by comparing the two commits' mints, holds for these two commits and no others,
+//! and is not edited by hand. A store that was written at a third commit needs a table of its own.
 
 use ankurah::EntityId;
 
