@@ -2404,12 +2404,48 @@ pub async fn claim(graph: &ProjectGraph, by: EntityId, task: EntityId, scope: En
 /// new assignee, unless it is `by` (agents-and-inbox.md, rule 7). Setting the assignee it already
 /// has changes nothing.
 pub async fn assign(graph: &ProjectGraph, by: EntityId, task: EntityId, assignee: Option<EntityId>) -> Result<()> {
+    set_assignee(graph, by, task, assignee, None).await
+}
+
+/// [`assign`] by someone who takes the task for one that nobody is assigned, as the box on the page's
+/// task panel does: refused, naming who has the task, where someone was assigned meanwhile, so that an
+/// assignment its maker had not read yet is not written over. One of `or_assigned_to` is no such
+/// surprise, and `assignee` takes their place. Of two assignments written side by side, neither of which
+/// the other read, neither is refused.
+pub async fn assign_if_unassigned(
+    graph: &ProjectGraph,
+    by: EntityId,
+    task: EntityId,
+    assignee: EntityId,
+    or_assigned_to: &[EntityId],
+) -> Result<()> {
+    set_assignee(graph, by, task, Some(assignee), Some(or_assigned_to)).await
+}
+
+/// Sets a task's assignee for [`assign`] and [`assign_if_unassigned`]: over whoever has the task, or, with
+/// `only_over`, over no one but one of those.
+async fn set_assignee(
+    graph: &ProjectGraph,
+    by: EntityId,
+    task: EntityId,
+    assignee: Option<EntityId>,
+    only_over: Option<&[EntityId]>,
+) -> Result<()> {
     let view: TaskView = graph.get(task).await.context("that task")?;
     if let Some(a) = assignee {
         graph.get::<PrincipalView>(a).await.map_err(|_| anyhow!("{a} is not a person or an agent of this project"))?;
     }
-    if assignee_of(&view)? == assignee {
+    let has_it = assignee_of(&view)?;
+    if has_it == assignee {
         return Ok(());
+    }
+    if let (Some(has_it), Some(only_over)) = (has_it, only_over) {
+        if !only_over.contains(&has_it) {
+            bail!(
+                "task is assigned to {} already; unassign it first to assign someone else",
+                at_handle(graph, has_it).await?
+            );
+        }
     }
     let trx = graph.begin();
     let m = trx.edit(&view)?;

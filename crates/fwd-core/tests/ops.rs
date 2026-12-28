@@ -3071,6 +3071,46 @@ async fn a_step_lists_nothing_to_the_successor_of_a_threads_writer() -> Result<(
     Ok(())
 }
 
+/// Whoever assigns a task as one that nobody is assigned may not have read yet that someone was assigned
+/// it a moment before: that assignment stays, and the later one is refused, naming who has the task. It is
+/// made where nobody is assigned, and over an assignee the caller says it may take the place of.
+#[tokio::test]
+async fn an_assignment_for_an_unassigned_task_is_not_set_over_an_assignee_its_maker_did_not_know_of() -> Result<()> {
+    let graph = project().await?;
+    let c = cast(&graph).await?;
+    let unassigned = ops::create_task(&graph, c.daniel, task("A")).await?;
+    let assigned = ops::create_task(&graph, c.daniel, task("B")).await?;
+    ops::assign(&graph, c.daniel, assigned, Some(c.implementer)).await?;
+    let has = |task: EntityId| {
+        let graph = graph.clone();
+        async move {
+            let view = graph.get::<TaskView>(task).await?;
+            let by = serde_json::Value::from(view.context()?)[ops::ASSIGNED_BY_KEY].clone();
+            Ok::<_, anyhow::Error>((ops::assignee_of(&view)?, by))
+        }
+    };
+    let by = |principal: EntityId| serde_json::json!(principal.to_base64());
+
+    ops::assign_if_unassigned(&graph, c.daniel, unassigned, c.triage, &[]).await?;
+    assert_eq!(has(unassigned).await?, (Some(c.triage), by(c.daniel)), "nobody was assigned");
+
+    for known in [vec![], vec![c.daniel]] {
+        let refused = ops::assign_if_unassigned(&graph, c.triage, assigned, c.triage, &known).await;
+        assert_eq!(has(assigned).await?, (Some(c.implementer), by(c.daniel)), "the first assignment stays");
+        assert_eq!(
+            refused.unwrap_err().to_string(),
+            "task is assigned to @impl-alice already; unassign it first to assign someone else"
+        );
+    }
+    // Assigning whom the task has already changes nothing, whoever is known.
+    ops::assign_if_unassigned(&graph, c.triage, assigned, c.implementer, &[]).await?;
+    assert_eq!(has(assigned).await?, (Some(c.implementer), by(c.daniel)));
+
+    ops::assign_if_unassigned(&graph, c.triage, assigned, c.triage, &[c.daniel, c.implementer]).await?;
+    assert_eq!(has(assigned).await?, (Some(c.triage), by(c.triage)), "she was one it may take the place of");
+    Ok(())
+}
+
 /// Assignment is a field on the task (Daniel, 2026-09-28): set and cleared by `assign`, set by
 /// starting; a task assigned to someone is started by them alone; a person with no scope starts a
 /// task all the same; each scope a task is worked in is one `worked_in` relation, and a task may be
