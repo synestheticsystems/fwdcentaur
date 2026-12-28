@@ -37,7 +37,8 @@ script cannot tell such a one from a backup of another folder, and does not look
 
 forward:
    0. check that neither the runtime folder nor the installed fwd lies in a folder that is exchanged,
-      that every program runs and that every name this run needs is free, and print each
+      that every program runs and that every name this run needs is free, and print where the data
+      folder, the runtime folder and the installed fwd are, for whoever has to go on by hand, and each
       binary's SHA-256, which tells the two builds apart whatever they are named afterwards; then
       confirm that the daemon answering through the runtime folder serves the data folder (its
       command line names it) and that no other daemon serves it or the folder that is to take its place,
@@ -112,7 +113,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from cutover_run.hops import HOPS
 from cutover_run.machine import START_WAIT, STOP_WAIT, Machine, default_data_dir, default_runtime_dir
 from cutover_run.steps.directions import back, forward
-from cutover_run.words import in_words
+from cutover_run.words import in_words, say
 
 
 def main():
@@ -151,6 +152,7 @@ def main():
                     f"{path} lies in a folder that this run moves, and would move with it: have it outside the data folder and "
                     f"the two folders that rest beside it, and name that place with {option}"
                 )
+        say(f"the data folder is {machine.data}, the runtime folder {machine.runtime}, and the installed fwd {machine.installed}")
         if args.direction == "forward":
             forward(
                 machine, hop, args.staged.absolute(), args.converter.absolute(), args.backups.absolute(),

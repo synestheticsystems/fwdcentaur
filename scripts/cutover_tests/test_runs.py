@@ -7,7 +7,7 @@ from pathlib import Path
 
 from cutover_run.hops import HOPS
 from cutover_run.machine import files_beside_stores
-from cutover_testing.case import CutoverTest
+from cutover_testing.case import CutoverTest, at
 from cutover_testing.machine import PROJECT, sha256
 from cutover_testing.states import DIRECTIONS, NEW_PAIR, OLD_PAIR
 
@@ -35,6 +35,17 @@ class RunsThatEndWell(CutoverTest):
                     os.rename(machine.path("data.new"), machine.home / f"kept-after-the-{turn}")
                     machine.path("fwd.new").unlink()
 
+    def test_the_first_line_names_what_the_steps_by_hand_begin_with(self):
+        for direction in DIRECTIONS:
+            with self.subTest(direction=direction):
+                machine = self.switchable("ankurah-0.10", direction)
+                ended = machine.cutover(direction, at("rename", "before", "SIGKILL"))
+                self.assertRegex(ended.said, r"^\[[0-9:.]+\] the data folder is ")
+                named = {"the data folder is": machine.data, "the runtime folder": machine.runtime, "the installed fwd": machine.fwd}
+                for words, path in named.items():
+                    self.assertIn(f"{words} {path}", ended.said.splitlines()[0])
+                    self.assert_said_as_the_steps_by_hand_have_it(words, ended.said, "1. Name the paths")
+
     def test_what_tells_the_builds_and_the_projects_apart_is_said_before_the_daemon_is_stopped(self):
         for direction in DIRECTIONS:
             with self.subTest(direction=direction):
@@ -51,8 +62,6 @@ class RunsThatEndWell(CutoverTest):
                 for program in programs:
                     self.assertIn(f"SHA-256 {sha256(program)}  {program}\n", before)
                 self.assertIn(f"{PROJECT}: tasks, relations, decisions (4, 2, 1)", before)
-                self.assertIn(f"{machine.data} is now the incoming folder", ended.said)
-                self.assert_said_as_the_steps_by_hand_have_it("is now the incoming folder", ended.said, "1. Name the paths")
 
     def test_the_tool_is_called_with_what_its_hop_gives_it_while_both_locks_are_held(self):
         for hop, its in HOPS.items():

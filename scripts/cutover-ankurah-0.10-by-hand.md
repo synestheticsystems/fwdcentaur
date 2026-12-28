@@ -26,17 +26,16 @@ this order.
 ## 1. Name the paths
 
 Each command below is pasted into the shell in which these are set. `new_fwd` and `backups` are what
-the run was given as `--staged` and `--backups`; `scripts` is the folder of `cutover.py`, and `fwd` is what
-the run was given as `--installed`, if it was.
+the run was given as `--staged` and `--backups`, and `scripts` is the folder of `cutover.py`.
 
-`data` is the folder that the run itself names, where it says that it is `converting` that folder `into` another
-or that it `is now the incoming folder`. It need not be the standard one that stands below: the run takes it from
-`--data-dir`, or else from an `FWD_DATA_DIR` that its shell had. The runtime folder is the run's too. It came from
-`--runtime-dir`, or else from an `FWD_RUNTIME_DIR` of that shell: set and export `FWD_RUNTIME_DIR` to it. If the run
-had neither, `unset FWD_RUNTIME_DIR` and paste in a shell that has the run's `TMPDIR`, under which the folder is then.
+`data` and `fwd` are the ones that the run names in its first line, after `the data folder is` and
+`the installed fwd`. They need not be the standard ones that stand below: the run takes them from `--data-dir`, or
+else from an `FWD_DATA_DIR` that its shell had, and from `--installed`. The same line names `the runtime folder`: set
+and export `FWD_RUNTIME_DIR` to that one.
 
 Give each as a whole path, from `/` on. The first line leaves the folder in which the shell stands, since a
-command of `fwd` looks up the project of that folder and ends with an error where it cannot be told.
+command of `fwd` looks up the project of that folder and ends with an error where it cannot be told. So a command
+of `cutover.py` that is run again in this shell needs a whole path for each of its options too.
 
 ```sh
 cd /
