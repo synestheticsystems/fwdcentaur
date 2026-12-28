@@ -133,7 +133,7 @@ async fn attached(w: &World, actor: &Actor) -> Result<Vec<EntityId>> {
 }
 
 /// Whom `memory` is attached to by the attachments that stand, the first made first.
-async fn held_by(w: &World, memory: &PlacedMemory) -> Result<Vec<EntityId>> {
+async fn attached_to(w: &World, memory: &PlacedMemory) -> Result<Vec<EntityId>> {
     let standing = memories::standing(&w.widgets, memory).await?;
     standing.attached.iter().map(|r| Ok(r.to_id()?)).collect()
 }

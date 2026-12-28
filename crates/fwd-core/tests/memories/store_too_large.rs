@@ -14,7 +14,7 @@ async fn every_read_finds(w: &World, expected: &[&PlacedMemory], touched: usize)
     let project = memories::of_project(&w.widgets).await?;
     assert_eq!(BTreeSet::from_iter(project.listed.iter().map(|(m, _)| id(m))), ids, "of the project");
     for memory in expected {
-        assert_eq!(held_by(w, memory).await?, [w.sam], "where it stands");
+        assert_eq!(attached_to(w, memory).await?, [w.sam], "where it stands");
         let touches = memories::touches(&w.widgets, id(memory)).await?;
         assert_eq!(touches.len(), touched, "its touches");
         let start = fwd_core::rules::short_id(&id(memory));

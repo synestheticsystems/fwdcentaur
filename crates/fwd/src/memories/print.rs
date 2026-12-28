@@ -252,7 +252,7 @@ impl Printer<'_> {
         self.app.print(made_json(ops::json_of_relation(attachment)?))
     }
 
-    /// What `touch` answers: for each memory, the touch written, or the one that stands for it, when
+    /// What `touch` answers: for each memory, the touch written, or the one that covers it, when
     /// it was made and what for, and that this occasion was not written.
     pub(super) fn touched(&self, titles: &Titles, names: &Names, touches: &[Touch]) -> Result<()> {
         let mut said = Vec::with_capacity(touches.len());

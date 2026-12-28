@@ -69,8 +69,8 @@ async fn a_second_touch_within_the_hour_adds_none_and_one_after_it_adds_another(
     let covered = memory(&w.widgets, &lead, RETRY).await?;
     related_at(&w.widgets, RelationKind::TouchedBy, id(&covered), w.lead_in_relay, TEN).await?;
     let before = w.written().await?;
-    let (standing, written) = touch(&w, &lead, &covered, "the reconnect", TEN + HOUR - 1).await?;
-    assert_eq!((standing.to_id()?, written), (w.lead_in_relay, false));
+    let (covering, written) = touch(&w, &lead, &covered, "the reconnect", TEN + HOUR - 1).await?;
+    assert_eq!((covering.to_id()?, written), (w.lead_in_relay, false));
     assert_eq!(w.written().await?, before, "nothing was written");
     assert!(touch(&w, &sam, &covered, "the reconnect", TEN + 1).await?.1, "another agent's");
 
