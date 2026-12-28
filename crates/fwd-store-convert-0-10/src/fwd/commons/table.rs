@@ -47,10 +47,13 @@ pub enum Road {
     Dropped,
 }
 
-/// Every line of `table`.
+/// Every line of `table`. That one is missing is not seen here, nor by [`Minted::of_lines`](super::Minted::of_lines):
+/// [`known`](crate::fwd::former::known::known), [`Kinds::of`](crate::fwd::former::kinds::Kinds::of) and
+/// [`plan`](crate::fwd::plan::plan) each say which lines they look up without asking whether they are there.
 ///
 /// # Panics
-/// Where `table` is not of this form. A table is compiled in, and a test of its owner reads it.
+/// Where a line of `table` is not of the form that [`TABLE`] has. That one is compiled in, and a test reads it. One
+/// that is given from outside is neither, so whoever brings it needs such a test.
 pub fn lines(table: &str) -> Vec<Line> {
     table.lines().skip(1).map(|text| line(text).unwrap_or_else(|| panic!("no line of the table: {text:?}"))).collect()
 }

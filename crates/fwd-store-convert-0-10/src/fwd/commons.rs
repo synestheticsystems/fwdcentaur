@@ -149,9 +149,14 @@ impl Minted {
     /// `lines`, unless they and the linked Commons are of two commits, which would put values where nothing
     /// reads them. An id of the Commons that no line has says nothing of that: the old store had none of it.
     ///
-    /// What it does not look at is an old id, a declaration, a kind of edge, a property that the table says was
-    /// dropped or came under another label, and a line whose component the linked Commons does not have: whoever
-    /// brings a table holds those himself.
+    /// It holds new ids alone: those of the components that the linked Commons has, of their properties that kept
+    /// label and name, and of the properties that moved. It passes over a declaration, a kind of edge, a property
+    /// that the table says was dropped or came under another label, any other line whose component the linked
+    /// Commons does not have, and a line that is missing.
+    ///
+    /// It looks at no old id. That each belongs to its line and stands once is for the caller to establish: the
+    /// [`plan`](super::plan::plan) sends what is under an old id where its line says, and keeps one of two lines
+    /// that have the same.
     ///
     /// It is also called from outside this crate, by a conversion of a store that another build wrote, which is
     /// kept outside this repository and has a table of its own.

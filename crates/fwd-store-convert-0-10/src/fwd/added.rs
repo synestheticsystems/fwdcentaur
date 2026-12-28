@@ -26,8 +26,25 @@ use crate::carry::translation::Translation;
 
 pub use places::refused;
 
-/// Makes all of it for a store that [`refused`] says nothing of. Everything but a hold's comment, which has the
-/// time of the hold, bears `time`.
+/// Makes all of it. Everything but a hold's comment, which has the time of the hold, bears `time`.
+///
+/// It checks nothing of what it is given. A caller has done before what [`Conversion::of`](super::Conversion::of)
+/// does:
+/// - `own`, `kinds`, `holds` and `translation` are of one survey, and each record that `kinds` tells of is carried
+///   in `translation`.
+/// - [`refused`] gave nothing for them, and nothing else was refused on the way, what `kinds` and `holds` came with
+///   among it.
+/// - [`Expected::of`](super::expected::Expected::of) found nothing that fwd would miss.
+///
+/// Past a refusal it can succeed and make what fwd does not read as it is meant. A hold whose reason is blank
+/// stands among `holds` though it was refused, and gets a comment that says nothing. A component labelled
+/// `migrated` that is not fwd's mark is taken for it.
+///
+/// An error is only that Ankurah's own writer did not write a value as expected.
+///
+/// # Panics
+/// Where `own` lacks a definition that is written under, where the task of a hold has no project in `kinds`, and
+/// where `translation` has no new id for a definition or a record that the others name.
 pub fn make(
     own: &Own,
     kinds: &Kinds,

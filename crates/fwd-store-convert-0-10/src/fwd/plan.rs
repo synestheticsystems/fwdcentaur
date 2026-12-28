@@ -19,6 +19,9 @@ use crate::carry::translation::plan::{HoldsIds, Plan};
 pub use moves::moved_and_not_defined;
 
 /// The plan for `survey`, whose records of `not_carried` stay behind.
+///
+/// # Panics
+/// Where `minted` has no line for the component `cognition.intention`, or for its property `title` or `description`.
 pub fn plan(survey: &Survey, own: &Own, minted: &Minted, not_carried: &NotCarried) -> Plan {
     let mut holds_ids = HashMap::new();
     if let Some(serves) = own.property(Kind::Principal.component(), "serves") {
