@@ -52,10 +52,10 @@ forward:
       on), and look again for one of another
    4. back up the data folder with the installed fwd (`fwd admin backup`), the safety copy
    5. make the incoming folder <data>.<new> from the folder as it is on disk now, with the hop's
-      tool, and have the disk hold it, so that a loss of power leaves no name on a half-written
-      folder; then check that no file other than the stores changed meanwhile (a command can write
-      the project index or the anchors' cache without a daemon); if one did, stop with nothing
-      switched
+      tool, and have the disk hold it, so that a loss of power never leaves the data folder's name on
+      a half-written folder; then check that no file other than the stores changed meanwhile (a
+      command can write the project index or the anchors' cache without a daemon); if one did, stop
+      with nothing switched
    6. look once more for a daemon of another runtime folder, and exchange the folders in one rename;
       the old one then rests as <data>.<old>. Check there once more that no file other than the stores
       changed: what a command wrote after the last look is not in the folder that is in place now, so

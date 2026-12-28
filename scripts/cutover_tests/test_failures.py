@@ -23,7 +23,7 @@ class RunsThatFail(CutoverTest):
             for faults, converter_does, looked_up, goes_on, standing in (
                 ([("old", "backup-fails")], "", "failed:", " Error: nothing was backed up into ", BEFORE_FORWARD),
                 ([], "fails", "the conversion failed", ": this conversion is made to fail,\nfor a reason that has a line of its own", BEFORE_FORWARD),
-                ([], "edits-the-index-at-its-end", "these files changed during the conversion", ", so nothing is switched; run it again: projects.toml", CONVERTED),
+                ([], "edits-the-index-at-its-end", "these files changed while the incoming folder was made ready", ", so nothing is switched; run it again: projects.toml", CONVERTED),
                 ([("new", "refuses")], "", "the daemon it started exited with status", " 1", CONVERTED),
                 ([("new", "silent")], "", "the daemon it started did not answer within", " 1 s", CONVERTED),
             ):
@@ -44,7 +44,7 @@ class RunsThatFail(CutoverTest):
     def test_a_write_beside_the_stores_during_the_conversion_ends_a_run_that_is_only_made_again(self):
         for converter_does, words, standing in (
             ("edits-the-index", "is not as it was when the run began", BEFORE_FORWARD),
-            ("edits-the-index-at-its-end", "these files changed during the conversion", CONVERTED),
+            ("edits-the-index-at-its-end", "these files changed while the incoming folder was made ready", CONVERTED),
         ):
             with self.subTest(converter_does=converter_does):
                 machine = self.switchable("ankurah-0.10", "forward")
@@ -55,17 +55,22 @@ class RunsThatFail(CutoverTest):
                 machine.converter_does = ""
                 StepsByHand(self, machine).run_again("forward")
 
-    def test_a_project_registered_right_before_the_folders_are_exchanged_is_not_left_behind(self):
+    def test_a_write_to_the_index_once_the_incoming_folder_is_made_is_not_left_behind(self):
         for direction in DIRECTIONS:
-            with self.subTest(direction=direction):
-                machine = self.switchable("ankurah-0.10", direction)
-                index = machine.data / "projects.toml"
-                registered = index.read_text() + '\n[[project]]\nid = "2f4c9a31-0c8e-4b57-9d3e-6a1b7c2d8e90"\nname = "registered late"\n'
-                ended = machine.cutover_while(direction, "exchange", lambda: index.write_text(registered))
-                self.assertIn(": projects.toml\n", ended.said)
-                self.assert_has_a_row_by_hand(direction, "these files changed right before the folders were exchanged", ended.said)
-                self.assert_undone(machine, ended, undone(direction))
-                self.assertEqual(index.read_text(), registered)
+            for change, words in (
+                ("sync", "these files changed while the incoming folder was made ready"),
+                ("exchange", "these files changed right before the folders were exchanged"),
+            ):
+                with self.subTest(direction=direction, right_before=change):
+                    machine = self.switchable("ankurah-0.10", direction)
+                    index = machine.data / "projects.toml"
+                    written = index.read_text() + "# written late\n"
+                    ended = machine.cutover_while(direction, change, lambda: index.write_text(written))
+                    self.assertIn(": projects.toml\n", ended.said)
+                    self.assert_has_a_row_by_hand(direction, words, ended.said)
+                    self.assert_undone(machine, ended, undone(direction))
+                    self.assertEqual(index.read_text(), written)
+                    StepsByHand(self, machine).run_again(direction)
 
     def test_a_name_that_another_takes_after_the_look_is_left_to_it(self):
         for direction, name in (("forward", "fwd.incoming"), ("forward", "fwd.old"), ("back", "fwd.new")):

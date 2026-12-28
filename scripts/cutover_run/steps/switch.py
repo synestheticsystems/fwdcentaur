@@ -45,11 +45,11 @@ def switch(machine, hop, count, back_up, make_incoming, install, uninstall, rest
         back_up()
         snapshot = files_beside_stores(machine.data)
         make_incoming()
-        folders.sync(incoming_folder)  # before the last look below: it takes time, in which a command can write
+        folders.sync(incoming_folder)  # before the look below: it takes time, in which a command can write
         now = files_beside_stores(machine.data)
         changed = what_changed(snapshot, now)
         if changed:
-            raise Failure(f"these files changed during the conversion, so nothing is switched; run it again: {changed}")
+            raise Failure(f"these files changed while the incoming folder was made ready, so nothing is switched; run it again: {changed}")
         machine.refuse_other_daemons(in_place_by_turns)
         with signals.uninterrupted():
             folders.swap(machine.data, incoming_folder)
