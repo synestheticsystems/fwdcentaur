@@ -44,7 +44,7 @@ pub struct Share {
 pub enum Standing {
     /// It is the searcher's project.
     Project,
-    /// It is one of its scopes.
+    /// It is one of its scopes, or a scope that is attached to its session.
     Scope,
     /// It is active in its session, which holds it.
     Active,
@@ -111,8 +111,11 @@ impl<'a> StandsOn<'a> {
         }
         let mut pointed_at: HashMap<String, Vec<Link>> = HashMap::new();
         for thing in searcher.active() {
-            let waits = searcher.waits_on_the_person_for(thing.record);
-            let standing = if waits { Standing::WaitsOnThePerson } else { Standing::Active };
+            let standing = match thing.kind {
+                _ if searcher.waits_on_the_person_for(thing.record) => Standing::WaitsOnThePerson,
+                SearchedKind::Scope => Standing::Scope,
+                _ => Standing::Active,
+            };
             own.entry(thing.record).or_insert(standing);
             for tie in index.own_ties_of(thing.record)? {
                 let link = Link { from: thing.record, by: tie.kind, is_out: is_a_link_out(thing.kind, tie.kind) };
@@ -166,17 +169,18 @@ impl<'a> StandsOn<'a> {
 
     /// How an active thing links the searcher to `thing`, one other than `record`, whose row is `indexed`, and
     /// other than what that one is on. A link that is none out is told only where it leads to one of
-    /// these two, or to the scope that an active task is worked in. What the session holds is named before
-    /// what it waits on the person for.
+    /// these two, or to the scope that an active task is worked in. Of the links out, and of the others,
+    /// one from what the session holds is named before one from what it waits on the person for: the reader
+    /// has the first at hand.
     fn by_a_link(&self, thing: &str, record: &str, indexed: &IndexedRecord) -> Option<Standing> {
         let on = indexed.on_record.as_deref();
         let links = || self.pointed_at.get(thing).into_iter().flatten();
         let anothers = || links().filter(|link| link.from != record && Some(link.from) != on);
-        if let Some(Link { from, by, .. }) = anothers().find(|link| link.is_out) {
+        let is_waited_for = |link: &&Link<'_>| self.own.get(link.from) == Some(&Standing::WaitsOnThePerson);
+        if let Some(Link { from, by, .. }) = anothers().filter(|link| link.is_out).min_by_key(is_waited_for) {
             return Some(Standing::OneLinkOut { from: from.to_string(), by: *by });
         }
         let is_told = |link: &&Link<'_>| thing == record || Some(thing) == on || link.by == TieKind::WorkedIn;
-        let is_waited_for = |link: &&Link<'_>| self.own.get(link.from) == Some(&Standing::WaitsOnThePerson);
         let Link { from, by, .. } = anothers().filter(is_told).min_by_key(is_waited_for)?;
         Some(Standing::Tied { from: from.to_string(), by: *by })
     }

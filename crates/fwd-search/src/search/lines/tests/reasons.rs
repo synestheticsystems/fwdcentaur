@@ -203,6 +203,75 @@ fn the_scope_of_a_task_that_the_session_waits_on_the_person_for_is_not_called_th
 }
 
 #[test]
+fn a_scope_that_is_attached_to_the_session_is_called_the_searchers_with_its_id() -> Tested {
+    let mut quay = Quay::new()?;
+    quay.scope("scope-sails", "Sails")?;
+    quay.task("beside00", "A net")?;
+    quay.work_in("beside00", "scope-sails")?;
+    for (comes_by, whose_it_is, beside) in [
+        (ComesBy::Searcher, "held by you; your scope", "your scope scope-sa"),
+        (
+            ComesBy::Agent("quay-builder"),
+            "held in your session by quay-builder; your scope",
+            "your session's scope scope-sa",
+        ),
+        // What the session waits on the person for it does not hold.
+        (
+            ComesBy::WaitsOnThePerson,
+            "your session waits on the person for it; not your scope",
+            "scope Sails, not yours; worked in the person's pending scope scope-sa",
+        ),
+    ] {
+        let attached = [ActiveThing { comes_by, ..thing("scope-sails", SearchedKind::Scope) }];
+        let lines = quay.lines(&quay.answer("net sails", &lead(&[], &attached), &options())?)?;
+        assert_eq!(line_of(&lines, "scope-sa"), format!("scope-sa scope active · {whose_it_is}: Sails"));
+        assert_eq!(line_of(&lines, "beside00"), format!("beside00 task open · {beside}: A net"));
+    }
+    Ok(())
+}
+
+#[test]
+fn only_the_scope_the_searcher_stands_in_is_called_so_without_its_id() -> Tested {
+    let mut quay = Quay::new()?;
+    for (id, title) in [("scope-lanterns", "Lanterns"), ("scope-sails", "Sails"), ("ropescope", "Ropes")] {
+        quay.scope(id, title)?;
+    }
+    for (id, worked_in, mentions) in [
+        ("holds-in", &["scope-lanterns"][..], None),
+        ("attached", &["scope-sails"], None),
+        ("in-twoof", &["scope-sails", "ropescope"], None),
+        ("in-bothh", &["scope-sails", "scope-lanterns"], None),
+        ("mentions", &[], Some("scope-lanterns")),
+        ("mentionz", &[], Some("scope-sails")),
+        ("namesone", &["scope-sails"], Some("scope-lanterns")),
+    ] {
+        quay.task(id, "A net")?;
+        for scope in worked_in {
+            quay.work_in(id, scope)?;
+        }
+        if let Some(scope) = mentions {
+            quay.relate("mention", id, scope)?;
+        }
+    }
+    let attached = ["scope-sails", "ropescope"].map(|scope| thing(scope, SearchedKind::Scope));
+    let all = SearchOptions { limit: 50, ..options() };
+    let lines = quay.lines(&quay.answer("net", &lead(&["scope-lanterns"], &attached), &all)?)?;
+    for (reference, why) in [
+        ("holds-in", "your scope"),
+        ("attached", "your scope scope-sa"),
+        ("in-twoof", "your scope scope-sa; worked in your scope ropescop"),
+        // The one that the searcher stands in is the nearest, whichever the record has first.
+        ("in-bothh", "your scope; worked in your scope scope-sa"),
+        ("mentions", "in no scope; mentions your scope"),
+        ("mentionz", "in no scope; mentions your scope scope-sa"),
+        ("namesone", "your scope scope-sa; mentions your scope"),
+    ] {
+        assert_eq!(line_of(&lines, reference), format!("{reference} task open · {why}: A net"));
+    }
+    Ok(())
+}
+
+#[test]
 fn a_decision_says_which_scope_it_governs() -> Tested {
     let mut quay = Quay::new()?;
     quay.scope("scope-lanterns", "Lanterns")?;
@@ -343,6 +412,38 @@ fn what_a_record_is_near_is_a_second_reason_and_never_a_third() -> Tested {
         let lines = quay.lines(&answer)?;
         assert_eq!(line_of(&lines, "ropelant"), format!("ropelant task open · in no scope; {reasons}: {near}"));
     }
+    Ok(())
+}
+
+#[test]
+fn the_tie_to_a_scope_that_the_line_has_said_the_session_has_a_task_in_comes_after_what_the_record_is_near() -> Tested {
+    let mut quay = at_work()?;
+    let near = "rope rope rope lantern";
+    for (id, text) in [("lant0000", "lantern"), ("lantsail", "lantern sail sail"), ("ropelant", near)] {
+        quay.task(id, text)?;
+        quay.put_vector(id, SearchedKind::Task, text)?;
+    }
+    quay.put_vector("workMine-task", SearchedKind::Task, near)?;
+    quay.scope("scope-sails", "Sails")?;
+    for task in ["workMine-task", "ropelant"] {
+        quay.work_in(task, "scope-sails")?;
+    }
+    let leaning = SearchOptions { lean: 0.9, dial: 0.0, ..options() };
+    let of = |quay: &mut Quay| -> Result<String, Box<dyn std::error::Error>> {
+        let answer = quay.answer_by_likeness("lantern", &lead(&[], &WORK[..1]), &leaning)?;
+        Ok(line_of(&quay.lines(&answer)?, "ropelant"))
+    };
+    let place = "ropelant task open · scope Sails, where your session has a task";
+    assert_eq!(
+        of(&mut quay)?,
+        format!("{place}; near your task workMine; worked in scope Sails, as your task workMine is: {near}")
+    );
+    // What the record shares comes before both, and what it is near takes the room that is left.
+    quay.relate("cites", "ropelant", "decision-12")?;
+    assert_eq!(
+        of(&mut quay)?,
+        format!("{place}; cites D12, as your task workMine does; near your task workMine: {near}")
+    );
     Ok(())
 }
 

@@ -106,6 +106,29 @@ fn a_record_in_the_scope_of_a_task_of_the_session_is_tied_to_it_by_that_and_is_n
 }
 
 #[test]
+fn the_searcher_stands_on_a_scope_that_is_attached_to_its_session_as_on_one_it_is_in() -> Tested {
+    let mut scratch = with_tasks(&["task-a", "beside"])?;
+    with_others(&mut scratch, 20)?;
+    scratch.hand_in(&made_up::scope("scope-quay", "Quay"))?;
+    scratch.relate("worked_in", "beside", "scope-quay")?;
+    let shares = |searcher: &Searcher<'_>| -> Result<Vec<Share>, Box<dyn std::error::Error>> {
+        let ordered = order(&scratch, &by_words(&["task-a", "beside"]), searcher, &everything())?;
+        assert_eq!(records(&ordered.lines), ["beside", "task-a"]);
+        Ok(line(&ordered, "beside").shares.clone())
+    };
+    let in_it = shares(&unbound(&["scope-quay"]))?;
+    assert_eq!(in_it.iter().map(|share| &share.standing).collect::<Vec<_>>(), [&Standing::Scope]);
+    let attached = |comes_by| [ActiveThing { comes_by, ..thing("scope-quay", SearchedKind::Scope) }];
+    for comes_by in [ComesBy::Searcher, ComesBy::Agent("quay-builder")] {
+        assert_eq!(shares(&with_active(&attached(comes_by)))?, in_it, "{comes_by:?}");
+    }
+    // One that the session waits on the person for is none of its own.
+    let waited_for = shares(&with_active(&attached(ComesBy::WaitsOnThePerson)))?;
+    assert_eq!(waited_for[0].standing, Standing::WaitsOnThePerson);
+    Ok(())
+}
+
+#[test]
 fn a_scope_that_every_record_in_reach_holds_in_is_shared_and_lifts_nothing() -> Tested {
     let mut scratch = with_tasks(&["task-a", "task-b"])?;
     for task in ["task-a", "task-b"] {

@@ -7,7 +7,7 @@ mod what_is_shared;
 
 use super::*;
 use crate::search::made_up::{by_number, by_words, holds, lead, ranked, records, thing, unbound, with_active};
-use crate::search::order::lift::Standing;
+use crate::search::order::lift::{Share, Standing};
 use crate::search::searcher::{ActiveThing, ComesBy, HeldBy};
 use crate::search_index::handed_in::record::VersionedRecord;
 use crate::search_index::made_up::{self, About, Scratch, Tested};

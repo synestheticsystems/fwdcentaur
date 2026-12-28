@@ -17,11 +17,12 @@
 //! changed waits, and no batch that is on its way writes the vector of a text that is no longer there.
 //!
 //! A sweep is as whole as what was read for it. fwd hears of changes by Ankurah's live queries, and a live
-//! query that is being opened reads the store before it is registered for changes. What is committed in
-//! between is neither among its rows nor told to it afterwards, and nothing says so. So whoever keeps the
-//! indexes opens its live queries before the daemon listens, while nothing writes, and has one that it opens
-//! later read the store a second time before the sweep. Nothing of fwd's rests on a first sweep that reads
-//! only what a live query holds.
+//! query that is being opened reads its rows from the store first and is registered for changes after. What is
+//! committed in between is neither among its rows nor told to it afterwards, and nothing says so, so the
+//! indexes would go without it. Whoever keeps them has to know, then, whether anything could write while its
+//! live queries opened. A first sweep rests on the live queries alone only where nothing could, as in a daemon
+//! that opens them before it takes its first connection. Where others could, a second read of the store, made
+//! once the queries are open, comes first.
 //!
 //! A model takes its time, so a batch goes in three steps, and nothing is held during the second:
 //!

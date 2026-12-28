@@ -192,12 +192,14 @@ pub(super) fn of_another_project(project: &str) -> String {
     format!("project {project}, not yours")
 }
 
-/// Where a record holds: in the scopes of the titles `scopes`, the first of which is `whose`. Of a scope
-/// itself it is said whose that one is.
+/// Where a record holds: in the scopes of the titles `scopes`, the first of which is `whose`. One that is
+/// attached to the session is called there as an active thing is ([`active_thing`]). Of a scope itself it is
+/// said whose that one is.
 pub(super) fn where_it_holds(kind: SearchedKind, whose: WhoseScope, scopes: &[String]) -> Option<String> {
     let scope = match (whose, scopes) {
         (WhoseScope::Searchers, _) => Some(YOUR_SCOPE.to_owned()),
         (_, []) => None,
+        (WhoseScope::Attached, [called, ..]) => Some(called.clone()),
         (WhoseScope::OfATask, [one]) => Some(format!("scope {one}, where your session has a task")),
         (WhoseScope::OfATask, [first, more @ ..]) => {
             Some(format!("scope {first}, where your session has a task, and {} more", more.len()))
@@ -209,7 +211,7 @@ pub(super) fn where_it_holds(kind: SearchedKind, whose: WhoseScope, scopes: &[St
         // An intention is assigned to a session and holds in no scope at all.
         (SearchedKind::Intention, _) => None,
         (SearchedKind::Scope, _) => Some(match whose {
-            WhoseScope::Searchers => YOUR_SCOPE.to_owned(),
+            WhoseScope::Searchers | WhoseScope::Attached => YOUR_SCOPE.to_owned(),
             WhoseScope::OfATask => "your session has a task in it".to_owned(),
             WhoseScope::Others => format!("not {YOUR_SCOPE}"),
         }),
@@ -445,6 +447,7 @@ mod tests {
         }
         for (whose, said) in [
             (WhoseScope::Searchers, "your scope"),
+            (WhoseScope::Attached, "your scope"),
             (WhoseScope::OfATask, "your session has a task in it"),
             (WhoseScope::Others, "not your scope"),
         ] {

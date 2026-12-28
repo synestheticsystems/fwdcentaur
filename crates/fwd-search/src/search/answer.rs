@@ -41,8 +41,8 @@ pub struct Asked {
     pub(crate) scopes_of_its_tasks: Vec<String>,
     /// Whom the search took the searcher to be, and none when no session is known for it.
     pub searcher: Option<String>,
-    /// Who of the session holds each of its active things, by the thing's id. What it waits on the
-    /// person for is not among them.
+    /// Who of the session holds each of its scopes and its active things, by the thing's id. What it waits on
+    /// the person for is not among them.
     pub(crate) held: Vec<(String, HeldBy)>,
     /// How many things of each kind the session holds that are active.
     pub active: Vec<(SearchedKind, usize)>,
@@ -60,17 +60,19 @@ impl Asked {
         reach_from(&self.project, self.every_project)
     }
 
-    /// Who of the session holds the active thing `record`, and none for one it waits on the person for.
+    /// Who of the session holds the scope or the active thing `record`, and none for one it waits on the person
+    /// for.
     pub(crate) fn held_by(&self, record: &str) -> Option<&HeldBy> {
         self.held.iter().find(|(held, _)| held == record).map(|(_, by)| by)
     }
 
     /// Whose the scope `scope` is, as far as the search knows.
     pub(crate) fn whose_scope(&self, scope: &str) -> WhoseScope {
-        let is_among = |scopes: &[String]| scopes.iter().any(|one| one == scope);
-        if is_among(&self.scopes) {
+        if self.scopes.iter().any(|one| one == scope) {
             WhoseScope::Searchers
-        } else if is_among(&self.scopes_of_its_tasks) {
+        } else if self.held_by(scope).is_some() {
+            WhoseScope::Attached
+        } else if self.scopes_of_its_tasks.iter().any(|one| one == scope) {
             WhoseScope::OfATask
         } else {
             WhoseScope::Others
@@ -83,6 +85,8 @@ impl Asked {
 pub(crate) enum WhoseScope {
     /// The searcher stands in it.
     Searchers,
+    /// It is attached to the session, which can have several so, and is the searcher's as well.
+    Attached,
     /// It is none of those, and a task that the session holds is worked in it.
     OfATask,
     /// Nothing the session holds is worked in it.

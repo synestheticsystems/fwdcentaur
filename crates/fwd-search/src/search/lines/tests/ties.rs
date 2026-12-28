@@ -149,6 +149,27 @@ fn what_a_question_of_the_session_is_about_and_what_waits_on_the_person_are_call
 }
 
 #[test]
+fn a_link_out_of_what_the_session_holds_is_named_before_one_of_what_it_waits_on_the_person_for() -> Tested {
+    let mut quay = at_work()?;
+    quay.relate("cites", "needed00-task", "decision-12")?;
+    quay.task("also-cit", "A net")?;
+    quay.relate("cites", "also-cit", "decision-12")?;
+    let waits = ActiveThing { comes_by: ComesBy::WaitsOnThePerson, ..thing("needed00-task", SearchedKind::Task) };
+    for (active, whose) in [
+        (&[waits, WORK[0]][..], "your task workMine"),
+        (&[WORK[0], waits], "your task workMine"),
+        (&[waits], "the person's pending task needed00"),
+    ] {
+        let lines = quay.lines(&quay.answer("net", &lead(&[], active), &options())?)?;
+        assert_eq!(
+            line_of(&lines, "also-cit"),
+            format!("also-cit task open · in no scope; cites D12, as {whose} does: A net")
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn a_record_the_session_waits_on_the_person_for_says_so() -> Tested {
     let mut quay = at_work()?;
     quay.task("waited00", "A net")?;
