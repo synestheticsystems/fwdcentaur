@@ -81,7 +81,7 @@ fn the_vector_index_is_asked_twice_however_much_is_active() -> Tested {
     let mut indexes = Indexes::with(&LANTERNS_AND)?;
     let active = LANTERNS_AND.map(|(id, _)| holds(id));
     indexes.search("lantern", &with_active(&active), &SearchOptions::default())?;
-    assert_eq!(indexes.vectors.asked.get(), 2);
+    assert_eq!(indexes.vectors.asked.borrow().len(), 2);
     Ok(())
 }
 
@@ -95,12 +95,12 @@ fn with_the_lean_at_nothing_the_vector_index_is_asked_once_and_for_no_vector() -
         indexes.search("lantern", &with_active(&active), &SearchOptions { lean: 0.0, ..Default::default() })?;
     indexes.vectors.breaks_after.set(None);
     assert!(answer.likeness_off.is_none(), "{:?}", answer.likeness_off);
-    assert_eq!(indexes.vectors.asked.get(), 1);
+    assert_eq!(indexes.vectors.asked.borrow().len(), 1);
     assert_eq!(answer.asked.leaned_toward, []);
 
-    indexes.vectors.asked.set(0);
+    indexes.vectors.asked.borrow_mut().clear();
     indexes.search("lantern", &unbound(&["a scope with no vector"]), &SearchOptions::default())?;
-    assert_eq!(indexes.vectors.asked.get(), 1, "nor with nothing to lean toward");
+    assert_eq!(indexes.vectors.asked.borrow().len(), 1, "nor with nothing to lean toward");
     Ok(())
 }
 

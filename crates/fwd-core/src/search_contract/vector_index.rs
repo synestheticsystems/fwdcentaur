@@ -74,6 +74,11 @@ pub trait NearestVectors {
     /// from 1. It is given a vector and not a query's words, so that one search can ask from two
     /// points.
     ///
+    /// None of `left_out`, which are ids, is among them: the index leaves those out by itself. The list may
+    /// then be shorter than `within.at_most`, and empty at the worst, and its ranks still run from 1
+    /// without a gap. An index never asks its database for more than `at_most` to make up for them, and
+    /// never widens its walk: a longer ask is a wider walk, whose cost would grow with what is left out.
+    ///
     /// It refuses by itself when it may not be asked, and when `made_by`, the fingerprint of what made
     /// `to`, is not that of the vectors it holds. It looks at both in the read that compares: since
     /// [`Self::state`] was asked it may have been emptied, or filled for another model.
@@ -82,7 +87,8 @@ pub trait NearestVectors {
         to: &Vector,
         made_by: &Fingerprint,
         within: CandidateBounds<'_>,
-    ) -> Result<Vec<Candidate>, VectorIndexError>;
+        left_out: &[&str],
+    ) -> Result<Nearest, VectorIndexError>;
 
     /// The vector of a record, and none for one that it does not hold or that has none.
     ///
@@ -90,6 +96,17 @@ pub trait NearestVectors {
     /// the read that finds the vector, when `made_by`, the fingerprint of those, is not that of the
     /// vectors it holds.
     fn vector_of(&self, record: &str, made_by: &Fingerprint) -> Result<Option<Vector>, VectorIndexError>;
+}
+
+/// What a vector index gives of the records nearest to a vector.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Nearest {
+    /// The records, the nearest first.
+    pub candidates: Vec<Candidate>,
+    /// How many records with a vector the index holds within the bounds, less those that were left out. An
+    /// index counts them and never estimates. By this a list that came back shorter than it could have is
+    /// told from one of a small set: `at_most` or this many could have come, whichever is fewer.
+    pub in_reach: usize,
 }
 
 /// The facts of a record's vector: which record it is of, which text it is made from, and the two that a

@@ -40,8 +40,8 @@ impl Indexes {
     fn near_lanterns(&self, project: &str) -> Result<Vec<String>, Box<dyn std::error::Error>> {
         let query = crate::embedding::embed_query(&mut CountsWords::new("counts"), "lanterns")?.ok_or("a vector")?;
         let bounds = CandidateBounds::of(SearchReach::of(project));
-        let near = self.vectors.nearest(&query.vector, &query.made_by, bounds)?;
-        Ok(near.into_iter().map(|candidate| candidate.record).collect())
+        let near = self.vectors.nearest(&query.vector, &query.made_by, bounds, &[])?;
+        Ok(near.candidates.into_iter().map(|candidate| candidate.record).collect())
     }
 }
 

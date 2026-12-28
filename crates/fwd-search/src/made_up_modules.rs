@@ -6,7 +6,7 @@ use fwd_core::search_contract::embedded_text::TextHash;
 use fwd_core::search_contract::embedder::{EmbedError, Embedder, Fingerprint};
 use fwd_core::search_contract::vector::Vector;
 use fwd_core::search_contract::vector_index::{
-    FillVectorIndex, NearestVectors, RecordVector, VectorFacts, VectorIndexError, VectorIndexState,
+    FillVectorIndex, Nearest, NearestVectors, RecordVector, VectorFacts, VectorIndexError, VectorIndexState,
 };
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
@@ -84,15 +84,19 @@ impl Embedder for CountsWords {
 }
 
 /// A vector index in memory that compares a query with every vector, however many it holds, which a real
-/// one may do only while they are few. It is filled through a reference, so that a test can ask it
-/// meanwhile.
+/// one may do only while they are few. So its lists are whole, whatever is left out of them, unless a test
+/// has them come back short. It is filled through a reference, so that a test can ask it meanwhile.
 pub(crate) struct ComparesAll {
     pub(crate) fingerprint: Fingerprint,
     pub(crate) rows: RefCell<BTreeMap<String, RecordVector>>,
     pub(crate) is_prepared: Cell<bool>,
-    /// How often every record it holds was read, and how often it was asked for the nearest.
+    /// How often every record it holds was read.
     pub(crate) read_whole: Cell<usize>,
-    pub(crate) asked: Cell<usize>,
+    /// How many it was asked for at the most, each time it was asked for the nearest.
+    pub(crate) asked: RefCell<Vec<u32>>,
+    /// Whether it leaves records out of the nearest it has found, and not before it looks for them, as an
+    /// index may whose database cannot. Its list then comes back short.
+    pub(crate) comes_back_short: Cell<bool>,
     /// Whether every call fails.
     pub(crate) is_broken: Cell<bool>,
     /// How many calls it answers before it breaks, and none while nothing is to break it.
@@ -106,7 +110,8 @@ impl ComparesAll {
             rows: RefCell::default(),
             is_prepared: Cell::new(false),
             read_whole: Cell::new(0),
-            asked: Cell::new(0),
+            asked: RefCell::default(),
+            comes_back_short: Cell::new(false),
             is_broken: Cell::new(false),
             breaks_after: Cell::new(None),
         }
@@ -205,9 +210,10 @@ impl NearestVectors for ComparesAll {
         to: &Vector,
         made_by: &Fingerprint,
         within: CandidateBounds<'_>,
-    ) -> Result<Vec<Candidate>, VectorIndexError> {
+        left_out: &[&str],
+    ) -> Result<Nearest, VectorIndexError> {
         self.works()?;
-        self.asked.set(self.asked.get() + 1);
+        self.asked.borrow_mut().push(within.at_most);
         if let Some(why) = self.not_ready() {
             return Err(VectorIndexError::NotReady(why));
         }
@@ -219,13 +225,93 @@ impl NearestVectors for ComparesAll {
             .filter_map(|row| Some((row.vector.as_ref()?.likeness(to), row.facts.record.as_str())))
             .collect();
         near.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(b.1)));
-        let ranked = (1..=within.at_most).zip(near);
-        Ok(ranked.map(|(rank, (_, record))| Candidate { record: record.to_owned(), rank }).collect())
+        let may_come = |near: &(f32, &str)| !left_out.contains(&near.1);
+        let in_reach = near.iter().filter(|near| may_come(near)).count();
+        if self.comes_back_short.get() {
+            near.truncate(within.at_most as usize);
+        }
+        let ranked = (1..=within.at_most).zip(near.into_iter().filter(may_come));
+        let candidates = ranked.map(|(rank, (_, record))| Candidate { record: record.to_owned(), rank }).collect();
+        Ok(Nearest { candidates, in_reach })
     }
 
     fn vector_of(&self, record: &str, made_by: &Fingerprint) -> Result<Option<Vector>, VectorIndexError> {
         self.works()?;
         self.holds_those_of(made_by)?;
         Ok(self.rows.borrow().get(record).and_then(|row| row.vector.clone()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::embedding::{embed_query, QueryVector};
+    use crate::SearchReach;
+
+    const EVERY_KIND: &[SearchedKind] = &SearchedKind::ALL;
+    const TASKS: &[SearchedKind] = &[SearchedKind::Task];
+
+    fn lanterns() -> Result<QueryVector, Box<dyn std::error::Error>> {
+        Ok(embed_query(&mut CountsWords::new("counts"), "lanterns")?.ok_or("a vector")?)
+    }
+
+    /// Three tasks and a decision of the tests' project and a task of another, all near lanterns, `task-a` the
+    /// nearest, and a task that no vector could be made of.
+    fn near_lanterns() -> Result<ComparesAll, Box<dyn std::error::Error>> {
+        let vectors = ComparesAll::new("counts");
+        for (record, kind, text) in [
+            ("task-a", SearchedKind::Task, "lantern"),
+            ("task-b", SearchedKind::Task, "lantern lantern sail"),
+            ("decision-c", SearchedKind::Decision, "lantern sail"),
+            ("task-d", SearchedKind::Task, "lantern sail sail"),
+            ("task-elsewhere", SearchedKind::Task, "lantern sail sail sail"),
+            ("task-blank", SearchedKind::Task, "nothing it knows"),
+        ] {
+            vectors.hold(record, kind, counted(text))?;
+        }
+        let mut filling = &vectors;
+        filling.change_facts("task-elsewhere", "project-b", SearchedKind::Task)?;
+        Ok(vectors)
+    }
+
+    fn ranked(nearest: &Nearest) -> Vec<(&str, u32)> {
+        nearest.candidates.iter().map(|candidate| (candidate.record.as_str(), candidate.rank)).collect()
+    }
+
+    #[test]
+    fn what_is_left_out_is_in_no_list_and_the_ranks_run_from_1_whether_or_not_the_list_comes_back_short() -> Tested {
+        let (vectors, to) = (near_lanterns()?, lanterns()?);
+        let two = CandidateBounds { at_most: 2, ..CandidateBounds::of(SearchReach::of(PROJECT)) };
+        let left_out = ["task-a", "not-held"];
+        let near = |left_out: &[&str]| vectors.nearest(&to.vector, &to.made_by, two, left_out);
+        assert_eq!(ranked(&near(&[])?), [("task-a", 1), ("task-b", 2)]);
+        assert_eq!(ranked(&near(&left_out)?), [("task-b", 1), ("decision-c", 2)], "it finds another in its place");
+        vectors.comes_back_short.set(true);
+        assert_eq!(ranked(&near(&[])?), [("task-a", 1), ("task-b", 2)]);
+        assert_eq!(ranked(&near(&left_out)?), [("task-b", 1)]);
+        assert_eq!(ranked(&near(&["task-a", "task-b"])?), [], "empty at the worst, with two more in reach");
+        Ok(())
+    }
+
+    #[test]
+    fn how_many_are_in_reach_is_counted_within_the_bounds_and_less_what_is_left_out() -> Tested {
+        let (vectors, to) = (near_lanterns()?, lanterns()?);
+        let here = SearchReach::of(PROJECT);
+        for comes_back_short in [false, true] {
+            vectors.comes_back_short.set(comes_back_short);
+            let in_reach = |reach, kinds, left_out: &[&str]| {
+                let bounds = CandidateBounds { reach, kinds, at_most: 1 };
+                vectors.nearest(&to.vector, &to.made_by, bounds, left_out).map(|nearest| nearest.in_reach)
+            };
+            assert_eq!(in_reach(here.widened(), EVERY_KIND, &[])?, 5, "one without a vector is none of them");
+            assert_eq!(in_reach(here, EVERY_KIND, &[])?, 4, "of a project");
+            assert_eq!(in_reach(here.widened(), TASKS, &[])?, 4, "of a kind");
+            assert_eq!(in_reach(here, TASKS, &[])?, 3, "of both");
+            // One of the bounds, one of another kind, one of another project, one with no vector and one not held.
+            let left_out = ["task-a", "decision-c", "task-elsewhere", "task-blank", "not-held"];
+            assert_eq!(in_reach(here, TASKS, &left_out)?, 2);
+            assert_eq!(in_reach(here.widened(), EVERY_KIND, &left_out)?, 2);
+        }
+        Ok(())
     }
 }

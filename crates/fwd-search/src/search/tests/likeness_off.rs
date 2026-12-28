@@ -1,10 +1,9 @@
 //! A search whose modules of likeness are missing, or fail on the way.
 
 use super::*;
-use fwd_core::search_contract::bounds::Candidate;
 use fwd_core::search_contract::embedder::{EmbedError, Fingerprint};
 use fwd_core::search_contract::vector::Vector;
-use fwd_core::search_contract::vector_index::{VectorIndexError, VectorIndexState};
+use fwd_core::search_contract::vector_index::{Nearest, VectorIndexError, VectorIndexState};
 
 #[test]
 fn a_search_whose_likeness_is_off_answers_by_words_and_says_so() -> Tested {
@@ -54,8 +53,9 @@ impl NearestVectors for Becomes<'_> {
         to: &Vector,
         made_by: &Fingerprint,
         within: CandidateBounds<'_>,
-    ) -> Result<Vec<Candidate>, VectorIndexError> {
-        self.now().nearest(to, made_by, within)
+        left_out: &[&str],
+    ) -> Result<Nearest, VectorIndexError> {
+        self.now().nearest(to, made_by, within, left_out)
     }
 
     fn vector_of(&self, record: &str, made_by: &Fingerprint) -> Result<Option<Vector>, VectorIndexError> {

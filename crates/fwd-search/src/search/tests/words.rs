@@ -30,7 +30,7 @@ fn a_query_without_a_word_is_refused_and_no_module_is_asked() -> Tested {
         assert!(matches!(by_words, Err(SearchError::NoWord { .. })), "{query:?}: {by_words:?}");
     }
     assert_eq!(indexes.embedder.queries_asked, [""; 0]);
-    assert_eq!(indexes.vectors.asked.get(), 0);
+    assert_eq!(*indexes.vectors.asked.borrow(), [0; 0]);
 
     indexes.embedder.gives_next = None;
     for query in ["9", "é", "\"lantern\"", "D7", "lantern-r"] {

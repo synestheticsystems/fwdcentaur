@@ -72,8 +72,8 @@ impl LikenessModules<'_> {
 
 impl SearchIndex {
     /// Finds the records nearest to `to`, a query's vector or any other point, or says why likeness is
-    /// off. Those `left_out` are no candidates: as many more are asked for, so that leaving them out
-    /// leaves the list whole.
+    /// off. Those `left_out` are no candidates. The vector index leaves them out, so the list may be shorter
+    /// than `bounds.at_most` for them.
     ///
     /// The vector index is written after the search index, so it may still have a record that is gone,
     /// or have one under a project it has left. What the search index does not hold within `bounds` is
@@ -85,24 +85,20 @@ impl SearchIndex {
         bounds: CandidateBounds<'_>,
         left_out: &HashSet<String>,
     ) -> Result<Result<Vec<Candidate>, LikenessOff>, SearchIndexError> {
-        let more = u32::try_from(left_out.len()).unwrap_or(u32::MAX);
-        let asked = CandidateBounds { at_most: bounds.at_most.saturating_add(more), ..bounds };
-        let nearest = match vector_index.nearest(&to.vector, &to.made_by, asked) {
-            Ok(nearest) => nearest,
+        let left_out: Vec<&str> = left_out.iter().map(String::as_str).collect();
+        let nearest = match vector_index.nearest(&to.vector, &to.made_by, bounds, &left_out) {
+            Ok(nearest) => nearest.candidates,
             Err(error) => return Ok(Err(error.into())),
         };
         self.reading_one_state(|| {
             let mut within = Vec::new();
             for Candidate { record, .. } in nearest {
-                if left_out.contains(&record) {
-                    continue;
-                }
                 let indexed = self.indexed_record(&record)?;
                 if indexed.is_some_and(|indexed| bounds.admit(indexed.kind, &indexed.project)) {
                     within.push(record);
                 }
             }
-            Ok(Ok((1..=bounds.at_most).zip(within).map(|(rank, record)| Candidate { record, rank }).collect()))
+            Ok(Ok((1..).zip(within).map(|(rank, record)| Candidate { record, rank }).collect()))
         })
     }
 }
@@ -176,6 +172,22 @@ mod tests {
         );
         let not_near = found(&scratch, &vectors, two, &["not-near"])?;
         assert_eq!(not_near, ranked(&["task-a", "task-b"]), "and no longer than asked for when that one was not near");
+        Ok(())
+    }
+
+    #[test]
+    fn a_vector_index_is_asked_for_as_many_as_the_bounds_have_however_many_are_left_out() -> Tested {
+        let mut scratch = made_up::search_index()?;
+        let vectors = ComparesAll::new("counts");
+        for (record, text) in [("task-a", "lantern"), ("task-b", "lantern, sail"), ("task-c", "lantern, sail, sail")] {
+            vectors.hold(record, SearchedKind::Task, counted(text))?;
+            scratch.hand_in(&made_up::task(record, text))?;
+        }
+        vectors.comes_back_short.set(true);
+        let two = CandidateBounds { at_most: 2, ..CandidateBounds::of(SearchReach::of(PROJECT)) };
+        assert_eq!(found(&scratch, &vectors, two, &["task-a"])?, ranked(&["task-b"]), "short, and ranked from 1");
+        assert_eq!(found(&scratch, &vectors, two, &["task-a", "task-b", "not-near"])?, []);
+        assert_eq!(*vectors.asked.borrow(), [2, 2]);
         Ok(())
     }
 

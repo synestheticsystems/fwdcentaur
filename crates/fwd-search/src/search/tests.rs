@@ -182,7 +182,7 @@ fn options_out_of_their_range_are_refused_by_name_and_no_module_is_asked() -> Te
     }
     let no_kinds = SearchError::NoKinds.to_string();
     assert!(no_kinds.ends_with(": name one kind or more"), "it does not advise what it refuses: {no_kinds}");
-    assert_eq!((indexes.embedder.queries_asked.len(), indexes.vectors.asked.get()), (0, 0));
+    assert_eq!((indexes.embedder.queries_asked.len(), indexes.vectors.asked.borrow().len()), (0, 0));
     for (lean, dial) in [(0.0, 0.0), (1.0, 100.0)] {
         assert!(indexes.search("lantern", &unbound(&[]), &SearchOptions { lean, dial, ..usual() }).is_ok());
     }
