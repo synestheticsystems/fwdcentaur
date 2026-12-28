@@ -8,11 +8,11 @@ import { REVIEW_DROPPED, reviewArgs } from '../words'
 // The command of a review the mod asked for stays in the queue when its reset is dropped. As the
 // review then begins, a line stands in place of its text.
 
-test('a review the mod asked for whose reset was dropped, since the turn ahead of it was cut off, is answered with one line in place of its text, which has the session do nothing for it and end the turn, and nothing follows it', OPTIONS, async ($, on) => {
-  const engine: EngineBehavior = { tokens: 512_000 }
-  const { seen, end, beginReview, stored } = await session($, on, engine)
+test('a review the mod asked for whose reset was dropped by the person’s /handoff ahead of it is answered with one line in place of its text, which has the session do nothing for it and end the turn, and nothing follows it', OPTIONS, async ($, on) => {
+  const { seen, end, typeHandoff, beginReview, stored } = await session($, on, { tokens: 512_000 })
   await end('ok')
-  await end('', 'aborted')
+  await typeHandoff()
+  await end(HAND_OVER)
   const before = stored()
   const begun = await beginReview()
   expect(begun).toEqual({ text: REVIEW_DROPPED })
@@ -23,18 +23,11 @@ test('a review the mod asked for whose reset was dropped, since the turn ahead o
   expect(seen).toEqual({ reviews: [expect.any(String)], compactions: [], prompts: [] })
 })
 
-test('a review the mod asked for whose reset was dropped by the person’s /handoff ahead of it is answered with that line too', OPTIONS, async ($, on) => {
-  const { end, typeHandoff, beginReview } = await session($, on, { tokens: 512_000 })
+test('a dropped review that begins while a review the person has raised is still to begin does not take that one’s mark', OPTIONS, async ($, on) => {
+  const { end, typeHandoff, beginReview, reviewCommand, loadSkill, stored } = await session($, on, { tokens: 512_000 })
   await end('ok')
   await typeHandoff()
   await end(HAND_OVER)
-  expect(await beginReview()).toEqual({ text: REVIEW_DROPPED })
-})
-
-test('a dropped review that begins while a review the person has raised is still to begin does not take that one’s mark', OPTIONS, async ($, on) => {
-  const { end, beginReview, reviewCommand, loadSkill, stored } = await session($, on, { tokens: 512_000 })
-  await end('ok')
-  await end('', 'aborted')
   await reviewCommand({ kind: 'sdk' })
   expect(await beginReview()).toEqual({ text: REVIEW_DROPPED })
   expect(stored()).toEqual(expect.objectContaining({ review: 'raised' }))

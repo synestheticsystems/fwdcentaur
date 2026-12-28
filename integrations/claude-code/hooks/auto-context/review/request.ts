@@ -30,11 +30,11 @@ export async function askForReview($: EngineInterface, tokens: number, threshold
   $.clock.after(0, () => {
     $.command.run({ command: 'fwd:auto-context', args: reviewArgs(tokens, threshold, before === 'none') }).catch(async (error: unknown) => {
       await notice($, `/fwd:auto-context did not run (${String(error)})`)
-      // Only while the state still waits for this review: a turn may have been cut off since, or the
-      // review asked for once more. One of the person's, or a handoff, that runs meanwhile decides
-      // at its turn's end.
+      // Only while the state still waits for this review to begin: it may have been asked for once
+      // more since. Where a turn has been cut off, the next one's end asks for it again as it is. One
+      // of the person's, or a handoff, that runs meanwhile decides at its turn's end.
       await changeStored($, held =>
-        held?.phase === 'reviewing' && held.askedAt === tokens && !isLeftToThePerson(held) ? waitingForGrowth(tokens) : held,
+        held?.phase === 'reviewing' && held.askedAt === tokens && held.cutOffAt === undefined && !isLeftToThePerson(held) ? waitingForGrowth(tokens) : held,
       )
     })
   })

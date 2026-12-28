@@ -132,15 +132,24 @@ test('after a reload in the middle of the review, one that dies on an error is a
   expect(seen.reviews.length).toBe(1)
 })
 
-test('after a reload in the middle of the review, one that is cut off is asked for again only after the context grows', OPTIONS, async ($, on) => {
-  const engine: EngineBehavior = { tokens: 512_000, stored: REVIEW_OF_THE_MODS_RUNNING }
-  const { seen, end } = await session($, on, engine)
+test('after a reload in the middle of the review, one that is cut off is asked for again at the end of the next turn', OPTIONS, async ($, on) => {
+  const { seen, end } = await session($, on, { tokens: 512_000, stored: REVIEW_OF_THE_MODS_RUNNING })
   await end('', 'aborted')
-  engine.tokens = 530_000
-  await end('ok')
   expect(seen).toEqual({ reviews: [], compactions: [], prompts: [] })
-  engine.tokens = 615_000
   await end('ok')
+  expect(seen).toEqual({ reviews: [expect.any(String)], compactions: [], prompts: [] })
+})
+
+test('a /fwd:auto-context of the mod’s that is refused only after the turn ahead of it was cut off is asked for again at the next turn’s end, not after a wait for growth', OPTIONS, async ($, on) => {
+  const engine: EngineBehavior = { tokens: 512_000, refuseReview: true, reviewWaits: 1_000 }
+  const { seen, toasts, turnEnds, clock } = await session($, on, engine)
+  await turnEnds('ok')
+  await turnEnds('', 'aborted')
+  await clock.advance(1_000)
+  expect(toasts.some(t => t.includes('/fwd:auto-context did not run'))).toBe(true)
+  engine.refuseReview = false
+  await turnEnds('ok')
+  await clock.advance(1_000)
   expect(seen.reviews.length).toBe(1)
 })
 

@@ -12,7 +12,11 @@ export const PLUGIN = state.ref.plugin
 /** The state in one of its phases. */
 export type Phase<P extends AutoContextState['phase']> = Extract<AutoContextState, { phase: P }>
 
-/** How far the context grows past a review that was cut off, that never began or that was left to the person, or past the last attempt of a reset, before the mod acts again. */
+/**
+ * How far the context grows before the mod acts again: past a review of the agent's own that was cut
+ * off, one that never began or one that was left to the person, and past the last attempt of a reset.
+ * A turn that runs on after a review the mod asked for was cut off has as much before it is told to end.
+ */
 export const ASK_AGAIN_AFTER = 100_000
 
 /** Watching for the context to reach the threshold: where a session starts, and where a reset that is done leaves it. */
@@ -40,7 +44,40 @@ export function watchingAfterDrop(size: number | undefined): Phase<'watching'> {
 
 /** The size at which the review is next due. The threshold is not stored, so it is always the one that is set now. */
 export function nextAskAt({ steppedBackAt }: Phase<'watching'>, threshold: number): number {
-  return steppedBackAt === undefined ? threshold : Math.max(threshold, steppedBackAt + ASK_AGAIN_AFTER)
+  return steppedBackAt === undefined ? threshold : grownFrom(steppedBackAt, threshold)
+}
+
+/** The size at which the context has grown enough past this one for the mod to act again, which is never below the threshold. */
+function grownFrom(size: number, threshold: number): number {
+  return Math.max(threshold, size + ASK_AGAIN_AFTER)
+}
+
+/** The states in which the size of a running turn is watched: while no review is asked for, and once the turn of one that was has been cut off. */
+type SizeWatched = Phase<'watching'> | (Phase<'reviewing'> & { cutOffAt: number })
+
+/**
+ * Whether the size of a running turn is watched. From the moment a review is asked for until its
+ * reset is settled no turn is told or ended, not even one that queued input starts ahead of the
+ * review, and that can run on to the window's edge. A turn that is cut off meanwhile begins the
+ * watch again: what runs next is the person's input, and it can run for hours.
+ */
+export function isSizeWatched(current: AutoContextState): current is SizeWatched {
+  return current.phase === 'watching' || (current.phase === 'reviewing' && current.cutOffAt !== undefined)
+}
+
+/**
+ * The size from which a running turn is told to end: where the review is due. After a review was cut
+ * off it is due already, but the turn may be going on with it, and told to end it would leave the
+ * hand-over out: so the context grows first.
+ */
+export function toldToEndAt(current: SizeWatched, threshold: number): number {
+  return current.phase === 'watching' ? nextAskAt(current, threshold) : grownFrom(current.cutOffAt, threshold)
+}
+
+/** The size from which the room that a running turn has to come to an end is counted. */
+export function roomCountedFrom(current: SizeWatched, threshold: number): number {
+  const toldAt = toldToEndAt(current, threshold)
+  return current.phase === 'watching' ? Math.max(toldAt, current.roomFrom ?? 0) : toldAt
 }
 
 /**

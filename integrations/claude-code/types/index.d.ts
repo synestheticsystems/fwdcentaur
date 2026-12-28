@@ -9,12 +9,16 @@
  *
  * While the mod watches, the review is due at the threshold. `steppedBackAt` is there where the mod
  * waits for the context to grow before it asks, and is the size that the growth is counted from.
- * `told` is there once the running turn has been told to end. `roomFrom` is there once a turn that
- * was cut off has dropped a reset, or once the context has shrunk below `steppedBackAt` and is still
- * past the threshold, as a small rewind leaves it. It is the size from which the room that a running
- * turn has to come to an end is then counted, in place of the size at which the review is due.
+ * `told` is there once the running turn has been told to end, while the mod watches or after a
+ * review that was cut off. `roomFrom` is there once a turn that was cut off has dropped a reset, or
+ * once the context has shrunk below `steppedBackAt` and is still past the threshold, as a small
+ * rewind leaves it. It is the size from which the room that a running turn has to come to an end is
+ * then counted, in place of the size at which the review is due.
  * `askedAfter` is the conversation's newest row when the review was asked for: its hand-over is
  * looked for in what the session wrote after it. A review whose row could not be read has none.
+ * `cutOffAt` is there once a turn has been cut off while the mod waited for that review, and is the
+ * context's size then. The review stays asked for: a hand-over at the end of a later turn is still
+ * its hand-over, and a turn that ends with an answer and without one has the review asked for again.
  * `dropped` is there once the reset was dropped while the size was still awaited, and says by what:
  * a turn that was cut off, or a review or a handoff that is left to the person. A context found as
  * large as before then leads to no further /compact.
@@ -33,7 +37,7 @@
  */
 export type AutoContextState = (
   | { phase: 'watching'; steppedBackAt?: number; roomFrom?: number; told?: true }
-  | { phase: 'reviewing'; askedAt: number; attempt: number; askedAfter?: string }
+  | { phase: 'reviewing'; askedAt: number; attempt: number; askedAfter?: string; cutOffAt?: number; told?: true }
   | { phase: 'compacting'; reviewed: boolean; attempt: number }
   | { phase: 'measuring'; reviewed: boolean; attempt: number; dropped?: 'cutOff' | 'byHand' }
 ) & { review?: 'raised' | 'person' | 'agent' | 'agent-handoff' | 'mod'; reviewAfter?: string }
