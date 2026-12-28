@@ -19,7 +19,7 @@
  * `request` tells the /fwd:auto-context that the mod ran last for this review from every earlier one,
  * which can still wait in the queue or be refused late. There is none where the mod has asked for none.
  * `cutOffAt` is there once a turn has been cut off while the mod waited for that review, and is the
- * context's size then. The review stays asked for: a hand-over at the end of a later turn is still
+ * context's size then, or the smallest that a running turn has shown since. The review stays asked for: a hand-over at the end of a later turn is still
  * its hand-over, and a turn that ends with an answer and without one has the review asked for again.
  * `handedOver` is there where the turn that was cut off had the hand-over for its last answer.
  * A review that the agent ran in a turn that was told to end is waited for likewise once its turn is

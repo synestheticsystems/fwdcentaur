@@ -189,12 +189,49 @@ for (const [byHand, runs] of [
   }
 }
 
-test('once the context has shrunk below the threshold after a review was cut off, the review is due at the threshold again, for a running turn too', OPTIONS, async ($, on) => {
-  const { seen, batch, end } = await reviewCutOff($, on, { tokens: 560_000 })
+test('once the context has shrunk far below the size of the cut-off, a running turn has its room from there and never under the threshold, and the review is asked for at its end', OPTIONS, async ($, on) => {
+  const { seen, batch, end } = await reviewCutOff($, on, { tokens: 900_000 })
   expect(await batch(40_000)).toEqual({})
-  expect((await batch(500_000)).additionalContext?.length).toBe(1)
-  await end('ok')
+  expect(await batch(499_999)).toEqual({})
+  expect((await batch(500_000)).additionalContext).toEqual([expect.stringContaining('At 550k tokens the turn is ended where it stands.')])
+  expect((await batch(550_000)).preventContinuation).toBe(true)
+  await end('Where the work stands.')
   expect(seen.reviews.length).toBe(2)
+})
+
+test('a small rewind after the cut-off, still past the threshold, leaves the review asked for: a running turn has its room from the smaller size, and the review follows at its end', OPTIONS, async ($, on) => {
+  const { seen, batch, end } = await reviewCutOff($, on, { tokens: 560_000 })
+  expect(await batch(555_000)).toEqual({})
+  expect(await batch(654_999)).toEqual({})
+  expect((await batch(655_000)).additionalContext).toEqual([expect.stringContaining('At 705k tokens the turn is ended where it stands.')])
+  await end('Where the work stands.')
+  expect(seen.reviews.length).toBe(2)
+})
+
+for (const reads of ['at its end alone', 'in a batch of its tool calls too'] as const) {
+  test(`where a turn after the cut-off ends below the threshold with a hand-over, that size read ${reads}, nothing follows it, and the review is due at the threshold again`, OPTIONS, async ($, on) => {
+    const engine: EngineBehavior = { tokens: 560_000 }
+    const { seen, batch, end, stored } = await reviewCutOff($, on, engine)
+    engine.tokens = 480_000
+    if (reads === 'in a batch of its tool calls too') {
+      await batch(480_000)
+    }
+    await end(HAND_OVER)
+    expect(stored()).toEqual({ phase: 'watching' })
+    engine.tokens = 500_000
+    await end('ok')
+    expect(seen).toEqual({ reviews: [expect.any(String), expect.any(String)], compactions: [], prompts: [] })
+  })
+}
+
+test('a compaction by another hand after the cut-off ends the wait for the review, though the agent begins it again: its hand-over is followed by no second compaction', OPTIONS, async ($, on) => {
+  const { seen, batch, end, typeCompact, agentBeginsReview, stored } = await reviewCutOff($, on, { tokens: 560_000 })
+  await typeCompact()
+  expect(stored()).toEqual({ phase: 'watching' })
+  await agentBeginsReview(480_000)
+  await batch(510_000)
+  await end(HAND_OVER)
+  expect(seen).toEqual({ reviews: [expect.any(String)], compactions: [], prompts: [] })
 })
 
 test('where the context has shrunk below the threshold as the review is cut off, another hand has made the reset, and the mod watches from the threshold again', OPTIONS, async ($, on) => {

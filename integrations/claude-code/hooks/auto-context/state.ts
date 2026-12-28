@@ -119,6 +119,16 @@ export function afterReviewCutOff(due: Phase<'watching' | 'reviewing'>, handedOv
   return { phase: 'reviewing', askedAt: cutOffAt, attempt: 0, ...(due.reviewAfter === undefined ? {} : { askedAfter: due.reviewAfter }), cutOffAt, ...written }
 }
 
+/**
+ * What a size just read leaves of the wait for a review, the same state where it changes nothing.
+ * Once the context has shrunk below the size of a cut-off, as a rewind leaves it, a running turn has
+ * its room from there: counted from the size before, that room could lie past the window's edge.
+ * Whether the review is still due is left to the turn's end, whatever the size.
+ */
+export function cutOffReviewAt(pending: Phase<'reviewing'>, size: number): Phase<'reviewing'> {
+  return pending.cutOffAt !== undefined && size < pending.cutOffAt ? { ...pending, cutOffAt: size } : pending
+}
+
 /** What the session's state holds of where the mod stands, or nothing before the mod has stored any. */
 export async function stored($: EngineInterface): Promise<AutoContextState | null> {
   return read($, state)

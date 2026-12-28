@@ -7,7 +7,7 @@ import { handOverSince, isReviewedHandOver } from './review/hand-over'
 import { askForReview } from './review/request'
 import { forgetReview, isLeftToThePerson, keepingReview, reviewRuns, reviewStartedIn, withAgentsReview } from './review/starter'
 import type { ToolCall } from './review/starter'
-import { afterReviewCutOff, ASK_AGAIN_AFTER, changeStored, isSizeWatched, moveTo, nextAskAt, roomCountedFrom, standing, stored, toldToEndAt, waitingForGrowth, WATCHING, watchingAt } from './state'
+import { afterReviewCutOff, ASK_AGAIN_AFTER, changeStored, cutOffReviewAt, isSizeWatched, moveTo, nextAskAt, roomCountedFrom, standing, stored, toldToEndAt, waitingForGrowth, WATCHING, watchingAt } from './state'
 import type { Phase } from './state'
 import { endedHere, endSoon, notice } from './words'
 
@@ -69,7 +69,7 @@ export async function batchCompleted($: EngineInterface, calls: readonly ToolCal
   return { ...result, additionalContext: [...(result.additionalContext ?? []), endSoon(tokens, endedAt)] }
 }
 
-/** Where the mod stands once a size has been read, or the same state where that decides nothing: the first one after a compaction settles the reset that awaited it, one below the size that the mod waits for growth from ends that wait, and one below the threshold ends the wait for a review that was cut off. */
+/** Where the mod stands once a size has been read, or the same state where that decides nothing: the first one after a compaction settles the reset that awaited it, one below the size that the mod waits for growth from ends that wait, and one below the size of a review's cut-off takes its place. */
 async function settledBySize($: EngineInterface, current: AutoContextState, size: number | undefined, threshold: number): Promise<AutoContextState> {
   if (size === undefined) {
     return current
@@ -78,8 +78,7 @@ async function settledBySize($: EngineInterface, current: AutoContextState, size
     return settleByFirstSize($, current, size, threshold)
   }
   if (current.phase === 'reviewing') {
-    const isCutOff = current.cutOffAt !== undefined && current.review === undefined
-    return isCutOff && size < threshold ? WATCHING : current
+    return cutOffReviewAt(current, size)
   }
   return current.phase === 'watching' ? watchingAt(current, size, threshold) : current
 }
