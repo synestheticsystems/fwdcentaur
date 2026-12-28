@@ -4,17 +4,19 @@
 //! learned outlives its job. The section keeps the order it is given (`memories::attached_to_any`),
 //! by when each memory first came to the session, the newest first, and dates each row by the
 //! memory's last use, so the ages beside the rows need not run in order: a touch makes an age young
-//! and moves no row. To show a memory is not to touch it, and nothing here goes by how old one is.
+//! and moves no row. A row opens into what the memory says and why it was written down, by whom and
+//! when. To show a memory is not to touch it, and nothing here goes by how old one is.
 
 use super::sections::one_project;
-use super::text::{plain, LINE_LIMIT, TITLE_LIMIT};
-use super::{Held, List, ListKind, Row, RowAgent, RowKind, Tag};
+use super::text::{plain, unpaged_block, LINE_LIMIT, TITLE_LIMIT};
+use super::{Byline, Held, List, ListKind, Row, RowAgent, RowKind, Tag};
+use crate::decision_log::date;
 use crate::memories::{self, Attached};
-use crate::ops::and_list;
+use crate::ops::{and_list, text};
 use crate::project_graph::{ProjectGraph, ProjectRecord, Whose};
 use crate::subject;
 use crate::working_set::Known;
-use ankurah::property::PropertyAccessError;
+use ankurah::property::{PropertyAccessError, PropertyError};
 use ankurah::EntityId;
 use anyhow::Result;
 use std::collections::BTreeSet;
@@ -28,6 +30,13 @@ const ORDER_AND_AGES: &str = "Newest first. Each age is since the memory was att
 pub(super) struct AttachedMemory {
     pub(super) id: EntityId,
     pub(super) title: String,
+    /// Blank where its title carries everything.
+    pub(super) description: String,
+    /// Why it was written down.
+    pub(super) why: String,
+    /// The principal that wrote it down, and when, in milliseconds since the epoch.
+    pub(super) writer: EntityId,
+    pub(super) written: i64,
     pub(super) project: ProjectRecord,
     /// When it was last touched, in milliseconds since the epoch: the latest moment that one of its
     /// attachments to the session was made or was dated by a touch. Its place among the others goes
@@ -90,7 +99,7 @@ impl AttachedMemory {
         here: &ProjectRecord,
         principals: &[SessionPrincipal],
     ) -> Result<AttachedMemory, PropertyAccessError> {
-        let Attached { memory: (placement, (_, title, ..)), project, to } = attached;
+        let Attached { memory: (placement, (_, title, why, description, made)), project, to } = attached;
         let (mut touched, mut ids) = (None, BTreeSet::new());
         for attachment in to {
             touched = touched.max(Some(attachment.created()?)).max(attachment.last_used()?);
@@ -99,6 +108,10 @@ impl AttachedMemory {
         Ok(AttachedMemory {
             id: placement.id(),
             title: title.title()?,
+            description: text(description.description())?,
+            why: text(why.reason())?,
+            writer: made.by()?.id().map_err(PropertyError::from)?,
+            written: made.created()?.unix_millis(),
             // Never as the graph sees it, so that the row says the same whichever project the view is
             // read through.
             project: match project {
@@ -109,13 +122,19 @@ impl AttachedMemory {
             to: principals.iter().filter(|p| ids.contains(&p.id)).cloned().collect(),
         })
     }
+
+    /// The texts its row opens into, whose references the view reads.
+    pub(super) fn texts(&self) -> [&str; 2] {
+        [&self.description, &self.why]
+    }
 }
 
 impl Held {
     /// The section of the memories attached to the session, in the order they were read: their
     /// rows, under a line on their order and their ages ([`ORDER_AND_AGES`]), and how many could not
-    /// be read; none for a session with neither.
-    pub(super) fn attached_memories(&self) -> Option<List> {
+    /// be read; none for a session with neither. The links of their texts follow `page`, the page's
+    /// address.
+    pub(super) fn attached_memories(&self, page: &str) -> Option<List> {
         if self.memories.is_empty() && self.unreadable_memories == 0 {
             return None;
         }
@@ -128,14 +147,17 @@ impl Held {
             lines.push(plain(&format!("fwd could not read {n} of the memories attached to this session."), LINE_LIMIT));
         }
         let home = one_project(self.memories.iter().flat_map(|m| &m.to).map(|p| &p.project));
-        Some(ListKind::Memories.list(lines, self.memories.iter().map(|m| self.memory_row(home, m)).collect()))
+        Some(ListKind::Memories.list(lines, self.memories.iter().map(|m| self.memory_row(home, m, page)).collect()))
     }
 
     /// The row of `memory`, in a section whose memories are attached to principals of the project
     /// `home`, none where they are of several: titled by its title, tagged with its project where
-    /// that is not `home`, and dated by its last use. It has no page, and nothing can be done with
-    /// it here.
-    fn memory_row(&self, home: Option<&ProjectRecord>, memory: &AttachedMemory) -> Row {
+    /// that is not `home`, and dated by its last use; its lines its description, where it has one,
+    /// then why it was written down, attributed to its writer, by name, and the day. It has no page,
+    /// and nothing can be done with it here.
+    fn memory_row(&self, home: Option<&ProjectRecord>, memory: &AttachedMemory, page: &str) -> Row {
+        let why = format!("Why: {}", memory.why);
+        let block = |words: &String| unpaged_block(&self.cited.markdown(words, page));
         Row {
             id: memory.id,
             kind: RowKind::Memory,
@@ -146,8 +168,8 @@ impl Held {
             agent: self.subagents_attached_to(memory),
             hold_reason: None,
             tags: Tag::of_project(&memory.project, home).into_iter().chain(memory.touched.map(Tag::touched)).collect(),
-            lines: Vec::new(),
-            attribution: None,
+            lines: [&memory.description, &why].into_iter().filter_map(block).collect(),
+            attribution: Some(Byline { by: plain(&self.name(memory.writer), TITLE_LIMIT), at: date(memory.written) }),
             holders: None,
             path: None,
             actions: Vec::new(),

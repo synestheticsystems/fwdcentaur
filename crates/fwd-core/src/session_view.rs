@@ -211,6 +211,7 @@ pub async fn read(graph: &ProjectGraph, named: &str, reader: Reader<'_>) -> Resu
     let (memories, unreadable_memories) = memory::attached_to_session(graph, here, &known, &session).await?;
     let records = || holdings.iter().chain(&left_on_hold).flat_map(|h| h.sections.iter().flat_map(|s| &s.records));
     let texts = records().flat_map(|r| [Some(r.title.as_str()), r.text.as_deref(), r.hold_reason()]).flatten();
+    let texts = texts.chain(memories.iter().flat_map(AttachedMemory::texts));
     let cited = Cited::read(graph, here.uuid, texts, records().filter_map(|r| r.about)).await?;
     let names =
         known.projects.iter().flat_map(|(_, all)| all).filter_map(|p| Some((p.id(), p.handle().ok()?))).collect();
@@ -305,7 +306,7 @@ impl Held {
         }
         let mut sections = vec![self.active_intentions()];
         sections.extend(self.sections(page));
-        sections.extend(self.attached_memories());
+        sections.extend(self.attached_memories(page));
         let companion = Some(format!("{page}{}", Route::Session(self.session.clone()).hash()));
         Document { title: TITLE.into(), page: Some(page.into()), companion, lines, sections }
     }

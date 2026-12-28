@@ -7,11 +7,20 @@ use super::*;
 /// What the section says of the order and the ages of its rows.
 const ORDER_AND_AGES: &str = "Newest first. Each age is since the memory was attached or last touched.";
 
-/// The memory `id(n)` of alpha, attached to `to`, last touched `n` seconds after a fixed moment.
+/// When [`memory`]'s memories were written down, in milliseconds since the epoch: some days before any is
+/// touched.
+const WRITTEN: i64 = 1_794_000_000_000;
+
+/// The memory `id(n)` of alpha, written down by `lead-sam` ([`held`]), attached to `to`, last touched
+/// `n` seconds after a fixed moment.
 fn memory(n: u8, to: &[SessionPrincipal]) -> AttachedMemory {
     AttachedMemory {
         id: id(n),
         title: format!("Memory {n}"),
+        description: String::new(),
+        why: format!("Reason {n}"),
+        writer: id(20),
+        written: WRITTEN,
         project: project(0),
         touched: Some(1_794_600_000_000 + i64::from(n) * 1000),
         to: to.to_vec(),
@@ -106,6 +115,32 @@ fn a_memorys_row_has_no_action_and_no_path() {
     let row = json!(section_of(vec![memory(50, &[own_thread(0)])]).records[0]);
     assert_eq!(json!([row["kind"], row["actions"], row["path"]]), json!(["memory", [], null]));
     assert_eq!(row["tags"], json!([{"text": "touched", "tone": null, "at": "2026-11-13T20:00:50Z"}]));
+}
+
+/// A memory's row opens into its description, then why it was written down, attributed to its writer and
+/// the day, with what a text cites named and never shown by id; one with no description opens into why
+/// alone, and says that it is that; and a long one is cut naming no page, since the page has none for a
+/// memory.
+#[test]
+fn a_memory_opens_into_its_description_then_why_it_was_written_down() {
+    let cites = |words: &str| format!("{words} [[{}]].", id(90).to_base64());
+    let whole = AttachedMemory {
+        description: cites("Seen while building"),
+        why: cites("A write sent again made two records in"),
+        writer: id(30),
+        ..memory(50, &[own_thread(0)])
+    };
+    let long = AttachedMemory { why: "word ".repeat(1000), ..memory(52, &[own_thread(0)]) };
+    let rows = section_of(vec![whole, memory(51, &[own_thread(0)]), long]).records;
+    let opened: Vec<Value> = rows.iter().map(|row| json!([row.lines, row.attribution])).collect();
+    let day = crate::decision_log::date(WRITTEN);
+    let named = [
+        "Seen while building something fwd cannot find.",
+        "Why: A write sent again made two records in something fwd cannot find.",
+    ];
+    assert_eq!(opened[0], json!([named, {"by": "impl-sam", "at": day}]));
+    assert_eq!(opened[1], json!([["Why: Reason 51"], {"by": "lead-sam", "at": day}]));
+    assert!(rows[2].lines[0].ends_with(" characters.*"), "{:?}", rows[2].lines);
 }
 
 /// A memory's project is named by the rule a task's is: where the memories are attached to

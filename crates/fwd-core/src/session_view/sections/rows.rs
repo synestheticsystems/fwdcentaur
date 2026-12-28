@@ -71,12 +71,13 @@ pub struct Row {
     /// a record with a page: its line then holds the link, which a title cannot, and `title_is_cut`
     /// says that it takes the title's place. Before it, for a task on hold, a line that gives the
     /// reason of its hold; after it, why it cannot be answered, where it cannot. An intention's is
-    /// its description, and for one since fulfilled or withdrawn a line saying so.
+    /// its description, and for one since fulfilled or withdrawn a line saying so. A memory's are its
+    /// description, where it has one, then why it was written down, `Why: ` before it.
     pub lines: Vec<String>,
     /// Whose words an intention's `lines` hold and when they were written down, as its latest
-    /// quotation says, kept apart from the words so that a reader can show it beside them, less
-    /// prominently; none for an intention no quotation names a speaker for, and for any other
-    /// record.
+    /// quotation says, or who wrote a memory down and when, kept apart from the words so that a
+    /// reader can show it beside them, less prominently; none for an intention no quotation names a
+    /// speaker for, and for a question or a task.
     pub attribution: Option<Byline>,
     /// The names of the principals of the session's own thread that hold an intention, each once,
     /// plain text on one line, for a reader to say whom an act on it reached; none for any other
@@ -124,7 +125,8 @@ pub struct RowAgent {
 /// Whose words a row holds, and the day they were last written down.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Byline {
-    /// The speaker's display name, plain text on one line.
+    /// The display name of an intention's speaker, or the name of a memory's writer, plain text on
+    /// one line.
     pub by: String,
     /// The day, as `YYYY-MM-DD` in this machine's time zone.
     pub at: String,

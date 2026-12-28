@@ -113,11 +113,16 @@ fn the_document_has_the_contracts_keys_and_no_control_characters() {
     let attached = memory::AttachedMemory {
         id: id(50),
         title: "The websocket client\u{0}\nretries reads\u{202E} alone".into(),
+        description: "A write\u{0} is\r\nnot sent\u{202E} again".into(),
+        why: "two\trecords\u{7}".into(),
+        writer: id(21),
+        written: 0,
         project: project(1),
         touched: Some(0),
         to: vec![memory::SessionPrincipal { id: id(30), project: project(0), own_thread: false }],
     };
-    let view = Held { memories: vec![attached], ..held(holdings, person(&[])) };
+    let mut view = Held { memories: vec![attached], ..held(holdings, person(&[])) };
+    view.names.insert(id(21), "impl\u{1b}-sam".into());
     let json = printed(&view.document(PAGE));
     let keys = |v: &Value| -> Vec<String> {
         let mut keys: Vec<String> = v.as_object().expect("an object").keys().cloned().collect();

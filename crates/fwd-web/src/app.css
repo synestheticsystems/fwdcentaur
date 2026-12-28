@@ -895,15 +895,17 @@ details[open] > summary > .hold-reason { display: none; }
    that stands there; then its short id and the link to its page at the right of its footer. */
 .record-body { margin: 1px var(--record-pad) 9px var(--record-inset); overflow-wrap: anywhere; }
 .companion-section.primary .record-body { margin-top: 2px; margin-bottom: 10px; padding-left: 10px; border-left: 2px solid var(--line); }
-/* Whose words an intention holds and since when, smaller and quieter, stand at the right of the
-   words' last line where it fits there, and else on the next line, as a row's tags follow its
-   title: the last paragraph runs as a title does, and the attribution is a float after it. Words
-   that end in a list or in code have it under them. */
+/* Whose words an intention holds and since when, or who wrote a memory down and when, smaller and
+   quieter, stand at the right of the words' last line where it fits there, and else on the next
+   line, as a row's tags follow its title: the last paragraph runs as a title does, and the
+   attribution is a float after it. Words that end in a list or in code have it under them. */
 .record-words.attributed { display: flow-root; }
 .record-words.attributed .md:not(:last-child) { margin-bottom: 8px; }
 .record-words.attributed > .record-lines, .record-words.attributed .md:last-child, .record-words.attributed .md:last-child > p:last-child { display: inline; }
 .attribution { float: right; margin: 3px 0 0; padding-left: 12px; color: var(--muted); font-size: calc(11rem / 14); text-align: right; }
 .attribution-at::before { content: " · "; }
+/* The agents a memory is attached to, under its words, as small as who wrote it down. */
+.attached-to { margin: 6px 0 0; color: var(--muted); font-size: calc(11rem / 14); }
 .record-footer { display: flex; justify-content: flex-end; align-items: center; gap: 12px; margin-top: 9px; }
 .page-link { font-size: calc(12rem / 14); white-space: nowrap; }
 /* A question's Answer (companion/answer.rs): its button, which opens the box, or the box, which

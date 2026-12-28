@@ -1,5 +1,5 @@
 //! The memories attached to the session: those of a subagent whose job has ended among them, the
-//! order they stand in and what dates them, how the view hears of one attached, touched or
+//! order they stand in and what dates them, what a row opens into, how the view hears of one attached, touched or
 //! detached, how each names its project whichever project the view is read through, and the view
 //! read and followed on a store too large to read whole, before the first memory is written and
 //! after.
@@ -111,6 +111,35 @@ async fn a_memory_attached_to_several_subagents_gives_them_by_name() -> Result<(
     let json = view(&t.alpha, Reader::Identity("tester")).await?;
     let whose = &rows(&json, "memories")[0]["agent"]["whose"];
     assert_eq!(whose, "attached to impl-cap, impl-queue, impl-sam and impl-tide");
+    Ok(())
+}
+
+/// What a memory's description and its why cite is named, a task as a link to its page, and the row says
+/// who wrote the memory down and the day, though the memory is attached to another since.
+#[tokio::test]
+async fn a_memorys_texts_name_what_they_cite_and_its_row_says_who_wrote_it_down() -> Result<()> {
+    let t = two().await?;
+    let (sam, lead) = (agent(&t.alpha, t.subagent, SAM).await?, agent(&t.alpha, t.lead, LEAD).await?);
+    let (retry, cap) =
+        (t.assigned("Retry on disconnect", false, false).await?, t.assigned("Cap it", false, false).await?);
+    let [description, why] = [("Seen in", retry), ("Two records came of", cap)]
+        .map(|(words, task)| format!("{words} [[{}]].", task.to_base64()));
+    let new = NewMemory { title: "Reads alone are retried", why: &why, description: &description };
+    let written = memories::create(&t.alpha, &sam, new).await?.memory;
+    memories::attach(&t.alpha, &lead, &written).await?;
+    memories::detach(&t.alpha, &sam, std::slice::from_ref(&written), &[], "its job ended").await?;
+
+    let json = view(&t.beta, Reader::Identity("tester")).await?;
+    let row = rows(&json, "memories")[0];
+    let alpha = t.alpha.projects().await?.into_iter().find(|p| p.name == "alpha").expect("alpha").uuid;
+    let link = |title: &str, task: EntityId| format!("[{title}]({PAGE}?p={alpha}#/tasks/{})", task.to_base64());
+    let lines = [
+        format!("Seen in {}.", link("Retry on disconnect", retry)),
+        format!("Why: Two records came of {}.", link("Cap it", cap)),
+    ];
+    assert_eq!(row["lines"], json!(lines));
+    let day = fwd_core::decision_log::date(written.1 .4.created()?.unix_millis());
+    assert_eq!((&row["agent"], &row["attribution"]), (&Value::Null, &json!({"by": "impl-sam", "at": day})));
     Ok(())
 }
 
