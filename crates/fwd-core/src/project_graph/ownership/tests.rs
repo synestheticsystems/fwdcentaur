@@ -7,7 +7,7 @@ use crate::durable;
 use crate::model::*;
 use crate::project_graph::selections::selecting;
 use crate::project_graph::{InProjectView, NodeGraph, ProjectRecord};
-use crate::project_work::work_in;
+use crate::project_work::{work_in, Checkout};
 use crate::{lifecycle, ops};
 use ankurah::ankql::ast::Predicate;
 use ankurah::component::Mutable;
@@ -200,11 +200,12 @@ async fn every_record_made_in_an_owned_project_carries_its_owner_and_none_made_e
     let hosted = ProjectGraph::ensure(ctx.clone(), Uuid::new_v4(), "beta").await?;
     // Read through `Ownership` in the unowned project too, where nothing has bound it.
     ctx.resolve_model_id::<Ownership>().await?;
+    let checkout = Checkout::make()?;
 
     for (graph, owner, which) in
         [(&made, Some(person(7)), "made"), (&opened, Some(person(8)), "opened"), (&hosted, None, "hosted")]
     {
-        work_in(graph).await?;
+        work_in(graph, &checkout).await?;
         let mut owners = owners_among::<PrincipalView>(graph).await?;
         owners.extend(owners_among::<TaskView>(graph).await?);
         owners.extend(owners_among::<RelationView>(graph).await?);

@@ -69,7 +69,7 @@ mod tests {
     use crate::model::{PrincipalKind, PrincipalView, TaskView};
     use crate::ops;
     use crate::project_graph::{NodeGraph, ProjectGraph, ProjectRecord};
-    use crate::project_work::work_in;
+    use crate::project_work::{work_in, Checkout};
     use ankurah::EntityId;
     use ankurah_storage_sqlite::{register_id_bytes, SqliteStorageEngine};
     use rusqlite::{Connection, OpenFlags};
@@ -119,11 +119,12 @@ mod tests {
     async fn a_daemons_store_holds_what_its_projects_work_writes_and_nothing_else() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("fwd.sqlite");
+        let checkout = Checkout::make()?;
         let projects = {
             let node = open(SqliteStorageEngine::open(&path).await?).await?;
             let ctx = node.context_async(DEFAULT_CONTEXT).await?;
             for graph in graphs(ctx.clone()).await? {
-                work_in(&graph).await?;
+                work_in(&graph, &checkout).await?;
             }
             ProjectGraph::ensure(ctx, Uuid::new_v4(), "left for later").await?.projects().await?
         };
@@ -196,7 +197,7 @@ mod tests {
             let graph = ProjectGraph::ensure(ctx.clone(), uuid, name).await?;
             assert_eq!(graph.record(), record, "{name}: the project that was there");
             if left {
-                work_in(&graph).await?;
+                work_in(&graph, &checkout).await?;
                 graph.rename("renamed while the daemon runs").await?;
             }
         }
@@ -248,6 +249,7 @@ mod tests {
             "Task",
         ];
         let written: BTreeSet<String> = of_the_commons.into_iter().chain(of_fwd).map(String::from).collect();
+        let checkout = Checkout::make()?;
 
         let bound = {
             let root = shared_root(&path).await?;
@@ -261,7 +263,7 @@ mod tests {
             assert_eq!(catalogue(&path)?, bound, "bound twice");
 
             for graph in graphs(root).await? {
-                let task = work_in(&graph).await?;
+                let task = work_in(&graph, &checkout).await?;
                 records_of_a_migration(&graph, task).await?;
             }
             assert_eq!(catalogue(&path)?, bound, "after the work");
