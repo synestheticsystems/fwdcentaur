@@ -19,11 +19,13 @@ use common::Scratch;
 use fwd_core::anchoring;
 use fwd_core::daemon::{self, Autostart};
 use fwd_core::intentions::{self, IntentionParts};
+use fwd_core::memories::{self, Actor, NewMemory, PlacedMemory};
 use fwd_core::messages;
 use fwd_core::model::*;
 use fwd_core::ops::{self, CreateDecision, CreateScope, CreateTask, MessageContext};
 use fwd_core::project::{self, NamedProject, Paths};
 use fwd_core::project_graph::RecordViews;
+use fwd_core::working_set::Holder;
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::cell::Cell;
@@ -186,10 +188,10 @@ async fn whole_messages(client: &daemon::Client) -> Result<Vec<Value>> {
     Ok(found)
 }
 
-/// Every task, scope, decision and intention of the project, as a list reads them, by their ids. A read
-/// of all of a kind finds a record only by the table the store keeps for each of its components;
-/// `fwd <kind> show` reads one by its id, which asks none of them.
-async fn listed(client: &daemon::Client) -> Result<[Vec<Value>; 4]> {
+/// Every task, scope, decision, intention and memory of the project, as a list reads them, by their
+/// ids. A read of all of a kind finds a record only by the table the store keeps for each of its
+/// components; `fwd <kind> show` reads one by its id, which asks none of them.
+async fn listed(client: &daemon::Client) -> Result<[Vec<Value>; 5]> {
     let graph = &client.graph;
     let mut tasks: Vec<(TaskView, TaskParts)> = graph.all().await?;
     tasks.sort_by_key(|(task, _)| task.id());
@@ -203,11 +205,18 @@ async fn listed(client: &daemon::Client) -> Result<[Vec<Value>; 4]> {
         let (title, words) = (title.to_model()?, words.to_model()?);
         Ok(json!([placement.to_model()?, intention.to_model()?, title, words, created.to_model()?]))
     };
+    let mut learned: Vec<PlacedMemory> = graph.all().await?;
+    learned.sort_by_key(|(placement, _)| placement.id());
+    let whole_memory = |(placement, (memory, title, why, description, created)): &PlacedMemory| {
+        let (title, why, description) = (title.to_model()?, why.to_model()?, description.to_model()?);
+        Ok(json!([placement.to_model()?, memory.to_model()?, title, why, description, created.to_model()?]))
+    };
     Ok([
         tasks.iter().map(|task| ops::json_of_task(task, None, None)).collect::<Result<_>>()?,
         scopes.iter().map(ops::json_of_scope).collect::<Result<_>>()?,
         decisions.iter().map(ops::json_of_decision).collect::<Result<_>>()?,
         wanted.iter().map(whole).collect::<Result<_>>()?,
+        learned.iter().map(whole_memory).collect::<Result<_>>()?,
     ])
 }
 
@@ -276,11 +285,12 @@ impl ReadByTheGraph {
 
 /// A store with a record of each kind is backed up and restored into a new folder, and the daemon that
 /// hosts the folder reads each back with all it said. Those a person reads by a command are compared as
-/// it prints them: a task, a scope, a decision, a message and an intention, with the titles, the texts,
-/// the priority, the labels, and whose words an intention has. These five are compared as a list of
-/// their kind holds them too, the message by every property of its components. A repository is compared
-/// by its upstream, and a principal, a relation, a highlight, a notification and a session's
-/// conversation by every property. A `FormerId` is not there, since nothing in fwd makes one anew.
+/// it prints them: a task, a scope, a decision, a message, an intention and a memory, with the titles,
+/// the texts, the priority, the labels, whose words an intention has, and to whom a memory is attached.
+/// These six are compared as a list of their kind holds them too, the message by every property of
+/// its components. A repository is compared by its upstream, and a principal, a relation, a highlight,
+/// a notification and a session's conversation by every property. A `FormerId` is not there, since
+/// nothing in fwd makes one anew.
 #[tokio::test]
 async fn a_restored_folder_holds_every_kind_of_record_with_all_it_says() -> Result<()> {
     let root = Scratch::new()?;
@@ -315,6 +325,13 @@ async fn a_restored_folder_holds_every_kind_of_record_with_all_it_says() -> Resu
     let message = ops::post_message(graph, ines, "Start with the names", MessagePriority::Next, about).await?;
     let words = "I want to find a widget by its name".to_string();
     let intention = intentions::create(graph, tide, "Widgets are found by name", words, Some(ines)).await?.0.id();
+    let new = NewMemory {
+        title: "The index is rebuilt whole",
+        why: "A part of it was rebuilt, and a widget was missing",
+        description: "It takes a second",
+    };
+    let writer = Actor::read(graph, tide, Holder::Principal(tide)).await?;
+    let memory = memories::create(graph, &writer, new).await?.memory.0.id();
     let checkout = root.path().join("data-widgets");
     for args in [&["init", "-q"][..], &["remote", "add", "origin", "git@example.com:acme/widgets.git"]] {
         anchoring::git(&checkout, args)?;
@@ -322,8 +339,14 @@ async fn a_restored_folder_holds_every_kind_of_record_with_all_it_says() -> Resu
     ops::ensure_repo(graph, &checkout).await?;
     let by_the_graph = ReadByTheGraph::make(&client, &checkout, tide, task).await?;
 
-    let records =
-        [("task", task), ("scope", scope), ("decision", decision), ("message", message), ("intention", intention)];
+    let records = [
+        ("task", task),
+        ("scope", scope),
+        ("decision", decision),
+        ("message", message),
+        ("intention", intention),
+        ("memory", memory),
+    ];
     let each_shown = |paths: &Paths| -> Result<Vec<Value>> {
         records.iter().map(|(kind, id)| shown(paths, widgets, kind, *id)).collect()
     };
@@ -336,6 +359,7 @@ async fn a_restored_folder_holds_every_kind_of_record_with_all_it_says() -> Resu
         &["One index for all", "Two were tried", "It is rebuilt whole"],
         &["Start with the names"],
         &["Widgets are found by name", "I want to find a widget by its name", "ines"],
+        &["The index is rebuilt whole", "A part of it was rebuilt", "It takes a second", "impl-tide"],
     ];
     for (record, said) in before.iter().zip(held) {
         assert!(said.iter().all(|part| record.to_string().contains(part)), "{said:?} is in {record}");
@@ -344,7 +368,7 @@ async fn a_restored_folder_holds_every_kind_of_record_with_all_it_says() -> Resu
     assert_eq!(before[0]["labels"], json!(["search"]));
     assert_eq!(before[2]["decision"], "One index");
     // The task depends on one filed with it.
-    assert_eq!(in_lists.each_ref().map(Vec::len), [2, 1, 1, 1], "tasks, scopes, decisions, intentions");
+    assert_eq!(in_lists.each_ref().map(Vec::len), [2, 1, 1, 1, 1], "tasks, scopes, decisions, intentions, memories");
     let [message_said] = &messages_said[..] else { panic!("one message was posted: {messages_said:?}") };
     let named = [graph.record(), ines, task].map(|id| json!(id.to_base64()));
     assert_eq!([&message_said[0]["project"], &message_said[2]["by"], &message_said[3]["task"]], named.each_ref());

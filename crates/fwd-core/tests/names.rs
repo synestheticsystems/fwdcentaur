@@ -233,6 +233,53 @@ async fn a_name_two_principals_share_is_refused_listing_each_by_id_role_and_the_
     Ok(())
 }
 
+/// A comment a migration made names as its author whom the record it was made from leads to, who may
+/// never have written it, so it says nothing of where that principal works: neither that its task's
+/// scope is the latest, nor that its scope is one of the principal's at all.
+#[tokio::test]
+async fn a_comment_a_migration_made_is_no_work_of_the_author_it_names() -> Result<()> {
+    let graph = project().await?;
+    let daniel = ops::ensure_principal(&graph, "dnorman", "Daniel", PrincipalKind::Human, None).await?;
+    let one = ops::add_principal(&graph, "implementer", Some(AgentRole::Implementer), None, None, None, None).await?;
+    let scope = async |title: &str| {
+        ops::create_scope(&graph, daniel, CreateScope { title: title.into(), ..Default::default() }).await
+    };
+    let (anchoring, replication, search) =
+        (scope("Anchoring").await?, scope("Replication").await?, scope("Search").await?);
+    let made = CreateTask { title: "Anchor".into(), scope: Some(anchoring), ..Default::default() };
+    let task = ops::create_task(&graph, one, made).await?;
+    let on = |on: MessageContext| ops::post_message(&graph, one, "the anchors drift", MessagePriority::Later, on);
+    // Each a moment after the one before, so that the order is that of the times and not of the ids.
+    let a_moment = || tokio::time::sleep(std::time::Duration::from_millis(5));
+    a_moment().await;
+    on(MessageContext { scope_id: Some(replication), ..Default::default() }).await?;
+    a_moment().await;
+    let on_task = on(MessageContext { task_id: Some(task), ..Default::default() }).await?;
+    a_moment().await;
+    let on_scope = on(MessageContext { scope_id: Some(search), ..Default::default() }).await?;
+    let scopes = async || -> Result<Vec<EntityId>> {
+        Ok(naming::scopes_of(one, &naming::Loaded::of(&graph, &[one]).await?.work()))
+    };
+    assert_eq!(scopes().await?, vec![search, anchoring, replication], "as its own comments they count");
+
+    let trx = graph.begin();
+    for comment in [on_task, on_scope] {
+        let comment: PlacementView = graph.get(comment).await?;
+        trx.edit(&comment)?.add_components(Migrated { migration: "ankurah-0.10/hold-reason".into() }).await?;
+    }
+    trx.commit().await?;
+    assert_eq!(scopes().await?, vec![replication, anchoring], "the task it made still counts, by when it was made");
+
+    // Only the marked comments are left out, and not what else is written about the same things.
+    a_moment().await;
+    on(MessageContext { task_id: Some(task), ..Default::default() }).await?;
+    assert_eq!(scopes().await?, vec![anchoring, replication], "its own comment on the task of a marked one counts");
+    a_moment().await;
+    on(MessageContext { scope_id: Some(search), ..Default::default() }).await?;
+    assert_eq!(scopes().await?, vec![search, anchoring, replication], "and its own on the scope of the other");
+    Ok(())
+}
+
 #[tokio::test]
 async fn a_retired_principal_is_named_still_and_counts_among_those_sharing_its_name() -> Result<()> {
     let graph = project().await?;

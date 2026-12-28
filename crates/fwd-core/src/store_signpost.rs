@@ -136,7 +136,7 @@ fn folder_of_a_hosted_project(paths: &Paths, projects: &[NamedProject]) -> Resul
 
 /// Where the tool that brings a project's own store into the daemon's one store is found, for the
 /// refusals of such a store to name: at an earlier commit of fwd's source, since this build holds none.
-pub const MOVE_THEM: &str = "the tool that moves every project's store into the daemon's one store is not in this build: fwd's source holds it, with its README, at commit bf9443ec. The store it makes is of the format before Ankurah 0.10, and is converted after";
+pub const MOVE_THEM: &str = "the tool that moves every project's store into the daemon's one store is not in this build: fwd's source holds it, with its README, at commit bf9443ec. The store it makes is of the format before Ankurah 0.10, and fwd-store-convert-0-10 converts it after";
 
 /// Why the daemon makes no store where one is missing, and what the person does next.
 const PUT_IT_BACK: &str = "fwd makes no store in its place, since every project would look empty over records that are somewhere else. Put that store back at its name, or restore a backup into a new folder (`fwd admin restore <backup> --into <folder>`)";
@@ -145,7 +145,7 @@ const PUT_IT_BACK: &str = "fwd makes no store in its place, since every project 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum RefusedFolder {
     /// A store of the former format alone, with what else stands at the store's name, if anything.
-    #[error("{} is a store of the format before Ankurah 0.10, which this build of fwd does not open{}; the folder is as a build from before that format left it, and such a build still serves it: fwd's source at commit bf9443ec makes one. To bring the folder to this build it is converted, and the converter is not in this build", .former.display(), and_beside(.beside))]
+    #[error("{} is a store of the format before Ankurah 0.10, which this build of fwd does not open{}; the folder is as a build from before that format left it, and such a build still serves it: fwd's source at commit bf9443ec makes one. To bring the folder to this build, convert it with fwd-store-convert-0-10: fwd's source holds that tool, with its README, at crates/fwd-store-convert-0-10", .former.display(), and_beside(.beside))]
     FormerStore { former: PathBuf, beside: Option<Stray> },
     /// A store of each format.
     #[error("the folder holds two stores, {} of the format before Ankurah 0.10 and {} of the format that began with it, and this build of fwd chooses neither; move the one that is not this folder's store out of the folder, with every -wal, -shm and -journal file of its name, and delete nothing. The daemon then hosts {}, or says how a folder with {} alone is brought to this build", .former.display(), .store.display(), .store.display(), .former.display())]

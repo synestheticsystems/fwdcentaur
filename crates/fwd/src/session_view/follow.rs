@@ -181,7 +181,7 @@ impl Stream {
                 vacant.insert(opened);
             }
         }
-        Ok(held.document(&page(client)))
+        Ok(held.document_for_pane(&page(client)))
     }
 
     /// Hears the socket to the daemon come back after it closed, to the same port, which is a

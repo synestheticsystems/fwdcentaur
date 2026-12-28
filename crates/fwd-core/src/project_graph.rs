@@ -13,7 +13,8 @@
 //! - What connects records is read wherever in the node it is. The relations that touch a record
 //!   are read by that record's id ([`ProjectGraph::relations_from`], `relations_to`, `relation`),
 //!   and so are the messages about it ([`ProjectGraph::messages_about`], and
-//!   [`ProjectGraph::messages_about_any`] for several records together), whichever project made
+//!   [`ProjectGraph::messages_about_any`] for several records together) and the notifications of a
+//!   question ([`ProjectGraph::notifications_of_question`]), whichever project made
 //!   them, so a relation made in another project shows on the record it points at, and a command
 //!   that changes a relation runs in the project that made it, as any command that acts on a
 //!   record of another project does. An id a record holds (a relation's
@@ -40,8 +41,10 @@
 //!   thread ([`ProjectGraph::answers_to`]), wherever they were written (`session_view`); and a
 //!   fifth, given several principals' ids, the unfinished tasks assigned to any of them
 //!   ([`ProjectGraph::unfinished_tasks_assigned_to_any`]), which reads those of a session's retired
-//!   principals at once, however many it has. Each has a live form that follows the same rule. No
-//!   read takes a caller's selection across projects.
+//!   principals at once, however many it has. Each has a live form that follows the same rule. The
+//!   relations of one kind to any of several principals are read at once in the same way
+//!   ([`ProjectGraph::relations_to_any`]), and have a live form too: the memories attached to a
+//!   session (`memories`). No read takes a caller's selection across projects.
 //! - Which principal session a Claude Code conversation belongs to is read wherever it was recorded
 //!   ([`ProjectGraph::sessions_of_conversation`], `conversations`), since a session's agents act in
 //!   several projects and the record names only the one its command ran in.
@@ -57,10 +60,10 @@
 //!
 //! - A record is read through the view of the component that names its project, alone or beside
 //!   the views of its other components, by the same reads and under the same rule (`record`). Where
-//!   none of a kind's own components names a project, as none of an intention's or a message's does,
-//!   the `Placement` component on the record's entity does (`model::Placement`), so a list reads the
-//!   others with its `Placement` in one selection that carries the project, and one read by its id is
-//!   the project's or followed into its own.
+//!   none of a kind's own components names a project, as none of an intention's, a memory's or a
+//!   message's does, the `Placement` component on the record's entity does (`model::Placement`), so a
+//!   list reads the others with its `Placement` in one selection that carries the project, and one read
+//!   by its id is the project's or followed into its own.
 //!
 //! - A record changes project in one write alone, [`ProjectTransaction::take_in`], which a task's
 //!   move to another project makes (`task_move`), and a record of another project is changed
@@ -75,11 +78,14 @@
 
 use crate::messages::MessageParts;
 use crate::model::*;
+use crate::query::with_string;
+use crate::routing::ADDRESSED_GIVES;
 use ankurah::ankql::ast::{Parsed, Predicate, Selection};
 use ankurah::component::Component;
 use ankurah::error::{MutationError, RetrievalError};
 use ankurah::property::{PropertyAccessError, PropertyError};
-use ankurah::{Context, Entity, EntityId, MatchArgs, Ref, Value, View};
+use ankurah::types::ComponentStructDescriptor;
+use ankurah::{BaseComponent, Context, Entity, EntityId, MatchArgs, Ref, Value, View};
 use ankurah_commons::cognition::IntentionView;
 use ankurah_commons::messaging::{Message, MessageView};
 use ankurah_commons::records::{Created, TitleView};
@@ -87,6 +93,7 @@ use std::collections::BTreeSet;
 use uuid::Uuid;
 
 mod conversations;
+mod held;
 mod live;
 mod node;
 mod record;
@@ -99,8 +106,8 @@ pub use record::{NewRecord, Parts, RecordViews};
 pub use transaction::ProjectTransaction;
 
 use selections::{
-    among, answers_to, equals, named_by_start, open_questions_by, open_questions_to, selecting, starting, touching,
-    unfinished_tasks_assigned_to, unfinished_tasks_assigned_to_any,
+    among, answers_to, equals, named_by_start, open_questions_by, open_questions_to, relations_to_any, selecting,
+    starting, touching, unfinished_tasks_assigned_to, unfinished_tasks_assigned_to_any,
 };
 
 /// The most ids one read of [`ProjectGraph::messages_about_any`] selects by. SQLite binds 32,766 values at
@@ -153,7 +160,14 @@ macro_rules! in_project {
                 record.project()?.set(project)
             }
         }
-    )*};
+    )*
+
+    /// The components whose records each name their project, as a store's catalog describes them. The tool that
+    /// carries a store over (crates/fwd-store-convert-0-10) has a list of its own, which its tests hold to this one.
+    pub fn components_in_project() -> Vec<&'static ComponentStructDescriptor> {
+        vec![$(<$component>::descriptor()),*]
+    }
+    };
 }
 
 in_project!(
@@ -275,18 +289,22 @@ pub fn text(read: Result<String, PropertyAccessError>) -> Result<String, Propert
 pub struct ProjectGraph {
     ctx: Context,
     project: EntityId,
-    conversations_held: conversations::ConversationsHeld,
+    /// Whether it is known that the node holds a record of a conversation
+    /// ([`ProjectGraph::holds_session_conversations`]).
+    conversations_held: held::KnownHeld,
+    /// Whether it is known that the node keeps a former id ([`ProjectGraph::holds_former_ids`]).
+    former_ids_held: held::KnownHeld,
 }
 
 impl ProjectGraph {
     fn bound(ctx: Context, project: EntityId) -> ProjectGraph {
-        ProjectGraph { ctx, project, conversations_held: Default::default() }
+        ProjectGraph { ctx, project, conversations_held: Default::default(), former_ids_held: Default::default() }
     }
 
     /// The graph of the project `project` is the record of, made from this one: it shares what
-    /// this one knows of the node ([`conversations::ConversationsHeld`]).
+    /// this one knows of the node ([`held::KnownHeld`]).
     fn sibling(&self, project: EntityId) -> ProjectGraph {
-        ProjectGraph { ctx: self.ctx.clone(), project, conversations_held: self.conversations_held.clone() }
+        ProjectGraph { project, ..self.clone() }
     }
 
     /// The records of the project `uuid` names, of which there is one once the daemon hosts it.
@@ -434,6 +452,19 @@ impl ProjectGraph {
         self.ctx.fetch::<Relation>(touching("to_id", to, kind)).await
     }
 
+    /// The relations of `kind` to any of `principals`, whichever project made them, read at once
+    /// however many the principals are; none for no principal.
+    pub async fn relations_to_any(
+        &self,
+        principals: &BTreeSet<EntityId>,
+        kind: RelationKind,
+    ) -> Result<Vec<RelationView>, RetrievalError> {
+        if principals.is_empty() {
+            return Ok(Vec::new());
+        }
+        self.ctx.fetch::<Relation>(relations_to_any(principals, kind)).await
+    }
+
     /// The messages whose `field`, one of the fields that say what a message is about (`task`,
     /// `anchor`, `scope`, `decision`) or which thread it is in (`thread`, `reply_to`), holds the
     /// record `about`, whichever project wrote them: a message about a record is a connection to it,
@@ -463,6 +494,18 @@ impl ProjectGraph {
             messages.extend(self.ctx.fetch::<R::Select>(selecting(among(field, &part))).await?);
         }
         Ok(messages)
+    }
+
+    /// The notifications that told someone of the question `message`, whatever their status, each in
+    /// its recipient's project, whose inbox lists it: that of whoever it asks now, that of each who
+    /// answered first for it before (`routing::plan_for_waiting_questions`), and that of each it
+    /// mentions.
+    pub async fn notifications_of_question(&self, message: EntityId) -> anyhow::Result<Vec<NotificationView>> {
+        let telling: Vec<_> = ADDRESSED_GIVES.iter().map(|t| format!("notification_type = '{t}'")).collect();
+        // Guarded by IS NOT NULL for Ankurah task g5M3ZVqe, as `selections::open_questions_by` is.
+        let naming =
+            format!("({}) AND originator.message_id IS NOT NULL AND originator.message_id = ?", telling.join(" OR "));
+        Ok(self.ctx.fetch::<Notification>(with_string(&naming, &message.to_base64())?).await?)
     }
 
     /// The relation `id`, whichever project made it, as a record's relations hold it
@@ -512,10 +555,27 @@ impl ProjectGraph {
         self.project
     }
 
+    /// Whether the node keeps a former id, in any project: asked of the store until it has said yes
+    /// (`held`), so that where former ids are kept a command and a page each ask this small question
+    /// once. A node whose records were never renumbered, as none of a new store's were, keeps none.
+    async fn holds_former_ids(&self) -> Result<bool, RetrievalError> {
+        self.former_ids_held.ask::<FormerId>(&self.ctx).await
+    }
+
+    /// The former ids `args` selects: none, unread, while the node keeps none
+    /// ([`ProjectGraph::holds_former_ids`]), where the read would load the whole store. Each read of
+    /// former ids here goes through this one, so that none of its callers has to ask first.
+    async fn former_ids_where(&self, args: impl Into<MatchArgs<Parsed>>) -> Result<Vec<FormerIdView>, RetrievalError> {
+        if !self.holds_former_ids().await? {
+            return Ok(Vec::new());
+        }
+        self.ctx.fetch::<FormerId>(args.into()).await
+    }
+
     /// What every project keeps of the former id `id` (`former_ids`), of which whoever asks says whose
     /// decides ([`ProjectGraph::renumbered_in_any_project`], [`ProjectGraph::renumbered_own_first`]).
     async fn kept_of(&self, id: EntityId) -> Result<Vec<FormerIdView>, RetrievalError> {
-        self.ctx.fetch::<FormerId>(selecting(equals("former", Value::String(id.to_base64())))).await
+        self.former_ids_where(selecting(equals("former", Value::String(id.to_base64())))).await
     }
 
     /// The record that `id`, an id a record had before it was renumbered, names now, in whichever
@@ -605,9 +665,12 @@ impl ProjectGraph {
                 return at(s.project_id(), Referent::Scope { title: title.title()?, status: s.status()? });
             }
             // One no project placed is no record of fwd's.
-            if self.component_of::<IntentionView>(&record).await?.is_some() {
-                if let Some(placement) = self.component_of::<PlacementView>(&record).await? {
+            if let Some(placement) = self.component_of::<PlacementView>(&record).await? {
+                if self.component_of::<IntentionView>(&record).await?.is_some() {
                     return at(placement.project_id(), Referent::Intention(title));
+                }
+                if self.component_of::<MemoryView>(&record).await?.is_some() {
+                    return at(placement.project_id(), Referent::Memory(title));
                 }
             }
         }
@@ -626,7 +689,11 @@ impl ProjectGraph {
             return at(p.project_id(), Referent::Principal { handle: p.handle()? });
         }
         if let Some(r) = self.component_of::<RelationView>(&record).await? {
-            return at(r.project_id(), Referent::Relation { kind: r.kind()? });
+            let referent = match r.stored_kind()? {
+                StoredRelationKind::Known(RelationKind::TouchedBy) => Referent::Touch { memory: r.from_id()? },
+                kind => Referent::Relation { kind },
+            };
+            return at(r.project_id(), referent);
         }
         Ok(None)
     }
@@ -666,7 +733,7 @@ impl ProjectGraph {
         let mut each = records.iter().map(|id| equals("record", Value::Ref(*id)));
         let Some(first) = each.next() else { return Ok(Vec::new()) };
         let any = each.fold(first, |any, one| Predicate::Or(Box::new(any), Box::new(one)));
-        self.ctx.fetch::<FormerId>(selecting(any)).await
+        self.former_ids_where(selecting(any)).await
     }
 
     /// The former ids, of every project, that start with `prefix`, the start of an id someone
@@ -677,7 +744,7 @@ impl ProjectGraph {
         if !prefix.is_ascii() {
             return Ok(Vec::new());
         }
-        self.ctx.fetch::<FormerId>(selecting(starting("former", prefix))).await
+        self.former_ids_where(selecting(starting("former", prefix))).await
     }
 
     /// The project's own former ids that start with `prefix`, read as
@@ -687,7 +754,7 @@ impl ProjectGraph {
         if !prefix.is_ascii() {
             return Ok(Vec::new());
         }
-        self.fetch(selecting(starting("former", prefix))).await
+        self.former_ids_where(self.scoped(selecting(starting("former", prefix)).into())).await
     }
 
     /// The tasks assigned to `principal` that are not done, cancelled or rejected, of every
@@ -820,9 +887,17 @@ pub enum Referent {
     Principal {
         handle: String,
     },
+    /// A relation that is no touch of a memory, by its kind, which this build may not know.
     Relation {
-        kind: RelationKind,
+        kind: StoredRelationKind,
+    },
+    /// A touch of a memory, a `touched_by` relation, by the memory's id, which the relation holds: from
+    /// the work a touch names, it is the way to the memory.
+    Touch {
+        memory: EntityId,
     },
     /// An intention, by the view of its title, which a reader reads where it names it.
     Intention(TitleView),
+    /// A memory, by the view of its title, as an intention.
+    Memory(TitleView),
 }

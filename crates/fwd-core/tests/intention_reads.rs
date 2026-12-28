@@ -5,7 +5,7 @@
 //! others, so an intention made without one of them would be missing with no error: every maker
 //! gives every component, an empty description's among them, and what only some intentions carry,
 //! `Edited` and `Closed`, is in no whole read. A count over a store of every placed kind holds the
-//! same of quotations, repositories and messages.
+//! same of memories, quotations, repositories and messages.
 
 // What this suite shares with record.rs: an intention read whole.
 #[path = "common/two.rs"]
@@ -21,10 +21,12 @@ use ankurah_commons::text::QuotationView;
 use anyhow::Result;
 use fwd_core::anchoring::git;
 use fwd_core::intentions::{self, Quoted};
+use fwd_core::memories::{self, Actor, NewMemory, PlacedMemory};
 use fwd_core::messages::MessageParts;
-use fwd_core::model::{MessageRouting, PlacementView};
+use fwd_core::model::{MemoryView, MessageRouting, PlacementView, PrincipalKind};
 use fwd_core::ops;
 use fwd_core::project_graph::{Followed, ProjectGraph, RecordViews};
+use fwd_core::working_set::Holder;
 use std::collections::BTreeSet;
 use two::{two, Two};
 use whole::{held, Whole};
@@ -119,8 +121,8 @@ async fn found<R: RecordViews>(graph: &ProjectGraph) -> Result<usize> {
 
 /// Every record of a placed kind carries every component of its kind: as many intentions are found
 /// by the component that marks one, beside its placement, as by the intention's whole read, and so
-/// with quotations and repositories; as many messages, the comments that say what was done to the
-/// intentions, by fwd's own component alone, so that one with no placement would show; and the four
+/// with memories, quotations and repositories; as many messages, the comments that say what was done to
+/// the intentions, by fwd's own component alone, so that one with no placement would show; and the five
 /// kinds are every record alpha placed.
 #[tokio::test]
 async fn as_many_records_of_a_placed_kind_are_found_by_what_marks_it_as_by_its_whole_read() -> Result<()> {
@@ -130,9 +132,17 @@ async fn as_many_records_of_a_placed_kind_are_found_by_what_marks_it_as_by_its_w
     git(checkouts.path(), &["init", "-q"])?;
     git(checkouts.path(), &["remote", "add", "origin", "git@example.com:acme/simulator.git"])?;
     ops::ensure_repo(&t.alpha, checkouts.path()).await?;
+    let tide = ops::ensure_principal(&t.alpha, "impl-tide", "impl-tide", PrincipalKind::Agent, None).await?;
+    let tide = Actor::read(&t.alpha, tide, Holder::Principal(tide)).await?;
+    for title in ["The list keeps its place by id", "The list is read once"] {
+        let new = NewMemory { title, why: "a reader lost its place", description: "" };
+        memories::create(&t.alpha, &tide, new).await?;
+    }
 
     let marked = found::<(PlacementView, IntentionView)>(&t.alpha).await?;
     assert_eq!((marked, found::<Whole>(&t.alpha).await?), (3, 3), "intentions");
+    let memories = found::<(PlacementView, MemoryView)>(&t.alpha).await?;
+    assert_eq!((memories, found::<PlacedMemory>(&t.alpha).await?), (2, 2), "memories");
     let quotations = found::<(PlacementView, QuotationView)>(&t.alpha).await?;
     assert_eq!(quotations, found::<(PlacementView, Quoted)>(&t.alpha).await?, "quotations");
     let repositories = found::<(PlacementView, RepositoryView)>(&t.alpha).await?;
@@ -140,6 +150,6 @@ async fn as_many_records_of_a_placed_kind_are_found_by_what_marks_it_as_by_its_w
     assert_eq!(messages, found::<(PlacementView, MessageParts)>(&t.alpha).await?, "messages");
     assert_eq!((quotations, repositories, messages), (3, 1, 4));
     let placed = found::<PlacementView>(&t.alpha).await?;
-    assert_eq!(placed, marked + quotations + repositories + messages, "every record placed");
+    assert_eq!(placed, marked + memories + quotations + repositories + messages, "every record placed");
     Ok(())
 }

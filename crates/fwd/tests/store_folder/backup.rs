@@ -75,7 +75,7 @@ fn a_folder_with_a_store_of_the_former_format_is_not_backed_up() -> Result<()> {
         let out = admin(&folder, "json", &["backup"])?;
         assert!(!out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
         let said = String::from_utf8_lossy(&out.stderr);
-        let way_on = if also_the_store { "move the one that is not" } else { "the converter is not in this build" };
+        let way_on = if also_the_store { "move the one that is not" } else { "convert it with fwd-store-convert-0-10" };
         assert!(said.contains("of the format before Ankurah 0.10") && said.contains(way_on), "{said}");
         assert_eq!(listing(folder.root.path())?, before, "nothing is changed, and no backup is made");
     }
@@ -172,7 +172,8 @@ fn a_store_that_is_a_link_is_copied_as_the_database_it_leads_to_with_the_writes_
 fn a_folder_whose_every_project_has_a_store_of_its_own_is_backed_up_and_the_restore_says_it_is_refused() -> Result<()> {
     let folder = Folder::new()?;
     let own = folder.put_the_projects_own_store()?;
-    let backup = backed_up_and_restored(&folder, "still in a store of its own", "and is converted after")?;
+    let backup =
+        backed_up_and_restored(&folder, "still in a store of its own", "and fwd-store-convert-0-10 converts it after")?;
     let manifest: Value = serde_json::from_str(&std::fs::read_to_string(backup.join("backup.json"))?)?;
     assert_eq!(manifest["format"], 2, "this build's own format, though the stores in it are of the former one");
     let copy = rusqlite::Connection::open(backup.join(own))?;
@@ -215,7 +216,7 @@ fn a_backup_of_format_1_is_restored_and_its_folder_is_refused_as_one_of_the_form
     folder.put_database("store.sqlite")?;
     for said in restored_from_format_1(&folder, "store.sqlite")? {
         assert!(said.contains("of the format before Ankurah 0.10"), "{said}");
-        assert!(said.contains("the converter is not in this build"), "{said}");
+        assert!(said.contains("convert it with fwd-store-convert-0-10"), "{said}");
     }
     Ok(())
 }

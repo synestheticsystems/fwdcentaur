@@ -1,0 +1,11 @@
+[
+  {
+    "root": "/work/lighthouse",
+    "upstream": "example.com/tidewater/lighthouse",
+    "branch": "main",
+    "head": "2a5d1387ca558430bbbb2bc736feeb8ceae4f196",
+    "scope": "zoLHopT_oOj6V1D7_yjAkPSSHHDDUa-_ZWhfSO2B_70",
+    "clear_scope": false,
+    "seen": 1798164353637
+  }
+]

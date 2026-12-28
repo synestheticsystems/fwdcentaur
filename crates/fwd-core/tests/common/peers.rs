@@ -2,7 +2,7 @@
 //! hears what the client asks the daemon for, or has something happen on the daemon between two of its
 //! requests.
 
-// A suite that counts requests has nothing happen between two of them.
+// Not every suite has one thing happen at one moment (`client_with_a_moment`).
 #![allow(dead_code)]
 
 use ankurah::core::connector::{PeerSender, SendError};

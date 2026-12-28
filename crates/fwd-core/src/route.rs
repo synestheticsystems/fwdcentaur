@@ -113,7 +113,8 @@ impl Route {
 
     /// The scope choice the route names. None on a page that does not list by scope, and on one
     /// that does when its route names none: a link that names a task or a ruling alone, or a page
-    /// loaded on such a route, which the page fills in (crates/fwd-web/src/scope_filter.rs, `follow`).
+    /// loaded on such a route, which the page fills in (crates/fwd-web/src/scope_filter/page_choice.rs,
+    /// `follow`).
     pub fn scope(&self) -> Option<ScopeChoice> {
         match self {
             Route::Questions { scope, .. }

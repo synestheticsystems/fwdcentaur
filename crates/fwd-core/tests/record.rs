@@ -28,12 +28,14 @@ use anyhow::Result;
 use fwd_core::anchoring::git;
 use fwd_core::durable;
 use fwd_core::intentions;
+use fwd_core::memories::{self, Actor, NewMemory};
 use fwd_core::model::{MessagePriority, Placement, PlacementView, PrincipalKind, Project, TaskView};
 use fwd_core::ops::{self, CreateDecision, CreateScope, CreateTask, MessageContext};
 use fwd_core::project::Paths;
 use fwd_core::project_graph::{Followed, ProjectGraph, ProjectGraphError, Whose};
 use fwd_core::rules::{DecisionMove, Verb};
 use fwd_core::task_move::{self, Destination, MoveLock};
+use fwd_core::working_set::Holder;
 use std::collections::BTreeSet;
 use std::future::{poll_fn, Future};
 use std::path::Path;
@@ -164,9 +166,9 @@ fn events_and_components(path: &Path, id: EntityId) -> Result<(i64, i64)> {
 
 /// Each maker of a record of several components makes it by one event, which carries them all: an
 /// intention its five; a quotation of its recorder's own words three, and one of someone else's
-/// words an `Attribution` beside them; a repository its two; a scope and a decision each its two; and
-/// a task its seven. A component given after a record's id was asked for would be in a second event,
-/// an update of the record.
+/// words an `Attribution` beside them; a memory its six; a repository its two; a scope and a decision
+/// each its two; and a task its seven. A component given after a record's id was asked for would be in a
+/// second event, an update of the record.
 #[tokio::test]
 async fn each_maker_makes_its_record_by_one_event_that_carries_every_component() -> Result<()> {
     let dir = tempfile::tempdir()?;
@@ -190,6 +192,10 @@ async fn each_maker_makes_its_record_by_one_event_that_carries_every_component()
         let [quotation] = intentions::joined_to(&alpha, record.0.id()).await?[..] else { panic!("one quotation") };
         assert_eq!(events_and_components(&path, quotation)?, (1, components), "a quotation");
     }
+    let writer = Actor::read(&alpha, tide, Holder::Principal(tide)).await?;
+    let new = NewMemory { title: "The list keeps its place by id", why: "a reader lost its place", description: "" };
+    let memory = memories::create(&alpha, &writer, new).await?.memory;
+    assert_eq!(events_and_components(&path, memory.0.id())?, (1, 6), "a memory");
     assert_eq!(events_and_components(&path, repository)?, (1, 2), "a repository");
     assert_eq!(events_and_components(&path, scope)?, (1, 2), "a scope");
     assert_eq!(events_and_components(&path, decision)?, (1, 2), "a decision");

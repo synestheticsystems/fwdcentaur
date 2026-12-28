@@ -54,7 +54,7 @@ use crate::empty::{Empty, Nothing};
 use crate::layout::{self, Order, H, W};
 use crate::panel::{FullScreenToggle, PanelEdge, PanelSize};
 use crate::route::{self, Route};
-use crate::scope_filter::ScopeChoice;
+use crate::scope_filter::{PageScope, ScopeChoice};
 use crate::tasks::TaskDetail;
 use crate::{clock, fmt, page_state, session, store};
 use ankurah::EntityId;
@@ -96,10 +96,9 @@ const _: () = assert!(12.0 + ALSO_LETTERS as f64 * 5.5 < W - 12.0 - 10.0);
 /// panel of the task the route selects. At every width a button lets the panel fill the page, the
 /// drawing hidden, and beside the drawing dragging the panel's left edge sets its width
 /// (`panel.rs`); the route stays what it was. `scope` is the scope whose tasks the page draws,
-/// the page's choice (`scope_filter::follow`): none until the page has picked the one it opens
-/// on, or while it cannot tell which one its address names.
+/// the page's choice (`scope_filter::follow`).
 #[component]
-pub fn GraphPage(selected: Memo<Option<EntityId>>, scope: Memo<Option<ScopeChoice>>) -> impl IntoView {
+pub fn GraphPage(selected: Memo<Option<EntityId>>, scope: PageScope) -> impl IntoView {
     // The zoom, the two choices of what to show and the canvas's scroll as the person left them,
     // when Back brought the page here; else as a visit starts (`page_state.rs`). The page keeps them
     // there as they change.
@@ -139,9 +138,9 @@ pub fn GraphPage(selected: Memo<Option<EntityId>>, scope: Memo<Option<ScopeChoic
         let Some(node) = target.closest("[data-id]").ok().flatten() else { return };
         if let Some(id) = node.get_attribute("data-id").and_then(|s| s.parse::<EntityId>().ok()) {
             route::go(if session::locked() {
-                on_the_tasks_page(id, scope.get_untracked())
+                on_the_tasks_page(id, scope.linked.get_untracked())
             } else {
-                Route::Graph { task: Some(id), scope: scope.get_untracked() }
+                Route::Graph { task: Some(id), scope: scope.linked.get_untracked() }
             });
         }
     };
@@ -149,7 +148,7 @@ pub fn GraphPage(selected: Memo<Option<EntityId>>, scope: Memo<Option<ScopeChoic
     // it opens on, and none when the filter keeps no task. A change that leaves it as it was, a
     // message's arrival say, leaves the layout be.
     let planned = Memo::new(move |_| {
-        let choice = scope.get()?;
+        let choice = scope.listed.get()?;
         let tasks = store::tasks();
         let relations = store::relations();
         planned(&tasks, &relations, choice, show_closed.get(), show_not_yet_due.get())
@@ -160,7 +159,7 @@ pub fn GraphPage(selected: Memo<Option<EntityId>>, scope: Memo<Option<ScopeChoic
     let laid = Memo::new(move |_| planned.with(|planned| planned.as_ref().map(|planned| planned.layout(order.get()))));
     // The drawing's markup.
     let drawing = Memo::new(move |_| {
-        let choice = scope.get()?;
+        let choice = scope.listed.get()?;
         let tasks = store::tasks();
         let relations = store::relations();
         let scopes = store::scopes();
@@ -207,7 +206,7 @@ pub fn GraphPage(selected: Memo<Option<EntityId>>, scope: Memo<Option<ScopeChoic
     // What the canvas says instead of a drawing: until the page has picked its scope and the
     // daemon has answered, that the drawing is on its way rather than that the scope is empty; and
     // with nothing to draw but tasks not yet due, that, rather than that it has no open tasks.
-    let nothing = Signal::derive(move || match scope.get() {
+    let nothing = Signal::derive(move || match scope.listed.get() {
         Some(choice)
             if !show_not_yet_due.get()
                 && facts(&store::tasks()).iter().any(|t| t.not_yet_due && choice.keeps(&t.scopes)) =>
@@ -219,7 +218,7 @@ pub fn GraphPage(selected: Memo<Option<EntityId>>, scope: Memo<Option<ScopeChoic
     });
     // What a stub is, in the legend, while the filter leaves anything out.
     let stubs = move || {
-        let label = match scope.get()? {
+        let label = match scope.listed.get()? {
             ScopeChoice::Scope(_) => " outside this scope",
             ScopeChoice::NoScope => " in a scope",
             ScopeChoice::All => return None,
@@ -293,9 +292,10 @@ mod wallboard_render;
 #[cfg(feature = "wallboard")]
 pub(crate) use wallboard_render::WallboardGraph;
 
-/// Where a click on `task`'s node leads in the VS Code webview, the Graph showing `choice`: the
-/// task's panel on the Tasks page, its list keeping the scope the Graph shows, so that the list
-/// behind the task is the work the drawing showed.
+/// Where a click on `task`'s node leads in the VS Code webview, the Graph's links carrying `choice`:
+/// the task's panel on the Tasks page, its list keeping that scope. It is the one the Graph shows, so
+/// that the list behind the task is the work the drawing showed, unless the Graph lists by that one
+/// only for now ([`PageScope`]).
 fn on_the_tasks_page(task: EntityId, choice: Option<ScopeChoice>) -> Route {
     Route::tasks(Some(task), choice)
 }

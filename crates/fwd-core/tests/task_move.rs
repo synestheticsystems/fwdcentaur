@@ -9,6 +9,8 @@
 mod message;
 #[path = "common/peers.rs"]
 mod peers;
+#[path = "common/relation_of_a_word.rs"]
+mod relation_of_a_word;
 
 use ankurah::changes::{ChangeSet, ItemChange};
 use ankurah::policy::DEFAULT_CONTEXT;
@@ -28,6 +30,7 @@ use fwd_core::project_graph::{InProjectView, ProjectGraph, Whose};
 use fwd_core::rules::{NotReadyReason, Readiness, Verb};
 use fwd_core::task_move::{self, Brought, Destination, MoveLock, Moved, Refused};
 use message::by_hand;
+use relation_of_a_word::make_relation;
 use serde_json::json;
 use std::collections::VecDeque;
 use std::future::Future;
@@ -457,6 +460,30 @@ async fn a_task_put_in_a_scope_of_the_project_it_leaves_while_it_moves_is_taken_
     Ok(())
 }
 
+/// A relation of a kind this build does not know that is written while its task moves is changed no more
+/// than one that was there before: the move fails, saying that the task has moved and naming the relation,
+/// which stays in the project the task left.
+#[tokio::test]
+async fn a_relation_of_an_unknown_kind_written_while_its_task_moves_stays_and_fails_the_move() -> Result<()> {
+    let h = Hosted::new().await?;
+    let stays = task(&h.alpha, h.ines, "Pick the store").await?;
+    let (alpha, ines, moving) = (h.alpha.clone(), h.ines, h.task);
+    let seconded = async move {
+        make_relation(&alpha, ines, Some("seconded_by"), (moving, stays), RelationStatus::Accepted).await.map(drop)
+    };
+    let refused = h.moved_with([Box::pin(seconded)]).await.unwrap_err();
+
+    let Some(ChangeRefused::UnknownKind { relation, word }) = refused.downcast_ref() else { panic!("{refused:?}") };
+    assert_eq!(word, "seconded_by");
+    let said = format!("the task `{}` moved to beta, but not with all", &h.task.to_base64()[..8]);
+    assert!(refused.to_string().starts_with(&said), "{refused}");
+    h.beta.get::<TaskView>(h.task).await.context("the task is beta's")?;
+    let relations = ops::relations_from(&h.beta, h.task, None).await?;
+    let [written] = &relations[..] else { panic!("the one relation, not {}", relations.len()) };
+    assert_eq!((written.id(), h.alpha.owns(written)), (*relation, true), "the relation, and that it is alpha's");
+    Ok(())
+}
+
 /// Every connection of a moved task is found from both of its ends: a dependency on a task that
 /// stays, which gates its readiness and is named with alpha; a dependent that stays, which waits on
 /// it in beta; and a decision of alpha's it cites, named with alpha.
@@ -779,5 +806,116 @@ async fn a_step_that_is_a_task_stays_with_that_task_through_each_move() -> Resul
     assert_eq!((again.moved, again.brought), (false, Brought::default()), "{again:?}");
     assert!(gamma.owns(&t.node.get::<Relation>(step).await?), "P's move takes no relation into P");
     assert_eq!(checklist(t.beta.clone()).await?, [step]);
+    Ok(())
+}
+
+/// Every record of alpha and of beta that a move may change, each relation with its status.
+async fn held_by_both(t: &Two) -> Result<Vec<(EntityId, EntityId, Option<RelationStatus>)>> {
+    let mut held = Vec::new();
+    for graph in [&t.alpha, &t.beta] {
+        let project = graph.record();
+        held.extend(graph.all::<TaskView>().await?.iter().map(|v| (project, v.id(), None)));
+        held.extend(graph.all::<PlacementView>().await?.iter().map(|v| (project, v.id(), None)));
+        held.extend(graph.all::<FormerIdView>().await?.iter().map(|v| (project, v.id(), None)));
+        for r in graph.all::<RelationView>().await? {
+            held.push((project, r.id(), Some(r.status()?)));
+        }
+    }
+    held.sort();
+    Ok(held)
+}
+
+/// A move of three tasks, of which one with a comment on it, and another, hold relations of kinds this
+/// build does not know, is refused whole, saying of each of the two how many it has and of which words, and
+/// the task before them stays where it was too: nothing is written.
+#[tokio::test]
+async fn a_move_that_would_take_along_relations_of_unknown_kinds_moves_no_task() -> Result<()> {
+    let t = two().await?;
+    let plain = task(&t.alpha, t.daniel, "Name the kinds").await?;
+    let f = filed(&t).await?;
+    let another = task(&t.alpha, t.daniel, "Sort the kinds").await?;
+    let made =
+        [("seconded_by", f.task), ("borrowed_from", f.comment), ("seconded_by", f.comment), ("borrowed_from", another)];
+    for (word, from) in made {
+        make_relation(&t.alpha, t.daniel, Some(word), (from, f.prerequisite), RelationStatus::Accepted).await?;
+    }
+    let before = held_by_both(&t).await?;
+
+    let tasks = [plain, f.task, another];
+    let refused = moving(&t, &t.alpha, t.daniel, &tasks, to_beta(&t).await?, None).await.unwrap_err();
+
+    let Some(Refused::UnknownKinds(kept)) = refused.downcast_ref() else { panic!("{refused:?}") };
+    let kept: Vec<_> = kept.iter().map(|(task, unknown)| (&task[..], unknown.by_word().collect::<Vec<_>>())).collect();
+    let (its, anothers) = (&f.task.to_base64()[..8], &another.to_base64()[..8]);
+    assert_eq!(kept, [(its, vec![("borrowed_from", 1), ("seconded_by", 2)]), (anothers, vec![("borrowed_from", 1)])]);
+    let words = format!(
+        "`{its}` has 3 relations of kinds this build does not know: borrowed_from 1, seconded_by 2; \
+         `{anothers}` has 1 relation of a kind this build does not know: borrowed_from 1"
+    );
+    assert!(refused.to_string().ends_with(&words), "{refused}");
+    assert_eq!(held_by_both(&t).await?, before);
+    Ok(())
+}
+
+/// A relation of a kind this build does not know that a move would not change keeps no task: one into the
+/// task, which stays with its `from` end, and one from the task that is in the destination already.
+#[tokio::test]
+async fn a_relation_of_an_unknown_kind_that_a_move_leaves_as_it_is_does_not_refuse_it() -> Result<()> {
+    let t = two().await?;
+    let (moving, stays) =
+        (task(&t.alpha, t.daniel, "Name the kinds").await?, task(&t.alpha, t.daniel, "Pick the store").await?);
+    let into =
+        make_relation(&t.alpha, t.daniel, Some("seconded_by"), (stays, moving), RelationStatus::Accepted).await?;
+    let there =
+        make_relation(&t.beta, t.daniel, Some("borrowed_from"), (moving, stays), RelationStatus::Accepted).await?;
+    let moved = self::moving(&t, &t.alpha, t.daniel, &[moving], to_beta(&t).await?, None).await?.remove(0);
+    assert!(moved.moved, "{moved:?}");
+    assert_eq!(
+        (project_of::<RelationView>(&t, into).await?, project_of::<RelationView>(&t, there).await?),
+        ("alpha", "beta")
+    );
+    Ok(())
+}
+
+/// A relation from the task whose kind is missing is broken, and a move that would take it along is
+/// refused, naming the relation and the task it is from of the two that would move, and writes nothing.
+#[tokio::test]
+async fn a_move_that_would_take_along_a_relation_with_no_kind_fails_and_writes_nothing() -> Result<()> {
+    let t = two().await?;
+    let (moving, other) =
+        (task(&t.alpha, t.daniel, "Name the kinds").await?, task(&t.alpha, t.daniel, "Pick the store").await?);
+    let broken = make_relation(&t.alpha, t.daniel, None, (moving, other), RelationStatus::Accepted).await?;
+    let before = held_by_both(&t).await?;
+    let refused = self::moving(&t, &t.alpha, t.daniel, &[other, moving], to_beta(&t).await?, None).await.unwrap_err();
+    let Some(ChangeRefused::KindNotRead { relation, .. }) = refused.downcast_ref() else { panic!("{refused:?}") };
+    assert_eq!(*relation, broken);
+    let said = format!("{refused:#}");
+    let task = format!("the task `{}`", &moving.to_base64()[..8]);
+    assert!(said.contains(&task) && said.contains(&broken.to_string()), "{said}");
+    assert!(said.ends_with("property is missing"), "{said}");
+    assert_eq!(held_by_both(&t).await?, before);
+    Ok(())
+}
+
+/// A message that belongs to two tasks, a reply about the one in a thread about the other, is taken along
+/// once when both move together.
+#[tokio::test]
+async fn a_message_that_belongs_to_two_tasks_moved_together_is_taken_along_once() -> Result<()> {
+    let t = two().await?;
+    let (first, second) =
+        (task(&t.alpha, t.daniel, "Name the kinds").await?, task(&t.alpha, t.daniel, "Pick the store").await?);
+    let on_first = MessageContext { task_id: Some(first), ..Default::default() };
+    let opening = ops::post_message(&t.alpha, t.daniel, "the catalog first", MessagePriority::Next, on_first).await?;
+    let (placement, said, created, routing) = by_hand(t.alpha.project(), t.alice, fwd_core::now_ms(), "then the store");
+    let said = Message { reply_to: Some(Ref::new(opening)), thread: Some(Ref::new(opening)), ..said };
+    let routing = MessageRouting { task: Some(Ref::new(second)), ..routing };
+    let trx = t.alpha.begin();
+    let reply = trx.create(&(placement, said, created, routing)).await?.0.id();
+    trx.commit().await?;
+
+    let moved = moving(&t, &t.alpha, t.daniel, &[first, second], to_beta(&t).await?, None).await?;
+
+    assert_eq!(moved.iter().map(|m| m.brought.messages).collect::<Vec<_>>(), [2, 0], "{moved:?}");
+    assert_eq!(project_of::<PlacementView>(&t, reply).await?, "beta");
     Ok(())
 }

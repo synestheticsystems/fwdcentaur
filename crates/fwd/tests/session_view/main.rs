@@ -169,17 +169,17 @@ impl Drop for Scratch {
     }
 }
 
-/// The section `section` of the group `group`, if the group has it.
-fn list<'a>(group: &'a Value, section: &str) -> Option<&'a Value> {
-    group["sections"].as_array()?.iter().find(|s| s["section"] == section)
+/// The section `section` of the document `view`, if it has it.
+fn list<'a>(view: &'a Value, section: &str) -> Option<&'a Value> {
+    view["sections"].as_array()?.iter().find(|s| s["section"] == section)
 }
 
-/// The titles of the rows of the section `section` of `group`.
-fn titles(group: &Value, section: &str) -> Vec<String> {
-    list(group, section)
-        .and_then(|s| s["records"].as_array())
-        .into_iter()
-        .flatten()
-        .filter_map(|r| r["title"].as_str().map(str::to_string))
-        .collect()
+/// The titles of the rows of the section `section` of `view`, one not divided by agent.
+fn titles(view: &Value, section: &str) -> Vec<String> {
+    list(view, section).map(|list| row_titles(&list["records"])).unwrap_or_default()
+}
+
+/// The titles of `records`, rows of the document.
+fn row_titles(records: &Value) -> Vec<String> {
+    records.as_array().into_iter().flatten().filter_map(|r| r["title"].as_str().map(str::to_string)).collect()
 }

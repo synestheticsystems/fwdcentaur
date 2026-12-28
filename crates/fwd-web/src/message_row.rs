@@ -213,15 +213,12 @@ pub fn MessageRow(state: ThreadState, at: RowAt) -> impl IntoView {
     };
     let (reply, report, me) = (state.edit(&at), state.report(row), state.me);
     let editing = state.editing(row);
-    // The box opens on the text as its author would type it again: names, not ids. A memo works it
-    // out, and not the handler of the click that opens the box, which runs with the row's owner:
-    // what each click named would stay named until the row goes, where the memo gives it back when
-    // it runs again. The memo first runs at the first such click.
-    let retyped = Memo::new(move |_| {
-        let stored = message.get().map(|(_, (said, ..))| ops::text(said.content()).unwrap_or_default());
-        references::editable(&stored.unwrap_or_default())
-    });
-    let start_edit = move || state.start_edit(row, retyped.get_untracked());
+    // The box opens on the text as its author would type it again: names, not ids.
+    let start_edit = move || {
+        let stored = message.get_untracked().map(|(_, (said, ..))| ops::text(said.content()).unwrap_or_default());
+        let text = references::editable(&stored.unwrap_or_default(), store::current, references::as_typed);
+        state.start_edit(row, text);
+    };
     let text = move || {
         if editing.get() {
             thread::edit_box(state, row, EDIT)

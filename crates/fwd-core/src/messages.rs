@@ -14,14 +14,16 @@
 //! find no other message: each is read from the message it may be on, through
 //! `ProjectGraph::component_of`.
 //!
-//! What replaces a message's text ([`edit`]) and what resolves it or makes it active again
-//! ([`set_status`]) stand here too. Who may write or change one, and what a text's references name, is
-//! decided before, by the operation that calls these (`ops::post_message`, `ops::edit_message`,
-//! `ops::resolve_message`); only what the text that two edits made at once come to names is read here.
+//! What replaces a message's text ([`edit`]), what resolves it or makes it active again
+//! ([`set_status`]) and what says anew how soon it wants an answer ([`set_priority`]) stand here too.
+//! Who may write or change one, and what a text's references name, is decided before, by the operation
+//! that calls these (`ops::post_message`, `ops::edit_message`, `ops::resolve_message`,
+//! `question_priority::set`); only what the text that two edits made at once come to names is read here.
 
 mod mention;
 pub mod migrated;
 
+pub(crate) use mention::write_mentions_of_new;
 pub use mention::{mention_ordinal, EDITED_KEY};
 
 use crate::lifecycle;
@@ -101,7 +103,7 @@ pub(crate) async fn create(trx: &ProjectTransaction, message: NewMessage<'_>, at
     let written = lifecycle::created(message.author, at);
     let (made, ..) = trx.create(&(Placement { project: trx.project() }, said, written, routing)).await?;
     let id = made.id();
-    write_mentions(trx, message.author, id, message.named, WrittenBy::Post, at).await?;
+    write_mentions_of_new(trx, message.author, id, message.named, at).await?;
     Ok(id)
 }
 
@@ -224,4 +226,14 @@ pub(crate) async fn set_status(
         }
     }
     Ok(())
+}
+
+/// Gives the message `message` places, one of the transaction's project, the priority `priority` in
+/// `trx`. It is no edit of the message's text, so it leaves no `Edited`.
+pub(crate) async fn set_priority(
+    trx: &ProjectTransaction,
+    message: &PlacementView,
+    priority: MessagePriority,
+) -> Result<()> {
+    Ok(trx.edit_part::<MessageRouting>(message).await?.priority()?.set(&priority)?)
 }

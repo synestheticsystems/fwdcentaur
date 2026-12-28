@@ -1,6 +1,6 @@
 //! A record of several components. A record of fwd's is one entity, and one of its components names
 //! its project: fwd's own component of the kind (`Task`, `Scope`), or, where none of the kind's
-//! components names one, as an intention's and a message's do not, the
+//! components names one, as an intention's, a memory's and a message's do not, the
 //! [`Placement`](crate::model::Placement) fwd puts on it. The graph reads a record through the view
 //! of that component, alone or beside the views of its other components ([`RecordViews`],
 //! [`Parts`]), by one family of reads and under one rule: a list reads the components in one
@@ -12,7 +12,7 @@
 //! ([`ProjectTransaction::edit_part`](super::ProjectTransaction::edit_part)).
 
 use super::{InProject, InProjectView, ProjectGraph};
-use crate::model::{MessageRouting, MessageRoutingView, Migrated, MigratedView, Project};
+use crate::model::{Memory, MemoryView, MessageRouting, MessageRoutingView, Migrated, MigratedView, Project};
 use ankurah::component::{Component, Components, Projection, Views};
 use ankurah::error::RetrievalError;
 use ankurah::{Ref, View};
@@ -58,10 +58,12 @@ impl<V: InProjectView, R: Parts> RecordViews for (V, R) {
 }
 
 /// The views of a record's components other than the one that names its project: one component's
-/// view (`RepositoryView`) or a tuple of them (`IntentionParts`). Each view a read names beside
-/// the one that names the project is listed once, below, and none of them names a project: the
-/// graph adds the project to a list's selection as a bare name, which Ankurah refuses where two
-/// of a read's components declare it as different properties.
+/// view (`RepositoryView`) or a tuple of them (`IntentionParts`). Each view that a read names, or a
+/// creation makes ([`NewRecord`]), beside the one that names the project is listed once, below, and
+/// none of them names a project, which the build holds of each. The graph adds the project to a
+/// list's selection as a bare name, which Ankurah refuses where two of a read's components declare
+/// it as different properties; and a creation asks the project of its first component alone, so
+/// another that named one could name another project than the record is made in.
 pub trait Parts: Views + Clone + Send + Sync + 'static {
     /// The components these are the views of.
     type Components: Projection<Views = Self>;
@@ -72,7 +74,23 @@ macro_rules! parts {
         impl Parts for $view {
             type Components = $component;
         }
+        const _: () = names_no_project!($view);
     )*};
+}
+
+/// Compiles for a view that names no project alone, so that the build refuses one that does where
+/// [`parts!`] lists it: such a view has `check` by both implementations, and which is meant is then
+/// not known.
+macro_rules! names_no_project {
+    ($view:ty) => {{
+        trait NamesNoProject<By> {
+            fn check() {}
+        }
+        struct ItsProject;
+        impl<V> NamesNoProject<()> for V {}
+        impl<V: InProjectView> NamesNoProject<ItsProject> for V {}
+        let _ = <$view as NamesNoProject<_>>::check;
+    }};
 }
 
 parts!(
@@ -88,6 +106,7 @@ parts!(
     MessageRouting => MessageRoutingView,
     Quotation => QuotationView,
     Repository => RepositoryView,
+    Memory => MemoryView,
     Migrated => MigratedView,
 );
 
@@ -109,6 +128,45 @@ parts_of_tuples!(A, B, C, D, E, F, G, H, I, J, K);
 /// record's components whose first does
 /// ([`ProjectTransaction::create`](super::ProjectTransaction::create)). Ankurah makes one entity of
 /// it, by one event that carries every component.
+///
+/// The views of the components after the first are [`Parts`], none of which names a project:
+///
+/// ```
+/// use fwd_core::model::Placement;
+/// use fwd_core::project_graph::ProjectTransaction;
+/// # use ankurah_commons::records::Title;
+/// # use fwd_core::project_graph::ProjectGraphError;
+/// async fn titled(trx: &ProjectTransaction, title: Title) -> Result<(), ProjectGraphError> {
+///     trx.create(&(Placement { project: trx.project() }, title)).await?;
+///     Ok(())
+/// }
+/// ```
+///
+/// A tuple whose second component names a project too does not compile, since the record could name
+/// another project there than the one it is made in:
+///
+/// ```compile_fail
+/// use fwd_core::model::Placement;
+/// use fwd_core::project_graph::ProjectTransaction;
+/// # use fwd_core::project_graph::ProjectGraphError;
+/// async fn twice(trx: &ProjectTransaction) -> Result<(), ProjectGraphError> {
+///     trx.create(&(Placement { project: trx.project() }, Placement { project: trx.project() })).await?;
+///     Ok(())
+/// }
+/// ```
+///
+/// Nor does one whose third component, or a later one, names a project:
+///
+/// ```compile_fail
+/// use fwd_core::model::Placement;
+/// use fwd_core::project_graph::ProjectTransaction;
+/// # use ankurah_commons::records::Title;
+/// # use fwd_core::project_graph::ProjectGraphError;
+/// async fn again(trx: &ProjectTransaction, title: Title) -> Result<(), ProjectGraphError> {
+///     trx.create(&(Placement { project: trx.project() }, title, Placement { project: trx.project() })).await?;
+///     Ok(())
+/// }
+/// ```
 pub trait NewRecord: Components {
     /// The project the record names.
     fn project_ref(&self) -> Ref<Project>;
@@ -120,10 +178,13 @@ impl<C: InProject> NewRecord for C {
     }
 }
 
-/// A record is made of up to twelve components, as many as one creation of Ankurah's takes.
+/// A record is made of up to twelve components, as many as one creation of Ankurah's takes. The
+/// project is asked of the first alone, so no other may name one.
 macro_rules! new_records_of_tuples {
     ($first:ident $(, $rest:ident)*) => {
-        impl<Own: InProject, $first: Component $(, $rest: Component)*> NewRecord for (Own, $first $(, $rest)*) {
+        impl<Own: InProject, $first: Component<View: Parts> $(, $rest: Component<View: Parts>)*> NewRecord
+            for (Own, $first $(, $rest)*)
+        {
             fn project_ref(&self) -> Ref<Project> {
                 InProject::project_ref(&self.0)
             }

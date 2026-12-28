@@ -1,0 +1,4 @@
+fwd store: store-0.10.sqlite
+This file is no database. The records of this folder are in the file store-0.10.sqlite beside it, in the format
+that began with Ankurah 0.10. A build of fwd from before that format cannot read them, and fails when it opens
+this file.

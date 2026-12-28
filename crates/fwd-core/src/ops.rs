@@ -7,6 +7,7 @@
 
 use crate::former_ids::FormerIds;
 pub use crate::hold::{hold, release};
+use crate::memories;
 use crate::messages::{self, MessageParts, NewMessage};
 use crate::model::*;
 use crate::naming;
@@ -1280,8 +1281,17 @@ pub async fn handle_of(graph: &ProjectGraph, principal: EntityId) -> Result<Stri
     })
 }
 
+/// Whether `principal`, of whichever project, is a person; one the node does not hold is not said to
+/// be.
+pub(crate) async fn is_a_person(graph: &ProjectGraph, principal: EntityId) -> Result<bool> {
+    Ok(match graph.follow::<PrincipalView>(principal).await? {
+        Followed::Held { found, .. } => found.kind()? == PrincipalKind::Human,
+        Followed::NotHeld => false,
+    })
+}
+
 /// `@` and the handle [`handle_of`] shows: how a refusal names a person.
-async fn at_handle(graph: &ProjectGraph, principal: EntityId) -> Result<String> {
+pub(crate) async fn at_handle(graph: &ProjectGraph, principal: EntityId) -> Result<String> {
     Ok(format!("@{}", handle_of(graph, principal).await?))
 }
 
@@ -1409,6 +1419,9 @@ pub fn joins(kind: RelationKind) -> &'static [Join] {
         RelationKind::AnchoredAt => &[Join { from: TASK, to: OneOf(&[Kind::Anchor]) }],
         RelationKind::WorkedIn => &[Join { from: TASK, to: OneOf(&[Kind::Scope]) }],
         RelationKind::AssignedTo => &[Join { from: OneOf(&[Kind::Intention]), to: OneOf(&[Kind::Principal]) }],
+        RelationKind::AttachedTo | RelationKind::TouchedBy => {
+            &[Join { from: OneOf(&[Kind::Memory]), to: OneOf(&[Kind::Principal]) }]
+        }
         RelationKind::StepOf => &[Join { from: Anything, to: TASK }],
         RelationKind::Concerns => {
             &[Join { from: MESSAGE, to: OneOf(&[Kind::Task, Kind::Relation, Kind::Scope, Kind::Intention]) }]
@@ -1417,14 +1430,17 @@ pub fn joins(kind: RelationKind) -> &'static [Join] {
             Join { from: OneOf(&[Kind::Task, Kind::Message, Kind::Decision]), to: DECISION },
             Join { from: DECISION, to: TASK_OR_MESSAGE },
         ],
-        RelationKind::Mention => &[Join { from: MESSAGE, to: Anything }],
+        RelationKind::Mention => &[
+            Join { from: MESSAGE, to: Anything },
+            Join { from: OneOf(&[Kind::Relation]), to: OneOf(&[Kind::Task, Kind::Message, Kind::Intention]) },
+        ],
         RelationKind::RelatesTo => &[Join { from: Anything, to: Anything }],
     }
 }
 
 /// The relation kinds [`link`] makes, in the order the table of relations in
 /// docs/design/data-model.md gives them: every kind but `mention`, which posting a message's text
-/// makes, and `assigned_to`, which `intentions::assign` makes.
+/// makes, and those the acts on an intention or a memory make ([`why_not_by_hand`]).
 pub const LINKED: &[RelationKind] = &[
     RelationKind::DependsOn,
     RelationKind::SubtaskOf,
@@ -1447,7 +1463,7 @@ pub fn joins_words(kind: RelationKind) -> String {
 }
 
 /// One entity of `kind`, as a sentence names it: `a task`, `an anchor`.
-fn one(kind: Kind) -> String {
+pub(crate) fn one(kind: Kind) -> String {
     let name = kind.name();
     let article = if name.starts_with(['a', 'e', 'i', 'o', 'u']) { "an" } else { "a" };
     format!("{article} {name}")
@@ -1513,7 +1529,7 @@ async fn end_kind(graph: &ProjectGraph, id: EntityId) -> Result<Option<Kind>> {
 /// its task's checklist ([`add_step`]); a task is worked in each of its scopes once, by one
 /// `worked_in`, and in any number of scopes (docs/DECISIONS.md, D136, "A task may be worked in
 /// several scopes"; until 2026-10-03 a second scope was refused); a mention is made only by posting
-/// the text that holds it, and `assigned_to` only by `intentions::assign`.
+/// the text that holds it, and a kind that [`why_not_by_hand`] refuses only by its own acts.
 #[allow(clippy::too_many_arguments)]
 pub async fn link(
     graph: &ProjectGraph,
@@ -1525,8 +1541,10 @@ pub async fn link(
     propose: bool,
     via: Value,
 ) -> Result<EntityId> {
+    if let Some(refusal) = why_not_by_hand(kind) {
+        bail!(refusal);
+    }
     match kind {
-        RelationKind::AssignedTo => bail!(ASSIGNED_NOT_LINKED),
         RelationKind::Mention => bail!(
             "a mention is written in a message's text (`@handle`, `[[<id>]]`, `[[D<number>]]`) and made when the message is posted; it is not linked"
         ),
@@ -1590,9 +1608,17 @@ pub async fn link(
     Ok(id)
 }
 
-/// Why [`link`] and [`unlink`] refuse an `assigned_to`: `intentions::assign` alone makes one, and
-/// `intentions::unassign` alone takes one off, by its rule of who may take an intention off whom.
-const ASSIGNED_NOT_LINKED: &str = "an intention is assigned with `fwd intention assign <intention>` and taken off with `fwd intention unassign <intention>`, not linked or unlinked; who does a task is its assignee (`fwd task assign <task> @handle`)";
+/// Why [`link`] and [`unlink`] refuse a relation of `kind`, for a kind that the acts on an intention
+/// or a memory alone make and take off (`intentions::assign`, `memories::attach`, `memories::touch`), by
+/// their rules of who may do it to whom: the sentence that names those acts. None for every other kind.
+fn why_not_by_hand(kind: RelationKind) -> Option<&'static str> {
+    match kind {
+        RelationKind::AssignedTo => Some("an intention is assigned with `fwd intention assign <intention>` and taken off with `fwd intention unassign <intention>`, not linked or unlinked; who does a task is its assignee (`fwd task assign <task> @handle`)"),
+        RelationKind::AttachedTo => Some("a memory is attached with `fwd memory attach <memory>` and detached with `fwd memory detach --reason <why> <memory>`, not linked or unlinked"),
+        RelationKind::TouchedBy => Some("a memory is touched with `fwd memory touch --for <what it bore on> <memory>`, not linked, and a touch is not taken back"),
+        _ => None,
+    }
+}
 
 /// A relation of `kind` from the first of `ends` to the second, with `status`, that `by` makes
 /// now, as [`link`] writes one, and `add_highlight_step` the step of a new highlight.
@@ -1621,6 +1647,7 @@ pub(crate) fn new_relation(
         closed_by: None,
         closed: None,
         closed_reason: None,
+        last_used: None,
     }
 }
 
@@ -1628,10 +1655,11 @@ pub(crate) fn new_relation(
 /// reason. Returns how many. A supersession of one decision by another is refused: retracting it
 /// would leave the old decision Superseded with no successor, and nothing moves a superseded
 /// decision back, so a supersession is never undone; a new decision supersedes the successor
-/// instead. An `assigned_to` is refused as [`link`] refuses one. The relations are changed in the
-/// graph's project, which a command that retracts them runs in, whichever project their ends are
-/// in (docs/DECISIONS.md, D181); one of another project is refused by the transaction
-/// (`ProjectGraphError::OfAnotherProject`).
+/// instead. A kind whose own acts make it is refused as [`link`] refuses it ([`why_not_by_hand`]), and
+/// so is a mention that starts at a touch of a memory, whose words stand and name what it is to.
+/// The relations are changed in the graph's project, which a command that retracts them runs in,
+/// whichever project their ends are in (docs/DECISIONS.md, D181); one of another project is refused
+/// by the transaction (`ProjectGraphError::OfAnotherProject`).
 pub async fn unlink(
     graph: &ProjectGraph,
     by: EntityId,
@@ -1640,8 +1668,17 @@ pub async fn unlink(
     to: EntityId,
     reason: &str,
 ) -> Result<usize> {
-    if kind == RelationKind::AssignedTo {
-        bail!(ASSIGNED_NOT_LINKED);
+    if let Some(refusal) = why_not_by_hand(kind) {
+        bail!(refusal);
+    }
+    if kind == RelationKind::Mention {
+        if let Followed::Held { found: naming, .. } = graph.follow::<RelationView>(from).await? {
+            if naming.stored_kind()? == StoredRelationKind::Known(RelationKind::TouchedBy) {
+                bail!(
+                    "a touch of a memory names what the memory bore on, and that stands as long as the touch does: it is not unlinked"
+                );
+            }
+        }
     }
     if kind == RelationKind::Supersedes {
         if let (Ok(old), Ok(new)) = (graph.get::<DecisionView>(to).await, graph.get::<DecisionView>(from).await) {
@@ -1739,7 +1776,8 @@ pub async fn change_scopes(
 }
 
 /// Approves or rejects the proposed relation `relation`, in the graph of its project, which a
-/// command that decides it runs in, as [`unlink`] retracts one.
+/// command that decides it runs in, as [`unlink`] retracts one. One of a kind this build does not
+/// know is left as it is ([`ChangeRefused`]).
 pub async fn decide_relation(
     graph: &ProjectGraph,
     by: EntityId,
@@ -1748,12 +1786,13 @@ pub async fn decide_relation(
     reason: Option<&str>,
 ) -> Result<()> {
     let r = graph.relation(relation).await?;
+    let kind = r.kind_for_a_change()?;
     if r.status()? != RelationStatus::Proposed {
         bail!("relation {relation} is {}, not proposed", r.status()?);
     }
-    if approve && rules::must_be_acyclic(r.kind()?) {
-        let edges = edges_reachable(graph, r.kind()?, r.to_id()?).await?;
-        if let Some(cycle) = rules::would_close_cycle(r.kind()?, r.from_id()?, r.to_id()?, &edges) {
+    if approve && rules::must_be_acyclic(kind) {
+        let edges = edges_reachable(graph, kind, r.to_id()?).await?;
+        if let Some(cycle) = rules::would_close_cycle(kind, r.from_id()?, r.to_id()?, &edges) {
             bail!(
                 "refused: approving would close a cycle: {}",
                 cycle.iter().map(|id| id.to_base64()).collect::<Vec<_>>().join(" -> ")
@@ -1840,7 +1879,7 @@ fn step_via(by: EntityId) -> Value {
 pub async fn check_step(graph: &ProjectGraph, by: EntityId, edge: EntityId, check: bool) -> Result<rules::Changes> {
     let r = graph.relation(edge).await.context("that step")?;
     let from = r.from_id()?;
-    let highlight = r.kind()? == RelationKind::StepOf
+    let highlight = r.kind_for_a_change()? == RelationKind::StepOf
         && matches!(graph.follow::<CodeAnchorView>(from).await?, Followed::Held { .. });
     let (messages, mut relations) =
         if highlight { highlight_parts(graph, from).await? } else { (Vec::new(), Vec::new()) };
@@ -1887,7 +1926,7 @@ pub async fn remove_step(
     };
     let title = title.title()?;
     let r = graph.relation(edge).await.context("that step")?;
-    if r.kind()? != RelationKind::StepOf || r.to_id()? != task {
+    if r.kind_for_a_change()? != RelationKind::StepOf || r.to_id()? != task {
         bail!("that is not a step on the checklist of \"{title}\"");
     }
     match r.status()? {
@@ -2186,6 +2225,7 @@ pub async fn create_task(graph: &ProjectGraph, by: EntityId, spec: CreateTask) -
             closed_by: None,
             closed: None,
             closed_reason: None,
+            last_used: None,
         })
         .await?;
     }
@@ -2196,10 +2236,13 @@ pub async fn create_task(graph: &ProjectGraph, by: EntityId, spec: CreateTask) -
 /// The accepted `depends_on` targets of a task, each followed wherever in the node it leads
 /// (`ProjectGraph::follow`, docs/DECISIONS.md, D176): a task of the project with its status, a task
 /// of another project with that project's name and its status, and a target the node holds no task
-/// for, which cannot be followed here.
+/// for, which cannot be followed here. They come in the order the task came to depend on them (each
+/// relation's `created`, then its id), so that the reasons readiness gives are listed alike each time.
 pub async fn dependencies(graph: &ProjectGraph, task: EntityId) -> Result<Vec<rules::Dependency>> {
-    let mut out = Vec::new();
-    for r in graph.relations_from(task, Some(RelationKind::DependsOn)).await? {
+    let mut relations = graph.relations_from(task, Some(RelationKind::DependsOn)).await?;
+    relations.sort_by_key(|r| (r.created().unwrap_or(0), r.id()));
+    let mut out = Vec::with_capacity(relations.len());
+    for r in relations {
         if r.status()? != RelationStatus::Accepted {
             continue;
         }
@@ -2376,6 +2419,7 @@ pub async fn start(graph: &ProjectGraph, by: EntityId, task: EntityId, scope: Op
                 closed_by: None,
                 closed: None,
                 closed_reason: None,
+                last_used: None,
             })
             .await?;
         }
@@ -2975,6 +3019,12 @@ impl MessageContext {
             reply_to: message.reply_to()?.map(|r| r.id()).transpose()?,
         })
     }
+
+    /// Whether the message asks someone, which makes it a question: one principal, or no one in
+    /// particular. A forward is a reply that does.
+    pub fn asks_someone(&self) -> bool {
+        self.to.is_some() || self.asks_project
+    }
 }
 
 /// The principals the message `message` lists under [`TAKEN_OFF_KEY`], `listed`, by their ids;
@@ -3261,6 +3311,7 @@ impl Post {
                 closed_by: None,
                 closed: None,
                 closed_reason: None,
+                last_used: None,
             })
             .await?;
         }
@@ -3405,9 +3456,10 @@ async fn resolve_references(
 
 /// The entity one inline reference names: a principal by handle, or anything by its full id (which
 /// must name something), the start of its id, or `D<number>`, under the command line's prefix
-/// rules. The error says why nothing was found, in words for the refusal to quote; a handle that
-/// two or more principals of the project share is refused, listing them ([`naming::Refused`]).
-async fn resolve_reference(graph: &ProjectGraph, written: &crate::references::Written) -> Result<EntityId> {
+/// rules. The error says why nothing was found, in words for the refusal to quote, and that brackets
+/// name nothing by its type ([`NamesNothing`]); a handle that two or more principals of the project
+/// share is refused, listing them ([`naming::Refused`]).
+pub(crate) async fn resolve_reference(graph: &ProjectGraph, written: &crate::references::Written) -> Result<EntityId> {
     use crate::references::Written;
     match written {
         // An at-sign names a person by handle, and failing that anything by its id or the start of
@@ -3423,7 +3475,7 @@ async fn resolve_reference(graph: &ProjectGraph, written: &crate::references::Wr
                     bail!("no one has the handle `{handle}`, and no id starts with it")
                 }
                 _ => match resolve_id(graph, handle, MENTIONABLE).await {
-                    Err(e) if e.is::<UnmatchedPrefix>() => {
+                    Err(e) if starts_no_id(&e) => {
                         bail!("no one has the handle `{handle}`, and no id starts with it")
                     }
                     found => found,
@@ -3431,11 +3483,11 @@ async fn resolve_reference(graph: &ProjectGraph, written: &crate::references::Wr
             },
             several => Err(naming::refused(graph, handle, several, false).await?.into()),
         },
-        Written::Bracketed(inner) if inner.is_empty() => bail!("the brackets are empty"),
+        Written::Bracketed(inner) if inner.is_empty() => Err(NamesNothing::EmptyBrackets.into()),
         Written::Bracketed(inner) => match inner.parse::<EntityId>() {
             Ok(id) => match current_record(graph, id).await? {
                 Some((record, _)) => Ok(record),
-                None => bail!("nothing the node holds has that id"),
+                None => Err(NamesNothing::Id.into()),
             },
             Err(_) => resolve_id(graph, inner, MENTIONABLE).await,
         },
@@ -3452,6 +3504,7 @@ pub const MENTIONABLE: &[Kind] = &[
     Kind::Anchor,
     Kind::Relation,
     Kind::Intention,
+    Kind::Memory,
     Kind::Principal,
 ];
 
@@ -3493,10 +3546,11 @@ pub(crate) async fn with_present_ids(graph: &ProjectGraph, content: &str) -> Res
 
 /// What something is and a name to show for it, as a reference or a step reads: a person as
 /// `@handle`, a task and a scope by title, a decision as `D12 (title)`, code as `path:lines` and a
-/// whole file as its path, a message by its first words, a relation by its kind ([`named`]); a
-/// record of another project with that project's name after it ([`in_project`]), since a title, a
-/// handle or a decision's number names something else there. An id the record had before it was
-/// renumbered names the record as its id does. None when `id` names nothing the node holds.
+/// whole file as its path, a message by its first words, a relation by its kind, and one that is a touch
+/// by the memory it is of ([`named`]); a record of another project with that project's name after it
+/// ([`in_project`]), since a title, a handle or a decision's number names something else there. An id the
+/// record had before it was renumbered names the record as its id does. None when `id` names nothing the
+/// node holds.
 pub async fn describe(graph: &ProjectGraph, id: EntityId) -> Result<Option<(Kind, String)>> {
     Ok(match reference(graph, id).await? {
         Reference::Followed { kind, name, project, .. } => Some((kind, in_project(name, &project))),
@@ -3504,8 +3558,8 @@ pub async fn describe(graph: &ProjectGraph, id: EntityId) -> Result<Option<(Kind
     })
 }
 
-/// A record's kind and the name [`describe`] gives it, from what was read of it: an intention's
-/// title read from the view of it.
+/// A record's kind and the name [`describe`] gives it, from what was read of it: the title of an
+/// intention or a memory read from the view of it.
 pub fn named(referent: &Referent) -> Result<(Kind, String), PropertyAccessError> {
     Ok(match referent {
         Referent::Task { title, .. } => (Kind::Task, title.clone()),
@@ -3515,9 +3569,11 @@ pub fn named(referent: &Referent) -> Result<(Kind, String), PropertyAccessError>
             (Kind::Anchor, crate::anchor_name::place(path, crate::anchor_name::lines(*lines)))
         }
         Referent::Message { words, .. } => (Kind::Message, format!("“{words}”")),
-        Referent::Relation { kind } => (Kind::Relation, format!("a {kind} relation")),
+        Referent::Relation { kind } => (Kind::Relation, kind.relation_named()),
+        Referent::Touch { memory } => (Kind::Relation, memories::touch_named(*memory)),
         Referent::Principal { handle } => (Kind::Principal, format!("@{handle}")),
         Referent::Intention(title) => (Kind::Intention, title.title()?),
+        Referent::Memory(title) => (Kind::Memory, title.title()?),
     })
 }
 
@@ -3957,6 +4013,7 @@ pub async fn create_decision(graph: &ProjectGraph, by: EntityId, spec: CreateDec
             closed_by: None,
             closed: None,
             closed_reason: None,
+            last_used: None,
         })
         .await?;
     }
@@ -4249,6 +4306,7 @@ pub async fn supersede_decision(
         closed_by: None,
         closed: None,
         closed_reason: None,
+        last_used: None,
     })
     .await?;
     let comment = move_comment(DecisionMove::Supersede, Some(new_view.number()?), &reason.text);
@@ -4362,10 +4420,11 @@ pub fn json_of_readiness(r: &Readiness) -> Value {
     }
 }
 
+/// A relation as JSON, with `last_used` where it is set, on an attachment of a memory that was touched.
 pub fn json_of_relation(r: &RelationView) -> Result<Value> {
-    Ok(json!({
+    let mut v = json!({
         "id": r.id().to_base64(),
-        "kind": r.kind()?.to_string(),
+        "kind": r.stored_kind()?.to_string(),
         "from": r.from_id()?.to_base64(),
         "to": r.to_id()?.to_base64(),
         "status": r.status()?.to_string(),
@@ -4376,7 +4435,11 @@ pub fn json_of_relation(r: &RelationView) -> Result<Value> {
         "closed_by": r.closed_by()?.map(|r| r.id()).transpose()?.map(|id| id.to_base64()),
         "closed": r.closed()?,
         "closed_reason": r.closed_reason()?,
-    }))
+    });
+    if let Some(at) = r.last_used()? {
+        v["last_used"] = json!(at);
+    }
+    Ok(v)
 }
 
 pub fn json_of_scope((s, title): &(ScopeView, TitleView)) -> Result<Value> {
@@ -4508,6 +4571,7 @@ pub enum Kind {
     /// A person or an agent: named inline in a message's text, and by id given to `--said-by`.
     Principal,
     Intention,
+    Memory,
 }
 
 impl Kind {
@@ -4522,6 +4586,7 @@ impl Kind {
             Kind::Notification => "notification",
             Kind::Principal => "principal",
             Kind::Intention => "intention",
+            Kind::Memory => "memory",
         }
     }
 
@@ -4539,6 +4604,7 @@ impl Kind {
             Kind::Notification => graph.ids_starting::<NotificationView>(prefix, formerly).await?,
             Kind::Principal => graph.ids_starting::<PrincipalView>(prefix, formerly).await?,
             Kind::Intention => graph.ids_starting::<(PlacementView, IntentionView)>(prefix, formerly).await?,
+            Kind::Memory => graph.ids_starting::<(PlacementView, MemoryView)>(prefix, formerly).await?,
         })
     }
 
@@ -4563,6 +4629,7 @@ impl Kind {
             Kind::Notification => graph.ids_in_every_project::<NotificationView>(prefix, formerly).await?,
             Kind::Principal => graph.ids_in_every_project::<PrincipalView>(prefix, formerly).await?,
             Kind::Intention => graph.ids_in_every_project::<(PlacementView, IntentionView)>(prefix, formerly).await?,
+            Kind::Memory => graph.ids_in_every_project::<(PlacementView, MemoryView)>(prefix, formerly).await?,
         })
     }
 
@@ -4586,13 +4653,22 @@ impl Kind {
             Kind::Notification => held::<NotificationView>(graph, id).await,
             Kind::Principal => held::<PrincipalView>(graph, id).await,
             Kind::Intention => held::<(PlacementView, IntentionView)>(graph, id).await,
+            Kind::Memory => held::<(PlacementView, MemoryView)>(graph, id).await,
         }
     }
 }
 
 /// Every kind of entity a command line names by id.
-pub const ANY: &[Kind] =
-    &[Kind::Task, Kind::Message, Kind::Decision, Kind::Scope, Kind::Anchor, Kind::Relation, Kind::Intention];
+pub const ANY: &[Kind] = &[
+    Kind::Task,
+    Kind::Message,
+    Kind::Decision,
+    Kind::Scope,
+    Kind::Anchor,
+    Kind::Relation,
+    Kind::Intention,
+    Kind::Memory,
+];
 
 /// The shortest prefix of an id that a command line takes for the whole id.
 pub const MIN_PREFIX: usize = 6;
@@ -4709,7 +4785,7 @@ pub fn name_to_id(
             [] if s.len() >= MIN_PREFIX => {}
             _ if !kinds.contains(&Kind::Decision) => bail!("`{s}` names a decision, and this takes a {}", wanted()),
             [one] => return Ok(*one),
-            [] => bail!("there is no decision D{n}"),
+            [] => return Err(NamesNothing::DecisionNumber(n).into()),
             several => bail!(
                 "D{n} names {} decisions ({}); give one's id",
                 several.len(),
@@ -4722,7 +4798,7 @@ pub fn name_to_id(
     }
     match matching(s, kinds, found, former).as_slice() {
         [(id, _, _)] => Ok(*id),
-        [] => Err(UnmatchedPrefix { kinds: wanted(), typed: s.to_string() }.into()),
+        [] => Err(NamesNothing::StartOfAnId { kinds: wanted(), typed: s.to_string() }.into()),
         several => {
             let start = |id: &str| id.chars().take(s.len() + 4).collect::<String>();
             let listed: Vec<String> = several
@@ -4745,14 +4821,29 @@ pub fn name_to_id(
     }
 }
 
-/// A start of an id that starts the id of no entity among the kinds a command takes, as
-/// [`name_to_id`] refuses it: told apart from a start several ids share, so that a reader of names
+/// Why a name names no record, as [`name_to_id`] and the reader of a text's references refuse it:
+/// told apart from a start several ids share, from what is no name of a record and from a read that
+/// failed, so that a caller says that a name names nothing only where it does, and a reader of names
 /// that are not all ids, such as [`resolve_scope`], says what else the name could have been.
 #[derive(Debug, thiserror::Error)]
-#[error("no {kinds} has an id starting with `{typed}`")]
-pub struct UnmatchedPrefix {
-    kinds: String,
-    typed: String,
+pub enum NamesNothing {
+    /// A start of an id that starts the id of no entity among the kinds a command takes.
+    #[error("no {kinds} has an id starting with `{typed}`")]
+    StartOfAnId { kinds: String, typed: String },
+    /// A whole id the node holds no record by.
+    #[error("nothing the node holds has that id")]
+    Id,
+    /// A decision's number that no decision of the project has.
+    #[error("there is no decision D{0}")]
+    DecisionNumber(i64),
+    /// Double brackets with nothing between them.
+    #[error("the brackets are empty")]
+    EmptyBrackets,
+}
+
+/// Whether `e` refuses a start of an id that starts no entity's ([`NamesNothing::StartOfAnId`]).
+fn starts_no_id(e: &anyhow::Error) -> bool {
+    matches!(e.downcast_ref(), Some(NamesNothing::StartOfAnId { .. }))
 }
 
 /// Each entity of `found` among `kinds` whose id, or one of whose former ids among `former`,
@@ -4808,7 +4899,7 @@ pub async fn resolve_scope(graph: &ProjectGraph, name: &str) -> Result<EntityId>
         return Err(unnamed());
     }
     match locate_scope(graph, wanted).await {
-        Err(e) if e.is::<UnmatchedPrefix>() => Err(unnamed()),
+        Err(e) if starts_no_id(&e) => Err(unnamed()),
         found => Ok(found?.id),
     }
 }

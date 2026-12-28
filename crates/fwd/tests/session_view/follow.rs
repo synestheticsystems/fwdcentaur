@@ -1,18 +1,14 @@
 //! `fwd session view --follow`: the document again whenever what it shows changes, an empty line
 //! while the stream is healthy, the daemon lost and found again, a read that fails tried again,
-//! and the ends: another build, and a reader gone. The tests read the stream line by line, each line
-//! within a deadline of the test's own, so that what they wait for is ordered by the stream itself,
-//! never by a sleep. One limit: a first document is no barrier for the first results of every live
-//! read the stream opens, so a late first result can read the view again after a change a test
-//! made and stand in for a live read that did not hear it; each test that follows a part of the
-//! view changes it alone, by a writer whose writes reach no other live read, wherever it can. A
-//! write that tells a principal of the session cannot: routing makes the notification after the
-//! write, and the notification adds to the principal's unread count, a second change, which the
-//! read of its notifications hears. The stream prints the two as one document when one read finds
-//! both, and as two when a read falls between them, so a test of such a write waits for the
-//! document that shows both.
+//! and the ends: another build, and a reader gone. The tests read the stream line by line, each
+//! line within a deadline of the test's own, so that what they wait for is ordered by the stream
+//! itself, never by a sleep. One limit: a first document is no barrier for the first results of
+//! every live read the stream opens, so a late first result can read the view again after a change
+//! a test made and stand in for a live read that did not hear it; each test that follows a part of
+//! the view changes it alone, by a writer whose writes reach no other live read, wherever it can.
 
 use super::*;
+use fwd_core::ops::{self, CreateTask};
 use std::io::{BufRead, BufReader, Read};
 use std::net::TcpListener;
 use std::process::{Child, ExitStatus};
@@ -64,8 +60,8 @@ impl Stream {
     }
 
     /// The next document the stream prints that `shows` the whole of a change, within `limit`, past
-    /// those that show only part of it, as a write that tells a principal of the session can print
-    /// as two; failing, it gives the last document it read past.
+    /// those that show only part of it, as an act that writes more than one record can print as
+    /// two; failing, it gives the last document it read past.
     fn document_showing(&self, limit: Duration, shows: impl Fn(&Value) -> bool) -> Result<Value> {
         let until = std::time::Instant::now() + limit;
         let mut last = None;
@@ -165,8 +161,8 @@ fn the_view_is_printed_again_when_what_it_shows_changes_and_only_then() -> Resul
     s.json(&s.alpha, Some("main"), &["principal", "add", "lead-sam", "--role", "lead"])?;
     let stream = Stream::start(&s)?;
     let first = stream.document(SOON)?;
-    assert_eq!(first["principals"][0]["title"], "lead-sam", "{first}");
-    assert_eq!(list(&first["principals"][0], "waits_on_you"), None);
+    assert_eq!(first["lines"], json!([]), "the session has a principal: {first}");
+    assert_eq!(list(&first, "waits_on_you"), None);
 
     // The agent's comment on a task no one holds stamps it as having written, which the view's
     // read of the session's principals hears, but changes nothing the view shows.
@@ -174,25 +170,58 @@ fn the_view_is_printed_again_when_what_it_shows_changes_and_only_then() -> Resul
     s.made(&s.alpha, Some("main"), &["comment", &elsewhere, "Not mine to do."])?;
     let question = s.made(&s.alpha, Some("main"), &["ask", "--to", "tester", "Should the primer name the page?"])?;
     let asked = stream.document(SOON)?;
-    assert_eq!(titles(&asked["principals"][0], "waits_on_you"), ["Should the primer name the page?"], "{asked}");
+    assert_eq!(titles(&asked, "waits_on_you"), ["Should the primer name the page?"], "{asked}");
 
-    let row = &list(&asked["principals"][0], "waits_on_you").expect("waits on you")["records"][0];
+    let row = &list(&asked, "waits_on_you").expect("waits on you")["records"][0];
     assert_eq!(row["id"], json!(question));
     let args: Vec<String> = serde_json::from_value(row["actions"][0]["args"].clone())?;
     let pressed = s.press(&args, "No: the pane links there.")?;
     assert!(pressed.status.success(), "{}", String::from_utf8_lossy(&pressed.stderr));
     let answered = stream.document(SOON)?;
-    assert_eq!(list(&answered["principals"][0], "waits_on_you"), None, "{answered}");
+    assert_eq!(list(&answered, "waits_on_you"), None, "{answered}");
+    Ok(())
+}
+
+/// A session that holds more than the pane takes is printed cut to the pane's size, 60,000 bytes,
+/// by the stream as by the view printed once: the backlog, which concerns the person least, loses
+/// rows from its end and says how many it holds, and the question that waits on them stays.
+#[tokio::test]
+async fn a_session_that_holds_more_than_the_pane_takes_is_printed_cut_to_the_panes_size() -> Result<()> {
+    const PANE_TAKES: usize = 60_000;
+    const TASKS: usize = 40;
+    let s = Scratch::new()?;
+    let lead = s.made(&s.alpha, Some("main"), &["principal", "add", "lead-sam", "--role", "lead"])?.parse()?;
+    s.made(&s.alpha, Some("main"), &["ask", "--to", "tester", "Should the primer name the page?"])?;
+    let tester = s.person_id(&s.alpha)?.parse()?;
+    let client = s.client(&s.alpha).await?;
+    for n in 0..TASKS {
+        let task = CreateTask { title: format!("Task {n}"), what: "word ".repeat(300), ..Default::default() };
+        let task = ops::create_task(&client.graph, tester, task).await?;
+        ops::assign(&client.graph, tester, task, Some(lead)).await?;
+    }
+    let once = s.view()?;
+    let streamed = Stream::start(&s)?.document(SOON)?;
+    assert_eq!(streamed, once, "the stream's first document is the view printed once");
+    assert!(once.to_string().len() <= PANE_TAKES, "{} bytes", once.to_string().len());
+    assert_eq!(titles(&once, "waits_on_you"), ["Should the primer name the page?"]);
+    let backlog = list(&once, "backlog").expect("the backlog");
+    let shown = titles(&once, "backlog");
+    assert!(!shown.is_empty() && shown.len() < TASKS, "{} of the backlog", shown.len());
+    assert_eq!(shown, (0..shown.len()).map(|n| format!("Task {n}")).collect::<Vec<_>>(), "its first rows");
+    let said = format!("{} of {TASKS} shown; the rest are left out to keep this view short.", shown.len());
+    assert_eq!((&backlog["of"], &backlog["lines"]), (&json!(TASKS), &json!([said])));
     Ok(())
 }
 
 /// Each part of what the view is made from is followed, each change here reaching the stream
 /// through one live read alone, the person making it, whose writes stamp no principal of the
-/// session: the title of a task the agent started (the tasks assigned to it), a comment on it
-/// (its unread notifications), the text of a question asked of it (the questions asked of it), a
-/// question it asked, resolved (the questions it asked); then a subagent naming itself (the
-/// session's principals), and a project made after the stream started, where the agent then names
-/// itself (the projects, then that project's principals of the session).
+/// session: the title of a task the agent started (the tasks assigned to it), the text of a
+/// question asked of it (the questions asked of it), a question it asked, resolved (the questions
+/// it asked); then a subagent naming itself (the session's principals), and a project made after
+/// the stream started, where the agent then names itself (the projects, then that project's
+/// principals of the session). A principal that holds nothing changes nothing the view shows, so
+/// each of the last two is seen by the task the person then gives that principal, which only a
+/// stream that heard of the principal follows.
 #[test]
 fn each_part_of_what_the_view_is_made_from_is_followed() -> Result<()> {
     let s = Scratch::new()?;
@@ -202,20 +231,14 @@ fn each_part_of_what_the_view_is_made_from_is_followed() -> Result<()> {
     s.json(&s.alpha, Some("main"), &["task", "start", &task])?;
     let asked_of = s.made(&s.alpha, None, &["ask", "--to", "lead-sam", "How long a wait?"])?;
     let asked = s.made(&s.alpha, Some("main"), &["ask", "--to", "tester", "Should the primer name the page?"])?;
-    // The assignment and the person's question, so that the stream starts after routing is done.
-    s.told(&s.alpha, "main", 2)?;
     let stream = Stream::start(&s)?;
     let first = stream.document(SOON)?;
-    let active = |document: &Value| titles(&document["principals"][0], "active_tasks");
+    let active = |document: &Value| titles(document, "active_tasks");
     assert_eq!(active(&first), ["How long a wait?", "Retry on disconnect"], "{first}");
 
     s.json(&s.alpha, None, &["task", "amend", &task, "--title", "Retry once on disconnect"])?;
     let renamed = stream.document(SOON)?;
     assert_eq!(active(&renamed), ["How long a wait?", "Retry once on disconnect"], "{renamed}");
-
-    s.made(&s.alpha, None, &["comment", &task, "Cap the wait at ten seconds."])?;
-    let told = stream.document(SOON)?;
-    assert_eq!(told["principals"][0]["tags"][2]["text"], "3 unread", "{told}");
 
     s.json(&s.alpha, None, &["message", "edit", &asked_of, "How long a wait at most?"])?;
     let edited = stream.document(SOON)?;
@@ -223,19 +246,17 @@ fn each_part_of_what_the_view_is_made_from_is_followed() -> Result<()> {
 
     s.json(&s.alpha, None, &["message", "resolve", &asked])?;
     let resolved = stream.document(SOON)?;
-    assert_eq!(list(&resolved["principals"][0], "waits_on_you"), None, "{resolved}");
+    assert_eq!(list(&resolved, "waits_on_you"), None, "{resolved}");
 
     s.json(&s.alpha, Some("a1"), &["principal", "add", "impl-sam", "--role", "implementer"])?;
-    let named = stream.document(SOON)?;
-    let groups = |document: &Value| -> Vec<String> {
-        document["principals"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .map(|g| format!("{} {}", g["title"], g["tags"][1]["text"]))
-            .collect()
+    let given = s.made(&s.alpha, None, &["task", "create", "Draw the panel"])?;
+    s.json(&s.alpha, None, &["task", "assign", &given, "impl-sam"])?;
+    let backlog = |document: &Value| -> Vec<Value> {
+        let rows = list(document, "backlog").and_then(|s| s["records"].as_array());
+        rows.into_iter().flatten().map(|r| json!([r["title"], r["agent"]["name"]])).collect()
     };
-    assert_eq!(groups(&named), [r#""lead-sam" "alpha""#, r#""impl-sam" "alpha""#], "{named}");
+    let named = stream.document(SOON)?;
+    assert_eq!(backlog(&named), [json!(["Draw the panel", "impl-sam"])], "{named}");
 
     let gamma = s.dir.path().join("gamma");
     std::fs::create_dir_all(&gamma)?;
@@ -243,10 +264,12 @@ fn each_part_of_what_the_view_is_made_from_is_followed() -> Result<()> {
     git(&gamma, &["remote", "add", "origin", "git@example.com:t/gamma.git"])?;
     s.json(&gamma, None, &["init", "--name", "gamma", "--handle", "tester"])?;
     s.json(&gamma, Some("main"), &["principal", "add", "lead-sam", "--role", "lead"])?;
+    let given = s.made(&gamma, None, &["task", "create", "Cap the backoff"])?;
+    s.json(&gamma, None, &["task", "assign", &given, "lead-sam"])?;
     let joined = stream.document(SOON)?;
     assert_eq!(
-        groups(&joined),
-        [r#""lead-sam" "alpha""#, r#""lead-sam" "gamma""#, r#""impl-sam" "alpha""#],
+        backlog(&joined),
+        [json!(["Cap the backoff", "lead-sam"]), json!(["Draw the panel", "impl-sam"])],
         "{joined}"
     );
     Ok(())
@@ -255,12 +278,7 @@ fn each_part_of_what_the_view_is_made_from_is_followed() -> Result<()> {
 /// The session's active intentions are followed: one its agent assigns itself shows; the person's
 /// rewording of it, and fulfilling it, which adds a component of its own, reach the stream through
 /// the intention's own live read, and the person taking it off the agent through the read of what
-/// is assigned to it, no writer stamping a principal of the session. Each of the person's acts also
-/// tells the agent, and the notification, counted unread on the agent's group, reaches the stream
-/// through the read of its notifications once routing has made it, so each step waits for the
-/// document that shows the act and the count. That notification has the view read again whichever
-/// read heard the act, so the steps show that the stream follows the intention, not that the
-/// intention's own read alone hears it.
+/// is assigned to it, no writer stamping a principal of the session.
 #[test]
 fn the_active_intentions_are_followed_as_they_are_assigned_reworded_and_taken_off() -> Result<()> {
     let s = Scratch::new()?;
@@ -269,7 +287,6 @@ fn the_active_intentions_are_followed_as_they_are_assigned_reworded_and_taken_of
         s.made(&s.alpha, None, &["intention", "create", "Readers keep their place", "--words", "the list stays"])?;
     let stream = Stream::start(&s)?;
     let records = |document: &Value| document["sections"][0]["records"].clone();
-    let unread = |document: &Value| document["principals"][0]["tags"][2]["text"].clone();
     assert_eq!(records(&stream.document(SOON)?), json!([]));
 
     s.json(&s.alpha, Some("main"), &["intention", "assign", &it])?;
@@ -277,29 +294,24 @@ fn the_active_intentions_are_followed_as_they_are_assigned_reworded_and_taken_of
     assert_eq!(records(&assigned)[0]["title"], "Readers keep their place", "{assigned}");
 
     s.json(&s.alpha, None, &["intention", "reword", &it, "--title", "Readers keep their places"])?;
-    stream.document_showing(SOON, |document| {
-        records(document)[0]["title"] == "Readers keep their places" && unread(document) == "1 unread"
-    })?;
+    stream.document_showing(SOON, |document| records(document)[0]["title"] == "Readers keep their places")?;
     s.json(&s.alpha, None, &["intention", "reword", &it, "--words", "the list stays where I left it"])?;
     stream.document_showing(SOON, |document| {
-        records(document)[0]["lines"] == json!(["the list stays where I left it"]) && unread(document) == "2 unread"
+        records(document)[0]["lines"] == json!(["the list stays where I left it"])
     })?;
     s.json(&s.alpha, None, &["intention", "fulfil", &it])?;
-    stream.document_showing(SOON, |document| {
-        records(document)[0]["tags"][0]["text"] == "fulfilled" && unread(document) == "3 unread"
-    })?;
+    stream.document_showing(SOON, |document| records(document)[0]["tags"][0]["text"] == "fulfilled")?;
 
     s.json(&s.alpha, None, &["intention", "unassign", &it, "--to", "lead-sam"])?;
-    stream.document_showing(SOON, |document| records(document) == json!([]) && unread(document) == "4 unread")?;
+    stream.document_showing(SOON, |document| records(document) == json!([]))?;
     Ok(())
 }
 
 /// The reason of a hold is followed where it stands, a comment on its task: the person's edit of it
-/// (`fwd message edit`), which changes nothing of the task and tells no principal of the session,
-/// prints the document again with the new reason. Once the task is released the comment gives no
-/// reason, and an edit of it prints nothing: the next document is that of the next change the view
-/// shows. The person holds the task and edits, so that no principal of the session is stamped, and the
-/// stream starts after routing has told the agent of the hold.
+/// (`fwd message edit`), which changes nothing of the task, prints the document again with the new
+/// reason. Once the task is released the comment gives no reason, and an edit of it prints nothing:
+/// the next document is that of the next change the view shows. The person holds the task and edits,
+/// so that no principal of the session is stamped.
 #[test]
 fn a_holds_reason_is_followed_as_its_comment_is_edited_until_the_task_is_released() -> Result<()> {
     let s = Scratch::new()?;
@@ -309,10 +321,9 @@ fn a_holds_reason_is_followed_as_its_comment_is_edited_until_the_task_is_release
     s.json(&s.alpha, None, &["task", "hold", &task, "--reason", "waits for the merge of pull request 12"])?;
     let shown = s.json(&s.alpha, None, &["task", "show", &task, "--include", "messages"])?;
     let comment = shown["messages"][0]["id"].as_str().ok_or_else(|| anyhow!("no comment of the hold in {shown}"))?;
-    s.told(&s.alpha, "main", 2)?;
     let stream = Stream::start(&s)?;
     let row = |document: &Value| -> Result<Value> {
-        let held = list(&document["principals"][0], "on_hold").ok_or_else(|| anyhow!("no list on hold: {document}"))?;
+        let held = list(document, "on_hold").ok_or_else(|| anyhow!("no list on hold: {document}"))?;
         Ok(held["records"][0].clone())
     };
     assert_eq!(row(&stream.document(SOON)?)?["hold_reason"], "waits for the merge of pull request 12");
@@ -326,17 +337,17 @@ fn a_holds_reason_is_followed_as_its_comment_is_edited_until_the_task_is_release
 
     s.json(&s.alpha, None, &["task", "release", &task])?;
     let released = stream.document(SOON)?;
-    assert_eq!(titles(&released["principals"][0], "backlog"), ["Draw the panel"], "{released}");
+    assert_eq!(titles(&released, "backlog"), ["Draw the panel"], "{released}");
     s.json(&s.alpha, None, &["message", "edit", comment, "waits for no one now"])?;
     s.json(&s.alpha, None, &["task", "amend", &task, "--title", "Draw the panel twice"])?;
     let next = stream.document(SOON)?;
-    assert_eq!(titles(&next["principals"][0], "backlog"), ["Draw the panel twice"], "nothing in between: {next}");
+    assert_eq!(titles(&next, "backlog"), ["Draw the panel twice"], "nothing in between: {next}");
     Ok(())
 }
 
 /// While the stream is healthy and nothing changes, an empty line comes every 30 seconds. With
 /// the daemon stopped, the last document comes again saying the daemon is out of reach, with no
-/// page and the principals it showed; with the daemon started again, the fresh document follows.
+/// page and the sections it showed; with the daemon started again, the fresh document follows.
 #[test]
 fn the_stream_beats_while_healthy_and_follows_the_daemon_out_of_reach_and_back() -> Result<()> {
     let s = Scratch::new()?;
@@ -345,7 +356,7 @@ fn the_stream_beats_while_healthy_and_follows_the_daemon_out_of_reach_and_back()
     s.json(&s.alpha, None, &["task", "assign", &task, "lead-sam"])?;
     let stream = Stream::start(&s)?;
     let first = stream.document(SOON)?;
-    assert_eq!(titles(&first["principals"][0], "backlog"), ["Retry on disconnect"], "{first}");
+    assert_eq!(titles(&first, "backlog"), ["Retry on disconnect"], "{first}");
     assert_eq!(stream.line(Duration::from_secs(45))?, "", "the heartbeat, and nothing else");
 
     stop(&s)?;
@@ -357,13 +368,13 @@ fn the_stream_beats_while_healthy_and_follows_the_daemon_out_of_reach_and_back()
             "fwd's daemon is out of reach; this is what it last said, and it will show again when the daemon answers."
         ])
     );
-    assert_eq!(lost["principals"], first["principals"]);
+    assert_eq!(lost["sections"], first["sections"]);
 
     let started = s.command(s.dir.path(), None, &["daemon", "start"]).output()?;
     assert!(started.status.success(), "{}", String::from_utf8_lossy(&started.stderr));
     let back = stream.document(Duration::from_secs(60))?;
     assert!(back["page"].as_str().is_some_and(|page| page.starts_with("http://127.0.0.1:")), "{back}");
-    assert_eq!((&back["lines"], &back["principals"]), (&json!([]), &first["principals"]));
+    assert_eq!((&back["lines"], &back["sections"]), (&json!([]), &first["sections"]));
     Ok(())
 }
 
@@ -532,7 +543,7 @@ async fn a_read_that_fails_is_tried_again_and_the_stream_is_not_healthy_meanwhil
     record.edit(&trx)?.uuid()?.replace(&uuid::Uuid::new_v4().to_string())?;
     trx.commit().await?;
     let mended = stream.document(SOON)?;
-    assert_eq!(mended["principals"][0]["title"], "lead-sam", "{mended}");
+    assert_eq!(mended["lines"], json!([]), "{mended}");
     Ok(())
 }
 

@@ -1,0 +1,26 @@
+[package]
+name = "fwd-store-judge-0-10"
+description = "fwdcentaur: decides whether a store carried over from Ankurah c8df01cc's format to 0.10.2's holds what the old one held"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+# The published types of the new format and the readers of its state buffers, and so not the workspace's line,
+# which brings the derive of components as well. No storage engine: an engine writes beside the file it opens,
+# and the judge only reads. Nothing of what makes a store that it judges is a dependency of it either.
+ankurah = { version = "0.10.2", default-features = false, features = ["core"] }
+yrs = { workspace = true }
+# `functions` gives SQLite the function that both engines index records by.
+rusqlite = { workspace = true, features = ["functions"] }
+bincode = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+base64 = { workspace = true }
+thiserror = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

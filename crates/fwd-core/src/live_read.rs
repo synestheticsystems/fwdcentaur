@@ -7,7 +7,6 @@
 
 use crate::model::*;
 use crate::project_graph::{ProjectGraph, ProjectRecord};
-use crate::query::with_id;
 use crate::subject;
 use crate::working_set::questions_by_name;
 use ankurah::component::Views;
@@ -42,6 +41,10 @@ pub enum LiveRead {
     /// The tasks assigned to any of several principals that are not finished, wherever they are:
     /// those of a session's retired principals, of which its view keeps the ones on hold.
     TasksAssignedToAny(BTreeSet<EntityId>),
+    /// The attachments of memories to any of several principals, whichever project made them: those
+    /// of a session, whose view hears by this one read of a memory attached to it, let go or
+    /// touched, since a touch dates the attachment.
+    MemoriesAttachedToAny(BTreeSet<EntityId>),
     /// The comments on a task, wherever they were written: of a task on hold, the one that gives the
     /// reason of its hold (`hold::reason`), which arrives and is edited with no change to the task.
     CommentsOnTask(EntityId),
@@ -52,8 +55,6 @@ pub enum LiveRead {
     /// The open questions of a project that ask a principal by its name, and, for a triage agent
     /// (`of_no_one`), those asked of no one in particular ([`questions_by_name`]).
     QuestionsByName { project: ProjectRecord, handle: String, of_no_one: bool },
-    /// A principal's unread notifications, in its project.
-    Unread { project: ProjectRecord, principal: EntityId },
     /// The answers in a question's thread, wherever they were written.
     AnswersTo(EntityId),
     /// The task a row is about, a question's where it was asked about one, wherever the task is:
@@ -130,6 +131,9 @@ impl LiveRead {
             LiveRead::TasksAssignedToAny(principals) => {
                 listening(graph.query_unfinished_tasks_assigned_to_any(principals)?, listener)
             }
+            LiveRead::MemoriesAttachedToAny(principals) => {
+                listening(graph.query_relations_to_any(principals, RelationKind::AttachedTo)?, listener)
+            }
             LiveRead::CommentsOnTask(task) => listening(graph.query_messages_about("task", *task)?, listener),
             LiveRead::QuestionsBy(principal) => listening(graph.query_open_questions_by(*principal)?, listener),
             LiveRead::QuestionsTo(principal) => listening(graph.query_open_questions_to(*principal)?, listener),
@@ -139,10 +143,6 @@ impl LiveRead {
                     there.query::<(PlacementView, MessageRoutingView)>(questions_by_name(handle, *of_no_one)?)?,
                     listener,
                 )
-            }
-            LiveRead::Unread { project, principal } => {
-                let unread = with_id("recipient = ? AND status = 'unread'", *principal)?;
-                listening(graph.graph_of_project(project).query::<NotificationView>(unread)?, listener)
             }
             LiveRead::AnswersTo(question) => listening(graph.query_answers_to(*question)?, listener),
             LiveRead::AboutTask(task) => listening(graph.query_followed::<TaskView>(*task)?, listener),

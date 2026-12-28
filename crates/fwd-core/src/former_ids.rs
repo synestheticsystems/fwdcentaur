@@ -2,14 +2,13 @@
 //! what people cited for months still finds the record: a commit message, a memory file or a
 //! message's text that names a task by its old id, whole or by its first characters. Every place
 //! that takes an id reads these beside the current ids: the command line's id resolver
-//! (`ops::name_to_id`), a principal's name (`naming::resolve`), a scope's (`ops::scope_by_name`), a
-//! checklist step, a checkout's bound scope, the reference parser (`ops::resolve_reference`) and
-//! the reading of a stored text's references (`ops::describe`), and the page's router, pickers and
-//! lozenges.
+//! (`ops::name_to_id`), a principal's name (`naming::resolve`), whom a session's view is for
+//! (`session_view::Reader`), a scope's name (`ops::scope_by_name`), a checklist step, a checkout's
+//! bound scope, the reference parser (`ops::resolve_reference`) and the reading of a stored text's
+//! references (`ops::describe`), and the page's router, pickers and lozenges.
 
 use crate::model::FormerIdView;
 use crate::project_graph::ProjectGraph;
-use crate::query::with_string;
 use ankurah::EntityId;
 use anyhow::Result;
 
@@ -20,8 +19,7 @@ pub struct FormerIds(Vec<(String, EntityId)>);
 impl FormerIds {
     /// The record the former id `whole` of the project `graph` holds names now, when it is one.
     pub async fn named_in(graph: &ProjectGraph, whole: &str) -> Result<Option<EntityId>> {
-        let found: Vec<FormerIdView> = graph.fetch(with_string("former = ?", whole)?).await?;
-        Ok(FormerIds::from_views(&found).named(whole))
+        Ok(FormerIds::from_views(&graph.own_former_ids_starting(whole).await?).named(whole))
     }
 
     /// The former ids among `views`, as a read of the graph gives them; one that cannot be read is

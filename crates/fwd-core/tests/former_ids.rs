@@ -1,8 +1,13 @@
 //! Former ids (`fwd_core::former_ids`): an id a record had before it was renumbered names the
 //! record wherever an id is taken, whole or as a prefix, beside its current id; a prefix that names
 //! two records is refused with both listed; and a text written before the renumbering, which
-//! stores the former id, reads as naming the record.
+//! stores the former id, reads as naming the record. And where no record was renumbered, present ids
+//! are named by their start also on a store too large to read whole.
 
+// What this suite shares with others of the crate: a store too large to read whole.
+mod common;
+#[path = "common/highlight.rs"]
+mod highlight;
 #[path = "common/message.rs"]
 mod message;
 
@@ -11,9 +16,10 @@ use ankurah_commons::messaging::MessageView;
 use ankurah_storage_sqlite::SqliteStorageEngine;
 use anyhow::Result;
 use fwd_core::durable;
+use fwd_core::intentions;
 use fwd_core::model::*;
 use fwd_core::naming::{self, Refused};
-use fwd_core::ops::{self, CreateScope, CreateTask, Kind, MessageContext};
+use fwd_core::ops::{self, CreateDecision, CreateScope, CreateTask, Kind, MessageContext};
 use fwd_core::project_graph::ProjectGraph;
 
 /// The graph of a project alone in a store in memory.
@@ -126,9 +132,9 @@ async fn a_text_names_a_record_by_a_former_id_whether_written_before_the_renumbe
 
 /// A principal named by a former id, whole or by its start: `--as`, `?as=` and `#/inbox?for=` all
 /// read a name so (`naming::principal_named`). A handle comes first, and a start that a principal's
-/// current id and another's former id share names neither. The former ids are read for a name no
-/// principal has that may be an id, and for no other (`naming::former_id_start`), which the page's
-/// box for a task's assignee asks too.
+/// current id and another's former id share names neither. The former ids are read for a text that
+/// may be an id and is neither a principal's name nor its whole id, and for no other
+/// (`naming::former_id_start`), which the page's box for a task's assignee asks too.
 #[tokio::test]
 async fn a_principal_is_named_by_a_former_id_after_its_handle_and_a_shared_start_names_none() -> Result<()> {
     let graph = project().await?;
@@ -145,13 +151,14 @@ async fn a_principal_is_named_by_a_former_id_after_its_handle_and_a_shared_start
     assert_eq!(named(cited[..6].to_string()).await?, Some(alice), "its first six characters");
     assert_eq!(named(format!("@{}", &cited[..8])).await?, Some(alice), "with an at-sign, as `--as` is typed");
     // What the former ids are read by: the name without its at-sign, where it may be an id and
-    // no principal has it as its name.
+    // no principal has it as its name or its whole id.
     let principals = ops::principals(&graph).await?;
     let read_by = |name: &str| naming::former_id_start(&principals, name, None).map(str::to_string);
     assert_eq!(read_by(&cited), Some(cited.clone()), "a whole id");
     assert_eq!(read_by(&format!(" @{} ", &cited[..6])), Some(cited[..6].to_string()), "six characters of one");
     assert_eq!(read_by(&cited[..5]), None, "too short to start an id");
     assert_eq!(read_by("@impl-alice"), None, "a name a principal has");
+    assert_eq!(read_by(&alice.to_base64()), None, "a principal's whole present id");
     assert_eq!(read_by("someone else"), None, "no id's characters");
     // A handle that is also the start of a former id names the principal that has the handle.
     let shadow = ops::add_principal(&graph, "Zz9Zz9", Some(AgentRole::Reviewer), None, None, None, None).await?;
@@ -191,5 +198,55 @@ async fn a_scope_is_named_by_a_former_id_and_a_start_two_scopes_share_names_neit
     let a_tasks = EntityId::random().to_base64();
     renumbered(&graph, &a_tasks, task).await?;
     assert!(ops::resolve_scope(&graph, &a_tasks).await.is_err(), "a former id of a task names no scope");
+    Ok(())
+}
+
+/// A project with a record of each kind a typed id may name, made by a person, on a store that holds
+/// more records than one statement takes values (`common`), none of them a former id: a read of the
+/// former ids that start with what someone types would load every record there, and is refused. Gives
+/// the person and the task.
+async fn project_too_large_to_read_whole() -> Result<(ProjectGraph, EntityId, EntityId)> {
+    let (store, cap) = common::store_to_cap().await?;
+    let ctx = durable::open(store).await?.context_async(DEFAULT_CONTEXT).await?;
+    let graph = ProjectGraph::ensure(ctx, uuid::Uuid::new_v4(), "test").await?;
+    let ines = ops::ensure_principal(&graph, "ines", "Ines", PrincipalKind::Human, None).await?;
+    let retry = task(&graph, ines, "Retry on disconnect").await?;
+    let on_task = MessageContext { task_id: Some(retry), ..Default::default() };
+    ops::post_message(&graph, ines, "Is it capped?", MessagePriority::Next, on_task).await?;
+    let scope = CreateScope { title: "Replication".into(), ..Default::default() };
+    let scope = ops::create_scope(&graph, ines, scope).await?;
+    ops::link(&graph, ines, RelationKind::WorkedIn, retry, scope, None, false, serde_json::json!({})).await?;
+    let decision = CreateDecision { title: "Two seconds at most".into(), ..Default::default() };
+    ops::create_decision(&graph, ines, decision).await?;
+    intentions::create(&graph, ines, "Readers keep their place", "The list stays.".into(), None).await?;
+    highlight::whole_file(&graph, ines).await?;
+    cap.lower().await?;
+    Ok((graph, ines, retry))
+}
+
+/// The start of a principal's present id names the principal where no project keeps a former id, also
+/// on a store too large to read whole.
+#[tokio::test]
+async fn the_start_of_a_principals_id_names_it_on_a_store_too_large_to_read_whole() -> Result<()> {
+    let (graph, ines, _) = project_too_large_to_read_whole().await?;
+    let named = naming::principal_named(&graph, &ines.to_base64()[..8], None).await?;
+    assert_eq!(named.map(|p| p.id()), Some(ines));
+    Ok(())
+}
+
+/// The start of a task's present id names the task where no project keeps a former id, also on a store
+/// too large to read whole: typed for a command, and in a message, which stores the whole id.
+#[tokio::test]
+async fn the_start_of_a_tasks_id_names_it_on_a_store_too_large_to_read_whole() -> Result<()> {
+    let (graph, ines, retry) = project_too_large_to_read_whole().await?;
+    let start = &retry.to_base64()[..8];
+    let typed = ops::resolve_id(&graph, start, ops::ANY).await.map_err(|e| e.to_string());
+    let on_task = MessageContext { task_id: Some(retry), ..Default::default() };
+    let posted = ops::post_message(&graph, ines, &format!("see [[{start}]]"), MessagePriority::Next, on_task).await;
+    let posted = posted.map_err(|e| e.to_string());
+    assert!(typed.is_ok() && posted.is_ok(), "typed: {typed:?}; in a message: {posted:?}");
+    assert_eq!(typed, Ok(retry));
+    let (_, message) = graph.get::<(PlacementView, MessageView)>(posted.expect("a message")).await?;
+    assert_eq!(ops::text(message.content())?, format!("see [[{retry}]]"));
     Ok(())
 }
