@@ -75,6 +75,8 @@ function openDaemon(root, binaries, report) {
         taskWithWhat: (title, what) => json(daemonBuild(['task', 'create', title, '--what', what])).id,
         show: task => json(client(['task', 'show', task])),
         start: task => daemonBuild(['task', 'start', task]),
+        hold: (task, reason) => daemonBuild(['task', 'hold', task, '--reason', reason]),
+        release: task => daemonBuild(['task', 'release', task]),
         rename: (task, title) => daemonBuild(['task', 'amend', task, '--title', title]),
         comment: (task, text) => daemonBuild(['comment', task, text]),
         decide: title => daemonBuild(['decision', 'create', title, '--area', 'architecture', '--decision', `${title}, as ruled`]),
