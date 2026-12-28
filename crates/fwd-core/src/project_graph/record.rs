@@ -15,6 +15,8 @@ use super::{InProject, InProjectView, ProjectGraph};
 use crate::model::{Memory, MemoryView, MessageRouting, MessageRoutingView, Migrated, MigratedView, Project};
 use ankurah::component::{Component, Components, Projection, Views};
 use ankurah::error::RetrievalError;
+#[cfg(all(test, feature = "native"))]
+use ankurah::{types::ComponentStructDescriptor, BaseComponent};
 use ankurah::{Ref, View};
 use ankurah_commons::cognition::{Intention, IntentionView};
 use ankurah_commons::git::{Repository, RepositoryView};
@@ -75,7 +77,15 @@ macro_rules! parts {
             type Components = $component;
         }
         const _: () = names_no_project!($view);
-    )*};
+    )*
+
+    /// The components listed here, as a store's catalog describes them, by which a test holds
+    /// `durable::bind_all` to this list.
+    #[cfg(all(test, feature = "native"))]
+    pub(crate) fn components_of_parts() -> Vec<&'static ComponentStructDescriptor> {
+        vec![$(<$component>::descriptor()),*]
+    }
+    };
 }
 
 /// Compiles for a view that names no project alone, so that the build refuses one that does where

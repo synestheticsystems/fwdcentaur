@@ -67,7 +67,9 @@ pub async fn bind_all(root: &Context) -> Result<(), RetrievalError> {
 mod tests {
     use super::*;
     use crate::model::{PrincipalKind, PrincipalView, TaskView};
-    use crate::project_graph::{Followed, NodeGraph, ProjectGraph, ProjectRecord};
+    use crate::project_graph::{
+        components_in_project, components_of_parts, Followed, NodeGraph, ProjectGraph, ProjectRecord,
+    };
     use crate::project_work::{work_in, Checkout};
     use crate::{naming, ops};
     use ankurah::{EntityId, View};
@@ -225,8 +227,12 @@ mod tests {
     /// Once `bind_all` has bound a shared node's root context, the store defines the twenty-nine
     /// components written here, and nothing defines another or changes a definition: not binding again,
     /// not the work of its projects with the records a migration makes, and not binding once more after
-    /// the store is opened again. A component that is added to fwd and left out of `bind_all` is one the
-    /// work defines.
+    /// the store is opened again.
+    ///
+    /// The graph lists each component that names a record's project, and each that a read or a creation
+    /// names beside it, so one that is added to fwd and left out of `bind_all` is missed by its label. A
+    /// component that is in neither list, as `Attribution`, `Closed` and `Edited` are, which a record is
+    /// given once it is made, is missed only where the work defines it.
     #[tokio::test]
     async fn a_shared_node_defines_every_component_its_projects_work_writes_once_it_is_bound() -> Result<()> {
         let dir = tempfile::tempdir()?;
@@ -274,6 +280,10 @@ mod tests {
             let names = lines(&path, "SELECT name FROM _ankurah_model")?;
             assert_eq!(names.len(), 29);
             assert_eq!(names.into_iter().collect::<BTreeSet<_>>(), written);
+            let labels = lines(&path, "SELECT label FROM _ankurah_model")?;
+            for component in components_in_project().into_iter().chain(components_of_parts()) {
+                assert!(labels.iter().any(|label| label == component.label), "{} is not bound", component.name);
+            }
 
             bind_all(&root).await?;
             assert_eq!(catalogue(&path)?, bound, "bound twice");

@@ -110,6 +110,8 @@ mod transaction;
 
 pub use live::LiveFollow;
 pub use node::NodeGraph;
+#[cfg(all(test, feature = "native"))]
+pub(crate) use record::components_of_parts;
 pub use record::{NewRecord, Parts, RecordViews};
 pub use transaction::ProjectTransaction;
 
