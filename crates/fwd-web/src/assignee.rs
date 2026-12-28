@@ -152,7 +152,8 @@ fn drawn(showing: Memo<Shows>, moves: Moves, list: String) -> impl Fn() -> AnyVi
 }
 
 /// The changes of each task's assignee that its boxes know of, across the panels the task is shown on:
-/// a name taken in one of them, or a new assignee that closes one.
+/// a name taken in one of them, an assignee set elsewhere whom one of them shows as it opens or later,
+/// or an assignee taken away.
 static CHANGES: TaskChanges = TaskChanges::new();
 
 /// The assignee of `task`, as the page holds the task.
@@ -216,6 +217,19 @@ struct Assigning {
 }
 
 impl Assigning {
+    /// On a panel of `task`, which shares with the task's other panels its changes, in `changes`, and
+    /// the assignments of it that this page makes, in `own`.
+    fn of_task(task: EntityId, changes: &TaskChanges, own: &SharedByTask<OwnAssignments>) -> Assigning {
+        Assigning { name_box: NameBox::of_task(task, changes), own: own.of(task) }
+    }
+
+    /// Tells the control of the `assignee` the panel opens on, and of each one it shows after
+    /// ([`Assigning::saw`]).
+    fn watches(&self, assignee: Memo<Option<EntityId>>) {
+        let assigning = self.clone();
+        Effect::watch(move || assignee.get(), move |now, before, _| assigning.saw(*now, before.copied()), true);
+    }
+
     /// The panel shows `assignee`, after what it showed `before`, or as it opens where that is none. A
     /// change made elsewhere closes the box, and so does such an assignee the panel opens on: they were
     /// assigned since any name still waiting for its answer was taken, and that name is not to be set
@@ -276,11 +290,10 @@ impl Assigning {
 /// a move was refused.
 #[component]
 pub fn TaskAssignee(task: EntityId) -> impl IntoView {
-    let name_box = NameBox::of_task(task, &CHANGES);
     let assignee = Memo::new(move |_| assignee_of(task));
-    let assigning = Assigning { name_box, own: OWN_ASSIGNMENTS.of(task) };
-    let watching = assigning.clone();
-    Effect::watch(move || assignee.get(), move |now, before, _| watching.saw(*now, before.copied()), true);
+    let assigning = Assigning::of_task(task, &CHANGES, &OWN_ASSIGNMENTS);
+    assigning.watches(assignee);
+    let name_box = assigning.name_box;
     // Assigns the task to the principal given, or to no one, as `me`.
     let assign_as = move |assigning: &Assigning, me: EntityId, chosen: Option<EntityId>| {
         spawn_local(assigning.moves(chosen, async move {
@@ -341,6 +354,7 @@ pub fn TaskAssignee(task: EntityId) -> impl IntoView {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use any_spawner::Executor;
     use futures::channel::oneshot;
     use futures::executor::block_on;
     use std::future::pending;
@@ -380,16 +394,36 @@ mod tests {
         }
     }
 
-    /// What `does` gives on a panel of the task, which is gone once it has run.
-    fn on_a_panel<R>(changes: &TaskChanges, does: impl FnOnce(&Assigning) -> R) -> (Assigning, R) {
-        let panel = Owner::new();
-        let done = panel.with(|| {
-            let assigning = Assigning { name_box: NameBox::of_task(id(5), changes), own: Arc::default() };
-            let done = does(&assigning);
-            (assigning, done)
-        });
-        panel.cleanup();
-        done
+    /// What the panels of the page's tasks share.
+    struct Shared {
+        changes: TaskChanges,
+        own: SharedByTask<OwnAssignments>,
+    }
+
+    impl Shared {
+        fn new() -> Shared {
+            Shared { changes: TaskChanges::new(), own: SharedByTask::new() }
+        }
+
+        /// What `does` gives on a panel of the task, which is gone once it has run.
+        fn on_a_panel<R>(&self, does: impl FnOnce(&Assigning) -> R) -> (Assigning, R) {
+            let panel = Owner::new();
+            let done = panel.with(|| {
+                let assigning = Assigning::of_task(id(5), &self.changes, &self.own);
+                let done = does(&assigning);
+                (assigning, done)
+            });
+            panel.cleanup();
+            done
+        }
+    }
+
+    /// The panel opens on `assignee` and is drawn, by when the control's watcher has run.
+    fn opens_on(assigning: &Assigning, assignee: Option<EntityId>) {
+        // One executor serves all the tests of the process, so another may have set it already.
+        let _ = Executor::init_futures_executor();
+        assigning.watches(Memo::new(move |_| assignee));
+        Executor::poll_local();
     }
 
     /// Types a name in the box and takes it, as [`ME`].
@@ -407,14 +441,14 @@ mod tests {
     fn a_name_answered_once_the_assignee_after_it_was_taken_away_assigns_nobody() {
         type Does = fn(&Assigning);
         let there: [(&str, Does, bool); 3] = [
-            ("comes back to someone assigned, and leaves", |a| a.saw(Some(id(2)), None), false),
+            ("comes back to someone assigned, and leaves", |a| opens_on(a, Some(id(2))), false),
             ("unassigns the task, and leaves before that shows", |a| drop(a.moves(None, pending())), false),
-            ("comes back to nobody assigned", |a| a.saw(None, None), true),
+            ("comes back to nobody assigned", |a| opens_on(a, None), true),
         ];
         for (what, does, still_moves) in there {
-            let changes = TaskChanges::new();
-            let (left, taken) = on_a_panel(&changes, takes);
-            on_a_panel(&changes, does);
+            let shared = Shared::new();
+            let (left, taken) = shared.on_a_panel(takes);
+            shared.on_a_panel(does);
             let named_move = still_moves.then_some(NamedMove { by: id(ME), record: id(3) });
             assert_eq!(left.assignment(taken, Ok(Some(id(3))), None), named_move, "the person {what}");
         }
@@ -450,6 +484,35 @@ mod tests {
         }
     }
 
+    /// The person names Alice, whose write is under way, and leaves the panel. Opened again, it shows
+    /// nobody yet, and then Alice: this page set her, whichever of its panels it was, so the start of
+    /// Bob's id is a later choice, taken in the first panel before it was left or in the second.
+    #[test]
+    fn the_pages_own_assignment_is_known_as_such_on_a_later_panel_of_the_task() {
+        let (alice, bob) = (id(2), id(3));
+        for taken_in_the_first in [true, false] {
+            let shared = Shared::new();
+            let (first, (write, mut taken)) = shared.on_a_panel(|panel| {
+                let write = panel.moves(Some(alice), async { Ok(()) });
+                (write, taken_in_the_first.then(|| takes(panel)))
+            });
+            let (second, ()) = shared.on_a_panel(|panel| {
+                panel.saw(None, None);
+                if !taken_in_the_first {
+                    taken = Some(takes(panel));
+                }
+                block_on(write);
+                panel.saw(Some(alice), Some(None));
+            });
+            let taker = if taken_in_the_first { first } else { second };
+            assert_eq!(
+                taker.assignment(taken.unwrap(), Ok(Some(bob)), Some(alice)),
+                Some(NamedMove { by: id(ME), record: bob }),
+                "his name was taken in the first panel: {taken_in_the_first}"
+            );
+        }
+    }
+
     /// The person names Bob while the page's own assignment of Alice is written, and then something
     /// later than that name happens to the task: the name is not set over it.
     #[test]
@@ -457,24 +520,39 @@ mod tests {
         let (alice, bob, carol) = (id(2), id(3), id(4));
         let made = || Ok(());
         let refused = || Err("the daemon is away".to_string());
-        // What happens, how the write of Alice ended, whether the person unassigns her as she shows, and
+        type Sees = fn(&Assigning, EntityId);
+        // What happens, how the write of Alice ended, what the panel is told and does once it has, and
         // whom the task shows by the answer.
-        let later = [
-            ("another is assigned elsewhere", made(), false, Some(carol)),
-            ("she is assigned elsewhere", refused(), false, Some(alice)),
-            ("the person unassigns her", made(), true, None),
+        let later: [(&str, Result<(), String>, Sees, Option<EntityId>); 4] = [
+            ("another is assigned elsewhere", made(), |_, _| (), Some(carol)),
+            ("she is assigned elsewhere", refused(), |_, _| (), Some(alice)),
+            (
+                "the person unassigns her",
+                made(),
+                |a, alice| {
+                    a.saw(Some(alice), Some(None));
+                    drop(a.moves(None, pending()));
+                },
+                None,
+            ),
+            (
+                "she is unassigned elsewhere",
+                made(),
+                |a, alice| {
+                    a.saw(Some(alice), Some(None));
+                    a.saw(None, Some(Some(alice)));
+                },
+                None,
+            ),
         ];
-        for (what, written, unassigned, shown) in later {
+        for (what, written, sees, shown) in later {
             let owner = Owner::new();
             owner.set();
             let assigning = Assigning { name_box: NameBox::new(), own: Arc::default() };
             let write = assigning.moves(Some(alice), async { written });
             let taken = takes(&assigning);
             block_on(write);
-            if unassigned {
-                assigning.saw(Some(alice), Some(None));
-                drop(assigning.moves(None, pending()));
-            }
+            sees(&assigning, alice);
             assert_eq!(assigning.assignment(taken, Ok(Some(bob)), shown), None, "{what}");
         }
     }
@@ -488,6 +566,24 @@ mod tests {
         owner.set();
         let assigning = Assigning { name_box: NameBox::new(), own: Arc::default() };
         block_on(assigning.moves(Some(alice), async { Ok(()) }));
+        assigning.saw(Some(alice), Some(None));
+        assigning.saw(None, Some(Some(alice)));
+        let taken = takes(&assigning);
+        assert_eq!(assigning.assignment(taken, Ok(Some(bob)), Some(alice)), None);
+    }
+
+    /// The person names Alice again before she shows, and the second write is refused, which says nothing
+    /// of the first. She shows by the first and is taken off since, so that nothing of the page's own is
+    /// left: assigned again elsewhere, she is a later choice than the name asked about.
+    #[test]
+    fn a_refused_second_assignment_of_someone_is_let_go_and_not_the_first_that_was_written() {
+        let (alice, bob) = (id(2), id(3));
+        let owner = Owner::new();
+        owner.set();
+        let assigning = Assigning { name_box: NameBox::new(), own: Arc::default() };
+        block_on(assigning.moves(Some(alice), async { Ok(()) }));
+        block_on(assigning.moves(Some(alice), async { Err("the daemon is away".into()) }));
+        assert!(assigning.own.has(alice), "the first shows her by now, or soon");
         assigning.saw(Some(alice), Some(None));
         assigning.saw(None, Some(Some(alice)));
         let taken = takes(&assigning);
