@@ -65,8 +65,9 @@
 //!   list reads the others with its `Placement` in one selection that carries the project, and one read
 //!   by its id is the project's or followed into its own.
 //!
-//! - On a node that a server shares among people, a project made for one of them names its owner
-//!   (`ownership`). A project of a daemon's has none.
+//! - On a node that a server shares among people, a project made for one of them names its owner,
+//!   and every record made in it names the same one (`ownership`). A project of a daemon's has none,
+//!   and gives its records none.
 //!
 //! - A record changes project in one write alone, [`ProjectTransaction::take_in`], which a task's
 //!   move to another project makes (`task_move`), and a record of another project is changed
@@ -122,8 +123,8 @@ pub const IDS_PER_READ: usize = 100;
 
 /// A component whose records each name their project: seven of fwd's own of a project's work,
 /// [`FormerId`], [`SessionConversation`], and [`Placement`], which places a record none of whose other
-/// components names one.
-pub trait InProject: Component {
+/// components names one. It is `Clone` as every [`NewRecord`] is.
+pub trait InProject: Component + Clone {
     /// The project the record names.
     fn project_ref(&self) -> Ref<Project>;
 }
@@ -204,6 +205,10 @@ pub enum ProjectGraphError {
     /// cannot be told: a fault of the build, never taken for a project without an owner.
     #[error("this build of fwd has no id for the component Ownership, by which a project names its owner")]
     OwnershipWithoutId,
+    /// A transaction was to be committed with records of an owned project in it that were begun and
+    /// not finished ([`ProjectTransaction::create`]), as many as it names. Nothing of it is written.
+    #[error("{0} of the transaction's records were begun and not finished, so none of it was written")]
+    HalfMade(usize),
     /// A record of another project, such as a relation another project made that points at one of
     /// this project's records, was to be changed in this project's graph, which changes only its
     /// own project's records, so that what a command writes is attributed to its caller in the
@@ -302,7 +307,6 @@ pub struct ProjectGraph {
     /// Whether it is known that the node keeps a former id ([`ProjectGraph::holds_former_ids`]).
     former_ids_held: held::KnownHeld,
     /// Whom the project belongs to, once it is known.
-    #[cfg_attr(not(test), expect(dead_code, reason = "asked once a record is made with its project's owner"))]
     owner: Owner,
 }
 

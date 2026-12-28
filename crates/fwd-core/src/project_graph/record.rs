@@ -167,7 +167,10 @@ parts_of_tuples!(A, B, C, D, E, F, G, H, I, J, K);
 ///     Ok(())
 /// }
 /// ```
-pub trait NewRecord: Components {
+///
+/// It is `Clone` because a record of an owned project is given its components after its `Ownership`
+/// (`ownership`), and Ankurah takes components added to a record by value.
+pub trait NewRecord: Components + Clone {
     /// The project the record names.
     fn project_ref(&self) -> Ref<Project>;
 }
@@ -182,7 +185,7 @@ impl<C: InProject> NewRecord for C {
 /// project is asked of the first alone, so no other may name one.
 macro_rules! new_records_of_tuples {
     ($first:ident $(, $rest:ident)*) => {
-        impl<Own: InProject, $first: Component<View: Parts> $(, $rest: Component<View: Parts>)*> NewRecord
+        impl<Own: InProject, $first: Component<View: Parts> + Clone $(, $rest: Component<View: Parts> + Clone)*> NewRecord
             for (Own, $first $(, $rest)*)
         {
             fn project_ref(&self) -> Ref<Project> {

@@ -1,6 +1,7 @@
 //! The writes of a project's graph: each is made in a transaction that makes and changes that
 //! project's records alone, but for the two that [`ProjectTransaction`] names.
 
+use super::ownership::{create_owned_by, Owner};
 use super::{InProjectView, NewRecord, ProjectGraph, ProjectGraphError};
 use crate::model::*;
 use ankurah::component::{Component, MutableBorrow};
@@ -8,12 +9,19 @@ use ankurah::error::RetrievalError;
 use ankurah::property::PropertyError;
 use ankurah::transaction::Transaction;
 use ankurah::{Context, EntityId, Ref, View};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 impl ProjectGraph {
     /// A transaction that makes and edits the project's records alone, but for the two writes
     /// [`ProjectTransaction`] names.
     pub fn begin(&self) -> ProjectTransaction {
-        ProjectTransaction { trx: self.ctx.begin(), ctx: self.ctx.clone(), project: self.project }
+        ProjectTransaction {
+            trx: self.ctx.begin(),
+            ctx: self.ctx.clone(),
+            project: self.project,
+            owner: self.owner.clone(),
+            half_made: AtomicUsize::new(0),
+        }
     }
 }
 
@@ -23,9 +31,15 @@ impl ProjectGraph {
 pub struct ProjectTransaction {
     trx: Transaction,
     /// The context the transaction began on, which binds a component before a record is changed
-    /// through it ([`ProjectTransaction::edit_part`]).
+    /// through it ([`ProjectTransaction::edit_part`]), and reads whom the project belongs to.
     ctx: Context,
     project: EntityId,
+    /// Whom the project belongs to, shared with the graph.
+    owner: Owner,
+    /// The records of an owned project that were begun and not finished. Such a record is in `trx`
+    /// with its `Ownership` alone, where its second step failed or was dropped before its end, and
+    /// must not be written.
+    half_made: AtomicUsize,
 }
 
 impl ProjectTransaction {
@@ -38,12 +52,25 @@ impl ProjectTransaction {
     /// record's components whose first does ([`NewRecord`]), which must be the transaction's project.
     /// The record's components are made in one event, and what it gives back changes each of them
     /// further in this transaction, in the order they were given.
+    ///
+    /// In a project that belongs to a person the record belongs to them too, whoever makes it: it
+    /// carries `Ownership` from its first event, where the order of the components means nothing.
+    /// Where the project's owner cannot be read, nothing is made. A creation that fails in such a
+    /// project may leave its record half made, and the transaction is then refused at its commit
+    /// ([`ProjectGraphError::HalfMade`]).
     pub async fn create<R: NewRecord>(&self, record: &R) -> Result<R::Mutables<'_>, ProjectGraphError> {
         let named = record.project_ref().id().map_err(PropertyError::from)?;
         if named != self.project {
             return Err(ProjectGraphError::OtherProject { named, bound: self.project });
         }
-        Ok(self.trx.create(record).await?)
+        let Some(owner) = self.owner.ask(&self.ctx, self.project).await? else {
+            return Ok(self.trx.create(record).await?);
+        };
+        // Not taken back by a guard as the future ends: one that fails, or is dropped, is to stay counted.
+        self.half_made.fetch_add(1, Ordering::Relaxed);
+        let made = create_owned_by(&self.trx, owner, record.clone()).await?;
+        self.half_made.fetch_sub(1, Ordering::Relaxed);
+        Ok(made)
     }
 
     /// Takes the record `view` shows into the transaction's project, from whichever project it is
@@ -121,7 +148,14 @@ impl ProjectTransaction {
         }
     }
 
+    /// Writes what the transaction made and changed, all of it or nothing. One that holds a
+    /// half-made record is rolled back ([`ProjectGraphError::HalfMade`]).
     pub async fn commit(self) -> Result<(), ProjectGraphError> {
+        let half_made = self.half_made.into_inner();
+        if half_made > 0 {
+            self.trx.rollback();
+            return Err(ProjectGraphError::HalfMade(half_made));
+        }
         Ok(self.trx.commit().await?)
     }
 }

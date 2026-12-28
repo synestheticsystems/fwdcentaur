@@ -45,6 +45,8 @@ pub mod position;
 #[cfg(feature = "native")]
 pub mod project;
 pub mod project_graph;
+#[cfg(all(test, feature = "native"))]
+mod project_work;
 pub mod query;
 pub mod question_priority;
 pub mod reason;

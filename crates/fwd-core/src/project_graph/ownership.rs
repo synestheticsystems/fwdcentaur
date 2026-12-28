@@ -1,9 +1,12 @@
 //! Whose a project's records are, on a node that a server shares among people. The Commons'
 //! `Ownership` on a record names the person it belongs to, and the server's access policy lets a
 //! person read and write a record by it. A project made for a person carries it
-//! ([`ProjectGraph::create_owned`]). A project without an owner, as every one of a daemon's is, never
-//! meets `Ownership`: its record is asked whether it carries the component by the id the build has
-//! for it, which binds nothing on the node, and only a record that says yes has it bound and read.
+//! ([`ProjectGraph::create_owned`]), and so does every record made in the project
+//! ([`ProjectTransaction::create`](super::ProjectTransaction::create)): the owner is the project's,
+//! not the writer's, so what a server writes there for a person is theirs too. A project without an
+//! owner, as every one of a daemon's is, never meets `Ownership`: its record is asked whether it
+//! carries the component by the id the build has for it, which binds nothing on the node, and only a
+//! record that says yes has it bound and read.
 
 use super::{ProjectGraph, ProjectGraphError};
 use crate::model::{Project, ProjectView};
@@ -70,7 +73,6 @@ impl Owner {
 
     /// The owner of the project whose record is `project`, read from the record where it is not known.
     /// A client whose host is away reads its own copy, so that it still writes.
-    #[cfg_attr(not(test), expect(dead_code, reason = "asked once a record is made with its project's owner"))]
     pub(super) async fn ask(&self, ctx: &Context, project: EntityId) -> Result<Option<EntityId>, ProjectGraphError> {
         let Owner(known) = self;
         if let Some(owner) = known.get() {
@@ -97,7 +99,7 @@ async fn read(ctx: &Context, project: &ProjectView) -> Result<Option<EntityId>, 
 /// first event, by which the policy checks it. That it is begun as `Ownership` and given the others
 /// after means nothing; what matters is that nothing here asks for its id, since that closes the
 /// event.
-async fn create_owned_by<R: Components>(
+pub(super) async fn create_owned_by<R: Components>(
     trx: &Transaction,
     owner: EntityId,
     components: R,
