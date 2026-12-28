@@ -116,11 +116,49 @@ fn a_session_that_holds_nothing_is_over_nothing() {
 #[test]
 fn a_session_whose_agents_have_all_retired_is_over_and_asks_nothing_of_them() {
     let mut view = held(Vec::new(), person(&[]));
-    view.retired = BTreeSet::from([id(200)]);
-    view.left_on_hold = vec![holding(200, "impl-done", "a1", holds(0, 0, 0, 0, WAITING_THRESHOLD + 1))];
+    view.records.retired = BTreeSet::from([id(200)]);
+    view.records.left_on_hold = vec![holding(200, "impl-done", "a1", holds(0, 0, 0, 0, WAITING_THRESHOLD + 1))];
     let document = view.document(PAGE);
     let parked = document.section(ListKind::OnHold).expect("what was left on hold");
     assert_eq!((parked.of, parked.over, &parked.lines[..]), (WAITING_THRESHOLD + 1, true, &[][..]));
+}
+
+/// The counts of `view`, which must be what its document gives: each the sum of the sections
+/// counted for it, and over exactly where each of those is.
+fn waiting(view: &Held) -> Waiting {
+    let (waiting, document) = (view.records.waiting(), view.document(PAGE));
+    let of = |kinds: &[ListKind]| {
+        let lists: Vec<&List> = kinds.iter().filter_map(|kind| document.section(*kind)).collect();
+        let over = lists.iter().any(|list| list.over);
+        assert!(lists.iter().all(|list| list.over == over), "{document:?}");
+        (lists.iter().map(|list| list.of).sum::<usize>(), over)
+    };
+    assert_eq!((waiting.questions, waiting.questions_over()), of(&[ListKind::WaitsOnYou]));
+    assert_eq!((waiting.tasks, waiting.tasks_over()), of(&[ListKind::Backlog, ListKind::OnHold]));
+    waiting
+}
+
+/// The two counts had without the document are those of its sections, over in the one, in the other
+/// or in neither as those are: the questions every agent of the session asks the person, less one
+/// the person has answered and one that asks someone else, and every agent's tasks nobody works on,
+/// with what a retired one left on hold and less those in progress.
+#[test]
+fn the_counts_had_without_the_document_are_those_of_its_sections() {
+    let view = |questions: usize, open: usize, parked: usize| {
+        let mut lead = holds(0, questions, 2, open, 0);
+        lead[0].records.extend([ask(90, by(to(1)), 0), ask(91, by(to(30)), 0)]);
+        let holdings =
+            vec![holding(200, "lead-sam", "main", lead), holding(201, "impl-sam", "a1", holds(100, 1, 1, 1, 1))];
+        let mut view = held(holdings, person(&[id(90)]));
+        view.records.retired = BTreeSet::from([id(202)]);
+        view.records.left_on_hold = vec![holding(202, "impl-done", "a2", holds(150, 0, 0, 0, parked))];
+        view
+    };
+    let most = WAITING_THRESHOLD;
+    assert_eq!(waiting(&view(most, 1, 1)), Waiting { questions: most + 1, tasks: 4 });
+    assert_eq!(waiting(&view(1, 3, most - 4)), Waiting { questions: 2, tasks: most + 1 });
+    assert_eq!(waiting(&view(most - 1, 3, most - 5)), Waiting { questions: most, tasks: most });
+    assert_eq!(waiting(&held(Vec::new(), person(&[]))), Waiting { questions: 0, tasks: 0 });
 }
 
 /// What waits on others is not the person's to read through, and is never over.

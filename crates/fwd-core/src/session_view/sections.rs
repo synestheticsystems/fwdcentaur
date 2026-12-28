@@ -13,7 +13,7 @@ mod threshold;
 
 pub(super) use lists::one_project;
 pub use rows::{status_words, About, Byline, Row, RowAgent, RowKind, Tag, Tone, TOUCHED};
-pub use threshold::WAITING_THRESHOLD;
+pub use threshold::{Waiting, WAITING_THRESHOLD};
 
 use crate::model::MessagePriority;
 use ankurah::EntityId;

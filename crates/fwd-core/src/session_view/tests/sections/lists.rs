@@ -233,7 +233,7 @@ fn records_that_could_not_be_read_are_said_in_their_list() {
     asked.unreadable = vec![id(43)];
     let mut view = held(vec![holding(20, "lead-sam", "main", vec![asked, asked_of, assigned])], person(&[]));
     let left = Section { unreadable: vec![id(44)], ..section(SectionKind::Assigned, Vec::new()) };
-    view.left_on_hold = vec![holding(22, "impl-done", "a2", vec![left])];
+    view.records.left_on_hold = vec![holding(22, "impl-done", "a2", vec![left])];
     let json = printed(&view.document(PAGE));
     let lists: Vec<(&Value, &Value)> =
         json["sections"].as_array().unwrap().iter().skip(1).map(|s| (&s["section"], &s["lines"])).collect();
