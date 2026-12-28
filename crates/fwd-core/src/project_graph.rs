@@ -65,6 +65,9 @@
 //!   list reads the others with its `Placement` in one selection that carries the project, and one read
 //!   by its id is the project's or followed into its own.
 //!
+//! - On a node that a server shares among people, a project made for one of them names its owner
+//!   (`ownership`). A project of a daemon's has none.
+//!
 //! - A record changes project in one write alone, [`ProjectTransaction::take_in`], which a task's
 //!   move to another project makes (`task_move`), and a record of another project is changed
 //!   where it is in one other, [`ProjectTransaction::rebind_of_any_project`], which the move of a
@@ -96,6 +99,7 @@ mod conversations;
 mod held;
 mod live;
 mod node;
+mod ownership;
 mod record;
 mod selections;
 mod transaction;
@@ -105,6 +109,7 @@ pub use node::NodeGraph;
 pub use record::{NewRecord, Parts, RecordViews};
 pub use transaction::ProjectTransaction;
 
+use ownership::Owner;
 use selections::{
     among, answers_to, equals, named_by_start, open_questions_by, open_questions_to, relations_to_any, selecting,
     starting, touching, unfinished_tasks_assigned_to, unfinished_tasks_assigned_to_any,
@@ -195,6 +200,10 @@ pub enum ProjectGraphError {
     /// A record naming one project was to be made in another project's graph.
     #[error("a record of project {named} was to be made in the graph of project {bound}")]
     OtherProject { named: EntityId, bound: EntityId },
+    /// This build has no id of its own for the Commons' `Ownership`, so whether a project carries it
+    /// cannot be told: a fault of the build, never taken for a project without an owner.
+    #[error("this build of fwd has no id for the component Ownership, by which a project names its owner")]
+    OwnershipWithoutId,
     /// A record of another project, such as a relation another project made that points at one of
     /// this project's records, was to be changed in this project's graph, which changes only its
     /// own project's records, so that what a command writes is attributed to its caller in the
@@ -292,17 +301,27 @@ pub struct ProjectGraph {
     conversations_held: held::KnownHeld,
     /// Whether it is known that the node keeps a former id ([`ProjectGraph::holds_former_ids`]).
     former_ids_held: held::KnownHeld,
+    /// Whom the project belongs to, once it is known.
+    #[cfg_attr(not(test), expect(dead_code, reason = "asked once a record is made with its project's owner"))]
+    owner: Owner,
 }
 
 impl ProjectGraph {
-    fn bound(ctx: Context, project: EntityId) -> ProjectGraph {
-        ProjectGraph { ctx, project, conversations_held: Default::default(), former_ids_held: Default::default() }
+    fn bound(ctx: Context, project: EntityId, owner: Owner) -> ProjectGraph {
+        ProjectGraph {
+            ctx,
+            project,
+            conversations_held: Default::default(),
+            former_ids_held: Default::default(),
+            owner,
+        }
     }
 
     /// The graph of the project `project` is the record of, made from this one: it shares what
-    /// this one knows of the node ([`held::KnownHeld`]).
+    /// this one knows of the node ([`held::KnownHeld`]), and nothing of whom this one's project
+    /// belongs to.
     fn sibling(&self, project: EntityId) -> ProjectGraph {
-        ProjectGraph { project, ..self.clone() }
+        ProjectGraph { project, owner: Owner::not_known(), ..self.clone() }
     }
 
     /// The records of the project `uuid` names, of which there is one once the daemon hosts it.
@@ -314,7 +333,10 @@ impl ProjectGraph {
     pub async fn open(ctx: Context, uuid: Uuid) -> Result<ProjectGraph, ProjectGraphError> {
         let found = Self::records_of(&ctx, uuid).await?;
         match found.as_slice() {
-            [one] => Ok(Self::bound(ctx, one.id())),
+            [one] => {
+                let owner = Owner::of_record(&ctx, one).await;
+                Ok(Self::bound(ctx, one.id(), owner))
+            }
             [] => Err(ProjectGraphError::NotHosted(uuid)),
             several => Err(ProjectGraphError::Duplicated { uuid, records: several.iter().map(View::id).collect() }),
         }
@@ -324,26 +346,27 @@ impl ProjectGraph {
     /// made when the store has none, and given `name`, the name the index has for it now.
     pub async fn ensure(ctx: Context, uuid: Uuid, name: &str) -> Result<ProjectGraph, ProjectGraphError> {
         let found = Self::records_of(&ctx, uuid).await?;
-        let project = match found.as_slice() {
+        let (project, owner) = match found.as_slice() {
             [] => {
                 let trx = ctx.begin();
                 let made = trx.create(&Project { uuid: uuid.to_string(), name: name.to_string() }).await?.id();
                 trx.commit().await?;
-                made
+                (made, Owner::no_one())
             }
             [one] => {
+                let owner = Owner::of_record(&ctx, one).await;
                 if one.name()? != name {
                     let trx = ctx.begin();
                     one.edit(&trx)?.name()?.set(&name.to_string())?;
                     trx.commit().await?;
                 }
-                one.id()
+                (one.id(), owner)
             }
             several => {
                 return Err(ProjectGraphError::Duplicated { uuid, records: several.iter().map(View::id).collect() })
             }
         };
-        Ok(Self::bound(ctx, project))
+        Ok(Self::bound(ctx, project, owner))
     }
 
     /// The project's record, for the `project` field of a record being made.

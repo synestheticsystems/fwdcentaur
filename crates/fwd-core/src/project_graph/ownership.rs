@@ -1,0 +1,106 @@
+//! Whose a project's records are, on a node that a server shares among people. The Commons'
+//! `Ownership` on a record names the person it belongs to, and the server's access policy lets a
+//! person read and write a record by it. A project made for a person carries it
+//! ([`ProjectGraph::create_owned`]). A project without an owner, as every one of a daemon's is, never
+//! meets `Ownership`: its record is asked whether it carries the component by the id the build has
+//! for it, which binds nothing on the node, and only a record that says yes has it bound and read.
+
+use super::{ProjectGraph, ProjectGraphError};
+use crate::model::{Project, ProjectView};
+use ankurah::component::Components;
+use ankurah::error::RetrievalError;
+use ankurah::property::PropertyError;
+use ankurah::transaction::Transaction;
+use ankurah::{BaseComponent, ComponentId, Context, EntityId, Ref, View};
+use ankurah_commons::records::{Ownership, OwnershipView};
+use std::sync::{Arc, OnceLock};
+use uuid::Uuid;
+
+#[cfg(all(test, feature = "native"))]
+mod tests;
+
+impl ProjectGraph {
+    /// The graph of a new project, `uuid`, named `name`, that belongs to `owner`, a person's record (the
+    /// Commons' `identity::Principal`). The caller mints `uuid`: no project of the store is looked for
+    /// by it.
+    pub async fn create_owned(
+        ctx: Context,
+        uuid: Uuid,
+        name: &str,
+        owner: EntityId,
+    ) -> Result<ProjectGraph, ProjectGraphError> {
+        let trx = ctx.begin();
+        let project = Project { uuid: uuid.to_string(), name: name.to_string() };
+        let project = create_owned_by(&trx, owner, project).await?.id();
+        trx.commit().await?;
+        Ok(Self::bound(ctx, project, Owner::person(owner)))
+    }
+}
+
+/// Whom a project belongs to: not known, no one, or one person. Only a project's record that was
+/// written or read says which of the last two, so a read that fails leaves it not known, and the next
+/// one who asks reads again. Once known it is kept for the graph's life, since no operation of fwd
+/// changes a project's owner and the policy lets no person give a record away. A graph and its clones
+/// share it; the graph of another project has one of its own.
+#[derive(Clone)]
+pub(super) struct Owner(Arc<OnceLock<Option<EntityId>>>);
+
+impl Owner {
+    pub(super) fn not_known() -> Owner {
+        Owner(Arc::default())
+    }
+
+    pub(super) fn no_one() -> Owner {
+        Owner(Arc::new(OnceLock::from(None)))
+    }
+
+    fn person(owner: EntityId) -> Owner {
+        Owner(Arc::new(OnceLock::from(Some(owner))))
+    }
+
+    /// The owner that `project`, a record already read, names. One that cannot be read is not known
+    /// yet: whoever only reads the project needs none, and the first to make a record in it asks again
+    /// and is told what failed.
+    pub(super) async fn of_record(ctx: &Context, project: &ProjectView) -> Owner {
+        match read(ctx, project).await {
+            Ok(owner) => Owner(Arc::new(OnceLock::from(owner))),
+            Err(_) => Owner::not_known(),
+        }
+    }
+
+    /// The owner of the project whose record is `project`, read from the record where it is not known.
+    /// A client whose host is away reads its own copy, so that it still writes.
+    #[cfg_attr(not(test), expect(dead_code, reason = "asked once a record is made with its project's owner"))]
+    pub(super) async fn ask(&self, ctx: &Context, project: EntityId) -> Result<Option<EntityId>, ProjectGraphError> {
+        let Owner(known) = self;
+        if let Some(owner) = known.get() {
+            return Ok(*owner);
+        }
+        let owner = read(ctx, &ctx.get_cached::<Project>(project).await?).await?;
+        Ok(*known.get_or_init(|| owner))
+    }
+}
+
+/// The person that `project` names as its owner; none where it carries no `Ownership`. Binding the
+/// component may write its definition to the node, so it is bound only where the record carries it.
+async fn read(ctx: &Context, project: &ProjectView) -> Result<Option<EntityId>, ProjectGraphError> {
+    let ownership = Ownership::descriptor().explicit_id.ok_or(ProjectGraphError::OwnershipWithoutId)?;
+    if !project.entity().has_membership(&ComponentId::EntityId(ownership)) {
+        return Ok(None);
+    }
+    ctx.resolve_model_id::<Ownership>().await.map_err(RetrievalError::from)?;
+    let ownership = project.entity().cast::<OwnershipView>(ctx)?;
+    Ok(Some(ownership.owner()?.id().map_err(PropertyError::from)?))
+}
+
+/// Creates in `trx` a record of `components` that belongs to `owner`. The record carries `Ownership` from its
+/// first event, by which the policy checks it. That it is begun as `Ownership` and given the others
+/// after means nothing; what matters is that nothing here asks for its id, since that closes the
+/// event.
+async fn create_owned_by<R: Components>(
+    trx: &Transaction,
+    owner: EntityId,
+    components: R,
+) -> Result<R::Mutables<'_>, ProjectGraphError> {
+    Ok(trx.create(&Ownership { owner: Ref::new(owner) }).await?.add_components(components).await?)
+}
