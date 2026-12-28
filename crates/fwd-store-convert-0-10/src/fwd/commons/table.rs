@@ -50,7 +50,7 @@ pub enum Road {
 /// Every line of `table`.
 ///
 /// # Panics
-/// Where `table` is not of this form: [`TABLE`] is compiled in, and a test reads it.
+/// Where `table` is not of this form. A table is compiled in, and a test of its owner reads it.
 pub fn lines(table: &str) -> Vec<Line> {
     table.lines().skip(1).map(|text| line(text).unwrap_or_else(|| panic!("no line of the table: {text:?}"))).collect()
 }

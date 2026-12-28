@@ -149,6 +149,10 @@ impl Minted {
     /// `lines`, unless they and the linked Commons are of two commits, which would put values where nothing
     /// reads them. An id of the Commons that no line has says nothing of that: the old store had none of it.
     ///
+    /// What it does not look at is an old id, a declaration, a kind of edge, a property that the table says was
+    /// dropped or came under another label, and a line whose component the linked Commons does not have: whoever
+    /// brings a table holds those himself.
+    ///
     /// It is also called from outside this crate, by a conversion of a store that another build wrote, which is
     /// kept outside this repository and has a table of its own.
     pub fn of_lines(lines: Vec<Line>) -> Result<Self, OfTwoCommits> {
